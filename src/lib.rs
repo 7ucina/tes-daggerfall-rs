@@ -4,6 +4,7 @@
 
 pub mod boot;
 mod boot_table;
+pub mod character;
 pub mod combat;
 pub mod damage;
 pub mod exe;
