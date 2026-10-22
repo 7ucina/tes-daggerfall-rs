@@ -14,7 +14,7 @@
 //! +8 z in world units, masked to 25 and 24 bits; +7 bit 40h known, 80h
 //! hidden) and 20h-byte names at [196A7C] (+4, after an optional "the ").
 
-use crate::bank::for_each;
+use crate::object::post_order;
 use crate::cstring::{memcpy_at, stricmp, strlen, strnicmp};
 use crate::heap::{alloc, release};
 use crate::machine::Machine;
@@ -99,7 +99,10 @@ pub fn note_transport(m: &mut Machine, obj: u32) {
 pub fn find_transport(m: &mut Machine) {
     m.w32(SPEED, 0x100);
     let first = m.r32(m.r32(PLAYER_OBJECT) + 0x3F);
-    for_each(m, first, &mut |m, o| note_transport(m, o));
+    post_order(m, first, &mut |m, o| {
+        note_transport(m, o);
+        0
+    });
 }
 
 /// 9D242: minutes to cross map pixel (x, z).
