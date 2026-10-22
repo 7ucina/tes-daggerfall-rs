@@ -441,6 +441,17 @@ fn mc_site(m: &mut Machine, file: u32, line: u32) {
     m.w32(MC_LINE, line);
 }
 
+/// A0F39(value, line, file) (stack, ret 0Ch): the call-site note the
+/// runtime's checked memset/memcpy/sprintf wrappers make before the real
+/// routine (e.g. A0040 memset, A1023 memcpy). The value is kept only at
+/// checker depth 1, which needs the checker on.
+pub fn mc_call(m: &mut Machine, value: u32, line: u32, file: u32) {
+    mc_site(m, file, line);
+    if m.r8(0x18_8AAD) == 1 {
+        m.w32(0x18_8ABA, value);
+    }
+}
+
 /// A10A8: the checker's malloc as the game's wrapper and the runtime's
 /// argv set-up call it.
 pub fn checked_malloc(m: &mut Machine, size: u32) -> u32 {
