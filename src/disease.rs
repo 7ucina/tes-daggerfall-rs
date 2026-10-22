@@ -15,7 +15,9 @@
 
 use crate::cstring::{memcpy_at, strlen};
 use crate::machine::{MEM_TOP, Machine};
-use crate::object::{create_child, delete_tree, find_item, new_id, post_order};
+use crate::inventory::{InvHooks, wear};
+use crate::itemgen::{ItemHooks, item_of_kind};
+use crate::object::{create_child, delete_one, delete_tree, find_item, new_id, post_order};
 use crate::random::range;
 use crate::spell::saving_throw;
 
@@ -158,8 +160,29 @@ pub trait TickHooks {
 pub trait CurseHooks {
     /// 58E15(0, 0): redraw the player's picture.
     fn redraw(&mut self, m: &mut Machine);
-    /// 66352: become a vampire (not ported).
-    fn become_vampire(&mut self, m: &mut Machine);
+    /// 3F09F: a message from the text table.
+    fn message(&mut self, m: &mut Machine, id: u32, flag: u32);
+    /// 4AB2F: `minutes` pass.
+    fn pass_time(&mut self, m: &mut Machine, minutes: u32);
+    /// 1E34D: load location `index` of the region into a work record and
+    /// give its word +1Bh.
+    fn load_location(&mut self, m: &mut Machine, index: u32) -> u32;
+    /// 876AD(region, 3, word, 0): put the player at the location.
+    fn place(&mut self, m: &mut Machine, region: u32, kind: u32, word: u32, zero: u32);
+    /// 9A0A0(obj, 9, 0): a flag of the world object.
+    fn place_flag(&mut self, m: &mut Machine, obj: u32, n: u32, zero: u32) -> u32;
+    /// 9A6D0(obj, 9): clear it.
+    fn clear_place_flag(&mut self, m: &mut Machine, obj: u32, n: u32);
+    /// 86397: free the location's work record.
+    fn free_location(&mut self, m: &mut Machine);
+    /// 191DA(region, 7): the region's faction of that type (0 if none).
+    fn region_faction(&mut self, m: &mut Machine, region: u32, kind: u32) -> u32;
+    /// 94E25: take the equipment's effects off.
+    fn equipment_off(&mut self, m: &mut Machine);
+    /// 94F31: put them back on.
+    fn equipment_on(&mut self, m: &mut Machine);
+    /// 97101: an item enters the player's inventory.
+    fn give_item(&mut self, m: &mut Machine, item: u32);
 }
 
 /// Attribute `i` loses `amount` to the record. An attribute below 1 is
@@ -377,8 +400,7 @@ pub fn curse_takes_hold(m: &mut Machine, h: &mut impl CurseHooks) -> Option<()> 
     if kind != 0 {
         become_werebeast(m, (kind as i16 as i32 - 1) as u32)
     } else {
-        h.become_vampire(m);
-        Some(())
+        become_vampire(m, h)
     }
 }
 
@@ -604,6 +626,338 @@ pub fn cure_vampire(m: &mut Machine, h: &mut impl CurseHooks) -> Option<()> {
     m.w8(0x19_40D8, m.r8(0x19_40D8) | 8);
     h.redraw(m);
     Some(())
+}
+
+/// Objects of kinds 0Ah and 1Dh swap kinds under `first` (6630B, on a
+/// post-order walk).
+fn swap_kinds(m: &mut Machine, first: u32) {
+    post_order(m, first, &mut |m, o| {
+        match m.r8(o) {
+            0xA => m.w8(o, 0x1D),
+            0x1D => m.w8(o, 0xA),
+            _ => {}
+        }
+        0
+    });
+}
+
+/// 8AF3E: cure `block`'s ordinary diseases (records below 64h among the
+/// children of `obj`): each gives its eight attributes back, capped at
+/// their maxima (signed), and is deleted. The player's pending curse is
+/// cleared whoever is cured; for the player the equipment's effects come
+/// off around it.
+pub fn cure_diseases(m: &mut Machine, h: &mut impl CurseHooks, obj: u32, block: u32) -> Option<()> {
+    let player = block == m.r32(PLAYER);
+    if player {
+        h.equipment_off(m);
+    }
+    let mut o = m.r32(obj + 0x3F);
+    while o != 0 {
+        if m.r8(o) == 0xB && m.r8(o + 0x47) < 0x64 {
+            let rec = o + 0x47;
+            for i in 0..8 {
+                let a = block + 0x20 + 2 * i;
+                m.w16(a, m.r16(a).wrapping_add(m.r16(rec + 0x1F + 2 * i)));
+                if (m.r16(a) as i16) > (m.r16(a + 0x10) as i16) {
+                    m.w16(a, m.r16(a + 0x10));
+                }
+            }
+            o = delete_one(m, o)?;
+        } else {
+            o = m.r32(o + 0x37);
+        }
+    }
+    let p = m.r32(PLAYER);
+    m.w32(p + 0x1F3, 0);
+    m.w16(p + 0x6C, 0);
+    if player {
+        h.equipment_on(m);
+    }
+    Some(())
+}
+
+/// 66853: a copy of the spellbook's spell `id` as a new spell object (kind
+/// 9) under `obj`, marked '$' one byte past its name's end (what the
+/// vampire cure looks for). The spellbook is searched without bound;
+/// None past the address space. A name running to its record's end puts
+/// the mark past the object's block onto the pool's next header, which
+/// the original then trips over later; not modelled (game names are
+/// short).
+pub fn add_spell(m: &mut Machine, obj: u32, id: u32) -> Option<()> {
+    let spell = create_child(m, obj, 0, 0x59)?;
+    m.w8(spell, 9);
+    m.w16(spell + 0x15, 3);
+    let nid = new_id(m, m.r32(obj + 0x1F) >> 16);
+    m.w32(spell + 0x1F, nid);
+    let rec = spell + 0x47;
+    let book = m.r32(SPELLBOOK);
+    let mut i = 0u32;
+    let entry = loop {
+        let e = book.wrapping_add(i.wrapping_mul(0x59));
+        if e as u64 + 0x59 > MEM_TOP as u64 {
+            return None;
+        }
+        if m.r8(e + 0x2F) != 0 && m.r8(e + 0x49) as u32 == id {
+            break e;
+        }
+        i += 1;
+    };
+    memcpy_at(m, rec, entry, 0x59, DISEASE_FILE, 0x21C, 4);
+    let len = strlen(m, rec + 0x2F);
+    m.w8(rec + 0x30 + len, b'$');
+    Some(())
+}
+
+/// The vampire's spells, FFh-terminated.
+const VAMPIRE_SPELLS: u32 = 0x18_6DE3;
+/// Locations of the region the new vampire may wake in.
+const LOCATIONS: u32 = 0x19_6A30;
+const REGION: u32 = 0x19_6268;
+const WORLD_OBJECT: u32 = 0x19_5AC4;
+
+/// The item hooks of the spellbook's creation: group 1Bh never reaches
+/// them.
+struct NoItemHooks;
+
+impl ItemHooks for NoItemHooks {
+    fn magic_item(&mut self, _: &mut Machine, _: u32, _: u32) {
+        unreachable!("the spellbook is group 1Bh")
+    }
+    fn artifact(&mut self, _: &mut Machine, _: u32, _: u32) {
+        unreachable!("the spellbook is group 1Bh")
+    }
+    fn book(&mut self, _: &mut Machine, _: u32, _: u32) {
+        unreachable!("the spellbook is group 1Bh")
+    }
+}
+
+/// Attribute `i` +20 in the vampirism record `rec` and on the player,
+/// value and maximum, the excess over 100 of attribute `cap_of`'s maximum
+/// taken back from all three.
+fn vampire_raise(m: &mut Machine, rec: u32, i: u32, cap_of: u32) {
+    let p = m.r32(PLAYER);
+    m.w16(rec + 0x1F + 2 * i, m.r16(rec + 0x1F + 2 * i).wrapping_add(0x14));
+    m.w16(p + 0x20 + 2 * i, m.r16(p + 0x20 + 2 * i).wrapping_add(0x14));
+    m.w16(p + 0x30 + 2 * i, m.r16(p + 0x30 + 2 * i).wrapping_add(0x14));
+    let over = m.r16(p + 0x30 + 2 * cap_of) as i16 as i32 - 100;
+    if over > 0 {
+        let o = over as u16;
+        m.w16(p + 0x30 + 2 * i, m.r16(p + 0x30 + 2 * i).wrapping_sub(o));
+        m.w16(p + 0x20 + 2 * i, m.r16(p + 0x20 + 2 * i).wrapping_sub(o));
+        m.w16(rec + 0x1F + 2 * i, m.r16(rec + 0x1F + 2 * i).wrapping_sub(o));
+    }
+}
+
+/// 66352: the player becomes a vampire, unless in a state above 7 or a
+/// werebeast. The pending curse clears, a message shows and 7620h
+/// minutes (about 21 days) pass; the player wakes at a random location of
+/// the region if it has any. The region's vampire clan is its faction of
+/// type 7 (99h without one). Then: a vampirism record (64h) and a copy of
+/// the class under the player; seven attributes (not 1) +20 with their
+/// maxima capped at 100 (the boost recorded as negative drain); six
+/// skills +30; the class immune to disease and more (+1 |= 41h, +4 |=
+/// 30h); the ordinary diseases cured (8AF3E); kinds 0Ah/1Dh swapped under
+/// the player; state 8; the spellbook item (made if missing) gets the
+/// vampire spells and the clan's own. Clan 9Dh's +20 to attribute 1 is
+/// capped by the maximum of the attribute the spell loop's counter left
+/// (3: the three vampire spells) - kept.
+pub fn become_vampire(m: &mut Machine, h: &mut impl CurseHooks) -> Option<()> {
+    let p = m.r32(PLAYER);
+    if m.r8(p + 0x43) > 7 || is_werebeast(m) {
+        return Some(());
+    }
+    m.w32(p + 0x1F3, 0);
+    m.w16(p + 0x6C, 0);
+    h.message(m, 0x191, 1);
+    let saved_flag = m.r8(0x19_6294);
+    m.w8(0x19_6294, 1);
+    h.pass_time(m, 0x7620);
+    m.w8(0x19_6294, saved_flag);
+    let count = m.r32(LOCATIONS);
+    if count != 0 {
+        let r = crate::random::rand(m) as i32;
+        let index = r.checked_rem(count as i32)? as u32;
+        let word = h.load_location(m, index);
+        let region = m.r8(REGION) as u32;
+        h.place(m, region, 3, word, 0);
+        let world = m.r32(WORLD_OBJECT);
+        if h.place_flag(m, world, 9, 0) != 0 {
+            let world = m.r32(WORLD_OBJECT);
+            h.clear_place_flag(m, world, 9);
+        }
+        h.free_location(m);
+    }
+    let region = m.r8(REGION) as u32;
+    let faction = h.region_faction(m, region, 7);
+    let clan = if faction != 0 { m.r16(faction + 0x23) as u32 } else { 0x99 };
+    m.w8(0x19_40D8, m.r8(0x19_40D8) | 8);
+    let p = m.r32(PLAYER);
+    m.w8(p + 0x40, m.r8(p + 0x40) | 0x14);
+    let owner = m.r32(PLAYER_OBJECT);
+    let dis = create_child(m, owner, 0, 0x2F)?;
+    m.w8(dis, 0xB);
+    m.w16(dis + 0x15, 0x8003);
+    let owner = m.r32(PLAYER_OBJECT);
+    let saved = create_child(m, owner, 0, 0x4A)?;
+    m.w8(saved, 0x1C);
+    m.w16(saved + 0x15, 3);
+    let rec = dis + 0x47;
+    m.w8(rec, 0x64);
+    let class = m.r32(CLASS);
+    memcpy_at(m, saved + 0x47, class, 0x4A, DISEASE_FILE, 0x197, 4);
+    for i in 0..8 {
+        if i != 1 {
+            // the record's drain is set to 20 here, not added to
+            m.w16(rec + 0x1F + 2 * i, 0);
+            vampire_raise(m, rec, i, i);
+        }
+    }
+    let p = m.r32(PLAYER);
+    for s in VAMPIRE_SKILLS {
+        m.w16(p + s, m.r16(p + s).wrapping_add(0x1E));
+    }
+    let class = m.r32(CLASS);
+    m.w8(class + 1, m.r8(class + 1) | 0x41);
+    m.w8(class + 4, m.r8(class + 4) | 0x30);
+    let (obj, block) = (m.r32(PLAYER_OBJECT), m.r32(PLAYER));
+    cure_diseases(m, h, obj, block)?;
+    let first = m.r32(m.r32(PLAYER_OBJECT) + 0x3F);
+    swap_kinds(m, first);
+    let p = m.r32(PLAYER);
+    m.w8(p + 0x1F2, m.r8(p + 0x43));
+    m.w8(p + 0x43, 8);
+    m.w8(p + 0x42, 2);
+    let first = m.r32(m.r32(PLAYER_OBJECT) + 0x3F);
+    let mut book = find_item(m, first, 0x1B, 0);
+    if book == 0 {
+        let world = m.r32(WORLD_OBJECT);
+        book = create_child(m, world, 0, 0x6B)?;
+        m.w8(book, 2);
+        m.w8(book + 0x15, m.r8(book + 0x15) | 1);
+        item_of_kind(m, &mut NoItemHooks, 0x1B, 0, book + 0x47)?;
+        h.give_item(m, book);
+    }
+    let mut n = 0u32;
+    loop {
+        let id = m.r8(VAMPIRE_SPELLS + n);
+        if id == 0xFF {
+            break;
+        }
+        n += 1;
+        add_spell(m, book, id as u32)?;
+    }
+    let extra: &[u32] = match clan.wrapping_sub(0x96) {
+        0 => &[0x55],
+        1 => &[0x14, 0x21],
+        2 => &[0x40],
+        3 => &[0x17, 6],
+        4 => &[0xA],
+        5 => &[0x32],
+        6 => &[0x11],
+        8 => &[0xB, 0xC, 0xD],
+        _ => &[],
+    };
+    for &id in extra {
+        add_spell(m, book, id)?;
+    }
+    if clan.wrapping_sub(0x96) == 7 {
+        vampire_raise(m, rec, 1, n);
+    }
+    let p = m.r32(PLAYER);
+    m.w8(p + 0x21D, clan as u8);
+    h.redraw(m);
+    Some(())
+}
+
+/// 66B7A: take the vampire's and the werebeast's skill bonuses (their
+/// +30s) off, after the equipment's effects (94E25).
+pub fn skill_bonuses_off(m: &mut Machine, h: &mut impl CurseHooks) {
+    h.equipment_off(m);
+    skill_bonuses(m, 0x1Eu16.wrapping_neg());
+}
+
+/// 66C5B: put them back, after the equipment's effects (94F31).
+pub fn skill_bonuses_on(m: &mut Machine, h: &mut impl CurseHooks) {
+    h.equipment_on(m);
+    skill_bonuses(m, 0x1E);
+}
+
+fn skill_bonuses(m: &mut Machine, d: u16) {
+    let p = m.r32(PLAYER);
+    if m.r8(p + 0x43) == 8 {
+        for s in VAMPIRE_SKILLS {
+            m.w16(p + s, m.r16(p + s).wrapping_add(d));
+        }
+    }
+    if is_werebeast(m) {
+        let p = m.r32(PLAYER);
+        for s in WERE_SKILLS {
+            m.w16(p + s, m.r16(p + s).wrapping_add(d));
+        }
+    }
+}
+
+/// The first of the 27 equipment slots whose item's first enchantment is
+/// 1Ah with argument `arg` (only the first pair is looked at - kept).
+fn worn_with(m: &Machine, arg: u32) -> Option<u32> {
+    let p = m.r32(PLAYER);
+    (0..0x1B).map(|i| m.r32(p + 0x16F + 4 * i)).find(|&item| {
+        if item == 0 {
+            return false;
+        }
+        let ty = m.r16(item + 0x47 + 0x43) as i16 as i32;
+        ty != -1 && ty == 0x1A && m.r16(item + 0x47 + 0x45) as i16 as i32 == arg as i32
+    })
+}
+
+/// 67C04: is an item with enchantment 1Ah(`arg`) equipped (1/0)?
+pub fn wears_enchantment(m: &Machine, arg: u32) -> u32 {
+    worn_with(m, arg).is_some() as u32
+}
+
+/// 67CA4: the first such item wears by `amount` (60270).
+pub fn wear_enchanted(m: &mut Machine, h: &mut impl InvHooks, arg: u32, amount: u32) {
+    if let Some(item) = worn_with(m, arg) {
+        wear(m, h, item, amount);
+    }
+}
+
+/// 67A47: 4Bh where condition `kind` holds, else 0. 0-3: the month's
+/// byte at 18320A + month is `kind`; 4: one of the two day counters
+/// (195F24 the day mod 22, 195F25 the day mod 16) is 0; 5: one is 8 or
+/// 18h (the second never is); 6: one is 10h (likewise); 7-10: a
+/// creature whose career's group (184FD7) is kind-7, among the [195B14]
+/// listed at 190504, is within 400h of the player (`distance`, XnGine's
+/// C7FD9).
+pub fn condition(m: &mut Machine, kind: u32, distance: &mut impl FnMut(&mut Machine, u32, u32, u32, u32) -> i32) -> u32 {
+    let a = m.r8(0x19_5F24) as u32;
+    let b = m.r8(0x19_5F25) as u32;
+    let hit = match kind {
+        0..=3 => m.r8(0x18_320A_u32.wrapping_add(m.r32(0x19_5B38))) as u32 == kind,
+        4 => a == 0 || b == 0,
+        5 => a == 8 || b == 8 || a == 0x18 || b == 0x18,
+        6 => a == 0x10 || b == 0x10,
+        7..=10 => {
+            let group = kind - 7;
+            let mut found = false;
+            let mut i: i32 = 0;
+            while i < m.r32(0x19_5B14) as i32 {
+                let o = m.r32(0x19_0504_u32.wrapping_add(4 * i as u32));
+                let pl = m.r32(PLAYER_OBJECT);
+                let (px, pz, ox, oz) = (m.r32(pl + 7), m.r32(pl + 0xF), m.r32(o + 7), m.r32(o + 0xF));
+                if distance(m, px, pz, ox, oz) < 0x400
+                    && m.r8(0x18_4FD7_u32.wrapping_add(m.r8(o + 0x47 + 0x43) as u32)) as u32 == group
+                {
+                    found = true;
+                    break;
+                }
+                i += 1;
+            }
+            found
+        }
+        _ => false,
+    };
+    if hit { 0x4B } else { 0 }
 }
 
 /// 65BBA: set up the special disease `kind` in the record at `rec`.

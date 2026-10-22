@@ -14,8 +14,19 @@ const CLS: u32 = 0x32_0000;
 const SPB: u32 = 0x33_0000;
 const MC: (usize, usize) = (0x18_8A40, 0x90);
 
+/// The calls made, and becoming a vampire's scripted answers: the
+/// location's word, the world flag, the clan (0: no faction).
 #[derive(Default)]
-struct Rec(Vec<String>);
+struct Rec(Vec<String>, u32, u32, u32);
+
+const LOC: u32 = 0x34_0000;
+const CLANBUF: u32 = 0x34_1000;
+const OTHER: u32 = 0x37_0000;
+const ITEMS: u32 = 0x35_0000;
+const CRE: u32 = 0x36_0000;
+const PO2: u32 = 0x36_8000;
+/// gen_diseaseday.PLANTS: spells planted at spellbook slots 40h..
+const PLANTS: [u8; 15] = [4, 0x5A, 0x5B, 0x55, 0x14, 0x21, 0x40, 0x17, 6, 0xA, 0x32, 0x11, 0xB, 0xC, 0xD];
 
 impl TickHooks for Rec {
     fn damage(&mut self, _: &mut Machine, obj: u32, amount: u32) {
@@ -33,9 +44,129 @@ impl CurseHooks for Rec {
     fn redraw(&mut self, _: &mut Machine) {
         self.0.push("R".into());
     }
-    fn become_vampire(&mut self, _: &mut Machine) {
-        self.0.push("V".into());
+    fn message(&mut self, _: &mut Machine, id: u32, flag: u32) {
+        self.0.push(format!("G {id:x} {flag:x}"));
     }
+    fn pass_time(&mut self, _: &mut Machine, minutes: u32) {
+        self.0.push(format!("T {minutes:x}"));
+    }
+    fn load_location(&mut self, m: &mut Machine, index: u32) -> u32 {
+        self.0.push(format!("L {index:x}"));
+        m.w16(LOC + 0x1B, self.1 as u16);
+        self.1
+    }
+    fn place(&mut self, _: &mut Machine, region: u32, kind: u32, word: u32, zero: u32) {
+        self.0.push(format!("P {region:x} {kind:x} {word:x} {zero:x}"));
+    }
+    fn place_flag(&mut self, _: &mut Machine, obj: u32, n: u32, zero: u32) -> u32 {
+        self.0.push(format!("Q {obj:x} {n:x} {zero:x} {:x}", self.2));
+        self.2
+    }
+    fn clear_place_flag(&mut self, _: &mut Machine, obj: u32, n: u32) {
+        self.0.push(format!("C {obj:x} {n:x}"));
+    }
+    fn free_location(&mut self, _: &mut Machine) {
+        self.0.push("X".into());
+    }
+    fn region_faction(&mut self, m: &mut Machine, region: u32, kind: u32) -> u32 {
+        self.0.push(format!("K {region:x} {kind:x}"));
+        if self.3 != 0 {
+            m.w16(CLANBUF + 0x23, self.3 as u16);
+            CLANBUF
+        } else {
+            0
+        }
+    }
+    fn equipment_off(&mut self, _: &mut Machine) {
+        self.0.push("E".into());
+    }
+    fn equipment_on(&mut self, _: &mut Machine) {
+        self.0.push("O".into());
+    }
+    fn give_item(&mut self, _: &mut Machine, item: u32) {
+        self.0.push(format!("I {item:x}"));
+    }
+}
+
+/// The wear cases' hooks: only the item breaking is reached.
+#[derive(Default)]
+struct Wear(Vec<String>);
+
+impl daggerfall::inventory::InvHooks for Wear {
+    fn break_item(&mut self, _: &mut Machine, item: u32) {
+        self.0.push(format!("B {item:x}"));
+    }
+    fn message(&mut self, _: &mut Machine, _: u32, _: u32) {
+        unreachable!()
+    }
+    fn equipped(&mut self, _: &mut Machine, _: u32) {
+        unreachable!()
+    }
+    fn remove_effect(&mut self, _: &mut Machine, _: u32) {
+        unreachable!()
+    }
+    fn new_object(&mut self, _: &mut Machine, _: u32, _: u32) -> u32 {
+        unreachable!()
+    }
+    fn start_spell(&mut self, _: &mut Machine, _: u32) {
+        unreachable!()
+    }
+}
+
+fn wear_case(m: &mut Machine, p: &[&str]) {
+    let h: Vec<&str> = p[0].split(' ').collect();
+    let n: u64 = h[1].parse().unwrap();
+    let (arg, amount) = (hex(h[2]), hex(h[3]));
+    let mut pb = fill(n * 32, 0x240);
+    pb[0x16F..0x16F + 4 * 0x1B].fill(0);
+    let items: Vec<Vec<u32>> =
+        if p[1] == "-" { vec![] } else { p[1].split(' ').map(|s| s.split(':').map(hex).collect()).collect() };
+    for (i, it) in items.iter().enumerate() {
+        let o = ITEMS + 0x100 * i as u32;
+        let mut b = fill(n * 32 + 1 + i as u64, 0x100);
+        b[0x47 + 0x43..0x47 + 0x45].copy_from_slice(&(it[1] as u16).to_le_bytes());
+        b[0x47 + 0x45..0x47 + 0x47].copy_from_slice(&(it[2] as u16).to_le_bytes());
+        b[0x47 + 0x2C..0x47 + 0x2E].copy_from_slice(&(it[3] as u16).to_le_bytes());
+        put(m, o, &b);
+        let s = 0x16F + 4 * it[0] as usize;
+        pb[s..s + 4].copy_from_slice(&o.to_le_bytes());
+    }
+    put(m, PB, &pb);
+    m.w32(PLAYER, PB);
+    let mut w = Wear::default();
+    let has = wears_enchantment(m, arg);
+    wear_enchanted(m, &mut w, arg, amount);
+    let calls = if w.0.is_empty() { "-".to_string() } else { w.0.join(" ; ") };
+    assert_eq!(format!("{has:x} {calls}"), p[2], "{}", p.join(" | "));
+    assert_eq!(digest(m, ITEMS, 0x600), p[3], "{}", p.join(" | "));
+}
+
+fn cond_case(m: &mut Machine, p: &[&str]) {
+    let h: Vec<u32> = p[0].split(' ').skip(2).map(hex).collect();
+    let n: u64 = p[0].split(' ').nth(1).unwrap().parse().unwrap();
+    let (kind, month, a, b) = (h[0], h[1], h[2], h[3]);
+    m.w32(0x19_5B38, month);
+    m.w8(0x19_5F24, a as u8);
+    m.w8(0x19_5F25, b as u8);
+    let cres: Vec<u32> = if p[1] == "-" { vec![] } else { p[1].split(' ').map(hex).collect() };
+    let mut dist: Vec<u32> = if p[2] == "-" { vec![] } else { p[2].split(' ').map(hex).collect() };
+    dist.reverse();
+    m.w32(0x19_5B14, cres.len() as u32);
+    put(m, PO2, &fill(n * 32 + 20, 0x100));
+    m.w32(PLAYER_OBJECT, PO2);
+    for (i, &c) in cres.iter().enumerate() {
+        let o = CRE + 0x100 * i as u32;
+        put(m, o, &fill(n * 32 + 21 + i as u64, 0x100));
+        m.w8(o + 0x47 + 0x43, c as u8);
+        m.w32(0x19_0504 + 4 * i as u32, o);
+    }
+    let mut calls = Vec::new();
+    let got = condition(m, kind, &mut |_, px, pz, ox, oz| {
+        calls.push(format!("Z {px:x} {pz:x} {ox:x} {oz:x}"));
+        dist.pop().unwrap_or(0) as i32
+    });
+    let calls = if calls.is_empty() { "-".to_string() } else { calls.join(" ; ") };
+    assert_eq!(format!("{got:x} {calls}"), p[3], "{}", p.join(" | "));
 }
 
 fn put(m: &mut Machine, at: u32, b: &[u8]) {
@@ -203,7 +334,18 @@ fn curse(m: &mut Machine, p: &[&str]) -> bool {
     let k = o[5] as usize;
     spb[k * 0x59 + 0x2F] = 1;
     spb[k * 0x59 + 0x49] = 0x5C;
+    for (j, &sid) in PLANTS.iter().enumerate() {
+        spb[(0x40 + j) * 0x59 + 0x2F] = 1;
+        spb[(0x40 + j) * 0x59 + 0x49] = sid;
+    }
+    for j in 0..0x80 {
+        spb[j * 0x59 + 0x50] = 0;
+    }
     put(m, SPB, &spb);
+    m.w32(0x19_6A30, o[7]);
+    m.w8(0x19_6268, o[8] as u8);
+    m.w8(0x19_6294, (n % 3) as u8);
+    put(m, OTHER, &fill(n * 8 + 7, 0x60));
     m.w32(0x19_5BF4, o[4]);
     m.mem[MC.0..MC.0 + MC.1].fill(0);
     let mut book = 0;
@@ -238,7 +380,10 @@ fn curse(m: &mut Machine, p: &[&str]) -> bool {
         }
     }
     m.w32(SEED, hex(h[2]));
-    let mut r = Rec::default();
+    let mut r = Rec(Vec::new(), o[9], o[10], o[11]);
+    if std::env::var_os("DD_DEBUG").is_some() {
+        eprintln!("{}", p[0]);
+    }
     let mut ok = Some(());
     if op == "were" || op == "werecure" {
         ok = ok.and_then(|_| become_werebeast(m, arg));
@@ -246,11 +391,29 @@ fn curse(m: &mut Machine, p: &[&str]) -> bool {
     if op == "curew" || op == "werecure" {
         ok = ok.and_then(|_| cure_werebeast(m, &mut r));
     }
-    if op == "curev" {
-        ok = cure_vampire(m, &mut r);
+    if op == "vampcure" {
+        ok = become_vampire(m, &mut r);
+    }
+    if op == "curev" || op == "vampcure" {
+        ok = ok.and_then(|_| cure_vampire(m, &mut r));
     }
     if op == "hold" {
         ok = curse_takes_hold(m, &mut r);
+    }
+    if op == "vamp" {
+        ok = become_vampire(m, &mut r);
+    }
+    if op == "skoff" {
+        skill_bonuses_off(m, &mut r);
+    }
+    if op == "skon" {
+        skill_bonuses_on(m, &mut r);
+    }
+    if op == "cured" {
+        ok = cure_diseases(m, &mut r, po, blk);
+    }
+    if op == "curedo" {
+        ok = cure_diseases(m, &mut r, po, OTHER);
     }
     if p[4] == "fault" {
         assert_eq!(ok, None, "{}", p.join(" | "));
@@ -265,11 +428,14 @@ fn curse(m: &mut Machine, p: &[&str]) -> bool {
     object::delete_tree(m, po).unwrap();
     let top = m.dpmi_top;
     let got = format!(
-        "{block} {} {} {:08x} {top:x} {:x}",
+        "{block} {} {} {:08x} {top:x} {:x} {} {:x} {:x}",
         digest(m, CLS, 0x60),
         digest(m, MC.0 as u32, MC.1),
         fnv(&m.mem[0x100_0000..top as usize]),
-        m.r8(0x19_40D8)
+        m.r8(0x19_40D8),
+        digest(m, OTHER, 0x60),
+        m.r8(0x19_6294),
+        m.r32(SEED)
     );
     assert_eq!(got, p[6], "{}", p.join(" | "));
     true
@@ -298,6 +464,8 @@ fn matches_original() {
         match &line[..4] {
             "tick" => tick(&mut m, &p),
             "tree" => tree(&mut m, &p),
+            "wear" => wear_case(&mut m, &p),
+            "cond" => cond_case(&mut m, &p),
             _ => {
                 if !curse(&mut s, &p) {
                     s = session(&img);
@@ -306,5 +474,5 @@ fn matches_original() {
         }
         cases += 1;
     }
-    assert_eq!(cases, 5300);
+    assert_eq!(cases, 7800);
 }

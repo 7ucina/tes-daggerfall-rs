@@ -5,9 +5,13 @@
 - tree: the werebeast check 67270 and the resistance tally 679BB/67875
   over a hand-built object tree (plain memory, links written here);
 - curse: becoming a werebeast 66D3C, the cures 67309/6691F and a curse
-  taking hold 676A4, on a booted object session (8D8CC); the player and
-  its children are made with the real 8DCE3; redraw 58E15 and becoming a
-  vampire 66352 stubbed. After a fault the session starts afresh.
+  taking hold 676A4, becoming a vampire 66352 (with 66853 and 8AF3E), the
+  skill bonuses off/on 66B7A/66C5B and curing diseases 8AF3E, on a booted
+  object session (8D8CC); the player and its children are made with the
+  real 8DCE3; the presentation and relocation callees stubbed with
+  scripted answers (in the line). After a fault the session starts afresh.
+- wear: 67C04/67CA4 (an equipped item with enchantment 1Ah) and cond:
+  67A47 (C7FD9's distances scripted), on plain memory.
 
 Every case's memory is rebuilt by the test from the line (fill seeds and
 the overrides written there)."""
@@ -24,9 +28,39 @@ from fill import fill, fnv  # noqa: E402
 REC, PB, VOBJ = 0x300000, 0x301000, 0x302000
 TREE = 0x310000
 CLS, SPB = 0x320000, 0x330000
+OTHER = 0x370000  # a block that is not the player's (8AF3E's other case)
 MC = (0x188a40, 0x90)
 r = random.Random(int(sys.argv[3]) if len(sys.argv) > 3 else 1)
 COUNT = int(sys.argv[4]) if len(sys.argv) > 4 else 1
+
+
+# becoming a vampire's callees answer from here, set per case
+LOC, CLANBUF = 0x340000, 0x341000
+ANS = {'word': 0, 'flag': 0, 'clan': 0, 'dist': []}
+# the spells becoming a vampire copies, planted in the spellbook at
+# fixed slots 40h.. (the test plants the same)
+PLANTS = [4, 0x5a, 0x5b, 0x55, 0x14, 0x21, 0x40, 0x17, 6, 0xa, 0x32, 0x11, 0xb, 0xc, 0xd]
+
+
+def load_location(m, calls):
+    calls.append('L %x' % m.reg('ebx'))
+    m.w32(m.reg('eax') + 0xc, LOC)
+    m.w16(LOC + 0x1b, ANS['word'])
+
+
+def region_faction(m, calls):
+    calls.append('K %x %x' % (m.reg('eax'), m.reg('edx')))
+    if ANS['clan']:
+        m.w16(CLANBUF + 0x23, ANS['clan'])
+        m.set_reg('eax', CLANBUF)
+    else:
+        m.set_reg('eax', 0)
+
+
+def distance(m, calls):
+    v = ANS['dist'].pop(0) if ANS['dist'] else 0
+    calls.append('Z %x %x %x %x' % (m.reg('eax'), m.reg('edx'), m.reg('ebx'), m.reg('ecx')))
+    m.set_reg('eax', v)
 
 
 def stubs(e, calls):
@@ -34,7 +68,19 @@ def stubs(e, calls):
     e.record(0x7242f, 'F', calls, regs=('eax',))
     e.record(0x7cba1, 'M', calls, regs=('eax',))
     e.record(0x58e15, 'R', calls, regs=())
-    e.record(0x66352, 'V', calls, regs=())
+    e.record(0x3f09f, 'G', calls, regs=('eax', 'edx'))
+    e.record(0x4ab2f, 'T', calls, regs=('eax',))
+    e.stub(0x1e34d, lambda m: load_location(m, calls))
+    e.record(0x876ad, 'P', calls, regs=('eax', 'edx', 'ebx', 'ecx'))
+    e.record(0x9a0a0, 'Q', calls, regs=('eax', 'edx', 'ebx'), ret=lambda: ANS['flag'])
+    e.record(0x9a6d0, 'C', calls, regs=('eax', 'edx'))
+    e.record(0x86397, 'X', calls, regs=())
+    e.stub(0x191da, lambda m: region_faction(m, calls))
+    e.record(0x94e25, 'E', calls, regs=())
+    e.record(0x94f31, 'O', calls, regs=())
+    e.record(0x97101, 'I', calls, regs=('eax',))
+    e.record(0x96f95, 'B', calls, regs=('eax',))
+    e.stub(0xc7fd9, lambda m: distance(m, calls))
 
 
 def sp_edge(r):
@@ -139,6 +185,69 @@ for n in range(1500 * COUNT):
                     for p, k, nb, ps in objs)
     print('tree %d %x | %s | %x %x %x' % (n, element, spec, were, res, e.u32(0x195b84)))
 
+# --- wear: 67C04 / 67CA4 ------------------------------------------------
+# items ITEMS + 100h*i in equipment slots of the player block PB; each
+# line spells out 'slot:type:arg:condition' per item (first enchantment)
+ITEMS = 0x350000
+for n in range(1000 * COUNT):
+    pb = fill(n * 32, 0x240)
+    pb[0x16f:0x16f + 4 * 0x1b] = bytes(4 * 0x1b)
+    arg = r.choice([0, 1, 2, 3, r.randrange(0x10), 0xffff])
+    items = []
+    for i in range(r.randrange(0, 6)):
+        slot = r.randrange(0x1b)
+        ty = r.choice([0x1a, 0x1a, 0x1a, 0xffff, r.randrange(0x30)])
+        a = r.choice([arg, arg, r.randrange(0x10), 0xffff])
+        cond = r.choice([0, 1, 5, 100, r.randrange(0x10000)])
+        items.append((slot, ty, a, cond))
+    for i, (slot, ty, a, cond) in enumerate(items):
+        o = ITEMS + 0x100 * i
+        b = fill(n * 32 + 1 + i, 0x100)
+        b[0x47 + 0x43:0x47 + 0x47] = ty.to_bytes(2, 'little') + a.to_bytes(2, 'little')
+        b[0x47 + 0x2c:0x47 + 0x2e] = cond.to_bytes(2, 'little')
+        e.write(o, b)
+        pb[0x16f + 4 * slot:0x173 + 4 * slot] = o.to_bytes(4, 'little')
+    e.write(PB, pb)
+    e.w32(0x195be0, PB)
+    amount = r.choice([0, 1, 5, 99, 100, r.randrange(0x10000), 0xffffffff])
+    calls.clear()
+    has = e.call(0x67c04, eax=arg)
+    e.call(0x67ca4, eax=arg, edx=amount)
+    spec = ' '.join('%x:%x:%x:%x' % it for it in items) or '-'
+    print('wear %d %x %x | %s | %x %s | %08x' % (n, arg, amount, spec, has, ' ; '.join(calls) or '-',
+                                                 fnv(e.read(ITEMS, 0x600))))
+
+# --- cond: 67A47 --------------------------------------------------------
+# creatures CRE + 100h*i listed at 190504, the player object PO2
+CRE, PO2 = 0x360000, 0x368000
+for n in range(1500 * COUNT):
+    kind = r.choice(list(range(12)) + [0xffffffff, r.randrange(0x20)])
+    month = r.choice(list(range(12)) + [r.randrange(0x100)])
+    a = r.choice([0, 8, 0x10, 0x18, r.randrange(22)])
+    b = r.choice([0, 8, 0x10, r.randrange(16)])
+    count = r.choice([0, 1, 3, 5, r.randrange(8)])
+    e.w32(0x195b38, month)
+    e.w8(0x195f24, a)
+    e.w8(0x195f25, b)
+    e.w32(0x195b14, count)
+    e.write(PO2, fill(n * 32 + 20, 0x100))
+    e.w32(0x195aa0, PO2)
+    cres = []
+    for i in range(count):
+        o = CRE + 0x100 * i
+        e.write(o, fill(n * 32 + 21 + i, 0x100))
+        career = r.choice([r.randrange(0x30), r.randrange(256)])
+        e.w8(o + 0x47 + 0x43, career)
+        e.w32(0x190504 + 4 * i, o)
+        cres.append(career)
+    dist = [r.choice([0, 0x3ff, 0x400, 0x401, 0x7fffffff, 0xffffffff, r.randrange(0x800)]) for _ in range(count)]
+    ANS['dist'] = list(dist)
+    calls.clear()
+    got = e.call(0x67a47, eax=kind)
+    print('cond %d %x %x %x %x | %s | %s | %x %s' % (
+        n, kind, month, a, b, ' '.join('%x' % c for c in cres) or '-',
+        ' '.join('%x' % d for d in dist) or '-', got, ' ; '.join(calls) or '-'))
+
 # --- curse --------------------------------------------------------------
 # child kinds: 'd' disease (number), 'c' saved class (1Ch), 'b' the
 # spellbook item (kind 2, 1Bh/0) with spells 's' under it, 'a'/'z'
@@ -186,7 +295,27 @@ for n in range(800 * COUNT):
     k = r.randrange(0, 40)
     spb[k * 0x59 + 0x2f] = 1
     spb[k * 0x59 + 0x49] = 0x5c
+    for j, sid in enumerate(PLANTS):
+        spb[(0x40 + j) * 0x59 + 0x2f] = 1
+        spb[(0x40 + j) * 0x59 + 0x49] = sid
+    # names end inside their record, as the game's do: 66853 marks '$'
+    # one past the name's NUL, and a name running to the record's end
+    # would put the mark past the spell object's block onto the pool
+    for j in range(0x80):
+        spb[j * 0x59 + 0x50] = 0
     e.write(SPB, spb)
+    # becoming a vampire: locations, region, the location's word, the
+    # world flag's answer, the clan (0: no faction)
+    locs = r.choice([0, 0, 1, 5, 0xfffffffd])
+    region = r.randrange(0, 0x3e)
+    ANS['word'] = r.randrange(0x10000)
+    ANS['flag'] = r.choice([0, 1])
+    ANS['clan'] = r.choice([0] + list(range(0x96, 0x9f)) + [0x95, 0x9f, r.randrange(0x10000)])
+    e.w32(0x196a30, locs)
+    e.w8(0x196268, region)
+    e.w8(0x196294, n % 3)  # the flag 66352 saves around the time passing
+    other = fill(n * 8 + 7, 0x60)
+    e.write(OTHER, other)
     e.w32(0x195bf4, clock)
     e.write(MC[0], bytes(MC[1]))
     kids = []
@@ -200,14 +329,25 @@ for n in range(800 * COUNT):
             kids.append(c)
     if state == 8 and r.random() < 0.8:  # a vampire as the game makes one
         kids += ['c', 'd64', 'b'] + ['s10.%d.1' % r.randrange(20)]
-    op = r.choice(['were', 'were', 'curew', 'curev', 'curev', 'hold', 'werecure'])
+    op = r.choice(['were', 'were', 'curew', 'curev', 'curev', 'hold', 'werecure',
+                   'vamp', 'vamp', 'vamp', 'vampcure', 'skoff', 'skon', 'cured', 'curedo'])
+    if op in ('vamp', 'vampcure', 'hold') and r.random() < 0.6:
+        state = r.choice([0, 3, 7])  # mostly a player who can turn
+        e.w8(blk + 0x43, state)
+    if op == 'hold' and r.random() < 0.5:
+        pending = 0  # a pending vampirism
+        e.w16(blk + 0x6c, 0)
+        due = r.choice([100, 5000])
+        clock = due + 1
+        e.w32(blk + 0x1f3, due)
+        e.w32(0x195bf4, clock)
     # the cures read the saved class and disease records into locals they
     # never clear: without them the original uses stale stack (not
     # reproducible), so the cases keep to trees the game builds
     were = any(c in ('d65', 'd66') for c in kids)
     if op in ('curew', 'werecure') and were and 'c' not in kids:
         kids.append('c')
-    if op == 'curev' and state == 8:
+    if op in ('curev', 'vampcure') and state == 8:
         if 'c' not in kids:
             kids.append('c')
         if 'd64' not in kids and ('b' in kids or not any(c[0] == 'd' for c in kids)):
@@ -242,18 +382,31 @@ for n in range(800 * COUNT):
     seed = r.getrandbits(32)
     e.w32(emu.RAND_SEED, seed)
     calls.clear()
-    head = 'curse %d %x %s %x | %x %x %x %x %x %x %x | %s | %s' % (
+    head = 'curse %d %x %s %x | %x %x %x %x %x %x %x %x %x %x %x %x | %s | %s' % (
         n, seed, op, arg, level, state, due, pending, clock, k, world,
+        locs, region, ANS['word'], ANS['flag'], ANS['clan'],
         ' '.join('%x' % v for v in vals + maxes), ' '.join(kids) or '-')
     try:
         if op in ('were', 'werecure'):
             e.call(0x66d3c, eax=arg)
         if op in ('curew', 'werecure'):
             e.call(0x67309)
-        if op == 'curev':
+        if op in ('curev', 'vampcure'):
+            if op == 'vampcure':
+                e.call(0x66352)
             e.call(0x6691f)
         if op == 'hold':
             e.call(0x676a4)
+        if op == 'vamp':
+            e.call(0x66352)
+        if op == 'skoff':
+            e.call(0x66b7a)
+        if op == 'skon':
+            e.call(0x66c5b)
+        if op == 'cured':
+            e.call(0x8af3e, eax=po, edx=blk)
+        if op == 'curedo':
+            e.call(0x8af3e, eax=po, edx=OTHER)
     except (emu.Fault, emu.Hang):
         print(head + ' | fault')
         e, d = session()
@@ -263,6 +416,7 @@ for n in range(800 * COUNT):
     block = fnv(e.read(blk, 0x300))
     e.call(0x8da91, eax=po)
     top = d.arena
-    print(head + ' | %s | %s | %08x %08x %08x %08x %x %x' % (
+    print(head + ' | %s | %s | %08x %08x %08x %08x %x %x %08x %x %x' % (
         ' ; '.join(calls) or '-', shape, block, fnv(e.read(CLS, 0x60)), fnv(e.read(*MC)),
-        fnv(e.read(0x1000000, top - 0x1000000)), top, e.u8(0x1940d8)))
+        fnv(e.read(0x1000000, top - 0x1000000)), top, e.u8(0x1940d8), fnv(e.read(OTHER, 0x60)),
+        e.u8(0x196294), e.u32(emu.RAND_SEED)))
