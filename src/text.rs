@@ -24,7 +24,9 @@
 //! checked on a booted session with the disk tables (gen_textnames.py).
 //! Region-faction codes (rt, t, tgm, lt1, lt2, rn) go through politics.rs's
 //! 191DA. Still unported: %kg (the carried weight, 4A3EC's object walk), %n with a
-//! text record (4A6B5), %pqp (7DF35), the quest lists q1..q12b (4A044),
+//! text record (4A6B5), %pqp (7DF35), the quest lists q1..q12b (4A044: a
+//! record of TEXT.RSC through 4A6B5, whose loader 3D412 and formatter
+//! 3D9B1 - 1.6 KB of text.c reading the file - are a text-record round),
 //! and the codes through 494E1, 4A231, 4A56A, 4A0C0, 4AA47, 1664A, 801A4,
 //! C808D. Any other gives None, as does a handler returning a pointer below 1000
 //! (the original reports an error then).

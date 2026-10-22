@@ -61,8 +61,11 @@ impl InvHooks for Rec {
     fn message(&mut self, _: &mut Machine, id: u32, flag: u32) {
         self.0.push(format!("L {id:x} {flag:x}"));
     }
-    fn equipped(&mut self, _: &mut Machine, item: u32) {
-        self.0.push(format!("E 3 {item:x} 0"));
+    fn quest_call(&mut self, _: &mut Machine, addr: u32, args: &[u32]) -> u32 {
+        let tag = if addr == 0x3_EDF4 { "E" } else { "W" };
+        let args: Vec<String> = args.iter().map(|a| format!("{a:x}")).collect();
+        self.0.push(format!("{tag} {}", args.join(" ")));
+        0
     }
     // done by RealInv, never reached
     fn remove_effect(&mut self, _: &mut Machine, _: u32) {

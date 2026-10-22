@@ -64,8 +64,9 @@ pub trait ClickHooks {
     fn describe_item(&mut self, m: &mut Machine, block: u32);
     /// 74589: the same for a creature (block, its resistances).
     fn describe_creature(&mut self, m: &mut Machine, block: u32, resist: u32);
-    /// 4BBD8: a world event (3 = item taken).
-    fn event(&mut self, m: &mut Machine, kind: u32, obj: u32, arg: u32);
+    /// The item-taken event's (quests::trigger's) unported callees: its
+    /// quest messages 3F09F, 3EDF4 and 7DE23.
+    fn quest_call(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32;
     /// 97101: the item goes into the player's inventory.
     fn give(&mut self, m: &mut Machine, obj: u32);
     /// 922F6: open a container's or the world's item window.
@@ -162,12 +163,13 @@ pub fn pick_lock(m: &mut Machine, h: &mut impl ClickHooks, obj: u32) -> u32 {
 
 /// 75839: pick up `obj`: a container (its first child an item) opens its
 /// window; otherwise it is taken unless it alone weighs more than four
-/// times the carry limit, or would take the player over it.
-pub fn pick_up(m: &mut Machine, h: &mut impl ClickHooks, obj: u32) {
+/// times the carry limit, or would take the player over it. None where the
+/// event faults.
+pub fn pick_up(m: &mut Machine, h: &mut impl ClickHooks, obj: u32) -> Option<()> {
     let child = m.r32(obj + 0x3F);
     if child != 0 && m.r8(child) == 2 {
         h.open_window(m, obj, 0, 5);
-        return;
+        return Some(());
     }
     let w = carried_weight(m, obj) as i32;
     let player = m.r32(PLAYER_OBJ);
@@ -178,8 +180,19 @@ pub fn pick_up(m: &mut Machine, h: &mut impl ClickHooks, obj: u32) {
     } else if w.wrapping_add(carried) > limit {
         h.message(m, CARRY_TOO_MUCH);
     } else {
-        h.event(m, 3, obj, 0);
+        // 4BBD8(3, obj, 0): the item-taken event
+        crate::quests::trigger(m, &mut Quests(h), 3, obj, 0)?;
         h.give(m, obj);
+    }
+    Some(())
+}
+
+/// The item-taken event's callees through ClickHooks.
+struct Quests<'a, H>(&'a mut H);
+
+impl<H: ClickHooks> crate::qcom::QcomHooks for Quests<'_, H> {
+    fn call(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32 {
+        self.0.quest_call(m, addr, args)
     }
 }
 
@@ -206,8 +219,8 @@ fn distance(m: &Machine) -> i32 {
 }
 
 /// 75E08: click on an item lying about: describe (mode 1), else take it
-/// within reach (modes 0, 2, 3).
-pub fn click_item(m: &mut Machine, h: &mut impl ClickHooks, obj: u32) {
+/// within reach (modes 0, 2, 3). None where taking it faults.
+pub fn click_item(m: &mut Machine, h: &mut impl ClickHooks, obj: u32) -> Option<()> {
     match mode(m) {
         1 => h.describe_item(m, obj + 0x47),
         0 | 2 | 3 => {
@@ -215,11 +228,12 @@ pub fn click_item(m: &mut Machine, h: &mut impl ClickHooks, obj: u32) {
                 let text = m.r32(TOO_FAR);
                 h.far(m, text);
             } else {
-                pick_up(m, h, obj);
+                return pick_up(m, h, obj);
             }
         }
         _ => {}
     }
+    Some(())
 }
 
 /// 75EA2: click on an NPC: note its id in [195A84]; mode 1 says its name

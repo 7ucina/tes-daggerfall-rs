@@ -37,7 +37,8 @@ safe = [t for t in range(0xff) if kinds[t] in (4, 5)]
 calls = []
 e.record(0x96f95, 'B', calls, regs=('eax',))
 e.record(0x3f09f, 'M', calls, regs=('eax', 'edx'))
-e.record(0x4bbd8, 'Q', calls, regs=('eax', 'edx', 'ebx'))
+e.record(0x3edf4, 'P', calls, regs=('eax', 'edx', 'ebx'))
+e.record(0x7de23, 'T', calls, regs=('eax',))
 e.record(0x8a4e4, 'X', calls, regs=('eax',))
 e.record(0x8dce3, 'N', calls, regs=('eax', 'edx', 'ebx'), ret=lambda: NEWOBJ)
 e.record(0x5afd5, 'S', calls, regs=('eax',))

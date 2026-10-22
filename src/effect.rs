@@ -505,8 +505,8 @@ impl<H: InvHooks + EffectHooks> InvHooks for RealInv<'_, H> {
     fn message(&mut self, m: &mut Machine, id: u32, flag: u32) {
         InvHooks::message(self.h, m, id, flag);
     }
-    fn equipped(&mut self, m: &mut Machine, item: u32) {
-        self.h.equipped(m, item);
+    fn quest_call(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32 {
+        self.h.quest_call(m, addr, args)
     }
     fn remove_effect(&mut self, m: &mut Machine, effect: u32) {
         if end_effect(m, effect).is_none() {

@@ -15,6 +15,7 @@
 
 use crate::cstring::memcpy_at;
 use crate::machine::{MEM_TOP, Machine};
+use crate::qcom::QcomHooks;
 use crate::random::range;
 use crate::spell::{has_effect, spell_cost};
 
@@ -40,8 +41,10 @@ pub trait InvHooks {
     fn break_item(&mut self, m: &mut Machine, item: u32) -> Option<()>;
     /// 3F09F: a message by number.
     fn message(&mut self, m: &mut Machine, id: u32, flag: u32);
-    /// 4BBD8(3, item, 0): an item was equipped.
-    fn equipped(&mut self, m: &mut Machine, item: u32);
+    /// The equipped event's (quests::trigger's) unported callees other
+    /// than 3F09F (which goes to `message`): 3EDF4 and 7DE23, its other
+    /// quest messages.
+    fn quest_call(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32;
     /// 8A4E4: end a spell effect.
     fn remove_effect(&mut self, m: &mut Machine, effect: u32);
     /// 8DCE3(parent, 0, size): a new child object.
@@ -244,6 +247,19 @@ pub fn equip_effects(m: &mut Machine, h: &mut impl InvHooks, item: u32, slot: u3
     Some(())
 }
 
+/// The equipped event's callees through InvHooks.
+struct Quests<'a, H>(&'a mut H);
+
+impl<H: InvHooks> QcomHooks for Quests<'_, H> {
+    fn call(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32 {
+        if addr == 0x3_F09F {
+            self.0.message(m, args[0], args[1]);
+            return 0;
+        }
+        self.0.quest_call(m, addr, args)
+    }
+}
+
 /// 96847: put `item` into slot `n`, taking off what was there first.
 pub fn equip_slot(m: &mut Machine, h: &mut impl InvHooks, item: u32, n: u32) -> Option<()> {
     let old = slot(m, n);
@@ -251,7 +267,8 @@ pub fn equip_slot(m: &mut Machine, h: &mut impl InvHooks, item: u32, n: u32) -> 
         unequip_effects(m, h, old, n);
     }
     set_slot(m, n, item);
-    h.equipped(m, item);
+    // 4BBD8(3, item, 0): the equipped event
+    crate::quests::trigger(m, &mut Quests(h), 3, item, 0)?;
     equip_effects(m, h, item, n)
 }
 

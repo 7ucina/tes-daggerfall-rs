@@ -65,8 +65,9 @@ impl ClickHooks for Rec {
     fn describe_creature(&mut self, _: &mut Machine, b: u32, r: u32) {
         self.log("C", &[b, r]);
     }
-    fn event(&mut self, _: &mut Machine, k: u32, o: u32, a: u32) {
-        self.log("E", &[k, o, a]);
+    fn quest_call(&mut self, _: &mut Machine, addr: u32, args: &[u32]) -> u32 {
+        self.log(&format!("E{addr:x}"), args);
+        0
     }
     fn give(&mut self, _: &mut Machine, o: u32) {
         self.log("G", &[o]);
@@ -175,12 +176,12 @@ fn matches_original() {
         let res: Option<u32> = match op {
             "lock" => Some(pick_lock(&mut m, &mut r, OBJ)),
             "pickup" => {
-                pick_up(&mut m, &mut r, OBJ);
+                pick_up(&mut m, &mut r, OBJ).unwrap();
                 None
             }
             "treasure" => Some(treasure_count(&mut m, OBJ)),
             "item" => {
-                click_item(&mut m, &mut r, OBJ);
+                click_item(&mut m, &mut r, OBJ).unwrap();
                 None
             }
             "npc" => {

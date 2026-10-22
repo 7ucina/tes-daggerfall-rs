@@ -45,7 +45,9 @@ for addr, tag, regs, ret in [
         (0x7cba1, 'M', ('eax',), None), (0x7cb4f, 'F', ('eax',), None), (0x3ec2a, 'N', ('eax', 'edx'), None),
         (0x64589, 'L', ('eax', 'edx'), None), (0x69938, 'S', ('eax', 'edx', 'ebx'), None),
         (0x744fd, 'I', ('eax',), None), (0x74589, 'C', ('eax', 'edx'), None),
-        (0x4bbd8, 'E', ('eax', 'edx', 'ebx'), None), (0x97101, 'G', ('eax',), None),
+        # the item-taken event 4BBD8 runs; its quest messages are logged
+        (0x3f09f, 'E3f09f', ('eax', 'edx'), None), (0x3edf4, 'E3edf4', ('eax', 'edx', 'ebx'), None),
+        (0x7de23, 'E7de23', ('eax',), None), (0x97101, 'G', ('eax',), None),
         (0x922f6, 'W', ('eax', 'edx', 'ebx'), None), (0x59973, 'D', ('eax',), ans('npc')),
         (0x751db, 'T', ('eax',), None), (0x8b48b, 'P', ('eax',), ans('name')),
         (0x5abe6, 'K', ('eax', 'edx', 'ebx'), None), (0x8da91, 'X', ('eax',), None),

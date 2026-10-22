@@ -91,7 +91,7 @@ impl daggerfall::inventory::InvHooks for Wear {
     fn message(&mut self, _: &mut Machine, _: u32, _: u32) {
         unreachable!()
     }
-    fn equipped(&mut self, _: &mut Machine, _: u32) {
+    fn quest_call(&mut self, _: &mut Machine, _: u32, _: &[u32]) -> u32 {
         unreachable!()
     }
     fn remove_effect(&mut self, _: &mut Machine, _: u32) {
