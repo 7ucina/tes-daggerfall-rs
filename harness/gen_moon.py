@@ -83,6 +83,8 @@ for n in range(count):
         it = ITEMS + 0x100 * i
         w(ops, PREC + 0x16F + 4 * r.randrange(0x1B), '<I', it)
         w(ops, it + 0x47 + 0x43, '<hh', r.choice([0x1A, 0x1A, -1, 5]), r.choice([3, 3, 2]))
+    if r.random() < 0.1:   # a slot past memory: only an enchantment test faults on it
+        w(ops, PREC + 0x16F + 4 * r.randrange(0x1B), '<I', 0x7FFFFF00)
     # the player's record
     clock = r.choice([r.getrandbits(32), r.randrange(0, 600000) * DAY + r.randrange(DAY),
                       r.randrange(0, 20000) * 32 * DAY + r.choice([0, 1, 28, 31]) * DAY + r.randrange(DAY)])

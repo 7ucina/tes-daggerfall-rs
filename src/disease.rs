@@ -1080,8 +1080,7 @@ pub fn moon(m: &mut Machine, h: &mut impl ScheduleHooks) -> Option<()> {
     let clock = m.r32(CLOCK);
     let day = (clock / 0x5A0) & 0x1F;
     let later = (clock.wrapping_add(0x1680) / 0x5A0) & 0x1F;
-    let (were, worn) = m.guard(|m| (is_werebeast(m), wears_enchantment(m, 3)))?;
-    if !were || worn != 0 {
+    if !m.guard(|m| is_werebeast(m))? || m.guard(|m| wears_enchantment(m, 3))? != 0 {
         return Some(());
     }
     let dream = m

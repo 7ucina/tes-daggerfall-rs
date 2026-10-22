@@ -8,6 +8,8 @@ use common::{FACTREE_BASE, FACTREE_MAX, FACTREE_SIZE, hex};
 const PLAYER_OBJ: u32 = 0x30_0000;
 const PLAYER_REC: u32 = 0x30_1000;
 const CRE: u32 = 0x30_2000;
+/// The player's first child when the case gives it one.
+const KID: u32 = CRE + 0x300;
 const SIZE: usize = 0x400;
 
 struct Rec {
@@ -50,7 +52,7 @@ fn matches_original() {
         m.w8(0x19_62A4, o[2] as u8);
         m.w8(0x19_62A5, o[3] as u8);
         m.w32(0x1A_A698, o[4]);
-        let cres = &o[19..];
+        let cres = &o[24..];
         m.w32(0x19_5B14, cres.len() as u32);
         for (i, &c) in cres.iter().enumerate() {
             m.w32(0x19_0504 + 4 * i as u32, c);
@@ -68,6 +70,21 @@ fn matches_original() {
         m.w8(0x19_40D9, o[15] as u8);
         m.w8(0x18_7CA8, o[16] as u8);
         m.w16(PLAYER_REC + 0x40, o[17] as u16);
+        match o[18] {
+            0 => m.w32(PLAYER_OBJ + 0x3F, 0),
+            1 => {
+                m.w32(PLAYER_OBJ + 0x3F, KID);
+                m.w8(KID, 0xB);
+                m.w32(KID + 0x37, 0);
+                m.w8(KID + 0x47, o[19] as u8);
+            }
+            _ => {}
+        }
+        m.w8(PLAYER_REC + 0x43, o[20] as u8);
+        if o[21] != 0 {
+            m.mem[PLAYER_REC as usize + 0x16F..PLAYER_REC as usize + 0x16F + 4 * 0x1B].fill(0);
+        }
+        m.w8(0x19_627F, o[22] as u8);
         common::faction_tree(&mut m, if p[4] == "-" { "" } else { p[4] });
         let mut h = Rec { log: Vec::new(), die: o[10] as i32 as i64, region: o[11] };
         let res = if head[0] == "pass" { pass_minutes(&mut m, &mut h, minutes) } else { real_time(&mut m, &mut h) };
