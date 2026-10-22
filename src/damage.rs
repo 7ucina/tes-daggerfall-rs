@@ -114,3 +114,466 @@ pub fn monster_hit(m: &mut Machine, h: &mut impl HitHooks, attacker: u32, target
         _ => {}
     }
 }
+
+// ---- 2E914 damage, 2ECBE death, 2E2CF/2FC03 strike effects ----------
+//
+// More entity fields (block = object + 47h):
+//   7C   word  health; 8D/8F spell points, maximum; 20 STR
+//   8B   byte  bit 40h: damage goes first to the absorbing pool at 219h
+//   1FA  byte  career (kinds from 2Bh are classes), 1FD the last-hit
+//               countdown (3Ch) / for the player the time of the last kill
+//   16F  27 equipment slots (item objects)
+// Objects: +0 kind (2 item, 13h soul-trap effect, 14h trapped soul, 2Ch
+// corpse), +7 position (12 bytes), +1B picture word, +24 word (99 = asleep).
+
+/// The player's object, the cheat flags (40h: invulnerable).
+pub const PLAYER_OBJ: u32 = 0x19_5AA0;
+const CHEATS: u32 = 0x19_5AE8;
+/// The world's root object.
+const WORLD: u32 = 0x19_5AC4;
+/// The player's weapon item object.
+const PLAYER_WEAPON: u32 = 0x19_5AA8;
+/// Where 2ECBE's locals that 2257C reads would be (stand-in for its stack).
+pub const DEATH_SCRATCH: u32 = 0x3E_9000;
+const KIND_GROUP: u32 = 0x18_4FD7;
+
+/// Routines outside damage.c the damage and death code calls.
+pub trait DamageHooks {
+    /// 40AFD: guards are about (nonzero).
+    fn guards_near(&mut self, m: &mut Machine) -> u32;
+    /// 40FC1: the player yields to the guards (`flag` 1) or goes down
+    /// before them (0).
+    fn surrender(&mut self, m: &mut Machine, flag: u32);
+    /// 191DA: the region's faction of `kind` (for the offence, 21597).
+    fn region_faction(&mut self, m: &mut Machine, region: u32, kind: u32) -> u32;
+    /// The faction event 21597 raises.
+    fn faction_event(&mut self, m: &mut Machine, faction: u32, delta: u32);
+    /// 3F09F: a message by number.
+    fn message_id(&mut self, m: &mut Machine, id: u32, flag: u32);
+    /// 2F490(obj, 0, 2): a creature's hurt effect.
+    fn hurt_effect(&mut self, m: &mut Machine, obj: u32);
+    /// 2F3FA: the player's hurt flash.
+    fn player_hurt(&mut self, m: &mut Machine, amount: i32);
+    /// 797E2(item, obj): a 1Ah/6 weapon changes what it strikes.
+    fn transform(&mut self, m: &mut Machine, item: u32, obj: u32);
+    /// 4BBD8(kind, obj, 0): a game event about `obj`.
+    fn event(&mut self, m: &mut Machine, kind: u32, obj: u32);
+    /// 69938: a sound at an object.
+    fn sound(&mut self, m: &mut Machine, id: u32, obj: u32, vol: u32);
+    /// 7CBA1: a message line (text pointer).
+    fn message(&mut self, m: &mut Machine, text: u32);
+    /// 2257C(obj, 0, place, 0): the corpse's loot pile; `place` holds the
+    /// position (12 bytes), 12 zero bytes and the dword 187B44h.
+    fn loot(&mut self, m: &mut Machine, obj: u32, place: u32);
+    /// 96F95: an item breaks (inventory::wear).
+    fn break_item(&mut self, m: &mut Machine, item: u32);
+    /// 67270: the player is infected (guild::count_toward).
+    fn infected(&mut self, m: &mut Machine) -> u32;
+    /// 5A9F8(spell, target): the player's weapon casts at the target.
+    fn strike_cast(&mut self, m: &mut Machine, spell: u32, target: u32);
+    /// 5AAE4(attacker, target, spell): a creature's weapon casts.
+    fn strike_effect(&mut self, m: &mut Machine, attacker: u32, target: u32, spell: u32);
+}
+
+/// Lets the ported inventory and guild rules call back into DamageHooks
+/// (they use only the methods forwarded here).
+struct Via<'a, H: DamageHooks>(&'a mut H);
+
+impl<H: DamageHooks> crate::inventory::InvHooks for Via<'_, H> {
+    fn break_item(&mut self, m: &mut Machine, item: u32) {
+        self.0.break_item(m, item)
+    }
+    fn message(&mut self, m: &mut Machine, id: u32, flag: u32) {
+        self.0.message_id(m, id, flag)
+    }
+    fn equipped(&mut self, _: &mut Machine, _: u32) {
+        unreachable!("wear does not equip")
+    }
+    fn remove_effect(&mut self, _: &mut Machine, _: u32) {
+        unreachable!("wear ends no effect")
+    }
+    fn new_object(&mut self, _: &mut Machine, _: u32, _: u32) -> u32 {
+        unreachable!("wear makes no object")
+    }
+    fn start_spell(&mut self, _: &mut Machine, _: u32) {
+        unreachable!("wear starts no spell")
+    }
+}
+
+impl<H: DamageHooks> crate::guild::GuildHooks for Via<'_, H> {
+    fn infected(&mut self, m: &mut Machine) -> u32 {
+        self.0.infected(m)
+    }
+}
+
+/// 60270 (inventory::wear).
+fn wear(m: &mut Machine, h: &mut impl DamageHooks, item: u32, amount: i32) {
+    crate::inventory::wear(m, &mut Via(h), item, amount as u32);
+}
+
+/// 21597 (crime.c's offence), its two faction calls through DamageHooks.
+fn offence(m: &mut Machine, h: &mut impl DamageHooks) {
+    let entry = 0x17_9EA8 + 4 * m.r8(0x19_627E) as u32;
+    let region = m.r8(0x19_6268) as u32;
+    let at = 0x18_F08C + 2 + 0x50 * region;
+    m.w16(at, m.r16(at).wrapping_sub(m.r16(entry)));
+    let f = h.region_faction(m, region, 0xF);
+    let delta = ((m.r32(entry) as i32) >> 1).wrapping_neg();
+    h.faction_event(m, f, delta as u32);
+}
+
+/// 7DDC9: the guards' challenge: court state set up, message `id`.
+fn challenge(m: &mut Machine, h: &mut impl DamageHooks, id: u32) {
+    m.w8(0x19_6271, 0);
+    m.w8(0x19_608F, 4);
+    m.w8(0x19_6090, 5);
+    m.w8(0x19_6091, 0);
+    m.w8(0x19_6033, 0x15);
+    m.w8(0x19_6034, 0x31);
+    m.w8(0x12_B508, 0x92);
+    h.message_id(m, id, 5);
+}
+
+/// 2FBCC: once, wake every sleeping creature (kind 12h, +24h = 99).
+pub fn wake_all(m: &mut Machine) {
+    if m.r8(0x19_70C4) != 0 {
+        return;
+    }
+    m.w8(0x19_70C4, 1);
+    let world = m.r32(WORLD);
+    crate::object::post_order(m, world, &mut |m, o| {
+        if m.r8(o) == 0x12 && m.r16(o + 0x24) as i16 == 99 {
+            m.w16(o + 0x24, 0);
+        }
+        0
+    });
+}
+
+/// 2E914: `obj` takes `amount` damage from `source` (an item object or
+/// 0); returns the damage dealt. The player: nothing with the cheat; the
+/// first blow while guards are about is an offence and their challenge;
+/// the absorbing pool takes it first. A 1Ah/1 source kills outright on a
+/// failed saving throw (wearing by health/8 + 1); a 1Ah/6 source
+/// transforms. None where the death it leads to faults.
+pub fn apply_damage(m: &mut Machine, h: &mut impl DamageHooks, obj: u32, amount: i32, source: u32) -> Option<i32> {
+    if obj == 0 {
+        return Some(0);
+    }
+    let player = m.r32(PLAYER_OBJ);
+    if obj == player && m.r8(CHEATS) & 0x40 != 0 {
+        return Some(0);
+    }
+    if m.r8(0x19_628D) == 0 && obj == player && h.guards_near(m) != 0 {
+        if m.r8(0x19_6274) == 0x15 {
+            return Some(0);
+        }
+        offence(m, h);
+        challenge(m, h, 0xF);
+        m.w8(0x19_628D, 1);
+        if m.r8(0x19_6271) == 1 {
+            h.surrender(m, 1);
+            return Some(0);
+        }
+    }
+    if m.r8(0x19_62B2) != 0 {
+        return Some(0);
+    }
+    if m.r16(obj + 0x24) as i16 == 99 {
+        wake_all(m);
+    }
+    let mut amount = amount;
+    if amount < 1 {
+        return Some(0);
+    }
+    let block = obj + 0x47;
+    if obj != player {
+        m.w32(block + 0x1FD, 0x3C);
+    } else {
+        if m.r8(block + 0x8B) & 0x40 != 0 {
+            let pool = m.r32(block + 0x219).wrapping_sub(amount as u32);
+            m.w32(block + 0x219, pool);
+            if pool > 0x2D_C6C0 {
+                amount = (pool as i32).wrapping_neg();
+                m.w32(block + 0x219, 0);
+            } else {
+                amount = 0;
+            }
+        }
+        if amount == 0 {
+            return Some(0);
+        }
+    }
+    if obj != player {
+        m.w8(obj + 0x88, m.r8(obj + 0x88) & 0x7F);
+        h.hurt_effect(m, obj);
+    } else {
+        h.player_hurt(m, amount);
+    }
+    if source != 0 {
+        let sb = source + 0x47;
+        let (ty, arg) = (m.r16(sb + 0x43) as i16, m.r16(sb + 0x45) as i16);
+        if ty == 0x1A && arg == 6 {
+            h.transform(m, source, obj);
+        } else if ty == 0x1A
+            && arg == 1
+            && crate::spell::saving_throw(m, 4, 2, block, block + 0x230, 0) != 100
+        {
+            die(m, h, obj)?;
+            let health = m.r16(block + 0x7C) as i16 as i32;
+            wear(m, h, source, health / 8 + 1);
+            h.event(m, 0x15, obj);
+            return Some(m.r16(block + 0x7C) as i16 as i32);
+        }
+    }
+    let health = m.r16(block + 0x7C).wrapping_sub(amount as u16);
+    m.w16(block + 0x7C, health);
+    if (health as i16) < 1 {
+        if h.guards_near(m) != 0 && obj == player {
+            h.surrender(m, 0);
+        } else {
+            die(m, h, obj)?;
+        }
+    } else if amount != 0 {
+        h.event(m, 0x15, obj);
+    }
+    m.w8(0x19_40D7, m.r8(0x19_40D7) | 8);
+    Some(amount)
+}
+
+/// 2ECBE: `obj` dies. The player: the death sound and the end countdown
+/// (195D7C = 1000) - the sound is always 102h, its test (race*3 + 2 +
+/// sex) never being 0. A creature: its children are moved to where it
+/// lies; if it carries a soul trap (or the player wears a 1Ah/9 item),
+/// its soul goes to the player's last empty soul gem (a trap's chance
+/// rolled) - with a trap and no gem it does not die ("the soul has
+/// nowhere to go"); then the sound, the kill time, the message, the
+/// corpse (kind 2Ch, picture by career) and its loot.
+pub fn die(m: &mut Machine, h: &mut impl DamageHooks, obj: u32) -> Option<()> {
+    let block = obj + 0x47;
+    let saved_mode = m.r8(0x19_6277);
+    let saved_area = m.r32(0x19_5C74);
+    let player = m.r32(PLAYER_OBJ);
+    if obj == player {
+        let p = m.r32(PLAYER);
+        let key = (m.r8(p + 0x43) as u32 * 3 + 2).wrapping_add(m.r16(p + 0x40) as u32 & 1);
+        let id = if key != 0 { 0x102 } else { 0xF3 };
+        let who = m.r32(0x19_5AA4);
+        h.sound(m, id, who, 100);
+        m.w32(0x19_5D7C, 1000);
+        return Some(());
+    }
+    if m.r8(block + 0x1FA) == 0x92 {
+        crate::guild::count_toward(m, &mut Via(h), 6, 1);
+    }
+    m.w32(0x19_5AF4, obj);
+    let first = m.r32(obj + 0x3F);
+    crate::object::post_order(m, first, &mut |m, o| {
+        let from = m.r32(0x19_5AF4);
+        for k in [7, 0xB, 0xF] {
+            let v = m.r32(from + k);
+            m.w32(o + k, v);
+        }
+        0
+    });
+    let mut cur = m.r32(obj + 0x3F);
+    let wears = crate::disease::wears_enchantment(m, 9);
+    if m.r8(block + 0x43) < 0x2B {
+        let trapped = loop {
+            if wears != 0 {
+                break true;
+            }
+            if cur == 0 {
+                break false;
+            }
+            if m.r8(cur) == 0x13 {
+                break true;
+            }
+            cur = m.r32(cur + 0x37);
+        };
+        if trapped {
+            m.w32(0x19_5B50, 0);
+            let items = m.r32(player + 0x3F);
+            crate::object::post_order(m, items, &mut |m, o| {
+                if m.r8(o) == 2 {
+                    let b = o + 0x47;
+                    let gem = m.r16(b + 0x43) as i16 == 0x1A && m.r16(b + 0x45) as i16 == 9;
+                    let empty = m.r16(b + 0x20) == 0x1B && m.r16(b + 0x22) == 1;
+                    if (gem || empty) && m.r32(o + 0x3F) == 0 {
+                        m.w32(0x19_5B50, o);
+                    }
+                }
+                0
+            });
+            let gem = m.r32(0x19_5B50);
+            if gem == 0 && m.r8(cur) == 0x13 {
+                m.w8(0x12_B508, 0x92);
+                h.message(m, 0x17_09A1);
+                h.message(m, 0x17_09C6);
+                return Some(());
+            }
+            if gem != 0 && (wears != 0 || range(m, 0, 100)? <= m.r16(cur + 0x1B) as i32) {
+                let soul = crate::object::create_child(m, gem, 0, 0)?;
+                m.w16(soul + 0x15, 3);
+                m.w8(soul, 0x14);
+                let kind = m.r8(block + 0x43) as u16;
+                m.w16(soul + 0x1B, kind);
+            }
+        }
+    }
+    if obj != player {
+        h.sound(m, 0x11, obj, 0x69);
+    }
+    let p = m.r32(PLAYER);
+    let now = m.r32(GAME_TIME);
+    m.w32(p + 0x1FD, now);
+    h.event(m, 2, obj);
+    crate::heap::mc_site(m, 0x17_09E4, 0x24B);
+    crate::printf::sprintf_args(m, 0x19_03A4, 0x17_09ED, &[block])?;
+    h.message(m, 0x19_03A4);
+    m.w8(obj, 0x2C);
+    let career = m.r8(block + 0x1FA) as u32;
+    let area_pic = (m.r16(0x19_5DA0) << 7).wrapping_add(1);
+    let pic = if career < 0x2B && m.r16(m.r32(0x19_5BF8)) & 4 == 0 {
+        (m.r16(0x17_A16E + 4 * career) << 7).wrapping_add(m.r16(0x17_A170 + 4 * career))
+    } else {
+        area_pic
+    };
+    m.w16(obj + 0x1B, pic);
+    m.w16(0x19_6D64, 0);
+    m.w8(0x19_40D7, m.r8(0x19_40D7) | 0x20);
+    let place = DEATH_SCRATCH;
+    crate::cstring::memcpy_at(m, place, obj + 7, 0xC, 0x17_09E4, 0x25D, 4);
+    crate::cstring::memset_at(m, place + 0xC, 0, 0xC, 0x17_09E4, 0x25E, 4);
+    m.w32(place + 0x18, 0x18_7B44);
+    h.loot(m, obj, place);
+    m.w8(0x19_6277, saved_mode);
+    m.w32(0x19_5C74, saved_area);
+    Some(())
+}
+
+/// 2E2CF: a weapon's cast-when-strikes enchantments (`item` is its block)
+/// after `attacker` hit `target` for `dealt`: type 2 casts its spell (the
+/// player's through 5A9F8, a creature's through 5AAE4), 6/1 heals the
+/// attacker by half the damage, 1Ah/2 drains 1d6 spell points (or
+/// strength when 10 or fewer are left) for the player. Every one wears
+/// the player's weapon [195AA8], whoever struck.
+///
+/// Kept bug: the drain's roll lands in the loop counter, and when it
+/// drains spell points so does the sum (drained so far + the player's
+/// spell points) its cap check makes - so the list goes on from there,
+/// usually ending it. Draining strength (the roll alone) can come back to
+/// the drain for ever: None after 100000 rounds (a terminating run of
+/// the original takes far fewer).
+pub fn strike_effects(m: &mut Machine, h: &mut impl DamageHooks, item: u32, attacker: u32, target: u32, dealt: i32) -> Option<()> {
+    if m.r16(item + 0x43) as i16 == -1 {
+        return Some(());
+    }
+    let (ab, tb) = (attacker.wrapping_add(0x47), target.wrapping_add(0x47));
+    let mut i: i32 = 0;
+    let mut rounds = 0u32;
+    while i < 10 {
+        rounds += 1;
+        if rounds > 100_000 {
+            return None;
+        }
+        let at = item.wrapping_add((i as u32).wrapping_mul(4));
+        let ty = m.r16(at + 0x43) as i16;
+        if ty == -1 {
+            break;
+        }
+        let arg = m.r16(at + 0x45) as i16;
+        if ty == 2 {
+            m.w8(0x19_6292, 1);
+            m.w8(0x19_6291, 1);
+            if ab == m.r32(PLAYER) {
+                h.strike_cast(m, arg as i32 as u32, target);
+            } else {
+                h.strike_effect(m, attacker, target, arg as i32 as u32);
+            }
+            let w = m.r32(PLAYER_WEAPON);
+            wear(m, h, w, 10);
+            m.w8(0x19_6291, 0);
+            m.w8(0x19_6292, 0);
+        } else if ty == 6 && arg == 1 {
+            let healed = crate::combat::heal(m, ab, dealt / 2);
+            let w = m.r32(PLAYER_WEAPON);
+            wear(m, h, w, healed / 4 + 1);
+        } else if ty == 0x1A && arg == 2 {
+            let w = m.r32(PLAYER_WEAPON);
+            wear(m, h, w, 2);
+            let roll = range(m, 1, 6)?;
+            i = roll;
+            if m.r16(tb + 0x8D) as i16 > 10 {
+                let sp = m.r16(tb + 0x8D).wrapping_sub(roll as u16);
+                m.w16(tb + 0x8D, if (sp as i16) < 0 { 0 } else { sp });
+                let drained = m.r32(0x19_59FC).wrapping_add(roll as u32);
+                m.w32(0x19_59FC, drained);
+                let p = m.r32(PLAYER);
+                let (cur, max) = (m.r16(p + 0x8D) as i16 as i32, m.r16(p + 0x8F) as i16 as i32);
+                // the cap's sum goes through the loop counter's slot too
+                i = (drained as i32).wrapping_add(cur);
+                if max < i {
+                    m.w32(0x19_59FC, max.wrapping_sub(cur) as u32);
+                }
+                if m.r32(0x19_5A0C) == 0 {
+                    let t = m.r32(GAME_TIME).wrapping_add(0xC);
+                    m.w32(0x19_5A0C, t);
+                }
+            } else if m.r16(tb + 0x20) as i16 > 10 {
+                let s = m.r16(tb + 0x20).wrapping_sub(roll as u16);
+                m.w16(tb + 0x20, if (s as i16) < 0 { 0 } else { s });
+                let drained = m.r32(0x19_5A08).wrapping_add(roll as u32);
+                m.w32(0x19_5A08, drained);
+                let t = m.r32(GAME_TIME).wrapping_add(0xC);
+                m.w32(0x19_5A78, t);
+            }
+        }
+        i += 1;
+    }
+    Some(())
+}
+
+/// 2FC03: armour that strikes back: the first item the target wears with
+/// enchantment 1Ah/7 hurts `attacker` by `dealt`, wearing by double that
+/// against group 0, half against 1, as much against 2 (and classes, kinds
+/// from 2Bh), nothing at all against group 3 or kind 2. Returns what
+/// 2E914 dealt; otherwise what EAX held: 2 (kind 2), 0Ch (group 3) or
+/// 1Ah (no such item).
+///
+/// Kept bug: for groups from 4 the scan goes on - in the attacker's
+/// slots now, the block pointer having been switched.
+pub fn special(m: &mut Machine, h: &mut impl DamageHooks, attacker: u32, target: u32, dealt: i32) -> Option<i32> {
+    let mut slots = target.wrapping_add(0x47);
+    let mut i = 0u32;
+    while i < 0x1B {
+        let item = m.r32(slots + 0x16F + 4 * i);
+        if item != 0 {
+            let b = item + 0x47;
+            if m.r16(b + 0x43) as i16 == 0x1A && m.r16(b + 0x45) as i16 == 7 {
+                slots = attacker.wrapping_add(0x47);
+                let kind = m.r8(slots + 0x43);
+                if kind == 2 {
+                    return Some(2);
+                }
+                let wear_by = if kind >= 0x2B {
+                    Some(dealt)
+                } else {
+                    match m.r8(KIND_GROUP + kind as u32) {
+                        0 => Some(dealt.wrapping_mul(2)),
+                        1 => Some(dealt >> 1),
+                        2 => Some(dealt),
+                        3 => return Some(12),
+                        _ => None,
+                    }
+                };
+                if let Some(a) = wear_by {
+                    wear(m, h, item, a);
+                    return apply_damage(m, h, attacker, dealt, 0);
+                }
+            }
+        }
+        i += 1;
+    }
+    // EAX left at the last slot index
+    Some(0x1A)
+}

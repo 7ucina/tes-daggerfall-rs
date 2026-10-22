@@ -1,0 +1,245 @@
+"""damage.c on booted object sessions (tests/death.rs): damage 2E914,
+death 2ECBE, strike enchantments 2E2CF, armour striking back 2FC03.
+
+Each case starts from one boot and object start-up (8D8CC) restored from
+a snapshot, builds a world with the original's own 8DCE3 (player,
+creatures, items, soul gems, soul traps), fills each node (header bytes
+1..1Eh and the block) from fill(), applies overrides, then runs one
+operation. Callees outside damage.c are stubbed and recorded with
+scripted answers; the saving throw, wear 60270, heal 2E8AE, the object
+library, 70370, 67C04, sprintf and the checked memcpy/memset run for real.
+
+Line: case | nodes (parent size kind; off.size.val,...) ; ... | globals
+(addr.size.val,...) | answers (guards infected faction) | op args |
+result calls | digests: heap arena, globals, region table, message buffer"""
+import os
+import random
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+import dos  # noqa: E402
+from fill import fill, fnv  # noqa: E402
+
+SIZE = 0x280
+CMP = [(0x195a00, 0x100), (0x195be0, 0x20), (0x196260, 0x60), (0x1940d0, 8), (0x1970c0, 8),
+       (0x195d70, 0x10), (0x195c70, 8), (0x195da0, 4), (0x196d60, 8), (0x12b508, 1), (0x196030, 8),
+       (0x196088, 0x10), (0x188a40, 0x90)]
+REGIONS = (0x18F08C, 0x50 * 64)
+MSG = (0x1903a4, 0x100)
+AREA = 0x3E_A000  # [195BF8] points here: the area flags word
+
+r = random.Random(int(sys.argv[3]) if len(sys.argv) > 3 else 1)
+count = int(sys.argv[4]) if len(sys.argv) > 4 else 2000
+
+e, d, _, _ = dos.boot(sys.argv[1], sys.argv[2], ['Z.CFG'])
+e.call(0x8d8cc)
+SNAP_TOP = d.arena
+SNAP = [(0x170000, e.read(0x170000, 0x46000)), (0x1000000, e.read(0x1000000, SNAP_TOP - 0x1000000))]
+
+calls = []
+answers = {}
+
+
+def ans(key):
+    return lambda: answers[key]
+
+
+def rec(addr, tag, regs, key=None):
+    e.record(addr, tag, calls, regs=regs, ret=ans(key) if key else None)
+
+
+rec(0x40afd, 'guards', (), 'guards')
+rec(0x40fc1, 'yield', ('eax',))
+rec(0x191da, 'faction', ('eax', 'edx'), 'faction')
+rec(0x1b470, 'fevent', ('eax', 'edx'))
+rec(0x3f09f, 'msgid', ('eax', 'edx'))
+rec(0x2f490, 'hurt', ('eax', 'edx', 'ebx'))
+rec(0x2f3fa, 'phurt', ('eax',))
+rec(0x797e2, 'transform', ('eax', 'edx'))
+rec(0x4bbd8, 'event', ('eax', 'edx', 'ebx'))
+rec(0x69938, 'sound', ('eax', 'edx', 'ebx'))
+rec(0x7cba1, 'msg', ('eax',))
+rec(0x96f95, 'break', ('eax',))
+rec(0x67270, 'infected', (), 'infected')
+rec(0x5a9f8, 'cast', ('eax', 'edx'))
+rec(0x5aae4, 'effect', ('eax', 'edx', 'ebx'))
+
+
+def loot(m):
+    calls.append('loot %x %x %08x %x' % (m.reg('eax'), m.reg('edx'), fnv(m.read(m.reg('ebx'), 0x1c)),
+                                         m.reg('ecx')))
+
+
+e.stub(0x2257c, loot)
+
+
+def small():
+    return r.choice([0, 1, 2, 5, 10, 11, 12, 20, 50, 100, 0xFFFF, r.randrange(0x10000), r.randrange(200)])
+
+
+for n in range(count):
+    for a, b in SNAP:
+        e.write(a, b)
+    if d.arena > SNAP_TOP:
+        e.write(SNAP_TOP, bytes(d.arena - SNAP_TOP))
+    d.arena = SNAP_TOP
+    calls.clear()
+    world = e.u32(0x195ac4)
+    # 0 player, then creatures and items (some in the player's inventory)
+    plan = [(None, 0x12)]
+    for _ in range(r.randrange(2, 9)):
+        kind = r.choice([0x12, 0x12, 2, 2, 2, 0x13])
+        if kind == 2:
+            parent = 0 if r.random() < 0.6 else r.randrange(len(plan))
+        elif kind == 0x13:
+            parent = r.randrange(len(plan))
+        else:
+            parent = None
+        plan.append((parent, kind))
+    objs, lines = [], []
+    for i, (parent, kind) in enumerate(plan):
+        po = world if parent is None else objs[parent]
+        o = e.call(0x8dce3, eax=po, edx=0, ebx=SIZE)
+        objs.append(o)
+        e.write(o + 1, fill(n * 64 + 2 * i, 0x1E))
+        e.write(o + 0x47, fill(n * 64 + 2 * i + 1, SIZE))
+        ov = [(0, 1, kind)]
+        b = 0x47
+        if kind == 0x12:
+            ov += [(b + 0x43, 1, r.choice([r.randrange(0x2B), r.randrange(0x2B, 0x40), 2, 0, 0x92])),
+                   (b + 0x1FA, 1, r.choice([r.randrange(0x2B), 0x92, r.randrange(0x2B, 0x40)])),
+                   (b + 0x7C, 2, r.choice([1, 2, 5, 10, 30, 100, r.randrange(1, 400), 0])),
+                   (b + 0x8B, 1, r.choice([0, 0x40, r.randrange(256)])),
+                   (b + 0x219, 4, r.choice([0, 1, 5, 20, 100, r.getrandbits(32)] +
+                                           [0x2DC6C0 + k for k in (1, 2, 5, 9, 20)])),
+                   (b + 0x8D, 2, small()), (b + 0x8F, 2, small()), (b + 0x20, 2, small()),
+                   (b + 0x89, 4, r.choice([0, 0, r.getrandbits(32)])),
+                   (0x24, 2, r.choice([0, 99, 99, small()])), (0x88, 1, r.randrange(256))]
+            for s in range(0x1B):  # equipment: items or nothing (filled in below)
+                ov.append((b + 0x16F + 4 * s, 4, 0))
+        elif kind == 2:
+            enc = []
+            for _ in range(r.randrange(0, 11)):
+                enc.append(r.choice([(0x1A, 1), (0x1A, 2), (0x1A, 6), (0x1A, 7), (0x1A, 9), (2, r.randrange(8)),
+                                     (6, 1), (r.randrange(0x20), r.randrange(10))]))
+            for k in range(10):
+                t, p = enc[k] if k < len(enc) else (0xFFFF, 0)
+                ov += [(b + 0x43 + 4 * k, 2, t), (b + 0x45 + 4 * k, 2, p)]
+            g = r.choice([(0x1B, 1), (0x1B, 1), (3, 0), (r.randrange(0x20), r.randrange(0x20))])
+            ov += [(b + 0x20, 2, g[0]), (b + 0x22, 2, g[1]),
+                   (b + 0x2C, 2, r.choice([0, 1, 3, 10, 50, 1000, r.randrange(0x8000)]))]
+        else:  # a soul trap effect: its chance
+            ov += [(0x1B, 2, r.choice([0, 50, 100, r.randrange(0x10000)]))]
+        lines.append((parent, ov))
+    # equipment slots: items worn by the creatures
+    items = [i for i, (_, k) in enumerate(plan) if k == 2]
+    for i, (parent, ov) in enumerate(lines):
+        if plan[i][1] == 0x12 and items:
+            for s in range(0x1B):
+                if r.random() < 0.15:
+                    j = r.choice(items)
+                    ov[:] = [x for x in ov if x[0] != 0x47 + 0x16F + 4 * s] + [(0x47 + 0x16F + 4 * s, 4, objs[j])]
+    for o, (_, ov) in zip(objs, lines):
+        for off, sz, v in ov:
+            if sz == 1:
+                e.w8(o + off, v)
+            elif sz == 2:
+                e.w16(o + off, v)
+            else:
+                e.w32(o + off, v)
+    player = objs[0]
+    creatures = [i for i, (_, k) in enumerate(plan) if k == 0x12]
+    weapon = objs[r.choice(items)] if items and r.random() < 0.8 else 0
+    glob = [(0x195aa0, 4, player), (0x195be0, 4, player + 0x47), (0x195ae8, 1, r.choice([0, 0, 0x40])),
+            (0x19628d, 1, r.choice([0, 1])), (0x196274, 1, r.choice([0, 0x15])), (0x196271, 1, 0),
+            (0x1962b2, 1, r.choice([0, 0, 0, 1])), (0x19627e, 1, r.randrange(12)),
+            (0x196268, 1, r.randrange(60)), (0x1970c4, 1, r.choice([0, 1])), (0x195aa8, 4, weapon),
+            (0x195aa4, 4, r.getrandbits(32)), (0x195bf8, 4, AREA), (AREA, 2, r.choice([0, 4, r.randrange(0x10000)])),
+            (0x195da0, 2, r.randrange(0x200)), (0x195bf4, 4, r.getrandbits(32)), (0x1959fc, 4, r.choice([0, 5, 100])),
+            (0x195a0c, 4, r.choice([0, 7])), (0x195a08, 4, r.choice([0, 3])), (0x18ddd8, 4, r.choice([0, 10, -10 & 0xFFFFFFFF])),
+            (0x196277, 1, r.randrange(256)), (0x195c74, 4, r.getrandbits(32)),
+            (0x12b508, 1, 0)]  # in XnGine's object: outside the snapshot
+    for a, sz, v in glob:
+        if sz == 1:
+            e.w8(a, v)
+        elif sz == 2:
+            e.w16(a, v)
+        else:
+            e.w32(a, v)
+    answers.update(guards=r.choice([0, 0, 0, 1]), infected=r.choice([0, 1]), faction=r.getrandbits(32))
+    seed = r.getrandbits(32)
+    e.w32(dos.emu_mod.RAND_SEED, seed)
+    op = r.choice(['dmg', 'dmg', 'die', 'strike', 'strike', 'special'])
+    ci = lambda: r.choice(creatures)  # noqa: E731
+    dealt = r.choice([0, 1, 2, 5, 9, 20, 100, r.randrange(1, 300), -3 & 0xFFFFFFFF])
+    if op == 'dmg':
+        src = r.choice(items) + 1 if items and r.random() < 0.5 else 0
+        args = [ci(), dealt, src]
+        regs = dict(eax=objs[args[0]], edx=dealt, ebx=objs[src - 1] if src else 0)
+        addr = 0x2e914
+    elif op == 'die':
+        args = [ci()]
+        regs = dict(eax=objs[args[0]])
+        addr = 0x2ecbe
+    elif op == 'strike':
+        it = r.choice(items) if items else None
+        if it is None:
+            op, args, regs, addr = 'die', [ci()], None, 0x2ecbe
+            regs = dict(eax=objs[args[0]])
+        else:
+            args = [it, ci(), ci(), dealt]
+            regs = dict(eax=objs[it] + 0x47, edx=objs[args[1]], ebx=objs[args[2]], ecx=dealt)
+            addr = 0x2e2cf
+    else:
+        if r.random() < 0.4:  # odd negative damage: sar against division
+            dealt = r.choice([-1, -3, -5, -7]) & 0xFFFFFFFF
+        args = [ci(), ci(), dealt]
+        if items and r.random() < 0.5:
+            # the target wears a 1Ah/7 item first; the attacker's kind is
+            # one of a group the original's table (184FD7) gives
+            it, (att, tgt) = r.choice(items), args[:2]
+            group = r.randrange(4)
+            kinds = [k for k in range(0x2B) if e.u8(0x184fd7 + k) == group] or [0]
+            for idx, off, sz, v in ((it, 0x47 + 0x43, 2, 0x1A), (it, 0x47 + 0x45, 2, 7),
+                                    (tgt, 0x47 + 0x16F, 4, objs[it]), (att, 0x47 + 0x43, 1, r.choice(kinds))):
+                ov = lines[idx][1]
+                ov[:] = [x for x in ov if x[0] != off] + [(off, sz, v)]
+                if sz == 1:
+                    e.w8(objs[idx] + off, v)
+                elif sz == 2:
+                    e.w16(objs[idx] + off, v)
+                else:
+                    e.w32(objs[idx] + off, v)
+        regs = dict(eax=objs[args[0]], edx=objs[args[1]], ebx=dealt)
+        addr = 0x2fc03
+    if op == 'die' and r.random() < 0.5:
+        # the trap's chance on the soul roll exactly: it is the death's
+        # first rand(), so it follows from the seed
+        s = (seed * 0x41C64E6D + 0x3039) & 0xFFFFFFFF
+        roll = ((s >> 16) & 0x7FFF) % 101
+        for i, (parent, ov) in enumerate(lines):
+            if plan[i][1] == 0x13:
+                ov[:] = [x for x in ov if x[0] != 0x1B] + [(0x1B, 2, roll)]
+                e.w16(objs[i] + 0x1B, roll)
+    if os.environ.get('TRACE') == str(n):  # debugging aid: 2E2CF's loop index
+        e.uc.hook_add(dos.emu_mod.UC_HOOK_CODE, lambda uc, a, s, _: sys.stderr.write(
+            'i=%d\n' % e.u32(e.reg('ebp') - 0x14)), begin=0x2e322, end=0x2e322)
+    try:
+        # the drain bug can loop for ever (port: None past 100000 rounds)
+        res = '%x' % e.call(addr, budget=2_000_000, **regs)
+    except (dos.emu_mod.Fault, dos.emu_mod.Hang):
+        res = 'fault'
+        calls.clear()
+    if os.environ.get('DUMP') == str(n):  # debugging aid: the compared globals
+        for a, k in CMP:
+            sys.stderr.write('%x %s\n' % (a, e.read(a, k).hex()))
+    top = d.arena
+    digs ='%08x %08x %08x %08x %x' % (fnv(e.read(0x1000000, top - 0x1000000)),
+                                       fnv(b''.join(e.read(a, k) for a, k in CMP)),
+                                       fnv(e.read(*REGIONS)), fnv(e.read(*MSG)), e.u32(dos.emu_mod.RAND_SEED))
+    nodes = ' ; '.join('%s %x %x %s' % ('-' if p is None else p, SIZE, plan[i][1],
+                                        ','.join('%x.%x.%x' % x for x in ov)) for i, (p, ov) in enumerate(lines))
+    print('%d %x | %s | %s | %x %x %x | %s %s | %s %s | %s' % (
+        n, seed, nodes, ','.join('%x.%x.%x' % g for g in glob), answers['guards'], answers['infected'],
+        answers['faction'], op, ' '.join('%x' % a for a in args), res, ' ; '.join(calls) or '-', digs))
