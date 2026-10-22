@@ -148,6 +148,11 @@ for n in range(count):
                 w(ops, a + o, '<i', r.choice([-1, 0, 1, 2, 3, 5]))
         if r.random() < 0.3:  # type 54h's period / 19h's countdown
             w(ops, a + 0x2B, '<i', r.choice([0, 1, 2, 7, 60, 1440]))
+        if ty == 0x2A and r.random() < 0.7:  # region events: start, end, or swap
+            ev = r.randrange(0x14)
+            w(ops, a + 0x1C, '<i', 101)
+            w(ops, a + 0x2B, '<i', ev)
+            w(ops, a + 0x3A, '<i', r.choice([0x8000, ev, r.randrange(0x14)]))
     for i in range(nclk):
         c = CLK + 0x21 * i
         w(ops, c + 2, '<H', r.choice([0, 2, 0x40, 0x42, 0x82, r.randrange(0x10000)]))
@@ -191,7 +196,11 @@ for n in range(count):
     w(ops, 0x195BF4, '<I',
       r.choice([r.getrandbits(32), r.randrange(0, 518400 * 3), 1440 * r.randrange(400)]))
     w(ops, 0x196274, '<B', r.choice([0, 0, 4, 0x10, 0x13]))
-    w(ops, 0x196268, '<B', r.choice([r.randrange(62), 0x1F]))
+    region = r.choice([r.randrange(62), 0x1F])
+    w(ops, 0x196268, '<B', region)
+    # some region events already running (flags at 18F044 + 50h*region)
+    w(ops, 0x18F044 + 0x50 * region + 0x1D, '<' + 'B' * 0x2F,
+      *[r.choice([0, 0, 1]) for _ in range(0x2F)])
     w(ops, 0x196298, '<B', r.choice([0, 1]))
     w(ops, 0x196271, '<B', r.randrange(5))
     w(ops, 0x1940DA, '<B', r.choice([0, 0x20, r.randrange(256)]))
