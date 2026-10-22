@@ -7,12 +7,18 @@ a snapshot restored before each case.
 Each case builds a synthetic quest block (its bytes are in the line: no
 game text), a faction tree, the player's memberships, the quest-item
 table and the action-text digits, then calls 332F7 on it. Places 31B8A
-and people 32A05 are stubbed with scripted answers (return value, object
-written at +0C / +10, whether to ask for another pass); creature
+are stubbed with scripted answers (return value, object written at +0C,
+whether to ask for another pass); people 32A05 run for real on scripted
+locations (87F76 loads the next of two, 86397 releases); creature
 creation's own hooks are stubbed as in gen_creature.py, and 78566's stale
 class word is logged on entry. Everything else runs for real.
 
-Line: case seed | setup | block hex | answers | result calls | stales |
+Then every 12th real quest in ARENA2 (the line holds its name: the file is
+read from the game directory, the loader's header +00 number and +06 name
+put in), every place made.
+
+Line: case seed | setup | block hex or file:NAME:number | answers areas |
+result calls | stales |
 digests seed"""
 import os
 import random
@@ -38,6 +44,11 @@ SIZES = [0x13, 0x10, 0x10, 0x14, 0x18, 0x10, 0x21, 0xE, 0x57]
 
 r = random.Random(int(sys.argv[3]) if len(sys.argv) > 3 else 1)
 count = int(sys.argv[4]) if len(sys.argv) > 4 else 600
+# then real quests from ARENA2, by name (the line holds only the name):
+# the file at QR with the loader's header (+00 number, +06 name)
+ARENA2 = os.path.join(sys.argv[2], 'ARENA2')
+REAL = sorted(f for f in os.listdir(ARENA2) if f.upper().endswith('.QBN'))[::12]
+QR, QRSIZE = 0x3A0000, 0x4000
 
 e, d, _, _ = dos.boot(sys.argv[1], sys.argv[2], ['Z.CFG'])
 e.call(0x8d8cc)
@@ -216,7 +227,8 @@ def block(n):
     return bytes(b)
 
 
-for n in range(count):
+for n in range(count + len(REAL)):
+    real = REAL[n - count] if n >= count else None
     snap.restore()
     for a, s in ((TEX, 0x100), (MSG, 0x100), (QB, QBSIZE), (LOCS, 0x2000), (QITEMS, 0x200), (TEXT, 0x100),
                  (factree.BASE, factree.SIZE * factree.MAX)):
@@ -244,6 +256,11 @@ for n in range(count):
     text = bytes(r.choice(b'0123456') for _ in range(64))
     e.write(TEXT, text)
     e.write(BOOK, bytes(256 * 0x59))
+    # the spellbook holds every spell id but in a few cases (where the
+    # unbounded search for a foe's spell runs off memory)
+    nbook = 0 if not real and r.random() < 0.2 else 256
+    for i in range(nbook):
+        e.w8(BOOK + i * 0x59 + 0x49, i)
     # memberships: kind-0Ah children of the player (+4A faction, rank +47)
     mems = []
     for _ in range(r.choice([0, 0, 1, 2])):
@@ -267,13 +284,22 @@ for n in range(count):
         e.w32(link[0], link[2])
         setup.append(link)
     b = block(n)
-    if linked and r.random() < 0.5:
+    qa, qsize = QB, QBSIZE
+    if real:
+        qa, qsize = QR, QRSIZE
+        qnum = r.randrange(0x100)
+        b = bytearray(open(os.path.join(ARENA2, real), 'rb').read())
+        b[0:2] = qnum.to_bytes(2, 'little')
+        b[6:14] = real[:8].encode().ljust(8, b'\0')
+        b = bytes(b)
+        e.write(QR, bytes(QRSIZE))
+    elif linked and r.random() < 0.5:
         b = b[:2] + (fids[r.choice(linked)] & 0xFFFF).to_bytes(2, 'little') + b[4:]
     elif r.random() < 0.7 and fids:
         b = b[:2] + (r.choice(fids) & 0xFFFF).to_bytes(2, 'little') + b[4:]
     elif r.random() < 0.5:
         b = b[:2] + b'\0\0' + b[4:]
-    e.write(QB, b)
+    e.write(qa, b)
     # the locations' buildings and records (fill(), then the fields that
     # matter as tokens), the quest list with ids in use
     e.write(LOCS, fill(n * 3 + 7, 0x1800))
@@ -282,7 +308,7 @@ for n in range(count):
     wid = e.u32(world + 0x1F)
     used = []
     for k, (lst, cnt_at) in enumerate(((LOCS, 0x196a8c), (LOCS + 0x800, LOCS + 0xFFC), (LOCS + 0x1000, LOCS + 0x17FC))):
-        cnt = r.choice([0, 1, 3, 8, 20])
+        cnt = r.choice([8, 20] if real else [0, 1, 3, 8, 20])
         toks.append((cnt_at, 4, cnt))
         for j in range(cnt):
             ent = lst + 6 * j
@@ -324,7 +350,8 @@ for n in range(count):
     script = []
     # some places keep asking for another pass (the 21-pass cap)
     stubborn = r.random() < 0.08
-    for _ in range(r.randrange(20, 40) if stubborn else r.randrange(0, 12)):
+    # (real quests: every place made)
+    for _ in range(0 if real else r.randrange(20, 40) if stubborn else r.randrange(0, 12)):
         ans = (1, 0, 1) if stubborn else (r.choice([1, 1, 1, 1, 0]), r.choice([0, QB + 0x7F0, r.getrandbits(32)]),
                                          1 if r.random() < 0.15 else 0)
         answers.append(ans)
@@ -333,18 +360,18 @@ for n in range(count):
     calls.clear()
     stales.clear()
     try:
-        res = '%x' % e.call(0x332f7, eax=QB)
+        res = '%x' % e.call(0x332f7, eax=qa)
     except (emu.Fault, emu.Hang) as x:
         if os.environ.get('QINIT_DEBUG'):
             sys.stderr.write('%d: %s\n' % (n, x))
         res = 'fault'
     top = d.arena
     ds = ' '.join('%08x' % fnv(e.read(a, s)) for a, s in (
-        (QB, QBSIZE), (pb, PSIZE - 0x47), (QITEMS, 0x200), (0x188a40, 0x90), (MSG, 0x80),
+        (qa, qsize), (pb, PSIZE - 0x47), (QITEMS, 0x200), (0x188a40, 0x90), (MSG, 0x80),
         (0x1970c8, 0x20), (LOCS, 0x1800), (0x178a10, 4), (0x1a4a14, 4), (0x195b84, 4), (0x19671c, 4), (0x199764, 4),
         (0x1000000, top - 0x1000000)))
     print('%d %x | %s | %s | %s %s | %s %s | %s | %s %x' % (
-        n, seed, ' '.join(mems + ['%x:%d:%x' % (a, w, v) for a, w, v in setup]) + ' text:' + text.hex() +
+        n, seed, ' '.join(mems + ['%x:%d:%x' % (a, w, v) for a, w, v in setup]) + ' book:%x text:' % nbook + text.hex() +
         ' tree:' + spec,
-        b.hex(), ' '.join(script) or '-', aseq, res, ' ; '.join(calls) or '-',
+        'file:%s:%x' % (real, qnum) if real else b.hex(), ' '.join(script) or '-', aseq, res, ' ; '.join(calls) or '-',
         ' '.join('%x' % s for s in stales) or '-', ds, e.u32(emu.RAND_SEED)))

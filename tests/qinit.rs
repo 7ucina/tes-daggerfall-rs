@@ -24,6 +24,8 @@ const QITEMS: u32 = 0x34_C000;
 const TEXT: u32 = 0x34_E000;
 const PSIZE: u32 = 0x200;
 const LOCS: u32 = 0x35_0000;
+const QR: u32 = 0x3A_0000;
+const QRSIZE: u32 = 0x4000;
 
 struct Rec {
     calls: Vec<String>,
@@ -182,7 +184,7 @@ fn matches_original() {
             if let Some(rest) = t.strip_prefix("m:") {
                 let v: Vec<&str> = rest.split(':').collect();
                 mems.push((hex(v[0]), hex(v[1])));
-            } else if t.starts_with("text:") || t.starts_with("tree:") {
+            } else if t.starts_with("text:") || t.starts_with("tree:") || t.starts_with("book:") {
             } else {
                 let v: Vec<&str> = t.split(':').collect();
                 let (a, w, x) = (hex(v[0]), v[1].parse::<u32>().unwrap(), hex(v[2]));
@@ -199,13 +201,32 @@ fn matches_original() {
         let text = toks.iter().find_map(|t| t.strip_prefix("text:")).unwrap();
         put(&mut m, TEXT, &unhex(text));
         put(&mut m, BOOK, &[0; 256 * 0x59]);
+        let nbook = hex(toks.iter().find_map(|t| t.strip_prefix("book:")).unwrap());
+        for i in 0..nbook {
+            m.w8(BOOK + i * 0x59 + 0x49, i as u8);
+        }
         for (fid, rank) in mems {
             let o = create_child(&mut m, player, 0, 0x20).unwrap();
             m.w8(o, 0xA);
             m.w16(o + 0x4A, fid as u16);
             m.w8(o + 0x47, rank as u8);
         }
-        put(&mut m, QB, &unhex(p[2]));
+        let (qa, qsize) = if let Some(f) = p[2].strip_prefix("file:") {
+            // a real quest: the file with the loader's header
+            let (name, num) = f.split_once(':').unwrap();
+            let path = daggerfall::exe::Image::path().parent().unwrap().join("ARENA2").join(name);
+            let mut b = std::fs::read(&path).unwrap();
+            b[0..2].copy_from_slice(&(hex(num) as u16).to_le_bytes());
+            let mut nm = name.as_bytes()[..8].to_vec();
+            nm.resize(8, 0);
+            b[6..14].copy_from_slice(&nm);
+            put(&mut m, QR, &[0; QRSIZE as usize]);
+            put(&mut m, QR, &b);
+            (QR, QRSIZE)
+        } else {
+            put(&mut m, QB, &unhex(p[2]));
+            (QB, QBSIZE)
+        };
         let (script, aseq) = p[3].rsplit_once(' ').unwrap();
         let areas = if aseq == "-" { Vec::new() } else { aseq.split(',').map(hex).collect() };
         let answers = if script == "-" {
@@ -219,7 +240,7 @@ fn matches_original() {
         let stales = if p[5] == "-" { Vec::new() } else { p[5].split(' ').map(hex).collect() };
         m.w32(SEED, hex(head[1]));
         let mut h = Rec { calls: Vec::new(), answers, areas, stales };
-        let res = qinit::init(&mut m, &mut h, QB);
+        let res = qinit::init(&mut m, &mut h, qa);
         let r: Vec<&str> = p[4].splitn(2, ' ').collect();
         if r[0] == "fault" {
             assert_eq!(res, None, "case {n}");
@@ -231,7 +252,7 @@ fn matches_original() {
         let calls = if h.calls.is_empty() { "-".to_string() } else { h.calls.join(" ; ") };
         assert_eq!(calls, r.get(1).copied().unwrap_or("-"), "case {n}");
         let ds = [
-            digest(&m, QB, QBSIZE),
+            digest(&m, qa, qsize),
             digest(&m, pb, PSIZE - 0x47),
             digest(&m, QITEMS, 0x200),
             digest(&m, 0x18_8A40, 0x90),
@@ -249,5 +270,5 @@ fn matches_original() {
         assert_eq!(format!("{ds} {:x}", m.r32(SEED)), p[6], "case {n}");
         cases += 1;
     }
-    assert_eq!(cases, 600);
+    assert_eq!(cases, 620);
 }

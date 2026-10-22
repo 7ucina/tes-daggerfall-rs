@@ -397,7 +397,13 @@ pub fn record_object(m: &Machine, kind: u32, rec: u32) -> u32 {
 
 /// 332F7: set the quest block `q` up (it becomes the current quest);
 /// 1 when every resource was made, else 0.
+/// (Wild section numbers in the action records read past memory, where
+/// the original faults: None.)
 pub fn init(m: &mut Machine, h: &mut impl QinitHooks, q: u32) -> Option<u32> {
+    m.guard(|m| init_(m, h, q))?
+}
+
+fn init_(m: &mut Machine, h: &mut impl QinitHooks, q: u32) -> Option<u32> {
     let s16 = |m: &Machine, a: u32| m.r16(a) as i16 as i32;
     let at = |m: &Machine, off: u32| q.wrapping_add(s16(m, q + off) as u32);
     m.w32(CURRENT, q);
