@@ -30,5 +30,6 @@ pub mod printf;
 pub mod random;
 pub mod rest;
 pub mod spell;
+pub mod text;
 pub mod trade;
 pub mod travel;
