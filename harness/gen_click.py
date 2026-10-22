@@ -168,6 +168,12 @@ for n in range(count):
         if r.random() < 0.7:
             o.w(REC + 0x14, 4, r.getrandbits(32))
     stale = r.choice([0, REC, r.getrandbits(32)])
+    if op == 'door' and r.random() < 0.15:  # mode 1 on a ship's door: the stale word decides
+        o.w(0x196276, 1, 1)
+        o.w(0x195d3c, 4, CODE)
+        o.w(CODE, 2, 0x19E)
+        o.w(CODE + 2, 1, 9)
+        stale = r.choice([0, REC])
     e.w32(STALE_SLOT, stale)
     door_bias = op == 'door' and r.random() < 0.7
     answers.update(npc=r.getrandbits(16), name=NAME, building=REC if door_bias else r.choice([REC, REC, 0]),
@@ -175,6 +181,10 @@ for n in range(count):
     ansline = '%x %x %x %x %x %x' % (answers['npc'], answers['name'], answers['building'], answers['quest'],
                                      answers['closed'], stale)
     seed = r.getrandbits(32)
+    if op == 'door' and r.random() < 0.3:
+        # land the guards' roll (the call's first rand) exactly on 108 - Stealth
+        first = (((seed * 0x41C64E6D + 0x3039) & 0xFFFFFFFF) >> 16) & 0x7FFF
+        o.w(PL + 0xF7, 2, (0x6C - first % 256) & 0xFFFF)
     e.w32(emu.RAND_SEED, seed)
     calls.clear()
     a1 = r.getrandbits(32)
