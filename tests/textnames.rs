@@ -55,9 +55,9 @@ struct Rec {
 }
 
 impl TextHooks for Rec {
-    fn quest_symbol(&mut self, _: &mut Machine, name: u32, kind: u32, other: u32) -> u32 {
+    fn quest_symbol(&mut self, _: &mut Machine, name: u32, kind: u32, other: u32) -> Option<u32> {
         self.quest.push(format!("{name:x},{kind:x},{other:x}"));
-        QSTR
+        Some(QSTR)
     }
     fn building_npc(&mut self, _: &mut Machine, building: u32) -> u32 {
         self.keeper.push(format!("{building:x}"));
