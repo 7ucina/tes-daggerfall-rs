@@ -141,3 +141,178 @@ q-lists after quest core).
   (58E15), weapons.c swing animation, sound.c (69938).
 - Prison serving 217E7 clears the VGA page at A0000h (over our flat
   layout's C library code): needs the presentation layer modelled first.
+
+# Audit 2 (master 62b0605)
+
+# Coverage audit 2 (master 62b0605)
+
+tools/coverage.py: **590 of 3056 game functions, 121534 of 673012 bytes (18%)**.
+Audit 1 (docs/ROUNDS.md) queue: all 12 rounds done or partly done.
+
+Module attribution below uses re/modules.txt ranges (a function belongs to
+the last module whose string-citing range starts before it); `clib` =
+9DA00..BB27F, `xngine` = object 2. Names can mislead (e.g. generate.c is
+custom-class screens, qkey.c holds the quest symbol lookup, parse.c the
+text expander).
+
+## 1. Coverage per module (ported fns / total, bytes, %)
+
+Mostly done (>= 50% of bytes):
+- qkey.c 7/9 97%, names.c 6/7 97%, crime.c 7/8 86%, region.c 8/10 78%,
+  archive.c 7/10 74%, rumor.c 4/5 71%, disease.c 17/28 63%, parse.c
+  139/257 55%, object.c 29/54 53%, disk.c 9/16 53%, moninit.c 8/14 52%,
+  qcom.c 6/20 51%, loadsave.c 13/39 51%.
+
+Partly done (15-49%):
+- damage.c 12/29 47%, career.c 4/19 42%, tamriel.c 6/24 40%, bank.c
+  19/30 39%, equip.c 16/46 37%, potions.c 7/18 37%, jmem.c 4/12 35%,
+  rest.c 5/8 34%, runspell.c 8/28 32%, faction.c 11/50 28%, qmisc.c 13/25
+  27%, spfx.c 10/64 27%, song.c 23%, guilds.c 17/48 21%, travel.c 8/33
+  19%, sheet.c 5/36 19%, talk.c 29/97 18%, args.c 1/12 17%, itemmakr.c
+  10/47 17%, maploads.c 4/20 16%, click.c 13/71 15%.
+
+Barely touched (<15%) but large:
+- clib 91/761 10% (99 KB; mostly float/x87, stdio paths not taken, the
+  memory checker's reporting, DOS/BIOS wrappers)
+- inven.c 14/101 11% (29 KB), support.c 10/86 7% (14 KB), spells.c 2/60
+  5% (13 KB: spellbook/spellmaker UI + rules), maplogic.c 2/39 3% (12 KB:
+  entering areas), sky.c 1/16 4%, kludge.c 1/28 0%, tavern.c 3/24 8%,
+  book.c 2/22 14%, color.c 1/8.
+
+Untouched (0%), game state or rules:
+- qinit.c 17 fns 11.0 KB (quest loader), monster.c 30 fns 8.3 KB
+  (spawn/encounter tables, monster state), custom.c 63 fns 12.5 KB (class
+  creation), generate.c 30 fns 7.4 KB (custom-class screens), quests.c 28
+  fns 5.4 KB (quest events/triggers), objlib.c 24 fns 6.3 KB, objcode.c
+  12 fns 3.8 KB, init.c 29 fns 9.1 KB (game init), main.c 9 fns 4.8 KB,
+  weapons.c 14 fns 7.1 KB (swing/targeting), mplace.c 11 fns 3.9 KB
+  (placing things in the world), links.c 13 fns 3.2 KB, people.c 6 fns,
+  profile.c 20 fns 5.0 KB, steal.c, trade.c (float shop text), daedra.c
+  1 fn 1.8 KB (daedra summoning), engsupp.c 13 fns 3.0 KB, question.c.
+
+Untouched, presentation (see §4): automap, intrface, colstuff, options,
+icons, pflc, intro, note, logbook, pickbook, picklist, sound, keys,
+inpstr, fs2df, sosez, camera, text.c (text windows), xngine.
+
+Module docs' own "not ported" notes (selected): float sprintf (18D8C0);
+4A6B5 text records (behind %n, building names, %it); quest loader 332F7
+and per-resource initialisers 31B8A/32A05/32EC8; potion mixing 8EEBC;
+equip dispatcher 95F82; repair scheduling 9830F (x87); guild dispatcher
+6DC35, spell purchase UI; becoming-vampire relocation calls; rest screen
+7193D and attribute restore 71518; most of 7A983 (post-load fix-ups) and
+the save orchestrator (6D873 mkdir, 6CEFC copy, 7AEF5); 1335E archive
+write-back; maplogic.c area entering 86314; creature creation 78566;
+talk.c conversation proper 14AE8 / answer table 1625D; unported %codes
+kg, rn and region-faction codes (191DA/19234), pqp/sp, q1..q12b (4A044).
+
+## 2. Hooks still standing (unported routines named in hook traits)
+
+95 unported routines are named across the hook traits (plus the generic
+TimeHooks::call and QcomHooks::call, which route ~25 more by address:
+time's 19676/4B7E3/4B66E/6770E/67550/34F3F/4B9A1/4BAE2/4BA0F/70A8E/
+26565/8B3EA/2C5ED; qcom's 2C5ED, 310E1, 97101, 306FE...).
+
+Ranked by number of traits naming them:
+
+| routine | traits | what | kind |
+|---|---|---|---|
+| 3F09F | 9 | message box by text id | presentation |
+| 69938 | 6 | play sound | presentation |
+| 7CBA1 | 5 | message-line print | presentation |
+| 3EC2A | 4 | notice popup | presentation |
+| 876AD | 3 | move/relocate into a location (area change) | state (world) |
+| 191DA | 3 | region's faction by type (tree search 19234) | **state** |
+| 97101 | 3(+qcom) | give item to player: id, stacking, container slot | **state** |
+| 50069 | 3 | error box | presentation |
+| 4BBD8 | 3 | quest event trigger (quests.c) | **state** |
+| 7DF35 | 2 | building record of an object | **state** |
+| 40C87 | 2 | guards dispatched / alert level | **state** |
+| 20057 | 2 | terrain (ported in map.rs; save hook not rewired) | wiring |
+| 2F490 | 2 | spawn effect/projectile object (+XnGine picture) | mixed |
+| 96F95 | 2 | item breaks (message + 97101) | **state** |
+| 59973 | 2 | char.c paper doll picture | presentation |
+| 4A044 | 1 | quest lists (q1..q12b) | state |
+| 14AE8 / 1625D / 16AA3 / 17DE3 | 1 | conversation proper | UI+state |
+| 5B9DF (+CAE0E table), 5C1CA, 5C6A2, 5C897, 89035, 89757 | 1 | spell effect appliers at cast | **state** |
+| 1C713, 972C7 | 1 | career/item helpers | state |
+| 8523E | 1 | ship model | presentation |
+| 6CA5C, 6C9E2 | 1 | amount input, yes/no | presentation |
+| 74ECA, 751DB, 74C81, 7653C, 7425E, 1374D | 1 | entering/door/switch/steal flows | UI+state |
+| 922F6 | 1 | inventory window open | UI |
+| 1CF3E | 1 | rumour writer (needs write, now ported) | state |
+| 86314, 1DF7F, 1DC12, 1335E, C2D81 | 1 | area leave, region load, discovery save, archive write, XnGine location id | state |
+| 342E3 | 1 | building keeper NPC | state |
+| 144D00, 1F5FD, 1F525 | 1 | rest screen / XnGine | presentation |
+| 641CD, 64337, 64467, 2BC80, 2BCCF, C2FF5 | 1 | links save/load, before/after save, camera | state |
+
+Blockers for game state (ranked): 97101 give-item (+96F95), 191DA region
+faction, 4BBD8 quest events, the effect appliers (5B9DF family), 876AD
+relocation, 40C87 guards, 7DF35 building record, the weekly/daily world
+updates behind TimeHooks (19676 5.6 KB, 4B7E3, 4B66E, 6770E, 67550).
+
+## 3. Ranked queue of next rounds
+
+1. **give item & item breaks (S/M)** — 97101 give item (98F1D, 8EB88 ids,
+   stacking into the container table 1959D8/18822C), 96F95 break. Unhooks
+   character, click, disease, qcom, damage, inventory. Prereq: object,
+   inventory. Pure state.
+2. **region factions & politics (M)** — 191DA + 19234 tree search, then
+   the time events 4B7E3 (region ruler/legal change rolls) and 4B66E
+   (pardon decay); unhooks crime, damage, disease, the rn/region text
+   codes, time. Prereq: faction, map, time.
+3. **world weekly update (L)** — 19676 (5597 B, called by pass_time every
+   7/38 days: faction power, alliances, wars?). Split: read and outline
+   first, port its rule core. Prereq: faction (#2).
+4. **creatures (L)** — 78566 creature creation (career tables, level
+   scaling; pictures as hooks) and monster.c 622EB..63FCF spawn/encounter
+   tables (which monsters by dungeon kind/region/level). Prereq: monster,
+   archive, map.
+5. **quest loader (L)** — qinit 332F7 + 31B8A places (from map tables),
+   32A05 people (names, factions), 32EC8 items/foes (itemgen, monster).
+   Prereq: map, names, monster (#4), quest. Then quest data is real.
+6. **quest events (M)** — quests.c 4BCFA..4C787: 4BBD8 event trigger,
+   quest slot lifetime, 4A044 quest lists (q1..q12b codes); unhooks
+   click, damage, inventory, talk. Prereq: quest, qcom.
+7. **spell effect appliers (M)** — 5B9DF via XnGine's table CAE0E, and
+   5C1CA, 5C6A2, 5C897, 89035, 89757: per-type effects at cast (heal,
+   damage, fortify, drain, transfer, soul trap, light, ...). Completes
+   effect.rs. Prereq: effect, damage.
+8. **load/save orchestration (M)** — rest of 7A983 (post-load fix-ups),
+   the save orchestrator (6D873 mkdir, 6CEFC copy, 7AEF5), 1335E record
+   write-back, 1DC12 discovery save, links 64337/64467. A full save →
+   load of the game state then runs end to end. Prereq: save, map.
+9. **lycanthropy/vampire schedule & guards (S/M)** — 6770E, 67550 (moon
+   and feeding events), 40C87 guard dispatch, 7DF35 building record.
+   Prereq: disease, time, crime.
+10. **equipping & potions (M)** — 95F82 equip dispatcher (group/kind →
+    slot, two-handed), 922F6 inventory open state, 8EEBC potion mixing.
+    Prereq: inventory, potion, object.
+11. **custom class creation (M)** — custom.c rule parts: advantage/
+    disadvantage point costs, skill/attribute allotment, reputation
+    modifiers, the class record built; generate.c screens as hooks.
+    Prereq: character.
+12. **float formatting & x87 (M)** — the float formatter behind 18D8C0
+    (AAEAD 1462 B) so sprintf's %f/%e/%g complete; then repair
+    scheduling 9830F and trade.c's shop text. Prereq: printf.
+
+Also worth a round each later: talk.c conversation proper (14AE8/1625D:
+greeting by disposition band, topic tables), guild dispatcher 6DC35's
+rule parts, daedra summoning daedra.c 202C5 (1.8 KB, rules + dates),
+mplace.c placing things, weapons.c swing/targeting (733AD), init.c /
+main.c per-frame state (1025B main loop body: 810 B of calls).
+
+## 4. Presentation left
+
+Roughly 183 KB of the 673 KB (27%) is presentation, best left for a
+renderer/UI phase:
+- XnGine (object 2): 358 functions, 81 KB — drawing, 3D, textures,
+  palette, input, timers (assembly).
+- UI modules at 0%: text.c 15.4 KB (text windows), automap 12.4 KB,
+  colstuff 11.3 KB, intrface 9.5 KB, note 6.9 KB, options 6.6 KB, sound
+  4.9 KB, fs2df 4.8 KB, pflc 4.3 KB, icons 4.2 KB, pickbook 4.0 KB,
+  intro 3.8 KB, picklist 3.6 KB, keys 3.3 KB, logbook 3.1 KB, sosez 2.0
+  KB, inpstr 2.0 KB, camera 0.5 KB (~102 KB).
+- Plus UI parts of partly ported modules (talk, click, spells, sheet,
+  inven, guilds, bank screens).
+Game-state code left: roughly 673 − 183 − 122 (ported) ≈ 370 KB, of which
+the clib's untaken paths are ~85 KB.
