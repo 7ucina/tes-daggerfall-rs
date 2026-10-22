@@ -19,7 +19,8 @@
 //! (four words f0..f3, copied to 19961C); the school of a type is
 //! 17A84C[type], its skill 185C34[school] (skill value at block 9Dh+6*skill).
 
-use crate::heap::{mc_call, memcpy};
+use crate::cstring::memcpy_mc;
+use crate::heap::mc_call;
 use crate::machine::Machine;
 use crate::random::range;
 
@@ -189,7 +190,7 @@ pub fn spell_cost(m: &mut Machine, record: u32, caster: u32) -> Option<i32> {
         // A1023, the checked memcpy
         mc_call(m, 8, line, SPELLS_C);
         let src = FACTOR_SETS + 8 * m.r8(FACTOR_INDEX + index) as u32;
-        memcpy(m, FACTORS, src, 8);
+        memcpy_mc(m, FACTORS, src, 8);
         if ty >= 0x33 {
             total = total.wrapping_add(1);
         }
