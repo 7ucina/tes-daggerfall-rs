@@ -1,6 +1,6 @@
 //! The C library's file layer against the original (harness/gen_fileio.py).
 use daggerfall::boot::boot;
-use daggerfall::clib::{DOSERRNO, ERRNO, close, lseek, open, read};
+use daggerfall::clib::{DOSERRNO, ERRNO, close, lseek, open, read, write};
 mod common;
 use common::hex;
 
@@ -20,6 +20,8 @@ fn matches_original() {
         let p: Vec<&str> = line.split(" | ").collect();
         let mut m = boot(&img, &["Z.CFG"], &["PATH=C:\\"]).unwrap().m;
         m.w32(0x18_9291, hex(p[0].split(' ').nth(1).unwrap())); // _fmode
+        let pattern = b"abc\nde\n\nfghij klm\n".repeat(BUFLEN / 18 + 1);
+        m.mem[BUF as usize..BUF as usize + BUFLEN].copy_from_slice(&pattern[..BUFLEN]);
         for op in p[1].split(" ; ") {
             let (call, want) = op.rsplit_once('=').unwrap();
             let w: Vec<&str> = call.split(' ').collect();
@@ -32,6 +34,7 @@ fn matches_original() {
                     open(&mut m, NAME, hex(w[2]), hex(w[3]))
                 }
                 "r" => read(&mut m, hex(w[1]), BUF + hex(w[2]), hex(w[3])),
+                "w" => write(&mut m, hex(w[1]), BUF + hex(w[2]), hex(w[3])),
                 "s" => lseek(&mut m, hex(w[1]), hex(w[2]), hex(w[3])),
                 "c" => close(&mut m, hex(w[1])),
                 _ => unreachable!(),
@@ -46,5 +49,5 @@ fn matches_original() {
         assert_eq!(format!("{:08x}", common::fnv(buf)), o[3], "buffer, case {}", p[0]);
         cases += 1;
     }
-    assert_eq!(cases, 600);
+    assert_eq!(cases, 1500);
 }
