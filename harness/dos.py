@@ -120,6 +120,8 @@ class Dos:
             pass                    # video BIOS: nothing to show
         elif intno == 0x33:
             e.set_reg('eax', eax & 0xFFFF0000)  # no mouse
+        elif intno == 0:
+            pass                    # divide error: emu.Emu's handler
         else:
             self.log.append('int %x ax=%x' % (intno, eax & 0xFFFF))
 
@@ -408,8 +410,17 @@ class Snapshot:
             e.write(self.top, bytes(top - self.top))  # arena grown since
         elif top and not self.top:
             e.write(0x1000000, bytes(top - 0x1000000))
+        # only the pages that changed: writing a page that holds code makes
+        # unicorn throw its translations away, and re-translating every
+        # case (each instruction checked against the division hooks) made
+        # snapshot-restoring generators 20x slower
         for a, b in self.mem:
-            e.write(a, b)
+            cur = e.read(a, len(b))
+            if cur == b:
+                continue
+            for p in range(0, len(b), 0x1000):
+                if cur[p:p + 0x1000] != b[p:p + 0x1000]:
+                    e.write(a + p, b[p:p + 0x1000])
         e.uc.context_restore(self.ctx)
         for k, v in copy.deepcopy(self.dos).items():
             setattr(d, k, v)

@@ -55,6 +55,12 @@ for addr, tag, regs in [(0x69938, 'S', ('eax', 'edx', 'ebx')), (0x5c897, 'P', ('
                         (0x4bbd8, 'E', ('eax', 'edx', 'ebx'))]:
     e.record(addr, tag, calls, regs=regs)
 stale = [0]
+# the records 3A0C0 prices (watched, not stubbed): an equip case whose spell
+# has a type outside the seven cost formulas sends the original through
+# XnGine's dispatch table past its end (into unrelated code that happens
+# to return); the port gives None there - 'garbage'
+priced = []
+e.uc.hook_add(emu.UC_HOOK_CODE, lambda uc, a, sz, _: priced.append(e.reg('eax')), begin=0x3a0c0, end=0x3a0c0)
 
 
 def plant(uc, a, s, _):
@@ -294,8 +300,12 @@ for n in range(count):
                         s.put('b', (a, 0x47 + 0x48), 0xC8 + sl)
                         s.put('b', (a, 0x47 + 0x49), prm)
             args = 'o%d %x %x' % (it, sl, stale[0])
+            priced.clear()
             e.call(0x96ccf if op == 'fx' else 0x96b77, eax=objs[it], edx=sl, budget=5_000_000)
             v = 0
+            if any(not 1 <= kinds[e.u8(rec + 2 * k)] <= 7 for rec in priced for k in range(3)
+                   if e.u8(rec + 2 * k) != 0xFF):
+                res = 'garbage'
         elif op == 'tick':
             t = who()
             args = 'o%d' % t

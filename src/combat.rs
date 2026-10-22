@@ -255,8 +255,9 @@ fn splash(m: &mut Machine, h: &mut impl BlowHooks, target: u32, dealt: i32) {
 /// `stale` is the stack word the original never initialises before the
 /// player's bare-handed blow adds its damage to it (ebp-2Ch); a nonzero
 /// sum then plays the hit sound rather than the miss sound. Callers pass
-/// whatever the original would hold there. None where the original
-/// divides by zero in a damage roll.
+/// whatever the original would hold there. (A damage roll over an empty
+/// range divides by zero; the game's divide-error handler makes it the
+/// range's low end, see `random::range`.)
 pub fn blow(m: &mut Machine, h: &mut impl BlowHooks, attacker: u32, target: u32, slot: u32, stale: i32) -> Option<()> {
     let w = |m: &Machine, at: u32| m.r16(at) as i16 as i32;
     if m.r8(MODE) == 0x15 {

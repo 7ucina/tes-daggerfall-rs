@@ -96,7 +96,10 @@ fn matches_original() {
             "artifact" => artifact(&mut m, &mut h, ITEM, which),
             _ => book(&mut m, ITEM, which),
         };
-        if p[2] == "fault" {
+        if p[2] == "stale" {
+            // the original reads a stale stack word as the group
+            assert_eq!(res, None, "{line:.200}");
+        } else if p[2] == "fault" {
             assert_eq!(res, None, "{line:.200}");
             let s = session(&img);
             m = s.0;

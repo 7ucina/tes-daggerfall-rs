@@ -193,7 +193,7 @@ fn find_place(m: &mut Machine, blk: u32, heap: u32) -> u32 {
     // after this block for a while before walking the free list
     let nfree = m.r32(heap + 0x1C);
     let nalloc = m.r32(heap + 0x18);
-    let q = nalloc / nfree.wrapping_add(1);
+    let q = crate::random::udiv0(nalloc, nfree.wrapping_add(1));
     if q < nfree {
         let mut n = q.wrapping_add(q);
         if nalloc.wrapping_sub(nfree) <= nfree {

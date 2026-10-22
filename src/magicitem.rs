@@ -200,7 +200,7 @@ pub fn pick_book(m: &mut Machine, level: u32) -> u32 {
     if n == 0 {
         n = 1;
     }
-    let mut left = rand(m) as i32 % n;
+    let mut left = crate::random::rem0(rand(m) as i32, n);
     let mut i = 0i32;
     while left >= 0 {
         if fits(m, i) {

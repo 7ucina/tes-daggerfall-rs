@@ -841,11 +841,10 @@ pub fn run(m: &mut Machine, h: &mut impl QcomHooks, q: u32) -> Option<()> {
                 if cond(m, a, 0) != 0 {
                     let t = m.r32(CLOCK);
                     if t != d(m, 0x53) {
+                        // a period of 0 divides by zero: the divide-error
+                        // handler leaves remainder 0, so it fires every minute
                         let period = d(m, 0x2B);
-                        if period == 0 {
-                            return None;
-                        }
-                        if t % period == 0 && range(m, 1, 100)? <= d(m, 0x3A) as i32 {
+                        if crate::random::urem0(t, period) == 0 && range(m, 1, 100)? <= d(m, 0x3A) as i32 {
                             m.w32(a + 0x53, t);
                             let who = m.r32(0x19_5AA4);
                             h.call(m, 0x6_9938, &[d(m, 0x1C), who, 0x6E]);

@@ -81,8 +81,8 @@ fn sb(m: &Machine, a: u32) -> i32 {
 /// level `level` (8 for item-cast spells) and the landing share `share`
 /// (percent): durations (base + level/per * add, scaled), chances, and
 /// magnitudes rolled (min + level/per * add range) and scaled; the
-/// magnitude's add range bytes are cleared. None where a per-levels byte
-/// is 0 (the original divides by zero) or a range is empty.
+/// magnitude's add range bytes are cleared. A per-levels byte of 0
+/// divides by zero: the divide-error handler makes the steps 0.
 pub fn scale(m: &mut Machine, rec: u32, level: u32, share: i32) -> Option<()> {
     let level = if m.r8(rec + 0x48) >= 0xC8 { 8 } else { level & 0xFFFF } as i32;
     for i in 0..3u32 {
@@ -97,27 +97,18 @@ pub fn scale(m: &mut Machine, rec: u32, level: u32, share: i32) -> Option<()> {
             m.w16(rec + 0x4A + 2 * i, 0);
         } else {
             let per = sb(m, d + 0x10);
-            if per == 0 {
-                return None;
-            }
-            let v = (sb(m, d + 0xE).wrapping_add((level / per).wrapping_mul(sb(m, d + 0xF)))).wrapping_mul(share) / 100;
+            let v = (sb(m, d + 0xE).wrapping_add(crate::random::div0(level, per).wrapping_mul(sb(m, d + 0xF)))).wrapping_mul(share) / 100;
             m.w16(rec + 0x4A + 2 * i, v as u16);
         }
         if flags(m, ty) & 2 != 0 {
             let per = sb(m, d + 0x19);
-            if per == 0 {
-                return None;
-            }
-            let c = (level / per).wrapping_mul(sb(m, d + 0x18)).wrapping_add(sb(m, d + 0x17));
+            let c = crate::random::div0(level, per).wrapping_mul(sb(m, d + 0x18)).wrapping_add(sb(m, d + 0x17));
             m.w8(rec + 0x56 + i, c as u8);
         }
         if flags(m, ty) & 4 != 0 {
             let g = rec + 5 * i;
             let per = sb(m, g + 0x24);
-            if per == 0 {
-                return None;
-            }
-            let steps = level / per;
+            let steps = crate::random::div0(level, per);
             let add = range(m, sb(m, g + 0x22), sb(m, g + 0x23))?;
             let base = range(m, sb(m, g + 0x20), sb(m, g + 0x21))?;
             let v = share.wrapping_mul(base.wrapping_add(steps.wrapping_mul(add))) / 100;

@@ -67,7 +67,7 @@ for n in range(int(sys.argv[4]) if len(sys.argv) > 4 else 3000):
             sk = r.choice([0x80, 0x81, 0x82, r.randrange(0x80, 0x90)])
             argtxt = '%x' % sk
             e.call(0x65bba, eax=REC, edx=sk)
-    except (emu.Fault, emu.Hang):  # unicorn stops at a division by zero
+    except (emu.Fault, emu.Hang):
         res = 'fault'
         # the session cannot go on past a fault: a fresh one follows
         print('%s %d %x %s | %s | %s %x' % (kind, n, seed, argtxt, over, res, cre))
