@@ -1,6 +1,8 @@
 //! The original's flat address space: the image's objects at their bases,
 //! so data addresses in the port are the original's addresses.
 
+use std::cell::Cell;
+
 use crate::dos::{Dos, root_for};
 use crate::exe::Image;
 
@@ -13,6 +15,11 @@ pub struct Machine {
     /// Next free byte of the modelled extender's DPMI arena (0 = none yet).
     pub dpmi_top: u32,
     pub dos: Dos,
+    /// Set by an access past MEM_TOP inside `guard` (where the original
+    /// would fault): reads give 0, writes are dropped. Outside a guard
+    /// such an access panics, so an unexpected one is never silent.
+    fault: Cell<bool>,
+    guards: Cell<u32>,
 }
 
 impl Machine {
@@ -22,30 +29,60 @@ impl Machine {
             mem[o.base as usize..o.base as usize + o.data.len()].copy_from_slice(&o.data);
         }
         let root = image.path.as_deref().and_then(root_for);
-        Machine { mem, dpmi_top: 0, dos: Dos::new(root) }
+        Machine { mem, dpmi_top: 0, dos: Dos::new(root), fault: Cell::new(false), guards: Cell::new(0) }
+    }
+
+    /// The bytes at `a..a+n`, or None (noting a fault) past MEM_TOP.
+    fn span(&self, a: u32, n: usize) -> Option<std::ops::Range<usize>> {
+        let at = a as usize;
+        if at.checked_add(n).is_some_and(|end| end <= self.mem.len()) {
+            Some(at..at + n)
+        } else if self.guards.get() > 0 {
+            self.fault.set(true);
+            None
+        } else {
+            panic!("access at {a:#x} past the address space (outside Machine::guard)")
+        }
+    }
+
+    /// Run `f`; None if it touched memory past MEM_TOP, where the original
+    /// faults (a fault inside a nested guard stays with that guard).
+    pub fn guard<T>(&mut self, f: impl FnOnce(&mut Machine) -> T) -> Option<T> {
+        let outer = self.fault.replace(false);
+        self.guards.set(self.guards.get() + 1);
+        let r = f(self);
+        self.guards.set(self.guards.get() - 1);
+        let faulted = self.fault.replace(outer);
+        if faulted { None } else { Some(r) }
     }
 
     pub fn r8(&self, a: u32) -> u8 {
-        self.mem[a as usize]
+        self.span(a, 1).map_or(0, |r| self.mem[r.start])
     }
 
     pub fn r16(&self, a: u32) -> u16 {
-        u16::from_le_bytes(self.mem[a as usize..a as usize + 2].try_into().unwrap())
+        self.span(a, 2).map_or(0, |r| u16::from_le_bytes(self.mem[r].try_into().unwrap()))
     }
 
     pub fn r32(&self, a: u32) -> u32 {
-        u32::from_le_bytes(self.mem[a as usize..a as usize + 4].try_into().unwrap())
+        self.span(a, 4).map_or(0, |r| u32::from_le_bytes(self.mem[r].try_into().unwrap()))
     }
 
     pub fn w8(&mut self, a: u32, v: u8) {
-        self.mem[a as usize] = v;
+        if let Some(r) = self.span(a, 1) {
+            self.mem[r.start] = v;
+        }
     }
 
     pub fn w16(&mut self, a: u32, v: u16) {
-        self.mem[a as usize..a as usize + 2].copy_from_slice(&v.to_le_bytes());
+        if let Some(r) = self.span(a, 2) {
+            self.mem[r].copy_from_slice(&v.to_le_bytes());
+        }
     }
 
     pub fn w32(&mut self, a: u32, v: u32) {
-        self.mem[a as usize..a as usize + 4].copy_from_slice(&v.to_le_bytes());
+        if let Some(r) = self.span(a, 4) {
+            self.mem[r].copy_from_slice(&v.to_le_bytes());
+        }
     }
 }

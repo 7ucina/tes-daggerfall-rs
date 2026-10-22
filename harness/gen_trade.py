@@ -1,11 +1,12 @@
 """Shop prices and haggling (tests/trade.rs): region price 977F2, shop
 price 97BD9, the offer 9784E, the basket 97764, the remark 97A85 (7DDC9
 stubbed), the deal 97B2A, the spell price 7069D; and, on booted object
-sessions, buying a spell 6F9EF (7F2A8 can-pay, 7F1E3 pay, 3F09F message
-stubbed; spell cost, objects and memcpy real).
+sessions, buying a spell 6F9EF (3F09F message stubbed; spell cost,
+objects, memcpy and the money routines 7F2A8 can-pay / 7F1E3 pay real,
+on gold carried and maybe a letter of credit).
 
 Plain line: P n op arg | state | result calls | digests
-Session line: S n state | record(hex) book pay-answer | result calls | digests"""
+Session line: S n state | record(hex) book gold letter | result calls | digests"""
 import os
 import random
 import struct
@@ -22,14 +23,11 @@ GLOBALS = [0x195d2c, 0x195d30, 0x1aa5f7]
 
 r = random.Random(int(sys.argv[3]) if len(sys.argv) > 3 else 1)
 calls = []
-answer = [1]
 
 
 def stubs(e):
     e.record(0x7ddc9, 'R', calls, regs=('eax',))
     e.record(0x3f09f, 'M', calls, regs=('eax', 'edx'))
-    e.record(0x7f2a8, 'C', calls, regs=('eax',), ret=lambda: answer[0])
-    e.record(0x7f1e3, 'G', calls, regs=('eax',))
 
 
 e = emu.Emu(sys.argv[1])
@@ -145,6 +143,13 @@ for n in range(int(sys.argv[5]) if len(sys.argv) > 5 else 200):
         b.w8(bk, 2)
         b.w16(bk + 0x67, 0x1B)
         b.w16(bk + 0x69, 0)
+    letter = r.choice([0, 0, 0, 1, 50, 300, 5000, r.randrange(100000)])
+    if letter:  # a letter of credit to pay with
+        lt = b.call(0x8dce3, eax=po, edx=0, ebx=0x80)
+        b.w8(lt, 2)
+        b.w16(lt + 0x67, 0x1B)
+        b.w16(lt + 0x69, 2)
+        b.w32(lt + 0x6b, letter)
     s = state(10000 + n)
     apply(b, s)
     s += [b.u32(0x195d2c), b.u32(0x195d30)]
@@ -167,7 +172,8 @@ for n in range(int(sys.argv[5]) if len(sys.argv) > 5 else 200):
     b.w16(PBLOCK + 0xF1, s[2])
     b.write(REC, bytes(rec))
     b.w32(0x178a0a, REC)
-    answer[0] = r.choice([0, 1, 1])
+    gold = r.choice([0, 1, 50, 300, 1000, 5000, 100000, r.randrange(1 << 20)])
+    b.w32(PBLOCK + 0x85, gold)
     calls.clear()
     try:
         b.call(0x6f9ef)
@@ -175,6 +181,6 @@ for n in range(int(sys.argv[5]) if len(sys.argv) > 5 else 200):
     except (emu.Fault, emu.Hang):
         res = 'fault'
     top = d.arena
-    print('S %d | %s | %s %d %x | %s %s | %s %x %08x' % (
-        n, ' '.join('%x' % x for x in s), bytes(rec).hex(), book, answer[0], res, ' ; '.join(calls) or '-',
+    print('S %d | %s | %s %d %x %x | %s %s | %s %x %08x' % (
+        n, ' '.join('%x' % x for x in s), bytes(rec).hex(), book, gold, letter, res, ' ; '.join(calls) or '-',
         digests(b), top, fnv(b.read(0x1000000, top - 0x1000000))))
