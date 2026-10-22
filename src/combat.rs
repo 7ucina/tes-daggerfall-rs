@@ -160,3 +160,293 @@ pub fn to_hit(
     c = c.wrapping_sub(50).clamp(3, 0x61);
     range(m, 0, 100).unwrap() <= c
 }
+
+/// Global flags and pointers the blow reads.
+pub const PLAYER_OBJECT: u32 = 0x19_5AA0;
+pub const CAMERA_OBJECT: u32 = 0x19_5AA4;
+pub const MODE: u32 = 0x19_6274;
+pub const LAST_WEAPON: u32 = 0x19_5AA8;
+pub const SWING_DAMAGE: u32 = 0x1A_4B7C;
+pub const STRENGTH_MOD: u32 = 0x19_5A08;
+pub const SPLASH_ANGLE: u32 = 0x19_5ABC;
+pub const EXPERTISE: u32 = 0x19_5BEC;
+pub const DAMAGE_BOOST: u32 = 0x19_628E;
+pub const BLOW_ABORT: u32 = 0x19_629C;
+/// Body part struck, by a 0..19 roll.
+pub const PART_ROLL: u32 = 0x17_A15A;
+/// Skill of each weapon kind; 1Eh (hand to hand) without a weapon.
+pub const WEAPON_SKILL: u32 = 0x17_886C;
+/// Word mask per weapon kind, tested against the class's expertise byte.
+pub const WEAPON_MASK: u32 = 0x18_867D;
+/// Word to-hit bonus per material; a tenth of it is added to damage.
+pub const MATERIAL_BONUS: u32 = 0x17_CF72;
+/// Damage dice per weapon kind: (min, max) words.
+pub const WEAPON_DICE: u32 = 0x17_CF86;
+/// Armour slot covering each body part.
+pub const PART_ARMOUR: u32 = 0x18_513E;
+/// Miss sounds per weapon kind (words), and creature kinds with their own.
+pub const MISS_SOUND: u32 = 0x17_A21A;
+pub const MISS_KINDS: u32 = 0x17_A240;
+/// The "Successful backstab!" text pointer and the weak-material message.
+pub const BACKSTAB_TEXT: u32 = 0x18_506F;
+pub const MATERIAL_TEXT: u32 = 0x17_0968;
+
+/// Calls a blow makes into other systems (with the monster specials of
+/// damage.c, which run ported).
+pub trait BlowHooks: CombatHooks + crate::damage::HitHooks {
+    /// 69938 (sound.c): play `id` at the object, volume `vol`.
+    fn sound(&mut self, m: &mut Machine, id: u32, obj: u32, vol: u32);
+    /// 7CBA1 (support.c): show a message (pointer to text).
+    fn message(&mut self, m: &mut Machine, text: u32);
+    /// 5B828 (runspell.c): attacking ends invisibility/chameleon/shadow.
+    fn reveal(&mut self, m: &mut Machine, obj: u32);
+    /// 2F72F: blood splash and knock-back on the target.
+    fn splash(&mut self, m: &mut Machine, target: u32, force: i32, angle: u32, size: i32);
+    /// 65A8C (disease.c): poison from a coated weapon.
+    fn poison(&mut self, m: &mut Machine, target: u32, kind: u32);
+    /// 8DA4D (objlib.c): the coating is used up.
+    fn free_object(&mut self, m: &mut Machine, obj: u32);
+    /// 2E2CF: the weapon's cast-when-strikes enchantments.
+    fn strike_effects(&mut self, m: &mut Machine, weapon: u32, attacker: u32, target: u32, dealt: i32);
+    /// 2FC03: what kind-12h attackers do on a hit.
+    fn special(&mut self, m: &mut Machine, attacker: u32, target: u32, dealt: i32);
+    /// 601ED (equip.c): an item wears by the damage.
+    fn wear(&mut self, m: &mut Machine, item: u32, dealt: i32);
+}
+
+/// 2F9EE: the sound of a miss. `weapon` is the weapon's block (0: none,
+/// the fist sound 176h), `kind` the target's creature kind.
+///
+/// Kept bug: creature kinds listed at 17A240 were meant to get their own
+/// sound half the time, but the test `rand() < 8000h` always passes, so
+/// they always do (and the roll is spent).
+pub fn miss_sound(m: &mut Machine, weapon: u32, kind: u32) -> u32 {
+    if weapon == 0 {
+        return 0x176;
+    }
+    let table = |m: &Machine| m.r16(MISS_SOUND + 2 * m.r16(weapon + 0x22) as u32) as i16 as i32 as u32;
+    if kind == 0xFFFF_FFFF || kind == 200 {
+        return table(m);
+    }
+    // A1079 is memchr(17A240, kind, 1Ch)
+    let listed = (0..0x1C).any(|i| m.r8(MISS_KINDS + i) == kind as u8);
+    if listed && crate::random::rand(m) < 0x8000 {
+        return range(m, 0x123, 0x12B).unwrap() as u32;
+    }
+    table(m)
+}
+
+/// The backstab roll after a damage roll: triple it on 1..100 <= skill.
+fn backstab_roll(m: &mut Machine, h: &mut impl BlowHooks, backstab: i32, dmg: &mut i32) -> Option<()> {
+    if backstab != 0 && range(m, 1, 100)? <= backstab {
+        *dmg = dmg.wrapping_mul(3);
+        let text = m.r32(BACKSTAB_TEXT);
+        h.message(m, text);
+    }
+    Some(())
+}
+
+fn splash(m: &mut Machine, h: &mut impl BlowHooks, target: u32, dealt: i32) {
+    let angle = m.r32(SPLASH_ANGLE);
+    h.splash(m, target, dealt.wrapping_mul(10), angle, dealt.wrapping_mul(2));
+}
+
+/// 2D62F: `attacker` strikes `target` (objects; their blocks are +47h)
+/// with the weapon in `slot`. Covers both a weapon blow and the five
+/// natural attacks of a creature (block 1DDh: five (min, max) word pairs).
+///
+/// `stale` is the stack word the original never initialises before the
+/// player's bare-handed blow adds its damage to it (ebp-2Ch); a nonzero
+/// sum then plays the hit sound rather than the miss sound. Callers pass
+/// whatever the original would hold there. None where the original
+/// divides by zero in a damage roll.
+pub fn blow(m: &mut Machine, h: &mut impl BlowHooks, attacker: u32, target: u32, slot: u32, stale: i32) -> Option<()> {
+    let w = |m: &Machine, at: u32| m.r16(at) as i16 as i32;
+    if m.r8(MODE) == 0x15 {
+        return Some(());
+    }
+    let is_player = attacker == m.r32(PLAYER_OBJECT);
+    if is_player && range(m, 1, 100)? <= 0x14 {
+        // the player's battle cry, by race and sex
+        let p = m.r32(PLAYER);
+        let cam = m.r32(CAMERA_OBJECT);
+        let base = match m.r8(p + 0x43) {
+            8 if m.r16(p + 0x40) & 1 != 0 => Some(0x2829),
+            8 => Some(0x283D),
+            9 => Some(0x276B),
+            10 => Some(0x279D),
+            _ => None,
+        };
+        if let Some(base) = base {
+            let id = (crate::random::rand(m) & 1) + base;
+            h.sound(m, id, cam, 100);
+        }
+    }
+    let roll = range(m, 0, 0x13)? as u32;
+    let part = m.r8(PART_ROLL + roll) as u32;
+    let a = attacker.wrapping_add(0x47);
+    let t = target.wrapping_add(0x47);
+    let weapon_at = a.wrapping_add(slot.wrapping_mul(4)).wrapping_add(0x16F);
+    let weapon = m.r32(weapon_at);
+    m.w32(LAST_WEAPON, weapon);
+    let wb = weapon.wrapping_add(0x47);
+    let player = m.r32(PLAYER);
+    let skill = if weapon != 0 && m.r16(wb + 0x20) == 3 && m.r8(player + 0x43) < 9 {
+        m.r8(WEAPON_SKILL + m.r16(wb + 0x22) as u32) as u32
+    } else {
+        0x1E
+    };
+    let expert = |m: &Machine| {
+        let mask = m.r16(WEAPON_MASK + 2 * m.r16(wb + 0x22) as u32) as i16 as i32;
+        mask & m.r8(m.r32(EXPERTISE) + 0xD) as i32 != 0
+    };
+    let mut chance = w(m, a.wrapping_add(skill * 6).wrapping_add(0x9D));
+    if skill != 0x1E && a == player && expert(m) {
+        chance = chance.wrapping_add(m.r8(player + 0x81) as i32);
+    }
+    let mut backstab = 0;
+    if is_player {
+        if m.r8(target + 0x2D5) == 0x39 {
+            return Some(());
+        }
+        if m.r8(target + 0x2D6) > 2 {
+            chance = chance.wrapping_add(w(m, player + 0x10F));
+            h.tally_skill(m, 0x13, 1);
+            backstab = w(m, player + 0x10F);
+        }
+        h.tally_skill(m, skill, 1);
+    }
+    if skill == 0x1E {
+        let mut total;
+        if is_player {
+            total = stale;
+            if to_hit(m, h, a, t, part, chance, -1, 0) {
+                let hth = w(m, player + 0x151);
+                let mut dmg = range(m, hth / 10 + 1, hth / 5 + 1)?;
+                backstab_roll(m, h, backstab, &mut dmg)?;
+                let dealt = h.damage(m, target, dmg, 0).wrapping_add(w(m, SWING_DAMAGE));
+                h.reveal(m, attacker);
+                if dealt != 0 {
+                    total = total.wrapping_add(dealt);
+                    splash(m, h, target, dealt);
+                }
+            }
+        } else {
+            total = 0;
+            for i in 0..5 {
+                let odds = 50 - (m.r8(player + 0x82) as i32 - 2) * 10;
+                let r = crate::random::rand(m) as i32 % 100;
+                let pair = a + 4 * i + 0x1DD;
+                if !(r < odds && m.r16(pair) != 0 && to_hit(m, h, a, t, part, chance, -1, 0)) {
+                    continue;
+                }
+                let mut dmg = range(m, m.r16(pair) as i32, m.r16(pair + 2) as i32)?;
+                backstab_roll(m, h, backstab, &mut dmg)?;
+                let dealt = h.damage(m, target, dmg, 0);
+                total = total.wrapping_add(dealt);
+                if dealt != 0 {
+                    crate::damage::monster_hit(m, h, attacker, target);
+                }
+                if m.r8(attacker) == 0x12 {
+                    h.special(m, attacker, target, dealt);
+                }
+            }
+        }
+        if total != 0 {
+            let id = (crate::random::rand(m) & 1) + 0x17C;
+            h.sound(m, id, target, 0x6E);
+            h.reveal(m, attacker);
+        } else {
+            let id = miss_sound(m, 0, m.r8(t + 0x1FA) as u32);
+            h.sound(m, id, target, 0x6E);
+        }
+        return Some(());
+    }
+    let material = m.r8(wb + 0x36);
+    let weak = m.r8(t + 0x42) > material;
+    if weak && is_player {
+        h.message(m, MATERIAL_TEXT);
+    }
+    let kind = m.r16(wb + 0x22) as u32;
+    let material_bonus = w(m, MATERIAL_BONUS + 2 * material as u32);
+    if weak || !to_hit(m, h, a, t, part, chance, kind as i32, material_bonus) {
+        let id = miss_sound(m, wb, m.r8(t + 0x1FA) as u32);
+        h.sound(m, id, target, 0x6E);
+        return Some(());
+    }
+    let mut dmg = range(m, w(m, WEAPON_DICE + 4 * kind), w(m, WEAPON_DICE + 4 * kind + 2))?;
+    let (race, level) = (m.r8(a + 0x43), m.r8(a + 0x81) as i32);
+    if race == 1 && kind < 0x10 {
+        dmg = dmg.wrapping_add(level / 3);
+    }
+    if race == 5 && kind >= 0x10 {
+        dmg = dmg.wrapping_add(level / 3);
+    }
+    if race == 3 {
+        dmg = dmg.wrapping_add(level >> 2);
+    }
+    if is_player {
+        dmg = dmg.wrapping_add(w(m, SWING_DAMAGE));
+        if expert(m) {
+            dmg = dmg.wrapping_add(m.r8(player + 0x81) as i32 / 3 + 1);
+        }
+    }
+    let boost = m.r8(DAMAGE_BOOST) != 0;
+    if m.r16(player + 0x40) & 0x200 != 0 && boost {
+        dmg = dmg.wrapping_add(dmg.wrapping_shl(6) / 256);
+    }
+    if boost {
+        dmg = dmg.wrapping_add(dmg.wrapping_shl(5) / 256);
+    }
+    if m.r8(t + 0x43) == 0xF {
+        // skeletal warriors: silver doubles; anything but flag 10h halves
+        if material == 2 {
+            dmg = dmg.wrapping_shl(1);
+        }
+        if m.r16(wb + 0x2A) & 0x10 == 0 {
+            dmg >>= 1;
+        }
+    }
+    dmg = dmg.wrapping_add(material_bonus / 10);
+    let strength = w(m, a + 0x20).wrapping_add(m.r32(STRENGTH_MOD) as i32).wrapping_sub(50);
+    dmg = dmg.wrapping_add(strength / 5);
+    if dmg < 1 {
+        dmg = 0;
+    }
+    dmg = dmg.wrapping_add(enchantment_bonus(m, h, wb, a, t));
+    backstab_roll(m, h, backstab, &mut dmg)?;
+    let source = m.r32(weapon_at);
+    let dealt = h.damage(m, target, dmg, source);
+    if m.r8(BLOW_ABORT) != 0 {
+        return Some(());
+    }
+    if is_player && dealt != 0 {
+        splash(m, h, target, dealt);
+    }
+    if dealt == 0 {
+        return Some(());
+    }
+    let coat = m.r32(m.r32(weapon_at) + 0x3F);
+    if coat != 0 {
+        let kind = m.r8(coat + 0x47) as u32;
+        h.poison(m, target, kind);
+        let coat = m.r32(m.r32(weapon_at) + 0x3F);
+        h.free_object(m, coat);
+    }
+    h.reveal(m, attacker);
+    h.strike_effects(m, wb, attacker, target, dealt);
+    if m.r8(attacker) == 0x12 {
+        h.special(m, attacker, target, dealt);
+    }
+    let id = range(m, 0, 4)? as u32 + 0x17A;
+    h.sound(m, id, target, 0x6E);
+    let item = m.r32(weapon_at);
+    if item != 0 {
+        h.wear(m, item, dealt);
+    }
+    let armour = m.r32(t.wrapping_add(4 * m.r8(PART_ARMOUR + part) as u32).wrapping_add(0x16F));
+    if armour != 0 {
+        h.wear(m, armour, dealt);
+    }
+    Some(())
+}
