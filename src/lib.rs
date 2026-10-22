@@ -33,5 +33,6 @@ pub mod random;
 pub mod rest;
 pub mod spell;
 pub mod text;
+pub mod time;
 pub mod trade;
 pub mod travel;
