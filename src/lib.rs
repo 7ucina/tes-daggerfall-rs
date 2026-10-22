@@ -3,6 +3,7 @@
 //! emulator.
 
 pub mod boot;
+pub mod calendar;
 pub mod clib;
 mod boot_table;
 pub mod character;
