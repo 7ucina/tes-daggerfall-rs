@@ -37,7 +37,7 @@ def rec(addr, tag, regs, key=None):
 rec(0x3f09f, 'M', ('eax', 'edx'))
 rec(0x3ec2a, 'N', ('eax', 'edx'))
 rec(0x4ac01, 'T', ('eax',))
-rec(0x2ecbe, 'D', ('eax',))
+rec(0x69938, 'S', ('eax', 'edx', 'ebx'))  # the player's death (2ECBE, run for real) sounds
 rec(0x144d00, 'B', ('eax', 'edx', 'ebx', 'ecx'))
 rec(0x702a0, 'F', ('eax',), 'find')
 rec(0x7df35, 'G', ('eax',), 'building')

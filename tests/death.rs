@@ -1,0 +1,194 @@
+//! damage.c's damage, death and strike effects against the original
+//! (harness/gen_death.py).
+use daggerfall::damage::{DamageHooks, apply_damage, die, special, strike_effects};
+use daggerfall::machine::Machine;
+use daggerfall::object::{create_child, init};
+use daggerfall::random::SEED;
+mod common;
+use common::hex;
+
+const CMP: [(u32, usize); 13] = [
+    (0x19_5A00, 0x100),
+    (0x19_5BE0, 0x20),
+    (0x19_6260, 0x60),
+    (0x19_40D0, 8),
+    (0x19_70C0, 8),
+    (0x19_5D70, 0x10),
+    (0x19_5C70, 8),
+    (0x19_5DA0, 4),
+    (0x19_6D60, 8),
+    (0x12_B508, 1),
+    (0x19_6030, 8),
+    (0x19_6088, 0x10),
+    (0x18_8A40, 0x90),
+];
+
+struct Rec {
+    calls: Vec<String>,
+    guards: u32,
+    infected: u32,
+    faction: u32,
+}
+
+impl DamageHooks for Rec {
+    fn guards_near(&mut self, _: &mut Machine) -> u32 {
+        self.calls.push(format!("guards {:x}", self.guards));
+        self.guards
+    }
+    fn surrender(&mut self, _: &mut Machine, flag: u32) {
+        self.calls.push(format!("yield {flag:x}"));
+    }
+    fn region_faction(&mut self, _: &mut Machine, region: u32, kind: u32) -> u32 {
+        self.calls.push(format!("faction {region:x} {kind:x} {:x}", self.faction));
+        self.faction
+    }
+    fn faction_event(&mut self, _: &mut Machine, faction: u32, delta: u32) {
+        self.calls.push(format!("fevent {faction:x} {delta:x}"));
+    }
+    fn message_id(&mut self, _: &mut Machine, id: u32, flag: u32) {
+        self.calls.push(format!("msgid {id:x} {flag:x}"));
+    }
+    fn hurt_effect(&mut self, _: &mut Machine, obj: u32) {
+        self.calls.push(format!("hurt {obj:x} 0 2"));
+    }
+    fn player_hurt(&mut self, _: &mut Machine, amount: i32) {
+        self.calls.push(format!("phurt {:x}", amount as u32));
+    }
+    fn transform(&mut self, _: &mut Machine, item: u32, obj: u32) {
+        self.calls.push(format!("transform {item:x} {obj:x}"));
+    }
+    fn event(&mut self, _: &mut Machine, kind: u32, obj: u32) {
+        self.calls.push(format!("event {kind:x} {obj:x} 0"));
+    }
+    fn sound(&mut self, _: &mut Machine, id: u32, obj: u32, vol: u32) {
+        self.calls.push(format!("sound {id:x} {obj:x} {vol:x}"));
+    }
+    fn message(&mut self, _: &mut Machine, text: u32) {
+        self.calls.push(format!("msg {text:x}"));
+    }
+    fn loot(&mut self, m: &mut Machine, obj: u32, place: u32) {
+        let d = common::fnv(&m.mem[place as usize..place as usize + 0x1C]);
+        self.calls.push(format!("loot {obj:x} 0 {d:08x} 0"));
+    }
+    fn break_item(&mut self, _: &mut Machine, item: u32) {
+        self.calls.push(format!("break {item:x}"));
+    }
+    fn infected(&mut self, _: &mut Machine) -> u32 {
+        self.calls.push(format!("infected {:x}", self.infected));
+        self.infected
+    }
+    fn strike_cast(&mut self, _: &mut Machine, spell: u32, target: u32) {
+        self.calls.push(format!("cast {spell:x} {target:x}"));
+    }
+    fn strike_effect(&mut self, _: &mut Machine, attacker: u32, target: u32, spell: u32) {
+        self.calls.push(format!("effect {attacker:x} {target:x} {spell:x}"));
+    }
+}
+
+fn write(m: &mut Machine, a: u32, size: u32, v: u32) {
+    match size {
+        1 => m.w8(a, v as u8),
+        2 => m.w16(a, v as u16),
+        _ => m.w32(a, v),
+    }
+}
+
+fn triples(s: &str) -> Vec<(u32, u32, u32)> {
+    s.split(',')
+        .map(|t| {
+            let f: Vec<u32> = t.split('.').map(hex).collect();
+            (f[0], f[1], f[2])
+        })
+        .collect()
+}
+
+#[test]
+fn matches_original() {
+    let Some(img) = common::image() else { return };
+    let mut cases = 0;
+    let mut faults = 0;
+    for line in include_str!("vectors/death.txt").lines() {
+        let p: Vec<&str> = line.split(" | ").collect();
+        let head: Vec<&str> = p[0].split(' ').collect();
+        let n: u64 = head[0].parse().unwrap();
+        let mut m = daggerfall::boot::boot(&img, &["Z.CFG"], &["PATH=C:\\"]).unwrap().m;
+        init(&mut m).unwrap();
+        let world = m.r32(0x19_5AC4);
+        let mut objs: Vec<u32> = Vec::new();
+        let mut overs = Vec::new();
+        for (i, node) in p[1].split(" ; ").enumerate() {
+            let f: Vec<&str> = node.split(' ').collect();
+            let parent = if f[0] == "-" { world } else { objs[f[0].parse::<usize>().unwrap()] };
+            let size = hex(f[1]);
+            let o = create_child(&mut m, parent, 0, size).unwrap();
+            objs.push(o);
+            let h = common::fill(n * 64 + 2 * i as u64, 0x1E);
+            m.mem[o as usize + 1..o as usize + 0x1F].copy_from_slice(&h);
+            let b = common::fill(n * 64 + 2 * i as u64 + 1, size as usize);
+            m.mem[(o + 0x47) as usize..(o + 0x47 + size) as usize].copy_from_slice(&b);
+            overs.push(triples(f[3]));
+        }
+        for (o, ov) in objs.iter().zip(&overs) {
+            for &(off, size, v) in ov {
+                write(&mut m, o + off, size, v);
+            }
+        }
+        for (a, size, v) in triples(p[2]) {
+            write(&mut m, a, size, v);
+        }
+        let ans: Vec<u32> = p[3].split(' ').map(hex).collect();
+        let mut h = Rec { calls: Vec::new(), guards: ans[0], infected: ans[1], faction: ans[2] };
+        m.w32(SEED, hex(head[1]));
+        let op: Vec<&str> = p[4].split(' ').collect();
+        let a: Vec<u32> = op[1..].iter().map(|s| hex(s)).collect();
+        let res: Option<u32> = match op[0] {
+            "dmg" => {
+                let src = if a[2] == 0 { 0 } else { objs[a[2] as usize - 1] };
+                apply_damage(&mut m, &mut h, objs[a[0] as usize], a[1] as i32, src).map(|v| v as u32)
+            }
+            "die" => die(&mut m, &mut h, objs[a[0] as usize]).map(|_| 0),
+            "strike" => strike_effects(
+                &mut m,
+                &mut h,
+                objs[a[0] as usize] + 0x47,
+                objs[a[1] as usize],
+                objs[a[2] as usize],
+                a[3] as i32,
+            )
+            .map(|_| 0),
+            _ => special(&mut m, &mut h, objs[a[0] as usize], objs[a[1] as usize], a[2] as i32).map(|v| v as u32),
+        };
+        let r: Vec<&str> = p[5].splitn(2, ' ').collect();
+        if r[0] == "fault" {
+            assert_eq!(res, None, "case {n}");
+            faults += 1;
+        } else {
+            let got = res.unwrap_or_else(|| panic!("None where the original ran: case {n}"));
+            // die and strike return what EAX held: not compared
+            if op[0] == "dmg" || op[0] == "special" {
+                assert_eq!(format!("{got:x}"), r[0], "result, case {n}");
+            }
+            let calls = if h.calls.is_empty() { "-".to_string() } else { h.calls.join(" ; ") };
+            assert_eq!(calls, r[1], "calls, case {n}");
+            if std::env::var("DUMP").ok() == Some(n.to_string()) {
+                for &(a, k) in &CMP {
+                    let hexed: String = m.mem[a as usize..a as usize + k].iter().map(|b| format!("{b:02x}")).collect();
+                    eprintln!("{a:x} {hexed}");
+                }
+            }
+            let cmp: Vec<u8> =CMP.iter().flat_map(|&(a, k)| m.mem[a as usize..a as usize + k].to_vec()).collect();
+            let digs = format!(
+                "{:08x} {:08x} {:08x} {:08x} {:x}",
+                common::fnv(&m.mem[0x100_0000..m.dpmi_top as usize]),
+                common::fnv(&cmp),
+                common::fnv(&m.mem[0x18_F08C..0x18_F08C + 0x50 * 64]),
+                common::fnv(&m.mem[0x19_03A4..0x19_03A4 + 0x100]),
+                m.r32(SEED)
+            );
+            assert_eq!(digs, p[6], "digests, case {n} ({})", p[4]);
+        }
+        cases += 1;
+    }
+    assert_eq!(cases, 2000);
+    assert!(faults < 200);
+}

@@ -17,6 +17,67 @@ use crate::machine::Machine;
 use crate::random::range;
 use crate::spell::in_sunlight;
 
+/// The ported death (2ECBE) for the player: on that path it only sounds
+/// and starts the end countdown.
+struct Death<'a, H: RestHooks>(&'a mut H);
+
+impl<H: RestHooks> crate::damage::DamageHooks for Death<'_, H> {
+    fn sound(&mut self, m: &mut Machine, id: u32, obj: u32, vol: u32) {
+        self.0.sound(m, id, obj, vol)
+    }
+    fn guards_near(&mut self, _: &mut Machine) -> u32 {
+        unreachable!("the player's death only sounds")
+    }
+    fn surrender(&mut self, _: &mut Machine, _: u32) {
+        unreachable!("the player's death only sounds")
+    }
+    fn region_faction(&mut self, _: &mut Machine, _: u32, _: u32) -> u32 {
+        unreachable!("the player's death only sounds")
+    }
+    fn faction_event(&mut self, _: &mut Machine, _: u32, _: u32) {
+        unreachable!("the player's death only sounds")
+    }
+    fn message_id(&mut self, _: &mut Machine, _: u32, _: u32) {
+        unreachable!("the player's death only sounds")
+    }
+    fn hurt_effect(&mut self, _: &mut Machine, _: u32) {
+        unreachable!("the player's death only sounds")
+    }
+    fn player_hurt(&mut self, _: &mut Machine, _: i32) {
+        unreachable!("the player's death only sounds")
+    }
+    fn transform(&mut self, _: &mut Machine, _: u32, _: u32) {
+        unreachable!("the player's death only sounds")
+    }
+    fn event(&mut self, _: &mut Machine, _: u32, _: u32) {
+        unreachable!("the player's death only sounds")
+    }
+    fn message(&mut self, _: &mut Machine, _: u32) {
+        unreachable!("the player's death only sounds")
+    }
+    fn loot(&mut self, _: &mut Machine, _: u32, _: u32) {
+        unreachable!("the player's death only sounds")
+    }
+    fn break_item(&mut self, _: &mut Machine, _: u32) {
+        unreachable!("the player's death only sounds")
+    }
+    fn infected(&mut self, _: &mut Machine) -> u32 {
+        unreachable!("the player's death only sounds")
+    }
+    fn strike_cast(&mut self, _: &mut Machine, _: u32, _: u32) {
+        unreachable!("the player's death only sounds")
+    }
+    fn strike_effect(&mut self, _: &mut Machine, _: u32, _: u32, _: u32) {
+        unreachable!("the player's death only sounds")
+    }
+}
+
+/// 2ECBE on the player object (it is [195AA0] at both call sites, so the
+/// ported death takes its player path, which cannot fault).
+fn player_dies(m: &mut Machine, h: &mut impl RestHooks, obj: u32) {
+    crate::damage::die(m, &mut Death(h), obj).expect("the player's death does not fault");
+}
+
 pub const PLAYER: u32 = 0x19_5BE0;
 pub const PLAYER_OBJECT: u32 = 0x19_5AA0;
 pub const CLOCK: u32 = 0x19_5BF4;
@@ -41,8 +102,9 @@ pub trait RestHooks {
     fn notice(&mut self, m: &mut Machine, text: u32);
     /// 4AC01: `minutes` pass.
     fn pass_time(&mut self, m: &mut Machine, minutes: u32);
-    /// 2ECBE: the object dies.
-    fn die(&mut self, m: &mut Machine, object: u32);
+    /// 69938: a sound at an object (the player's death sound, from the
+    /// ported death 2ECBE).
+    fn sound(&mut self, m: &mut Machine, id: u32, obj: u32, vol: u32);
     /// 144D00: the breath bar (x, y, w, h).
     fn draw_breath(&mut self, m: &mut Machine, x: u32, y: u32, w: u32, h: u32);
     /// 702A0: the player's item or membership of `kind` (its block), or 0.
@@ -136,7 +198,7 @@ fn fatigue(m: &mut Machine, h: &mut impl RestHooks, delta: i32, depth: u32) -> O
     let obj = m.r32(PLAYER_OBJECT);
     if m.r32(IN_DUNGEON) != 0 {
         h.message(m, 0x430);
-        h.die(m, obj);
+        player_dies(m, h, obj);
         return Some(());
     }
     if depth >= MAX_DEPTH {
@@ -227,7 +289,7 @@ pub fn breath(m: &mut Machine, h: &mut impl RestHooks) {
     }
     if m.r32(BREATH) == 0 {
         let obj = m.r32(PLAYER_OBJECT);
-        h.die(m, obj);
+        player_dies(m, h, obj);
     }
 }
 
