@@ -328,3 +328,251 @@ pub fn biography_line(m: &mut Machine, h: &mut impl CareerHooks, line: u32) -> O
     }
     Some(p + 1)
 }
+
+// ---------------------------------------------------------------------
+// sheet.c: skill advancement and level (3CCA3 and its helpers).
+//
+// More player record fields:
+//   20   8 words  attributes (with 30, both capped at 100 together)
+//   30   8 words  attributes, the other copy
+//   50   dword    skills raised this tally, bit per skill 0..31
+//   54   dword    skills 32..34 (bit n-32)
+//   58   dword    level skill sum at the start (creation)
+//   81   byte     level
+//   82   byte     reflexes setting (0..4); 2 = uses count once
+//   9F   skill uses, word, 6 bytes per skill (beside the value at 9D)
+// Class record: 36 dword advancement multiplier, 16.16 fixed point.
+//
+// The x87 runs with control word 127Fh (set by the runtime at AA045):
+// precision control = 53 bits, so each FPU step rounds as f64 does.
+
+/// Per-skill advancement difficulty, words.
+pub const ADVANCE_TABLE: u32 = 0x17_B4C0;
+/// Skill name pointers, dwords.
+pub const SKILL_NAMES: u32 = 0x17_CC27;
+/// Pointer to "Your %s skill has improved."
+pub const IMPROVED_FMT: u32 = 0x18_5073;
+/// The skill that would have passed 100 (for the popup).
+pub const MAXED_SKILL: u32 = 0x19_9640;
+/// Flags; 4 = level up pending.
+pub const STATUS_FLAGS: u32 = 0x19_40D9;
+pub const PLAYER_SOUND_ENTITY: u32 = 0x19_5AA4;
+pub const SKILLS: i32 = 0x23;
+
+fn skill_at(m: &Machine, s: u32) -> u32 {
+    m.r32(PLAYER).wrapping_add(s.wrapping_mul(6))
+}
+
+fn class_skill(m: &Machine, slot: u32) -> u32 {
+    m.r8(m.r32(PLAYER_CLASS).wrapping_add(slot + 0x10)) as u32
+}
+
+fn skill_value(m: &Machine, s: u32) -> i32 {
+    m.r16(skill_at(m, s).wrapping_add(0x9D)) as i16 as i32
+}
+
+/// 3D01C: count `n` uses of a skill, kept within 0..20000.
+pub fn add_skill_uses(m: &mut Machine, skill: i32, n: i32) {
+    let a = skill_at(m, skill as u32).wrapping_add(0x9F);
+    m.w16(a, m.r16(a).wrapping_add(n as u16));
+    let u = m.r16(a) as i16;
+    if u < 0 {
+        m.w16(a, 0);
+    } else if u > 20000 {
+        m.w16(a, 20000);
+    }
+}
+
+/// 3D0A8: is any primary or major skill at exactly 100?
+pub fn any_skill_mastered(m: &Machine) -> bool {
+    (0..6).any(|i| skill_value(m, class_skill(m, i)) == 100)
+}
+
+/// 3D113: the sum levels are counted from — primary and major skills,
+/// less the lowest major, plus the highest minor.
+pub fn level_skill_sum(m: &Machine) -> i32 {
+    let mut sum = 0i32;
+    for i in 0..6 {
+        sum = sum.wrapping_add(skill_value(m, class_skill(m, i)));
+    }
+    let mut low = skill_value(m, class_skill(m, 3));
+    for i in 4..6 {
+        low = low.min(skill_value(m, class_skill(m, i)));
+    }
+    sum = sum.wrapping_sub(low);
+    let mut high = skill_value(m, class_skill(m, 6));
+    for i in 7..12 {
+        high = high.max(skill_value(m, class_skill(m, i)));
+    }
+    sum.wrapping_add(high)
+}
+
+/// A1649: the C library's pow for an integer exponent, square and
+/// multiply (n = 0 gives 1).
+fn powi(mut x: f64, mut n: u16) -> f64 {
+    loop {
+        let carry = n & 1;
+        n >>= 1;
+        if carry == 1 {
+            break;
+        }
+        if n == 0 {
+            return 1.0;
+        }
+        x *= x;
+    }
+    let (mut r, mut p) = (x, x);
+    while n != 0 {
+        p *= p;
+        let carry = n & 1;
+        n >>= 1;
+        if carry == 1 {
+            r *= p;
+        }
+    }
+    r
+}
+
+/// x87 fistp of an integral value: out of range gives the integer
+/// indefinite.
+fn fist(v: f64) -> i32 {
+    if (-2147483648.0..2147483648.0).contains(&v) { v as i32 } else { i32::MIN }
+}
+
+/// 3D2B6: has a skill been used enough to go up a point? Uses count by
+/// the reflexes setting (x1.5 .. x0.5); the bar is
+/// table[skill] * value * multiplier * 1.04^level * 2/5 + 1.
+pub fn skill_advances(m: &Machine, value: i32, uses: i32, skill: i32) -> bool {
+    let player = m.r32(PLAYER);
+    let reflex = m.r8(player.wrapping_add(0x82)) as i32;
+    let scale = 0x10000i32.wrapping_sub(reflex.wrapping_sub(2) << 13);
+    let prod = scale.wrapping_mul(uses) as i64;
+    let counted = ((if prod < 0 { prod + 0xFFFF } else { prod }) >> 16) as i32;
+    let difficulty = m.r16(ADVANCE_TABLE.wrapping_add((skill as u32).wrapping_mul(2))) as i16;
+    let d1 = difficulty as f64 * value as f64;
+    let mult = m.r32(m.r32(PLAYER_CLASS).wrapping_add(0x36)) as i32;
+    let d2 = mult as f64 * d1 * (1.0 / 65536.0);
+    let level = m.r8(player.wrapping_add(0x81));
+    let d3 = powi(1.04, level as u16) * d2;
+    let bar = d3 * 2.0 / 5.0 + 1.0;
+    counted >= fist(bar.trunc())
+}
+
+/// Routines outside sheet.c the tally reaches.
+pub trait ProgressHooks {
+    /// 66B7A (disease.c): take off vampirism's/lycanthropy's skill bonuses.
+    fn strip_modifiers(&mut self, m: &mut Machine);
+    /// 66C5B: put them back.
+    fn restore_modifiers(&mut self, m: &mut Machine);
+    /// 7CBA1: show a message line.
+    fn message(&mut self, m: &mut Machine, text: u32);
+    /// 3F09F (text.c): a TEXT.RSC popup.
+    fn popup(&mut self, m: &mut Machine, id: u32, flag: u32);
+    /// 69938 (sound.c): play a sound.
+    fn sound(&mut self, m: &mut Machine, id: u32, entity: u32, volume: u32);
+}
+
+/// sprintf(NAME_BUF, fmt, s) for the one-"%s" formats used here.
+fn format_s(m: &mut Machine, fmt: u32, s: u32) {
+    let read = |m: &Machine, mut a: u32| {
+        let mut v = Vec::new();
+        while m.r8(a) != 0 {
+            v.push(m.r8(a));
+            a += 1;
+        }
+        v
+    };
+    let f = read(m, fmt);
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < f.len() {
+        if f[i] == b'%' && f.get(i + 1) == Some(&b's') {
+            out.extend(read(m, s));
+            i += 2;
+        } else if f[i] == b'%' && f.get(i + 1) == Some(&b'%') {
+            out.push(b'%');
+            i += 2;
+        } else {
+            out.push(f[i]);
+            i += 1;
+        }
+    }
+    out.push(0);
+    for (k, b) in out.into_iter().enumerate() {
+        m.w8(NAME_BUF + k as u32, b);
+    }
+}
+
+/// 3CCA3: the skill tally — raise every skill used enough (up to 100;
+/// past 95 not while a primary or major skill sits at 100), cap
+/// attributes and skills at 100, then move the level one step towards
+/// (sum - start + 28) / 15.
+pub fn skill_tally(m: &mut Machine, h: &mut impl ProgressHooks) {
+    let mastered = any_skill_mastered(m);
+    let mut maxed = false;
+    let player = m.r32(PLAYER);
+    m.w32(player + 0x54, 0);
+    m.w32(player + 0x50, m.r32(player + 0x54));
+    h.strip_modifiers(m);
+    for s in 0..SKILLS {
+        let at = skill_at(m, s as u32);
+        let value = m.r16(at + 0x9D) as i16 as i32;
+        let uses = m.r16(at + 0x9F) as i16 as i32;
+        if !skill_advances(m, value, uses, s) {
+            continue;
+        }
+        m.w16(at + 0x9F, 0);
+        let v = m.r16(at + 0x9D) as i16 as i32;
+        if v >= 0x5F && mastered {
+            continue;
+        }
+        if v < 100 {
+            let name = m.r32(SKILL_NAMES.wrapping_add(s as u32 * 4));
+            format_s(m, m.r32(IMPROVED_FMT), name);
+            h.message(m, NAME_BUF);
+            let at = skill_at(m, s as u32);
+            m.w16(at + 0x9D, m.r16(at + 0x9D).wrapping_add(1));
+            let p = m.r32(PLAYER);
+            if s < 0x20 {
+                m.w32(p + 0x50, m.r32(p + 0x50) | 1 << s);
+            } else {
+                m.w32(p + 0x54, m.r32(p + 0x54) | 1 << (s - 0x20));
+            }
+        } else if (0..6).any(|i| class_skill(m, i) == s as u32) {
+            m.w32(MAXED_SKILL, s as u32);
+            maxed = true;
+        }
+    }
+    let p = m.r32(PLAYER);
+    for i in 0..8 {
+        if m.r16(p + 0x20 + 2 * i) as i16 > 100 || m.r16(p + 0x30 + 2 * i) as i16 > 100 {
+            m.w16(p + 0x30 + 2 * i, 100);
+            m.w16(p + 0x20 + 2 * i, 100);
+        }
+    }
+    for s in 0..SKILLS as u32 {
+        let at = p.wrapping_add(s * 6 + 0x9D);
+        if m.r16(at) as i16 > 100 {
+            m.w16(at, 100);
+        }
+    }
+    let sum = level_skill_sum(m);
+    let mut level = sum.wrapping_sub(m.r32(p + 0x58) as i32).wrapping_add(0x1C) / 15;
+    h.restore_modifiers(m);
+    if level < 1 {
+        level = 1;
+    }
+    if maxed {
+        h.popup(m, 0xFB4, 1);
+        h.sound(m, 0x22, m.r32(PLAYER_SOUND_ENTITY), 100);
+    }
+    let cur = m.r8(p + 0x81) as i32;
+    if cur != level {
+        if cur < level {
+            m.w8(p + 0x81, m.r8(p + 0x81).wrapping_add(1));
+            m.w8(STATUS_FLAGS, m.r8(STATUS_FLAGS) | 4);
+        } else {
+            m.w8(p + 0x81, m.r8(p + 0x81).wrapping_sub(1));
+        }
+    }
+}

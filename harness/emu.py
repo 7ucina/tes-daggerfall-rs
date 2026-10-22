@@ -67,6 +67,10 @@ class Emu:
         self.uc.reg_write(UC_X86_REG_SS, 0x10)
         for r in (UC_X86_REG_DS, UC_X86_REG_ES, UC_X86_REG_FS, UC_X86_REG_GS):
             self.uc.reg_write(r, le.SELECTOR)
+        # the runtime's x87 control word (fldcw at AA045): 53-bit precision,
+        # round to nearest, exceptions masked
+        from unicorn.x86_const import UC_X86_REG_FPCW
+        self.uc.reg_write(UC_X86_REG_FPCW, 0x127F)
 
     # memory
     def read(self, a, n):
