@@ -29,7 +29,6 @@ struct Rec {
     calls: Vec<String>,
     img: VecDeque<u32>,
     item: VecDeque<u32>,
-    faction: VecDeque<u32>,
 }
 
 impl Rec {
@@ -77,11 +76,6 @@ impl CrimeHooks for Rec {
     fn serve(&mut self, _: &mut Machine, d: u32) {
         self.log(format!("serve {d:x}"));
     }
-    fn region_faction(&mut self, _: &mut Machine, r: u32, k: u32) -> u32 {
-        let v = self.faction.pop_front().unwrap();
-        self.log(format!("faction {r:x} {k:x} {v:x}"));
-        v
-    }
     fn faction_event(&mut self, _: &mut Machine, f: u32, d: u32) {
         self.log(format!("event {f:x} {d:x}"));
     }
@@ -128,15 +122,15 @@ fn matches_original() {
             }
         }
         let a: Vec<u32> = p[2].split(' ').map(hex).collect();
+        common::faction_tree(&mut m, p[5]);
         let mut h = Rec {
             img: VecDeque::from(vec![IMG]),
             item: VecDeque::from(vec![a[1], a[2]]),
-            faction: VecDeque::from(vec![a[3]]),
             ..Default::default()
         };
         m.w32(SEED, seed);
         let res = match kind {
-            "open" => open_case(&mut m, &mut h, arg),
+            "open" => open_case(&mut m, &mut h, arg).expect("the trees are shallow"),
             "step" => {
                 court_step(&mut m, &mut h).expect("no letters to fault on");
                 0
@@ -150,11 +144,11 @@ fn matches_original() {
                 0
             }
             "convict" => {
-                convict(&mut m, &mut h);
+                convict(&mut m, &mut h).expect("the trees are shallow");
                 0
             }
             "offence" => {
-                offence(&mut m, &mut h);
+                offence(&mut m, &mut h).expect("the trees are shallow");
                 0
             }
             "end" => {

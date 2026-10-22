@@ -18,7 +18,7 @@ PLAYER_OBJ, PLAYER_REC, CRE = 0x300000, 0x301000, 0x302000
 SIZE = 0x400
 # callee -> registers it takes (as the port passes them)
 STUBS = {0x8a9a3: ('eax', 'edx'), 0x1fff1: (), 0x278e4: (), 0x28940: (), 0x9d986: ('eax',),
-         0x19676: ('eax',), 0x6770e: ('eax',), 0x4b7e3: ('eax',), 0x4b66e: ('eax',), 0x5a72f: ('eax',),
+         0x19676: ('eax',), 0x6770e: ('eax',), 0x5a72f: ('eax',),
          0x72360: (), 0x34f3f: (), 0x4b9a1: (), 0x4bae2: (), 0x4ba0f: (), 0x70a8e: (),
          0x26565: ('eax', 'edx'), 0x40c87: ('eax',), 0x67550: (), 0x676a4: (), 0x8b3ea: ()}
 

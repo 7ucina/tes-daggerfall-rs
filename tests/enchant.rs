@@ -25,7 +25,7 @@ damage_hooks!(Rec);
 
 fn answers(s: &str) -> common::DmgAnswers {
     let a: Vec<u32> = s.split('.').map(hex).collect();
-    common::DmgAnswers { guards: a[0], infected: a[1], faction: a[2] }
+    common::DmgAnswers { guards: a[0], infected: a[1] }
 }
 
 #[test]

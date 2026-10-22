@@ -11,6 +11,7 @@
 //!   1F3  dword game time the infection takes hold (now + 10E0h)
 
 use crate::machine::Machine;
+use crate::politics::region_faction;
 use crate::random::{rand, range};
 
 pub const PLAYER: u32 = 0x19_5BE0;
@@ -144,9 +145,7 @@ pub trait DamageHooks {
     /// 40FC1: the player yields to the guards (`flag` 1) or goes down
     /// before them (0).
     fn surrender(&mut self, m: &mut Machine, flag: u32);
-    /// 191DA: the region's faction of `kind` (for the offence, 21597).
-    fn region_faction(&mut self, m: &mut Machine, region: u32, kind: u32) -> u32;
-    /// The faction event 21597 raises.
+    /// The faction event 21597 raises (1B470).
     fn faction_event(&mut self, m: &mut Machine, faction: u32, delta: u32);
     /// 3F09F: a message by number.
     fn message_id(&mut self, m: &mut Machine, id: u32, flag: u32);
@@ -212,15 +211,16 @@ fn wear(m: &mut Machine, h: &mut impl DamageHooks, item: u32, amount: i32) -> Op
     crate::inventory::wear(m, &mut Via(h), item, amount as u32)
 }
 
-/// 21597 (crime.c's offence), its two faction calls through DamageHooks.
-fn offence(m: &mut Machine, h: &mut impl DamageHooks) {
+/// 21597 (crime.c's offence), its faction event through DamageHooks.
+fn offence(m: &mut Machine, h: &mut impl DamageHooks) -> Option<()> {
     let entry = 0x17_9EA8 + 4 * m.r8(0x19_627E) as u32;
     let region = m.r8(0x19_6268) as u32;
     let at = 0x18_F08C + 2 + 0x50 * region;
     m.w16(at, m.r16(at).wrapping_sub(m.r16(entry)));
-    let f = h.region_faction(m, region, 0xF);
+    let f = region_faction(m, region, 0xF)?;
     let delta = ((m.r32(entry) as i32) >> 1).wrapping_neg();
     h.faction_event(m, f, delta as u32);
+    Some(())
 }
 
 /// 7DDC9: the guards' challenge: court state set up, message `id`.
@@ -268,7 +268,7 @@ pub fn apply_damage(m: &mut Machine, h: &mut impl DamageHooks, obj: u32, amount:
         if m.r8(0x19_6274) == 0x15 {
             return Some(0);
         }
-        offence(m, h);
+        offence(m, h)?;
         challenge(m, h, 0xF);
         m.w8(0x19_628D, 1);
         if m.r8(0x19_6271) == 1 {
@@ -653,9 +653,6 @@ impl<H: DamageHooks + BreakSide> DamageHooks for RealBreak<'_, H> {
     }
     fn surrender(&mut self, m: &mut Machine, flag: u32) {
         self.0.surrender(m, flag)
-    }
-    fn region_faction(&mut self, m: &mut Machine, region: u32, kind: u32) -> u32 {
-        self.0.region_faction(m, region, kind)
     }
     fn faction_event(&mut self, m: &mut Machine, faction: u32, delta: u32) {
         self.0.faction_event(m, faction, delta)

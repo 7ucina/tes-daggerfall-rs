@@ -18,6 +18,7 @@ use crate::machine::{MEM_TOP, Machine};
 use crate::inventory::{InvHooks, wear};
 use crate::itemgen::{ItemHooks, item_of_kind};
 use crate::object::{create_child, delete_one, delete_tree, find_item, new_id, post_order};
+use crate::politics::region_faction;
 use crate::random::range;
 use crate::spell::saving_throw;
 
@@ -173,8 +174,6 @@ pub trait CurseHooks {
     fn clear_place_flag(&mut self, m: &mut Machine, obj: u32, n: u32);
     /// 86397: free the location's work record.
     fn free_location(&mut self, m: &mut Machine);
-    /// 191DA(region, 7): the region's faction of that type (0 if none).
-    fn region_faction(&mut self, m: &mut Machine, region: u32, kind: u32) -> u32;
     /// 94E25: take the equipment's effects off.
     fn equipment_off(&mut self, m: &mut Machine);
     /// 94F31: put them back on.
@@ -784,7 +783,8 @@ pub fn become_vampire(m: &mut Machine, h: &mut impl CurseHooks) -> Option<()> {
         h.free_location(m);
     }
     let region = m.r8(REGION) as u32;
-    let faction = h.region_faction(m, region, 7);
+    // the ruling family's vampire clan (+23h), 99h without one
+    let faction = region_faction(m, region, 7)?;
     let clan = if faction != 0 { m.r16(faction + 0x23) as u32 } else { 0x99 };
     m.w8(0x19_40D8, m.r8(0x19_40D8) | 8);
     let p = m.r32(PLAYER);
