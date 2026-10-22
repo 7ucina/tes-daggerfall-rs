@@ -24,3 +24,4 @@ pub mod machine;
 pub mod printf;
 pub mod random;
 pub mod spell;
+pub mod travel;
