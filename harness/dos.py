@@ -1,0 +1,318 @@
+"""DOS and DPMI for the emulator: enough of DOS/4G-style protected mode to
+run FALL.EXE's Watcom start-up up to main() (10010), so routines that need
+the C runtime (heap, file handles, stdio) run on an initialised machine.
+
+Files: paths resolve case-insensitively under the game directory (C:\\ is
+ESdagger/DAGGER). The game directory is never written: created or written
+files live in memory (self.files) for the run."""
+import os
+import struct
+import sys
+
+from unicorn import UC_HOOK_INTR
+from unicorn.x86_const import (UC_X86_REG_GDTR, UC_X86_REG_CS, UC_X86_REG_DS, UC_X86_REG_ES,
+                               UC_X86_REG_SS, UC_X86_REG_FS, UC_X86_REG_GS, UC_X86_REG_EFLAGS,
+                               UC_X86_REG_EIP)
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import emu as emu_mod  # noqa: E402
+
+GDT = 0x3F8000
+PSP = 0x3F9000
+ENV = 0x3F9200
+DTA_DEFAULT = PSP + 0x80
+# selectors: 08 code, 10 data (flat), 18 PSP, 20 environment
+SEL_CODE, SEL_DATA, SEL_PSP, SEL_ENV = 0x08, 0x10, 0x18, 0x20
+MAIN = 0x10010
+CF = 1
+
+
+def descriptor(base, limit, code):
+    """32-bit, page-granular, present, DPL 0."""
+    lim = limit >> 12
+    access = 0x9A if code else 0x92
+    return struct.pack('<HHBBBB', lim & 0xFFFF, base & 0xFFFF, (base >> 16) & 0xFF, access,
+                       0xC0 | ((lim >> 16) & 0xF), (base >> 24) & 0xFF)
+
+
+class DosFile:
+    def __init__(self, name, data, writable):
+        self.name, self.data, self.pos, self.writable = name, bytearray(data), 0, writable
+
+
+class Dos:
+    def __init__(self, e, game_dir, args=(), env=('PATH=C:\\',)):
+        self.e, self.game_dir = e, game_dir
+        self.files = {}            # upper-case DOS path -> bytearray (written this run)
+        self.handles = {}
+        self.log = []              # unhandled / notable services
+        self.brk_top = emu_mod.MEM_TOP
+        self.dta = DTA_DEFAULT
+        uc = e.uc
+        gdt = bytes(8) + descriptor(0, 0xFFFFFFFF, True) + descriptor(0, 0xFFFFFFFF, False) + \
+            descriptor(PSP, 0xFFFFF, False) + descriptor(ENV, 0xFFFFF, False)
+        e.write(GDT, gdt)
+        uc.reg_write(UC_X86_REG_GDTR, (0, GDT, len(gdt) - 1, 0))
+        for r in (UC_X86_REG_DS, UC_X86_REG_SS, UC_X86_REG_FS, UC_X86_REG_GS):
+            uc.reg_write(r, SEL_DATA)
+        uc.reg_write(UC_X86_REG_CS, SEL_CODE)
+        uc.reg_write(UC_X86_REG_ES, SEL_PSP)
+        tail = (' ' + ' '.join(args)).encode() if args else b''
+        psp = bytearray(0x100)
+        psp[0:2] = b'\xcd\x20'
+        struct.pack_into('<H', psp, 0x2C, SEL_ENV)
+        psp[0x80] = len(tail)
+        psp[0x81:0x81 + len(tail)] = tail
+        psp[0x81 + len(tail)] = 0x0D
+        e.write(PSP, psp)
+        envb = b''.join(s.encode() + b'\0' for s in env) + b'\0' + b'\x01\x00' + b'C:\\FALL.EXE\0'
+        e.write(ENV, envb)
+        for h in range(5):   # stdin, stdout, stderr, aux, prn
+            self.handles[h] = DosFile('CON', b'', True)
+        uc.hook_add(UC_HOOK_INTR, self._intr)
+
+    # --- paths
+    def resolve(self, dos_path):
+        """Case-insensitive host path for a DOS path under the game dir, or None."""
+        p = dos_path.replace('/', '\\')
+        if len(p) > 1 and p[1] == ':':
+            p = p[2:]
+        parts = [x for x in p.split('\\') if x and x != '.']
+        cur = self.game_dir
+        for part in parts:
+            try:
+                names = os.listdir(cur)
+            except OSError:
+                return None
+            hit = [n for n in names if n.upper() == part.upper()]
+            if not hit:
+                return None
+            cur = os.path.join(cur, hit[0])
+        return cur
+
+    def key(self, dos_path):
+        p = dos_path.replace('/', '\\').upper()
+        if len(p) > 1 and p[1] == ':':
+            p = p[2:]
+        return p.lstrip('\\')
+
+    def cstr(self, a):
+        out = bytearray()
+        while True:
+            b = self.e.u8(a)
+            if b == 0:
+                return out.decode('latin-1')
+            out.append(b)
+            a += 1
+
+    # --- interrupts
+    def _ret(self, ok, eax=None):
+        uc = self.e.uc
+        fl = uc.reg_read(UC_X86_REG_EFLAGS)
+        uc.reg_write(UC_X86_REG_EFLAGS, (fl & ~CF) if ok else (fl | CF))
+        if eax is not None:
+            self.e.set_reg('eax', eax)
+
+    def _intr(self, uc, intno, _):
+        e = self.e
+        eax = e.reg('eax')
+        ah, al = (eax >> 8) & 0xFF, eax & 0xFF
+        if intno == 0x21:
+            self._int21(ah, al, eax)
+        elif intno == 0x31:
+            self._int31(eax & 0xFFFF)
+        elif intno == 0x10:
+            pass                    # video BIOS: nothing to show
+        elif intno == 0x33:
+            e.set_reg('eax', eax & 0xFFFF0000)  # no mouse
+        else:
+            self.log.append('int %x ax=%x' % (intno, eax & 0xFFFF))
+
+    def _int21(self, ah, al, eax):
+        e = self.e
+        edx, ebx, ecx = e.reg('edx'), e.reg('ebx'), e.reg('ecx')
+        if ah == 0x30:              # DOS version 6.22; ebx untouched (not Phar Lap)
+            e.set_reg('eax', 0x1606)
+        elif eax & 0xFFFF == 0xFF00:  # DOS/4G present
+            e.set_reg('eax', (eax & 0xFFFF0000) | 0x0001)
+        elif ah == 0x4A:            # resize block
+            self._ret(True)
+        elif ah == 0x19:            # current drive C:
+            e.set_reg('eax', (eax & ~0xFF) | 2)
+        elif ah == 0x0E:
+            e.set_reg('eax', (eax & ~0xFF) | 26)
+        elif ah == 0x47:            # cwd: root
+            e.w8(e.reg('esi'), 0)
+            self._ret(True)
+        elif ah == 0x1A:
+            self.dta = edx
+        elif ah == 0x2F:
+            e.set_reg('ebx', self.dta)
+        elif ah == 0x2A:            # date: 1996-09-01
+            e.set_reg('ecx', 1996)
+            e.set_reg('edx', (9 << 8) | 1)
+            e.set_reg('eax', (eax & ~0xFF) | 0)
+        elif ah == 0x2C:            # time 12:00:00.00
+            e.set_reg('ecx', 12 << 8)
+            e.set_reg('edx', 0)
+        elif ah == 0x25 or ah == 0x35:  # set/get vector: ignore
+            if ah == 0x35:
+                e.set_reg('ebx', 0)
+        elif ah == 0x44:            # ioctl
+            if al == 0 and ebx in self.handles:
+                dev = 0x80D3 if ebx < 5 else 0x0002
+                e.set_reg('edx', dev)
+                self._ret(True)
+            else:
+                self._ret(False, 1)
+        elif ah in (0x3C, 0x3D, 0x5B):
+            self._open(self.cstr(edx), create=ah != 0x3D, mode=al)
+        elif ah == 0x3E:
+            ok = self.handles.pop(ebx, None) is not None
+            self._ret(ok, None if ok else 6)
+        elif ah == 0x3F:
+            f = self.handles.get(ebx)
+            if f is None:
+                return self._ret(False, 6)
+            b = f.data[f.pos:f.pos + ecx]
+            e.write(edx, b)
+            f.pos += len(b)
+            self._ret(True, len(b))
+        elif ah == 0x40:
+            f = self.handles.get(ebx)
+            if f is None:
+                return self._ret(False, 6)
+            b = e.read(edx, ecx)
+            if f.name != 'CON':
+                if ecx == 0:
+                    del f.data[f.pos:]
+                else:
+                    f.data[f.pos:f.pos + len(b)] = b
+                    f.pos += len(b)
+                self.files[f.name] = f.data
+            self._ret(True, ecx)
+        elif ah == 0x42:
+            f = self.handles.get(ebx)
+            if f is None:
+                return self._ret(False, 6)
+            off = ((ecx & 0xFFFF) << 16) | (edx & 0xFFFF)
+            off = off - (1 << 32) if off & 0x80000000 else off
+            base = [0, f.pos, len(f.data)][al]
+            f.pos = max(0, base + off)
+            e.set_reg('edx', f.pos >> 16)
+            self._ret(True, f.pos & 0xFFFF)
+        elif ah == 0x41:
+            k = self.key(self.cstr(edx))
+            ok = self.files.pop(k, None) is not None or self.resolve(k) is not None
+            self._ret(ok, None if ok else 2)
+        elif ah == 0x43:            # attributes
+            k = self.key(self.cstr(edx))
+            ok = k in self.files or self.resolve(k) is not None
+            if ok and os.path.isdir(self.resolve(k) or ''):
+                e.set_reg('ecx', 0x10)
+            elif ok:
+                e.set_reg('ecx', 0x20)
+            self._ret(ok, None if ok else 2)
+        elif ah == 0x4C:
+            self.log.append('exit %d' % al)
+            e.uc.emu_stop()
+        else:
+            self.log.append('int21 ah=%x al=%x' % (ah, al))
+            self._ret(False, 1)
+
+    def _open(self, path, create, mode):
+        e = self.e
+        k = self.key(path)
+        if create:
+            data = b''
+            self.files[k] = bytearray()
+        elif k in self.files:
+            data = self.files[k]
+        else:
+            host = self.resolve(path)
+            if host is None or os.path.isdir(host):
+                return self._ret(False, 2)
+            data = open(host, 'rb').read()
+        h = 5
+        while h in self.handles:
+            h += 1
+        self.handles[h] = DosFile(k, data, create or (mode & 3) != 0)
+        if create:
+            self.handles[h].data = self.files[k]
+        self._ret(True, h)
+
+    def _int31(self, ax):
+        e = self.e
+        if ax == 0x0006:            # segment base: flat 0
+            e.set_reg('ecx', 0)
+            e.set_reg('edx', 0)
+            self._ret(True)
+        elif ax == 0x0501:          # allocate: grows down from the top of our arena
+            size = ((e.reg('ebx') & 0xFFFF) << 16) | (e.reg('ecx') & 0xFFFF)
+            a = self.alloc(size)
+            if a is None:
+                return self._ret(False, 0x8013)
+            e.set_reg('ebx', a >> 16)
+            e.set_reg('ecx', a & 0xFFFF)
+            e.set_reg('esi', a >> 16)
+            e.set_reg('edi', a & 0xFFFF)
+            self._ret(True)
+        elif ax in (0x0202, 0x0204):  # get exception/interrupt vector
+            e.set_reg('ecx', SEL_CODE)
+            e.set_reg('edx', 0)
+            self._ret(True)
+        elif ax in (0x0502, 0x0600, 0x0601, 0x0507, 0x0703, 0x0702, 0x0203, 0x0205):
+            self._ret(True)
+        elif ax == 0x0500:          # free memory info
+            info = struct.pack('<12I', *([0x01000000] + [0x1000] * 11))
+            e.write(e.reg('edi'), info)
+            self._ret(True)
+        elif ax == 0x0400:
+            e.set_reg('eax', 0x005A)
+            e.set_reg('ebx', 0x0003)
+            e.set_reg('ecx', 0x04)
+            e.set_reg('edx', 0x0870)
+            self._ret(True)
+        else:
+            self.log.append('int31 ax=%x' % ax)
+            self._ret(False, 0x8001)
+
+    def alloc(self, size):
+        """DPMI blocks come from the arena above the emulator's MEM_TOP."""
+        top = getattr(self, 'arena', None)
+        if top is None:
+            self.arena = top = 0x01000000
+            e = self.e
+            e.uc.mem_map(0x00400000, 0x02000000 - 0x00400000)
+        a = (top + 0xFFF) & ~0xFFF
+        if a + size > 0x02000000:
+            return None
+        self.arena = a + size
+        return a
+
+
+def boot(exe, game_dir, args=(), budget=200_000_000):
+    """An Emu with the C runtime initialised: stopped at main()'s first
+    instruction. Returns (emu, dos, argc, argv)."""
+    e = emu_mod.Emu(exe)
+    d = Dos(e, game_dir, args)
+    le = e.le
+    h = le.raw[le.hdr:]
+    esp_obj, esp = struct.unpack_from('<II', h, 0x20)
+    e.set_reg('esp', le.obj_at(esp_obj).base + esp)
+    e.uc.hook_add(emu_mod.UC_HOOK_CODE, lambda uc, a, s, _: uc.emu_stop(), begin=MAIN, end=MAIN)
+    try:
+        e.uc.emu_start(le.entry, 0xFFFFFFFF, count=budget)
+    except emu_mod.UcError as err:
+        raise emu_mod.Fault('%s at %x; dos log %s' % (err, e.uc.reg_read(UC_X86_REG_EIP), d.log))
+    eip = e.uc.reg_read(UC_X86_REG_EIP)
+    if eip != MAIN:
+        raise emu_mod.Hang('boot stopped at %x; dos log %s' % (eip, d.log))
+    return e, d, e.reg('eax'), e.reg('edx')
+
+
+if __name__ == '__main__':
+    e, d, argc, argv = boot(sys.argv[1], sys.argv[2], sys.argv[3:])
+    print('main(%d, %x); dos log: %s' % (argc, argv, d.log))
+    for i in range(argc):
+        print(' argv[%d] = %r' % (i, d.cstr(e.u32(argv + 4 * i))))
