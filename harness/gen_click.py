@@ -1,0 +1,200 @@
+"""click.c's activation handlers and the lockpick roll (tests/click.rs).
+
+Each case restores DGROUP from the image, fills the world's buffers from
+fill(case*16+k) and applies overrides written into the line as
+'addr:width:value' (z = zero a span), so the test replays them. Callees
+outside the rules are stubbed and recorded with scripted answers; the
+ported carried weight, carry limit, memberships, skill uses, dice,
+sprintf and strcpy run for real.
+
+Line: case op | overrides | answers | result | calls | digests"""
+import os
+import random
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+import emu  # noqa: E402
+from fill import fill, fnv  # noqa: E402
+
+PL, PO, OBJ, CH, PM, REC, CODE, LIST, NAME, SPELL, CLS = (
+    0x300000, 0x301000, 0x302000, 0x303000, 0x304000, 0x305000, 0x306000, 0x307000, 0x308000,
+    0x309000, 0x30A000)
+BUFS = [(PL, 0x400), (PO, 0x200), (OBJ, 0x300), (CH, 0x400), (PM, 0x200), (REC, 0x40), (CODE, 0x10),
+        (LIST, 0x300), (NAME, 0x20), (SPELL, 0x100), (CLS, 0x100)]
+DG, DGEND = 0x170000, 0x1B4000
+STALE_SLOT = emu.STACK_TOP - 0x20  # 76088's [ebp-18h]
+OPS = ['lock', 'lock', 'pickup', 'treasure', 'item', 'npc', 'creature', 'switch', 'door', 'door',
+       'corpse', 'person', 'chest', 'enter', 'hasid', 'feature']
+ENTRY = {'lock': 0x1345e, 'pickup': 0x75839, 'treasure': 0x757f9, 'item': 0x75e08, 'npc': 0x75ea2,
+         'creature': 0x75f48, 'switch': 0x75fff, 'door': 0x76088, 'corpse': 0x762b6, 'person': 0x763c6,
+         'chest': 0x76460, 'enter': 0x7499c, 'hasid': 0x7667a, 'feature': 0x766d1}
+
+e = emu.Emu(sys.argv[1])
+r = random.Random(int(sys.argv[2]) if len(sys.argv) > 2 else 1)
+count = int(sys.argv[3]) if len(sys.argv) > 3 else 6000
+dgroup = e.read(DG, DGEND - DG)
+calls, answers = [], {}
+
+
+def ans(name):
+    return lambda: answers[name]
+
+
+for addr, tag, regs, ret in [
+        (0x7cba1, 'M', ('eax',), None), (0x7cb4f, 'F', ('eax',), None), (0x3ec2a, 'N', ('eax', 'edx'), None),
+        (0x64589, 'L', ('eax', 'edx'), None), (0x69938, 'S', ('eax', 'edx', 'ebx'), None),
+        (0x744fd, 'I', ('eax',), None), (0x74589, 'C', ('eax', 'edx'), None),
+        (0x4bbd8, 'E', ('eax', 'edx', 'ebx'), None), (0x97101, 'G', ('eax',), None),
+        (0x922f6, 'W', ('eax', 'edx', 'ebx'), None), (0x59973, 'D', ('eax',), ans('npc')),
+        (0x751db, 'T', ('eax',), None), (0x8b48b, 'P', ('eax',), ans('name')),
+        (0x5abe6, 'K', ('eax', 'edx', 'ebx'), None), (0x8da91, 'X', ('eax',), None),
+        (0x1374d, 'A', ('eax',), None), (0x7425e, 'V', ('eax', 'edx'), None),
+        (0x7df35, 'B', ('eax',), ans('building')), (0x1490d, 'Q', ('eax',), ans('quest')),
+        (0x612a1, 'O', (), ans('closed')), (0x7ddc9, 'R', ('eax',), None), (0x40c87, 'U', ('eax',), None),
+        (0x9a7b8, 'H', (), None), (0x7653c, 'Y', ('eax', 'edx'), None), (0x756c6, 'Z', ('eax',), None),
+        (0x5fe55, 'J', ('eax',), None), (0x76a8f, 'j', ('eax',), None),
+        (0x74c81, 'p', ('eax', 'edx', 'ebx'), None), (0x74eca, 'q', ('eax', 'edx', 'ebx'), None)]:
+    e.record(addr, tag, calls, regs=regs, ret=ret)
+
+
+class Over:
+    """Overrides applied to the emulator and written into the line."""
+
+    def __init__(self):
+        self.ops = []
+
+    def w(self, a, width, v):
+        v &= (1 << (8 * width)) - 1
+        e.write(a, v.to_bytes(width, 'little'))
+        self.ops.append('%x:%d:%x' % (a, width, v))
+
+    def z(self, a, n):
+        e.write(a, bytes(n))
+        self.ops.append('%x:z:%x' % (a, n))
+
+
+def link(o, a, kind, parent, nxt):
+    o.w(a, 1, kind)
+    o.w(a + 0x37, 4, nxt)
+    o.w(a + 0x3F, 4, 0)
+    o.w(a + 0x43, 4, parent)
+
+
+for n in range(count):
+    e.write(DG, dgroup)
+    for k, (a, size) in enumerate(BUFS):
+        e.write(a, fill(n * 16 + k, size))
+    o = Over()
+    op = r.choice(OPS)
+    # the player: record, object, memberships
+    o.w(0x195be0, 4, PL)
+    o.w(0x195aa0, 4, PO)
+    o.w(0x195bec, 4, CLS)
+    o.z(PL + 0x16F, 0x1B * 4)  # nothing equipped
+    o.w(PL + 0x20, 2, r.choice([r.randrange(20, 101), r.randrange(0, 300)]))
+    o.w(PL + 0x81, 1, r.choice([1, 5, 10, 20, r.randrange(256)]))
+    o.w(PL + 0x89, 1, r.choice([0, 0x40, r.randrange(256)]))
+    o.w(PL + 0xEB, 2, r.choice([5, 30, 60, 95, 100, r.randrange(0x10000)]))
+    o.w(PL + 0xF7, 2, r.choice([0, 20, 50, 100, r.randrange(0x10000)]))
+    o.w(PL + 0x74, 4, r.choice([0x1234, r.getrandbits(32)]))
+    nm = r.choice([0, 0, 1, 2])
+    o.w(PO + 0x3F, 4, PM if nm else 0)
+    o.w(PO + 0x43, 4, 0)
+    o.w(PO + 0xCC, 4, r.choice([0, 500, 5000, r.getrandbits(20)]))
+    for i in range(nm):
+        a = PM + 0x80 * i
+        link(o, a, 0xA, PO, PM + 0x80 * (i + 1) if i + 1 < nm else 0)
+        o.w(a + 0x49, 1, r.choice([0, 1, 2, 3, 0x80, 0x81, r.randrange(256)]))
+        o.w(a + 0x4A, 2, r.choice([0, 1, r.randrange(0x10000)]))
+    # the clicked object and its contents
+    kind = r.choice([2, 2, 0x12, 0x0C, r.randrange(256)])
+    o.w(OBJ, 1, kind)
+    o.w(OBJ + 0x43, 4, 0)
+    o.w(OBJ + 0x37, 4, 0)
+    nk = r.choice([0, 0, 1, 2, 4])
+    o.w(OBJ + 0x3F, 4, CH if nk else 0)
+    for i in range(nk):
+        a = CH + 0x100 * i
+        link(o, a, r.choice([2, 2, 2, 0x12, 9]), OBJ, CH + 0x100 * (i + 1) if i + 1 < nk else 0)
+        o.w(a + 0x47 + 0x20, 2, r.choice([3, 0x17, 0x1C, 2, 4, r.randrange(30)]))
+        o.w(a + 0x47 + 0x22, 2, r.choice([0, 0x12, r.randrange(40)]))
+        o.w(a + 0x47 + 0x39, 4, r.choice([1, 10, 100, 5000, r.getrandbits(16)]))
+    if op == 'lock':
+        o.w(OBJ + 0x17, 2, r.choice([0, 1, 5, 10, 19, 20, 21, r.randrange(0x10000)]))
+        if r.random() < 0.15:
+            o.w(OBJ + 0x19, 2, e.u16(PL + 0xEB))  # already tried at this skill
+        o.w(PL + 0x21E, 1, r.randrange(256))
+    if op == 'pickup' or op == 'item':
+        o.w(OBJ + 0x47 + 0x20, 2, r.choice([3, 0x17, 0x1C, 2, r.randrange(30)]))
+        o.w(OBJ + 0x47 + 0x22, 2, r.choice([0, 0x12, r.randrange(40)]))
+        o.w(OBJ + 0x47 + 0x39, 4, r.choice([1, 10, 100, 2000, 50000, r.getrandbits(16)]))
+        o.w(OBJ + 0x47 + 0x31, 1, r.randrange(256))
+    # the click
+    o.w(0x196276, 1, r.choice([0, 1, 2, 3, 0, 2, 4, r.randrange(256)]))
+    o.w(0x120290, 4, r.choice([0, 0x7F, 0x80, 0x81, 0x95, 0x96, 0x97, 0x9F, 0xA0, 0xFF, 0x100, 0x101,
+                               r.randrange(0x200), r.getrandbits(32)]))
+    o.w(0x195b48, 4, r.choice([0, 0, SPELL]))
+    # buildings
+    o.w(REC + 0x14, 4, r.choice([e.u32(PL + 0x74), r.getrandbits(32)]))
+    o.w(REC + 0x18, 1, r.choice(list(range(16)) + [r.randrange(256)]))
+    o.w(CODE, 2, r.choice([0x1A2, 0x19A, 0x19E, 0x1A2, r.randrange(0x200)]))
+    o.w(CODE + 2, 1, r.choice([9, 9, 0, r.randrange(256)]))
+    o.w(0x195d3c, 4, r.choice([CODE, CODE, 0]))
+    o.w(0x196271, 1, r.choice([1, 1, 0, 2]))
+    o.w(0x1789fa, 1, r.choice([2, 2, 0, 1, 3]))
+    o.w(0x196268, 1, r.randrange(62))
+    # the [195A00] list
+    o.w(0x195a00, 4, LIST)
+    nl = r.choice([0, 1, 3])
+    o.w(LIST + 0x3F, 4, LIST + 0x40 if nl else 0)
+    for i in range(nl):
+        a = LIST + 0x40 * (i + 1)
+        o.w(a + 0x37, 4, LIST + 0x40 * (i + 2) if i + 1 < nl else 0)
+        o.w(a + 0x49, 2, r.choice([7, 0x1234, r.randrange(0x10000)]))
+    # picture for chests
+    o.w(OBJ + 0x1B, 2, r.choice([0xD8 << 7 | r.randrange(128), 0x6600, r.randrange(0x10000)]))
+    o.w(OBJ + 0x19, 2, r.choice([e.u16(OBJ + 0x19), 0x4000, 0]) if op == 'person' else e.u16(OBJ + 0x19))
+    o.w(OBJ + 0x47 + 0x43, 1, r.choice([0, 5, 0x2A, 0x2B, 0x40, r.randrange(256)]))
+    if op == 'feature':  # the game fills the regions' features at run time
+        base = 0x18f061 + 0x50 * e.u8(0x196268)
+        for i in range(0x1D):
+            o.w(base + i, 1, r.choice([0, 0, 0, 1, r.randrange(256)]) if r.random() < 0.8 else 0)
+    if op == 'door' and r.random() < 0.7:  # aim at the break-in paths
+        o.w(0x196276, 1, r.choice([0, 2, 3]))
+        o.w(0x120290, 4, r.choice([0, 0x40, 0x80]))
+        o.w(0x195d3c, 4, CODE)
+        o.w(CODE, 2, r.choice([0x1A2, 0x19A]))
+        if r.random() < 0.7:
+            o.w(REC + 0x14, 4, r.getrandbits(32))
+    stale = r.choice([0, REC, r.getrandbits(32)])
+    e.w32(STALE_SLOT, stale)
+    door_bias = op == 'door' and r.random() < 0.7
+    answers.update(npc=r.getrandbits(16), name=NAME, building=REC if door_bias else r.choice([REC, REC, 0]),
+                   quest=1 if door_bias else r.choice([0, 1]), closed=1 if door_bias else r.choice([0, 1, 1]))
+    ansline = '%x %x %x %x %x %x' % (answers['npc'], answers['name'], answers['building'], answers['quest'],
+                                     answers['closed'], stale)
+    seed = r.getrandbits(32)
+    e.w32(emu.RAND_SEED, seed)
+    calls.clear()
+    a1 = r.getrandbits(32)
+    try:
+        if op in ('lock', 'pickup', 'treasure'):
+            res = e.call(ENTRY[op], eax=OBJ)
+        elif op == 'enter':
+            res = e.call(ENTRY[op], eax=a1, edx=REC, ebx=a1 ^ 0x5555)
+        elif op == 'hasid':
+            hid = r.choice([7, 0x1234, 0x10007, r.randrange(0x10000)])
+            ansline += ' %x' % hid
+            res = e.call(ENTRY[op], eax=hid)
+        elif op == 'feature':
+            res = e.call(ENTRY[op])
+        else:
+            res = e.call(ENTRY[op], eax=a1, edx=OBJ)
+        res = '%x' % res
+    except (emu.Fault, emu.Hang):
+        res = 'fault'
+    ds = ' '.join('%08x' % fnv(e.read(a, s)) for a, s in BUFS) + ' %08x %x' % (
+        fnv(e.read(DG, DGEND - DG)), e.u32(emu.RAND_SEED))
+    print('%d %s %x %x | %s | %s | %s | %s | %s' % (n, op, seed, a1, ' '.join(o.ops), ansline, res,
+                                                   ' ; '.join(calls) or '-', ds))
