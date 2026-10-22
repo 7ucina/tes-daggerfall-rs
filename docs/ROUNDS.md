@@ -325,3 +325,201 @@ renderer/UI phase:
   inven, guilds, bank screens).
 Game-state code left: roughly 673 − 183 − 122 (ported) ≈ 370 KB, of which
 the clib's untaken paths are ~85 KB.
+
+# Coverage audit 3 (master df02ef1)
+
+tools/coverage.py: **848 of 3056 game functions, 184302 of 673012 bytes
+(27%)**. (coverage.py now counts every routine a doc comment opens with -
+`2BC80 (`save`) / 2BCCF:`, `57E76 / 57EDB:` - and only on a doc comment's
+first line, so a callee that happens to begin a prose line is not counted:
+846 before, +6 second routines, -4 such callees: 972C7, 614FB, 6A654,
+135D00.) Audit 2's queue is done: give item, politics, world update,
+creatures, quest loader, quest events, spell appliers, load/save end to
+end, lycanthropy/guards, equip + potion mixing, custom class, plus the
+fatal-box convention and TEXT.RSC.
+
+Left: 489 KB of the 673 KB game object = **234 KB in game-state modules**
+(much of it interleaved with UI and the 3D world) + **167 KB presentation
+modules** + **87 KB clib** (float/x87, untaken stdio paths, DOS/BIOS,
+checker reporting); XnGine's 81 KB (object 2) comes on top.
+
+## 1. Remaining per module (bytes left, largest first)
+
+Game state (G), mixed (M: rules interleaved with UI/3D), presentation (P).
+
+| module | ported fns | bytes ported/total | left | kind | what is left |
+|---|---|---|---|---|---|
+| inven.c | 18/101 | 6232/28791 | 22.6 K | M | use item 94FA8 (potions, books, soul gems, spell items), take/drop 949AA, recipe use 954DD, list building 934F6, window 92ED8; small state: 972C7 give equipped, 94E25/94F31 equipment effects off/on |
+| talk.c | 34/97 | 11332/27230 | 15.9 K | M | conversation proper: entry 14AE8, topic answers 15176, symbol answers 1839C/174C3, 18BDC, 16AA3/17DE3 |
+| click.c | 13/71 | 2521/16381 | 13.9 K | M | enter-building dispatch 751DB (bank, guild 6DC35, tavern), house search 7461D, building flows 74C81/74ECA; 77B9E music by place (P) |
+| support.c | 12/86 | 1457/14162 | 12.7 K | M | object placing 7D819, copy 7FA4B, many small helpers; message line/boxes (P) |
+| text.c | 7/44 | 2881/15422 | 12.5 K | P | text windows, message boxes 3F09F/3EC2A/3EDF4 |
+| spells.c | 2/60 | 736/13073 | 12.3 K | M | spellbook/spellmaker 37014, 38911 (UI), spell records |
+| guilds.c | 17/48 | 3201/15093 | 11.9 K | M | dispatcher 6DC35 (6.2 KB: services, training, ranks), 7110F, 70887 |
+| colstuff.c | 0/17 | 0/11319 | 11.3 K | P (engine) | collision/movement 2294E, 2257C (corpse pile placement) |
+| automap.c | 9/62 | 1317/12353 | 11.0 K | P | |
+| itemmakr.c | 11/47 | 2165/12038 | 9.9 K | P | item-maker screens (point rules ported) |
+| maplogic.c | 11/39 | 2339/11992 | 9.7 K | M | area load 86794, relocate 876AD, leave 86D37, 86F50, 86397, 8795D |
+| intrface.c | 0/39 | 0/9489 | 9.5 K | P | HUD |
+| travel.c | 8/33 | 2278/11737 | 9.5 K | P | travel map UI |
+| equip.c | 17/46 | 6895/16037 | 9.1 K | M | 615E0 (creature equipment/AI set-up), 5EE0C |
+| init.c | 2/29 | 543/9080 | 8.5 K | M | new game 4F5F3, data loading 4ED36 (23 XnGine calls), 5069B |
+| monster.c | 3/30 | 482/8268 | 7.8 K | M | AI: 6243B/63B47 attacks (2E914), 63846, 63512, 63FCF |
+| args.c | 1/12 | 1587/8885 | 7.3 K | P | 830C7 debug/cheat keys (28 XnGine calls) |
+| weapons.c | 0/14 | 0/7138 | 7.1 K | M | player attack 733AD (2D62F blow, skill use), bows 72E85, 7425E |
+| sheet.c, note.c, options.c | | | 20.6 K | P | |
+| generate.c, custom.c | 36/93 | 8245/19936 | 11.7 K | P | class screens (rules ported) |
+| objlib.c | 0/24 | 0/6279 | 6.3 K | M | 84A7C (objects by building kind), 85407, 86149 |
+| runspell.c | 10/28 | 3253/9405 | 6.2 K | M | creature cast 5BCDE, missile 5C1CA, area 5C6A2, 5CB47; 5A9F8, 5B828 (state, small) |
+| faction.c | 15/50 | 3163/9296 | 6.1 K | G | rumour writer 1CF3E, 1D2F0, 1D1A1, 1C314, 1C713 |
+| parse.c | 184/257 | 12381/18238 | 5.9 K | G | %kg 4A3EC and the codes listed in text.rs's doc |
+| kludge.c | 1/28 | 34/5692 | 5.7 K | G | 4504D (test characters / starting kit from class*.cfg) |
+| sky.c | 1/16 | 275/5801 | 5.5 K | P | |
+| main.c | 0/9 | 0/4753 | 4.8 K | M | main loop 1025B, per-frame player 10585, 10B11 |
+| maploads.c | 5/20 | 1213/5588 | 4.4 K | G | 1E928, 1EC32, area index 1E3D3, 1E34D |
+| mplace.c | 0/11 | 0/3902 | 3.9 K | M | placing things 25BDD, 26081, 2599F |
+| qmisc.c | 14/25 | 1833/5708 | 3.9 K | G | 310E1 (quest object make), 3053E, 30A6E, 31658, 319B6 |
+| bank, potions, rest, quests, career, loadsave, links, disease, object, qcom, damage | | | 2.3-3.7 K each | M | mostly screens; state bits: disease 680DD/67D4F (vampire sun/feeding damage), qcom 2B5EF/2C5ED, quests 4C075 offer, 4CFA7, damage 2F490 spawn effect object, rest 7193D (rest loop) |
+| daedra.c | 0/1 | 0/1838 | 1.8 K | G | daedra summoning 202C5 (days, costs, quest pick) |
+| people.c, tavern.c, steal.c, trade.c | 3/40 | 321/6752 | 6.4 K | G | people 41455.., tavern rooms 1F525/1F5FD, steal 1374D, trade text |
+| other P at 0%: sound, fs2df, pflc, icons, pickbook, intro, picklist, char.c, keys, question, logbook, sosez, inpstr, camera, color, book, int, profile, engsupp, objcode | | | ~55 K | P | |
+
+## 2. Hooks still standing
+
+114 unported routines are named in hook traits (plus those routed by
+address through TimeHooks/QcomHooks/Loader `call`). By number of modules
+whose traits name them:
+
+| routine | traits | what | kind |
+|---|---|---|---|
+| 3F09F | 11 | message box by text id | P |
+| 69938 | 6 | sound | P |
+| 3EC2A | 5 | notice box | P |
+| 3EDF4, 7DE23 | 3 | quest message window | P |
+| 7D3CA | 3 | pick list | P |
+| 728D2 | 3 | weapon pictures | P |
+| 876AD | 3 | relocate into a location | M (maplogic) |
+| 2F490 | 2 | spawn an effect object (+3D picture) | M |
+| 77960 | 2 | place a creature in the 3D world | M |
+| 86397 | 2 | area buffers reset | G (small) |
+| 94E25 / 94F31 | 2 | equipment effects off / on (94F31 = a 95F82 loop) | G (small) |
+| 972C7 | 2 | give an item equipped | G (small) |
+| 4F3F6, 59973, 7D62B | 2 | screen refresh, paper doll, question box | P |
+| 20057 | 2 | terrain (save, travel) | G (tiny) |
+| 14AE8, 16AA3, 17DE3, 287BD | 1 | conversation, map marker | M |
+| 1CF3E, 1D8AD, 1D113, 1D176 | 1 (+time call) | rumours | G |
+| 1E3D3, 1E34D, 1DF7F | 1 | MAPS.BSA area records | G |
+| 2257C, 40AFD, 40FC1, 4083A, 410D7 | 1 | corpse pile, guard AI bits | M |
+| 5A9F8, 5B828, 342E3, 1C713 | 1 | spell item make, end effects by type, building keeper, background person | G (small) |
+| 5C1CA, 5C6A2, 5C897, 2F3FA | 1 | missiles, area spells, pictures | P/3D |
+
+The presentation hooks (3F09F, 69938, 3EC2A, 3EDF4, 7D3CA, 728D2, 59973,
+4F3F6, 7D62B) are the long-lived ones: they stay hooks until a UI layer
+exists.
+
+## 3. Wiring round: hooks whose routine is already ported
+
+Tests still stub these (checked in tests/*.rs); each becomes a call into
+the port, with the routine's own hooks forwarded by an adapter, and the
+vectors regenerated:
+
+- time passing 4AB2F (`time.rs`): travel, rest, talk, crime
+  `pass_time`, qcom's `call(4AB2F)`. Largest change: those generators
+  then run the whole time tick, so their sessions need time's state.
+- guards 40C87 (`guards.rs`): click `guards`, rest's guard calls.
+- building record 7DF35 (qinit.rs): click, rest `building`.
+- crime 7DDC9 (damage.rs): click `crime`; talk's and trade's 7DDC9
+  hooks are documented as a question/remark - check they are the same
+  routine before wiring.
+- magic items 60430/6077F/5F75B (magicitem.rs): itemgen/effect
+  `magic_item`/`artifact`/`book`, time's and qcom's `call`.
+- give item 97101 (inventory.rs): click `give`, character, qcom.
+- delete 8DA91/8DA4D (object.rs): bank, click, combat, crime, inventory.
+- new object 8DCE3 / make item 5E540: character, inventory, bank.
+- disease::shapechange 67027: effect.rs `special` (type 5Ch).
+- 676A4 (disease.rs) in time.rs: needs time to be re-entrant (a curse
+  taking hold passes time again) - port the re-entry, or leave it.
+- 4C274 (quests.rs), 1FFF1 (map.rs), 5A72F (effect.rs), 72360 (rest.rs)
+  in time.rs's own `call`: time's adapter can route them to the ports.
+- membership/items 70308/702A0 (guild.rs): travel, faction, crime, rest.
+- skill use 3D01C (character.rs), poison 65A8C (disease.rs): combat.
+- 4A044 (text.rs): talk `word`.
+Size S/M: no new porting, but many generators change (mostly by losing
+stub lines). Run it alone (it touches most test files).
+
+## 4. Ranked queue
+
+1. **wiring (S/M)** - §3. Prereq: none. Run alone.
+2. **small state hooks (S)** - 972C7 give equipped, 94E25/94F31 (a loop
+   over the ported 95F82), 86397, 1C713, 342E3, 5A9F8 spell item, 5B828
+   end effects by type, 20057's save hook, 1E3D3/1E34D/1DF7F area
+   records. Replaces the multi-trait state hooks of §2 in one go.
+3. **conversation (L)** - talk.c 14AE8 entry, 15176 topic answers,
+   1839C/174C3 symbol answers (2CE9E ported), 18BDC, 16AA3/17DE3; NPC
+   disposition, where-is answers, rumour pick. Pictures/windows hooks.
+   Prereq: talk, text, faction, quest. Replaces talk's 4 hooks.
+4. **inventory actions (M/L)** - inven.c 94FA8 use item (drink, read,
+   cast from item, soul gems), 949AA take/drop/transfer, 954DD recipes
+   in hand, 934F6 list building (the state part). Prereq: inventory,
+   potion, effect, item. Screens as hooks.
+5. **rumours & faction leftovers (S/M)** - 1CF3E rumour writer (write()
+   ported), RUMOR.DAT 1D8AD/1D113/1D176/1DA2D, 1C314, 1D1A1, 1D2F0.
+   Replaces time's routed rumour calls. Prereq: faction, time.
+6. **area enter/leave (L)** - maplogic.c 876AD relocate, 86794 area
+   load (blocks via archive; the 3D build as hooks), 86D37 leave, 86F50,
+   8795D; maploads 1E928/1EC32. Replaces 876AD in crime/disease/save.
+   Prereq: map, archive, links, quests. Split: the state part (which
+   location, objects/people made, quest relink) first.
+7. **guild services (M/L)** - 6DC35 dispatcher's rule parts (training
+   cost/limits, promotions, services by rank: identify, buy spells,
+   daedra summoning 202C5), 7110F, 70887. Prereq: guild, spell.
+8. **spellbook & spellmaker (M)** - spells.c 37014 (buying, the
+   spellmaker's record and cost via 3A0C0), deleting/sorting the book;
+   38911 is UI. Prereq: spell.
+9. **creature AI state (L)** - monster.c 6243B/63B47 attacks (2E914
+   ported), 63846, 63512, 63FCF; equip.c 615E0 set-up; mplace 25BDD.
+   Movement/collision (colstuff) stays engine: hook it. Prereq:
+   creature, damage, combat.
+10. **player attack (M)** - weapons.c 733AD (melee: target pick -> 2D62F
+    blow -> damage), 72E85 bows (arrows), 7425E; steal 1374D. Input and
+    swing animation as hooks. Prereq: combat, damage, creature.
+11. **new game & start-up state (M/L)** - init.c 4F5F3 (new character
+    into the world), 5069B, kludge.c 4504D (starting kit), career.c
+    245EF biography; 4ED36's data loading only where it fills game
+    tables. Prereq: character, custom, itemgen.
+12. **main loop spine (M)** - main.c 1025B/10585/10B11: the per-frame
+    order of the ported systems (time, effects, guards, AI hooks). With
+    it the port runs the game's frame without a renderer: input and
+    drawing as hooks. Prereq: most of the above.
+
+Also small: disease 680DD/67D4F (vampire sunlight/feeding damage), qcom
+2B5EF/2C5ED, qmisc 310E1, quests 4C075 (the offer), rest 7193D's rule
+loop, tavern rooms 1F525/1F5FD, people.c, %kg 4A3EC.
+
+## 5. End state
+
+Realistically portable by this method (differential, routine by routine,
+with hooks): about **130-150 KB of the 234 KB** game-state remainder - the
+rules inside inven/talk/click/guilds/spells/maplogic/monster/weapons,
+the faction/rumour/quest leftovers, start-up and the main loop's order.
+That brings the port to roughly 50% of the game object's bytes and
+essentially all of its *rules*. The other ~90 KB of those modules is
+interleaved with the 3D world (collision, movement, placement in blocks,
+picking targets on screen) or with screens, and ports only together with
+an engine.
+
+What this method does not produce, and a playable port still needs:
+- **a renderer**: XnGine (81 KB of assembly: 3D world, block geometry,
+  textures, sprites, palette, fonts) and the 167 KB of presentation C
+  (windows, HUD, automap, sheets, travel map, movies). Digests compare
+  these poorly; they would be rewritten against the file formats (DFU
+  documents them) rather than ported bit-exact.
+- **input**: keys, mouse, the button tables of every screen.
+- **sound and music**: HMI/XMI, sound effects.
+- **the engine side of the world**: collision and movement (colstuff),
+  creature movement, area streaming.
+
+The end state is a bit-exact, tested *game-logic core* (rules, world
+state, quests, saves) with hooks where the original draws, plays sound or
+reads input - the part hardest to reproduce faithfully - onto which a new
+renderer/input/audio layer is built.
