@@ -90,6 +90,11 @@ How a routine gets ported and checked. Read this before starting a round.
   the handler would resume mid-instruction (none so far). For walks that can run past
   the address space, wrap them in `Machine::guard` (an access past
   MEM_TOP then gives None; outside a guard it panics). Never catch_unwind.
+  Inside a guard a read past MEM_TOP returns 0 and the code KEEPS
+  RUNNING until the guard ends, where the original stops at the fault:
+  any loop that such reads can drive must check `m.faulted()` and stop.
+  (A place loop that didn't drew locations forever, growing its test's
+  call log to 27.7 GB.)
 
 ## Running
 
