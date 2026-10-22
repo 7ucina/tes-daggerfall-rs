@@ -9,5 +9,6 @@ pub mod combat;
 pub mod damage;
 pub mod exe;
 pub mod heap;
+pub mod item;
 pub mod machine;
 pub mod random;
