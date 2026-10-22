@@ -2,9 +2,10 @@
 run FALL.EXE's Watcom start-up up to main() (10010), so routines that need
 the C runtime (heap, file handles, stdio) run on an initialised machine.
 
-Files: paths resolve case-insensitively under the game directory (C:\\ is
-ESdagger/DAGGER). The game directory is never written: created or written
-files live in memory (self.files) for the run."""
+Files: C:\\ (and D:\\, the CD) is the directory holding the install
+(ESdagger), the current directory \\DAGGER as run.bat sets it; paths
+resolve case-insensitively. Nothing is ever written there: created or
+written files live in memory (self.files) for the run."""
 import os
 import struct
 import sys
@@ -40,9 +41,15 @@ class DosFile:
         self.name, self.data, self.pos, self.writable = name, bytearray(data), 0, writable
 
 
+CWD = 'DAGGER'
+PROGRAM = 'C:\\DAGGER\\FALL.EXE'
+
+
 class Dos:
     def __init__(self, e, game_dir, args=(), env=('PATH=C:\\',)):
-        self.e, self.game_dir = e, game_dir
+        """game_dir: the install directory (ESdagger/DAGGER); C:\\ is its parent."""
+        self.e = e
+        self.root = os.path.dirname(os.path.realpath(game_dir))
         self.files = {}            # upper-case DOS path -> bytearray (written this run)
         self.handles = {}
         self.log = []              # unhandled / notable services
@@ -65,7 +72,7 @@ class Dos:
         psp[0x81:0x81 + len(tail)] = tail
         psp[0x81 + len(tail)] = 0x0D
         e.write(PSP, psp)
-        envb = b''.join(s.encode() + b'\0' for s in env) + b'\0' + b'\x01\x00' + b'C:\\FALL.EXE\0'
+        envb = b''.join(s.encode() + b'\0' for s in env) + b'\0' + b'\x01\x00' + PROGRAM.encode() + b'\0'
         e.write(ENV, envb)
         for h in range(5):   # stdin, stdout, stderr, aux, prn
             self.handles[h] = DosFile('CON', b'', True)
@@ -73,13 +80,11 @@ class Dos:
 
     # --- paths
     def resolve(self, dos_path):
-        """Case-insensitive host path for a DOS path under the game dir, or None."""
-        p = dos_path.replace('/', '\\')
-        if len(p) > 1 and p[1] == ':':
-            p = p[2:]
-        parts = [x for x in p.split('\\') if x and x != '.']
-        cur = self.game_dir
-        for part in parts:
+        """Case-insensitive host path for a DOS path, or None."""
+        cur = self.root
+        for part in self.key(dos_path).split('\\'):
+            if not part:
+                continue
             try:
                 names = os.listdir(cur)
             except OSError:
@@ -91,10 +96,20 @@ class Dos:
         return cur
 
     def key(self, dos_path):
+        """Absolute upper-case path from C:\\ without the drive."""
         p = dos_path.replace('/', '\\').upper()
         if len(p) > 1 and p[1] == ':':
             p = p[2:]
-        return p.lstrip('\\')
+        elif not p.startswith('\\'):
+            p = CWD + '\\' + p
+        out = []
+        for part in p.split('\\'):
+            if part == '..':
+                if out:
+                    out.pop()
+            elif part and part != '.':
+                out.append(part)
+        return '\\'.join(out)
 
     def cstr(self, a):
         out = bytearray()
@@ -141,8 +156,8 @@ class Dos:
             e.set_reg('eax', (eax & ~0xFF) | 2)
         elif ah == 0x0E:
             e.set_reg('eax', (eax & ~0xFF) | 26)
-        elif ah == 0x47:            # cwd: root
-            e.w8(e.reg('esi'), 0)
+        elif ah == 0x47:            # cwd (no drive, no leading backslash)
+            e.write(e.reg('esi'), CWD.encode() + b'\0')
             self._ret(True)
         elif ah == 0x1A:
             self.dta = edx
@@ -300,7 +315,7 @@ def boot(exe, game_dir, args=(), env=('PATH=C:\\',), budget=200_000_000):
     h = le.raw[le.hdr:]
     esp_obj, esp = struct.unpack_from('<II', h, 0x20)
     e.set_reg('esp', le.obj_at(esp_obj).base + esp)
-    e.uc.hook_add(emu_mod.UC_HOOK_CODE, lambda uc, a, s, _: uc.emu_stop(), begin=MAIN, end=MAIN)
+    stop = e.uc.hook_add(emu_mod.UC_HOOK_CODE, lambda uc, a, s, _: uc.emu_stop(), begin=MAIN, end=MAIN)
     try:
         e.uc.emu_start(le.entry, 0xFFFFFFFF, count=budget)
     except emu_mod.UcError as err:
@@ -308,6 +323,7 @@ def boot(exe, game_dir, args=(), env=('PATH=C:\\',), budget=200_000_000):
     eip = e.uc.reg_read(UC_X86_REG_EIP)
     if eip != MAIN:
         raise emu_mod.Hang('boot stopped at %x; dos log %s' % (eip, d.log))
+    e.uc.hook_del(stop)
     return e, d, e.reg('eax'), e.reg('edx')
 
 

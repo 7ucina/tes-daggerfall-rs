@@ -2,7 +2,7 @@
 //! needs it: the machine main() starts on.
 //!
 //! The extender side follows harness/dos.py: DOS/4G present, DOS 6.22, a
-//! flat data selector 10h, and the program path C:\FALL.EXE after the
+//! flat data selector 10h, and the program path C:\DAGGER\FALL.EXE after the
 //! environment. The environment must hold PATH (as on any real DOS): one
 //! of the initialisers needs it, and without it the rest of the start-up
 //! takes a path the port does not model.
@@ -19,7 +19,7 @@ use crate::machine::Machine;
 
 /// Command-line copy: (end of bss 1AD514h + 0Fh) & ~0Fh.
 pub const CMDLINE: u32 = 0x1A_D520;
-pub const PROGRAM: &str = "C:\\FALL.EXE";
+pub const PROGRAM: &str = "C:\\DAGGER\\FALL.EXE";
 /// FILE structures (__iob), 1Ah bytes each.
 pub const IOB: u32 = 0x18_9088;
 pub const STREAM_LINKS: u32 = 0x1A_D3F8;
