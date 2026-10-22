@@ -1,0 +1,62 @@
+# Working method
+
+How a routine gets ported and checked. Read this before starting a round.
+
+## Finding your way
+
+- `re/decomp/fall.c` — Ghidra's C for every function (`// 0002f02c FUN_...`
+  headers), with `re/decomp/functions.tsv` (address, size, name). The
+  decompiler mislabels Watcom arguments: it names the 2nd-4th
+  `unaff_EDX`/`unaff_EBX`/`unaff_ECX`; they are EDX, EBX, ECX in order.
+- Always confirm against the disassembly (capstone over the image, see
+  harness/le.py). Capstone drops `F2` on `repne movsd` (F2 A5): check raw
+  bytes before believing a copy is short.
+- `re/modules.txt` (tools/modules.py) maps address ranges to the original
+  source files by the `"name.c"` strings their asserts cite.
+- `tools/coverage.py` lists ported routines: a port's doc comment starts
+  with its address (`/// 2F02C: ...`). Routines named in a hooks trait
+  are callees, not ports.
+- Daggerfall Unity (DFU) is a useful source of names and meanings
+  (monster careers, formulas), never of exact behaviour.
+
+## Memory and calls
+
+- Objects at their LE bases: game C code 10000h, XnGine (assembly) C0000h,
+  DGROUP 170000h; heap in a DPMI arena from 1000000h. `Machine` (src) and
+  `emu.Emu` (harness) share this flat layout, so addresses in vectors mean
+  the same on both sides.
+- Watcom register convention: EAX, EDX, EBX, ECX, then the stack (callee
+  pops). `e.call(addr, eax=, edx=, ebx=, ecx=, stack=[...])`.
+- Routines that need the C runtime (heap, files, stdio): start from
+  `dos.boot(exe, game_dir, args)` — the original's start-up run to main()
+  in 0.07 s. The port side is `boot::boot(image, args, env)`; the heap is
+  `heap::{alloc, release}` (A00AF/A0024, the game's tagged malloc/free).
+- `harness/dos.py`: C:\ (and D:\) = ESdagger, current directory \DAGGER;
+  case-insensitive; never writes the game directory (written files stay
+  in memory).
+
+## Vectors
+
+- One generator per routine group: `harness/gen_<name>.py FALL.EXE ...`
+  printing one line per case to `tests/vectors/<name>.txt`; a test
+  `tests/<name>.rs` replays them.
+- Never store game bytes in vectors: numbers, digests (FNV-1a,
+  `fill.fnv` = `common::fnv`), and seeds. Case memory is rebuilt from
+  `fill(seed, n)` (splitmix64, = `common::fill`) plus overrides written
+  into the line.
+- Stub callees outside the routine's system with `e.record(addr, tag, log,
+  regs=(...), ret=...)`; the port takes them through a hooks trait and the
+  test records the same calls.
+- Digest every buffer the routine may touch to catch stray writes.
+- Mutation-check: break one condition in the port and see the test fail.
+- Where the original faults (division by zero, bad pointer), the port
+  returns `None`; keep the original's bugs.
+
+## Running
+
+- `.venv/bin/python -I harness/gen_x.py re/game/FALL.EXE ...` (unicorn and
+  capstone live in the project venv; `-I` keeps the cwd off sys.path, so
+  generators add their own directory).
+- `cargo test --release`; tests fail without FALL.EXE (set DAGGER_EXE in
+  worktrees) unless DAGGER_SKIP is set.
+- In a worktree: `ln -s <main checkout>/re re`.
