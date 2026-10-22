@@ -9,17 +9,23 @@ game text), a faction tree, the player's memberships, the quest-item
 table and the action-text digits, the building kinds (504D8's table,
 the factions' +2F/+31, the building the player is in), then calls 332F7
 on it. Places 31B8A and people 32A05 run for real on scripted locations
-(87F76 and 87E68 load the next of two, 86397 releases; a place drawing
-locations past 300 is stopped as a hang - in the game it never ends -
-and not replayed); creature
+(87F76 and 87E68's 1E3D3 load the next of two, 86397 releases; 87E68
+draws from a map table of the case's; a place drawing locations past 300
+is stopped as a hang - in the game it never ends - and not replayed);
+creature
 creation's own hooks are stubbed as in gen_creature.py, and 78566's stale
 class word is logged on entry. Everything else runs for real.
 
-Then every 12th real quest in ARENA2 (the line holds its name: the file is
-read from the game directory, the loader's header +00 number and +06 name
-put in).
+Then the quest file loader 4BDB7 on every 12th real quest in ARENA2 by
+name (every 3rd of them through 4C242, the start of a picked file), and on
+a few names it refuses (empty, N0C00Y01.QBN, a missing file, a quest
+already running). Its other callees are stubbed: 2C589 (K), the offer
+4C075 (Y, answered from the seed), the log 1D766 (L), message 3F09F (S),
+310E1 (J), the map marker 45E45 (V); the error box 50069 ends the game
+(the case is 'exit'). The line holds only the name; the result is the
+block, digested over the file's length.
 
-Line: case seed | setup | block hex or file:NAME:number | areas |
+Line: case seed | setup | block hex, or load:NAME / pick:NAME | areas |
 result calls | stales |
 digests seed"""
 import os
@@ -46,11 +52,12 @@ SIZES = [0x13, 0x10, 0x10, 0x14, 0x18, 0x10, 0x21, 0xE, 0x57]
 
 r = random.Random(int(sys.argv[3]) if len(sys.argv) > 3 else 1)
 count = int(sys.argv[4]) if len(sys.argv) > 4 else 600
-# then real quests from ARENA2, by name (the line holds only the name):
-# the file at QR with the loader's header (+00 number, +06 name)
 ARENA2 = os.path.join(sys.argv[2], 'ARENA2')
 REAL = sorted(f for f in os.listdir(ARENA2) if f.upper().endswith('.QBN'))[::12]
-QR, QRSIZE = 0x3A0000, 0x4000
+EDGE = ['', 'n0c00y01.qbn', 'NOSUCH00.QBN', 'running', REAL[1].lower(), 'running']
+# the logbook (32 quest numbers at +47, entries at +87), the loader's
+# region source (+12 of [195A9C]), the current map's location table
+LOG, MAPL = 0x3B0000, 0x3B1000
 
 e, d, _, _ = dos.boot(sys.argv[1], sys.argv[2], ['Z.CFG'])
 e.call(0x8d8cc)
@@ -108,16 +115,21 @@ def area_load(m):
     m.set_reg('eax', 0)
 
 
-def area_random(m):
-    # 87E68: a random location of the map; a place that fits nowhere
-    # draws forever (as in the game): stopped after 300 draws
+def area_index(m):
+    # 1E3D3: location EDX of the map, as the next scripted one
     a = m.reg('eax')
     i = areas.pop(0) if areas else 0
-    calls.append('H %x %x' % (a, i))
+    calls.append('H %x %x %x' % (a, m.reg('edx'), i))
+    fill_area(m, a, i)
+
+
+def count_draw(m):
+    # 87E68 runs; a place that fits nowhere draws forever (as in the
+    # game): stopped after 300 draws
     draws[0] += 1
     if draws[0] > 300:
         m.uc.emu_stop()
-    fill_area(m, a, i)
+    return emu.PASS
 
 
 def fill_area(m, a, i):
@@ -131,7 +143,15 @@ def fill_area(m, a, i):
 
 draws = [0]
 e.stub(0x87f76, area_load)
-e.stub(0x87e68, area_random)
+e.stub(0x1e3d3, area_index)
+e.stub(0x87e68, count_draw)
+e.record(0x2c589, 'K', calls, regs=())
+e.record(0x4c075, 'Y', calls, regs=('eax',), ret=lambda: answer[0])
+e.record(0x1d766, 'L', calls, regs=('eax', 'edx', 'ebx', 'ecx'))
+e.record(0x3f09f, 'S', calls, regs=('eax', 'edx'))
+e.record(0x310e1, 'J', calls, regs=('eax', 'edx'))
+e.record(0x45e45, 'V', calls, regs=('eax',), ret=lambda: 0)
+answer = [1]
 e.record(0x86397, 'F', calls, regs=('eax',))
 stales = []
 
@@ -254,10 +274,11 @@ def block(n):
     return bytes(b)
 
 
-for n in range(count + len(REAL)):
-    real = REAL[n - count] if n >= count else None
+for n in range(count + len(REAL) + len(EDGE)):
+    real = (REAL + EDGE)[n - count] if n >= count else None
     snap.restore()
     for a, s in ((TEX, 0x100), (MSG, 0x100), (QB, QBSIZE), (LOCS, 0x2000), (QITEMS, 0x200), (TEXT, 0x100),
+                 (LOG, 0x300), (MAPL, 0x400),
                  (factree.BASE, factree.SIZE * factree.MAX)):
         e.write(a, bytes(s))
     seed = r.getrandbits(32)
@@ -312,21 +333,16 @@ for n in range(count + len(REAL)):
         setup.append(link)
     b = block(n)
     qa, qsize = QB, QBSIZE
-    if real:
-        qa, qsize = QR, QRSIZE
-        qnum = r.randrange(0x100)
-        b = bytearray(open(os.path.join(ARENA2, real), 'rb').read())
-        b[0:2] = qnum.to_bytes(2, 'little')
-        b[6:14] = real[:8].encode().ljust(8, b'\0')
-        b = bytes(b)
-        e.write(QR, bytes(QRSIZE))
+    if real is not None:
+        b = b''
     elif linked and r.random() < 0.5:
         b = b[:2] + (fids[r.choice(linked)] & 0xFFFF).to_bytes(2, 'little') + b[4:]
     elif r.random() < 0.7 and fids:
         b = b[:2] + (r.choice(fids) & 0xFFFF).to_bytes(2, 'little') + b[4:]
     elif r.random() < 0.5:
         b = b[:2] + b'\0\0' + b[4:]
-    e.write(qa, b)
+    if b:
+        e.write(qa, b)
     # the locations' buildings and records (fill(), then the fields that
     # matter as tokens), the quest list with ids in use
     e.write(LOCS, fill(n * 3 + 7, 0x1800))
@@ -393,17 +409,50 @@ for n in range(count + len(REAL)):
         bo = LOCS + 0x1D00
         toks += [(0x195aa4, 4, bo), (bo, 1, 0x2B), (bo + 0x15, 2, r.choice([1, 1, 0])),
                  (bo + 0x1B, 2, r.choice([r.randrange(16), 0xFFFF])), (bo + 0x43, 4, world)]
+    # the map's locations (type in +04 bits 25..29: under 3 the ones 87E68
+    # draws from), the logbook and the loader's region
+    e.write(MAPL, fill(n * 3 + 9, 0x400))
+    nmap = r.choice([0] + [1, 3, 12, 40] * 8)
+    toks += [(0x196a9c, 4, MAPL), (0x196a28, 4, nmap)]
+    for j in range(nmap):
+        kind = r.choice([0, 1, 2]) if j == 0 and r.random() < 0.9 else r.choice([0, 1, 2, 2, 3, 7, 31])
+        toks.append((MAPL + 0x11 * j + 4, 4, kind << 25 | r.getrandbits(25) | r.choice([0, 0xC0000000])))
+    e.write(LOG, fill(n * 3 + 10, 0x300))
+    for j in range(0x20):
+        toks.append((LOG + 0x47 + 2 * j, 2, r.choice([0, 0, 0, 1, 7, 0x80, 0xFF, 0x100])))
+    toks += [(0x1959b0, 4, LOG), (0x195a9c, 4, LOG + 0x280), (LOG + 0x292, 2, r.randrange(62)),
+             (0x195f68, 2, r.choice([0xF0, 0xF0, r.randrange(62)])), (qb, 2, r.choice([1, 7, 0x80]))]
+    if real == 'running':   # a quest of the file runs already (any case)
+        real = REAL[0]
+        name = (real[:4].lower() + real[4:8]).encode()
+        toks += [(0x195a00, 4, root), (root + 0x3F, 4, qo), (qb + 6, 4, int.from_bytes(name[:4], 'little')),
+                 (qb + 10, 4, int.from_bytes(name[4:8], 'little'))]
     for a, w, v in toks:
         e.write(a, v.to_bytes(w, 'little'))
     setup += toks
     areas[:] = [r.randrange(2) for _ in range(24)]
     aseq = ','.join('%x' % i for i in areas) or '-'
     draws[0] = 0
+    answer[0] = int((seed >> 5) & 3 != 0)
     e.w32(emu.RAND_SEED, seed)
     calls.clear()
     stales.clear()
+    via = 'pick' if real is not None and n % 3 == 0 else 'load'
     try:
-        res = '%x' % e.call(0x332f7, eax=qa)
+        if real is None:
+            res = '%x' % e.call(0x332f7, eax=qa)
+        else:
+            e.write(NAME, real.encode() + b'\0')
+            if via == 'pick':
+                e.write(0x1961f5, real.encode() + b'\0')
+                e.call(0x4c242)
+                qa = e.u32(0x199764) if any(c.startswith('L ') for c in calls) else 0
+            else:
+                qa = e.call(0x4bdb7, eax=NAME)
+            res = '%x' % qa
+            qsize = os.path.getsize(os.path.join(ARENA2, real)) if qa else 0
+            if any(c.startswith('Err') for c in calls):
+                res = 'exit'
     except (emu.Fault, emu.Hang) as x:
         if os.environ.get('QINIT_DEBUG'):
             sys.stderr.write('%d: %s\n' % (n, x))
@@ -413,9 +462,10 @@ for n in range(count + len(REAL)):
     ds = ' '.join('%08x' % fnv(e.read(a, s)) for a, s in (
         (qa, qsize), (pb, PSIZE - 0x47), (QITEMS, 0x200), (0x188a40, 0x90), (MSG, 0x80),
         (0x1970c8, 0x20), (LOCS, 0x1800), (0x178a10, 4), (0x1a4a14, 4), (0x195b84, 4), (0x19671c, 4), (0x199764, 4),
+        (LOG, 0x300), (0x1961f5, 13), (0x195d00, 4), (0x19976c, 4), (0x195f68, 2),
         (0x1000000, top - 0x1000000)))
     print('%d %x | %s | %s | %s | %s %s | %s | %s %x' % (
         n, seed, ' '.join(mems + ['%x:%d:%x' % (a, w, v) for a, w, v in setup]) + ' book:%x text:' % nbook + text.hex() +
         ' tree:' + spec,
-        'file:%s:%x' % (real, qnum) if real else b.hex(), aseq, res, ' ; '.join(calls) or '-',
+        '%s:%s' % (via, real) if real is not None else b.hex(), aseq, res, ' ; '.join(calls) or '-',
         ' '.join('%x' % s for s in stales) or '-', ds, e.u32(emu.RAND_SEED)))

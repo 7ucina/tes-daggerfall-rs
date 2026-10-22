@@ -1,17 +1,20 @@
 //! quests.c's event side against the original (harness/gen_quests.py):
 //! the trigger 4BBD8, the broadcast 4BC43, one delivery 2B26B, ending the current quest 4BCA6,
-//! a new quest number 4C787 and the name list 4C4A0.
+//! a new quest number 4C787, the name list 4C4A0, picking a quest file 4C274
+//! and relinking the quest maps 4C759.
 use daggerfall::machine::Machine;
 use daggerfall::object::{create_child, init};
 use daggerfall::qcom::QcomHooks;
-use daggerfall::quests::{EVENT_KIND, EVENT_OBJ, EVENT_OTHER, add_name, broadcast, deliver, end_current, new_id, trigger};
+use daggerfall::quests::{
+    EVENT_KIND, EVENT_OBJ, EVENT_OTHER, add_name, broadcast, deliver, end_current, new_id, pick, relink, trigger,
+};
 mod common;
 use common::hex;
 
 const BUFS: [(u32, usize); 5] = [
     (0x34_0000, 0x800),
     (0x34_2000, 0x100),
-    (0x37_0000, 0x200),
+    (0x37_0000, 0x1000),
     (0x37_1000, 0x40),
     (0x37_2000, 0x10),
 ];
@@ -115,10 +118,15 @@ fn matches_original() {
                 m.guard(|m| deliver(m, &mut h, q)).flatten().map(Some)
             }
             "e" => end_current(&mut m, &mut h).map(|_| None),
-            "n" => Some(Some(new_id(&mut m, &mut h))),
+            "n" => new_id(&mut m, &mut h).map(Some),
+            "p" => {
+                let l = |i: usize| hex(op[i]) as u8;
+                pick(&mut m, [l(1), l(2), l(3), l(4)], l(5)).map(Some)
+            }
+            "r" => relink(&mut m, &mut h).map(|_| None),
             _ => Some(Some(add_name(&mut m, NAMES, hex(op[1])))),
         };
-        if p[3] == "fault" {
+        if p[3] == "fault" || p[3] == "exit" {
             assert_eq!(got, None, "case {}", p[0]);
         } else {
             let got = got.unwrap_or_else(|| panic!("fault, case {}", p[0]));

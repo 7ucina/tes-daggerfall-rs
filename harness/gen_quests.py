@@ -1,8 +1,13 @@
 """quests.c's event side on a booted object session (tests/quests.rs):
 the trigger 4BBD8, the broadcast 4BC43 (both delivering through 2B26B and
 its conditions 29324/294E5/29441/28FAD/29490/29738), a delivery to one
-quest 2B26B, ending the current quest 4BCA6 (3081B/8ECBD/8EBFD), a new quest number 4C787 and the name
-list 4C4A0.
+quest 2B26B, ending the current quest 4BCA6 (3081B/8ECBD/8EBFD), a new quest number 4C787, the name
+list 4C4A0, picking a quest file 4C274 (over the real ARENA2 listing: the
+names it rolls among are the game's own file names, only digested), and
+relinking the quest maps 4C759/4C588/4C526 (310E1 stubbed).
+
+The error box 50069 ends the game (exit code 10): a case reaching it is
+'exit' (the port gives None).
 
 The session: boot, the object system (8D8CC), then under the world a
 quest root with 4 quests (kind 0Eh, blocks 1000h), 2 places, 8 event
@@ -23,15 +28,15 @@ import emu  # noqa: E402
 from fill import fill, fnv  # noqa: E402
 
 RES, TASKREC, SCR, NAMES, MARK = 0x340000, 0x342000, 0x370000, 0x371000, 0x372000
-BUFS = [(RES, 0x800), (TASKREC, 0x100), (SCR, 0x200), (NAMES, 0x40), (MARK, 0x10)]
+BUFS = [(RES, 0x800), (TASKREC, 0x100), (SCR, 0x1000), (NAMES, 0x40), (MARK, 0x10)]
 IMAGE = (0x10000, 0x1B4000 - 0x10000)
-STUBS = {0x3F09F: 2, 0x7DE23: 1, 0x3EDF4: 3, 0x45E45: 1, 0x50069: 1}
+STUBS = {0x3F09F: 2, 0x7DE23: 1, 0x3EDF4: 3, 0x45E45: 1, 0x50069: 1, 0x310E1: 2}
 REGS = ('eax', 'edx', 'ebx', 'ecx')
 
 e, d, _, _ = dos.boot(sys.argv[1], sys.argv[2], ['Z.CFG'])
 r = random.Random(int(sys.argv[3]) if len(sys.argv) > 3 else 1)
 count = int(sys.argv[4]) if len(sys.argv) > 4 else 3000
-log, answers = [], random.Random(0)
+log, answers, fatal = [], random.Random(0), [0]
 e.call(0x8d8cc)
 world = e.u32(0x195AC4)
 
@@ -56,6 +61,8 @@ def stub(addr, n):
     def fn(m):
         args = [m.reg(x) for x in REGS[:n]]
         ret = answers.choice([0, MARK]) if addr == 0x45E45 else 0
+        if addr == 0x50069:
+            fatal[0] = 1
         m.set_reg('eax', ret)
         log.append('%x %s=%x' % (addr, ','.join('%x' % v for v in args), ret))
     e.stub(addr, fn)
@@ -82,6 +89,45 @@ RECS = [RES + 0x40 * i for i in range(8)]  # few, so objects and actions meet
 NEAR = RECS[:2] * 3 + RECS  # mostly two, so actions and events meet often
 IDS = [1, 2, 3, 5, 7, 0x80, 0xFE, 0xFF]
 KINDS = [1, 1, 2, 2, 3, 3, 5, 5, 0x15, 0x15, 0x1C, 0x1C, 0x47, 0x47, 0x49, 0x49, 0x4E, 0x4E, 0, 4, 6, 0x48]
+
+LETTERS = b'ABCDEFGHIJKLMNOPRSTUVWXYZ0123456789$'
+
+
+def pick_case(ops):
+    # the roots the listing is made from (one sometimes missing)
+    for a, root in ((0x1917E4, b'c:\\dagger\\arena2\\'), (0x191834, b'd:\\dagger\\arena2\\')):
+        root = root if r.random() < 0.85 else b'x:\\none\\'
+        w(ops, a, '<%ds' % (len(root) + 1), root)
+    w(ops, 0x195BF8, '<I', MARK)
+    w(ops, MARK, '<H', r.choice([0, 4, 0xFFFB, r.randrange(0x10000)]))
+    w(ops, emu.RAND_SEED, '<I', r.getrandbits(32))
+    a, b = r.choice(LETTERS), r.choice(LETTERS)
+    c = r.choice(b'0001')
+    d = r.choice(b'CCCBBX')
+    return 'p %x %x %x %x %x' % (a, b, c, d, r.choice([0, 1, 2, 3, 5, 9, 0xFF, r.randrange(256)]))
+
+
+def relink_case(ops):
+    wk = e.u16(world + 0x21)
+    objs = PLACES + SHADOWS + ITEMS + EVENTS
+    for i, o in enumerate(objs):
+        w(ops, o + 0x1F, '<HH', i + 1, r.choice([wk, wk, wk, 0x320, 0x700]))
+    for o in PLACES + SHADOWS + ITEMS:
+        k = r.random()
+        w(ops, o + 0x33, '<I', r.choice([0, 0, 0, r.choice(EVENTS)]))
+        w(ops, o + 0x15, '<H', r.choice([0, 0x800, 0x801, 1]))
+        if k < 0.4:     # a quest person, after a world person's number
+            w(ops, o, '<B', 0x29)
+            w(ops, o + 0x21, '<H', 0x320)
+            w(ops, o + 0x59, '<H', r.choice([0, 1, 5, 0x100, 9]))
+        elif k < 0.8:   # another object, after a world object's id
+            w(ops, o, '<B', r.choice([8, 0x12, 0x2B, 2, 9]))
+            w(ops, o + 0x1F, '<HH', r.randrange(1, len(objs) + 3), wk)
+    for ev in EVENTS:   # +33 tied mostly not (the person tied twice is fatal)
+        w(ops, ev + 0x33, '<I', r.choice([0, 0, 0, 0, r.choice(NEAR)]))
+    w(ops, 0x1959A8, '<I', r.choice(PLACES + SHADOWS + [ITEMS[3], EVENTS[0]]))
+    return 'r'
+
 
 for n in range(count):
     answers.seed(n)
@@ -155,8 +201,12 @@ for n in range(count):
         op = 'd %x %x %x %x' % (r.choice(ending if ending and r.random() < 0.7 else kinds[qi] or [1]), r.choice(EVENTS), r.choice(EVENTS), qi)
     elif k < 0.9:
         op = 'e'
-    elif k < 0.95:
+    elif k < 0.92:
         op = 'n'
+    elif k < 0.95:
+        op = pick_case(ops)
+    elif k < 0.98:
+        op = relink_case(ops)
     else:
         names = [r.choice(['A', 'b', 'Q0C00Y00', 'q0c00y00', 'K0C', 'xyz']) for _ in range(r.randrange(0, 5))]
         blob = b''.join(s.encode() + b'\0' for s in names)
@@ -168,6 +218,7 @@ for n in range(count):
         e.write(a, bytes(s))
     apply(ops)
     log.clear()
+    fatal[0] = 0
     p = op.split(' ')
     try:
         if p[0] == 't':
@@ -183,9 +234,14 @@ for n in range(count):
             res = e.call(0x4BCA6, budget=5_000_000)
         elif p[0] == 'n':
             res = e.call(0x4C787, budget=5_000_000)
+        elif p[0] == 'p':
+            res = e.call(0x4C274, eax=int(p[1], 16), edx=int(p[2], 16), ebx=int(p[3], 16), ecx=int(p[4], 16),
+                         stack=[int(p[5], 16)], budget=50_000_000)
+        elif p[0] == 'r':
+            res = e.call(0x4C759, budget=5_000_000)
         else:
             res = e.call(0x4C4A0, eax=NAMES, edx=int(p[1], 16), budget=5_000_000)
-        res = 'ok %x' % res
+        res = 'exit' if fatal[0] else 'ok %x' % res
     except (emu.Fault, emu.Hang):
         res = 'fault'
     top = d.arena

@@ -31,6 +31,7 @@ use crate::faction;
 use crate::machine::Machine;
 use crate::names::{building_name, seeded_name};
 use crate::printf::sprintf_args;
+use crate::qinit::building_kind;
 use crate::text::{TextHooks, expand, itoa};
 use crate::{clib, disk};
 
@@ -50,11 +51,6 @@ const REGION: u32 = 0x19_6268;
 const FOE_SETS: u32 = 0x17_A144;
 const QKEY_C: u32 = 0x17_08F0;
 const ITEM_LIST: u32 = 0x19_5A14;
-
-pub trait QuestHooks: TextHooks {
-    /// 504D8: the building-kind record of `kind` (its name at +9).
-    fn building_kind(&mut self, m: &mut Machine, kind: u32) -> u32;
-}
 
 /// 309E8: the start of section `kind` of the quest block `q`.
 pub fn section(m: &Machine, q: u32, kind: u32) -> u32 {
@@ -89,7 +85,7 @@ fn found(m: &Machine, q: u32, count: u32, i: i32) -> bool {
 /// `flags`' low nibble and high nibble choose which text of a place,
 /// person or clock; `other` a second clock to add. Items, then people,
 /// places, foes and clocks are searched; finding none gives "BLANK".
-pub fn symbol(m: &mut Machine, h: &mut impl QuestHooks, sym: u32, flags: u32, other: u32) -> Option<u32> {
+pub fn symbol(m: &mut Machine, h: &mut impl TextHooks, sym: u32, flags: u32, other: u32) -> Option<u32> {
     let q = m.r32(CURRENT);
     if q == 0 {
         return Some(m.r32(BLANK));
@@ -188,7 +184,7 @@ pub fn symbol(m: &mut Machine, h: &mut impl QuestHooks, sym: u32, flags: u32, ot
 
 /// The place part of 2CE9E: Some(Some(text)), or Some(None) to go on to
 /// the foes (flag values it has no text for).
-fn place_text(m: &mut Machine, h: &mut impl QuestHooks, rec: u32, obj: u32, flags: u32) -> Option<Option<u32>> {
+fn place_text(m: &mut Machine, h: &mut impl TextHooks, rec: u32, obj: u32, flags: u32) -> Option<Option<u32>> {
     if m.r8(obj) == 0x41 {
         let f = faction::find(m, m.r16(obj + 0x19) as i16 as i32 as u32);
         return Some(Some(f.wrapping_add(3)));
@@ -196,7 +192,7 @@ fn place_text(m: &mut Machine, h: &mut impl QuestHooks, rec: u32, obj: u32, flag
     m.w8(0x19_628F, (m.r16(obj + 0x15) & 4 != 0) as u8);
     let low = flags & 0xF;
     if low == 1 {
-        let kind = h.building_kind(m, m.r16(obj + 0x1B) as u32);
+        let kind = building_kind(m, m.r16(obj + 0x1B) as u32);
         return Some(Some(kind.wrapping_add(9)));
     }
     if low as i32 > 1 {
@@ -273,21 +269,15 @@ pub fn item_slots_end(m: &mut Machine, quest: u32) {
 }
 
 /// A TextHooks whose quest symbols are the real lookup (2CE9E) and whose
-/// building keeper and building kinds come from `H`.
+/// building keeper comes from `H`.
 pub struct RealSymbols<H>(pub H);
 
-impl<H: QuestHooks> TextHooks for RealSymbols<H> {
+impl<H: TextHooks> TextHooks for RealSymbols<H> {
     fn quest_symbol(&mut self, m: &mut Machine, name: u32, kind: u32, other: u32) -> Option<u32> {
         symbol(m, self, name, kind, other)
     }
     fn building_npc(&mut self, m: &mut Machine, building: u32) -> u32 {
         self.0.building_npc(m, building)
-    }
-}
-
-impl<H: QuestHooks> QuestHooks for RealSymbols<H> {
-    fn building_kind(&mut self, m: &mut Machine, kind: u32) -> u32 {
-        self.0.building_kind(m, kind)
     }
 }
 
