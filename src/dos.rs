@@ -15,6 +15,7 @@ pub const ERR_FUNCTION: u16 = 1;
 pub const ERR_NOT_FOUND: u16 = 2;
 pub const ERR_HANDLE: u16 = 6;
 
+#[derive(Clone)]
 struct DosFile {
     /// Key into `written` (None for the standard devices).
     name: Option<String>,
@@ -49,7 +50,7 @@ impl Found {
 pub const ERR_PATH: u16 = 3;
 pub const ERR_NO_MORE: u16 = 0x12;
 
-#[derive(Default)]
+#[derive(Default, Clone)]
 pub struct Dos {
     root: Option<PathBuf>,
     handles: BTreeMap<u16, DosFile>,
