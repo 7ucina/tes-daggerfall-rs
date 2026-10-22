@@ -33,7 +33,9 @@ How a routine gets ported and checked. Read this before starting a round.
   `heap::{alloc, release}` (A00AF/A0024, the game's tagged malloc/free).
 - `harness/dos.py`: C:\ (and D:\) = ESdagger, current directory \DAGGER;
   case-insensitive; never writes the game directory (written files stay
-  in memory). The port's twin is `src/dos.rs` (`Machine.dos`).
+  in memory, and show in directory searches; a removed host file is gone
+  for the run). Host directories are read once per process. The port's
+  twin is `src/dos.rs` (`Machine.dos`).
 - The fatal error box 50069 ends the game (exit code 10) unless an
   error is already being reported ([1962AA] set). Ports go through
   `Machine::fatal_box(|m| hooks.error(m, msg))` and return None when it
