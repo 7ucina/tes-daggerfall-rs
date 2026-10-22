@@ -23,11 +23,39 @@ struct DosFile {
     device: bool,
 }
 
+/// A directory entry as find first/next report it.
+#[derive(Clone)]
+pub struct Found {
+    pub name: String,
+    pub attr: u8,
+    pub size: u32,
+}
+
+impl Found {
+    /// The DTA's 2Bh bytes: reserved (zero), attribute, a fixed time and
+    /// date, size, name (at most 12 characters).
+    pub fn dta(&self) -> [u8; 0x2B] {
+        let mut d = [0u8; 0x2B];
+        d[0x15] = self.attr;
+        d[0x16..0x18].copy_from_slice(&(12u16 << 11).to_le_bytes());
+        d[0x18..0x1A].copy_from_slice(&((16u16 << 9) | (9 << 5) | 1).to_le_bytes());
+        d[0x1A..0x1E].copy_from_slice(&self.size.to_le_bytes());
+        let n = self.name.len().min(12);
+        d[0x1E..0x1E + n].copy_from_slice(&self.name.as_bytes()[..n]);
+        d
+    }
+}
+
+pub const ERR_PATH: u16 = 3;
+pub const ERR_NO_MORE: u16 = 0x12;
+
 #[derive(Default)]
 pub struct Dos {
     root: Option<PathBuf>,
     handles: BTreeMap<u16, DosFile>,
     written: HashMap<String, Vec<u8>>,
+    /// Searches in progress, by DTA address: entries still to report.
+    searches: HashMap<u32, Vec<Found>>,
 }
 
 impl Dos {
@@ -161,6 +189,82 @@ impl Dos {
     pub fn ioctl_info(&self, h: u16) -> Result<u16, u16> {
         let f = self.handles.get(&h).ok_or(ERR_FUNCTION)?;
         Ok(if f.device { 0x80D3 } else { 0x0002 })
+    }
+
+    /// A directory's entries in the model's order: '.' and '..' below the
+    /// root, then by upper-case name; names upper case.
+    pub fn listing(&self, dir: &str) -> Option<Vec<Found>> {
+        let host = self.resolve(dir)?;
+        if !host.is_dir() {
+            return None;
+        }
+        let mut out = Vec::new();
+        if !Self::key(dir).is_empty() {
+            for n in [".", ".."] {
+                out.push(Found { name: n.into(), attr: 0x10, size: 0 });
+            }
+        }
+        let mut names: Vec<(String, PathBuf)> = std::fs::read_dir(&host)
+            .ok()?
+            .filter_map(|e| e.ok())
+            .map(|e| (e.file_name().to_string_lossy().into_owned(), e.path()))
+            .collect();
+        names.sort_by_key(|(n, _)| n.to_uppercase());
+        for (n, p) in names {
+            let dir = p.is_dir();
+            let size = if dir { 0 } else { std::fs::metadata(&p).map(|m| m.len() as u32).unwrap_or(0) };
+            out.push(Found { name: n.to_uppercase(), attr: if dir { 0x10 } else { 0x20 }, size });
+        }
+        Some(out)
+    }
+
+    /// DOS wildcards over the 8.3 halves: '*' fills the rest, '?' any one.
+    pub fn matches(pattern: &str, name: &str) -> bool {
+        fn halves(s: &str) -> (String, String) {
+            if s == "." || s == ".." {
+                return (s.into(), String::new());
+            }
+            let (b, x) = s.split_once('.').unwrap_or((s, ""));
+            (b.into(), x.into())
+        }
+        fn fit(p: &str, s: &str, n: usize) -> bool {
+            let p: Vec<char> = match p.find('*') {
+                Some(i) => p[..i].chars().chain(std::iter::repeat('?')).take(n).collect(),
+                None => p.chars().chain(std::iter::repeat(' ')).take(n.max(p.chars().count())).collect(),
+            };
+            let s: Vec<char> = s.chars().chain(std::iter::repeat(' ')).take(n.max(s.chars().count())).collect();
+            p.iter().zip(s.iter()).all(|(a, b)| *a == '?' || a == b)
+        }
+        let (pb, px) = halves(&pattern.to_uppercase());
+        let (nb, nx) = halves(name);
+        fit(&pb, &nb, 8) && fit(&px, &nx, 3)
+    }
+
+    /// int 21h AH=4Eh with the DTA at `dta`.
+    pub fn find_first(&mut self, dta: u32, path: &str, attr: u16) -> Result<Found, u16> {
+        let p = path.replace('/', "\\");
+        let (dir, pattern) = match p.rfind('\\') {
+            Some(c) => (p[..c + 1].to_string(), p[c + 1..].to_string()),
+            None if p.len() > 1 && p.as_bytes()[1] == b':' => (p[..2].to_string(), p[2..].to_string()),
+            None => (".".into(), p.clone()),
+        };
+        let entries = self.listing(&dir).ok_or(ERR_PATH)?;
+        let mut hits: Vec<Found> =
+            entries.into_iter().filter(|f| Self::matches(&pattern, &f.name) && (f.attr != 0x10 || attr & 0x10 != 0)).collect();
+        if hits.is_empty() {
+            return Err(ERR_NOT_FOUND);
+        }
+        let first = hits.remove(0);
+        self.searches.insert(dta, hits);
+        Ok(first)
+    }
+
+    /// int 21h AH=4Fh with the DTA at `dta`.
+    pub fn find_next(&mut self, dta: u32) -> Result<Found, u16> {
+        match self.searches.get_mut(&dta) {
+            Some(h) if !h.is_empty() => Ok(h.remove(0)),
+            _ => Err(ERR_NO_MORE),
+        }
     }
 
     pub fn is_open(&self, h: u16) -> bool {

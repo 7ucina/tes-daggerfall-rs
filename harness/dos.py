@@ -41,6 +41,7 @@ class Dos:
         self.log = []              # unhandled / notable services
         self.brk_top = emu_mod.MEM_TOP
         self.dta = DTA_DEFAULT
+        self.searches = {}         # DTA address -> entries still to find
         uc = e.uc
         uc.reg_write(UC_X86_REG_ES, SEL_PSP)  # the extender's entry state
         tail = (' ' + ' '.join(args)).encode() if args else b''
@@ -207,12 +208,80 @@ class Dos:
             elif ok:
                 e.set_reg('ecx', 0x20)
             self._ret(ok, None if ok else 2)
+        elif ah == 0x4E:            # find first (CX attributes; DTA gets the entry)
+            self._find_first(self.cstr(edx), ecx & 0xFFFF)
+        elif ah == 0x4F:            # find next, from the DTA's search
+            self._find_next()
         elif ah == 0x4C:
             self.log.append('exit %d' % al)
             e.uc.emu_stop()
         else:
             self.log.append('int21 ah=%x al=%x' % (ah, al))
             self._ret(False, 1)
+
+    # Directory searches. The model's order: '.' and '..' (below the root),
+    # then the entries by upper-case name; names upper case; attributes 10h
+    # (directory) or 20h; a fixed time and date. The search state is kept
+    # per DTA address; the DTA's reserved bytes are zeroed.
+    def listing(self, dos_dir):
+        host = self.resolve(dos_dir)
+        if host is None or not os.path.isdir(host):
+            return None
+        out = [] if not self.key(dos_dir) else [('.', 0x10, 0), ('..', 0x10, 0)]
+        for name in sorted(os.listdir(host), key=str.upper):
+            full = os.path.join(host, name)
+            isdir = os.path.isdir(full)
+            out.append((name.upper(), 0x10 if isdir else 0x20, 0 if isdir else os.path.getsize(full)))
+        return out
+
+    @staticmethod
+    def match(pattern, name):
+        """DOS wildcards over the 8.3 halves: '*' fills, '?' any one."""
+        def halves(s):
+            if s in ('.', '..'):
+                return s, ''
+            b, _, x = s.partition('.')
+            return b, x
+        def fit(p, s, n):
+            p = (p.split('*')[0] + '?' * n)[:n] if '*' in p else p.ljust(n)
+            s = s.ljust(n)
+            return all(a == '?' or a == b for a, b in zip(p, s))
+        pb, px = halves(pattern.upper())
+        nb, nx = halves(name)
+        return fit(pb, nb, 8) and fit(px, nx, 3)
+
+    def _find_first(self, path, attr):
+        p = path.replace('/', '\\')
+        cut = p.rfind('\\')
+        if cut >= 0:
+            dos_dir, pattern = p[:cut + 1], p[cut + 1:]
+        elif len(p) > 1 and p[1] == ':':
+            dos_dir, pattern = p[:2], p[2:]
+        else:
+            dos_dir, pattern = '.', p
+        entries = self.listing(dos_dir)
+        if entries is None:
+            return self._ret(False, 3)
+        hits = [x for x in entries if self.match(pattern, x[0]) and (x[1] != 0x10 or attr & 0x10)]
+        if not hits:
+            return self._ret(False, 2)
+        self.searches[self.dta] = hits
+        self._found(hits.pop(0))
+
+    def _find_next(self):
+        hits = self.searches.get(self.dta)
+        if not hits:
+            return self._ret(False, 0x12)
+        self._found(hits.pop(0))
+
+    def _found(self, entry):
+        name, attr, size = entry
+        dta = bytearray(0x2B)
+        dta[0x15] = attr
+        struct.pack_into('<HHI', dta, 0x16, 12 << 11, (16 << 9) | (9 << 5) | 1, size)
+        dta[0x1E:0x1E + min(len(name), 12)] = name.encode()[:12]
+        self.e.write(self.dta, dta)
+        self._ret(True, 0)
 
     def _open(self, path, create, mode):
         e = self.e

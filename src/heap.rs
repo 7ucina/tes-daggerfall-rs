@@ -436,7 +436,7 @@ pub fn free(m: &mut Machine, ptr: u32) {
 }
 
 /// A0ED9: record the call site (file string, line).
-fn mc_site(m: &mut Machine, file: u32, line: u32) {
+pub fn mc_site(m: &mut Machine, file: u32, line: u32) {
     m.w32(MC_FILE, file);
     m.w32(MC_LINE, line);
 }
