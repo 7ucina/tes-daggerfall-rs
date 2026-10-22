@@ -28,6 +28,7 @@ pub mod object;
 pub mod potion;
 pub mod printf;
 pub mod random;
+pub mod rest;
 pub mod spell;
 pub mod trade;
 pub mod travel;
