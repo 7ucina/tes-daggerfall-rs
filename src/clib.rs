@@ -31,13 +31,13 @@ pub const O_EXCL: u32 = 0x400;
 const FAIL: u32 = 0xFFFF_FFFF;
 
 /// A3805: errno = code.
-fn set_errno(m: &mut Machine, code: u32) {
+pub(crate) fn set_errno(m: &mut Machine, code: u32) {
     m.w32(ERRNO, code);
 }
 
 /// A3847 __set_errno_dos: _doserrno = the DOS error, errno from the
 /// runtime's table. Returns -1.
-fn dos_error(m: &mut Machine, err: u32) -> u32 {
+pub(crate) fn dos_error(m: &mut Machine, err: u32) -> u32 {
     m.w32(DOSERRNO, err & 0xFF);
     let code = if err < 0x100 {
         let mut bl = err as u8;
