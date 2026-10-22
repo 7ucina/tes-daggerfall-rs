@@ -47,6 +47,10 @@ SRAND = 0x9dc49
 RAND_SEED = 0x1889f0
 
 
+# a stub's answer meaning "run the real routine this time"
+PASS = object()
+
+
 class Hang(Exception):
     pass
 
@@ -119,10 +123,14 @@ class Emu:
         self.hooks[addr] = fn
         self.uc.hook_add(UC_HOOK_CODE, self._stub, begin=addr, end=addr)
 
-    def record(self, addr, tag, log, regs=('eax', 'edx'), ret=None, pop=0):
+    def record(self, addr, tag, log, regs=('eax', 'edx'), ret=None, pop=0, unless=None):
         """Stub addr: append "tag r1 r2 ..." (hex) to log; ret() gives EAX
-        (and is logged after the registers) when the routine returns a value."""
+        (and is logged after the registers) when the routine returns a value.
+        unless(return address) true lets the real routine run instead (for
+        calls from ported code that runs the routine itself)."""
         def fn(m):
+            if unless is not None and unless(m.u32(m.reg('esp'))):
+                return PASS
             parts = [tag] + ['%x' % m.reg(r) for r in regs]
             if ret is not None:
                 v = ret()
@@ -141,7 +149,8 @@ class Emu:
         if fn is None:
             return
         self.pop_args = 0
-        fn(self)
+        if fn(self) is PASS:
+            return
         esp = self.reg('esp')
         ret = self.u32(esp)
         self.set_reg('esp', esp + 4 + self.pop_args)

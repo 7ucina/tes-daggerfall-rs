@@ -48,19 +48,6 @@ impl BankHooks for Script {
         self.calls.push(format!("C {id:x} {v:x}"));
         v
     }
-    fn can_carry(&mut self, _: &mut Machine, gold: u32) -> u32 {
-        let v = self.answer();
-        self.calls.push(format!("K {gold:x} {v:x}"));
-        v
-    }
-    fn wealth(&mut self, _: &mut Machine) -> u32 {
-        let v = self.answer();
-        self.calls.push(format!("W {v:x}"));
-        v
-    }
-    fn take_gold(&mut self, _: &mut Machine, gold: u32) {
-        self.calls.push(format!("T {gold:x}"));
-    }
     fn create_object(&mut self, _: &mut Machine, parent: u32, size: u32) -> u32 {
         self.calls.push(format!("O {parent:x} 0 {size:x} {NEW:x}"));
         NEW
@@ -117,7 +104,7 @@ fn matches_original() {
             "withdraw" => withdraw(&mut m, &mut h),
             "cash" => cash_letters(&mut m, &mut h),
             "letter" => buy_letter(&mut m, &mut h),
-            "repay" => repay(&mut m, &mut h),
+            "repay" => repay(&mut m, &mut h).expect("no letters to fault on"),
             "loan" => loan(&mut m, &mut h),
             "houses" => houses_page(&mut m, &mut h),
             "sellhouse" => sell_house(&mut m, &mut h),

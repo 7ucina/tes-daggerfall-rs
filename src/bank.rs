@@ -52,12 +52,6 @@ pub trait BankHooks {
     fn ask_amount(&mut self, m: &mut Machine) -> u32;
     /// 6C9E2: ask yes/no with message `id`; nonzero = yes.
     fn confirm(&mut self, m: &mut Machine, id: u32) -> u32;
-    /// 7F57B: can the player carry `gold` more coins?
-    fn can_carry(&mut self, m: &mut Machine, gold: u32) -> u32;
-    /// 7F558: the player's gold, letters of credit included.
-    fn wealth(&mut self, m: &mut Machine) -> u32;
-    /// 7F1E3: take `gold` from the player.
-    fn take_gold(&mut self, m: &mut Machine, gold: u32);
     /// 8DCE3: a new child object of `parent` with a block of `size`.
     fn create_object(&mut self, m: &mut Machine, parent: u32, size: u32) -> u32;
     /// 5E540: make item `group`/`kind` in the block at `block`.
@@ -136,7 +130,7 @@ pub fn withdraw(m: &mut Machine, h: &mut impl BankHooks) {
         }
         n = balance(m) as u32;
     }
-    if h.can_carry(m, n) == 0 {
+    if crate::money::can_carry(m, n) == 0 {
         h.notice(m, CANNOT_CARRY, 1);
     } else {
         add_balance(m, n.wrapping_neg());
@@ -201,19 +195,19 @@ pub fn buy_letter(m: &mut Machine, h: &mut impl BankHooks) {
 
 /// 6BF30: pay back the loan, from the account first and then the gold
 /// the player carries.
-pub fn repay(m: &mut Machine, h: &mut impl BankHooks) {
+pub fn repay(m: &mut Machine, h: &mut impl BankHooks) -> Option<()> {
     let a = account(m);
     if m.r32(a + 4) == 0 {
-        return;
+        return Some(());
     }
     let mut n = h.ask_amount(m) as i32;
     if n < 1 {
-        return;
+        return Some(());
     }
-    let have = h.wealth(m).wrapping_add(m.r32(account(m))) as i32;
+    let have = crate::money::wealth(m).wrapping_add(m.r32(account(m))) as i32;
     if have < n {
         h.message(m, 0x1C6, 1);
-        return;
+        return Some(());
     }
     let a = account(m);
     if n > m.r32(a + 4) as i32 {
@@ -225,7 +219,7 @@ pub fn repay(m: &mut Machine, h: &mut impl BankHooks) {
     m.w32(a + 4, m.r32(a + 4).wrapping_sub(n as u32));
     if (m.r32(account(m)) as i32) < 0 {
         let short = (m.r32(account(m)) as i32).wrapping_neg() as u32;
-        h.take_gold(m, short);
+        crate::money::take_gold(m, short)?;
         let a = account(m);
         m.w32(a, 0);
     }
@@ -233,6 +227,7 @@ pub fn repay(m: &mut Machine, h: &mut impl BankHooks) {
     if m.r32(a + 4) == 0 {
         m.w32(a + 8, 0);
     }
+    Some(())
 }
 
 /// 6C008: take a loan: at least 100, at most 50000 per level, due in a

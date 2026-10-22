@@ -13,7 +13,6 @@ const REC: u32 = 0x30_3000;
 #[derive(Default)]
 struct Rec {
     calls: Vec<String>,
-    answer: u32,
 }
 
 impl TradeHooks for Rec {
@@ -22,13 +21,6 @@ impl TradeHooks for Rec {
     }
     fn message(&mut self, _: &mut Machine, n: u32, k: u32) {
         self.calls.push(format!("M {n:x} {k:x}"));
-    }
-    fn can_pay(&mut self, _: &mut Machine, gold: u32) -> u32 {
-        self.calls.push(format!("C {gold:x} {:x}", self.answer));
-        self.answer
-    }
-    fn pay(&mut self, _: &mut Machine, gold: u32) {
-        self.calls.push(format!("G {gold:x}"));
     }
 }
 
@@ -130,6 +122,14 @@ fn session(img: &daggerfall::exe::Image, line: &str) {
         m.w16(bk + 0x67, 0x1B);
         m.w16(bk + 0x69, 0);
     }
+    let letter = hex(a[3]);
+    if letter != 0 {
+        let lt = daggerfall::object::create_child(&mut m, po, 0, 0x80).unwrap();
+        m.w8(lt, 2);
+        m.w16(lt + 0x67, 0x1B);
+        m.w16(lt + 0x69, 2);
+        m.w32(lt + 0x6B, letter);
+    }
     let s: Vec<u32> = p[1].split(' ').map(hex).collect();
     apply(&mut m, n, &s);
     for sk in 0..0x23u32 {
@@ -140,7 +140,8 @@ fn session(img: &daggerfall::exe::Image, line: &str) {
     let rec: Vec<u8> = (0..a[0].len()).step_by(2).map(|i| u8::from_str_radix(&a[0][i..i + 2], 16).unwrap()).collect();
     put(&mut m, REC, &rec);
     m.w32(SPELL_ON_SALE, REC);
-    let mut r = Rec { answer: hex(a[2]), ..Rec::default() };
+    m.w32(PBLOCK + 0x85, hex(a[2]));
+    let mut r = Rec::default();
     let res = buy_spell(&mut m, &mut r);
     let o: Vec<&str> = p[3].splitn(2, ' ').collect();
     if o[0] == "fault" {

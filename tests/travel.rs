@@ -31,7 +31,6 @@ struct Rec {
     terrain: u32,
     item: VecDeque<u32>,
     member: VecDeque<u32>,
-    afford: VecDeque<u32>,
 }
 
 impl TravelHooks for Rec {
@@ -53,11 +52,6 @@ impl TravelHooks for Rec {
     fn membership(&mut self, _: &mut Machine, kind: u32) -> u32 {
         let v = self.member.pop_front().unwrap_or(0);
         self.calls.push(format!("M {kind:x} {v:x}"));
-        v
-    }
-    fn can_afford(&mut self, _: &mut Machine, gold: u32) -> u32 {
-        let v = self.afford.pop_front().unwrap_or(0);
-        self.calls.push(format!("A {gold:x} {v:x}"));
         v
     }
 }
@@ -147,7 +141,7 @@ fn matches_original() {
         put(&mut m, CLS, &fill(n * 16 + 1, 0x40));
         m.w32(PLAYER, PLY);
         m.w32(CLASS, CLS);
-        inventory(&mut m, n, o[16]);
+        inventory(&mut m, n, o[15]);
         m.w16(OPTIONS, v(0) as u16);
         m.w32(PLY + 0x78, v(1));
         m.w8(AT_SEA, v(2) as u8);
@@ -167,7 +161,6 @@ fn matches_original() {
             terrain: 0,
             item: VecDeque::from([v(12)]),
             member: VecDeque::from([v(13), v(14)]),
-            afford: VecDeque::from([v(15)]),
         };
         let res = match a[0] {
             "cost" => pixel_cost(&mut m, &mut h, hex(a[2]), hex(a[3])),

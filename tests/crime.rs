@@ -27,11 +27,8 @@ const GLOBALS: [(u32, usize); 11] = [
 #[derive(Default)]
 struct Rec {
     calls: Vec<String>,
-    gold: VecDeque<u32>,
     img: VecDeque<u32>,
     item: VecDeque<u32>,
-    afford: VecDeque<u32>,
-    wealth: VecDeque<u32>,
     faction: VecDeque<u32>,
 }
 
@@ -47,11 +44,6 @@ impl CrimeHooks for Rec {
     }
     fn leave_building(&mut self, _: &mut Machine, a: u32, b: u32, c: u32, d: u32) {
         self.log(format!("leave {a:x} {b:x} {c:x} {d:x}"));
-    }
-    fn gold(&mut self, _: &mut Machine) -> u32 {
-        let v = self.gold.pop_front().unwrap();
-        self.log(format!("gold {v:x}"));
-        v
     }
     fn load_image(&mut self, _: &mut Machine, name: u32, b: u32) -> u32 {
         let v = self.img.pop_front().unwrap();
@@ -78,22 +70,6 @@ impl CrimeHooks for Rec {
     fn ask(&mut self, _: &mut Machine, a: [u32; 7]) {
         let t: Vec<String> = a.iter().map(|v| format!("{v:x}")).collect();
         self.log(format!("ask {}", t.join(" ")));
-    }
-    fn can_afford(&mut self, _: &mut Machine, g: u32) -> u32 {
-        let v = self.afford.pop_front().unwrap();
-        self.log(format!("afford {g:x} {v:x}"));
-        v
-    }
-    fn wealth(&mut self, _: &mut Machine) -> u32 {
-        let v = self.wealth.pop_front().unwrap();
-        self.log(format!("wealth {v:x}"));
-        v
-    }
-    fn take_gold(&mut self, _: &mut Machine, g: u32) {
-        self.log(format!("take {g:x}"));
-    }
-    fn owe(&mut self, _: &mut Machine, d: u32, r: u32) {
-        self.log(format!("owe {d:x} {r:x}"));
     }
     fn put_out(&mut self, _: &mut Machine, w: u32, k: u32) {
         self.log(format!("out {w:x} {k:x}"));
@@ -153,19 +129,16 @@ fn matches_original() {
         }
         let a: Vec<u32> = p[2].split(' ').map(hex).collect();
         let mut h = Rec {
-            gold: VecDeque::from(vec![a[0], a[0]]),
             img: VecDeque::from(vec![IMG]),
             item: VecDeque::from(vec![a[1], a[2]]),
-            afford: VecDeque::from(vec![a[3]]),
-            wealth: VecDeque::from(vec![a[4]]),
-            faction: VecDeque::from(vec![a[5]]),
+            faction: VecDeque::from(vec![a[3]]),
             ..Default::default()
         };
         m.w32(SEED, seed);
         let res = match kind {
             "open" => open_case(&mut m, &mut h, arg),
             "step" => {
-                court_step(&mut m, &mut h);
+                court_step(&mut m, &mut h).expect("no letters to fault on");
                 0
             }
             "persona" => {

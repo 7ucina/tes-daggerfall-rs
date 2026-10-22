@@ -5,9 +5,9 @@ row picks and scrolling 6C722/6C76F/6C796/6C7D2, buy 6C818/6C924, back
 6C9C3, ships on offer 6B987.
 
 Hooks stubbed with scripted answers (recorded): messages 3F09F, notice
-3EC2A, amount 6CA5C, confirm 6C9E2, can carry 7F57B, wealth 7F558, take
-gold 7F1E3, create object 8DCE3, make item 5E540, free object 8DA91,
-ship model 8523E.
+3EC2A, amount 6CA5C, confirm 6C9E2, create object 8DCE3, make item
+5E540, free object 8DA91, ship model 8523E. The money routines (can carry
+7F57B, wealth 7F558, take gold 7F1E3) run for real.
 
 Line: op case | key=value overrides | answers | calls | digests"""
 import os
@@ -40,9 +40,6 @@ e.record(0x3f09f, 'M', calls, regs=('eax', 'edx'))
 e.record(0x3ec2a, 'N', calls, regs=('eax', 'edx'))
 e.record(0x6ca5c, 'A', calls, regs=(), ret=answer)
 e.record(0x6c9e2, 'C', calls, regs=('eax',), ret=answer)
-e.record(0x7f57b, 'K', calls, regs=('eax',), ret=answer)
-e.record(0x7f558, 'W', calls, regs=(), ret=answer)
-e.record(0x7f1e3, 'T', calls, regs=('eax',))
 e.record(0x8dce3, 'O', calls, regs=('eax', 'edx', 'ebx'), ret=lambda: NEW)
 e.record(0x5e540, 'I', calls, regs=('eax', 'edx', 'ebx'))
 e.record(0x8da91, 'F', calls, regs=('eax',))
@@ -126,6 +123,9 @@ for n in range(int(sys.argv[3]) if len(sys.argv) > 3 else 6000):
         setw('b', 0x195e2a + i, r.randrange(8))
     e.write(TOWN, bytes(r.choice(b'abcdefgh XYZ') for _ in range(r.randrange(0, 30))) + b'\0')
     over_t = ['t=%s' % e.read(TOWN, 40).split(b'\0')[0].hex()]
+    # the money routines (7F558, 7F57B, 7F1E3) run for real: the player
+    # object's inventory is a tree of letters for 'cash', empty otherwise
+    setw('d', POBJ + 0x3f, 0)
     if op == 'cash':
         over_t += tree()
     answers[:] = [r.choice([amount(), 0, 1]) if k == 0 else r.choice([0, 1, r.getrandbits(32), amount()])
