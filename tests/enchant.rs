@@ -1,0 +1,56 @@
+//! damage.c 2E55C (enchantment/class bonus) and 2E8AE (heal) against the
+//! original (harness/gen_enchant.py).
+use daggerfall::combat::{CombatHooks, enchantment_bonus, heal};
+use daggerfall::machine::Machine;
+mod common;
+use common::hex;
+
+const I: u32 = 0x30_0000;
+const A: u32 = 0x30_1000;
+const T: u32 = 0x30_2000;
+const SIZE: usize = 0x300;
+
+struct Rec {
+    calls: Vec<String>,
+    answer: u32,
+}
+
+impl CombatHooks for Rec {
+    fn tally_skill(&mut self, _: &mut Machine, _: u32, _: u32) {
+        unreachable!()
+    }
+    fn damage(&mut self, _: &mut Machine, entity: u32, amount: i32, source: u32) -> i32 {
+        self.calls.push(format!("D {entity:x} {amount:x} {source:x} {:x}", self.answer));
+        self.answer as i32
+    }
+}
+
+#[test]
+fn matches_original() {
+    let Some(mut m) = common::machine() else { return };
+    let (mut e, mut h) = (0, 0);
+    for line in include_str!("vectors/enchant.txt").lines() {
+        let p: Vec<&str> = line.split(" | ").collect();
+        let i: Vec<&str> = p[0].split(' ').collect();
+        let o: Vec<&str> = p[1].split(' ').collect();
+        let n: u64 = i[1].parse().unwrap();
+        if i[0] == "E" {
+            let b = common::bufs(n * 3, &[SIZE; 3], i[3]);
+            common::place(&mut m, &[I, A, T], &b);
+            let mut r = Rec { calls: Vec::new(), answer: hex(i[2]) };
+            let got = enchantment_bonus(&mut m, &mut r, I, A, T);
+            assert_eq!(got as u32, hex(o[0]), "{line}");
+            assert_eq!(common::digests(&m, &[I, A, T], &[SIZE; 3]), o[1..].join(" "), "{line}");
+            assert_eq!(r.calls.join(" ; "), p.get(2).copied().unwrap_or(""), "{line}");
+            e += 1;
+        } else {
+            let b = common::bufs(100_000 + n, &[SIZE], i[3]);
+            common::place(&mut m, &[I], &b);
+            let got = heal(&mut m, I, hex(i[2]) as i32);
+            assert_eq!(got as u32, hex(o[0]), "{line}");
+            assert_eq!(common::digests(&m, &[I], &[SIZE]), o[1], "{line}");
+            h += 1;
+        }
+    }
+    assert_eq!((e, h), (6000, 3000));
+}
