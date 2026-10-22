@@ -13,6 +13,7 @@ pub mod combat;
 pub mod config;
 pub mod creature;
 pub mod crime;
+pub mod custom;
 pub mod cstring;
 pub mod damage;
 pub mod disease;

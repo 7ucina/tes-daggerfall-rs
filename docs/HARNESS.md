@@ -25,6 +25,10 @@ How a routine gets ported and checked. Read this before starting a round.
   DGROUP 170000h; heap in a DPMI arena from 1000000h. `Machine` (src) and
   `emu.Emu` (harness) share this flat layout, so addresses in vectors mean
   the same on both sides.
+- The VGA page A0000h lies inside the game code object in this flat
+  layout: a write there (a screen flip, a clear) overwrites code. Stub
+  such copies in the generator and make them a hook in the port (see
+  custom.rs `flip`, gen_qcom's VGA memset).
 - Watcom register convention: EAX, EDX, EBX, ECX, then the stack (callee
   pops). `e.call(addr, eax=, edx=, ebx=, ecx=, stack=[...])`.
 - Routines that need the C runtime (heap, files, stdio): start from
