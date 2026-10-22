@@ -284,12 +284,11 @@ pub fn save_vars(m: &mut Machine) -> Option<()> {
     Some(())
 }
 
-pub trait LoadHooks {
-    /// 1CA8C (faction.c): reload FACTION.TXT, then lay the saved faction
-    /// records from the open file over it (needs the unported FACTION.TXT
-    /// loader 1B69D).
-    fn load_factions(&mut self, m: &mut Machine, fd: u32);
-}
+/// The loaders' callees outside loadsave.c: the faction load (1CA8C,
+/// factiontxt::load_saved) runs for real and needs only the error box.
+pub trait LoadHooks: crate::factiontxt::FactionLoadHooks {}
+
+impl<T: crate::factiontxt::FactionLoadHooks> LoadHooks for T {}
 
 const SAVE_SLOT: u32 = 0x17_6909; // "save%d\"
 /// Save format version; before 126h SAVEVARS.DAT lacks the last three
@@ -298,7 +297,8 @@ pub const VERSION: u32 = 0x1A_4FE4;
 
 /// 7B9A1: load SAVEVARS.DAT of save slot `slot` (SAVE_DIR is set to
 /// "save<slot>\"): the globals in `VARS` (the last three only from
-/// version 126h), then the factions. The file is opened read-only without
+/// version 126h), then the factions (1CA8C: FACTION.TXT afresh, the saved
+/// records laid over it). The file is opened read-only without
 /// a check: a missing one leaves the globals as they were (each read
 /// fails on the bad handle).
 pub fn load_vars(m: &mut Machine, h: &mut impl LoadHooks, slot: u32) -> Option<()> {
@@ -312,7 +312,7 @@ pub fn load_vars(m: &mut Machine, h: &mut impl LoadHooks, slot: u32) -> Option<(
     for &(at, len) in &VARS[..n] {
         crate::clib::read(m, m.r32(HANDLE), at, len);
     }
-    h.load_factions(m, m.r32(HANDLE));
+    crate::factiontxt::load_saved(m, h, m.r32(HANDLE))?;
     close(m, m.r32(HANDLE));
     Some(())
 }

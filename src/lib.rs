@@ -19,6 +19,7 @@ pub mod effect;
 pub mod dos;
 pub mod exe;
 pub mod faction;
+pub mod factiontxt;
 pub mod guild;
 pub mod heap;
 pub mod inventory;
