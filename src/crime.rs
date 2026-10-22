@@ -231,13 +231,9 @@ pub fn open_case(m: &mut Machine, h: &mut impl CrimeHooks, crime: u32) -> u32 {
             full = (-rep).min(0x4B);
             half = ((-rep) / 2).min(0x4B);
         }
-        let defence = if range(m, 1, 100).unwrap() <= half {
-            0
-        } else if range(m, 1, 100).unwrap() <= full {
-            0
-        } else {
-            2
-        };
+        // the second roll only when the first misses
+        let heard = range(m, 1, 100).unwrap() <= half || range(m, 1, 100).unwrap() <= full;
+        let defence = if heard { 0 } else { 2 };
         m.w8(DEFENCE, defence);
         let rec = CRIMES.wrapping_add(c.wrapping_mul(8));
         let mult = m.r8(rec) as i32;
