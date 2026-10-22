@@ -336,8 +336,8 @@ fn nth(m: &mut Machine, first: u32) -> u32 {
     0
 }
 
-/// 19485: a random faction. None where the original divides by zero (no
-/// factions counted).
+/// 19485: a random faction (with none counted the dice divide by zero:
+/// the divide-error handler makes it number 0).
 pub fn random_faction(m: &mut Machine) -> Option<u32> {
     let n = range(m, 0, m.r32(COUNT).wrapping_sub(1) as i32)?;
     m.w32(WALK, n as u32);
@@ -383,8 +383,8 @@ fn nth_kind(m: &mut Machine, first: u32, kind: u8) -> u32 {
     0
 }
 
-/// 1961A: a random faction of type `kind`; None with none of the type
-/// (the dice divide by zero).
+/// 1961A: a random faction of type `kind` (with none of the type the dice
+/// divide by zero: the divide-error handler makes it the first).
 pub fn random_of_kind(m: &mut Machine, kind: u32) -> Option<u32> {
     m.w32(WALK, 0);
     let first = rd(m, TREE);

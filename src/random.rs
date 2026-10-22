@@ -19,12 +19,35 @@ pub fn rand(m: &mut Machine) -> u32 {
 }
 
 /// 7D6AE (support.c): `lo + rand() % (hi - lo + 1)`, a signed division.
-/// None where the original divides by zero (hi == lo - 1).
+/// An empty range (hi == lo - 1) divides by zero, and the game's
+/// divide-error handler (see `div0`) leaves a remainder of 0: `lo`.
+/// Always Some (kept an Option for its many callers).
 pub fn range(m: &mut Machine, lo: i32, hi: i32) -> Option<i32> {
     let span = hi.wrapping_sub(lo).wrapping_add(1);
     let r = rand(m) as i32;
-    if span == 0 {
-        return None;
-    }
-    Some(lo.wrapping_add(r % span))
+    Some(lo.wrapping_add(rem0(r, span)))
+}
+
+/// The game's divide-error handler (XnGine 149FC8, installed by 149F4C in
+/// main's init): a div/idiv by zero is skipped and execution goes on with
+/// EAX = EDX = 0 - quotient and remainder both 0. Every division in the
+/// ported routines is a form it resumes correctly (tools/divsites.py), so
+/// ported code divides with these. (`div0` names the convention.)
+pub fn div0(a: i32, b: i32) -> i32 {
+    if b == 0 { 0 } else { a.wrapping_div(b) }
+}
+
+/// Signed remainder with the handler's 0 for a zero divisor.
+pub fn rem0(a: i32, b: i32) -> i32 {
+    if b == 0 { 0 } else { a.wrapping_rem(b) }
+}
+
+/// Unsigned quotient with the handler's 0 for a zero divisor.
+pub fn udiv0(a: u32, b: u32) -> u32 {
+    a.checked_div(b).unwrap_or(0)
+}
+
+/// Unsigned remainder with the handler's 0 for a zero divisor.
+pub fn urem0(a: u32, b: u32) -> u32 {
+    a.checked_rem(b).unwrap_or(0)
 }

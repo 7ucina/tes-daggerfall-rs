@@ -49,15 +49,12 @@ fn handle(m: &Machine) -> u32 {
     m.r16(HANDLE) as i16 as i32 as u32
 }
 
-/// 8BCE9: read a random piece of `part` into PIECE. None where its count
-/// is 0 (the original divides by zero).
+/// 8BCE9: read a random piece of `part` into PIECE (a count of 0 divides
+/// by zero: the divide-error handler makes it piece 0).
 fn piece(m: &mut Machine, part: u32) -> Option<()> {
     let r = rand(m) as i32;
     let count = m.r32(COUNTS + 4 * part) as i32;
-    if count == 0 {
-        return None;
-    }
-    let off = m.r32(HEADER + 4 * part).wrapping_add(r.wrapping_rem(count).wrapping_mul(10) as u32);
+    let off = m.r32(HEADER + 4 * part).wrapping_add(crate::random::rem0(r, count).wrapping_mul(10) as u32);
     let h = handle(m);
     clib::lseek(m, h, off, 0);
     clib::read(m, h, PIECE, 10);
@@ -213,8 +210,8 @@ pub fn person_name(m: &mut Machine, obj: u32) -> Option<u32> {
     }
 }
 
-/// 8C232: a random entry of a 0-terminated list of string pointers. None
-/// where the original's dice divide by zero (an empty list).
+/// 8C232: a random entry of a 0-terminated list of string pointers (an
+/// empty list divides by zero: the divide-error handler picks entry 0).
 fn pick(m: &mut Machine, list: u32) -> Option<u32> {
     let mut n = 0u32;
     loop {

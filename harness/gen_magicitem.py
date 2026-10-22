@@ -116,9 +116,15 @@ for n in range(count):
     e.w32(0x1ad404, 0)
     calls.clear()
     addr = {'magic': 0x60430, 'artifact': 0x6077f, 'book': 0x5f75b}[op]
+    # with no ordinary record to pick, the dice's empty range divides by
+    # zero (the divide-error handler makes it 0) and 60430 takes the record
+    # just past the table, whose category byte is whatever follows it: one
+    # above 2 leaves the group as stale stack, which the port cannot model
+    stale = (op == 'magic' and which == 0xFFFFFFFF and not any(
+        e.u8(TABLE + RSIZE * i + 0x20) == 0 for i in range(nrec)) and e.u8(TABLE + RSIZE * nrec + 0x21) > 2)
     try:
         e.call(addr, eax=ITEM, edx=which, budget=5_000_000)
-        result = 'ok'
+        result = 'stale' if stale else 'ok'
     except (emu.Fault, emu.Hang):
         result = 'fault'
     g = b''.join(e.read(a, k) for a, k in GLOBALS)

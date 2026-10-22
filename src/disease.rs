@@ -48,8 +48,8 @@ fn catches(m: &mut Machine, creature: u32, immune_bit: u8, forced: u32, modifier
 
 /// 65937: `creature` may catch disease number `which`, or (when `list`
 /// is not 0) one picked from the FFh-terminated list at `list`. `forced`
-/// skips the saving throw. None where the original faults (an empty
-/// list makes the dice divide by zero).
+/// skips the saving throw. An empty list makes the dice divide by zero:
+/// the divide-error handler picks index 0, the list's FFh terminator.
 pub fn catch_disease(
     m: &mut Machine,
     creature: u32,
@@ -774,7 +774,7 @@ pub fn become_vampire(m: &mut Machine, h: &mut impl CurseHooks) -> Option<()> {
     let count = m.r32(LOCATIONS);
     if count != 0 {
         let r = crate::random::rand(m) as i32;
-        let index = r.checked_rem(count as i32)? as u32;
+        let index = crate::random::rem0(r, count as i32) as u32;
         let word = h.load_location(m, index);
         let region = m.r8(REGION) as u32;
         h.place(m, region, 3, word, 0);

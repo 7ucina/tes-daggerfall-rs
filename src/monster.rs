@@ -48,7 +48,8 @@ pub fn monster_health(m: &mut Machine, dice: i32, base: i32) -> i32 {
 }
 
 /// 78D83: `level` rolls of d`die` plus `base` (a class person's health).
-/// None where the original faults (a die of 0 divides by zero).
+/// (A die of 0 divides by zero: the divide-error handler makes each
+/// roll 1.)
 pub fn class_health(m: &mut Machine, die: i32, base: i32, level: i32) -> Option<i32> {
     let mut total = 0i32;
     for _ in 0..level.max(0) {

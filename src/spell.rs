@@ -107,8 +107,10 @@ fn f(m: &Machine, k: u32) -> i32 {
     m.r16(FACTORS + 2 * k) as i16 as i32
 }
 
+/// A formula's division; a zero divisor gives 0 (the game's divide-error
+/// handler, `random::div0`). An Option so the formulas keep their shape.
 fn div(a: i32, b: i32) -> Option<i32> {
-    if b == 0 { None } else { Some(a.wrapping_div(b)) }
+    Some(crate::random::div0(a, b))
 }
 
 /// (a + b) / 2 rounding toward zero, as the compiler's sar/sub/sar.
@@ -168,9 +170,9 @@ fn cost_formula(m: &Machine, kind: u8) -> Option<i32> {
 /// 3A0C0: spell points to cast the spell `record` for the caster whose
 /// block is `caster`: each effect's cost formula, scaled by (110 - school
 /// skill)%, plus one per effect type 33h and up, times the element's
-/// multiplier / 2, at least 5. None where the original divides by zero or
-/// its formula dispatch leaves the seven formulas (types whose kind byte
-/// is 0 or above 7).
+/// multiplier / 2, at least 5 (a zero per-levels byte divides to 0, by
+/// the game's divide-error handler). None where its formula dispatch
+/// leaves the seven formulas (types whose kind byte is 0 or above 7).
 pub fn spell_cost(m: &mut Machine, record: u32, caster: u32) -> Option<i32> {
     let saved = m.r16(FOUND_SLOT);
     m.w32(COST_RECORD, record);

@@ -215,7 +215,7 @@ for n in range(count):
         try:
             e.call(0x13E17 if op == 'event' else 0x13F06, eax=region, edx=event)
             res = 'ok'
-        except (emu.Fault, emu.Hang):  # no faction of kind 1: the dice divide by zero
+        except (emu.Fault, emu.Hang):
             res = 'fault'
     elif op in ('rumour', 'rumclear'):
         writes += [(0x1940DA, bytes([r.choice([0, 8, 0xFF, 0xF7])])), (0x196470, w32(r.getrandbits(16)))]
