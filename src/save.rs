@@ -66,6 +66,178 @@ pub const VARS: [(u32, u32); 60] = [
 pub trait SaveHooks {
     /// 50069: the fatal error box (here "Error writing to drive.").
     fn error(&mut self, m: &mut Machine, text: u32);
+    /// 641CD (links.c): does the object take part in a link (then its
+    /// whole subtree is saved)?
+    fn linked(&mut self, m: &mut Machine, o: u32) -> u32;
+    /// 2BC80 / 2BCCF: before and after the trees are written (with
+    /// [195A00]).
+    fn before_trees(&mut self, m: &mut Machine, x: u32);
+    fn after_trees(&mut self, m: &mut Machine, x: u32);
+    /// 64337 (links.c): write the links to the open file.
+    fn save_links(&mut self, m: &mut Machine, fd: u32);
+}
+
+const SAVETREE_DAT: u32 = 0x17_6927;
+const QUEST_ROOT: u32 = 0x19_59A8;
+
+/// SAVETREE.DAT, as 7A638 writes it (its lines 22Eh on):
+///   dword [187B38]; 0Ch bytes of the object [195AA4] from +7; word +1Bh
+///   of the world root [195AC4]; the outdoors byte 1789FA; a dword n
+///   = 1Ah x word +29h of [195BDC], then the n bytes at its pointer +2Bh;
+///   the world tree (79CB9 from the root's first child), a 0 dword;
+///   the quest maps' tree ([1959A8]'s children, every object by 79A6E:
+///   size dword then the object), a 0 dword; then the links (64337).
+///   Objects saved whole are written each before its children.
+pub fn save_trees(m: &mut Machine, h: &mut impl SaveHooks) -> Option<()> {
+    create(m, 0x22E, PATH, SAVETREE_DAT)?;
+    let w = |m: &mut Machine, at: u32, n: u32| {
+        write(m, m.r32(HANDLE), at, n);
+    };
+    w(m, 0x18_7B38, 4);
+    w(m, m.r32(0x19_5AA4).wrapping_add(7), 0xC);
+    w(m, m.r32(WORLD_ROOT).wrapping_add(0x1B), 2);
+    w(m, 0x17_89FA, 1);
+    let rec = m.r32(0x19_5BDC);
+    let n = (m.r16(rec + 0x29) as u32).wrapping_mul(0x1A);
+    m.w32(SCRATCH, n);
+    w(m, SCRATCH, 4);
+    let at = m.r32(rec + 0x2B);
+    w(m, at, n);
+    m.w32(SCRATCH, 0);
+    h.before_trees(m, m.r32(0x19_5A00));
+    save_tree(m, h, m.r32(m.r32(WORLD_ROOT) + 0x3F))?;
+    m.w32(SCRATCH, 0);
+    w(m, SCRATCH, 4);
+    let mut failed = false;
+    crate::object::pre_order(m, m.r32(m.r32(QUEST_ROOT) + 0x3F), &mut |m, x| {
+        if save_object(m, h, x).is_none() {
+            failed = true;
+        }
+        0
+    });
+    if failed {
+        return None;
+    }
+    m.w32(SCRATCH, 0);
+    w(m, SCRATCH, 4);
+    h.after_trees(m, m.r32(0x19_5A00));
+    h.save_links(m, m.r32(HANDLE));
+    close(m, m.r32(HANDLE));
+    Some(())
+}
+
+/// The port's stand-in for the stack locals the writers pass by address.
+const SCRATCH: u32 = 0x3E_E000;
+/// The buffer an object is copied into before writing.
+const COPY: u32 = 0x19_5C44;
+const WORLD_ROOT: u32 = 0x19_5AC4;
+const EMPTY_OBJECT: u32 = 0x17_688F;
+
+/// 79A6E: one object of SAVETREE.DAT: its storage size (the pool block's,
+/// at -6), then a copy of it with pointers made ids: the partner (+33h;
+/// 0 unless +26h is set), the parent (+43h becomes the parent's kind,
+/// +27h its id), a spell's caster (+2Fh) when the spell is on a kind-3
+/// or kind-12h object, and a creature's equipment and target (7A325).
+/// Returns 1 when the copy's write fell short.
+pub fn save_object(m: &mut Machine, h: &mut impl SaveHooks, o: u32) -> Option<u32> {
+    let copy = m.r32(COPY);
+    let size = m.r32(o.wrapping_sub(6));
+    m.w32(SCRATCH, size);
+    if size == 0 {
+        mc_site(m, SOURCE, 0x54);
+        sprintf_args(m, copy, EMPTY_OBJECT, &[])?;
+        h.error(m, copy);
+    }
+    write(m, m.r32(HANDLE), SCRATCH, 4);
+    crate::cstring::memcpy_at(m, copy, o, size, SOURCE, 0x5A, 4);
+    let partner = m.r32(copy + 0x33);
+    if partner != 0 {
+        let id = if m.r8(copy + 0x26) == 0 { 0 } else { m.r32(partner + 0x1F) };
+        m.w32(copy + 0x33, id);
+    }
+    match m.r8(o) {
+        3 | 0x12 | 0x2C => make_ids(m, copy),
+        9 => {
+            let host = m.r8(m.r32(o + 0x43));
+            if host == 3 || host == 0x12 {
+                let caster = m.r32(m.r32(copy + 0x2F) + 0x1F);
+                m.w32(copy + 0x2F, caster);
+            }
+        }
+        _ => {}
+    }
+    let parent = m.r32(o + 0x43);
+    if parent != 0 {
+        m.w32(copy + 0x43, m.r8(parent) as u32);
+        m.w32(copy + 0x27, m.r32(parent + 0x1F));
+    }
+    let wrote = write(m, m.r32(HANDLE), copy, size);
+    Some((wrote != size) as u32)
+}
+
+/// 7A325: a creature copy's 27 equipment slots (+47h+16Fh) and its target
+/// (+B7h, only if it is in the world tree, else 0) as ids.
+fn make_ids(m: &mut Machine, c: u32) {
+    for i in 0..0x1B {
+        let slot = c + 0x47 + 0x16F + 4 * i;
+        let item = m.r32(slot);
+        if item != 0 {
+            m.w32(slot, m.r32(item + 0x1F));
+        }
+    }
+    let target = m.r32(c + 0xB7);
+    if target != 0 {
+        let id = m.r32(target + 0x1F);
+        let found = crate::object::find_by_id(m, m.r32(WORLD_ROOT), id);
+        m.w32(c + 0xB7, if found == 0 { 0 } else { m.r32(m.r32(c + 0xB7) + 0x1F) });
+    }
+}
+
+/// 79E6E: is the object saved whole (with its subtree) rather than looked
+/// into? Linked ones, those flagged +26h, and the kinds that carry state.
+pub fn saved_whole(m: &mut Machine, h: &mut impl SaveHooks, o: u32) -> u32 {
+    if m.r8(o + 0x26) != 0 || h.linked(m, o) != 0 {
+        return 1;
+    }
+    match m.r8(o) {
+        2..=4 => 1,
+        8 => (m.r16(o + 0x15) & 0x200) as u32,
+        9 | 0xE | 0x12..=0x14 | 0x19..=0x1B | 0x20 | 0x24 | 0x2A | 0x2C..=0x2E | 0x33..=0x36 => 1,
+        0x21 => (m.r32(o + 0x3F) != 0 || m.r16(o + 0x19) != 0) as u32,
+        0x22 => matches!(m.r16(o + 0x1B) & 0x1F, 0xF | 0x10) as u32,
+        _ => 0,
+    }
+}
+
+/// 79CB9: the objects from `p` on: those saved whole with their subtree
+/// (79C75), the others looked into.
+pub fn save_tree(m: &mut Machine, h: &mut impl SaveHooks, p: u32) -> Option<()> {
+    let mut o = p;
+    while o != 0 {
+        if saved_whole(m, h, o) == 0 {
+            save_tree(m, h, m.r32(o + 0x3F))?;
+        } else {
+            save_subtree(m, h, o)?;
+        }
+        o = m.r32(o + 0x37);
+    }
+    Some(())
+}
+
+/// 79C75: `o` and everything under it (its next sibling cut off for the
+/// walk), each before its children.
+pub fn save_subtree(m: &mut Machine, h: &mut impl SaveHooks, o: u32) -> Option<()> {
+    let next = m.r32(o + 0x37);
+    m.w32(o + 0x37, 0);
+    let mut failed = false;
+    crate::object::pre_order(m, o, &mut |m, x| {
+        if save_object(m, h, x).is_none() {
+            failed = true;
+        }
+        0
+    });
+    m.w32(o + 0x37, next);
+    if failed { None } else { Some(()) }
 }
 
 /// SAVE_DIR + `name` into `buf` (the call site noted at `line`), the old

@@ -16,6 +16,12 @@ impl SaveHooks for Rec {
     fn error(&mut self, _: &mut Machine, text: u32) {
         self.0.push(format!("E {text:x}"));
     }
+    fn linked(&mut self, _: &mut Machine, _: u32) -> u32 {
+        unreachable!("the vars, name and image writers walk no objects")
+    }
+    fn before_trees(&mut self, _: &mut Machine, _: u32) {}
+    fn after_trees(&mut self, _: &mut Machine, _: u32) {}
+    fn save_links(&mut self, _: &mut Machine, _: u32) {}
 }
 
 fn put(m: &mut Machine, at: u32, b: &[u8]) {
