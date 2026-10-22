@@ -13,7 +13,8 @@
 //! Creature block fields used: +81 level (level 1 never catches anything);
 //! +230 the resistance bytes for the saving throw.
 
-use crate::cstring::{memcpy_at, strlen};
+use crate::cstring::{memcpy_at, strcpy_at, strlen};
+use crate::quests::PICKED;
 use crate::machine::{MEM_TOP, Machine};
 use crate::inventory::{InvHooks, wear};
 use crate::itemgen::{ItemHooks, item_of_kind};
@@ -141,6 +142,8 @@ pub const VICTIM: u32 = 0x19_5AA8;
 const CLOCK: u32 = 0x19_5BF4;
 /// The spellbook: 59h-byte records, +2F in use, +49 the spell's id.
 const SPELLBOOK: u32 = 0x19_5B04;
+/// "disease.c", for the memory checker.
+const DISEASE_C: u32 = 0x17_5970;
 /// The four attributes lycanthropy raises.
 const WERE_ATTRIBUTES: u32 = 0x18_6DE7;
 /// The skills lycanthropy raises by 30 (and its cure lowers).
@@ -348,6 +351,29 @@ pub fn is_werebeast(m: &Machine) -> bool {
     false
 }
 
+/// 67875: an item's (kind 2) part of the resistance to the element in
+/// [190CE4] (see `resistance`), added into [195B84].
+fn item_resistance(m: &mut Machine, o: u32) -> u32 {
+    if m.r8(o) != 2 || m.r16(o + 0x8A) as i16 == -1 {
+        return 0;
+    }
+    let want = m.r8(0x19_0CE4) as i8 as i16;
+    for i in 0..10u32 {
+        let at = o + 0x8A + 4 * i;
+        let (ty, arg) = (m.r16(at) as i16, m.r16(at + 2) as i16);
+        if ty == -1 {
+            break;
+        }
+        let t = m.r32(0x19_5B84);
+        if ty == 0xE && (arg == 5 || arg == want) {
+            m.w32(0x19_5B84, t.wrapping_add(10));
+        } else if ty == 0x19 && (arg == 5 || arg == want) {
+            m.w32(0x19_5B84, t.wrapping_sub(10));
+        }
+    }
+    0
+}
+
 /// 679BB (67875 per object): the inventory's resistance to `element`:
 /// on every item (kind 2) under the player, +10 per enchantment 0Eh and
 /// -10 per 19h whose argument is the element or 5 (all), plus the
@@ -356,26 +382,7 @@ pub fn resistance(m: &mut Machine, element: u32) -> u32 {
     m.w8(0x19_0CE4, element as u8);
     m.w32(0x19_5B84, 0);
     let first = m.r32(m.r32(PLAYER_OBJECT) + 0x3F);
-    post_order(m, first, &mut |m, o| {
-        if m.r8(o) != 2 || m.r16(o + 0x8A) as i16 == -1 {
-            return 0;
-        }
-        let want = m.r8(0x19_0CE4) as i8 as i16;
-        for i in 0..10u32 {
-            let at = o + 0x8A + 4 * i;
-            let (ty, arg) = (m.r16(at) as i16, m.r16(at + 2) as i16);
-            if ty == -1 {
-                break;
-            }
-            let t = m.r32(0x19_5B84);
-            if ty == 0xE && (arg == 5 || arg == want) {
-                m.w32(0x19_5B84, t.wrapping_add(10));
-            } else if ty == 0x19 && (arg == 5 || arg == want) {
-                m.w32(0x19_5B84, t.wrapping_sub(10));
-            }
-        }
-        0
-    });
+    post_order(m, first, &mut item_resistance);
     let bonus = m.r8(m.r32(PLAYER) + 0x224) as i8 as i32 as u32;
     let t = m.r32(0x19_5B84).wrapping_add(bonus);
     m.w32(0x19_5B84, t);
@@ -623,17 +630,20 @@ pub fn cure_vampire(m: &mut Machine, h: &mut impl CurseHooks) -> Option<()> {
     Some(())
 }
 
-/// Objects of kinds 0Ah and 1Dh swap kinds under `first` (6630B, on a
+/// 6630B: an object of kind 0Ah becomes 1Dh and one of 1Dh becomes 0Ah.
+fn swap_kind(m: &mut Machine, o: u32) -> u32 {
+    match m.r8(o) {
+        0xA => m.w8(o, 0x1D),
+        0x1D => m.w8(o, 0xA),
+        _ => {}
+    }
+    0
+}
+
+/// Objects of kinds 0Ah and 1Dh swap kinds under `first` (6630B on a
 /// post-order walk).
 fn swap_kinds(m: &mut Machine, first: u32) {
-    post_order(m, first, &mut |m, o| {
-        match m.r8(o) {
-            0xA => m.w8(o, 0x1D),
-            0x1D => m.w8(o, 0xA),
-            _ => {}
-        }
-        0
-    });
+    post_order(m, first, &mut swap_kind);
 }
 
 /// 8AF3E: cure `block`'s ordinary diseases (records below 64h among the
@@ -965,4 +975,181 @@ pub fn init_special(m: &mut Machine, rec: u32, kind: u32) -> Option<()> {
     let s = range(m, severity.0, severity.1)?;
     m.w16(rec + 0x17, s as u16);
     Some(())
+}
+
+// --- The moon and the hunt (67027..6770E) ------------------------------
+
+/// The werebeast's and vampire's schedule reaches these callees.
+pub trait ScheduleHooks {
+    /// 7CBA1: the text at `text` in the message line.
+    fn message(&mut self, m: &mut Machine, text: u32);
+    /// 3EC2A(text, flag): a message box.
+    fn notice(&mut self, m: &mut Machine, text: u32, flag: u32);
+    /// 58E15(0, 0): the paper doll redrawn.
+    fn paper_doll(&mut self, m: &mut Machine);
+    /// 728D2: the hands' pictures for the weapons at player +1C3h/+1BBh.
+    fn hands(&mut self, m: &mut Machine);
+    /// 4C274(a, b, c, d, level): a quest file rolled into [1961F5]
+    /// (quests::pick); 0 when none fits, None where it faults.
+    fn pick_quest(&mut self, m: &mut Machine, letters: [u8; 4], level: u8) -> Option<u32> {
+        crate::quests::pick(m, letters, level)
+    }
+}
+
+/// The lycanthropy record (block +47h of a kind-0Bh child of the player
+/// whose record is 65h or 66h), as 67027 searches for it; 0 if none.
+fn lycanthropy(m: &Machine) -> u32 {
+    let mut o = m.r32(m.r32(PLAYER_OBJECT) + 0x3F);
+    while o != 0 && !m.faulted() {
+        if m.r8(o) == 0xB && matches!(m.r8(o + 0x47), 0x65 | 0x66) {
+            return o + 0x47;
+        }
+        o = m.r32(o + 0x37);
+    }
+    0
+}
+
+/// 67027: the werebeast changes shape (`forced` 0: cast by the player,
+/// refused - "Can only be cast once per day" - within 4B0h minutes of
+/// the last change while in human form, unless an item of enchantment
+/// 1Ah(3) is worn). The time is noted and, with a lycanthropy, a human
+/// (state below 8) becomes the beast (state 9 wolf, 10 boar): the five
+/// words at +91h..+99h lose 100, +42h = 2 and the weapons at +1BBh/+1C3h
+/// leave the hands; a beast becomes human again (the state from +1F2h,
+/// the words gain 100, +42h = 0). Either way +7Ch takes +7Eh.
+pub fn shapechange(m: &mut Machine, h: &mut impl ScheduleHooks, forced: u32) -> Option<()> {
+    m.guard(|m| {
+        let p = m.r32(PLAYER);
+        if forced == 0
+            && m.r8(p + 0x43) < 8
+            && m.r32(CLOCK).wrapping_sub(m.r32(p + 0x201)) < 0x4B0
+            && wears_enchantment(m, 3) == 0
+        {
+            if m.faulted() {
+                return None;
+            }
+            h.notice(m, 0x17_597A, 1);
+            return Some(());
+        }
+        m.w8(0x19_40D8, m.r8(0x19_40D8) | 8);
+        m.w32(p + 0x201, m.r32(CLOCK));
+        let rec = lycanthropy(m);
+        if m.faulted() {
+            return None;
+        }
+        if rec == 0 {
+            return Some(());
+        }
+        let human = m.r8(p + 0x43) < 8;
+        let (state, delta, form) = if human {
+            (if m.r8(rec) == 0x65 { 9 } else { 10 }, 100u16.wrapping_neg(), 2)
+        } else {
+            (m.r8(p + 0x1F2), 100, 0)
+        };
+        m.w8(p + 0x43, state);
+        for i in 0..5 {
+            let at = p + 0x91 + 2 * i;
+            m.w16(at, m.r16(at).wrapping_add(delta));
+        }
+        m.w8(p + 0x42, form);
+        m.w16(p + 0x7C, m.r16(p + 0x7E));
+        m.w8(0x19_40D8, m.r8(0x19_40D8) | 8);
+        if m.faulted() {
+            return None;
+        }
+        h.paper_doll(m);
+        if human {
+            m.w32(p + 0x1BB, 0);
+            m.w32(p + 0x1C3, 0);
+        }
+        h.hands(m);
+        Some(())
+    })
+    .flatten()
+}
+
+/// 67550: the werebeast's night (each time time passes). With a
+/// lycanthropy and no item of enchantment 1Ah(3) worn: past 4EC0h
+/// minutes since the last kill (+60h) the beast's limit +7Eh shrinks
+/// with the time unfed - +7Eh * ((t - 4EC0h) * 256 / 4EC0h) / 256, at
+/// least 4, and just 4 beyond twice that time ("You feel the need to
+/// hunt" when it changes), +7Ch cut to it; and a human (state at most 8)
+/// on the day of the full moon (the day count mod 32 is 0, or is 4 days
+/// on) dreams of the moon and changes shape (67027(1)).
+pub fn moon(m: &mut Machine, h: &mut impl ScheduleHooks) -> Option<()> {
+    let clock = m.r32(CLOCK);
+    let day = (clock / 0x5A0) & 0x1F;
+    let later = (clock.wrapping_add(0x1680) / 0x5A0) & 0x1F;
+    let (were, worn) = m.guard(|m| (is_werebeast(m), wears_enchantment(m, 3)))?;
+    if !were || worn != 0 {
+        return Some(());
+    }
+    let dream = m
+        .guard(|m| {
+            let p = m.r32(PLAYER);
+            let unfed = m.r32(CLOCK).wrapping_sub(m.r32(p + 0x60));
+            if unfed > 0x4EC0 {
+                let t = unfed.wrapping_sub(0x4EC0) as i32;
+                let limit = if t > 0x4EC0 {
+                    4
+                } else {
+                    let x = (m.r16(p + 0x7E) as i16 as i32).wrapping_mul(t.wrapping_shl(8) / 0x4EC0);
+                    (x / 256).max(4)
+                };
+                if m.r16(p + 0x7E) as i16 as i32 != limit {
+                    if m.faulted() {
+                        return None;
+                    }
+                    h.message(m, 0x17_599B);
+                }
+                m.w16(p + 0x7E, limit as u16);
+                if (m.r16(p + 0x7C) as i16 as i32) > limit {
+                    m.w16(p + 0x7C, limit as u16);
+                }
+            }
+            Some(m.r8(p + 0x43) <= 8 && (day == 0 || later == 0))
+        })
+        .flatten()?;
+    if dream {
+        h.message(m, 0x17_59C5);
+        shapechange(m, h, 1)?;
+    }
+    Some(())
+}
+
+/// 6770E: the curse-cure quests. A vampire (state 8): with `month` set
+/// (every 1D880h minutes), range(10, 100) < 30 names the cure
+/// "$CUREVAM.QBN" in [1961F5]; with it clear (every 0D5C0h minutes) a
+/// quest of the vampire's own is picked up to the player's level: P0B
+/// (when +1F8h is set) on range(1, 100) < 50, else P0A on another such
+/// roll, a file found then setting +1F8h. A werebeast with `month` set
+/// gets "$CUREWER.QBN" on range(1, 100) < 30.
+pub fn cure_quests(m: &mut Machine, h: &mut impl ScheduleHooks, month: u32) -> Option<()> {
+    m.guard(|m| {
+        let p = m.r32(PLAYER);
+        let level = m.r8(p + 0x81);
+        if m.r8(p + 0x43) == 8 {
+            if month != 0 && range(m, 10, 100)? < 0x1E {
+                strcpy_at(m, PICKED, 0x17_59EB, 0xD, DISEASE_C, 0x3B8);
+            } else if month == 0 && m.r8(p + 0x1F8) != 0 && range(m, 1, 100)? < 0x32 {
+                h.pick_quest(m, [0x50, 0, 0x30, 0x42], level)?;
+            } else if month == 0 && range(m, 1, 100)? < 0x32 {
+                h.pick_quest(m, [0x50, 0, 0x30, 0x41], level)?;
+                if m.r8(PICKED) != 0 {
+                    m.w8(p + 0x1F8, 1);
+                }
+            }
+        } else if is_werebeast(m) && !m.faulted() && month != 0 && range(m, 1, 100)? < 0x1E {
+            strcpy_at(m, PICKED, 0x17_59F8, 0xD, DISEASE_C, 0x3CB);
+        }
+        Some(())
+    })
+    .flatten()
+}
+
+/// 67A1D (a walk's callback, the condition in EDX): [1A3AA4] gains 67A47's
+/// value for condition `kind`.
+pub fn add_condition(m: &mut Machine, kind: u32, distance: &mut impl FnMut(&mut Machine, u32, u32, u32, u32) -> i32) {
+    let v = condition(m, kind, distance);
+    m.w32(0x1A_3AA4, m.r32(0x1A_3AA4).wrapping_add(v));
 }
