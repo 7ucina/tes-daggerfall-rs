@@ -13,6 +13,7 @@ pub mod dos;
 pub mod exe;
 pub mod heap;
 pub mod item;
+pub mod itemgen;
 pub mod machine;
 pub mod printf;
 pub mod random;
