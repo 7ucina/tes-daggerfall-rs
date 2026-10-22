@@ -19,14 +19,23 @@
 //! The expander takes a rand() first (into [19972C], which handlers use to
 //! seed names). Handlers write numbers and built text into 190FE4.
 //!
-//! Ported handlers are listed in text_ported.txt (the generator reads it);
-//! any other gives None, as does a handler returning a pointer below 1000
+//! Ported handlers are listed in text_ported.txt (the generators read it);
+//! those that read NAMEGEN.DAT or name buildings (text_session.txt) are
+//! checked on a booted session with the disk tables (gen_textnames.py).
+//! Still unported: %kg (the carried weight, 4A3EC's object walk), %rn and
+//! the other region-faction codes (191DA's tree search 19234), %n with a
+//! text record (4A6B5), %pqp (7DF35), the quest lists q1..q12b (4A044),
+//! and the codes through 494E1, 4A231, 4A56A, 4A0C0, 4AA47, 1664A, 801A4,
+//! C808D. Any other gives None, as does a handler returning a pointer below 1000
 //! (the original reports an error then).
 
 use crate::character::atoi;
-use crate::cstring::{memcpy_at, strcpy_at, strlen};
+use crate::cstring::{memcpy_at, strchr, strcpy_at, strlen};
+use crate::heap::mc_site;
 use crate::machine::{MEM_TOP, Machine};
-use crate::random::rand;
+use crate::names;
+use crate::printf::sprintf_args;
+use crate::random::{rand, srand};
 
 const CTYPE: u32 = 0x17_8630;
 const COUNTS: u32 = 0x17_C4F2;
@@ -42,6 +51,8 @@ pub trait TextHooks {
     /// 2CE9E: the text of quest symbol `name` (hash), kind `kind`, second
     /// name `other` (0 if none).
     fn quest_symbol(&mut self, m: &mut Machine, name: u32, kind: u32, other: u32) -> u32;
+    /// 342E3: the person keeping building record `building` (0: nobody).
+    fn building_npc(&mut self, m: &mut Machine, building: u32) -> u32;
 }
 
 fn ok(a: u32, n: u32) -> Option<()> {
@@ -131,11 +142,200 @@ fn compare(m: &Machine, off: u32, then: u32) -> u32 {
     }
 }
 
+/// Clock fields as the handlers take them.
+const CLOCK: u32 = 0x19_5BF4;
+const WEEKDAYS: u32 = 0x17_CBC7;
+const SUFFIXES: u32 = 0x17_CBE3;
+const MONTHS: u32 = 0x17_CB97;
+
+/// 47164 (%dat): "<weekday>, <day><suffix> of <month>" for the clock. The
+/// weekday is the day of the year mod 7 (as the original computes it).
+fn date(m: &mut Machine) -> Option<u32> {
+    let d = (m.r32(CLOCK) % 518_400) / 1440;
+    let (month, day, weekday) = (d / 30, d % 30, d % 7);
+    mc_site(m, PARSE_C, 0x1AF);
+    let args = [
+        m.r32(WEEKDAYS + 4 * weekday),
+        day + 1,
+        m.r32(SUFFIXES + 4 * day.min(3)),
+        m.r32(MONTHS + 4 * month),
+    ];
+    sprintf_args(m, WORK, 0x17_1134, &args)?;
+    Some(WORK)
+}
+
+/// The name handlers' pattern: keep a rand() aside, seed the dice, make
+/// a name (8B572), put the kept value back as the seed (the output, not
+/// the old seed - as in seeded_name).
+fn name_seeded(m: &mut Machine, seed: u32, set_gender: impl FnOnce(&mut Machine) -> (u8, u8)) -> Option<u32> {
+    let saved = rand(m);
+    srand(m, seed);
+    let (set, gender) = set_gender(m);
+    let r = names::make_name(m, set, gender)?;
+    srand(m, saved);
+    Some(r)
+}
+
+/// rand() & 1 for the gender, then rand() & 7 for the set (the original
+/// evaluates the second argument first).
+fn random_set_gender(m: &mut Machine) -> (u8, u8) {
+    let g = (rand(m) & 1) as u8;
+    let s = (rand(m) & 7) as u8;
+    (s, g)
+}
+
+/// 476C1/47767/488C0: a faction's leader - the faction at `at` when it is
+/// regional (7) with an individual (4) as its first child: that child's
+/// name; else a name seeded from the faction at [19671C] (`seed_of`).
+fn leader(m: &mut Machine, at: u32, twice: bool, seed_of: impl FnOnce(&Machine) -> u32) -> Option<u32> {
+    let f = m.r32(at);
+    ok(f, 0x58)?;
+    if m.r8(f) == 7 && m.r32(f + 0x54) != 0 {
+        let child = m.r32(f + 0x54);
+        ok(child, 1)?; // the original faults on a wild child
+        if m.r8(child) == 4 {
+            return Some(child + 3);
+        }
+    }
+    let mut saved = rand(m);
+    if twice {
+        saved = rand(m);
+    }
+    let seed = seed_of(m);
+    srand(m, seed);
+    let (s, g) = random_set_gender(m);
+    let r = names::make_name(m, s, g)?;
+    srand(m, saved);
+    Some(r)
+}
+
 /// A handler by its address; None if not ported.
-fn handler(m: &mut Machine, at: u32) -> Option<u32> {
+fn handler(m: &mut Machine, h: &mut impl TextHooks, at: u32) -> Option<u32> {
     let blank = m.r32(BLANK);
     let p = m.r32(PLAYER);
+    let seed = m.r32(SEED);
     Some(match at {
+        // sprintf-made
+        0x4_7164 => date(m)?,
+        0x4_93DD => {
+            // %qdt: the date of the clock kept at 190BE4
+            let kept = m.r32(CLOCK);
+            let t = m.r32(0x19_0BE4);
+            m.w32(CLOCK, t);
+            let r = date(m);
+            m.w32(CLOCK, kept);
+            r?
+        }
+        0x4_72F6 => {
+            let b = m.r8(p + 0x223) as u32;
+            mc_site(m, PARSE_C, 0x1C6);
+            let args = [m.r32(0x18_426D + 4 * (b >> 4)), m.r32(0x18_42A1 + 4 * (b & 0xF))];
+            sprintf_args(m, WORK, 0x17_114E, &args)?;
+            WORK
+        }
+        0x4_7B8F => {
+            let r = m.r32(CLOCK) % 1440;
+            mc_site(m, PARSE_C, 0x2D8);
+            sprintf_args(m, WORK, 0x17_1154, &[r / 60, r % 60])?;
+            WORK
+        }
+        0x4_8A2E => {
+            mc_site(m, PARSE_C, 0x485);
+            let name = m.r32(0x19_5ACC).wrapping_add(0x43);
+            sprintf_args(m, WORK, 0x17_1178, &[name])?;
+            WORK
+        }
+        0x4_9BAD => {
+            // %wdm: the weapon's damage range with its material's bonus
+            let item = m.r32(ITEM);
+            let k = m.r16(item + 0x22) as u32;
+            let mat = m.r8(item + 0x36) as u32;
+            let bonus = (m.r16(0x17_CF72 + 2 * mat) as i16 as i32) / 5;
+            let lo = ((m.r16(0x17_CF86 + 4 * k) as i16 as i32) + bonus).max(0);
+            let hi = ((m.r16(0x17_CF88 + 4 * k) as i16 as i32) + bonus).max(0);
+            mc_site(m, PARSE_C, 0x697);
+            sprintf_args(m, WORK, 0x17_119C, &[lo as u32, hi as u32])?;
+            WORK
+        }
+        // names from NAMEGEN.DAT
+        0x4_697A => {
+            let (s, g) = random_set_gender(m);
+            names::make_name(m, s, g)?
+        }
+        0x4_6C62 => name_seeded(m, seed.wrapping_add(0xD81), |m| {
+            (m.r8(m.r32(PLAYER) + 0x43), m.r8(0x19_0C78) & 1)
+        })?,
+        0x4_751E => name_seeded(m, seed, |m| ((rand(m) & 7) as u8, 1))?,
+        0x4_7572 => name_seeded(m, seed.wrapping_add(0x7B), |m| ((rand(m) & 7) as u8, 1))?,
+        0x4_84EA => name_seeded(m, seed.wrapping_add(0xD81), |m| ((rand(m) & 7) as u8, 0))?,
+        0x4_8540 => name_seeded(m, seed.wrapping_add(0x2547), |m| ((rand(m) & 7) as u8, 0))?,
+        0x4_8596 => {
+            let s = m.r16(m.r32(0x19_5B30) + 0x4E) as u32;
+            name_seeded(m, s, |m| {
+                let g = (rand(m) & 1) as u8;
+                (m.r8(0x19_6267), g)
+            })?
+        }
+        0x4_76C1 | 0x4_881C => leader(m, 0x19_671C, false, |m| m.r32(m.r32(0x19_671C) + 0x27) & 0xFFFF)?,
+        // %fl2 tests the faction at 19670C but seeds from 19671C's, and
+        // keeps the second of two rand()s (kept)
+        0x4_7767 => leader(m, 0x19_670C, true, |m| m.r32(m.r32(0x19_671C) + 0x27) & 0xFFFF)?,
+        0x4_88C0 => leader(m, 0x19_671C, false, |m| m.r32(m.r32(0x19_671C) + 0x27) >> 16)?,
+        0x4_747E => {
+            // %ef: a first name only (cut at the first space)
+            let set = m.r8(0x19_6267);
+            let r = names::make_name(m, set, 0)?;
+            let q = strchr(m, r, 0x20);
+            if q != 0 {
+                m.w8(q, 0);
+            }
+            r
+        }
+        0x4_8BF4 => {
+            let obj = m.r32(0x19_5D50);
+            names::person_name(m, obj)?
+        }
+        0x4_878B => {
+            if m.r16(0x19_5F5C) != 0 {
+                return None; // 4A6B5 (a text record through 3D412): not ported
+            }
+            if m.r8(0x19_40D7) & 4 != 0 {
+                names::make_name(m, 8, 0)?
+            } else if m.r32(0x19_5A84) != 0 {
+                m.r32(0x19_5A84)
+            } else {
+                let g = (rand(m) & 1) as u8;
+                let set = m.r8(names::REGION_SET + m.r8(names::REGION) as u32);
+                names::make_name(m, set, g)?
+            }
+        }
+        // building names (8BD50)
+        0x4_6EFC => {
+            let b = m.r32(0x19_5A9C);
+            names::building_name(m, h, b)?
+        }
+        0x4_82A4 => {
+            let b = m.r32(m.r32(0x19_5D28) + 0x12);
+            names::building_name(m, h, b)?
+        }
+        0x4_7271 => {
+            // %dbl: the first building of the town that is a Mages Guild (6Ch)
+            let town = m.r32(0x19_5BDC);
+            if town == 0 {
+                return Some(0x17_1146);
+            }
+            let mut i = 0u32;
+            loop {
+                if (m.r16(town + 0x29) as i32) <= i as i32 {
+                    break 0x17_1146;
+                }
+                let rec = m.r32(town + 0x2B).wrapping_add(i * 0x1A);
+                if m.r16(rec + 0x12) == 0x6C {
+                    break names::building_name(m, h, rec)?;
+                }
+                i += 1;
+            }
+        }
         // nothing to say
         0x4_7D0F | 0x4_7D32 | 0x4_7D55 | 0x4_6D22 | 0x4_7141 | 0x4_74CC | 0x4_84C7 | 0x4_8034 | 0x4_8C4F
         | 0x4_8C72 | 0x4_8C95 | 0x4_8CB8 | 0x4_8CDB | 0x4_8CFE | 0x4_93BA | 0x4_99EB => blank,
@@ -426,7 +626,7 @@ pub fn expand(m: &mut Machine, h: &mut impl TextHooks, src: u32, dst: u32) -> Op
                 let entry = arr.wrapping_add((k as i32 * 9) as u32);
                 if str_eq(m, entry, TOKEN)? {
                     ok(entry.wrapping_add(5), 4)?;
-                    let r = handler(m, m.r32(entry + 5))?;
+                    let r = handler(m, h, m.r32(entry + 5))?;
                     if r < 1000 {
                         return None;
                     }
