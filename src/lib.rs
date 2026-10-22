@@ -15,6 +15,7 @@ pub mod cstring;
 pub mod damage;
 pub mod disease;
 pub mod disk;
+pub mod effect;
 pub mod dos;
 pub mod exe;
 pub mod faction;
