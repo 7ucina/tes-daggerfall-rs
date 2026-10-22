@@ -193,7 +193,7 @@ def block(n):
     places = 0x40 + SIZES[0] * counts[0]
     for i in range(counts[3]):
         rec = places + SIZES[3] * i
-        kind = r.choice([0x15, -8, -1, -1, -2, -4, -7, -5, -4, -3, -6, 0x11, 0xB, 0xB, 0x14, 0x15, 0x28,
+        kind = r.choice([0x15, -8, -1, -1, -2, -4, -7, -5, -4, -3, -6, 0x11, 0xB, 0xB, 0x14, 0x15, 0x28, r.randrange(-20, -8),
                          r.randrange(0x18)])
         w16(rec + 4, kind)
         # +02: the low byte picks the location (0 here, FFh either, else
@@ -301,7 +301,7 @@ for n in range(count + len(REAL)):
     # alliances and enmities (+38 / +44, 3 each), mostly from a membership's
     # faction to another node, which the quest then often names
     linked = []
-    for _ in range(r.choice([0, 2, 6])):
+    for _ in range(r.choice([0, 2, 6, 12, 20])):
         mfid = [int(t.split(':')[1], 16) for t in mems]
         a = fids.index(mfid[0]) if mfid and mfid[0] in fids and r.random() < 0.7 else r.randrange(len(fids))
         b = r.randrange(len(fids))
@@ -359,7 +359,7 @@ for n in range(count + len(REAL)):
     for j in range(16):
         rr = LOCS + 0x400 + 0x1A * j
         toks += [(rr + 0x18, 1, r.choice([0x11, 0x12, 0x13, 0x14, 0xB, 0xB, 0x15, r.randrange(0x18)])),
-                 (rr + 0x12, 2, r.choice([0x28, 0, r.randrange(0x40)]))]
+                 (rr + 0x12, 2, r.choice([0x28, 0, 0xFFFF, r.randrange(0x40)]))]
     # [195A00]: a list holding one kind-0Eh quest whose people / places
     # carry ids in use
     root, qo = LOCS + 0x1800, LOCS + 0x1880
