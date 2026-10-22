@@ -19,12 +19,24 @@
 //!   saving drops alliances with such factions from the running game too
 //!   (kept). The reader skips the last three globals for saves made before
 //!   version 126h ([1A4FE4]).
+//! - SAVETREE.DAT (written by 7A638 from its line 22Eh, read by 7A983's
+//!   tree section): see `save_trees`.
+//! - Copies of the hard-disk root's RUMOR.DAT, BIO.DAT, the map save
+//!   archive [1A5B88] (the regions' discovery bits, the current region's
+//!   written back first by 1DC12) and the automaps (*.atf, *.amf).
+//!
+//! The whole operations: `save_game` (7A638) and `load_game` (7A983),
+//! which after reading the files puts the game back together (partners,
+//! creatures' equipment, quest items, shop doors...); their callees
+//! outside the save code - display, sound, the area loader, the quest
+//! data swizzle 2BC80/2BCCF - are hooks.
 
 use crate::clib::{close, open, remove, write};
 use crate::faction::find_in;
 use crate::heap::mc_site;
 use crate::machine::Machine;
 use crate::printf::sprintf_args;
+use crate::qcom::QcomHooks;
 
 pub const SAVE_DIR: u32 = 0x19_03A4;
 /// Where the file paths are built.
@@ -529,4 +541,563 @@ fn load_trees_inner(m: &mut Machine, h: &mut impl TreeLoadHooks, dir: u32) -> Op
     h.load_links(m, m.r32(HANDLE));
     close(m, m.r32(HANDLE));
     Some(())
+}
+
+// --- saving and loading as whole operations (7A638, 7A983).
+
+const ALL_FILES: u32 = 0x17_6911; // "*.*"
+const RUMOR_DAT: u32 = 0x17_6915;
+const BIO_DAT: u32 = 0x17_691F;
+/// The region map bits' archive (its name, set at start-up).
+const MAPSAVE: u32 = 0x1A_5B88;
+const ATF_FILES: u32 = 0x17_696F; // "%s*.atf"
+const AMF_FILES: u32 = 0x17_6977; // "%s*.amf"
+const HD_PATH: u32 = crate::disk::HD_PATH;
+/// The work buffer [147954] (patterns and paths are built in it too).
+const WORK: u32 = 0x14_7954;
+/// The find_t the copies search with (a stack local in the original).
+const FIND: u32 = 0x3E_E200;
+const FOUND_NAME: u32 = FIND + 0x1E;
+/// 7A983's save directory string (its ebp-440h).
+const LOAD_DIR: u32 = 0x3E_E300;
+const BAD_FORMAT: u32 = 0x17_694A;
+const BAD_QUEST_OBJECT: u32 = 0x17_69F7;
+const BAD_CHARACTER: u32 = 0x17_68BD;
+const MAIN_QUEST: u32 = 0x17_6934; // "S0000021"
+const MAIN_QUEST_FILE: u32 = 0x17_693D; // "S0000021.qbn"
+const GRID_FILE: u32 = 0x17_6964; // "dagger.grd"
+const AUTOMAP_C: u32 = 0x17_07AE;
+const FMT_AUTOMAP: u32 = 0x17_07E4;
+const AUTOMAP: u32 = 0x19_6DA0;
+const OUTDOORS: u32 = 0x17_89FA;
+const REGION: u32 = 0x19_6268;
+const CLOCK: u32 = 0x19_5BF4;
+const PLAYER_OBJECT: u32 = 0x19_5AA0;
+const PLAYER: u32 = 0x19_5BE0;
+const QUESTS: u32 = 0x19_5A00;
+const SETTINGS: u32 = 0x19_5BF8;
+const OTHER_TREE: u32 = 0x1A_4FE0;
+const REGISTERED_34: u32 = 0x19_59D8;
+const KEYS: u32 = 0x12_AC00;
+/// Progress (6A654), the input poll (XnGine 12B136), the viewport
+/// (XnGine 12A2D0).
+const PROGRESS: u32 = 0x6_A654;
+const POLL: u32 = 0x12_B136;
+const VIEWPORT: u32 = 0x12_A2D0;
+
+/// Pass the archive's error box to the save's.
+struct Boxes<'a, H: SaveHooks>(&'a mut H);
+
+impl<H: SaveHooks> crate::archive::ArchiveHooks for Boxes<'_, H> {
+    fn error(&mut self, m: &mut Machine, msg: u32) {
+        self.0.error(m, msg);
+    }
+}
+
+/// [196279] then [12AC00] cleared, then the input polled until [12AC00]
+/// stays clear (the keys let go).
+fn drain_keys(m: &mut Machine, h: &mut impl QcomHooks) {
+    m.w8(0x19_6279, 0);
+    m.w8(KEYS, m.r8(0x19_6279));
+    h.call(m, POLL, &[]);
+    while m.r8(KEYS) != 0 {
+        h.call(m, POLL, &[]);
+    }
+}
+
+/// The viewport's height: 64h, or 4Dh when the settings word's bit 0 is
+/// clear.
+fn viewport(m: &mut Machine, h: &mut impl QcomHooks) {
+    let rows = if m.r16(m.r32(SETTINGS)) & 1 != 0 { 0x64 } else { 0x4D };
+    h.call(m, VIEWPORT, &[0xA0, rows, 0xA0, rows]);
+}
+
+/// 28BCD (automap.c): in a dungeon (outdoors byte 3) with an automap
+/// loaded, the clock and the map's 2800h bytes as the file named by the
+/// format at 1707E4 and the world root's id kind, under the hard-disk
+/// root (6CD10) - its name built in SAVE_DIR, which the caller then sets
+/// again.
+pub fn save_automap(m: &mut Machine) -> Option<()> {
+    if m.r8(OUTDOORS) != 3 || m.r32(AUTOMAP) == 0 {
+        return Some(());
+    }
+    let buf = m.r32(COPY);
+    m.w32(buf, m.r32(CLOCK));
+    crate::cstring::memcpy_at(m, buf.wrapping_add(4), m.r32(AUTOMAP), 0x2800, AUTOMAP_C, 0x41F, 4);
+    mc_site(m, AUTOMAP_C, 0x420);
+    let kind = m.r32(m.r32(WORLD_ROOT) + 0x1F) >> 16;
+    sprintf_args(m, SAVE_DIR, FMT_AUTOMAP, &[kind])?;
+    crate::disk::write_hd(m, SAVE_DIR, m.r32(COPY), 0x2804)?;
+    Some(())
+}
+
+/// The files matching `pattern` ("%s*.atf" or "%s*.amf" of `dir`, built
+/// at `buf`; the call site noted is `line`) each copied from `from` to
+/// `to`. With `reset` (7AEF5, whose pattern is built in SAVE_DIR), SAVE_DIR
+/// is made "save<slot>\" again once the search has started.
+#[allow(clippy::too_many_arguments)]
+fn copy_matching(
+    m: &mut Machine,
+    buf: u32,
+    pattern: u32,
+    dir: u32,
+    line: u32,
+    from: u32,
+    to: u32,
+    reset: Option<u32>,
+) -> Option<()> {
+    mc_site(m, SOURCE, line);
+    sprintf_args(m, buf, pattern, &[dir])?;
+    let mut r = crate::clib::dos_findfirst(m, buf, 0, FIND);
+    if let Some(slot) = reset {
+        mc_site(m, SOURCE, line + 2);
+        sprintf_args(m, SAVE_DIR, SAVE_SLOT, &[slot])?;
+    }
+    while r == 0 {
+        crate::disk::copy_file(m, FOUND_NAME, from, to)?;
+        r = crate::clib::dos_findnext(m, FIND);
+    }
+    Some(())
+}
+
+/// 7AEF5: the automaps (*.atf, *.amf) copied from the hard-disk root into
+/// save slot `slot` (SAVE_DIR).
+pub fn copy_maps_out(m: &mut Machine, slot: u32) -> Option<()> {
+    copy_matching(m, SAVE_DIR, ATF_FILES, HD_PATH, 0x313, HD_PATH, SAVE_DIR, Some(slot))?;
+    copy_matching(m, SAVE_DIR, AMF_FILES, HD_PATH, 0x31C, HD_PATH, SAVE_DIR, Some(slot))
+}
+
+/// 7B0FC: the automaps under the hard-disk root removed (the pattern and
+/// each path built in the work buffer).
+pub fn clear_maps(m: &mut Machine) -> Option<()> {
+    for (pattern, line) in [(ATF_FILES, 0x343), (AMF_FILES, 0x34C)] {
+        mc_site(m, SOURCE, line);
+        sprintf_args(m, m.r32(WORK), pattern, &[HD_PATH])?;
+        let mut r = crate::clib::dos_findfirst(m, m.r32(WORK), 0, FIND);
+        while r == 0 {
+            mc_site(m, SOURCE, line + 4);
+            sprintf_args(m, m.r32(WORK), JOIN, &[HD_PATH, FOUND_NAME])?;
+            remove(m, m.r32(WORK));
+            r = crate::clib::dos_findnext(m, FIND);
+        }
+    }
+    Some(())
+}
+
+/// 7B022: the hard-disk root's automaps replaced by those of the save
+/// directory `dir`.
+pub fn copy_maps_in(m: &mut Machine, dir: u32) -> Option<()> {
+    clear_maps(m)?;
+    copy_matching(m, m.r32(WORK), ATF_FILES, dir, 0x32D, dir, HD_PATH, None)?;
+    copy_matching(m, m.r32(WORK), AMF_FILES, dir, 0x335, dir, HD_PATH, None)
+}
+
+/// 7A638: save the game into slot `slot` under the name at `name`: the
+/// slot's directory emptied (6D873), IMAGE.RAW, SAVENAME.TXT,
+/// SAVEVARS.DAT, the region's map bits written back into the map save
+/// archive (1DC12), the automap (28BCD); RUMOR.DAT, BIO.DAT, the map save
+/// archive and the automaps copied in from the hard-disk root;
+/// SAVETREE.DAT; then the keys drained. Returns 0. The callees outside
+/// loadsave.c go through `call`: progress 6A654 (3E8h before, 3E9h
+/// after) and the input poll 12B136. None where the original faults or
+/// the fatal error box ends the game.
+pub fn save_game<H: SaveHooks + QcomHooks>(m: &mut Machine, h: &mut H, slot: u32, name: u32) -> Option<u32> {
+    h.call(m, PROGRESS, &[0x3E8]);
+    mc_site(m, SOURCE, 0x21C);
+    sprintf_args(m, SAVE_DIR, SAVE_SLOT, &[slot])?;
+    crate::disk::clear_dir(m, SAVE_DIR, ALL_FILES)?;
+    save_image(m, h)?;
+    save_name(m, name)?;
+    save_vars(m)?;
+    crate::map::save_bits(m, &mut Boxes(h), m.r8(REGION) as u32)?;
+    save_automap(m)?;
+    mc_site(m, SOURCE, 0x226);
+    sprintf_args(m, SAVE_DIR, SAVE_SLOT, &[slot])?;
+    for file in [RUMOR_DAT, BIO_DAT, MAPSAVE] {
+        crate::disk::copy_file(m, file, HD_PATH, SAVE_DIR)?;
+    }
+    copy_maps_out(m, slot)?;
+    save_trees(m, h)?;
+    drain_keys(m, h);
+    h.call(m, PROGRESS, &[0x3E9]);
+    Some(0)
+}
+
+/// 7C432: the state a loaded game starts from: flags, the viewport
+/// (12A2D0) and 12A274, two 44h-byte tables cleared, [195B44] the clock,
+/// display bits set, and [199808] whether it is day (minute of the day
+/// 361..1079).
+pub fn reset_state(m: &mut Machine, h: &mut impl QcomHooks) {
+    m.w8(0x19_6289, 1);
+    m.w32(0x19_976C, 0);
+    m.w32(0x1A_94C4, 0xFFFF_FFFF);
+    viewport(m, h);
+    h.call(m, 0x12_A274, &[0xC8, 0xB4]);
+    m.w32(0x19_5D48, 10000);
+    m.w8(0x19_629B, 0);
+    crate::cstring::memset_at(m, 0x19_5BFC, 0, 0x44, SOURCE, 0x4A4, 0x44);
+    crate::cstring::memset_at(m, 0x19_5B98, 0, 0x44, SOURCE, 0x4A5, 0x44);
+    m.w32(0x19_5B44, m.r32(CLOCK));
+    m.w8(0x19_40D7, m.r8(0x19_40D7) | 1);
+    m.w8(0x19_40D5, m.r8(0x19_40D5) | 2);
+    m.w8(0x19_40D8, m.r8(0x19_40D8) | 8);
+    m.w32(0x19_5A9C, 0);
+    let minute = m.r32(CLOCK) % 0x5A0;
+    m.w32(0x19_9808, (minute > 0x168 && minute < 0x438) as u32);
+}
+
+/// 7C56F: one loaded object's partner id (+33h; kept only if +26h is set)
+/// made the object of that id in the other tree [1A4FE0]; looking from
+/// the quest maps into the world, a partner not found is the fatal error
+/// box, and a found one without a partner takes this object. Then by
+/// kind: 6 and 20h lose +47h; a 21h under a 34h with +1Bh below 5 becomes
+/// an item (2); a 2Bh's records (+47h of them at the pointer +4Ch, 42h
+/// bytes apart) and a 38h's (+1Bh of them inline from +47h) lose their
+/// dword +4; a 34h that is not the one registered for its +1Bh hands its
+/// children to that one and becomes kind 0. False when the error box ends
+/// the game.
+fn relink_object(m: &mut Machine, h: &mut impl TreeLoadHooks, o: u32) -> bool {
+    if m.r32(o + 0x33) != 0 {
+        if m.r8(o + 0x26) == 0 {
+            m.w32(o + 0x33, 0);
+        } else {
+            let other = m.r32(OTHER_TREE);
+            let p = crate::object::find_by_id(m, other, m.r32(o + 0x33));
+            m.w32(o + 0x33, p);
+            if m.r32(OTHER_TREE) == m.r32(WORLD_ROOT) {
+                if m.r32(o + 0x33) == 0
+                    && m.fatal_box(|m| crate::factiontxt::FactionLoadHooks::error(h, m, BAD_QUEST_OBJECT))
+                {
+                    return false;
+                }
+                let p = m.r32(o + 0x33);
+                if m.r32(p + 0x33) == 0 {
+                    m.w32(p + 0x33, o);
+                }
+            }
+        }
+    }
+    match m.r8(o) {
+        6 | 0x20 => m.w32(o + 0x47, 0),
+        0x21 => {
+            let parent = m.r32(o + 0x43);
+            if m.r8(parent) == 0x34 && m.r16(parent + 0x1B) < 5 {
+                m.w8(o, 2);
+            }
+        }
+        0x2B => {
+            let mut rec = m.r32(o + 0x4C);
+            for _ in 0..m.r8(o + 0x47) {
+                m.w32(rec.wrapping_add(4), 0);
+                rec = rec.wrapping_add(0x42);
+            }
+        }
+        0x34 => {
+            let slot = REGISTERED_34 + 4 * m.r16(o + 0x1B) as u32;
+            if o != m.r32(slot) {
+                while m.r32(o + 0x3F) != 0 && !m.faulted() {
+                    crate::object::move_to(m, m.r32(slot), m.r32(o + 0x3F));
+                }
+                m.w8(o, 0);
+            }
+        }
+        0x38 => {
+            let mut rec = o + 0x47;
+            for _ in 0..m.r16(o + 0x1B) {
+                m.w32(rec.wrapping_add(4), 0);
+                rec = rec.wrapping_add(0x42);
+            }
+        }
+        _ => {}
+    }
+    true
+}
+
+/// 7C78B: after the relinking, the loose ends dropped (8DA91, the object
+/// and all below it): objects of kind 0 and 2Ah, and spells (9) on a
+/// holder of kind 1, 26h or 2Fh that are not flagged +15h bit 13 or were
+/// cast by the player; a spell elsewhere gets a fresh id of kind 321h,
+/// one on such a holder the world's id kind, when its own differs.
+fn tidy_object(m: &mut Machine, o: u32) -> Option<()> {
+    match m.r8(o) {
+        0 | 0x2A => {
+            crate::object::delete_tree(m, o)?;
+        }
+        9 => {
+            let holder = m.r8(m.r32(o + 0x43));
+            if !matches!(holder, 0x2F | 0x26 | 1) {
+                if m.r32(o + 0x1F) >> 16 != 0x321 {
+                    let id = crate::object::new_id(m, 0x321);
+                    m.w32(o + 0x1F, id);
+                }
+            } else if m.r16(o + 0x15) & 0x2000 == 0 || m.r32(o + 0x2F) == m.r32(PLAYER_OBJECT) {
+                crate::object::delete_tree(m, o)?;
+            } else {
+                let kind = m.r32(m.r32(WORLD_ROOT) + 0x1F) >> 16;
+                if m.r32(o + 0x1F) >> 16 != kind {
+                    let id = crate::object::new_id(m, kind);
+                    m.w32(o + 0x1F, id);
+                }
+            }
+        }
+        _ => {}
+    }
+    Some(())
+}
+
+/// 7C8AF: the partners relinked both ways (7C56F over the world from its
+/// root, the quest maps the other tree; then over the quest maps, the
+/// world the other tree), then the world tidied (7C78B, post-order from
+/// the root itself).
+pub fn relink_trees(m: &mut Machine, h: &mut impl TreeLoadHooks) -> Option<()> {
+    for (other, tree) in [(QUEST_ROOT, WORLD_ROOT), (WORLD_ROOT, QUEST_ROOT)] {
+        m.w32(OTHER_TREE, m.r32(other));
+        let mut ok = true;
+        crate::object::post_order(m, m.r32(tree), &mut |m, o| {
+            if ok && !m.faulted() {
+                ok = relink_object(m, h, o);
+            }
+            0
+        });
+        if !ok {
+            return None;
+        }
+    }
+    let mut failed = false;
+    crate::object::post_order(m, m.r32(WORLD_ROOT), &mut |m, o| {
+        if !failed && !m.faulted() && tidy_object(m, o).is_none() {
+            failed = true;
+        }
+        0
+    });
+    if failed { None } else { Some(()) }
+}
+
+/// 7A4B3: kind-22h objects (in the world below its root) sharing an id
+/// with an object of kind 12h, 21h or 2Ch are dropped, one for each such
+/// object: their ids are listed at [195C44] ([195B84] of them, post-
+/// order), and a match zeroes its entry.
+pub fn drop_doubles(m: &mut Machine) -> Option<()> {
+    m.w32(0x19_5B84, 0);
+    let first = m.r32(m.r32(WORLD_ROOT) + 0x3F);
+    crate::object::post_order(m, first, &mut |m, o| {
+        if matches!(m.r8(o), 0x12 | 0x21 | 0x2C) {
+            let n = m.r32(0x19_5B84);
+            m.w32(0x19_5B84, n.wrapping_add(1));
+            m.w32(n.wrapping_mul(4).wrapping_add(m.r32(COPY)), m.r32(o + 0x1F));
+        }
+        0
+    });
+    let mut failed = false;
+    let first = m.r32(m.r32(WORLD_ROOT) + 0x3F);
+    crate::object::post_order(m, first, &mut |m, o| {
+        if m.r8(o) == 0x22 && !failed {
+            let mut at = m.r32(COPY);
+            for _ in 0..m.r32(0x19_5B84) as i32 {
+                if m.r32(o + 0x1F) == m.r32(at) {
+                    failed = crate::object::delete_tree(m, o).is_none();
+                    m.w32(at, 0);
+                    break;
+                }
+                at = at.wrapping_add(4);
+            }
+        }
+        0
+    });
+    if failed { None } else { Some(()) }
+}
+
+/// 7A23E: a creature's 27 equipment ids (+1B6h) and its target's (+B7h)
+/// made objects of the world again; a target not found is the fatal error
+/// box. Kinds 12h and 2Ch then have their picture set up (XnGine C010F,
+/// with +2C1h). False when the error box ends the game.
+fn relink_creature<H: TreeLoadHooks + QcomHooks>(m: &mut Machine, h: &mut H, c: u32) -> bool {
+    for i in 0..0x1B {
+        let slot = c + 0x1B6 + 4 * i;
+        if m.r32(slot) != 0 {
+            let o = crate::object::find_by_id(m, m.r32(WORLD_ROOT), m.r32(slot));
+            m.w32(slot, o);
+        }
+    }
+    if m.r32(c + 0xB7) != 0 {
+        let o = crate::object::find_by_id(m, m.r32(WORLD_ROOT), m.r32(c + 0xB7));
+        m.w32(c + 0xB7, o);
+        if o == 0 && m.fatal_box(|m| crate::factiontxt::FactionLoadHooks::error(h, m, BAD_CHARACTER)) {
+            return false;
+        }
+    }
+    if matches!(m.r8(c), 0x12 | 0x2C) {
+        h.call(m, 0xC_010F, &[c + 0x2C1]);
+    }
+    true
+}
+
+/// 7A1FE: over both trees (each from its root; 7A191), creatures (3,
+/// 12h, 2Ch) relinked (7A23E) and spells' casters (+2Fh) made world
+/// objects again; then [1AA57C] = [1959D8].
+pub fn relink_creatures<H: TreeLoadHooks + QcomHooks>(m: &mut Machine, h: &mut H) -> Option<()> {
+    for root in [WORLD_ROOT, QUEST_ROOT] {
+        let mut ok = true;
+        crate::object::post_order(m, m.r32(root), &mut |m, o| {
+            if ok {
+                match m.r8(o) {
+                    3 | 0x12 | 0x2C => ok = relink_creature(m, h, o),
+                    9 => {
+                        let caster = crate::object::find_by_id(m, m.r32(WORLD_ROOT), m.r32(o + 0x2F));
+                        m.w32(o + 0x2F, caster);
+                    }
+                    _ => {}
+                }
+            }
+            0
+        });
+        if !ok {
+            return None;
+        }
+    }
+    m.w32(0x1A_A57C, m.r32(REGISTERED_34));
+    Some(())
+}
+
+/// 922CA: [1AA560] cleared, [1AA57C] = [1959D8].
+pub fn reset_dungeon_marks(m: &mut Machine) {
+    m.w32(0x1A_A560, 0);
+    m.w32(0x1A_A57C, m.r32(REGISTERED_34));
+}
+
+/// 7A8BE: outside region 1Fh, with no S0000021 quest running (a kind-0Eh
+/// child of [195A00] whose name at +4Dh is "S0000021", any case), the
+/// tasks flag [195303] set and [19530D] clear: the quest to start is
+/// S0000021.qbn (into 1961F5) and [1952EE] cleared.
+pub fn check_main_quest(m: &mut Machine) {
+    if m.r8(REGION) == 0x1F {
+        return;
+    }
+    let mut n = 0;
+    let mut o = m.r32(m.r32(QUESTS) + 0x3F);
+    while o != 0 {
+        if m.r8(o) == 0xE && crate::cstring::stricmp(m, o + 0x4D, MAIN_QUEST) == 0 {
+            n += 1;
+        }
+        o = m.r32(o + 0x37);
+    }
+    if n == 0 && m.r8(0x19_5303) != 0 && m.r8(0x19_530D) == 0 {
+        crate::cstring::strcpy_at(m, 0x19_61F5, MAIN_QUEST_FILE, 0xD, SOURCE, 0x268);
+        m.w8(0x19_52EE, 0);
+    }
+}
+
+/// 28F8B: an object's +15h bit 7 cleared (visited over the whole world).
+fn unmark(m: &mut Machine, o: u32) -> u32 {
+    m.w8(o + 0x15, m.r8(o + 0x15) & 0x7F);
+    0
+}
+
+/// 7A983: load the game in slot `slot`. 0 when its SAVETREE.DAT won't
+/// open; else (1): the version read from it (outside 125h..126h: the
+/// fatal error box), the area left (86D37), the world and quest maps
+/// emptied (the area object kept, under the world root), RUMOR.DAT,
+/// BIO.DAT, the map save archive and the automaps copied to the hard-disk
+/// root, SAVEVARS.DAT (7B9A1), the fresh state (7C432), SAVETREE.DAT (its
+/// tree section), and the fix-ups: partners (7C8AF), doubles (7A4B3),
+/// quest items (30C10), monster pictures (78C79), creatures (7A1FE),
+/// 922CA, 72AA0, 4F3F6, the main quest (7A8BE), quest data (2BCCF),
+/// quest-map twins (4C759), the automap (28F56, in a dungeon), the
+/// building and its kind's value (in one), the viewport, sound 698AF, the
+/// keys drained, the BIOS tick count, shop doors (4B5CF), dagger.grd's
+/// flag, 69D36, the world's +15h bit 7 cleared, the tree sizes (8ED15,
+/// unused), and the player's +8Fh from the armour table. Callees outside
+/// loadsave.c go through `call` (those named by address above, progress
+/// 6A654, the poll 12B136, the viewport 12A2D0/12A274, 310E1 and C010F).
+/// None where the original faults or the error box ends the game.
+pub fn load_game<H: TreeLoadHooks + QcomHooks>(m: &mut Machine, h: &mut H, slot: u32) -> Option<u32> {
+    mc_site(m, SOURCE, 0x27D);
+    sprintf_args(m, LOAD_DIR, SAVE_SLOT, &[slot])?;
+    mc_site(m, SOURCE, 0x27E);
+    sprintf_args(m, PATH, JOIN, &[LOAD_DIR, SAVETREE_DAT])?;
+    let fd = open(m, PATH, 0x200, 0);
+    if (fd as i32) < 0 {
+        return Some(0);
+    }
+    crate::clib::read(m, fd, VERSION, 4);
+    close(m, fd);
+    h.call(m, PROGRESS, &[0x3EA]);
+    let location = m.r16(m.r32(WORLD_ROOT) + 0x1B) as u32;
+    h.call(m, 0x8_6D37, &[location]);
+    let version = m.r32(VERSION) as i32;
+    if !(0x125..=0x126).contains(&version)
+        && m.fatal_box(|m| crate::factiontxt::FactionLoadHooks::error(h, m, BAD_FORMAT))
+    {
+        return None;
+    }
+    crate::cstring::memset_at(m, REGISTERED_34, 0, 0x24, SOURCE, 0x28F, 0x24);
+    crate::object::unlink(m, m.r32(AREA_OBJECT));
+    crate::object::delete_children(m, m.r32(AREA_OBJECT))?;
+    crate::object::delete_children(m, m.r32(WORLD_ROOT))?;
+    crate::object::delete_children(m, m.r32(QUEST_ROOT))?;
+    crate::object::move_to(m, m.r32(WORLD_ROOT), m.r32(AREA_OBJECT));
+    m.w32(PLAYER_OBJECT, 0);
+    for file in [RUMOR_DAT, BIO_DAT, MAPSAVE] {
+        crate::disk::copy_file(m, file, LOAD_DIR, HD_PATH)?;
+    }
+    copy_maps_in(m, LOAD_DIR)?;
+    load_vars(m, h, slot)?;
+    reset_state(m, h);
+    load_trees(m, h, LOAD_DIR)?;
+    m.guard(|m| relink_trees(m, h))??;
+    drop_doubles(m)?;
+    crate::quest::item_slots_reload(m)?;
+    h.call(m, 0x7_8C79, &[]);
+    relink_creatures(m, h)?;
+    reset_dungeon_marks(m);
+    h.call(m, 0x7_2AA0, &[]);
+    h.call(m, 0x4_F3F6, &[]);
+    check_main_quest(m);
+    h.call(m, 0x2_BCCF, &[m.r32(QUESTS)]);
+    crate::quests::relink(m, h)?;
+    if m.r8(OUTDOORS) == 3 {
+        h.call(m, 0x2_8F56, &[]);
+    }
+    if m.r8(OUTDOORS) == 2 {
+        let rec = crate::qinit::building_record(m, m.r32(AREA_OBJECT));
+        m.w32(0x19_5A9C, rec);
+        let kind = m.r8(rec.wrapping_add(0x18)) as u32;
+        m.w32(0x19_5D84, m.r32(0x18_6503 + 4 * kind));
+    }
+    viewport(m, h);
+    let sound = m.r16(m.r32(SETTINGS) + 4) as i16 as i32 as u32;
+    h.call(m, 0x6_98AF, &[sound]);
+    drain_keys(m, h);
+    m.w32(0x19_5C40, m.r32(0x46C));
+    m.w8(0x19_6289, 0);
+    crate::calendar::lock_shop(m)?;
+    m.w32(0x19_5D48, 10000);
+    m.w8(0x19_629B, 0);
+    m.w16(0x18_5C14, 0xFFFF);
+    m.w32(0x18_DC00, 0);
+    m.w8(0x19_5E7F, 0);
+    let grid = crate::disk::exists_hd(m, GRID_FILE)?;
+    let settings = m.r32(SETTINGS);
+    if grid != 0 {
+        m.w8(settings, m.r8(settings) | 4);
+        m.w32(0x19_5DA0, 0x1B2);
+    } else {
+        m.w8(settings, m.r8(settings) & 0xFB);
+        m.w32(0x19_5DA0, 0x17C);
+    }
+    h.call(m, 0x6_9D36, &[]);
+    crate::object::post_order(m, m.r32(WORLD_ROOT), &mut unmark);
+    m.w32(0x19_5B44, m.r32(CLOCK));
+    h.call(m, PROGRESS, &[0x3EB]);
+    crate::object::total_size(m, m.r32(WORLD_ROOT));
+    crate::object::total_size(m, m.r32(QUEST_ROOT));
+    let armour = (m.r16(m.r32(0x19_5BEC) + 4) as u32 >> 10) & 7;
+    let factor = m.r16(0x17_88D3 + 2 * armour) as i16 as i32;
+    let player = m.r32(PLAYER);
+    let v = (m.r16(player + 0x22) as i16 as i32).wrapping_mul(factor) / 256;
+    m.w16(player + 0x8F, v as u16);
+    if (m.r16(player + 0x8D) as i16) < 0 {
+        m.w16(player + 0x8D, 0);
+    }
+    Some(1)
 }

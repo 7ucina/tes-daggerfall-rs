@@ -5,7 +5,7 @@
 //! memory for the run. Handles 0-4 are the standard devices; files get the
 //! lowest free handle from 5.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 pub const CWD: &str = "DAGGER";
@@ -55,6 +55,8 @@ pub struct Dos {
     root: Option<PathBuf>,
     handles: BTreeMap<u16, DosFile>,
     written: HashMap<String, Vec<u8>>,
+    /// Keys of host files removed this run (gone for the run).
+    deleted: HashSet<String>,
     /// Searches in progress, by DTA address: entries still to report.
     searches: HashMap<u32, Vec<Found>>,
 }
@@ -96,11 +98,8 @@ impl Dos {
     pub fn resolve(&self, path: &str) -> Option<PathBuf> {
         let mut cur = self.root.clone()?;
         for part in Self::key(path).split('\\').filter(|p| !p.is_empty()) {
-            let hit = std::fs::read_dir(&cur)
-                .ok()?
-                .filter_map(|e| e.ok())
-                .find(|e| e.file_name().to_string_lossy().eq_ignore_ascii_case(part))?;
-            cur = hit.path();
+            let name = host_dir(&cur)?.get(&part.to_uppercase())?.name.clone();
+            cur = cur.join(name);
         }
         Some(cur)
     }
@@ -118,6 +117,8 @@ impl Dos {
         let k = Self::key(path);
         let data = if let Some(w) = self.written.get(&k) {
             w.clone()
+        } else if self.deleted.contains(&k) {
+            return Err(ERR_NOT_FOUND);
         } else {
             let host = self.resolve(path).ok_or(ERR_NOT_FOUND)?;
             if host.is_dir() {
@@ -147,11 +148,15 @@ impl Dos {
     }
 
     /// int 21h AH=41h: delete. A file written this run is dropped; one on
-    /// disk only answers "deleted" (the model never touches the disk, as
+    /// disk is gone for the run (the model never touches the disk, as
     /// harness/dos.py).
     pub fn remove(&mut self, path: &str) -> Result<(), u16> {
         let k = Self::key(path);
-        if self.written.remove(&k).is_some() || self.resolve(path).is_some() {
+        let on_host = !self.deleted.contains(&k) && self.resolve(path).is_some();
+        if on_host {
+            self.deleted.insert(k.clone());
+        }
+        if self.written.remove(&k).is_some() || on_host {
             Ok(())
         } else {
             Err(ERR_NOT_FOUND)
@@ -218,22 +223,30 @@ impl Dos {
         if !host.is_dir() {
             return None;
         }
+        let k = Self::key(dir);
         let mut out = Vec::new();
-        if !Self::key(dir).is_empty() {
+        if !k.is_empty() {
             for n in [".", ".."] {
                 out.push(Found { name: n.into(), attr: 0x10, size: 0 });
             }
         }
-        let mut names: Vec<(String, PathBuf)> = std::fs::read_dir(&host)
-            .ok()?
-            .filter_map(|e| e.ok())
-            .map(|e| (e.file_name().to_string_lossy().into_owned(), e.path()))
-            .collect();
-        names.sort_by_key(|(n, _)| n.to_uppercase());
-        for (n, p) in names {
-            let dir = p.is_dir();
-            let size = if dir { 0 } else { std::fs::metadata(&p).map(|m| m.len() as u32).unwrap_or(0) };
-            out.push(Found { name: n.to_uppercase(), attr: if dir { 0x10 } else { 0x20 }, size });
+        // files written this run show in their directory; host files
+        // removed this run don't
+        let mut found: BTreeMap<String, (u8, u32)> = BTreeMap::new();
+        for (n, e) in host_dir(&host)?.iter() {
+            let key = if k.is_empty() { n.clone() } else { format!("{k}\\{n}") };
+            if !self.deleted.contains(&key) {
+                found.insert(n.clone(), (if e.dir { 0x10 } else { 0x20 }, e.size));
+            }
+        }
+        for (fk, data) in &self.written {
+            let (parent, base) = fk.rsplit_once('\\').unwrap_or(("", fk.as_str()));
+            if parent == k {
+                found.insert(base.to_string(), (0x20, data.len() as u32));
+            }
+        }
+        for (name, (attr, size)) in found {
+            out.push(Found { name, attr, size });
         }
         Some(out)
     }
@@ -300,4 +313,38 @@ impl Dos {
 /// C:\ for a FALL.EXE at `exe`: the parent of the install directory.
 pub fn root_for(exe: &Path) -> Option<PathBuf> {
     exe.canonicalize().ok()?.parent()?.parent().map(Path::to_path_buf)
+}
+
+/// A host directory entry.
+pub struct HostEntry {
+    pub name: String,
+    pub dir: bool,
+    pub size: u32,
+}
+
+type HostDir = HashMap<String, HostEntry>;
+
+/// A host directory's entries by upper-case name (the first of a name's
+/// spellings in listing order); None when it is no directory. Read once
+/// per process: the model never changes the disk, and ARENA2 holds 1400
+/// files (listing it per search made the save round slow). As
+/// harness/dos.py host_dir.
+fn host_dir(p: &Path) -> Option<std::sync::Arc<HostDir>> {
+    use std::sync::{Arc, Mutex, OnceLock};
+    static DIRS: OnceLock<Mutex<HashMap<PathBuf, Option<Arc<HostDir>>>>> = OnceLock::new();
+    let mut dirs = DIRS.get_or_init(Default::default).lock().unwrap();
+    dirs.entry(p.to_path_buf())
+        .or_insert_with(|| {
+            let rd = std::fs::read_dir(p).ok()?;
+            let mut out = HostDir::new();
+            for e in rd.filter_map(|e| e.ok()) {
+                let name = e.file_name().to_string_lossy().into_owned();
+                let path = e.path();
+                let dir = path.is_dir();
+                let size = if dir { 0 } else { std::fs::metadata(&path).map(|m| m.len() as u32).unwrap_or(0) };
+                out.entry(name.to_uppercase()).or_insert(HostEntry { name, dir, size });
+            }
+            Some(Arc::new(out))
+        })
+        .clone()
 }

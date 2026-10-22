@@ -281,6 +281,11 @@ updates behind TimeHooks (19676 5.6 KB, 4B7E3, 4B66E, 6770E, 67550).
    the save orchestrator (6D873 mkdir, 6CEFC copy, 7AEF5), 1335E record
    write-back, 1DC12 discovery save, links 64337/64467. A full save →
    load of the game state then runs end to end. Prereq: save, map.
+   DONE (save::save_game 7A638, save::load_game 7A983 with its fix-ups,
+   tests/saveload.rs end to end). Still hooks: the quest data swizzle
+   2BC80/2BD1E and 2BCCF/2C0A8 (needs well-formed quest blocks), the
+   links 641CD/64337/64467, area leave 86D37, monster pictures 78C79,
+   the automap load 28F56, and XnGine/sound/progress.
 9. **lycanthropy/vampire schedule & guards (S/M)** — 6770E, 67550 (moon
    and feeding events), 40C87 guard dispatch, 7DF35 building record.
    Prereq: disease, time, crime.

@@ -127,3 +127,76 @@ pub fn roll_weather(m: &mut Machine, region: u32) {
         m.w8(WEATHER + i, w as u8);
     }
 }
+
+/// 4B28C: is the building with record `rec` open now? A guild hall
+/// (kind word +12h: 6Ch, 2Ah) to a member, a temple (29h, 28h) to one of
+/// rank 6 up (guild::membership 702A0 of 0, 3, 2, 1); in a holiday-run
+/// building kind 11h..14h when [196280] is set, the ones whose number
+/// (+14h, low word) ends in 00..49; else a building of kind up to 10h
+/// between its opening and closing hours (bytes at 17C5B8 + 2 x kind),
+/// any other never. The owner is looked up first (8E925; the result is
+/// unused) and the player's area's parents climbed to a kind-2Bh one
+/// (likewise unused). None where that climb faults.
+pub fn building_open(m: &mut Machine, rec: u32) -> Option<u32> {
+    crate::object::find_by_id(m, m.r32(0x19_5AC4), m.r32(rec + 0x14));
+    let kind = m.r16(rec + 0x12);
+    let member = |m: &mut Machine, g: u32| crate::guild::membership(m, g);
+    if kind == 0x6C && member(m, 0) != 0 || kind == 0x2A && member(m, 3) != 0 {
+        return Some(1);
+    }
+    for (k, g) in [(0x29, 2), (0x28, 1)] {
+        if kind == k {
+            let p = member(m, g);
+            if p != 0 && m.r8(p) >= 6 {
+                return Some(1);
+            }
+        }
+    }
+    m.guard(|m| {
+        let mut o = m.r32(m.r32(0x19_5AA4) + 0x43);
+        while o != 0 && m.r8(o) != 0x2B && !m.faulted() {
+            o = m.r32(o + 0x43);
+        }
+    })?;
+    let b = m.r8(rec + 0x18) as u32;
+    if (0x11..=0x14).contains(&b) && m.r8(0x19_6280) != 0 && (m.r32(rec + 0x14) & 0xFFFF) % 100 < 0x32 {
+        return Some(1);
+    }
+    if b > 0x10 {
+        return Some(0);
+    }
+    let hour = m.r32(CLOCK) % 0x5A0 / 0x3C;
+    let (open, close) = (m.r8(0x17_C5B8 + 2 * b) as u32, m.r8(0x17_C5B9 + 2 * b) as u32);
+    Some((open <= hour && hour < close) as u32)
+}
+
+/// 4B5CF (after a load): in a town or building (outdoors byte up to 2),
+/// the doors (kind 8) among everything under the player's area's parent
+/// are locked (+16h bit 1, unless flagged +26h) when its building is
+/// closed or is the player's own (+14h = [195BE0]+74h), else unlocked
+/// (unless flags +15h bit 11). None where building_open faults.
+pub fn lock_shop(m: &mut Machine) -> Option<()> {
+    if m.r8(0x17_89FA) > 2 {
+        return Some(());
+    }
+    let area = m.r32(m.r32(0x19_5AA4) + 0x43);
+    let rec = crate::qinit::building_record(m, area);
+    if rec == 0 {
+        return Some(());
+    }
+    let open = building_open(m, rec)? != 0 && m.r32(rec + 0x14) != m.r32(m.r32(0x19_5BE0) + 0x74);
+    let first = m.r32(m.r32(m.r32(0x19_5AA4) + 0x43) + 0x3F);
+    crate::object::post_order(m, first, &mut |m, o| {
+        if m.r8(o) == 8 {
+            if open {
+                if m.r16(o + 0x15) & 0x800 == 0 {
+                    m.w8(o + 0x16, m.r8(o + 0x16) & 0xFD);
+                }
+            } else if m.r8(o + 0x26) == 0 {
+                m.w8(o + 0x16, m.r8(o + 0x16) | 2);
+            }
+        }
+        0
+    });
+    Some(())
+}

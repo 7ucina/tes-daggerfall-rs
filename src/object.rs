@@ -565,3 +565,32 @@ pub fn find_item(m: &mut Machine, p: u32, a: u16, b: u16) -> u32 {
     });
     if m.r16(0x1A_9B42) == 0xFFFF { m.r32(0x19_5AF4) } else { 0 }
 }
+
+/// 8EE02: the first object from `p` (pre-order search 8E55F) whose byte
+/// +26h is `quest`, or 0. The byte is compared sign-extended against the
+/// object's zero-extended one (8EDB8), so a quest from 80h never matches.
+pub fn find_quest_object(m: &mut Machine, p: u32, quest: u8) -> u32 {
+    m.w8(0x19_0CE4, quest);
+    m.w32(0x19_5AF4, 0);
+    search(m, p, &mut |m, o| {
+        if m.r8(o + 0x26) as i32 == m.r8(0x19_0CE4) as i8 as i32 {
+            m.w32(0x19_5AF4, o);
+            o
+        } else {
+            0
+        }
+    });
+    m.r32(0x19_5AF4)
+}
+
+/// 8ED15: the storage of `p` and everything below it and after it
+/// (post-order over the pool blocks' sizes at -6), kept at [190BE4].
+pub fn total_size(m: &mut Machine, p: u32) -> u32 {
+    m.w32(0x19_0BE4, 0);
+    post_order(m, p, &mut |m, o| {
+        let n = m.r32(0x19_0BE4).wrapping_add(m.r32(o.wrapping_sub(6)));
+        m.w32(0x19_0BE4, n);
+        0
+    });
+    m.r32(0x19_0BE4)
+}
