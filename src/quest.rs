@@ -335,3 +335,225 @@ impl<H: TextHooks> TextHooks for RealSymbols<H> {
 //   54 7D6AE 69938   57 29670 2B26B
 // Ported already and usable there: 306FE's neighbours 30D8E/30DE1/30E34,
 // 8AF3E, 6691F, 67309, 65937, 1B470, 192EE, 7D6AE, 4BDB7's helpers in part.
+
+// --- the quest data swizzle around saving (qcom.c 2BC80..2C0A8).
+
+const QUEST_MAPS: u32 = 0x19_59A8;
+const WORLD_ROOT: u32 = 0x19_5AC4;
+const ACTION_TEXT: u32 = 0x19_5DA4;
+const INVALID_ID: u32 = 0x17_0878;
+const INVALID_ID2: u32 = 0x17_088A;
+const BAD_3: u32 = 0x17_089B;
+const BAD: u32 = 0x17_08B7;
+const BAD_2: u32 = 0x17_08D1;
+const LOST_PERSON: u32 = 0x17_08ED;
+
+fn count(m: &Machine, q: u32, at: u32) -> i32 {
+    m.r16(q.wrapping_add(at)) as i16 as i32
+}
+
+fn start(m: &Machine, q: u32, at: u32) -> u32 {
+    q.wrapping_add(m.r16(q.wrapping_add(at)) as i16 as i32 as u32)
+}
+
+/// An action record's reference count: the digit of its text ([195DA4]
+/// + word +00) less '0', stored at +04 and read back signed.
+fn refs(m: &mut Machine, a: u32) -> i32 {
+    let text = m.r32(ACTION_TEXT).wrapping_add(m.r16(a) as i16 as i32 as u32);
+    m.w16(a.wrapping_add(4), (m.r8(text) as u32).wrapping_sub(0x30) as u16);
+    m.r16(a.wrapping_add(4)) as i16 as i32
+}
+
+/// The object at `at` replaced by its id (+1Fh), after checking that it
+/// belongs to quest `q` (its +26h byte against the block's number word).
+/// False when the error box ends the game.
+fn to_id(m: &mut Machine, err: &mut impl FnMut(&mut Machine, u32), q: u32, at: u32, msg: u32) -> bool {
+    let o = m.r32(at);
+    if o == 0 {
+        return true;
+    }
+    let mine = m.r8(o.wrapping_add(0x26)) as u16 == m.r16(q);
+    if m.faulted() {
+        return false;
+    }
+    if !mine && m.fatal_box(|m| err(m, msg)) {
+        return false;
+    }
+    m.w32(at, m.r32(m.r32(at).wrapping_add(0x1F)));
+    true
+}
+
+/// 2BD1E: quest block `q` made position-free for saving: the actions'
+/// references' record pointers (+01) become offsets from the block and
+/// their objects (+0B) ids (unchecked); every resource object (places
+/// +0C, people +10, items +0B, foes +0A, clocks' +15 and +19) becomes its
+/// id, checked to be one of this quest's (else the error box). A person's
+/// object must also be found in the quest maps by that id (8E925), be
+/// nonzero, and for a person record with +03 = 0Ah equal the id its
+/// words +04:+06 name - each failure the error box, the walk going on
+/// when it returns. None where the box ends the game.
+pub fn unswizzle(m: &mut Machine, err: &mut impl FnMut(&mut Machine, u32), q: u32) -> Option<()> {
+    let mut a = start(m, q, 0x34);
+    for _ in 0..count(m, q, 0x20) {
+        let mut r = a.wrapping_add(6);
+        for _ in 0..refs(m, a) {
+            if m.r32(r.wrapping_add(1)) != 0 {
+                m.w32(r.wrapping_add(1), m.r32(r.wrapping_add(1)).wrapping_sub(q));
+            }
+            if m.r32(r.wrapping_add(0xB)) != 0 {
+                m.w32(r.wrapping_add(0xB), m.r32(m.r32(r.wrapping_add(0xB)).wrapping_add(0x1F)));
+            }
+            r = r.wrapping_add(0xF);
+            if m.faulted() {
+                return None;
+            }
+        }
+        a = a.wrapping_add(0x57);
+    }
+    let mut p = start(m, q, 0x2A);
+    for _ in 0..count(m, q, 0x16) {
+        if !to_id(m, err, q, p.wrapping_add(0xC), INVALID_ID) {
+            return None;
+        }
+        p = p.wrapping_add(0x14);
+    }
+    let mut p = start(m, q, 0x2C);
+    for _ in 0..count(m, q, 0x18) {
+        let at = p.wrapping_add(0x10);
+        if m.r32(at) != 0 {
+            if !to_id(m, err, q, at, INVALID_ID2) {
+                return None;
+            }
+            let id = m.r32(at);
+            if crate::object::find_by_id(m, m.r32(QUEST_MAPS), id) == 0 && m.fatal_box(|m| err(m, BAD_3)) {
+                return None;
+            }
+            if m.r32(at) == 0 && m.fatal_box(|m| err(m, BAD)) {
+                return None;
+            }
+            let named = (m.r16(p.wrapping_add(4)) as u32) << 16 | m.r16(p.wrapping_add(6)) as u32;
+            if m.r8(p.wrapping_add(3)) == 0xA && named != m.r32(at) && m.fatal_box(|m| err(m, BAD_2)) {
+                return None;
+            }
+        }
+        p = p.wrapping_add(0x18);
+    }
+    let rest: [(u32, u32, u32, &[u32]); 3] =
+        [(0x24, 0x10, 0x13, &[0xB]), (0x32, 0x1E, 0xE, &[0xA]), (0x30, 0x1C, 0x21, &[0x15, 0x19])];
+    for (off, n, stride, fields) in rest {
+        let mut p = start(m, q, off);
+        for _ in 0..count(m, q, n) {
+            for &f in fields {
+                if !to_id(m, err, q, p.wrapping_add(f), INVALID_ID) {
+                    return None;
+                }
+            }
+            p = p.wrapping_add(stride);
+        }
+    }
+    Some(())
+}
+
+/// The id at `at` replaced by the object of that id under `root` (8E925;
+/// 0 when none), when it is not 0. Returns the new value.
+fn to_object(m: &mut Machine, root: u32, at: u32) -> u32 {
+    if m.r32(at) != 0 {
+        let o = crate::object::find_by_id(m, root, m.r32(at));
+        m.w32(at, o);
+    }
+    m.r32(at)
+}
+
+/// 2C0A8: quest block `q` put back together after saving or loading: the
+/// references' offsets become pointers again and their objects are
+/// looked up in the quest maps (8E925; 0 when gone); places' objects are
+/// looked up too, and a found kind-41h ('A') one with +19h clear takes
+/// the place's word +06; people's, where one is not found, give the
+/// error box (the walk going on when it returns); items' are looked up
+/// in the quest maps and, where that gives 0, in the world (by the id 0
+/// they now hold - kept); foes' and clocks' in the quest maps. Last the
+/// list at +38 (when not 0): each 1Bh-byte entry up to a 0 byte gets at
+/// +17 the record of section +14, index +15 (30A23). None where the box
+/// ends the game.
+pub fn reswizzle(m: &mut Machine, err: &mut impl FnMut(&mut Machine, u32), q: u32) -> Option<()> {
+    let maps = |m: &Machine| m.r32(QUEST_MAPS);
+    let mut a = start(m, q, 0x34);
+    for _ in 0..count(m, q, 0x20) {
+        let mut r = a.wrapping_add(6);
+        for _ in 0..refs(m, a) {
+            if m.r32(r.wrapping_add(1)) != 0 {
+                m.w32(r.wrapping_add(1), m.r32(r.wrapping_add(1)).wrapping_add(q));
+            }
+            to_object(m, maps(m), r.wrapping_add(0xB));
+            r = r.wrapping_add(0xF);
+        }
+        a = a.wrapping_add(0x57);
+    }
+    let mut p = start(m, q, 0x2A);
+    for _ in 0..count(m, q, 0x16) {
+        let o = to_object(m, maps(m), p.wrapping_add(0xC));
+        if o != 0 && m.r8(o) == 0x41 && m.r16(o.wrapping_add(0x19)) == 0 {
+            m.w16(o.wrapping_add(0x19), m.r16(p.wrapping_add(6)));
+        }
+        p = p.wrapping_add(0x14);
+    }
+    let mut p = start(m, q, 0x2C);
+    for _ in 0..count(m, q, 0x18) {
+        if m.r32(p.wrapping_add(0x10)) != 0
+            && to_object(m, maps(m), p.wrapping_add(0x10)) == 0
+            && m.fatal_box(|m| err(m, LOST_PERSON))
+        {
+            return None;
+        }
+        p = p.wrapping_add(0x18);
+    }
+    let mut p = start(m, q, 0x24);
+    for _ in 0..count(m, q, 0x10) {
+        let at = p.wrapping_add(0xB);
+        to_object(m, maps(m), at);
+        if m.r32(at) == 0 {
+            let o = crate::object::find_by_id(m, m.r32(WORLD_ROOT), 0);
+            m.w32(at, o);
+        }
+        p = p.wrapping_add(0x13);
+    }
+    let rest: [(u32, u32, u32, &[u32]); 2] = [(0x32, 0x1E, 0xE, &[0xA]), (0x30, 0x1C, 0x21, &[0x15, 0x19])];
+    for (off, n, stride, fields) in rest {
+        let mut p = start(m, q, off);
+        for _ in 0..count(m, q, n) {
+            for &f in fields {
+                to_object(m, maps(m), p.wrapping_add(f));
+            }
+            p = p.wrapping_add(stride);
+        }
+    }
+    if m.r32(q.wrapping_add(0x38)) != 0 {
+        let mut e = q.wrapping_add(m.r32(q.wrapping_add(0x38)));
+        while m.r8(e) != 0 && !m.faulted() {
+            let kind = m.r8(e.wrapping_add(0x14)) as u32;
+            let index = m.r16(e.wrapping_add(0x15)) as i16 as i32 as u32;
+            let rec = record(m, q, kind, index);
+            m.w32(e.wrapping_add(0x17), rec);
+            e = e.wrapping_add(0x1B);
+        }
+    }
+    Some(())
+}
+
+/// 2BC80 (`save`) / 2BCCF: `unswizzle` / `reswizzle` every running quest,
+/// the kind-0Eh children of `parent` (the quests' parent [195A00]), their
+/// blocks at +47h. None where the original faults or the error box ends
+/// the game.
+pub fn swizzle_all(m: &mut Machine, err: &mut impl FnMut(&mut Machine, u32), parent: u32, save: bool) -> Option<()> {
+    m.guard(|m| {
+        let mut o = m.r32(parent.wrapping_add(0x3F));
+        while o != 0 && !m.faulted() {
+            if m.r8(o) == 0xE {
+                let q = o.wrapping_add(0x47);
+                if save { unswizzle(m, err, q) } else { reswizzle(m, err, q) }?;
+            }
+            o = m.r32(o.wrapping_add(0x37));
+        }
+        Some(())
+    })?
+}

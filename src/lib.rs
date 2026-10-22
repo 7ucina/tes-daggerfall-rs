@@ -30,6 +30,7 @@ pub mod heap;
 pub mod inventory;
 pub mod item;
 pub mod itemgen;
+pub mod links;
 pub mod machine;
 pub mod map;
 pub mod magicitem;

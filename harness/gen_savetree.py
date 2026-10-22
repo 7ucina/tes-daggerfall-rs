@@ -4,12 +4,15 @@ through 8E357 with 79A6E, the 7A325 id conversion) on random object
 worlds made by the original's 8DCE3 on one booted session (DGROUP and
 the heap arena restored per case).
 
-Hooks: 641CD (linked?) answers from the line, 2BC80/2BCCF/64337/50069
-recorded.
+The links (641CD, 64337) and the quest data swizzle (2BC80/2BCCF) run
+for real: a links table over the objects (record +23h an object or 0,
+some records in motion), and the quests' parent [195A00] a buffer with
+no running quest or one with an empty block. 50069 is recorded.
 
 Line: case seed | objects (root parent size kind f26 f15 f19 f1b partner
-caster slots target, ';') | globals | linked answers | calls | files |
-digests: copy buffer, DGROUP, arena"""
+caster slots target, ';') | globals | links: count, each record's object
+(index or -1), the active list (record numbers) or -, quest or - | calls
+| files | digests: copy buffer, DGROUP, arena"""
 import os
 import random
 import sys
@@ -20,6 +23,7 @@ import dos  # noqa: E402
 from fill import fill, fnv  # noqa: E402
 
 COPYBUF, HEADBUF, RECBUF, ARRAY = 0x320000, 0x328000, 0x329000, 0x32A000
+QPARENT, WORK = 0x32C000, 0x330000
 KINDS = list(range(0, 0x37))
 
 e, d, _, _ = dos.boot(sys.argv[1], sys.argv[2], ['Z.CFG'])
@@ -29,19 +33,7 @@ SNAP = [(0x170000, e.read(0x170000, 0x46000)), (0x1000000, e.read(0x1000000, SNA
 devices = {h: d.handles[h] for h in range(5)}
 r = random.Random(int(sys.argv[3]) if len(sys.argv) > 3 else 1)
 
-calls, answers = [], []
-
-
-def linked(m):
-    v = answers.pop(0) if answers else 0
-    calls.append('L %x %x' % (m.reg('eax'), v))
-    m.set_reg('eax', v)
-
-
-e.stub(0x641cd, linked)
-e.record(0x2bc80, 'B', calls, regs=('eax',))
-e.record(0x2bccf, 'A', calls, regs=('eax',))
-e.record(0x64337, 'K', calls, regs=('eax',))
+calls = []
 e.fatal_box('E', calls)
 
 for n in range(int(sys.argv[4]) if len(sys.argv) > 4 else 300):
@@ -106,11 +98,29 @@ for n in range(int(sys.argv[4]) if len(sys.argv) > 4 else 300):
     e.w32(RECBUF + 0x2b, ARRAY)
     e.write(ARRAY, fill(seed * 1000 + 901, 0x1a * cnt))
     e.w32(0x195bdc, RECBUF)
-    e.w32(0x195a00, x)
+    # the quests' parent: no quest, or one with an empty block (no records)
+    e.write(QPARENT, bytes(0x200))
+    quest = r.random() < 0.5
+    if quest:
+        e.w32(QPARENT + 0x3f, QPARENT + 0x100)
+        e.w8(QPARENT + 0x100, 0xe)
+    e.w32(0x195a00, QPARENT)
+    # the links over the objects, some in motion
+    e.w32(0x147954, WORK)
+    e.write(WORK, bytes(0x8000))
+    nl = r.choice([0, 0, 1, 3, 6])
+    e.write(0x199d78, fill(seed * 1000 + 902, nl * 0x27))
+    targets = [r.choice([-1] + list(range(len(objs)))) for _ in range(nl)]
+    for j, t in enumerate(targets):
+        e.w32(0x199d78 + 0x27 * j + 0x23, 0 if t < 0 else objs[t])
+    active = [r.randrange(nl) for _ in range(r.randrange(min(nl, 3) + 1))] if nl else []
+    for j, a in enumerate(active):
+        e.w32(0x1a3978 + 4 * j, 0x199d78 + 0x27 * a)
+    e.w32(0x1a3a78, nl)
+    e.w32(0x1a3a7c, len(active))
     e.w32(0x195c44, COPYBUF)
     e.write(COPYBUF, bytes(0x400))
-    answers[:] = [r.choice([0, 0, 1]) for _ in range(40)]
-    ans = ''.join(map(str, answers))
+    ans = '%x %s %s %d' % (nl, ','.join(map(str, targets)) or '-', ','.join(map(str, active)) or '-', quest)
     # the tree part of 7A638, from its call-site note to the close
     # (7A71E..7A87B), which uses only its frame's ebp-18h: run it in a
     # frame of its own
@@ -126,6 +136,6 @@ for n in range(int(sys.argv[4]) if len(sys.argv) > 4 else 300):
     files = ' '.join('%s:%x:%08x' % (k, len(v), fnv(v)) for k, v in sorted(d.files.items())) or '-'
     objtxt = ' ; '.join(' '.join(str(v) if isinstance(v, int) and v < 0 else ('%x' % v if isinstance(v, int) else v)
                                  for v in dd) for dd in desc) or '-'
-    print('%d %x | %s | %x %x %x %x %x | %s | %s %s | %s | %08x %08x %08x' % (
-        n, seed, objtxt, g187, g1b, out, cnt, x, ans, res, ' ; '.join(calls) or '-', files,
-        fnv(e.read(COPYBUF, 0x400)), fnv(e.read(0x170000, 0x44000)), fnv(e.read(0x1000000, d.arena - 0x1000000))))
+    print('%d %x | %s | %x %x %x %x %x | %s | %s %s | %s | %08x %08x %08x %08x' % (
+        n, seed, objtxt, g187, g1b, out, cnt, QPARENT, ans, res, ' ; '.join(calls) or '-', files,
+        fnv(e.read(COPYBUF, 0x400)), fnv(e.read(0x170000, 0x44000)), fnv(e.read(WORK, 0x8000)), fnv(e.read(0x1000000, d.arena - 0x1000000))))

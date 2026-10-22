@@ -16,11 +16,12 @@
 //! A task record: +2 byte nonzero = its state lives in the global table
 //! 1952ECh at index +3, else +3 is the state itself.
 //!
-//! Unported callees (presentation, the 3D world, the quest loader) go
-//! through `QcomHooks::call`, by address, with the registers they read.
+//! Unported callees (presentation, the 3D world) go through
+//! `QcomHooks::call`, by address, with the registers they read.
 //! The routines other modules have ported run for real: faction lookup
 //! 192EE and reputation event 1B470 (with the membership lookup 70308),
-//! the region events 13E17/13F06 (talk.rs),
+//! the region events 13E17/13F06 (talk.rs), the quest loader 4BDB7
+//! (type 8, qinit.rs; its own unported callees through `Loader`),
 //! catching disease 65937, curing diseases 8AF3E, the vampire and
 //! werebeast cures 6691F/67309, and the quest-object helpers 3077F/30854
 //! ported here. Their own unported callees reach `call` by address too
@@ -100,6 +101,85 @@ impl<H: QcomHooks> CurseHooks for Ports<'_, H> {
     }
     fn equipment_on(&mut self, m: &mut Machine) {
         self.0.call(m, 0x9_4F31, &[]);
+    }
+}
+
+/// The quest loader's (4BDB7, qinit.rs) unported callees, passed on to
+/// `call` by address with the registers the original passes (texture
+/// 135D00 and its wait 135E39, pictures CDC99, animation 62700, treasure
+/// 614FB/45A1D, outfitting 4D195, magic items 60430/6077F, books 5F75B,
+/// placing 77960, the area loaders 87F76/1E3D3/86397, the error box
+/// 50069); the stack word 78566 reads as its class index is asked for as
+/// a call of 78566 with no arguments.
+struct Loader<'a, H: QcomHooks>(&'a mut H);
+
+impl<H: QcomHooks> QcomHooks for Loader<'_, H> {
+    fn call(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32 {
+        self.0.call(m, addr, args)
+    }
+}
+
+impl<H: QcomHooks> crate::itemgen::ItemHooks for Loader<'_, H> {
+    fn magic_item(&mut self, m: &mut Machine, item: u32, arg: u32) {
+        self.0.call(m, 0x6_0430, &[item, arg]);
+    }
+    fn artifact(&mut self, m: &mut Machine, item: u32, arg: u32) {
+        self.0.call(m, 0x6_077F, &[item, arg]);
+    }
+    fn book(&mut self, m: &mut Machine, item: u32, kind: u32) {
+        self.0.call(m, 0x5_F75B, &[item, kind]);
+    }
+}
+
+impl<H: QcomHooks> crate::monster::MonsterHooks for Loader<'_, H> {
+    fn outfitted(&mut self, m: &mut Machine, creature: u32) {
+        self.0.call(m, 0x4_D195, &[creature]);
+    }
+}
+
+impl<H: QcomHooks> crate::archive::ArchiveHooks for Loader<'_, H> {
+    fn error(&mut self, m: &mut Machine, msg: u32) {
+        self.0.call(m, 0x5_0069, &[msg]);
+    }
+}
+
+impl<H: QcomHooks> crate::creature::CreatureHooks for Loader<'_, H> {
+    fn texture(&mut self, m: &mut Machine, id: u32) -> u32 {
+        self.0.call(m, 0x13_5D00, &[id, 5, 0])
+    }
+    fn texture_wait(&mut self, m: &mut Machine) {
+        self.0.call(m, 0x13_5E39, &[]);
+    }
+    fn extra_pictures(&mut self, m: &mut Machine, id: u32) {
+        self.0.call(m, 0xC_DC99, &[id]);
+    }
+    fn animation(&mut self, m: &mut Machine, creature: u32) {
+        self.0.call(m, 0x6_2700, &[creature, 0, 0x30]);
+    }
+    fn treasure_extra(&mut self, m: &mut Machine, creature: u32) {
+        self.0.call(m, 0x6_14FB, &[creature]);
+    }
+    fn treasure_quest(&mut self, m: &mut Machine, creature: u32) {
+        self.0.call(m, 0x4_5A1D, &[creature, 0x1B, 4, 0]);
+    }
+    fn place(&mut self, m: &mut Machine, creature: u32) -> u32 {
+        self.0.call(m, 0x7_7960, &[creature, 0x60, 0x12C])
+    }
+}
+
+impl<H: QcomHooks> crate::qinit::QinitHooks for Loader<'_, H> {
+    fn area_free(&mut self, m: &mut Machine, _area: u32) {
+        // 86397 takes no argument (the area is its global 1970C8)
+        self.0.call(m, 0x8_6397, &[]);
+    }
+    fn area_index(&mut self, m: &mut Machine, area: u32, index: u32) {
+        self.0.call(m, 0x1_E3D3, &[area, index]);
+    }
+    fn area_load(&mut self, m: &mut Machine, area: u32, region: u32, location: u32, kind: u32) {
+        self.0.call(m, 0x8_7F76, &[area, region, location, kind]);
+    }
+    fn foe_stale(&mut self, m: &mut Machine) -> u32 {
+        self.0.call(m, 0x7_8566, &[])
     }
 }
 
@@ -360,7 +440,8 @@ pub fn clocks(m: &mut Machine, h: &mut impl QcomHooks, q: u32) -> Option<()> {
 }
 
 /// 29958: one pass of quest `q`'s actions. None where the original faults
-/// (a zero period for type 54h, an empty dice range for type 8).
+/// (a zero period for type 54h) or the quest loader of type 8 faults or
+/// ends the game (its error box).
 pub fn run(m: &mut Machine, h: &mut impl QcomHooks, q: u32) -> Option<()> {
     let mut ended = false;
     m.w32(CURRENT, q);
@@ -435,7 +516,7 @@ pub fn run(m: &mut Machine, h: &mut impl QcomHooks, q: u32) -> Option<()> {
                     mc_site(m, 0x17_07F0, 0x40);
                     let r = range(m, d(m, 0x1C) as i32, d(m, 0x2B) as i32)?;
                     sprintf_args(m, 0x19_11E4, 0x17_07F7, &[r as u32])?;
-                    h.call(m, 0x4_BDB7, &[0x19_11E4]);
+                    crate::qinit::load(m, &mut Loader(h), 0x19_11E4)?;
                     mark(m, h, q, a);
                 }
             }
@@ -819,12 +900,13 @@ pub fn run(m: &mut Machine, h: &mut impl QcomHooks, q: u32) -> Option<()> {
                 }
             }
             0x52 => {
+                // slot 1's task pointer is not checked: a bad one faults
                 let r = d(m, 0x16);
-                if cond(m, a, 0) != 0 {
-                    m.w8(r + 3, m.r8(r + 3) | 0x20);
-                } else {
-                    m.w8(r + 3, m.r8(r + 3) & 0xDF);
-                }
+                let on = cond(m, a, 0) != 0;
+                m.guard(|m| {
+                    let at = r.wrapping_add(3);
+                    m.w8(at, if on { m.r8(at) | 0x20 } else { m.r8(at) & 0xDF });
+                })?;
             }
             0x53 => {
                 if go(m) {

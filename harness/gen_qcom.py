@@ -9,8 +9,12 @@ setup ops both sides replay ('f ADDR LEN SEED' fills with fill(),
 
 The routines other modules ported run for real (faction lookup and
 reputation event with the membership lookup, catching and curing
-diseases, the quest-object helpers); every callee left unported is
-stubbed and logged as 'ADDR args=ret'; the port's hook replays that log.
+diseases, the quest-object helpers, and type 8's quest loader 4BDB7:
+here it meets a quest of the rolled name already running under the
+quests' parent [195A00] (a buffer in the block's spare room), or finds no
+such file - the data roots are left empty, so the set-up itself, tested
+by gen_qinit.py, is not reached); every callee left unported is stubbed
+and logged as 'ADDR args=ret'; the port's hook replays that log.
 
 Line: case seed | ops | ok/fault | log | digests (the image's objects,
 buffers, the used heap arena) and the seed after."""
@@ -36,7 +40,7 @@ FACID = 0x123
 # stubs: address -> registers read; returns per address
 STUBS = {
     0x340A2: 2, 0x7212B: 0, 0x3EDF4: 3, 0x3053E: 2, 0x1D766: 4,
-    0x4CE24: 2, 0x1D8AD: 0, 0x4BCA6: 1, 0x4BDB7: 1, 0x295BE: 2, 0x29670: 2, 0x292C5: 2, 0x33764: 2, 0x6AED1: 3, 0x6B072: 2, 0x889DD: 2, 0x340F3: 2, 0x30275: 2, 0x3009A: 2, 0x341E7: 2,
+    0x4CE24: 2, 0x1D8AD: 0, 0x4BCA6: 1, 0x295BE: 2, 0x29670: 2, 0x292C5: 2, 0x33764: 2, 0x6AED1: 3, 0x6B072: 2, 0x889DD: 2, 0x340F3: 2, 0x30275: 2, 0x3009A: 2, 0x341E7: 2,
     0x290DD: 2, 0x4C874: 2, 0x4C835: 2, 0x4C8CF: 2, 0x4C890: 2,
     0x12B136: 0, 0x6D13E: 1, 0xC1500: 4, 0xA0040: 3, 0x4FF2E: 0, 0x30A6E: 4,
     0x69938: 3, 0x30F63: 2, 0x30FEF: 2, 0x297BA: 2,
@@ -45,6 +49,10 @@ STUBS = {
     # the ported routines' own unported callees
     0x1CF3E: 5, 0x58E15: 0, 0x4AB2F: 1, 0x1E34D: 1, 0x876AD: 4, 0x9A0A0: 3, 0x9A6D0: 2,
     0x86397: 0, 0x94E25: 0, 0x94F31: 0, 0x97101: 1, 0x45E45: 1, 0x310E1: 2,
+    # the quest loader's (unreached here: no file is found)
+    0x135D00: 3, 0x135E39: 0, 0xCDC99: 1, 0x62700: 3, 0x614FB: 1, 0x45A1D: 4, 0x4D195: 1,
+    0x60430: 2, 0x6077F: 2, 0x5F75B: 2, 0x77960: 3, 0x87F76: 4, 0x1E3D3: 2, 0x2C589: 0, 0x4C075: 1,
+    0x50069: 1,
 }
 POPS = {0xA0040: 8, 0x1CF3E: 4}  # stack arguments the callee pops
 REGS = ('eax', 'edx', 'ebx', 'ecx')
@@ -148,6 +156,10 @@ for n in range(count):
                 w(ops, a + o, '<i', r.choice([-1, 0, 1, 2, 3, 5]))
         if r.random() < 0.3:  # type 54h's period / 19h's countdown
             w(ops, a + 0x2B, '<i', r.choice([0, 1, 2, 7, 60, 1440]))
+        if ty == 8 and r.random() < 0.8:  # a quest file number among the running one's
+            lo = r.choice([1, 2, 3])
+            w(ops, a + 0x1C, '<i', lo)
+            w(ops, a + 0x2B, '<i', lo + r.choice([0, 0, 1]))
         if ty == 0x2A and r.random() < 0.7:  # region events: start, end, or swap
             ev = r.randrange(0x14)
             w(ops, a + 0x1C, '<i', 101)
@@ -211,6 +223,14 @@ for n in range(count):
     w(ops, 0x195BE0, '<I', PLAYER)
     w(ops, 0x196A9C, '<I', LOC)
     w(ops, 0x196A28, '<i', r.choice([0, 3, 20, 40]))
+    # the quests' parent (block +1E00h): no quest, or one running from a
+    # file of a small number (type 8 then loads nothing)
+    qp, qo = QB + 0x1E00, QB + 0x1E80
+    w(ops, 0x195A00, '<I', qp)
+    w(ops, qp + 0x3F, '<I', r.choice([0, qo]))
+    w(ops, qo, '<B', 0xE)
+    w(ops, qo + 0x37, '<I', 0)
+    ops.append('w %x %s' % (qo + 0x4D, (r.choice(['s', 'S']) + '%07d' % r.choice([1, 2, 3, 9])).encode().hex()))
     w(ops, 0x12AC00, '<B', 0)
     snap.restore()
     for a, size in BUFS:
@@ -221,7 +241,9 @@ for n in range(count):
     try:
         e.call(0x29958, eax=QB, budget=20_000_000)
         res = 'ok'
-    except (emu.Fault, emu.Hang):
+    except (emu.Fault, emu.Hang) as x:
+        if os.environ.get("QCOM_DEBUG"):
+            sys.stderr.write("%d: %s %s\n" % (n, x, log[-3:]))
         res = 'fault'
     top = d.arena
     ds = ['%08x' % fnv(e.read(*IMAGE))] + ['%08x' % fnv(e.read(a, s)) for a, s in BUFS]

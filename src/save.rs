@@ -28,8 +28,9 @@
 //! The whole operations: `save_game` (7A638) and `load_game` (7A983),
 //! which after reading the files puts the game back together (partners,
 //! creatures' equipment, quest items, shop doors...); their callees
-//! outside the save code - display, sound, the area loader, the quest
-//! data swizzle 2BC80/2BCCF - are hooks.
+//! outside the save code - display, sound, the area loader - are hooks.
+//! The quest data swizzle (quest.rs, 2BC80/2BCCF) and the links
+//! (links.rs, 641CD/64337/64467) run for real.
 
 use crate::clib::{close, open, remove, write};
 use crate::faction::find_in;
@@ -78,15 +79,6 @@ pub const VARS: [(u32, u32); 60] = [
 pub trait SaveHooks {
     /// 50069: the fatal error box's message (Machine::fatal_box ends the game).
     fn error(&mut self, m: &mut Machine, text: u32);
-    /// 641CD (links.c): does the object take part in a link (then its
-    /// whole subtree is saved)?
-    fn linked(&mut self, m: &mut Machine, o: u32) -> u32;
-    /// 2BC80 / 2BCCF: before and after the trees are written (with
-    /// [195A00]).
-    fn before_trees(&mut self, m: &mut Machine, x: u32);
-    fn after_trees(&mut self, m: &mut Machine, x: u32);
-    /// 64337 (links.c): write the links to the open file.
-    fn save_links(&mut self, m: &mut Machine, fd: u32);
 }
 
 const SAVETREE_DAT: u32 = 0x17_6927;
@@ -99,7 +91,10 @@ const QUEST_ROOT: u32 = 0x19_59A8;
 ///   the world tree (79CB9 from the root's first child), a 0 dword;
 ///   the quest maps' tree ([1959A8]'s children, every object by 79A6E:
 ///   size dword then the object), a 0 dword; then the links (64337).
-///   Objects saved whole are written each before its children.
+///   Objects saved whole are written each before its children. The
+///   running quests are swizzled to ids (2BC80) before the world tree and
+///   back (2BCCF) before the links. None where the original faults or the
+///   error box ends the game.
 pub fn save_trees(m: &mut Machine, h: &mut impl SaveHooks) -> Option<()> {
     create(m, 0x22E, PATH, SAVETREE_DAT)?;
     let w = |m: &mut Machine, at: u32, n: u32| {
@@ -116,7 +111,7 @@ pub fn save_trees(m: &mut Machine, h: &mut impl SaveHooks) -> Option<()> {
     let at = m.r32(rec + 0x2B);
     w(m, at, n);
     m.w32(SCRATCH, 0);
-    h.before_trees(m, m.r32(0x19_5A00));
+    crate::quest::swizzle_all(m, &mut |m, msg| h.error(m, msg), m.r32(QUESTS), true)?;
     save_tree(m, h, m.r32(m.r32(WORLD_ROOT) + 0x3F))?;
     m.w32(SCRATCH, 0);
     w(m, SCRATCH, 4);
@@ -132,8 +127,8 @@ pub fn save_trees(m: &mut Machine, h: &mut impl SaveHooks) -> Option<()> {
     }
     m.w32(SCRATCH, 0);
     w(m, SCRATCH, 4);
-    h.after_trees(m, m.r32(0x19_5A00));
-    h.save_links(m, m.r32(HANDLE));
+    crate::quest::swizzle_all(m, &mut |m, msg| h.error(m, msg), m.r32(QUESTS), false)?;
+    crate::links::save(m, m.r32(HANDLE));
     close(m, m.r32(HANDLE));
     Some(())
 }
@@ -209,8 +204,8 @@ fn make_ids(m: &mut Machine, c: u32) {
 
 /// 79E6E: is the object saved whole (with its subtree) rather than looked
 /// into? Linked ones, those flagged +26h, and the kinds that carry state.
-pub fn saved_whole(m: &mut Machine, h: &mut impl SaveHooks, o: u32) -> u32 {
-    if m.r8(o + 0x26) != 0 || h.linked(m, o) != 0 {
+pub fn saved_whole(m: &mut Machine, o: u32) -> u32 {
+    if m.r8(o + 0x26) != 0 || crate::links::linked(m, o) != 0 {
         return 1;
     }
     match m.r8(o) {
@@ -228,7 +223,7 @@ pub fn saved_whole(m: &mut Machine, h: &mut impl SaveHooks, o: u32) -> u32 {
 pub fn save_tree(m: &mut Machine, h: &mut impl SaveHooks, p: u32) -> Option<()> {
     let mut o = p;
     while o != 0 {
-        if saved_whole(m, h, o) == 0 {
+        if saved_whole(m, o) == 0 {
             save_tree(m, h, m.r32(o + 0x3F))?;
         } else {
             save_subtree(m, h, o)?;
@@ -395,8 +390,6 @@ pub trait TreeLoadHooks: crate::factiontxt::FactionLoadHooks {
     fn load_area(&mut self, m: &mut Machine, region: u32, outdoors: u32, location: u32);
     /// C2FF5 (XnGine): set the camera from C23C4.. (when there is no area).
     fn reset_camera(&mut self, m: &mut Machine);
-    /// 64467 (links.c): read the links from the open file.
-    fn load_links(&mut self, m: &mut Machine, fd: u32);
 }
 
 /// 7A983's frame locals, given addresses in the port's scratch.
@@ -538,7 +531,7 @@ fn load_trees_inner(m: &mut Machine, h: &mut impl TreeLoadHooks, dir: u32) -> Op
     read(m, at, m.r32(AREA_BYTES));
     read_tree(m, h, m.r32(WORLD_ROOT))?;
     read_tree(m, h, m.r32(QUEST_ROOT))?;
-    h.load_links(m, m.r32(HANDLE));
+    crate::links::load(m, m.r32(HANDLE));
     close(m, m.r32(HANDLE));
     Some(())
 }
@@ -1053,7 +1046,8 @@ pub fn load_game<H: TreeLoadHooks + QcomHooks>(m: &mut Machine, h: &mut H, slot:
     h.call(m, 0x7_2AA0, &[]);
     h.call(m, 0x4_F3F6, &[]);
     check_main_quest(m);
-    h.call(m, 0x2_BCCF, &[m.r32(QUESTS)]);
+    let mut boxed = |m: &mut Machine, msg| crate::factiontxt::FactionLoadHooks::error(h, m, msg);
+    crate::quest::swizzle_all(m, &mut boxed, m.r32(QUESTS), false)?;
     crate::quests::relink(m, h)?;
     if m.r8(OUTDOORS) == 3 {
         h.call(m, 0x2_8F56, &[]);

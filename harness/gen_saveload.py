@@ -11,10 +11,16 @@ object), over the saved world ('over'), or with SAVETREE.DAT gone
 ('gone'). Some saves carry a bad version (the load's error box) or a
 region missing from the map save archive (the save's).
 
-Stubbed (recorded): 6A654 G, 641CD L (0), 2BC80 B, 2BCCF A, 64337 K,
-12B136 I (sets [12AC00] on every third call), 86D37 M, 20057 P, 876AD R,
-C2FF5 C, 64467 N, 78C79 O, 72AA0 W, 4F3F6 S, 28F56 U, 12A2D0 V, 12A274 T,
-698AF D, 69D36 F, C010F X, 310E1 Q; 50069 E (ends the run: 'exit').
+The running quests' blocks are small and well formed (items, people,
+foes and a place naming quest-map objects, mostly of the quest's number)
+and a links table names world objects, some links in motion: the quest
+data swizzle (2BC80/2BCCF) and the links (641CD, 64337, 64467) run for
+real.
+
+Stubbed (recorded): 6A654 G, 12B136 I (sets [12AC00] on every third
+call), 86D37 M, 20057 P, 876AD R, C2FF5 C, 78C79 O, 72AA0 W, 4F3F6 S,
+28F56 U, 12A2D0 V, 12A274 T, 698AF D, 69D36 F, C010F X, 310E1 Q; 50069 E
+(ends the run: 'exit').
 
 The world is written as objects 'parent kind size pokes...' (parent: w,
 q or an earlier object's index; data filled from fill(seed*1000+i)) and
@@ -60,15 +66,13 @@ r = random.Random(int(sys.argv[3]) if len(sys.argv) > 3 else 1)
 log = []
 state = {'poll': 0}
 e.fatal_box('E', log)
-for addr, tag, regs in ((0x6a654, 'G', ('eax',)), (0x2bc80, 'B', ('eax',)), (0x2bccf, 'A', ('eax',)),
-                        (0x64337, 'K', ('eax',)), (0x86d37, 'M', ('eax',)), (0x20057, 'P', ('eax', 'edx')),
+for addr, tag, regs in ((0x6a654, 'G', ('eax',)), (0x86d37, 'M', ('eax',)), (0x20057, 'P', ('eax', 'edx')),
                         (0x876ad, 'R', ('eax', 'edx', 'ebx', 'ecx')), (0xc2ff5, 'C', ()),
-                        (0x64467, 'N', ('eax',)), (0x78c79, 'O', ()), (0x72aa0, 'W', ()), (0x4f3f6, 'S', ()),
+                        (0x78c79, 'O', ()), (0x72aa0, 'W', ()), (0x4f3f6, 'S', ()),
                         (0x28f56, 'U', ()), (0x12a2d0, 'V', ('eax', 'edx', 'ebx', 'ecx')),
                         (0x12a274, 'T', ('eax', 'edx')), (0x698af, 'D', ('eax',)), (0x69d36, 'F', ()),
                         (0xc010f, 'X', ('eax',)), (0x310e1, 'Q', ('eax', 'edx'))):
     e.record(addr, tag, log, regs=regs)
-e.record(0x641cd, 'L', log, regs=('eax',), ret=lambda: 0)
 
 
 def poll(m):
@@ -129,8 +133,10 @@ def build(seed):
     glob += ['d195aa0=@%d' % p, 'd195be0=@%d+47' % p, 'd195bec=@%d+277' % p]
     q10 = new(p, 0x10, 0x20, 'b26=0', 'w15=0', 'd33=0')
     glob.append('d195a00=@%d' % q10)
+    qns = []
     for _ in range(r.randrange(4)):
-        qn = new(q10, 0xe, 0x40, 'b26=%x' % r.choice([0, 1, 2, 3, 0x81]), 'w15=0', 'd33=0')
+        qn = new(q10, 0xe, 0x100, 'b26=%x' % r.choice([0, 1, 2, 3, 0x81]), 'w15=0', 'd33=0')
+        qns.append(qn)
         if r.random() < 0.4:
             objs[qn].append('s4d=S0000021')
     s17 = new(p, 0x17, 0x20, 'b26=0', 'w15=0', 'd33=0')
@@ -202,6 +208,46 @@ def build(seed):
     if quests and r.random() < 0.3:
         # the world's id kind, no such object: 310E1
         objs[r.choice(quests)].append('d1f=%x' % (WORLD_KIND | 0xfff0))
+    # the running quests' blocks (+47h): number 1; items at 40h (13h
+    # bytes, object +0B), people at 70h (18h, +10, +03 not 0Ah), foes at
+    # A0h (0Eh, +0A), a place at B0h (14h, +0C), no clocks or actions;
+    # their objects quest-map ones, mostly of quest 1 (+26h)
+    for qn in qns:
+        b = lambda off: 0x47 + off
+        ni, np_, nf, npl = (r.randrange(3), r.randrange(3), r.randrange(2), r.randrange(2)) if quests else (0,) * 4
+        pk = ['w%x=1' % b(0), 'w%x=%x' % (b(0x10), ni), 'w%x=%x' % (b(0x16), npl), 'w%x=%x' % (b(0x18), np_),
+              'w%x=0' % b(0x1c), 'w%x=%x' % (b(0x1e), nf), 'w%x=0' % b(0x20), 'w%x=40' % b(0x24),
+              'w%x=b0' % b(0x2a), 'w%x=70' % b(0x2c), 'w%x=c8' % b(0x30), 'w%x=a0' % b(0x32),
+              'w%x=c8' % b(0x34), 'd%x=0' % b(0x38)]
+
+        def ref(at):
+            if r.random() < 0.15:
+                pk.append('d%x=0' % b(at))
+                return
+            j = r.choice(quests)
+            pk.append('d%x=@%d' % (b(at), j))
+            if r.random() < 0.9:
+                objs[j].append('b26=1')
+        for i in range(ni):
+            ref(0x40 + 0x13 * i + 0xb)
+        for i in range(np_):
+            pk.append('b%x=0' % b(0x70 + 0x18 * i + 3))
+            ref(0x70 + 0x18 * i + 0x10)
+        for i in range(nf):
+            ref(0xa0 + 0xa)
+        for i in range(npl):
+            ref(0xb0 + 0xc)
+        objs[qn] += pk
+    # the links: objects of the world, some in motion
+    nl = r.choice([0, 0, 1, 3, 5])
+    for j in range(nl):
+        rec_ = 0x199d78 + 0x27 * j
+        glob.append('d%x=%s' % (rec_ + 0x23, r.choice(['0'] + ['@%d' % w for w in world])))
+        glob.append('b%x=%x' % (rec_ + 3, r.choice([0x6c, 0x64, 0])))
+    na = r.randrange(min(nl, 3) + 1) if nl else 0
+    for j in range(na):
+        glob.append('d%x=%x' % (0x1a3978 + 4 * j, 0x199d78 + 0x27 * r.randrange(nl)))
+    glob += ['d1a3a78=%x' % nl, 'd1a3a7c=%x' % na]
     return objs, glob, cnt, rec
 
 
