@@ -28,10 +28,11 @@ GLOBALS = [(0x190cf2, 1), (0x19626d, 2), (0x195f28, 2), (0x1962ab, 1), (0x188a40
 e = emu.Emu(sys.argv[1])
 calls = []
 for addr, tag, regs in ((0x60430, 'M', ('eax', 'edx')), (0x6077f, 'A', ('eax', 'edx')),
-                        (0x5f75b, 'B', ('eax', 'edx')), (0x50069, 'E', ('eax',)),
+                        (0x5f75b, 'B', ('eax', 'edx')),
                         (0x3ec2a, 'N', ('eax', 'edx')), (0x90426, 'S', ('eax',)),
                         (0x7d3ca, 'L', ('eax',)), (0x69938, 'D', ('eax', 'edx', 'ebx'))):
     e.record(addr, tag, calls, regs=regs)
+e.fatal_box('E', calls)
 r = random.Random(int(sys.argv[2]) if len(sys.argv) > 2 else 1)
 count = int(sys.argv[3]) if len(sys.argv) > 3 else 4000
 nrec = 0

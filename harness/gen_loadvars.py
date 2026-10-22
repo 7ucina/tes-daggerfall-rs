@@ -26,7 +26,7 @@ FACTEXT = b'#1\r\n\t#2\r\n\t\t#3\r\n#4\r\n'
 snap = dos.Snapshot(e, d)
 r = random.Random(int(sys.argv[3]) if len(sys.argv) > 3 else 1)
 calls = []
-e.record(0x50069, 'E', calls, regs=('eax',))
+e.fatal_box('E', calls)
 # with the save missing, 1CA8C's count read fails and the original goes on
 # with stale stack (the port gives None): stubbed then, real otherwise
 state = {'missing': 0}
