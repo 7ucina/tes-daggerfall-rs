@@ -87,9 +87,6 @@ impl CurseHooks for Rec {
     fn equipment_on(&mut self, _: &mut Machine) {
         self.0.push("O".into());
     }
-    fn give_item(&mut self, _: &mut Machine, item: u32) {
-        self.0.push(format!("I {item:x}"));
-    }
 }
 
 /// The wear cases' hooks: only the item breaking is reached.
