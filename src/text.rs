@@ -49,8 +49,8 @@ const ABORT: u32 = 0x19_9738;
 
 pub trait TextHooks {
     /// 2CE9E: the text of quest symbol `name` (hash), kind `kind`, second
-    /// name `other` (0 if none).
-    fn quest_symbol(&mut self, m: &mut Machine, name: u32, kind: u32, other: u32) -> u32;
+    /// name `other` (0 if none); None where the original faults.
+    fn quest_symbol(&mut self, m: &mut Machine, name: u32, kind: u32, other: u32) -> Option<u32>;
     /// 342E3: the person keeping building record `building` (0: nobody).
     fn building_npc(&mut self, m: &mut Machine, building: u32) -> u32;
 }
@@ -88,7 +88,7 @@ fn str_eq(m: &Machine, a: u32, b: u32) -> Option<bool> {
 }
 
 /// A0DD9 itoa (base 10, signed) into `buf`; returns buf.
-fn itoa(m: &mut Machine, v: i32, buf: u32) -> u32 {
+pub(crate) fn itoa(m: &mut Machine, v: i32, buf: u32) -> u32 {
     let s = v.to_string();
     for (i, b) in s.bytes().chain([0]).enumerate() {
         m.w8(buf + i as u32, b);
@@ -569,9 +569,9 @@ pub fn expand(m: &mut Machine, h: &mut impl TextHooks, src: u32, dst: u32) -> Op
                     p += 1;
                 }
                 let b = hash_of(&buf);
-                h.quest_symbol(m, a, kind as u32, b)
+                h.quest_symbol(m, a, kind as u32, b)?
             } else {
-                h.quest_symbol(m, hash_of(&buf), kind as u32, 0)
+                h.quest_symbol(m, hash_of(&buf), kind as u32, 0)?
             };
             let mut t = text;
             loop {
