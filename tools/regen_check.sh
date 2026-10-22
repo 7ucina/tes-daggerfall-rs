@@ -7,7 +7,7 @@ X=re/game/FALL.EXE
 G=re/game
 P=.venv/bin/python
 OUT=$(mktemp -d "${1:-${TMPDIR:-/tmp}}/regen.XXXXXX") || exit 1
-GENS="image random monhit heap:$G:1:1500 boot:$G tohit enchant blow career progress fileio:$G:1:1500 printf:$G:1:3000 itemmakr cstring:$G:1:2000 spell:1:8000 lands:1:5000 calendar disease:$G:1:3000 archive:$G:1:300 disktables:$G bank itemgen:1:6000 faction:1:8000 object:$G:1:200 potion:1:4000 names:$G:1:4000 travel:$G:1 guild:$G:1:6000:200 trade:$G:1:6000:200"
+GENS="image random monhit heap:$G:1:1500 boot:$G tohit enchant blow career progress fileio:$G:1:1500 printf:$G:1:3000 itemmakr cstring:$G:1:2000 spell:1:8000 lands:1:5000 calendar disease:$G:1:3000 archive:$G:1:300 disktables:$G bank itemgen:1:6000 faction:1:8000 object:$G:1:200 potion:1:4000 names:$G:1:4000 travel:$G:1 guild:$G:1:6000:200 trade:$G:1:6000:200 crime:1:6000"
 # one generator per core at a time (JOBS, default: all cores)
 JOBS=${JOBS:-$(nproc)}
 run_one() {
