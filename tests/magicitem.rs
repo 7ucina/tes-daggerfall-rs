@@ -1,0 +1,122 @@
+//! Magic items, artifacts and books against the original
+//! (harness/gen_magicitem.py).
+use daggerfall::exe::Image;
+use daggerfall::machine::Machine;
+use daggerfall::magicitem::{RealItems, artifact, book, magic_item};
+use daggerfall::random::SEED;
+mod common;
+use common::hex;
+
+const PLAYER: u32 = 0x30_2000;
+const DUNGEON: u32 = 0x30_3000;
+const ITEM: u32 = 0x30_4000;
+const SBOOK: u32 = 0x30_8000;
+const RBUF: u32 = 0x30_C000;
+const NAME: u32 = 0x30_E000;
+const DIRS_AREA: u32 = 0x30_F000;
+const FILES_AREA: u32 = 0x30_F800;
+const DGROUP: (usize, usize) = (0x17_0000, 0x4_6000);
+const GLOBALS: [(usize, usize); 7] =
+    [(0x19_0CF2, 1), (0x19_626D, 2), (0x19_5F28, 2), (0x19_62AB, 1), (0x18_8A40, 0x90), (0x19_03A4, 0x40), (0x1A_41F4, 0x60)];
+
+/// The spell-cost hook, answering from the recorded calls.
+struct Rec {
+    calls: Vec<String>,
+    answers: Vec<u32>,
+}
+
+impl daggerfall::item::ItemHooks for Rec {
+    fn spell_cost(&mut self, _: &mut Machine, spell: u32, caster: u32) -> u32 {
+        let v = if self.answers.is_empty() { 0 } else { self.answers.remove(0) };
+        self.calls.push(format!("S {spell:x} {caster:x} {v:x}"));
+        v
+    }
+}
+
+fn put(m: &mut Machine, at: u32, b: &[u8]) {
+    m.mem[at as usize..at as usize + b.len()].copy_from_slice(b);
+}
+
+fn session(img: &Image) -> (Machine, Vec<u8>) {
+    let mut m = daggerfall::boot::boot(img, &["Z.CFG"], &["PATH=C:\\"]).unwrap().m;
+    put(&mut m, 0x19_17E4, b"c:\\dagger\\arena2\\\0");
+    put(&mut m, 0x19_1834, b"d:\\dagger\\arena2\\\0");
+    m.w32(0x1A_49FC, DIRS_AREA);
+    m.w32(0x1A_49F8, DIRS_AREA);
+    m.w32(0x1A_49F4, FILES_AREA);
+    m.w32(0x1A_4A00, FILES_AREA);
+    m.w32(0x1A_4A08, 0);
+    put(&mut m, NAME, b"dummy\0");
+    daggerfall::disk::add_dir(&mut m, NAME);
+    let snap = m.mem[DGROUP.0..DGROUP.0 + DGROUP.1].to_vec();
+    (m, snap)
+}
+
+#[test]
+fn matches_original() {
+    let Some(img) = common::image() else { return };
+    let (mut m, mut snap) = session(&img);
+    let mut cases = 0;
+    for line in include_str!("vectors/magicitem.txt").lines() {
+        let p: Vec<&str> = line.split(" | ").collect();
+        let a: Vec<&str> = p[0].split(' ').collect();
+        let n: u64 = a[0].parse().unwrap();
+        m.mem[DGROUP.0..DGROUP.0 + DGROUP.1].copy_from_slice(&snap);
+        put(&mut m, PLAYER, &common::fill(n * 5, 0x200));
+        put(&mut m, DUNGEON, &common::fill(n * 5 + 1, 0x40));
+        put(&mut m, ITEM, &common::fill(n * 5 + 2, 0x80));
+        put(&mut m, SBOOK, &common::fill(n * 5 + 3, 0x4000));
+        put(&mut m, RBUF, &[0; 0x100]);
+        // the table's records start as fill() before their fields are set:
+        // the records' addresses come from the world entries at +20h
+        for w in p[1].split(' ') {
+            let f: Vec<&str> = w.split(':').collect();
+            let (at, width, v) = (hex(f[0]), f[1].parse::<u32>().unwrap(), hex(f[2]));
+            if (0x30_5000..0x30_8000).contains(&at) && (at - 0x30_5000) % 0x3E == 0x20 {
+                let i = ((at - 0x30_5000) / 0x3E) as u64;
+                put(&mut m, at - 0x20, &common::fill(n * 1000 + 50000 + i, 0x3E));
+            }
+            match width {
+                1 => m.w8(at, v as u8),
+                2 => m.w16(at, v as u16),
+                _ => m.w32(at, v),
+            }
+        }
+        m.w32(SEED, hex(a[3]));
+        m.w32(0x1A_D404, 0);
+        let answers: Vec<u32> = p[3]
+            .split(" ; ")
+            .filter(|c| c.starts_with("S "))
+            .map(|c| hex(c.rsplit(' ').next().unwrap()))
+            .collect();
+        let mut h = RealItems(Rec { calls: Vec::new(), answers });
+        let which = hex(a[2]);
+        let res = match a[1] {
+            "magic" => magic_item(&mut m, &mut h, ITEM, which),
+            "artifact" => artifact(&mut m, &mut h, ITEM, which),
+            _ => book(&mut m, ITEM, which),
+        };
+        if p[2] == "fault" {
+            assert_eq!(res, None, "{line:.200}");
+            let s = session(&img);
+            m = s.0;
+            snap = s.1;
+        } else {
+            assert_eq!(res, Some(()), "{line:.200}");
+            let calls = if h.0.calls.is_empty() { "-".to_string() } else { h.0.calls.join(" ; ") };
+            assert_eq!(calls, p[3], "calls: {line:.200}");
+            let g: Vec<u8> = GLOBALS.iter().flat_map(|&(at, k)| m.mem[at..at + k].to_vec()).collect();
+            let got = format!(
+                "{:08x} {:08x} {:08x} {:x} {:x}",
+                common::fnv(&m.mem[ITEM as usize..ITEM as usize + 0x80]),
+                common::fnv(&g),
+                common::fnv(&m.mem[RBUF as usize..RBUF as usize + 0x100]),
+                m.r32(SEED),
+                m.r32(0x1A_D404)
+            );
+            assert_eq!(got, p[4], "{line:.200}");
+        }
+        cases += 1;
+    }
+    assert_eq!(cases, 3000);
+}
