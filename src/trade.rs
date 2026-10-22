@@ -46,10 +46,6 @@ pub trait TradeHooks {
     fn remark(&mut self, m: &mut Machine, n: u32);
     /// 3F09F: message `n`.
     fn message(&mut self, m: &mut Machine, n: u32, k: u32);
-    /// 7F2A8: can the player pay `gold`?
-    fn can_pay(&mut self, m: &mut Machine, gold: u32) -> u32;
-    /// 7F1E3: take `gold` from the player.
-    fn pay(&mut self, m: &mut Machine, gold: u32);
 }
 
 fn quality(m: &Machine) -> i32 {
@@ -196,11 +192,11 @@ pub fn buy_spell(m: &mut Machine, h: &mut impl TradeHooks) -> Option<()> {
     if price < 0 {
         return Some(());
     }
-    if h.can_pay(m, price as u32) == 0 {
+    if crate::money::can_afford(m, price as u32) == 0 {
         h.message(m, 0x1C6, 1);
         return Some(());
     }
-    h.pay(m, price as u32);
+    crate::money::take_gold(m, price as u32)?;
     let book = object::find_item(m, m.r32(m.r32(PLAYER_OBJECT).wrapping_add(0x3F)), 0x1B, 0);
     let spell = object::create_child(m, book, 0, 0x59)?;
     m.w8(spell, 9);

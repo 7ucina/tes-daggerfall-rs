@@ -26,6 +26,7 @@
 use crate::character::add_skill_uses;
 use crate::cstring::memcpy_at;
 use crate::machine::Machine;
+use crate::money;
 use crate::random::{rand, range};
 
 pub const PLAYER: u32 = 0x19_5BE0;
@@ -54,8 +55,6 @@ pub trait CrimeHooks {
     fn sound(&mut self, m: &mut Machine, s: u32);
     /// 876AD (region, 1, the world's word +1B, 0) indoors-to-court.
     fn leave_building(&mut self, m: &mut Machine, region: u32, a: u32, b: u32, c: u32);
-    /// 7F349: gold the player has (carried and in the bank).
-    fn gold(&mut self, m: &mut Machine) -> u32;
     /// 6CB53: load a picture; returns its buffer.
     fn load_image(&mut self, m: &mut Machine, name: u32, b: u32) -> u32;
     /// CDD81: present the screen.
@@ -70,12 +69,6 @@ pub trait CrimeHooks {
     fn after_walk(&mut self, m: &mut Machine);
     /// 7D62B: a question box (7 arguments, 3 of them on the stack).
     fn ask(&mut self, m: &mut Machine, args: [u32; 7]);
-    /// 7F2A8 / 7F558 / 7F1E3 / 7F638: can afford, wealth, take gold,
-    /// the debt that becomes days.
-    fn can_afford(&mut self, m: &mut Machine, gold: u32) -> u32;
-    fn wealth(&mut self, m: &mut Machine) -> u32;
-    fn take_gold(&mut self, m: &mut Machine, gold: u32);
-    fn owe(&mut self, m: &mut Machine, days: u32, rest: u32);
     /// 9A744: put the player out of the court (where = 4, 8, 0Ch).
     fn put_out(&mut self, m: &mut Machine, world: u32, where_: u32);
     /// 217E7: serve `days` in prison (draws on the VGA page at A0000h,
@@ -260,9 +253,9 @@ pub fn open_case(m: &mut Machine, h: &mut impl CrimeHooks, crime: u32) -> u32 {
                 m.w16(DAYS, m.r16(DAYS).wrapping_add(3));
             }
         }
-        let gold = h.gold(m) as i32;
+        let gold = money::wealth(m) as i32;
         if gold < fine {
-            let gold = h.gold(m) as i32;
+            let gold = money::wealth(m) as i32;
             let over = fine.wrapping_sub(gold);
             let days = (m.r16(DAYS) as i16 as i32).wrapping_add(over / 0x28);
             m.w16(DAYS, days as u16);
@@ -306,15 +299,15 @@ pub fn open_case(m: &mut Machine, h: &mut impl CrimeHooks, crime: u32) -> u32 {
 }
 
 /// 2118B: one step of the court.
-pub fn court_step(m: &mut Machine, h: &mut impl CrimeHooks) {
+pub fn court_step(m: &mut Machine, h: &mut impl CrimeHooks) -> Option<()> {
     if open_case(m, h, 0) == 0 {
-        return;
+        return Some(());
     }
     let screen = m.r32(SCREEN);
     let img = m.r32(IMAGE);
     memcpy_at(m, screen, img, 64000, FILE, 0xAC, 4);
     if m.r8(MODE) == 8 {
-        return;
+        return Some(());
     }
     m.w8(0x19_40D5, m.r8(0x19_40D5) | 0x40);
     m.w16(0x19_5F34, 0xC2);
@@ -330,8 +323,8 @@ pub fn court_step(m: &mut Machine, h: &mut impl CrimeHooks) {
                     m.w32(FINE, ((m.r32(FINE) as i32) >> 1) as u32);
                     m.w16(DAYS, ((m.r16(DAYS) as i16) >> 1) as u16);
                     let fine = m.r32(FINE);
-                    if h.can_afford(m, fine) != 0 {
-                        h.take_gold(m, fine);
+                    if money::can_afford(m, fine) != 0 {
+                        money::take_gold(m, fine)?;
                         convict(m, h);
                         if m.r16(DAYS) != 0 {
                             m.w8(STEP, 3);
@@ -340,12 +333,15 @@ pub fn court_step(m: &mut Machine, h: &mut impl CrimeHooks) {
                             end_court(m, h);
                         }
                     } else {
-                        let w = h.wealth(m);
+                        let w = money::wealth(m);
                         let debt = (w.wrapping_sub(m.r32(FINE)) as i32).wrapping_neg();
                         let q = (debt / 0x28).wrapping_add(1);
                         m.w16(0x19_0DCA, q as u16);
                         m.w16(DAYS, m.r16(DAYS).wrapping_add(q as u16));
-                        h.owe(m, q as u32, (debt % 0x28) as u32);
+                        // 7F638 with (days, debt % 40) in its registers,
+                        // which it ignores: the player loses all gold and
+                        // every letter of credit
+                        money::lose_all(m)?;
                         convict(m, h);
                         h.message(m, 0x1F74, 1);
                         m.w8(STEP, 2);
@@ -420,4 +416,5 @@ pub fn court_step(m: &mut Machine, h: &mut impl CrimeHooks) {
         100 => end_court(m, h),
         _ => {}
     }
+    Some(())
 }

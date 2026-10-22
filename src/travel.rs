@@ -65,8 +65,6 @@ pub trait TravelHooks {
     fn find_item(&mut self, m: &mut Machine, kind: u32) -> u32;
     /// 70308: the player's membership `kind` (its block), or 0.
     fn membership(&mut self, m: &mut Machine, kind: u32) -> u32;
-    /// 7F2A8: can the player pay `gold`?
-    fn can_afford(&mut self, m: &mut Machine, gold: u32) -> u32;
 }
 
 /// Signed division by 2^k, truncating (the original's sar/shl/sbb/sar).
@@ -263,7 +261,7 @@ pub fn plan_journey(m: &mut Machine, h: &mut impl TravelHooks) {
     }
     if opts(m) & 8 != 0 && m.r32(m.r32(PLAYER) + 0x78) == 0 {
         let fare = journey_fare(m, h);
-        if h.can_afford(m, fare) == 0 {
+        if crate::money::can_afford(m, fare) == 0 {
             m.w8(OPTIONS, m.r8(OPTIONS) ^ 0xC);
         }
     }

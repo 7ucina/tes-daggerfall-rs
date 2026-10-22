@@ -3,8 +3,8 @@
 vitals 21775, a persona's coin flips 20BBB (tests/crime.rs).
 
 Every callee outside the court is stubbed and recorded, with scripted
-answers (gold, the court picture's buffer, special items, affordability,
-wealth, the region's faction); the checked memcpy, the dice and the skill
+answers (the court picture's buffer, special items, the region's
+faction; gold carried is set and the money routines run for real); the checked memcpy, the dice and the skill
 uses 3D01C run for real.
 
 Line: kind case seed arg | sets (ADDR:SIZE:VALUE, hex) | answers |
@@ -33,30 +33,31 @@ def ans(key):
     return lambda: answers[key].pop(0)
 
 
-def rec(addr, tag, regs, key=None, pop=0):
-    e.record(addr, tag, calls, regs=regs, ret=ans(key) if key else None, pop=pop)
+def rec(addr, tag, regs, key=None, pop=0, unless=None):
+    e.record(addr, tag, calls, regs=regs, ret=ans(key) if key else None, pop=pop, unless=unless)
+
+
+def in_money(ret):
+    """Called from support.c's money routines (ported and run for real):
+    the object walk, flush and delete they use run for real too."""
+    return 0x7f1e3 <= ret < 0x7f680
 
 
 rec(0x6974e, 'snd', ('eax',))
 rec(0x876ad, 'leave', ('eax', 'edx', 'ebx', 'ecx'))
-rec(0x7f349, 'gold', (), 'gold')
 rec(0x6cb53, 'img', ('eax', 'edx'), 'img')
 rec(0xcdd81, 'show', ('eax',))
 rec(0x702a0, 'item', ('eax',), 'item')
 rec(0x3f09f, 'msg', ('eax', 'edx'))
-rec(0x8e3f7, 'walk', ('eax', 'edx'))
-rec(0x7d723, 'after', ())
-rec(0x7f2a8, 'afford', ('eax',), 'afford')
-rec(0x7f558, 'wealth', (), 'wealth')
-rec(0x7f1e3, 'take', ('eax',))
-rec(0x7f638, 'owe', ('eax', 'edx'))
+rec(0x8e3f7, 'walk', ('eax', 'edx'), unless=in_money)
+rec(0x7d723, 'after', (), unless=in_money)
 rec(0x9a744, 'out', ('eax', 'edx'))
 rec(0x217e7, 'serve', ('eax',))
 rec(0x191da, 'faction', ('eax', 'edx'), 'faction')
 rec(0x1b470, 'event', ('eax', 'edx'))
 rec(0x4ab2f, 'time', ('eax',))
 rec(0xa0024, 'free', ('eax', 'edx', 'ebx'))
-rec(0x8da91, 'del', ('eax',))
+rec(0x8da91, 'del', ('eax',), unless=in_money)
 
 
 def ask(m):
@@ -103,7 +104,9 @@ for n in range(int(sys.argv[3]) if len(sys.argv) > 3 else 6000):
     put(0x19626f, 1, r.choice([0, 0, 0, 0x15]))
     put(0x143550, 4, SCR)
     put(0x195be8, 4, r.choice([IMG, IMG, 0, 0x97979797]) if kind != 'step' else IMG)
-    put(0x195aa0, 4, r.choice([P, 0x305000]))
+    who = r.choice([P, 0x305000])
+    put(0x195aa0, 4, who)
+    put(who + 0x3f, 4, 0)  # the player carries no letters of credit here
     put(0x19627e, 1, r.randrange(0, 12))
     put(ITEM, 1, r.randrange(0, 0x20))
     cnt = r.choice([0, 0, 1, 3, 5])
@@ -125,12 +128,11 @@ for n in range(int(sys.argv[3]) if len(sys.argv) > 3 else 6000):
     if kind in ('convict', 'end'):
         put(0x196b08, 4, r.choice([0, 1, 5, 20, -10, r.randrange(-50, 50)]))
     gold = r.choice([0, 10, 100, 1000, 100000, r.getrandbits(20)])
+    put(P + 0x85, 4, gold)  # gold carried: the money routines run for real
     answers.clear()
-    answers.update(gold=[gold, gold], img=[IMG], item=[r.choice([0, ITEM]), r.choice([0, ITEM])],
-                   afford=[r.choice([0, 1])], wealth=[r.choice([0, 50, 500, r.getrandbits(16)])],
+    answers.update(img=[IMG], item=[r.choice([0, ITEM]), r.choice([0, ITEM])],
                    faction=[r.choice([0, 0x123456])])
-    anstxt = '%x %x %x %x %x %x' % (gold, answers['item'][0], answers['item'][1], answers['afford'][0],
-                                    answers['wealth'][0], answers['faction'][0])
+    anstxt = '%x %x %x %x' % (gold, answers['item'][0], answers['item'][1], answers['faction'][0])
     seed = r.getrandbits(32)
     if kind == 'step' and r.random() < 0.1:
         # the persuasion roll's cap: step 8 with a chance above 95 and a

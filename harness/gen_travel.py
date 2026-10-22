@@ -44,7 +44,7 @@ def term(m):
 e.stub(0x20057, term)
 e.record(0x2001f, 'H', calls, regs=())
 e.record(0x4ab2f, 'T', calls, regs=('eax',))
-for addr, tag in ((0x702a0, 'I'), (0x70308, 'M'), (0x7f2a8, 'A')):
+for addr, tag in ((0x702a0, 'I'), (0x70308, 'M')):  # 7F2A8 can afford runs for real
     e.record(addr, tag, calls, regs=('eax',), ret=lambda t=tag: answers[t].pop(0) if answers[t] else 0)
 
 
@@ -104,11 +104,10 @@ def common(n):
     e.write(ITEM, bytes([r.choice([0, 10, 50, 95, 100, 200])]))
     answers['I'] = [r.choice([0, 0, ITEM])]
     answers['M'] = [r.choice([0, 0, 1]), r.choice([0, 1])]
-    answers['A'] = [r.choice([0, 1])]
     return ('%x %x %x %x %x %x %x %x %x %x %x %x %x %x %x' % (
         opts, e.u32(PLY + 0x78), e.u8(0x196285), e.u32(0x1aa69c), e.u32(0x1aa674), e.u32(0x1aa680),
         e.u8(0x190ce8), e.u16(0x12ac04), e.u16(0x12ac06), e.u8(0x1aa6a6), e.u32(0x1aa698), e.u8(ITEM),
-        answers['I'][0], answers['M'][0], answers['M'][1]) + ' %x %s' % (answers['A'][0], inv))
+        answers['I'][0], answers['M'][0], answers['M'][1]) + ' %s' % inv)
 
 
 def coord():
