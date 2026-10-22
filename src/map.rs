@@ -223,3 +223,188 @@ impl<H: crate::travel::TravelHooks> crate::travel::TravelHooks for RealTerrain<H
         self.0.membership(m, kind)
     }
 }
+
+// --- maploads.c: the region's location table ---------------------------
+//
+// MAPS.BSA (open at [196AAC]) holds per region a location table (record
+// named by the format at 1704E4), 11h bytes a location:
+//   +0   dword  id in the low 20 bits (the table is sorted by it)
+//   +4   dword  x in the low 25 bits; bits 25..29 the location kind
+//   +7   byte   bit 40h known, 80h hidden (also the top of +4)
+//   +8   dword  z in the low 24 bits; bits 24..27 width, 28..31 height,
+//               in units of 1000h
+//   +0Ch byte   the dungeon kind, or FFh
+// Their discovery bits are kept per region in the save archive at 1A5B88
+// (one byte a location, record named by the format at 1704D7).
+
+/// The location table, its length (records), the region it is for.
+pub const LOCATIONS: u32 = 0x19_6A9C;
+pub const LOCATION_COUNT: u32 = 0x19_6A28;
+pub const LOADED_REGION: u32 = 0x19_6ABA;
+/// MAPS.BSA's handle; the archive of saved discovery bits (its name).
+pub const MAPS_BSA: u32 = 0x19_6AAC;
+const SAVED_MAPS: u32 = 0x1A_5B88;
+/// Locations per kind (14 dwords; kinds past 13 count on into what
+/// follows) and per dungeon kind (19 dwords, likewise), and how many
+/// locations have a dungeon kind.
+pub const KIND_COUNTS: u32 = 0x19_6734;
+pub const DUNGEON_COUNTS: u32 = 0x19_6A30;
+pub const DUNGEON_TOTAL: u32 = 0x19_6A84;
+/// The location the player is at (a record, or 0).
+pub const CURRENT_LOCATION: u32 = 0x19_6A80;
+/// The region's location names, loaded into the buffer at [147954].
+pub const NAMES: u32 = 0x19_6A7C;
+const NAMES_BUFFER: u32 = 0x14_7954;
+/// The game's scratch name buffer and the general work buffer [195C44].
+const NAME_BUF: u32 = 0x19_03A4;
+const WORK: u32 = 0x19_5C44;
+const MAPLOADS_C: u32 = 0x17_04CC;
+const FMT_SAVED: u32 = 0x17_04D7;
+const FMT_TABLE: u32 = 0x17_04E4;
+const FMT_NAMES: u32 = 0x17_04F2;
+
+/// Routines outside maploads.c that loading a region reaches.
+pub trait MapHooks: ArchiveHooks {
+    /// 1DC12: save the region's discovery bits (through the unported
+    /// record write-back 1335E).
+    fn save_bits(&mut self, m: &mut Machine, region: u32);
+    /// C2D81 (XnGine): the location id at a world position.
+    fn location_id(&mut self, m: &mut Machine, x: u32, z: u32) -> u32;
+}
+
+/// 8649F: the location record with id `id` (binary search), or 0.
+pub fn find_location(m: &Machine, id: u32) -> u32 {
+    let table = m.r32(LOCATIONS);
+    let rec = |i: i32| table.wrapping_add((i as u32).wrapping_mul(0x11));
+    let (mut lo, mut hi) = (0i32, m.r32(LOCATION_COUNT) as i32);
+    while hi > lo {
+        let mid = hi.wrapping_add(lo) >> 1;
+        let key = m.r32(rec(mid)) & 0xF_FFFF;
+        if key == id {
+            return rec(mid);
+        }
+        if key > id {
+            hi = mid - 1;
+        } else {
+            lo = mid + 1;
+        }
+    }
+    if m.r32(rec(lo)) & 0xF_FFFF == id { rec(lo) } else { 0 }
+}
+
+/// 86560: is (x, z) inside the current location's rectangle (and the
+/// location not hidden)? The location must be set: the original reads
+/// low memory otherwise.
+pub fn in_location(m: &Machine, x: u32, z: u32) -> u32 {
+    let rec = m.r32(CURRENT_LOCATION);
+    let x0 = m.r32(rec.wrapping_add(4)) & 0x1FF_FFFF;
+    let w = m.r32(rec.wrapping_add(8));
+    if x0 > x || x0.wrapping_add(((w << 4) >> 28) << 12) <= x {
+        return 0;
+    }
+    let z0 = w & 0xFF_FFFF;
+    if z0 > z || z0.wrapping_add((w >> 28) << 12) <= z {
+        return 0;
+    }
+    (m.r8(rec.wrapping_add(7)) & 0x80 == 0) as u32
+}
+
+/// 1DAED: apply region `region`'s saved discovery bits (40h known, 80h
+/// hidden; only ever set) to its location table. None where the archive
+/// calls fault.
+pub fn apply_saved_bits(m: &mut Machine, h: &mut impl ArchiveHooks, region: u32) -> Option<()> {
+    let mut rec = m.r32(LOCATIONS);
+    let mut bits = m.r32(WORK);
+    let buf = crate::heap::alloc(m, 0x1000, MAPLOADS_C, 0x39);
+    disk::sprintf_at(m, MAPLOADS_C, 0x3B, buf, FMT_SAVED, &[region])?;
+    let a = crate::archive::open(m, SAVED_MAPS, 0, true)?;
+    let i = crate::archive::find(m, h, a, buf, 0xC)?;
+    crate::archive::load(m, a, i, bits);
+    crate::archive::close(m, a);
+    let mut n = 0i32;
+    while n < m.r32(LOCATION_COUNT) as i32 {
+        let b = m.r8(bits);
+        if b & 0x40 != 0 {
+            m.w8(rec + 7, m.r8(rec + 7) | 0x40);
+        }
+        if b & 0x80 != 0 {
+            m.w8(rec + 7, m.r8(rec + 7) | 0x80);
+        }
+        n += 1;
+        rec = rec.wrapping_add(0x11);
+        bits = bits.wrapping_add(1);
+    }
+    if buf != 0 && buf != FREED {
+        release(m, buf, MAPLOADS_C, 0x48);
+    }
+    Some(())
+}
+
+/// 1DD39 (and 1DF7F): load region `region`'s location table from
+/// MAPS.BSA (saving the old region's discovery bits first), count the
+/// locations per kind and per dungeon kind, apply the saved bits, and
+/// find the location the player stands in.
+pub fn load_region(m: &mut Machine, h: &mut impl MapHooks, region: u32) -> Option<()> {
+    if m.r32(LOCATIONS) != 0 {
+        let old = m.r16(LOADED_REGION) as u32;
+        h.save_bits(m, old);
+        let t = m.r32(LOCATIONS);
+        if t != 0 && t != FREED {
+            release(m, t, MAPLOADS_C, 0x7B);
+            m.w32(LOCATIONS, FREED);
+        }
+    }
+    m.w16(LOADED_REGION, region as u16);
+    disk::sprintf_at(m, MAPLOADS_C, 0x7F, NAME_BUF, FMT_TABLE, &[region])?;
+    let bsa = m.r32(MAPS_BSA);
+    let i = crate::archive::find(m, h, bsa, NAME_BUF, 0xD)?;
+    let size = crate::archive::size(m, bsa, i);
+    m.w32(LOCATION_COUNT, size / 0x11);
+    let table = crate::heap::alloc(m, size, MAPLOADS_C, 0x85);
+    m.w32(LOCATIONS, table);
+    crate::archive::load(m, bsa, i, table);
+    crate::cstring::memset_at(m, KIND_COUNTS, 0, 0x38, MAPLOADS_C, 0x89, 0x38);
+    crate::cstring::memset_at(m, DUNGEON_COUNTS, 0, 0x4C, MAPLOADS_C, 0x8A, 0x4C);
+    m.w32(DUNGEON_TOTAL, 0);
+    let mut rec = table;
+    let mut n = 0i32;
+    while n < m.r32(LOCATION_COUNT) as i32 {
+        let kind = (m.r32(rec + 4) << 2) >> 27;
+        let at = KIND_COUNTS + kind * 4;
+        m.w32(at, m.r32(at).wrapping_add(1));
+        let dk = m.r8(rec + 0xC) as u32;
+        if dk != 0xFF {
+            let at = DUNGEON_COUNTS + dk * 4;
+            m.w32(at, m.r32(at).wrapping_add(1));
+            m.w32(DUNGEON_TOTAL, m.r32(DUNGEON_TOTAL).wrapping_add(1));
+        }
+        n += 1;
+        rec = rec.wrapping_add(0x11);
+    }
+    apply_saved_bits(m, h, region)?;
+    let p = m.r32(PLAYER_OBJ);
+    let (x, z) = (m.r32(p + 7), m.r32(p + 0xF));
+    let id = h.location_id(m, x, z);
+    let here = find_location(m, id);
+    m.w32(CURRENT_LOCATION, here);
+    Some(())
+}
+
+/// 1DF08: load region `region`'s location names into the buffer at
+/// [147954].
+pub fn load_names(m: &mut Machine, h: &mut impl ArchiveHooks, region: u32) -> Option<()> {
+    disk::sprintf_at(m, MAPLOADS_C, 0xAA, NAME_BUF, FMT_NAMES, &[region])?;
+    let buf = m.r32(NAMES_BUFFER);
+    m.w32(NAMES, buf);
+    let bsa = m.r32(MAPS_BSA);
+    let i = crate::archive::find(m, h, bsa, NAME_BUF, 0xD)?;
+    crate::archive::load(m, bsa, i, buf);
+    Some(())
+}
+
+/// 1DFA2: forget the names.
+pub fn drop_names(m: &mut Machine) {
+    if m.r32(NAMES) != 0 {
+        m.w32(NAMES, 0);
+    }
+}
