@@ -127,7 +127,7 @@ fn matches_original() {
     let snap: Vec<(usize, Vec<u8>)> =
         [DG, ARENA].iter().map(|&(a, n)| (a, m.mem[a..a + n].to_vec())).collect();
     let mut cases = 0;
-    for line in include_str!("vectors/travel.txt").lines() {
+    for line in common::vectors("travel.txt").lines() {
         let p: Vec<&str> = line.split(" | ").collect();
         let a: Vec<&str> = p[0].split(' ').collect();
         let n: u64 = a[1].parse().unwrap();

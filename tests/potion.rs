@@ -91,7 +91,7 @@ fn tree(m: &mut Machine, n: u64, spec: &[&str]) -> u32 {
 fn matches_original() {
     let Some(mut m) = common::machine() else { return };
     let mut cases = 0;
-    for line in include_str!("vectors/potion.txt").lines() {
+    for line in common::vectors("potion.txt").lines() {
         let p: Vec<&str> = line.split(" | ").collect();
         let head: Vec<&str> = p[0].split(' ').collect();
         let n: u64 = head[1].parse().unwrap();

@@ -101,7 +101,7 @@ fn matches_original() {
     init(&mut base).unwrap();
     let mut m = daggerfall::machine::Machine::new(&img);
     let mut cases = 0;
-    for line in include_str!("vectors/effect.txt").lines() {
+    for line in common::vectors("effect.txt").lines() {
         let p: Vec<&str> = line.split(" | ").collect();
         m.mem.copy_from_slice(&base.mem);
         m.dpmi_top = base.dpmi_top;

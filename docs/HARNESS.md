@@ -50,6 +50,9 @@ How a routine gets ported and checked. Read this before starting a round.
   an operation byte; port that bookkeeping, it is compared.
 - Run `tools/regen_check.sh DIR` and the full `cargo test --release`
   after any merge.
+- Tests read vectors with `common::vectors("name.txt")` at run time;
+  never `include_str!` them (a 22 MB vector made rustc take 1.1 GB, and
+  parallel builds across worktrees ran the machine out of memory).
 
 ## Vectors
 

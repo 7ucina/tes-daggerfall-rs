@@ -69,7 +69,7 @@ fn matches_original() {
     let Some(img) = common::image() else { return };
     let (mut m, mut snap) = session(&img);
     let (mut cases, mut compared) = (0, 0);
-    for line in include_str!("vectors/quest.txt").lines() {
+    for line in common::vectors("quest.txt").lines() {
         let p: Vec<&str> = line.split(" | ").collect();
         let head: Vec<&str> = p[0].split(' ').collect();
         let n: u64 = head[0].parse().unwrap();

@@ -8,7 +8,7 @@ use common::hex;
 fn matches_original() {
     let Some(mut m) = common::machine() else { return };
     let mut cases = 0;
-    for line in include_str!("vectors/calendar.txt").lines() {
+    for line in common::vectors("calendar.txt").lines() {
         let (head, want) = line.split_once(" | ").unwrap();
         let h: Vec<u32> = head.split(' ').skip(1).map(hex).collect();
         let got = match head.split(' ').next().unwrap() {

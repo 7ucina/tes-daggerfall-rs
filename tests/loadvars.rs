@@ -28,7 +28,7 @@ fn matches_original() {
     let dgroup = m.mem[0x17_0000..0x1B_4000].to_vec();
     let root = img.path.as_deref().and_then(root_for);
     let mut cases = 0;
-    for line in include_str!("vectors/loadvars.txt").lines() {
+    for line in common::vectors("loadvars.txt").lines() {
         let p: Vec<&str> = line.split(" | ").collect();
         let a: Vec<u32> = p[0].split(' ').map(hex).collect();
         m.mem[0x17_0000..0x1B_4000].copy_from_slice(&dgroup);

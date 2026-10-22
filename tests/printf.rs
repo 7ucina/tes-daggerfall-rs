@@ -24,7 +24,7 @@ fn matches_original() {
     let mut m = daggerfall::machine::Machine::new(&img);
     m.mem.copy_from_slice(&base.mem);
     let mut cases = 0;
-    for line in include_str!("vectors/printf.txt").lines() {
+    for line in common::vectors("printf.txt").lines() {
         let p: Vec<&str> = line.split(" | ").collect();
         put(&mut m, FMT, &[unhex(p[1]), vec![0]].concat());
         // as many strings as the arguments name (one empty string and

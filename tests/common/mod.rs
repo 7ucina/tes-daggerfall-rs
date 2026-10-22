@@ -144,3 +144,12 @@ macro_rules! damage_hooks {
         }
     };
 }
+
+/// A vector file, read at run time (embedding the multi-megabyte files
+/// with include_str! made each test's rustc take over a gigabyte). Leaked,
+/// so it lives as long as include_str!'s text did; read once per test.
+pub fn vectors(name: &str) -> &'static str {
+    let p = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/vectors").join(name);
+    let text = std::fs::read_to_string(&p).unwrap_or_else(|e| panic!("{}: {e}", p.display()));
+    Box::leak(text.into_boxed_str())
+}

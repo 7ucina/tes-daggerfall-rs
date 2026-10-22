@@ -54,7 +54,7 @@ fn traverse(m: &mut Machine, name: &str, root: u32, rule: u32) -> (u32, Vec<u32>
 fn matches_original() {
     let Some(img) = common::image() else { return };
     let mut cases = 0;
-    for line in include_str!("vectors/object.txt").lines() {
+    for line in common::vectors("object.txt").lines() {
         let p: Vec<&str> = line.split(" | ").collect();
         let mut m = daggerfall::boot::boot(&img, &["Z.CFG"], &["PATH=C:\\"]).unwrap().m;
         init(&mut m).unwrap();

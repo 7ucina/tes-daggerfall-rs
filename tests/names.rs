@@ -41,7 +41,7 @@ fn matches_original() {
     let Some(img) = common::image() else { return };
     let mut m = session(&img);
     let mut cases = 0;
-    for line in include_str!("vectors/names.txt").lines() {
+    for line in common::vectors("names.txt").lines() {
         let (head, want) = line.split_once(" | ").unwrap();
         let a: Vec<&str> = head.split(' ').collect();
         let got = match a[0] {

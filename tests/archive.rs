@@ -59,7 +59,7 @@ impl ArchiveHooks for Rec {
 fn matches_original() {
     let Some(img) = common::image() else { return };
     let mut cases = 0;
-    for line in include_str!("vectors/archive.txt").lines() {
+    for line in common::vectors("archive.txt").lines() {
         let p: Vec<&str> = line.split(" | ").collect();
         let mut m = daggerfall::boot::boot(&img, &["Z.CFG"], &["PATH=C:\\"]).unwrap().m;
         put(&mut m, disk::HD_PATH, b"c:\\dagger\\arena2\\\0");

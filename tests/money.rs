@@ -16,7 +16,7 @@ fn digest(m: &Machine, a: u32, n: usize) -> String {
 fn matches_original() {
     let Some(img) = common::image() else { return };
     let mut cases = 0;
-    for line in include_str!("vectors/money.txt").lines() {
+    for line in common::vectors("money.txt").lines() {
         let p: Vec<&str> = line.split(" | ").collect();
         let mut m = daggerfall::boot::boot(&img, &["Z.CFG"], &["PATH=C:\\"]).unwrap().m;
         init(&mut m).unwrap();
