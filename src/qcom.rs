@@ -1,0 +1,836 @@
+//! qcom.c: the quest interpreter (29958) and the small handlers around it.
+//!
+//! A quest block's section 8 holds its actions, [q+20h] of them, 57h bytes
+//! each:
+//!   +00 word  type (00..57h; the switch at 299B4)
+//!   +02 word  flags: bit 0 done (most types run only once)
+//!   +06       five condition slots of 0Fh bytes (slot k at +6+15k):
+//!             +0 byte bit 0 negate, +1 dword the task record, +7 dword
+//!             -1 'always', -2 'unused' (types 34h/35h), else in use
+//!   +51 word  the message shown when the action is marked done (-1 none;
+//!             bit 15: a plain message 3F09F)
+//!   +53 dword type 54h's last firing time
+//! Several types reuse the slots' tails as arguments: +1Ch, +2Bh, +3Ah
+//! (slots 1-3's dwords) as numbers, +16h/+25h/+34h/+43h (their task
+//! pointers) as records, +20h and +2Fh as objects.
+//! A task record: +2 byte nonzero = its state lives in the global table
+//! 1952ECh at index +3, else +3 is the state itself.
+//!
+//! Unported callees (presentation, the 3D world, the quest loader, the
+//! other modules' routines that need their own hooks) go through
+//! `QcomHooks::call`, by address, with the registers they read.
+//!
+//! Kept quirks: types 13h and 14h pass 306FE a 1 or 0 it never reads;
+//! 306FE marks the record after the table when no location matches; the
+//! ended flag type 6 sets can only matter after the walk (the walk stops).
+
+use crate::heap::mc_site;
+use crate::machine::Machine;
+use crate::printf::sprintf_args;
+use crate::quest::{CURRENT, record, section};
+use crate::random::range;
+
+/// Task states kept outside their records, by index.
+pub const TASKS: u32 = 0x19_52EC;
+pub const CLOCK: u32 = 0x19_5BF4;
+const LAST_STARTED: u32 = 0x19_9768;
+const MODE: u32 = 0x19_6274;
+const REGION: u32 = 0x19_6268;
+const REGIONS: u32 = 0x18_F08C;
+const FLAGS_DA: u32 = 0x19_40DA;
+const PLAYER: u32 = 0x19_5BE0;
+const ACTION: usize = 0x57;
+
+pub trait QcomHooks {
+    /// An unported routine at `addr` with the given register arguments
+    /// (EAX, EDX, EBX, ECX in order); its EAX.
+    fn call(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32;
+}
+
+fn sx(v: u16) -> u32 {
+    v as i16 as i32 as u32
+}
+
+/// Set a task record's state.
+fn set_task(m: &mut Machine, t: u32, v: u8) {
+    if m.r8(t + 2) == 0 {
+        m.w8(t + 3, v);
+    } else {
+        let i = m.r8(t + 3) as u32;
+        m.w8(TASKS + i, v);
+    }
+}
+
+/// 2FFA6: does condition slot `k` of action `a` hold?
+pub fn cond(m: &Machine, a: u32, k: u32) -> u32 {
+    let s = a.wrapping_add((k as u16 as i16 as i32 * 0xF) as u32);
+    if m.r32(s + 0xD) == 0xFFFF_FFFF {
+        return 1;
+    }
+    let t = m.r32(s + 7);
+    if t == 0 {
+        return 0;
+    }
+    let state = if m.r8(t + 2) != 0 { m.r8(TASKS + m.r8(t + 3) as u32) } else { m.r8(t + 3) };
+    if m.r8(s + 6) & 1 != 0 { (state == 0) as u32 } else { state as u32 }
+}
+
+/// 31ACA: the message `msg` (its low word) for quest `q`.
+pub fn message(m: &mut Machine, h: &mut impl QcomHooks, q: u32, msg: u32) {
+    m.w8(0x12_B508, 0x90);
+    m.w8(0x19_40D5, m.r8(0x19_40D5) & 0xFE);
+    m.w16(0x19_5F2E, 0);
+    let w = msg as u16;
+    if w as i16 == -1 {
+        return;
+    }
+    if w & 0x8000 != 0 {
+        h.call(m, 0x3_F09F, &[sx(w & 0x7FFF), 1]);
+    } else if m.r8(FLAGS_DA) & 0x20 != 0 {
+        h.call(m, 0x7_DE23, &[sx(w)]);
+    } else {
+        h.call(m, 0x3_EDF4, &[q, sx(w), 1]);
+    }
+}
+
+/// 31B47: mark action `a` done, showing its message the first time.
+pub fn mark(m: &mut Machine, h: &mut impl QcomHooks, q: u32, a: u32) {
+    if m.r16(a + 2) & 1 == 0 {
+        m.w8(a + 2, m.r8(a + 2) | 1);
+        let msg = sx(m.r16(a + 0x51));
+        message(m, h, q, msg);
+    }
+}
+
+/// 3045F: set the task of `a`'s first slot to `v` (negated with it).
+pub fn set_first(m: &mut Machine, a: u32, v: u8) {
+    set_slot(m, a, 0, v);
+}
+
+/// 304C8: set the task of slot `k` of `a` to `v` (negated with it), unless
+/// the slot is 'always'.
+pub fn set_slot(m: &mut Machine, a: u32, k: u32, v: u8) {
+    let s = a.wrapping_add(k.wrapping_mul(0xF));
+    if m.r32(s + 0xD) == 0xFFFF_FFFF {
+        return;
+    }
+    let t = m.r32(s + 7);
+    let v = if m.r8(s + 6) & 1 != 0 { v ^ 1 } else { v };
+    set_task(m, t, v);
+}
+
+/// 303F1: a pending answer (flag 20h at 1940DA) sets the chosen slot's
+/// task when no mode is up.
+pub fn answer(m: &mut Machine) {
+    if m.r8(FLAGS_DA) & 0x20 != 0 && m.r8(MODE) == 0 {
+        let a = m.r32(0x19_97A0);
+        let t = m.r32(a + m.r8(0x19_6271) as u32 * 0xF + 7);
+        set_task(m, t, 1);
+        m.w8(FLAGS_DA, m.r8(FLAGS_DA) & 0xDF);
+    }
+}
+
+/// 303A0: ask the player (the question is slot 3's message).
+pub fn ask(m: &mut Machine, h: &mut impl QcomHooks, q: u32, a: u32) {
+    m.w8(FLAGS_DA, m.r8(FLAGS_DA) | 0x20);
+    m.w32(0x19_97A0, a);
+    m.w32(0x19_97A4, q);
+    mark(m, h, q, a);
+    let msg = m.r32(a + 0x3A);
+    message(m, h, q, msg);
+    answer(m);
+}
+
+/// 306FE: mark the place's location known: the [place+1Bh]-th location
+/// whose byte +0Ch isn't FFh (or the record after the table).
+pub fn location_known(m: &mut Machine, a: u32) {
+    let place = m.r32(a + 0x20);
+    let mut n = m.r16(place + 0x1B) as u32;
+    let mut rec = m.r32(0x19_6A9C);
+    let count = m.r32(0x19_6A28) as i32;
+    let mut i = 0i32;
+    while i < count {
+        if m.r8(rec + 0xC) != 0xFF {
+            n = n.wrapping_sub(1);
+            if n == 0xFFFF_FFFF {
+                break;
+            }
+        }
+        i += 1;
+        rec = rec.wrapping_add(0x11);
+    }
+    m.w8(rec + 7, m.r8(rec + 7) | 0x40);
+}
+
+/// 308DE: slot 1's task := the person's faction's reputation (with the
+/// player's own standing in its group, for groups below 5) >= [a+3Ah].
+pub fn reputation_test(m: &mut Machine, h: &mut impl QcomHooks, a: u32) {
+    if m.r32(a + 0x1C) == 0xFFFF_FFFF {
+        return;
+    }
+    let p = m.r32(a + 0x2F);
+    let t = m.r32(a + 0x16);
+    if p == 0 {
+        return;
+    }
+    let id = if m.r8(p) == b'A' {
+        m.r16(p + 0x19)
+    } else {
+        let id = m.r16(p + 0x59);
+        if id == 0 {
+            return;
+        }
+        id
+    };
+    let f = h.call(m, 0x1_92EE, &[sx(id)]);
+    let mut v = m.r16(f + 0x1D) as i16 as i32;
+    let group = m.r8(f + 0x36) as u32;
+    if group < 5 {
+        v += m.r16(m.r32(PLAYER) + 0x91 + 2 * group) as i16 as i32;
+    }
+    let ok = (m.r32(a + 0x3A) as i32 <= v) as u8;
+    set_task(m, t, ok);
+}
+
+/// 30E92: has the person (+2Fh)'s partner object flag 200h? Then slot 1's
+/// task is set (unless 'always'); 1 if so.
+pub fn partner_flag(m: &mut Machine, a: u32) -> u32 {
+    let o = m.r32(m.r32(a + 0x2F) + 0x33);
+    if o == 0 || m.r16(o + 0x71) & 0x200 == 0 {
+        return 0;
+    }
+    if m.r32(a + 0x1C) != 0xFFFF_FFFF {
+        let t = m.r32(a + 0x16);
+        set_task(m, t, 1);
+    }
+    1
+}
+
+/// 317AE: 0 while an action of type 4Ch is pending (flag 2 without 4).
+pub fn no_pending(m: &Machine, q: u32) -> u32 {
+    let mut a = section(m, q, 8);
+    for _ in 0..m.r16(q + 0x20) as i16 as i32 {
+        let flags = m.r16(a + 2);
+        if m.r16(a) == 0x4C && flags & 2 != 0 && flags & 4 == 0 {
+            return 0;
+        }
+        a = a.wrapping_add(ACTION as u32);
+    }
+    1
+}
+
+/// 2CAB0: clear the section-9 task whose symbol is the clock's.
+fn clear_by_symbol(m: &mut Machine, clock: u32) -> Option<()> {
+    let q = m.r32(CURRENT);
+    let mut n = m.r16(q + 0x22) as i16 as i32 as u32;
+    let mut rec = record(m, q, 9, 0);
+    while n != 0 {
+        if rec as u64 + 8 > crate::machine::MEM_TOP as u64 {
+            return None; // a negative count walks off the address space
+        }
+        if m.r32(rec + 4) == m.r32(clock + 0x1D) {
+            set_task(m, rec, 0);
+            return Some(());
+        }
+        rec = rec.wrapping_add(8);
+        n = n.wrapping_sub(1);
+    }
+    Some(())
+}
+
+/// 2C4FA: after a pass: clocks flagged 2 clear their task (the flag's bit
+/// 80h of byte +2 is dropped), clocks flagged 40h go to 2C5ED.
+pub fn clocks(m: &mut Machine, h: &mut impl QcomHooks, q: u32) -> Option<()> {
+    let mut c = section(m, q, 6);
+    let mut i = 0i32;
+    while i < m.r16(q + 0x1C) as i16 as i32 {
+        if m.r16(c + 2) & 2 != 0 {
+            m.w8(c + 2, m.r8(c + 2) & 0x7F);
+            clear_by_symbol(m, c)?;
+        }
+        if m.r16(c + 2) & 0x40 != 0 {
+            h.call(m, 0x2_C5ED, &[q, c, 0]);
+        }
+        c = c.wrapping_add(0x21);
+        i += 1;
+    }
+    Some(())
+}
+
+/// 29958: one pass of quest `q`'s actions. None where the original faults
+/// (a zero period for type 54h, an empty dice range for type 8).
+pub fn run(m: &mut Machine, h: &mut impl QcomHooks, q: u32) -> Option<()> {
+    let mut ended = false;
+    m.w32(CURRENT, q);
+    let mut a = section(m, q, 8);
+    let mut i: i32 = 0;
+    while i < m.r16(q + 0x20) as i16 as i32 {
+        let ty = m.r16(a);
+        let undone = m.r16(a + 2) & 1 == 0;
+        // the usual guard: not done yet and its condition holds
+        let go = |m: &Machine| undone && cond(m, a, 0) != 0;
+        let d = |m: &Machine, o: u32| m.r32(a + o);
+        match ty {
+            0 => {
+                if go(m) {
+                    h.call(m, 0x3_40A2, &[q, a]);
+                    mark(m, h, q, a);
+                }
+            }
+            4 => {
+                if go(m) {
+                    if m.r8(MODE) == 0x10 {
+                        h.call(m, 0x7_212B, &[]);
+                        m.w8(0x19_626F, 0);
+                    }
+                    m.w8(q + 0xF, m.r8(q + 0xF) | 2);
+                    mark(m, h, q, a);
+                    let cur = m.r32(CURRENT);
+                    h.call(m, 0x3_EDF4, &[cur, 0x3EC, 1]);
+                    h.call(m, 0x3_053E, &[q, a]);
+                }
+            }
+            6 => {
+                if cond(m, a, 0) != 0 && no_pending(m, q) != 0 {
+                    let last = m.r32(LAST_STARTED);
+                    if last == 0 || m.r32(last + 0x3F) == 0 {
+                        mark(m, h, q, a);
+                        if !ended {
+                            let failed = m.r8(q + 0xF) & 2;
+                            if failed == 0 && m.r16(q + 2) != 0 {
+                                let f = h.call(m, 0x1_92EE, &[sx(m.r16(q + 2))]);
+                                h.call(m, 0x1_B470, &[f, 0xFFFF_FFFE]);
+                            }
+                            let msg = if failed != 0 { 0x3EF } else { 0x3EE };
+                            h.call(m, 0x1_D766, &[q, msg, 0, 8]);
+                            h.call(m, 0x4_CE24, &[q, failed as u32]);
+                            h.call(m, 0x1_D8AD, &[]);
+                        }
+                        h.call(m, 0x4_BCA6, &[q]);
+                        ended = true;
+                        i = m.r16(q + 0x20) as i16 as i32;
+                    }
+                }
+            }
+            7 => {
+                if cond(m, a, 0) != 0 {
+                    for k in 1..5 {
+                        let t = m.r32(a + 15 * k + 7);
+                        if t != 0 {
+                            if m.r8(t + 2) != 0 {
+                                let x = m.r8(t + 3) as u32;
+                                m.w8(TASKS + x, 0);
+                            } else {
+                                m.w8(t + 3, 0);
+                            }
+                        }
+                    }
+                    mark(m, h, q, a);
+                }
+            }
+            8 => {
+                if go(m) && m.r8(REGION) != 0x1F {
+                    mc_site(m, 0x17_07F0, 0x40);
+                    let r = range(m, d(m, 0x1C) as i32, d(m, 0x2B) as i32)?;
+                    sprintf_args(m, 0x19_11E4, 0x17_07F7, &[r as u32])?;
+                    h.call(m, 0x4_BDB7, &[0x19_11E4]);
+                    mark(m, h, q, a);
+                }
+            }
+            0x9 | 0x11 | 0x57 => {
+                if cond(m, a, 0) != 0 {
+                    let f = match ty {
+                        0x9 => 0x2_95BE,
+                        0x11 => 0x2_92C5,
+                        _ => 0x2_9670,
+                    };
+                    h.call(m, f, &[q, a]);
+                    mark(m, h, q, a);
+                }
+            }
+            0xA | 0xB => {
+                if go(m) {
+                    hide(m, q, a, ty == 0xB);
+                    mark(m, h, q, a);
+                }
+            }
+            0x1E | 0x22 | 0x23 | 0x27 | 0x2D | 0x2E | 0x2F | 0x30 | 0x44 | 0x45 => {
+                if go(m) {
+                    let f = match ty {
+                        0x1E => 0x3_40F3,
+                        0x22 => 0x3_0275,
+                        0x23 => 0x3_009A,
+                        0x27 => 0x3_41E7,
+                        0x2D => 0x4_C874,
+                        0x2E => 0x4_C835,
+                        0x2F => 0x4_C8CF,
+                        0x30 => 0x4_C890,
+                        0x44 => 0x3_0F63,
+                        _ => 0x3_0FEF,
+                    };
+                    h.call(m, f, &[q, a]);
+                    mark(m, h, q, a);
+                }
+            }
+            0xC => {
+                if go(m) {
+                    clock_switch(m, h, q, a, 0x40);
+                    mark(m, h, q, a);
+                }
+            }
+            0xD => {
+                if cond(m, a, 0) != 0 {
+                    clock_switch(m, h, q, a, 0);
+                    mark(m, h, q, a);
+                }
+            }
+            0x10 | 0x1F => {
+                let t = m.r32(CLOCK);
+                let (lo, hi) = (d(m, 0x1C) as i32, d(m, 0x2B) as i32);
+                let v = if ty == 0x10 { (t / 1440) as i32 } else { (t % 1440) as i32 };
+                let inside = !(v < lo || v > hi);
+                let set = if ty == 0x1F && lo >= hi { !inside } else { inside };
+                set_first(m, a, set as u8);
+            }
+            0x13 | 0x14 => {
+                if go(m) {
+                    location_known(m, a);
+                    mark(m, h, q, a);
+                }
+            }
+            0x16 | 0x21 => {
+                if go(m) {
+                    h.call(m, 0x3_3764, &[a, d(m, 0x25)]);
+                    mark(m, h, q, a);
+                }
+            }
+            0x17 => {
+                if go(m) {
+                    h.call(m, 0x6_AED1, &[m.r8(q) as u32, d(m, 0x1C), d(m, 0x2B)]);
+                    mark(m, h, q, a);
+                }
+            }
+            0x18 => {
+                if go(m) {
+                    h.call(m, 0x6_B072, &[m.r8(q) as u32, d(m, 0x1C)]);
+                    mark(m, h, q, a);
+                }
+            }
+            0x19 => {
+                if cond(m, a, 0) != 0 && countdown(m, a) != 0 {
+                    mark(m, h, q, a);
+                }
+            }
+            0x2B => {
+                if cond(m, a, 0) != 0 && h.call(m, 0x2_90DD, &[q, a]) != 0 {
+                    mark(m, h, q, a);
+                }
+            }
+            0x1A => {
+                if go(m) {
+                    h.call(m, 0x3_0854, &[d(m, 0x20)]);
+                    mark(m, h, q, a);
+                }
+            }
+            0x1B => {
+                if go(m) {
+                    h.call(m, 0x8_89DD, &[d(m, 0x2B), d(m, 0x3A)]);
+                    mark(m, h, q, a);
+                }
+            }
+            0x1D => {
+                if go(m) {
+                    ask(m, h, q, a);
+                }
+            }
+            0x24 | 0x36 => {
+                if go(m) {
+                    if ty == 0x24 {
+                        mark(m, h, q, a);
+                        if d(m, 0x20) != 0 {
+                            h.call(m, 0x3_077F, &[d(m, 0x20), 1]);
+                        }
+                    } else {
+                        h.call(m, 0x3_077F, &[d(m, 0x20), 0]);
+                    }
+                    let r = d(m, 0x16);
+                    m.w32(r + 0xB, 0);
+                    if ty == 0x36 {
+                        mark(m, h, q, a);
+                    }
+                }
+            }
+            0x25 => {
+                if cond(m, a, 0) != 0 {
+                    reputation_test(m, h, a);
+                    mark(m, h, q, a);
+                }
+            }
+            0x2A => {
+                if go(m) && range(m, 1, 100)? < d(m, 0x1C) as i32 {
+                    let reg = m.r8(REGION) as u32;
+                    if d(m, 0x3A) == 0x8000 {
+                        h.call(m, 0x1_3E17, &[reg, d(m, 0x2B)]);
+                    } else if d(m, 0x2B) == d(m, 0x3A) {
+                        h.call(m, 0x1_3F06, &[reg, d(m, 0x2B)]);
+                    } else {
+                        h.call(m, 0x1_3F06, &[reg, d(m, 0x2B)]);
+                        h.call(m, 0x1_3E17, &[reg, d(m, 0x3A)]);
+                    }
+                    mark(m, h, q, a);
+                }
+            }
+            0x2C => {
+                if go(m) {
+                    h.call(m, 0x3_077F, &[d(m, 0x20), 1]);
+                    let r = d(m, 0x16);
+                    m.w32(r + 0xC, 0);
+                    mark(m, h, q, a);
+                }
+            }
+            0x31 => {
+                if go(m) {
+                    let (x, y) = (m.r32(0x19_5AA0), m.r32(PLAYER));
+                    h.call(m, 0x8_AF3E, &[x, y]);
+                    mark(m, h, q, a);
+                }
+            }
+            0x32 => {
+                if go(m) {
+                    mc_site(m, 0x17_07F0, 0x166);
+                    sprintf_args(m, 0x19_03A4, 0x17_0801, &[d(m, 0x1C)])?;
+                    while m.r8(0x12_AC00) != 0 {
+                        h.call(m, 0x12_B136, &[]);
+                    }
+                    let path = h.call(m, 0x6_D13E, &[0x19_03A4]);
+                    h.call(m, 0xC_1500, &[path, 0, 0, 1]);
+                    // the screen cleared (A0040: memset of A0000h)
+                    h.call(m, 0xA_0040, &[0xA_0000, 0, 0xFA00]);
+                    h.call(m, 0x4_FF2E, &[]);
+                    m.w32(0x19_5D48, 10000);
+                    m.w8(0x19_629B, 0);
+                    mark(m, h, q, a);
+                }
+            }
+            0x33 => {
+                if cond(m, a, 0) != 0 {
+                    mark(m, h, q, a);
+                }
+            }
+            0x34 | 0x35 => {
+                let all = ty == 0x34;
+                let mut v = all;
+                for k in 1..5u32 {
+                    if m.r32(a + 15 * k + 0xD) == 0xFFFF_FFFE {
+                        continue;
+                    }
+                    let c = cond(m, a, k) != 0;
+                    if all && !c {
+                        v = false;
+                        break;
+                    }
+                    if !all && c {
+                        v = true;
+                        break;
+                    }
+                }
+                if !all || v {
+                    set_first(m, a, v as u8);
+                }
+            }
+            0x37 | 0x3F => {
+                if go(m) {
+                    let o = d(m, 0x20);
+                    if o != 0 {
+                        let set = m.r8(0x18_41E3 + m.r8(REGION) as u32) as u32;
+                        if ty == 0x37 {
+                            let flag = (m.r16(o + 0x15) & 4) as u32;
+                            h.call(m, 0x3_0A6E, &[o, set, flag, m.r32(o + 0x1F)]);
+                        } else {
+                            h.call(m, 0x3_0A6E, &[o, set, 0, m.r16(o + 0x1D) as u32]);
+                        }
+                    }
+                    mark(m, h, q, a);
+                }
+            }
+            0x38 | 0x40 => {
+                if go(m) {
+                    let o = d(m, 0x20);
+                    if o != 0 {
+                        let id = m.r32(o + 0x1F);
+                        crate::quest::item_slot_free(m, id);
+                    }
+                    mark(m, h, q, a);
+                }
+            }
+            0x39 => {
+                if go(m) && partner_flag(m, a) != 0 {
+                    mark(m, h, q, a);
+                }
+            }
+            0x3A | 0x3B => {
+                if go(m) {
+                    h.call(m, if ty == 0x3A { 0x6_691F } else { 0x6_7309 }, &[]);
+                    mark(m, h, q, a);
+                }
+            }
+            0x3C => {
+                if cond(m, a, 0) != 0 {
+                    let who = m.r32(0x19_5AA4);
+                    h.call(m, 0x6_9938, &[d(m, 0x1C), who, 0x6E]);
+                    mark(m, h, q, a);
+                }
+            }
+            0x3D => {
+                if go(m) {
+                    let o = d(m, 0x20);
+                    let id = if o != 0 && m.r8(o) == b'A' {
+                        Some(m.r16(o + 0x19))
+                    } else if o != 0 && m.r16(o + 0x59) != 0 {
+                        Some(m.r16(o + 0x59))
+                    } else {
+                        None
+                    };
+                    if let Some(id) = id {
+                        let f = h.call(m, 0x1_92EE, &[sx(id)]);
+                        h.call(m, 0x1_B470, &[f, d(m, 0x2B)]);
+                    }
+                    mark(m, h, q, a);
+                }
+            }
+            0x3E => {
+                if go(m) {
+                    let r = if d(m, 0x1C) == 0x8000 { m.r8(REGION) as u32 } else { d(m, 0x1C) };
+                    let v = m.r8(a + 0x2B);
+                    m.w8(REGIONS.wrapping_add(r.wrapping_mul(0x50)), v);
+                    mark(m, h, q, a);
+                }
+            }
+            0x41 => {
+                if go(m) {
+                    let at = REGIONS + 2 + m.r8(REGION) as u32 * 0x50;
+                    let mut v = m.r16(at).wrapping_add(m.r16(a + 0x1C));
+                    m.w16(at, v);
+                    if v as i16 > 100 {
+                        v = 100;
+                        m.w16(at, v);
+                    }
+                    if (v as i16) < -100 {
+                        m.w16(at, (-100i16) as u16);
+                    }
+                    mark(m, h, q, a);
+                }
+            }
+            0x42 => {
+                if go(m) {
+                    let v = m.r16(a + 0x1C);
+                    m.w16(q + 4, v);
+                    mark(m, h, q, a);
+                }
+            }
+            0x43 => {
+                if undone {
+                    standing(m, h, q, a);
+                }
+            }
+            0x46 => {
+                if go(m) && h.call(m, 0x2_97BA, &[q, a]) != 0 {
+                    mark(m, h, q, a);
+                }
+            }
+            0x48 => {
+                if go(m) {
+                    let who = m.r32(0x19_5AA0);
+                    h.call(m, 0x6_5937, &[who, 0, d(m, 0x1C), 1]);
+                    mark(m, h, q, a);
+                }
+            }
+            0x4A => {
+                if undone {
+                    let p = m.r32(0x19_5AA4);
+                    let (x, z) = (m.r32(p + 7), m.r32(p + 0xF));
+                    if h.call(m, 0x8_661C, &[x, z]) != 0 {
+                        let v = m.r8(m.r32(0x19_5BDC) + 0x22) as i32;
+                        if v >= d(m, 0x1C) as i32 && v <= d(m, 0x2B) as i32 {
+                            set_first(m, a, 1);
+                            mark(m, h, q, a);
+                        }
+                    }
+                }
+            }
+            0x4B => {
+                if cond(m, a, 0) != 0 {
+                    for (g, o) in [(0x19_5984, 0x16), (0x19_5988, 0x25), (0x19_598C, 0x34), (0x19_5990, 0x43)] {
+                        let v = d(m, o);
+                        m.w32(g, v);
+                    }
+                }
+            }
+            0x4C => {
+                if go(m) {
+                    if m.r8(MODE) == 0x13 {
+                        h.call(m, 0x9_B2E2, &[100]);
+                        h.call(m, 0x3_1658, &[q, a, 1]);
+                    } else {
+                        h.call(m, 0x3_1658, &[q, a, 0]);
+                    }
+                }
+            }
+            0x4D => {
+                let lvl = m.r8(m.r32(PLAYER) + 0x81) as i32;
+                set_slot(m, a, 0, (lvl >= d(m, 0x1C) as i32) as u8);
+            }
+            0x4F => {
+                if cond(m, a, 0) == 0 && m.r8(0x19_6298) != 0 {
+                    m.w8(0x19_6298, 0);
+                    let f = h.call(m, 0x1_92EE, &[sx(m.r16(a + 0x1C))]);
+                    if m.r16(f + 0x1D) as i16 as i32 >= d(m, 0x2B) as i32 {
+                        set_slot(m, a, 0, 1);
+                    }
+                }
+            }
+            0x50 => {
+                if cond(m, a, 0) != 0 {
+                    let msg = sx(m.r16(a + 0x51));
+                    message(m, h, q, msg);
+                }
+            }
+            0x51 => {
+                if go(m) {
+                    for (o, off) in [(0x16, 2), (0x25, 3)] {
+                        let r = d(m, o);
+                        if r != 0 {
+                            m.w8(r + off, m.r8(r + off) | 0x40);
+                        }
+                    }
+                }
+            }
+            0x52 => {
+                let r = d(m, 0x16);
+                if cond(m, a, 0) != 0 {
+                    m.w8(r + 3, m.r8(r + 3) | 0x20);
+                } else {
+                    m.w8(r + 3, m.r8(r + 3) & 0xDF);
+                }
+            }
+            0x53 => {
+                if go(m) {
+                    h.call(m, 0x3_19B6, &[a]);
+                }
+            }
+            0x54 => {
+                if cond(m, a, 0) != 0 {
+                    let t = m.r32(CLOCK);
+                    if t != d(m, 0x53) {
+                        let period = d(m, 0x2B);
+                        if period == 0 {
+                            return None;
+                        }
+                        if t % period == 0 && range(m, 1, 100)? <= d(m, 0x3A) as i32 {
+                            m.w32(a + 0x53, t);
+                            let who = m.r32(0x19_5AA4);
+                            h.call(m, 0x6_9938, &[d(m, 0x1C), who, 0x6E]);
+                            mark(m, h, q, a);
+                        }
+                    }
+                }
+            }
+            0x55 | 0x56 => {
+                if go(m) {
+                    let o = d(m, 0x20);
+                    if o != 0 {
+                        let f = h.call(m, 0x1_92EE, &[sx(m.r16(o + 0x19))]);
+                        let b = m.r8(f + 0x26);
+                        m.w8(f + 0x26, if ty == 0x55 { b | 2 } else { b & 0xFD });
+                    }
+                    mark(m, h, q, a);
+                }
+            }
+            _ => {}
+        }
+        i += 1;
+        a = a.wrapping_add(ACTION as u32);
+    }
+    for g in [0x19_5990, 0x19_598C, 0x19_5988, 0x19_5984] {
+        m.w32(g, 0);
+    }
+    if !ended {
+        clocks(m, h, q)?;
+    }
+    let last = m.r32(LAST_STARTED);
+    if last != 0 && m.r32(last + 0x3F) != 0 && m.r8(MODE) != 4 {
+        h.call(m, 0x9_22F6, &[last, 0, 6]);
+    }
+    Some(())
+}
+
+/// 2CB34: start (with bit 40h) or stop the clock [a+1Ch]; starting a
+/// stopped one runs 2C5ED first.
+pub fn clock_switch(m: &mut Machine, h: &mut impl QcomHooks, q: u32, a: u32, on: u32) {
+    let c = record(m, q, 6, sx(m.r16(a + 0x1C)));
+    if on & 0x40 == 0 {
+        m.w8(c + 2, m.r8(c + 2) & 0xBF);
+    } else if m.r16(c + 2) & 0x40 == 0 {
+        h.call(m, 0x2_C5ED, &[q, c, 1]);
+        m.w8(c + 2, m.r8(c + 2) | 0x40);
+    }
+}
+
+/// 2CC40: while slot 1's task is clear, count [a+2Bh] down; at 0 the task
+/// is set (unless 'always'): 1.
+pub fn countdown(m: &mut Machine, a: u32) -> u32 {
+    let t = m.r32(a + 0x16);
+    let state = if m.r8(t + 2) != 0 { m.r8(TASKS + m.r8(t + 3) as u32) } else { m.r8(t + 3) };
+    if state != 0 {
+        return 0;
+    }
+    if m.r32(a + 0x2B) != 0 {
+        m.w32(a + 0x2B, m.r32(a + 0x2B).wrapping_sub(1));
+    }
+    if m.r32(a + 0x2B) != 0 {
+        return 0;
+    }
+    if m.r32(a + 0x1C) != 0xFFFF_FFFF {
+        set_task(m, t, 1);
+    }
+    1
+}
+
+/// 2CD0C (hide) / 2CDD5 (show): bit 80h of the person [a+1Ch] (byte +2),
+/// the place [a+2Bh] (byte +3) and the item [a+3Ah] (byte +2), for the
+/// slots 1-3 that aren't 'always'.
+pub fn hide(m: &mut Machine, q: u32, a: u32, on: bool) {
+    for (k, kind, at) in [(1u32, 4u32, 2u32), (2, 3, 3), (3, 0, 2)] {
+        if m.r32(a + 15 * k + 0xD) == 0xFFFF_FFFF {
+            continue;
+        }
+        let r = record(m, q, kind, sx(m.r16(a + 15 * k + 0xD)));
+        let b = m.r8(r + at);
+        m.w8(r + at, if on { b | 0x80 } else { b & 0x7F });
+    }
+}
+
+/// Type 43h: the quest's standing word (q+4) from the global flags: none
+/// of the eight at [a+0Dh] set, or none of the ten at [a+1Ch]: it becomes
+/// [a+3Ah]; else [a+3Ah] is added (after a faction lookup by the tenth's
+/// table, whose answer goes unused).
+fn standing(m: &mut Machine, h: &mut impl QcomHooks, q: u32, a: u32) {
+    let first = TASKS.wrapping_add(m.r32(a + 0xD));
+    if (0..8).all(|i| m.r8(first + i) == 0) {
+        let v = m.r16(a + 0x3A);
+        m.w16(q + 4, v);
+        return;
+    }
+    let second = TASKS.wrapping_add(m.r32(a + 0x1C));
+    let Some(j) = (0..10).find(|&j| m.r8(second + j) != 0) else {
+        let v = m.r16(a + 0x3A);
+        m.w16(q + 4, v);
+        return;
+    };
+    if j != 9 {
+        let id = sx(m.r16(0x17_A120 + 2 * j));
+        h.call(m, 0x1_92EE, &[id]);
+    }
+    let v = m.r16(q + 4).wrapping_add(m.r16(a + 0x3A));
+    m.w16(q + 4, v);
+}

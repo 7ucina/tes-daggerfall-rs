@@ -32,6 +32,7 @@ pub mod names;
 pub mod object;
 pub mod potion;
 pub mod printf;
+pub mod qcom;
 pub mod quest;
 pub mod random;
 pub mod rest;
