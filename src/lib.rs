@@ -36,6 +36,7 @@ pub mod monster;
 pub mod names;
 pub mod object;
 pub mod politics;
+pub mod qinit;
 pub mod potion;
 pub mod printf;
 pub mod qcom;
