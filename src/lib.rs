@@ -2,6 +2,8 @@
 //! (FALL.EXE 1.07.213), checked against the original running under an
 //! emulator.
 
+pub mod boot;
+mod boot_table;
 pub mod damage;
 pub mod exe;
 pub mod heap;

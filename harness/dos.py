@@ -291,11 +291,11 @@ class Dos:
         return a
 
 
-def boot(exe, game_dir, args=(), budget=200_000_000):
+def boot(exe, game_dir, args=(), env=('PATH=C:\\',), budget=200_000_000):
     """An Emu with the C runtime initialised: stopped at main()'s first
     instruction. Returns (emu, dos, argc, argv)."""
     e = emu_mod.Emu(exe)
-    d = Dos(e, game_dir, args)
+    d = Dos(e, game_dir, args, env)
     le = e.le
     h = le.raw[le.hdr:]
     esp_obj, esp = struct.unpack_from('<II', h, 0x20)

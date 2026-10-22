@@ -441,19 +441,30 @@ fn mc_site(m: &mut Machine, file: u32, line: u32) {
     m.w32(MC_LINE, line);
 }
 
-/// A00AF: the game's allocation, tagged with its source file and line.
-pub fn alloc(m: &mut Machine, size: u32, file: u32, line: u32) -> u32 {
-    mc_site(m, file, line);
+/// A10A8: the checker's malloc as the game's wrapper and the runtime's
+/// argv set-up call it.
+pub fn checked_malloc(m: &mut Machine, size: u32) -> u32 {
     mc_enter(m, if m.r8(MC_FLAGS) & 0x20 != 0 { 0x24 } else { 0x10 });
     let p = nmalloc(m, size);
     mc_leave(m);
     p
 }
 
-/// A0024: the game's free.
-pub fn release(m: &mut Machine, ptr: u32, file: u32, line: u32) {
-    mc_site(m, file, line);
+/// A117E: the checker's free behind the game's wrapper.
+pub fn checked_free(m: &mut Machine, ptr: u32) {
     mc_enter(m, if m.r8(MC_FLAGS) & 0x40 != 0 { 0x1C } else { 0x0F });
     nfree(m, ptr);
     mc_leave(m);
+}
+
+/// A00AF: the game's allocation, tagged with its source file and line.
+pub fn alloc(m: &mut Machine, size: u32, file: u32, line: u32) -> u32 {
+    mc_site(m, file, line);
+    checked_malloc(m, size)
+}
+
+/// A0024: the game's free.
+pub fn release(m: &mut Machine, ptr: u32, file: u32, line: u32) {
+    mc_site(m, file, line);
+    checked_free(m, ptr);
 }
