@@ -68,9 +68,9 @@ fn flags(m: &Machine, ty: u8) -> u8 {
     m.r8(TYPE_FLAGS + ty as u32 * 0xC)
 }
 
-/// The public entry points run under Machine::guard: where the original
-/// reads past the address space (stray pointers it follows, kept) they
-/// give None.
+// The public entry points run under Machine::guard: where the original
+// reads past the address space (stray pointers it follows, kept) they
+// give None.
 
 /// Signed byte of the record.
 fn sb(m: &Machine, a: u32) -> i32 {
