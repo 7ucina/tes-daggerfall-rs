@@ -190,6 +190,9 @@ pub fn deliver(m: &mut Machine, h: &mut impl QcomHooks, q: u32) -> Option<u32> {
     let kind = m.r16(EVENT_KIND);
     let mut i = 0i32;
     while i < m.r16(q + 0x20) as i16 as i32 {
+        if m.faulted() {
+            return None;
+        }
         if m.r16(a) == kind {
             match kind {
                 0x47 => {
@@ -298,7 +301,7 @@ pub fn broadcast(m: &mut Machine, h: &mut impl QcomHooks, kind: u32, obj: u32) -
         m.w16(EVENT_KIND, kind as u16);
         m.w32(EVENT_OBJ, obj);
         let mut o = m.r32(m.r32(QUEST_ROOT) + 0x3F);
-        while o != 0 {
+        while o != 0 && !m.faulted() {
             if m.r8(o) == 0x0E {
                 deliver(m, h, o + 0x47)?;
             }
@@ -340,7 +343,7 @@ fn drop_quest_objects(m: &mut Machine, h: &mut impl QcomHooks, root: u32, id: u8
     m.w8(WALK_QUEST, id);
     let mut failed = false;
     post_order(m, root, &mut |m, o| {
-        if !failed && drop_quest_object(m, h, o).is_none() {
+        if !failed && (m.faulted() || drop_quest_object(m, h, o).is_none()) {
             failed = true;
         }
         0
