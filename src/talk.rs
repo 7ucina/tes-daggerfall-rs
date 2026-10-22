@@ -1,0 +1,434 @@
+//! talk.c: the rules of a conversation - whether a person will talk, how
+//! well disposed they are, the language fee, a creature's garbled speech,
+//! the answer to "where is", region events and the rumour ticker's text
+//! (rumor.c).
+//!
+//! Globals (talk.c's state):
+//!   1965E0  dword  the object talked to
+//!   19659C  dword  its creature block (people: 59973's; creatures +47h)
+//!   195A84  dword  the same block, for others
+//!   196594  dword  its faction record, then the first ancestor of kind
+//!                  2, 7 or 9 when there is one; 196590 the faction itself
+//!   195D34  dword  disposition toward the player (signed)
+//!   1965EC  dword  a 1000h-byte heap block for the face picture
+//!                  (97979797h once freed)
+//!   1966AA  word   flags (bit 0: a creature that speaks a tongue)
+//!   1966A8  word   the tongue's skill; 1966A6 word the tongue
+//!   1966B9  byte   1 while the language fee is being settled; 1966B6 its
+//!                  step (0..3); 195D58 the fee
+//!   196271  byte   the last yes/no answer (1 yes, 2 no)
+//!   190D10  byte   a face was loaded
+//!   191016         the garbled sentence
+//! Faction record fields: +0 kind, +1 region, +1D reputation (word),
+//! +21 id, +33 face (word), +36 social kind (0..4), +58 parent.
+//! Player block ([195BE0]): +28 word minutes the fee's journey takes,
+//! +2A personality, +40 bit 0 sex, +85 gold carried, +91 a reputation
+//! word per social kind, +9D+6n skill n (+9F its uses).
+
+use crate::cstring::strcat_at;
+use crate::disease::{resistance, wears_enchantment};
+use crate::faction;
+use crate::guild::membership_bits;
+use crate::heap::{alloc, release};
+use crate::machine::Machine;
+use crate::object::find_by_id;
+use crate::random::range;
+
+pub const TALKED_TO: u32 = 0x19_65E0;
+pub const BLOCK: u32 = 0x19_659C;
+pub const BLOCK_SHARED: u32 = 0x19_5A84;
+pub const FACTION: u32 = 0x19_6594;
+pub const OWN_FACTION: u32 = 0x19_6590;
+pub const DISPOSITION: u32 = 0x19_5D34;
+pub const FACE: u32 = 0x19_65EC;
+pub const FLAGS: u32 = 0x19_66AA;
+pub const TONGUE_SKILL: u32 = 0x19_66A8;
+pub const TONGUE: u32 = 0x19_66A6;
+pub const FEE_ACTIVE: u32 = 0x19_66B9;
+pub const FEE_STEP: u32 = 0x19_66B6;
+pub const FEE: u32 = 0x19_5D58;
+pub const ANSWER: u32 = 0x19_6271;
+pub const FACE_LOADED: u32 = 0x19_0D10;
+pub const GARBLED: u32 = 0x19_1016;
+
+const PLAYER: u32 = 0x19_5BE0;
+const CONTROLS: u32 = 0x19_5BF8;
+const REGION: u32 = 0x19_6268;
+/// Per creature career: tongue skill word, tongue word.
+const TONGUES: u32 = 0x17_9ACC;
+const FREED: u32 = 0x9797_9797;
+const TALK_C: u32 = 0x17_03F0;
+const NO_RESPONSE: u32 = 0x17_03F7;
+
+/// Routines outside talk.c a conversation reaches.
+pub trait TalkHooks {
+    /// 3F09F: message box `id`.
+    fn message(&mut self, m: &mut Machine, id: u32);
+    /// 7CBA1: the notice line `text`.
+    fn notice(&mut self, m: &mut Machine, text: u32);
+    /// 59973: a person object's creature block.
+    fn person_block(&mut self, m: &mut Machine, obj: u32) -> u32;
+    /// 16AA3: load face picture `face` into the face block (presentation:
+    /// FACES.CIF / CHLD00I0.RCI).
+    fn load_face(&mut self, m: &mut Machine, face: u32);
+    /// 14AE8: the conversation proper with `obj`.
+    fn converse(&mut self, m: &mut Machine, obj: u32);
+    /// 7DDC9: the yes/no question `id`.
+    fn question(&mut self, m: &mut Machine, id: u32);
+    /// 4AB2F: `minutes` pass.
+    fn pass_time(&mut self, m: &mut Machine, minutes: u32);
+    /// 4A044: a random word of `tongue` (a string).
+    fn word(&mut self, m: &mut Machine, tongue: u32) -> u32;
+    /// 17DE3: is the topic's place `place` known (nonzero)?
+    fn place_known(&mut self, m: &mut Machine, place: u32) -> u32;
+    /// 287BD: mark `obj`'s place `record` on the map.
+    fn reveal(&mut self, m: &mut Machine, obj: u32, record: u32);
+    /// C7FD9 (XnGine): distance between two points.
+    fn distance(&mut self, m: &mut Machine, x1: u32, z1: u32, x2: u32, z2: u32) -> u32;
+}
+
+/// 713B3: the player's knightly rank when the order (membership 80h)
+/// belongs to this region, else 0.
+pub fn knight_rank(m: &mut Machine) -> u32 {
+    let member = membership_bits(m, 0x80);
+    if member == 0 {
+        return 0;
+    }
+    let order = faction::find(m, m.r16(member + 3) as i16 as i32 as u32);
+    if m.r8(order.wrapping_add(1)) == m.r8(REGION) { m.r8(member) as u32 } else { 0 }
+}
+
+/// 15674: start talking to `obj` (a person, kind 8 or 35h, or a creature,
+/// kind 12h): refusals, the disposition, then the language fee or the
+/// conversation.
+pub fn start(m: &mut Machine, h: &mut impl TalkHooks, obj: u32) {
+    m.w32(FACE, 0);
+    m.w8(FACE_LOADED, 0);
+    m.w32(TALKED_TO, obj);
+    if m.r16(obj + 0x19) & 0x8000 != 0 {
+        h.message(m, 0x1C25);
+        return;
+    }
+    let kind = m.r8(obj);
+    if kind != 8 && kind != 0x12 && kind != 0x35 {
+        h.message(m, 0x1C24);
+        return;
+    }
+    if kind == 0x35 && m.r16(obj + 0x1D) & 1 != 0 {
+        h.notice(m, NO_RESPONSE);
+        return;
+    }
+    m.w16(FLAGS, 0);
+    let block;
+    if kind == 8 || kind == 0x35 {
+        block = h.person_block(m, obj);
+        m.w32(BLOCK, block);
+        m.w8(FLAGS, m.r8(FLAGS) & 0xFE);
+    } else {
+        block = obj + 0x47;
+        m.w32(BLOCK, block);
+        let career = m.r8(block + 0x43) as u32;
+        if career < 0x2B {
+            m.w8(FLAGS, m.r8(FLAGS) | 1);
+        }
+        let skill = m.r16(TONGUES + career * 4);
+        m.w16(TONGUE_SKILL, skill);
+        m.w16(TONGUE, m.r16(TONGUES + career * 4 + 2));
+        if skill == 0 {
+            h.message(m, 0x1C24);
+            return;
+        }
+        if skill == 1 {
+            m.w8(FLAGS, m.r8(FLAGS) & 0xFE);
+        }
+    }
+    m.w32(BLOCK_SHARED, block);
+    let fid = m.r16(block.wrapping_add(0x227)) as i16 as i32 as u32;
+    let fac = faction::find(m, fid);
+    m.w32(FACTION, fac);
+    let face = alloc(m, 0x1000, TALK_C, 0x212);
+    m.w32(FACE, face);
+    if m.r8(fac) == 4 {
+        let n = m.r16(fac.wrapping_add(0x33)) as u32;
+        h.load_face(m, n);
+    }
+    let mut f = fac;
+    while f != 0 && !matches!(m.r8(f), 2 | 7 | 9) {
+        f = m.r32(f + 0x58);
+    }
+    m.w32(OWN_FACTION, fac);
+    if f != 0 {
+        m.w32(FACTION, f);
+    }
+    let social = m.r32(FACTION);
+    let mut disp = m.r16(social.wrapping_add(0x1D)) as i16 as i32;
+    m.w32(DISPOSITION, disp as u32);
+    disp = disp.wrapping_add(knight_rank(m) as i32);
+    m.w32(DISPOSITION, disp as u32);
+    let sk = m.r8(m.r32(FACTION).wrapping_add(0x36)) as u32;
+    if sk < 5 {
+        let rep = m.r16(m.r32(PLAYER).wrapping_add(sk * 2 + 0x91)) as i16 as i32;
+        disp = disp.wrapping_add(rep);
+        m.w32(DISPOSITION, disp as u32);
+        disp = disp.wrapping_add(resistance(m, sk) as i32);
+    } else {
+        disp = disp.wrapping_add(resistance(m, 100) as i32);
+    }
+    m.w32(DISPOSITION, disp as u32);
+    if wears_enchantment(m, 0) != 0 {
+        let pers = m.r16(m.r32(PLAYER) + 0x2A) as i16 as i32;
+        disp = disp.wrapping_add(pers / 5);
+        m.w32(DISPOSITION, disp as u32);
+    }
+    if disp < -0x14 {
+        h.message(m, 0x1C25);
+        let face = m.r32(FACE);
+        if face != 0 && face != FREED {
+            release(m, face, TALK_C, 0x232);
+            m.w32(FACE, FREED);
+        }
+        return;
+    }
+    m.w8(FEE_ACTIVE, 0);
+    let block = m.r32(BLOCK);
+    if m.r16(block.wrapping_add(0x227)) as i16 as i32 == 0x200
+        && (m.r16(m.r32(PLAYER) + 0x40) & 1) != (m.r16(block.wrapping_add(0x40)) & 1)
+        && m.r16(m.r32(CONTROLS)) & 4 == 0
+    {
+        // 164CD (does the player speak it?) always says yes
+        m.w8(FEE_ACTIVE, 1);
+        m.w8(FEE_STEP, 0);
+        return;
+    }
+    h.converse(m, m.r32(TALKED_TO));
+}
+
+/// 15A50: one step of settling the language fee: ask, name a fee of
+/// 50..75 less the disposition (none at 0 or below), take it from the
+/// gold carried (refunded with a message if that runs below 0), the time
+/// passes, then talk. Returns the fee flag (1 while settling).
+pub fn fee_step(m: &mut Machine, h: &mut impl TalkHooks) -> u32 {
+    if m.r8(FEE_ACTIVE) == 1 {
+        let step = m.r8(FEE_STEP);
+        let mut finish = false;
+        match step {
+            0 => {
+                h.question(m, 0x1C20);
+                m.w8(FEE_STEP, 1);
+            }
+            1 => {
+                if m.r8(ANSWER) == 2 {
+                    h.converse(m, m.r32(TALKED_TO));
+                } else {
+                    let fee = range(m, 0x32, 0x4B).unwrap().wrapping_sub(m.r32(DISPOSITION) as i32);
+                    m.w32(FEE, fee as u32);
+                    if fee > 0 {
+                        h.question(m, 0x1C22);
+                        m.w8(FEE_STEP, 3);
+                    } else {
+                        h.question(m, 0x1C21);
+                        m.w8(FEE_STEP, 2);
+                    }
+                }
+            }
+            3 => {
+                if m.r8(ANSWER) == 1 {
+                    let p = m.r32(PLAYER);
+                    let fee = m.r32(FEE);
+                    m.w32(p + 0x85, m.r32(p + 0x85).wrapping_sub(fee));
+                    if m.r32(p + 0x85).wrapping_add(fee) < fee {
+                        m.w32(p + 0x85, m.r32(p + 0x85).wrapping_add(fee));
+                        h.message(m, 0x1C23);
+                        m.w8(FEE_ACTIVE, 0);
+                    } else {
+                        finish = true;
+                    }
+                } else {
+                    finish = true;
+                }
+            }
+            2 => finish = true,
+            _ => {}
+        }
+        if finish {
+            if m.r8(ANSWER) == 2 {
+                h.converse(m, m.r32(TALKED_TO));
+            } else {
+                let minutes = m.r16(m.r32(PLAYER) + 0x28) as i16 as i32 as u32;
+                h.pass_time(m, minutes);
+                h.converse(m, m.r32(TALKED_TO));
+            }
+        }
+    }
+    m.r8(FEE_ACTIVE) as u32
+}
+
+/// 169D4: what a creature's `sentence` sounds like: the player's tongue
+/// skill gets its uses set to 1 (not added to), then unless a 1..100 roll
+/// falls within the skill, 2..4 random words of the tongue in 191016.
+pub fn garble(m: &mut Machine, h: &mut impl TalkHooks, sentence: u32) -> u32 {
+    let skill = m.r16(TONGUE_SKILL) as u32 * 6;
+    let p = m.r32(PLAYER);
+    m.w16(p.wrapping_add(skill).wrapping_add(0x9F), 1);
+    let value = m.r16(p.wrapping_add(skill).wrapping_add(0x9D)) as i16 as i32;
+    if range(m, 1, 100).unwrap() <= value {
+        return sentence;
+    }
+    let words = range(m, 2, 4).unwrap();
+    m.w8(GARBLED, 0);
+    for _ in 0..words {
+        let tongue = m.r16(TONGUE) as u32;
+        let w = h.word(m, tongue);
+        strcat_at(m, GARBLED, w, TALK_C, 0x423, 4);
+    }
+    GARBLED
+}
+
+/// Topic state 166C5 reads.
+pub const ASKING: u32 = 0x19_65DC;
+pub const TOPIC: u32 = 0x19_5D28;
+pub const TOPIC_INDEX: u32 = 0x19_65E8;
+pub const TOPIC_PLACES: u32 = 0x19_6488;
+pub const ANSWERS: u32 = 0x19_657C;
+pub const WORLD: u32 = 0x19_5AC4;
+pub const PLAYER_OBJ: u32 = 0x19_5AA4;
+pub const OUTDOORS: u32 = 0x17_89FA;
+
+/// 166C5: the answer (a text id) to the current topic. Asking where
+/// something is (mode 2): an item's place is shown on the map when it is
+/// within 800h, or on a 1..100 roll of 25 or less, outdoors. Otherwise the
+/// topic's answer word from the 6-byte records at [19657C], with 8000h
+/// when it has a flag (kept in 190D11); `alt` prefers the second answer.
+pub fn answer(m: &mut Machine, h: &mut impl TalkHooks, alt: u32) -> u32 {
+    if m.r32(ASKING) == 2 {
+        let topic = m.r32(TOPIC);
+        if m.r16(topic + 4) != 0 {
+            return 0x64;
+        }
+        let record = m.r32(topic + 0x12);
+        if record == 0 {
+            let place = m.r8(TOPIC_PLACES.wrapping_add(m.r32(TOPIC_INDEX))) as u32;
+            return if h.place_known(m, place) != 0 { 0xA } else { 0xB };
+        }
+        let world = m.r32(WORLD);
+        let obj = find_by_id(m, world, m.r32(record + 0x14));
+        m.w32(0x19_5A90, m.r32(obj + 7));
+        m.w32(0x19_5A94, m.r32(obj + 0xF));
+        if m.r8(OUTDOORS) == 1 {
+            let me = m.r32(PLAYER_OBJ);
+            let (x, z, px, pz) = (m.r32(obj + 7), m.r32(obj + 0xF), m.r32(me + 7), m.r32(me + 0xF));
+            let d = h.distance(m, x, z, px, pz) as i32;
+            if d < 0x800 || range(m, 1, 100).unwrap() <= 0x19 {
+                h.reveal(m, obj, m.r32(m.r32(TOPIC) + 0x12));
+                return 0x1CA4;
+            }
+        }
+        return 0x1CA5;
+    }
+    let own = m.r16(m.r32(OWN_FACTION).wrapping_add(0x21));
+    if own != 0x326 && own != 0x34A {
+        m.w8(0x19_66B4, 1);
+    }
+    let rec = m.r32(ANSWERS).wrapping_add(m.r32(TOPIC_INDEX).wrapping_mul(6));
+    let flag = if m.r16(rec + 4) != 0 {
+        m.w8(0x19_0D11, m.r8(rec + 4));
+        0x8000
+    } else {
+        0
+    };
+    let second = m.r16(rec + 2) as i16 as i32 as u32;
+    if alt != 0 && m.r16(rec + 2) != 0 {
+        return flag | second;
+    }
+    if m.r16(rec) != 0 {
+        return flag | m.r16(rec) as i16 as i32 as u32;
+    }
+    flag | second
+}
+
+/// 1811D: how far the place of topic record `record` is from the player.
+pub fn distance_to(m: &mut Machine, h: &mut impl TalkHooks, record: u32) -> u32 {
+    let world = m.r32(WORLD);
+    let obj = find_by_id(m, world, m.r32(record + 0x14));
+    let me = m.r32(PLAYER_OBJ);
+    let (x, z, px, pz) = (m.r32(obj + 7), m.r32(obj + 0xF), m.r32(me + 7), m.r32(me + 0xF));
+    h.distance(m, x, z, px, pz)
+}
+
+/// Region event state (rumor.c): per region a 50h-byte record at
+/// 18F044: +0 a duration byte per event (1Dh events), +1Dh an active
+/// flag per event, +3Ah an active flag per event category, +4Ch the
+/// faction id of event 12h. Events' categories at 178E58, their duration
+/// ranges (min, max bytes) at 178EAF.
+pub const REGION_EVENTS: u32 = 0x18_F044;
+const EVENT_CATEGORY: u32 = 0x17_8E58;
+const EVENT_DAYS: u32 = 0x17_8EAF;
+
+/// 13E17: event `event` begins in region `region`: an event of the same
+/// category already running is ended (every event of the category is
+/// cleared), the duration is rolled, and event 12h names a random faction
+/// of kind 1. None where the original faults (no faction of the kind).
+pub fn start_event(m: &mut Machine, region: u32, event: u32) -> Option<()> {
+    let base = REGION_EVENTS.wrapping_add(region.wrapping_mul(0x50));
+    let cat = m.r8(EVENT_CATEGORY.wrapping_add(event)) as u32;
+    if m.r8(base.wrapping_add(0x3A).wrapping_add(cat)) != 0 {
+        for i in 0..0x1Du32 {
+            if m.r8(EVENT_CATEGORY.wrapping_add(event)) == m.r8(EVENT_CATEGORY + i) {
+                m.w8(base.wrapping_add(0x1D).wrapping_add(i), 0);
+            }
+        }
+    }
+    m.w8(base.wrapping_add(0x1D).wrapping_add(event), 1);
+    m.w8(base.wrapping_add(0x3A).wrapping_add(cat), 1);
+    let lo = m.r8(EVENT_DAYS.wrapping_add(event.wrapping_mul(2))) as i32;
+    let hi = m.r8(EVENT_DAYS.wrapping_add(event.wrapping_mul(2)).wrapping_add(1)) as i32;
+    let days = range(m, lo, hi)?;
+    m.w8(base.wrapping_add(event), days as u8);
+    if event == 0x12 {
+        let f = faction::random_of_kind(m, 1)?;
+        m.w16(base.wrapping_add(0x4C), m.r16(f.wrapping_add(0x21)));
+    }
+    Some(())
+}
+
+/// 13F06: event `event` ends in region `region` (its category with it).
+pub fn end_event(m: &mut Machine, region: u32, event: u32) {
+    let base = REGION_EVENTS.wrapping_add(region.wrapping_mul(0x50));
+    m.w8(base.wrapping_add(0x1D).wrapping_add(event), 0);
+    let cat = m.r8(EVENT_CATEGORY.wrapping_add(event)) as u32;
+    m.w8(base.wrapping_add(0x3A).wrapping_add(cat), 0);
+}
+
+/// The rumour ticker: its text, the heap block to free with it, the
+/// scroll position and the flag (8 in 1940DA) saying the text is a heap
+/// block.
+pub const RUMOUR_TEXT: u32 = 0x19_6474;
+pub const RUMOUR_BLOCK: u32 = 0x17_8E54;
+pub const RUMOUR_X: u32 = 0x19_6470;
+pub const RUMOUR_FLAGS: u32 = 0x19_40DA;
+const RUMOR_C: u32 = 0x17_02CC;
+
+/// 13D2D: show rumour `text` (scrolling in from x 140h); the previous
+/// block is freed, and `text` is kept to free later when flag 8 says it
+/// is a heap block (the flag is then cleared).
+pub fn set_rumour(m: &mut Machine, text: u32) {
+    let old = m.r32(RUMOUR_BLOCK);
+    if old != 0 && old != FREED {
+        release(m, old, RUMOR_C, 0x34);
+    }
+    let keep = if m.r8(RUMOUR_FLAGS) & 8 != 0 { text } else { 0 };
+    m.w32(RUMOUR_BLOCK, keep);
+    m.w32(RUMOUR_TEXT, text);
+    m.w32(RUMOUR_X, 0x140);
+    m.w8(RUMOUR_FLAGS, m.r8(RUMOUR_FLAGS) & 0xF7);
+}
+
+/// 13DB6: the rumour is gone (its block freed).
+pub fn clear_rumour(m: &mut Machine) {
+    let old = m.r32(RUMOUR_BLOCK);
+    if old != 0 && old != FREED {
+        release(m, old, RUMOR_C, 0x3E);
+    }
+    m.w32(RUMOUR_BLOCK, 0);
+    m.w32(RUMOUR_TEXT, 0);
+}
