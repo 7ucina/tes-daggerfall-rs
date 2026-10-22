@@ -18,6 +18,7 @@ pub mod disk;
 pub mod dos;
 pub mod exe;
 pub mod faction;
+pub mod guild;
 pub mod heap;
 pub mod item;
 pub mod itemgen;
