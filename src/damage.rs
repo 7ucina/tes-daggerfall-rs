@@ -139,6 +139,24 @@ pub const DEATH_SCRATCH: u32 = 0x3E_9000;
 const KIND_GROUP: u32 = 0x18_4FD7;
 
 /// Routines outside damage.c the damage and death code calls.
+/// The quest events' callees through DamageHooks.
+struct Quests<'a, H>(&'a mut H);
+
+impl<H: DamageHooks> crate::qcom::QcomHooks for Quests<'_, H> {
+    fn call(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32 {
+        if addr == 0x3_F09F {
+            self.0.message_id(m, args[0], args[1]);
+            return 0;
+        }
+        self.0.quest_call(m, addr, args)
+    }
+}
+
+/// 4BBD8(kind, obj, 0): a quest event about `obj` (15h hurt, 2 killed).
+fn event(m: &mut Machine, h: &mut impl DamageHooks, kind: u32, obj: u32) -> Option<()> {
+    crate::quests::trigger(m, &mut Quests(h), kind, obj, 0)
+}
+
 pub trait DamageHooks {
     /// 40AFD: guards are about (nonzero).
     fn guards_near(&mut self, m: &mut Machine) -> u32;
@@ -155,8 +173,10 @@ pub trait DamageHooks {
     fn player_hurt(&mut self, m: &mut Machine, amount: i32);
     /// 797E2(item, obj): a 1Ah/6 weapon changes what it strikes.
     fn transform(&mut self, m: &mut Machine, item: u32, obj: u32);
-    /// 4BBD8(kind, obj, 0): a game event about `obj`.
-    fn event(&mut self, m: &mut Machine, kind: u32, obj: u32);
+    /// The quest events' (quests::trigger's) unported callees other than
+    /// 3F09F (which goes to `message_id`): 3EDF4 and 7DE23, their other
+    /// quest messages.
+    fn quest_call(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32;
     /// 69938: a sound at an object.
     fn sound(&mut self, m: &mut Machine, id: u32, obj: u32, vol: u32);
     /// 7CBA1: a message line (text pointer).
@@ -322,7 +342,7 @@ pub fn apply_damage(m: &mut Machine, h: &mut impl DamageHooks, obj: u32, amount:
             die(m, h, obj)?;
             let health = m.r16(block + 0x7C) as i16 as i32;
             wear(m, h, source, health / 8 + 1)?;
-            h.event(m, 0x15, obj);
+            event(m, h, 0x15, obj)?;
             return Some(m.r16(block + 0x7C) as i16 as i32);
         }
     }
@@ -335,7 +355,7 @@ pub fn apply_damage(m: &mut Machine, h: &mut impl DamageHooks, obj: u32, amount:
             die(m, h, obj)?;
         }
     } else if amount != 0 {
-        h.event(m, 0x15, obj);
+        event(m, h, 0x15, obj)?;
     }
     m.w8(0x19_40D7, m.r8(0x19_40D7) | 8);
     Some(amount)
@@ -427,7 +447,7 @@ pub fn die(m: &mut Machine, h: &mut impl DamageHooks, obj: u32) -> Option<()> {
     let p = m.r32(PLAYER);
     let now = m.r32(GAME_TIME);
     m.w32(p + 0x1FD, now);
-    h.event(m, 2, obj);
+    event(m, h, 2, obj)?;
     crate::heap::mc_site(m, 0x17_09E4, 0x24B);
     crate::printf::sprintf_args(m, 0x19_03A4, 0x17_09ED, &[block])?;
     h.message(m, 0x19_03A4);
@@ -669,8 +689,8 @@ impl<H: DamageHooks + BreakSide> DamageHooks for RealBreak<'_, H> {
     fn transform(&mut self, m: &mut Machine, item: u32, obj: u32) {
         self.0.transform(m, item, obj)
     }
-    fn event(&mut self, m: &mut Machine, kind: u32, obj: u32) {
-        self.0.event(m, kind, obj)
+    fn quest_call(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32 {
+        self.0.quest_call(m, addr, args)
     }
     fn sound(&mut self, m: &mut Machine, id: u32, obj: u32, vol: u32) {
         self.0.sound(m, id, obj, vol)

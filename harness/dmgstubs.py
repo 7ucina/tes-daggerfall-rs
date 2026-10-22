@@ -23,7 +23,9 @@ def install(e, calls, answers, skip=()):
     rec(0x2f490, 'hurt', ('eax', 'edx', 'ebx'))
     rec(0x2f3fa, 'phurt', ('eax',))
     rec(0x797e2, 'transform', ('eax', 'edx'))
-    rec(0x4bbd8, 'event', ('eax', 'edx', 'ebx'))
+    # the quest events 4BBD8 run; their quest messages:
+    rec(0x3edf4, 'qmsg', ('eax', 'edx', 'ebx'))
+    rec(0x7de23, 'qtext', ('eax',))
     rec(0x69938, 'sound', ('eax', 'edx', 'ebx'))
     rec(0x7cba1, 'msg', ('eax',))
     rec(0x96f95, 'break', ('eax',))

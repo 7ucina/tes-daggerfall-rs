@@ -46,7 +46,7 @@ impl<H: RestHooks> crate::damage::DamageHooks for Death<'_, H> {
     fn transform(&mut self, _: &mut Machine, _: u32, _: u32) {
         unreachable!("the player's death only sounds")
     }
-    fn event(&mut self, _: &mut Machine, _: u32, _: u32) {
+    fn quest_call(&mut self, _: &mut Machine, _: u32, _: &[u32]) -> u32 {
         unreachable!("the player's death only sounds")
     }
     fn message(&mut self, _: &mut Machine, _: u32) {

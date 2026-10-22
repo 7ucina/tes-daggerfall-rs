@@ -70,8 +70,10 @@ impl DamageHooks for Rec {
     fn transform(&mut self, _: &mut Machine, item: u32, obj: u32) {
         self.calls.push(format!("transform {item:x} {obj:x}"));
     }
-    fn event(&mut self, _: &mut Machine, kind: u32, obj: u32) {
-        self.calls.push(format!("event {kind:x} {obj:x} 0"));
+    fn quest_call(&mut self, _: &mut Machine, addr: u32, args: &[u32]) -> u32 {
+        let tag = if addr == 0x3_EDF4 { "qmsg" } else { "qtext" };
+        self.calls.push(format!("{tag} {}", args.iter().map(|a| format!("{a:x}")).collect::<Vec<_>>().join(" ")));
+        0
     }
     fn sound(&mut self, _: &mut Machine, id: u32, obj: u32, vol: u32) {
         self.calls.push(format!("sound {id:x} {obj:x} {vol:x}"));
