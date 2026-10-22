@@ -4,7 +4,9 @@
 //!
 //! Spell record (59h bytes; an active spell object holds a copy at +47h):
 //!   00 + 2n  effect n type (FF = none), 01 + 2n its subtype (FF = none)
-//!   07       element (index of the cost multiplier word at 17B235)
+//!   06       element (saving throw; its flags byte at 185C3A)
+//!   07       target kind (0 caster only, 3 lands on its caster unchecked;
+//!            index of the cost multiplier word at 17B235)
 //!   0E + 3n  duration: base, plus, per levels
 //!   17 + 3n  chance: base, plus, per levels
 //!   20 + 5n  magnitude: base min, base max, plus min, plus max, per levels
@@ -246,4 +248,108 @@ pub fn saving_throw(m: &mut Machine, element: u32, flags: u32, target: u32, resi
     } else {
         ((roll - chance).wrapping_neg() * 5) as u32
     }
+}
+
+/// Game time in minutes.
+pub const GAME_TIME: u32 = 0x19_5BF4;
+/// 1 where the sky is seen (outdoors).
+pub const OUTDOORS: u32 = 0x17_89FA;
+
+/// 4B192: daytime (minute of day 360..=1080) under the open sky.
+pub fn in_sunlight(m: &Machine) -> bool {
+    let minute = m.r32(GAME_TIME) % 0x5A0;
+    (0x168..=0x438).contains(&minute) && m.r8(OUTDOORS) == 1
+}
+
+/// What a landing spell reaches outside the rules.
+pub trait SpellHooks {
+    /// 7CBA1: show a message (absorbed, reflected, resisted).
+    fn message(&mut self, m: &mut Machine, text: u32);
+}
+
+/// find_effect as 5B408 calls it, with the chance going to its stack
+/// word: the effect's chance byte when found.
+fn effect_chance(m: &mut Machine, obj: u32, effect: u32) -> Option<u32> {
+    let rec = find_effect(m, obj, effect, 0, 0);
+    (rec != 0).then(|| m.r8(rec + m.r16(FOUND_SLOT) as u32 + 0x56) as u32)
+}
+
+/// 5B408: whether the active spell object `spell` lands on the object at
+/// [target_ptr], as the share of it that does (0-100, or the saving
+/// throw's partial value). Absorption (the target's flag bit 2 at block
+/// 8Ah, or the record byte at block 239h: bit 4 always, bit 2 out of the
+/// sun, bit 1 in it) adds the spell's cost to the target's spell points if
+/// they stay under the maximum; reflection (flag bit 4) turns it back on
+/// the caster by rewriting [target_ptr]; resistance (flag bit 8) stops it;
+/// then the saving throw on the record's element (byte 6), 5 points per
+/// level of difference. Spells of target kind (byte 7) 0, and kind 3 on
+/// their own caster, land fully.
+///
+/// The reflection and resistance chances come from a stack word only
+/// find_effect or the absorption roll writes: without either, the original
+/// reads whatever was there; `stale` stands for it (kept).
+pub fn spell_lands(m: &mut Machine, h: &mut impl SpellHooks, spell: u32, target_ptr: u32, stale: u32) -> Option<u32> {
+    let rec = spell + 0x47;
+    if m.r8(rec + 7) == 0 {
+        return Some(100);
+    }
+    if m.r32(spell + 0x2F) == m.r32(target_ptr) && m.r8(rec + 7) == 3 {
+        return Some(100);
+    }
+    let mut block = m.r32(target_ptr) + 0x47;
+    let mut resist = block + 0x230;
+    let mut chance = stale;
+    let bits = m.r8(resist + 9);
+    let absorbs = m.r8(block + 0x8A) & 2 != 0;
+    let attempt = absorbs
+        || bits & 4 != 0
+        || (bits & 2 != 0 && !in_sunlight(m))
+        || (bits & 1 != 0 && in_sunlight(m));
+    'absorb: {
+        if !attempt {
+            break 'absorb;
+        }
+        if absorbs {
+            chance = match effect_chance(m, m.r32(target_ptr), 0x14) {
+                Some(c) => c,
+                None => m.r8(block + 0x81) as u32 + 0x19,
+            };
+            if range(m, 1, 100).unwrap() > chance as i32 {
+                break 'absorb;
+            }
+        }
+        let cost = spell_cost(m, rec, block)?;
+        let points = m.r16(block + 0x8D) as i16 as i32;
+        if cost.wrapping_add(points) > m.r16(block + 0x8F) as i16 as i32 {
+            break 'absorb;
+        }
+        m.w16(block + 0x8D, (points as u16).wrapping_add(cost as u16));
+        h.message(m, 0x17_5858);
+        return Some(0);
+    }
+    if m.r8(block + 0x8A) & 4 != 0 {
+        if let Some(c) = effect_chance(m, m.r32(target_ptr), 0x15) {
+            chance = c;
+        }
+        if range(m, 1, 100).unwrap() <= chance as i32 {
+            let caster = m.r32(spell + 0x2F);
+            m.w32(target_ptr, caster);
+            block = caster + 0x47;
+            resist = block + 0x230;
+            h.message(m, 0x17_586C);
+        }
+    }
+    if m.r8(block + 0x8A) & 8 != 0 {
+        if let Some(c) = effect_chance(m, m.r32(target_ptr), 0x16) {
+            chance = c;
+        }
+        if range(m, 1, 100).unwrap() <= chance as i32 {
+            h.message(m, 0x17_5881);
+            return Some(0);
+        }
+    }
+    let element = m.r8(rec + 6) as u32;
+    let flags = m.r8(0x18_5C3A + element) as u32;
+    let diff = (m.r8(m.r32(spell + 0x2F) + 0xC8) as i32 - m.r8(block + 0x81) as i32).wrapping_neg() * 5;
+    Some(saving_throw(m, element, flags, block, resist, diff as u32))
 }
