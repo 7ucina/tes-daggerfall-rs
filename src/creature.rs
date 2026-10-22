@@ -1,6 +1,7 @@
 //! moninit.c's creature creation 78566 and what it calls besides the
 //! outfitting in monster.rs: the animation-slot finder 63003, the chance
-//! scroll 79867 and the treasure tables 5FA0E.
+//! scroll 79867 and the treasure tables 5FA0E; and monster.c's spawn
+//! 63495, which makes one beside the camera.
 //!
 //! Creature object (block = object + 47h), as 78566 fills it:
 //!   object +1Bh  picture id << 7 (texture base + career)
@@ -80,6 +81,9 @@ pub trait CreatureHooks: MonsterHooks + ArchiveHooks {
     fn treasure_extra(&mut self, m: &mut Machine, creature: u32);
     /// 45A1D: the 2% treasure extra (args 1Bh, 4, 0).
     fn treasure_quest(&mut self, m: &mut Machine, creature: u32);
+    /// 77960: place a spawned creature in the world (args 60h, 12Ch);
+    /// 0 when there is no room.
+    fn place(&mut self, m: &mut Machine, creature: u32) -> u32;
 }
 
 /// 63003: the first free animation slot. Slots used by a kind-12h
@@ -368,4 +372,21 @@ pub fn create(m: &mut Machine, h: &mut impl CreatureHooks, obj: u32, kind: u32, 
     m.w16(block + 0x227, 0);
     h.animation(m, obj);
     Some(())
+}
+
+/// 63495: a creature of `kind` spawned under the camera's parent: a
+/// 293h-byte object, placed by 77960 (60h, 12Ch); placed, it becomes a
+/// kind-12h object made by 78566 with +270h cleared and is returned;
+/// otherwise it is deleted again and the answer is 0.
+pub fn spawn(m: &mut Machine, h: &mut impl CreatureHooks, kind: u32, stale: u32) -> Option<u32> {
+    let parent = m.r32(m.r32(CAMERA) + 0x43);
+    let obj = create_child(m, parent, 0, 0x293)?;
+    if h.place(m, obj) == 0 {
+        crate::object::delete_one(m, obj)?;
+        return Some(0);
+    }
+    m.w8(obj, 0x12);
+    create(m, h, obj, kind, stale)?;
+    m.w8(obj + 0x270, 0);
+    Some(obj)
 }

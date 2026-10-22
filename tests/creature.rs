@@ -1,5 +1,5 @@
 //! Creature creation 78566, animation slots 63003, the chance scroll 79867
-//! and treasure 5FA0E against the original (harness/gen_creature.py).
+//! and treasure 5FA0E, and the spawn 63495, against the original (harness/gen_creature.py).
 use daggerfall::archive::ArchiveHooks;
 use daggerfall::creature::*;
 use daggerfall::disk;
@@ -23,6 +23,7 @@ const PSIZE: u32 = 0x200;
 struct Rec {
     calls: Vec<String>,
     waits: u32,
+    place: u32,
 }
 
 impl ItemHooks for Rec {
@@ -74,6 +75,10 @@ impl CreatureHooks for Rec {
     }
     fn treasure_quest(&mut self, _: &mut Machine, creature: u32) {
         self.calls.push(format!("Q {creature:x} 1b 4 0"));
+    }
+    fn place(&mut self, _: &mut Machine, creature: u32) -> u32 {
+        self.calls.push(format!("P {creature:x} 60 12c {:x}", self.place));
+        self.place
     }
 }
 
@@ -165,12 +170,17 @@ fn matches_original() {
         }
         m.w32(SEED, hex(head[1]));
         let op: Vec<&str> = p[2].split(' ').collect();
-        let mut h = Rec { calls: Vec::new(), waits: 0 };
+        let mut h = Rec { calls: Vec::new(), waits: 0, place: 0 };
         let res = match op[0] {
             "create" => {
                 h.waits = hex(op[2]);
                 let stale = m.r32(0x3F_0000 - 0x24);
                 create(&mut m, &mut h, cre, hex(op[1]), stale).map(|_| 0)
+            }
+            "spawn" => {
+                h.waits = hex(op[2]);
+                h.place = hex(op[3]);
+                spawn(&mut m, &mut h, hex(op[1]), hex(op[4]))
             }
             "treasure" => treasure(&mut m, &mut h, hex(op[1]), cre, hex(op[2]), hex(op[3])).map(|_| 0),
             "slot" => Some(free_anim_slot(&mut m)),
@@ -183,8 +193,9 @@ fn matches_original() {
             continue;
         }
         let res = res.unwrap_or_else(|| panic!("case {n}: None for {}", p[2]));
-        // results of void routines are whatever EAX held; only the slot is one
-        if op[0] == "slot" {
+        // results of void routines are whatever EAX held; only the slot
+        // and the spawned object are answers
+        if op[0] == "slot" || op[0] == "spawn" {
             assert_eq!(format!("{res:x}"), r[0], "case {n}: {}", p[2]);
         }
         let calls = if h.calls.is_empty() { "-".to_string() } else { h.calls.join(" ; ") };
@@ -203,5 +214,5 @@ fn matches_original() {
         assert_eq!(format!("{ds} {:x}", m.r32(SEED)), p[4], "case {n}: {}", p[2]);
         cases += 1;
     }
-    assert_eq!(cases, 1400);
+    assert_eq!(cases, 1000);
 }

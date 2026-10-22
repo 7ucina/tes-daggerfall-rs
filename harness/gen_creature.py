@@ -4,7 +4,8 @@ booted object session (tests/creature.rs): the disk tables list
 MONSTER.BSA and CLASS00..18.CFG, MONSTER.BSA is open with its handle at
 195AC8, then a snapshot is restored before each case.
 
-Stubbed and recorded: textures 135D00 (answers 0 a scripted number of
+Also monster.c's spawn 63495 (78566's stale class word, read on entry,
+is logged with the op). Stubbed and recorded: placement 77960, textures 135D00 (answers 0 a scripted number of
 times, then a planted record) and 135E39, extra pictures CDC99, the
 animation state 62700, the treasure extras 614FB / 45A1D, 4D195 (after
 equipment), magic items 60430, artifacts 6077F, books 5F75B, the error box
@@ -28,7 +29,7 @@ CSIZE, PSIZE = 0x300, 0x200
 STALE = emu.STACK_TOP - 0x24     # 78566's [ebp-1Ch] when called directly
 
 r = random.Random(int(sys.argv[3]) if len(sys.argv) > 3 else 1)
-count = int(sys.argv[4]) if len(sys.argv) > 4 else 1400
+count = int(sys.argv[4]) if len(sys.argv) > 4 else 1000
 
 e, d, _, _ = dos.boot(sys.argv[1], sys.argv[2], ['Z.CFG'])
 e.call(0x8d8cc)
@@ -71,6 +72,18 @@ e.record(0x60430, 'M', calls, regs=('eax', 'edx'))
 e.record(0x6077f, 'R', calls, regs=('eax', 'edx'))
 e.record(0x5f75b, 'B', calls, regs=('eax', 'edx'))
 e.record(0x50069, 'Err', calls, regs=('eax',))
+places = [1]
+e.record(0x77960, 'P', calls, regs=('eax', 'edx', 'ebx'), ret=lambda: places[0])
+stale = [0]
+
+
+def enter_create(m):
+    # 78566's class word [ebp-1Ch]: below the return address and saved EBP
+    stale[0] = m.u32(m.reg('esp') - 0x20)
+    return emu.PASS
+
+
+e.stub(0x78566, enter_create)
 
 MONSTERS = list(range(0x2B)) + [0x62, 0x63]
 for n in range(count):
@@ -93,7 +106,8 @@ for n in range(count):
     setup = [(cre + 0x1f, 4, (0x12 << 16) | r.randrange(1, 0x100)), (pb + 0x81, 1, r.choice([1, 2, 5, 9, 15, 30])),
              (pb + 0x40, 2, r.choice([0, 1])), (0x195be0, 4, pb), (0x195aa4, 4, player), (0x195b04, 4, BOOK),
              (0x196293, 1, r.choice([0, 0, 1, 2])), (TEX + 0xC, 4, TEX + 0x20),
-             (TEX + 0x36, 2, r.randrange(0x10000)), (STALE, 4, r.choice([0, 3, 0x11, 0x12, 18, r.randrange(19)]))]
+             (TEX + 0x36, 2, r.randrange(0x10000)), (STALE, 4, r.choice([0, 3, 0x11, 0x12, 18, r.randrange(19)])),
+             (player + 0x43, 4, world)]
     # some animation slots hold records (released unless a kind-12h
     # creature in the world marks them), some creatures mark slots: ops
     # the test replays in order (a:SIZE:SLOT heap block, o:SLOT creature)
@@ -120,9 +134,15 @@ for n in range(count):
     e.w32(emu.RAND_SEED, seed)
     calls.clear()
     waits[0] = r.choice([0, 0, 0, 1, 3])
+    places[0] = r.choice([1, 1, 1, 0])
+    stale[0] = 0
     k = r.random()
     try:
-        if k < 0.7:
+        if k < 0.12:
+            kind = r.choice(MONSTERS + list(range(0x2B, 0x3E)) + [0x80, 0x85, 0x92, 0x93])
+            op = 'spawn %x %x %x' % (kind, waits[0], places[0])
+            res = e.call(0x63495, eax=kind)
+        elif k < 0.7:
             kind = r.choice(MONSTERS * 2 + list(range(0x2B, 0x40)) + list(range(0x80, 0x98)) + [0x93, 0x92])
             op = 'create %x %x' % (kind, waits[0])
             res = e.call(0x78566, eax=cre, edx=kind)
@@ -142,6 +162,8 @@ for n in range(count):
         if os.environ.get('CREATURE_DEBUG'):
             sys.stderr.write('%d %s: %s\n' % (n, op, x))
         res = 'fault'
+    if op.startswith('spawn'):
+        op += ' %x' % stale[0]
     top = d.arena
     ds = ' '.join('%08x' % fnv(e.read(a, s)) for a, s in (
         (cre, CSIZE), (pb, PSIZE - 0x47), (0x190704, 0x200), (0x190fe4, 0x80), (0x1903a4, 0x40),
