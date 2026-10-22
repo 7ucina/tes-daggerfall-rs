@@ -49,6 +49,29 @@ def host_bytes(path):
     return b
 
 
+_DIRS = {}
+
+
+def host_dir(path):
+    """A host directory's entries, upper-case name -> (name, is a directory,
+    size), the first of a name's spellings in listing order; None when it
+    is no directory. Read once per process, like host_bytes (ARENA2 holds
+    1400 files: listing it per search made the save round slow)."""
+    if path not in _DIRS:
+        try:
+            names = os.listdir(path)
+        except OSError:
+            _DIRS[path] = None
+        else:
+            ent = {}
+            for n in names:
+                full = os.path.join(path, n)
+                isdir = os.path.isdir(full)
+                ent.setdefault(n.upper(), (n, isdir, 0 if isdir else os.path.getsize(full)))
+            _DIRS[path] = ent
+    return _DIRS[path]
+
+
 CWD = 'DAGGER'
 PROGRAM = 'C:\\DAGGER\\FALL.EXE'
 
@@ -59,6 +82,7 @@ class Dos:
         self.e = e
         self.root = os.path.dirname(os.path.realpath(game_dir))
         self.files = {}            # upper-case DOS path -> bytearray (written this run)
+        self.deleted = set()       # keys of host files removed this run
         self.handles = {}
         self.log = []              # unhandled / notable services
         self.brk_top = emu_mod.MEM_TOP
@@ -87,11 +111,8 @@ class Dos:
         for part in self.key(dos_path).split('\\'):
             if not part:
                 continue
-            try:
-                names = os.listdir(cur)
-            except OSError:
-                return None
-            hit = [n for n in names if n.upper() == part.upper()]
+            ent = host_dir(cur)
+            hit = ent and ent.get(part.upper())
             if not hit:
                 return None
             cur = os.path.join(cur, hit[0])
@@ -223,11 +244,14 @@ class Dos:
             self._ret(True, f.pos & 0xFFFF)
         elif ah == 0x41:
             k = self.key(self.cstr(edx))
-            ok = self.files.pop(k, None) is not None or self.resolve(k) is not None
+            on_host = self.resolve(k) is not None and k not in self.deleted
+            ok = self.files.pop(k, None) is not None or on_host
+            if on_host:
+                self.deleted.add(k)
             self._ret(ok, None if ok else 2)
         elif ah == 0x43:            # attributes
             k = self.key(self.cstr(edx))
-            ok = k in self.files or self.resolve(k) is not None
+            ok = k in self.files or (self.resolve(k) is not None and k not in self.deleted)
             if ok and os.path.isdir(self.resolve(k) or ''):
                 e.set_reg('ecx', 0x10)
             elif ok:
@@ -247,16 +271,25 @@ class Dos:
     # Directory searches. The model's order: '.' and '..' (below the root),
     # then the entries by upper-case name; names upper case; attributes 10h
     # (directory) or 20h; a fixed time and date. The search state is kept
-    # per DTA address; the DTA's reserved bytes are zeroed.
+    # per DTA address; the DTA's reserved bytes are zeroed. Files written
+    # this run show in their directory; host files removed this run don't.
     def listing(self, dos_dir):
         host = self.resolve(dos_dir)
         if host is None or not os.path.isdir(host):
             return None
-        out = [] if not self.key(dos_dir) else [('.', 0x10, 0), ('..', 0x10, 0)]
-        for name in sorted(os.listdir(host), key=str.upper):
-            full = os.path.join(host, name)
-            isdir = os.path.isdir(full)
-            out.append((name.upper(), 0x10 if isdir else 0x20, 0 if isdir else os.path.getsize(full)))
+        k = self.key(dos_dir)
+        out = [] if not k else [('.', 0x10, 0), ('..', 0x10, 0)]
+        found = {}
+        for up, (_, isdir, size) in host_dir(host).items():
+            if (k + '\\' + up if k else up) in self.deleted:
+                continue
+            found[up] = (0x10 if isdir else 0x20, size)
+        for fk, data in self.files.items():
+            parent, _, base = fk.rpartition('\\')
+            if parent == k:
+                found[base] = (0x20, len(data))
+        for name in sorted(found):
+            out.append((name,) + found[name])
         return out
 
     @staticmethod
@@ -316,6 +349,8 @@ class Dos:
             self.files[k] = bytearray()
         elif k in self.files:
             data = self.files[k]
+        elif k in self.deleted:
+            return self._ret(False, 2)
         else:
             host = self.resolve(path)
             if host is None or os.path.isdir(host):

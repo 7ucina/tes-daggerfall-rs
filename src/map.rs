@@ -265,8 +265,7 @@ const FMT_NAMES: u32 = 0x17_04F2;
 
 /// Routines outside maploads.c that loading a region reaches.
 pub trait MapHooks: ArchiveHooks {
-    /// 1DC12: save the region's discovery bits (through the unported
-    /// record write-back 1335E).
+    /// 1DC12: save the region's discovery bits (ported: `save_bits`).
     fn save_bits(&mut self, m: &mut Machine, region: u32);
     /// C2D81 (XnGine): the location id at a world position.
     fn location_id(&mut self, m: &mut Machine, x: u32, z: u32) -> u32;
@@ -307,6 +306,35 @@ pub fn in_location(m: &Machine, x: u32, z: u32) -> u32 {
         return 0;
     }
     (m.r8(rec.wrapping_add(7)) & 0x80 == 0) as u32
+}
+
+/// 1DC12: save region `region`'s discovery bits over its record of the
+/// save archive: a byte a location, 40h and 80h from the record's +7, the
+/// low six bits a rand() each (kept: noise that 1DAED ignores, but it
+/// moves the generator). None where the archive calls fault.
+pub fn save_bits(m: &mut Machine, h: &mut impl ArchiveHooks, region: u32) -> Option<()> {
+    let mut rec = m.r32(LOCATIONS);
+    let mut bits = m.r32(WORK);
+    let buf = crate::heap::alloc(m, 0x1000, MAPLOADS_C, 0x58);
+    let mut n = 0i32;
+    while n < m.r32(LOCATION_COUNT) as i32 {
+        let mut b = crate::random::rand(m) as u8 & 0x3F;
+        let flags = m.r8(rec.wrapping_add(7));
+        b |= flags & 0xC0;
+        m.w8(bits, b);
+        rec = rec.wrapping_add(0x11);
+        bits = bits.wrapping_add(1);
+        n += 1;
+    }
+    disk::sprintf_at(m, MAPLOADS_C, 0x61, buf, FMT_SAVED, &[region])?;
+    let a = crate::archive::open(m, SAVED_MAPS, 0, true)?;
+    let i = crate::archive::find(m, h, a, buf, 0xC)?;
+    crate::archive::store(m, a, i, m.r32(WORK));
+    crate::archive::close(m, a);
+    if buf != 0 && buf != FREED {
+        release(m, buf, MAPLOADS_C, 0x67);
+    }
+    Some(())
 }
 
 /// 1DAED: apply region `region`'s saved discovery bits (40h known, 80h

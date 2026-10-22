@@ -9,7 +9,7 @@
 //!   19632C + 2*h    record count       196304 + 2*h  type
 //!   1962B4 + 4*h    directory (heap, or the caller's buffer)
 //!
-//! 1335E (write a record back) needs the C library's write, not ported.
+//! 1335E writes a record back in place (the region map bits, MAPSAVE.SAV).
 
 use crate::clib;
 use crate::disk::{self, sprintf_at, strcpy_checked, strnicmp};
@@ -161,4 +161,11 @@ pub fn load(m: &mut Machine, h: u32, i: u32, buf: u32) -> u32 {
     clib::lseek(m, h, off, 0);
     clib::read(m, h, buf, size);
     buf
+}
+
+/// 1335E: write `buf` back over record `i` (its size from the directory).
+pub fn store(m: &mut Machine, h: u32, i: u32, buf: u32) {
+    let (off, size) = locate(m, h, i);
+    clib::lseek(m, h, off, 0);
+    clib::write(m, h, buf, size);
 }
