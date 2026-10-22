@@ -26,7 +26,6 @@ const QITEMS: u32 = 0x34_C000;
 const TEXT: u32 = 0x34_E000;
 const PSIZE: u32 = 0x200;
 const LOCS: u32 = 0x35_0000;
-const QR: u32 = 0x3A_0000;
 const NAME: u32 = 0x3F_0000;
 const LOG: u32 = 0x3B_0000;
 const MAPL: u32 = 0x3B_1000;
