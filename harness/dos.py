@@ -272,12 +272,10 @@ class Dos:
             self._ret(False, 0x8001)
 
     def alloc(self, size):
-        """DPMI blocks come from the arena above the emulator's MEM_TOP."""
+        """DPMI blocks come from the arena at 1000000h (mapped by emu)."""
         top = getattr(self, 'arena', None)
         if top is None:
             self.arena = top = 0x01000000
-            e = self.e
-            e.uc.mem_map(0x00400000, 0x02000000 - 0x00400000)
         a = (top + 0xFFF) & ~0xFFF
         if a + size > 0x02000000:
             return None

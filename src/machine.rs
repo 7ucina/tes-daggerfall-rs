@@ -1,6 +1,7 @@
 //! The original's flat address space: the image's objects at their bases,
 //! so data addresses in the port are the original's addresses.
 
+use crate::dos::{Dos, root_for};
 use crate::exe::Image;
 
 /// Everything below is addressable: image, stack, and the DPMI arena at
@@ -11,6 +12,7 @@ pub struct Machine {
     pub mem: Vec<u8>,
     /// Next free byte of the modelled extender's DPMI arena (0 = none yet).
     pub dpmi_top: u32,
+    pub dos: Dos,
 }
 
 impl Machine {
@@ -19,7 +21,8 @@ impl Machine {
         for o in &image.objects {
             mem[o.base as usize..o.base as usize + o.data.len()].copy_from_slice(&o.data);
         }
-        Machine { mem, dpmi_top: 0 }
+        let root = image.path.as_deref().and_then(root_for);
+        Machine { mem, dpmi_top: 0, dos: Dos::new(root) }
     }
 
     pub fn r8(&self, a: u32) -> u8 {

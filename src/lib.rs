@@ -3,12 +3,16 @@
 //! emulator.
 
 pub mod boot;
+pub mod clib;
 mod boot_table;
 pub mod character;
 pub mod combat;
 pub mod damage;
+pub mod dos;
 pub mod exe;
 pub mod heap;
+pub mod item;
 pub mod machine;
+pub mod printf;
 pub mod random;
 pub mod spell;
