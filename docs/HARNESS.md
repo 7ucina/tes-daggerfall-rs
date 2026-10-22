@@ -66,7 +66,9 @@ How a routine gets ported and checked. Read this before starting a round.
 - Digest every buffer the routine may touch to catch stray writes.
 - Mutation-check: break one condition in the port and see the test fail.
 - Where the original faults (division by zero, bad pointer), the port
-  returns `None`; keep the original's bugs.
+  returns `None`; keep the original's bugs. For walks that can run past
+  the address space, wrap them in `Machine::guard` (an access past
+  MEM_TOP then gives None; outside a guard it panics). Never catch_unwind.
 
 ## Running
 

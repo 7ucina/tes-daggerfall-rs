@@ -71,11 +71,9 @@ fn flush_deletes(m: &mut Machine) -> Option<()> {
     let mut i = 0;
     while (i as i32) < m.r32(QUEUED) as i32 {
         let o = m.r32(QUEUE + 4 * i);
-        let quiet = std::panic::take_hook();
-        std::panic::set_hook(Box::new(|_| {}));
-        let done = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| delete_tree(m, o)));
-        std::panic::set_hook(quiet);
-        done.ok()??;
+        // a twice-deleted letter's stale links can run past the address
+        // space, where the original faults
+        m.guard(|m| delete_tree(m, o))??;
         i += 1;
     }
     m.w32(QUEUED, 0);
