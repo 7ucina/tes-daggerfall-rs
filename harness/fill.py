@@ -17,12 +17,40 @@ def fill(seed, n):
     return bytearray(next(g) & 0xFF for _ in range(n))
 
 
-def fnv(b):
-    """FNV-1a 32, as tests/common::fnv."""
+def _fnv_py(b):
     h = 0x811C9DC5
     for x in b:
         h = ((h ^ x) * 0x01000193) & 0xFFFFFFFF
     return h
+
+
+def _fnv_c():
+    """FNV-1a in C (compiled once with cc into harness/__pycache__): the
+    pure-Python loop dominated generators digesting megabytes per case."""
+    import ctypes
+    import os
+    import subprocess
+    here = os.path.join(os.path.dirname(os.path.abspath(__file__)), '__pycache__')
+    so = os.path.join(here, 'fnv.so')
+    if not os.path.exists(so):
+        os.makedirs(here, exist_ok=True)
+        src = os.path.join(here, 'fnv.c')
+        with open(src, 'w') as f:
+            f.write('unsigned fnv(const unsigned char *p, unsigned long n) {'
+                    ' unsigned h = 0x811C9DC5u;'
+                    ' while (n--) h = (h ^ *p++) * 0x01000193u;'
+                    ' return h; }\n')
+        subprocess.run(['cc', '-O2', '-shared', '-fPIC', '-o', so, src], check=True)
+    lib = ctypes.CDLL(so)
+    lib.fnv.restype = ctypes.c_uint
+    lib.fnv.argtypes = [ctypes.c_char_p, ctypes.c_ulong]
+    return lambda b: lib.fnv(bytes(b), len(b))
+
+
+try:
+    fnv = _fnv_c()
+except Exception:  # no C compiler: the slow loop gives the same digests
+    fnv = _fnv_py
 
 
 class Bufs:
