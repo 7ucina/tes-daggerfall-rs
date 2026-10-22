@@ -276,7 +276,11 @@ updates behind TimeHooks (19676 5.6 KB, 4B7E3, 4B66E, 6770E, 67550).
 7. **spell effect appliers (M)** — 5B9DF via XnGine's table CAE0E, and
    5C1CA, 5C6A2, 5C897, 89035, 89757: per-type effects at cast (heal,
    damage, fortify, drain, transfer, soul trap, light, ...). Completes
-   effect.rs. Prereq: effect, damage.
+   effect.rs. Prereq: effect, damage. DONE: 5B9DF and the 33h appliers
+   (88CF5..8A4BD, with 89035/89757 serving the ticks too, 89408, 5BC5B)
+   in effect.rs `apply`; 5C1CA missile, 5C6A2 area and 5C897 picture stay
+   hooks (3D/presentation), as do the pick lists the create-item and
+   dispel appliers put up; the picks (88C0E, 891E6) are ported.
 8. **load/save orchestration (M)** — rest of 7A983 (post-load fix-ups),
    the save orchestrator (6D873 mkdir, 6CEFC copy, 7AEF5), 1335E record
    write-back, 1DC12 discovery save, links 64337/64467. A full save →

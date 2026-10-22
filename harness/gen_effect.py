@@ -1,18 +1,24 @@
 """runspell.c's effect runtime on booted object sessions (tests/effect.rs):
 add effect 5AAE4 (with 5B107 dispatch), cast 5ABE6, start 5AFD5, the
 minute tick 5A72F/5A7D5/8A90C, end 8A4E4/8A550, scale 5BA28, stacking
-8B1CC and a disease record's drift 8AC9B.
+8B1CC, a disease record's drift 8AC9B, and the per-type appliers 5B9DF
+(through CAE0E; op 'apply' calls it alone, cast reaches it).
 
-Stubbed and recorded: sound 69938, casting picture 5C897, flash 2F490,
-apply 5B9DF, missile 5C1CA, special 67027, area 5C6A2/7D7BA, the type-1
-and type-12h ticks 89035/89757, messages 7CBA1. Landing 5B408, cost,
-saving throw, the object library and the dice run for real. 5B408's stale
-stack word (see spell.rs) is planted at its entry.
+Stubbed and recorded: casting picture 5C897, missile 5C1CA, special 67027,
+area 5C6A2/7D7BA, the appliers' presentation (pick list 7D3CA, sound
+channel 82487, inventory 926AD, question 7D62B, text 1D739, equipment
+94E25/94F31), and damage's and death's callees as dmgstubs.py records
+them (sound 69938, messages 7CBA1/3F09F, flash 2F490 ...). Damage 2E914,
+death 2ECBE, the disease cure 8AF3E, landing 5B408, cost, saving throw,
+the object library and the dice run for real. 5B408's stale stack word
+(see spell.rs) is planted at its entry. Effect types from 34h run past
+the appliers' table into unrelated code: stopped at CAE0E, 'garbage'.
 
 Each case restores one booted session (boot + 8D8CC) and builds its state
 with a setup script both sides replay: C P SIZE (child of object P or W
 the world), F ADDR SEED N (fill), X ADDR HEX (bytes), Z ADDR N (zeros),
-b/h/d ADDR VALUE; addresses oN+X are object N plus X.
+b/h/d ADDR VALUE, A GUARDS INFECTED (the damage answers); addresses oN+X
+are object N plus X.
 
 Line: case | setup | op args | result calls | digests"""
 import os
@@ -21,11 +27,12 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
+import dmgstubs  # noqa: E402
 import dos  # noqa: E402
 import emu  # noqa: E402
 from fill import fill, fnv  # noqa: E402
 
-BOOK, LISTEN, REC = 0x380000, 0x390000, 0x392000
+BOOK, LISTEN, REC, NAMES = 0x380000, 0x390000, 0x392000, 0x3a0000
 BOOK_N, ENT = 6, 0x300
 DGROUP = (0x170000, 0x44000)
 
@@ -41,20 +48,48 @@ VALID = [t for t in range(0xFF) if 1 <= kinds[t] <= 7]
 # kinds 4 and 5 (chance or magnitude only) survive 96CCF zeroing a held
 # spell's durations, which the other cost formulas divide by
 SAFE = [t for t in range(0xFF) if kinds[t] in (4, 5)]
+# the appliers' table has 34h entries (types past it run unrelated code)
+REAL = [t for t in VALID if t < 0x34]
+banished = list(e.read(0x187fb8, 14))
 tflags = [e.u8(0x17a94b + 0xC * t) for t in range(0x100)]
 
 calls = []
-for addr, tag, regs in [(0x69938, 'S', ('eax', 'edx', 'ebx')), (0x5c897, 'P', ('eax',)),
-                        (0x2f490, 'F', ('eax', 'edx', 'ebx')), (0x5b9df, 'A', ('eax', 'edx', 'ebx')),
-                        (0x5c1ca, 'M', ('eax', 'edx', 'ebx')), (0x67027, 'X', ('eax',)),
+ANS = {'guards': 0, 'infected': 0}
+# damage and death run (the appliers reach them); their callees, sound
+# 69938, messages 7CBA1/3F09F, item breaks 96F95 and the casting flash
+# 2F490 as gen_death.py records them. 5AAE4 is the add op's own routine.
+dmgstubs.install(e, calls, ANS, skip={0x5aae4})
+for addr, tag, regs in [(0x5c897, 'P', ('eax',)), (0x5c1ca, 'M', ('eax', 'edx', 'ebx')), (0x67027, 'X', ('eax',)),
                         (0x5c6a2, 'R', ('eax',)), (0x7d7ba, 'Q', ()),
-                        (0x89035, 'T', ('eax', 'edx', 'ebx')), (0x89757, 'U', ('eax', 'edx', 'ebx')),
-                        (0x7cba1, 'G', ('eax',)),
-                        # inventory's own callees, for the equip cases
-                        (0x96f95, 'K', ('eax',)), (0x3f09f, 'L', ('eax', 'edx')),
-                        # the equipped event 4BBD8 runs; its message callees
-                        (0x3edf4, 'E', ('eax', 'edx', 'ebx')), (0x7de23, 'W', ('eax',))]:
+                        # the appliers' presentation
+                        (0x7d3ca, 'pick', ('eax',)), (0x82487, 'chan', ()), (0x926ad, 'inv', ('eax', 'edx', 'ebx')),
+                        (0x1d739, 'stray', ()), (0x94e25, 'eqoff', ()), (0x94f31, 'eqon', ()),
+                        # the create-item pick's: items made elsewhere, the equipped give
+                        (0x60430, 'mitem', ('eax', 'edx')), (0x6077f, 'art', ('eax', 'edx')),
+                        (0x5f75b, 'book', ('eax', 'edx')), (0x972c7, 'give', ('eax', 'edx', 'ebx'))]:
     e.record(addr, tag, calls, regs=regs)
+
+
+def ask(m):
+    calls.append('ask %x %x %x %x %x %x %x' % (m.reg('eax'), m.reg('edx'), m.reg('ebx'), m.reg('ecx'),
+                                                m.stack_arg(0), m.stack_arg(1), m.stack_arg(2)))
+    m.pop_args = 12
+
+
+e.stub(0x7d62b, ask)
+# types from 34h run on into the next table (unrelated routines, then
+# address 0): stop there - 'garbage', the port gives None
+stray = [False]
+
+
+def dispatch(m):
+    if m.reg('eax') < 0x34:
+        return emu.PASS
+    stray[0] = True
+    m.uc.emu_stop()
+
+
+e.stub(0xcae0e, dispatch)
 stale = [0]
 # the records 3A0C0 prices (watched, not stubbed): an equip case whose spell
 # has a type outside the seven cost formulas sends the original through
@@ -122,8 +157,8 @@ def spell_record(s, at, n, pool=None):
     b = bytearray(fill(n * 16 + 9, 0x59))
     effects = r.randrange(1, 4)
     for i in range(3):
-        b[2 * i] = r.choice(pool or VALID) if i < effects else 0xFF
-        b[2 * i + 1] = r.choice([0, 1, 2, 3, r.randrange(8)])
+        b[2 * i] = r.choice(pool or (REAL if r.random() < 0.97 else VALID)) if i < effects else 0xFF
+        b[2 * i + 1] = r.choice([0, 1, 2, 3, r.randrange(8), 8, 9, 10, r.randrange(256)])
         # durations: base (sometimes -1), add, per (rarely 0)
         b[0xE + 3 * i] = r.choice([0xFF, 1, 2, 5, small(0, 30)])
         b[0xF + 3 * i] = r.choice([0, 1, 2, small(0, 10)])
@@ -158,7 +193,9 @@ def entity(s, n, k, level):
     s.put('h', b(0x8F), r.randrange(0, 300))
     s.put('d', b(0x230), r.choice([0, 0, r.getrandbits(32)]))
     s.put('b', b(0x239), r.choice([0, 0, 0, 1, 2, 4]))
-    s.put('b', b(0x43), r.randrange(0, 3))
+    s.put('b', b(0x43), r.choice([0, 1, 2, 4]))
+    # creature kind: humanoid below 80h; the dispel groups' kinds
+    s.put('b', b(0x1FA), r.choice(banished + [r.randrange(256), 0x80, 0x10]))
     attrs = bytearray()
     for _ in range(16):
         attrs += r.randrange(0, 100).to_bytes(2, 'little')
@@ -200,12 +237,25 @@ for n in range(count):
     s.put('d', 0x195b04, BOOK)
     s.put('d', 0x195aa4, LISTEN)
     s.fill(LISTEN, n * 16 + 5, 0x40)
-    s.put('b', 0x195ae8, r.choice([0, 0, 0x80]))
+    s.put('b', 0x195ae8, r.choice([0, 0, 0x80, 0x40, 0x20]))
     s.put('b', 0x196291, r.choice([0, 0, 1]))
     s.put('b', 0x196292, r.choice([0, 0, 0, 1]))
     s.put('b', 0x1940d6, r.randrange(256))
     s.put('d', 0x195bf4, r.randrange(0, 518400 * 3))
     s.put('b', 0x1789fa, r.choice([0, 1]))
+    # the appliers': dispel's name buffer, the player's paralysis guard
+    # byte, type 28h's spell points, the creatures about
+    s.zero(NAMES, 0x400)
+    s.put('d', 0x195c44, NAMES)
+    s.put('d', 0x195bec, LISTEN + 0x10)
+    s.put('b', LISTEN + 0x11, r.choice([0, 1, 2, 3]))
+    # the player's item containers (97101 puts created items in them)
+    boxes = [s.create('W', 0x60) for _ in range(2)]
+    for i in range(4):
+        s.put('d', 0x1959d8 + 4 * i, (r.choice(boxes), 0))
+    s.put('h', 0x195f62, r.choice([0, 5, 0xFFF0, r.randrange(0x10000)]))
+    ANS['guards'], ANS['infected'] = r.choice([0, 0, 1]), r.choice([0, 1])
+    s.ops.append('A %x %x' % (ANS['guards'], ANS['infected']))
     ids = list(range(1, 40))
     r.shuffle(ids)
     used = []
@@ -222,10 +272,17 @@ for n in range(count):
             k = r.random()
             if k < 0.6:
                 active(s, who, n)
-            elif k < 0.8:
+            elif k < 0.75:
                 c = s.create(who, 0x20)
                 s.put('b', (c, 0), 0x13)
                 s.put('h', (c, 0x1D), r.choice([0, 1, 2, r.randrange(10)]))
+            elif k < 0.9:  # a disease (below 64h) or poison (from 80h)
+                c = s.create(who, 0x40)
+                s.fill((c, 0x47), n * 16 + 13 + c, 0x40)
+                s.put('b', (c, 0), 0xB)
+                s.put('b', (c, 0x47), r.choice([0x10, 0x63, 0x64, 0x80, 0x90, 0xFF]))
+                for i in range(8):
+                    s.put('h', (c, 0x47 + 0x1F + 2 * i), r.choice([0, 1, 5, r.randrange(0x10000)]))
             else:
                 c = s.create(who, 0x20)
                 s.put('b', (c, 0), r.choice([2, 8, 0xA]))
@@ -235,18 +292,94 @@ for n in range(count):
             it = s.create(P, 0x70)
             s.put('h', (it, 0x8A), r.choice([0xFFFF, 1, 5]))
             s.put('d', (P, 0x47 + 0x16F + 4 * slot), (it, 0))
+    X = entity(s, n, 2, r.randrange(1, 31))
+    about = [r.choice([M, X, X, P]) for _ in range(r.choice([0, 1, 2, 3]))]
+    s.put('d', 0x195b14, len(about))
+    for i, c in enumerate(about):
+        s.put('d', 0x190504 + 4 * i, (c, 0))
     s.put('d', emu.RAND_SEED, r.getrandbits(32))
     stale[0] = r.choice([0, 50, 100, r.randrange(256)])
+    stray[0] = False
     s.put('d', 0x3e8000, 0)  # the port's landing slot, outside compared memory
 
     op = r.choice(['add', 'add', 'cast', 'cast', 'start', 'tick', 'tick', 'end', 'scale', 'stack', 'drain',
-                   'fx', 'fx', 'unfx'])
+                   'fx', 'fx', 'unfx', 'apply', 'apply', 'apply', 'apply', 'dpick', 'cpick'])
     objs = s.objs
     calls.clear()
     res = 'ok'
     who = lambda: r.choice([P, M])  # noqa: E731
     try:
-        if op == 'add' and used:
+        if op == 'apply':
+            # one effect of an active spell straight to 5B9DF
+            sp = s.create(r.choice(['W', P, M]), 0x59)
+            s.put('b', (sp, 0), 9)
+            spell_record(s, (sp, 0x47), n * 5 + 3)
+            k = r.randrange(3)
+            # half the cases on the types with arithmetic and edges
+            ty = r.choice([0, 3, 4, 6, 7, 9, 0xA, 0xB]) if r.random() < 0.5 else \
+                r.randrange(0x34) if r.random() < 0.95 else r.randrange(0x34, 0x100)
+            sub = r.choice([0, 0, 1, 1, 2, 2, 3, 8, 9, 10, r.randrange(8), r.randrange(256)])
+            if ty == 6 and r.random() < 0.7:  # banish undead or daedra
+                sub = r.choice([1, 2])
+                # creatures near the player's level, a chance mid-range
+                for c in (M, X):
+                    s.put('b', (c, 0x47 + 0x81), max(0, e.u8(objs[P] + 0x47 + 0x81) + r.randrange(-6, 7)))
+                    s.put('b', (c, 0x47 + 0x1FA), r.choice(banished))
+                s.put('b', (sp, 0x47 + 0x56 + k), r.choice([20, 40, 60]))
+            s.put('b', (sp, 0x47 + 2 * k), ty)
+            s.put('b', (sp, 0x48 + 2 * k), sub)
+            t = r.choice([P, M, X])
+            tb = objs[t] + 0x47
+            # magnitudes that meet the target's values exactly (drain to 0
+            # or 1, fortify to 100, fatigue to 0)
+            near = [e.u16(tb + 0x20 + 2 * (sub & 7)), e.u16(tb + 0x20 + 2 * (sub & 7)) - 1,
+                    100 - e.u16(tb + 0x20 + 2 * (sub & 7)), e.u16(tb + 0x9B)]
+            s.put('h', (sp, 0x47 + 0x4A + 2 * k), r.choice([0, 1, 30, r.randrange(0x10000)]))
+            s.put('h', (sp, 0x47 + 0x50 + 2 * k), r.choice([0, 1, 5, 30, 100, r.randrange(0x10000)] + near * 2)
+                  & 0xFFFF)
+            if r.random() < 0.3:  # small fatigue
+                s.put('h', (t, 0x47 + 0x9B), r.choice([0, 1, 5, 30]))
+            if not (ty == 6 and sub in (1, 2)):
+                s.put('b', (sp, 0x47 + 0x56 + k), r.choice([0, 50, 100, r.randrange(256)]))
+            s.put('d', (sp, 0x2F), (who(), 0))
+            if ty in (3, 0x1A) and sub in (2, 0) or r.random() < 0.2:
+                # a paralysis among the target's spells, in any slot
+                a = active(s, t, n)
+                for j in range(3):
+                    s.put('b', (a, 0x47 + 2 * j), r.choice([0, 0xFF, 0xFF, 5]))
+                s.put('b', (t, 0xD0), e.u8(objs[t] + 0xD0) | r.choice([0, 1, 1]))
+            if ty == 3 and sub == 1:  # poisons (from 80h) to cure
+                for _ in range(r.randrange(1, 3)):
+                    c = s.create(t, 0x40)
+                    s.fill((c, 0x47), n * 16 + 15 + c, 0x40)
+                    s.put('b', (c, 0), 0xB)
+                    s.put('b', (c, 0x47), r.choice([0x7F, 0x80, 0x81, 0x40]))
+            args = 'o%d %x o%d' % (sp, k, t)
+            e.call(0x5b9df, eax=objs[sp], edx=k, ebx=objs[t])
+            v = 0
+        elif op == 'dpick':
+            # the dispel list's pick: listed spells, the dispelling record
+            # (its chance at +56h + [1A99F4h])
+            own = [i for i in range(len(objs)) if e.u8(objs[i]) == 9]
+            if not own:
+                own = [active(s, who(), n)]
+            for i in range(4):
+                s.put('d', 0x190ee4 + 4 * i, (r.choice(own), 0))
+            s.put('d', 0x178a0a, REC)
+            s.fill(REC, n * 16 + 7, 0x60)
+            s.put('d', 0x1a99f4, r.randrange(3))
+            k = r.randrange(4)
+            args = '%x' % k
+            e.call(0x891e6, eax=k)
+            v = 0
+        elif op == 'cpick':
+            s.put('d', 0x1a99f4, r.getrandbits(32))
+            s.put('d', 0x195b10, r.choice([2, 3, 7, 0x16, r.randrange(0x1C)]))
+            k = r.randrange(29)
+            args = '%x' % k
+            e.call(0x88c0e, eax=k)
+            v = 0
+        elif op == 'add' and used:
             c, t, sid = who(), who(), r.choice(used)
             args = 'o%d o%d %x %x' % (c, t, sid, stale[0])
             v = e.call(0x5aae4, eax=objs[c], edx=objs[t], ebx=sid)
@@ -349,8 +482,9 @@ for n in range(count):
             args = '-'
             v = e.call(0x8ac9b, eax=REC)
     except (emu.Fault, emu.Hang):
-        res, v = 'fault', 0
+        res, v = 'garbage' if stray[0] else 'fault', 0
     digs = [fnv(e.read(*DGROUP)), fnv(e.read(0x1000000, d.arena - 0x1000000)),
-            fnv(e.read(BOOK, 0x59 * BOOK_N)), fnv(e.read(REC, 0x80)), fnv(e.read(LISTEN, 0x40))]
+            fnv(e.read(BOOK, 0x59 * BOOK_N)), fnv(e.read(REC, 0x80)), fnv(e.read(LISTEN, 0x40)),
+            fnv(e.read(NAMES, 0x400))]
     print(n, '|', ' ; '.join(s.ops), '|', op, args, '|', res, '%x' % (v & 0xFFFFFFFF), ' ; '.join(calls) or '-',
           '|', ' '.join('%08x' % x for x in digs), '%x' % d.arena)
