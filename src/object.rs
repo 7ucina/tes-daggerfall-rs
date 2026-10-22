@@ -131,7 +131,7 @@ pub fn pool_release(m: &mut Machine, p: u32) -> Option<u32> {
 }
 
 /// A148C with the memory checker off (its debug print is off too).
-fn debug_print(m: &mut Machine) -> Option<()> {
+pub(crate) fn debug_print(m: &mut Machine) -> Option<()> {
     mc_enter(m, 0xA);
     if m.r8(0x18_8ACB) != 0 || m.r8(0x18_8AC2) != 0 {
         return None;

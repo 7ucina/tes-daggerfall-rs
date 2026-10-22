@@ -46,6 +46,11 @@ How a routine gets ported and checked. Read this before starting a round.
 - `heap`: alloc/release (A00AF/A0024), malloc/free, `mc_call` (A0F39).
 - `random`: rand, srand, `range` (the dice 7D6AE).
 - `character`: atoi, memchr, integer pow.
+- `stdio`: fopen, fscanf (%s), fgetc, ungetc, fclose; `config::load`
+  (args.c 827C3) reads a Z.CFG into the game's variables - generators and
+  tests that set the config roots (1917E4, 191834, 191884, mapfile) by
+  hand may load a config instead (the harness: call 827C3 with print
+  9DAEE / exit 9DB11 stubbed; see harness/gen_config.py).
 - The memory checker is off: its wrappers only record the call site and
   an operation byte; port that bookkeeping, it is compared.
 - Run `tools/regen_check.sh DIR` and the full `cargo test --release`
