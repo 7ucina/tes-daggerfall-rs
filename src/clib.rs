@@ -283,3 +283,76 @@ pub fn dos_findnext(m: &mut Machine, find: u32) -> u32 {
     let r = m.dos.find_next(find);
     find_result(m, find, r)
 }
+
+/// A0B42 write(h, buf, n): append mode seeks to the end first; text mode
+/// writes \n as \r\n through a stack buffer of 200h bytes (80h when the
+/// stack is short - the port's stack never is), flushing as it fills.
+/// A short DOS write sets errno 12 and returns what got out.
+pub fn write(m: &mut Machine, h: u32, buf: u32, n: u32) -> u32 {
+    let mode = io_mode(m, h);
+    if mode == 0 {
+        set_errno(m, 4);
+        return FAIL;
+    }
+    if mode & 2 == 0 {
+        set_errno(m, 6);
+        return FAIL;
+    }
+    if mode & 0x80 != 0 {
+        if let Err(e) = m.dos.seek(h as u16, 0, 2) {
+            return dos_error(m, e as u32);
+        }
+    }
+    if mode & 0x40 != 0 {
+        let bytes = m.mem[buf as usize..(buf + n) as usize].to_vec();
+        return match m.dos.write(h as u16, &bytes) {
+            Ok(w) if w == n => n,
+            Ok(w) => {
+                set_errno(m, 12);
+                w
+            }
+            Err(e) => dos_error(m, e as u32),
+        };
+    }
+    const CHUNK: usize = 0x200;
+    let mut out: Vec<u8> = Vec::with_capacity(CHUNK);
+    let mut flushed_at = 0u32;
+    let flush = |m: &mut Machine, out: &mut Vec<u8>, flushed_at: u32| -> Option<u32> {
+        match m.dos.write(h as u16, out) {
+            Ok(w) if w as usize == out.len() => {
+                out.clear();
+                None
+            }
+            Ok(w) => {
+                set_errno(m, 12);
+                Some(flushed_at.wrapping_add(w))
+            }
+            Err(e) => Some(dos_error(m, e as u32)),
+        }
+    };
+    for i in 0..n {
+        let c = m.r8(buf.wrapping_add(i));
+        if c == b'\n' {
+            out.push(b'\r');
+            if out.len() == CHUNK {
+                if let Some(r) = flush(m, &mut out, flushed_at) {
+                    return r;
+                }
+                flushed_at = i;
+            }
+        }
+        out.push(c);
+        if out.len() == CHUNK {
+            if let Some(r) = flush(m, &mut out, flushed_at) {
+                return r;
+            }
+            flushed_at = i + 1;
+        }
+    }
+    if !out.is_empty() {
+        if let Some(r) = flush(m, &mut out, flushed_at) {
+            return r;
+        }
+    }
+    n
+}

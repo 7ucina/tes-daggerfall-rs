@@ -1,33 +1,38 @@
 """disease.c: catching a disease 65937, a special disease 65A8C, setting
-one up 65BBA (tests/disease.rs). The object allocator 8DCE3 is stubbed
-(it hands out OBJ, prefilled); the saving throw 8ADC3, dice and checked
-memcpy run for real.
+one up 65BBA (tests/disease.rs), on the real object system: one session
+(boot, object start-up 8D8CC), each case a creature object made under
+the world root (8DCE3) with a fill-based block, deleted afterwards with
+its tree (8DA91). The saving throw 8ADC3, dice and checked memcpy run for
+real.
 
-Line: kind case seed args | overrides | result calls | digests creature
-object class checker-vars, seed"""
+Line: kind case seed args | overrides | result creature | digests class
+record checker-vars arena, arena top, seed. After a 'fault' line the
+session starts afresh (boot, start-up)."""
 import os
 import random
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
+import dos  # noqa: E402
 import emu  # noqa: E402
 from fill import fill, fnv  # noqa: E402
 
-CRE, OBJ, CLS, LIST = 0x300000, 0x301000, 0x302000, 0x303000
-SIZE = 0x400
+CLS, LIST, REC = 0x302000, 0x303000, 0x304000
+BLOCK = 0x300
 MC = (0x188a40, 0x90)
-e = emu.Emu(sys.argv[1])
-r = random.Random(int(sys.argv[2]) if len(sys.argv) > 2 else 1)
-calls = []
-e.record(0x8dce3, 'O', calls, regs=('eax', 'edx', 'ebx'), ret=lambda: OBJ)
+e, d, _, _ = dos.boot(sys.argv[1], sys.argv[2], ['Z.CFG'])
+e.call(0x8d8cc)
+r = random.Random(int(sys.argv[3]) if len(sys.argv) > 3 else 1)
 
-for n in range(6000):
+for n in range(int(sys.argv[4]) if len(sys.argv) > 4 else 3000):
     kind = r.choice(['catch', 'catch', 'special', 'init'])
-    for k, a in enumerate((CRE, OBJ, CLS)):
-        e.write(a, fill(n * 4 + k, SIZE))
+    cre = e.call(0x8dce3, eax=e.u32(0x195ac4), edx=0, ebx=BLOCK)
+    block = cre + 0x47
+    e.write(block, fill(n * 4, BLOCK))
+    e.write(CLS, fill(n * 4 + 1, 0x40))
+    e.write(REC, fill(n * 4 + 2, 0x40))
     e.write(MC[0], bytes(MC[1]))
-    block = CRE + 0x47
     player = r.choice([block, 0x305000])
     level = r.choice([1, 2, r.randrange(256)])
     flags = r.choice([0, 0x40, 4, 0x44, r.randrange(256)])
@@ -40,10 +45,9 @@ for n in range(6000):
     e.w32(block + 0x89, imm)
     e.w32(0x18ddd4, mods[0])
     e.w32(0x18dde0, mods[1])
-    over = '%x %x %x %x %x %x' % (player, level, flags, imm, mods[0], mods[1])
+    over = '%d %x %x %x %x %x' % (player == block, level, flags, imm, mods[0], mods[1])
     seed = r.getrandbits(32)
     e.w32(emu.RAND_SEED, seed)
-    calls.clear()
     forced = r.choice([0, 0, 1])
     res = 'ok'
     try:
@@ -53,19 +57,26 @@ for n in range(6000):
             which = r.randrange(0, 17)
             if lst:
                 e.write(LIST, bytes(lst))
-            args = (CRE, LIST if lst else 0, which, forced)
-            argtxt = '%x %x %x %s' % (args[2], args[3], args[1], bytes(lst).hex() or '-')
-            e.call(0x65937, eax=args[0], edx=args[1], ebx=args[2], ecx=args[3])
+            argtxt = '%x %x %x %s' % (which, forced, LIST if lst else 0, bytes(lst).hex() or '-')
+            e.call(0x65937, eax=cre, edx=LIST if lst else 0, ebx=which, ecx=forced)
         elif kind == 'special':
             sk = r.choice([0x80, 0x81, 0x82, 0x83, r.randrange(0x80, 0x90)])
             argtxt = '%x %x' % (sk, forced)
-            e.call(0x65a8c, eax=CRE, edx=sk, ebx=forced)
+            e.call(0x65a8c, eax=cre, edx=sk, ebx=forced)
         else:
             sk = r.choice([0x80, 0x81, 0x82, r.randrange(0x80, 0x90)])
             argtxt = '%x' % sk
-            e.call(0x65bba, eax=OBJ + 0x47, edx=sk)
+            e.call(0x65bba, eax=REC, edx=sk)
     except (emu.Fault, emu.Hang):  # unicorn stops at a division by zero
         res = 'fault'
-    ds = ' '.join('%08x' % fnv(e.read(a, SIZE)) for a in (CRE, OBJ, CLS)) + ' %08x' % fnv(e.read(*MC))
-    print('%s %d %x %s | %s | %s %s | %s %x' % (kind, n, seed, argtxt, over, res, ' ; '.join(calls) or '-',
-                                                   ds, e.u32(emu.RAND_SEED)))
+        # the session cannot go on past a fault: a fresh one follows
+        print('%s %d %x %s | %s | %s %x' % (kind, n, seed, argtxt, over, res, cre))
+        e, d, _, _ = dos.boot(sys.argv[1], sys.argv[2], ['Z.CFG'])
+        e.call(0x8d8cc)
+        continue
+    e.call(0x8da91, eax=cre)
+    top = d.arena
+    ds = '%08x %08x %08x %08x %x' % (fnv(e.read(CLS, 0x40)), fnv(e.read(REC, 0x40)), fnv(e.read(*MC)),
+                                     fnv(e.read(0x1000000, top - 0x1000000)), top)
+    print('%s %d %x %s | %s | %s %x | %s %x' % (kind, n, seed, argtxt, over, res, cre, ds,
+                                                e.u32(emu.RAND_SEED)))
