@@ -192,11 +192,16 @@ fn matches_original() {
             cases += 1;
             continue;
         }
-        let res = res.unwrap_or_else(|| panic!("case {n}: None for {}", p[2]));
-        // results of void routines are whatever EAX held; only the slot
-        // and the spawned object are answers
-        if op[0] == "slot" || op[0] == "spawn" {
-            assert_eq!(format!("{res:x}"), r[0], "case {n}: {}", p[2]);
+        if r[0] == "exit" {
+            // the fatal error box ended the game: the state is where it stopped
+            assert_eq!((res, m.exit_code.take()), (None, Some(10)), "case {n}: {}", p[2]);
+        } else {
+            let res = res.unwrap_or_else(|| panic!("case {n}: None for {}", p[2]));
+            // results of void routines are whatever EAX held; only the slot
+            // and the spawned object are answers
+            if op[0] == "slot" || op[0] == "spawn" {
+                assert_eq!(format!("{res:x}"), r[0], "case {n}: {}", p[2]);
+            }
         }
         let calls = if h.calls.is_empty() { "-".to_string() } else { h.calls.join(" ; ") };
         assert_eq!(calls, r.get(1).copied().unwrap_or("-"), "case {n}: {}", p[2]);

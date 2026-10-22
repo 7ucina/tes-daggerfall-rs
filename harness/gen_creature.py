@@ -71,7 +71,7 @@ e.record(0x4d195, 'O', calls, regs=('eax',))
 e.record(0x60430, 'M', calls, regs=('eax', 'edx'))
 e.record(0x6077f, 'R', calls, regs=('eax', 'edx'))
 e.record(0x5f75b, 'B', calls, regs=('eax', 'edx'))
-e.record(0x50069, 'Err', calls, regs=('eax',))
+e.fatal_box('Err', calls)
 places = [1]
 e.record(0x77960, 'P', calls, regs=('eax', 'edx', 'ebx'), ret=lambda: places[0])
 stale = [0]
@@ -158,6 +158,8 @@ for n in range(count):
             op = 'scroll %x' % own
             res = e.call(0x79867, eax=cre, edx=own)
         res = '%x' % res
+    except emu.GameExit:
+        res = 'exit'  # the fatal error box 50069 ended the game
     except (emu.Fault, emu.Hang) as x:
         if os.environ.get('CREATURE_DEBUG'):
             sys.stderr.write('%d %s: %s\n' % (n, op, x))

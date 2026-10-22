@@ -94,7 +94,7 @@ e.record(0x4d195, 'O', calls, regs=('eax',))
 e.record(0x60430, 'M', calls, regs=('eax', 'edx'))
 e.record(0x6077f, 'R', calls, regs=('eax', 'edx'))
 e.record(0x5f75b, 'B', calls, regs=('eax', 'edx'))
-e.record(0x50069, 'Err', calls, regs=('eax',))
+e.fatal_box('Err', calls)
 e.record(0x77960, 'P', calls, regs=('eax', 'edx', 'ebx'), ret=lambda: 1)
 areas = []
 
@@ -404,6 +404,8 @@ for n in range(count + len(REAL)):
     stales.clear()
     try:
         res = '%x' % e.call(0x332f7, eax=qa)
+    except emu.GameExit:
+        res = 'exit'  # the fatal error box 50069 ended the game
     except (emu.Fault, emu.Hang) as x:
         if os.environ.get('QINIT_DEBUG'):
             sys.stderr.write('%d: %s\n' % (n, x))
