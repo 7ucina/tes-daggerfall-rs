@@ -348,11 +348,15 @@ pub fn run(m: &mut Machine, h: &mut impl QcomHooks, q: u32) -> Option<()> {
                     mark(m, h, q, a);
                 }
             }
-            0xA | 0xB | 0x1E | 0x22 | 0x23 | 0x27 | 0x2D | 0x2E | 0x2F | 0x30 | 0x44 | 0x45 => {
+            0xA | 0xB => {
+                if go(m) {
+                    hide(m, q, a, ty == 0xB);
+                    mark(m, h, q, a);
+                }
+            }
+            0x1E | 0x22 | 0x23 | 0x27 | 0x2D | 0x2E | 0x2F | 0x30 | 0x44 | 0x45 => {
                 if go(m) {
                     let f = match ty {
-                        0xA => 0x2_CDD5,
-                        0xB => 0x2_CD0C,
                         0x1E => 0x3_40F3,
                         0x22 => 0x3_0275,
                         0x23 => 0x3_009A,
@@ -370,13 +374,13 @@ pub fn run(m: &mut Machine, h: &mut impl QcomHooks, q: u32) -> Option<()> {
             }
             0xC => {
                 if go(m) {
-                    h.call(m, 0x2_CB34, &[q, a, 0x40]);
+                    clock_switch(m, h, q, a, 0x40);
                     mark(m, h, q, a);
                 }
             }
             0xD => {
                 if cond(m, a, 0) != 0 {
-                    h.call(m, 0x2_CB34, &[q, a, 0]);
+                    clock_switch(m, h, q, a, 0);
                     mark(m, h, q, a);
                 }
             }
@@ -412,12 +416,14 @@ pub fn run(m: &mut Machine, h: &mut impl QcomHooks, q: u32) -> Option<()> {
                     mark(m, h, q, a);
                 }
             }
-            0x19 | 0x2B => {
-                if cond(m, a, 0) != 0 {
-                    let f = if ty == 0x19 { 0x2_CC40 } else { 0x2_90DD };
-                    if h.call(m, f, &[q, a]) != 0 {
-                        mark(m, h, q, a);
-                    }
+            0x19 => {
+                if cond(m, a, 0) != 0 && countdown(m, a) != 0 {
+                    mark(m, h, q, a);
+                }
+            }
+            0x2B => {
+                if cond(m, a, 0) != 0 && h.call(m, 0x2_90DD, &[q, a]) != 0 {
+                    mark(m, h, q, a);
                 }
             }
             0x1A => {
@@ -756,6 +762,52 @@ pub fn run(m: &mut Machine, h: &mut impl QcomHooks, q: u32) -> Option<()> {
         h.call(m, 0x9_22F6, &[last, 0, 6]);
     }
     Some(())
+}
+
+/// 2CB34: start (with bit 40h) or stop the clock [a+1Ch]; starting a
+/// stopped one runs 2C5ED first.
+pub fn clock_switch(m: &mut Machine, h: &mut impl QcomHooks, q: u32, a: u32, on: u32) {
+    let c = record(m, q, 6, sx(m.r16(a + 0x1C)));
+    if on & 0x40 == 0 {
+        m.w8(c + 2, m.r8(c + 2) & 0xBF);
+    } else if m.r16(c + 2) & 0x40 == 0 {
+        h.call(m, 0x2_C5ED, &[q, c, 1]);
+        m.w8(c + 2, m.r8(c + 2) | 0x40);
+    }
+}
+
+/// 2CC40: while slot 1's task is clear, count [a+2Bh] down; at 0 the task
+/// is set (unless 'always'): 1.
+pub fn countdown(m: &mut Machine, a: u32) -> u32 {
+    let t = m.r32(a + 0x16);
+    let state = if m.r8(t + 2) != 0 { m.r8(TASKS + m.r8(t + 3) as u32) } else { m.r8(t + 3) };
+    if state != 0 {
+        return 0;
+    }
+    if m.r32(a + 0x2B) != 0 {
+        m.w32(a + 0x2B, m.r32(a + 0x2B).wrapping_sub(1));
+    }
+    if m.r32(a + 0x2B) != 0 {
+        return 0;
+    }
+    if m.r32(a + 0x1C) != 0xFFFF_FFFF {
+        set_task(m, t, 1);
+    }
+    1
+}
+
+/// 2CD0C (hide) / 2CDD5 (show): bit 80h of the person [a+1Ch] (byte +2),
+/// the place [a+2Bh] (byte +3) and the item [a+3Ah] (byte +2), for the
+/// slots 1-3 that aren't 'always'.
+pub fn hide(m: &mut Machine, q: u32, a: u32, on: bool) {
+    for (k, kind, at) in [(1u32, 4u32, 2u32), (2, 3, 3), (3, 0, 2)] {
+        if m.r32(a + 15 * k + 0xD) == 0xFFFF_FFFF {
+            continue;
+        }
+        let r = record(m, q, kind, sx(m.r16(a + 15 * k + 0xD)));
+        let b = m.r8(r + at);
+        m.w8(r + at, if on { b | 0x80 } else { b & 0x7F });
+    }
 }
 
 /// Type 43h: the quest's standing word (q+4) from the global flags: none

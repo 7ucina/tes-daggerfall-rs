@@ -27,9 +27,7 @@ ACT, CLK, SEC9 = QB + 0x100, QB + 0x1000, QB + 0x1800
 # stubs: address -> registers read; returns per address
 STUBS = {
     0x340A2: 2, 0x7212B: 0, 0x3EDF4: 3, 0x3053E: 2, 0x192EE: 1, 0x1B470: 2, 0x1D766: 4,
-    0x4CE24: 2, 0x1D8AD: 0, 0x4BCA6: 1, 0x4BDB7: 1, 0x295BE: 2, 0x2CDD5: 2, 0x2CD0C: 2,
-    0x2CB34: 3, 0x29670: 2, 0x292C5: 2, 0x33764: 2, 0x6AED1: 3, 0x6B072: 2, 0x2CC40: 2,
-    0x30854: 1, 0x889DD: 2, 0x340F3: 2, 0x30275: 2, 0x3009A: 2, 0x3077F: 2, 0x341E7: 2,
+    0x4CE24: 2, 0x1D8AD: 0, 0x4BCA6: 1, 0x4BDB7: 1, 0x295BE: 2, 0x29670: 2, 0x292C5: 2, 0x33764: 2, 0x6AED1: 3, 0x6B072: 2, 0x30854: 1, 0x889DD: 2, 0x340F3: 2, 0x30275: 2, 0x3009A: 2, 0x3077F: 2, 0x341E7: 2,
     0x13E17: 2, 0x13F06: 2, 0x290DD: 2, 0x4C874: 2, 0x4C835: 2, 0x4C8CF: 2, 0x4C890: 2,
     0x8AF3E: 2, 0x12B136: 0, 0x6D13E: 1, 0xC1500: 4, 0xA0040: 3, 0x4FF2E: 0, 0x30A6E: 4,
     0x6691F: 0, 0x67309: 0, 0x69938: 3, 0x30F63: 2, 0x30FEF: 2, 0x297BA: 2, 0x65937: 4,
@@ -52,7 +50,7 @@ def stub(addr, n):
         args = [m.reg(x) for x in REGS[:n]]
         if addr == 0x192EE:
             ret = FAC
-        elif addr in (0x2CC40, 0x290DD, 0x297BA, 0x8661C):
+        elif addr in (0x290DD, 0x297BA, 0x8661C):
             ret = answers.choice([0, 1, 1])
         elif addr == 0x6D13E:
             ret = answers.getrandbits(32)
@@ -96,8 +94,13 @@ for n in range(count):
     w(ops, QB + 0xF, '<B', r.choice([0, 2, r.randrange(256)]))
     w(ops, QB + 0x1C, '<h', nclk)
     w(ops, QB + 0x20, '<hh', nact, n9)
+    # sections: items 0, places 3, people 4, clocks 6, actions 8, tasks 9
+    w(ops, QB + 0x24, '<h', 0x400)
+    w(ops, QB + 0x24 + 6, '<hh', 0x700, 0xA00)
     w(ops, QB + 0x24 + 12, '<h', 0x1000)
     w(ops, QB + 0x24 + 16, '<hh', 0x100, 0x1800)
+    w(ops, 0x199788, '<h', 0x13)
+    w(ops, 0x199788 + 6, '<hh', 0x14, 0x18)
     w(ops, 0x199788 + 12, '<h', 0x21)
     w(ops, 0x199788 + 16, '<hh', 0x57, 8)
     for i in range(nact):
@@ -113,7 +116,10 @@ for n in range(count):
         w(ops, a + 0x20, '<I', r.choice([0, OBJS + 0x100 * r.randrange(8)]))
         w(ops, a + 0x2F, '<I', r.choice([0, OBJS + 0x100 * r.randrange(8)]))
         w(ops, a + 0x51, '<H', r.choice([0xFFFF, r.randrange(0x400), 0x8000 | r.randrange(0x400)]))
-        if r.random() < 0.3:  # type 54h's period dword
+        if r.random() < 0.4:  # small record indices for hide/show, clocks
+            for o in (0x1C, 0x2B, 0x3A):
+                w(ops, a + o, '<i', r.choice([-1, 0, 1, 2, 3, 5]))
+        if r.random() < 0.3:  # type 54h's period / 19h's countdown
             w(ops, a + 0x2B, '<i', r.choice([0, 1, 2, 7, 60, 1440]))
     for i in range(nclk):
         c = CLK + 0x21 * i
