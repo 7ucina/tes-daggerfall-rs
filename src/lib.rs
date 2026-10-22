@@ -34,6 +34,7 @@ pub mod money;
 pub mod monster;
 pub mod names;
 pub mod object;
+pub mod politics;
 pub mod potion;
 pub mod printf;
 pub mod qcom;
