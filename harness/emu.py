@@ -21,6 +21,7 @@ import le  # noqa: E402
 MEM_TOP = 0x400000          # everything below is mapped: image, heap, stack
 STACK_TOP = 0x3F0000
 RET_MAGIC = 0x3FF000        # a call returns here; we stop on reaching it
+GDT = 0x3FE000              # flat descriptors (Emu._flat_segments)
 REGS = {'eax': UC_X86_REG_EAX, 'ebx': UC_X86_REG_EBX, 'ecx': UC_X86_REG_ECX, 'edx': UC_X86_REG_EDX,
         'esi': UC_X86_REG_ESI, 'edi': UC_X86_REG_EDI, 'ebp': UC_X86_REG_EBP, 'esp': UC_X86_REG_ESP}
 
@@ -49,6 +50,23 @@ class Emu:
         self.uc.hook_add(UC_HOOK_CODE, self._code, begin=RET_MAGIC, end=RET_MAGIC)
         self.uc.hook_add(UC_HOOK_MEM_INVALID, self._invalid)
         self.fault = None
+        self._flat_segments()
+
+    def _flat_segments(self):
+        """A GDT of flat 4 GB descriptors, so code that reloads segment
+        registers (memchr's push es / mov es, ds) runs as under the extender.
+        08h code, 10h data, 20h data (le.SELECTOR, the fixups' selector)."""
+        from unicorn.x86_const import (UC_X86_REG_GDTR, UC_X86_REG_CS, UC_X86_REG_DS,
+                                       UC_X86_REG_ES, UC_X86_REG_SS, UC_X86_REG_FS, UC_X86_REG_GS)
+        def desc(access):
+            return struct.pack('<Q', 0xFFFF | (access << 40) | (0xCF << 48))
+        gdt = desc(0) + desc(0x9A) + desc(0x92) + desc(0x92) + desc(0x92)
+        self.uc.mem_write(GDT, gdt)
+        self.uc.reg_write(UC_X86_REG_GDTR, (0, GDT, len(gdt) - 1, 0))
+        self.uc.reg_write(UC_X86_REG_CS, 0x08)
+        self.uc.reg_write(UC_X86_REG_SS, 0x10)
+        for r in (UC_X86_REG_DS, UC_X86_REG_ES, UC_X86_REG_FS, UC_X86_REG_GS):
+            self.uc.reg_write(r, le.SELECTOR)
 
     # memory
     def read(self, a, n):
