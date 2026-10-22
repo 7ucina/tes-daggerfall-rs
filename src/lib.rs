@@ -7,6 +7,7 @@ pub mod bank;
 pub mod boot;
 pub mod calendar;
 pub mod character;
+pub mod click;
 pub mod clib;
 pub mod combat;
 pub mod config;
