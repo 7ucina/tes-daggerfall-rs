@@ -12,4 +12,5 @@ pub mod dos;
 pub mod exe;
 pub mod heap;
 pub mod machine;
+pub mod printf;
 pub mod random;

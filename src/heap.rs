@@ -407,13 +407,13 @@ pub fn nfree(m: &mut Machine, ptr: u32) {
 }
 
 /// A34B8 with the checker off: note the operation and nest.
-fn mc_enter(m: &mut Machine, op: u8) {
+pub(crate) fn mc_enter(m: &mut Machine, op: u8) {
     m.w8(MC_OP, op);
     m.w8(MC_NEST, m.r8(MC_NEST).wrapping_add(1));
 }
 
 /// A351E with the checker off.
-fn mc_leave(m: &mut Machine) {
+pub(crate) fn mc_leave(m: &mut Machine) {
     let n = m.r8(MC_NEST);
     if n != 0 {
         m.w8(MC_NEST, n - 1);
