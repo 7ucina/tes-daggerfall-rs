@@ -152,7 +152,8 @@ def digests():
 
 for n in range(count):
     snap.restore()
-    op = r.choice(['start'] * 4 + ['fee'] * 3 + ['garble', 'answer', 'answer', 'dist'])
+    op = r.choice(['start'] * 4 + ['fee'] * 3 + ['garble', 'answer', 'answer', 'dist']
+                  + ['event', 'event', 'endevent', 'rumour', 'rumclear'])
     seed = r.getrandbits(32)
     fills = [(a, sz, n * 16 + k) for k, (a, sz) in enumerate(BUFS)]
     writes = [(emu.RAND_SEED, w32(seed))]
@@ -202,6 +203,36 @@ for n in range(count):
         apply([], writes)
         calls.clear()
         res = '%x' % e.call(0x169D4, eax=0x31337)
+    elif op in ('event', 'endevent'):
+        region = r.choice([0, 1, 17, 61, r.randrange(62)])
+        event = r.choice([0x12, 0x12, r.randrange(0x1D), r.randrange(0x1D)])
+        base = 0x18F044 + 0x50 * region
+        writes.append((base, bytes(r.choice([0, 0, 1]) if k >= 0x1D else r.randrange(256)
+                                   for k in range(0x4E))))
+        apply([], writes)
+        args = '%x %x' % (region, event)
+        calls.clear()
+        try:
+            e.call(0x13E17 if op == 'event' else 0x13F06, eax=region, edx=event)
+            res = 'ok'
+        except (emu.Fault, emu.Hang):  # no faction of kind 1: the dice divide by zero
+            res = 'fault'
+    elif op in ('rumour', 'rumclear'):
+        writes += [(0x1940DA, bytes([r.choice([0, 8, 0xFF, 0xF7])])), (0x196470, w32(r.getrandbits(16)))]
+        apply([], writes)
+        kind = r.choice(['none', 'freed', 'alloc', 'alloc'])
+        size = r.choice([0x10, 0x100, 0x1234])
+        args = '%s %x' % (kind, size)
+        if kind == 'alloc':
+            e.w32(0x178E54, e.call(0xA00AF, eax=size, edx=0x1702CC, ebx=0x10))
+        else:
+            e.w32(0x178E54, 0 if kind == 'none' else 0x97979797)
+        calls.clear()
+        if op == 'rumour':
+            e.call(0x13D2D, eax=0x31337)
+        else:
+            e.call(0x13DB6)
+        res = 'ok'
     else:
         # topic state, a world tree with the topic's place, the player's position
         tid = r.getrandbits(32)

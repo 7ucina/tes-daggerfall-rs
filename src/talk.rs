@@ -1,6 +1,7 @@
 //! talk.c: the rules of a conversation - whether a person will talk, how
-//! well disposed they are, the language fee, a creature's garbled speech
-//! and the answer to "where is".
+//! well disposed they are, the language fee, a creature's garbled speech,
+//! the answer to "where is", region events and the rumour ticker's text
+//! (rumor.c).
 //!
 //! Globals (talk.c's state):
 //!   1965E0  dword  the object talked to
@@ -352,4 +353,82 @@ pub fn distance_to(m: &mut Machine, h: &mut impl TalkHooks, record: u32) -> u32 
     let me = m.r32(PLAYER_OBJ);
     let (x, z, px, pz) = (m.r32(obj + 7), m.r32(obj + 0xF), m.r32(me + 7), m.r32(me + 0xF));
     h.distance(m, x, z, px, pz)
+}
+
+/// Region event state (rumor.c): per region a 50h-byte record at
+/// 18F044: +0 a duration byte per event (1Dh events), +1Dh an active
+/// flag per event, +3Ah an active flag per event category, +4Ch the
+/// faction id of event 12h. Events' categories at 178E58, their duration
+/// ranges (min, max bytes) at 178EAF.
+pub const REGION_EVENTS: u32 = 0x18_F044;
+const EVENT_CATEGORY: u32 = 0x17_8E58;
+const EVENT_DAYS: u32 = 0x17_8EAF;
+
+/// 13E17: event `event` begins in region `region`: an event of the same
+/// category already running is ended (every event of the category is
+/// cleared), the duration is rolled, and event 12h names a random faction
+/// of kind 1. None where the original faults (no faction of the kind).
+pub fn start_event(m: &mut Machine, region: u32, event: u32) -> Option<()> {
+    let base = REGION_EVENTS.wrapping_add(region.wrapping_mul(0x50));
+    let cat = m.r8(EVENT_CATEGORY.wrapping_add(event)) as u32;
+    if m.r8(base.wrapping_add(0x3A).wrapping_add(cat)) != 0 {
+        for i in 0..0x1Du32 {
+            if m.r8(EVENT_CATEGORY.wrapping_add(event)) == m.r8(EVENT_CATEGORY + i) {
+                m.w8(base.wrapping_add(0x1D).wrapping_add(i), 0);
+            }
+        }
+    }
+    m.w8(base.wrapping_add(0x1D).wrapping_add(event), 1);
+    m.w8(base.wrapping_add(0x3A).wrapping_add(cat), 1);
+    let lo = m.r8(EVENT_DAYS.wrapping_add(event.wrapping_mul(2))) as i32;
+    let hi = m.r8(EVENT_DAYS.wrapping_add(event.wrapping_mul(2)).wrapping_add(1)) as i32;
+    let days = range(m, lo, hi)?;
+    m.w8(base.wrapping_add(event), days as u8);
+    if event == 0x12 {
+        let f = faction::random_of_kind(m, 1)?;
+        m.w16(base.wrapping_add(0x4C), m.r16(f.wrapping_add(0x21)));
+    }
+    Some(())
+}
+
+/// 13F06: event `event` ends in region `region` (its category with it).
+pub fn end_event(m: &mut Machine, region: u32, event: u32) {
+    let base = REGION_EVENTS.wrapping_add(region.wrapping_mul(0x50));
+    m.w8(base.wrapping_add(0x1D).wrapping_add(event), 0);
+    let cat = m.r8(EVENT_CATEGORY.wrapping_add(event)) as u32;
+    m.w8(base.wrapping_add(0x3A).wrapping_add(cat), 0);
+}
+
+/// The rumour ticker: its text, the heap block to free with it, the
+/// scroll position and the flag (8 in 1940DA) saying the text is a heap
+/// block.
+pub const RUMOUR_TEXT: u32 = 0x19_6474;
+pub const RUMOUR_BLOCK: u32 = 0x17_8E54;
+pub const RUMOUR_X: u32 = 0x19_6470;
+pub const RUMOUR_FLAGS: u32 = 0x19_40DA;
+const RUMOR_C: u32 = 0x17_02CC;
+
+/// 13D2D: show rumour `text` (scrolling in from x 140h); the previous
+/// block is freed, and `text` is kept to free later when flag 8 says it
+/// is a heap block (the flag is then cleared).
+pub fn set_rumour(m: &mut Machine, text: u32) {
+    let old = m.r32(RUMOUR_BLOCK);
+    if old != 0 && old != FREED {
+        release(m, old, RUMOR_C, 0x34);
+    }
+    let keep = if m.r8(RUMOUR_FLAGS) & 8 != 0 { text } else { 0 };
+    m.w32(RUMOUR_BLOCK, keep);
+    m.w32(RUMOUR_TEXT, text);
+    m.w32(RUMOUR_X, 0x140);
+    m.w8(RUMOUR_FLAGS, m.r8(RUMOUR_FLAGS) & 0xF7);
+}
+
+/// 13DB6: the rumour is gone (its block freed).
+pub fn clear_rumour(m: &mut Machine) {
+    let old = m.r32(RUMOUR_BLOCK);
+    if old != 0 && old != FREED {
+        release(m, old, RUMOR_C, 0x3E);
+    }
+    m.w32(RUMOUR_BLOCK, 0);
+    m.w32(RUMOUR_TEXT, 0);
 }

@@ -135,8 +135,40 @@ fn matches_original() {
             "garble" => format!("{:x}", garble(&mut m, &mut h, 0x31337)),
             "answer" => format!("{:x}", answer(&mut m, &mut h, hex(p[3]))),
             "dist" => format!("{:x}", distance_to(&mut m, &mut h, 0x30_B020)),
+            "event" | "endevent" => {
+                let a: Vec<u32> = p[3].split(' ').map(hex).collect();
+                if head[0] == "event" {
+                    match start_event(&mut m, a[0], a[1]) {
+                        Some(()) => "ok".to_string(),
+                        None => "fault".to_string(),
+                    }
+                } else {
+                    end_event(&mut m, a[0], a[1]);
+                    "ok".to_string()
+                }
+            }
+            "rumour" | "rumclear" => {
+                let a: Vec<&str> = p[3].split(' ').collect();
+                let block = match a[0] {
+                    "alloc" => daggerfall::heap::alloc(&mut m, hex(a[1]), 0x17_02CC, 0x10),
+                    "freed" => 0x9797_9797,
+                    _ => 0,
+                };
+                m.w32(RUMOUR_BLOCK, block);
+                if head[0] == "rumour" {
+                    set_rumour(&mut m, 0x31337);
+                } else {
+                    clear_rumour(&mut m);
+                }
+                "ok".to_string()
+            }
             o => panic!("{o}"),
         };
+        if res == "fault" {
+            assert_eq!(got, "fault", "{}", h.case);
+            cases += 1;
+            continue;
+        }
         assert_eq!(got, res, "result: {}", h.case);
         assert_eq!(h.at, h.want.len(), "calls missing in {}", h.case);
         let mut ds = vec![
