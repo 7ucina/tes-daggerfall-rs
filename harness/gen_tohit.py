@@ -1,5 +1,5 @@
 """damage.c 2E032, the to-hit roll (tests/tohit.rs). The skill tally
-3D01C is stubbed and its calls recorded.
+3D01C runs for real (character.rs add_skill_uses).
 
 Most cases keep fields in game ranges (attributes 0..100, small bonuses)
 so the chance lands inside its 3..97 clamp and every term shows; the
@@ -34,8 +34,6 @@ def tame(b, r, k):
 
 def main():
     e = emu.Emu(sys.argv[1])
-    calls = []
-    e.record(0x3d01c, 'S', calls)
     r = random.Random(2)
     for n in range(12000):
         b = Bufs(n * 2, (SIZE, SIZE))
@@ -64,11 +62,9 @@ def main():
         e.w16(SWING, swing)
         e.w32(DEFENCE, defence)
         e.w32(emu.RAND_SEED, seed)
-        calls.clear()
         hit = e.call(0x2e032, eax=A, edx=T, ebx=part, ecx=chance, stack=(weapon, bonus))
         print(n, '%x %x %x %x %x %x %x %x' % (seed, player, part, chance, weapon, bonus, swing, defence), b,
-              '|', hit, '%08x %08x' % (fnv(e.read(A, SIZE)), fnv(e.read(T, SIZE))), e.u32(emu.RAND_SEED),
-              '|', ' ; '.join(calls))
+              '|', hit, '%08x %08x' % (fnv(e.read(A, SIZE)), fnv(e.read(T, SIZE))), e.u32(emu.RAND_SEED))
 
 
 if __name__ == '__main__':

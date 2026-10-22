@@ -19,6 +19,7 @@
 //!   1A4B7A word  swing-direction to-hit bonus (weapons.c 72AC7)
 //!   18DDDC dword to-hit penalty when the player is the target
 
+use crate::character::add_skill_uses;
 use crate::damage::{DamageHooks, apply_damage, special, strike_effects};
 use crate::machine::Machine;
 use crate::random::range;
@@ -26,12 +27,6 @@ use crate::random::range;
 pub const PLAYER: u32 = 0x19_5BE0;
 pub const SWING_TO_HIT: u32 = 0x1A_4B7A;
 pub const PLAYER_DEFENCE: u32 = 0x18_DDDC;
-
-/// Routines a blow reaches outside the formulas.
-pub trait CombatHooks {
-    /// 3D01C (sheet.c): tally a use of a skill toward advancement.
-    fn tally_skill(&mut self, m: &mut Machine, skill: u32, times: u32);
-}
 
 /// Group (0 undead/daedra.. as the 184FD7 table assigns) of each creature
 /// or class kind, for enchantments and class bonuses against groups.
@@ -48,7 +43,7 @@ pub const KIND_GROUP: u32 = 0x18_4FD7;
 /// items with all ten enchantment slots in use.
 pub fn enchantment_bonus(
     m: &mut Machine,
-    h: &mut (impl CombatHooks + DamageHooks),
+    h: &mut impl DamageHooks,
     item: u32,
     attacker: u32,
     target: u32,
@@ -109,7 +104,6 @@ pub fn heal(m: &mut Machine, block: u32, amount: i32) -> i32 {
 #[allow(clippy::too_many_arguments)]
 pub fn to_hit(
     m: &mut Machine,
-    h: &mut impl CombatHooks,
     attacker: u32,
     target: u32,
     part: u32,
@@ -157,10 +151,10 @@ pub fn to_hit(
         c = c.wrapping_add(crit / 10);
     }
     if attacker == player {
-        h.tally_skill(m, 0x22, 1);
+        add_skill_uses(m, 0x22, 1);
     }
     if target == player {
-        h.tally_skill(m, 0x14, 1);
+        add_skill_uses(m, 0x14, 1);
     }
     c = c.wrapping_sub(50).clamp(3, 0x61);
     range(m, 0, 100).unwrap() <= c
@@ -198,7 +192,7 @@ pub const MATERIAL_TEXT: u32 = 0x17_0968;
 
 /// Calls a blow makes into other systems (with the monster specials of
 /// damage.c, which run ported).
-pub trait BlowHooks: CombatHooks + crate::damage::HitHooks + DamageHooks {
+pub trait BlowHooks: crate::damage::HitHooks + DamageHooks {
     /// 5B828 (runspell.c): attacking ends invisibility/chameleon/shadow.
     fn reveal(&mut self, m: &mut Machine, obj: u32);
     /// 2F72F: blood splash and knock-back on the target.
@@ -309,16 +303,16 @@ pub fn blow(m: &mut Machine, h: &mut impl BlowHooks, attacker: u32, target: u32,
         }
         if m.r8(target + 0x2D6) > 2 {
             chance = chance.wrapping_add(w(m, player + 0x10F));
-            h.tally_skill(m, 0x13, 1);
+            add_skill_uses(m, 0x13, 1);
             backstab = w(m, player + 0x10F);
         }
-        h.tally_skill(m, skill, 1);
+        add_skill_uses(m, skill as i32, 1);
     }
     if skill == 0x1E {
         let mut total;
         if is_player {
             total = stale;
-            if to_hit(m, h, a, t, part, chance, -1, 0) {
+            if to_hit(m, a, t, part, chance, -1, 0) {
                 let hth = w(m, player + 0x151);
                 let mut dmg = range(m, hth / 10 + 1, hth / 5 + 1)?;
                 backstab_roll(m, h, backstab, &mut dmg)?;
@@ -335,7 +329,7 @@ pub fn blow(m: &mut Machine, h: &mut impl BlowHooks, attacker: u32, target: u32,
                 let odds = 50 - (m.r8(player + 0x82) as i32 - 2) * 10;
                 let r = crate::random::rand(m) as i32 % 100;
                 let pair = a + 4 * i + 0x1DD;
-                if !(r < odds && m.r16(pair) != 0 && to_hit(m, h, a, t, part, chance, -1, 0)) {
+                if !(r < odds && m.r16(pair) != 0 && to_hit(m, a, t, part, chance, -1, 0)) {
                     continue;
                 }
                 let mut dmg = range(m, m.r16(pair) as i32, m.r16(pair + 2) as i32)?;
@@ -367,7 +361,7 @@ pub fn blow(m: &mut Machine, h: &mut impl BlowHooks, attacker: u32, target: u32,
     }
     let kind = m.r16(wb + 0x22) as u32;
     let material_bonus = w(m, MATERIAL_BONUS + 2 * material as u32);
-    if weak || !to_hit(m, h, a, t, part, chance, kind as i32, material_bonus) {
+    if weak || !to_hit(m, a, t, part, chance, kind as i32, material_bonus) {
         let id = miss_sound(m, wb, m.r8(t + 0x1FA) as u32);
         h.sound(m, id, target, 0x6E);
         return Some(());
