@@ -2,3 +2,9 @@
 # parallel rustc processes per worktree once filled the 30 GB machine.
 [build]
 jobs = 4
+
+# Every test binary runs under a memory cap (tools/capped.sh): a test
+# whose port loops while allocating once grew to 27.7 GB and the kernel's
+# OOM killer took the whole session with it.
+[target.x86_64-unknown-linux-gnu]
+runner = "tools/capped.sh"
