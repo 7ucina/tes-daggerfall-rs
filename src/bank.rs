@@ -18,6 +18,7 @@
 use crate::calendar::{CLOCK, YEAR};
 use crate::cstring::strcpy_at;
 use crate::machine::Machine;
+use crate::object::post_order;
 
 pub const ACCOUNT: u32 = 0x1A_41EC;
 pub const PLAYER: u32 = 0x19_5BE0;
@@ -82,21 +83,6 @@ fn add_balance(m: &mut Machine, n: u32) {
 
 fn player(m: &Machine) -> u32 {
     m.r32(PLAYER)
-}
-
-/// 8E3F7: call `f` on `first` and each sibling after it (+37h), each
-/// object's children (+3Fh) first; the next sibling is read before.
-pub fn for_each(m: &mut Machine, first: u32, f: &mut impl FnMut(&mut Machine, u32)) {
-    let mut o = first;
-    while o != 0 {
-        let next = m.r32(o + 0x37);
-        let child = m.r32(o + 0x3F);
-        if child != 0 {
-            for_each(m, child, f);
-        }
-        f(m, o);
-        o = next;
-    }
 }
 
 /// 6B987: the two ships on offer (models 19Fh variants 6 and 8 for this
@@ -179,7 +165,11 @@ pub fn cash_letters(m: &mut Machine, h: &mut impl BankHooks) {
         return;
     }
     let first = m.r32(m.r32(PLAYER_OBJECT) + 0x3F);
-    for_each(m, first, &mut |m, o| cash_letter(m, h, o));
+    // 8E3F7 (object.rs)
+    post_order(m, first, &mut |m, o| {
+        cash_letter(m, h, o);
+        0
+    });
 }
 
 /// 6BE5C: buy a letter of credit; the fee is amount/100 + 1.
