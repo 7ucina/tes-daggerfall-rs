@@ -7,7 +7,7 @@ X=re/game/FALL.EXE
 G=re/game
 P=.venv/bin/python
 OUT=$(mktemp -d "${1:-${TMPDIR:-/tmp}}/regen.XXXXXX") || exit 1
-GENS="image random monhit heap:$G:1:1500 boot:$G tohit enchant blow career progress fileio:$G:1:600 printf:$G:1:3000 itemmakr cstring:$G:1:2000 spell:1:8000 lands:1:5000 calendar"
+GENS="image random monhit heap:$G:1:1500 boot:$G tohit enchant blow career progress fileio:$G:1:600 printf:$G:1:3000 itemmakr cstring:$G:1:2000 spell:1:8000 lands:1:5000 calendar disease"
 status=0
 for spec in $GENS; do
     name=${spec%%:*}

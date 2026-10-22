@@ -10,6 +10,7 @@ pub mod character;
 pub mod combat;
 pub mod cstring;
 pub mod damage;
+pub mod disease;
 pub mod dos;
 pub mod exe;
 pub mod heap;
