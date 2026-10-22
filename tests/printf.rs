@@ -62,5 +62,5 @@ fn matches_original() {
         assert_eq!(format!("{:08x}", common::fnv(narea)), p[6], "%n: {fmt:?} case {}", p[0]);
         cases += 1;
     }
-    assert_eq!(cases, 3000);
+    assert_eq!(cases, 7620);
 }

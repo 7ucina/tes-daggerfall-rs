@@ -19,6 +19,7 @@ pub mod disk;
 pub mod dos;
 pub mod effect;
 pub mod exe;
+pub mod fcvt;
 pub mod faction;
 pub mod factiontxt;
 pub mod guild;

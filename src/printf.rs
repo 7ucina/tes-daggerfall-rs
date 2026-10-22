@@ -1,9 +1,9 @@
 //! Watcom's printf engine (__prtf, AD466) as sprintf reaches it, reading
 //! its arguments from a va_list in machine memory like the original.
 //!
-//! Floating conversions (e/E/f/g/G and F without h) go through a pointer
-//! to the float formatter (18D8C0) that is not ported: they give None, as
-//! does a null wide string (%ls), which prints stale stack bytes.
+//! Floating conversions (e/E/f/g/G and F without h) go through the
+//! pointer at 18D8C0 to the runtime's formatter (src/fcvt.rs). A null wide
+//! string (%ls) prints stale stack bytes: None.
 
 use crate::heap::{mc_enter, mc_leave};
 use crate::machine::Machine;
@@ -195,9 +195,21 @@ fn convert(m: &mut Machine, sp: &mut Spec, args: &mut Args, work: &mut Vec<u8>) 
     let mut body = Body::Work(0);
     let len: i32;
     match sp.conv {
-        b'e' | b'E' | b'f' | b'g' | b'G' => return None,
-        b'F' if sp.flags & SHORT == 0 => return None,
-        b'F' => {
+        // AD9FF sends f and F with h to the fixed-point formatter, the
+        // rest of e E f g G F to the float formatter
+        b'e' | b'E' | b'f' | b'g' | b'G' | b'F' if !matches!(sp.conv, b'f' | b'F') || sp.flags & SHORT == 0 => {
+            // B3913 through the pointer at 18D8C0: a double off the va_list
+            let lo = args.next(m) as u64;
+            let hi = args.next(m) as u64;
+            let (text, star) = crate::fcvt::format(f64::from_bits(hi << 32 | lo), sp.conv, sp.prec, sp.flags & ALT != 0);
+            if star {
+                sp.pad = b'*';
+            }
+            *work = text;
+            sp.prec = -1;
+            len = work.len() as i32;
+        }
+        b'F' | b'f' => {
             let v = args.next(m);
             *work = fixed(v, sp);
             len = work.len() as i32;
@@ -464,8 +476,7 @@ pub fn vsprintf(m: &mut Machine, buf: u32, fmt: u32, va: u32) -> Option<u32> {
 }
 
 /// A0F5C sprintf(buf, fmt, ...): `va` addresses the arguments after fmt.
-/// None where the original's checker reports a bad pointer (below 10h)
-/// or the format needs the float formatter.
+/// None where the original's checker reports a bad pointer (below 10h).
 pub fn sprintf(m: &mut Machine, buf: u32, fmt: u32, va: u32) -> Option<u32> {
     mc_enter(m, 0x15);
     if buf < 0x10 || fmt < 0x10 {
