@@ -1,9 +1,12 @@
 """tamriel.c's time passing: 4AC01 (pass N minutes) and 4AB52 (real time
 drives the clock) with every routine outside it stubbed and recorded;
-4B0C3, 3522C's weather roll and the dice run for real (tests/time.rs).
+4B0C3, 3522C's weather roll, the world's update 19676 (with its rumour
+calls 1CF3E/1D113/1D176/1D8AD stubbed) and the dice run for real
+(tests/time.rs).
 
 Line: kind case | overrides | calls (count, digest of the joined log) |
-digests of DGROUP and the player buffers, seed.
+digests of DGROUP, the player buffers and the faction tree, seed | the
+faction tree's spec (harness/factree.py; '-' for none).
 A scripted stub call (by index) sets the death flag [195D7C] = -1."""
 import os
 import random
@@ -12,15 +15,17 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import emu  # noqa: E402
+import factree  # noqa: E402
 from fill import fill, fnv  # noqa: E402
 
 PLAYER_OBJ, PLAYER_REC, CRE = 0x300000, 0x301000, 0x302000
 SIZE = 0x400
 # callee -> registers it takes (as the port passes them)
 STUBS = {0x8a9a3: ('eax', 'edx'), 0x1fff1: (), 0x278e4: (), 0x28940: (), 0x9d986: ('eax',),
-         0x19676: ('eax',), 0x6770e: ('eax',), 0x5a72f: ('eax',),
+         0x6770e: ('eax',), 0x5a72f: ('eax',),
          0x72360: (), 0x34f3f: (), 0x4b9a1: (), 0x4bae2: (), 0x4ba0f: (), 0x70a8e: (),
-         0x26565: ('eax', 'edx'), 0x40c87: ('eax',), 0x67550: (), 0x676a4: (), 0x8b3ea: ()}
+         0x26565: ('eax', 'edx'), 0x40c87: ('eax',), 0x67550: (), 0x676a4: (), 0x8b3ea: (),
+         0x1d113: (), 0x1d176: (), 0x1d8ad: ()}
 
 e = emu.Emu(sys.argv[1])
 r = random.Random(int(sys.argv[2]) if len(sys.argv) > 2 else 1)
@@ -41,6 +46,17 @@ def stub(addr, regs):
 
 for a, regs in STUBS.items():
     stub(a, regs)
+
+
+def rumour(m):
+    """1CF3E (ret 4): the text id is its stack argument."""
+    if len(log) == script['die']:
+        m.w32(0x195d7c, 0xFFFFFFFF)
+    log.append('1cf3e %x %x %x %x %x' % (m.reg('eax'), m.reg('edx'), m.reg('ebx'), m.reg('ecx'), m.stack_arg(0)))
+    m.pop_args = 4
+
+
+e.stub(0x1cf3e, rumour)
 image = e.read(0x170000, 0x46000)
 PERIODS = [1440, 0x2760, 0xd5c0, 0x27600, 0x1d880, 43200, 518400]
 
@@ -98,6 +114,8 @@ for n in range(int(sys.argv[3]) if len(sys.argv) > 3 else 1500):
     e.w8(0x1940d9, f9)
     e.w8(0x187ca8, run)
     e.w16(PLAYER_REC + 0x40, pflags)
+    spec = factree.random_spec(r) if r.random() < 0.35 else ''
+    factree.build(e, spec)
     log.clear()
     res = 'ok'
     try:
@@ -109,6 +127,7 @@ for n in range(int(sys.argv[3]) if len(sys.argv) > 3 else 1500):
         res = 'fault'
     joined = '\n'.join(log).encode()
     ds = ' '.join('%08x' % fnv(e.read(a, z)) for a, z in
-                  ((0x170000, 0x46000), (PLAYER_OBJ, SIZE), (PLAYER_REC, SIZE), (CRE, SIZE)))
-    print('%s %d | %s | %s %d %08x | %s %x' % (kind, n, ' '.join('%x' % x for x in over), res, len(log),
-                                                fnv(joined), ds, e.u32(emu.RAND_SEED)))
+                  ((0x170000, 0x46000), (PLAYER_OBJ, SIZE), (PLAYER_REC, SIZE), (CRE, SIZE),
+                   (factree.BASE, factree.SIZE * factree.MAX)))
+    print('%s %d | %s | %s %d %08x | %s %x | %s' % (kind, n, ' '.join('%x' % x for x in over), res, len(log),
+                                                     fnv(joined), ds, e.u32(emu.RAND_SEED), spec or '-'))

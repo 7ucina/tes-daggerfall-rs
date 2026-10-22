@@ -458,7 +458,8 @@ fn ruler(m: &mut Machine, h: &mut impl WorldHooks, f: u32) -> Option<()> {
     m.w32(f + SEED, seed);
     let low = rand(m);
     m.w32(f + SEED, (seed & 0xFFFF_0000) | low);
-    if player_ties(m, f) != 0 {
+    // the player's objects may point past memory: the original faults
+    if m.guard(|m| player_ties(m, f))? != 0 {
         h.rumour(m, f, 0, 100, 0, 0x57E);
     }
     Some(())

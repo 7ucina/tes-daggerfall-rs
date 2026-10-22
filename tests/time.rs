@@ -3,7 +3,7 @@ use daggerfall::machine::Machine;
 use daggerfall::random::SEED;
 use daggerfall::time::*;
 mod common;
-use common::hex;
+use common::{FACTREE_BASE, FACTREE_MAX, FACTREE_SIZE, hex};
 
 const PLAYER_OBJ: u32 = 0x30_0000;
 const PLAYER_REC: u32 = 0x30_1000;
@@ -68,6 +68,7 @@ fn matches_original() {
         m.w8(0x19_40D9, o[15] as u8);
         m.w8(0x18_7CA8, o[16] as u8);
         m.w16(PLAYER_REC + 0x40, o[17] as u16);
+        common::faction_tree(&mut m, if p[4] == "-" { "" } else { p[4] });
         let mut h = Rec { log: Vec::new(), die: o[10] as i32 as i64, region: o[11] };
         let res = if head[0] == "pass" { pass_minutes(&mut m, &mut h, minutes) } else { real_time(&mut m, &mut h) };
         let r: Vec<&str> = p[2].split(' ').collect();
@@ -78,7 +79,8 @@ fn matches_original() {
             (r[1].to_string(), r[2].to_string()),
             "calls: {line}"
         );
-        let ds: Vec<String> = [(0x17_0000usize, 0x4_6000usize), (PLAYER_OBJ as usize, SIZE), (PLAYER_REC as usize, SIZE), (CRE as usize, SIZE)]
+        let tree = (FACTREE_BASE as usize, (FACTREE_SIZE * FACTREE_MAX) as usize);
+        let ds: Vec<String> = [(0x17_0000usize, 0x4_6000usize), (PLAYER_OBJ as usize, SIZE), (PLAYER_REC as usize, SIZE), (CRE as usize, SIZE), tree]
             .iter()
             .map(|&(a, z)| format!("{:08x}", common::fnv(&m.mem[a..a + z])))
             .collect();
