@@ -23,3 +23,21 @@ def fnv(b):
     for x in b:
         h = ((h ^ x) * 0x01000193) & 0xFFFFFFFF
     return h
+
+
+class Bufs:
+    """Case buffers: fill(seed0 + k) per buffer, then field overrides
+    recorded as 'k+off:size=val' tokens (hex), which tests/common::Bufs
+    replays. str(bufs) is the override list for the vector line."""
+
+    def __init__(self, seed0, sizes):
+        self.b = [fill(seed0 + k, s) for k, s in enumerate(sizes)]
+        self.over = []
+
+    def set(self, k, off, size, val):
+        val &= (1 << (8 * size)) - 1
+        self.b[k][off:off + size] = val.to_bytes(size, 'little')
+        self.over.append('%x+%x:%x=%x' % (k, off, size, val))
+
+    def __str__(self):
+        return ','.join(self.over) or '-'
