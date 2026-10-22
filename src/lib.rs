@@ -28,4 +28,5 @@ pub mod potion;
 pub mod printf;
 pub mod random;
 pub mod spell;
+pub mod trade;
 pub mod travel;
