@@ -22,16 +22,24 @@ cited = set()
 for p in glob.glob(os.path.join(root, 'src/**/*.rs'), recursive=True):
     trait_depth = None  # inside a hooks trait: cited routines are callees, not ports
     depth = 0
+    prev_doc = False
     for line in open(p):
+        opening = not prev_doc  # first line of a doc comment
+        prev_doc = line.lstrip().startswith('///')
         if trait_depth is None and re.match(r'\s*pub trait ', line):
             trait_depth = depth
         depth += line.count('{') - line.count('}')
         if trait_depth is not None and depth <= trait_depth and '}' in line:
             trait_depth = None
             continue
-        m = re.match(r'\s*///\s*([0-9A-F]{5,6})\b', line)
-        if trait_depth is None and m and int(m.group(1), 16) in funcs:
-            cited.add(int(m.group(1), 16))
+        # a doc comment opens with its routine(s): `2BC80 (`save`) / 2BCCF:`,
+        # `57E76 / 57EDB:`; later lines are prose and may begin with a callee
+        m = re.match(r'\s*///\s*((?:[0-9A-F]{5,6}(?:\s*\([^)]*\))?\s*(?:/|and)\s*)*'
+                     r'[0-9A-F]{5,6})\b', line)
+        if trait_depth is None and opening and m:
+            for h in re.findall(r'\b[0-9A-F]{5,6}\b', re.sub(r'\([^)]*\)', '', m.group(1))):
+                if int(h, 16) in funcs:
+                    cited.add(int(h, 16))
 # handler tables keep their ported addresses in src/*_ported.txt
 for p in glob.glob(os.path.join(root, 'src/*_ported.txt')):
     for line in open(p):
