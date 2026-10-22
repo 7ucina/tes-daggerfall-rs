@@ -1,5 +1,6 @@
-"""Ported-routine coverage: function entries cited in src/ doc comments
-(`/// 2F02C ...`, `//! ... 7D6AE`) against Ghidra's function list,
+"""Ported-routine coverage: function entries that start a doc comment in
+src/ (`/// 2F02C: ...`, the convention for a ported routine) against
+Ghidra's function list,
 grouped by source module (tools/modules.py ranges, re/modules.txt).
 Addresses cited inside a `pub trait` (hooks: callees) don't count.
 Usage: coverage.py [re/decomp/functions.tsv] [re/modules.txt]"""
@@ -27,10 +28,9 @@ for p in glob.glob(os.path.join(root, 'src/**/*.rs'), recursive=True):
         if trait_depth is not None and depth <= trait_depth and '}' in line:
             trait_depth = None
             continue
-        if trait_depth is None and line.lstrip().startswith('//'):
-            for h in re.findall(r'\b([0-9A-F]{5,6})\b', line):
-                if int(h, 16) in funcs:
-                    cited.add(int(h, 16))
+        m = re.match(r'\s*///\s*([0-9A-F]{5,6})\b', line)
+        if trait_depth is None and m and int(m.group(1), 16) in funcs:
+            cited.add(int(m.group(1), 16))
 mods = []
 for line in open(mtxt):
     name, _, _, span = line.split()
