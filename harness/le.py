@@ -108,7 +108,7 @@ class LE:
         return self.obj_at(self.entry_obj).base + self.entry_off
 
 
-SELECTOR = 0x20  # flat data selector stand-in for 16-bit selector fixups
+SELECTOR = 0x10  # 16-bit selector fixups hold the flat data selector, = DS
 
 
 def main():

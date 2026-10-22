@@ -8,8 +8,8 @@ pub const CODE: u32 = 0x1_0000;
 pub const DATA: u32 = 0xC_0000;
 /// Object 3: Watcom DGROUP (strings, initialised data).
 pub const DGROUP: u32 = 0x17_0000;
-/// Stand-in for the flat data selector in 16-bit selector fixups.
-pub const SELECTOR: u16 = 0x20;
+/// 16-bit selector fixups hold the flat data selector (= DS, 10h).
+pub const SELECTOR: u16 = 0x10;
 
 pub struct Object {
     pub base: u32,
@@ -20,6 +20,8 @@ pub struct Object {
 pub struct Image {
     pub objects: Vec<Object>,
     pub entry: u32,
+    /// Where it was loaded from: its install's parent is the DOS C:\\.
+    pub path: Option<PathBuf>,
 }
 
 fn u32_at(d: &[u8], o: usize) -> u32 {
@@ -71,12 +73,14 @@ impl Image {
             }
         }
         let entry = objects[r(0x18) - 1].base + r(0x1C) as u32;
-        Some(Image { objects, entry })
+        Some(Image { objects, entry, path: None })
     }
 
     pub fn load(path: &std::path::Path) -> std::io::Result<Image> {
         let d = std::fs::read(path)?;
-        Image::parse(&d).ok_or_else(|| std::io::Error::other("not FALL.EXE's LE image"))
+        let mut img = Image::parse(&d).ok_or_else(|| std::io::Error::other("not FALL.EXE's LE image"))?;
+        img.path = Some(path.to_path_buf());
+        Ok(img)
     }
 
     /// The player's FALL.EXE: `DAGGER_EXE`, else the game next to this

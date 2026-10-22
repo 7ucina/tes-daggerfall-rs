@@ -1,0 +1,26 @@
+#!/bin/sh
+# Regenerate every vector file into a fresh directory (argument: where to
+# make it; default $TMPDIR) and compare with tests/vectors. Each generator's
+# command line is listed here; add new generators to GENS.
+set -u
+X=re/game/FALL.EXE
+G=re/game
+P=.venv/bin/python
+OUT=$(mktemp -d "${1:-${TMPDIR:-/tmp}}/regen.XXXXXX") || exit 1
+GENS="image random monhit heap:$G:1:1500 boot:$G tohit enchant blow career progress fileio:$G:1:600"
+status=0
+for spec in $GENS; do
+    name=${spec%%:*}
+    args=$(printf '%s' "$spec" | cut -s -d: -f2- | tr ':' ' ')
+    start=$(date +%s)
+    # shellcheck disable=SC2086
+    timeout 3600 $P -I harness/gen_$name.py $X $args > "$OUT/$name.txt"
+    took=$(( $(date +%s) - start ))
+    if cmp -s "$OUT/$name.txt" "tests/vectors/$name.txt"; then
+        echo "same $name (${took}s)"
+    else
+        echo "DIFF $name (${took}s): $OUT/$name.txt"
+        status=1
+    fi
+done
+exit $status

@@ -11,29 +11,15 @@ import struct
 import sys
 
 from unicorn import UC_HOOK_INTR
-from unicorn.x86_const import (UC_X86_REG_GDTR, UC_X86_REG_CS, UC_X86_REG_DS, UC_X86_REG_ES,
-                               UC_X86_REG_SS, UC_X86_REG_FS, UC_X86_REG_GS, UC_X86_REG_EFLAGS,
-                               UC_X86_REG_EIP)
+from unicorn.x86_const import UC_X86_REG_ES, UC_X86_REG_EFLAGS, UC_X86_REG_EIP
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import emu as emu_mod  # noqa: E402
 
-GDT = 0x3F8000
-PSP = 0x3F9000
-ENV = 0x3F9200
+from emu import PSP, ENV, SEL_CODE, SEL_PSP, SEL_ENV  # noqa: E402
 DTA_DEFAULT = PSP + 0x80
-# selectors: 08 code, 10 data (flat), 18 PSP, 20 environment
-SEL_CODE, SEL_DATA, SEL_PSP, SEL_ENV = 0x08, 0x10, 0x18, 0x20
 MAIN = 0x10010
 CF = 1
-
-
-def descriptor(base, limit, code):
-    """32-bit, page-granular, present, DPL 0."""
-    lim = limit >> 12
-    access = 0x9A if code else 0x92
-    return struct.pack('<HHBBBB', lim & 0xFFFF, base & 0xFFFF, (base >> 16) & 0xFF, access,
-                       0xC0 | ((lim >> 16) & 0xF), (base >> 24) & 0xFF)
 
 
 class DosFile:
@@ -56,14 +42,7 @@ class Dos:
         self.brk_top = emu_mod.MEM_TOP
         self.dta = DTA_DEFAULT
         uc = e.uc
-        gdt = bytes(8) + descriptor(0, 0xFFFFFFFF, True) + descriptor(0, 0xFFFFFFFF, False) + \
-            descriptor(PSP, 0xFFFFF, False) + descriptor(ENV, 0xFFFFF, False)
-        e.write(GDT, gdt)
-        uc.reg_write(UC_X86_REG_GDTR, (0, GDT, len(gdt) - 1, 0))
-        for r in (UC_X86_REG_DS, UC_X86_REG_SS, UC_X86_REG_FS, UC_X86_REG_GS):
-            uc.reg_write(r, SEL_DATA)
-        uc.reg_write(UC_X86_REG_CS, SEL_CODE)
-        uc.reg_write(UC_X86_REG_ES, SEL_PSP)
+        uc.reg_write(UC_X86_REG_ES, SEL_PSP)  # the extender's entry state
         tail = (' ' + ' '.join(args)).encode() if args else b''
         psp = bytearray(0x100)
         psp[0:2] = b'\xcd\x20'
