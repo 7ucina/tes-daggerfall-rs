@@ -468,6 +468,17 @@ pub fn checked_free(m: &mut Machine, ptr: u32) {
     mc_leave(m);
 }
 
+/// A71E9 memcpy (under the checker: operation 11h; the copy itself is
+/// AD326). The checked wrapper A1023 is mc_call then this.
+pub fn memcpy(m: &mut Machine, dst: u32, src: u32, n: u32) {
+    mc_enter(m, 0x11);
+    for i in 0..n {
+        let b = m.r8(src.wrapping_add(i));
+        m.w8(dst.wrapping_add(i), b);
+    }
+    mc_leave(m);
+}
+
 /// A00AF: the game's allocation, tagged with its source file and line.
 pub fn alloc(m: &mut Machine, size: u32, file: u32, line: u32) -> u32 {
     mc_site(m, file, line);

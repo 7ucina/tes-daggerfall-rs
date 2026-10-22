@@ -16,3 +16,4 @@ pub mod item;
 pub mod machine;
 pub mod printf;
 pub mod random;
+pub mod spell;
