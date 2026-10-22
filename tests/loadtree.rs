@@ -11,6 +11,8 @@ const COPYBUF: u32 = 0x32_0000;
 const RECBUF: u32 = 0x32_9000;
 const ARRAY: u32 = 0x32_A000;
 const DIR: u32 = 0x3D_0000 - 0x440;
+const QPARENT: u32 = 0x32_C000;
+const WORK: u32 = 0x33_0000;
 
 struct Rec(Vec<String>);
 
@@ -30,22 +32,13 @@ impl TreeLoadHooks for Rec {
     fn reset_camera(&mut self, _: &mut Machine) {
         self.0.push("C".into());
     }
-    fn load_links(&mut self, _: &mut Machine, fd: u32) {
-        self.0.push(format!("N {fd:x}"));
-    }
 }
 
-/// The save side's callees: nothing linked, the rest silent (not compared).
+/// The save side's error box: silent (not compared).
 struct Save;
 
 impl SaveHooks for Save {
     fn error(&mut self, _: &mut Machine, _: u32) {}
-    fn linked(&mut self, _: &mut Machine, _: u32) -> u32 {
-        0
-    }
-    fn before_trees(&mut self, _: &mut Machine, _: u32) {}
-    fn after_trees(&mut self, _: &mut Machine, _: u32) {}
-    fn save_links(&mut self, _: &mut Machine, _: u32) {}
 }
 
 fn put(m: &mut Machine, at: u32, b: &[u8]) {
@@ -136,6 +129,26 @@ fn matches_original() {
         set_area_records(&mut m, g[3]);
         put(&mut m, ARRAY, &fill(seed * 1000 + 901, 0x1A * g[3] as usize));
         put(&mut m, COPYBUF, &[0; 0x400]);
+        // no running quest; the links over the world's objects
+        put(&mut m, QPARENT, &[0; 0x100]);
+        m.w32(0x19_5A00, QPARENT);
+        m.w32(0x14_7954, WORK);
+        put(&mut m, WORK, &[0; 0x8000]);
+        let l: Vec<&str> = p[5].split(' ').collect();
+        let nl = hex(l[0]);
+        put(&mut m, 0x19_9D78, &fill(seed * 1000 + 902, nl as usize * 0x27));
+        if l[1] != "-" {
+            for (j, t) in l[1].split(',').enumerate() {
+                let o = if t.starts_with('-') { 0 } else { objs[t.parse::<usize>().unwrap()] };
+                m.w32(0x19_9D78 + 0x27 * j as u32 + 0x23, o);
+            }
+        }
+        let active: Vec<u32> = if l[2] == "-" { vec![] } else { l[2].split(',').map(|a| a.parse().unwrap()).collect() };
+        for (j, a) in active.iter().enumerate() {
+            m.w32(0x1A_3978 + 4 * j as u32, 0x19_9D78 + 0x27 * a);
+        }
+        m.w32(0x1A_3A78, nl);
+        m.w32(0x1A_3A7C, active.len() as u32);
         let _ = save_trees(&mut m, &mut Save);
         if a[2] == "fresh" {
             fresh += 1;

@@ -6,11 +6,15 @@ records, both trees through 79BE4/79A28/79D0D/7A02A, the links) - either
 into the fresh session (every object made anew) or over the same world
 (objects merged in place; some kind-22h ones with changed +1Bh made anew).
 
-Hooks: 641CD (linked?) answers 0; 2BC80/2BCCF/64337 (save side), 20057,
-876AD, C2FF5, 64467 recorded; 50069 recorded and ends the run ('exit').
+The links (641CD, 64337, 64467) and the save side's quest swizzle
+(2BC80/2BCCF, over a quests' parent with no quest) run for real: a links
+table over the world's objects, some in motion, is saved and read back.
+Hooks: 20057, 876AD, C2FF5 recorded; 50069 recorded and ends the run
+('exit').
 
 Line: case seed mode | objects (root parent size kind f1b, ';') | globals
-| calls | result, digests: copy buffer, DGROUP, arena"""
+| calls | result, digests: copy buffer, DGROUP, arena | links: count,
+each record's object (index or -1), the active list or -"""
 import os
 import random
 import sys
@@ -22,6 +26,7 @@ import emu  # noqa: E402
 from fill import fill, fnv  # noqa: E402
 
 COPYBUF, RECBUF, ARRAY = 0x320000, 0x329000, 0x32A000
+QPARENT, WORK = 0x32C000, 0x330000
 FRAME = 0x3D0000
 DIR = FRAME - 0x440
 KINDS = [0, 1, 2, 3, 4, 5, 6, 8, 9, 0xE, 0x10, 0x12, 0x14, 0x17, 0x18, 0x19, 0x1A, 0x20, 0x21, 0x22,
@@ -32,10 +37,8 @@ e.call(0x8d8cc)
 snap = dos.Snapshot(e, d)
 r = random.Random(int(sys.argv[3]) if len(sys.argv) > 3 else 1)
 calls = []
-e.record(0x641cd, 'L', [], regs=('eax',), ret=lambda: 0)
-for addr, tag, regs in ((0x2bc80, 'B', ('eax',)), (0x2bccf, 'A', ('eax',)), (0x64337, 'K', ('eax',)),
-                        (0x20057, 'P', ('eax', 'edx')), (0x876ad, 'R', ('eax', 'edx', 'ebx', 'ecx')),
-                        (0xc2ff5, 'C', ()), (0x64467, 'N', ('eax',))):
+for addr, tag, regs in ((0x20057, 'P', ('eax', 'edx')), (0x876ad, 'R', ('eax', 'edx', 'ebx', 'ecx')),
+                        (0xc2ff5, 'C', ())):
     e.record(addr, tag, calls, regs=regs)
 e.fatal_box('E', calls)
 
@@ -98,6 +101,22 @@ for n in range(int(sys.argv[4]) if len(sys.argv) > 4 else 300):
     e.w32(0x195bdc, RECBUF)
     e.w32(0x195c44, COPYBUF)
     e.write(COPYBUF, bytes(0x400))
+    e.write(QPARENT, bytes(0x100))
+    e.w32(0x195a00, QPARENT)
+    e.w32(0x147954, WORK)
+    e.write(WORK, bytes(0x8000))
+    world = [j for j in range(len(objs)) if desc[j][0] == 0]
+    nl = r.choice([0, 0, 1, 3, 6])
+    e.write(0x199d78, fill(seed * 1000 + 902, nl * 0x27))
+    targets = [r.choice([-1] + world) for _ in range(nl)]
+    for j, t in enumerate(targets):
+        e.w32(0x199d78 + 0x27 * j + 0x23, 0 if t < 0 else objs[t])
+    active = [r.randrange(nl) for _ in range(r.randrange(min(nl, 3) + 1))] if nl else []
+    for j, a in enumerate(active):
+        e.w32(0x1a3978 + 4 * j, 0x199d78 + 0x27 * a)
+    e.w32(0x1a3a78, nl)
+    e.w32(0x1a3a7c, len(active))
+    links = '%x %s %s' % (nl, ','.join(map(str, targets)) or '-', ','.join(map(str, active)) or '-')
     e.w32(0x3e0000 - 0x18, 0)
     try:
         e.set_reg('ebp', 0x3e0000)
@@ -135,6 +154,7 @@ for n in range(int(sys.argv[4]) if len(sys.argv) > 4 else 300):
         res = 'fault'
     objtxt = ' ; '.join(' '.join('%x' % v if isinstance(v, int) and v >= 0 else str(v) for v in dd)
                         for dd in desc) or '-'
-    print('%d %x %s | %s | %x %x %x %x %x %x | %s %s | %08x %08x %08x' % (
+    print('%d %x %s | %s | %x %x %x %x %x %x | %s %s | %08x %08x %08x | %s' % (
         n, seed, mode, objtxt, g187, g1b, out, cnt, loc, region, res, ' ; '.join(calls) or '-',
-        fnv(e.read(COPYBUF, 0x400)), fnv(e.read(0x170000, 0x44000)), fnv(e.read(0x1000000, d.arena - 0x1000000))))
+        fnv(e.read(COPYBUF, 0x400)), fnv(e.read(0x170000, 0x44000)), fnv(e.read(0x1000000, d.arena - 0x1000000)),
+        links))

@@ -54,27 +54,11 @@ impl TreeLoadHooks for Rec {
     fn reset_camera(&mut self, _: &mut Machine) {
         self.push("C", &[]);
     }
-    fn load_links(&mut self, _: &mut Machine, fd: u32) {
-        self.push("N", &[fd]);
-    }
 }
 
 impl SaveHooks for Rec {
     fn error(&mut self, _: &mut Machine, text: u32) {
         self.push("E", &[text]);
-    }
-    fn linked(&mut self, _: &mut Machine, o: u32) -> u32 {
-        self.push("L", &[o, 0]);
-        0
-    }
-    fn before_trees(&mut self, _: &mut Machine, x: u32) {
-        self.push("B", &[x]);
-    }
-    fn after_trees(&mut self, _: &mut Machine, x: u32) {
-        self.push("A", &[x]);
-    }
-    fn save_links(&mut self, _: &mut Machine, fd: u32) {
-        self.push("K", &[fd]);
     }
 }
 
@@ -93,7 +77,6 @@ impl QcomHooks for Rec {
             0x6_9D36 => "F",
             0xC_010F => "X",
             0x3_10E1 => "Q",
-            0x2_BCCF => "A",
             0x5_0069 => {
                 self.push("E", &args[..1]);
                 return 0;

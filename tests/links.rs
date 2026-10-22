@@ -77,7 +77,7 @@ fn matches_original() {
         let file = m.dos.written_files().into_iter().find(|(k, _)| k.ends_with("LINKS.DAT")).map(|(_, d)| d);
         let saved = format!(
             "{:08x} {:08x} {:08x}",
-            fnv(file.as_deref().unwrap_or(&[])),
+            fnv(file.unwrap_or(&[])),
             fnv(&m.mem[WORK as usize..WORK as usize + 0x10000]),
             fnv(&m.mem[AREA.0..AREA.1])
         );
