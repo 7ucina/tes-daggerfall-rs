@@ -7,6 +7,7 @@ pub mod clib;
 mod boot_table;
 pub mod character;
 pub mod combat;
+pub mod cstring;
 pub mod damage;
 pub mod dos;
 pub mod exe;

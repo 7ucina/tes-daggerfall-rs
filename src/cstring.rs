@@ -1,0 +1,190 @@
+//! The Watcom C library's string and memory routines, and the memory
+//! checker's wrappers the game calls them through. A wrapper records its
+//! call site (heap::mc_call, A0F39), marks the operation, runs the routine;
+//! with the checker off nothing else happens.
+
+use crate::heap::{mc_call, mc_enter, mc_leave};
+use crate::machine::Machine;
+
+/// A0DF4 strlen.
+pub fn strlen(m: &Machine, s: u32) -> u32 {
+    let mut n = 0;
+    while m.r8(s.wrapping_add(n)) != 0 {
+        n += 1;
+    }
+    n
+}
+
+/// A8CFD strcpy; returns dst.
+pub fn strcpy(m: &mut Machine, dst: u32, src: u32) -> u32 {
+    let mut i = 0u32;
+    loop {
+        let c = m.r8(src.wrapping_add(i));
+        m.w8(dst.wrapping_add(i), c);
+        if c == 0 {
+            return dst;
+        }
+        i += 1;
+    }
+}
+
+/// B2F57 strcat; returns dst.
+pub fn strcat(m: &mut Machine, dst: u32, src: u32) -> u32 {
+    let end = dst.wrapping_add(strlen(m, dst));
+    strcpy(m, end, src);
+    dst
+}
+
+/// AD326 memcpy: whole dwords forward, then the odd bytes (overlapping
+/// copies follow that order).
+pub fn memcpy(m: &mut Machine, dst: u32, src: u32, n: u32) -> u32 {
+    let mut i = 0u32;
+    while i + 4 <= n {
+        let v = m.r32(src.wrapping_add(i));
+        m.w32(dst.wrapping_add(i), v);
+        i += 4;
+    }
+    while i < n {
+        let b = m.r8(src.wrapping_add(i));
+        m.w8(dst.wrapping_add(i), b);
+        i += 1;
+    }
+    dst
+}
+
+/// B2C24 memmove.
+pub fn memmove(m: &mut Machine, dst: u32, src: u32, n: u32) -> u32 {
+    let (d, s, n) = (dst as usize, src as usize, n as usize);
+    m.mem.copy_within(s..s + n, d);
+    dst
+}
+
+/// AB6C0 memset (the byte of `c`).
+pub fn memset(m: &mut Machine, dst: u32, c: u32, n: u32) -> u32 {
+    let d = dst as usize;
+    m.mem[d..d + n as usize].fill(c as u8);
+    dst
+}
+
+fn lower(c: u8) -> u8 {
+    if c.is_ascii_uppercase() { c + 0x20 } else { c }
+}
+
+/// A0E3B stricmp: difference of the first differing lowered bytes.
+pub fn stricmp(m: &Machine, a: u32, b: u32) -> u32 {
+    let mut i = 0u32;
+    loop {
+        let (x, y) = (lower(m.r8(a.wrapping_add(i))), lower(m.r8(b.wrapping_add(i))));
+        if x != y || y == 0 {
+            return (x as i32 - y as i32) as u32;
+        }
+        i += 1;
+    }
+}
+
+/// A0E82 strnicmp.
+pub fn strnicmp(m: &Machine, a: u32, b: u32, n: u32) -> u32 {
+    for i in 0..n {
+        let (x, y) = (lower(m.r8(a.wrapping_add(i))), lower(m.r8(b.wrapping_add(i))));
+        if x != y {
+            return (x as i32 - y as i32) as u32;
+        }
+        if y == 0 {
+            return 0;
+        }
+    }
+    0
+}
+
+/// A17C1 strchr: compares each byte with the whole int `c`, NUL included.
+pub fn strchr(m: &Machine, s: u32, c: u32) -> u32 {
+    let mut p = s;
+    loop {
+        let b = m.r8(p) as u32;
+        if b == c {
+            return p;
+        }
+        if b == 0 {
+            return 0;
+        }
+        p = p.wrapping_add(1);
+    }
+}
+
+/// A0E74 toupper (of an int).
+pub fn toupper(c: u32) -> u32 {
+    if (0x61..=0x7A).contains(&(c as i32)) { c - 0x20 } else { c }
+}
+
+/// A1097 tolower (of an int).
+pub fn tolower(c: u32) -> u32 {
+    if (0x41..=0x5A).contains(&(c as i32)) { c + 0x20 } else { c }
+}
+
+/// A71E9: memcpy under the checker (operation 11h).
+pub fn memcpy_mc(m: &mut Machine, dst: u32, src: u32, n: u32) -> u32 {
+    mc_enter(m, 0x11);
+    let r = memcpy(m, dst, src, n);
+    mc_leave(m);
+    r
+}
+
+/// A1944: memset under the checker (13h).
+pub fn memset_mc(m: &mut Machine, dst: u32, c: u32, n: u32) -> u32 {
+    mc_enter(m, 0x13);
+    let r = memset(m, dst, c, n);
+    mc_leave(m);
+    r
+}
+
+/// A8D6E: memmove under the checker (12h).
+pub fn memmove_mc(m: &mut Machine, dst: u32, src: u32, n: u32) -> u32 {
+    mc_enter(m, 0x12);
+    let r = memmove(m, dst, src, n);
+    mc_leave(m);
+    r
+}
+
+/// A9554: strcat under the checker (16h).
+pub fn strcat_mc(m: &mut Machine, dst: u32, src: u32) -> u32 {
+    mc_enter(m, 0x16);
+    let r = strcat(m, dst, src);
+    mc_leave(m);
+    r
+}
+
+/// A1023 checked memcpy(dst, src, n; file in ECX, then line and a value
+/// on the stack).
+pub fn memcpy_at(m: &mut Machine, dst: u32, src: u32, n: u32, file: u32, line: u32, value: u32) -> u32 {
+    mc_call(m, value, line, file);
+    memcpy_mc(m, dst, src, n)
+}
+
+/// A0040 checked memset (arguments as A1023).
+pub fn memset_at(m: &mut Machine, dst: u32, c: u32, n: u32, file: u32, line: u32, value: u32) -> u32 {
+    mc_call(m, value, line, file);
+    memset_mc(m, dst, c, n)
+}
+
+/// A0E0D checked memmove (arguments as A1023).
+pub fn memmove_at(m: &mut Machine, dst: u32, src: u32, n: u32, file: u32, line: u32, value: u32) -> u32 {
+    mc_call(m, value, line, file);
+    memmove_mc(m, dst, src, n)
+}
+
+/// A0AD9 checked strcpy(dst, src; the destination size in EBX - only
+/// noted -, file in ECX, line on the stack); operation 17h.
+pub fn strcpy_at(m: &mut Machine, dst: u32, src: u32, size: u32, file: u32, line: u32) -> u32 {
+    mc_call(m, size, line, file);
+    mc_enter(m, 0x17);
+    let r = strcpy(m, dst, src);
+    mc_leave(m);
+    r
+}
+
+/// A1054 checked strcat(dst, src; file in EBX, line in ECX, a value on
+/// the stack).
+pub fn strcat_at(m: &mut Machine, dst: u32, src: u32, file: u32, line: u32, value: u32) -> u32 {
+    mc_call(m, value, line, file);
+    strcat_mc(m, dst, src)
+}
