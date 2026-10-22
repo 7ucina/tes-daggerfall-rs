@@ -3,11 +3,14 @@
 
 use crate::exe::Image;
 
-/// Everything below is addressable: image, heap, stack (as in harness/emu.py).
-pub const MEM_TOP: u32 = 0x40_0000;
+/// Everything below is addressable: image, stack, and the DPMI arena at
+/// 1000000h the heap grows into (as in harness/emu.py and dos.py).
+pub const MEM_TOP: u32 = 0x200_0000;
 
 pub struct Machine {
     pub mem: Vec<u8>,
+    /// Next free byte of the modelled extender's DPMI arena (0 = none yet).
+    pub dpmi_top: u32,
 }
 
 impl Machine {
@@ -16,7 +19,7 @@ impl Machine {
         for o in &image.objects {
             mem[o.base as usize..o.base as usize + o.data.len()].copy_from_slice(&o.data);
         }
-        Machine { mem }
+        Machine { mem, dpmi_top: 0 }
     }
 
     pub fn r8(&self, a: u32) -> u8 {
