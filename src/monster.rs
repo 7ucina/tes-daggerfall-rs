@@ -192,10 +192,8 @@ pub fn equip(m: &mut Machine, h: &mut impl MonsterHooks, creature: u32, block: u
         if range(m, 1, 100)? < chance {
             poison_weapon(m, weapon)?;
         }
-    } else if (7..=8).contains(&own) || own == 0xC {
-        if range(m, 1, 100)? < 5 {
-            poison_weapon(m, weapon)?;
-        }
+    } else if ((7..=8).contains(&own) || own == 0xC) && range(m, 1, 100)? < 5 {
+        poison_weapon(m, weapon)?;
     }
     Some(())
 }
