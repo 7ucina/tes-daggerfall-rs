@@ -19,6 +19,7 @@
 use crate::calendar::{CLOCK, roll_weather, split_clock};
 use crate::character::add_skill_uses;
 use crate::machine::Machine;
+use crate::politics::{reputations_fade, rulers_standing};
 use crate::random::range;
 
 const STAGE: u32 = 0x18_DBFC;
@@ -108,11 +109,13 @@ pub fn pass_time(m: &mut Machine, h: &mut impl TimeHooks, minutes: u32) -> Optio
             }
         }
         if t % 1440 == 0 {
-            h.call(m, 0x4_B7E3, &[if r == 0 { 2 } else { 0 }]);
+            // 4B7E3 (passed 2 on a 38-day boundary, else 0: never read)
+            let _ = r;
+            rulers_standing(m)?;
         }
         if t % 0x2_7600 == 0 {
-            // EAX still holds the division's quotient
-            h.call(m, 0x4_B66E, &[(t / 0x2_7600) as u32]);
+            // 4B66E (EAX still holds the division's quotient: never read)
+            reputations_fade(m);
         }
         if t % 0x1_D880 == 0 {
             h.call(m, 0x6_770E, &[1]);
