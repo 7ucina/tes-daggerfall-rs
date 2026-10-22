@@ -178,8 +178,6 @@ pub trait CurseHooks {
     fn equipment_off(&mut self, m: &mut Machine);
     /// 94F31: put them back on.
     fn equipment_on(&mut self, m: &mut Machine);
-    /// 97101: an item enters the player's inventory.
-    fn give_item(&mut self, m: &mut Machine, item: u32);
 }
 
 /// Attribute `i` loses `amount` to the record. An attribute below 1 is
@@ -833,7 +831,7 @@ pub fn become_vampire(m: &mut Machine, h: &mut impl CurseHooks) -> Option<()> {
         m.w8(book, 2);
         m.w8(book + 0x15, m.r8(book + 0x15) | 1);
         item_of_kind(m, &mut NoItemHooks, 0x1B, 0, book + 0x47)?;
-        h.give_item(m, book);
+        crate::inventory::give_item(m, book);
     }
     let mut n = 0u32;
     loop {

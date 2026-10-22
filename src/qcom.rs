@@ -101,9 +101,6 @@ impl<H: QcomHooks> CurseHooks for Ports<'_, H> {
     fn equipment_on(&mut self, m: &mut Machine) {
         self.0.call(m, 0x9_4F31, &[]);
     }
-    fn give_item(&mut self, m: &mut Machine, item: u32) {
-        self.0.call(m, 0x9_7101, &[item]);
-    }
 }
 
 /// 3077F: delete quest object `o` (its quest-map marker cleared first when

@@ -54,8 +54,9 @@ impl EffectHooks for Rec {
 }
 
 impl InvHooks for Rec {
-    fn break_item(&mut self, _: &mut Machine, item: u32) {
+    fn break_item(&mut self, _: &mut Machine, item: u32) -> Option<()> {
         self.0.push(format!("K {item:x}"));
+        Some(())
     }
     fn message(&mut self, _: &mut Machine, id: u32, flag: u32) {
         self.0.push(format!("L {id:x} {flag:x}"));

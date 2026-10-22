@@ -499,8 +499,8 @@ pub struct RealInv<'a, H> {
 }
 
 impl<H: InvHooks + EffectHooks> InvHooks for RealInv<'_, H> {
-    fn break_item(&mut self, m: &mut Machine, item: u32) {
-        self.h.break_item(m, item);
+    fn break_item(&mut self, m: &mut Machine, item: u32) -> Option<()> {
+        self.h.break_item(m, item)
     }
     fn message(&mut self, m: &mut Machine, id: u32, flag: u32) {
         InvHooks::message(self.h, m, id, flag);

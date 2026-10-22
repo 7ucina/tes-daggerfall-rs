@@ -16,8 +16,9 @@ const GLOBALS: [(u32, usize); 4] = [(0x19_5BF4, 4), (0x19_5B84, 4), (0x19_5DBC, 
 struct Rec(Vec<String>);
 
 impl InvHooks for Rec {
-    fn break_item(&mut self, _: &mut Machine, item: u32) {
+    fn break_item(&mut self, _: &mut Machine, item: u32) -> Option<()> {
         self.0.push(format!("B {item:x}"));
+        Some(())
     }
     fn message(&mut self, _: &mut Machine, id: u32, flag: u32) {
         self.0.push(format!("M {id:x} {flag:x}"));

@@ -35,8 +35,9 @@ pub const SLOTS: u32 = 0x16F;
 pub const SLOT_COUNT: u32 = 27;
 
 pub trait InvHooks {
-    /// 96F95: the item breaks.
-    fn break_item(&mut self, m: &mut Machine, item: u32);
+    /// 96F95: the item breaks (break_item is the port; None where the
+    /// break faults).
+    fn break_item(&mut self, m: &mut Machine, item: u32) -> Option<()>;
     /// 3F09F: a message by number.
     fn message(&mut self, m: &mut Machine, id: u32, flag: u32);
     /// 4BBD8(3, item, 0): an item was equipped.
@@ -59,17 +60,18 @@ fn set_slot(m: &mut Machine, n: u32, v: u32) {
 }
 
 /// 60270: the item loses `amount` condition, or breaks when it has no
-/// more than that (item 0: nothing).
-pub fn wear(m: &mut Machine, h: &mut impl InvHooks, item: u32, amount: u32) {
+/// more than that (item 0: nothing). None where the break faults.
+pub fn wear(m: &mut Machine, h: &mut impl InvHooks, item: u32, amount: u32) -> Option<()> {
     if item == 0 {
-        return;
+        return Some(());
     }
     let cond = item + 0x47 + 0x2C;
     if (m.r16(cond) as i32) > amount as i32 {
         m.w16(cond, m.r16(cond).wrapping_sub(amount as u16));
     } else {
-        h.break_item(m, item);
+        h.break_item(m, item)?;
     }
+    Some(())
 }
 
 /// 601ED: a weapon's wear from a blow of `damage`: (damage*10+50)/100,
@@ -83,7 +85,7 @@ pub fn weapon_wear(m: &mut Machine, h: &mut impl InvHooks, item: u32, damage: u3
     if (m.r16(cond) as i32) > w {
         m.w16(cond, m.r16(cond).wrapping_sub(w as u16));
     } else {
-        h.break_item(m, item);
+        h.break_item(m, item)?;
     }
     Some(())
 }
@@ -237,7 +239,7 @@ pub fn equip_effects(m: &mut Machine, h: &mut impl InvHooks, item: u32, slot: u3
     }
     if !list.is_empty() && spell != 0 {
         let cost = spell_cost(m, spell, player)?;
-        wear(m, h, item, cost as u32);
+        wear(m, h, item, cost as u32)?;
     }
     Some(())
 }
@@ -325,4 +327,109 @@ pub fn repair_schedule(m: &mut Machine, stale_longest: i32, stale_index: i32) {
         m.w32(o + 0x2B, due);
         o = m.r32(o + 0x37);
     }
+}
+
+/// The player's inventory containers: [1959DC] takes enchanted items and
+/// letters of credit; the others go to [1959D8 + 4 * byte[18822C + group]].
+pub const GENERAL_CONTAINER: u32 = 0x19_59DC;
+const CONTAINERS: u32 = 0x19_59D8;
+const GROUP_CONTAINER: u32 = 0x18_822C;
+/// The item block a break is about ([195A80]).
+pub const BROKEN: u32 = 0x19_5A80;
+
+/// 97101: put `obj` into the player's inventory: a fresh id of kind 64h
+/// (its partner gets the same id - twice over, the second time in 98F1D),
+/// no owner (+2F), then into its container: an item with enchantments, or
+/// a letter of credit (group 1Bh, kind 0), into the general one; any other
+/// into its group's.
+pub fn give_item(m: &mut Machine, obj: u32) {
+    let id = crate::object::new_id(m, 0x64);
+    m.w32(obj + 0x1F, id);
+    for _ in 0..2 {
+        let partner = m.r32(obj + 0x33);
+        if partner != 0 {
+            let id = m.r32(obj + 0x1F);
+            m.w32(partner + 0x1F, id);
+        }
+    }
+    m.w32(obj + 0x2F, 0);
+    let b = obj + 0x47;
+    let enchanted = m.r16(b + 0x43) as i16 != -1;
+    let group = m.r16(b + 0x20) as u32;
+    let letter = group == 0x1B && m.r16(b + 0x22) == 0;
+    let container = if enchanted || letter {
+        m.r32(GENERAL_CONTAINER)
+    } else {
+        let k = m.r8(GROUP_CONTAINER.wrapping_add(group)) as u32;
+        m.r32(CONTAINERS.wrapping_add(k * 4))
+    };
+    crate::object::move_to(m, container, obj);
+}
+
+/// What an item breaking does besides game state: its message passes
+/// through the text expander (TextHooks) and the equipped-effects ending
+/// (InvHooks).
+pub trait BreakHooks: crate::text::TextHooks + InvHooks {
+    /// 7CBA1: show a message line.
+    fn show(&mut self, m: &mut Machine, text: u32);
+    /// 63495: the creature bound by a soul (a type-0Fh enchantment's
+    /// parameter); returns its record.
+    fn soul_creature(&mut self, m: &mut Machine, id: u32) -> u32;
+    /// 728D2: the weapon pictures redone.
+    fn weapons_redrawn(&mut self, m: &mut Machine);
+    /// 4F3F6: the screen refreshed.
+    fn screen_refreshed(&mut self, m: &mut Machine);
+}
+
+/// 96F95: `obj` breaks: its condition goes to 0, it goes back into the
+/// inventory (give_item), "<name> is broken." is shown. If it has
+/// enchantments it is taken out of its equipment slot's effects (the last
+/// slot holding it), each soul it held (type 0Fh) is released - the
+/// message, and byte +270h of the bound creature set - and the item is
+/// deleted; an item without enchantments stays, broken. The slot is
+/// cleared either way. None where the original faults (as on an item
+/// already deleted by an earlier break, whose freed links run off the
+/// address space).
+pub fn break_item(m: &mut Machine, h: &mut impl BreakHooks, obj: u32) -> Option<()> {
+    m.guard(|m| break_inner(m, h, obj))?
+}
+
+fn break_inner(m: &mut Machine, h: &mut impl BreakHooks, obj: u32) -> Option<()> {
+    let b = obj.wrapping_add(0x47);
+    m.w32(BROKEN, b);
+    m.w16(b + 0x2C, 0);
+    give_item(m, obj);
+    crate::disk::sprintf_at(m, 0x17_704C, 0x86D, 0x19_03A4, 0x17_71C5, &[b])?;
+    crate::text::expand(m, h, 0x19_03A4, 0x19_0B44)?;
+    h.show(m, 0x19_0B44);
+    let mut found: Option<u32> = None;
+    for n in 0..SLOT_COUNT {
+        if slot(m, n) == obj {
+            found = Some(n);
+        }
+    }
+    if m.r16(b + 0x43) as i16 != -1 {
+        if let Some(n) = found {
+            unequip_effects(m, h, obj, n);
+        }
+        for i in 0..10 {
+            let t = m.r16(b + 0x43 + 4 * i) as i16;
+            if t == -1 {
+                break;
+            }
+            if t == 0xF {
+                h.show(m, 0x17_71D3);
+                let id = m.r16(b + 0x45 + 4 * i) as i16 as i32 as u32;
+                let c = h.soul_creature(m, id);
+                m.w8(c.wrapping_add(0x270), 1);
+            }
+        }
+        crate::object::delete_tree(m, obj)?;
+    }
+    if let Some(n) = found {
+        set_slot(m, n, 0);
+    }
+    h.weapons_redrawn(m);
+    h.screen_refreshed(m);
+    Some(())
 }
