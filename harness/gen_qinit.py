@@ -52,14 +52,11 @@ SIZES = [0x13, 0x10, 0x10, 0x14, 0x18, 0x10, 0x21, 0xE, 0x57]
 
 r = random.Random(int(sys.argv[3]) if len(sys.argv) > 3 else 1)
 count = int(sys.argv[4]) if len(sys.argv) > 4 else 600
-# then real quests from ARENA2, by name (the line holds only the name):
-# the file at QR with the loader's header (+00 number, +06 name)
 ARENA2 = os.path.join(sys.argv[2], 'ARENA2')
 REAL = sorted(f for f in os.listdir(ARENA2) if f.upper().endswith('.QBN'))[::12]
-QR, QRSIZE = 0x3A0000, 0x4000
 EDGE = ['', 'n0c00y01.qbn', 'NOSUCH00.QBN', 'running', REAL[1].lower(), 'running']
-# the logbook (32 quest numbers at +47, entries at +87), the word 1D766's
-# region comes from (+12 of [195A9C]), the current map's location table
+# the logbook (32 quest numbers at +47, entries at +87), the loader's
+# region source (+12 of [195A9C]), the current map's location table
 LOG, MAPL = 0x3B0000, 0x3B1000
 
 e, d, _, _ = dos.boot(sys.argv[1], sys.argv[2], ['Z.CFG'])
