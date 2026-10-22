@@ -71,7 +71,8 @@ snap = dos.Snapshot(e, d)
 
 def kinds(g):
     """How many kinds group g's template list has (the itemgen port gives
-    None past the list, where the original reports an error and reads on)."""
+    None past the list, where the original's template check (5DF8A) calls
+    the fatal error box 50069, which exits the game with code 10)."""
     lst = e.u32(0x185F88 + 4 * g)
     n = 0
     while lst and e.u16(lst + 2 * n) != 0xFFFF:
