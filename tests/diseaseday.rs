@@ -28,15 +28,19 @@ const PO2: u32 = 0x36_8000;
 /// gen_diseaseday.PLANTS: spells planted at spellbook slots 40h..
 const PLANTS: [u8; 15] = [4, 0x5A, 0x5B, 0x55, 0x14, 0x21, 0x40, 0x17, 6, 0xA, 0x32, 0x11, 0xB, 0xC, 0xD];
 
-impl TickHooks for Rec {
-    fn damage(&mut self, _: &mut Machine, obj: u32, amount: u32) {
-        self.0.push(format!("D {obj:x} {amount:x}"));
-    }
+/// The daily tick's calls: damage runs ported, its callees recorded as
+/// harness/dmgstubs.py's.
+#[derive(Default)]
+struct TickRec {
+    calls: Vec<String>,
+    dmg: common::DmgAnswers,
+}
+
+damage_hooks!(TickRec);
+
+impl TickHooks for TickRec {
     fn fatigue(&mut self, _: &mut Machine, amount: u32) {
-        self.0.push(format!("F {amount:x}"));
-    }
-    fn message(&mut self, _: &mut Machine, text: u32) {
-        self.0.push(format!("M {text:x}"));
+        self.calls.push(format!("F {amount:x}"));
     }
 }
 
@@ -198,16 +202,23 @@ fn tick(m: &mut Machine, p: &[&str]) {
     }
     vo[0x47 + 0x8D..0x47 + 0x8F].copy_from_slice(&(a[8] as u16).to_le_bytes());
     vo[0x47 + 0x8F..0x47 + 0x91].copy_from_slice(&(a[9] as u16).to_le_bytes());
+    pb[0x16F..0x16F + 4 * 0x1B].fill(0);
+    vo[0x37..0x47].fill(0);
+    vo[0xC3..0xC5].copy_from_slice(&(hex(h[4]) as u16).to_le_bytes());
     put(m, REC, &rec);
     put(m, PB, &pb);
     put(m, VOBJ, &vo);
     m.w32(PLAYER, PB);
     m.w32(VICTIM, VOBJ);
     m.w8(0x19_6290, 0);
+    m.w8(0x19_628D, 0);
+    m.w8(0x19_70C4, 0);
     m.w32(SEED, hex(h[2]));
-    let mut r = Rec::default();
-    let res = daily_tick(m, &mut r, REC);
-    assert_eq!(calls(&r), p[3], "{}", p.join(" | "));
+    let a: Vec<u32> = h[3].split('.').map(hex).collect();
+    let mut r = TickRec { dmg: common::DmgAnswers { guards: a[0], infected: a[1], faction: a[2] }, ..Default::default() };
+    let res = daily_tick(m, &mut r, REC).expect("the vectors' ticks return");
+    let log = if r.calls.is_empty() { "-".to_string() } else { r.calls.join(" ; ") };
+    assert_eq!(log, p[3], "{}", p.join(" | "));
     let got = format!(
         "{res:x} {} {} {} {:x} {:x}",
         digest(m, REC, 0x30),

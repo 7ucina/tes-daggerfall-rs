@@ -1,12 +1,16 @@
 """damage.c 2E55C, an item's and a class's damage bonus against the
 target's group, and 2E8AE, healing capped at max health (tests/enchant.rs).
-The damage routine 2E914 is stubbed and recorded."""
+The damage a 15h/0 enchantment does to its wielder runs for real (2E914
+and, when it kills, 2ECBE); their callees are stubbed as gen_death.py's
+(harness/dmgstubs.py), with scripted answers in the line. The wielder's
+object header (A - 47h, outside the buffers) is zeroed every case."""
 import os
 import random
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
+import dmgstubs  # noqa: E402
 import emu  # noqa: E402
 from fill import Bufs, fnv  # noqa: E402
 
@@ -17,8 +21,8 @@ SIZE = 0x300
 def main():
     e = emu.Emu(sys.argv[1])
     calls = []
-    answer = [0]
-    e.record(0x2e914, 'D', calls, regs=('eax', 'edx', 'ebx'), ret=lambda: answer[0])
+    answers = {'guards': 0, 'infected': 0, 'faction': 0}
+    dmgstubs.install(e, calls, answers)
     r = random.Random(3)
     for n in range(6000):
         b = Bufs(n * 3, (SIZE, SIZE, SIZE))
@@ -32,12 +36,17 @@ def main():
                 b.set(0, 0x45 + 4 * k, 2, r.choice([0, 1, 2, 3, r.getrandbits(16)]))
             if count < 10:
                 b.set(0, 0x43 + 4 * count, 2, 0xffff)
-        answer[0] = r.choice([0, r.randrange(100), r.getrandbits(32)])
+        answers['guards'] = r.choice([0, 0, 1])
+        answers['infected'] = r.choice([0, 1])
+        answers['faction'] = r.choice([0, r.getrandbits(32)])
+        if r.random() < 0.3:  # a wielder near death, so the hurt can kill
+            b.set(1, 0x7c, 2, r.choice([1, 2, 3, r.randrange(1, 10)]))
         for k, a in enumerate((I, A, T)):
             e.write(a, b.b[k])
+        e.write(A - 0x47, bytes(0x47))
         calls.clear()
         got = e.call(0x2e55c, eax=I, edx=A, ebx=T)
-        print('E', n, '%x' % answer[0], b, '|', '%x' % got,
+        print('E', n, '%x.%x.%x' % (answers['guards'], answers['infected'], answers['faction']), b, '|', '%x' % got,
               ' '.join('%08x' % fnv(e.read(a, SIZE)) for a in (I, A, T)), '|', ' ; '.join(calls))
     for n in range(3000):
         b = Bufs(100000 + n, (SIZE,))

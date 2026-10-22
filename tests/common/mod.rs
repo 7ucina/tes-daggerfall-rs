@@ -72,3 +72,75 @@ pub fn place(m: &mut daggerfall::machine::Machine, at: &[u32], b: &[Vec<u8>]) {
 pub fn digests(m: &daggerfall::machine::Machine, at: &[u32], sizes: &[usize]) -> String {
     at.iter().zip(sizes).map(|(&a, &s)| format!("{:08x}", fnv(&m.mem[a as usize..a as usize + s]))).collect::<Vec<_>>().join(" ")
 }
+
+/// Scripted answers for the DamageHooks a test records (harness/dmgstubs.py:
+/// guards 40AFD, infected 67270, the region faction 191DA).
+#[derive(Default, Clone, Copy)]
+pub struct DmgAnswers {
+    pub guards: u32,
+    pub infected: u32,
+    pub faction: u32,
+}
+
+/// `damage_hooks!(Type)`: DamageHooks for a recorder with `calls:
+/// Vec<String>` and `dmg: common::DmgAnswers`, logging the lines
+/// harness/dmgstubs.py's stubs print.
+#[macro_export]
+macro_rules! damage_hooks {
+    ($t:ty) => {
+        impl daggerfall::damage::DamageHooks for $t {
+            fn guards_near(&mut self, _: &mut daggerfall::machine::Machine) -> u32 {
+                self.calls.push(format!("guards {:x}", self.dmg.guards));
+                self.dmg.guards
+            }
+            fn surrender(&mut self, _: &mut daggerfall::machine::Machine, flag: u32) {
+                self.calls.push(format!("yield {flag:x}"));
+            }
+            fn region_faction(&mut self, _: &mut daggerfall::machine::Machine, region: u32, kind: u32) -> u32 {
+                self.calls.push(format!("faction {region:x} {kind:x} {:x}", self.dmg.faction));
+                self.dmg.faction
+            }
+            fn faction_event(&mut self, _: &mut daggerfall::machine::Machine, faction: u32, delta: u32) {
+                self.calls.push(format!("fevent {faction:x} {delta:x}"));
+            }
+            fn message_id(&mut self, _: &mut daggerfall::machine::Machine, id: u32, flag: u32) {
+                self.calls.push(format!("msgid {id:x} {flag:x}"));
+            }
+            fn hurt_effect(&mut self, _: &mut daggerfall::machine::Machine, obj: u32) {
+                self.calls.push(format!("hurt {obj:x} 0 2"));
+            }
+            fn player_hurt(&mut self, _: &mut daggerfall::machine::Machine, amount: i32) {
+                self.calls.push(format!("phurt {:x}", amount as u32));
+            }
+            fn transform(&mut self, _: &mut daggerfall::machine::Machine, item: u32, obj: u32) {
+                self.calls.push(format!("transform {item:x} {obj:x}"));
+            }
+            fn event(&mut self, _: &mut daggerfall::machine::Machine, kind: u32, obj: u32) {
+                self.calls.push(format!("event {kind:x} {obj:x} 0"));
+            }
+            fn sound(&mut self, _: &mut daggerfall::machine::Machine, id: u32, obj: u32, vol: u32) {
+                self.calls.push(format!("sound {id:x} {obj:x} {vol:x}"));
+            }
+            fn message(&mut self, _: &mut daggerfall::machine::Machine, text: u32) {
+                self.calls.push(format!("msg {text:x}"));
+            }
+            fn loot(&mut self, m: &mut daggerfall::machine::Machine, obj: u32, place: u32) {
+                let d = $crate::common::fnv(&m.mem[place as usize..place as usize + 0x1C]);
+                self.calls.push(format!("loot {obj:x} 0 {d:08x} 0"));
+            }
+            fn break_item(&mut self, _: &mut daggerfall::machine::Machine, item: u32) {
+                self.calls.push(format!("break {item:x}"));
+            }
+            fn infected(&mut self, _: &mut daggerfall::machine::Machine) -> u32 {
+                self.calls.push(format!("infected {:x}", self.dmg.infected));
+                self.dmg.infected
+            }
+            fn strike_cast(&mut self, _: &mut daggerfall::machine::Machine, spell: u32, target: u32) {
+                self.calls.push(format!("cast {spell:x} {target:x}"));
+            }
+            fn strike_effect(&mut self, _: &mut daggerfall::machine::Machine, attacker: u32, target: u32, spell: u32) {
+                self.calls.push(format!("effect {attacker:x} {target:x} {spell:x}"));
+            }
+        }
+    };
+}
