@@ -2,7 +2,8 @@
 src/ (`/// 2F02C: ...`, the convention for a ported routine) against
 Ghidra's function list,
 grouped by source module (tools/modules.py ranges, re/modules.txt).
-Addresses cited inside a `pub trait` (hooks: callees) don't count.
+Addresses cited inside a `pub trait` (hooks: callees) don't count;
+addresses listed in src/*_ported.txt (handler tables) do.
 Usage: coverage.py [re/decomp/functions.tsv] [re/modules.txt]"""
 import bisect
 import glob
@@ -31,6 +32,12 @@ for p in glob.glob(os.path.join(root, 'src/**/*.rs'), recursive=True):
         m = re.match(r'\s*///\s*([0-9A-F]{5,6})\b', line)
         if trait_depth is None and m and int(m.group(1), 16) in funcs:
             cited.add(int(m.group(1), 16))
+# handler tables keep their ported addresses in src/*_ported.txt
+for p in glob.glob(os.path.join(root, 'src/*_ported.txt')):
+    for line in open(p):
+        for h in re.findall(r'\b([0-9A-Fa-f]{5,6})\b', line.split('#')[0]):
+            if int(h, 16) in funcs:
+                cited.add(int(h, 16))
 mods = []
 for line in open(mtxt):
     name, _, _, span = line.split()
