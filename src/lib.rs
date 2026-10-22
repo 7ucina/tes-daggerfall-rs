@@ -11,3 +11,4 @@ pub mod exe;
 pub mod heap;
 pub mod machine;
 pub mod random;
+pub mod spell;
