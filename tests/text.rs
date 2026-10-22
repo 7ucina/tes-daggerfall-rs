@@ -121,6 +121,7 @@ fn matches_original() {
         let n: u64 = head[0].parse().unwrap();
         let over: Vec<u32> = p[2].split(' ').map(hex).collect();
         setup(&mut m, n, &over);
+        common::faction_tree(&mut m, p[4]);
         let tmpl: Vec<u8> = (0..p[1].len() / 2).map(|i| u8::from_str_radix(&p[1][2 * i..2 * i + 2], 16).unwrap()).collect();
         m.mem[SRC as usize..SRC as usize + tmpl.len() + 1].copy_from_slice(&[tmpl.as_slice(), &[0]].concat());
         m.mem[DST as usize..DST as usize + 0x2000].fill(0);

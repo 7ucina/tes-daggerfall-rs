@@ -126,6 +126,9 @@ fn matches_original() {
         m.mem[DGROUP.0..DGROUP.0 + DGROUP.1].copy_from_slice(&snap);
         let over: Vec<u32> = p[2].split(' ').map(hex).collect();
         let answer = world(&mut m, n, &over);
+        if p[5] != "-" {
+            common::faction_tree(&mut m, p[5]);
+        }
         m.w32(SEED, hex(head[3]));
         put(&mut m, DST, &[0; 0x400]);
         for (a, k) in REGIONS {

@@ -22,8 +22,8 @@
 //! Ported handlers are listed in text_ported.txt (the generators read it);
 //! those that read NAMEGEN.DAT or name buildings (text_session.txt) are
 //! checked on a booted session with the disk tables (gen_textnames.py).
-//! Still unported: %kg (the carried weight, 4A3EC's object walk), %rn and
-//! the other region-faction codes (191DA's tree search 19234), %n with a
+//! Region-faction codes (rt, t, tgm, lt1, lt2, rn) go through politics.rs's
+//! 191DA. Still unported: %kg (the carried weight, 4A3EC's object walk), %n with a
 //! text record (4A6B5), %pqp (7DF35), the quest lists q1..q12b (4A044),
 //! and the codes through 494E1, 4A231, 4A56A, 4A0C0, 4AA47, 1664A, 801A4,
 //! C808D. Any other gives None, as does a handler returning a pointer below 1000
@@ -34,6 +34,7 @@ use crate::cstring::{memcpy_at, strchr, strcpy_at, strlen};
 use crate::heap::mc_site;
 use crate::machine::{MEM_TOP, Machine};
 use crate::names;
+use crate::politics::region_faction;
 use crate::printf::sprintf_args;
 use crate::random::{rand, srand};
 
@@ -57,6 +58,23 @@ pub trait TextHooks {
 
 fn ok(a: u32, n: u32) -> Option<()> {
     (a as u64 + n as u64 <= MEM_TOP as u64).then_some(())
+}
+
+/// 494E1: a faction's title text: by its name byte (+2) from the table at
+/// 1837B4, else its parent's, else the default ([1837E0]).
+fn faction_title(m: &Machine, f: u32) -> u32 {
+    let by = |m: &Machine, b: u8| m.r32(0x18_37B4 + 4 * b as u32);
+    if f == 0 {
+        return m.r32(0x18_37E0);
+    }
+    if m.r8(f + 2) != 0 {
+        return by(m, m.r8(f + 2));
+    }
+    let p = m.r32(f + 0x58);
+    if p == 0 || m.r8(p + 2) == 0 {
+        return m.r32(0x18_37E0);
+    }
+    by(m, m.r8(p + 2))
 }
 
 /// 998C8: a symbol name's hash (h = 2h + byte).
@@ -372,6 +390,43 @@ fn handler(m: &mut Machine, h: &mut impl TextHooks, at: u32) -> Option<u32> {
         0x4_799D => m.r32(0x17_D036 + 4 * m.r8(0x19_628F) as u32),
         0x4_6754 => m.r32(0x17_D042 + 4 * (m.r8(0x19_6267) ^ 1) as u32),
         0x4_8160 => m.r32(0x17_D042 + 4 * m.r8(0x19_6267) as u32),
+        // region-faction codes: rt (the region's type-0Eh faction), t (its
+        // ruling family, type 7), lt1/lt2 (the last looked-up factions),
+        // tgm (the type-0Dh faction of the target's region), rn (below)
+        // (the links they follow can run off the address space, where the
+        // original faults: guarded)
+        0x4_94A6 => m.guard(|m| {
+            let f = region_faction(m, m.r8(0x19_6268) as u32, 0xE)?;
+            Some(faction_title(m, f))
+        })??,
+        0x4_9A42 => m.guard(|m| {
+            let f = region_faction(m, m.r8(0x19_6268) as u32, 7)?;
+            Some(faction_title(m, f))
+        })??,
+        0x4_8254 => m.guard(|m| faction_title(m, m.r32(0x19_671C)))?,
+        0x4_827C => m.guard(|m| faction_title(m, m.r32(0x19_670C)))?,
+        0x4_9AE7 => m.guard(|m| {
+            let f = region_faction(m, m.r8(m.r32(0x19_5D28) + 7) as u32, 0xD)?;
+            Some(m.r32(f.wrapping_add(0x54)).wrapping_add(3))
+        })??,
+        0x4_95A5 => {
+            // the ruler's name: the family's first child when it is an
+            // individual (type 4), else a name seeded by the type-0Eh faction
+            let region = m.r8(0x19_6268) as u32;
+            let pick = m.guard(|m| {
+                let f = region_faction(m, region, 7)?;
+                let c = m.r32(f.wrapping_add(0x54));
+                if c != 0 && m.r8(c) == 4 {
+                    return Some(Err(c.wrapping_add(3)));
+                }
+                let g = region_faction(m, region, 0xE)?;
+                Some(Ok((m.r8(g.wrapping_add(1)) & 1, m.r32(g.wrapping_add(0x27)) & 0xFFFF)))
+            })??;
+            match pick {
+                Err(name) => name,
+                Ok((gender, seed)) => names::seeded_name(m, m.r8(0x18_41E3 + region), gender, seed)?,
+            }
+        }
         0x4_9577 => m.r32(REGIONS + 4 * m.r8(0x19_6269) as u32),
         0x4_6F24 => m.r32(REGIONS + 4 * m.r8(0x19_6268) as u32),
         0x4_9A0E => m.r32(REGIONS + 4 * m.r8(m.r32(0x19_5D28) + 7) as u32),
