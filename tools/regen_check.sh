@@ -16,7 +16,7 @@ run_one() {
     args=$(printf '%s' "$spec" | cut -s -d: -f2- | tr ':' ' ')
     start=$(date +%s)
     # shellcheck disable=SC2086
-    timeout 3600 $P -I harness/gen_$name.py $X $args > "$OUT/$name.txt"
+    MEMCAP=3G timeout 3600 tools/capped.sh $P -I harness/gen_$name.py $X $args > "$OUT/$name.txt"
     took=$(( $(date +%s) - start ))
     if cmp -s "$OUT/$name.txt" "tests/vectors/$name.txt"; then
         echo "same $name (${took}s)"

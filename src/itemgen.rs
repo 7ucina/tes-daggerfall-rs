@@ -56,7 +56,11 @@ fn w16(m: &mut Machine, a: u32, v: u32) {
 
 /// 5DE74: make `item` from template `index` as group/kind (16-bit, signed
 /// in the comparisons). None where the original faults (a zero span for
-/// the dice) or reports a template past the table (index >= 120h).
+/// the dice) or meets a template past the table (index >= 120h): it then
+/// calls the fatal error box 50069, which ends the game (exit 10) unless
+/// it is already reporting an error ([1962AA] set) - unreachable in play.
+/// A kind past a group's list (item_of_kind) reads the list's FFFFh end
+/// as the template, so it ends there too.
 pub fn make_item(m: &mut Machine, h: &mut impl ItemHooks, index: u32, group: u32, kind: u32, item: u32) -> Option<()> {
     let mut index = index;
     let mut group = group as i16 as i32;

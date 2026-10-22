@@ -45,6 +45,13 @@ impl Machine {
         }
     }
 
+    /// Inside `guard`: has memory past MEM_TOP been touched yet? (For loops
+    /// that would otherwise run on with the zeros such reads give, where
+    /// the original has stopped at its fault.)
+    pub fn faulted(&self) -> bool {
+        self.fault.get()
+    }
+
     /// Run `f`; None if it touched memory past MEM_TOP, where the original
     /// faults (a fault inside a nested guard stays with that guard).
     pub fn guard<T>(&mut self, f: impl FnOnce(&mut Machine) -> T) -> Option<T> {

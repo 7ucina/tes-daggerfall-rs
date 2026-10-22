@@ -55,6 +55,12 @@ How a routine gets ported and checked. Read this before starting a round.
   an operation byte; port that bookkeeping, it is compared.
 - Run `tools/regen_check.sh DIR` and the full `cargo test --release`
   after any merge.
+- Memory caps: every test binary runs under tools/capped.sh (cargo
+  runner, 4 GB resident) and regen_check runs each generator under it
+  (3 GB). Run any generator or heavy command by hand the same way:
+  `MEMCAP=3G tools/capped.sh .venv/bin/python -I harness/gen_x.py ...`.
+  A runaway is then killed alone, not the machine (a quest-loader test
+  once grew to 27.7 GB).
 - Tests read vectors with `common::vectors("name.txt")` at run time;
   never `include_str!` them (a 22 MB vector made rustc take 1.1 GB, and
   parallel builds across worktrees ran the machine out of memory).
@@ -84,6 +90,11 @@ How a routine gets ported and checked. Read this before starting a round.
   the handler would resume mid-instruction (none so far). For walks that can run past
   the address space, wrap them in `Machine::guard` (an access past
   MEM_TOP then gives None; outside a guard it panics). Never catch_unwind.
+  Inside a guard a read past MEM_TOP returns 0 and the code KEEPS
+  RUNNING until the guard ends, where the original stops at the fault:
+  any loop that such reads can drive must check `m.faulted()` and stop.
+  (A place loop that didn't drew locations forever, growing its test's
+  call log to 27.7 GB.)
 
 ## Running
 

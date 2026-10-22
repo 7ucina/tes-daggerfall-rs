@@ -23,8 +23,30 @@ CF = 1
 
 
 class DosFile:
+    """An open file. Host files arrive as shared immutable bytes (see
+    host_bytes) and are copied only when written: the BSAs are 20-30 MB
+    and a generator opening them in hundreds of sessions, deep-copied by
+    Snapshot, once used 3.9 GB."""
     def __init__(self, name, data, writable):
-        self.name, self.data, self.pos, self.writable = name, bytearray(data), 0, writable
+        self.name, self.pos, self.writable = name, 0, writable
+        self.data = data if isinstance(data, bytes) else bytearray(data)
+
+    def mutable(self):
+        if isinstance(self.data, bytes):
+            self.data = bytearray(self.data)
+        return self.data
+
+
+_HOST = {}
+
+
+def host_bytes(path):
+    """A host file's contents, read once per process (files under the game
+    directory don't change while generators run)."""
+    b = _HOST.get(path)
+    if b is None:
+        b = _HOST[path] = open(path, 'rb').read()
+    return b
 
 
 CWD = 'DAGGER'
@@ -181,12 +203,13 @@ class Dos:
                 return self._ret(False, 6)
             b = e.read(edx, ecx)
             if f.name != 'CON':
+                data = f.mutable()
                 if ecx == 0:
-                    del f.data[f.pos:]
+                    del data[f.pos:]
                 else:
-                    f.data[f.pos:f.pos + len(b)] = b
+                    data[f.pos:f.pos + len(b)] = b
                     f.pos += len(b)
-                self.files[f.name] = f.data
+                self.files[f.name] = data
             self._ret(True, ecx)
         elif ah == 0x42:
             f = self.handles.get(ebx)
@@ -297,7 +320,7 @@ class Dos:
             host = self.resolve(path)
             if host is None or os.path.isdir(host):
                 return self._ret(False, 2)
-            data = open(host, 'rb').read()
+            data = host_bytes(host)
         h = 5
         while h in self.handles:
             h += 1
