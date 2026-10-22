@@ -258,10 +258,8 @@ fn load_text_inner(m: &mut Machine, h: &mut impl FactionLoadHooks) -> Option<()>
     let mut depth = 0u32;
     m.w8(PAIR_SLOT, 0);
     let fd = crate::disk::open(m, FACTION_TXT)?;
-    if (fd as i32) < 1 {
-        if m.fatal_box(|m| h.error(m, READ_ERROR)) {
-            return None;
-        }
+    if (fd as i32) < 1 && m.fatal_box(|m| h.error(m, READ_ERROR)) {
+        return None;
     }
     let work = m.r32(WORK);
     let len = crate::clib::read(m, fd, work, 90000);

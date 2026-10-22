@@ -258,10 +258,8 @@ fn create(m: &mut Machine, line: u32, buf: u32, name: u32) -> Option<u32> {
 /// box, then the write goes to the bad handle anyway.
 pub fn save_image(m: &mut Machine, h: &mut impl SaveHooks) -> Option<()> {
     let fd = create(m, 0x1EE, PATH2, IMAGE_RAW)?;
-    if (fd as i32) < 0 {
-        if m.fatal_box(|m| h.error(m, WRITE_ERROR)) {
-            return None;
-        }
+    if (fd as i32) < 0 && m.fatal_box(|m| h.error(m, WRITE_ERROR)) {
+        return None;
     }
     let at = m.r32(THUMBNAIL).wrapping_add(0x5DC0);
     write(m, m.r32(HANDLE), at, 0xFA0);
