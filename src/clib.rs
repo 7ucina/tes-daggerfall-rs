@@ -255,3 +255,31 @@ pub fn close(m: &mut Machine, h: u32) -> u32 {
         }
     }
 }
+
+fn find_result(m: &mut Machine, find: u32, r: Result<crate::dos::Found, u16>) -> u32 {
+    match r {
+        Ok(f) => {
+            write_bytes(m, find, &f.dta());
+            0
+        }
+        // A9878: the DOS error goes to errno and back to the caller
+        Err(e) => {
+            dos_error(m, e as u32);
+            e as u32
+        }
+    }
+}
+
+/// A13DA _dos_findfirst(path, attributes, find_t): the find_t is the DTA.
+/// 0, or the DOS error.
+pub fn dos_findfirst(m: &mut Machine, path: u32, attr: u32, find: u32) -> u32 {
+    let name = cstr(m, path);
+    let r = m.dos.find_first(find, &name, attr as u16);
+    find_result(m, find, r)
+}
+
+/// A13F7 _dos_findnext(find_t).
+pub fn dos_findnext(m: &mut Machine, find: u32) -> u32 {
+    let r = m.dos.find_next(find);
+    find_result(m, find, r)
+}

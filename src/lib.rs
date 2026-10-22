@@ -2,6 +2,7 @@
 //! (FALL.EXE 1.07.213), checked against the original running under an
 //! emulator.
 
+pub mod archive;
 pub mod boot;
 pub mod calendar;
 pub mod clib;
@@ -11,6 +12,7 @@ pub mod combat;
 pub mod cstring;
 pub mod damage;
 pub mod disease;
+pub mod disk;
 pub mod dos;
 pub mod exe;
 pub mod heap;
