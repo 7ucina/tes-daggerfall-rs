@@ -1,12 +1,19 @@
 """The quest interpreter 29958 (qcom.c) on synthetic quests (tests/qcom.rs).
 
-Each case is a list of setup ops both sides replay ('f ADDR LEN SEED'
-fills with fill(), 'w ADDR HEX' writes), then one pass of the
-interpreter. Every callee src/qcom.rs leaves unported is stubbed and
-logged as 'ADDR args=ret'; the port's hook replays that log.
+Every case starts from one booted session with the object system started
+(8D8CC) and, made by the original's 8DCE3 under the world root: the
+player (block 300h), a container for given items, and 8 quest objects
+(blocks 80h) - restored from a snapshot, not rebuilt. Then a list of
+setup ops both sides replay ('f ADDR LEN SEED' fills with fill(),
+'w ADDR HEX' writes) and one pass of the interpreter.
 
-Line: case seed | ops | ok/fault | log | digests (DGROUP, buffers, the
-XnGine byte 12B508) and the seed after."""
+The routines other modules ported run for real (faction lookup and
+reputation event with the membership lookup, catching and curing
+diseases, the quest-object helpers); every callee left unported is
+stubbed and logged as 'ADDR args=ret'; the port's hook replays that log.
+
+Line: case seed | ops | ok/fault | log | digests (the image's objects,
+buffers, the used heap arena) and the seed after."""
 import os
 import random
 import struct
@@ -14,42 +21,59 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
+import dos  # noqa: E402
 import emu  # noqa: E402
 from fill import fill, fnv  # noqa: E402
 
-QB, TASKREC, OBJS, LOC, FAC, PLAYER, WHO, BDC, LAST = (
-    0x300000, 0x310000, 0x320000, 0x330000, 0x340000, 0x350000, 0x360000, 0x361000, 0x362000)
-BUFS = [(QB, 0x2000), (TASKREC, 0x100), (OBJS, 0x800), (LOC, 0x400), (FAC, 0x100), (PLAYER, 0x200),
-        (WHO, 0x40), (BDC, 0x40), (LAST, 0x40)]
-DGROUP = (0x170000, 0x46000)
+QB, TASKREC, LOC, FAC, CLS, WHO, BDC, LAST, MARK = (
+    0x300000, 0x310000, 0x330000, 0x340000, 0x350000, 0x360000, 0x361000, 0x362000, 0x363000)
+BUFS = [(QB, 0x2000), (TASKREC, 0x100), (LOC, 0x400), (FAC, 0x100), (CLS, 0x100),
+        (WHO, 0x40), (BDC, 0x40), (LAST, 0x40), (MARK, 0x40)]
+IMAGE = (0x10000, 0x1B4000 - 0x10000)  # the stack above is boot residue
 ACT, CLK, SEC9 = QB + 0x100, QB + 0x1000, QB + 0x1800
+FACID = 0x123
 
 # stubs: address -> registers read; returns per address
 STUBS = {
-    0x340A2: 2, 0x7212B: 0, 0x3EDF4: 3, 0x3053E: 2, 0x192EE: 1, 0x1B470: 2, 0x1D766: 4,
-    0x4CE24: 2, 0x1D8AD: 0, 0x4BCA6: 1, 0x4BDB7: 1, 0x295BE: 2, 0x29670: 2, 0x292C5: 2, 0x33764: 2, 0x6AED1: 3, 0x6B072: 2, 0x30854: 1, 0x889DD: 2, 0x340F3: 2, 0x30275: 2, 0x3009A: 2, 0x3077F: 2, 0x341E7: 2,
+    0x340A2: 2, 0x7212B: 0, 0x3EDF4: 3, 0x3053E: 2, 0x1D766: 4,
+    0x4CE24: 2, 0x1D8AD: 0, 0x4BCA6: 1, 0x4BDB7: 1, 0x295BE: 2, 0x29670: 2, 0x292C5: 2, 0x33764: 2, 0x6AED1: 3, 0x6B072: 2, 0x889DD: 2, 0x340F3: 2, 0x30275: 2, 0x3009A: 2, 0x341E7: 2,
     0x13E17: 2, 0x13F06: 2, 0x290DD: 2, 0x4C874: 2, 0x4C835: 2, 0x4C8CF: 2, 0x4C890: 2,
-    0x8AF3E: 2, 0x12B136: 0, 0x6D13E: 1, 0xC1500: 4, 0xA0040: 3, 0x4FF2E: 0, 0x30A6E: 4,
-    0x6691F: 0, 0x67309: 0, 0x69938: 3, 0x30F63: 2, 0x30FEF: 2, 0x297BA: 2, 0x65937: 4,
+    0x12B136: 0, 0x6D13E: 1, 0xC1500: 4, 0xA0040: 3, 0x4FF2E: 0, 0x30A6E: 4,
+    0x69938: 3, 0x30F63: 2, 0x30FEF: 2, 0x297BA: 2,
     0x8661C: 2, 0x9B2E2: 1, 0x31658: 3, 0x3F09F: 2, 0x7DE23: 1, 0x922F6: 3, 0x2C5ED: 3,
     0x319B6: 1,
+    # the ported routines' own unported callees
+    0x1CF3E: 5, 0x58E15: 0, 0x4AB2F: 1, 0x1E34D: 1, 0x876AD: 4, 0x9A0A0: 3, 0x9A6D0: 2,
+    0x86397: 0, 0x191DA: 2, 0x94E25: 0, 0x94F31: 0, 0x97101: 1, 0x45E45: 1, 0x310E1: 2,
 }
-POPS = {0xA0040: 8}  # the checked memset's two stack arguments
+POPS = {0xA0040: 8, 0x1CF3E: 4}  # stack arguments the callee pops
 REGS = ('eax', 'edx', 'ebx', 'ecx')
 
-e = emu.Emu(sys.argv[1])
-r = random.Random(int(sys.argv[2]) if len(sys.argv) > 2 else 1)
-count = int(sys.argv[3]) if len(sys.argv) > 3 else 1500
-pristine = e.read(*DGROUP)
-xbyte = e.u8(0x12B508)
+e, d, _, _ = dos.boot(sys.argv[1], sys.argv[2], ['Z.CFG'])
+r = random.Random(int(sys.argv[3]) if len(sys.argv) > 3 else 1)
+count = int(sys.argv[4]) if len(sys.argv) > 4 else 1500
 log, answers = [], random.Random(0)
+# the session every case starts from (tests/qcom.rs builds the same)
+e.call(0x8d8cc)
+world = e.u32(0x195AC4)
+PLAYER_OBJ = e.call(0x8dce3, eax=world, edx=0, ebx=0x300)
+CONTAINER = e.call(0x8dce3, eax=world, edx=0, ebx=0x40)
+OBJS = [e.call(0x8dce3, eax=world, edx=0, ebx=0x80) for _ in range(8)]
+PLAYER = PLAYER_OBJ + 0x47
+snap = dos.Snapshot(e, d)
 
 
 def stub(addr, n):
     def fn(m):
-        args = [m.reg(x) for x in REGS[:n]]
-        if addr == 0x192EE:
-            ret = FAC
+        # the checked memset is stubbed only where qcom clears the VGA page
+        # (type 32h, at 2A6BD); the ported routines' own calls run for real
+        if addr == 0xA0040 and m.u32(m.reg('esp')) != 0x2A6C2:
+            return emu.PASS
+        args = [m.reg(x) for x in REGS[:min(n, 4)]] + [m.stack_arg(i) for i in range(n - 4)]
+        if addr == 0x45E45:
+            ret = answers.choice([0, MARK])
+        elif addr == 0x310E1:
+            ret = answers.getrandbits(32)
         elif addr in (0x290DD, 0x297BA, 0x8661C):
             ret = answers.choice([0, 1, 1])
         elif addr == 0x6D13E:
@@ -87,6 +111,8 @@ for n in range(count):
     seed = r.getrandbits(32)
     answers.seed(n)
     ops = ['f %x %x %d' % (a, size, n * 16 + k) for k, (a, size) in enumerate(BUFS)]
+    ops.append('f %x 300 %d' % (PLAYER, n * 16 + 10))
+    ops += ['f %x 80 %d' % (o + 0x47, n * 1000 + i) for i, o in enumerate(OBJS)]
     nact = r.randrange(0, 12)
     nclk, n9 = r.randrange(0, 5), r.randrange(0, 7)
     # quest header and the record-size table
@@ -113,8 +139,8 @@ for n in range(count):
             ptr = r.choice([0, TASKREC + 4 * r.randrange(64), TASKREC + 4 * r.randrange(64)])
             w(ops, s, '<BI', r.randrange(256), ptr)
             w(ops, s + 7, '<i', r.choice(NUMS + [r.randrange(-5, 400)]))
-        w(ops, a + 0x20, '<I', r.choice([0, OBJS + 0x100 * r.randrange(8)]))
-        w(ops, a + 0x2F, '<I', r.choice([0, OBJS + 0x100 * r.randrange(8)]))
+        w(ops, a + 0x20, '<I', r.choice([0, r.choice(OBJS)]))
+        w(ops, a + 0x2F, '<I', r.choice([0, r.choice(OBJS)]))
         w(ops, a + 0x51, '<H', r.choice([0xFFFF, r.randrange(0x400), 0x8000 | r.randrange(0x400)]))
         if r.random() < 0.4:  # small record indices for hide/show, clocks
             for o in (0x1C, 0x2B, 0x3A):
@@ -128,19 +154,33 @@ for n in range(count):
     for i in range(n9):
         s = SEC9 + 8 * i
         w(ops, s + 2, '<BBI', r.choice([0, 0, 1]), r.randrange(256), r.randrange(6))
-    for i in range(8):
-        o = OBJS + 0x100 * i
+    for o in OBJS:
         w(ops, o, '<B', r.choice([0x41, 0, r.randrange(256)]))
-        w(ops, o + 0x19, '<h', r.choice([0, r.randrange(1, 400)]))
-        w(ops, o + 0x59, '<h', r.choice([0, r.randrange(1, 400)]))
+        w(ops, o + 0x19, '<h', r.choice([0, FACID, r.randrange(1, 400)]))
+        w(ops, o + 0x59, '<h', r.choice([0, FACID, r.randrange(1, 400)]))
         w(ops, o + 0x1B, '<H', r.randrange(12))
-        w(ops, o + 0x33, '<I', r.choice([0, OBJS + 0x100 * r.randrange(8)]))
+        # a partner other than itself (a self-partner deletes freed memory)
+        w(ops, o + 0x33, '<I', r.choice([0, r.choice([x for x in OBJS if x != o])]))
         w(ops, o + 0x71, '<H', r.choice([0, 0x200, r.randrange(0x10000)]))
+        w(ops, o + 0x47 + 0x43, '<h', r.choice([-1, 0, 1]))
+        w(ops, o + 0x47 + 0x20, '<H', r.randrange(30))
+        if r.random() < 0.3:  # the world's id kind: the quest-map marker path
+            w(ops, o + 0x21, '<H', 0xFFFF)
     for i in range(40):
         w(ops, LOC + 0x11 * i + 0xC, '<B', r.choice([0xFF, 0, 1]))
     w(ops, FAC + 0x1D, '<h', r.randrange(-100, 101))
     w(ops, FAC + 0x36, '<B', r.choice([0, 1, 4, 5, 9]))
+    # one faction: the tree, no family, allies/enemies none or itself
+    w(ops, FAC + 0x21, '<H', FACID)
+    w(ops, FAC + 0x38, '<' + 'I' * 9, *[r.choice([0, 0, FACID]) for _ in range(6)], 0, 0, 0)
+    w(ops, 0x19672C, '<I', FAC)
+    w(ops, 0x196710, '<I', 1)
+    w(ops, 0x195BEC, '<I', CLS)
+    w(ops, 0x195AA0, '<I', PLAYER_OBJ)
+    w(ops, 0x196A8C, '<I', r.choice([0, 1]))
+    w(ops, 0x1959D8, '<' + 'I' * 40, *([CONTAINER] * 40))
     w(ops, PLAYER + 0x81, '<B', r.randrange(1, 40))
+    w(ops, PLAYER + 0x89, '<I', 0)
     w(ops, 0x1952EC, '<' + 'B' * 32, *[r.choice([0, 0, 1, r.randrange(256)]) for _ in range(32)])
     w(ops, 0x195BF4, '<I',
       r.choice([r.getrandbits(32), r.randrange(0, 518400 * 3), 1440 * r.randrange(400)]))
@@ -157,8 +197,9 @@ for n in range(count):
     w(ops, 0x196A9C, '<I', LOC)
     w(ops, 0x196A28, '<i', r.choice([0, 3, 20, 40]))
     w(ops, 0x12AC00, '<B', 0)
-    e.write(DGROUP[0], pristine)
-    e.w8(0x12B508, xbyte)
+    snap.restore()
+    for a, size in BUFS:
+        e.write(a, bytes(size))
     apply(ops)
     e.w32(emu.RAND_SEED, seed)
     log.clear()
@@ -167,6 +208,8 @@ for n in range(count):
         res = 'ok'
     except (emu.Fault, emu.Hang):
         res = 'fault'
-    ds = ['%08x' % fnv(e.read(*DGROUP))] + ['%08x' % fnv(e.read(a, s)) for a, s in BUFS]
-    print('%d %x | %s | %s | %s | %s %x %x' % (n, seed, ' ; '.join(ops), res, ' ; '.join(log) or '-',
-                                              ' '.join(ds), e.u8(0x12B508), e.u32(emu.RAND_SEED)))
+    top = d.arena
+    ds = ['%08x' % fnv(e.read(*IMAGE))] + ['%08x' % fnv(e.read(a, s)) for a, s in BUFS]
+    ds.append('%08x' % fnv(e.read(0x1000000, top - 0x1000000)))
+    print('%d %x | %s | %s | %s | %s %x' % (n, seed, ' ; '.join(ops), res, ' ; '.join(log) or '-',
+                                           ' '.join(ds), e.u32(emu.RAND_SEED)))

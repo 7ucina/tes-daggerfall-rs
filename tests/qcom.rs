@@ -1,5 +1,6 @@
 //! The quest interpreter 29958 against the original (harness/gen_qcom.py).
 use daggerfall::machine::Machine;
+use daggerfall::object::{create_child, init};
 use daggerfall::qcom::{QcomHooks, run};
 use daggerfall::random::SEED;
 mod common;
@@ -9,15 +10,17 @@ const QB: u32 = 0x30_0000;
 const BUFS: [(u32, usize); 9] = [
     (0x30_0000, 0x2000),
     (0x31_0000, 0x100),
-    (0x32_0000, 0x800),
     (0x33_0000, 0x400),
     (0x34_0000, 0x100),
-    (0x35_0000, 0x200),
+    (0x35_0000, 0x100),
     (0x36_0000, 0x40),
     (0x36_1000, 0x40),
     (0x36_2000, 0x40),
+    (0x36_3000, 0x40),
 ];
-const DGROUP: (usize, usize) = (0x17_0000, 0x4_6000);
+/// The image's objects (the C runtime and the game's data live there).
+const IMAGE: (usize, usize) = (0x1_0000, 0x1B_4000 - 0x1_0000); // the stack above: boot residue
+const ARENA: usize = 0x100_0000;
 
 /// Replays the original's logged calls: each call must match the next
 /// entry, and gets its recorded answer.
@@ -41,15 +44,30 @@ fn unhex(s: &str) -> Vec<u8> {
 
 #[test]
 fn matches_original() {
-    let Some(mut m) = common::machine() else { return };
-    let pristine = m.mem[DGROUP.0..DGROUP.0 + DGROUP.1].to_vec();
-    let xbyte = m.r8(0x12_B508);
+    let Some(img) = common::image() else { return };
+    // the session every case starts from, as gen_qcom.py builds it: the
+    // object system, then the player, a container and 8 quest objects
+    let mut m = daggerfall::boot::boot(&img, &["Z.CFG"], &["PATH=C:\\"]).unwrap().m;
+    init(&mut m).unwrap();
+    let world = m.r32(0x19_5AC4);
+    create_child(&mut m, world, 0, 0x300).unwrap();
+    create_child(&mut m, world, 0, 0x40).unwrap();
+    for _ in 0..8 {
+        create_child(&mut m, world, 0, 0x80).unwrap();
+    }
+    let image = m.mem[IMAGE.0..IMAGE.0 + IMAGE.1].to_vec();
+    let top = m.dpmi_top;
+    let arena = m.mem[ARENA..top as usize].to_vec();
     let mut cases = 0;
     for line in common::vectors("qcom.txt").lines() {
         let p: Vec<&str> = line.split(" | ").collect();
         let head: Vec<&str> = p[0].split(' ').collect();
-        m.mem[DGROUP.0..DGROUP.0 + DGROUP.1].copy_from_slice(&pristine);
-        m.w8(0x12_B508, xbyte);
+        m.mem[IMAGE.0..IMAGE.0 + IMAGE.1].copy_from_slice(&image);
+        m.mem[ARENA..top as usize].copy_from_slice(&arena);
+        m.dpmi_top = top;
+        for &(a, s) in &BUFS {
+            m.mem[a as usize..a as usize + s].fill(0);
+        }
         for op in p[1].split(" ; ") {
             let w: Vec<&str> = op.split(' ').collect();
             let at = hex(w[1]) as usize;
@@ -81,11 +99,12 @@ fn matches_original() {
         } else {
             assert_eq!(got, Some(()), "case {}", head[0]);
             assert_eq!(h.at, h.log.len(), "calls missing, case {}", head[0]);
-            let mut ds = vec![format!("{:08x}", common::fnv(&m.mem[DGROUP.0..DGROUP.0 + DGROUP.1]))];
+            let mut ds = vec![format!("{:08x}", common::fnv(&m.mem[IMAGE.0..IMAGE.0 + IMAGE.1]))];
             ds.extend(BUFS.iter().map(|&(a, s)| format!("{:08x}", common::fnv(&m.mem[a as usize..a as usize + s]))));
+            ds.push(format!("{:08x}", common::fnv(&m.mem[ARENA..m.dpmi_top as usize])));
             let want: Vec<&str> = p[4].split(' ').collect();
-            assert_eq!(ds.join(" "), want[..10].join(" "), "memory, case {}", head[0]);
-            assert_eq!((m.r8(0x12_B508) as u32, m.r32(SEED)), (hex(want[10]), hex(want[11])), "case {}", head[0]);
+            assert_eq!(ds.join(" "), want[..11].join(" "), "memory, case {}", head[0]);
+            assert_eq!(m.r32(SEED), hex(want[11]), "seed, case {}", head[0]);
         }
         cases += 1;
     }
