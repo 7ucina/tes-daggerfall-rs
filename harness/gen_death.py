@@ -10,8 +10,9 @@ scripted answers; the saving throw, wear 60270, heal 2E8AE, the object
 library, 70370, 67C04, sprintf and the checked memcpy/memset run for real.
 
 Line: case | nodes (parent size kind; off.size.val,...) ; ... | globals
-(addr.size.val,...) | answers (guards infected faction) | op args |
-result calls | digests: heap arena, globals, region table, message buffer"""
+(addr.size.val,...) | answers (guards infected) | op args |
+result calls | digests: heap arena, globals, region table, message buffer |
+the faction tree 191DA searches (harness/factree.py)"""
 import os
 import random
 import sys
@@ -19,6 +20,7 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import dos  # noqa: E402
+import factree  # noqa: E402
 from fill import fill, fnv  # noqa: E402
 
 SIZE = 0x280
@@ -51,7 +53,6 @@ def rec(addr, tag, regs, key=None):
 
 rec(0x40afd, 'guards', (), 'guards')
 rec(0x40fc1, 'yield', ('eax',))
-rec(0x191da, 'faction', ('eax', 'edx'), 'faction')
 rec(0x1b470, 'fevent', ('eax', 'edx'))
 rec(0x3f09f, 'msgid', ('eax', 'edx'))
 rec(0x2f490, 'hurt', ('eax', 'edx', 'ebx'))
@@ -167,7 +168,9 @@ for n in range(count):
             e.w16(a, v)
         else:
             e.w32(a, v)
-    answers.update(guards=r.choice([0, 0, 0, 1]), infected=r.choice([0, 1]), faction=r.getrandbits(32))
+    answers.update(guards=r.choice([0, 0, 0, 1]), infected=r.choice([0, 1]))
+    spec = factree.random_spec(r, focus=e.u8(0x196268), want=0xf)
+    factree.build(e, spec)
     seed = r.getrandbits(32)
     e.w32(dos.emu_mod.RAND_SEED, seed)
     op = r.choice(['dmg', 'dmg', 'die', 'strike', 'strike', 'special'])
@@ -240,6 +243,6 @@ for n in range(count):
                                        fnv(e.read(*REGIONS)), fnv(e.read(*MSG)), e.u32(dos.emu_mod.RAND_SEED))
     nodes = ' ; '.join('%s %x %x %s' % ('-' if p is None else p, SIZE, plan[i][1],
                                         ','.join('%x.%x.%x' % x for x in ov)) for i, (p, ov) in enumerate(lines))
-    print('%d %x | %s | %s | %x %x %x | %s %s | %s %s | %s' % (
+    print('%d %x | %s | %s | %x %x | %s %s | %s %s | %s | %s' % (
         n, seed, nodes, ','.join('%x.%x.%x' % g for g in glob), answers['guards'], answers['infected'],
-        answers['faction'], op, ' '.join('%x' % a for a in args), res, ' ; '.join(calls) or '-', digs))
+        op, ' '.join('%x' % a for a in args), res, ' ; '.join(calls) or '-', digs, spec))

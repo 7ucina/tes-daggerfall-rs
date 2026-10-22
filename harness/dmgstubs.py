@@ -4,7 +4,8 @@ gen_death.py records them - for generators of routines that now reach
 real damage (blow, enchantment bonus, the disease tick). The tests'
 `damage_hooks!` (tests/common) logs the same lines.
 
-`answers` holds the scripted results ('guards', 'infected', 'faction')."""
+`answers` holds the scripted results ('guards', 'infected'); the region's
+faction 191DA runs for real (politics.rs)."""
 from fill import fnv
 
 
@@ -17,7 +18,6 @@ def install(e, calls, answers, skip=()):
 
     rec(0x40afd, 'guards', (), 'guards')
     rec(0x40fc1, 'yield', ('eax',))
-    rec(0x191da, 'faction', ('eax', 'edx'), 'faction')
     rec(0x1b470, 'fevent', ('eax', 'edx'))
     rec(0x3f09f, 'msgid', ('eax', 'edx'))
     rec(0x2f490, 'hurt', ('eax', 'edx', 'ebx'))

@@ -27,6 +27,7 @@ use crate::character::add_skill_uses;
 use crate::cstring::memcpy_at;
 use crate::machine::Machine;
 use crate::money;
+use crate::politics::region_faction;
 use crate::random::{rand, range};
 
 pub const PLAYER: u32 = 0x19_5BE0;
@@ -74,8 +75,7 @@ pub trait CrimeHooks {
     /// 217E7: serve `days` in prison (draws on the VGA page at A0000h,
     /// which the port's flat layout cannot host).
     fn serve(&mut self, m: &mut Machine, days: u32);
-    /// 191DA: the faction of a region (kind 0Fh); 1B470: its reputation event.
-    fn region_faction(&mut self, m: &mut Machine, region: u32, kind: u32) -> u32;
+    /// 1B470: the reputation event of the region's faction (kind 0Fh).
     fn faction_event(&mut self, m: &mut Machine, faction: u32, delta: u32);
     /// 4AB2F: time passes (minutes).
     fn pass_time(&mut self, m: &mut Machine, minutes: u32);
@@ -130,27 +130,29 @@ pub fn restore(m: &mut Machine) {
 /// 21603: the crime counts against the region: legal reputation moves by
 /// severity - 1 (whose sign the table decides), its faction by half that
 /// the other way.
-pub fn convict(m: &mut Machine, h: &mut impl CrimeHooks) {
+pub fn convict(m: &mut Machine, h: &mut impl CrimeHooks) -> Option<()> {
     let sev = m.r32(SEVERITY);
     let at = rep_at(m);
     m.w16(at, m.r16(at).wrapping_add(sev.wrapping_sub(1) as u16));
-    let f = h.region_faction(m, m.r8(REGION) as u32, 0xF);
+    let f = region_faction(m, m.r8(REGION) as u32, 0xF)?;
     let delta = (sev.wrapping_sub(1) as i32).wrapping_neg() / 2;
     h.faction_event(m, f, delta as u32);
     m.w32(0x1A_4A74, 0);
     m.w32(0x1A_4A70, 0);
     m.w8(0x19_62B2, 1);
+    Some(())
 }
 
 /// 21597: a lesser offence of kind [19627E]: legal reputation down by its
 /// table word, the region's faction by half its dword.
-pub fn offence(m: &mut Machine, h: &mut impl CrimeHooks) {
+pub fn offence(m: &mut Machine, h: &mut impl CrimeHooks) -> Option<()> {
     let entry = 0x17_9EA8 + 4 * m.r8(0x19_627E) as u32;
     let at = rep_at(m);
     m.w16(at, m.r16(at).wrapping_sub(m.r16(entry)));
-    let f = h.region_faction(m, m.r8(REGION) as u32, 0xF);
+    let f = region_faction(m, m.r8(REGION) as u32, 0xF)?;
     let delta = ((m.r32(entry) as i32) >> 1).wrapping_neg();
     h.faction_event(m, f, delta as u32);
+    Some(())
 }
 
 /// 2171A: delete the court's people (the list at 190504, [195B14] of
@@ -188,23 +190,24 @@ pub fn end_court(m: &mut Machine, h: &mut impl CrimeHooks) {
 
 /// The way out by a special item (20FE1 and 21079): message, vitals,
 /// conviction, the walk, the end of the court.
-fn escape(m: &mut Machine, h: &mut impl CrimeHooks, msg: u32) {
+fn escape(m: &mut Machine, h: &mut impl CrimeHooks, msg: u32) -> Option<()> {
     h.message(m, msg, 1);
     restore(m);
-    convict(m, h);
+    convict(m, h)?;
     m.w32(0x19_5D68, 0);
     let w = m.r32(WORLD);
     h.walk(m, w, 0x2_0C55);
     h.after_walk(m);
     m.w32(0x19_5B14, 0);
     end_court(m, h);
+    Some(())
 }
 
 /// 20C87: open a case for crime `crime` (from 1), or with 0 only ask
 /// whether the court is in session. Returns whether it is.
-pub fn open_case(m: &mut Machine, h: &mut impl CrimeHooks, crime: u32) -> u32 {
+pub fn open_case(m: &mut Machine, h: &mut impl CrimeHooks, crime: u32) -> Option<u32> {
     if m.r8(MODE) == 0x15 || m.r8(0x19_626F) == 0x15 {
-        return 1;
+        return Some(1);
     }
     if crime != 0 {
         let c = crime.wrapping_sub(1);
@@ -277,8 +280,8 @@ pub fn open_case(m: &mut Machine, h: &mut impl CrimeHooks, crime: u32) -> u32 {
         if (crime_b == 4 || crime_b == 3) && p != 0 {
             let b = m.r8(p) as i32;
             if b >= range(m, 0, 0x13).unwrap() {
-                escape(m, h, 0x227);
-                return 0;
+                escape(m, h, 0x227)?;
+                return Some(0);
             }
         }
         let p = h.find_item(m, 3);
@@ -286,8 +289,8 @@ pub fn open_case(m: &mut Machine, h: &mut impl CrimeHooks, crime: u32) -> u32 {
         if (crime_b <= 2 || crime_b == 0xB) && p != 0 {
             let b = m.r8(p) as i32;
             if b >= range(m, 0, 0x13).unwrap() {
-                escape(m, h, 0x226);
-                return 0;
+                escape(m, h, 0x226)?;
+                return Some(0);
             }
         }
         m.w8(PLEA, 0);
@@ -295,12 +298,12 @@ pub fn open_case(m: &mut Machine, h: &mut impl CrimeHooks, crime: u32) -> u32 {
         h.ask(m, [0x1F72, 0x10, 0x11, 0, 0x67, 0x6E, 0]);
         m.w8(STEP, 1);
     }
-    (m.r8(MODE) == 0x15) as u32
+    Some((m.r8(MODE) == 0x15) as u32)
 }
 
 /// 2118B: one step of the court.
 pub fn court_step(m: &mut Machine, h: &mut impl CrimeHooks) -> Option<()> {
-    if open_case(m, h, 0) == 0 {
+    if open_case(m, h, 0)? == 0 {
         return Some(());
     }
     let screen = m.r32(SCREEN);
@@ -325,7 +328,7 @@ pub fn court_step(m: &mut Machine, h: &mut impl CrimeHooks) -> Option<()> {
                     let fine = m.r32(FINE);
                     if money::can_afford(m, fine) != 0 {
                         money::take_gold(m, fine)?;
-                        convict(m, h);
+                        convict(m, h)?;
                         if m.r16(DAYS) != 0 {
                             m.w8(STEP, 3);
                         } else {
@@ -342,7 +345,7 @@ pub fn court_step(m: &mut Machine, h: &mut impl CrimeHooks) -> Option<()> {
                         // which it ignores: the player loses all gold and
                         // every letter of credit
                         money::lose_all(m)?;
-                        convict(m, h);
+                        convict(m, h)?;
                         h.message(m, 0x1F74, 1);
                         m.w8(STEP, 2);
                     }
@@ -361,7 +364,7 @@ pub fn court_step(m: &mut Machine, h: &mut impl CrimeHooks) -> Option<()> {
             let days = m.r16(DAYS) as i16 as i32 as u32;
             h.serve(m, days);
             restore(m);
-            convict(m, h);
+            convict(m, h)?;
             m.w8(STEP, 100);
         }
         5 => {

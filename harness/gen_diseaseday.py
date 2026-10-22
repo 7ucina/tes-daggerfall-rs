@@ -97,7 +97,7 @@ def subtree(e, o):
 # tags differ from the other sections' stubs of the same routines
 et = emu.Emu(sys.argv[1])
 calls = []
-dmg = {'guards': 0, 'infected': 0, 'faction': 0}
+dmg = {'guards': 0, 'infected': 0}
 dmgstubs.install(et, calls, dmg)
 et.record(0x7242f, 'F', calls, regs=('eax',))
 for n in range(3000 * COUNT):
@@ -133,12 +133,12 @@ for n in range(3000 * COUNT):
     et.w8(0x19628d, 0)  # damage's once-only flags, so cases stay apart
     et.w8(0x1970c4, 0)
     seed = r.getrandbits(32)
-    dmg['guards'], dmg['infected'], dmg['faction'] = rd.choice([0, 0, 1]), rd.choice([0, 1]), rd.choice([0, 7])
+    dmg['guards'], dmg['infected'] = rd.choice([0, 0, 1]), rd.choice([0, 1])
     et.w32(emu.RAND_SEED, seed)
     calls.clear()
     res = et.call(0x65c38, eax=REC)
-    print('tick %d %x %x.%x.%x %x | %x %x %x %x | %s %x %x | %s | %x %08x %08x %08x %x' % (
-        n, seed, dmg['guards'], dmg['infected'], dmg['faction'], int.from_bytes(vo[0xc3:0xc5], 'little'),
+    print('tick %d %x %x.%x %x | %x %x %x %x | %s %x %x | %s | %x %08x %08x %08x %x' % (
+        n, seed, dmg['guards'], dmg['infected'], int.from_bytes(vo[0xc3:0xc5], 'little'),
         num, inc, days, state, ' '.join('%x' % a for a in attrs), sp, spmax,
         ' ; '.join(calls) or '-', res, fnv(et.read(REC, 0x30)), fnv(et.read(PB, 0x240)),
         fnv(et.read(VOBJ, 0x100)), et.u8(0x196290)) + ' %x' % et.u32(emu.RAND_SEED))

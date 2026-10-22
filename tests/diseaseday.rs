@@ -205,7 +205,7 @@ fn tick(m: &mut Machine, p: &[&str]) {
     m.w8(0x19_70C4, 0);
     m.w32(SEED, hex(h[2]));
     let a: Vec<u32> = h[3].split('.').map(hex).collect();
-    let mut r = TickRec { dmg: common::DmgAnswers { guards: a[0], infected: a[1], faction: a[2] }, ..Default::default() };
+    let mut r = TickRec { dmg: common::DmgAnswers { guards: a[0], infected: a[1] }, ..Default::default() };
     let res = daily_tick(m, &mut r, REC).expect("the vectors' ticks return");
     let log = if r.calls.is_empty() { "-".to_string() } else { r.calls.join(" ; ") };
     assert_eq!(log, p[3], "{}", p.join(" | "));

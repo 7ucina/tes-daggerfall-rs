@@ -13,8 +13,9 @@ SIZE = 0x5C
 MAX = 40
 
 
-def random_spec(r, n=None, regions=62, focus=None):
-    """focus: a region half the nodes rule (so lookups for it find them)."""
+def random_spec(r, n=None, regions=62, focus=None, want=None):
+    """focus: a region half the nodes rule (so lookups for it find them);
+    want: the type a third of those focused nodes take."""
     n = r.randrange(1, MAX) if n is None else n
     nodes = []
     for i in range(n):
@@ -23,6 +24,8 @@ def random_spec(r, n=None, regions=62, focus=None):
         region = r.choice([r.randrange(regions), r.randrange(regions), 0xFF, r.randrange(256)])
         if focus is not None and r.random() < 0.5:
             region = focus
+            if want is not None and r.random() < 0.33:
+                kind = want
         name = r.choice([0, r.randrange(1, 10)])
         rep = r.choice([0, r.randrange(-120, 121), 101, -101, 100, -100, 1, -1]) & 0xFFFF
         power = r.randrange(-50, 300) & 0xFFFF

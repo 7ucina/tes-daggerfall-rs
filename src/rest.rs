@@ -31,9 +31,6 @@ impl<H: RestHooks> crate::damage::DamageHooks for Death<'_, H> {
     fn surrender(&mut self, _: &mut Machine, _: u32) {
         unreachable!("the player's death only sounds")
     }
-    fn region_faction(&mut self, _: &mut Machine, _: u32, _: u32) -> u32 {
-        unreachable!("the player's death only sounds")
-    }
     fn faction_event(&mut self, _: &mut Machine, _: u32, _: u32) {
         unreachable!("the player's death only sounds")
     }

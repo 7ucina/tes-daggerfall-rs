@@ -74,12 +74,11 @@ pub fn digests(m: &daggerfall::machine::Machine, at: &[u32], sizes: &[usize]) ->
 }
 
 /// Scripted answers for the DamageHooks a test records (harness/dmgstubs.py:
-/// guards 40AFD, infected 67270, the region faction 191DA).
+/// guards 40AFD, infected 67270).
 #[derive(Default, Clone, Copy)]
 pub struct DmgAnswers {
     pub guards: u32,
     pub infected: u32,
-    pub faction: u32,
 }
 
 /// `damage_hooks!(Type)`: DamageHooks for a recorder with `calls:
@@ -95,10 +94,6 @@ macro_rules! damage_hooks {
             }
             fn surrender(&mut self, _: &mut daggerfall::machine::Machine, flag: u32) {
                 self.calls.push(format!("yield {flag:x}"));
-            }
-            fn region_faction(&mut self, _: &mut daggerfall::machine::Machine, region: u32, kind: u32) -> u32 {
-                self.calls.push(format!("faction {region:x} {kind:x} {:x}", self.dmg.faction));
-                self.dmg.faction
             }
             fn faction_event(&mut self, _: &mut daggerfall::machine::Machine, faction: u32, delta: u32) {
                 self.calls.push(format!("fevent {faction:x} {delta:x}"));

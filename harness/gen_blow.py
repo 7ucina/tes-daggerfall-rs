@@ -149,8 +149,7 @@ def main():
         hq[:] = [r.choice([0, 1]) for _ in range(6)]
         answers['guards'] = r.choice([0, 0, 1])
         answers['infected'] = r.choice([0, 1])
-        answers['faction'] = r.choice([0, r.getrandbits(32)])
-        ans = '%x.%x.%x/' % (answers['guards'], answers['infected'], answers['faction']) + \
+        ans = '%x.%x/' % (answers['guards'], answers['infected']) + \
             ','.join('%x' % v for v in hq)
         seed = r.getrandbits(32)
         for a, buf in zip(ADDRS, b.b):

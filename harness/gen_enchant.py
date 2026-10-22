@@ -38,7 +38,6 @@ def main():
                 b.set(0, 0x43 + 4 * count, 2, 0xffff)
         answers['guards'] = r.choice([0, 0, 1])
         answers['infected'] = r.choice([0, 1])
-        answers['faction'] = r.choice([0, r.getrandbits(32)])
         if r.random() < 0.3:  # a wielder near death, so the hurt can kill
             b.set(1, 0x7c, 2, r.choice([1, 2, 3, r.randrange(1, 10)]))
         for k, a in enumerate((I, A, T)):
@@ -46,7 +45,7 @@ def main():
         e.write(A - 0x47, bytes(0x47))
         calls.clear()
         got = e.call(0x2e55c, eax=I, edx=A, ebx=T)
-        print('E', n, '%x.%x.%x' % (answers['guards'], answers['infected'], answers['faction']), b, '|', '%x' % got,
+        print('E', n, '%x.%x' % (answers['guards'], answers['infected']), b, '|', '%x' % got,
               ' '.join('%08x' % fnv(e.read(a, SIZE)) for a in (I, A, T)), '|', ' ; '.join(calls))
     for n in range(3000):
         b = Bufs(100000 + n, (SIZE,))

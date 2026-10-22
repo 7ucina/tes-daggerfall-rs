@@ -27,7 +27,6 @@ struct Rec {
     calls: Vec<String>,
     guards: u32,
     infected: u32,
-    faction: u32,
 }
 
 impl DamageHooks for Rec {
@@ -37,10 +36,6 @@ impl DamageHooks for Rec {
     }
     fn surrender(&mut self, _: &mut Machine, flag: u32) {
         self.calls.push(format!("yield {flag:x}"));
-    }
-    fn region_faction(&mut self, _: &mut Machine, region: u32, kind: u32) -> u32 {
-        self.calls.push(format!("faction {region:x} {kind:x} {:x}", self.faction));
-        self.faction
     }
     fn faction_event(&mut self, _: &mut Machine, faction: u32, delta: u32) {
         self.calls.push(format!("fevent {faction:x} {delta:x}"));
@@ -137,7 +132,8 @@ fn matches_original() {
             write(&mut m, a, size, v);
         }
         let ans: Vec<u32> = p[3].split(' ').map(hex).collect();
-        let mut h = Rec { calls: Vec::new(), guards: ans[0], infected: ans[1], faction: ans[2] };
+        common::faction_tree(&mut m, p[7]);
+        let mut h = Rec { calls: Vec::new(), guards: ans[0], infected: ans[1] };
         m.w32(SEED, hex(head[1]));
         let op: Vec<&str> = p[4].split(' ').collect();
         let a: Vec<u32> = op[1..].iter().map(|s| hex(s)).collect();
