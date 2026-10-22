@@ -24,32 +24,61 @@ def _fnv_py(b):
     return h
 
 
-def _fnv_c():
-    """FNV-1a in C (compiled once with cc into harness/__pycache__): the
-    pure-Python loop dominated generators digesting megabytes per case."""
+_C_SRC = r"""
+unsigned fnv(const unsigned char *p, unsigned long n) {
+    unsigned h = 0x811C9DC5u;
+    while (n--) h = (h ^ *p++) * 0x01000193u;
+    return h;
+}
+void fill(unsigned long long state, unsigned char *out, unsigned long n) {
+    while (n--) {
+        unsigned long long z;
+        state += 0x9E3779B97F4A7C15ull;
+        z = state;
+        z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9ull;
+        z = (z ^ (z >> 27)) * 0x94D049BB133111EBull;
+        *out++ = (unsigned char)(z ^ (z >> 31));
+    }
+}
+"""
+
+
+def _clib():
+    """FNV-1a and the splitmix filler in C (compiled once with cc into
+    harness/__pycache__): the pure-Python loops dominated generators that
+    digest or fill megabytes per case."""
     import ctypes
+    import hashlib
     import os
     import subprocess
     here = os.path.join(os.path.dirname(os.path.abspath(__file__)), '__pycache__')
-    so = os.path.join(here, 'fnv.so')
+    tag = hashlib.sha1(_C_SRC.encode()).hexdigest()[:10]
+    so = os.path.join(here, 'fast-%s.so' % tag)
     if not os.path.exists(so):
         os.makedirs(here, exist_ok=True)
-        src = os.path.join(here, 'fnv.c')
+        src = os.path.join(here, 'fast-%s.c' % tag)
         with open(src, 'w') as f:
-            f.write('unsigned fnv(const unsigned char *p, unsigned long n) {'
-                    ' unsigned h = 0x811C9DC5u;'
-                    ' while (n--) h = (h ^ *p++) * 0x01000193u;'
-                    ' return h; }\n')
-        subprocess.run(['cc', '-O2', '-shared', '-fPIC', '-o', so, src], check=True)
+            f.write(_C_SRC)
+        tmp = so + '.%d' % os.getpid()
+        subprocess.run(['cc', '-O2', '-shared', '-fPIC', '-o', tmp, src], check=True)
+        os.replace(tmp, so)  # atomic: parallel generators may race here
     lib = ctypes.CDLL(so)
     lib.fnv.restype = ctypes.c_uint
     lib.fnv.argtypes = [ctypes.c_char_p, ctypes.c_ulong]
-    return lambda b: lib.fnv(bytes(b), len(b))
+    lib.fill.restype = None
+    lib.fill.argtypes = [ctypes.c_ulonglong, ctypes.c_char_p, ctypes.c_ulong]
+
+    def c_fill(seed, n):
+        buf = ctypes.create_string_buffer(n)
+        lib.fill(seed & 0xFFFFFFFFFFFFFFFF, buf, n)
+        return bytearray(buf.raw[:n])
+    return (lambda b: lib.fnv(bytes(b), len(b))), c_fill
 
 
+_fill_py = fill
 try:
-    fnv = _fnv_c()
-except Exception:  # no C compiler: the slow loop gives the same digests
+    fnv, fill = _clib()
+except Exception:  # no C compiler: the slow loops give the same bytes
     fnv = _fnv_py
 
 

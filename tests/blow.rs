@@ -26,9 +26,11 @@ const GLOBALS: [(u32, usize); 12] = [
 #[derive(Default)]
 struct Rec {
     calls: Vec<String>,
-    damage: Vec<u32>,
     effect: Vec<u32>,
+    dmg: common::DmgAnswers,
 }
+
+damage_hooks!(Rec);
 
 impl Rec {
     fn log(&mut self, tag: &str, v: &[u32]) {
@@ -44,11 +46,6 @@ impl CombatHooks for Rec {
     fn tally_skill(&mut self, _: &mut Machine, skill: u32, times: u32) {
         self.log("S", &[skill, times]);
     }
-    fn damage(&mut self, _: &mut Machine, entity: u32, amount: i32, source: u32) -> i32 {
-        let v = if self.damage.is_empty() { 0 } else { self.damage.remove(0) };
-        self.log("D", &[entity, amount as u32, source, v]);
-        v as i32
-    }
 }
 
 impl HitHooks for Rec {
@@ -61,7 +58,8 @@ impl HitHooks for Rec {
         v
     }
     fn add_effect(&mut self, _: &mut Machine, attacker: u32, target: u32, effect: u32) {
-        self.log("A", &[attacker, target, effect]);
+        // 5AAE4, stubbed once in the generator for both its callers
+        self.log("effect", &[attacker, target, effect]);
     }
     fn black_out(&mut self, _: &mut Machine, target: u32) {
         self.log("B", &[target]);
@@ -69,12 +67,6 @@ impl HitHooks for Rec {
 }
 
 impl BlowHooks for Rec {
-    fn sound(&mut self, _: &mut Machine, id: u32, obj: u32, vol: u32) {
-        self.log("N", &[id, obj, vol]);
-    }
-    fn message(&mut self, _: &mut Machine, text: u32) {
-        self.log("M", &[text]);
-    }
     fn reveal(&mut self, _: &mut Machine, obj: u32) {
         self.log("R", &[obj]);
     }
@@ -86,12 +78,6 @@ impl BlowHooks for Rec {
     }
     fn free_object(&mut self, _: &mut Machine, obj: u32) {
         self.log("F", &[obj]);
-    }
-    fn strike_effects(&mut self, _: &mut Machine, weapon: u32, attacker: u32, target: u32, dealt: i32) {
-        self.log("E", &[weapon, attacker, target, dealt as u32]);
-    }
-    fn special(&mut self, _: &mut Machine, attacker: u32, target: u32, dealt: i32) {
-        self.log("X", &[attacker, target, dealt as u32]);
     }
     fn wear(&mut self, _: &mut Machine, item: u32, dealt: i32) {
         self.log("W", &[item, dealt as u32]);
@@ -117,9 +103,18 @@ fn matches_original() {
             m.mem[a as usize..a as usize + s].copy_from_slice(&v.to_le_bytes()[..s]);
         }
         m.w32(SEED, hex(i[1]));
+        m.w8(0x19_628D, 0);
+        m.w8(0x19_70C4, 0);
         let (dq, hq) = i[18].split_once('/').unwrap();
-        let mut h = Rec { damage: list(dq), effect: list(hq), ..Default::default() };
+        let a: Vec<u32> = dq.split('.').map(hex).collect();
+        let dmg = common::DmgAnswers { guards: a[0], infected: a[1], faction: a[2] };
+        let mut h = Rec { effect: list(hq), dmg, ..Default::default() };
         let got = blow(&mut m, &mut h, hex(i[4]), hex(i[5]), hex(i[3]), hex(i[2]) as i32);
+        if p[1].starts_with("hang") || p[1].starts_with("fault") {
+            assert!(got.is_none(), "{line}");
+            cases += 1;
+            continue;
+        }
         assert!(got.is_some(), "{line}");
         let o: Vec<&str> = p[1].split(' ').collect();
         assert_eq!(common::digests(&m, &ADDRS, &SIZES), o[..6].join(" "), "{line}");

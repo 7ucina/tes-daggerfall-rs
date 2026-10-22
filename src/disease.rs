@@ -148,13 +148,11 @@ const WERE_SKILLS: [u32; 7] = [0x103, 0x109, 0xAF, 0xFD, 0x11B, 0x169, 0x151];
 const VAMPIRE_SKILLS: [u32; 6] = [0xAF, 0x11B, 0xFD, 0x169, 0x109, 0x151];
 const DISEASE_FILE: u32 = 0x17_5970;
 
-pub trait TickHooks {
-    /// 2E914: `obj` takes `amount` damage.
-    fn damage(&mut self, m: &mut Machine, obj: u32, amount: u32);
+/// The daily tick's callees; damage (2E914) runs ported, through
+/// DamageHooks, whose `message` (7CBA1) the tick's messages use too.
+pub trait TickHooks: crate::damage::DamageHooks {
     /// 7242F (rest.c): fatigue changes by `amount` (64 to a point).
     fn fatigue(&mut self, m: &mut Machine, amount: u32);
-    /// 7CBA1: a message line.
-    fn message(&mut self, m: &mut Machine, text: u32);
 }
 
 pub trait CurseHooks {
@@ -218,14 +216,14 @@ fn roll(m: &mut Machine, lo: i32, hi: i32) -> i32 {
 /// goes on (or is no disease to tick), 0 once its days ran out without it
 /// having drained anything; one that drained becomes number 0 with FEh
 /// days instead.
-pub fn daily_tick(m: &mut Machine, h: &mut impl TickHooks, rec: u32) -> u32 {
+pub fn daily_tick(m: &mut Machine, h: &mut impl TickHooks, rec: u32) -> Option<u32> {
     let number = m.r8(rec) as u32;
     if number < 0x80 {
-        return 1;
+        return Some(1);
     }
     if m.r16(rec + 0x17) != 0 {
         m.w16(rec + 0x17, m.r16(rec + 0x17).wrapping_sub(1));
-        return 1;
+        return Some(1);
     }
     if m.r16(rec + 0x1D) == 0 {
         m.w16(rec + 0x1D, 1);
@@ -235,11 +233,11 @@ pub fn daily_tick(m: &mut Machine, h: &mut impl TickHooks, rec: u32) -> u32 {
         0 => {
             let d = roll(m, 2, 12);
             let v = m.r32(VICTIM);
-            h.damage(m, v, d as u32);
+            crate::damage::apply_damage(m, h, v, d, 0)?;
         }
         1 => {
             let v = m.r32(VICTIM);
-            h.damage(m, v, 2);
+            crate::damage::apply_damage(m, h, v, 2, 0)?;
             let p = m.r32(PLAYER);
             m.w16(rec + 9, 1);
             m.w16(rec + 0x27, m.r16(rec + 0x27).wrapping_add(1));
@@ -253,7 +251,7 @@ pub fn daily_tick(m: &mut Machine, h: &mut impl TickHooks, rec: u32) -> u32 {
         2 => {
             let d = roll(m, 1, 10);
             let v = m.r32(VICTIM);
-            h.damage(m, v, d as u32);
+            crate::damage::apply_damage(m, h, v, d, 0)?;
         }
         3 => {
             let d = roll(m, 5, 10);
@@ -271,7 +269,7 @@ pub fn daily_tick(m: &mut Machine, h: &mut impl TickHooks, rec: u32) -> u32 {
         5 => {
             let d = roll(m, 1, 30);
             let v = m.r32(VICTIM);
-            h.damage(m, v, d as u32);
+            crate::damage::apply_damage(m, h, v, d, 0)?;
         }
         6 => {
             let d = roll(m, 1, 5);
@@ -330,14 +328,14 @@ pub fn daily_tick(m: &mut Machine, h: &mut impl TickHooks, rec: u32) -> u32 {
     h.message(m, text);
     if m.r16(rec + 0x1B) != 0 {
         m.w16(rec + 0x1B, m.r16(rec + 0x1B).wrapping_sub(1));
-        return 1;
+        return Some(1);
     }
     if m.r16(rec + 0x1D) as i16 != 2 {
-        return 0;
+        return Some(0);
     }
     m.w16(rec + 0x1B, 0xFE);
     m.w8(rec, 0);
-    1
+    Some(1)
 }
 
 /// 67270: the player carries a lycanthropy (a kind-0Bh child whose record

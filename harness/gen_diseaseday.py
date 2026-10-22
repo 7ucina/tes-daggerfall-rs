@@ -1,7 +1,8 @@
 """disease.c progression (tests/diseaseday.rs):
 
-- tick: the daily tick 65C38 on a record (plain memory; damage 2E914,
-  fatigue 7242F and the message 7CBA1 stubbed);
+- tick: the daily tick 65C38 on a record (plain memory; fatigue 7242F
+  stubbed; damage 2E914 and the death it can bring run for real, their
+  callees and the message 7CBA1 stubbed as gen_death.py's - dmgstubs);
 - tree: the werebeast check 67270 and the resistance tally 679BB/67875
   over a hand-built object tree (plain memory, links written here);
 - curse: becoming a werebeast 66D3C, the cures 67309/6691F and a curse
@@ -21,6 +22,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
+import dmgstubs  # noqa: E402
 import dos  # noqa: E402
 import emu  # noqa: E402
 from fill import fill, fnv  # noqa: E402
@@ -99,13 +101,20 @@ def subtree(e, o):
 
 
 # --- tick ---------------------------------------------------------------
-e = emu.Emu(sys.argv[1])
+# its own emulator: the damage it deals runs for real (2E914, 2ECBE when
+# it kills), their callees stubbed as gen_death.py's (dmgstubs), whose
+# tags differ from the other sections' stubs of the same routines
+et = emu.Emu(sys.argv[1])
 calls = []
-stubs(e, calls)
+dmg = {'guards': 0, 'infected': 0, 'faction': 0}
+dmgstubs.install(et, calls, dmg)
+et.record(0x7242f, 'F', calls, regs=('eax',))
 for n in range(3000 * COUNT):
     rec = fill(n * 4, 0x30)
     pb = fill(n * 4 + 1, 0x240)
     vo = fill(n * 4 + 2, 0x100)
+    pb[0x16f:0x16f + 4 * 0x1b] = bytes(4 * 0x1b)  # nothing equipped: a death scans the slots
+    vo[0x37:0x47] = bytes(0x10)  # no tree around the victim
     num = r.choice(list(range(0x80, 0x8c)) * 3 + [r.randrange(0x80), 0x8c, r.randrange(0x8c, 0x100)])
     inc = r.choice([0, 0, 0, 1, 3])
     days = r.choice([0, 0, 1, 5, 0xffff])
@@ -119,20 +128,33 @@ for n in range(3000 * COUNT):
         pb[0x20 + 2 * i:0x22 + 2 * i] = a.to_bytes(2, 'little')
     sp, spmax = r.choice([0, 3, 50, 200, r.randrange(0, 20)]), r.choice([0, 5, 60, 300, sp_edge(r)])
     vo[0x47 + 0x8d:0x47 + 0x91] = sp.to_bytes(2, 'little') + spmax.to_bytes(2, 'little')
-    e.write(REC, rec)
-    e.write(PB, pb)
-    e.write(VOBJ, vo)
-    e.w32(0x195be0, PB)
-    e.w32(0x195aa8, VOBJ)
-    e.w8(0x196290, 0)
+    # the damage's draws from their own stream, so the other sections'
+    # cases stay as they were
+    rd = random.Random(n * 7919 + 1)
+    if rd.random() < 0.3:  # a victim near death, so the damage can kill
+        vo[0x47 + 0x7c:0x47 + 0x7e] = rd.choice([1, 2, 5, rd.randrange(1, 20)]).to_bytes(2, 'little')
+    et.write(REC, rec)
+    et.write(PB, pb)
+    et.write(VOBJ, vo)
+    et.w32(0x195be0, PB)
+    et.w32(0x195aa8, VOBJ)
+    et.w8(0x196290, 0)
+    et.w8(0x19628d, 0)  # damage's once-only flags, so cases stay apart
+    et.w8(0x1970c4, 0)
     seed = r.getrandbits(32)
-    e.w32(emu.RAND_SEED, seed)
+    dmg['guards'], dmg['infected'], dmg['faction'] = rd.choice([0, 0, 1]), rd.choice([0, 1]), rd.choice([0, 7])
+    et.w32(emu.RAND_SEED, seed)
     calls.clear()
-    res = e.call(0x65c38, eax=REC)
-    print('tick %d %x | %x %x %x %x | %s %x %x | %s | %x %08x %08x %08x %x' % (
-        n, seed, num, inc, days, state, ' '.join('%x' % a for a in attrs), sp, spmax,
-        ' ; '.join(calls) or '-', res, fnv(e.read(REC, 0x30)), fnv(e.read(PB, 0x240)),
-        fnv(e.read(VOBJ, 0x100)), e.u8(0x196290)) + ' %x' % e.u32(emu.RAND_SEED))
+    res = et.call(0x65c38, eax=REC)
+    print('tick %d %x %x.%x.%x %x | %x %x %x %x | %s %x %x | %s | %x %08x %08x %08x %x' % (
+        n, seed, dmg['guards'], dmg['infected'], dmg['faction'], int.from_bytes(vo[0xc3:0xc5], 'little'),
+        num, inc, days, state, ' '.join('%x' % a for a in attrs), sp, spmax,
+        ' ; '.join(calls) or '-', res, fnv(et.read(REC, 0x30)), fnv(et.read(PB, 0x240)),
+        fnv(et.read(VOBJ, 0x100)), et.u8(0x196290)) + ' %x' % et.u32(emu.RAND_SEED))
+
+e = emu.Emu(sys.argv[1])
+calls = []
+stubs(e, calls)
 
 # --- tree ---------------------------------------------------------------
 # objects TREE + 0x100*i (player = object 0); each line spells out the

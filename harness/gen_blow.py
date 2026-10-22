@@ -1,10 +1,14 @@
 """damage.c 2D62F, one blow: a weapon strike or a creature's natural
 attacks, with the to-hit roll, damage dice, race/level/strength/material
 terms, backstab, enchantment bonus and the monster specials all running
-for real (tests/blow.rs). Everything reaching other systems is stubbed
-and recorded: skill tally, damage dealt (2E914, answers from a queue),
-sounds, messages, reveal, splash, poison, wear, strike enchantments, the
-kind-12h special, and the disease/effect calls of 2F02C.
+for real (tests/blow.rs), and so do damage 2E914 (and the death it can
+bring, 2ECBE), the strike enchantments 2E2CF and the kind-12h strike-back
+2FC03 - their callees stubbed as gen_death.py's (harness/dmgstubs.py,
+scripted answers in the line). Everything else reaching other systems is
+stubbed and recorded: skill tally, reveal, splash, poison, wear, and the
+disease/effect calls of 2F02C. The objects' tree links are cleared and
+the slots a blow does not wield from hold the weapon or nothing, so a
+death walks only these objects.
 
 The player's bare-handed blow adds to a stack word it never initialises
 (ebp-2Ch); each case plants a value there, passed to the port as `stale`."""
@@ -14,6 +18,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
+import dmgstubs  # noqa: E402
 import emu  # noqa: E402
 from fill import Bufs, fnv  # noqa: E402
 
@@ -54,26 +59,24 @@ def tame_block(b, r, k, natural):
 def main():
     e = emu.Emu(sys.argv[1])
     calls = []
-    dq, hq = [], []
+    hq = []
+    answers = {'guards': 0, 'infected': 0, 'faction': 0}
 
     def pop(q):
         return lambda: q.pop(0) if q else 0
 
+    # damage's callees (69938 sound, 7CBA1 message and 5AAE4, which 2F02C
+    # calls too, among them)
+    dmgstubs.install(e, calls, answers)
     e.record(0x3d01c, 'S', calls)
-    e.record(0x2e914, 'D', calls, regs=('eax', 'edx', 'ebx'), ret=pop(dq))
-    e.record(0x69938, 'N', calls, regs=('eax', 'edx', 'ebx'))
-    e.record(0x7cba1, 'M', calls, regs=('eax',))
     e.record(0x5b828, 'R', calls, regs=('eax',))
     e.record(0x2f72f, 'K', calls, regs=('eax', 'edx', 'ebx', 'ecx'))
     e.record(0x65a8c, 'P', calls, regs=('eax', 'edx'))
     e.record(0x8da4d, 'F', calls, regs=('eax',))
-    e.record(0x2e2cf, 'E', calls, regs=('eax', 'edx', 'ebx', 'ecx'))
-    e.record(0x2fc03, 'X', calls, regs=('eax', 'edx', 'ebx'))
     e.record(0x601ed, 'W', calls, regs=('eax', 'edx'))
     # 2F02C's callees
     e.record(0x65937, 'Z', calls, regs=('eax', 'edx'))
     e.record(0x5b772, 'H', calls, regs=('eax', 'edx'), ret=pop(hq))
-    e.record(0x5aae4, 'A', calls, regs=('eax', 'edx', 'ebx'))
     e.record(0x2f369, 'B', calls, regs=('eax',))
     # A1079 is the C library's memchr. It reloads ES from DS, which unicorn
     # in our selector-less flat mode mishandles (the return runs off into
@@ -112,13 +115,27 @@ def main():
         for k in (0, 1):  # every weapon slot either attacker might use: W or empty
             for sl in range(4):
                 b.set(k, 0x47 + 0x16f + 4 * sl, 4, r.choice([0, W]))
+        for k in (0, 1, 4):  # the rest (armour, rings...): W or empty too
+            for sl in range(4 if k != 4 else 0, 0x1b):
+                b.set(k, 0x47 + 0x16f + 4 * sl, 4, r.choice([0, 0, W]))
+            for link in (0x37, 0x3b, 0x3f, 0x43):  # no tree around them
+                b.set(k, link, 4, 0)
         b.set(0, 0x47 + 0x16f + 4 * slot, 4, W if armed else r.choice([0, 0, W]))
         b.set(2, 0x47 + 0x20, 2, r.choice([3, 3, 3, r.getrandbits(16)]))
         b.set(2, 0x47 + 0x22, 2, r.choice([r.randrange(0x12), r.randrange(0x20)]))
         b.set(2, 0x47 + 0x36, 1, r.choice([0, 1, 2, r.randrange(10)]))
         b.set(2, 0x47 + 0x2a, 2, r.choice([0, 0x10, r.getrandbits(16)]))
-        if r.random() < 0.8:
+        k = r.random()
+        if k < 0.55:
             b.set(2, 0x47 + 0x43, 2, 0xffff)  # no enchantments
+        elif k < 0.85:  # the ones damage acts on: cast, heal, drain, kill,
+            # transform, strike back (W is also what the target wears)
+            pairs = [r.choice([(2, r.randrange(0x60)), (6, 1), (0x1a, 1), (0x1a, 2), (0x1a, 6), (0x1a, 7),
+                               (0x1a, 7), (r.randrange(0x20), r.randrange(10))]) for _ in range(r.randrange(1, 4))]
+            for j, (t, a) in enumerate(pairs):
+                b.set(2, 0x47 + 0x43 + 4 * j, 2, t)
+                b.set(2, 0x47 + 0x45 + 4 * j, 2, a)
+            b.set(2, 0x47 + 0x43 + 4 * len(pairs), 2, 0xffff)
         b.set(2, 0x3f, 4, r.choice([0, 0, P]))
         b.set(3, 0x47, 1, r.getrandbits(8))
         b.set(5, 0xd, 1, r.choice([0, r.getrandbits(8)]))
@@ -127,15 +144,22 @@ def main():
              r.choice([0, r.randrange(-10, 10)]), r.choice([0, r.randrange(-5, 10)]),
              r.getrandbits(32), Q, r.choice([0, 1]), r.choice([0, 0, 0, 1])]
         stale = r.choice([0, 0, r.randrange(1, 50), r.getrandbits(32)])
-        dq[:] = [r.choice([0, r.randrange(1, 40), r.randrange(1, 40), r.getrandbits(32)]) for _ in range(6)]
+        if r.random() < 0.3:  # a target near death, so the blow can kill
+            b.set(1, 0x47 + 0x7c, 2, r.choice([1, 2, 5, r.randrange(1, 20)]))
         hq[:] = [r.choice([0, 1]) for _ in range(6)]
-        answers = ','.join('%x' % v for v in dq) + '/' + ','.join('%x' % v for v in hq)
+        answers['guards'] = r.choice([0, 0, 1])
+        answers['infected'] = r.choice([0, 1])
+        answers['faction'] = r.choice([0, r.getrandbits(32)])
+        ans = '%x.%x.%x/' % (answers['guards'], answers['infected'], answers['faction']) + \
+            ','.join('%x' % v for v in hq)
         seed = r.getrandbits(32)
         for a, buf in zip(ADDRS, b.b):
             e.write(a, buf)
         for (a, s), v in zip(GLOBALS, g):
             e.write(a, (v & ((1 << 8 * s) - 1)).to_bytes(s, 'little'))
         e.w32(0x195b14, 0)
+        e.w8(0x19628d, 0)  # damage's once-only flags, so cases stay apart
+        e.w8(0x1970c4, 0)
         e.w32(STALE, stale)
         e.w32(emu.RAND_SEED, seed)
         calls.clear()
@@ -152,7 +176,7 @@ def main():
             out = "fault %s" % x
         print(n, '%x %x %x %x %x' % (seed, stale, slot, attacker, target),
               ' '.join('%x' % (v & ((1 << 8 * s) - 1)) for (a, s), v in zip(GLOBALS, g)),
-              answers, b, '|', out, '|', ' ; '.join(calls), flush=False)
+              ans, b, '|', out, '|', ' ; '.join(calls), flush=False)
 
 
 if __name__ == '__main__':

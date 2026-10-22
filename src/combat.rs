@@ -19,6 +19,7 @@
 //!   1A4B7A word  swing-direction to-hit bonus (weapons.c 72AC7)
 //!   18DDDC dword to-hit penalty when the player is the target
 
+use crate::damage::{DamageHooks, apply_damage, special, strike_effects};
 use crate::machine::Machine;
 use crate::random::range;
 
@@ -30,9 +31,6 @@ pub const PLAYER_DEFENCE: u32 = 0x18_DDDC;
 pub trait CombatHooks {
     /// 3D01C (sheet.c): tally a use of a skill toward advancement.
     fn tally_skill(&mut self, m: &mut Machine, skill: u32, times: u32);
-    /// 2E914: deal `amount` damage to the entity object (header, not block)
-    /// from `source` (an item object or 0); returns the damage dealt.
-    fn damage(&mut self, m: &mut Machine, entity: u32, amount: i32, source: u32) -> i32;
 }
 
 /// Group (0 undead/daedra.. as the 184FD7 table assigns) of each creature
@@ -48,7 +46,13 @@ pub const KIND_GROUP: u32 = 0x18_4FD7;
 /// Kept bug: reaching the -1 that ends a list returns 0, discarding the
 /// whole bonus, the class bits at 23Ah included, so they only count for
 /// items with all ten enchantment slots in use.
-pub fn enchantment_bonus(m: &mut Machine, h: &mut impl CombatHooks, item: u32, attacker: u32, target: u32) -> i32 {
+pub fn enchantment_bonus(
+    m: &mut Machine,
+    h: &mut (impl CombatHooks + DamageHooks),
+    item: u32,
+    attacker: u32,
+    target: u32,
+) -> Option<i32> {
     let group = m.r8(KIND_GROUP + m.r8(target + 0x43) as u32);
     let level = m.r8(attacker + 0x81) as i32;
     let bits = m.r8(attacker + 0x23A);
@@ -69,7 +73,7 @@ pub fn enchantment_bonus(m: &mut Machine, h: &mut impl CombatHooks, item: u32, a
         let at = item + 0x43 + 4 * k;
         let kind = m.r16(at) as i16;
         if kind == -1 {
-            return 0;
+            return Some(0);
         }
         let param = m.r16(at + 2);
         if kind == 4 && param == group as u16 {
@@ -80,10 +84,10 @@ pub fn enchantment_bonus(m: &mut Machine, h: &mut impl CombatHooks, item: u32, a
         }
         if kind == 0x15 && param == 0 {
             let lvl = m.r8(attacker + 0x81) as i32;
-            h.damage(m, attacker.wrapping_sub(0x47), (lvl >> 2) + 1, 0);
+            apply_damage(m, h, attacker.wrapping_sub(0x47), (lvl >> 2) + 1, 0)?;
         }
     }
-    bonus
+    Some(bonus)
 }
 
 /// 2E8AE: heal `amount` health, capped at the maximum; returns what was
@@ -194,11 +198,7 @@ pub const MATERIAL_TEXT: u32 = 0x17_0968;
 
 /// Calls a blow makes into other systems (with the monster specials of
 /// damage.c, which run ported).
-pub trait BlowHooks: CombatHooks + crate::damage::HitHooks {
-    /// 69938 (sound.c): play `id` at the object, volume `vol`.
-    fn sound(&mut self, m: &mut Machine, id: u32, obj: u32, vol: u32);
-    /// 7CBA1 (support.c): show a message (pointer to text).
-    fn message(&mut self, m: &mut Machine, text: u32);
+pub trait BlowHooks: CombatHooks + crate::damage::HitHooks + DamageHooks {
     /// 5B828 (runspell.c): attacking ends invisibility/chameleon/shadow.
     fn reveal(&mut self, m: &mut Machine, obj: u32);
     /// 2F72F: blood splash and knock-back on the target.
@@ -207,10 +207,6 @@ pub trait BlowHooks: CombatHooks + crate::damage::HitHooks {
     fn poison(&mut self, m: &mut Machine, target: u32, kind: u32);
     /// 8DA4D (objlib.c): the coating is used up.
     fn free_object(&mut self, m: &mut Machine, obj: u32);
-    /// 2E2CF: the weapon's cast-when-strikes enchantments.
-    fn strike_effects(&mut self, m: &mut Machine, weapon: u32, attacker: u32, target: u32, dealt: i32);
-    /// 2FC03: what kind-12h attackers do on a hit.
-    fn special(&mut self, m: &mut Machine, attacker: u32, target: u32, dealt: i32);
     /// 601ED (equip.c): an item wears by the damage.
     fn wear(&mut self, m: &mut Machine, item: u32, dealt: i32);
 }
@@ -325,7 +321,7 @@ pub fn blow(m: &mut Machine, h: &mut impl BlowHooks, attacker: u32, target: u32,
                 let hth = w(m, player + 0x151);
                 let mut dmg = range(m, hth / 10 + 1, hth / 5 + 1)?;
                 backstab_roll(m, h, backstab, &mut dmg)?;
-                let dealt = h.damage(m, target, dmg, 0).wrapping_add(w(m, SWING_DAMAGE));
+                let dealt = apply_damage(m, h, target, dmg, 0)?.wrapping_add(w(m, SWING_DAMAGE));
                 h.reveal(m, attacker);
                 if dealt != 0 {
                     total = total.wrapping_add(dealt);
@@ -343,13 +339,13 @@ pub fn blow(m: &mut Machine, h: &mut impl BlowHooks, attacker: u32, target: u32,
                 }
                 let mut dmg = range(m, m.r16(pair) as i32, m.r16(pair + 2) as i32)?;
                 backstab_roll(m, h, backstab, &mut dmg)?;
-                let dealt = h.damage(m, target, dmg, 0);
+                let dealt = apply_damage(m, h, target, dmg, 0)?;
                 total = total.wrapping_add(dealt);
                 if dealt != 0 {
                     crate::damage::monster_hit(m, h, attacker, target);
                 }
                 if m.r8(attacker) == 0x12 {
-                    h.special(m, attacker, target, dealt);
+                    special(m, h, attacker, target, dealt)?;
                 }
             }
         }
@@ -414,10 +410,10 @@ pub fn blow(m: &mut Machine, h: &mut impl BlowHooks, attacker: u32, target: u32,
     if dmg < 1 {
         dmg = 0;
     }
-    dmg = dmg.wrapping_add(enchantment_bonus(m, h, wb, a, t));
+    dmg = dmg.wrapping_add(enchantment_bonus(m, h, wb, a, t)?);
     backstab_roll(m, h, backstab, &mut dmg)?;
     let source = m.r32(weapon_at);
-    let dealt = h.damage(m, target, dmg, source);
+    let dealt = apply_damage(m, h, target, dmg, source)?;
     if m.r8(BLOW_ABORT) != 0 {
         return Some(());
     }
@@ -435,9 +431,9 @@ pub fn blow(m: &mut Machine, h: &mut impl BlowHooks, attacker: u32, target: u32,
         h.free_object(m, coat);
     }
     h.reveal(m, attacker);
-    h.strike_effects(m, wb, attacker, target, dealt);
+    strike_effects(m, h, wb, attacker, target, dealt)?;
     if m.r8(attacker) == 0x12 {
-        h.special(m, attacker, target, dealt);
+        special(m, h, attacker, target, dealt)?;
     }
     let id = range(m, 0, 4)? as u32 + 0x17A;
     h.sound(m, id, target, 0x6E);

@@ -12,17 +12,20 @@ const SIZE: usize = 0x300;
 
 struct Rec {
     calls: Vec<String>,
-    answer: u32,
+    dmg: common::DmgAnswers,
 }
 
 impl CombatHooks for Rec {
     fn tally_skill(&mut self, _: &mut Machine, _: u32, _: u32) {
         unreachable!()
     }
-    fn damage(&mut self, _: &mut Machine, entity: u32, amount: i32, source: u32) -> i32 {
-        self.calls.push(format!("D {entity:x} {amount:x} {source:x} {:x}", self.answer));
-        self.answer as i32
-    }
+}
+
+damage_hooks!(Rec);
+
+fn answers(s: &str) -> common::DmgAnswers {
+    let a: Vec<u32> = s.split('.').map(hex).collect();
+    common::DmgAnswers { guards: a[0], infected: a[1], faction: a[2] }
 }
 
 #[test]
@@ -37,8 +40,9 @@ fn matches_original() {
         if i[0] == "E" {
             let b = common::bufs(n * 3, &[SIZE; 3], i[3]);
             common::place(&mut m, &[I, A, T], &b);
-            let mut r = Rec { calls: Vec::new(), answer: hex(i[2]) };
-            let got = enchantment_bonus(&mut m, &mut r, I, A, T);
+            m.mem[(A - 0x47) as usize..A as usize].fill(0);
+            let mut r = Rec { calls: Vec::new(), dmg: answers(i[2]) };
+            let got = enchantment_bonus(&mut m, &mut r, I, A, T).expect("the original returns");
             assert_eq!(got as u32, hex(o[0]), "{line}");
             assert_eq!(common::digests(&m, &[I, A, T], &[SIZE; 3]), o[1..].join(" "), "{line}");
             assert_eq!(r.calls.join(" ; "), p.get(2).copied().unwrap_or(""), "{line}");
