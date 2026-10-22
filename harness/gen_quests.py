@@ -62,7 +62,8 @@ def stub(addr, n):
         args = [m.reg(x) for x in REGS[:n]]
         ret = answers.choice([0, MARK]) if addr == 0x45E45 else 0
         if addr == 0x50069:
-            fatal[0] = 1
+            fatal[0] = 1   # the game ends (the case stops comparing here)
+            m.w32(0x187CAD, 0)
         m.set_reg('eax', ret)
         log.append('%x %s=%x' % (addr, ','.join('%x' % v for v in args), ret))
     e.stub(addr, fn)

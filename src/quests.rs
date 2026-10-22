@@ -393,7 +393,7 @@ pub fn end_current(m: &mut Machine, h: &mut impl QcomHooks) -> Option<()> {
 }
 
 /// 4C787: a quest number no running quest has (1..255); with none free the
-/// error box 50069, which ends the game (None).
+/// error box 50069, which ends the game (None; 0 if the box returns).
 pub fn new_id(m: &mut Machine, h: &mut impl QcomHooks) -> Option<u32> {
     let used = m.r32(SCRATCH);
     memset_at(m, used, 0, 0x100, QUESTS_C, 0x1DE, 4);
@@ -408,8 +408,10 @@ pub fn new_id(m: &mut Machine, h: &mut impl QcomHooks) -> Option<u32> {
             return Some(id);
         }
     }
-    h.call(m, 0x5_0069, &[NO_ID]);
-    None
+    if m.fatal_box(|m| { h.call(m, 0x5_0069, &[NO_ID]); }) {
+        return None;
+    }
+    Some(0)
 }
 
 /// 4C4A0: add `name` to the `n` names listed NUL-separated in the scratch
@@ -503,7 +505,9 @@ fn relink_one(m: &mut Machine, h: &mut impl QcomHooks, o: u32) -> bool {
         if m.r32(p + 0x33) != 0 {
             let id = m.r16(p + 0x1B) as u32;
             if sprintf_at(m, QUESTS_C, 0x1A6, PATH, FMT_PERSON, &[id]).is_some() {
-                h.call(m, 0x5_0069, &[PATH]);
+                // false either way: the game ends, or (the box returning)
+                // the relink stops
+                m.fatal_box(|m| { h.call(m, 0x5_0069, &[PATH]); });
             }
             return false;
         }

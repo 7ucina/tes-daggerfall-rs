@@ -24,7 +24,7 @@ calls = []
 e.record(0x60430, 'M', calls, regs=('eax', 'edx'))
 e.record(0x6077f, 'A', calls, regs=('eax', 'edx'))
 e.record(0x5f75b, 'B', calls, regs=('eax', 'edx'))
-e.record(0x50069, 'E', calls, regs=('eax',))
+e.fatal_box('E', calls)
 
 r = random.Random(int(sys.argv[2]) if len(sys.argv) > 2 else 1)
 GROUPS = list(range(29))
@@ -71,6 +71,8 @@ while n < count:
         result = 'ok'
     except emu.Fault:
         result = 'fault'
+    except emu.GameExit:
+        result = 'exit'  # the fatal error box 50069 ended the game
     except emu.Hang:
         continue  # a material walk that never ends: left out
     print(n, op, ' '.join('%x' % a for a in args), '%x %x %x' % (seed, loc, forced),

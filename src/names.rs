@@ -234,8 +234,8 @@ const NAMES_C: u32 = 0x17_6D98;
 /// mostly into 190FE4. The dice are seeded from the record and given back
 /// rand()'s output afterwards - except for the player's own house, which
 /// returns early, through the expander into 190B44, without that (kept).
-/// None where the original faults, or for a named text record (4A6B5, not
-/// ported).
+/// Bit 8000h names a record of TEXT.RSC (4A6B5) instead, without the
+/// seeding. None where the original faults.
 pub fn building_name(m: &mut Machine, h: &mut impl TextHooks, b: u32) -> Option<u32> {
     if b == 0 {
         return Some(0x17_6DA6);
@@ -248,7 +248,9 @@ pub fn building_name(m: &mut Machine, h: &mut impl TextHooks, b: u32) -> Option<
         return Some(0x19_0B44);
     }
     if m.r16(b) & 0x8000 != 0 {
-        return None;
+        // a named record of TEXT.RSC (4A6B5), with no seeding
+        text::text_record(m, h, (m.r16(b) & 0x7FFF) as u32, 0, 0)?;
+        return Some(text::WORK);
     }
     srand(m, m.r16(b) as u32);
     let kind = m.r8(b + 0x18);

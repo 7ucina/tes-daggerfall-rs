@@ -42,6 +42,9 @@ for ch in range(0x61, 0x7b):
 # are left out of the templates
 SESSION = set(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'src',
                                 'text_session.txt')).read().split())
+# and those reading TEXT.RSC (q1..q12b): gen_textrsc.py
+SESSION |= set(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'src',
+                                 'text_rsc.txt')).read().split())
 ported = sorted(c for c, f in codes.items() if c and '%x' % f in PORTED and '%x' % f not in SESSION)
 unported = sorted(c for c, f in codes.items() if c and '%x' % f not in PORTED)
 quest = []

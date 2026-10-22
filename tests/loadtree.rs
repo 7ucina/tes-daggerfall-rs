@@ -160,7 +160,12 @@ fn matches_original() {
             faults += 1;
             assert_eq!(res, None, "case {}", a[0]);
         } else {
-            assert_eq!(res, Some(()), "case {}", a[0]);
+            if r[0] == "exit" {
+                // the fatal error box ended the game: the state is where it stopped
+                assert_eq!((res, m.exit_code.take()), (None, Some(10)), "case {}", a[0]);
+            } else {
+                assert_eq!(res, Some(()), "case {}", a[0]);
+            }
             assert_eq!(h.0.join(" ; "), r[1], "case {}", a[0]);
             let got = format!(
                 "{:08x} {:08x} {:08x}",

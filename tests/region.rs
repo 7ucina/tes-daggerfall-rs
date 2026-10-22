@@ -173,7 +173,11 @@ fn matches_original() {
             }
             "missing" => {
                 put(&mut m, NAME, "NOFILE.PAK");
-                let res = if disk::load_file(&mut m, &mut h, NAME, 0x32_0000).is_some() { "ok" } else { "fault" };
+                let res = match disk::load_file(&mut m, &mut h, NAME, 0x32_0000) {
+                    Some(_) => "ok",
+                    None if m.exit_code == Some(10) => "exit",
+                    None => "fault",
+                };
                 format!("{res} {}", calls(&h))
             }
             o => panic!("{o}"),

@@ -11,7 +11,9 @@ Lines: save REGIONS | (the MAPSAVE.SAV built: region:seed:len,...)
        names R | calls | digest
        find ID | result
        inside X Z REC | result
-       drop | -"""
+       drop | -
+A load that reaches the fatal error box prints '| calls | exit' and the
+session ends there."""
 import os
 import random
 import struct
@@ -20,6 +22,7 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import dos  # noqa: E402
+import emu  # noqa: E402
 from fill import fill, fnv  # noqa: E402
 
 NAME, FILES_AREA, DIRS_AREA, PLAYER, WORK, NAMEBUF = (
@@ -45,11 +48,11 @@ e.w32(0x195c44, WORK)
 e.w32(0x147954, NAMEBUF)
 e.w32(0x195aa4, PLAYER)
 
-# a synthetic MAPSAVE.SAV (type 100h): bits for some regions, none for others
+# a synthetic MAPSAVE.SAV (type 100h): a record for every region, as the
+# game's own has (a missing one is the fatal error box), of varied lengths
 saved = []
 for reg in range(0, 70):
-    if r.random() < 0.6:
-        saved.append((reg, r.getrandbits(32), r.choice([0, 1, 50, r.randrange(0, 0x400)])))
+    saved.append((reg, r.getrandbits(32), r.choice([0, 1, 50, r.randrange(0, 0x400)])))
 body = b''.join(bytes(fill(seed, n)) for _, seed, n in saved)
 dirb = b''.join(('MAPSAVE.%03d' % reg).encode().ljust(14, b'\0') + struct.pack('<I', n)
                 for reg, _, n in saved)
@@ -58,7 +61,7 @@ print('save', ','.join('%x:%x:%x' % s for s in saved) or '-', '| -')
 
 calls = []
 answer = [0]
-e.record(0x50069, 'E', calls, regs=('eax',))
+e.fatal_box('E', calls)
 e.record(0x1dc12, 'S', calls, regs=('eax',))
 e.record(0xc2d81, 'C', calls, regs=('eax', 'edx'), ret=lambda: answer[0])
 
@@ -81,6 +84,21 @@ def table_ids():
     return [e.u32(t + 0x11 * i) & 0xFFFFF for i in range(n)]
 
 
+
+
+def call(fn, **regs):
+    """Run fn; False when the fatal error box ended the game (the
+    session, one game, stops there)."""
+    global ended
+    try:
+        e.call(fn, **regs)
+        return True
+    except emu.GameExit:
+        ended = True
+        return False
+
+
+ended = False
 print('bsa %x | -' % bsa)
 for k in range(count):
     op = r.random()
@@ -99,16 +117,20 @@ for k in range(count):
         answer[0] = r.choice(ids + [0, r.getrandbits(20)]) if ids and r.random() < 0.7 else r.getrandbits(20)
         e.write(WORK, bytes(0x1000))
         calls.clear()
-        e.call(0x1dd39, eax=reg)
+        if not call(0x1dd39, eax=reg):
+            print('region %x %x %x %x | %s | exit' % (reg, x, z, answer[0], ' ; '.join(calls)))
+            break
         if os.environ.get('MAPS_DEBUG'):
             sys.stderr.write('  reg %x t %x n %d calls %s name %s\n' % (
                 reg, e.u32(0x196a9c), e.u32(0x196a28), calls, e.read(0x1903a4, 14)))
         print('region %x %x %x %x | %s | %s' % (reg, x, z, answer[0], ' ; '.join(calls) or '-', digests()))
     elif op < 0.5:
-        reg = r.choice([r.randrange(0, 62), r.randrange(0, 70)])
+        reg = r.randrange(0, 62)
         e.write(NAMEBUF, bytes(0x10000))
         calls.clear()
-        e.call(0x1df08, eax=reg)
+        if not call(0x1df08, eax=reg):
+            print('names %x | %s | exit' % (reg, ' ; '.join(calls)))
+            break
         print('names %x | %s | %08x %08x' % (reg, ' ; '.join(calls) or '-', fnv(e.read(NAMEBUF, 0x10000)),
                                              fnv(b''.join(e.read(a, n) for a, n in GLOBALS))))
     elif op < 0.75:
@@ -132,13 +154,16 @@ for k in range(count):
         print('drop | %08x' % fnv(e.read(0x196a7c, 4)))
 
 # last: a region without a table (record 0 read as one; its dungeon-kind
-# counts overrun the globals, MAPS.BSA's handle among them)
-for reg in (62, 69):
+# counts overrun the globals, MAPS.BSA's handle among them - the archive
+# lookup that follows fails, and the fatal error box ends the game)
+for reg in (62, 69) if not ended else ():
     e.w32(PLAYER + 7, 0x123456)
     e.w32(PLAYER + 0xF, 0x234567)
     answer[0] = 0x12345
     e.write(WORK, bytes(0x1000))
     calls.clear()
-    e.call(0x1dd39, eax=reg)
+    if not call(0x1dd39, eax=reg):
+        print('region %x %x %x %x | %s | exit' % (reg, 0x123456, 0x234567, answer[0], ' ; '.join(calls)))
+        break
     print('region %x %x %x %x | %s | %s' % (reg, 0x123456, 0x234567, answer[0], ' ; '.join(calls) or '-',
                                            digests()))
