@@ -6,7 +6,8 @@
 //! The routines it calls that live elsewhere go through one hook,
 //! `TimeHooks::call(addr, args)`, recorded by the tests; the ported ones
 //! without hooks of their own (4B0C3 split_clock, 3522C roll_weather, the
-//! dice) run for real.
+//! dice) run for real, as does the world's update 19676, its rumour
+//! calls going through the same hook.
 //!
 //! Globals: [18DBFC] a progress stage the original keeps for its crash
 //! report (written as it goes, compared); [195D7C] negative = the player
@@ -20,7 +21,9 @@ use crate::calendar::{CLOCK, roll_weather, split_clock};
 use crate::character::add_skill_uses;
 use crate::machine::Machine;
 use crate::politics::{reputations_fade, rulers_standing};
+use crate::faction::FactionHooks;
 use crate::random::range;
+use crate::world::{self, WorldHooks};
 
 const STAGE: u32 = 0x18_DBFC;
 pub const DEATH: u32 = 0x19_5D7C;
@@ -40,6 +43,31 @@ pub trait TimeHooks {
     /// A routine outside tamriel.c, called with `args` (EAX, EDX, ...).
     /// Returns its EAX where the caller uses it.
     fn call(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32;
+}
+
+/// The world's update (19676) reaches its rumour calls through the time
+/// hooks.
+struct World<'a, H>(&'a mut H);
+
+impl<H: TimeHooks> FactionHooks for World<'_, H> {
+    fn membership(&mut self, m: &mut Machine, flags: u32) -> u32 {
+        self.0.call(m, 0x7_0308, &[flags])
+    }
+    fn rumour(&mut self, m: &mut Machine, a: u32, b: u32, amount: u32, kind: u32, text: u32) {
+        self.0.call(m, 0x1_CF3E, &[a, b, amount, kind, text]);
+    }
+}
+
+impl<H: TimeHooks> WorldHooks for World<'_, H> {
+    fn rumours_compact(&mut self, m: &mut Machine) {
+        self.0.call(m, 0x1_D8AD, &[]);
+    }
+    fn rumours_open(&mut self, m: &mut Machine) {
+        self.0.call(m, 0x1_D113, &[]);
+    }
+    fn rumours_close(&mut self, m: &mut Machine) {
+        self.0.call(m, 0x1_D176, &[]);
+    }
 }
 
 fn died(m: &Machine) -> bool {
@@ -98,11 +126,11 @@ pub fn pass_time(m: &mut Machine, h: &mut impl TimeHooks, minutes: u32) -> Optio
         let t = old.wrapping_add(i) as i32;
         let mut r = t % 0x2760;
         if r == 0 {
-            h.call(m, 0x1_9676, &[1]);
+            world::update(m, &mut World(h), 1)?;
             r = t % 0xD5C0;
             if r == 0 {
                 m.w32(STAGE, 0x7D8);
-                h.call(m, 0x1_9676, &[2]);
+                world::update(m, &mut World(h), 2)?;
                 m.w32(STAGE, 0x7D9);
                 h.call(m, 0x6_770E, &[0]);
                 m.w32(STAGE, 0x7DA);
