@@ -1,9 +1,10 @@
 """Resolve a merge conflict in tools/regen_check.sh's GENS line: keep our
-side of the hunk with the union of both sides' generators. For a
-generator both sides list with different arguments, take the side that
-changed it from the merge base (git's stage 1 of the file); without a base
-(or if both changed it) take ours. Preferring the branch blindly once put
-back a stale argument list that master had since fixed (qcom)."""
+side of the hunk and append the other side's generators we lack. A
+generator listed on both sides with different arguments takes the side
+that changed them since the merge base (the index's stage 1); without a
+base, the other side's, since the branch regenerated it. (Taking the
+other side blindly once put a stale branch's qcom arguments back over
+master's.)"""
 import re
 import subprocess
 import sys
@@ -17,27 +18,28 @@ def gens(text):
     return m.group(1).split() if m else []
 
 
-def by_name(specs):
-    return {x.split(':')[0]: x for x in specs}
+def base_gens():
+    try:
+        text = subprocess.run(['git', 'show', ':1:' + p], capture_output=True, text=True, check=True).stdout
+    except (subprocess.CalledProcessError, OSError):
+        return {}
+    return {x.split(':')[0]: x for x in gens(text)}
 
 
-try:
-    base = by_name(gens(subprocess.run(['git', 'show', ':1:' + p], capture_output=True, text=True,
-                                       check=True).stdout))
-except (subprocess.CalledProcessError, FileNotFoundError):
-    base = {}
+BASE = base_gens()
+
+
+def pick(ours, theirs):
+    if BASE.get(ours.split(':')[0]) == theirs:
+        return ours  # only our side changed it since the base
+    return theirs
 
 
 def resolve(m):
     ours, theirs = m.group(1), m.group(2)
     a, b = gens(ours), gens(theirs)
-    bn = by_name(b)
-    out = []
-    for x in a:
-        n = x.split(':')[0]
-        y = bn.get(n, x)
-        # theirs only when they changed it and we did not
-        out.append(y if n in base and base[n] == x and y != x else x)
+    bn = {x.split(':')[0]: x for x in b}
+    out = [pick(x, bn[x.split(':')[0]]) if x.split(':')[0] in bn else x for x in a]
     names = {x.split(':')[0] for x in out}
     out += [x for x in b if x.split(':')[0] not in names]
     return re.sub(r'GENS="[^"]*"', 'GENS="%s"' % ' '.join(out), ours)
