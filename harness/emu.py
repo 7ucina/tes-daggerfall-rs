@@ -19,7 +19,7 @@ from unicorn.x86_const import (UC_X86_REG_GDTR, UC_X86_REG_CS, UC_X86_REG_DS, UC
 sys.path.insert(0, os.path.dirname(__file__))
 import le  # noqa: E402
 
-MEM_TOP = 0x400000          # everything below is mapped: image, heap, stack
+MEM_TOP = 0x2000000         # mapped below: image, stack, DPMI arena (= Machine's MEM_TOP)
 STACK_TOP = 0x3F0000
 RET_MAGIC = 0x3FF000        # a call returns here; we stop on reaching it
 REGS = {'eax': UC_X86_REG_EAX, 'ebx': UC_X86_REG_EBX, 'ecx': UC_X86_REG_ECX, 'edx': UC_X86_REG_EDX,
