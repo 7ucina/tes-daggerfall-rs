@@ -378,3 +378,38 @@ if __name__ == '__main__':
     print('main(%d, %x); dos log: %s' % (argc, argv, d.log))
     for i in range(argc):
         print(' argv[%d] = %r' % (i, d.cstr(e.u32(argv + 4 * i))))
+
+
+class Snapshot:
+    """A booted machine's state, to restore before each case instead of
+    booting again: the image's objects (C runtime and game data live in
+    them), the used DPMI arena, the stack/GDT/PSP/environment page, the
+    CPU context and the DOS model (handles, written files, DTA, arena top).
+    Memory a case writes outside these (its own buffers) is the case's to
+    reset."""
+    RANGES = [(0x10000, 0x1B6000 - 0x10000), (0x3E0000, 0x20000)]
+
+    def __init__(self, e, d):
+        import copy
+        self.e, self.d = e, d
+        self.top = getattr(d, 'arena', None)
+        ranges = list(self.RANGES)
+        if self.top:
+            ranges.append((0x1000000, self.top - 0x1000000))
+        self.mem = [(a, e.read(a, n)) for a, n in ranges]
+        self.ctx = e.uc.context_save()
+        self.dos = copy.deepcopy({k: v for k, v in vars(d).items() if k != 'e'})
+
+    def restore(self):
+        import copy
+        e, d = self.e, self.d
+        top = getattr(d, 'arena', None)
+        if top and self.top and top > self.top:
+            e.write(self.top, bytes(top - self.top))  # arena grown since
+        elif top and not self.top:
+            e.write(0x1000000, bytes(top - 0x1000000))
+        for a, b in self.mem:
+            e.write(a, b)
+        e.uc.context_restore(self.ctx)
+        for k, v in copy.deepcopy(self.dos).items():
+            setattr(d, k, v)

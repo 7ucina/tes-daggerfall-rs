@@ -28,11 +28,10 @@ FLAGS = [0, 0x200, 0x100, 0x300, 0x2, 0x202, 0x22, 0x222, 0x21, 0x422, 0x242, 0x
          0x122, 0x112, 0x312, 0x101]
 
 e, d, _, _ = dos.boot(sys.argv[1], sys.argv[2], ['Z.CFG'])
-base = e.uc.context_save()
-mem = {a: e.read(a, n) for a, n in [(0x170000, 0x46000), (0x1000000, 0x1000)]}
+snap = dos.Snapshot(e, d)
 r = random.Random(int(sys.argv[3]) if len(sys.argv) > 3 else 1)
 for n in range(int(sys.argv[4]) if len(sys.argv) > 4 else 600):
-    e, d, _, _ = dos.boot(sys.argv[1], sys.argv[2], ['Z.CFG'])
+    snap.restore()
     e.write(BUF, PATTERN)
     fmode = r.choice([0x100, 0x200])  # _fmode: text by default, or binary
     e.w32(0x189291, fmode)

@@ -42,10 +42,21 @@ def session():
         e.call(fn, eax=NAME)
     e.write(FAC, bytes(0x5C))
     e.w32(0x19672C, FAC)
+    return e, d
+
+
+e, d0 = session()
+# a fresh session after a fault is this state again (restored, not rebooted)
+fresh = dos.Snapshot(e, d0)
+fresh_bufs = [(a, e.read(a, n)) for a, n in ((DIRS_AREA, 0x1000), (FILES_AREA, 0x1000), (NAME, 0x40),
+                                              (FAC, 0x5C))]
+
+
+def new_session():
+    fresh.restore()
+    for a, b in fresh_bufs:
+        e.write(a, b)
     return e
-
-
-e = session()
 
 
 def sets():
@@ -86,4 +97,4 @@ for n in range(count):
     print('%s | %s %08x %x %x %08x' % (head, res, fnv(e.read(*STATE)), e.u32(emu.RAND_SEED),
                                        e.u32(0x1AD404), fnv(e.read(*MC))))
     if res == 'fault':
-        e = session()
+        e = new_session()
