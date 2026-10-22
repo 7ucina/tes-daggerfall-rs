@@ -20,7 +20,11 @@ use crate::cstring::{strcat_at, strcpy_at};
 use crate::disk;
 use crate::faction;
 use crate::machine::Machine;
-use crate::random::{rand, srand};
+use crate::guild;
+use crate::heap::mc_site;
+use crate::printf::sprintf_args;
+use crate::random::{rand, range, srand};
+use crate::text::{self, TextHooks};
 
 /// The set's header as read: offsets, then counts.
 pub const HEADER: u32 = 0x1A_9A08;
@@ -38,8 +42,8 @@ const SOURCE: u32 = 0x17_6D98; // "names.c"
 const SPACE: u32 = 0x17_6DA0; // " "
 const SE: u32 = 0x17_6DA2; // "se"
 /// Name set per region (byte), and the current region.
-const REGION_SET: u32 = 0x18_41E3;
-const REGION: u32 = 0x19_6268;
+pub const REGION_SET: u32 = 0x18_41E3;
+pub const REGION: u32 = 0x19_6268;
 
 fn handle(m: &Machine) -> u32 {
     m.r16(HANDLE) as i16 as i32 as u32
@@ -207,4 +211,132 @@ pub fn person_name(m: &mut Machine, obj: u32) -> Option<u32> {
         let seed = m.r32(obj + 0x1F);
         seeded_name(m, set, gender, seed)
     }
+}
+
+/// 8C232: a random entry of a 0-terminated list of string pointers. None
+/// where the original's dice divide by zero (an empty list).
+fn pick(m: &mut Machine, list: u32) -> Option<u32> {
+    let mut n = 0u32;
+    loop {
+        let e = m.r32(list.wrapping_add(4 * n));
+        n += 1;
+        if e == 0 {
+            break;
+        }
+    }
+    let i = range(m, 0, n as i32 - 2)?;
+    Some(m.r32(list.wrapping_add((i as u32).wrapping_mul(4))))
+}
+
+const BUILDING_TEXT: u32 = 0x19_03A4;
+const PLAYER: u32 = 0x19_5BE0;
+const NAMES_C: u32 = 0x17_6D98;
+
+/// 8BD50: the name of building record `b` (1Ah bytes: +0 seed word, bit
+/// 8000h = a named text record; +12 faction/guild word; +14 id; +18 kind),
+/// mostly into 190FE4. The dice are seeded from the record and given back
+/// rand()'s output afterwards - except for the player's own house, which
+/// returns early, through the expander into 190B44, without that (kept).
+/// None where the original faults, or for a named text record (4A6B5, not
+/// ported).
+pub fn building_name(m: &mut Machine, h: &mut impl TextHooks, b: u32) -> Option<u32> {
+    if b == 0 {
+        return Some(0x17_6DA6);
+    }
+    let saved = rand(m);
+    let player = m.r32(PLAYER);
+    if m.r32(b + 0x14) == m.r32(player + 0x74) {
+        let src = m.r32(0x18_4872);
+        text::expand(m, h, src, 0x19_0B44)?;
+        return Some(0x19_0B44);
+    }
+    if m.r16(b) & 0x8000 != 0 {
+        return None;
+    }
+    srand(m, m.r16(b) as u32);
+    let kind = m.r8(b + 0x18);
+    let copy = |m: &mut Machine, src: u32, line: u32| {
+        strcpy_at(m, text::WORK, src, 0x800, NAMES_C, line);
+    };
+    match kind {
+        0 | 2 | 5..=0xA | 0xC | 0xD => {
+            mc_site(m, NAMES_C, 0x134);
+            let a = pick(m, m.r32(0x18_3344 + 4 * kind as u32))?;
+            let c = pick(m, 0x18_337C)?;
+            sprintf_args(m, BUILDING_TEXT, 0x17_6DB0, &[c, a])?;
+            text::expand(m, h, BUILDING_TEXT, text::WORK)?;
+        }
+        1 => {
+            let id = (m.r32(m.r32(0x19_5AC4) + 0x1F) & 0xFFFF_0000).wrapping_add(m.r32(b + 0x14));
+            if id == m.r32(player + 0x74) {
+                copy(m, 0x17_6DB6, 0x139);
+            } else {
+                copy(m, 0x17_6DC2, 0x13B);
+            }
+        }
+        3 => {
+            mc_site(m, NAMES_C, 0x13E);
+            let region = m.r32(0x18_37E8 + 4 * m.r8(REGION) as u32);
+            sprintf_args(m, text::WORK, 0x17_6DD1, &[region])?;
+        }
+        0xB => {
+            let f = faction::find(m, m.r16(b + 0x12) as i16 as i32 as u32);
+            if f != 0 {
+                copy(m, f + 3, 0x143);
+            }
+        }
+        0xE => {
+            let f = faction::find(m, m.r16(b + 0x12) as i16 as i32 as u32);
+            let child = m.r32(f.wrapping_add(0x54));
+            if child != 0 {
+                copy(m, child + 3, 0x14C);
+            } else if f != 0 {
+                copy(m, f + 3, 0x14E);
+            }
+        }
+        0xF => {
+            mc_site(m, NAMES_C, 0x155);
+            let a = pick(m, 0x18_3678)?;
+            let c = pick(m, 0x18_35E4)?;
+            sprintf_args(m, text::WORK, 0x17_6DB0, &[c, a])?;
+        }
+        0x10 => {
+            mc_site(m, NAMES_C, 0x158);
+            sprintf_args(m, text::WORK, 0x17_6DE0, &[])?;
+        }
+        0x17 => copy(m, 0x17_6DE7, 0x15B),
+        _ => {
+            let g = m.r16(b + 0x12);
+            if g == 0x6C && guild::membership(m, 0) != 0 {
+                copy(m, 0x17_6DF1, 0x15F);
+            } else if g == 0x2A && guild::membership(m, 3) != 0 {
+                copy(m, 0x17_6E06, 0x161);
+            } else {
+                let npc = h.building_npc(m, b);
+                if npc == 0 {
+                    copy(m, 0x17_6DA6, 0x16E);
+                } else {
+                    let set = m.r8(REGION_SET + m.r8(REGION) as u32);
+                    let k = m.r8(npc);
+                    let mut name = if k == 0x29 || k == 8 {
+                        let gender = m.r8(npc + 0x15) & 4;
+                        let s = m.r32(npc + 0x2B);
+                        seeded_name(m, set, gender, s)?
+                    } else {
+                        let id = m.r32(b + 0x14);
+                        seeded_name(m, set, 0, (id >> 16) ^ id)?
+                    };
+                    // the surname only
+                    let q = crate::cstring::strchr(m, name, 0x20);
+                    if q != 0 {
+                        name = q + 1;
+                    }
+                    mc_site(m, NAMES_C, 0x16B);
+                    sprintf_args(m, text::WORK, 0x17_6E18, &[name])?;
+                }
+            }
+        }
+    }
+    srand(m, saved);
+    Some(text::WORK)
 }
