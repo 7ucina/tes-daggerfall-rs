@@ -33,7 +33,23 @@ How a routine gets ported and checked. Read this before starting a round.
   `heap::{alloc, release}` (A00AF/A0024, the game's tagged malloc/free).
 - `harness/dos.py`: C:\ (and D:\) = ESdagger, current directory \DAGGER;
   case-insensitive; never writes the game directory (written files stay
-  in memory).
+  in memory). The port's twin is `src/dos.rs` (`Machine.dos`).
+
+## Shared ports: use them, don't re-port
+
+- `cstring`: strlen, strcpy, strcat, memcpy (dwords then bytes), memmove,
+  memset, stricmp, strnicmp, strchr, toupper, tolower, and the checker
+  wrappers the game calls (memcpy A1023, memset A0040, memmove A0E0D,
+  strcpy A0AD9, strcat A1054; `_mc` = bracketed without the call site).
+- `clib`: open/_sopen, read, lseek, close, errno (on `Machine.dos`).
+- `printf`: sprintf A0F5C / vsprintf (va_list in memory; floats -> None).
+- `heap`: alloc/release (A00AF/A0024), malloc/free, `mc_call` (A0F39).
+- `random`: rand, srand, `range` (the dice 7D6AE).
+- `character`: atoi, memchr, integer pow.
+- The memory checker is off: its wrappers only record the call site and
+  an operation byte; port that bookkeeping, it is compared.
+- Run `tools/regen_check.sh DIR` and the full `cargo test --release`
+  after any merge.
 
 ## Vectors
 
