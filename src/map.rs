@@ -201,3 +201,25 @@ pub fn expire_quest_objects(m: &mut Machine) -> Option<()> {
     });
     if faulted { None } else { Some(()) }
 }
+
+/// Travel's hooks with the real terrain lookups (20057 and 2001F); the
+/// other hooks go to `H`.
+pub struct RealTerrain<H>(pub H);
+
+impl<H: crate::travel::TravelHooks> crate::travel::TravelHooks for RealTerrain<H> {
+    fn terrain(&mut self, m: &mut Machine, x: u32, z: u32) -> u32 {
+        terrain_at(m, x, z)
+    }
+    fn terrain_here(&mut self, m: &mut Machine) {
+        terrain_here(m);
+    }
+    fn pass_time(&mut self, m: &mut Machine, minutes: u32) {
+        self.0.pass_time(m, minutes)
+    }
+    fn find_item(&mut self, m: &mut Machine, kind: u32) -> u32 {
+        self.0.find_item(m, kind)
+    }
+    fn membership(&mut self, m: &mut Machine, kind: u32) -> u32 {
+        self.0.membership(m, kind)
+    }
+}

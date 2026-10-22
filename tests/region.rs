@@ -97,6 +97,34 @@ fn matches_original() {
                 let ck = climate_kind(&m);
                 format!("{kind:x} {reg:x} {ck:x} {:x} {:x}", m.r8(CLIMATE_NOW), m.r8(CLIMATE_DF))
             }
+            "cost" => {
+                use daggerfall::travel::{self, TravelHooks};
+                struct NoHooks;
+                impl TravelHooks for NoHooks {
+                    fn terrain(&mut self, _: &mut Machine, _: u32, _: u32) -> u32 {
+                        unreachable!()
+                    }
+                    fn terrain_here(&mut self, _: &mut Machine) {
+                        unreachable!()
+                    }
+                    fn pass_time(&mut self, _: &mut Machine, _: u32) {
+                        unreachable!()
+                    }
+                    fn find_item(&mut self, _: &mut Machine, _: u32) -> u32 {
+                        unreachable!()
+                    }
+                    fn membership(&mut self, _: &mut Machine, _: u32) -> u32 {
+                        unreachable!()
+                    }
+                }
+                m.w32(travel::SPEED, hex(w[3]));
+                m.w16(travel::OPTIONS, hex(w[4]) as u16);
+                m.w32(travel::PLAYER, PLAYER + 0x100);
+                m.w32(PLAYER + 0x100 + 0x78, hex(w[5]));
+                m.w32(travel::SEA_PIXELS, 0);
+                let cost = travel::pixel_cost(&mut m, &mut RealTerrain(NoHooks), hex(w[1]), hex(w[2]));
+                format!("{cost:x} {:x} {:x}", m.r32(travel::SEA_PIXELS), m.r8(travel::AT_SEA))
+            }
             "here" => {
                 m.w32(PLAYER_OBJ, PLAYER);
                 m.w32(PLAYER + 7, hex(w[1]));

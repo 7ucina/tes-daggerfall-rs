@@ -91,6 +91,23 @@ for n in range(count):
         reg = e.call(0x20089, eax=x, edx=z) & 0xFF
         ck = e.call(0x1fff1)
         print('terrain %x %x | %x %x %x %x %x' % (x, z, kind, reg, ck, e.u8(0x19627b), e.u8(0x196285)))
+    elif k < 0.62:
+        # travel's pixel cost 9D242 on the real terrain (the sea flag
+        # 196285 the lookup sets is travel's "at sea")
+        px, pz = r.randrange(0, 1000), r.randrange(0, 500)
+        if r.random() < 0.1 and EDGE:
+            px, pz = r.choice(EDGE), r.choice([0, 499])
+        speed = r.choice([0x80, 0xC0, 0x100, r.randrange(0, 0x200)])
+        opts = r.choice([0, 8, 0x20, 0x28, 2])
+        ship = r.choice([0, 0, 1])
+        e.w32(0x1aa69c, speed)
+        e.w16(0x178a0e, opts)
+        e.w32(0x195be0, PLAYER + 0x100)
+        e.w32(PLAYER + 0x100 + 0x78, ship)
+        e.w32(0x1aa674, 0)
+        cost = e.call(0x9d242, eax=px, edx=pz)
+        print('cost %x %x %x %x %x | %x %x %x' % (px, pz, speed, opts, ship, cost, e.u32(0x1aa674),
+                                                 e.u8(0x196285)))
     elif k < 0.7:
         e.w32(0x195aa4, PLAYER)
         e.w32(PLAYER + 7, x)
