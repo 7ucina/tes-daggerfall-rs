@@ -21,6 +21,7 @@ pub mod heap;
 pub mod item;
 pub mod itemgen;
 pub mod machine;
+pub mod names;
 pub mod object;
 pub mod potion;
 pub mod printf;
