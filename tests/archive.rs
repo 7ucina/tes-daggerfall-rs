@@ -55,6 +55,21 @@ impl ArchiveHooks for Rec {
     }
 }
 
+/// A port call's result, or - where the original's fatal error box ended
+/// the game - the end of the session (the vector says "=exit").
+macro_rules! or_exit {
+    ($m:expr, $e:expr, $want:expr, $op:expr) => {
+        match $e {
+            Some(v) => v,
+            None => {
+                assert_eq!($want, Some("exit"), "{} ended the game in the port only", $op);
+                assert_eq!($m.exit_code, Some(10), "{}", $op);
+                break;
+            }
+        }
+    };
+}
+
 #[test]
 fn matches_original() {
     let Some(img) = common::image() else { return };
@@ -95,14 +110,14 @@ fn matches_original() {
                 "p" => {
                     let (n, _) = w[1].split_once('=').unwrap();
                     name(&mut m, n);
-                    let at = disk::path(&mut m, NAME).unwrap();
+                    let at = or_exit!(m, disk::path(&mut m, NAME), want, op);
                     let len = (0..).take_while(|&i| m.r8(at + i) != 0).count();
                     Some(m.mem[at as usize..at as usize + len].iter().map(|b| format!("{b:02x}")).collect())
                 }
                 "d" => {
                     let (n, _) = w[1].split_once('=').unwrap();
                     name(&mut m, n);
-                    Some(format!("{:x}", disk::open(&mut m, NAME).unwrap()))
+                    Some(format!("{:x}", or_exit!(m, disk::open(&mut m, NAME), want, op)))
                 }
                 "x" => {
                     daggerfall::clib::close(&mut m, hex(w[1]));
@@ -111,16 +126,16 @@ fn matches_original() {
                 "o" => {
                     name(&mut m, w[1]);
                     let hd = w[3].split_once('=').unwrap().0 == "1";
-                    Some(format!("{:x}", archive::open(&mut m, NAME, hex(w[2]), hd).unwrap()))
+                    Some(format!("{:x}", or_exit!(m, archive::open(&mut m, NAME, hex(w[2]), hd), want, op)))
                 }
                 "f" => {
                     name(&mut m, w[2]);
                     let n = hex(w[3].split_once('=').unwrap().0);
-                    Some(format!("{:x}", archive::find(&mut m, &mut rec, hex(w[1]), NAME, n).unwrap()))
+                    Some(format!("{:x}", or_exit!(m, archive::find(&mut m, &mut rec, hex(w[1]), NAME, n), want, op)))
                 }
                 "i" => {
                     let id = hex(w[2].split_once('=').unwrap().0);
-                    Some(format!("{:x}", archive::find(&mut m, &mut rec, hex(w[1]), NAME, id).unwrap()))
+                    Some(format!("{:x}", or_exit!(m, archive::find(&mut m, &mut rec, hex(w[1]), NAME, id), want, op)))
                 }
                 "z" => Some(format!("{:x}", archive::size(&m, hex(w[1]), hex(w[2].split_once('=').unwrap().0)))),
                 "q" => Some(format!("{:x}", archive::offset(&m, hex(w[1]), hex(w[2].split_once('=').unwrap().0)))),

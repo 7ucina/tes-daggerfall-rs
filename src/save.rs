@@ -146,7 +146,9 @@ pub fn save_object(m: &mut Machine, h: &mut impl SaveHooks, o: u32) -> Option<u3
     if size == 0 {
         mc_site(m, SOURCE, 0x54);
         sprintf_args(m, copy, EMPTY_OBJECT, &[])?;
-        h.error(m, copy);
+        if m.fatal_box(|m| h.error(m, copy)) {
+            return None;
+        }
     }
     write(m, m.r32(HANDLE), SCRATCH, 4);
     crate::cstring::memcpy_at(m, copy, o, size, SOURCE, 0x5A, 4);
@@ -257,7 +259,9 @@ fn create(m: &mut Machine, line: u32, buf: u32, name: u32) -> Option<u32> {
 pub fn save_image(m: &mut Machine, h: &mut impl SaveHooks) -> Option<()> {
     let fd = create(m, 0x1EE, PATH2, IMAGE_RAW)?;
     if (fd as i32) < 0 {
-        h.error(m, WRITE_ERROR);
+        if m.fatal_box(|m| h.error(m, WRITE_ERROR)) {
+            return None;
+        }
     }
     let at = m.r32(THUMBNAIL).wrapping_add(0x5DC0);
     write(m, m.r32(HANDLE), at, 0xFA0);
@@ -415,7 +419,9 @@ pub fn read_object(m: &mut Machine, buf: u32) -> Option<u32> {
 pub fn place_object(m: &mut Machine, h: &mut impl TreeLoadHooks, root: u32, buf: u32, size: u32) -> Option<u32> {
     let parent = crate::object::find_by_id(m, root, m.r32(buf + 0x27));
     if parent == 0 {
-        h.error(m, NO_PARENT);
+        if m.fatal_box(|m| h.error(m, NO_PARENT)) {
+            return None;
+        }
         return Some(0);
     }
     let old = crate::object::find_by_id(m, root, m.r32(buf + 0x1F));

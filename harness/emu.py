@@ -107,6 +107,12 @@ class Fault(Exception):
     pass
 
 
+class GameExit(Exception):
+    """The game ended (the fatal error box 50069 exits with code 10)."""
+    pass
+
+
+
 class Emu:
     def __init__(self, exe):
         self.le = le.LE(exe)
@@ -129,6 +135,7 @@ class Emu:
         self.uc.hook_add(UC_HOOK_CODE, self._code, begin=RET_MAGIC, end=RET_MAGIC)
         self.uc.hook_add(UC_HOOK_MEM_INVALID, self._invalid)
         self.fault = None
+        self.exited = None
         self._divide_errors = 0
         division_sites(self.le)
         import divhook
@@ -260,6 +267,19 @@ class Emu:
             log.append(' '.join(parts))
         self.stub(addr, fn)
 
+    def fatal_box(self, tag, log, regs=('eax',)):
+        """Stub 50069, the fatal error box: log "tag msg" like record(), clear
+        [187CAD], and unless an error is already being reported ([1962AA]
+        set) end the run: call() then raises GameExit (the original exits
+        the game with code 10; nothing after the box runs)."""
+        def fn(m):
+            log.append(' '.join([tag] + ['%x' % m.reg(r) for r in regs]))
+            m.w32(0x187CAD, 0)
+            if m.u8(0x1962AA) == 0:
+                m.exited = 10
+                m.uc.emu_stop()
+        self.stub(0x50069, fn)
+
     def stack_arg(self, i):
         """i-th stack argument (0-based) inside a stub: above the return address."""
         return self.u32(self.reg('esp') + 4 + 4 * i)
@@ -298,10 +318,13 @@ class Emu:
         self.set_reg('esp', esp)
         self.uc.reg_write(UC_X86_REG_EFLAGS, 0x202)
         self.fault = None
+        self.exited = None
         try:
             self.uc.emu_start(addr, RET_MAGIC, count=budget)
         except UcError as e:
             raise Fault(self.fault or str(e))
+        if self.exited is not None:
+            raise GameExit(self.exited)
         eip = self.uc.reg_read(UC_X86_REG_EIP)
         if eip != RET_MAGIC:
             raise Hang('stopped at %x' % eip)

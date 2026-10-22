@@ -305,7 +305,9 @@ pub fn load_file(
     let h = open(m, name)?;
     if (h as i32) < 0 {
         sprintf_at(m, DISK_C, 0x2D, PATH, FMT_NO_OPEN, &[name])?;
-        hooks.error(m, PATH);
+        if m.fatal_box(|m| hooks.error(m, PATH)) {
+            return None;
+        }
     }
     let len = clib::filelength(m, h);
     m.w32(LOADED_LENGTH, len);
@@ -315,7 +317,9 @@ pub fn load_file(
     }
     if dest == 0 {
         sprintf_at(m, DISK_C, 0x38, PATH, FMT_NO_MEMORY, &[name])?;
-        hooks.error(m, PATH);
+        if m.fatal_box(|m| hooks.error(m, PATH)) {
+            return None;
+        }
     }
     if dest as u64 + len as u64 > MEM_TOP as u64 {
         return None;
@@ -323,7 +327,9 @@ pub fn load_file(
     cstring::memset_at(m, dest, 0, len, DISK_C, 0x3C, 4);
     if clib::read(m, h, dest, len) != len {
         sprintf_at(m, DISK_C, 0x41, PATH, FMT_NO_READ, &[name])?;
-        hooks.error(m, PATH);
+        if m.fatal_box(|m| hooks.error(m, PATH)) {
+            return None;
+        }
     }
     clib::close(m, h);
     Some(dest)

@@ -120,7 +120,9 @@ pub fn find(m: &mut Machine, hooks: &mut impl ArchiveHooks, h: u32, name: u32, n
     } else {
         sprintf_at(m, ARCHIVE_C, 0x6B, msg, FMT_ID, &[n, archive])?;
     }
-    hooks.error(m, msg);
+    if m.fatal_box(|m| hooks.error(m, msg)) {
+        return None;
+    }
     Some(0)
 }
 

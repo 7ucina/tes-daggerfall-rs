@@ -259,7 +259,9 @@ fn load_text_inner(m: &mut Machine, h: &mut impl FactionLoadHooks) -> Option<()>
     m.w8(PAIR_SLOT, 0);
     let fd = crate::disk::open(m, FACTION_TXT)?;
     if (fd as i32) < 1 {
-        h.error(m, READ_ERROR);
+        if m.fatal_box(|m| h.error(m, READ_ERROR)) {
+            return None;
+        }
     }
     let work = m.r32(WORK);
     let len = crate::clib::read(m, fd, work, 90000);
@@ -337,7 +339,9 @@ fn load_text_inner(m: &mut Machine, h: &mut impl FactionLoadHooks) -> Option<()>
                     None => {
                         crate::heap::mc_site(m, SOURCE, 0x419);
                         crate::printf::sprintf_args(m, MESSAGE, UNKNOWN_COMMAND, &[line])?;
-                        h.error(m, MESSAGE);
+                        if m.fatal_box(|m| h.error(m, MESSAGE)) {
+                            return None;
+                        }
                     }
                 }
             }
