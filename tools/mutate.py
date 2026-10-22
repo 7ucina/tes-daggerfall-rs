@@ -1,6 +1,7 @@
 """Mutation check: each OLD=>NEW edit to FILE (applied alone) must make
 `cargo test --release --test TEST` fail, or the vectors don't reach it.
-Usage: mutate.py FILE TEST 'old=>new' ...   (old must occur exactly once)"""
+Usage: mutate.py FILE TEST 'old=>new' ...   (old must occur exactly once;
+use 'old@@new' when the code holds '=>')"""
 import subprocess
 import sys
 
@@ -9,7 +10,8 @@ orig = open(path).read()
 weak = 0
 try:
     for m in muts:
-        old, new = m.split('=>')
+        # '@@' separates when the code itself holds '=>' (match arms)
+        old, new = m.split('@@') if '@@' in m else m.split('=>')
         if orig.count(old) != 1:
             print('?? %r occurs %d times' % (old, orig.count(old)))
             weak += 1

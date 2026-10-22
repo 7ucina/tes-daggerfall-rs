@@ -38,6 +38,9 @@ impl TextHooks for Rec {
         self.0.push(format!("{name:x},{kind:x},{other:x}"));
         QSTR
     }
+    fn building_npc(&mut self, _: &mut Machine, _: u32) -> u32 {
+        unreachable!("building names are not in these templates")
+    }
 }
 
 /// Replays the generator's writes, in its order.
