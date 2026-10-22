@@ -10,6 +10,7 @@ use daggerfall::monster::MonsterHooks;
 use daggerfall::object::{create_child, init};
 use daggerfall::qcom::QcomHooks;
 use daggerfall::qinit::{self, QinitHooks};
+use daggerfall::quest;
 use daggerfall::random::SEED;
 mod common;
 use common::hex;
@@ -224,6 +225,7 @@ fn matches_original() {
         }
         for i in 0..4u64 {
             put(&mut m, QITEMS + 0x20 * i as u32, &common::fill(n * 3 + 2 + i * 1_000_003, 0x13));
+            m.w32(QITEMS + 0x20 * i as u32 + 0xB, 0);
         }
         let text = toks.iter().find_map(|t| t.strip_prefix("text:")).unwrap();
         put(&mut m, TEXT, &unhex(text));
@@ -313,8 +315,61 @@ fn matches_original() {
         ]
         .join(" ");
         assert_eq!(format!("{ds} {:x}", m.r32(SEED)), p[6], "case {n}");
+        if p[7] != "-" {
+            swizzle(&mut m, qa, qsize, p[7], n);
+        }
         cases += 1;
     }
-    assert_eq!(cases + hangs, 626);
+    assert_eq!(cases + hangs, 664);
     assert!(hangs < 62, "{hangs} hangs");
+}
+
+/// The save's quest data swizzle (2BC80 to ids, 2BCCF back) on the quest
+/// just set up, alone under the quests' parent (as harness/gen_qinit.py's
+/// `swizzle`): 'id' flips bits of the block's number first, 'del' deletes
+/// a child of the quest maps in between. A fault's state is not compared.
+fn swizzle(m: &mut Machine, qa: u32, qsize: u32, line: &str, n: impl std::fmt::Display) {
+    let t: Vec<&str> = line.split(' ').collect();
+    let (obj, root) = (qa - 0x47, m.r32(0x19_5A00));
+    m.w8(obj, 0xE);
+    m.w32(root + 0x3F, obj);
+    m.w32(obj + 0x37, 0);
+    if let Some(flip) = t[0].strip_prefix("id") {
+        m.w16(qa, m.r16(qa) ^ hex(flip) as u16);
+    }
+    let mut at = 1;
+    for save in [true, false] {
+        if !save && t[0] == "del" {
+            let j: i32 = t[at].parse().unwrap();
+            at += 1;
+            let mut kids = Vec::new();
+            let mut o = m.r32(m.r32(0x19_59A8) + 0x3F);
+            while o != 0 {
+                kids.push(o);
+                o = m.r32(o + 0x37);
+            }
+            if j >= 0 {
+                daggerfall::object::delete_tree(m, kids[j as usize]).unwrap();
+            }
+        }
+        let mut calls = Vec::new();
+        let res = quest::swizzle_all(m, &mut |_, msg| calls.push(format!("Err:{msg:x}")), root, save);
+        let got = match res {
+            Some(()) => "ok",
+            None if m.exit_code.take() == Some(10) => "exit",
+            None => "fault",
+        };
+        let calls = if calls.is_empty() { "-".to_string() } else { calls.join(",") };
+        let ds = if got == "fault" {
+            "- - -".to_string()
+        } else {
+            let arena = m.dpmi_top - 0x100_0000;
+            format!("{} {} {}", digest(m, qa, qsize), digest(m, 0x1A_9B14, 8), digest(m, 0x100_0000, arena))
+        };
+        assert_eq!(format!("{got} {calls} {ds}"), t[at..at + 5].join(" "), "case {n}, swizzle {save}");
+        at += 5;
+        if got != "ok" {
+            break;
+        }
+    }
 }

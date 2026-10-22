@@ -53,7 +53,7 @@ SIZES = [0x13, 0x10, 0x10, 0x14, 0x18, 0x10, 0x21, 0xE, 0x57]
 r = random.Random(int(sys.argv[3]) if len(sys.argv) > 3 else 1)
 count = int(sys.argv[4]) if len(sys.argv) > 4 else 600
 ARENA2 = os.path.join(sys.argv[2], 'ARENA2')
-REAL = sorted(f for f in os.listdir(ARENA2) if f.upper().endswith('.QBN'))[::12]
+REAL = sorted(f for f in os.listdir(ARENA2) if f.upper().endswith('.QBN'))[::4]
 EDGE = ['', 'n0c00y01.qbn', 'NOSUCH00.QBN', 'running', REAL[1].lower(), 'running']
 # the logbook (32 quest numbers at +47, entries at +87), the loader's
 # region source (+12 of [195A9C]), the current map's location table
@@ -256,7 +256,10 @@ def block(n):
                 w32(ref + 7, r.choice([-1, -2]))
             else:
                 kind = r.choice([0, 3, 4, 7, 7, 1, 6, 8, 0x55, -1])
-                w32(ref + 1, (kind << 8) | r.randrange(4))
+                # mostly a record that exists (past the section: its
+                # 'object' is whatever bytes are there)
+                have = counts.get(kind, 0)
+                w32(ref + 1, (kind << 8) | (r.randrange(have) if have and r.random() < 0.9 else r.randrange(4)))
                 if r.random() < 0.9:
                     w32(ref + 7, r.getrandbits(31))
     table = 0
@@ -272,6 +275,56 @@ def block(n):
         b[table + 0x1B * n_ent] = 0
     w32(0x38, table)
     return bytes(b)
+
+
+def swizzle(qa, qsize, res, seed):
+    """The save's quest data swizzle on a quest set up: the quests' parent
+    [195A00] made to hold only its object (kind 0Eh; for a synthetic
+    block, the bytes before QB), then 2BC80 (to ids) and 2BCCF (back);
+    'id' changes the block's number first (each check's error box),
+    'del' deletes a child of the quest maps (8DA91) in between."""
+    if res in ('exit', 'fault', 'hang') or int(res, 16) == 0:
+        return '-'
+    sr = random.Random(seed)  # its own draws: the cases after are unchanged
+    obj, root = qa - 0x47, e.u32(0x195a00)
+    e.w8(obj, 0xE)
+    e.w32(root + 0x3F, obj)
+    e.w32(obj + 0x37, 0)
+    mode = sr.choice(['ok', 'ok', 'ok', 'id', 'del', 'del'])
+    if mode == 'id':
+        flip = sr.choice([0x100, 1])
+        e.w16(qa, e.u16(qa) ^ flip)
+        mode = 'id%x' % flip
+    out = [mode]
+    kept = calls[:]
+    for addr in (0x2bc80, 0x2bccf):
+        calls.clear()
+        try:
+            e.call(addr, eax=root)
+            got = 'ok'
+        except emu.GameExit:
+            got = 'exit'
+        except (emu.Fault, emu.Hang) as x:
+            if os.environ.get('QINIT_DEBUG'):
+                sys.stderr.write('swizzle %x: %s\n' % (addr, x))
+            got = 'fault'
+        # a fault leaves the state mid-walk (the port's guard runs on): not compared
+        out += [got, ','.join(c.replace(' ', ':') for c in calls) or '-', '- - -' if got == 'fault' else
+                '%08x %08x %08x' % (fnv(e.read(qa, qsize)), fnv(e.read(0x1a9b14, 8)),
+                                    fnv(e.read(0x1000000, d.arena - 0x1000000)))]
+        if got != 'ok':
+            break
+        if addr == 0x2bc80 and mode == 'del':
+            kids, o = [], e.u32(e.u32(0x1959a8) + 0x3F)
+            while o:
+                kids.append(o)
+                o = e.u32(o + 0x37)
+            j = sr.randrange(len(kids)) if kids else -1
+            out.append('%d' % j)
+            if kids:
+                e.call(0x8da91, eax=kids[j])
+    calls[:] = kept
+    return ' '.join(out)
 
 
 for n in range(count + len(REAL) + len(EDGE)):
@@ -301,7 +354,8 @@ for n in range(count + len(REAL) + len(EDGE)):
         e.write(a, v.to_bytes(w, 'little'))
     for i in range(4):
         e.write(QITEMS + 0x20 * i, fill(n * 3 + 2 + i * 1000003, 0x13))
-    text = bytes(r.choice(b'0123456') for _ in range(64))
+        e.w32(QITEMS + 0x20 * i + 0xB, 0)  # no object (the swizzle follows it)
+    text = bytes(r.choice(b'012345') for _ in range(64))  # at most the 5 slots
     e.write(TEXT, text)
     e.write(BOOK, bytes(256 * 0x59))
     # the spellbook holds every spell id but in a few cases (where the
@@ -466,8 +520,9 @@ for n in range(count + len(REAL) + len(EDGE)):
         (0x1970c8, 0x20), (LOCS, 0x1800), (0x178a10, 4), (0x1a4a14, 4), (0x195b84, 4), (0x19671c, 4), (0x199764, 4),
         (LOG, 0x300), (0x1961f5, 13), (0x195d00, 4), (0x19976c, 4), (0x195f68, 2),
         (0x1000000, top - 0x1000000)))
-    print('%d %x | %s | %s | %s | %s %s | %s | %s %x' % (
+    swz = swizzle(qa, qsize if real is not None else QBSIZE, res, seed)
+    print('%d %x | %s | %s | %s | %s %s | %s | %s %x | %s' % (
         n, seed, ' '.join(mems + ['%x:%d:%x' % (a, w, v) for a, w, v in setup]) + ' book:%x text:' % nbook + text.hex() +
         ' tree:' + spec,
         '%s:%s' % (via, real) if real is not None else b.hex(), aseq, res, ' ; '.join(calls) or '-',
-        ' '.join('%x' % s for s in stales) or '-', ds, e.u32(emu.RAND_SEED)))
+        ' '.join('%x' % s for s in stales) or '-', ds, e.u32(emu.RAND_SEED), swz))
