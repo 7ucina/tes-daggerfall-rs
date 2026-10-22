@@ -1,4 +1,4 @@
-#!/bin/sh
+#!/bin/bash
 # Regenerate every vector file into a fresh directory (argument: where to
 # make it; default $TMPDIR) and compare with tests/vectors. Each generator's
 # command line is listed here; add new generators to GENS.
@@ -8,8 +8,10 @@ G=re/game
 P=.venv/bin/python
 OUT=$(mktemp -d "${1:-${TMPDIR:-/tmp}}/regen.XXXXXX") || exit 1
 GENS="image random monhit heap:$G:1:1500 boot:$G tohit enchant blow career progress fileio:$G:1:1500 printf:$G:1:3000 itemmakr cstring:$G:1:2000 spell:1:8000 lands:1:5000 calendar disease:$G:1:3000 archive:$G:1:300 disktables:$G bank itemgen:1:6000 faction:1:8000 object:$G:1:200"
-status=0
-for spec in $GENS; do
+# one generator per core at a time (JOBS, default: all cores)
+JOBS=${JOBS:-$(nproc)}
+run_one() {
+    spec=$1
     name=${spec%%:*}
     args=$(printf '%s' "$spec" | cut -s -d: -f2- | tr ':' ' ')
     start=$(date +%s)
@@ -20,7 +22,9 @@ for spec in $GENS; do
         echo "same $name (${took}s)"
     else
         echo "DIFF $name (${took}s): $OUT/$name.txt"
-        status=1
     fi
-done
-exit $status
+}
+export -f run_one
+export OUT P X
+printf '%s\n' $GENS | xargs -P "$JOBS" -I{} bash -c 'run_one "$@"' _ {} | tee "$OUT/summary"
+! grep -q '^DIFF' "$OUT/summary"
