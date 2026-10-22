@@ -1,0 +1,268 @@
+"""disease.c progression (tests/diseaseday.rs):
+
+- tick: the daily tick 65C38 on a record (plain memory; damage 2E914,
+  fatigue 7242F and the message 7CBA1 stubbed);
+- tree: the werebeast check 67270 and the resistance tally 679BB/67875
+  over a hand-built object tree (plain memory, links written here);
+- curse: becoming a werebeast 66D3C, the cures 67309/6691F and a curse
+  taking hold 676A4, on a booted object session (8D8CC); the player and
+  its children are made with the real 8DCE3; redraw 58E15 and becoming a
+  vampire 66352 stubbed. After a fault the session starts afresh.
+
+Every case's memory is rebuilt by the test from the line (fill seeds and
+the overrides written there)."""
+import os
+import random
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+import dos  # noqa: E402
+import emu  # noqa: E402
+from fill import fill, fnv  # noqa: E402
+
+REC, PB, VOBJ = 0x300000, 0x301000, 0x302000
+TREE = 0x310000
+CLS, SPB = 0x320000, 0x330000
+MC = (0x188a40, 0x90)
+r = random.Random(int(sys.argv[3]) if len(sys.argv) > 3 else 1)
+COUNT = int(sys.argv[4]) if len(sys.argv) > 4 else 1
+
+
+def stubs(e, calls):
+    e.record(0x2e914, 'D', calls, regs=('eax', 'edx'))
+    e.record(0x7242f, 'F', calls, regs=('eax',))
+    e.record(0x7cba1, 'M', calls, regs=('eax',))
+    e.record(0x58e15, 'R', calls, regs=())
+    e.record(0x66352, 'V', calls, regs=())
+
+
+def sp_edge(r):
+    return r.randrange(5, 25)
+
+
+def subtree(e, o):
+    """Pre-order kinds (and record bytes) under `o`: the tree's shape."""
+    out = []
+    c = e.u32(o + 0x3f)
+    while c:
+        out.append('%x.%x' % (e.u8(c), e.u8(c + 0x47)))
+        out.extend(subtree(e, c))
+        c = e.u32(c + 0x37)
+    return out
+
+
+# --- tick ---------------------------------------------------------------
+e = emu.Emu(sys.argv[1])
+calls = []
+stubs(e, calls)
+for n in range(3000 * COUNT):
+    rec = fill(n * 4, 0x30)
+    pb = fill(n * 4 + 1, 0x240)
+    vo = fill(n * 4 + 2, 0x100)
+    num = r.choice(list(range(0x80, 0x8c)) * 3 + [r.randrange(0x80), 0x8c, r.randrange(0x8c, 0x100)])
+    inc = r.choice([0, 0, 0, 1, 3])
+    days = r.choice([0, 0, 1, 5, 0xffff])
+    state = r.choice([0, 1, 2])
+    rec[0] = num
+    rec[0x17:0x19] = inc.to_bytes(2, 'little')
+    rec[0x1b:0x1d] = days.to_bytes(2, 'little')
+    rec[0x1d:0x1f] = state.to_bytes(2, 'little')
+    attrs = [r.choice([1, 2, 3, 5, 10, 50, 100, r.randrange(-3, 120) & 0xffff]) for _ in range(8)]
+    for i, a in enumerate(attrs):
+        pb[0x20 + 2 * i:0x22 + 2 * i] = a.to_bytes(2, 'little')
+    sp, spmax = r.choice([0, 3, 50, 200, r.randrange(0, 20)]), r.choice([0, 5, 60, 300, sp_edge(r)])
+    vo[0x47 + 0x8d:0x47 + 0x91] = sp.to_bytes(2, 'little') + spmax.to_bytes(2, 'little')
+    e.write(REC, rec)
+    e.write(PB, pb)
+    e.write(VOBJ, vo)
+    e.w32(0x195be0, PB)
+    e.w32(0x195aa8, VOBJ)
+    e.w8(0x196290, 0)
+    seed = r.getrandbits(32)
+    e.w32(emu.RAND_SEED, seed)
+    calls.clear()
+    res = e.call(0x65c38, eax=REC)
+    print('tick %d %x | %x %x %x %x | %s %x %x | %s | %x %08x %08x %08x %x' % (
+        n, seed, num, inc, days, state, ' '.join('%x' % a for a in attrs), sp, spmax,
+        ' ; '.join(calls) or '-', res, fnv(e.read(REC, 0x30)), fnv(e.read(PB, 0x240)),
+        fnv(e.read(VOBJ, 0x100)), e.u8(0x196290)) + ' %x' % e.u32(emu.RAND_SEED))
+
+# --- tree ---------------------------------------------------------------
+# objects TREE + 0x100*i (player = object 0); each line spells out the
+# tree: per object 'parent:kind:number' and an item's enchantment pairs.
+for n in range(1500 * COUNT):
+    count = r.randrange(1, 12)
+    objs = []
+    for i in range(count):
+        parent = -1 if i == 0 else r.choice([0, 0, 0] + list(range(1, i)))
+        kind = r.choice([2, 2, 0xb, 0xb, 0x1c, 9, r.randrange(256)]) if i else 1
+        number = r.choice([0x64, 0x65, 0x66, 0x80, r.randrange(256)])
+        pairs = []
+        if kind == 2:
+            for _ in range(r.choice([0, 1, 2, 4, 10])):
+                pairs.append((r.choice([0xe, 0x19, 0xe, 0x19, r.randrange(0x30)]),
+                              r.choice([5, 0, 1, 2, 3, 4, 5, r.randrange(0x10), 0xffff])))
+        objs.append((parent, kind, number, pairs))
+    for i, (parent, kind, number, pairs) in enumerate(objs):
+        o = TREE + 0x100 * i
+        b = fill(n * 16 + i, 0x100)
+        b[0] = kind
+        for k in (0x37, 0x3b, 0x3f, 0x43):
+            b[k:k + 4] = bytes(4)
+        b[0x47] = number
+        if kind == 2:
+            ps = pairs + ([(0xffff, 0xffff)] if len(pairs) < 10 else [])
+            for j, (t, a) in enumerate(ps):
+                b[0x8a + 4 * j:0x8e + 4 * j] = t.to_bytes(2, 'little') + a.to_bytes(2, 'little')
+        e.write(o, b)
+    last = {}
+    for i, (parent, kind, number, pairs) in enumerate(objs):
+        if parent < 0:
+            continue
+        o, po = TREE + 0x100 * i, TREE + 0x100 * parent
+        e.w32(o + 0x43, po)
+        if parent in last:
+            e.w32(last[parent] + 0x37, o)
+            e.w32(o + 0x3b, last[parent])
+        else:
+            e.w32(po + 0x3f, o)
+        last[parent] = o
+    pb = fill(n * 16 + 15, 0x240)
+    e.write(PB, pb)
+    e.w32(0x195aa0, TREE)
+    e.w32(0x195be0, PB)
+    element = r.choice([0, 1, 2, 3, 4, 5, r.randrange(256)])
+    were = e.call(0x67270)
+    res = e.call(0x679bb, eax=element)
+    spec = ' '.join('%d:%x:%x:%s' % (p, k, nb, ','.join('%x.%x' % pa for pa in ps) or '-')
+                    for p, k, nb, ps in objs)
+    print('tree %d %x | %s | %x %x %x' % (n, element, spec, were, res, e.u32(0x195b84)))
+
+# --- curse --------------------------------------------------------------
+# child kinds: 'd' disease (number), 'c' saved class (1Ch), 'b' the
+# spellbook item (kind 2, 1Bh/0) with spells 's' under it, 'a'/'z'
+# objects of kinds 0Ah/1Dh; the player is made first, the children in
+# order (a spell goes under the last book).
+SIZES = {'d': 0x2f, 'c': 0x4a, 'b': 0x80, 's': 0x59, 'a': 0x20, 'z': 0x20}
+
+
+def session():
+    s, d, _, _ = dos.boot(sys.argv[1], sys.argv[2], ['Z.CFG'])
+    s.call(0x8d8cc)
+    return s, d
+
+
+e, d = session()
+calls = []
+stubs(e, calls)
+for n in range(800 * COUNT):
+    world = e.u32(0x195ac4)
+    po = e.call(0x8dce3, eax=world, edx=0, ebx=0x300)
+    blk = po + 0x47
+    pb = fill(n * 8, 0x300)
+    level = r.choice([1, 2, 10])
+    state = r.choice([0, 0, 3, 7, 8, 8, 9])
+    due = r.choice([0, 0, 100, 5000])
+    pending = r.choice([0, 1, 2])
+    clock = r.choice([50, 200, 6000, due, due])
+    pb[0x81] = level
+    pb[0x43] = state
+    pb[0x1f3:0x1f7] = due.to_bytes(4, 'little')
+    pb[0x6c:0x6e] = pending.to_bytes(2, 'little')
+    vals = [r.choice([20, 50, 70, 90, 100]) for _ in range(8)]
+    maxes = [r.choice([v, 80, 100, 60, 61]) for v in vals]
+    for i in range(8):
+        pb[0x20 + 2 * i:0x22 + 2 * i] = vals[i].to_bytes(2, 'little')
+        pb[0x30 + 2 * i:0x32 + 2 * i] = maxes[i].to_bytes(2, 'little')
+    e.write(blk, pb)
+    e.w32(0x195aa0, po)
+    e.w32(0x195be0, blk)
+    e.w32(0x195aa8, po)
+    e.w32(0x195bec, CLS)
+    e.write(CLS, fill(n * 8 + 1, 0x60))
+    e.w32(0x195b04, SPB)
+    spb = fill(n * 8 + 2, 0x80 * 0x59)
+    k = r.randrange(0, 40)
+    spb[k * 0x59 + 0x2f] = 1
+    spb[k * 0x59 + 0x49] = 0x5c
+    e.write(SPB, spb)
+    e.w32(0x195bf4, clock)
+    e.write(MC[0], bytes(MC[1]))
+    kids = []
+    for _ in range(r.randrange(0, 6)):
+        c = r.choice('ddcbsaz')
+        if c == 'd':
+            kids.append('d%x' % r.choice([0x64, 0x65, 0x66, 0x80, 0x64]))
+        elif c == 's':
+            kids.append('s%x.%d.%d' % (r.choice([0x5c, 0x5c, 0x10]), r.randrange(0, 20), r.choice([0, 1])))
+        else:
+            kids.append(c)
+    if state == 8 and r.random() < 0.8:  # a vampire as the game makes one
+        kids += ['c', 'd64', 'b'] + ['s10.%d.1' % r.randrange(20)]
+    op = r.choice(['were', 'were', 'curew', 'curev', 'curev', 'hold', 'werecure'])
+    # the cures read the saved class and disease records into locals they
+    # never clear: without them the original uses stale stack (not
+    # reproducible), so the cases keep to trees the game builds
+    were = any(c in ('d65', 'd66') for c in kids)
+    if op in ('curew', 'werecure') and were and 'c' not in kids:
+        kids.append('c')
+    if op == 'curev' and state == 8:
+        if 'c' not in kids:
+            kids.append('c')
+        if 'd64' not in kids and ('b' in kids or not any(c[0] == 'd' for c in kids)):
+            kids.append('d64')
+    book = 0
+    for j, c in enumerate(kids):
+        size = SIZES[c[0]]
+        parent = book if c[0] == 's' and book else po
+        o = e.call(0x8dce3, eax=parent, edx=0, ebx=size)
+        e.write(o + 0x47, fill(n * 8 + 3 + j * 100, size))
+        if c[0] == 'd':
+            e.w8(o, 0xb)
+            e.w8(o + 0x47, int(c[1:], 16))
+        elif c == 'c':
+            e.w8(o, 0x1c)
+        elif c == 'b':
+            e.w8(o, 2)
+            e.w16(o + 0x67, 0x1b)
+            e.w16(o + 0x69, 0)
+            book = o
+        elif c[0] == 's':
+            sid, ln, mark = c[1:].split('.')
+            e.w8(o, 9)
+            e.w8(o + 0x90, int(sid, 16))
+            e.w8(o + 0x76 + int(ln), 0)
+            e.w8(o + 0x77 + int(ln), 0x24 if mark == '1' else 0x41)
+        elif c == 'a':
+            e.w8(o, 0xa)
+        else:
+            e.w8(o, 0x1d)
+    arg = r.choice([0, 1])
+    seed = r.getrandbits(32)
+    e.w32(emu.RAND_SEED, seed)
+    calls.clear()
+    head = 'curse %d %x %s %x | %x %x %x %x %x %x %x | %s | %s' % (
+        n, seed, op, arg, level, state, due, pending, clock, k, world,
+        ' '.join('%x' % v for v in vals + maxes), ' '.join(kids) or '-')
+    try:
+        if op in ('were', 'werecure'):
+            e.call(0x66d3c, eax=arg)
+        if op in ('curew', 'werecure'):
+            e.call(0x67309)
+        if op == 'curev':
+            e.call(0x6691f)
+        if op == 'hold':
+            e.call(0x676a4)
+    except (emu.Fault, emu.Hang):
+        print(head + ' | fault')
+        e, d = session()
+        stubs(e, calls)
+        continue
+    shape = ' '.join(subtree(e, po)) or '-'
+    block = fnv(e.read(blk, 0x300))
+    e.call(0x8da91, eax=po)
+    top = d.arena
+    print(head + ' | %s | %s | %08x %08x %08x %08x %x %x' % (
+        ' ; '.join(calls) or '-', shape, block, fnv(e.read(CLS, 0x60)), fnv(e.read(*MC)),
+        fnv(e.read(0x1000000, top - 0x1000000)), top, e.u8(0x1940d8)))
