@@ -209,7 +209,8 @@ pub fn clashes(m: &mut Machine, kind: i32, param: i32) -> bool {
     let mut hit = false;
     for i in 0..10 {
         let (t, p) = pair(m, PAIRS + 4 * i);
-        if (t == kind && p != 5 && param == 5) || (t == kind && p == 5) || (t == other && p == param) {
+        // same kind where either side is 5, or the opposite kind with this parameter
+        if (t == kind && (p == 5 || param == 5)) || (t == other && p == param) {
             hit = true;
             break;
         }
