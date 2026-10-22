@@ -27,6 +27,7 @@ pub mod inventory;
 pub mod item;
 pub mod itemgen;
 pub mod machine;
+pub mod map;
 pub mod magicitem;
 pub mod money;
 pub mod names;

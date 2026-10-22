@@ -365,3 +365,15 @@ pub fn write(m: &mut Machine, h: u32, buf: u32, n: u32) -> u32 {
     }
     n
 }
+
+/// A1235 filelength(h): the size by seeking to the end and back; -1 when
+/// the first seek fails.
+pub fn filelength(m: &mut Machine, h: u32) -> u32 {
+    let here = lseek(m, h, 0, 1);
+    if here == FAIL {
+        return FAIL;
+    }
+    let end = lseek(m, h, 0, 2);
+    lseek(m, h, here, 0);
+    end
+}

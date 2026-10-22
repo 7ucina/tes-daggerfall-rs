@@ -284,3 +284,47 @@ pub fn build_tables(m: &mut Machine) -> Option<()> {
     }
     Some(())
 }
+
+/// XnGine's copy of the last loaded file's length.
+pub const LOADED_LENGTH: u32 = 0x0C_0BA8;
+const FMT_NO_OPEN: u32 = 0x17_5D07;
+const FMT_NO_MEMORY: u32 = 0x17_5D22;
+const FMT_NO_READ: u32 = 0x17_5D44;
+
+/// 6CB53: load the whole data file named at `name` into `dest` (0: onto
+/// the heap); returns the buffer. Each failure (no file, no memory, short
+/// read) goes to the fatal error box 50069 and carries on, as the original
+/// does when the box returns. None where the original then faults (the
+/// zeroing of a file length of -1 or past the address space).
+pub fn load_file(
+    m: &mut Machine,
+    hooks: &mut impl crate::archive::ArchiveHooks,
+    name: u32,
+    dest: u32,
+) -> Option<u32> {
+    let h = open(m, name)?;
+    if (h as i32) < 0 {
+        sprintf_at(m, DISK_C, 0x2D, PATH, FMT_NO_OPEN, &[name])?;
+        hooks.error(m, PATH);
+    }
+    let len = clib::filelength(m, h);
+    m.w32(LOADED_LENGTH, len);
+    let mut dest = dest;
+    if dest == 0 {
+        dest = crate::heap::alloc(m, len, DISK_C, 0x34);
+    }
+    if dest == 0 {
+        sprintf_at(m, DISK_C, 0x38, PATH, FMT_NO_MEMORY, &[name])?;
+        hooks.error(m, PATH);
+    }
+    if dest as u64 + len as u64 > MEM_TOP as u64 {
+        return None;
+    }
+    cstring::memset_at(m, dest, 0, len, DISK_C, 0x3C, 4);
+    if clib::read(m, h, dest, len) != len {
+        sprintf_at(m, DISK_C, 0x41, PATH, FMT_NO_READ, &[name])?;
+        hooks.error(m, PATH);
+    }
+    clib::close(m, h);
+    Some(dest)
+}
