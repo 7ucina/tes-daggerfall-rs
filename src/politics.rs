@@ -117,7 +117,7 @@ pub fn reputations_fade(m: &mut Machine) {
     while i < n {
         let at = m.r32(TREE).wrapping_add((i as u32).wrapping_mul(0x5C)).wrapping_add(0x1D);
         let v = m.r16(at) as i16;
-        if v > 100 || v < -100 {
+        if !(-100..=100).contains(&v) {
             m.w16(at, 100);
         }
         let v = m.r16(at) as i16;
