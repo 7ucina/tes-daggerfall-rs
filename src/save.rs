@@ -369,3 +369,160 @@ pub fn relink(m: &mut Machine, mut f: u32) {
         f = m.r32(f + 0x50);
     }
 }
+
+// --- reading SAVETREE.DAT back (7A983's tree section).
+
+/// The tree loader's callees outside loadsave.c.
+pub trait TreeLoadHooks: crate::factiontxt::FactionLoadHooks {
+    /// 20057: settle the position read from the file (x, z).
+    fn place_player(&mut self, m: &mut Machine, x: u32, z: u32);
+    /// 876AD: load the area the save was made in (region, outdoors byte,
+    /// location word).
+    fn load_area(&mut self, m: &mut Machine, region: u32, outdoors: u32, location: u32);
+    /// C2FF5 (XnGine): set the camera from C23C4.. (when there is no area).
+    fn reset_camera(&mut self, m: &mut Machine);
+    /// 64467 (links.c): read the links from the open file.
+    fn load_links(&mut self, m: &mut Machine, fd: u32);
+}
+
+/// 7A983's frame locals, given addresses in the port's scratch.
+const POSITION: u32 = 0x3E_E100; // 0Ch bytes (ebp-40h)
+const LOCATION: u32 = 0x3E_E110; // word (ebp-18h)
+const AREA_BYTES: u32 = 0x3E_E114; // dword (ebp-30h)
+const OBJ_SIZE: u32 = 0x3E_E118; // 79A28's size (its ebp-1Ch)
+const NO_PARENT: u32 = 0x17_68A8;
+/// The player-area object and the objects 7A02A registers by kind.
+const AREA_OBJECT: u32 = 0x19_5AA4;
+
+/// 79A28: one object of the file into `buf`: its size, then that many
+/// bytes. Returns the size (0 at a tree's end). None when the size cannot
+/// be read (the original then uses its stale stack word).
+pub fn read_object(m: &mut Machine, buf: u32) -> Option<u32> {
+    if crate::clib::read(m, m.r32(HANDLE), OBJ_SIZE, 4) != 4 {
+        return None;
+    }
+    let size = m.r32(OBJ_SIZE);
+    crate::clib::read(m, m.r32(HANDLE), buf, size);
+    Some(size)
+}
+
+/// 79D0D: put the object read into `buf` (`size` bytes, links cleared)
+/// into the tree under `root`: under the object with its saved parent id
+/// (+27h; none: the error box, and 0). An object already there with its
+/// id, kind and parent takes the read header (to +37h) and block (its own
+/// pool size); otherwise - and for a kind-22h object whose +1Bh low bits
+/// differ - a new child is made from it. +27h is cleared either way.
+pub fn place_object(m: &mut Machine, h: &mut impl TreeLoadHooks, root: u32, buf: u32, size: u32) -> Option<u32> {
+    let parent = crate::object::find_by_id(m, root, m.r32(buf + 0x27));
+    if parent == 0 {
+        h.error(m, NO_PARENT);
+        return Some(0);
+    }
+    let old = crate::object::find_by_id(m, root, m.r32(buf + 0x1F));
+    let same = old != 0
+        && m.r8(old) == m.r8(buf)
+        && m.r32(m.r32(old + 0x43) + 0x1F) == m.r32(buf + 0x27);
+    let o = if same && !(m.r8(old) == 0x22 && m.r16(old + 0x1B) & 0x7F != m.r16(buf + 0x1B) & 0x7F) {
+        crate::cstring::memcpy_at(m, old, buf, 0x37, SOURCE, 0xD9, 4);
+        let n = crate::object::pool_size(m, old).wrapping_sub(0x47);
+        crate::cstring::memcpy_at(m, old + 0x47, buf + 0x47, n, SOURCE, 0xDA, 4);
+        old
+    } else {
+        crate::object::create_child(m, parent, buf, size.wrapping_sub(0x47))?
+    };
+    m.w32(o + 0x27, 0);
+    Some(o)
+}
+
+/// 7A02A: note the objects the game keeps globals for, by kind.
+pub fn register(m: &mut Machine, o: u32) {
+    match m.r8(o) {
+        3 => {
+            m.w32(0x19_5AA0, o);
+            m.w32(0x19_5BE0, o + 0x47);
+            m.w32(0x19_5BEC, o + 0x47 + 0x230);
+        }
+        4 => m.w32(AREA_OBJECT, o),
+        5 => m.w32(0x19_5A98, o),
+        0x10 => m.w32(0x19_5A00, o),
+        0x17 => {
+            m.w32(0x19_59B4, o);
+            m.w32(0x19_5BF8, o + 0x47);
+        }
+        0x18 => m.w32(0x19_59B0, o),
+        0x19 => m.w32(0x19_5A04, o),
+        0x27 => m.w32(QUEST_ROOT, o),
+        0x34 => {
+            let slot = 0x19_59D8 + 4 * m.r16(o + 0x1B) as u32;
+            let cur = m.r32(slot);
+            if cur == 0 || m.r32(cur + 0x3F) == 0 {
+                m.w32(slot, o);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// 79BE4: read objects into the copy buffer [195C44] until a size of 0,
+/// each placed under `root` and registered.
+pub fn read_tree(m: &mut Machine, h: &mut impl TreeLoadHooks, root: u32) -> Option<()> {
+    let buf = m.r32(COPY);
+    let mut size = read_object(m, buf)?;
+    while size != 0 {
+        for at in [0x3B, 0x37, 0x43, 0x3F] {
+            m.w32(buf + at, 0);
+        }
+        let o = place_object(m, h, root, buf, size)?;
+        register(m, o);
+        size = read_object(m, buf)?;
+    }
+    Some(())
+}
+
+/// 7A983's SAVETREE.DAT section (7AB25..7ACC1), for the save directory
+/// string at `dir`: the region byte noted and set to FFh; the file's
+/// version, position (0Ch), location word and outdoors byte; the area
+/// loaded (or, for location FFFFh, the camera set from the position and
+/// two 10h-byte tables cleared); the old area object deleted; the area
+/// record array read over [195BDC]'s (its length from the file); both
+/// trees; the links. None where the original faults.
+pub fn load_trees(m: &mut Machine, h: &mut impl TreeLoadHooks, dir: u32) -> Option<()> {
+    m.guard(|m| load_trees_inner(m, h, dir))?
+}
+
+fn load_trees_inner(m: &mut Machine, h: &mut impl TreeLoadHooks, dir: u32) -> Option<()> {
+    let region = m.r8(0x19_6268) as u32;
+    m.w8(0x19_6268, 0xFF);
+    mc_site(m, SOURCE, 0x2A5);
+    sprintf_args(m, PATH, JOIN, &[dir, SAVETREE_DAT])?;
+    let fd = open(m, PATH, 0x200, 0);
+    m.w32(HANDLE, fd);
+    let read = |m: &mut Machine, at: u32, n: u32| crate::clib::read(m, m.r32(HANDLE), at, n);
+    read(m, VERSION, 4);
+    read(m, POSITION, 0xC);
+    read(m, LOCATION, 2);
+    read(m, 0x17_89FA, 1);
+    h.place_player(m, m.r32(POSITION), m.r32(POSITION + 8));
+    let location = m.r16(LOCATION) as u32;
+    if location != 0xFFFF {
+        h.load_area(m, region, m.r8(0x17_89FA) as u32, location);
+    } else {
+        for i in 0..3 {
+            m.w32(0xC_23C4 + 4 * i, m.r32(POSITION + 4 * i));
+        }
+        h.reset_camera(m);
+        crate::cstring::memset_at(m, 0x1A_94B0, 0, 0x10, SOURCE, 0x2B8, 0x10);
+        crate::cstring::memset_at(m, 0x1A_94A0, 0, 0x10, SOURCE, 0x2B9, 0x10);
+    }
+    crate::object::delete_one(m, m.r32(AREA_OBJECT))?;
+    let rec = m.r32(0x19_5BDC);
+    m.w32(AREA_BYTES, (m.r16(rec + 0x29) as u32).wrapping_mul(0x1A));
+    read(m, AREA_BYTES, 4);
+    let at = m.r32(rec + 0x2B);
+    read(m, at, m.r32(AREA_BYTES));
+    read_tree(m, h, m.r32(WORLD_ROOT))?;
+    read_tree(m, h, m.r32(QUEST_ROOT))?;
+    h.load_links(m, m.r32(HANDLE));
+    close(m, m.r32(HANDLE));
+    Some(())
+}

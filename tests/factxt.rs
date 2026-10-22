@@ -43,7 +43,7 @@ fn matches_original() {
     let arena = m.mem[0x100_0000..top as usize].to_vec();
     let root = img.path.as_deref().and_then(root_for);
     let (mut cases, mut real, mut saved) = (0, 0, 0);
-    for line in include_str!("vectors/factxt.txt").lines() {
+    for line in common::vectors("factxt.txt").lines() {
         let p: Vec<&str> = line.split(" | ").collect();
         let a: Vec<&str> = p[0].split(' ').collect();
         m.mem[0x1_0000..0x1B_6000].copy_from_slice(&image);
