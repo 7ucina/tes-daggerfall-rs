@@ -20,6 +20,7 @@
 //! through `QcomHooks::call`, by address, with the registers they read.
 //! The routines other modules have ported run for real: faction lookup
 //! 192EE and reputation event 1B470 (with the membership lookup 70308),
+//! the region events 13E17/13F06 (talk.rs),
 //! catching disease 65937, curing diseases 8AF3E, the vampire and
 //! werebeast cures 6691F/67309, and the quest-object helpers 3077F/30854
 //! ported here. Their own unported callees reach `call` by address too
@@ -37,6 +38,7 @@ use crate::object::{create_child, delete_tree};
 use crate::printf::sprintf_args;
 use crate::quest::{CURRENT, record, section};
 use crate::random::range;
+use crate::talk::{end_event, start_event};
 
 /// Task states kept outside their records, by index.
 pub const TASKS: u32 = 0x19_52EC;
@@ -578,13 +580,14 @@ pub fn run(m: &mut Machine, h: &mut impl QcomHooks, q: u32) -> Option<()> {
             0x2A => {
                 if go(m) && range(m, 1, 100)? < d(m, 0x1C) as i32 {
                     let reg = m.r8(REGION) as u32;
-                    if d(m, 0x3A) == 0x8000 {
-                        h.call(m, 0x1_3E17, &[reg, d(m, 0x2B)]);
-                    } else if d(m, 0x2B) == d(m, 0x3A) {
-                        h.call(m, 0x1_3F06, &[reg, d(m, 0x2B)]);
+                    let (first, second) = (d(m, 0x2B), d(m, 0x3A));
+                    if second == 0x8000 {
+                        start_event(m, reg, first)?;
+                    } else if first == second {
+                        end_event(m, reg, first);
                     } else {
-                        h.call(m, 0x1_3F06, &[reg, d(m, 0x2B)]);
-                        h.call(m, 0x1_3E17, &[reg, d(m, 0x3A)]);
+                        end_event(m, reg, first);
+                        start_event(m, reg, second)?;
                     }
                     mark(m, h, q, a);
                 }
