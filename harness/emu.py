@@ -42,6 +42,54 @@ def descriptor(base, limit, code):
                        0xC0 | ((lim >> 16) & 0xF), (base >> 24) & 0xFF)
 
 
+class Division:
+    """A div/idiv instruction: its raw bytes and how to read its divisor."""
+
+    def __init__(self, ins):
+        from capstone import x86
+        self.raw = bytes(ins.bytes)
+        self.signed = ins.mnemonic == 'idiv'
+        op = ins.operands[0]
+        self.width = op.size
+        self.reg = self.base = self.index = None
+        self.scale, self.disp = 1, 0
+        regs = {x86.X86_REG_EAX: UC_X86_REG_EAX, x86.X86_REG_EBX: UC_X86_REG_EBX,
+                x86.X86_REG_ECX: UC_X86_REG_ECX, x86.X86_REG_EDX: UC_X86_REG_EDX,
+                x86.X86_REG_ESI: UC_X86_REG_ESI, x86.X86_REG_EDI: UC_X86_REG_EDI,
+                x86.X86_REG_EBP: UC_X86_REG_EBP, x86.X86_REG_ESP: UC_X86_REG_ESP}
+        if op.type == x86.X86_OP_REG:
+            from unicorn import x86_const
+            self.reg = getattr(x86_const, 'UC_X86_REG_' + ins.reg_name(op.reg).upper())
+        else:
+            self.base = regs.get(op.mem.base) if op.mem.base else None
+            self.index = regs.get(op.mem.index) if op.mem.index else None
+            self.scale, self.disp = op.mem.scale, op.mem.disp
+
+
+_SITES = {}
+
+
+def division_sites(image):
+    """Every div/idiv in the functions Ghidra found (re/decomp/functions.tsv),
+    computed once per process."""
+    if not _SITES:
+        import capstone
+        md = capstone.Cs(capstone.CS_ARCH_X86, capstone.CS_MODE_32)
+        md.detail = True
+        path = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 're', 'decomp', 'functions.tsv')
+        for line in open(path):
+            a, n, _ = line.split('\t')
+            f, n = int(a, 16), int(n)
+            o = [o for o in image.objs if o.base <= f < o.base + len(o.data)]
+            if not o:
+                continue
+            o = o[0]
+            for ins in md.disasm(bytes(o.data[f - o.base:f - o.base + n]), f):
+                if ins.mnemonic in ('div', 'idiv'):
+                    _SITES[ins.address] = Division(ins)
+    return list(_SITES)
+
+
 RAND = 0x9dc25
 SRAND = 0x9dc49
 RAND_SEED = 0x1889f0
@@ -81,6 +129,78 @@ class Emu:
         self.uc.hook_add(UC_HOOK_CODE, self._code, begin=RET_MAGIC, end=RET_MAGIC)
         self.uc.hook_add(UC_HOOK_MEM_INVALID, self._invalid)
         self.fault = None
+        self._divide_errors = 0
+        division_sites(self.le)
+        import divhook
+        if not divhook.install(self, _SITES):  # no C compiler: slow per-site hooks
+            for a in _SITES:
+                self.uc.hook_add(UC_HOOK_CODE, self._division, begin=a, end=a)
+
+    @property
+    def divide_errors(self):
+        """Divisions the divide-error handler has stepped over."""
+        native = getattr(self, '_divhook', None)
+        return native[0].count if native else self._divide_errors
+
+    def _division(self, uc, addr, size, _):
+        """The game's divide-error handler (XnGine 149FC8, installed by
+        149F4C during main's init), applied before a div/idiv that would
+        raise #DE (zero divisor, or a quotient too big): it skips the
+        instruction by the byte after its opcode, as the handler decodes
+        it - 6 bytes for 35h, 3Dh and B0h..BFh but B4h/BCh, 3 bytes for
+        70h..7Fh but 74h/7Ch, else 2 (so SIB forms and prefixed divisions
+        resume mid-instruction, as in the game) - with EAX = EDX = 0.
+        (Unicorn cannot take the exception itself: its interrupt hook sees
+        the next EIP, and a second #DE becomes a double fault, then a
+        triple fault that stops the emulator.)"""
+        site = _SITES[addr]
+        if not self._would_fault(site):
+            return
+        modrm = site.raw[1]
+        if modrm in (0x35, 0x3D) or (0xB0 <= modrm <= 0xBF and modrm not in (0xB4, 0xBC)):
+            skip = 6
+        elif 0x70 <= modrm <= 0x7F and modrm not in (0x74, 0x7C):
+            skip = 3
+        else:
+            skip = 2
+        uc.reg_write(UC_X86_REG_EAX, 0)
+        uc.reg_write(UC_X86_REG_EDX, 0)
+        uc.reg_write(UC_X86_REG_EIP, addr + skip)
+        self._divide_errors += 1
+
+    def _operand(self, site):
+        if site.reg is not None:
+            v = self.uc.reg_read(site.reg)
+        else:
+            a = site.disp
+            if site.base is not None:
+                a += self.uc.reg_read(site.base)
+            if site.index is not None:
+                a += self.uc.reg_read(site.index) * site.scale
+            v = int.from_bytes(self.read(a & 0xFFFFFFFF, site.width), 'little')
+        return v & ((1 << (8 * site.width)) - 1)
+
+    def _would_fault(self, site):
+        d = self._operand(site)
+        if d == 0:
+            return True
+        w = site.width
+        eax, edx = self.reg('eax'), self.reg('edx')
+        if w == 4:
+            n = (edx << 32) | eax
+        elif w == 2:
+            n = ((edx & 0xFFFF) << 16) | (eax & 0xFFFF)
+        else:
+            n = eax & 0xFFFF
+        bits = 8 * w
+        if site.signed:
+            if n >> (2 * bits - 1):
+                n -= 1 << (2 * bits)
+            if d >> (bits - 1):
+                d -= 1 << bits
+            q = abs(n) // abs(d) * (1 if (n < 0) == (d < 0) else -1)
+            return not -(1 << (bits - 1)) <= q < (1 << (bits - 1))
+        return n // d >= (1 << bits)
 
     # memory
     def read(self, a, n):
