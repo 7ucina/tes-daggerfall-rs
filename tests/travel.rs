@@ -3,7 +3,6 @@ use daggerfall::machine::Machine;
 use daggerfall::travel::*;
 mod common;
 use common::{fill, hex};
-use std::collections::VecDeque;
 
 const PLY: u32 = 0x30_0000;
 const CLS: u32 = 0x30_1000;
@@ -13,7 +12,6 @@ const LOCS: u32 = 0x30_4000;
 const NAMES: u32 = 0x30_5000;
 const QUERY: u32 = 0x30_6000;
 const SCREEN: u32 = 0x31_0000;
-const ITEM: u32 = 0x32_0000;
 const DG: (usize, usize) = (0x17_0000, 0x4_6000);
 const ARENA: (usize, usize) = (0x100_0000, 0x2_0000);
 const WATCH: [(u32, usize); 7] = [
@@ -29,8 +27,6 @@ const WATCH: [(u32, usize); 7] = [
 struct Rec {
     calls: Vec<String>,
     terrain: u32,
-    item: VecDeque<u32>,
-    member: VecDeque<u32>,
 }
 
 impl TravelHooks for Rec {
@@ -44,16 +40,6 @@ impl TravelHooks for Rec {
     fn pass_time(&mut self, _: &mut Machine, minutes: u32) {
         self.calls.push(format!("T {minutes:x}"));
     }
-    fn find_item(&mut self, _: &mut Machine, kind: u32) -> u32 {
-        let v = self.item.pop_front().unwrap_or(0);
-        self.calls.push(format!("I {kind:x} {v:x}"));
-        v
-    }
-    fn membership(&mut self, _: &mut Machine, kind: u32) -> u32 {
-        let v = self.member.pop_front().unwrap_or(0);
-        self.calls.push(format!("M {kind:x} {v:x}"));
-        v
-    }
 }
 
 fn put(m: &mut Machine, at: u32, b: &[u8]) {
@@ -64,7 +50,8 @@ fn unhex(s: &str) -> Vec<u8> {
     (0..s.len()).step_by(2).map(|i| u8::from_str_radix(&s[i..i + 2], 16).unwrap()).collect()
 }
 
-/// gen_travel.inventory from its spec "kind:group:sub:nest,...".
+/// gen_travel.inventory from its spec
+/// "kind:group:sub:nest:guild:faction:first-byte,...".
 fn inventory(m: &mut Machine, n: u64, spec: &str) {
     put(m, OBJS, &[0; 0x1000]);
     m.w32(PLAYER_OBJECT, OBJS);
@@ -80,6 +67,9 @@ fn inventory(m: &mut Machine, n: u64, spec: &str) {
                 m.w8(o, f[0] as u8);
                 m.w32(o + 0x37, 0);
                 m.w32(o + 0x3F, 0);
+                m.w8(o + 0x47, f[6] as u8);
+                m.w8(o + 0x49, f[4] as u8);
+                m.w16(o + 0x4A, f[5] as u16);
                 m.w16(o + 0x47 + 0x20, f[1] as u16);
                 m.w16(o + 0x47 + 0x22, f[2] as u16);
                 (o, f[3] == 1)
@@ -141,7 +131,7 @@ fn matches_original() {
         put(&mut m, CLS, &fill(n * 16 + 1, 0x40));
         m.w32(PLAYER, PLY);
         m.w32(CLASS, CLS);
-        inventory(&mut m, n, o[15]);
+        inventory(&mut m, n, o[11]);
         m.w16(OPTIONS, v(0) as u16);
         m.w32(PLY + 0x78, v(1));
         m.w8(AT_SEA, v(2) as u8);
@@ -155,12 +145,9 @@ fn matches_original() {
         m.w32(0x1A_A698, v(10));
         m.w32(0x14_3550, SCREEN);
         put(&mut m, SCREEN, &fill(n * 16 + 2, 0xFA00));
-        m.w8(ITEM, v(11) as u8);
         let mut h = Rec {
             calls: Vec::new(),
             terrain: 0,
-            item: VecDeque::from([v(12)]),
-            member: VecDeque::from([v(13), v(14)]),
         };
         let res = match a[0] {
             "cost" => pixel_cost(&mut m, &mut h, hex(a[2]), hex(a[3])),
@@ -172,7 +159,7 @@ fn matches_original() {
                 let c: Vec<u32> = a[2..7].iter().map(|s| hex(s)).collect();
                 travel_time(&mut m, &mut h, c[0], c[1], c[2], c[3], c[4])
             }
-            "fare" => journey_fare(&mut m, &mut h),
+            "fare" => journey_fare(&mut m),
             "plan" => {
                 locations(&mut m, n, a[5]);
                 m.w32(SELECTED, hex(a[2]));

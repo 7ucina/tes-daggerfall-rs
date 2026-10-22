@@ -4,8 +4,10 @@ transport 9D39E (via the real 8E3F7 walk and 9D304), journey time 9CEC4
 heap), the fare 9D61E, planning 9CC3F, finding a location by name 9CACB.
 
 Hooks: terrain 20057 answers terrain(x, z) below (the test computes the
-same; calls are counted, not logged); 2001F, 4AB2F, 702A0, 70308, 7F2A8
-are recorded with scripted answers. DGROUP and the arena are restored
+same; calls are counted, not logged); 2001F and 4AB2F are recorded. The
+membership walks 702A0 and 70308 run for real over the inventory tree,
+which holds memberships (kind 0Ah: guild byte +49h, faction word +4Ah)
+besides items; 7F2A8 can afford runs for real. DGROUP and the arena are restored
 from a snapshot before every case.
 
 Line: kind case seed | overrides | result | calls | digests"""
@@ -18,8 +20,8 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import dos  # noqa: E402
 from fill import fill, fnv  # noqa: E402
 
-PLY, CLS, OBJS, POS, LOCS, NAMES, QUERY, SCREEN, ITEM = (
-    0x300000, 0x301000, 0x302000, 0x303000, 0x304000, 0x305000, 0x306000, 0x310000, 0x320000)
+PLY, CLS, OBJS, POS, LOCS, NAMES, QUERY, SCREEN = (
+    0x300000, 0x301000, 0x302000, 0x303000, 0x304000, 0x305000, 0x306000, 0x310000)
 DG = (0x170000, 0x46000)
 ARENA = (0x1000000, 0x20000)
 WATCH = [(PLY, 0x300), (CLS, 0x40), (0x190ce0, 0x90), (0x1aa660, 0x50), (0x178a0e, 2), (0x188a40, 0x90)]
@@ -44,25 +46,30 @@ def term(m):
 e.stub(0x20057, term)
 e.record(0x2001f, 'H', calls, regs=())
 e.record(0x4ab2f, 'T', calls, regs=('eax',))
-for addr, tag in ((0x702a0, 'I'), (0x70308, 'M')):  # 7F2A8 can afford runs for real
-    e.record(addr, tag, calls, regs=('eax',), ret=lambda t=tag: answers[t].pop(0) if answers[t] else 0)
 
 
 def inventory(n):
     """A tree of up to 6 objects under the player object at OBJS (kind 2
-    items of groups 17h/other); child/sibling links at +3F/+37."""
+    items of groups 17h/other, memberships 0Ah); child/sibling links at
+    +3F/+37; spec kind:group:sub:nest:guild:faction:first-byte."""
     e.write(OBJS, bytes(0x1000))
     e.w32(0x195aa0, OBJS)
     items, spec = [], []
     for k in range(r.randrange(0, 7)):
         o = OBJS + 0x100 * (k + 1)
         e.write(o, fill(n * 16 + 8 + k, 0x80))
-        kb, g, w = r.choice([2, 2, 2, 1, 3]), r.choice([0x17, 0x17, 2, 0x1b]), r.choice([0, 1, 2])
+        kb, g, w = r.choice([2, 2, 2, 1, 3, 0xA, 0xA]), r.choice([0x17, 0x17, 2, 0x1b]), r.choice([0, 1, 2])
         nest = 1 if k and r.random() < 0.3 else 0
-        spec.append('%x:%x:%x:%d' % (kb, g, w, nest))
+        gb = r.choice([0x40, 0x40, 0x41, 0, 0x91, r.randrange(256)])
+        fw = r.choice([0, 0, 1, r.randrange(0x10000)])
+        b0 = r.choice([0, 10, 50, 95, 100, 200])
+        spec.append('%x:%x:%x:%d:%x:%x:%x' % (kb, g, w, nest, gb, fw, b0))
         e.w8(o, kb)
         e.w32(o + 0x37, 0)
         e.w32(o + 0x3f, 0)
+        e.w8(o + 0x47, b0)
+        e.w8(o + 0x49, gb)
+        e.w16(o + 0x4a, fw)
         e.w16(o + 0x47 + 0x20, g)
         e.w16(o + 0x47 + 0x22, w)
         items.append(o)
@@ -101,13 +108,9 @@ def common(n):
     e.w32(0x1aa698, r.choice([0, 0, 1]))
     e.w32(0x143550, SCREEN)
     e.write(SCREEN, fill(n * 16 + 2, 0xFA00))
-    e.write(ITEM, bytes([r.choice([0, 10, 50, 95, 100, 200])]))
-    answers['I'] = [r.choice([0, 0, ITEM])]
-    answers['M'] = [r.choice([0, 0, 1]), r.choice([0, 1])]
-    return ('%x %x %x %x %x %x %x %x %x %x %x %x %x %x %x' % (
+    return ('%x %x %x %x %x %x %x %x %x %x %x' % (
         opts, e.u32(PLY + 0x78), e.u8(0x196285), e.u32(0x1aa69c), e.u32(0x1aa674), e.u32(0x1aa680),
-        e.u8(0x190ce8), e.u16(0x12ac04), e.u16(0x12ac06), e.u8(0x1aa6a6), e.u32(0x1aa698), e.u8(ITEM),
-        answers['I'][0], answers['M'][0], answers['M'][1]) + ' %s' % inv)
+        e.u8(0x190ce8), e.u16(0x12ac04), e.u16(0x12ac06), e.u8(0x1aa6a6), e.u32(0x1aa698)) + ' %s' % inv)
 
 
 def coord():

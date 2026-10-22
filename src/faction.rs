@@ -16,6 +16,7 @@
 //! [195B84] (a counter or flag set shared by many routines), [190BE4],
 //! [19670C], [19671C]. They are compared too.
 
+use crate::guild::membership_bits;
 use crate::machine::Machine;
 use crate::random::range;
 
@@ -39,9 +40,6 @@ const PARENT: u32 = 0x58;
 
 /// Routines outside the faction code.
 pub trait FactionHooks {
-    /// 70308: the player's membership record with these flags (0: none);
-    /// its word +3 is a faction id.
-    fn membership(&mut self, m: &mut Machine, flags: u32) -> u32;
     /// 1CF3E: a rumour about `a` and `b` (amount, kind, text id).
     fn rumour(&mut self, m: &mut Machine, a: u32, b: u32, amount: u32, kind: u32, text: u32);
 }
@@ -133,7 +131,7 @@ pub fn spread_rep(m: &mut Machine, first: u32, target: u32, delta: u32) {
 /// the first ancestor with id 6Ch, which takes the change itself) over the
 /// whole family. The top faction 34Ch (the Thieves Guild? kept literal)
 /// also passes it to the faction of the player's membership 40h.
-pub fn change_rep(m: &mut Machine, h: &mut impl FactionHooks, f: u32, delta: u32) {
+pub fn change_rep(m: &mut Machine, f: u32, delta: u32) {
     let mut top = f;
     while rd(m, top + PARENT) != 0 {
         if m.r16(top + ID) == 0x6C {
@@ -147,7 +145,7 @@ pub fn change_rep(m: &mut Machine, h: &mut impl FactionHooks, f: u32, delta: u32
     }
     if m.r16(top + ID) == 0x34C {
         add_rep(m, top, delta);
-        let rec = h.membership(m, 0x40);
+        let rec = membership_bits(m, 0x40);
         if rec != 0 {
             top = find(m, m.r16(rec + 3) as i16 as i32 as u32);
         }
@@ -163,18 +161,18 @@ pub fn change_rep(m: &mut Machine, h: &mut impl FactionHooks, f: u32, delta: u32
 /// 1B470: the player's reputation with `f` changes by `delta`: through its
 /// family (1B5BE), allies by half, enemies by minus half. Faction F0h
 /// stands for the faction of the player's membership 80h, if any.
-pub fn rep_event(m: &mut Machine, h: &mut impl FactionHooks, f: u32, delta: u32) {
+pub fn rep_event(m: &mut Machine, f: u32, delta: u32) {
     if f == 0 {
         return;
     }
     let mut f = f;
     if m.r16(f + ID) == 0xF0 {
-        let rec = h.membership(m, 0x80);
+        let rec = membership_bits(m, 0x80);
         if rec != 0 {
             f = find(m, m.r16(rec + 3) as i16 as i32 as u32);
         }
     }
-    change_rep(m, h, f, delta);
+    change_rep(m, f, delta);
     let half = (delta as i32) >> 1;
     for i in 0..3 {
         let a = rd(m, f + ALLIES + 4 * i);

@@ -216,12 +216,6 @@ impl<H: crate::travel::TravelHooks> crate::travel::TravelHooks for RealTerrain<H
     fn pass_time(&mut self, m: &mut Machine, minutes: u32) {
         self.0.pass_time(m, minutes)
     }
-    fn find_item(&mut self, m: &mut Machine, kind: u32) -> u32 {
-        self.0.find_item(m, kind)
-    }
-    fn membership(&mut self, m: &mut Machine, kind: u32) -> u32 {
-        self.0.membership(m, kind)
-    }
 }
 
 // --- maploads.c: the region's location table ---------------------------
