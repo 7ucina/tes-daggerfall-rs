@@ -1,4 +1,4 @@
-//! qinit.c's quest set-up 332F7 with its item, foe and record-object
+//! qinit.c's quest set-up 332F7 with its place, item, foe and record-object
 //! initialisers, against the original (harness/gen_qinit.py).
 use daggerfall::archive::ArchiveHooks;
 use daggerfall::creature::{CreatureHooks, MONSTER_BSA};
@@ -29,7 +29,6 @@ const QRSIZE: u32 = 0x4000;
 
 struct Rec {
     calls: Vec<String>,
-    answers: Vec<(u32, u32, u32)>,
     areas: Vec<u32>,
     stales: Vec<u32>,
 }
@@ -85,35 +84,34 @@ impl CreatureHooks for Rec {
 }
 
 impl Rec {
-    fn scripted(&mut self, m: &mut Machine, tag: &str, rec: u32, at: u32) -> u32 {
-        let (ret, obj, bump) = if self.answers.is_empty() { (1, 0, 0) } else { self.answers.remove(0) };
-        if obj != 0 {
-            m.w32(rec + at, obj);
-        }
-        if bump != 0 {
-            m.w8(qinit::PASSES, m.r8(qinit::PASSES).wrapping_add(1));
-        }
-        self.calls.push(format!("{tag} {rec:x} {ret:x}"));
-        ret
+    fn next_area(&mut self) -> u32 {
+        if self.areas.is_empty() { 0 } else { self.areas.remove(0) }
     }
 }
 
+/// The scripted location `i` into `area` (as 87F76 / 87E68 would).
+fn fill_area(m: &mut Machine, area: u32, i: u32) {
+    let base = LOCS + 0x800 * (i + 1);
+    m.w16(area, 0x40 + i as u16);
+    m.w32(area + 4, m.r32(base + 0x7FC));
+    m.w32(area + 8, base);
+    m.w32(area + 0xC, base + 0x300);
+    m.w32(area + 0x10, base + 0x400);
+}
+
 impl QinitHooks for Rec {
-    fn quest_place(&mut self, m: &mut Machine, rec: u32) -> u32 {
-        self.scripted(m, "L", rec, 0xC)
-    }
     fn area_free(&mut self, _: &mut Machine, area: u32) {
         self.calls.push(format!("F {area:x}"));
     }
     fn area_load(&mut self, m: &mut Machine, area: u32, region: u32, location: u32, kind: u32) {
-        let i = if self.areas.is_empty() { 0 } else { self.areas.remove(0) };
+        let i = self.next_area();
         self.calls.push(format!("G {area:x} {region:x} {location:x} {kind:x} {i:x}"));
-        let base = LOCS + 0x800 * (i + 1);
-        m.w16(area, 0x40 + i as u16);
-        m.w32(area + 4, m.r32(base + 0x7FC));
-        m.w32(area + 8, base);
-        m.w32(area + 0xC, base + 0x300);
-        m.w32(area + 0x10, base + 0x400);
+        fill_area(m, area, i);
+    }
+    fn area_random(&mut self, m: &mut Machine, area: u32) {
+        let i = self.next_area();
+        self.calls.push(format!("H {area:x} {i:x}"));
+        fill_area(m, area, i);
     }
     fn foe_stale(&mut self, _: &mut Machine) -> u32 {
         if self.stales.is_empty() { 0 } else { self.stales.remove(0) }
@@ -160,7 +158,7 @@ fn matches_original() {
     let base = m.mem[0x1_0000..0x40_0000].to_vec();
     let arena = m.mem[0x100_0000..top as usize].to_vec();
     let dos = m.dos.clone();
-    let mut cases = 0;
+    let (mut cases, mut hangs) = (0, 0);
     for line in common::vectors("qinit.txt").lines() {
         let p: Vec<&str> = line.split(" | ").collect();
         m.mem[0x1_0000..0x40_0000].copy_from_slice(&base);
@@ -227,21 +225,18 @@ fn matches_original() {
             put(&mut m, QB, &unhex(p[2]));
             (QB, QBSIZE)
         };
-        let (script, aseq) = p[3].rsplit_once(' ').unwrap();
-        let areas = if aseq == "-" { Vec::new() } else { aseq.split(',').map(hex).collect() };
-        let answers = if script == "-" {
-            Vec::new()
-        } else {
-            script.split(' ').map(|a| {
-                let v: Vec<u32> = a.split(':').map(hex).collect();
-                (v[0], v[1], v[2])
-            }).collect()
-        };
+        let r: Vec<&str> = p[4].splitn(2, ' ').collect();
+        if r[0] == "hang" {
+            // a place fitting no location: the original draws locations
+            // forever, and so would the port
+            hangs += 1;
+            continue;
+        }
+        let areas = if p[3] == "-" { Vec::new() } else { p[3].split(',').map(hex).collect() };
         let stales = if p[5] == "-" { Vec::new() } else { p[5].split(' ').map(hex).collect() };
         m.w32(SEED, hex(head[1]));
-        let mut h = Rec { calls: Vec::new(), answers, areas, stales };
+        let mut h = Rec { calls: Vec::new(), areas, stales };
         let res = qinit::init(&mut m, &mut h, qa);
-        let r: Vec<&str> = p[4].splitn(2, ' ').collect();
         if r[0] == "fault" {
             assert_eq!(res, None, "case {n}");
             cases += 1;
@@ -270,5 +265,6 @@ fn matches_original() {
         assert_eq!(format!("{ds} {:x}", m.r32(SEED)), p[6], "case {n}");
         cases += 1;
     }
-    assert_eq!(cases, 620);
+    assert_eq!(cases + hangs, 620);
+    assert!(hangs < 62, "{hangs} hangs");
 }
