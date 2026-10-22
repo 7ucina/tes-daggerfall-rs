@@ -284,6 +284,39 @@ pub fn save_vars(m: &mut Machine) -> Option<()> {
     Some(())
 }
 
+pub trait LoadHooks {
+    /// 1CA8C (faction.c): reload FACTION.TXT, then lay the saved faction
+    /// records from the open file over it (needs the unported FACTION.TXT
+    /// loader 1B69D).
+    fn load_factions(&mut self, m: &mut Machine, fd: u32);
+}
+
+const SAVE_SLOT: u32 = 0x17_6909; // "save%d\"
+/// Save format version; before 126h SAVEVARS.DAT lacks the last three
+/// globals.
+pub const VERSION: u32 = 0x1A_4FE4;
+
+/// 7B9A1: load SAVEVARS.DAT of save slot `slot` (SAVE_DIR is set to
+/// "save<slot>\"): the globals in `VARS` (the last three only from
+/// version 126h), then the factions. The file is opened read-only without
+/// a check: a missing one leaves the globals as they were (each read
+/// fails on the bad handle).
+pub fn load_vars(m: &mut Machine, h: &mut impl LoadHooks, slot: u32) -> Option<()> {
+    mc_site(m, SOURCE, 0x3F0);
+    sprintf_args(m, SAVE_DIR, SAVE_SLOT, &[slot])?;
+    mc_site(m, SOURCE, 0x3F1);
+    sprintf_args(m, PATH, JOIN, &[SAVE_DIR, SAVEVARS_DAT])?;
+    let fd = open(m, PATH, 0x200, 0);
+    m.w32(HANDLE, fd);
+    let n = if (m.r32(VERSION) as i32) < 0x126 { VARS.len() - 3 } else { VARS.len() };
+    for &(at, len) in &VARS[..n] {
+        crate::clib::read(m, m.r32(HANDLE), at, len);
+    }
+    h.load_factions(m, m.r32(HANDLE));
+    close(m, m.r32(HANDLE));
+    Some(())
+}
+
 /// 1C960: the faction count, every faction record, then the links put
 /// back.
 pub fn save_factions(m: &mut Machine, fd: u32) {

@@ -17,27 +17,12 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import dos  # noqa: E402
 from fill import fill, fnv  # noqa: E402
+from savevars import vars_table  # noqa: E402
 
 FAC, FSIZE = 0x310000, 0x60
 THUMB = 0x300000
 NAME = 0x308000
 DIRS = ['save0\\', 'SAVE3\\', 'c:\\dagger\\save1\\', 'save5\\']
-VARS = []
-
-
-def vars_table(e):
-    """The writer's (address, length) list, read from its code."""
-    import capstone
-    md = capstone.Cs(capstone.CS_ARCH_X86, capstone.CS_MODE_32)
-    ebx = edx = None
-    for i in md.disasm(e.read(0x7befc, 0x7c432 - 0x7befc), 0x7befc):
-        if i.mnemonic == 'mov' and i.op_str.startswith('ebx, '):
-            ebx = int(i.op_str.split(', ')[1], 0)
-        if i.mnemonic == 'mov' and i.op_str.startswith('edx, '):
-            edx = int(i.op_str.split(', ')[1], 0)
-        if i.mnemonic == 'call' and i.op_str == '0xa0b42':
-            VARS.append((edx, ebx))
-            ebx = edx = None
 
 
 def tree(r, n):
@@ -71,8 +56,7 @@ def place(e, n_case, facs):
 
 
 e, d, _, _ = dos.boot(sys.argv[1], sys.argv[2], ['Z.CFG'])
-vars_table(e)
-assert len(VARS) == 60
+VARS = vars_table(e)
 DG = (0x170000, 0x44000)
 dgroup = e.read(*DG)
 devices = {h: d.handles[h] for h in range(5)}
