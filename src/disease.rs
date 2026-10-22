@@ -1,6 +1,6 @@
 //! disease.c: catching diseases.
 //!
-//! A disease is a child object (kind 0Bh, flags word +15h = 8003h) of the
+//! A disease is a child object (object.rs; kind 0Bh, flags word +15h = 8003h) of the
 //! creature, whose block (+47h) holds a copy of the disease's 2Fh-byte
 //! record from the table at 186A64:
 //!   +00 byte  disease number
@@ -14,6 +14,7 @@
 
 use crate::cstring::memcpy_at;
 use crate::machine::Machine;
+use crate::object::create_child;
 use crate::random::range;
 use crate::spell::saving_throw;
 
@@ -26,12 +27,6 @@ const SPECIAL: u32 = 0x18_6D83;
 /// Saving-throw modifiers against disease and against the special ones.
 const DISEASE_SAVE: u32 = 0x18_DDD4;
 const SPECIAL_SAVE: u32 = 0x18_DDE0;
-
-pub trait DiseaseHooks {
-    /// 8DCE3: a new child object of `parent` with a block of `size` bytes;
-    /// returns the object.
-    fn create_object(&mut self, m: &mut Machine, parent: u32, size: u32) -> u32;
-}
 
 /// Not immune, the saving throw failed (unless `forced`), not level 1.
 fn catches(m: &mut Machine, creature: u32, immune_bit: u8, forced: u32, modifier: u32) -> bool {
@@ -54,7 +49,6 @@ fn catches(m: &mut Machine, creature: u32, immune_bit: u8, forced: u32, modifier
 /// list makes the dice divide by zero).
 pub fn catch_disease(
     m: &mut Machine,
-    h: &mut impl DiseaseHooks,
     creature: u32,
     list: u32,
     which: u32,
@@ -63,7 +57,7 @@ pub fn catch_disease(
     if !catches(m, creature, 0x40, forced, DISEASE_SAVE) {
         return Some(());
     }
-    let obj = h.create_object(m, creature, 0x2F);
+    let obj = create_child(m, creature, 0, 0x2F)?;
     m.w8(obj, 0xB);
     m.w16(obj + 0x15, 0x8003);
     let rec = obj + 0x47;
@@ -100,11 +94,11 @@ fn special_ranges(m: &Machine, kind: u32) -> [(i32, i32); 2] {
 
 /// 65A8C: `creature` may catch the special disease `kind` (lycanthropy,
 /// vampirism: kinds from 80h); `forced` skips the saving throw.
-pub fn catch_special(m: &mut Machine, h: &mut impl DiseaseHooks, creature: u32, kind: u32, forced: u32) -> Option<()> {
+pub fn catch_special(m: &mut Machine, creature: u32, kind: u32, forced: u32) -> Option<()> {
     if !catches(m, creature, 4, forced, SPECIAL_SAVE) {
         return Some(());
     }
-    let obj = h.create_object(m, creature, 0x2F);
+    let obj = create_child(m, creature, 0, 0x2F)?;
     m.w8(obj, 0xB);
     m.w16(obj + 0x15, 0x8003);
     let rec = obj + 0x47;
