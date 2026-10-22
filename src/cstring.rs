@@ -182,6 +182,37 @@ pub fn strcpy_at(m: &mut Machine, dst: u32, src: u32, size: u32, file: u32, line
     r
 }
 
+/// B37B7 strncpy: at most `n` bytes of `src`, the rest of the `n` zeros.
+pub fn strncpy(m: &mut Machine, dst: u32, src: u32, n: u32) -> u32 {
+    let (mut d, mut s, mut n) = (dst, src, n);
+    while n != 0 {
+        let c = m.r8(s);
+        if c == 0 {
+            break;
+        }
+        m.w8(d, c);
+        s = s.wrapping_add(1);
+        d = d.wrapping_add(1);
+        n -= 1;
+    }
+    while n != 0 {
+        m.w8(d, 0);
+        d = d.wrapping_add(1);
+        n -= 1;
+    }
+    dst
+}
+
+/// A14E8 checked strncpy(dst, src, n; file in ECX, line and a value on
+/// the stack); operation 19h.
+pub fn strncpy_at(m: &mut Machine, dst: u32, src: u32, n: u32, file: u32, line: u32, value: u32) -> u32 {
+    mc_call(m, value, line, file);
+    mc_enter(m, 0x19);
+    let r = strncpy(m, dst, src, n);
+    mc_leave(m);
+    r
+}
+
 /// A1054 checked strcat(dst, src; file in EBX, line in ECX, a value on
 /// the stack).
 pub fn strcat_at(m: &mut Machine, dst: u32, src: u32, file: u32, line: u32, value: u32) -> u32 {

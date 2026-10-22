@@ -12,13 +12,17 @@
 //! then 2B26B walks the quest's section-8 actions of that kind and, where
 //! an action's condition holds, sets its tasks and marks it done.
 //!
-//! Not ported here: picking a quest file (4C274, findfirst over QUESTS/
-//! with the guild's letters, and 4C242's loader 4BDB7), and relinking quest
-//! objects after a load (4C526/4C588/4C759).
+//! Picking a quest file (4C274) lists the ARENA2 quests whose names fit a
+//! guild's letters and level and rolls one into [1961F5]; 4C242 then
+//! starts it through the loader (qinit.rs 4BDB7). Relinking (4C759) ties
+//! the quest maps' objects to their twins in the world after a quest is
+//! loaded: each takes the other's address at +33h.
 
-use crate::cstring::{memset_at, stricmp, strcpy_at, strlen};
+use crate::clib;
+use crate::cstring::{memcpy_at, memset_at, stricmp, strcpy_at, strlen};
 use crate::machine::Machine;
-use crate::object::{delete_tree, post_order};
+use crate::disk::sprintf_at;
+use crate::object::{delete_tree, find_by_id, post_order, pre_order_open, search};
 use crate::qcom::{QcomHooks, cond, mark, set_first, set_slot};
 use crate::quest::section;
 
@@ -45,6 +49,21 @@ const MARKERS_ON: u32 = 0x19_6A8C;
 const SCRATCH: u32 = 0x19_5C44;
 const QUESTS_C: u32 = 0x17_4F47;
 const NO_ID: u32 = 0x17_4F8F;
+const FMT_QBN: u32 = 0x17_4F69; // "%s*.qbn"
+const FMT_PERSON: u32 = 0x17_4F71; // "Invalid person (%d) selected."
+const PATH: u32 = 0x19_03A4;
+const HD_ROOT: u32 = 0x19_17E4;
+const CD_ROOT: u32 = 0x19_1834;
+/// The player's flags (a pointer); bit 2 keeps X/Y quests out.
+const PLAYER_FLAGS: u32 = 0x19_5BF8;
+/// The quest file 4C274 picked (13 bytes), 4C242 starts.
+pub const PICKED: u32 = 0x19_61F5;
+/// 4C588's search: the person id wanted, the person found.
+const PERSON_ID: u32 = 0x19_0BE4;
+const PERSON: u32 = 0x19_5AF4;
+const RELINKING: u32 = 0x19_6282;
+/// The find_t 4C274 keeps on its stack (the port's stand-in).
+const FIND: u32 = 0x3E_C000;
 const ACTION: u32 = 0x57;
 
 /// 4BB64: the block of running quest `id`, or 0; a find is also kept in
@@ -374,8 +393,8 @@ pub fn end_current(m: &mut Machine, h: &mut impl QcomHooks) -> Option<()> {
 }
 
 /// 4C787: a quest number no running quest has (1..255); with none free the
-/// error box 50069 and 0.
-pub fn new_id(m: &mut Machine, h: &mut impl QcomHooks) -> u32 {
+/// error box 50069, which ends the game (None; 0 if the box returns).
+pub fn new_id(m: &mut Machine, h: &mut impl QcomHooks) -> Option<u32> {
     let used = m.r32(SCRATCH);
     memset_at(m, used, 0, 0x100, QUESTS_C, 0x1DE, 4);
     let mut o = m.r32(m.r32(QUEST_ROOT) + 0x3F);
@@ -386,11 +405,13 @@ pub fn new_id(m: &mut Machine, h: &mut impl QcomHooks) -> u32 {
     }
     for id in 1..0x100 {
         if m.r8(used + id) == 0 {
-            return id;
+            return Some(id);
         }
     }
-    h.call(m, 0x5_0069, &[NO_ID]);
-    0
+    if m.fatal_box(|m| { h.call(m, 0x5_0069, &[NO_ID]); }) {
+        return None;
+    }
+    Some(0)
 }
 
 /// 4C4A0: add `name` to the `n` names listed NUL-separated in the scratch
@@ -408,4 +429,127 @@ pub fn add_name(m: &mut Machine, name: u32, n: u32) -> u32 {
     }
     strcpy_at(m, at, name, 4, QUESTS_C, 0x17F);
     n.wrapping_add(1)
+}
+
+/// 4C274's test of one found file: the name's first letter `a` or `b`,
+/// then `c` and `d`, a level digit at most `level`, and (when the player's
+/// flags have bit 2) no X or Y after it.
+fn fits(m: &Machine, name: u32, letters: [u8; 4], level: u8) -> bool {
+    let [a, b, c, d] = letters;
+    let n0 = m.r8(name);
+    (n0 == a || n0 == b)
+        && m.r8(name + 1) == c
+        && m.r8(name + 2) == d
+        && (m.r8(name + 3) as i32 - 0x30) <= level as i32
+        && (m.r16(m.r32(PLAYER_FLAGS)) & 4 == 0 || !matches!(m.r8(name + 4), b'X' | b'Y'))
+}
+
+/// 4C274(a, b, c, d, level): list the quest files (the CD root's first,
+/// then the hard disk's) whose names fit (see `fits`) and roll one into
+/// [1961F5]; 0 when none fits.
+pub fn pick(m: &mut Machine, letters: [u8; 4], level: u8) -> Option<u32> {
+    let mut n = 0;
+    for (root, line) in [(CD_ROOT, 0x143), (HD_ROOT, 0x152)] {
+        sprintf_at(m, QUESTS_C, line, PATH, FMT_QBN, &[root])?;
+        let mut r = clib::dos_findfirst(m, PATH, 0, FIND);
+        while r == 0 {
+            if fits(m, FIND + 0x1E, letters, level) {
+                n = add_name(m, FIND + 0x1E, n);
+            }
+            r = clib::dos_findnext(m, FIND);
+        }
+    }
+    if n == 0 {
+        return Some(0);
+    }
+    let mut k = crate::random::range(m, 0, n as i32 - 1)?;
+    let mut at = m.r32(SCRATCH);
+    while k != 0 {
+        at = at.wrapping_add(strlen(m, at) + 1);
+        k -= 1;
+    }
+    strcpy_at(m, PICKED, at, 0xD, QUESTS_C, 0x16D);
+    Some(1)
+}
+
+/// 4C526, 4C588's search: a world person (kind 8) whose +47h is [190BE4].
+fn is_person(m: &mut Machine, o: u32) -> u32 {
+    if m.r8(o) == 8 && m.r16(o + 0x47) as u32 == m.r32(PERSON_ID) {
+        m.w32(PERSON, o);
+        return 1;
+    }
+    0
+}
+
+/// 4C588: tie the quest-map object `o` (when not tied yet) to its world
+/// twin. A quest person (kind 29h, id kind 320h) takes the world person
+/// numbered at +59h: its id, +07..+12h, and the quest number go across,
+/// the person is marked (+49h bit 7) and, for a hidden one (+15h bit 11),
+/// `o` +16h gets bit 1; a person tied already is the fatal error box
+/// (false). Anything else with the world's id kind is tied to the world
+/// object of its id when that has the same kind (hidden: bits 1 and 3
+/// there), else handed to 310E1.
+fn relink_one(m: &mut Machine, h: &mut impl QcomHooks, o: u32) -> bool {
+    if m.r32(o + 0x33) != 0 {
+        return true;
+    }
+    let world = m.r32(WORLD);
+    if m.r8(o) == 0x29 && m.r32(o + 0x1F) >> 16 == 0x320 {
+        m.w32(PERSON_ID, m.r16(o + 0x59) as u32);
+        m.w32(PERSON, 0);
+        search(m, world, &mut is_person);
+        let p = m.r32(PERSON);
+        if p == 0 {
+            return true;
+        }
+        if m.r32(p + 0x33) != 0 {
+            let id = m.r16(p + 0x1B) as u32;
+            if sprintf_at(m, QUESTS_C, 0x1A6, PATH, FMT_PERSON, &[id]).is_some() {
+                // false either way: the game ends, or (the box returning)
+                // the relink stops
+                m.fatal_box(|m| { h.call(m, 0x5_0069, &[PATH]); });
+            }
+            return false;
+        }
+        m.w32(o + 0x1F, m.r32(p + 0x1F));
+        memcpy_at(m, o + 7, p + 7, 0xC, QUESTS_C, 0x1AB, 4);
+        m.w8(p + 0x26, m.r8(o + 0x26));
+        m.w32(o + 0x33, p);
+        m.w32(p + 0x33, o);
+        m.w8(p + 0x49, m.r8(p + 0x49) | 0x80);
+        if m.r16(o + 0x15) & 0x800 != 0 {
+            m.w8(o + 0x16, m.r8(o + 0x16) | 2);
+        }
+    } else if m.r32(world + 0x1F) >> 16 == m.r32(o + 0x1F) >> 16 {
+        let p = find_by_id(m, world, m.r32(o + 0x1F));
+        if p == 0 || m.r8(o) != m.r8(p) {
+            h.call(m, 0x3_10E1, &[o, p]);
+        } else {
+            m.w8(p + 0x26, m.r8(o + 0x26));
+            m.w32(p + 0x33, o);
+            m.w32(o + 0x33, p);
+            if m.r16(o + 0x15) & 0x800 != 0 {
+                m.w8(p + 0x16, m.r8(p + 0x16) | 0xA);
+            }
+        }
+    }
+    true
+}
+
+/// 4C759: tie every quest-map object to its world twin (4C588, over the
+/// quest maps [1959A8] not descending into closed objects). The error
+/// box for a person tied twice ends the game: None.
+pub fn relink(m: &mut Machine, h: &mut impl QcomHooks) -> Option<()> {
+    m.guard(|m| {
+        m.w8(RELINKING, 0);
+        let mut ok = true;
+        let maps = m.r32(QUEST_MAPS);
+        pre_order_open(m, maps, &mut |m, o| {
+            if ok && !m.faulted() {
+                ok = relink_one(m, h, o);
+            }
+            0
+        });
+        ok.then_some(())
+    })?
 }

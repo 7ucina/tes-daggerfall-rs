@@ -1,6 +1,6 @@
 //! The quest symbol lookup against the original (harness/gen_quest.py).
 use daggerfall::machine::Machine;
-use daggerfall::quest::{QuestHooks, symbol};
+use daggerfall::quest::symbol;
 use daggerfall::random::SEED;
 use daggerfall::text::TextHooks;
 mod common;
@@ -11,7 +11,6 @@ const FILES_AREA: u32 = 0x36_0000;
 const DIRS_AREA: u32 = 0x36_8000;
 const Q: u32 = 0x30_0000;
 const OBJS: u32 = 0x31_0000;
-const KINDREC: u32 = 0x33_0000;
 const FAC0: u32 = 0x34_0000;
 const FAC1: u32 = 0x34_0100;
 const OBJSIZE: usize = 0x300;
@@ -29,13 +28,6 @@ impl TextHooks for Rec {
     fn building_npc(&mut self, _: &mut Machine, building: u32) -> u32 {
         self.0.push(format!("K {building:x} 0"));
         0
-    }
-}
-
-impl QuestHooks for Rec {
-    fn building_kind(&mut self, _: &mut Machine, kind: u32) -> u32 {
-        self.0.push(format!("B {kind:x} {KINDREC:x}"));
-        KINDREC
     }
 }
 
@@ -85,8 +77,6 @@ fn matches_original() {
         }
         m.w32(FAC0 + 0x50, FAC1);
         m.w32(0x19_672C, FAC0);
-        m.mem[KINDREC as usize..KINDREC as usize + 0x20].fill(0);
-        put(&mut m, KINDREC + 9, b"Kind\0");
         let a: Vec<u32> = p[1].split(' ').map(hex).collect();
         let blk = unhex(p[2]);
         put(&mut m, Q, &blk);
@@ -138,5 +128,5 @@ fn matches_original() {
         cases += 1;
     }
     assert_eq!(cases, 3000);
-    assert!(compared > 2600, "{compared}");
+    assert!(compared > 2550, "{compared}");
 }

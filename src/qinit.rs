@@ -27,8 +27,24 @@
 //!
 //! Objects the initialisers make are children of the quest-map root
 //! [1959A8] with ids of kind 700 and the quest number at +26.
+//!
+//! The quest file loader 4BDB7 (quests.c) starts a quest by its file name:
+//! the file is read whole into a new kind-0Eh child of the quest root
+//! [195A00] (block +47h, flags +15h = 3), the block's header filled in
+//! (+00 a fresh quest number, also the object's +26h; +02 the region for a
+//! quest whose name has Y at +5, else 0; +06 the name's first 8 bytes),
+//! then 332F7 sets it up. On success the offer (4C075, unless the name
+//! starts with S) decides: taken, the logbook is tidied, the quest maps
+//! relinked (quests.rs 4C759) and the quest logged (1D766); refused or
+//! failed, the quest is ended again (4BCA6, and message 600 for a
+//! failure).
 
-use crate::cstring::{memcpy_at, strcpy_at};
+use crate::clib;
+use crate::cstring::{memcpy_at, memset_at, stricmp, strcpy_at, strncpy_at, strnicmp, tolower, toupper};
+use crate::disk::{self, sprintf_at};
+use crate::heap;
+use crate::qcom::QcomHooks;
+use crate::quests;
 use crate::creature::{self, CreatureHooks};
 use crate::faction;
 use crate::itemgen::{item_of_kind, random_item};
@@ -83,9 +99,9 @@ const BUILDING_PICKS: u32 = 0x17_A25C;
 pub trait QinitHooks: CreatureHooks {
     /// 86397: let go of the area loaded into `area` (1970C8).
     fn area_free(&mut self, m: &mut Machine, area: u32);
-    /// 87E68: load a random location of the current map into `area` (one
-    /// whose kind is under 3; with none, just 86397). Fields as 87F76's.
-    fn area_random(&mut self, m: &mut Machine, area: u32);
+    /// 1E3D3: load location `index` of the current map (MAPS.BSA, from
+    /// the open handle [196AAC]) into `area`. Fields as 87F76's.
+    fn area_index(&mut self, m: &mut Machine, area: u32, index: u32);
     /// 87F76: load into `area` the location (`region`, `location`) of the
     /// kind `kind` asks for: +04 its building count, +08 the buildings
     /// (6 bytes: record number, flags, id), +0C its object, +10 its block
@@ -710,7 +726,7 @@ fn place_(m: &mut Machine, h: &mut impl QinitHooks, rec: u32) -> Option<u32> {
             (m.r32(BUILDINGS), m.r32(BUILDING_COUNT), m.r32(crate::object::WORLD), m.r32(WORLD_BLOCK))
         } else {
             h.area_free(m, AREA);
-            h.area_random(m, AREA);
+            area_random(m, h, AREA);
             (m.r32(AREA + 8), m.r32(AREA + 4), m.r32(AREA + 0xC), m.r32(AREA + 0x10))
         };
         let buf = m.r32(SCRATCH);
@@ -846,6 +862,172 @@ pub fn record_object(m: &Machine, kind: u32, rec: u32) -> u32 {
         7 => m.r32(rec + 0xA),
         _ => 0,
     }
+}
+
+/// The current map's locations (11h-byte entries), their count.
+const MAP_LOCATIONS: u32 = 0x19_6A9C;
+const MAP_COUNT: u32 = 0x19_6A28;
+const MAPLOGIC_C: u32 = 0x17_6C94;
+
+/// A location entry's type (dword +04 bits 25..29) is under 3.
+fn small_location(m: &Machine, e: u32) -> bool {
+    (m.r32(e + 4) & 0x3FFF_FFFF) >> 25 < 3
+}
+
+/// 87E68: load a random location of the current map into `area` (it is
+/// cleared first): one of those whose type is under 3 (1E3D3); with none,
+/// only 86397.
+pub fn area_random(m: &mut Machine, h: &mut impl QinitHooks, area: u32) {
+    memset_at(m, area, 0, 0x14, MAPLOGIC_C, 0x3DF, 4);
+    let list = m.r32(MAP_LOCATIONS);
+    let count = m.r32(MAP_COUNT) as i32;
+    let mut n = 0;
+    for i in 0..count.max(0) {
+        if m.faulted() {
+            return;
+        }
+        if small_location(m, list.wrapping_add(0x11 * i as u32)) {
+            n += 1;
+        }
+    }
+    if n == 0 {
+        h.area_free(m, area);
+        return;
+    }
+    let mut k = rem0(rand(m) as i32, n) + 1;
+    for i in 0..count {
+        if m.faulted() {
+            return;
+        }
+        if small_location(m, list.wrapping_add(0x11 * i as u32)) {
+            k -= 1;
+        }
+        if k == 0 {
+            h.area_index(m, area, i as u32);
+            return;
+        }
+    }
+}
+
+const LOGBOOK: u32 = 0x19_59B0;
+const LOGBOOK_C: u32 = 0x17_5C86;
+const QUESTS_C: u32 = 0x17_4F47;
+const FMT_2S: u32 = 0x17_4F57;
+/// "N0C00Y01.QBN": never loaded.
+const NOT_LOADED: u32 = 0x17_4F5C;
+const PATH: u32 = 0x19_03A4;
+const HD_ROOT: u32 = 0x19_17E4;
+const CD_ROOT: u32 = 0x19_1834;
+/// The loaded quest's object.
+const QUEST_OBJ: u32 = 0x19_5D00;
+/// The region a Y quest takes (F0h: not known yet, then the word at
+/// [195A9C] +12h).
+const QUEST_REGION: u32 = 0x19_5F68;
+const REGION_SOURCE: u32 = 0x19_5A9C;
+/// What the freed load buffer's pointer is set to.
+const FREED: u32 = 0x9797_9797;
+
+/// 6B2E2 (logbook.c): forget the logbook's entries (32: a quest number at
+/// +47h + 2i, the entry's 14h bytes at +87h + 14h*i) of quests no longer
+/// running.
+pub fn logbook_tidy(m: &mut Machine) {
+    let book = m.r32(LOGBOOK);
+    let ids = book.wrapping_add(0x47);
+    for i in 0..0x20 {
+        let at = ids.wrapping_add(2 * i);
+        if m.r16(at) != 0 && quests::find(m, m.r16(at) as i16 as i32 as u32) == 0 {
+            m.w16(at, 0);
+            memset_at(m, ids.wrapping_add(0x40 + 0x14 * i), 0, 0x14, LOGBOOK_C, 0x1A6, 0x14);
+        }
+    }
+}
+
+/// 4CEBE: is a quest from file `name` running (its block's +06 the same
+/// in the first 8 bytes, case aside)?
+pub fn running(m: &Machine, name: u32) -> u32 {
+    let mut o = m.r32(m.r32(QUESTS) + 0x3F);
+    while o != 0 {
+        if m.r8(o) == 0xE && strnicmp(m, o + 0x4D, name, 8) == 0 {
+            return 1;
+        }
+        o = m.r32(o + 0x37);
+    }
+    0
+}
+
+/// 4BDB7: start the quest in file `name` (see the module doc); its block,
+/// or 0 for an empty name, N0C00Y01.QBN, a quest of that file already
+/// running, a file in neither data directory, or a quest failed or
+/// refused. None where the original faults or the game ends (error box
+/// 50069: no quest number left, a person tied twice, a load error).
+pub fn load<H: QinitHooks + QcomHooks>(m: &mut Machine, h: &mut H, name: u32) -> Option<u32> {
+    if m.r8(name) == 0 || stricmp(m, name, NOT_LOADED) == 0 || running(m, name) != 0 {
+        return Some(0);
+    }
+    sprintf_at(m, QUESTS_C, 0xAC, PATH, FMT_2S, &[HD_ROOT, name])?;
+    let mut f = clib::open(m, PATH, 0x200, 0);
+    if (f as i32) < 0 {
+        sprintf_at(m, QUESTS_C, 0xB1, PATH, FMT_2S, &[CD_ROOT, name])?;
+        f = clib::open(m, PATH, 0x200, 0);
+        if (f as i32) < 0 {
+            return Some(0);
+        }
+    }
+    clib::close(m, f);
+    let buf = disk::load_file(m, h, name, 0)?;
+    logbook_tidy(m);
+    let obj = create_child(m, m.r32(QUESTS), 0, m.r32(disk::LOADED_LENGTH))?;
+    m.w8(obj, 0xE);
+    m.w16(obj + 0x15, 3);
+    let q = obj + 0x47;
+    // the copy takes the length as a short: past 32K it runs off memory
+    let n = m.r16(disk::LOADED_LENGTH) as i16 as i32;
+    if n < 0 {
+        return None;
+    }
+    memcpy_at(m, q, buf, n as u32, QUESTS_C, 0xC1, 4);
+    if buf != 0 && buf != FREED {
+        heap::release(m, buf, QUESTS_C, 0xC2);
+    }
+    let id = quests::new_id(m, h)?;
+    m.w16(q, id as u16);
+    m.w8(obj + 0x26, id as u8);
+    strncpy_at(m, q + 6, name, 8, QUESTS_C, 0xC5, 9);
+    if m.r16(QUEST_REGION) as i16 == 0xF0 {
+        let src = m.r32(REGION_SOURCE);
+        m.w16(QUEST_REGION, m.r16(src.wrapping_add(0x12)));
+    }
+    let region = if toupper(m.r8(q + 0xB) as u32) == 0x59 { m.r16(QUEST_REGION) } else { 0 };
+    m.w16(q + 2, region);
+    m.w32(CURRENT, q);
+    m.w32(QUEST_OBJ, obj);
+    if init(m, h, q)? == 0 {
+        quests::end_current(m, h)?;
+        h.call(m, 0x3_F09F, &[600, 1]);
+        return Some(0);
+    }
+    h.call(m, 0x2_C589, &[]);
+    if tolower(m.r8(q + 6) as u32) == 0x73 || h.call(m, 0x4_C075, &[q]) != 0 {
+        logbook_tidy(m);
+        quests::relink(m, h)?;
+        let cur = m.r32(CURRENT);
+        m.w32(quests::RUNNING_FLAG, cur);
+        h.call(m, 0x1_D766, &[cur, 0x3ED, 0, 4]);
+        Some(q)
+    } else {
+        quests::end_current(m, h)?;
+        Some(0)
+    }
+}
+
+/// 4C242: start the quest file 4C274 picked ([1961F5]), if any, and
+/// forget it.
+pub fn start_picked<H: QinitHooks + QcomHooks>(m: &mut Machine, h: &mut H) -> Option<()> {
+    if m.r8(quests::PICKED) != 0 {
+        load(m, h, quests::PICKED)?;
+        m.w8(quests::PICKED, 0);
+    }
+    Some(())
 }
 
 /// 332F7: set the quest block `q` up (it becomes the current quest);

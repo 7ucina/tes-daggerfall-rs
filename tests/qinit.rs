@@ -1,5 +1,6 @@
 //! qinit.c's quest set-up 332F7 with its place, item, foe and record-object
-//! initialisers, against the original (harness/gen_qinit.py).
+//! initialisers, and the quest file loader 4BDB7 (and 4C242) on real
+//! quests, against the original (harness/gen_qinit.py).
 use daggerfall::archive::ArchiveHooks;
 use daggerfall::creature::{CreatureHooks, MONSTER_BSA};
 use daggerfall::disk;
@@ -7,6 +8,7 @@ use daggerfall::itemgen::ItemHooks;
 use daggerfall::machine::Machine;
 use daggerfall::monster::MonsterHooks;
 use daggerfall::object::{create_child, init};
+use daggerfall::qcom::QcomHooks;
 use daggerfall::qinit::{self, QinitHooks};
 use daggerfall::random::SEED;
 mod common;
@@ -24,13 +26,38 @@ const QITEMS: u32 = 0x34_C000;
 const TEXT: u32 = 0x34_E000;
 const PSIZE: u32 = 0x200;
 const LOCS: u32 = 0x35_0000;
-const QR: u32 = 0x3A_0000;
-const QRSIZE: u32 = 0x4000;
+const NAME: u32 = 0x3F_0000;
+const LOG: u32 = 0x3B_0000;
+const MAPL: u32 = 0x3B_1000;
 
 struct Rec {
     calls: Vec<String>,
     areas: Vec<u32>,
     stales: Vec<u32>,
+    answer: u32,
+}
+
+impl QcomHooks for Rec {
+    fn call(&mut self, _: &mut Machine, addr: u32, args: &[u32]) -> u32 {
+        let a: Vec<String> = args.iter().map(|v| format!("{v:x}")).collect();
+        let (tag, ret) = match addr {
+            0x2_C589 => ("K", None),
+            0x4_C075 => ("Y", Some(self.answer)),
+            0x1_D766 => ("L", None),
+            0x3_F09F => ("S", None),
+            0x3_10E1 => ("J", None),
+            0x4_5E45 => ("V", Some(0)),
+            0x5_0069 => ("Err", None),
+            _ => panic!("unexpected call {addr:x}"),
+        };
+        let mut parts = vec![tag.to_string()];
+        parts.extend(a);
+        if let Some(v) = ret {
+            parts.push(format!("{v:x}"));
+        }
+        self.calls.push(parts.join(" "));
+        ret.unwrap_or(0)
+    }
 }
 
 impl ItemHooks for Rec {
@@ -89,7 +116,7 @@ impl Rec {
     }
 }
 
-/// The scripted location `i` into `area` (as 87F76 / 87E68 would).
+/// The scripted location `i` into `area` (as 87F76 / 1E3D3 would).
 fn fill_area(m: &mut Machine, area: u32, i: u32) {
     let base = LOCS + 0x800 * (i + 1);
     m.w16(area, 0x40 + i as u16);
@@ -108,9 +135,9 @@ impl QinitHooks for Rec {
         self.calls.push(format!("G {area:x} {region:x} {location:x} {kind:x} {i:x}"));
         fill_area(m, area, i);
     }
-    fn area_random(&mut self, m: &mut Machine, area: u32) {
+    fn area_index(&mut self, m: &mut Machine, area: u32, index: u32) {
         let i = self.next_area();
-        self.calls.push(format!("H {area:x} {i:x}"));
+        self.calls.push(format!("H {area:x} {index:x} {i:x}"));
         fill_area(m, area, i);
     }
     fn foe_stale(&mut self, _: &mut Machine) -> u32 {
@@ -177,6 +204,8 @@ fn matches_original() {
         let tree = toks.iter().find_map(|t| t.strip_prefix("tree:")).unwrap();
         common::faction_tree(&mut m, tree);
         put(&mut m, LOCS, &common::fill(n * 3 + 7, 0x1800));
+        put(&mut m, MAPL, &common::fill(n * 3 + 9, 0x400));
+        put(&mut m, LOG, &common::fill(n * 3 + 10, 0x300));
         let mut mems = Vec::new();
         for t in &toks {
             if let Some(rest) = t.strip_prefix("m:") {
@@ -209,22 +238,11 @@ fn matches_original() {
             m.w16(o + 0x4A, fid as u16);
             m.w8(o + 0x47, rank as u8);
         }
-        let (qa, qsize) = if let Some(f) = p[2].strip_prefix("file:") {
-            // a real quest: the file with the loader's header
-            let (name, num) = f.split_once(':').unwrap();
-            let path = daggerfall::exe::Image::path().parent().unwrap().join("ARENA2").join(name);
-            let mut b = std::fs::read(&path).unwrap();
-            b[0..2].copy_from_slice(&(hex(num) as u16).to_le_bytes());
-            let mut nm = name.as_bytes()[..8].to_vec();
-            nm.resize(8, 0);
-            b[6..14].copy_from_slice(&nm);
-            put(&mut m, QR, &[0; QRSIZE as usize]);
-            put(&mut m, QR, &b);
-            (QR, QRSIZE)
-        } else {
+        // a real quest by name (through the loader), or a synthetic block
+        let file = p[2].split_once(':');
+        if file.is_none() {
             put(&mut m, QB, &unhex(p[2]));
-            (QB, QBSIZE)
-        };
+        }
         let r: Vec<&str> = p[4].splitn(2, ' ').collect();
         if r[0] == "hang" {
             // a place fitting no location: the original draws locations
@@ -235,8 +253,30 @@ fn matches_original() {
         let areas = if p[3] == "-" { Vec::new() } else { p[3].split(',').map(hex).collect() };
         let stales = if p[5] == "-" { Vec::new() } else { p[5].split(' ').map(hex).collect() };
         m.w32(SEED, hex(head[1]));
-        let mut h = Rec { calls: Vec::new(), areas, stales };
-        let res = qinit::init(&mut m, &mut h, qa);
+        let answer = ((hex(head[1]) >> 5) & 3 != 0) as u32;
+        let mut h = Rec { calls: Vec::new(), areas, stales, answer };
+        let (res, qa, qsize) = match file {
+            None => (qinit::init(&mut m, &mut h, QB), QB, QBSIZE),
+            Some((via, name)) => {
+                put(&mut m, NAME, &[name.as_bytes(), &[0]].concat());
+                let qa = if via == "pick" {
+                    put(&mut m, daggerfall::quests::PICKED, &[name.as_bytes(), &[0]].concat());
+                    qinit::start_picked(&mut m, &mut h).map(|_| {
+                        if h.calls.iter().any(|c| c.starts_with("L ")) { m.r32(0x19_9764) } else { 0 }
+                    })
+                } else {
+                    qinit::load(&mut m, &mut h, NAME)
+                };
+                let size = match qa {
+                    Some(q) if q != 0 => {
+                        let path = daggerfall::exe::Image::path().parent().unwrap().join("ARENA2").join(name);
+                        std::fs::metadata(path).unwrap().len() as u32
+                    }
+                    _ => 0,
+                };
+                (qa, qa.unwrap_or(0), size)
+            }
+        };
         if r[0] == "fault" {
             assert_eq!(res, None, "case {n}");
             cases += 1;
@@ -264,12 +304,17 @@ fn matches_original() {
             digest(&m, 0x19_5B84, 4),
             digest(&m, 0x19_671C, 4),
             digest(&m, 0x19_9764, 4),
+            digest(&m, LOG, 0x300),
+            digest(&m, 0x19_61F5, 13),
+            digest(&m, 0x19_5D00, 4),
+            digest(&m, 0x19_976C, 4),
+            digest(&m, 0x19_5F68, 2),
             digest(&m, 0x100_0000, m.dpmi_top - 0x100_0000),
         ]
         .join(" ");
         assert_eq!(format!("{ds} {:x}", m.r32(SEED)), p[6], "case {n}");
         cases += 1;
     }
-    assert_eq!(cases + hangs, 620);
+    assert_eq!(cases + hangs, 626);
     assert!(hangs < 62, "{hangs} hangs");
 }
