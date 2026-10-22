@@ -475,3 +475,16 @@ pub fn sprintf(m: &mut Machine, buf: u32, fmt: u32, va: u32) -> Option<u32> {
     mc_leave(m);
     n
 }
+
+/// Where `sprintf_args` lays out its arguments: a stand-in for the stack
+/// the original pushes them on (no compared state lives there).
+pub const SCRATCH_VA: u32 = 0x3E_F000;
+
+/// sprintf with the arguments given as values, the way ported callers
+/// make the original's pushes.
+pub fn sprintf_args(m: &mut Machine, buf: u32, fmt: u32, args: &[u32]) -> Option<u32> {
+    for (i, &a) in args.iter().enumerate() {
+        m.w32(SCRATCH_VA + 4 * i as u32, a);
+    }
+    sprintf(m, buf, fmt, SCRATCH_VA)
+}
