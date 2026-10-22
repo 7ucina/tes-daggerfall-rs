@@ -11,6 +11,10 @@
 //! [199778] (the one the event is about) and [199774] (the other party),
 //! then 2B26B walks the quest's section-8 actions of that kind and, where
 //! an action's condition holds, sets its tasks and marks it done.
+//!
+//! Not ported here: picking a quest file (4C274, findfirst over QUESTS/
+//! with the guild's letters, and 4C242's loader 4BDB7), and relinking quest
+//! objects after a load (4C526/4C588/4C759).
 
 use crate::cstring::{memset_at, stricmp, strcpy_at, strlen};
 use crate::machine::Machine;
