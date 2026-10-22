@@ -52,7 +52,8 @@ for addr, tag, regs in [(0x69938, 'S', ('eax', 'edx', 'ebx')), (0x5c897, 'P', ('
                         (0x7cba1, 'G', ('eax',)),
                         # inventory's own callees, for the equip cases
                         (0x96f95, 'K', ('eax',)), (0x3f09f, 'L', ('eax', 'edx')),
-                        (0x4bbd8, 'E', ('eax', 'edx', 'ebx'))]:
+                        # the equipped event 4BBD8 runs; its message callees
+                        (0x3edf4, 'E', ('eax', 'edx', 'ebx')), (0x7de23, 'W', ('eax',))]:
     e.record(addr, tag, calls, regs=regs)
 stale = [0]
 # the records 3A0C0 prices (watched, not stubbed): an equip case whose spell

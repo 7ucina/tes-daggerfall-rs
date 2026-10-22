@@ -186,7 +186,7 @@ impl<H: DamageHooks> crate::inventory::InvHooks for Via<'_, H> {
     fn message(&mut self, m: &mut Machine, id: u32, flag: u32) {
         self.0.message_id(m, id, flag)
     }
-    fn equipped(&mut self, _: &mut Machine, _: u32) {
+    fn quest_call(&mut self, _: &mut Machine, _: u32, _: &[u32]) -> u32 {
         unreachable!("wear does not equip")
     }
     fn remove_effect(&mut self, _: &mut Machine, _: u32) {
@@ -618,7 +618,7 @@ impl<H: DamageHooks + BreakSide> crate::inventory::InvHooks for BreakVia<'_, H> 
     fn message(&mut self, m: &mut Machine, id: u32, flag: u32) {
         self.0.message_id(m, id, flag)
     }
-    fn equipped(&mut self, _: &mut Machine, _: u32) {
+    fn quest_call(&mut self, _: &mut Machine, _: u32, _: &[u32]) -> u32 {
         unreachable!("a break equips nothing")
     }
     fn remove_effect(&mut self, m: &mut Machine, effect: u32) {

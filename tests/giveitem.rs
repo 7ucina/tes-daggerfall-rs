@@ -30,7 +30,7 @@ impl InvHooks for Rec {
     fn message(&mut self, _: &mut Machine, id: u32, flag: u32) {
         self.0.push(format!("M {id:x} {flag:x}"));
     }
-    fn equipped(&mut self, _: &mut Machine, _: u32) {
+    fn quest_call(&mut self, _: &mut Machine, _: u32, _: &[u32]) -> u32 {
         panic!("nothing equips")
     }
     fn remove_effect(&mut self, _: &mut Machine, effect: u32) {
