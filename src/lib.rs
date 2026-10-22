@@ -29,6 +29,7 @@ pub mod itemgen;
 pub mod machine;
 pub mod magicitem;
 pub mod money;
+pub mod monster;
 pub mod names;
 pub mod object;
 pub mod potion;
