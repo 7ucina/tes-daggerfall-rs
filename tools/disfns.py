@@ -1,4 +1,4 @@
-"""Disassemble whole functions (Ghidra's bounds): disfns.py FALL.EXE ADDR..."""
+"""Disassemble whole functions by Ghidra's bounds: disfns.py FALL.EXE ADDR..."""
 import bisect
 import os
 import sys
@@ -7,10 +7,10 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'
 import capstone  # noqa: E402
 import le  # noqa: E402
 
+root = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..')
 L = le.LE(sys.argv[1])
-here = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..')
-fs = sorted(int(line.split()[0], 16) for line in open(os.path.join(here, 're/decomp/functions.tsv')))
 md = capstone.Cs(capstone.CS_ARCH_X86, capstone.CS_MODE_32)
+fs = sorted(int(l.split()[0], 16) for l in open(os.path.join(root, 're/decomp/functions.tsv')))
 for spec in sys.argv[2:]:
     a = int(spec, 16)
     end = fs[bisect.bisect_right(fs, a)]
