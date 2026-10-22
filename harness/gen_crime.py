@@ -3,12 +3,13 @@
 vitals 21775, a persona's coin flips 20BBB (tests/crime.rs).
 
 Every callee outside the court is stubbed and recorded, with scripted
-answers (the court picture's buffer, special items, the region's
-faction; gold carried is set and the money routines run for real); the checked memcpy, the dice and the skill
-uses 3D01C run for real.
+answers (the court picture's buffer, special items; gold carried is set
+and the money routines run for real); the checked memcpy, the dice, the
+skill uses 3D01C and the region's faction 191DA (on a faction tree,
+harness/factree.py) run for real.
 
 Line: kind case seed arg | sets (ADDR:SIZE:VALUE, hex) | answers |
-result calls | digests"""
+result calls | digests | tree spec"""
 import os
 import random
 import sys
@@ -16,6 +17,7 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import emu  # noqa: E402
+import factree  # noqa: E402
 from fill import fill, fnv  # noqa: E402
 
 P, WORLD, SND, ITEM, IMG, SCR = 0x300000, 0x301000, 0x302000, 0x303000, 0x310000, 0x330000
@@ -53,7 +55,6 @@ rec(0x8e3f7, 'walk', ('eax', 'edx'), unless=in_money)
 rec(0x7d723, 'after', (), unless=in_money)
 rec(0x9a744, 'out', ('eax', 'edx'))
 rec(0x217e7, 'serve', ('eax',))
-rec(0x191da, 'faction', ('eax', 'edx'), 'faction')
 rec(0x1b470, 'event', ('eax', 'edx'))
 rec(0x4ab2f, 'time', ('eax',))
 rec(0xa0024, 'free', ('eax', 'edx', 'ebx'))
@@ -130,9 +131,11 @@ for n in range(int(sys.argv[3]) if len(sys.argv) > 3 else 6000):
     gold = r.choice([0, 10, 100, 1000, 100000, r.getrandbits(20)])
     put(P + 0x85, 4, gold)  # gold carried: the money routines run for real
     answers.clear()
-    answers.update(img=[IMG], item=[r.choice([0, ITEM]), r.choice([0, ITEM])],
-                   faction=[r.choice([0, 0x123456])])
-    anstxt = '%x %x %x %x' % (gold, answers['item'][0], answers['item'][1], answers['faction'][0])
+    answers.update(img=[IMG], item=[r.choice([0, ITEM]), r.choice([0, ITEM])])
+    anstxt = '%x %x %x' % (gold, answers['item'][0], answers['item'][1])
+    # the faction tree 191DA searches for the region's type-0Fh faction
+    spec = factree.random_spec(r, focus=e.u8(0x196268), want=0xf)
+    factree.build(e, spec)
     seed = r.getrandbits(32)
     if kind == 'step' and r.random() < 0.1:
         # the persuasion roll's cap: step 8 with a chance above 95 and a
@@ -161,5 +164,6 @@ for n in range(int(sys.argv[3]) if len(sys.argv) > 3 else 6000):
     if kind != 'open':
         res = 0
     ds = ' '.join('%08x' % fnv(e.read(a, k)) for a, k in [(P, PSIZE), (rec_at, 0x50), (SCR, 64000)] + GLOBALS)
-    print('%s %d %x %x | %s | %s | %x %s | %s %x' % (kind, n, seed, arg, ' '.join(sets), anstxt, res,
-                                                       ' ; '.join(calls) or '-', ds, e.u32(emu.RAND_SEED)))
+    print('%s %d %x %x | %s | %s | %x %s | %s %x | %s' % (kind, n, seed, arg, ' '.join(sets), anstxt, res,
+                                                            ' ; '.join(calls) or '-', ds, e.u32(emu.RAND_SEED),
+                                                            spec))

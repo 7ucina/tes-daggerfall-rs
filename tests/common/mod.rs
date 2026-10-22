@@ -74,12 +74,11 @@ pub fn digests(m: &daggerfall::machine::Machine, at: &[u32], sizes: &[usize]) ->
 }
 
 /// Scripted answers for the DamageHooks a test records (harness/dmgstubs.py:
-/// guards 40AFD, infected 67270, the region faction 191DA).
+/// guards 40AFD, infected 67270).
 #[derive(Default, Clone, Copy)]
 pub struct DmgAnswers {
     pub guards: u32,
     pub infected: u32,
-    pub faction: u32,
 }
 
 /// `damage_hooks!(Type)`: DamageHooks for a recorder with `calls:
@@ -95,10 +94,6 @@ macro_rules! damage_hooks {
             }
             fn surrender(&mut self, _: &mut daggerfall::machine::Machine, flag: u32) {
                 self.calls.push(format!("yield {flag:x}"));
-            }
-            fn region_faction(&mut self, _: &mut daggerfall::machine::Machine, region: u32, kind: u32) -> u32 {
-                self.calls.push(format!("faction {region:x} {kind:x} {:x}", self.dmg.faction));
-                self.dmg.faction
             }
             fn faction_event(&mut self, _: &mut daggerfall::machine::Machine, faction: u32, delta: u32) {
                 self.calls.push(format!("fevent {faction:x} {delta:x}"));
@@ -144,6 +139,50 @@ macro_rules! damage_hooks {
             }
         }
     };
+}
+
+/// harness/factree.py: where the trees go, a record's size, the most nodes.
+pub const FACTREE_BASE: u32 = 0x38_0000;
+pub const FACTREE_SIZE: u32 = 0x5C;
+pub const FACTREE_MAX: u32 = 40;
+
+/// harness/factree.build: a faction tree from its spec
+/// ('type.region.name.parent.rep.power.id.seed' per node, ';'-joined, hex).
+pub fn faction_tree(m: &mut daggerfall::machine::Machine, spec: &str) {
+    let base = FACTREE_BASE as usize;
+    m.mem[base..base + (FACTREE_SIZE * FACTREE_MAX) as usize].fill(0);
+    m.w32(0x19_672C, 0);
+    let (mut last_top, mut last_child) = (0u32, std::collections::HashMap::new());
+    let nodes: Vec<Vec<u32>> =
+        spec.split(';').filter(|s| !s.is_empty()).map(|s| s.split('.').map(hex).collect()).collect();
+    for (i, nd) in nodes.iter().enumerate() {
+        let a = FACTREE_BASE + FACTREE_SIZE * i as u32;
+        m.w8(a, nd[0] as u8);
+        m.w8(a + 1, nd[1] as u8);
+        m.w8(a + 2, nd[2] as u8);
+        m.w16(a + 0x1D, nd[4] as u16);
+        m.w16(a + 0x1F, nd[5] as u16);
+        m.w16(a + 0x21, nd[6] as u16);
+        m.w16(a + 0x27, nd[7] as u16);
+        let parent = nd[3];
+        if parent == 0xFFFF {
+            if last_top != 0 {
+                m.w32(last_top + 0x50, a);
+            } else {
+                m.w32(0x19_672C, a);
+            }
+            last_top = a;
+        } else {
+            let p = FACTREE_BASE + FACTREE_SIZE * parent;
+            m.w32(a + 0x58, p);
+            match last_child.get(&parent) {
+                Some(&c) => m.w32(c + 0x50, a),
+                None => m.w32(p + 0x54, a),
+            }
+            last_child.insert(parent, a);
+        }
+    }
+    m.w32(0x19_6710, nodes.len() as u32);
 }
 
 /// A vector file, read at run time (embedding the multi-megabyte files

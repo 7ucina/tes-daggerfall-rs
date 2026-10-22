@@ -22,6 +22,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import dos  # noqa: E402
 import emu  # noqa: E402
+import factree  # noqa: E402
 from fill import fill, fnv  # noqa: E402
 
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..')
@@ -157,6 +158,12 @@ def world(n):
 for n in range(count):
     e.write(DGROUP[0], snap)
     over = world(n)
+    # some cases put a faction tree under [19672C] for %rn (ruling family,
+    # seeded type-0Eh faction), half of it in the player's region
+    spec = '-'
+    if r.random() < 0.3:
+        spec = factree.random_spec(r, focus=e.u8(0x196268))
+        factree.build(e, spec)
     seed = r.getrandbits(32)
     e.w32(emu.RAND_SEED, seed)
     e.write(DST, bytes(0x400))
@@ -197,9 +204,9 @@ for n in range(count):
     except (emu.Fault, emu.Hang):
         res, out, fresh = 'fault', b'', True
     flag = 'U' if hit[0] else 'P'
-    print('%s %d %s %x | %s | %s | %s %x %08x %s %x %x | %s' % (
+    print('%s %d %s %x | %s | %s | %s %x %08x %s %x %x | %s | %s' % (
         kind, n, flag, seed, arg, ' '.join('%x' % v for v in over), res, len(out), fnv(out),
         ' '.join('%08x' % fnv(e.read(a, k)) for a, k in REGIONS), e.u32(emu.RAND_SEED), e.u32(0x19972c),
-        ';'.join(keeper + quest) or '-'))
+        ';'.join(keeper + quest) or '-', spec))
     if fresh:
         e, snap = session()

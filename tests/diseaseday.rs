@@ -15,12 +15,11 @@ const SPB: u32 = 0x33_0000;
 const MC: (usize, usize) = (0x18_8A40, 0x90);
 
 /// The calls made, and becoming a vampire's scripted answers: the
-/// location's word, the world flag, the clan (0: no faction).
+/// location's word, the world flag.
 #[derive(Default)]
-struct Rec(Vec<String>, u32, u32, u32);
+struct Rec(Vec<String>, u32, u32);
 
 const LOC: u32 = 0x34_0000;
-const CLANBUF: u32 = 0x34_1000;
 const OTHER: u32 = 0x37_0000;
 const ITEMS: u32 = 0x35_0000;
 const CRE: u32 = 0x36_0000;
@@ -71,15 +70,6 @@ impl CurseHooks for Rec {
     }
     fn free_location(&mut self, _: &mut Machine) {
         self.0.push("X".into());
-    }
-    fn region_faction(&mut self, m: &mut Machine, region: u32, kind: u32) -> u32 {
-        self.0.push(format!("K {region:x} {kind:x}"));
-        if self.3 != 0 {
-            m.w16(CLANBUF + 0x23, self.3 as u16);
-            CLANBUF
-        } else {
-            0
-        }
     }
     fn equipment_off(&mut self, _: &mut Machine) {
         self.0.push("E".into());
@@ -213,7 +203,7 @@ fn tick(m: &mut Machine, p: &[&str]) {
     m.w8(0x19_70C4, 0);
     m.w32(SEED, hex(h[2]));
     let a: Vec<u32> = h[3].split('.').map(hex).collect();
-    let mut r = TickRec { dmg: common::DmgAnswers { guards: a[0], infected: a[1], faction: a[2] }, ..Default::default() };
+    let mut r = TickRec { dmg: common::DmgAnswers { guards: a[0], infected: a[1] }, ..Default::default() };
     let res = daily_tick(m, &mut r, REC).expect("the vectors' ticks return");
     let log = if r.calls.is_empty() { "-".to_string() } else { r.calls.join(" ; ") };
     assert_eq!(log, p[3], "{}", p.join(" | "));
@@ -388,8 +378,13 @@ fn curse(m: &mut Machine, p: &[&str]) -> bool {
             _ => m.w8(ob, 0x1D),
         }
     }
+    // the faction tree 191DA searches, every node carrying the clan
+    common::faction_tree(m, p[4]);
+    for i in 0..=p[4].matches(';').count() as u32 {
+        m.w16(common::FACTREE_BASE + i * common::FACTREE_SIZE + 0x23, o[11] as u16);
+    }
     m.w32(SEED, hex(h[2]));
-    let mut r = Rec(Vec::new(), o[9], o[10], o[11]);
+    let mut r = Rec(Vec::new(), o[9], o[10]);
     if std::env::var_os("DD_DEBUG").is_some() {
         eprintln!("{}", p[0]);
     }
@@ -424,15 +419,15 @@ fn curse(m: &mut Machine, p: &[&str]) -> bool {
     if op == "curedo" {
         ok = cure_diseases(m, &mut r, po, OTHER);
     }
-    if p[4] == "fault" {
+    if p[5] == "fault" {
         assert_eq!(ok, None, "{}", p.join(" | "));
         return false;
     }
     assert_eq!(ok, Some(()), "{}", p.join(" | "));
-    assert_eq!(calls(&r), p[4], "{}", p.join(" | "));
+    assert_eq!(calls(&r), p[5], "{}", p.join(" | "));
     let shape = subtree(m, po);
     let shape = if shape.is_empty() { "-".to_string() } else { shape.join(" ") };
-    assert_eq!(shape, p[5], "tree shape: {}", p.join(" | "));
+    assert_eq!(shape, p[6], "tree shape: {}", p.join(" | "));
     let block = digest(m, blk, 0x300);
     object::delete_tree(m, po).unwrap();
     let top = m.dpmi_top;
@@ -446,7 +441,7 @@ fn curse(m: &mut Machine, p: &[&str]) -> bool {
         m.r8(0x19_6294),
         m.r32(SEED)
     );
-    assert_eq!(got, p[6], "{}", p.join(" | "));
+    assert_eq!(got, p[7], "{}", p.join(" | "));
     true
 }
 

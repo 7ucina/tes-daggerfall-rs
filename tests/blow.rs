@@ -107,7 +107,7 @@ fn matches_original() {
         m.w8(0x19_70C4, 0);
         let (dq, hq) = i[18].split_once('/').unwrap();
         let a: Vec<u32> = dq.split('.').map(hex).collect();
-        let dmg = common::DmgAnswers { guards: a[0], infected: a[1], faction: a[2] };
+        let dmg = common::DmgAnswers { guards: a[0], infected: a[1] };
         let mut h = Rec { effect: list(hq), dmg, ..Default::default() };
         let got = blow(&mut m, &mut h, hex(i[4]), hex(i[5]), hex(i[3]), hex(i[2]) as i32);
         if p[1].starts_with("hang") || p[1].starts_with("fault") {

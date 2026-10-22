@@ -15,6 +15,7 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import emu  # noqa: E402
+import factree  # noqa: E402
 from fill import fill, fnv  # noqa: E402
 
 SRC, DST, QSTR = 0x300000, 0x310000, 0x320000
@@ -68,6 +69,7 @@ DWORDS = [0x195d30, 0x195d2c, 0x190cac, 0x190bec, 0x195bf4]
 
 def word(text):
     return r.choice(['%' + r.choice(ported)] * 6 + ['%' + r.choice(unported)] +
+                    ['%' + r.choice(['rt', 't', 'tgm', 'lt1', 'lt2'])] +
                     ['%' + r.choice(['qq', 'xyz', 'Q', 'Z', 'K', 'W', '0', '5', '9', 'zab12', 'z',
                                      'pcnx', 'g2s', '', ' ', '%'])] +
                     ['_' * r.randrange(1, 3) + text + '_', '=' * r.randrange(1, 3) + text + '_',
@@ -149,6 +151,10 @@ for n in range(int(sys.argv[3]) if len(sys.argv) > 3 else 3000):
     e.w16(e.u32(0x195ac4) + 0x1b, r.choice([0xFFFF, 0, 7]))
     e.w8(e.u32(0x195bdc) + 0x22, r.randrange(8))
     over += [e.u16(e.u32(0x195ac4) + 0x1b), e.u8(e.u32(0x195bdc) + 0x22)]
+    # a faction tree for the region codes (rt, t, tgm: 191DA), half its
+    # nodes in the player's region or the target's
+    spec = factree.random_spec(r, focus=r.choice([e.u8(0x196268), e.u8(e.u32(0x195d28) + 7)]))
+    factree.build(e, spec)
     text = ''.join(r.choice('abc XY.,') for _ in range(r.randrange(0, 4)))
     tmpl = ''.join(r.choice([word('n%d' % k) for k in range(3)] + [r.choice('Hello, there! ') * r.randrange(1, 3)])
                    for _ in range(r.randrange(1, 8))) + text
@@ -176,7 +182,7 @@ for n in range(int(sys.argv[3]) if len(sys.argv) > 3 else 3000):
         res = '%x' % e.call(0x4633f, eax=SRC, edx=DST)
     except (emu.Fault, emu.Hang):
         res = 'fault'
-    print('%d %s %x | %s | %s | %s %08x %08x %08x %s %x %x %x' % (
+    print('%d %s %x | %s | %s | %s %08x %08x %08x %s %x %x %x | %s' % (
         n, flag, seed, tmpl.encode().hex(), ' '.join('%x' % v for v in over), res,
         fnv(e.read(DST, 0x2000)), fnv(e.read(*WORK)), fnv(e.read(*MC)), ';'.join(quest) or '-',
-        e.u32(emu.RAND_SEED), e.u32(0x19972c), e.u32(0x199734)))
+        e.u32(emu.RAND_SEED), e.u32(0x19972c), e.u32(0x199734), spec))
