@@ -267,3 +267,65 @@ pub fn unequip_slot(m: &mut Machine, h: &mut impl InvHooks, n: u32) {
     unequip_effects(m, h, item, n);
     set_slot(m, n, 0);
 }
+
+/// The repairer's container: its children are the items left for repair.
+pub const REPAIR_SHOP: u32 = 0x19_5B20;
+
+/// An item's repair time in minutes (`base` = 1440 for the item itself,
+/// 720 for each further item): a day plus 1440 per 1000 points of wear.
+fn repair_minutes(m: &Machine, item: u32, base: i32) -> i32 {
+    let b = item + 0x47;
+    let worn = m.r16(b + 0x2E) as i32 - m.r16(b + 0x2C) as i32;
+    crate::random::div0(worn.wrapping_mul(0x5A0), 1000).wrapping_add(base)
+}
+
+/// 9830F: when each item left with the repairer is ready (object +2Bh, in
+/// minutes of the clock). The longest repair sets the pace; every other
+/// item adds its time minus half a day; each item's time is scaled by
+/// total / (the longest), truncated, in the x87's doubles.
+///
+/// Kept bug: the running longest time and its item index start as stack
+/// words the routine never sets (`stale_longest`, `stale_index`), so with
+/// times all below the stale value the "longest" is that stale value and
+/// no item, or a stale one, is skipped in the total.
+pub fn repair_schedule(m: &mut Machine, stale_longest: i32, stale_index: i32) {
+    let first = m.r32(m.r32(REPAIR_SHOP) + 0x3F);
+    let (mut longest, mut index) = (stale_longest, stale_index);
+    let mut i = 0;
+    let mut o = first;
+    while o != 0 {
+        let d = repair_minutes(m, o, 0x5A0);
+        if d > longest {
+            longest = d;
+            index = i;
+        }
+        i += 1;
+        o = m.r32(o + 0x37);
+    }
+    let pace = longest;
+    let mut total = longest;
+    i = 0;
+    o = first;
+    while o != 0 {
+        if i != index {
+            total = total.wrapping_add(repair_minutes(m, o, 0x2D0));
+        }
+        i += 1;
+        o = m.r32(o + 0x37);
+    }
+    let ratio = total as f64 / pace as f64;
+    o = first;
+    while o != 0 {
+        let d = repair_minutes(m, o, 0x5A0);
+        let t = (d as f64 * ratio).trunc();
+        // fistp to a 64-bit integer: out of range (or NaN) is 8000..0
+        let ticks = if t.is_nan() || t >= 9.223_372_036_854_775_808e18 || t < -9.223_372_036_854_775_808e18 {
+            0
+        } else {
+            t as i64 as u32
+        };
+        let due = m.r32(CLOCK).wrapping_add(ticks);
+        m.w32(o + 0x2B, due);
+        o = m.r32(o + 0x37);
+    }
+}
