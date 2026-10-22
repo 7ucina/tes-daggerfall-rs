@@ -242,6 +242,15 @@ pub fn lseek(m: &mut Machine, h: u32, offset: u32, whence: u32) -> u32 {
     }
 }
 
+/// A1004 remove(path): 0, or -1 with errno from the DOS error.
+pub fn remove(m: &mut Machine, path: u32) -> u32 {
+    let name = cstr(m, path);
+    match m.dos.remove(&name) {
+        Ok(()) => 0,
+        Err(e) => dos_error(m, e as u32),
+    }
+}
+
 /// A3917 close(h).
 pub fn close(m: &mut Machine, h: u32) -> u32 {
     match m.dos.close(h as u16) {

@@ -138,6 +138,25 @@ impl Dos {
         Ok(h)
     }
 
+    /// Every file written this run, by key, sorted.
+    pub fn written_files(&self) -> Vec<(&str, &[u8])> {
+        let mut v: Vec<(&str, &[u8])> = self.written.iter().map(|(k, d)| (k.as_str(), d.as_slice())).collect();
+        v.sort();
+        v
+    }
+
+    /// int 21h AH=41h: delete. A file written this run is dropped; one on
+    /// disk only answers "deleted" (the model never touches the disk, as
+    /// harness/dos.py).
+    pub fn remove(&mut self, path: &str) -> Result<(), u16> {
+        let k = Self::key(path);
+        if self.written.remove(&k).is_some() || self.resolve(path).is_some() {
+            Ok(())
+        } else {
+            Err(ERR_NOT_FOUND)
+        }
+    }
+
     /// int 21h AH=3Eh.
     pub fn close(&mut self, h: u16) -> Result<(), u16> {
         self.handles.remove(&h).map(|_| ()).ok_or(ERR_HANDLE)

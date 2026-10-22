@@ -33,6 +33,7 @@ pub mod potion;
 pub mod printf;
 pub mod random;
 pub mod rest;
+pub mod save;
 pub mod spell;
 pub mod text;
 pub mod time;
