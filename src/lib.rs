@@ -20,6 +20,7 @@ pub mod exe;
 pub mod faction;
 pub mod guild;
 pub mod heap;
+pub mod inventory;
 pub mod item;
 pub mod itemgen;
 pub mod machine;
