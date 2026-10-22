@@ -29,6 +29,10 @@ NAME, FILES_AREA, DIRS_AREA = 0x3F0000, 0x360000, 0x368000
 BOOK, TEX, MSG = 0x330000, 0x370000, 0x372000
 QB, QBSIZE = 0x340000, 0x800
 QITEMS, TEXT = 0x34C000, 0x34E000
+# locations: the current one's buildings at +0, building records at +400,
+# the quest list at +600; scripted ones at +800 / +1000 (buildings,
+# object +300, block +400, count +7FC)
+LOCS = 0x350000
 PSIZE = 0x200
 SIZES = [0x13, 0x10, 0x10, 0x14, 0x18, 0x10, 0x21, 0xE, 0x57]
 
@@ -95,7 +99,25 @@ def scripted(tag, at):
 
 
 e.stub(0x31b8a, scripted('L', 0xC))
-e.stub(0x32a05, scripted('N', 0x10))
+areas = []
+
+
+def area_load(m):
+    # 87F76: the next scripted location into the area at EAX
+    a = m.reg('eax')
+    i = areas.pop(0) if areas else 0
+    calls.append('G %x %x %x %x %x' % (a, m.reg('edx'), m.reg('ebx'), m.reg('ecx'), i))
+    base = LOCS + 0x800 * (i + 1)
+    m.w16(a, 0x40 + i)
+    m.w32(a + 4, m.u32(base + 0x7FC))
+    m.w32(a + 8, base)
+    m.w32(a + 0xC, base + 0x300)
+    m.w32(a + 0x10, base + 0x400)
+    m.set_reg('eax', 0)
+
+
+e.stub(0x87f76, area_load)
+e.record(0x86397, 'F', calls, regs=('eax',))
 stales = []
 
 
@@ -153,6 +175,13 @@ def block(n):
                 w16(rec + 3, 9)
                 w16(rec + 5, 5)
             w16(rec + 0x11, r.choice([0, 0, r.randrange(1, 0x1000)]))
+    people = 0x40 + SIZES[0] * counts[0] + SIZES[3] * counts[3]
+    for i in range(counts[4]):
+        rec = people + SIZES[4] * i
+        b[rec + 3] = r.choice([0, 1, 1, 1, 2, 3, 0xFF, r.randrange(256)])
+        w16(rec + 4, r.choice([0, 0, 0, 1, 2]))
+        w16(rec + 6, r.choice([0x11, 0x12, 0x14, 0xB, -1, 0x15, r.randrange(0x18)]))
+        w16(rec + 8, r.choice([-1, 0, 1, 2]))
     foes = 0x40 + sum(SIZES[k] * counts.get(k, 0) for k in range(7))
     for i in range(counts[7]):
         b[foes + SIZES[7] * i + 3] = r.choice(list(range(0x2B)) + [0x2B, 0x30, 0x80, 0x85])
@@ -189,7 +218,7 @@ def block(n):
 
 for n in range(count):
     snap.restore()
-    for a, s in ((TEX, 0x100), (MSG, 0x100), (QB, QBSIZE), (QITEMS, 0x200), (TEXT, 0x100),
+    for a, s in ((TEX, 0x100), (MSG, 0x100), (QB, QBSIZE), (LOCS, 0x2000), (QITEMS, 0x200), (TEXT, 0x100),
                  (factree.BASE, factree.SIZE * factree.MAX)):
         e.write(a, bytes(s))
     seed = r.getrandbits(32)
@@ -197,13 +226,15 @@ for n in range(count):
     player = e.call(0x8dce3, eax=world, edx=0, ebx=PSIZE)
     pb = player + 0x47
     e.write(pb, fill(n * 3, PSIZE - 0x47))
-    spec = factree.random_spec(r, r.randrange(1, 12))
+    region = r.randrange(62)
+    # the region's type-0Fh faction names people without one
+    spec = factree.random_spec(r, r.randrange(1, 12), focus=region, want=0xF)
     factree.build(e, spec)
     fids = [int(s.split('.')[6], 16) for s in spec.split(';')]
     setup = [(pb + 0x81, 1, r.choice([1, 2, 5, 9, 15, 30])), (pb + 0x40, 2, r.choice([0, 1])),
              (0x195be0, 4, pb), (0x195aa4, 4, player), (0x195aa0, 4, player), (0x195b04, 4, BOOK),
              (0x196293, 1, r.choice([0, 1, 2])), (TEX + 0xC, 4, TEX + 0x20), (player + 0x43, 4, world),
-             (0x196268, 1, r.randrange(62)), (0x195da4, 4, TEXT), (0x178a10, 4, r.randrange(0x10000))]
+             (0x196268, 1, region), (0x195da4, 4, TEXT), (0x178a10, 4, r.randrange(0x10000))]
     setup += [(0x199788 + 2 * k, 2, s) for k, s in enumerate(SIZES)]
     setup += [(0x195984 + 4 * i, 4, QITEMS + 0x20 * i) for i in range(4)]
     for a, w, v in setup:
@@ -243,6 +274,52 @@ for n in range(count):
     elif r.random() < 0.5:
         b = b[:2] + b'\0\0' + b[4:]
     e.write(QB, b)
+    # the locations' buildings and records (fill(), then the fields that
+    # matter as tokens), the quest list with ids in use
+    e.write(LOCS, fill(n * 3 + 7, 0x1800))
+    toks = []
+    wb = e.u32(0x195bdc)
+    wid = e.u32(world + 0x1F)
+    used = []
+    for k, (lst, cnt_at) in enumerate(((LOCS, 0x196a8c), (LOCS + 0x800, LOCS + 0xFFC), (LOCS + 0x1000, LOCS + 0x17FC))):
+        cnt = r.choice([0, 1, 3, 8, 20])
+        toks.append((cnt_at, 4, cnt))
+        for j in range(cnt):
+            ent = lst + 6 * j
+            num = r.randrange(16)
+            bid = r.randrange(0x30)
+            toks += [(ent, 2, num), (ent + 2, 2, r.choice([0, 0x4000, 0x1000, 0x5000, r.randrange(0x10000)])),
+                     (ent + 4, 2, bid)]
+            if k == 0 and r.random() < 0.3:
+                used.append((wid & 0xFFFF0000) + bid)
+            elif k and r.random() < 0.3:
+                used.append((e.u32(lst + 0x31F) & 0xFFFF0000) + bid)
+        if k:
+            blk = lst + 0x400
+            toks += [(blk, 4, r.choice([0x6261, 0x636261])), (blk + 0x2B, 4, LOCS + 0x400)]
+    toks += [(0x196a90, 4, LOCS), (wb, 4, 0x7978), (wb + 0x2B, 4, LOCS + 0x400)]
+    for j in range(16):
+        rr = LOCS + 0x400 + 0x1A * j
+        toks += [(rr + 0x18, 1, r.choice([0x11, 0x12, 0x13, 0x14, 0xB, 0xB, 0x15, r.randrange(0x18)])),
+                 (rr + 0x12, 2, r.choice([0x28, 0, r.randrange(0x40)]))]
+    # [195A00]: a list holding one kind-0Eh quest whose people / places
+    # carry ids in use
+    root, qo = LOCS + 0x1800, LOCS + 0x1880
+    toks += [(0x195a00, 4, root), (root + 0x3F, 4, r.choice([qo, qo, 0])), (qo, 1, 0xE), (qo + 0x37, 4, 0)]
+    qb = qo + 0x47
+    used = [u for u in used if u]
+    # the ids in use split between its people (+60) and places (+180)
+    cut = r.randrange(len(used) + 1)
+    toks += [(qb + 0x18, 2, cut), (qb + 0x16, 2, len(used) - cut), (qb + 0x2C, 2, 0x60), (qb + 0x2A, 2, 0x180)]
+    for j, u in enumerate(used):
+        fake = LOCS + 0x1500 + 0x30 * j
+        at = qb + 0x60 + 0x18 * j + 0x10 if j < cut else qb + 0x180 + 0x14 * (j - cut) + 0xC
+        toks += [(at, 4, fake), (fake + 0x1F, 4, u)]
+    for a, w, v in toks:
+        e.write(a, v.to_bytes(w, 'little'))
+    setup += toks
+    areas[:] = [r.randrange(2) for _ in range(6)]
+    aseq = ','.join('%x' % i for i in areas) or '-'
     answers[:] = []
     script = []
     # some places keep asking for another pass (the 21-pass cap)
@@ -264,10 +341,10 @@ for n in range(count):
     top = d.arena
     ds = ' '.join('%08x' % fnv(e.read(a, s)) for a, s in (
         (QB, QBSIZE), (pb, PSIZE - 0x47), (QITEMS, 0x200), (0x188a40, 0x90), (MSG, 0x80),
-        (0x1970d8, 0x10), (0x178a10, 4), (0x1a4a14, 4), (0x195b84, 4), (0x19671c, 4), (0x199764, 4),
+        (0x1970c8, 0x20), (LOCS, 0x1800), (0x178a10, 4), (0x1a4a14, 4), (0x195b84, 4), (0x19671c, 4), (0x199764, 4),
         (0x1000000, top - 0x1000000)))
-    print('%d %x | %s | %s | %s | %s %s | %s | %s %x' % (
+    print('%d %x | %s | %s | %s %s | %s %s | %s | %s %x' % (
         n, seed, ' '.join(mems + ['%x:%d:%x' % (a, w, v) for a, w, v in setup]) + ' text:' + text.hex() +
         ' tree:' + spec,
-        b.hex(), ' '.join(script) or '-', res, ' ; '.join(calls) or '-',
+        b.hex(), ' '.join(script) or '-', aseq, res, ' ; '.join(calls) or '-',
         ' '.join('%x' % s for s in stales) or '-', ds, e.u32(emu.RAND_SEED)))

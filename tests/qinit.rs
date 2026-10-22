@@ -23,10 +23,12 @@ const QBSIZE: u32 = 0x800;
 const QITEMS: u32 = 0x34_C000;
 const TEXT: u32 = 0x34_E000;
 const PSIZE: u32 = 0x200;
+const LOCS: u32 = 0x35_0000;
 
 struct Rec {
     calls: Vec<String>,
     answers: Vec<(u32, u32, u32)>,
+    areas: Vec<u32>,
     stales: Vec<u32>,
 }
 
@@ -98,8 +100,18 @@ impl QinitHooks for Rec {
     fn quest_place(&mut self, m: &mut Machine, rec: u32) -> u32 {
         self.scripted(m, "L", rec, 0xC)
     }
-    fn person(&mut self, m: &mut Machine, rec: u32) -> u32 {
-        self.scripted(m, "N", rec, 0x10)
+    fn area_free(&mut self, _: &mut Machine, area: u32) {
+        self.calls.push(format!("F {area:x}"));
+    }
+    fn area_load(&mut self, m: &mut Machine, area: u32, region: u32, location: u32, kind: u32) {
+        let i = if self.areas.is_empty() { 0 } else { self.areas.remove(0) };
+        self.calls.push(format!("G {area:x} {region:x} {location:x} {kind:x} {i:x}"));
+        let base = LOCS + 0x800 * (i + 1);
+        m.w16(area, 0x40 + i as u16);
+        m.w32(area + 4, m.r32(base + 0x7FC));
+        m.w32(area + 8, base);
+        m.w32(area + 0xC, base + 0x300);
+        m.w32(area + 0x10, base + 0x400);
     }
     fn foe_stale(&mut self, _: &mut Machine) -> u32 {
         if self.stales.is_empty() { 0 } else { self.stales.remove(0) }
@@ -164,6 +176,7 @@ fn matches_original() {
         let toks: Vec<&str> = p[1].split(' ').collect();
         let tree = toks.iter().find_map(|t| t.strip_prefix("tree:")).unwrap();
         common::faction_tree(&mut m, tree);
+        put(&mut m, LOCS, &common::fill(n * 3 + 7, 0x1800));
         let mut mems = Vec::new();
         for t in &toks {
             if let Some(rest) = t.strip_prefix("m:") {
@@ -193,17 +206,19 @@ fn matches_original() {
             m.w8(o + 0x47, rank as u8);
         }
         put(&mut m, QB, &unhex(p[2]));
-        let answers = if p[3] == "-" {
+        let (script, aseq) = p[3].rsplit_once(' ').unwrap();
+        let areas = if aseq == "-" { Vec::new() } else { aseq.split(',').map(hex).collect() };
+        let answers = if script == "-" {
             Vec::new()
         } else {
-            p[3].split(' ').map(|a| {
+            script.split(' ').map(|a| {
                 let v: Vec<u32> = a.split(':').map(hex).collect();
                 (v[0], v[1], v[2])
             }).collect()
         };
         let stales = if p[5] == "-" { Vec::new() } else { p[5].split(' ').map(hex).collect() };
         m.w32(SEED, hex(head[1]));
-        let mut h = Rec { calls: Vec::new(), answers, stales };
+        let mut h = Rec { calls: Vec::new(), answers, areas, stales };
         let res = qinit::init(&mut m, &mut h, QB);
         let r: Vec<&str> = p[4].splitn(2, ' ').collect();
         if r[0] == "fault" {
@@ -221,7 +236,8 @@ fn matches_original() {
             digest(&m, QITEMS, 0x200),
             digest(&m, 0x18_8A40, 0x90),
             digest(&m, MSG, 0x80),
-            digest(&m, 0x19_70D8, 0x10),
+            digest(&m, 0x19_70C8, 0x20),
+            digest(&m, LOCS, 0x1800),
             digest(&m, 0x17_8A10, 4),
             digest(&m, 0x1A_4A14, 4),
             digest(&m, 0x19_5B84, 4),

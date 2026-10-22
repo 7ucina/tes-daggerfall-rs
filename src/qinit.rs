@@ -34,7 +34,8 @@ use crate::faction;
 use crate::itemgen::{item_of_kind, random_item};
 use crate::machine::Machine;
 use crate::object::{QUEST_MAPS, create_child, new_id, post_order};
-use crate::quest::{CURRENT, RECORD_SIZES, record};
+use crate::politics::region_faction;
+use crate::quest::{CURRENT, RECORD_SIZES, record, section};
 use crate::random::{rand, range};
 
 /// Places asking for another pass.
@@ -56,12 +57,25 @@ const MEMBERSHIP: u32 = 0x1A_4A14;
 const WANTED: u32 = 0x19_671C;
 const FOUND: u32 = 0x19_5B84;
 const QINIT_C: u32 = 0x17_0A64;
+/// The area 32A05 loads other locations into (86397 / 87F76).
+pub const AREA: u32 = 0x19_70C8;
+/// The current location's buildings, their count.
+const BUILDINGS: u32 = 0x19_6A90;
+const BUILDING_COUNT: u32 = 0x19_6A8C;
+/// The running quests' objects (children, kind 0Eh).
+const QUESTS: u32 = 0x19_5A00;
+const SCRATCH: u32 = 0x19_5C44;
 
 pub trait QinitHooks: CreatureHooks {
     /// 31B8A: set up a place record (its object at +0C); 0 fails.
     fn quest_place(&mut self, m: &mut Machine, rec: u32) -> u32;
-    /// 32A05: set up a person record (its object at +10); 0 fails.
-    fn person(&mut self, m: &mut Machine, rec: u32) -> u32;
+    /// 86397: let go of the area loaded into `area` (1970C8).
+    fn area_free(&mut self, m: &mut Machine, area: u32);
+    /// 87F76: load into `area` the location (`region`, `location`) of the
+    /// kind `kind` asks for: +04 its building count, +08 the buildings
+    /// (6 bytes: record number, flags, id), +0C its object, +10 its block
+    /// (the name; +2B the building records, 1Ah bytes each).
+    fn area_load(&mut self, m: &mut Machine, area: u32, region: u32, location: u32, kind: u32);
     /// The stack word 78566 reads as its class index when 3323C calls it
     /// (residue of the calls before; see creature::create).
     fn foe_stale(&mut self, m: &mut Machine) -> u32;
@@ -204,6 +218,171 @@ pub fn item(m: &mut Machine, h: &mut impl QinitHooks, rec: u32) -> Option<u32> {
     Some(obj)
 }
 
+/// 337AD: does building `b` (6-byte entry: record number, flags) suit
+/// person record `rec`, given its building record `info`? Kinds 11h..14h
+/// match each other; otherwise the building's kind +18 must be the
+/// record's +06 (any when negative; never kind 0Bh, except a kind-0Bh
+/// building whose +12 is 28h); then +08 picks the flags: -1 either of
+/// 4000h/1000h (the bits, not 1), 1 the 1000h bit, else 4000h without 1000h.
+pub fn building_matches(m: &Machine, b: u32, rec: u32, info: u32) -> u32 {
+    let flags = m.r16(b + 2) as u32;
+    let by_flags = || match m.r16(rec + 8) as i16 {
+        -1 => flags & 0x5000,
+        1 => flags & 0x1000,
+        _ => (flags & 0x4000 != 0 && flags & 0x1000 == 0) as u32,
+    };
+    let want = m.r16(rec + 6) as i16 as i32;
+    let kind = m.r8(info + 0x18) as i32;
+    if (0x11..=0x14).contains(&want) && (0x11..=0x14).contains(&kind) {
+        return by_flags();
+    }
+    if want > -1 && !(kind == 0xB && kind == want && m.r16(info + 0x12) == 0x28) && (want == 0xB || kind != want) {
+        return 0;
+    }
+    by_flags()
+}
+
+/// 345A5: is `id` the object id of a person or place in a running quest?
+pub fn id_in_use(m: &Machine, id: u32) -> u32 {
+    let mut o = m.r32(m.r32(QUESTS) + 0x3F);
+    while o != 0 {
+        if m.r8(o) == 0xE {
+            let q = o + 0x47;
+            let mut r = section(m, q, 4);
+            for _ in 0..(m.r16(q + 0x18) as i16).max(0) {
+                if m.r32(r + 0x10) != 0 && m.r32(m.r32(r + 0x10) + 0x1F) == id {
+                    return 1;
+                }
+                r = r.wrapping_add(0x18);
+            }
+            let mut r = section(m, q, 3);
+            for _ in 0..(m.r16(q + 0x16) as i16).max(0) {
+                if m.r32(r + 0xC) != 0 && m.r32(m.r32(r + 0xC) + 0x1F) == id {
+                    return 1;
+                }
+                r = r.wrapping_add(0x14);
+            }
+        }
+        o = m.r32(o + 0x37);
+    }
+    0
+}
+
+/// 32A05: a person record's object (kind 28h). +03 says where to look:
+/// 0 makes a stand-in whose id is +04:+06; otherwise, after one step
+/// toward 0 when positive, 0 means the current location and anything
+/// else a location 87F76 loads (+04 region, +06, +03). Its buildings are
+/// filtered (+04 0: 337AD; else by +08 and the flags) into the list at
+/// [195C44] - up to 100 empty tries - and one picked at random; a pick
+/// another quest already uses starts over one step closer to 0 (+03
+/// ends one lower each round). The person takes the location's id, the
+/// building's number (FFFF when +03 ends at 1), the region and its
+/// faction of type 0Fh when the block has none, the building record
+/// (unless +04 is 1) and the location's name.
+pub fn person(m: &mut Machine, h: &mut impl QinitHooks, rec: u32) -> Option<u32> {
+    let mut tries = 0;
+    loop {
+        if m.r8(rec + 3) == 0 {
+            m.w8(rec + 3, 0xA);
+            let obj = quest_object(m, 0x1A)?;
+            m.w8(obj, 0x28);
+            m.w32(rec + 0x10, obj);
+            m.w32(obj + 0x1F, (m.r16(rec + 4) as u32) << 16 | m.r16(rec + 6) as u32);
+            m.w32(obj + 0x2B, m.r32(obj + 0x1F));
+            m.w16(obj + 0x15, 0x202);
+            let q = m.r32(CURRENT);
+            m.w16(obj + 0x17, m.r16(q));
+            m.w8(obj + 0x26, m.r8(q));
+            return Some(1);
+        }
+        if (m.r8(rec + 3) as i8) > 0 {
+            m.w8(rec + 3, m.r8(rec + 3) - 1);
+        }
+        let (list, count, loc, blk) = if m.r8(rec + 3) != 0 {
+            h.area_free(m, AREA);
+            let (region, location, kind) =
+                (m.r16(rec + 4) as u32, m.r16(rec + 6) as i16 as i32 as u32, m.r8(rec + 3) as i8 as i32 as u32);
+            h.area_load(m, AREA, region, location, kind);
+            (m.r32(AREA + 8), m.r32(AREA + 4), m.r32(AREA + 0xC), m.r32(AREA + 0x10))
+        } else {
+            (m.r32(BUILDINGS), m.r32(BUILDING_COUNT), m.r32(crate::object::WORLD), m.r32(crate::object::WORLD_BLOCK))
+        };
+        let buf = m.r32(SCRATCH);
+        let mut n: i32 = 0;
+        let mut push = |m: &mut Machine, v: u32| {
+            m.w32(buf.wrapping_add((n as u32).wrapping_mul(4)), v);
+            n += 1;
+        };
+        let mut b = list;
+        for _ in 0..count as i32 {
+            let take = if m.r16(rec + 4) == 0 {
+                let info = (m.r16(b) as u32 * 0x1A).wrapping_add(m.r32(blk + 0x2B));
+                building_matches(m, b, rec, info) != 0
+            } else {
+                match m.r16(rec + 8) as i16 {
+                    -1 => true,
+                    0 => m.r16(b + 2) & 0x4000 != 0,
+                    1 => m.r16(b + 2) & 0x1000 != 0,
+                    _ => false,
+                }
+            };
+            if take {
+                let v = if m.r16(rec + 4) == 0 { (m.r16(b) as u32) << 16 } else { 0 };
+                push(m, v.wrapping_add(m.r16(b + 4) as u32));
+            }
+            b = b.wrapping_add(6);
+        }
+        if (m.r8(rec + 3) as i8) > -1 {
+            m.w8(rec + 3, m.r8(rec + 3).wrapping_add(1));
+        }
+        if n == 0 {
+            tries += 1;
+            if tries < 100 {
+                continue;
+            }
+        }
+        m.w8(rec + 3, m.r8(rec + 3).wrapping_sub(1));
+        if n == 0 {
+            return Some(0);
+        }
+        let j = (rand(m) as i32) % n;
+        let pick = m.r32(buf.wrapping_add(j as u32 * 4));
+        let id = (m.r32(loc + 0x1F) & 0xFFFF_0000).wrapping_add(pick & 0xFFFF);
+        if id_in_use(m, id) != 0 {
+            continue;
+        }
+        let obj = quest_object(m, 0x3A)?;
+        m.w8(obj, 0x28);
+        m.w16(obj + 0x15, 0x202);
+        m.w16(obj + 0x1B, m.r16(AREA));
+        let q = m.r32(CURRENT);
+        m.w16(obj + 0x17, m.r16(q));
+        m.w32(obj + 0x1F, id);
+        m.w32(obj + 0x2B, id);
+        m.w8(obj + 0x26, m.r8(q));
+        m.w8(obj + 0x23, m.r8(m.r32(AREA + 0x10) + 0x22));
+        m.w16(obj + 0x19, m.r8(REGION) as u16);
+        m.w32(rec + 0x10, obj);
+        for off in [7, 0xB, 0xF] {
+            m.w32(obj + off, m.r32(loc + off));
+        }
+        let number = if m.r8(rec + 3) == 1 { 0xFFFF } else { (pick >> 16) as u16 };
+        m.w16(obj + 0x1D, number);
+        let block = obj + 0x47;
+        if m.r16(block + 0x12) == 0 {
+            let f = region_faction(m, m.r8(REGION) as u32, 0xF)?;
+            m.w16(block + 0x12, m.r16(f + 0x21));
+        }
+        if m.r16(rec + 4) != 1 {
+            let src = m.r32(blk + 0x2B).wrapping_add((pick >> 16).wrapping_mul(0x1A));
+            memcpy_at(m, block, src, 0x1A, QINIT_C, 0x1E3, 4);
+        }
+        strcpy_at(m, block + 0x1A, blk, 4, QINIT_C, 0x1E5);
+        h.area_free(m, AREA);
+        return Some(1);
+    }
+}
+
 /// 336EE: the object of a record in section `kind` (items +0B, places
 /// +0C, people +10, foes +0A; others 0; the kind compared unsigned).
 pub fn record_object(m: &Machine, kind: u32, rec: u32) -> u32 {
@@ -250,7 +429,7 @@ pub fn init(m: &mut Machine, h: &mut impl QinitHooks, q: u32) -> Option<u32> {
     let mut rec = at(m, 0x2C);
     for _ in 0..s16(m, q + 0x18).max(0) {
         m.w32(rec + 0x10, 0);
-        if h.person(m, rec) == 0 {
+        if person(m, h, rec)? == 0 {
             return Some(0);
         }
         rec = rec.wrapping_add(0x18);
