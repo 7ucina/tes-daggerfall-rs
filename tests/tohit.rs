@@ -18,6 +18,9 @@ impl CombatHooks for Rec {
     fn tally_skill(&mut self, _: &mut Machine, skill: u32, times: u32) {
         self.calls.push(format!("S {skill:x} {times:x}"));
     }
+    fn damage(&mut self, _: &mut Machine, _: u32, _: i32, _: u32) -> i32 {
+        unreachable!("to-hit deals no damage")
+    }
 }
 
 #[test]

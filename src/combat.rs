@@ -102,6 +102,7 @@ pub fn heal(m: &mut Machine, block: u32, amount: i32) -> i32 {
 /// 2E032: does the attack land? `part` indexes the target's armour,
 /// `chance` is the base (skill), `weapon` the weapon kind (-1 hand to
 /// hand; < 10h melee, else missile), `bonus` the material bonus.
+#[allow(clippy::too_many_arguments)]
 pub fn to_hit(
     m: &mut Machine,
     h: &mut impl CombatHooks,
