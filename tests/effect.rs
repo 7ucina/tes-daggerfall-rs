@@ -1,5 +1,6 @@
 //! runspell.c's effect runtime against the original (harness/gen_effect.py).
 use daggerfall::effect::*;
+use daggerfall::inventory::{InvHooks, equip_effects, unequip_effects};
 use daggerfall::machine::Machine;
 use daggerfall::object::{create_child, init};
 use daggerfall::spell::SpellHooks;
@@ -49,6 +50,28 @@ impl EffectHooks for Rec {
     }
     fn tick_type12(&mut self, _: &mut Machine, spell: u32, n: u32, creature: u32) {
         self.0.push(format!("U {spell:x} {n:x} {creature:x}"));
+    }
+}
+
+impl InvHooks for Rec {
+    fn break_item(&mut self, _: &mut Machine, item: u32) {
+        self.0.push(format!("K {item:x}"));
+    }
+    fn message(&mut self, _: &mut Machine, id: u32, flag: u32) {
+        self.0.push(format!("L {id:x} {flag:x}"));
+    }
+    fn equipped(&mut self, _: &mut Machine, item: u32) {
+        self.0.push(format!("E 3 {item:x} 0"));
+    }
+    // done by RealInv, never reached
+    fn remove_effect(&mut self, _: &mut Machine, _: u32) {
+        unreachable!()
+    }
+    fn new_object(&mut self, _: &mut Machine, _: u32, _: u32) -> u32 {
+        unreachable!()
+    }
+    fn start_spell(&mut self, _: &mut Machine, _: u32) {
+        unreachable!()
     }
 }
 
@@ -123,6 +146,17 @@ fn matches_original() {
             "scale" => scale(&mut m, REC, hex(a[1]), hex(a[2]) as i32).map(|_| 0),
             "stack" => Some(stack(&mut m, obj(&objs, a[1]), REC, hex(a[2]))),
             "drain" => Some(drain_drift(&mut m, REC)),
+            "fx" | "unfx" => {
+                let mut real = RealInv { h: &mut h, stale: hex(a[3]), faulted: false };
+                let (item, slot) = (obj(&objs, a[1]), hex(a[2]));
+                let done = if a[0] == "fx" {
+                    equip_effects(&mut m, &mut real, item, slot)
+                } else {
+                    unequip_effects(&mut m, &mut real, item, slot);
+                    Some(())
+                };
+                if real.faulted { None } else { done.map(|_| 0) }
+            }
             "none" => Some(0),
             o => panic!("op {o}"),
         };

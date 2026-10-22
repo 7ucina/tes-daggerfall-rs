@@ -14,6 +14,7 @@
 //! are words at object +67h (block +20h).
 
 use crate::cstring::memcpy_at;
+use crate::inventory::InvHooks;
 use crate::machine::Machine;
 use crate::object::{clone, create_child, delete_one, delete_tree, move_to, new_id};
 use crate::random::range;
@@ -490,4 +491,43 @@ pub fn drain_drift(m: &mut Machine, rec: u32) -> u32 {
         }
     }
     moved
+}
+
+/// InvHooks for callers of inventory.rs: the effect hooks done by the
+/// ports here (8A4E4 end, 8DCE3 new object, 5AFD5 start) and the rest
+/// passed to `h`. 96CCF starts a held spell with EDX still holding the
+/// spell's own record, so kinds 1 and 2 are cast at that record as their
+/// target (kept). A fault inside a start or an end (which the hook
+/// signatures cannot return) sets `faulted`; a failed object allocation
+/// hands out 0, as the original carries on with its null pointer.
+pub struct RealInv<'a, H> {
+    pub h: &'a mut H,
+    /// 5B408's stale stack word (see spell.rs) for the casts started.
+    pub stale: u32,
+    pub faulted: bool,
+}
+
+impl<H: InvHooks + EffectHooks> InvHooks for RealInv<'_, H> {
+    fn break_item(&mut self, m: &mut Machine, item: u32) {
+        self.h.break_item(m, item);
+    }
+    fn message(&mut self, m: &mut Machine, id: u32, flag: u32) {
+        InvHooks::message(self.h, m, id, flag);
+    }
+    fn equipped(&mut self, m: &mut Machine, item: u32) {
+        self.h.equipped(m, item);
+    }
+    fn remove_effect(&mut self, m: &mut Machine, effect: u32) {
+        if end_effect(m, effect).is_none() {
+            self.faulted = true;
+        }
+    }
+    fn new_object(&mut self, m: &mut Machine, parent: u32, size: u32) -> u32 {
+        create_child(m, parent, 0, size).unwrap_or(0)
+    }
+    fn start_spell(&mut self, m: &mut Machine, obj: u32) {
+        if start(m, self.h, obj, obj + 0x47, self.stale).is_none() {
+            self.faulted = true;
+        }
+    }
 }

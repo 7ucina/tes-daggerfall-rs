@@ -38,6 +38,9 @@ SNAP_TOP = d.arena
 SNAP = [(0x170000, e.read(0x170000, 0x46000)), (0x1000000, e.read(0x1000000, SNAP_TOP - 0x1000000))]
 kinds = e.read(0x17b202, 0x100)
 VALID = [t for t in range(0xFF) if 1 <= kinds[t] <= 7]
+# kinds 4 and 5 (chance or magnitude only) survive 96CCF zeroing a held
+# spell's durations, which the other cost formulas divide by
+SAFE = [t for t in range(0xFF) if kinds[t] in (4, 5)]
 tflags = [e.u8(0x17a94b + 0xC * t) for t in range(0x100)]
 
 calls = []
@@ -46,7 +49,10 @@ for addr, tag, regs in [(0x69938, 'S', ('eax', 'edx', 'ebx')), (0x5c897, 'P', ('
                         (0x5c1ca, 'M', ('eax', 'edx', 'ebx')), (0x67027, 'X', ('eax',)),
                         (0x5c6a2, 'R', ('eax',)), (0x7d7ba, 'Q', ()),
                         (0x89035, 'T', ('eax', 'edx', 'ebx')), (0x89757, 'U', ('eax', 'edx', 'ebx')),
-                        (0x7cba1, 'G', ('eax',))]:
+                        (0x7cba1, 'G', ('eax',)),
+                        # inventory's own callees, for the equip cases
+                        (0x96f95, 'K', ('eax',)), (0x3f09f, 'L', ('eax', 'edx')),
+                        (0x4bbd8, 'E', ('eax', 'edx', 'ebx'))]:
     e.record(addr, tag, calls, regs=regs)
 stale = [0]
 
@@ -103,13 +109,13 @@ def small(lo, hi):
     return r.randrange(lo, hi) & 0xFF
 
 
-def spell_record(s, at, n):
+def spell_record(s, at, n, pool=None):
     """A spellbook-like record at `at` (address expr) for case n, written
     as one X op."""
     b = bytearray(fill(n * 16 + 9, 0x59))
     effects = r.randrange(1, 4)
     for i in range(3):
-        b[2 * i] = r.choice(VALID) if i < effects else 0xFF
+        b[2 * i] = r.choice(pool or VALID) if i < effects else 0xFF
         b[2 * i + 1] = r.choice([0, 1, 2, 3, r.randrange(8)])
         # durations: base (sometimes -1), add, per (rarely 0)
         b[0xE + 3 * i] = r.choice([0xFF, 1, 2, 5, small(0, 30)])
@@ -198,7 +204,7 @@ for n in range(count):
     used = []
     for i in range(BOOK_N):
         at = BOOK + 0x59 * i
-        spell_record(s, at, ids[i])
+        spell_record(s, at, ids[i], SAFE if r.random() < 0.5 else None)
         inuse = r.random() < 0.8
         s.put('b', at + 0x2F, 1 if inuse else 0)
         if inuse:
@@ -226,7 +232,8 @@ for n in range(count):
     stale[0] = r.choice([0, 50, 100, r.randrange(256)])
     s.put('d', 0x3e8000, 0)  # the port's landing slot, outside compared memory
 
-    op = r.choice(['add', 'add', 'cast', 'cast', 'start', 'tick', 'tick', 'end', 'scale', 'stack', 'drain'])
+    op = r.choice(['add', 'add', 'cast', 'cast', 'start', 'tick', 'tick', 'end', 'scale', 'stack', 'drain',
+                   'fx', 'fx', 'unfx'])
     objs = s.objs
     calls.clear()
     res = 'ok'
@@ -260,6 +267,35 @@ for n in range(count):
             else:
                 args = 'o%d o%d %x' % (sp, t, stale[0])
                 v = e.call(0x5afd5, eax=objs[sp], edx=objs[t])
+        elif op in ('fx', 'unfx'):
+            # a held item with enchantments, in the player's slot `sl`
+            it = s.create(P, 0x70)
+            ib = lambda x: (it, 0x47 + x)  # noqa: E731
+            s.put('b', (it, 0), 2)
+            s.put('h', ib(0x2C), r.choice([1, 5, 50, 1000, r.randrange(0x8000)]))
+            s.put('h', ib(0x2E), 1000)
+            s.put('b', ib(0x30), r.choice([0, 3, 10]))
+            sl = r.randrange(27)
+            ench = []
+            for _ in range(r.randrange(0, 5)):
+                t = r.choice([1, 1, 1, 3, 5, 9, 10, 2])
+                prm = (r.choice(used) if used and r.random() < 0.9 else r.randrange(256)) if t == 1 else \
+                    r.randrange(0, 35) if t == 10 else r.randrange(4)
+                ench.append((t, prm))
+            for i in range(10):
+                t, prm = ench[i] if i < len(ench) else (0xFFFF, 0)
+                s.put('h', ib(0x43 + 4 * i), t)
+                s.put('h', ib(0x45 + 4 * i), prm)
+            if op == 'unfx':
+                # the player already holds the item's spell from that slot
+                for t, prm in ench:
+                    if t == 1 and r.random() < 0.7:
+                        a = active(s, P, n)
+                        s.put('b', (a, 0x47 + 0x48), 0xC8 + sl)
+                        s.put('b', (a, 0x47 + 0x49), prm)
+            args = 'o%d %x %x' % (it, sl, stale[0])
+            e.call(0x96ccf if op == 'fx' else 0x96b77, eax=objs[it], edx=sl, budget=5_000_000)
+            v = 0
         elif op == 'tick':
             t = who()
             args = 'o%d' % t
