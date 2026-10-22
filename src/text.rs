@@ -23,13 +23,14 @@
 //! those that read NAMEGEN.DAT or name buildings (text_session.txt) are
 //! checked on a booted session with the disk tables (gen_textnames.py).
 //! Region-faction codes (rt, t, tgm, lt1, lt2, rn) go through politics.rs's
-//! 191DA. Still unported: %kg (the carried weight, 4A3EC's object walk), %n with a
-//! text record (4A6B5), %pqp (7DF35), the quest lists q1..q12b (4A044: a
-//! record of TEXT.RSC through 4A6B5, whose loader 3D412 and formatter
-//! 3D9B1 - 1.6 KB of text.c reading the file - are a text-record round),
-//! and the codes through 494E1, 4A231, 4A56A, 4A0C0, 4AA47, 1664A, 801A4,
-//! C808D. Any other gives None, as does a handler returning a pointer below 1000
-//! (the original reports an error then).
+//! 191DA. TEXT.RSC's records (4A6B5 through text.c's 3D412 and 3D9B1, at
+//! the end) are behind %n (a named person) and the quest lists q1..q12b
+//! (4A044); those handlers are in text_rsc.txt too, checked with TEXT.RSC
+//! open (gen_textrsc.py). Still unported: %kg (the carried weight, 4A3EC's
+//! object walk), %pqp (7DF35), and the codes through 494E1, 4A231, 4A56A,
+//! 4A0C0, 4AA47, 1664A, 801A4, C808D. Any other gives None. A handler
+//! returning a pointer below 1000 goes to the fatal error box (None: the
+//! game ended).
 
 use crate::character::atoi;
 use crate::cstring::{memcpy_at, strchr, strcpy_at, strlen};
@@ -56,6 +57,9 @@ pub trait TextHooks {
     fn quest_symbol(&mut self, m: &mut Machine, name: u32, kind: u32, other: u32) -> Option<u32>;
     /// 342E3: the person keeping building record `building` (0: nobody).
     fn building_npc(&mut self, m: &mut Machine, building: u32) -> u32;
+    /// 50069: the fatal error box's message (Machine::fatal_box ends the
+    /// game); a handler gave no text.
+    fn error(&mut self, _m: &mut Machine, _msg: u32) {}
 }
 
 fn ok(a: u32, n: u32) -> Option<()> {
@@ -235,6 +239,9 @@ fn handler(m: &mut Machine, h: &mut impl TextHooks, at: u32) -> Option<u32> {
     let p = m.r32(PLAYER);
     let seed = m.r32(SEED);
     Some(match at {
+        // q1..q12b: 4A044 with their list (q1's stub is 3 bytes shorter)
+        0x4_8E1D => quest_list(m, h, 0)?,
+        0x4_8E42..=0x4_9392 if (at - 0x4_8E42) % 0x28 == 0 => quest_list(m, h, (at - 0x4_8E42) / 0x28 + 1)?,
         // sprintf-made
         0x4_7164 => date(m)?,
         0x4_93DD => {
@@ -317,7 +324,8 @@ fn handler(m: &mut Machine, h: &mut impl TextHooks, at: u32) -> Option<u32> {
         }
         0x4_878B => {
             if m.r16(0x19_5F5C) != 0 {
-                return None; // 4A6B5 (a text record through 3D412): not ported
+                text_record(m, h, m.r16(0x19_5F5C) as u32, 0, 0)?;
+                return Some(WORK);
             }
             if m.r8(0x19_40D7) & 4 != 0 {
                 names::make_name(m, 8, 0)?
@@ -685,7 +693,13 @@ pub fn expand(m: &mut Machine, h: &mut impl TextHooks, src: u32, dst: u32) -> Op
                     ok(entry.wrapping_add(5), 4)?;
                     let r = handler(m, h, m.r32(entry + 5))?;
                     if r < 1000 {
-                        return None;
+                        // a handler with no text: the fatal error box
+                        // naming the pointer and the code
+                        mc_site(m, PARSE_C, 0x7A);
+                        sprintf_args(m, 0x19_11E4, 0x17_1114, &[r, TOKEN])?;
+                        if m.fatal_box(|m| h.error(m, 0x19_11E4)) {
+                            return None;
+                        }
                     }
                     // the copy faults where the string leaves the address
                     // space (%gdd's table read one byte off always does)
@@ -714,4 +728,263 @@ pub fn expand(m: &mut Machine, h: &mut impl TextHooks, src: u32, dst: u32) -> Op
             return None;
         }
     }
+}
+
+// text.c: records of TEXT.RSC (and of other files laid out like it).
+
+/// The file 3D412 reads (a handle); 4A6B5 points it at TEXT.RSC's.
+pub const RSC_HANDLE: u32 = 0x19_5D6C;
+/// TEXT.RSC's handle, opened at start-up.
+pub const TEXT_RSC: u32 = 0x19_5D78;
+/// Where 3D412 reads the file's directory (a pointer).
+pub const DIRECTORY: u32 = 0x19_5C44;
+/// Set: the next missing record gives 0 rather than a message (once).
+pub const QUIET: u32 = 0x19_6295;
+/// 3D9B1's flags while it expands.
+pub const RSC_FLAGS: u32 = 0x19_9664;
+const TEXT_C: u32 = 0x17_0D55;
+const FMT_NO_RECORD: u32 = 0x17_0D5C;
+/// 3D412's local for the directory's size (here: scratch).
+const DIR_SIZE: u32 = 0x3E_8C00;
+
+fn sx16(v: u32) -> u32 {
+    v as u16 as i16 as i32 as u32
+}
+
+/// 5A442: the width of character `c` in the current font: a space is
+/// [12DA40]; anything else the font's word at 6 + 4 * (c - 21h) (control
+/// bytes index before the table) plus the spacing [12DA48].
+pub fn char_width(m: &Machine, c: u8) -> u32 {
+    if c == 0x20 {
+        return sx16(m.r16(0x12_DA40) as u32);
+    }
+    let i = sx16((c as u32).wrapping_sub(0x21));
+    let at = m.r32(0x12_DA74).wrapping_add(6).wrapping_add(i << 2);
+    sx16(m.r16(at) as u32).wrapping_add(sx16(m.r16(0x12_DA48) as u32))
+}
+
+/// 3D412: record `id` of the file at [195D6C] (a directory of 6-byte
+/// entries - id word, offset dword - led by its size word, read into
+/// [195C44]; a record runs to the next entry's offset). The record holds
+/// variants split by FFh (FFh FEh is no split) and ends at FEh; one is
+/// taken by rand() (with one there is no draw), moved to the front and
+/// handed to 3D9B1 with `flags` (16-bit) and `width` (signed 16-bit) and
+/// two work buffers (2000h, or twice the record from 1000h on). A missing
+/// id gives a 400h buffer with a message naming it - or 0, once, with
+/// [196295] set. The search, the size and the indexes are 16-bit (kept);
+/// the read takes 8 bytes past the record. None where the original
+/// faults or spins forever (a scan that wraps without a stop), or 3D9B1
+/// meets an unported code.
+pub fn load_record(m: &mut Machine, h: &mut impl TextHooks, id: u32, flags: u32, width: u32) -> Option<u32> {
+    m.guard(|m| load_record_inner(m, h, id, flags, width))?
+}
+
+fn load_record_inner(m: &mut Machine, h: &mut impl TextHooks, id: u32, flags: u32, width: u32) -> Option<u32> {
+    use crate::clib::{lseek, read};
+    let fd = m.r32(RSC_HANDLE);
+    lseek(m, fd, 0, 0);
+    read(m, fd, DIR_SIZE, 2);
+    let size = m.r16(DIR_SIZE) as i16;
+    let dir = m.r32(DIRECTORY);
+    read(m, fd, dir, size as i32 as u32);
+    let count = size / 6;
+    let mut i: u32 = 0;
+    while (i as i16) < count && m.r16(dir.wrapping_add(sx16(i).wrapping_mul(6))) != id as u16 {
+        i = i.wrapping_add(1);
+    }
+    if (i as i16) >= count {
+        if m.r8(QUIET) != 0 {
+            m.w8(QUIET, 0);
+            return Some(0);
+        }
+        let buf = crate::heap::alloc(m, 0x400, TEXT_C, 0x41);
+        mc_site(m, TEXT_C, 0x42);
+        sprintf_args(m, buf, FMT_NO_RECORD, &[sx16(id)])?;
+        return Some(buf);
+    }
+    let entry = dir.wrapping_add(sx16(i).wrapping_mul(6));
+    let next = dir.wrapping_add(sx16(i).wrapping_add(1).wrapping_mul(6));
+    let len = m.r32(next + 2).wrapping_sub(m.r32(entry + 2));
+    lseek(m, fd, m.r32(entry + 2), 0);
+    let buf = crate::heap::alloc(m, len.wrapping_add(0x10), TEXT_C, 0x49);
+    let work = if (len as i32) < 0x1000 { 0x2000 } else { len.wrapping_add(len) };
+    let w1 = crate::heap::alloc(m, work, TEXT_C, 0x4A);
+    let w2 = crate::heap::alloc(m, work, TEXT_C, 0x4B);
+    read(m, fd, buf, len.wrapping_add(8));
+    let at = |j: u32| buf.wrapping_add(sx16(j));
+    // The indexes are 16-bit: a scan that meets no stop in the 64K bytes
+    // around the record goes round forever in the original (None here).
+    const ROUND: u32 = 0x1_0000;
+    // the variants: FFh not followed by FEh splits
+    let (mut j, mut k): (u32, u32) = (0, 1);
+    loop {
+        let b = m.r8(at(j));
+        if b == 0xFE || m.faulted() {
+            break;
+        }
+        if b == 0xFF && m.r8(at(j).wrapping_add(1)) != 0xFE {
+            k = k.wrapping_add(1);
+        }
+        j = j.wrapping_add(1);
+        if j == ROUND {
+            return None;
+        }
+    }
+    if k as i16 != 1 {
+        let r = rand(m) as i32;
+        k = crate::random::rem0(r, k as i16 as i32) as u32;
+    } else {
+        k = k.wrapping_sub(1);
+    }
+    // past k separators (FEh is no stop here)
+    j = 0;
+    while k as u16 != 0 {
+        let from = j;
+        loop {
+            let b = m.r8(at(j));
+            j = j.wrapping_add(1);
+            if b == 0xFF || m.faulted() {
+                break;
+            }
+            if j.wrapping_sub(from) == ROUND {
+                return None;
+            }
+        }
+        if m.faulted() {
+            return None;
+        }
+        k = k.wrapping_sub(1);
+    }
+    // (the copy only moves bytes: none from FEh up appears that was not
+    // there, so a round without one is forever too)
+    let from = j;
+    loop {
+        let b = m.r8(at(j));
+        if b >= 0xFE || m.faulted() {
+            break;
+        }
+        m.w8(at(k), b);
+        j = j.wrapping_add(1);
+        k = k.wrapping_add(1);
+        if j.wrapping_sub(from) == ROUND {
+            return None;
+        }
+    }
+    m.w8(at(k), 0);
+    format_record(m, h, flags & 0xFFFF, sx16(width), buf, w1, w2)
+}
+
+fn freed(m: &mut Machine, p: u32, file: u32, line: u32) {
+    if p != 0 && p != 0x9797_9797 {
+        crate::heap::release(m, p, file, line);
+    }
+}
+
+/// 3D9B1: a record `src` expanded into `w2` (with flag 8: copied as is),
+/// [199664] holding the flags meanwhile; `src` is freed. With no flag but
+/// 8 the result is `w2` (and `w1` freed). Otherwise the text is laid out
+/// in `w1` as lines, each a type byte (FCh, or FDh where the text had one),
+/// a byte left as it was, the text and a NUL: a character's width (5A442)
+/// adds up, and past `width` (signed 16-bit) the line ends after it - no
+/// word wrap. FBh/FAh/F9h take the next byte along, F8h stands alone; the
+/// end is an FCh line with a second NUL (FDh just before it ends that line
+/// with an empty one). `w2` is freed; the result is `w1`. None where the
+/// expander meets an unported code.
+pub fn format_record(m: &mut Machine, h: &mut impl TextHooks, flags: u32, width: u32, src: u32, w1: u32, w2: u32) -> Option<u32> {
+    m.w16(RSC_FLAGS, flags as u16);
+    let saved = m.r16(RSC_FLAGS);
+    if flags & 8 == 0 {
+        expand(m, h, src, w2)?;
+    } else {
+        strcpy_at(m, w2, src, 4, TEXT_C, 0xA9);
+    }
+    m.w16(RSC_FLAGS, saved);
+    freed(m, src, TEXT_C, 0xAD);
+    if flags & 0xFFF7 == 0 {
+        freed(m, w1, TEXT_C, 0xB1);
+        return Some(w2);
+    }
+    let (mut col, mut si, mut di): (u32, u32, u32) = (0, 0, 2);
+    let mut line = w1;
+    let mut done = false;
+    let src_at = |si: u32| w2.wrapping_add(sx16(si));
+    while !done {
+        if m.faulted() {
+            return None;
+        }
+        let c = m.r8(src_at(si));
+        si = si.wrapping_add(1);
+        match c {
+            0 => {
+                m.w8(line, 0xFC);
+                m.w8(line.wrapping_add(sx16(di)), 0);
+                di = di.wrapping_add(1);
+                m.w8(line.wrapping_add(sx16(di)), 0);
+                done = true;
+                col = 0;
+            }
+            0xFC | 0xFD => {
+                m.w8(line, c);
+                m.w8(line.wrapping_add(sx16(di)), 0);
+                di = di.wrapping_add(1);
+                line = line.wrapping_add(sx16(di));
+                di = 2;
+                col = 0;
+                if c == 0xFD && m.r8(src_at(si)) == 0 {
+                    m.w8(line.wrapping_add(sx16(di)).wrapping_sub(2), 0);
+                    done = true;
+                }
+            }
+            0xF9..=0xFB => {
+                m.w8(line.wrapping_add(sx16(di)), c);
+                di = di.wrapping_add(1);
+                let b = m.r8(src_at(si));
+                si = si.wrapping_add(1);
+                m.w8(line.wrapping_add(sx16(di)), b);
+                di = di.wrapping_add(1);
+            }
+            0xF8 => {
+                m.w8(line.wrapping_add(sx16(di)), 0xF8);
+                di = di.wrapping_add(1);
+            }
+            _ => {
+                let b = m.r8(w2.wrapping_add(sx16(si)).wrapping_sub(1));
+                m.w8(line.wrapping_add(sx16(di)), b);
+                di = di.wrapping_add(1);
+                col = col.wrapping_add(char_width(m, b));
+                if col as i16 > width as i16 {
+                    m.w8(line.wrapping_add(sx16(di)), 0);
+                    di = di.wrapping_add(1);
+                    m.w8(line, 0xFC);
+                    line = line.wrapping_add(sx16(di));
+                    di = 2;
+                    col = 0;
+                }
+            }
+        }
+    }
+    freed(m, w2, TEXT_C, 0x109);
+    Some(w1)
+}
+
+/// 4A6B5: TEXT.RSC's record `id` (3D412 on [195D78], [195D6C] put back
+/// after as a sign-extended word) copied into 190FE4 and freed; `flags`
+/// and `width` as 3D412 takes them (every caller passes 0, 0). None where
+/// 3D412 gives None.
+pub fn text_record(m: &mut Machine, h: &mut impl TextHooks, id: u32, flags: u32, width: u32) -> Option<()> {
+    let saved = m.r16(RSC_HANDLE);
+    m.w32(RSC_HANDLE, m.r32(TEXT_RSC));
+    let p = load_record(m, h, sx16(id), sx16(flags), sx16(width))?;
+    strcpy_at(m, WORK, p, 0x800, PARSE_C, 0x7D3);
+    freed(m, p, PARSE_C, 0x7D4);
+    m.w32(RSC_HANDLE, sx16(saved as u32));
+    Some(())
+}
+
+/// 4A044: quest list `k`'s text: the record named by the word at
+/// 190BE4 + 4k, in 190FE4 (the q1..q12b codes, k = 0..23h).
+pub fn quest_list(m: &mut Machine, h: &mut impl TextHooks, k: u32) -> Option<u32> {
+    let id = sx16(m.r16(0x19_0BE4u32.wrapping_add(k << 2)) as u32);
+    text_record(m, h, id, 0, 0)?;
+    Some(WORK)
 }
