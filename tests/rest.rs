@@ -34,8 +34,8 @@ impl RestHooks for Rec {
     fn pass_time(&mut self, _: &mut Machine, minutes: u32) {
         self.calls.push(format!("T {minutes:x}"));
     }
-    fn die(&mut self, _: &mut Machine, object: u32) {
-        self.calls.push(format!("D {object:x}"));
+    fn sound(&mut self, _: &mut Machine, id: u32, obj: u32, vol: u32) {
+        self.calls.push(format!("S {id:x} {obj:x} {vol:x}"));
     }
     fn draw_breath(&mut self, _: &mut Machine, x: u32, y: u32, w: u32, h: u32) {
         self.calls.push(format!("B {x:x} {y:x} {w:x} {h:x}"));
