@@ -7,7 +7,7 @@ into the fresh session (every object made anew) or over the same world
 (objects merged in place; some kind-22h ones with changed +1Bh made anew).
 
 Hooks: 641CD (linked?) answers 0; 2BC80/2BCCF/64337 (save side), 20057,
-876AD, C2FF5, 64467, 50069 recorded.
+876AD, C2FF5, 64467 recorded; 50069 recorded and ends the run ('exit').
 
 Line: case seed mode | objects (root parent size kind f1b, ';') | globals
 | calls | result, digests: copy buffer, DGROUP, arena"""
@@ -35,14 +35,18 @@ calls = []
 e.record(0x641cd, 'L', [], regs=('eax',), ret=lambda: 0)
 for addr, tag, regs in ((0x2bc80, 'B', ('eax',)), (0x2bccf, 'A', ('eax',)), (0x64337, 'K', ('eax',)),
                         (0x20057, 'P', ('eax', 'edx')), (0x876ad, 'R', ('eax', 'edx', 'ebx', 'ecx')),
-                        (0xc2ff5, 'C', ()), (0x64467, 'N', ('eax',)), (0x50069, 'E', ('eax',))):
+                        (0xc2ff5, 'C', ()), (0x64467, 'N', ('eax',))):
     e.record(addr, tag, calls, regs=regs)
+e.fatal_box('E', calls)
 
 
 def run(start, end):
     e.set_reg('ebp', FRAME)
     e.set_reg('esp', FRAME - 0x500)
+    e.exited = None
     e.uc.emu_start(start, end, count=50_000_000)
+    if e.exited is not None:
+        raise emu.GameExit(e.exited)
     if e.uc.reg_read(emu.UC_X86_REG_EIP) != end:
         raise emu.Hang('stopped')
 
@@ -125,6 +129,8 @@ for n in range(int(sys.argv[4]) if len(sys.argv) > 4 else 300):
     try:
         run(0x7ab25, 0x7acc1)
         res = 'ok'
+    except emu.GameExit:
+        res = 'exit'  # the fatal error box 50069 ended the game
     except (emu.Fault, emu.Hang):
         res = 'fault'
     objtxt = ' ; '.join(' '.join('%x' % v if isinstance(v, int) and v >= 0 else str(v) for v in dd)

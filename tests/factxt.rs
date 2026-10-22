@@ -82,7 +82,7 @@ fn matches_original() {
         } else {
             if r[0] == "exit" {
                 // the fatal error box ended the game: the state is where it stopped
-                assert_eq!((res, m.exit_code), (None, Some(10)), "case {}", a[0]);
+                assert_eq!((res, m.exit_code.take()), (None, Some(10)), "case {}", a[0]);
             } else {
                 assert_eq!(res, Some(()), "case {}", a[0]);
             }

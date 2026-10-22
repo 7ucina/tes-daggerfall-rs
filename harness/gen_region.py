@@ -62,7 +62,7 @@ def rows01(f):
 
 EDGE = sorted(set(rows01('POLITIC.PAK') + rows01('CLIMATE.PAK')))
 calls = []
-e.record(0x50069, 'E', calls, regs=('eax',))
+e.fatal_box('E', calls)
 e.record(0x86314, 'L', calls, regs=())
 e.record(0x1df7f, 'R', calls, regs=('eax',))
 
@@ -159,12 +159,15 @@ for n in range(count):
 
 e.call(0x1febd)
 print('free |', digests())
-# last: a file that is not there (the original then zeroes from address 0)
+# last: a file that is not there (the fatal error box ends the game; with
+# it returning the original would zero from address 0)
 e.write(NAME, b'NOFILE.PAK\0')
 calls.clear()
 try:
     e.call(0x6cb53, eax=NAME, edx=0x320000)
     res = 'ok'
+except emu.GameExit:
+    res = 'exit'
 except (emu.Fault, emu.Hang):
     res = 'fault'
 print('missing |', res, ' ; '.join(calls) or '-')

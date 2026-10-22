@@ -67,7 +67,7 @@ fn matches_original() {
         if p[2] == "fault" || p[2] == "exit" {
             assert_eq!(got, None, "{line}");
             if p[2] == "exit" {
-                assert_eq!(m.exit_code, Some(10), "{line}");
+                assert_eq!(m.exit_code.take(), Some(10), "{line}");
             }
             nones += 1;
             cases += 1;
