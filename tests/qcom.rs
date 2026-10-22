@@ -46,15 +46,17 @@ fn unhex(s: &str) -> Vec<u8> {
 fn matches_original() {
     let Some(img) = common::image() else { return };
     // the session every case starts from, as gen_qcom.py builds it: the
-    // object system, then the player, a container and 8 quest objects
+    // object system, then the player, a container, 8 quest objects and a
+    // membership's place under the player
     let mut m = daggerfall::boot::boot(&img, &["Z.CFG"], &["PATH=C:\\"]).unwrap().m;
     init(&mut m).unwrap();
     let world = m.r32(0x19_5AC4);
-    create_child(&mut m, world, 0, 0x300).unwrap();
+    let player = create_child(&mut m, world, 0, 0x300).unwrap();
     create_child(&mut m, world, 0, 0x40).unwrap();
     for _ in 0..8 {
         create_child(&mut m, world, 0, 0x80).unwrap();
     }
+    create_child(&mut m, player, 0, 0x0D).unwrap();
     let image = m.mem[IMAGE.0..IMAGE.0 + IMAGE.1].to_vec();
     let top = m.dpmi_top;
     let arena = m.mem[ARENA..top as usize].to_vec();

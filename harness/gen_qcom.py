@@ -59,6 +59,7 @@ world = e.u32(0x195AC4)
 PLAYER_OBJ = e.call(0x8dce3, eax=world, edx=0, ebx=0x300)
 CONTAINER = e.call(0x8dce3, eax=world, edx=0, ebx=0x40)
 OBJS = [e.call(0x8dce3, eax=world, edx=0, ebx=0x80) for _ in range(8)]
+MEMB = e.call(0x8dce3, eax=PLAYER_OBJ, edx=0, ebx=0x0D)  # a guild membership's place
 PLAYER = PLAYER_OBJ + 0x47
 snap = dos.Snapshot(e, d)
 
@@ -156,29 +157,34 @@ for n in range(count):
         w(ops, s + 2, '<BBI', r.choice([0, 0, 1]), r.randrange(256), r.randrange(6))
     for o in OBJS:
         w(ops, o, '<B', r.choice([0x41, 0, r.randrange(256)]))
-        w(ops, o + 0x19, '<h', r.choice([0, FACID, r.randrange(1, 400)]))
-        w(ops, o + 0x59, '<h', r.choice([0, FACID, r.randrange(1, 400)]))
+        w(ops, o + 0x19, '<h', r.choice([0, FACID, 0xF0, r.randrange(1, 400)]))
+        w(ops, o + 0x59, '<h', r.choice([0, FACID, 0xF0, r.randrange(1, 400)]))
         w(ops, o + 0x1B, '<H', r.randrange(12))
         # a partner other than itself (a self-partner deletes freed memory)
         w(ops, o + 0x33, '<I', r.choice([0, r.choice([x for x in OBJS if x != o])]))
         w(ops, o + 0x71, '<H', r.choice([0, 0x200, r.randrange(0x10000)]))
         w(ops, o + 0x47 + 0x43, '<h', r.choice([-1, 0, 1]))
         w(ops, o + 0x47 + 0x20, '<H', r.randrange(30))
-        if r.random() < 0.3:  # the world's id kind: the quest-map marker path
+        if r.random() < 0.5:  # the world's id kind: the quest-map marker path
             w(ops, o + 0x21, '<H', 0xFFFF)
     for i in range(40):
         w(ops, LOC + 0x11 * i + 0xC, '<B', r.choice([0xFF, 0, 1]))
     w(ops, FAC + 0x1D, '<h', r.randrange(-100, 101))
     w(ops, FAC + 0x36, '<B', r.choice([0, 1, 4, 5, 9]))
     # one faction: the tree, no family, allies/enemies none or itself
-    w(ops, FAC + 0x21, '<H', FACID)
+    w(ops, FAC + 0x21, '<H', r.choice([FACID, FACID, 0xF0]))
     w(ops, FAC + 0x38, '<' + 'I' * 9, *[r.choice([0, 0, FACID]) for _ in range(6)], 0, 0, 0)
     w(ops, 0x19672C, '<I', FAC)
     w(ops, 0x196710, '<I', 1)
     w(ops, 0x195BEC, '<I', CLS)
     w(ops, 0x195AA0, '<I', PLAYER_OBJ)
-    w(ops, 0x196A8C, '<I', r.choice([0, 1]))
-    w(ops, 0x1959D8, '<' + 'I' * 40, *([CONTAINER] * 40))
+    w(ops, 0x196A8C, '<I', r.choice([0, 1, 1]))
+    # containers: alternating parents, so the group's slot shows ([1959DC] is slot 1)
+    w(ops, 0x1959D8, '<' + 'I' * 40, *([CONTAINER, PLAYER_OBJ] * 20))
+    # the player's membership (kind 0Ah: guild byte, faction id) or nothing
+    w(ops, MEMB, '<B', r.choice([0x0A, 0x0A, 0]))
+    w(ops, MEMB + 0x47, '<BBBH', r.randrange(10), 0, r.choice([0x80, 0x81, 0, r.randrange(256)]),
+      r.choice([FACID, 0xF0, r.randrange(400)]))
     w(ops, PLAYER + 0x81, '<B', r.randrange(1, 40))
     w(ops, PLAYER + 0x89, '<I', 0)
     w(ops, 0x1952EC, '<' + 'B' * 32, *[r.choice([0, 0, 1, r.randrange(256)]) for _ in range(32)])
