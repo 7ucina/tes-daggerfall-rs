@@ -6,18 +6,20 @@ a snapshot restored before each case.
 
 Each case builds a synthetic quest block (its bytes are in the line: no
 game text), a faction tree, the player's memberships, the quest-item
-table and the action-text digits, then calls 332F7 on it. Places 31B8A
-are stubbed with scripted answers (return value, object written at +0C,
-whether to ask for another pass); people 32A05 run for real on scripted
-locations (87F76 loads the next of two, 86397 releases); creature
+table and the action-text digits, the building kinds (504D8's table,
+the factions' +2F/+31, the building the player is in), then calls 332F7
+on it. Places 31B8A and people 32A05 run for real on scripted locations
+(87F76 and 87E68 load the next of two, 86397 releases; a place drawing
+locations past 300 is stopped as a hang - in the game it never ends -
+and not replayed); creature
 creation's own hooks are stubbed as in gen_creature.py, and 78566's stale
 class word is logged on entry. Everything else runs for real.
 
 Then every 12th real quest in ARENA2 (the line holds its name: the file is
 read from the game directory, the loader's header +00 number and +06 name
-put in), every place made.
+put in).
 
-Line: case seed | setup | block hex or file:NAME:number | answers areas |
+Line: case seed | setup | block hex or file:NAME:number | areas |
 result calls | stales |
 digests seed"""
 import os
@@ -94,23 +96,6 @@ e.record(0x6077f, 'R', calls, regs=('eax', 'edx'))
 e.record(0x5f75b, 'B', calls, regs=('eax', 'edx'))
 e.record(0x50069, 'Err', calls, regs=('eax',))
 e.record(0x77960, 'P', calls, regs=('eax', 'edx', 'ebx'), ret=lambda: 1)
-answers = []
-
-
-def scripted(tag, at):
-    def fn(m):
-        rec = m.reg('eax')
-        ret, obj, bump = answers.pop(0) if answers else (1, 0, 0)
-        if obj:
-            m.w32(rec + at, obj)
-        if bump:
-            m.w8(0x1970DC, m.u8(0x1970DC) + 1)
-        calls.append('%s %x %x' % (tag, rec, ret))
-        m.set_reg('eax', ret)
-    return fn
-
-
-e.stub(0x31b8a, scripted('L', 0xC))
 areas = []
 
 
@@ -119,16 +104,34 @@ def area_load(m):
     a = m.reg('eax')
     i = areas.pop(0) if areas else 0
     calls.append('G %x %x %x %x %x' % (a, m.reg('edx'), m.reg('ebx'), m.reg('ecx'), i))
+    fill_area(m, a, i)
+    m.set_reg('eax', 0)
+
+
+def area_random(m):
+    # 87E68: a random location of the map; a place that fits nowhere
+    # draws forever (as in the game): stopped after 300 draws
+    a = m.reg('eax')
+    i = areas.pop(0) if areas else 0
+    calls.append('H %x %x' % (a, i))
+    draws[0] += 1
+    if draws[0] > 300:
+        m.uc.emu_stop()
+    fill_area(m, a, i)
+
+
+def fill_area(m, a, i):
     base = LOCS + 0x800 * (i + 1)
     m.w16(a, 0x40 + i)
     m.w32(a + 4, m.u32(base + 0x7FC))
     m.w32(a + 8, base)
     m.w32(a + 0xC, base + 0x300)
     m.w32(a + 0x10, base + 0x400)
-    m.set_reg('eax', 0)
 
 
+draws = [0]
 e.stub(0x87f76, area_load)
+e.stub(0x87e68, area_random)
 e.record(0x86397, 'F', calls, regs=('eax',))
 stales = []
 
@@ -187,6 +190,29 @@ def block(n):
                 w16(rec + 3, 9)
                 w16(rec + 5, 5)
             w16(rec + 0x11, r.choice([0, 0, r.randrange(1, 0x1000)]))
+    places = 0x40 + SIZES[0] * counts[0]
+    for i in range(counts[3]):
+        rec = places + SIZES[3] * i
+        kind = r.choice([0x15, -8, -1, -1, -2, -4, -7, -5, -4, -3, -6, 0x11, 0xB, 0xB, 0x14, 0x15, 0x28,
+                         r.randrange(0x18)])
+        w16(rec + 4, kind)
+        # +02: the low byte picks the location (0 here, FFh either, else
+        # another), the high one the search (bit 8 strict) and 600h the
+        # building flag wanted
+        if r.random() < 0.7:
+            w32(rec + 0xC, 0)
+        w16(rec + 2, r.choice([0, 0, 0, 0, 0, 1, 0xFF, r.randrange(256)]) |
+            r.choice([0, 0, 1, 2, 4, 6, 3, r.randrange(256)]) << 8)
+        if kind in (-7, -5, -3) or (kind == -4 and r.random() < 0.6):
+            # mostly an earlier place (a later one's +0C is not cleared
+            # yet: garbage the original reads), or itself (another pass)
+            w16(rec + 6, r.choice([r.randrange(i + 1)] * 4 + [i, r.randrange(counts[3]), r.randrange(-2, 8)]))
+        elif kind == -4:
+            w16(rec + 6, 10000)
+        elif kind == -2:
+            w16(rec + 6, r.choice([10, 10, 4, 7, 0xE, 0xF, r.randrange(16)]))
+        else:
+            w16(rec + 6, r.choice(fids + [r.randrange(0x400), 0]))
     people = 0x40 + SIZES[0] * counts[0] + SIZES[3] * counts[3]
     for i in range(counts[4]):
         rec = people + SIZES[4] * i
@@ -313,10 +339,15 @@ for n in range(count + len(REAL)):
         toks.append((cnt_at, 4, cnt))
         for j in range(cnt):
             ent = lst + 6 * j
-            num = r.randrange(16)
+            num = r.choice([r.randrange(16)] * 7 + [0xFFFF])
             bid = r.randrange(0x30)
-            toks += [(ent, 2, num), (ent + 2, 2, r.choice([0, 0x4000, 0x1000, 0x5000, r.randrange(0x10000)])),
-                     (ent + 4, 2, bid)]
+            # the flags: 4000h/1000h for people and 31B8A's strict search,
+            # 2000h (with a faction's id in the low 10 bits) its loose one,
+            # 8000h against [1970DD]
+            flag = r.choice([0, 0x4000, 0x1000, 0x5000, 0x2000, 0x6000, 0xA000, 0xE000, r.randrange(0x10000)])
+            if flag & 0x2000 and r.random() < 0.6:
+                flag = flag & 0xFC00 | r.choice(fids) & 0x3FF
+            toks += [(ent, 2, num), (ent + 2, 2, flag), (ent + 4, 2, bid)]
             if k == 0 and r.random() < 0.3:
                 used.append((wid & 0xFFFF0000) + bid)
             elif k and r.random() < 0.3:
@@ -342,21 +373,32 @@ for n in range(count + len(REAL)):
         fake = LOCS + 0x1500 + 0x30 * j
         at = qb + 0x60 + 0x18 * j + 0x10 if j < cut else qb + 0x180 + 0x14 * (j - cut) + 0xC
         toks += [(at, 4, fake), (fake + 0x1F, 4, u)]
+    # building kinds: 504D8's table (+06 bit 0 the flag places take), the
+    # factions' two (+2F/+31), the building the player is in ([195CE8])
+    # and sometimes a kind-2Bh building over the player's entity ([195AA4])
+    kinds = [0x5B00 | e.u8(0x17A25C + j) for j in range(20)] + [r.randrange(0x30) for _ in range(4)]
+    for i in range(len(fids)):
+        if r.random() < 0.6:
+            f = factree.BASE + factree.SIZE * i
+            toks += [(f + 0x2F, 2, r.choice(kinds)), (f + 0x31, 2, r.choice(kinds))]
+    nk = r.choice([0, 6, 12])
+    for j in range(nk):
+        toks += [(0x1918d4 + 0x28 * j, 2, r.choice(kinds)), (0x1918d4 + 0x28 * j + 6, 1, r.randrange(4))]
+    toks.append((0x195c90, 4, nk))
+    ins = LOCS + 0x1C00
+    toks += [(0x195ce8, 4, r.choice([ins, ins, ins, 0])), (ins + 0x33, 4, r.choice([0, 0, 0, 1])),
+             (ins + 0x1B, 2, r.choice(kinds)), (ins + 0x47, 2, r.choice([0, r.choice(fids)])),
+             (ins + 0x1F, 4, r.getrandbits(32))] + [(ins + 7 + 4 * j, 4, r.getrandbits(32)) for j in range(3)]
+    if r.random() < 0.3:
+        bo = LOCS + 0x1D00
+        toks += [(0x195aa4, 4, bo), (bo, 1, 0x2B), (bo + 0x15, 2, r.choice([1, 1, 0])),
+                 (bo + 0x1B, 2, r.choice([r.randrange(16), 0xFFFF])), (bo + 0x43, 4, world)]
     for a, w, v in toks:
         e.write(a, v.to_bytes(w, 'little'))
     setup += toks
-    areas[:] = [r.randrange(2) for _ in range(6)]
+    areas[:] = [r.randrange(2) for _ in range(24)]
     aseq = ','.join('%x' % i for i in areas) or '-'
-    answers[:] = []
-    script = []
-    # some places keep asking for another pass (the 21-pass cap)
-    stubborn = r.random() < 0.08
-    # (real quests: every place made)
-    for _ in range(0 if real else r.randrange(20, 40) if stubborn else r.randrange(0, 12)):
-        ans = (1, 0, 1) if stubborn else (r.choice([1, 1, 1, 1, 0]), r.choice([0, QB + 0x7F0, r.getrandbits(32)]),
-                                         1 if r.random() < 0.15 else 0)
-        answers.append(ans)
-        script.append('%x:%x:%x' % ans)
+    draws[0] = 0
     e.w32(emu.RAND_SEED, seed)
     calls.clear()
     stales.clear()
@@ -365,14 +407,15 @@ for n in range(count + len(REAL)):
     except (emu.Fault, emu.Hang) as x:
         if os.environ.get('QINIT_DEBUG'):
             sys.stderr.write('%d: %s\n' % (n, x))
-        res = 'fault'
+        # a hang (a place that fits nowhere) is not replayed
+        res = 'hang' if isinstance(x, emu.Hang) else 'fault'
     top = d.arena
     ds = ' '.join('%08x' % fnv(e.read(a, s)) for a, s in (
         (qa, qsize), (pb, PSIZE - 0x47), (QITEMS, 0x200), (0x188a40, 0x90), (MSG, 0x80),
         (0x1970c8, 0x20), (LOCS, 0x1800), (0x178a10, 4), (0x1a4a14, 4), (0x195b84, 4), (0x19671c, 4), (0x199764, 4),
         (0x1000000, top - 0x1000000)))
-    print('%d %x | %s | %s | %s %s | %s %s | %s | %s %x' % (
+    print('%d %x | %s | %s | %s | %s %s | %s | %s %x' % (
         n, seed, ' '.join(mems + ['%x:%d:%x' % (a, w, v) for a, w, v in setup]) + ' book:%x text:' % nbook + text.hex() +
         ' tree:' + spec,
-        'file:%s:%x' % (real, qnum) if real else b.hex(), ' '.join(script) or '-', aseq, res, ' ; '.join(calls) or '-',
+        'file:%s:%x' % (real, qnum) if real else b.hex(), aseq, res, ' ; '.join(calls) or '-',
         ' '.join('%x' % s for s in stales) or '-', ds, e.u32(emu.RAND_SEED)))
