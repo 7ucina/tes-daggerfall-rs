@@ -1,6 +1,7 @@
 //! runspell.c's effect runtime against the original (harness/gen_effect.py).
 use daggerfall::effect::*;
 use daggerfall::inventory::{InvHooks, equip_effects, unequip_effects};
+use daggerfall::itemgen::ItemHooks;
 use daggerfall::machine::Machine;
 use daggerfall::object::{create_child, init};
 use daggerfall::spell::SpellHooks;
@@ -10,61 +11,93 @@ use common::hex;
 const BOOK: u32 = 0x38_0000;
 const LISTEN: u32 = 0x39_0000;
 const REC: u32 = 0x39_2000;
+const NAMES: u32 = 0x3A_0000;
 const BOOK_N: usize = 6;
 
-struct Rec(Vec<String>);
+struct Rec {
+    calls: Vec<String>,
+    dmg: common::DmgAnswers,
+}
+
+damage_hooks!(Rec);
 
 impl SpellHooks for Rec {
     fn message(&mut self, _: &mut Machine, text: u32) {
-        self.0.push(format!("G {text:x}"));
+        self.calls.push(format!("msg {text:x}"));
+    }
+}
+
+impl ItemHooks for Rec {
+    fn magic_item(&mut self, _: &mut Machine, item: u32, arg: u32) {
+        self.calls.push(format!("mitem {item:x} {arg:x}"));
+    }
+    fn artifact(&mut self, _: &mut Machine, item: u32, arg: u32) {
+        self.calls.push(format!("art {item:x} {arg:x}"));
+    }
+    fn book(&mut self, _: &mut Machine, item: u32, kind: u32) {
+        self.calls.push(format!("book {item:x} {kind:x}"));
     }
 }
 
 impl EffectHooks for Rec {
-    fn sound(&mut self, _: &mut Machine, sound: u32, source: u32, volume: u32) {
-        self.0.push(format!("S {sound:x} {source:x} {volume:x}"));
+    fn give_equipped(&mut self, _: &mut Machine, owner: u32, item: u32, flag: u32) {
+        self.calls.push(format!("give {owner:x} {item:x} {flag:x}"));
     }
     fn cast_picture(&mut self, _: &mut Machine, element: u32) {
-        self.0.push(format!("P {element:x}"));
+        self.calls.push(format!("P {element:x}"));
     }
     fn flash(&mut self, _: &mut Machine, creature: u32) {
-        self.0.push(format!("F {creature:x} 3 3"));
-    }
-    fn apply(&mut self, _: &mut Machine, spell: u32, n: u32, target: u32) {
-        self.0.push(format!("A {spell:x} {n:x} {target:x}"));
+        self.calls.push(format!("hurt {creature:x} 3 3"));
     }
     fn missile(&mut self, _: &mut Machine, spell: u32, caster: u32, target: u32) {
-        self.0.push(format!("M {spell:x} {caster:x} {target:x}"));
+        self.calls.push(format!("M {spell:x} {caster:x} {target:x}"));
     }
     fn special(&mut self, _: &mut Machine) {
-        self.0.push("X 0".into());
+        self.calls.push("X 0".into());
     }
     fn area(&mut self, _: &mut Machine, spell: u32) {
-        self.0.push(format!("R {spell:x}"));
+        self.calls.push(format!("R {spell:x}"));
     }
     fn after_area(&mut self, _: &mut Machine) {
-        self.0.push("Q".into());
+        self.calls.push("Q".into());
     }
-    fn tick_type1(&mut self, _: &mut Machine, spell: u32, n: u32, creature: u32) {
-        self.0.push(format!("T {spell:x} {n:x} {creature:x}"));
+    fn pick_list(&mut self, _: &mut Machine, list: u32) {
+        self.calls.push(format!("pick {list:x}"));
     }
-    fn tick_type12(&mut self, _: &mut Machine, spell: u32, n: u32, creature: u32) {
-        self.0.push(format!("U {spell:x} {n:x} {creature:x}"));
+    fn release_channel(&mut self, _: &mut Machine) {
+        self.calls.push("chan".into());
+    }
+    fn inventory(&mut self, _: &mut Machine, a: u32, b: u32, c: u32) {
+        self.calls.push(format!("inv {a:x} {b:x} {c:x}"));
+    }
+    fn ask(&mut self, _: &mut Machine, args: [u32; 7]) {
+        let args: Vec<String> = args.iter().map(|a| format!("{a:x}")).collect();
+        self.calls.push(format!("ask {}", args.join(" ")));
+    }
+    fn stray_text(&mut self, _: &mut Machine) {
+        self.calls.push("stray".into());
+    }
+    fn equipment_off(&mut self, _: &mut Machine) {
+        self.calls.push("eqoff".into());
+    }
+    fn equipment_on(&mut self, _: &mut Machine) {
+        self.calls.push("eqon".into());
     }
 }
 
+// inventory's own callees as harness/dmgstubs.py logs them
 impl InvHooks for Rec {
     fn break_item(&mut self, _: &mut Machine, item: u32) -> Option<()> {
-        self.0.push(format!("K {item:x}"));
+        self.calls.push(format!("break {item:x}"));
         Some(())
     }
     fn message(&mut self, _: &mut Machine, id: u32, flag: u32) {
-        self.0.push(format!("L {id:x} {flag:x}"));
+        self.calls.push(format!("msgid {id:x} {flag:x}"));
     }
     fn quest_call(&mut self, _: &mut Machine, addr: u32, args: &[u32]) -> u32 {
-        let tag = if addr == 0x3_EDF4 { "E" } else { "W" };
+        let tag = if addr == 0x3_EDF4 { "qmsg" } else { "qtext" };
         let args: Vec<String> = args.iter().map(|a| format!("{a:x}")).collect();
-        self.0.push(format!("{tag} {}", args.join(" ")));
+        self.calls.push(format!("{tag} {}", args.join(" ")));
         0
     }
     // done by RealInv, never reached
@@ -110,6 +143,7 @@ fn matches_original() {
         m.mem.copy_from_slice(&base.mem);
         m.dpmi_top = base.dpmi_top;
         let mut objs: Vec<u32> = Vec::new();
+        let mut dmg = common::DmgAnswers::default();
         for op in p[1].split(" ; ") {
             let w: Vec<&str> = op.split(' ').collect();
             match w[0] {
@@ -136,12 +170,16 @@ fn matches_original() {
                 "b" => m.w8(addr(&objs, w[1]), addr(&objs, w[2]) as u8),
                 "h" => m.w16(addr(&objs, w[1]), addr(&objs, w[2]) as u16),
                 "d" => m.w32(addr(&objs, w[1]), addr(&objs, w[2])),
+                "A" => dmg = common::DmgAnswers { guards: hex(w[1]), infected: hex(w[2]) },
                 o => panic!("setup {o}"),
             }
         }
         let a: Vec<&str> = p[2].split(' ').collect();
-        let mut h = Rec(Vec::new());
+        let mut h = Rec { calls: Vec::new(), dmg };
         let got: Option<u32> = match a[0] {
+            "apply" => apply(&mut m, &mut h, obj(&objs, a[1]), hex(a[2]), obj(&objs, a[3])).map(|_| 0),
+            "dpick" => dispel_pick(&mut m, &mut h, hex(a[1])).map(|_| 0),
+            "cpick" => create_pick(&mut m, &mut h, hex(a[1])).map(|_| 0),
             "add" => add_effect(&mut m, &mut h, obj(&objs, a[1]), obj(&objs, a[2]), hex(a[3]), hex(a[4])).map(|v| v as u32),
             "cast" => cast(&mut m, &mut h, obj(&objs, a[1]), obj(&objs, a[2]), hex(a[3]), hex(a[4])).map(|_| 0),
             "start" => start(&mut m, &mut h, obj(&objs, a[1]), obj(&objs, a[2]), hex(a[3])),
@@ -171,7 +209,7 @@ fn matches_original() {
             assert_eq!(got, None, "case {}: {}", p[0], p[2]);
         } else {
             assert_eq!(got, Some(hex(r[1])), "case {}: {}", p[0], p[2]);
-            let calls = if h.0.is_empty() { "-".to_string() } else { h.0.join(" ; ") };
+            let calls = if h.calls.is_empty() { "-".to_string() } else { h.calls.join(" ; ") };
             assert_eq!(calls, r[2], "calls, case {}: {}", p[0], p[2]);
             let digs = [
                 digest(&m, 0x17_0000, 0x4_4000),
@@ -179,6 +217,7 @@ fn matches_original() {
                 digest(&m, BOOK, 0x59 * BOOK_N),
                 digest(&m, REC, 0x80),
                 digest(&m, LISTEN, 0x40),
+                digest(&m, NAMES, 0x400),
             ];
             assert_eq!(format!("{} {:x}", digs.join(" "), m.dpmi_top), p[4], "state, case {}: {}", p[0], p[2]);
         }
