@@ -319,11 +319,8 @@ pub fn repair_schedule(m: &mut Machine, stale_longest: i32, stale_index: i32) {
         let d = repair_minutes(m, o, 0x5A0);
         let t = (d as f64 * ratio).trunc();
         // fistp to a 64-bit integer: out of range (or NaN) is 8000..0
-        let ticks = if t.is_nan() || t >= 9.223_372_036_854_775_808e18 || t < -9.223_372_036_854_775_808e18 {
-            0
-        } else {
-            t as i64 as u32
-        };
+        let two63 = (1u64 << 63) as f64;
+        let ticks = if (-two63..two63).contains(&t) { t as i64 as u32 } else { 0 };
         let due = m.r32(CLOCK).wrapping_add(ticks);
         m.w32(o + 0x2B, due);
         o = m.r32(o + 0x37);
