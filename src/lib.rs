@@ -3,6 +3,7 @@
 //! emulator.
 
 pub mod archive;
+pub mod bank;
 pub mod boot;
 pub mod calendar;
 pub mod clib;
