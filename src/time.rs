@@ -6,8 +6,10 @@
 //! The routines it calls that live elsewhere go through one hook,
 //! `TimeHooks::call(addr, args)`, recorded by the tests; the ported ones
 //! without hooks of their own (4B0C3 split_clock, 3522C roll_weather, the
-//! dice) run for real, as does the world's update 19676, its rumour
-//! calls going through the same hook.
+//! dice) run for real, as do the world's update 19676, the werebeast's
+//! schedule 6770E/67550 and the guards 40C87, their own callees going
+//! through the same hook. The curse coming due (676A4, ported in
+//! disease.rs) stays a hook here: its curses pass time (4AC01) again.
 //!
 //! Globals: [18DBFC] a progress stage the original keeps for its crash
 //! report (written as it goes, compared); [195D7C] negative = the player
@@ -17,9 +19,15 @@
 //! through; [190504] the [195B14] other ticked creatures (96969696h =
 //! freed slot); [195AA8] the creature being ticked.
 
+use crate::archive::ArchiveHooks;
 use crate::calendar::{CLOCK, roll_weather, split_clock};
 use crate::character::add_skill_uses;
+use crate::creature::CreatureHooks;
+use crate::disease::{ScheduleHooks, cure_quests, moon};
+use crate::guards::{GuardHooks, send};
+use crate::itemgen::ItemHooks;
 use crate::machine::Machine;
+use crate::monster::MonsterHooks;
 use crate::politics::{reputations_fade, rulers_standing};
 use crate::faction::FactionHooks;
 use crate::random::range;
@@ -67,6 +75,101 @@ impl<H: TimeHooks> WorldHooks for World<'_, H> {
     }
     fn rumours_close(&mut self, m: &mut Machine) {
         self.0.call(m, 0x1_D176, &[]);
+    }
+}
+
+/// The werebeast's schedule (disease.c) and the guards (40C87) reach
+/// their callees through the time hooks.
+struct Callees<'a, H>(&'a mut H);
+
+impl<H: TimeHooks> ScheduleHooks for Callees<'_, H> {
+    fn message(&mut self, m: &mut Machine, text: u32) {
+        self.0.call(m, 0x7_CBA1, &[text]);
+    }
+    fn notice(&mut self, m: &mut Machine, text: u32, flag: u32) {
+        self.0.call(m, 0x3_EC2A, &[text, flag]);
+    }
+    fn paper_doll(&mut self, m: &mut Machine) {
+        self.0.call(m, 0x5_8E15, &[0, 0]);
+    }
+    fn hands(&mut self, m: &mut Machine) {
+        self.0.call(m, 0x7_28D2, &[]);
+    }
+    fn pick_quest(&mut self, m: &mut Machine, letters: [u8; 4], level: u8) -> Option<u32> {
+        let [a, b, c, d] = letters.map(u32::from);
+        Some(self.0.call(m, 0x4_C274, &[a, b, c, d, level as u32]))
+    }
+}
+
+impl<H: TimeHooks> ItemHooks for Callees<'_, H> {
+    fn magic_item(&mut self, m: &mut Machine, item: u32, arg: u32) {
+        self.0.call(m, 0x6_0430, &[item, arg]);
+    }
+    fn artifact(&mut self, m: &mut Machine, item: u32, arg: u32) {
+        self.0.call(m, 0x6_077F, &[item, arg]);
+    }
+    fn book(&mut self, m: &mut Machine, item: u32, kind: u32) {
+        self.0.call(m, 0x5_F75B, &[item, kind]);
+    }
+}
+
+impl<H: TimeHooks> MonsterHooks for Callees<'_, H> {
+    fn outfitted(&mut self, m: &mut Machine, creature: u32) {
+        self.0.call(m, 0x4_D195, &[creature]);
+    }
+}
+
+impl<H: TimeHooks> ArchiveHooks for Callees<'_, H> {
+    fn error(&mut self, m: &mut Machine, msg: u32) {
+        self.0.call(m, 0x5_0069, &[msg]);
+    }
+}
+
+impl<H: TimeHooks> CreatureHooks for Callees<'_, H> {
+    fn texture(&mut self, m: &mut Machine, id: u32) -> u32 {
+        self.0.call(m, 0x13_5D00, &[id, 5, 0])
+    }
+    fn texture_wait(&mut self, m: &mut Machine) {
+        self.0.call(m, 0x13_5E39, &[]);
+    }
+    fn extra_pictures(&mut self, m: &mut Machine, id: u32) {
+        self.0.call(m, 0xC_DC99, &[id]);
+    }
+    fn animation(&mut self, m: &mut Machine, creature: u32) {
+        self.0.call(m, 0x6_2700, &[creature, 0, 0x30]);
+    }
+    fn treasure_extra(&mut self, m: &mut Machine, creature: u32) {
+        self.0.call(m, 0x6_14FB, &[creature]);
+    }
+    fn treasure_quest(&mut self, m: &mut Machine, creature: u32) {
+        self.0.call(m, 0x4_5A1D, &[creature, 0x1B, 4, 0]);
+    }
+    fn place(&mut self, m: &mut Machine, creature: u32) -> u32 {
+        self.0.call(m, 0x7_7960, &[creature, 0x60, 0x12C])
+    }
+}
+
+impl<H: TimeHooks> GuardHooks for Callees<'_, H> {
+    fn heading(&mut self, m: &mut Machine, x0: u32, z0: u32, x1: u32, z1: u32) -> u32 {
+        self.0.call(m, 0xC_808D, &[x0, z0, x1, z1])
+    }
+    fn off_view(&mut self, m: &mut Machine, facing: u32, heading: u32) -> i32 {
+        self.0.call(m, 0x6_2EF7, &[facing, heading]) as i32
+    }
+    fn place_guard(&mut self, m: &mut Machine, guard: u32) -> u32 {
+        self.0.call(m, 0x7_7960, &[guard, 0x200, 0x800])
+    }
+    fn dress(&mut self, m: &mut Machine, person: u32) {
+        self.0.call(m, 0x4_10D7, &[person]);
+    }
+    fn polar(&mut self, m: &mut Machine, angle: u32, radius: u32, x: u32, z: u32) {
+        self.0.call(m, 0xC_E6E2, &[angle, radius, x, z]);
+    }
+    fn ground(&mut self, m: &mut Machine, x: u32, z: u32) -> u32 {
+        self.0.call(m, 0x14_B45B, &[x, z])
+    }
+    fn free_spot(&mut self, m: &mut Machine, person: u32, x: u32, z: u32) -> u32 {
+        self.0.call(m, 0x4_083A, &[person, x, z])
     }
 }
 
@@ -132,7 +235,7 @@ pub fn pass_time(m: &mut Machine, h: &mut impl TimeHooks, minutes: u32) -> Optio
                 m.w32(STAGE, 0x7D8);
                 world::update(m, &mut World(h), 2)?;
                 m.w32(STAGE, 0x7D9);
-                h.call(m, 0x6_770E, &[0]);
+                cure_quests(m, &mut Callees(h), 0)?;
                 m.w32(STAGE, 0x7DA);
             }
         }
@@ -146,7 +249,7 @@ pub fn pass_time(m: &mut Machine, h: &mut impl TimeHooks, minutes: u32) -> Optio
             reputations_fade(m);
         }
         if t % 0x1_D880 == 0 {
-            h.call(m, 0x6_770E, &[1]);
+            cure_quests(m, &mut Callees(h), 1)?;
         }
         m.w32(STAGE, 0x7DD);
         if m.r8(NO_PLAYER) == 0 {
@@ -199,14 +302,14 @@ pub fn pass_time(m: &mut Machine, h: &mut impl TimeHooks, minutes: u32) -> Optio
     let region = m.r8(REGION) as u32 * 0x50;
     if (m.r16(REGIONS + 2 + region) as i16) < -10 && range(m, 1, 100)? < 5 && m.r8(MODE) == 0 {
         m.w8(0x19_627E, 7);
-        h.call(m, 0x4_0C87, &[0]);
+        send(m, &mut Callees(h), 0)?;
     }
     if m.r8(REGIONS + 1 + region) & 1 != 0 && range(m, 1, 100)? < 10 && m.r8(MODE) == 0 {
         m.w8(0x19_627E, 7);
-        h.call(m, 0x4_0C87, &[0]);
+        send(m, &mut Callees(h), 0)?;
     }
     m.w32(STAGE, 0x7EC);
-    h.call(m, 0x6_7550, &[]);
+    moon(m, &mut Callees(h))?;
     m.w32(STAGE, 0x7ED);
     if m.r8(NO_PLAYER) == 0 {
         h.call(m, 0x6_76A4, &[]);

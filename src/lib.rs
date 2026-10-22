@@ -24,6 +24,7 @@ pub mod exe;
 pub mod fcvt;
 pub mod faction;
 pub mod factiontxt;
+pub mod guards;
 pub mod guild;
 pub mod heap;
 pub mod inventory;
