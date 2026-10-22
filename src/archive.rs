@@ -31,7 +31,7 @@ const FREED: u32 = 0x9797_9797;
 const HEADER: u32 = disk::SCRATCH + 0x200;
 
 pub trait ArchiveHooks {
-    /// 50069: show an error message (the text at `msg`).
+    /// 50069: the fatal error box's message at `msg` (Machine::fatal_box ends the game).
     fn error(&mut self, m: &mut Machine, msg: u32);
 }
 

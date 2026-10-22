@@ -64,7 +64,7 @@ pub const VARS: [(u32, u32); 60] = [
 ];
 
 pub trait SaveHooks {
-    /// 50069: the fatal error box (here "Error writing to drive.").
+    /// 50069: the fatal error box's message (Machine::fatal_box ends the game).
     fn error(&mut self, m: &mut Machine, text: u32);
     /// 641CD (links.c): does the object take part in a link (then its
     /// whole subtree is saved)?

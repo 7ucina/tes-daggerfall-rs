@@ -64,8 +64,11 @@ fn matches_original() {
         };
         // the original's error report (a template past the table) or a
         // fault: the port stops there
-        if p[2] == "fault" || p[3].starts_with('E') || p[3].contains("; E ") {
+        if p[2] == "fault" || p[2] == "exit" {
             assert_eq!(got, None, "{line}");
+            if p[2] == "exit" {
+                assert_eq!(m.exit_code, Some(10), "{line}");
+            }
             nones += 1;
             cases += 1;
             continue;

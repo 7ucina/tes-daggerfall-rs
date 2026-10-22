@@ -15,7 +15,7 @@ use crate::faction::{COUNT, TREE, find};
 use crate::machine::Machine;
 
 pub trait FactionLoadHooks {
-    /// 50069: the fatal error box (the game exits; here the loader goes on).
+    /// 50069: the fatal error box's message (Machine::fatal_box ends the game).
     fn error(&mut self, m: &mut Machine, text: u32);
 }
 
@@ -244,8 +244,8 @@ pub fn free_factions(m: &mut Machine) {
 
 /// 1B69D: load FACTION.TXT into a fresh block (one 5Ch record per '#' in
 /// the file, comments included), then put the links back. An unknown
-/// keyword shows the error box with its line number. None where the
-/// original faults.
+/// keyword (or no file) shows the fatal error box: None, the game ended.
+/// None also where the original faults.
 pub fn load_text(m: &mut Machine, h: &mut impl FactionLoadHooks) -> Option<()> {
     m.guard(|m| load_text_inner(m, h))?
 }

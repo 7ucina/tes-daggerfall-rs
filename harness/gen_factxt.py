@@ -1,5 +1,5 @@
 """FACTION.TXT loading (tests/factxt.rs): 1B69D on synthetic files and on
-the real one, and 1CA8C laying saved faction records over the loaded tree.
+the real one (kind 'nofile': with both data roots elsewhere), and 1CA8C laying saved faction records over the loaded tree.
 
 Synthetic files use invented keywords (random strings searched to hash
 like each table entry), invented names and numbers: no game text. The
@@ -31,7 +31,7 @@ e.write(0x1917E4, b'c:\\dagger\\arena2\\\0')
 e.w32(0x147954, WORKBUF)
 snap = dos.Snapshot(e, d)
 errors = []
-e.record(0x50069, 'E', errors, regs=('eax',))
+e.fatal_box('E', errors)
 r = random.Random(int(sys.argv[3]) if len(sys.argv) > 3 else 1)
 count = int(sys.argv[4]) if len(sys.argv) > 4 else 600
 
@@ -127,7 +127,7 @@ for n in range(count):
     snap.restore()
     errors.clear()
     e.write(WORKBUF, bytes(WORKLEN))
-    e.write(0, bytes(0x100))
+    e.write(0, bytes(0x10000))  # low memory: only wild pointers write here
     seed = r.getrandbits(32)
     e.w32(emu.RAND_SEED, seed)
     real = r.random() < 0.1
@@ -137,10 +137,15 @@ for n in range(count):
         text, ids = synthetic()
         d.files[FACFILE] = bytearray(text)
     kind = r.choice(['text', 'saved'])
+    if kind == 'text' and r.random() < 0.08:
+        # neither data root holds the file: the failed open's error box
+        kind = 'nofile'
+        e.write(0x191834, b'd:\\nowhere\\\0')
+        e.write(0x1917E4, b'c:\\nowhere\\\0')
     blob = None
     res = 'ok'
     try:
-        if kind == 'text':
+        if kind != 'saved':
             e.call(0x1b69d)
         else:
             blob = saved(ids)
@@ -148,6 +153,8 @@ for n in range(count):
             e.write(SAVENAME, b'SAVE0\\FACVARS.DAT\0')
             fd = e.call(0x9dc59, stack=[SAVENAME, 0x200, 0])
             e.call(0x1ca8c, eax=fd)
+    except emu.GameExit:
+        res = 'exit'  # the fatal error box 50069 ended the game
     except (emu.Fault, emu.Hang):
         res = 'fault'
     top = d.arena

@@ -54,7 +54,7 @@ fn matches_original() {
         m.mem[0x100_0000..top as usize].copy_from_slice(&arena);
         m.dos = Dos::new(root.clone());
         m.mem[WORKBUF as usize..WORKBUF as usize + WORKLEN].fill(0);
-        m.mem[0..0x100].fill(0);
+        m.mem[0..0x1_0000].fill(0);
         m.w32(SEED, hex(a[1]));
         if p[1] == "real" {
             real += 1;
@@ -62,7 +62,11 @@ fn matches_original() {
             put_file(&mut m, "\\DAGGER\\ARENA2\\FACTION.TXT", &unhex(p[1]));
         }
         let mut h = Rec(Vec::new());
-        let res = if a[2] == "text" {
+        if a[2] == "nofile" {
+            m.mem[0x19_1834..0x19_1834 + 12].copy_from_slice(b"d:\\nowhere\\\0");
+            m.mem[0x19_17E4..0x19_17E4 + 12].copy_from_slice(b"c:\\nowhere\\\0");
+        }
+        let res = if a[2] != "saved" {
             load_text(&mut m, &mut h)
         } else {
             saved += 1;
@@ -76,7 +80,12 @@ fn matches_original() {
         if r[0] == "fault" {
             assert_eq!(res, None, "{}", &line[..80.min(line.len())]);
         } else {
-            assert_eq!(res, Some(()), "case {}", a[0]);
+            if r[0] == "exit" {
+                // the fatal error box ended the game: the state is where it stopped
+                assert_eq!((res, m.exit_code), (None, Some(10)), "case {}", a[0]);
+            } else {
+                assert_eq!(res, Some(()), "case {}", a[0]);
+            }
             let calls = if h.0.is_empty() { "-".to_string() } else { h.0.join(" ; ") };
             assert_eq!(calls, r[1], "case {}", a[0]);
             let got = format!(
