@@ -20,6 +20,9 @@ pub struct Machine {
     /// such an access panics, so an unexpected one is never silent.
     fault: Cell<bool>,
     guards: Cell<u32>,
+    /// Set when the game has ended (the fatal error box 50069 exits with
+    /// code 10); the routine that got there returns None.
+    pub exit_code: Option<u32>,
 }
 
 impl Machine {
@@ -29,7 +32,7 @@ impl Machine {
             mem[o.base as usize..o.base as usize + o.data.len()].copy_from_slice(&o.data);
         }
         let root = image.path.as_deref().and_then(root_for);
-        Machine { mem, dpmi_top: 0, dos: Dos::new(root), fault: Cell::new(false), guards: Cell::new(0) }
+        Machine { mem, dpmi_top: 0, dos: Dos::new(root), fault: Cell::new(false), guards: Cell::new(0), exit_code: None }
     }
 
     /// The bytes at `a..a+n`, or None (noting a fault) past MEM_TOP.
@@ -61,6 +64,22 @@ impl Machine {
         self.guards.set(self.guards.get() - 1);
         let faulted = self.fault.replace(outer);
         if faulted { None } else { Some(r) }
+    }
+
+    /// 50069, the fatal error box, around its presentation `show` (the
+    /// message, recorded by the caller's hooks): it clears [187CAD], then
+    /// returns only when an error is already being reported ([1962AA]
+    /// set); otherwise it puts the message up, logs it and exits the game
+    /// with code 10. True when the game ended - the caller then returns
+    /// None, as nothing of it runs on in the original.
+    pub fn fatal_box(&mut self, show: impl FnOnce(&mut Machine)) -> bool {
+        show(self);
+        self.w32(0x18_7CAD, 0);
+        if self.r8(0x19_62AA) != 0 {
+            return false;
+        }
+        self.exit_code = Some(10);
+        true
     }
 
     pub fn r8(&self, a: u32) -> u8 {

@@ -97,6 +97,10 @@ pub fn make_item(m: &mut Machine, h: &mut impl ItemHooks, index: u32, group: u32
     }
     let index = index & 0xFFFF;
     if index >= 0x120 {
+        // the message (puts, sprintf into 1911E4) is not modelled; the box
+        // ends the game, and with [1962AA] set the read past the table
+        // that follows is left unported too
+        m.fatal_box(|_| {});
         return None;
     }
     let t = TEMPLATES + index * 0x30;

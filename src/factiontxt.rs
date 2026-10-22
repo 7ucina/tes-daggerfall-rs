@@ -15,7 +15,7 @@ use crate::faction::{COUNT, TREE, find};
 use crate::machine::Machine;
 
 pub trait FactionLoadHooks {
-    /// 50069: the fatal error box (the game exits; here the loader goes on).
+    /// 50069: the fatal error box's message (Machine::fatal_box ends the game).
     fn error(&mut self, m: &mut Machine, text: u32);
 }
 
@@ -244,8 +244,8 @@ pub fn free_factions(m: &mut Machine) {
 
 /// 1B69D: load FACTION.TXT into a fresh block (one 5Ch record per '#' in
 /// the file, comments included), then put the links back. An unknown
-/// keyword shows the error box with its line number. None where the
-/// original faults.
+/// keyword (or no file) shows the fatal error box: None, the game ended.
+/// None also where the original faults.
 pub fn load_text(m: &mut Machine, h: &mut impl FactionLoadHooks) -> Option<()> {
     m.guard(|m| load_text_inner(m, h))?
 }
@@ -258,8 +258,8 @@ fn load_text_inner(m: &mut Machine, h: &mut impl FactionLoadHooks) -> Option<()>
     let mut depth = 0u32;
     m.w8(PAIR_SLOT, 0);
     let fd = crate::disk::open(m, FACTION_TXT)?;
-    if (fd as i32) < 1 {
-        h.error(m, READ_ERROR);
+    if (fd as i32) < 1 && m.fatal_box(|m| h.error(m, READ_ERROR)) {
+        return None;
     }
     let work = m.r32(WORK);
     let len = crate::clib::read(m, fd, work, 90000);
@@ -337,7 +337,9 @@ fn load_text_inner(m: &mut Machine, h: &mut impl FactionLoadHooks) -> Option<()>
                     None => {
                         crate::heap::mc_site(m, SOURCE, 0x419);
                         crate::printf::sprintf_args(m, MESSAGE, UNKNOWN_COMMAND, &[line])?;
-                        h.error(m, MESSAGE);
+                        if m.fatal_box(|m| h.error(m, MESSAGE)) {
+                            return None;
+                        }
                     }
                 }
             }

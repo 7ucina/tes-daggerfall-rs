@@ -42,7 +42,7 @@ e.stub(0x641cd, linked)
 e.record(0x2bc80, 'B', calls, regs=('eax',))
 e.record(0x2bccf, 'A', calls, regs=('eax',))
 e.record(0x64337, 'K', calls, regs=('eax',))
-e.record(0x50069, 'E', calls, regs=('eax',))
+e.fatal_box('E', calls)
 
 for n in range(int(sys.argv[4]) if len(sys.argv) > 4 else 300):
     for a, b in SNAP:
@@ -118,8 +118,9 @@ for n in range(int(sys.argv[4]) if len(sys.argv) > 4 else 300):
     try:
         e.set_reg('ebp', 0x3e0000)
         e.set_reg('esp', 0x3dff00)
+        e.exited = None
         e.uc.emu_start(0x7a71e, 0x7a87b, count=50_000_000)
-        res = 'ok'
+        res = 'exit' if e.exited is not None else 'ok'
     except Exception as x_:  # noqa: F841
         res = 'fault'
     files = ' '.join('%s:%x:%08x' % (k, len(v), fnv(v)) for k, v in sorted(d.files.items())) or '-'

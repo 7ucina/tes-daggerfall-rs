@@ -46,7 +46,7 @@ def session():
         calls.append('S %x %x %x' % (m.reg('eax'), m.reg('edx'), v))
         m.set_reg('eax', v)
     e.stub(0x3a0c0, spell_cost)
-    e.record(0x50069, 'E', calls, regs=('eax',))
+    e.fatal_box('E', calls)
     return e, e.read(*DGROUP)
 
 

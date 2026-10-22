@@ -101,7 +101,7 @@ e.record(0x4d195, 'O', calls, regs=('eax',))
 e.record(0x60430, 'M', calls, regs=('eax', 'edx'))
 e.record(0x6077f, 'R', calls, regs=('eax', 'edx'))
 e.record(0x5f75b, 'B', calls, regs=('eax', 'edx'))
-e.record(0x50069, 'Err', calls, regs=('eax',))
+e.fatal_box('Err', calls)
 e.record(0x77960, 'P', calls, regs=('eax', 'edx', 'ebx'), ret=lambda: 1)
 areas = []
 
@@ -451,8 +451,10 @@ for n in range(count + len(REAL) + len(EDGE)):
                 qa = e.call(0x4bdb7, eax=NAME)
             res = '%x' % qa
             qsize = os.path.getsize(os.path.join(ARENA2, real)) if qa else 0
-            if any(c.startswith('Err') for c in calls):
-                res = 'exit'
+    except emu.GameExit:
+        res = 'exit'  # the fatal error box 50069 ended the game
+        if real is not None:
+            qa, qsize = 0, 0
     except (emu.Fault, emu.Hang) as x:
         if os.environ.get('QINIT_DEBUG'):
             sys.stderr.write('%d: %s\n' % (n, x))

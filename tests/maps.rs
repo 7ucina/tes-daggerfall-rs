@@ -133,14 +133,27 @@ fn matches_original() {
                 m.w32(PLAYER + 0xF, hex(w[3]));
                 h.answer = hex(w[4]);
                 zero(&mut m, WORK, 0x1000);
-                load_region(&mut m, &mut h, hex(w[1])).unwrap();
+                let got = load_region(&mut m, &mut h, hex(w[1]));
                 assert_eq!(calls(&h), p[1], "calls: {line:.200}");
+                if p[2] == "exit" {
+                    // the fatal error box: the game (the session) ends here
+                    assert_eq!((got, m.exit_code), (None, Some(10)), "{line:.200}");
+                    lines += 1;
+                    break;
+                }
+                assert_eq!(got, Some(()), "{line:.200}");
                 assert_eq!(digests(&m), p[2], "{line:.200}");
             }
             "names" => {
                 zero(&mut m, NAMEBUF, 0x10000);
-                load_names(&mut m, &mut h, hex(w[1])).unwrap();
+                let got = load_names(&mut m, &mut h, hex(w[1]));
                 assert_eq!(calls(&h), p[1], "calls: {line:.200}");
+                if p[2] == "exit" {
+                    assert_eq!((got, m.exit_code), (None, Some(10)), "{line:.200}");
+                    lines += 1;
+                    break;
+                }
+                assert_eq!(got, Some(()), "{line:.200}");
                 let got = format!("{:08x} {}", common::fnv(&m.mem[NAMEBUF as usize..NAMEBUF as usize + 0x10000]), globals(&m));
                 assert_eq!(got, p[2], "{line:.200}");
             }
@@ -159,4 +172,5 @@ fn matches_original() {
         lines += 1;
     }
     assert!(lines > 1000);
+    assert_eq!(m.exit_code, Some(10), "the session ends at the fatal error box");
 }

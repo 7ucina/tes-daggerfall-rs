@@ -277,13 +277,18 @@ fn matches_original() {
                 (qa, qa.unwrap_or(0), size)
             }
         };
-        if r[0] == "fault" || r[0] == "exit" {
+        if r[0] == "fault" {
             assert_eq!(res, None, "case {n}");
             cases += 1;
             continue;
         }
-        let res = res.unwrap_or_else(|| panic!("case {n}: None; calls {:?}", h.calls));
-        assert_eq!(format!("{res:x}"), r[0], "case {n}");
+        if r[0] == "exit" {
+            // the fatal error box ended the game: the state is where it stopped
+            assert_eq!((res, m.exit_code.take()), (None, Some(10)), "case {n}");
+        } else {
+            let res = res.unwrap_or_else(|| panic!("case {n}: None; calls {:?}", h.calls));
+            assert_eq!(format!("{res:x}"), r[0], "case {n}");
+        }
         let calls = if h.calls.is_empty() { "-".to_string() } else { h.calls.join(" ; ") };
         assert_eq!(calls, r.get(1).copied().unwrap_or("-"), "case {n}");
         let ds = [

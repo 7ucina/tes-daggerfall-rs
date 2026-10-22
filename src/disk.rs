@@ -293,9 +293,11 @@ const FMT_NO_READ: u32 = 0x17_5D44;
 
 /// 6CB53: load the whole data file named at `name` into `dest` (0: onto
 /// the heap); returns the buffer. Each failure (no file, no memory, short
-/// read) goes to the fatal error box 50069 and carries on, as the original
-/// does when the box returns. None where the original then faults (the
-/// zeroing of a file length of -1 or past the address space).
+/// read) goes to the fatal error box 50069, which ends the game (None, with
+/// Machine::exit_code set); only with an error already being reported
+/// ([1962AA]) does it return and the load carry on. None also where the
+/// original then faults (the zeroing of a file length of -1 or past the
+/// address space).
 pub fn load_file(
     m: &mut Machine,
     hooks: &mut impl crate::archive::ArchiveHooks,
@@ -305,7 +307,9 @@ pub fn load_file(
     let h = open(m, name)?;
     if (h as i32) < 0 {
         sprintf_at(m, DISK_C, 0x2D, PATH, FMT_NO_OPEN, &[name])?;
-        hooks.error(m, PATH);
+        if m.fatal_box(|m| hooks.error(m, PATH)) {
+            return None;
+        }
     }
     let len = clib::filelength(m, h);
     m.w32(LOADED_LENGTH, len);
@@ -315,7 +319,9 @@ pub fn load_file(
     }
     if dest == 0 {
         sprintf_at(m, DISK_C, 0x38, PATH, FMT_NO_MEMORY, &[name])?;
-        hooks.error(m, PATH);
+        if m.fatal_box(|m| hooks.error(m, PATH)) {
+            return None;
+        }
     }
     if dest as u64 + len as u64 > MEM_TOP as u64 {
         return None;
@@ -323,7 +329,9 @@ pub fn load_file(
     cstring::memset_at(m, dest, 0, len, DISK_C, 0x3C, 4);
     if clib::read(m, h, dest, len) != len {
         sprintf_at(m, DISK_C, 0x41, PATH, FMT_NO_READ, &[name])?;
-        hooks.error(m, PATH);
+        if m.fatal_box(|m| hooks.error(m, PATH)) {
+            return None;
+        }
     }
     clib::close(m, h);
     Some(dest)

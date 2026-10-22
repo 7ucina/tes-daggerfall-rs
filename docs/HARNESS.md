@@ -38,6 +38,13 @@ How a routine gets ported and checked. Read this before starting a round.
 - `harness/dos.py`: C:\ (and D:\) = ESdagger, current directory \DAGGER;
   case-insensitive; never writes the game directory (written files stay
   in memory). The port's twin is `src/dos.rs` (`Machine.dos`).
+- The fatal error box 50069 ends the game (exit code 10) unless an
+  error is already being reported ([1962AA] set). Ports go through
+  `Machine::fatal_box(|m| hooks.error(m, msg))` and return None when it
+  answers true (`m.exit_code` is then `Some(10)`); generators stub it
+  with `e.fatal_box(tag, log)`, and `e.call` then raises `emu.GameExit` —
+  record the case as `exit` and still compare the state where the game
+  stopped. A one-session generator ends its session at the first exit.
 
 ## Shared ports: use them, don't re-port
 

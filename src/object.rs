@@ -48,7 +48,11 @@ pub fn pool_init(m: &mut Machine, pool: u32, size: u32) -> Option<()> {
     let block = alloc(m, size, JMEM_C, 0x3E);
     m.w32(pool + 4, block);
     if block == 0 {
-        return None; // "Insufficent memory" (50069)
+        // "Insufficent memory" (175ADBh) in the fatal error box: the game
+        // ends; with [1962AA] set it would go on writing through block 0,
+        // left unported
+        m.fatal_box(|_| {});
+        return None;
     }
     m.w32(pool + 0xC, size);
     m.w32(block + 0xC, size.wrapping_sub(0x12));
