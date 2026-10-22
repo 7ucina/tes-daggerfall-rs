@@ -80,7 +80,6 @@ def stubs(e, calls):
     e.stub(0x191da, lambda m: region_faction(m, calls))
     e.record(0x94e25, 'E', calls, regs=())
     e.record(0x94f31, 'O', calls, regs=())
-    e.record(0x97101, 'I', calls, regs=('eax',))
     e.record(0x96f95, 'B', calls, regs=('eax',))
     e.stub(0xc7fd9, lambda m: distance(m, calls))
 

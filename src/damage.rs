@@ -165,8 +165,9 @@ pub trait DamageHooks {
     /// 2257C(obj, 0, place, 0): the corpse's loot pile; `place` holds the
     /// position (12 bytes), 12 zero bytes and the dword 187B44h.
     fn loot(&mut self, m: &mut Machine, obj: u32, place: u32);
-    /// 96F95: an item breaks (inventory::wear).
-    fn break_item(&mut self, m: &mut Machine, item: u32);
+    /// 96F95: an item breaks (inventory::wear); RealBreak runs the port.
+    /// None where the break faults.
+    fn break_item(&mut self, m: &mut Machine, item: u32) -> Option<()>;
     /// 67270: the player is infected (guild::count_toward).
     fn infected(&mut self, m: &mut Machine) -> u32;
     /// 5A9F8(spell, target): the player's weapon casts at the target.
@@ -180,7 +181,7 @@ pub trait DamageHooks {
 struct Via<'a, H: DamageHooks>(&'a mut H);
 
 impl<H: DamageHooks> crate::inventory::InvHooks for Via<'_, H> {
-    fn break_item(&mut self, m: &mut Machine, item: u32) {
+    fn break_item(&mut self, m: &mut Machine, item: u32) -> Option<()> {
         self.0.break_item(m, item)
     }
     fn message(&mut self, m: &mut Machine, id: u32, flag: u32) {
@@ -207,8 +208,8 @@ impl<H: DamageHooks> crate::guild::GuildHooks for Via<'_, H> {
 }
 
 /// 60270 (inventory::wear).
-fn wear(m: &mut Machine, h: &mut impl DamageHooks, item: u32, amount: i32) {
-    crate::inventory::wear(m, &mut Via(h), item, amount as u32);
+fn wear(m: &mut Machine, h: &mut impl DamageHooks, item: u32, amount: i32) -> Option<()> {
+    crate::inventory::wear(m, &mut Via(h), item, amount as u32)
 }
 
 /// 21597 (crime.c's offence), its two faction calls through DamageHooks.
@@ -320,7 +321,7 @@ pub fn apply_damage(m: &mut Machine, h: &mut impl DamageHooks, obj: u32, amount:
         {
             die(m, h, obj)?;
             let health = m.r16(block + 0x7C) as i16 as i32;
-            wear(m, h, source, health / 8 + 1);
+            wear(m, h, source, health / 8 + 1)?;
             h.event(m, 0x15, obj);
             return Some(m.r16(block + 0x7C) as i16 as i32);
         }
@@ -491,16 +492,16 @@ pub fn strike_effects(m: &mut Machine, h: &mut impl DamageHooks, item: u32, atta
                 h.strike_effect(m, attacker, target, arg as i32 as u32);
             }
             let w = m.r32(PLAYER_WEAPON);
-            wear(m, h, w, 10);
+            wear(m, h, w, 10)?;
             m.w8(0x19_6291, 0);
             m.w8(0x19_6292, 0);
         } else if ty == 6 && arg == 1 {
             let healed = crate::combat::heal(m, ab, dealt / 2);
             let w = m.r32(PLAYER_WEAPON);
-            wear(m, h, w, healed / 4 + 1);
+            wear(m, h, w, healed / 4 + 1)?;
         } else if ty == 0x1A && arg == 2 {
             let w = m.r32(PLAYER_WEAPON);
-            wear(m, h, w, 2);
+            wear(m, h, w, 2)?;
             let roll = range(m, 1, 6)?;
             i = roll;
             if m.r16(tb + 0x8D) as i16 > 10 {
@@ -567,7 +568,7 @@ pub fn special(m: &mut Machine, h: &mut impl DamageHooks, attacker: u32, target:
                     }
                 };
                 if let Some(a) = wear_by {
-                    wear(m, h, item, a);
+                    wear(m, h, item, a)?;
                     return apply_damage(m, h, attacker, dealt, 0);
                 }
             }
@@ -576,4 +577,123 @@ pub fn special(m: &mut Machine, h: &mut impl DamageHooks, attacker: u32, target:
     }
     // EAX left at the last slot index
     Some(0x1A)
+}
+
+/// The calls an item breaking (96F95, inventory::break_item) makes that
+/// DamageHooks does not already answer.
+pub trait BreakSide {
+    /// 63495: the creature bound by a released soul.
+    fn soul_creature(&mut self, m: &mut Machine, id: u32) -> u32;
+    /// 728D2: the weapon pictures redone.
+    fn weapons_redrawn(&mut self, m: &mut Machine);
+    /// 4F3F6: the screen refreshed.
+    fn screen_refreshed(&mut self, m: &mut Machine);
+    /// 8A4E4: a held spell ended as its item leaves the slot.
+    fn remove_effect(&mut self, m: &mut Machine, effect: u32);
+}
+
+/// DamageHooks with the item breaking run for real (inventory::break_item);
+/// everything else goes to `H`, which also answers the break's own calls
+/// (its message line through DamageHooks::message, its numbered messages
+/// through message_id).
+pub struct RealBreak<'a, H>(pub &'a mut H);
+
+/// The break's view of RealBreak's hooks: its text has no %-codes beyond
+/// the item's name (names of items are plain).
+struct BreakVia<'a, H>(&'a mut H);
+
+impl<H: DamageHooks + BreakSide> crate::text::TextHooks for BreakVia<'_, H> {
+    fn quest_symbol(&mut self, _: &mut Machine, _: u32, _: u32, _: u32) -> Option<u32> {
+        None // a quest symbol in an item's name: not modelled
+    }
+    fn building_npc(&mut self, _: &mut Machine, _: u32) -> u32 {
+        0
+    }
+}
+
+impl<H: DamageHooks + BreakSide> crate::inventory::InvHooks for BreakVia<'_, H> {
+    fn break_item(&mut self, _: &mut Machine, _: u32) -> Option<()> {
+        unreachable!("a break breaks nothing else")
+    }
+    fn message(&mut self, m: &mut Machine, id: u32, flag: u32) {
+        self.0.message_id(m, id, flag)
+    }
+    fn equipped(&mut self, _: &mut Machine, _: u32) {
+        unreachable!("a break equips nothing")
+    }
+    fn remove_effect(&mut self, m: &mut Machine, effect: u32) {
+        self.0.remove_effect(m, effect)
+    }
+    fn new_object(&mut self, _: &mut Machine, _: u32, _: u32) -> u32 {
+        unreachable!("a break makes no object")
+    }
+    fn start_spell(&mut self, _: &mut Machine, _: u32) {
+        unreachable!("a break starts no spell")
+    }
+}
+
+impl<H: DamageHooks + BreakSide> crate::inventory::BreakHooks for BreakVia<'_, H> {
+    fn show(&mut self, m: &mut Machine, text: u32) {
+        self.0.message(m, text)
+    }
+    fn soul_creature(&mut self, m: &mut Machine, id: u32) -> u32 {
+        self.0.soul_creature(m, id)
+    }
+    fn weapons_redrawn(&mut self, m: &mut Machine) {
+        self.0.weapons_redrawn(m)
+    }
+    fn screen_refreshed(&mut self, m: &mut Machine) {
+        self.0.screen_refreshed(m)
+    }
+}
+
+impl<H: DamageHooks + BreakSide> DamageHooks for RealBreak<'_, H> {
+    fn guards_near(&mut self, m: &mut Machine) -> u32 {
+        self.0.guards_near(m)
+    }
+    fn surrender(&mut self, m: &mut Machine, flag: u32) {
+        self.0.surrender(m, flag)
+    }
+    fn region_faction(&mut self, m: &mut Machine, region: u32, kind: u32) -> u32 {
+        self.0.region_faction(m, region, kind)
+    }
+    fn faction_event(&mut self, m: &mut Machine, faction: u32, delta: u32) {
+        self.0.faction_event(m, faction, delta)
+    }
+    fn message_id(&mut self, m: &mut Machine, id: u32, flag: u32) {
+        self.0.message_id(m, id, flag)
+    }
+    fn hurt_effect(&mut self, m: &mut Machine, obj: u32) {
+        self.0.hurt_effect(m, obj)
+    }
+    fn player_hurt(&mut self, m: &mut Machine, amount: i32) {
+        self.0.player_hurt(m, amount)
+    }
+    fn transform(&mut self, m: &mut Machine, item: u32, obj: u32) {
+        self.0.transform(m, item, obj)
+    }
+    fn event(&mut self, m: &mut Machine, kind: u32, obj: u32) {
+        self.0.event(m, kind, obj)
+    }
+    fn sound(&mut self, m: &mut Machine, id: u32, obj: u32, vol: u32) {
+        self.0.sound(m, id, obj, vol)
+    }
+    fn message(&mut self, m: &mut Machine, text: u32) {
+        self.0.message(m, text)
+    }
+    fn loot(&mut self, m: &mut Machine, obj: u32, place: u32) {
+        self.0.loot(m, obj, place)
+    }
+    fn break_item(&mut self, m: &mut Machine, item: u32) -> Option<()> {
+        crate::inventory::break_item(m, &mut BreakVia(&mut *self.0), item)
+    }
+    fn infected(&mut self, m: &mut Machine) -> u32 {
+        self.0.infected(m)
+    }
+    fn strike_cast(&mut self, m: &mut Machine, spell: u32, target: u32) {
+        self.0.strike_cast(m, spell, target)
+    }
+    fn strike_effect(&mut self, m: &mut Machine, attacker: u32, target: u32, spell: u32) {
+        self.0.strike_effect(m, attacker, target, spell)
+    }
 }

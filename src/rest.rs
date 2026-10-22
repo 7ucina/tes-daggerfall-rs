@@ -58,7 +58,7 @@ impl<H: RestHooks> crate::damage::DamageHooks for Death<'_, H> {
     fn loot(&mut self, _: &mut Machine, _: u32, _: u32) {
         unreachable!("the player's death only sounds")
     }
-    fn break_item(&mut self, _: &mut Machine, _: u32) {
+    fn break_item(&mut self, _: &mut Machine, _: u32) -> Option<()> {
         unreachable!("the player's death only sounds")
     }
     fn infected(&mut self, _: &mut Machine) -> u32 {

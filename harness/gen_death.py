@@ -60,7 +60,11 @@ rec(0x797e2, 'transform', ('eax', 'edx'))
 rec(0x4bbd8, 'event', ('eax', 'edx', 'ebx'))
 rec(0x69938, 'sound', ('eax', 'edx', 'ebx'))
 rec(0x7cba1, 'msg', ('eax',))
-rec(0x96f95, 'break', ('eax',))
+# the item breaking 96F95 runs for real; its own calls:
+e.record(0x63495, 'soul', calls, regs=('eax',), ret=lambda: answers['soul'])
+rec(0x728d2, 'wpics', ())
+rec(0x4f3f6, 'refresh', ())
+rec(0x8a4e4, 'endfx', ('eax',))
 rec(0x67270, 'infected', (), 'infected')
 rec(0x5a9f8, 'cast', ('eax', 'edx'))
 rec(0x5aae4, 'effect', ('eax', 'edx', 'ebx'))
@@ -126,6 +130,9 @@ for n in range(count):
             for k in range(10):
                 t, p = enc[k] if k < len(enc) else (0xFFFF, 0)
                 ov += [(b + 0x43 + 4 * k, 2, t), (b + 0x45 + 4 * k, 2, p)]
+            # a plain name (what the break's message expands)
+            name = ''.join(r.choice('abcdefgh XYZ') for _ in range(r.randrange(1, 13)))
+            ov += [(b + i, 1, c) for i, c in enumerate(name.encode() + b'\0')]
             g = r.choice([(0x1B, 1), (0x1B, 1), (3, 0), (r.randrange(0x20), r.randrange(0x20))])
             ov += [(b + 0x20, 2, g[0]), (b + 0x22, 2, g[1]),
                    (b + 0x2C, 2, r.choice([0, 1, 3, 10, 50, 1000, r.randrange(0x8000)]))]
@@ -159,7 +166,9 @@ for n in range(count):
             (0x195da0, 2, r.randrange(0x200)), (0x195bf4, 4, r.getrandbits(32)), (0x1959fc, 4, r.choice([0, 5, 100])),
             (0x195a0c, 4, r.choice([0, 7])), (0x195a08, 4, r.choice([0, 3])), (0x18ddd8, 4, r.choice([0, 10, -10 & 0xFFFFFFFF])),
             (0x196277, 1, r.randrange(256)), (0x195c74, 4, r.getrandbits(32)),
-            (0x12b508, 1, 0)]  # in XnGine's object: outside the snapshot
+            (0x12b508, 1, 0),  # in XnGine's object: outside the snapshot
+            # the inventory containers a broken item goes back into
+            (0x1959d8, 4, world), (0x1959dc, 4, world), (0x1959e0, 4, world), (0x1959e4, 4, world)]
     for a, sz, v in glob:
         if sz == 1:
             e.w8(a, v)
@@ -167,7 +176,7 @@ for n in range(count):
             e.w16(a, v)
         else:
             e.w32(a, v)
-    answers.update(guards=r.choice([0, 0, 0, 1]), infected=r.choice([0, 1]), faction=r.getrandbits(32))
+    answers.update(guards=r.choice([0, 0, 0, 1]), infected=r.choice([0, 1]), faction=r.getrandbits(32), soul=player)
     seed = r.getrandbits(32)
     e.w32(dos.emu_mod.RAND_SEED, seed)
     op = r.choice(['dmg', 'dmg', 'die', 'strike', 'strike', 'special'])
@@ -227,9 +236,11 @@ for n in range(count):
             'i=%d\n' % e.u32(e.reg('ebp') - 0x14)), begin=0x2e322, end=0x2e322)
     try:
         # the drain bug can loop for ever (port: None past 100000 rounds)
-        res = '%x' % e.call(addr, budget=2_000_000, **regs)
-    except (dos.emu_mod.Fault, dos.emu_mod.Hang):
+        res = "%x" % e.call(addr, budget=20_000_000, **regs)
+    except (dos.emu_mod.Fault, dos.emu_mod.Hang) as why:
         res = 'fault'
+        if os.environ.get('WHY') == str(n):  # debugging aid: where it faulted
+            sys.stderr.write('%s; calls %s\n' % (why, calls))
         calls.clear()
     if os.environ.get('DUMP') == str(n):  # debugging aid: the compared globals
         for a, k in CMP:
