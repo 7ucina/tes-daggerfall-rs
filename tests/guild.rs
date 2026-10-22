@@ -145,7 +145,7 @@ fn matches_original() {
     let Some(img) = common::image() else { return };
     let mut m = Machine::new(&img);
     let mut cases = 0;
-    for line in include_str!("vectors/guild.txt").lines() {
+    for line in common::vectors("guild.txt").lines() {
         if line.starts_with("J ") {
             join_case(&img, line);
         } else {

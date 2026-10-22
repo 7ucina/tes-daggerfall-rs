@@ -107,7 +107,7 @@ fn matches_original() {
     let Some(img) = common::image() else { return };
     let mut cases = 0;
     let mut faults = 0;
-    for line in include_str!("vectors/death.txt").lines() {
+    for line in common::vectors("death.txt").lines() {
         let p: Vec<&str> = line.split(" | ").collect();
         let head: Vec<&str> = p[0].split(' ').collect();
         let n: u64 = head[0].parse().unwrap();

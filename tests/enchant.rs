@@ -32,7 +32,7 @@ fn answers(s: &str) -> common::DmgAnswers {
 fn matches_original() {
     let Some(mut m) = common::machine() else { return };
     let (mut e, mut h) = (0, 0);
-    for line in include_str!("vectors/enchant.txt").lines() {
+    for line in common::vectors("enchant.txt").lines() {
         let p: Vec<&str> = line.split(" | ").collect();
         let i: Vec<&str> = p[0].split(' ').collect();
         let o: Vec<&str> = p[1].split(' ').collect();

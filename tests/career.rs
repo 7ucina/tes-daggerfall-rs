@@ -73,7 +73,7 @@ fn digest(m: &Machine, a: u32, n: usize) -> String {
 fn nearest_class_matches_original() {
     let Some(mut m) = common::machine() else { return };
     let mut cases = 0;
-    for line in include_str!("vectors/career.txt").lines().filter(|l| l.starts_with("near ")) {
+    for line in common::vectors("career.txt").lines().filter(|l| l.starts_with("near ")) {
         let p: Vec<&str> = line.split(" | ").collect();
         let i: Vec<&str> = p[0].split(' ').collect();
         let n: u64 = i[1].parse().unwrap();
@@ -107,7 +107,7 @@ fn nearest_class_matches_original() {
 fn biography_line_matches_original() {
     let Some(mut m) = common::machine() else { return };
     let (mut cases, mut faults) = (0, 0);
-    for line in include_str!("vectors/career.txt").lines().filter(|l| l.starts_with("bio ")) {
+    for line in common::vectors("career.txt").lines().filter(|l| l.starts_with("bio ")) {
         let p: Vec<&str> = line.split(" | ").collect();
         let i: Vec<&str> = p[0].split(' ').collect();
         let n: u64 = i[1].parse().unwrap();

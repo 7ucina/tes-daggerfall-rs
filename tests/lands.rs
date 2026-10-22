@@ -24,7 +24,7 @@ impl SpellHooks for Rec {
 fn matches_original() {
     let Some(mut m) = common::machine() else { return };
     let (mut cases, mut faults) = (0, 0);
-    for line in include_str!("vectors/lands.txt").lines() {
+    for line in common::vectors("lands.txt").lines() {
         let p: Vec<&str> = line.split(" | ").collect();
         let a: Vec<&str> = p[0].split(' ').collect();
         let n: u64 = a[0].parse().unwrap();

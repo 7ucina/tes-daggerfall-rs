@@ -64,7 +64,7 @@ fn case_memory(m: &mut Machine, n: u64) {
 fn matches_original() {
     let Some(mut m) = common::machine() else { return };
     let mut cases = 0;
-    for line in include_str!("vectors/itemmakr.txt").lines() {
+    for line in common::vectors("itemmakr.txt").lines() {
         let p: Vec<&str> = line.split(" | ").collect();
         let a: Vec<&str> = p[0].split(' ').collect();
         let n: u64 = a[0].parse().unwrap();

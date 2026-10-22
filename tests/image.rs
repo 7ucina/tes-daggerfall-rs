@@ -5,7 +5,7 @@ mod common;
 #[test]
 fn matches_harness_loader() {
     let Some(img) = common::image() else { return };
-    let mut lines = include_str!("vectors/image.txt").lines();
+    let mut lines = common::vectors("image.txt").lines();
     let entry = u32::from_str_radix(lines.next().unwrap().strip_prefix("entry ").unwrap(), 16).unwrap();
     assert_eq!(img.entry, entry);
     let mut pages = 0;

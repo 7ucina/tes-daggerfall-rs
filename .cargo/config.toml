@@ -1,0 +1,4 @@
+# Builds run alongside emulator generators and fork worktrees; eight
+# parallel rustc processes per worktree once filled the 30 GB machine.
+[build]
+jobs = 4

@@ -69,7 +69,7 @@ impl ProgressHooks for Rec {
 fn matches_original() {
     let Some(mut m) = common::machine() else { return };
     let (mut advs, mut uses, mut tallies) = (0, 0, 0);
-    for line in include_str!("vectors/progress.txt").lines() {
+    for line in common::vectors("progress.txt").lines() {
         let p: Vec<&str> = line.split(" | ").collect();
         let i: Vec<&str> = p[0].split(' ').collect();
         let n: u64 = i[1].parse().unwrap();

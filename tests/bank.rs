@@ -78,7 +78,7 @@ fn set(m: &mut Machine, key: &str, v: u32) {
 fn matches_original() {
     let Some(mut m) = common::machine() else { return };
     let mut cases = 0;
-    for line in include_str!("vectors/bank.txt").lines() {
+    for line in common::vectors("bank.txt").lines() {
         let p: Vec<&str> = line.split(" | ").collect();
         let (op, n) = p[0].split_once(' ').unwrap();
         let n: u64 = n.parse().unwrap();

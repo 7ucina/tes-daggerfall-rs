@@ -161,7 +161,7 @@ fn matches_original() {
     let Some(img) = common::image() else { return };
     let mut m = Machine::new(&img);
     let mut cases = 0;
-    for line in include_str!("vectors/trade.txt").lines() {
+    for line in common::vectors("trade.txt").lines() {
         if line.starts_with("S ") {
             session(&img, line);
         } else {

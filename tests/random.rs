@@ -6,7 +6,7 @@ mod common;
 fn matches_original() {
     let Some(mut m) = common::machine() else { return };
     let mut cases = 0;
-    for line in include_str!("vectors/random.txt").lines() {
+    for line in common::vectors("random.txt").lines() {
         let p: Vec<&str> = line.split(" | ").collect();
         srand(&mut m, p[0].parse().unwrap());
         let want: Vec<u32> = p[1].split(' ').map(|s| s.parse().unwrap()).collect();

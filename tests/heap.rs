@@ -10,7 +10,7 @@ const VARS: [(u32, usize); 3] = [(0x18_8A40, 0x90), (0x18_D750, 0x20), (0x1A_D41
 fn matches_original() {
     let Some(img) = common::image() else { return };
     let mut cases = 0;
-    for line in include_str!("vectors/heap.txt").lines() {
+    for line in common::vectors("heap.txt").lines() {
         let mut m = daggerfall::machine::Machine::new(&img);
         let p: Vec<&str> = line.split(" | ").collect();
         for (a, k) in VARS {

@@ -28,7 +28,7 @@ fn unescape(s: &str) -> String {
 fn matches_original() {
     let Some(img) = common::image() else { return };
     let mut cases = 0;
-    for line in include_str!("vectors/boot.txt").lines() {
+    for line in common::vectors("boot.txt").lines() {
         let p: Vec<&str> = line.split(" # ").collect();
         let args = unescape(p[0]);
         let env = unescape(p[1]);

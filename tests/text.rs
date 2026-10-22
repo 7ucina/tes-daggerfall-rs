@@ -34,9 +34,9 @@ const DWORDS: [u32; 5] = [0x19_5D30, 0x19_5D2C, 0x19_0CAC, 0x19_0BEC, 0x19_5BF4]
 struct Rec(Vec<String>);
 
 impl TextHooks for Rec {
-    fn quest_symbol(&mut self, _: &mut Machine, name: u32, kind: u32, other: u32) -> u32 {
+    fn quest_symbol(&mut self, _: &mut Machine, name: u32, kind: u32, other: u32) -> Option<u32> {
         self.0.push(format!("{name:x},{kind:x},{other:x}"));
-        QSTR
+        Some(QSTR)
     }
     fn building_npc(&mut self, _: &mut Machine, _: u32) -> u32 {
         unreachable!("building names are not in these templates")
@@ -114,7 +114,7 @@ fn matches_original() {
     // each case starts from the image's DGROUP (as the generator does)
     let image = m.mem[0x17_0000..0x1B_6000].to_vec();
     let (mut cases, mut compared) = (0, 0);
-    for line in include_str!("vectors/text.txt").lines() {
+    for line in common::vectors("text.txt").lines() {
         m.mem[0x17_0000..0x1B_6000].copy_from_slice(&image);
         let p: Vec<&str> = line.split(" | ").collect();
         let head: Vec<&str> = p[0].split(' ').collect();

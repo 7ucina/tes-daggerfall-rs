@@ -92,7 +92,7 @@ fn list(s: &str) -> Vec<u32> {
 fn matches_original() {
     let Some(mut m) = common::machine() else { return };
     let mut cases = 0;
-    for line in include_str!("vectors/blow.txt").lines() {
+    for line in common::vectors("blow.txt").lines() {
         let p: Vec<&str> = line.split(" | ").collect();
         let i: Vec<&str> = p[0].split(' ').collect();
         let n: u64 = i[0].parse().unwrap();

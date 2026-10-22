@@ -16,7 +16,7 @@ fn path(s: &str) -> String {
 fn matches_original() {
     let Some(img) = common::image() else { return };
     let mut cases = 0;
-    for line in include_str!("vectors/fileio.txt").lines() {
+    for line in common::vectors("fileio.txt").lines() {
         let p: Vec<&str> = line.split(" | ").collect();
         let mut m = boot(&img, &["Z.CFG"], &["PATH=C:\\"]).unwrap().m;
         m.w32(0x18_9291, hex(p[0].split(' ').nth(1).unwrap())); // _fmode

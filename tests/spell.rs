@@ -16,7 +16,7 @@ fn matches_original() {
     let Some(mut m) = common::machine() else { return };
     let mut seen = [0; 4];
     let mut faults = 0;
-    for line in include_str!("vectors/spell.txt").lines() {
+    for line in common::vectors("spell.txt").lines() {
         let p: Vec<&str> = line.split(" | ").collect();
         let a: Vec<&str> = p[0].split(' ').collect();
         let n: u64 = a[1].parse().unwrap();

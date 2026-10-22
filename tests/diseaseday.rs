@@ -470,7 +470,7 @@ fn matches_original() {
     let mut m = Machine::new(&img);
     let mut s = session(&img);
     let mut cases = 0;
-    for line in include_str!("vectors/diseaseday.txt").lines() {
+    for line in common::vectors("diseaseday.txt").lines() {
         let p: Vec<&str> = line.split(" | ").collect();
         match &line[..4] {
             "tick" => tick(&mut m, &p),

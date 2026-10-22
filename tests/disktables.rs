@@ -31,7 +31,7 @@ fn put(m: &mut Machine, at: u32, b: &[u8]) {
 fn matches_original() {
     let Some(img) = common::image() else { return };
     let mut cases = 0;
-    for line in include_str!("vectors/disktables.txt").lines() {
+    for line in common::vectors("disktables.txt").lines() {
         let p: Vec<&str> = line.split(" | ").collect();
         let mut m = daggerfall::boot::boot(&img, &["Z.CFG"], &["PATH=C:\\"]).unwrap().m;
         put(&mut m, disk::HD_PATH, &[unhex(p[0]), vec![0]].concat());

@@ -104,7 +104,7 @@ fn digest(m: &Machine, a: u32, n: usize) -> String {
 fn matches_original() {
     let Some(mut m) = common::machine() else { return };
     let mut cases = 0;
-    for line in include_str!("vectors/crime.txt").lines() {
+    for line in common::vectors("crime.txt").lines() {
         let p: Vec<&str> = line.split(" | ").collect();
         let head: Vec<&str> = p[0].split(' ').collect();
         let (kind, n, seed, arg) = (head[0], head[1].parse::<u64>().unwrap(), hex(head[2]), hex(head[3]));

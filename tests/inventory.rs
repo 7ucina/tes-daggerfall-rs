@@ -41,7 +41,7 @@ impl InvHooks for Rec {
 fn matches_original() {
     let Some(mut m) = common::machine() else { return };
     let mut cases = 0;
-    for line in include_str!("vectors/inventory.txt").lines() {
+    for line in common::vectors("inventory.txt").lines() {
         let p: Vec<&str> = line.split(" | ").collect();
         let head: Vec<&str> = p[0].split(' ').collect();
         let n: u64 = head[1].parse().unwrap();

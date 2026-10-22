@@ -53,7 +53,7 @@ fn matches_original() {
     let snap = (m.mem[0x17_0000..0x1B_6000].to_vec(), m.mem[0x100_0000..top as usize].to_vec());
     let root = img.path.as_deref().and_then(root_for);
     let mut cases = 0;
-    for line in include_str!("vectors/savetree.txt").lines() {
+    for line in common::vectors("savetree.txt").lines() {
         let p: Vec<&str> = line.split(" | ").collect();
         m.mem[0x17_0000..0x1B_6000].copy_from_slice(&snap.0);
         m.mem[0x100_0000..top as usize].copy_from_slice(&snap.1);
