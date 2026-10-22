@@ -1,7 +1,7 @@
 """Run FALL.EXE routines under unicorn in flat 32-bit mode.
 
 The LE objects sit at their preferred bases (code 10000h, data C0000h,
-bss 170000h), exactly where the port's Machine puts them, so addresses in
+DGROUP 170000h), exactly where the port's Machine puts them, so addresses in
 vectors mean the same thing on both sides.
 
 Calls use Watcom's register convention: arguments in EAX, EDX, EBX, ECX,

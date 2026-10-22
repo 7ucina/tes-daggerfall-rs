@@ -17,3 +17,14 @@ pub fn rand(m: &mut Machine) -> u32 {
     m.w32(SEED, s);
     (s >> 16) & 0x7FFF
 }
+
+/// 7D6AE (support.c): `lo + rand() % (hi - lo + 1)`, a signed division.
+/// None where the original divides by zero (hi == lo - 1).
+pub fn range(m: &mut Machine, lo: i32, hi: i32) -> Option<i32> {
+    let span = hi.wrapping_sub(lo).wrapping_add(1);
+    let r = rand(m) as i32;
+    if span == 0 {
+        return None;
+    }
+    Some(lo.wrapping_add(r % span))
+}

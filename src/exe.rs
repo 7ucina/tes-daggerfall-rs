@@ -6,7 +6,8 @@ use std::path::PathBuf;
 
 pub const CODE: u32 = 0x1_0000;
 pub const DATA: u32 = 0xC_0000;
-pub const BSS: u32 = 0x17_0000;
+/// Object 3: Watcom DGROUP (strings, initialised data).
+pub const DGROUP: u32 = 0x17_0000;
 /// Stand-in for the flat data selector in 16-bit selector fixups.
 pub const SELECTOR: u16 = 0x20;
 
