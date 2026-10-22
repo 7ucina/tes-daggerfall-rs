@@ -16,16 +16,24 @@
 //! A task record: +2 byte nonzero = its state lives in the global table
 //! 1952ECh at index +3, else +3 is the state itself.
 //!
-//! Unported callees (presentation, the 3D world, the quest loader, the
-//! other modules' routines that need their own hooks) go through
-//! `QcomHooks::call`, by address, with the registers they read.
+//! Unported callees (presentation, the 3D world, the quest loader) go
+//! through `QcomHooks::call`, by address, with the registers they read.
+//! The routines other modules have ported run for real: faction lookup
+//! 192EE and reputation event 1B470 (with the membership lookup 70308),
+//! catching disease 65937, curing diseases 8AF3E, the vampire and
+//! werebeast cures 6691F/67309, and the quest-object helpers 3077F/30854
+//! ported here. Their own unported callees reach `call` by address too
+//! (through `Ports`), so one call log covers everything.
 //!
 //! Kept quirks: types 13h and 14h pass 306FE a 1 or 0 it never reads;
 //! 306FE marks the record after the table when no location matches; the
 //! ended flag type 6 sets can only matter after the walk (the walk stops).
 
+use crate::disease::{CurseHooks, catch_disease, cure_diseases, cure_vampire, cure_werebeast};
+use crate::faction::{FactionHooks, find, rep_event};
 use crate::heap::mc_site;
 use crate::machine::Machine;
+use crate::object::{create_child, delete_tree};
 use crate::printf::sprintf_args;
 use crate::quest::{CURRENT, record, section};
 use crate::random::range;
@@ -45,6 +53,104 @@ pub trait QcomHooks {
     /// An unported routine at `addr` with the given register arguments
     /// (EAX, EDX, EBX, ECX in order); its EAX.
     fn call(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32;
+}
+
+/// The ported routines' own unported callees, passed on to `call` by
+/// address with the registers the original passes.
+struct Ports<'a, H: QcomHooks>(&'a mut H);
+
+impl<H: QcomHooks> FactionHooks for Ports<'_, H> {
+    fn membership(&mut self, m: &mut Machine, flags: u32) -> u32 {
+        crate::guild::membership_bits(m, flags)
+    }
+    fn rumour(&mut self, m: &mut Machine, a: u32, b: u32, amount: u32, kind: u32, text: u32) {
+        self.0.call(m, 0x1_CF3E, &[a, b, amount, kind, text]);
+    }
+}
+
+impl<H: QcomHooks> CurseHooks for Ports<'_, H> {
+    fn redraw(&mut self, m: &mut Machine) {
+        self.0.call(m, 0x5_8E15, &[]);
+    }
+    fn message(&mut self, m: &mut Machine, id: u32, flag: u32) {
+        self.0.call(m, 0x3_F09F, &[id, flag]);
+    }
+    fn pass_time(&mut self, m: &mut Machine, minutes: u32) {
+        self.0.call(m, 0x4_AB2F, &[minutes]);
+    }
+    fn load_location(&mut self, m: &mut Machine, index: u32) -> u32 {
+        self.0.call(m, 0x1_E34D, &[index])
+    }
+    fn place(&mut self, m: &mut Machine, region: u32, kind: u32, word: u32, zero: u32) {
+        self.0.call(m, 0x8_76AD, &[region, kind, word, zero]);
+    }
+    fn place_flag(&mut self, m: &mut Machine, obj: u32, n: u32, zero: u32) -> u32 {
+        self.0.call(m, 0x9_A0A0, &[obj, n, zero])
+    }
+    fn clear_place_flag(&mut self, m: &mut Machine, obj: u32, n: u32) {
+        self.0.call(m, 0x9_A6D0, &[obj, n]);
+    }
+    fn free_location(&mut self, m: &mut Machine) {
+        self.0.call(m, 0x8_6397, &[]);
+    }
+    fn region_faction(&mut self, m: &mut Machine, region: u32, kind: u32) -> u32 {
+        self.0.call(m, 0x1_91DA, &[region, kind])
+    }
+    fn equipment_off(&mut self, m: &mut Machine) {
+        self.0.call(m, 0x9_4E25, &[]);
+    }
+    fn equipment_on(&mut self, m: &mut Machine) {
+        self.0.call(m, 0x9_4F31, &[]);
+    }
+    fn give_item(&mut self, m: &mut Machine, item: u32) {
+        self.0.call(m, 0x9_7101, &[item]);
+    }
+}
+
+/// 3077F: delete quest object `o` (its quest-map marker cleared first when
+/// it belongs to the area [196A8C] shows); its partner (+33h) is deleted
+/// too when `both`, else unlinked from it.
+pub fn delete_quest_object(m: &mut Machine, h: &mut impl QcomHooks, o: u32, both: u32) -> Option<()> {
+    if o == 0 {
+        return Some(());
+    }
+    let partner = m.r32(o + 0x33);
+    if m.r32(0x19_6A8C) != 0
+        && m.r32(o + 0x1F) & 0xFFFF_0000 == m.r32(m.r32(0x19_5AC4) + 0x1F) & 0xFFFF_0000
+    {
+        let r = h.call(m, 0x4_5E45, &[m.r32(o + 0x1F)]);
+        if r != 0 {
+            m.w8(r + 3, m.r8(r + 3) & 0xF);
+        }
+    }
+    delete_tree(m, o)?;
+    if partner != 0 {
+        if both != 0 {
+            delete_tree(m, partner)?;
+        } else {
+            m.w32(partner + 0x33, 0);
+            m.w8(partner + 0x26, 0);
+        }
+    }
+    Some(())
+}
+
+/// 30854: give the player a copy of quest item `item`: made (310E1) under
+/// a scratch child of the item group's container (by the table at 18822C;
+/// [1959DC] when the item's +8Ah word is set), then handed over (97101).
+pub fn give_quest_item(m: &mut Machine, h: &mut impl QcomHooks, item: u32) -> Option<()> {
+    let block = item.wrapping_add(0x47);
+    let container = if m.r16(block + 0x43) as i16 == -1 {
+        let group = m.r8(0x18_822C + m.r16(block + 0x20) as u32) as u32;
+        m.r32(0x19_59D8 + 4 * group)
+    } else {
+        m.r32(0x19_59DC)
+    };
+    let scratch = create_child(m, container, 0, 0)?;
+    let copy = h.call(m, 0x3_10E1, &[item, scratch]);
+    delete_tree(m, scratch)?;
+    h.call(m, 0x9_7101, &[copy]);
+    Some(())
 }
 
 fn sx(v: u16) -> u32 {
@@ -164,7 +270,7 @@ pub fn location_known(m: &mut Machine, a: u32) {
 
 /// 308DE: slot 1's task := the person's faction's reputation (with the
 /// player's own standing in its group, for groups below 5) >= [a+3Ah].
-pub fn reputation_test(m: &mut Machine, h: &mut impl QcomHooks, a: u32) {
+pub fn reputation_test(m: &mut Machine, a: u32) {
     if m.r32(a + 0x1C) == 0xFFFF_FFFF {
         return;
     }
@@ -182,7 +288,7 @@ pub fn reputation_test(m: &mut Machine, h: &mut impl QcomHooks, a: u32) {
         }
         id
     };
-    let f = h.call(m, 0x1_92EE, &[sx(id)]);
+    let f = find(m, sx(id));
     let mut v = m.r16(f + 0x1D) as i16 as i32;
     let group = m.r8(f + 0x36) as u32;
     if group < 5 {
@@ -298,8 +404,8 @@ pub fn run(m: &mut Machine, h: &mut impl QcomHooks, q: u32) -> Option<()> {
                         if !ended {
                             let failed = m.r8(q + 0xF) & 2;
                             if failed == 0 && m.r16(q + 2) != 0 {
-                                let f = h.call(m, 0x1_92EE, &[sx(m.r16(q + 2))]);
-                                h.call(m, 0x1_B470, &[f, 0xFFFF_FFFE]);
+                                let f = find(m, sx(m.r16(q + 2)));
+                                rep_event(m, &mut Ports(h), f, 0xFFFF_FFFE);
                             }
                             let msg = if failed != 0 { 0x3EF } else { 0x3EE };
                             h.call(m, 0x1_D766, &[q, msg, 0, 8]);
@@ -428,7 +534,8 @@ pub fn run(m: &mut Machine, h: &mut impl QcomHooks, q: u32) -> Option<()> {
             }
             0x1A => {
                 if go(m) {
-                    h.call(m, 0x3_0854, &[d(m, 0x20)]);
+                    let item = d(m, 0x20);
+                    give_quest_item(m, h, item)?;
                     mark(m, h, q, a);
                 }
             }
@@ -448,10 +555,12 @@ pub fn run(m: &mut Machine, h: &mut impl QcomHooks, q: u32) -> Option<()> {
                     if ty == 0x24 {
                         mark(m, h, q, a);
                         if d(m, 0x20) != 0 {
-                            h.call(m, 0x3_077F, &[d(m, 0x20), 1]);
+                            let o = d(m, 0x20);
+                            delete_quest_object(m, h, o, 1)?;
                         }
                     } else {
-                        h.call(m, 0x3_077F, &[d(m, 0x20), 0]);
+                        let o = d(m, 0x20);
+                        delete_quest_object(m, h, o, 0)?;
                     }
                     let r = d(m, 0x16);
                     m.w32(r + 0xB, 0);
@@ -462,7 +571,7 @@ pub fn run(m: &mut Machine, h: &mut impl QcomHooks, q: u32) -> Option<()> {
             }
             0x25 => {
                 if cond(m, a, 0) != 0 {
-                    reputation_test(m, h, a);
+                    reputation_test(m, a);
                     mark(m, h, q, a);
                 }
             }
@@ -482,7 +591,8 @@ pub fn run(m: &mut Machine, h: &mut impl QcomHooks, q: u32) -> Option<()> {
             }
             0x2C => {
                 if go(m) {
-                    h.call(m, 0x3_077F, &[d(m, 0x20), 1]);
+                    let o = d(m, 0x20);
+                    delete_quest_object(m, h, o, 1)?;
                     let r = d(m, 0x16);
                     m.w32(r + 0xC, 0);
                     mark(m, h, q, a);
@@ -491,7 +601,7 @@ pub fn run(m: &mut Machine, h: &mut impl QcomHooks, q: u32) -> Option<()> {
             0x31 => {
                 if go(m) {
                     let (x, y) = (m.r32(0x19_5AA0), m.r32(PLAYER));
-                    h.call(m, 0x8_AF3E, &[x, y]);
+                    cure_diseases(m, &mut Ports(h), x, y)?;
                     mark(m, h, q, a);
                 }
             }
@@ -570,7 +680,11 @@ pub fn run(m: &mut Machine, h: &mut impl QcomHooks, q: u32) -> Option<()> {
             }
             0x3A | 0x3B => {
                 if go(m) {
-                    h.call(m, if ty == 0x3A { 0x6_691F } else { 0x6_7309 }, &[]);
+                    if ty == 0x3A {
+                        cure_vampire(m, &mut Ports(h))?;
+                    } else {
+                        cure_werebeast(m, &mut Ports(h))?;
+                    }
                     mark(m, h, q, a);
                 }
             }
@@ -592,8 +706,9 @@ pub fn run(m: &mut Machine, h: &mut impl QcomHooks, q: u32) -> Option<()> {
                         None
                     };
                     if let Some(id) = id {
-                        let f = h.call(m, 0x1_92EE, &[sx(id)]);
-                        h.call(m, 0x1_B470, &[f, d(m, 0x2B)]);
+                        let f = find(m, sx(id));
+                        let delta = d(m, 0x2B);
+                        rep_event(m, &mut Ports(h), f, delta);
                     }
                     mark(m, h, q, a);
                 }
@@ -630,7 +745,7 @@ pub fn run(m: &mut Machine, h: &mut impl QcomHooks, q: u32) -> Option<()> {
             }
             0x43 => {
                 if undone {
-                    standing(m, h, q, a);
+                    standing(m, q, a);
                 }
             }
             0x46 => {
@@ -641,7 +756,8 @@ pub fn run(m: &mut Machine, h: &mut impl QcomHooks, q: u32) -> Option<()> {
             0x48 => {
                 if go(m) {
                     let who = m.r32(0x19_5AA0);
-                    h.call(m, 0x6_5937, &[who, 0, d(m, 0x1C), 1]);
+                    let which = d(m, 0x1C);
+                    catch_disease(m, who, 0, which, 1)?;
                     mark(m, h, q, a);
                 }
             }
@@ -683,7 +799,7 @@ pub fn run(m: &mut Machine, h: &mut impl QcomHooks, q: u32) -> Option<()> {
             0x4F => {
                 if cond(m, a, 0) == 0 && m.r8(0x19_6298) != 0 {
                     m.w8(0x19_6298, 0);
-                    let f = h.call(m, 0x1_92EE, &[sx(m.r16(a + 0x1C))]);
+                    let f = find(m, sx(m.r16(a + 0x1C)));
                     if m.r16(f + 0x1D) as i16 as i32 >= d(m, 0x2B) as i32 {
                         set_slot(m, a, 0, 1);
                     }
@@ -739,7 +855,7 @@ pub fn run(m: &mut Machine, h: &mut impl QcomHooks, q: u32) -> Option<()> {
                 if go(m) {
                     let o = d(m, 0x20);
                     if o != 0 {
-                        let f = h.call(m, 0x1_92EE, &[sx(m.r16(o + 0x19))]);
+                        let f = find(m, sx(m.r16(o + 0x19)));
                         let b = m.r8(f + 0x26);
                         m.w8(f + 0x26, if ty == 0x55 { b | 2 } else { b & 0xFD });
                     }
@@ -814,7 +930,7 @@ pub fn hide(m: &mut Machine, q: u32, a: u32, on: bool) {
 /// of the eight at [a+0Dh] set, or none of the ten at [a+1Ch]: it becomes
 /// [a+3Ah]; else [a+3Ah] is added (after a faction lookup by the tenth's
 /// table, whose answer goes unused).
-fn standing(m: &mut Machine, h: &mut impl QcomHooks, q: u32, a: u32) {
+fn standing(m: &mut Machine, q: u32, a: u32) {
     let first = TASKS.wrapping_add(m.r32(a + 0xD));
     if (0..8).all(|i| m.r8(first + i) == 0) {
         let v = m.r16(a + 0x3A);
@@ -829,7 +945,7 @@ fn standing(m: &mut Machine, h: &mut impl QcomHooks, q: u32, a: u32) {
     };
     if j != 9 {
         let id = sx(m.r16(0x17_A120 + 2 * j));
-        h.call(m, 0x1_92EE, &[id]);
+        find(m, id);
     }
     let v = m.r16(q + 4).wrapping_add(m.r16(a + 0x3A));
     m.w16(q + 4, v);
