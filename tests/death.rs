@@ -1,6 +1,6 @@
 //! damage.c's damage, death and strike effects against the original
 //! (harness/gen_death.py).
-use daggerfall::damage::{DamageHooks, apply_damage, die, special, strike_effects};
+use daggerfall::damage::{BreakSide, DamageHooks, RealBreak, apply_damage, die, special, strike_effects};
 use daggerfall::machine::Machine;
 use daggerfall::object::{create_child, init};
 use daggerfall::random::SEED;
@@ -28,6 +28,24 @@ struct Rec {
     guards: u32,
     infected: u32,
     faction: u32,
+    player: u32,
+}
+
+/// The item breaking runs for real (RealBreak); these are its own calls.
+impl BreakSide for Rec {
+    fn soul_creature(&mut self, _: &mut Machine, id: u32) -> u32 {
+        self.calls.push(format!("soul {id:x} {:x}", self.player));
+        self.player
+    }
+    fn weapons_redrawn(&mut self, _: &mut Machine) {
+        self.calls.push("wpics".into());
+    }
+    fn screen_refreshed(&mut self, _: &mut Machine) {
+        self.calls.push("refresh".into());
+    }
+    fn remove_effect(&mut self, _: &mut Machine, effect: u32) {
+        self.calls.push(format!("endfx {effect:x}"));
+    }
 }
 
 impl DamageHooks for Rec {
@@ -70,8 +88,9 @@ impl DamageHooks for Rec {
         let d = common::fnv(&m.mem[place as usize..place as usize + 0x1C]);
         self.calls.push(format!("loot {obj:x} 0 {d:08x} 0"));
     }
-    fn break_item(&mut self, _: &mut Machine, item: u32) {
+    fn break_item(&mut self, _: &mut Machine, item: u32) -> Option<()> {
         self.calls.push(format!("break {item:x}"));
+        Some(())
     }
     fn infected(&mut self, _: &mut Machine) -> u32 {
         self.calls.push(format!("infected {:x}", self.infected));
@@ -137,7 +156,8 @@ fn matches_original() {
             write(&mut m, a, size, v);
         }
         let ans: Vec<u32> = p[3].split(' ').map(hex).collect();
-        let mut h = Rec { calls: Vec::new(), guards: ans[0], infected: ans[1], faction: ans[2] };
+        let mut rec = Rec { calls: Vec::new(), guards: ans[0], infected: ans[1], faction: ans[2], player: objs[0] };
+        let mut h = RealBreak(&mut rec);
         m.w32(SEED, hex(head[1]));
         let op: Vec<&str> = p[4].split(' ').collect();
         let a: Vec<u32> = op[1..].iter().map(|s| hex(s)).collect();
@@ -168,7 +188,7 @@ fn matches_original() {
             if op[0] == "dmg" || op[0] == "special" {
                 assert_eq!(format!("{got:x}"), r[0], "result, case {n}");
             }
-            let calls = if h.calls.is_empty() { "-".to_string() } else { h.calls.join(" ; ") };
+            let calls = if h.0.calls.is_empty() { "-".to_string() } else { h.0.calls.join(" ; ") };
             assert_eq!(calls, r[1], "calls, case {n}");
             if std::env::var("DUMP").ok() == Some(n.to_string()) {
                 for &(a, k) in &CMP {

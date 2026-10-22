@@ -24,7 +24,7 @@ impl TextHooks for Rec {
 }
 
 impl InvHooks for Rec {
-    fn break_item(&mut self, _: &mut Machine, _: u32) {
+    fn break_item(&mut self, _: &mut Machine, _: u32) -> Option<()> {
         panic!("96F95 is the routine under test")
     }
     fn message(&mut self, _: &mut Machine, id: u32, flag: u32) {

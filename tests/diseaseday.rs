@@ -94,8 +94,9 @@ impl CurseHooks for Rec {
 struct Wear(Vec<String>);
 
 impl daggerfall::inventory::InvHooks for Wear {
-    fn break_item(&mut self, _: &mut Machine, item: u32) {
+    fn break_item(&mut self, _: &mut Machine, item: u32) -> Option<()> {
         self.0.push(format!("B {item:x}"));
+        Some(())
     }
     fn message(&mut self, _: &mut Machine, _: u32, _: u32) {
         unreachable!()

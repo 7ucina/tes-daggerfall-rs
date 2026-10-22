@@ -35,8 +35,9 @@ pub const SLOTS: u32 = 0x16F;
 pub const SLOT_COUNT: u32 = 27;
 
 pub trait InvHooks {
-    /// 96F95: the item breaks.
-    fn break_item(&mut self, m: &mut Machine, item: u32);
+    /// 96F95: the item breaks (break_item is the port; None where the
+    /// break faults).
+    fn break_item(&mut self, m: &mut Machine, item: u32) -> Option<()>;
     /// 3F09F: a message by number.
     fn message(&mut self, m: &mut Machine, id: u32, flag: u32);
     /// 4BBD8(3, item, 0): an item was equipped.
@@ -59,17 +60,18 @@ fn set_slot(m: &mut Machine, n: u32, v: u32) {
 }
 
 /// 60270: the item loses `amount` condition, or breaks when it has no
-/// more than that (item 0: nothing).
-pub fn wear(m: &mut Machine, h: &mut impl InvHooks, item: u32, amount: u32) {
+/// more than that (item 0: nothing). None where the break faults.
+pub fn wear(m: &mut Machine, h: &mut impl InvHooks, item: u32, amount: u32) -> Option<()> {
     if item == 0 {
-        return;
+        return Some(());
     }
     let cond = item + 0x47 + 0x2C;
     if (m.r16(cond) as i32) > amount as i32 {
         m.w16(cond, m.r16(cond).wrapping_sub(amount as u16));
     } else {
-        h.break_item(m, item);
+        h.break_item(m, item)?;
     }
+    Some(())
 }
 
 /// 601ED: a weapon's wear from a blow of `damage`: (damage*10+50)/100,
@@ -83,7 +85,7 @@ pub fn weapon_wear(m: &mut Machine, h: &mut impl InvHooks, item: u32, damage: u3
     if (m.r16(cond) as i32) > w {
         m.w16(cond, m.r16(cond).wrapping_sub(w as u16));
     } else {
-        h.break_item(m, item);
+        h.break_item(m, item)?;
     }
     Some(())
 }
@@ -237,7 +239,7 @@ pub fn equip_effects(m: &mut Machine, h: &mut impl InvHooks, item: u32, slot: u3
     }
     if !list.is_empty() && spell != 0 {
         let cost = spell_cost(m, spell, player)?;
-        wear(m, h, item, cost as u32);
+        wear(m, h, item, cost as u32)?;
     }
     Some(())
 }
@@ -326,9 +328,15 @@ pub trait BreakHooks: crate::text::TextHooks + InvHooks {
 /// slot holding it), each soul it held (type 0Fh) is released - the
 /// message, and byte +270h of the bound creature set - and the item is
 /// deleted; an item without enchantments stays, broken. The slot is
-/// cleared either way. None where the original faults.
+/// cleared either way. None where the original faults (as on an item
+/// already deleted by an earlier break, whose freed links run off the
+/// address space).
 pub fn break_item(m: &mut Machine, h: &mut impl BreakHooks, obj: u32) -> Option<()> {
-    let b = obj + 0x47;
+    m.guard(|m| break_inner(m, h, obj))?
+}
+
+fn break_inner(m: &mut Machine, h: &mut impl BreakHooks, obj: u32) -> Option<()> {
+    let b = obj.wrapping_add(0x47);
     m.w32(BROKEN, b);
     m.w16(b + 0x2C, 0);
     give_item(m, obj);

@@ -128,8 +128,9 @@ macro_rules! damage_hooks {
                 let d = $crate::common::fnv(&m.mem[place as usize..place as usize + 0x1C]);
                 self.calls.push(format!("loot {obj:x} 0 {d:08x} 0"));
             }
-            fn break_item(&mut self, _: &mut daggerfall::machine::Machine, item: u32) {
+            fn break_item(&mut self, _: &mut daggerfall::machine::Machine, item: u32) -> Option<()> {
                 self.calls.push(format!("break {item:x}"));
+                Some(())
             }
             fn infected(&mut self, _: &mut daggerfall::machine::Machine) -> u32 {
                 self.calls.push(format!("infected {:x}", self.dmg.infected));
