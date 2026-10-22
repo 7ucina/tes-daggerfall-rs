@@ -4,8 +4,9 @@ open/close/compact (1D113/1D176/1D8AD) are stubbed and recorded. The
 original is one routine, so its parts get their vectors from cases built
 to reach them: 'drift' (kinds other than 2), 'pacts' (allies and enemies
 made and broken), 'war' (enemies at war: declarations, battles, peace),
-'ruler' (rulers changing, the player's ties), 'region' (a region's own
-events) and 'world' (the closing tallies over all regions).
+'battle' (two bordering regions fighting), 'ruler' (rulers changing, the
+player's ties), 'region' (a region's own events) and 'world' (the
+closing tallies over all regions).
 
 Faction trees come from a spec (harness/factree.py) with per-node extras
 'a0.a1.a2.e0.e1.e2.quality.flags.seed' (allies/enemies as node index + 1,
@@ -28,11 +29,12 @@ import factree  # noqa: E402
 from fill import fnv  # noqa: E402
 
 EVENTS = 0x18F044
+BORDERS = 0x17C668
 PLAYER = 0x3A0000
 LOW = 0x400
 OVERLORDS = [0x24, 0x52, 0x54, 0x58, 0x5C, 0x5E, 0x62, 0x6A, 0x8]
 SPECIAL = [0x2A, 0x6C, 0x1FE]
-PARTS = ['drift'] + ['pacts'] * 3 + ['war'] * 4 + ['ruler'] * 2 + ['region'] * 4 + ['world'] * 2
+PARTS = ['drift'] + ['pacts'] * 3 + ['war'] * 4 + ['battle'] * 2 + ['ruler'] * 2 + ['region'] * 4 + ['world'] * 2
 
 e = emu.Emu(sys.argv[1])
 r = random.Random(int(sys.argv[2]) if len(sys.argv) > 2 else 1)
@@ -40,38 +42,62 @@ log = []
 
 
 def rumour(m):
+    """1CF3E (ret 4): the text id is its stack argument."""
     log.append('R %x %x %x %x %x' % (m.reg('eax'), m.reg('edx'), m.reg('ebx'), m.reg('ecx'), m.stack_arg(0)))
+    m.pop_args = 4
 
 
 e.stub(0x1cf3e, rumour)
 for addr, tag in ((0x1d113, 'O'), (0x1d176, 'C'), (0x1d8ad, 'P')):
     e.record(addr, tag, log, regs=())
 image = e.read(0x170000, 0x46000)
+pristine = e.read(0, emu.STACK_TOP)
+hung = 0
+
+
+def neighbours(reg):
+    return [b for b in e.read(BORDERS + 0xB * reg, 0xB) if b and b < 62]
 
 
 def spec_for(part):
     n = r.choice([1, 2, 3, r.randrange(2, 12), r.randrange(2, factree.MAX)])
-    regions = r.sample(range(62), 6) if part in ('war', 'pacts') else list(range(62))
+    if part == 'battle':
+        n = max(n, 2)
+    regions = r.sample(range(62), 6) if part == 'pacts' else list(range(62))
+    if part in ('war', 'battle'):  # wars are between bordering regions
+        home = r.choice([x for x in range(62) if neighbours(x)])
+        regions = [home] + neighbours(home)[:3]
     nodes = []
     for i in range(n):
         parent = r.choice([0xFFFF] * 3 + list(range(i))) if i else 0xFFFF
-        kind = r.choice([7, 7, 7, 2, 3, 2, 3, 1, 8, 0xE, r.randrange(16)])
+        kind = r.choice([7, 7, 7, 2, 3, 2, 3, 1, 8, 0xE, r.randrange(16)] + [7] * 6 * (part == 'war'))
         region = r.choice([r.choice(regions)] * 4 + [0xFF, r.randrange(256)])
         rep = r.randrange(-100, 101) & 0xFFFF
-        power = r.choice([r.randrange(0, 101), r.randrange(-50, 300), 1, 100, 0, 5, 99]) & 0xFFFF
+        power = r.choice([r.randrange(0, 101), r.randrange(-50, 300), 1, 100, 0, 5, 99,
+                          10, 20, 30, 40, 60, 80]) & 0xFFFF
+        if part in ('war', 'battle') and r.random() < 0.5:  # one side exactly twice the other
+            power = r.choice([10, 20, 40, 80])
         fid = r.choice([r.randrange(1, 0x400)] * 4 + OVERLORDS + SPECIAL)
+        if part == 'battle' and i < 2:  # two bordering regions at war
+            kind, region, parent = 7, regions[i], 0xFFFF
         nodes.append((kind, region, r.randrange(10), parent, rep, power, fid, r.getrandbits(16)))
     return n, ';'.join('.'.join('%x' % v for v in nd) for nd in nodes)
 
 
 def extras_for(part, n):
     out = []
-    pact = {'pacts': 0.5, 'war': 0.6}.get(part, 0.25)
+    pact = {'pacts': 0.5, 'war': 0.6, 'battle': 0.15}.get(part, 0.25)
     for _ in range(n):
         slots = [r.randrange(1, n + 1) if r.random() < pact else 0 for _ in range(6)]
         quality = r.choice([r.randrange(20, 71), r.randrange(20, 71), 0, 100, r.getrandbits(32)])
         flags = r.choice([0, 0, 0x10, r.getrandbits(16)]) if part == 'ruler' else r.choice([0x10, 0x10, 0])
         out.append(slots + [quality, flags, r.getrandbits(32)])
+    if part == 'battle' and n >= 2:
+        slot = r.randrange(3)
+        out[0][3 + slot] = 2
+        out[1][3 + r.randrange(3)] = 1
+        for x in out[:2]:
+            x[0:3] = [0, 0, 0] if r.random() < 0.6 else x[0:3]
     if part in ('war', 'pacts'):  # make some pacts mutual
         for i, x in enumerate(out):
             for s in range(6):
@@ -88,9 +114,11 @@ def events_for(part, spec):
     regions = [x for x in regions if x < 62] or [0]
     ev = {}
     k = {'war': 6, 'region': 10, 'world': 4}.get(part, 2)
-    for _ in range(r.randrange(0, k + 1)):
+    for _ in range(r.randrange(part == 'battle', k + 1)):
         reg = r.choice(regions)
-        if part == 'war':
+        if part == 'battle':
+            reg, n = regions[0], 1
+        elif part == 'war':
             n = r.choice([0, 1, 1, 2, 3])
         elif part == 'region':
             n = r.choice([4, 5, 6, 7, 8, 9, 0xA, 0xB, 0x12])
@@ -159,7 +187,16 @@ for n in range(int(sys.argv[3]) if len(sys.argv) > 3 else 2500):
     try:
         e.call(0x19676, eax=kind)
         res = '%x %08x' % (len(log), fnv('\n'.join(log).encode()))
-    except (emu.Fault, emu.Hang):
+    except (emu.Fault, emu.Hang) as x:
+        # A faction made its own enemy writes itself into the first zero
+        # link past its slots (often +58, its parent): the tree's walks
+        # then loop forever or recurse until the stack has overwritten
+        # everything below it. Such cases are left out, the memory put back.
+        deep = isinstance(x, emu.Hang) or e.reg('esp') < emu.STACK_TOP - 0x10000
+        e.write(0, pristine)
+        if deep:
+            hung += 1
+            continue
         res = 'fault'
     print('%s %d %x %x | %s | %s | %s | %s | %s | %s %08x %08x %08x %08x %x' % (
         part, n, seed, kind, spec, ' '.join('.'.join('%x' % v for v in x) for x in extras),
@@ -167,3 +204,4 @@ for n in range(int(sys.argv[3]) if len(sys.argv) > 3 else 2500):
         ' '.join('%x' % g for g in glob), res,
         fnv(e.read(0x170000, 0x46000)), fnv(e.read(factree.BASE, factree.SIZE * factree.MAX)),
         fnv(e.read(PLAYER, 0x80 * 12)), fnv(e.read(0, LOW)), e.u32(emu.RAND_SEED)))
+print('%d cases hung or overflowed the stack (left out)' % hung, file=sys.stderr)

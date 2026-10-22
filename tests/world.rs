@@ -124,6 +124,11 @@ fn war() {
 }
 
 #[test]
+fn battle() {
+    assert!(check("battle") >= 200);
+}
+
+#[test]
 fn ruler() {
     assert!(check("ruler") >= 150);
 }

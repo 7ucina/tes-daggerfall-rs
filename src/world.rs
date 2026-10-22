@@ -342,6 +342,8 @@ fn war(m: &mut Machine, h: &mut impl WorldHooks, f: u32) -> Option<()> {
         }
         m.w32(f + ENEMIES + 4 * saved, 0);
     } else if event(m, r, 0) {
+        // never taken: at war means regional, and a regional faction's
+        // event 0 became event 1 before the pacts (kept)
         let e = foe(m, f);
         h.rumour(m, f, e, 0, region_of(m, f), 0x5C7);
         let er = region_of(m, e);
@@ -414,6 +416,7 @@ fn new_enemy(m: &mut Machine, h: &mut impl WorldHooks, f: u32, q5: i32) -> Optio
             continue;
         }
         let rel = relation(m, f, p);
+        // (3 only comes through a cycle in the tree)
         if rel == 1 || rel == 3 {
             continue;
         }
