@@ -1,0 +1,177 @@
+"""The text expander (parse.c 4633F) on synthetic templates (tests/text.rs):
+literal text, %codes (ported, unported, unknown, upper case and digits,
+which read past the code tables), and the quest-symbol syntax _name_ /
+=name_ / _a`b_ (2CE9E stubbed: it hands back a test string). The world the
+handlers read is fill() buffers and small indices, written into the line.
+
+Line: case flag seed | template (hex) | overrides | result, digests of the
+output, the work buffer 190FE4, the checker's variables, quest calls, seed.
+flag: P every code ported, U some code not (the port gives None)."""
+import os
+import random
+import struct
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+import emu  # noqa: E402
+from fill import fill, fnv  # noqa: E402
+
+SRC, DST, QSTR = 0x300000, 0x310000, 0x320000
+BUFS = 0x330000          # 16 fill buffers of 400h
+MC = (0x188a40, 0x90)
+WORK = (0x190fe4, 0x100)
+
+# ported handlers (src/text.rs HANDLERS)
+PORTED = set(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'src',
+                               'text_ported.txt')).read().split())
+
+e = emu.Emu(sys.argv[1])
+r = random.Random(int(sys.argv[2]) if len(sys.argv) > 2 else 1)
+codes = {}
+for ch in range(0x61, 0x7b):
+    i = ch - 0x61
+    n = struct.unpack('<h', e.read(0x17c4f2 + 2 * i, 2))[0]
+    arr = e.u32(0x17c47e + 4 * i)
+    for k in range(max(n, 0)):
+        a = arr + 9 * k
+        codes[e.read(a, 5).split(b'\0')[0].decode()] = e.u32(a + 5)
+ported = sorted(c for c, f in codes.items() if c and '%x' % f in PORTED)
+unported = sorted(c for c, f in codes.items() if c and '%x' % f not in PORTED)
+quest = []
+
+
+
+def qstub(m):
+    quest.append('%x,%x,%x' % (m.reg('eax'), m.reg('edx'), m.reg('ebx')))
+    m.set_reg('eax', QSTR)
+
+
+e.stub(0x2ce9e, qstub)
+
+# (address, size): pointer globals aimed at fill buffers
+PTRS = [0x195be0, 0x195a80, 0x195aa8, 0x195ac4, 0x195bdc, 0x196728, 0x196720, 0x19671c,
+        0x19670c, 0x196724, 0x196714, 0x190de4, 0x190de8, 0x190dec, 0x190df0, 0x190df4,
+        0x190df8, 0x190dfc, 0x195d28, 0x195ac0, 0x195ad4, 0x190eac, 0x195af0]
+# (address, width, choices)
+SMALL = [(0x196268, 1, 62), (0x196269, 1, 62), (0x196266, 1, 8), (0x196267, 1, 2),
+         (0x19626c, 1, 8), (0x19628f, 1, 3), (0x190d17, 1, 10), (0x199640, 4, 35),
+         (0x195f30, 4, 8)]
+WORDS = [0x196d7c, 0x196d7e, 0x196d80, 0x196d82, 0x196d84, 0x190dc8, 0x190dca]
+DWORDS = [0x195d30, 0x195d2c, 0x190cac, 0x190bec, 0x195bf4]
+
+
+def word(text):
+    return r.choice(['%' + r.choice(ported)] * 6 + ['%' + r.choice(unported)] +
+                    ['%' + r.choice(['qq', 'xyz', 'Q', 'Z', 'K', 'W', '0', '5', '9', 'zab12', 'z',
+                                     'pcnx', 'g2s', '', ' ', '%'])] +
+                    ['_' * r.randrange(1, 3) + text + '_', '=' * r.randrange(1, 3) + text + '_',
+                     '_' + text + '`' + text[::-1] + '_'])
+
+
+# each case starts from the image's DGROUP: cases with unported codes run
+# whole here (their handlers write tables), the port stops at the first
+DGROUP = (0x170000, 0x46000)
+image = e.read(*DGROUP)
+for n in range(int(sys.argv[3]) if len(sys.argv) > 3 else 3000):
+    e.write(DGROUP[0], image)
+    for k in range(16):
+        e.write(BUFS + 0x400 * k, fill(n * 16 + k, 0x400))
+    e.write(QSTR, b'quest%d\0' % n)
+    e.write(MC[0], bytes(MC[1]))
+    e.write(WORK[0], bytes(WORK[1]))
+    e.w32(0x199734, 0)  # the %z number, reset per case
+    over = []
+    for a in PTRS:
+        v = 0 if r.random() < 0.05 and a in (0x195d94,) else BUFS + 0x400 * r.randrange(16) + r.randrange(0x40)
+        e.w32(a, v)
+        over.append(v)
+    nul = r.choice([0, 0, BUFS + 0x400 * r.randrange(16)])
+    e.w32(0x195d94, nul)
+    over.append(nul)
+    lev = r.choice([0, BUFS + 0x400 * r.randrange(16) + 0x80])
+    e.w32(0x1a4a14, lev)
+    over.append(lev)
+    if lev:  # the event record (%gdd then reads its table one byte off: faults)
+        e.w8(lev, r.randrange(4))
+        e.w8(lev + 2, r.randrange(12))
+        over += [e.u8(lev), e.u8(lev + 2)]
+    else:
+        over += [0, 0]
+    for a, w, k in SMALL:
+        v = r.randrange(k)
+        (e.w8 if w == 1 else e.w32)(a, v)
+        over.append(v)
+    for a in WORDS:
+        v = r.getrandbits(16)
+        e.w16(a, v)
+        over.append(v)
+    for a in DWORDS:
+        v = r.getrandbits(32) if r.random() < 0.5 else r.randrange(100000)
+        e.w32(a, v)
+        over.append(v)
+    # player record: race below 8 mostly, words sane-ish
+    p = e.u32(0x195be0)
+    e.w8(p + 0x43, r.choice([0, 1, 2, 3, 4, 5, 6, 7, 8, 9]))
+    e.w8(p + 0x1f2, r.randrange(8))
+    for off in range(0x20, 0x30, 2):  # attributes 0..100
+        e.w16(p + off, r.randrange(101))
+    over += [e.u8(p + 0x43), e.u8(p + 0x1f2)] + [e.u16(p + off) for off in range(0x20, 0x30, 2)]
+    e.w8(e.u32(0x195d28) + 7, r.randrange(62))
+    e.w32(e.u32(0x190eac) + 0x10, BUFS + 0x400 * r.randrange(16))
+    # %tcn's name: a buffer, or a pointer below 1000 (the error path)
+    e.w32(0x195db0, r.choice([BUFS + 0x400 * r.randrange(16)] * 8 + [0, 500, 999, 1000]))
+    for k in range(5):  # r1..r5: the old value sometimes equals the new
+        if r.random() < 0.3:
+            e.w16(0x196d7c + 2 * k, e.u16(p + 0x91 + 2 * k))
+    over += [e.u8(e.u32(0x195d28) + 7), e.u32(e.u32(0x190eac) + 0x10), e.u32(0x195db0)]
+    over += [e.u16(0x196d7c + 2 * k) for k in range(5)]
+    # the item and target objects: a 0 or real child pointer at +3F
+    for a in (0x195aa8,):
+        o = e.u32(a)
+        c = r.choice([0, BUFS + 0x400 * r.randrange(16)])
+        e.w32(o + 0x3f, c)
+        over.append(c)
+        if c:
+            e.w16(c + 0x1b, r.choice([0, 5, 0x2a, 0x2b, 0x40]))
+            e.w8(c + 0x47, r.randrange(20))
+            over += [e.u16(c + 0x1b), e.u8(c + 0x47)]
+        else:
+            over += [0, 0]
+    c = r.choice([0, BUFS + 0x400 * r.randrange(16)])
+    e.w32(e.u32(0x196720) + 0x54, c)
+    over.append(c)
+    e.w16(e.u32(0x195ac4) + 0x1b, r.choice([0xFFFF, 0, 7]))
+    e.w8(e.u32(0x195bdc) + 0x22, r.randrange(8))
+    over += [e.u16(e.u32(0x195ac4) + 0x1b), e.u8(e.u32(0x195bdc) + 0x22)]
+    text = ''.join(r.choice('abc XY.,') for _ in range(r.randrange(0, 4)))
+    tmpl = ''.join(r.choice([word('n%d' % k) for k in range(3)] + [r.choice('Hello, there! ') * r.randrange(1, 3)])
+                   for _ in range(r.randrange(1, 8))) + text
+    used = [c for c in codes if c and ('%' + c) in tmpl]
+    flag = 'P'
+    toks = []
+    i = 0
+    while i < len(tmpl):
+        if tmpl[i] == '%':
+            j = i + 1
+            while j < len(tmpl) and tmpl[j].isalnum():
+                j += 1
+            toks.append(tmpl[i + 1:j])
+            i = j
+        else:
+            i += 1
+    if any(t and t in codes and '%x' % codes[t] not in PORTED for t in toks):
+        flag = 'U'
+    e.write(SRC, tmpl.encode() + b'\0')
+    e.write(DST, bytes(0x2000))
+    seed = r.getrandbits(32)
+    e.w32(emu.RAND_SEED, seed)
+    quest.clear()
+    try:
+        res = '%x' % e.call(0x4633f, eax=SRC, edx=DST)
+    except (emu.Fault, emu.Hang):
+        res = 'fault'
+    print('%d %s %x | %s | %s | %s %08x %08x %08x %s %x %x %x' % (
+        n, flag, seed, tmpl.encode().hex(), ' '.join('%x' % v for v in over), res,
+        fnv(e.read(DST, 0x2000)), fnv(e.read(*WORK)), fnv(e.read(*MC)), ';'.join(quest) or '-',
+        e.u32(emu.RAND_SEED), e.u32(0x19972c), e.u32(0x199734)))
