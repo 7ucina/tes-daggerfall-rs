@@ -1,0 +1,222 @@
+//! tamriel.c: time passing. 4AC01 advances the clock ([195BF4], minutes)
+//! and runs what each day crossed and each minute passed owes the world:
+//! weather, disease and spell ticks, fatigue, store and quest schedules,
+//! guard spawns in hostile regions, curses coming due.
+//!
+//! The routines it calls that live elsewhere go through one hook,
+//! `TimeHooks::call(addr, args)`, recorded by the tests; the ported ones
+//! without hooks of their own (4B0C3 split_clock, 3522C roll_weather, the
+//! dice) run for real.
+//!
+//! Globals: [18DBFC] a progress stage the original keeps for its crash
+//! report (written as it goes, compared); [195D7C] negative = the player
+//! died (stops the ticking); [1962A4] nonzero = no player ticks (the
+//! player object is not in the world); [1962A5] enables 4BAE2; [196280]
+//! daylight (06:01..17:59); [196290] cleared, [196298] set on the way
+//! through; [190504] the [195B14] other ticked creatures (96969696h =
+//! freed slot); [195AA8] the creature being ticked.
+
+use crate::calendar::{CLOCK, roll_weather, split_clock};
+use crate::character::add_skill_uses;
+use crate::machine::Machine;
+use crate::random::range;
+
+const STAGE: u32 = 0x18_DBFC;
+pub const DEATH: u32 = 0x19_5D7C;
+const PLAYER_OBJ: u32 = 0x19_5AA0;
+const TICKED: u32 = 0x19_5AA8;
+const NO_PLAYER: u32 = 0x19_62A4;
+const CREATURES: u32 = 0x19_0504;
+const CREATURE_COUNT: u32 = 0x19_5B14;
+/// The region index and the region records (50h bytes: +1 flags, bit 0
+/// banished; +2 legal reputation word).
+const REGION: u32 = 0x19_6268;
+const REGIONS: u32 = 0x18_F08C;
+/// Nonzero while the court is in session (the guards don't come).
+const MODE: u32 = 0x19_6274;
+
+pub trait TimeHooks {
+    /// A routine outside tamriel.c, called with `args` (EAX, EDX, ...).
+    /// Returns its EAX where the caller uses it.
+    fn call(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32;
+}
+
+fn died(m: &Machine) -> bool {
+    (m.r32(DEATH) as i32) < 0
+}
+
+/// 8A9A3 on the player's first child with `callback` (a walk over the
+/// disease objects).
+fn walk(m: &mut Machine, h: &mut impl TimeHooks, first: u32, callback: u32) {
+    h.call(m, 0x8_A9A3, &[first, callback]);
+}
+
+/// 4AC01: `minutes` pass (more than 200000 at once counts as one).
+pub fn pass_time(m: &mut Machine, h: &mut impl TimeHooks, minutes: u32) -> Option<()> {
+    let n = if minutes > 200_000 { 1 } else { minutes };
+    let old = m.r32(CLOCK);
+    m.w8(0x19_6290, 0);
+    let old_day = old / 1440;
+    let clock = old.wrapping_add(n);
+    m.w32(CLOCK, clock);
+    let md = (clock % 1440) as i32;
+    m.w8(0x19_6280, (md > 0x168 && md < 0x438) as u8);
+    let days = (clock / 1440).wrapping_sub(old_day) as i32;
+    m.w32(STAGE, 0x7D0);
+    for _ in 0..days.max(0) {
+        if m.r8(NO_PLAYER) == 0 {
+            let first = m.r32(m.r32(PLAYER_OBJ) + 0x3F);
+            walk(m, h, first, 0x8_AA11);
+        }
+        m.w32(STAGE, 0x7D1);
+        if died(m) {
+            return Some(());
+        }
+        m.w32(STAGE, 0x7D2);
+        let region = h.call(m, 0x1_FFF1, &[]);
+        roll_weather(m, region);
+        m.w32(STAGE, 0x7D3);
+        h.call(m, 0x2_78E4, &[]);
+    }
+    m.w32(STAGE, 0x7D4);
+    if days != 0 {
+        h.call(m, 0x2_8940, &[]);
+    }
+    split_clock(m);
+    if died(m) {
+        return Some(());
+    }
+    m.w32(STAGE, 0x7D5);
+    let mut count = 0u32;
+    for i in 0..n {
+        count = count.wrapping_add(1);
+        if m.r32(0x1A_A698) != 0 && count & 0x3FF == 0 {
+            h.call(m, 0x9_D986, &[n - i]);
+        }
+        m.w32(STAGE, 0x7D6);
+        let t = old.wrapping_add(i) as i32;
+        let mut r = t % 0x2760;
+        if r == 0 {
+            h.call(m, 0x1_9676, &[1]);
+            r = t % 0xD5C0;
+            if r == 0 {
+                m.w32(STAGE, 0x7D8);
+                h.call(m, 0x1_9676, &[2]);
+                m.w32(STAGE, 0x7D9);
+                h.call(m, 0x6_770E, &[0]);
+                m.w32(STAGE, 0x7DA);
+            }
+        }
+        if t % 1440 == 0 {
+            h.call(m, 0x4_B7E3, &[if r == 0 { 2 } else { 0 }]);
+        }
+        if t % 0x2_7600 == 0 {
+            // EAX still holds the division's quotient
+            h.call(m, 0x4_B66E, &[(t / 0x2_7600) as u32]);
+        }
+        if t % 0x1_D880 == 0 {
+            h.call(m, 0x6_770E, &[1]);
+        }
+        m.w32(STAGE, 0x7DD);
+        if m.r8(NO_PLAYER) == 0 {
+            m.w32(STAGE, 0x7E1);
+            let player = m.r32(PLAYER_OBJ);
+            h.call(m, 0x5_A72F, &[player]);
+            walk(m, h, player, 0x8_AC9B);
+            let player = m.r32(PLAYER_OBJ);
+            m.w32(TICKED, player);
+            let first = m.r32(player + 0x3F);
+            walk(m, h, first, 0x6_5C38);
+            h.call(m, 0x7_2360, &[]);
+            m.w32(STAGE, 0x7E2);
+        }
+        m.w32(STAGE, 0x7E3);
+        h.call(m, 0x3_4F3F, &[]);
+        m.w32(STAGE, 0x7E4);
+        h.call(m, 0x4_B9A1, &[]);
+        if m.r8(0x19_62A5) != 0 {
+            h.call(m, 0x4_BAE2, &[]);
+        }
+        m.w32(STAGE, 0x7E6);
+        h.call(m, 0x4_BA0F, &[]);
+        if died(m) {
+            return Some(());
+        }
+        let mut j: i32 = 0;
+        while j < m.r32(CREATURE_COUNT) as i32 {
+            let c = m.r32(CREATURES.wrapping_add(4 * j as u32));
+            if c != 0x9696_9696 {
+                h.call(m, 0x5_A72F, &[c]);
+                m.w32(TICKED, c);
+                let first = m.r32(c.wrapping_add(0x3F));
+                walk(m, h, first, 0x6_5C38);
+            }
+            j += 1;
+        }
+        if died(m) {
+            return Some(());
+        }
+    }
+    m.w32(STAGE, 0x7EA);
+    h.call(m, 0x7_0A8E, &[]);
+    m.w32(STAGE, 0x7EB);
+    for i in 0..n {
+        let t = m.r32(CLOCK).wrapping_sub(n).wrapping_add(i).wrapping_add(1);
+        h.call(m, 0x2_6565, &[t, 0]);
+    }
+    // the guards come for the wanted in this region
+    let region = m.r8(REGION) as u32 * 0x50;
+    if (m.r16(REGIONS + 2 + region) as i16) < -10 && range(m, 1, 100)? < 5 && m.r8(MODE) == 0 {
+        m.w8(0x19_627E, 7);
+        h.call(m, 0x4_0C87, &[0]);
+    }
+    if m.r8(REGIONS + 1 + region) & 1 != 0 && range(m, 1, 100)? < 10 && m.r8(MODE) == 0 {
+        m.w8(0x19_627E, 7);
+        h.call(m, 0x4_0C87, &[0]);
+    }
+    m.w32(STAGE, 0x7EC);
+    h.call(m, 0x6_7550, &[]);
+    m.w32(STAGE, 0x7ED);
+    if m.r8(NO_PLAYER) == 0 {
+        h.call(m, 0x6_76A4, &[]);
+    }
+    h.call(m, 0x8_B3EA, &[]);
+    m.w8(0x19_6298, 1);
+    m.w32(STAGE, 0x7EE);
+    Some(())
+}
+
+/// 4AB2F: `minutes` pass (4AC01).
+pub fn pass_minutes(m: &mut Machine, h: &mut impl TimeHooks, minutes: u32) -> Option<()> {
+    pass_time(m, h, minutes)
+}
+
+/// BIOS timer ticks (18.2 a second) at 46Ch.
+const BIOS_TICKS: u32 = 0x46C;
+/// The tick count game time was last brought up to.
+const LAST_TICK: u32 = 0x19_5C40;
+
+/// 4AB52: real time drives the clock: a game minute per 90 timer ticks
+/// (about five seconds) while the game runs; paused (or with 187CA8 off)
+/// it only resyncs. A running player (1940D9 bit 10h, not riding or
+/// levitating: player +40h bits 600h) also gets a use of skill 15h
+/// (running) - every call, minutes or not.
+pub fn real_time(m: &mut Machine, h: &mut impl TimeHooks) -> Option<()> {
+    if m.r8(0x19_40D8) & 0x40 != 0 || m.r8(0x18_7CA8) == 0 {
+        let now = m.r32(BIOS_TICKS);
+        m.w32(LAST_TICK, now);
+        return Some(());
+    }
+    let q = m.r32(BIOS_TICKS).wrapping_sub(m.r32(LAST_TICK)) / 90;
+    m.w32(LAST_TICK, m.r32(LAST_TICK).wrapping_add(q.wrapping_mul(90)));
+    if m.r8(0x19_40D9) & 0x10 != 0 {
+        let player = m.r32(0x19_5BE0);
+        if m.r16(player + 0x40) & 0x600 == 0 {
+            add_skill_uses(m, 0x15, 1);
+        }
+    }
+    if q != 0 {
+        pass_time(m, h, q)?;
+    }
+    Some(())
+}
