@@ -189,8 +189,13 @@ fn random_set_gender(m: &mut Machine) -> (u8, u8) {
 /// name; else a name seeded from the faction at [19671C] (`seed_of`).
 fn leader(m: &mut Machine, at: u32, twice: bool, seed_of: impl FnOnce(&Machine) -> u32) -> Option<u32> {
     let f = m.r32(at);
-    if m.r8(f) == 7 && m.r32(f + 0x54) != 0 && m.r8(m.r32(f + 0x54)) == 4 {
-        return Some(m.r32(f + 0x54) + 3);
+    ok(f, 0x58)?;
+    if m.r8(f) == 7 && m.r32(f + 0x54) != 0 {
+        let child = m.r32(f + 0x54);
+        ok(child, 1)?; // the original faults on a wild child
+        if m.r8(child) == 4 {
+            return Some(child + 3);
+        }
     }
     let mut saved = rand(m);
     if twice {
