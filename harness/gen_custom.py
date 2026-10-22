@@ -173,8 +173,7 @@ def run(kind, n, seed, sp, cn, args, addr, regs, script=((), ())):
         if stop_at[0] is None:
             raise
         ret = 0
-    except emu.Fault as x:
-        print(kind, n, x, file=sys.stderr)
+    except emu.Fault:
         print(head, '| fault |', ' ; '.join(calls))
         return
     print(head, '| %x |' % ret, digests(), '|', ' ; '.join(calls))
