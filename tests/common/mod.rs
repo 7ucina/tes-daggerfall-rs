@@ -4,15 +4,17 @@
 use daggerfall::exe::Image;
 use daggerfall::machine::Machine;
 
-/// The image, or None (test skips) when FALL.EXE isn't available.
+/// The image. A missing FALL.EXE fails the test (silent skips hid broken
+/// worktrees in the Arena port) unless DAGGER_SKIP is set.
 pub fn image() -> Option<Image> {
     let p = Image::path();
     match Image::load(&p) {
         Ok(i) => Some(i),
-        Err(e) => {
-            eprintln!("skipping: {} ({e}); set DAGGER_EXE", p.display());
+        Err(e) if std::env::var_os("DAGGER_SKIP").is_some() => {
+            eprintln!("skipping: {} ({e})", p.display());
             None
         }
+        Err(e) => panic!("{}: {e}; set DAGGER_EXE (or DAGGER_SKIP=1)", p.display()),
     }
 }
 

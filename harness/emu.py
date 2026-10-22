@@ -91,6 +91,23 @@ class Emu:
         self.hooks[addr] = fn
         self.uc.hook_add(UC_HOOK_CODE, self._stub, begin=addr, end=addr)
 
+    def record(self, addr, tag, log, regs=('eax', 'edx'), ret=None, pop=0):
+        """Stub addr: append "tag r1 r2 ..." (hex) to log; ret() gives EAX
+        (and is logged after the registers) when the routine returns a value."""
+        def fn(m):
+            parts = [tag] + ['%x' % m.reg(r) for r in regs]
+            if ret is not None:
+                v = ret()
+                parts.append('%x' % (v & 0xFFFFFFFF))
+                m.set_reg('eax', v)
+            m.pop_args = pop
+            log.append(' '.join(parts))
+        self.stub(addr, fn)
+
+    def stack_arg(self, i):
+        """i-th stack argument (0-based) inside a stub: above the return address."""
+        return self.u32(self.reg('esp') + 4 + 4 * i)
+
     def _stub(self, uc, addr, size, _):
         fn = self.hooks.get(addr)
         if fn is None:
