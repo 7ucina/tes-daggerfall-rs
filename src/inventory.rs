@@ -450,3 +450,164 @@ fn break_inner(m: &mut Machine, h: &mut impl BreakHooks, obj: u32) -> Option<()>
     h.screen_refreshed(m);
     Some(())
 }
+
+/// What the equip dispatcher reaches outside the inventory rules.
+pub trait EquipHooks: InvHooks {
+    /// 69938: a sound (id, at [195AA4], volume 100) - only when the
+    /// inventory screen is up (mode byte [196274] = 4).
+    fn sound(&mut self, m: &mut Machine, id: u32, at: u32, volume: u32);
+    /// 8DA4D: delete the object alone (object::delete_one is the port).
+    fn delete_object(&mut self, m: &mut Machine, obj: u32);
+}
+
+/// Mode byte: 4 while the inventory screen is up.
+pub const MODE: u32 = 0x19_6274;
+const SOUND_AT: u32 = 0x19_5AA4;
+/// Set by every equip attempt that gets past the condition test.
+pub const SCREEN_FLAGS: u32 = 0x19_40D8;
+/// Gold the gold-piece items add up to.
+pub const LOOSE_GOLD: u32 = 0x1A_A454;
+/// Weapon sounds by kind (words); clothing slot tables by kind (bytes).
+const WEAPON_SOUNDS: u32 = 0x18_8208;
+const MENS_CLOTHES: u32 = 0x18_60DA;
+const WOMENS_CLOTHES: u32 = 0x18_6104;
+
+fn equip_sound(m: &mut Machine, h: &mut impl EquipHooks, id: u32) {
+    if m.r8(MODE) == 4 {
+        let at = m.r32(SOUND_AT);
+        h.sound(m, id, at, 100);
+    }
+}
+
+/// 95F82: equip the item `obj` where its group and kind say.
+/// - Groups 0Fh-16h and the item 3/12h (the arrows) are not equipped.
+/// - A broken item (condition +2Ch 0) gives message 1Dh.
+/// - Armour (group 2), checked against the class first: kinds 0-6 go to
+///   their slots (12h, 14h, 17h, 0Fh, 0Dh, 0Ch, 1Ah); shields (7-10)
+///   take slot 15h, first taking a one-handed weapon out of 13h (kept bug:
+///   a two-handed one stays).
+/// - Weapons (3), after the class check, as tested by 968F8: an item it
+///   calls two-handed takes 13h (or 15h when 13h is taken by another of
+///   its kind); one it calls one-handed takes 13h, emptying 15h when 13h
+///   was not one-handed.
+/// - Clothing (6 for men, 0Ch for women; the other sex's is refused):
+///   the slot from the table by kind - 0Ch, 0Eh or 10h (pair), 11h,
+///   18h, 1Ah.
+/// - Jewellery (0Eh: amulets 0Ah/0Bh; 19h: rings, bracelets... by kind).
+/// - Gold pieces (1Ch kind 0) add their value to [1AA454] and the item is
+///   deleted.
+pub fn equip(m: &mut Machine, h: &mut impl EquipHooks, obj: u32) -> Option<()> {
+    let b = obj.wrapping_add(0x47);
+    let group = m.r16(b + 0x20) as u32;
+    let kind = m.r16(b + 0x22) as u32;
+    if (group == 3 && kind == 0x12) || (0xF..=0x16).contains(&group) {
+        return Some(());
+    }
+    if m.r16(b + 0x2C) == 0 {
+        h.message(m, 0x1D, 1);
+        return Some(());
+    }
+    m.w8(SCREEN_FLAGS, m.r8(SCREEN_FLAGS) | 8);
+    let player = m.r32(PLAYER);
+    match group {
+        0x1C => {
+            if kind == 0 {
+                equip_sound(m, h, 0xCC);
+                let v = m.r32(LOOSE_GOLD).wrapping_add(m.r32(b + 0x24));
+                m.w32(LOOSE_GOLD, v);
+                h.delete_object(m, obj);
+            }
+        }
+        2 => {
+            if forbidden(m, h, b) || kind > 10 {
+                return Some(());
+            }
+            let class_sound = 0xE7 + m.r8(b + 0x37) as u32;
+            let (sound, n) = match kind {
+                0 => (class_sound, 0x12),
+                1 => (0xE9, 0x14),
+                2 => (class_sound, 0x17),
+                3 => (class_sound, 0xF),
+                4 => (class_sound, 0xD),
+                5 => (0xE9, 0xC),
+                6 => (class_sound, 0x1A),
+                _ => {
+                    equip_sound(m, h, 0xE9);
+                    let right = m.r32(m.r32(PLAYER) + SLOTS + 4 * 0x13);
+                    if one_handed(m, right) {
+                        // as the original has it: the shield displaces a
+                        // ONE-handed weapon, and leaves a two-handed one
+                        unequip_effects(m, h, right, 0x13);
+                        let p = m.r32(PLAYER);
+                        m.w32(p + SLOTS + 4 * 0x13, 0);
+                    }
+                    return equip_slot(m, h, obj, 0x15);
+                }
+            };
+            equip_sound(m, h, sound);
+            equip_slot(m, h, obj, n)?;
+        }
+        3 => {
+            if forbidden(m, h, b) {
+                return Some(());
+            }
+            let s = m.r16(WEAPON_SOUNDS.wrapping_add(2 * kind)) as i16 as i32 as u32;
+            equip_sound(m, h, s);
+            let r13 = |m: &Machine| m.r32(m.r32(PLAYER) + SLOTS + 4 * 0x13);
+            let r15 = |m: &Machine| m.r32(m.r32(PLAYER) + SLOTS + 4 * 0x15);
+            if !one_handed(m, obj) {
+                if one_handed(m, r13(m)) {
+                    return equip_slot(m, h, obj, 0x13);
+                }
+                return equip_pair(m, h, obj, 0x13, 2);
+            }
+            if one_handed(m, r13(m)) || (r13(m) == 0 && r15(m) == 0) {
+                return equip_slot(m, h, obj, 0x13);
+            }
+            if r13(m) != 0 {
+                if r15(m) != 0 {
+                    unequip_slot(m, h, 0x15);
+                }
+                return equip_slot(m, h, obj, 0x13);
+            }
+            if r15(m) != 0 {
+                unequip_slot(m, h, 0x15);
+                return equip_slot(m, h, obj, 0x13);
+            }
+        }
+        6 | 0xC => {
+            let female = m.r16(player + 0x40) & 1 != 0;
+            if (group == 6 && female) || (group == 0xC && !female) {
+                return Some(());
+            }
+            equip_sound(m, h, 0xEA);
+            let table = if group == 0xC { WOMENS_CLOTHES } else { MENS_CLOTHES };
+            match m.r8(table.wrapping_add(kind)) {
+                0xC => equip_slot(m, h, obj, 0xC)?,
+                0xD => equip_pair(m, h, obj, 0xE, 2)?,
+                0x11 => equip_slot(m, h, obj, 0x11)?,
+                0x16 => equip_slot(m, h, obj, 0x18)?,
+                0x1A => equip_slot(m, h, obj, 0x1A)?,
+                _ => {}
+            }
+        }
+        0xE => {
+            equip_sound(m, h, 0xEC);
+            equip_pair(m, h, obj, 0xA, 1)?;
+        }
+        0x19 => {
+            equip_sound(m, h, 0xEC);
+            let n = match kind {
+                0 | 5 => 0,
+                1 => 6,
+                2 => 4,
+                3 | 6 => 2,
+                4 => 8,
+                _ => return Some(()),
+            };
+            equip_pair(m, h, obj, n, 1)?;
+        }
+        _ => {}
+    }
+    Some(())
+}

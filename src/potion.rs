@@ -346,3 +346,73 @@ pub fn recipe_list(m: &mut Machine, h: &mut impl RecipeHooks) {
         }
     }
 }
+
+/// The matched recipe's rarity score (8FCE7's out-parameter, a local of
+/// 8EEBC; never read after).
+const SCORE: u32 = SCRATCH + 0x200;
+/// The custom potion's effect record ("Unknown Powers").
+pub const CUSTOM_RECORD: u32 = 0x19_6036;
+const MIXED: u32 = 0x17_6E9E; // "Your potion has been mixed."
+const WORLD: u32 = 0x19_5AC4;
+const SOUND_AT: u32 = 0x19_5AA4;
+
+/// 8EEBC: mix the chosen ingredients. The first recipe (of up to 64, to
+/// an empty name) they match makes its potion: an item of group 1, kind
+/// 1 under the world with the recipe's value (+6Bh) and number (+78h),
+/// given to the player, carrying a kind-1Fh child with a copy of the
+/// recipe record. Failing every recipe, a custom potion (8FE48) gets
+/// value 0, number FFh and the "Unknown Powers" record copied to its
+/// child's +5Bh. Either way a notice, a sound, and the chosen
+/// ingredients deleted - for a recipe with no limit of 8, so a full
+/// list runs on into the offered ingredients at 1A9BDC (kept bug).
+/// None where the original faults.
+pub fn mix(m: &mut Machine, h: &mut (impl ItemHooks + RecipeHooks)) -> Option<()> {
+    let mut found = None;
+    for i in 0..64u32 {
+        let rec = RECIPES + i * 0x6D;
+        if m.r8(rec + 0x43) == 0 {
+            break;
+        }
+        if recipe_match(m, h, rec, IDENTITY, RARITY, SCORE)? != 0 {
+            found = Some(i);
+            break;
+        }
+    }
+    let (value, number, src, dst, n, line) = match found {
+        Some(i) => (m.r16(RECIPES + i * 0x6D + 8) as u32, i as u8, RECIPES + i * 0x6D, 0x47, 0x6D, 0x45),
+        None => {
+            if custom(m, CUSTOM_RECORD)? == 0 {
+                return Some(());
+            }
+            (0, 0xFF, CUSTOM_RECORD, 0x5B, 0x59, 0x5E)
+        }
+    };
+    m.guard(|m| -> Option<()> {
+        let world = m.r32(WORLD);
+        let obj = crate::object::create_child(m, world, 0, 0x6B)?;
+        m.w8(obj, 2);
+        m.w8(obj + 0x15, m.r8(obj + 0x15) | 1);
+        item_of_kind(m, h, 1, 1, obj + 0x47)?;
+        m.w32(obj + 0x6B, value);
+        m.w8(obj + 0x78, number);
+        crate::inventory::give_item(m, obj);
+        let child = crate::object::create_child(m, obj, 0, 0x6D)?;
+        m.w8(child, 0x1F);
+        memcpy_at(m, child + dst, src, n, POTIONS_C, line, 4);
+        h.notice(m, MIXED, 1);
+        let at = m.r32(SOUND_AT);
+        h.sound(m, 0xD0, at, 100);
+        let mut k = 0u32;
+        loop {
+            let slot = CHOSEN.wrapping_add(k.wrapping_mul(4));
+            let o = m.r32(slot);
+            if o == 0 || (found.is_none() && k >= 8) || m.faulted() {
+                break;
+            }
+            crate::object::delete_tree(m, o)?;
+            m.w32(slot, 0);
+            k = k.wrapping_add(1);
+        }
+        Some(())
+    })?
+}
