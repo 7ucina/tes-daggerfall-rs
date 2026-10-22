@@ -268,6 +268,33 @@ pub fn item_slots_end(m: &mut Machine, quest: u32) {
     }
 }
 
+/// 30C10 (after a load): each slot's +6 made afresh - the record list at
+/// [195D14] (flags bit 4) or [195D04 + 4 x (flags >> 6)], walked past
+/// (flags & 0Fh) records of 0Ch bytes plus their word +0Ah - and a
+/// quest with no object left among the children of the quests' parent
+/// [195A00] (8EE02) loses its slots (30E34). Reads past the address
+/// space fault: None.
+pub fn item_slots_reload(m: &mut Machine) -> Option<()> {
+    m.guard(|m| {
+        for i in 0..10 {
+            let at = ITEM_LIST + 10 * i;
+            let flags = m.r8(at) as u32;
+            let mut p = if flags & 0x10 != 0 { m.r32(0x19_5D14) } else { m.r32(0x19_5D04 + 4 * (flags >> 6)) };
+            for _ in 0..flags & 0xF {
+                p = (m.r16(p.wrapping_add(0xA)) as u32).wrapping_add(p).wrapping_add(0xC);
+            }
+            m.w32(at + 6, p);
+            let quests = m.r32(m.r32(0x19_5A00).wrapping_add(0x3F));
+            if crate::object::find_quest_object(m, quests, m.r8(at + 1)) == 0 {
+                item_slots_end(m, m.r8(at + 1) as u32);
+            }
+            if m.faulted() {
+                break;
+            }
+        }
+    })
+}
+
 /// A TextHooks whose quest symbols are the real lookup (2CE9E) and whose
 /// building keeper comes from `H`.
 pub struct RealSymbols<H>(pub H);

@@ -336,3 +336,107 @@ pub fn load_file(
     clib::close(m, h);
     Some(dest)
 }
+
+// --- whole files: saving and copying (the save/load orchestrators' disk.c
+// helpers).
+
+/// The 80-byte path local and the find_t of 6D873/6CE7E.
+const LOCAL_PATH: u32 = SCRATCH + 0x6000;
+const LOCAL_FIND: u32 = SCRATCH + 0x6080;
+/// find_t: the file name.
+const FOUND_NAME: u32 = 0x1E;
+const FMT_SEP: u32 = 0x17_5D65; // "%s\%s"
+/// The work buffer copies go through, 19000h bytes at a time.
+const WORK: u32 = 0x14_7954;
+const CHUNK: u32 = 0x1_9000;
+
+/// 6D873: remove the files matching `pattern` in the directory `dir`
+/// (which ends in a backslash).
+pub fn clear_dir(m: &mut Machine, dir: u32, pattern: u32) -> Option<()> {
+    sprintf_at(m, DISK_C, 0x178, LOCAL_PATH, FMT_2S, &[dir, pattern])?;
+    let mut r = clib::dos_findfirst(m, LOCAL_PATH, 0, LOCAL_FIND);
+    while r == 0 {
+        sprintf_at(m, DISK_C, 0x17C, LOCAL_PATH, FMT_2S, &[dir, LOCAL_FIND + FOUND_NAME])?;
+        clib::remove(m, LOCAL_PATH);
+        r = clib::dos_findnext(m, LOCAL_FIND);
+    }
+    Some(())
+}
+
+/// The format joining `dir` and a name: "%s%s" after a backslash, else
+/// "%s\%s".
+fn join_fmt(m: &Machine, dir: u32) -> (u32, u32) {
+    let last = dir.wrapping_add(strlen(m, dir)).wrapping_sub(1);
+    if m.r8(last) == b'\\' { (FMT_2S, 0) } else { (FMT_SEP, 2) }
+}
+
+fn free_path(m: &mut Machine, p: u32, line: u32) {
+    if p != 0 && p != 0x9797_9797 {
+        crate::heap::release(m, p, DISK_C, line);
+    }
+}
+
+/// 6CEFC: copy the file `name` from the directory `from` to `to` through
+/// the work buffer [147954], 19000h bytes at a time (the path is built in
+/// a heap block). Nothing is copied when either file won't open; the
+/// destination is made afresh (O_CREAT|O_TRUNC).
+pub fn copy_file(m: &mut Machine, name: u32, from: u32, to: u32) -> Option<()> {
+    let buf = crate::heap::alloc(m, 0x1000, DISK_C, 0xAC);
+    let (fmt, line) = join_fmt(m, from);
+    sprintf_at(m, DISK_C, 0xB0 + line, buf, fmt, &[from, name])?;
+    let src = clib::open(m, buf, clib::O_BINARY, 0);
+    if src == u32::MAX {
+        free_path(m, buf, 0xB8);
+        return Some(());
+    }
+    let (fmt, line) = join_fmt(m, to);
+    sprintf_at(m, DISK_C, 0xBD + line, buf, fmt, &[to, name])?;
+    let dst = clib::open(m, buf, 0x262, 0x180);
+    if dst == u32::MAX {
+        free_path(m, buf, 0xC5);
+        clib::close(m, src);
+        return Some(());
+    }
+    let mut n = clib::read(m, src, m.r32(WORK), CHUNK);
+    while n == CHUNK {
+        clib::write(m, dst, m.r32(WORK), n);
+        n = clib::read(m, src, m.r32(WORK), CHUNK);
+    }
+    clib::write(m, dst, m.r32(WORK), n);
+    clib::close(m, dst);
+    clib::close(m, src);
+    free_path(m, buf, 0xD5);
+    Some(())
+}
+
+/// 6CC89: write `n` bytes at `buf` as the whole file `path` (the old one
+/// removed first). 1 when all of it got out, 0 also when the file won't
+/// open - or opens as handle 0.
+pub fn write_file(m: &mut Machine, path: u32, buf: u32, n: u32) -> u32 {
+    clib::remove(m, path);
+    let fd = clib::open(m, path, 0x222, 0x180);
+    if (fd as i32) < 1 {
+        return 0;
+    }
+    let ok = (clib::write(m, fd, buf, n) == n) as u32;
+    clib::close(m, fd);
+    ok
+}
+
+/// 6CD10: write_file of `name` under the hard-disk root (built at PATH).
+pub fn write_hd(m: &mut Machine, name: u32, buf: u32, n: u32) -> Option<u32> {
+    sprintf_at(m, DISK_C, 0x6B, PATH, FMT_2S, &[HD_PATH, name])?;
+    Some(write_file(m, PATH, buf, n))
+}
+
+/// 6CE7E: is there a file `name` under the hard-disk root (does it open)?
+/// The handle is taken as a signed word.
+pub fn exists_hd(m: &mut Machine, name: u32) -> Option<u32> {
+    sprintf_at(m, DISK_C, 0x9F, LOCAL_PATH, FMT_2S, &[HD_PATH, name])?;
+    let fd = clib::open(m, LOCAL_PATH, clib::O_BINARY, 0) as u16 as i16;
+    if fd < 0 {
+        return Some(0);
+    }
+    clib::close(m, fd as i32 as u32);
+    Some(1)
+}
