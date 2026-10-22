@@ -95,9 +95,6 @@ impl<H: QcomHooks> CurseHooks for Ports<'_, H> {
     fn free_location(&mut self, m: &mut Machine) {
         self.0.call(m, 0x8_6397, &[]);
     }
-    fn region_faction(&mut self, m: &mut Machine, region: u32, kind: u32) -> u32 {
-        self.0.call(m, 0x1_91DA, &[region, kind])
-    }
     fn equipment_off(&mut self, m: &mut Machine) {
         self.0.call(m, 0x9_4E25, &[]);
     }

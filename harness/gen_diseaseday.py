@@ -25,6 +25,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import dmgstubs  # noqa: E402
 import dos  # noqa: E402
 import emu  # noqa: E402
+import factree  # noqa: E402
 from fill import fill, fnv  # noqa: E402
 
 REC, PB, VOBJ = 0x300000, 0x301000, 0x302000
@@ -37,7 +38,7 @@ COUNT = int(sys.argv[4]) if len(sys.argv) > 4 else 1
 
 
 # becoming a vampire's callees answer from here, set per case
-LOC, CLANBUF = 0x340000, 0x341000
+LOC = 0x340000
 ANS = {'word': 0, 'flag': 0, 'clan': 0, 'dist': []}
 # the spells becoming a vampire copies, planted in the spellbook at
 # fixed slots 40h.. (the test plants the same)
@@ -48,15 +49,6 @@ def load_location(m, calls):
     calls.append('L %x' % m.reg('ebx'))
     m.w32(m.reg('eax') + 0xc, LOC)
     m.w16(LOC + 0x1b, ANS['word'])
-
-
-def region_faction(m, calls):
-    calls.append('K %x %x' % (m.reg('eax'), m.reg('edx')))
-    if ANS['clan']:
-        m.w16(CLANBUF + 0x23, ANS['clan'])
-        m.set_reg('eax', CLANBUF)
-    else:
-        m.set_reg('eax', 0)
 
 
 def distance(m, calls):
@@ -77,7 +69,6 @@ def stubs(e, calls):
     e.record(0x9a0a0, 'Q', calls, regs=('eax', 'edx', 'ebx'), ret=lambda: ANS['flag'])
     e.record(0x9a6d0, 'C', calls, regs=('eax', 'edx'))
     e.record(0x86397, 'X', calls, regs=())
-    e.stub(0x191da, lambda m: region_faction(m, calls))
     e.record(0x94e25, 'E', calls, regs=())
     e.record(0x94f31, 'O', calls, regs=())
     e.record(0x97101, 'I', calls, regs=('eax',))
@@ -400,14 +391,20 @@ for n in range(800 * COUNT):
             e.w8(o, 0xa)
         else:
             e.w8(o, 0x1d)
+    # 191DA runs for real on a faction tree: with a clan, half its nodes in
+    # the player's region; every node carries the clan (+23h)
+    spec = factree.random_spec(r, focus=region if ANS['clan'] else None)
+    factree.build(e, spec)
+    for i in range(spec.count(';') + 1):
+        e.w16(factree.BASE + i * factree.SIZE + 0x23, ANS['clan'] & 0xffff)
     arg = r.choice([0, 1])
     seed = r.getrandbits(32)
     e.w32(emu.RAND_SEED, seed)
     calls.clear()
-    head = 'curse %d %x %s %x | %x %x %x %x %x %x %x %x %x %x %x %x | %s | %s' % (
+    head = 'curse %d %x %s %x | %x %x %x %x %x %x %x %x %x %x %x %x | %s | %s | %s' % (
         n, seed, op, arg, level, state, due, pending, clock, k, world,
         locs, region, ANS['word'], ANS['flag'], ANS['clan'],
-        ' '.join('%x' % v for v in vals + maxes), ' '.join(kids) or '-')
+        ' '.join('%x' % v for v in vals + maxes), ' '.join(kids) or '-', spec)
     try:
         if op in ('were', 'werecure'):
             e.call(0x66d3c, eax=arg)
