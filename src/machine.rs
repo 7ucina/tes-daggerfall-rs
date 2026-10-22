@@ -1,0 +1,45 @@
+//! The original's flat address space: the image's objects at their bases,
+//! so data addresses in the port are the original's addresses.
+
+use crate::exe::Image;
+
+/// Everything below is addressable: image, heap, stack (as in harness/emu.py).
+pub const MEM_TOP: u32 = 0x40_0000;
+
+pub struct Machine {
+    pub mem: Vec<u8>,
+}
+
+impl Machine {
+    pub fn new(image: &Image) -> Machine {
+        let mut mem = vec![0u8; MEM_TOP as usize];
+        for o in &image.objects {
+            mem[o.base as usize..o.base as usize + o.data.len()].copy_from_slice(&o.data);
+        }
+        Machine { mem }
+    }
+
+    pub fn r8(&self, a: u32) -> u8 {
+        self.mem[a as usize]
+    }
+
+    pub fn r16(&self, a: u32) -> u16 {
+        u16::from_le_bytes(self.mem[a as usize..a as usize + 2].try_into().unwrap())
+    }
+
+    pub fn r32(&self, a: u32) -> u32 {
+        u32::from_le_bytes(self.mem[a as usize..a as usize + 4].try_into().unwrap())
+    }
+
+    pub fn w8(&mut self, a: u32, v: u8) {
+        self.mem[a as usize] = v;
+    }
+
+    pub fn w16(&mut self, a: u32, v: u16) {
+        self.mem[a as usize..a as usize + 2].copy_from_slice(&v.to_le_bytes());
+    }
+
+    pub fn w32(&mut self, a: u32, v: u32) {
+        self.mem[a as usize..a as usize + 4].copy_from_slice(&v.to_le_bytes());
+    }
+}

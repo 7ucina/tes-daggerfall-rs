@@ -1,0 +1,7 @@
+/target
+# Derived from the game; never commit or distribute.
+/re/
+__pycache__/
+/.venv/
+# Agent worktrees.
+/.claude/
