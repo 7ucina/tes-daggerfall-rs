@@ -3,8 +3,8 @@ the disk tables (NAMEGEN.DAT for building and seeded names), a small
 faction tree, and a synthetic quest block at Q (its bytes are in each
 line: they are this generator's, not the game's). Objects are fill()
 buffers with the fields the lookup reads overridden. The building keeper
-342E3 and the building-kind lookup 504D8 are stubbed (recorded); the
-expander, 8BD50, 8B43B, 192EE and the book read run for real.
+342E3 is stubbed (recorded); the building kinds (504D8's table at 1918D4,
+a few entries in the overrides), the expander, 8BD50, 8B43B, 192EE and the book read run for real.
 
 A case where the expander reaches a %code handler the port lacks, or
 the original runs one of the routines in UNPORTED, is flagged U (the port may give None there). Each case starts from the
@@ -28,7 +28,7 @@ ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..')
 PORTED = set(open(os.path.join(ROOT, 'src', 'text_ported.txt')).read().split())
 
 NAME, FILES_AREA, DIRS_AREA = 0x3F0000, 0x360000, 0x368000
-Q, OBJS, KINDREC, FAC0, FAC1 = 0x300000, 0x310000, 0x330000, 0x340000, 0x340100
+Q, OBJS, FAC0, FAC1 = 0x300000, 0x310000, 0x340000, 0x340100
 OBJSIZE, NOBJ = 0x300, 12
 DGROUP = (0x170000, 0x46000)
 REGIONS = [(0x190fe4, 0x100), (0x190b44, 0x100), (0x1903a4, 0x100), (0x188a40, 0x90), (0x196280, 0x20)]
@@ -56,7 +56,6 @@ def session():
         e.write(NAME, s.encode() + b'\0')
         e.call(fn, eax=NAME)
     e.record(0x342e3, 'K', calls, regs=('eax',), ret=lambda: 0)
-    e.record(0x504d8, 'B', calls, regs=('eax',), ret=lambda: KINDREC)
     for ch in range(0x61, 0x7b):
         n = struct.unpack('<h', e.read(0x17c4f2 + 2 * (ch - 0x61), 2))[0]
         arr = e.u32(0x17c47e + 4 * (ch - 0x61))
@@ -123,6 +122,12 @@ def objects(n, e):
         put(o + 0x47 + 0x40, 1, r.randrange(256))
         put(o + 0x47 + 0x43, 1, r.randrange(30))
     put(0x196268, 1, r.randrange(62))
+    nk = r.randrange(7)
+    for j in range(nk):
+        k = 0x1918d4 + 0x28 * j
+        put(k, 2, r.randrange(30))
+        put(k + 9, 4, int.from_bytes(b'K%c\0\0' % (0x41 + j), 'little'))
+    put(0x195c90, 4, nk)
     return over
 
 
@@ -139,8 +144,6 @@ for n in range(count):
         e.w16(f + 0x21, fid)
     e.w32(FAC0 + 0x50, FAC1)
     e.w32(0x19672C, FAC0)
-    e.write(KINDREC, bytes(0x20))
-    e.write(KINDREC + 9, b'Kind\0')
     qnum = r.choice([0, 1, 2, -1, -2, 0x7FFF, -0x8000, r.randrange(-500, 500)])
     blk = block(qnum)
     e.write(Q, bytes(blk))
