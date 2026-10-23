@@ -193,8 +193,6 @@ pub const MATERIAL_TEXT: u32 = 0x17_0968;
 /// Calls a blow makes into other systems (with the monster specials of
 /// damage.c, which run ported).
 pub trait BlowHooks: crate::damage::HitHooks + DamageHooks {
-    /// 5B828 (runspell.c): attacking ends invisibility/chameleon/shadow.
-    fn reveal(&mut self, m: &mut Machine, obj: u32);
     /// 2F72F: blood splash and knock-back on the target.
     fn splash(&mut self, m: &mut Machine, target: u32, force: i32, angle: u32, size: i32);
     /// 65A8C (disease.c): poison from a coated weapon.
@@ -317,7 +315,7 @@ pub fn blow(m: &mut Machine, h: &mut impl BlowHooks, attacker: u32, target: u32,
                 let mut dmg = range(m, hth / 10 + 1, hth / 5 + 1)?;
                 backstab_roll(m, h, backstab, &mut dmg)?;
                 let dealt = apply_damage(m, h, target, dmg, 0)?.wrapping_add(w(m, SWING_DAMAGE));
-                h.reveal(m, attacker);
+                crate::effect::reveal(m, attacker)?;
                 if dealt != 0 {
                     total = total.wrapping_add(dealt);
                     splash(m, h, target, dealt);
@@ -347,7 +345,7 @@ pub fn blow(m: &mut Machine, h: &mut impl BlowHooks, attacker: u32, target: u32,
         if total != 0 {
             let id = (crate::random::rand(m) & 1) + 0x17C;
             h.sound(m, id, target, 0x6E);
-            h.reveal(m, attacker);
+            crate::effect::reveal(m, attacker)?;
         } else {
             let id = miss_sound(m, 0, m.r8(t + 0x1FA) as u32);
             h.sound(m, id, target, 0x6E);
@@ -425,7 +423,7 @@ pub fn blow(m: &mut Machine, h: &mut impl BlowHooks, attacker: u32, target: u32,
         let coat = m.r32(m.r32(weapon_at) + 0x3F);
         h.free_object(m, coat);
     }
-    h.reveal(m, attacker);
+    crate::effect::reveal(m, attacker)?;
     strike_effects(m, h, wb, attacker, target, dealt)?;
     if m.r8(attacker) == 0x12 {
         special(m, h, attacker, target, dealt)?;

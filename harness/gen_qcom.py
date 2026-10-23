@@ -48,7 +48,7 @@ STUBS = {
     0x319B6: 1,
     # the ported routines' own unported callees
     0x1CF3E: 5, 0x58E15: 0, 0x4AB2F: 1, 0x1E34D: 1, 0x876AD: 4, 0x9A0A0: 3, 0x9A6D0: 2,
-    0x86397: 0, 0x94E25: 0, 0x94F31: 0, 0x97101: 1, 0x45E45: 1, 0x310E1: 2,
+    0x86397: 0, 0x97101: 1, 0x45E45: 1, 0x310E1: 2,
     # the quest loader's (unreached here: no file is found)
     0x135D00: 3, 0x135E39: 0, 0xCDC99: 1, 0x62700: 3, 0x614FB: 1, 0x45A1D: 4, 0x4D195: 1,
     0x60430: 2, 0x6077F: 2, 0x5F75B: 2, 0x77960: 3, 0x87F76: 4, 0x1E3D3: 2, 0x2C589: 0, 0x4C075: 1,
@@ -121,6 +121,8 @@ for n in range(count):
     answers.seed(n)
     ops = ['f %x %x %d' % (a, size, n * 16 + k) for k, (a, size) in enumerate(BUFS)]
     ops.append('f %x 300 %d' % (PLAYER, n * 16 + 10))
+    # nothing equipped: the cure's equipment off/on (94E25/94F31) runs for real
+    w(ops, PLAYER + 0x16F, '<27I', *[0] * 27)
     ops += ['f %x 80 %d' % (o + 0x47, n * 1000 + i) for i, o in enumerate(OBJS)]
     nact = r.randrange(0, 12)
     nclk, n9 = r.randrange(0, 5), r.randrange(0, 7)

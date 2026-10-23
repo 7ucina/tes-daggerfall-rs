@@ -122,8 +122,6 @@ pub trait CareerHooks {
     fn faction(&mut self, m: &mut Machine, id: i32) -> u32;
     /// 4633F (parse.c): expand the text macro at `fmt` (a name) into `dest`.
     fn expand(&mut self, m: &mut Machine, fmt: u32, dest: u32);
-    /// 1C713 (faction.c): add the background's person (0 enemy, 1 ally).
-    fn add_person(&mut self, m: &mut Machine, person: u32, class: u32, ally: u32);
     /// 8DCE3 (object.c): a new object owned by `owner`.
     fn new_object(&mut self, m: &mut Machine, owner: u32, a: u32, kind: u32) -> u32;
     /// 5E540 (equip.c): make an item of `group`/`index` at `dest`.
@@ -268,10 +266,28 @@ pub fn biography_line(m: &mut Machine, h: &mut impl CareerHooks, line: u32) -> O
             h.load_file(m, NAME_BUF, class);
             if kind == b'E' {
                 h.expand(m, ENEMY_NAME_FMT, person);
-                h.add_person(m, person, class, 0);
+                crate::faction::add_person(
+                    m,
+                    |m| {
+                        let owner = m.r32(PLAYER_ENTITY);
+                        h.new_object(m, owner, 0, 0x27A)
+                    },
+                    person,
+                    class,
+                    0,
+                );
             } else {
                 h.expand(m, ALLY_NAME_FMT, person);
-                h.add_person(m, person, class, 1);
+                crate::faction::add_person(
+                    m,
+                    |m| {
+                        let owner = m.r32(PLAYER_ENTITY);
+                        h.new_object(m, owner, 0, 0x27A)
+                    },
+                    person,
+                    class,
+                    1,
+                );
             }
         }
         0x5449 => {

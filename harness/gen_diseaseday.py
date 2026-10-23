@@ -7,7 +7,8 @@
   over a hand-built object tree (plain memory, links written here);
 - curse: becoming a werebeast 66D3C, the cures 67309/6691F and a curse
   taking hold 676A4, becoming a vampire 66352 (with 66853 and 8AF3E), the
-  skill bonuses off/on 66B7A/66C5B and curing diseases 8AF3E, on a booted
+  skill bonuses off/on 66B7A/66C5B and curing diseases 8AF3E (with the
+  equipment off/on 94E25/94F31 for real), on a booted
   object session (8D8CC); the player and its children are made with the
   real 8DCE3; the presentation and relocation callees stubbed with
   scripted answers (in the line). After a fault the session starts afresh.
@@ -69,8 +70,16 @@ def stubs(e, calls):
     e.record(0x9a0a0, 'Q', calls, regs=('eax', 'edx', 'ebx'), ret=lambda: ANS['flag'])
     e.record(0x9a6d0, 'C', calls, regs=('eax', 'edx'))
     e.record(0x86397, 'X', calls, regs=())
-    e.record(0x94e25, 'E', calls, regs=())
-    e.record(0x94f31, 'O', calls, regs=())
+    # taking the equipment off and on (94E25/94F31) runs for real; what it
+    # reaches outside: the quest messages, starting a held spell, sounds
+    # (only as called from there: the event delivery 2B26B, 96CCF, 95F82;
+    # elsewhere they run as before)
+    def outside(lo, n):
+        return lambda ra: not lo <= ra < lo + n
+    e.record(0x3edf4, 'qP', calls, regs=('eax', 'edx', 'ebx'), unless=outside(0x2b26b, 895))
+    e.record(0x7de23, 'qT', calls, regs=('eax',), unless=outside(0x2b26b, 895))
+    e.record(0x5afd5, 'qS', calls, regs=('eax',), unless=outside(0x96ccf, 509))
+    e.record(0x69938, 'qY', calls, regs=('eax', 'edx', 'ebx'), unless=outside(0x95f82, 1973))
     e.record(0x96f95, 'B', calls, regs=('eax',))
     e.stub(0xc7fd9, lambda m: distance(m, calls))
 
@@ -263,9 +272,11 @@ for n in range(1500 * COUNT):
 # --- curse --------------------------------------------------------------
 # child kinds: 'd' disease (number), 'c' saved class (1Ch), 'b' the
 # spellbook item (kind 2, 1Bh/0) with spells 's' under it, 'a'/'z'
-# objects of kinds 0Ah/1Dh; the player is made first, the children in
+# objects of kinds 0Ah/1Dh, 'e' an item equipped in a slot
+# (e<slot>.<group>.<kind>.<enchantment>.<parameter>, FFFF: none; the
+# slots are otherwise empty); the player is made first, the children in
 # order (a spell goes under the last book).
-SIZES = {'d': 0x2f, 'c': 0x4a, 'b': 0x80, 's': 0x59, 'a': 0x20, 'z': 0x20}
+SIZES = {'d': 0x2f, 'c': 0x4a, 'b': 0x80, 's': 0x59, 'a': 0x20, 'z': 0x20, 'e': 0x6b}
 
 
 def session():
@@ -291,6 +302,7 @@ for n in range(800 * COUNT):
     pb[0x43] = state
     pb[0x1f3:0x1f7] = due.to_bytes(4, 'little')
     pb[0x6c:0x6e] = pending.to_bytes(2, 'little')
+    pb[0x16f:0x16f + 4 * 0x1b] = bytes(4 * 0x1b)  # equipped: only the 'e' children
     vals = [r.choice([20, 50, 70, 90, 100]) for _ in range(8)]
     maxes = [r.choice([v, 80, 100, 60, 61]) for v in vals]
     for i in range(8):
@@ -330,6 +342,9 @@ for n in range(800 * COUNT):
     e.write(OTHER, other)
     e.w32(0x195bf4, clock)
     e.write(MC[0], bytes(MC[1]))
+    # 94E25's record of what it took off: none (an earlier case's would
+    # name objects deleted since)
+    e.write(0x1aa460, bytes(0xd8))
     kids = []
     for _ in range(r.randrange(0, 6)):
         c = r.choice('ddcbsaz')
@@ -343,6 +358,16 @@ for n in range(800 * COUNT):
         kids += ['c', 'd64', 'b'] + ['s10.%d.1' % r.randrange(20)]
     op = r.choice(['were', 'were', 'curew', 'curev', 'curev', 'hold', 'werecure',
                    'vamp', 'vamp', 'vamp', 'vampcure', 'skoff', 'skon', 'cured', 'curedo'])
+    if op in ('skoff', 'skon', 'cured'):
+        # equipped items, where the player's equipment comes off and back on
+        # (from their own stream, so the other cases stay as they were); no
+        # held spells (type 1): starting one (5AFD5) is not modelled
+        q = random.Random(n * 7 + 1)
+        for _ in range(q.choice([0, 1, 1, 2, 3])):
+            g, k2 = q.choice([(2, q.randrange(11)), (3, q.randrange(0x12)), (0xe, q.choice([0xa, 0xb])),
+                              (0x19, q.randrange(8)), (6, q.randrange(0x20))])
+            t = q.choice([0xffff, 0xffff, 3, 5, 9, 10, 0x1a, q.randrange(2, 0x20)])
+            kids.append('e%x.%x.%x.%x.%x' % (q.randrange(0x1b), g, k2, t, q.choice([0, 1, 5, q.randrange(0x40)])))
     if op in ('vamp', 'vampcure', 'hold') and r.random() < 0.6:
         state = r.choice([0, 3, 7])  # mostly a player who can turn
         e.w8(blk + 0x43, state)
@@ -365,6 +390,7 @@ for n in range(800 * COUNT):
         if 'd64' not in kids and ('b' in kids or not any(c[0] == 'd' for c in kids)):
             kids.append('d64')
     book = 0
+    worn = []
     for j, c in enumerate(kids):
         size = SIZES[c[0]]
         parent = book if c[0] == 's' and book else po
@@ -386,6 +412,16 @@ for n in range(800 * COUNT):
             e.w8(o + 0x90, int(sid, 16))
             e.w8(o + 0x76 + int(ln), 0)
             e.w8(o + 0x77 + int(ln), 0x24 if mark == '1' else 0x41)
+        elif c[0] == 'e':
+            sl, g, k, t, a = (int(x, 16) for x in c[1:].split('.'))
+            e.w8(o, 2)
+            e.w16(o + 0x67, g)
+            e.w16(o + 0x69, k)
+            e.w16(o + 0x8a, t)
+            e.w16(o + 0x8c, a)
+            e.w16(o + 0x8e, 0xffff)
+            e.w32(blk + 0x16f + 4 * sl, o)
+            worn.append(o)
         elif c == 'a':
             e.w8(o, 0xa)
         else:
@@ -431,7 +467,8 @@ for n in range(800 * COUNT):
         stubs(e, calls)
         continue
     shape = ' '.join(subtree(e, po)) or '-'
-    block = fnv(e.read(blk, 0x300))
+    # the block, 94E25's record and the equipped items (their conditions)
+    block = fnv(e.read(blk, 0x300) + e.read(0x1aa460, 0xd8) + b''.join(e.read(o, 0xb2) for o in worn))
     e.call(0x8da91, eax=po)
     top = d.arena
     print(head + ' | %s | %s | %08x %08x %08x %08x %x %x %08x %x %x' % (

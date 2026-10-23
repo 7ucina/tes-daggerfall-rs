@@ -43,9 +43,6 @@ impl CareerHooks for Rec {
     fn expand(&mut self, _: &mut Machine, fmt: u32, dest: u32) {
         self.calls.push(format!("X {fmt:x} {dest:x}"));
     }
-    fn add_person(&mut self, _: &mut Machine, person: u32, class: u32, ally: u32) {
-        self.calls.push(format!("P {person:x} {class:x} {ally:x}"));
-    }
     fn new_object(&mut self, _: &mut Machine, owner: u32, a: u32, kind: u32) -> u32 {
         self.calls.push(format!("N {owner:x} {a:x} {kind:x} {OBJ:x}"));
         OBJ
@@ -115,7 +112,7 @@ fn biography_line_matches_original() {
         let mut buf = text.clone();
         buf.resize(0x100, 0);
         put(&mut m, LINE, &buf);
-        for (k, (a, size)) in [(PLAYER, PSIZE), (FACTION, 0x40), (OBJ, 0x100), (WINDOW, WSIZE)].into_iter().enumerate() {
+        for (k, (a, size)) in [(PLAYER, PSIZE), (FACTION, 0x40), (OBJ, 0x2D0), (WINDOW, WSIZE)].into_iter().enumerate() {
             put(&mut m, a, &fill(n * 8 + k as u64, size));
         }
         m.w32(0x19_0CAC, hex(i[3]) as u32);
@@ -125,6 +122,8 @@ fn biography_line_matches_original() {
             m.w16(OBJ + 0x47 + 0x22, 0x12);
         }
         put(&mut m, PERSON, &fill(n * 8 + 5, PERSON_SIZE));
+        m.w32(0x19_66FC, (n % 9) as u32); // the background's enemies and allies so far
+        m.w32(0x19_6700, (n / 9 % 9) as u32);
         m.w32(0x19_5BE0, PLAYER);
         m.w32(0x19_5AA0, ENTITY);
         m.w32(0x14_7954, WORK);
@@ -134,7 +133,7 @@ fn biography_line_matches_original() {
             assert_eq!(got, None, "{line}");
             faults += 1;
         } else {
-            let ds: Vec<String> = [(PLAYER, PSIZE), (FACTION, 0x40), (OBJ, 0x100), (WINDOW, WSIZE),
+            let ds: Vec<String> = [(PLAYER, PSIZE), (FACTION, 0x40), (OBJ, 0x2D0), (WINDOW, WSIZE),
                                    (PERSON, PERSON_SIZE), (0x19_03A4, 16)]
                 .iter()
                 .map(|&(a, s)| digest(&m, a, s))

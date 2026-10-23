@@ -65,10 +65,11 @@ for addr, tag, regs in [(0x5c897, 'P', ('eax',)), (0x5c1ca, 'M', ('eax', 'edx', 
                         (0x5c6a2, 'R', ('eax',)), (0x7d7ba, 'Q', ()),
                         # the appliers' presentation
                         (0x7d3ca, 'pick', ('eax',)), (0x82487, 'chan', ()), (0x926ad, 'inv', ('eax', 'edx', 'ebx')),
-                        (0x1d739, 'stray', ()), (0x94e25, 'eqoff', ()), (0x94f31, 'eqon', ()),
-                        # the create-item pick's: items made elsewhere, the equipped give
+                        (0x1d739, 'stray', ()),
+                        # the create-item pick's: items made elsewhere (972C7, the
+                        # arrows' stack, runs for real)
                         (0x60430, 'mitem', ('eax', 'edx')), (0x6077f, 'art', ('eax', 'edx')),
-                        (0x5f75b, 'book', ('eax', 'edx')), (0x972c7, 'give', ('eax', 'edx', 'ebx'))]:
+                        (0x5f75b, 'book', ('eax', 'edx'))]:
     e.record(addr, tag, calls, regs=regs)
 
 
@@ -377,7 +378,13 @@ for n in range(count):
         elif op == 'cpick':
             s.put('d', 0x1a99f4, r.getrandbits(32))
             s.put('d', 0x195b10, r.choice([2, 3, 7, 0x16, r.randrange(0x1C)]))
-            k = r.randrange(29)
+            if r.random() < 0.5:  # a stack of arrows the player already has (972C7 adds to it)
+                c = s.create(P, 0x6B)
+                s.put('b', (c, 0), r.choice([2, 2, 2, 3]))
+                s.put('h', (c, 0x1D), r.choice([0x3E6, 0x3E6, 0x3E6, 0x3E5]))
+                s.put('h', (c, 0x1B), r.choice([0, 0, 0, 1]))
+                s.put('b', (c, 0x78), r.choice([1, 99, 150, 199, r.getrandbits(8)]))
+            k = r.choice([r.randrange(29), 26])  # 26: arrows (3/12h), to 972C7
             args = '%x' % k
             e.call(0x88c0e, eax=k)
             v = 0

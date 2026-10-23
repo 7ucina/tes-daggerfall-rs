@@ -93,11 +93,8 @@ impl<H: QcomHooks> CurseHooks for Ports<'_, H> {
     fn free_location(&mut self, m: &mut Machine) {
         self.0.call(m, 0x8_6397, &[]);
     }
-    fn equipment_off(&mut self, m: &mut Machine) {
-        self.0.call(m, 0x9_4E25, &[]);
-    }
-    fn equipment_on(&mut self, m: &mut Machine) {
-        self.0.call(m, 0x9_4F31, &[]);
+    fn equip_call(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32 {
+        self.0.call(m, addr, args)
     }
 }
 

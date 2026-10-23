@@ -5,8 +5,8 @@ for real (tests/blow.rs), and so do damage 2E914 (and the death it can
 bring, 2ECBE), the strike enchantments 2E2CF and the kind-12h strike-back
 2FC03 - their callees stubbed as gen_death.py's (harness/dmgstubs.py,
 scripted answers in the line). Everything else reaching other systems is
-stubbed and recorded: reveal, splash, poison, wear, and the
-disease/effect calls of 2F02C. The skill tally 3D01C runs for real. The objects' tree links are cleared and
+stubbed and recorded: splash, poison, wear, and the
+disease/effect calls of 2F02C. The skill tally 3D01C and the reveal 5B828 (effect::reveal) run for real. The objects' tree links are cleared and
 the slots a blow does not wield from hold the weapon or nothing, so a
 death walks only these objects.
 
@@ -68,10 +68,10 @@ def main():
     # damage's callees (69938 sound, 7CBA1 message and 5AAE4, which 2F02C
     # calls too, among them)
     dmgstubs.install(e, calls, answers)
-    e.record(0x5b828, 'R', calls, regs=('eax',))
     e.record(0x2f72f, 'K', calls, regs=('eax', 'edx', 'ebx', 'ecx'))
     e.record(0x65a8c, 'P', calls, regs=('eax', 'edx'))
-    e.record(0x8da4d, 'F', calls, regs=('eax',))
+    # the coating's deletion; the spell 5B828 ends (8A4E4 -> 8DA91) is deleted for real
+    e.record(0x8da4d, 'F', calls, regs=('eax',), unless=lambda ra: 0x8da91 <= ra < 0x8dadd)
     e.record(0x601ed, 'W', calls, regs=('eax', 'edx'))
     # 2F02C's callees
     e.record(0x65937, 'Z', calls, regs=('eax', 'edx'))
@@ -120,6 +120,24 @@ def main():
             for link in (0x37, 0x3b, 0x3f, 0x43):  # no tree around them
                 b.set(k, link, 4, 0)
         b.set(0, 0x47 + 0x16f + 4 * slot, 4, W if armed else r.choice([0, 0, W]))
+        for k in (0, 1):  # an active spell (kind 9) at +330h for 5B828 to find
+            if r.random() < 0.4:
+                sp = ADDRS[k] + 0x330
+                b.set(k, 0x3f, 4, sp)
+                b.set(k, 0x330, 1, r.choice([9, 9, 9, 2]))
+                for link in (0x33, 0x37, 0x3b, 0x3f):  # no partner, siblings or children
+                    b.set(k, 0x330 + link, 4, 0)
+                b.set(k, 0x330 + 0x43, 4, ADDRS[k])
+                # a jmem block header, so the spell's deletion (8DA91) frees it
+                b.set(k, 0x330 - 0x12, 4, 0x69696969)
+                for off in (0xe, 0xa):  # no neighbours
+                    b.set(k, 0x330 - off, 4, 0)
+                b.set(k, 0x330 - 6, 4, 0xa0)
+                b.set(k, 0x330 - 2, 2, 1)
+                for j in range(3):  # the revealing types, others, or none
+                    b.set(k, 0x330 + 0x47 + 2 * j, 1, r.choice([0xd, 0x17, 0x18, 0xff, 0xff, r.randrange(0x30)]))
+                    b.set(k, 0x330 + 0x48 + 2 * j, 1, r.choice([0, 0, 0, 1]))
+                b.set(k, 0xd0, 2, r.choice([0x3004, 4, 0x1000, 0x2000, r.getrandbits(16)]))
         b.set(2, 0x47 + 0x20, 2, r.choice([3, 3, 3, r.getrandbits(16)]))
         b.set(2, 0x47 + 0x22, 2, r.choice([r.randrange(0x12), r.randrange(0x20)]))
         b.set(2, 0x47 + 0x36, 1, r.choice([0, 1, 2, r.randrange(10)]))
