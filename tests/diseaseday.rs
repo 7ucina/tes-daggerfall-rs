@@ -71,11 +71,16 @@ impl CurseHooks for Rec {
     fn free_location(&mut self, _: &mut Machine) {
         self.0.push("X".into());
     }
-    fn equipment_off(&mut self, _: &mut Machine) {
-        self.0.push("E".into());
-    }
-    fn equipment_on(&mut self, _: &mut Machine) {
-        self.0.push("O".into());
+    fn equip_call(&mut self, _: &mut Machine, addr: u32, args: &[u32]) -> u32 {
+        let tag = match addr {
+            0x3_EDF4 => "qP",
+            0x7_DE23 => "qT",
+            0x5_AFD5 => "qS",
+            _ => "qY",
+        };
+        let args: Vec<String> = args.iter().map(|a| format!("{a:x}")).collect();
+        self.0.push(format!("{tag} {}", args.join(" ")));
+        0
     }
 }
 
@@ -294,6 +299,7 @@ fn size(c: &str) -> u32 {
         "c" => 0x4A,
         "b" => 0x80,
         "s" => 0x59,
+        "e" => 0x6B,
         _ => 0x20,
     }
 }
@@ -314,6 +320,7 @@ fn curse(m: &mut Machine, p: &[&str]) -> bool {
     pb[0x43] = o[1] as u8;
     pb[0x1F3..0x1F7].copy_from_slice(&o[2].to_le_bytes());
     pb[0x6C..0x6E].copy_from_slice(&(o[3] as u16).to_le_bytes());
+    pb[0x16F..0x16F + 4 * 0x1B].fill(0);
     // the attribute values are not in the line: the generator drew them
     // from its own random stream after the overrides above, so they come
     // from the next line field
@@ -347,7 +354,9 @@ fn curse(m: &mut Machine, p: &[&str]) -> bool {
     put(m, OTHER, &fill(n * 8 + 7, 0x60));
     m.w32(0x19_5BF4, o[4]);
     m.mem[MC.0..MC.0 + MC.1].fill(0);
+    m.mem[0x1A_A460..0x1A_A460 + 0xD8].fill(0);
     let mut book = 0;
+    let mut worn = Vec::new();
     let kids: Vec<&str> = if p[3] == "-" { vec![] } else { p[3].split(' ').collect() };
     for (j, c) in kids.iter().enumerate() {
         let sz = size(c);
@@ -373,6 +382,17 @@ fn curse(m: &mut Machine, p: &[&str]) -> bool {
                 m.w8(ob + 0x90, hex(f[0]) as u8);
                 m.w8(ob + 0x76 + ln, 0);
                 m.w8(ob + 0x77 + ln, if f[2] == "1" { 0x24 } else { 0x41 });
+            }
+            "e" => {
+                let f: Vec<u32> = c[1..].split('.').map(hex).collect();
+                m.w8(ob, 2);
+                m.w16(ob + 0x67, f[1] as u16);
+                m.w16(ob + 0x69, f[2] as u16);
+                m.w16(ob + 0x8A, f[3] as u16);
+                m.w16(ob + 0x8C, f[4] as u16);
+                m.w16(ob + 0x8E, 0xFFFF);
+                m.w32(blk + 0x16F + 4 * f[0], ob);
+                worn.push(ob);
             }
             "a" => m.w8(ob, 0xA),
             _ => m.w8(ob, 0x1D),
@@ -408,10 +428,10 @@ fn curse(m: &mut Machine, p: &[&str]) -> bool {
         ok = become_vampire(m, &mut r);
     }
     if op == "skoff" {
-        skill_bonuses_off(m, &mut r);
+        ok = skill_bonuses_off(m, &mut r);
     }
     if op == "skon" {
-        skill_bonuses_on(m, &mut r);
+        ok = skill_bonuses_on(m, &mut r);
     }
     if op == "cured" {
         ok = cure_diseases(m, &mut r, po, blk);
@@ -428,7 +448,13 @@ fn curse(m: &mut Machine, p: &[&str]) -> bool {
     let shape = subtree(m, po);
     let shape = if shape.is_empty() { "-".to_string() } else { shape.join(" ") };
     assert_eq!(shape, p[6], "tree shape: {}", p.join(" | "));
-    let block = digest(m, blk, 0x300);
+    // the block, 94E25's record and the equipped items (their conditions)
+    let mut seen = m.mem[blk as usize..blk as usize + 0x300].to_vec();
+    seen.extend_from_slice(&m.mem[0x1A_A460..0x1A_A460 + 0xD8]);
+    for &o in &worn {
+        seen.extend_from_slice(&m.mem[o as usize..o as usize + 0xB2]);
+    }
+    let block = format!("{:08x}", fnv(&seen));
     object::delete_tree(m, po).unwrap();
     let top = m.dpmi_top;
     let got = format!(
@@ -441,6 +467,9 @@ fn curse(m: &mut Machine, p: &[&str]) -> bool {
         m.r8(0x19_6294),
         m.r32(SEED)
     );
+    if got != p[7] {
+        std::fs::write("scratch/port_arena.bin", &m.mem[0x100_0000..top as usize]).unwrap();
+    }
     assert_eq!(got, p[7], "{}", p.join(" | "));
     true
 }

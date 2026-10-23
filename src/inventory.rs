@@ -13,7 +13,7 @@
 //! +0E forbidden equipment: bits 6..8 armour classes, 9..12 shields (armour
 //! kinds 7..10), and weapon kinds by the mask table at 18867D.
 
-use crate::cstring::memcpy_at;
+use crate::cstring::{memcpy_at, memset_at};
 use crate::machine::{MEM_TOP, Machine};
 use crate::qcom::QcomHooks;
 use crate::random::range;
@@ -381,6 +381,62 @@ pub fn give_item(m: &mut Machine, obj: u32) {
         m.r32(CONTAINERS.wrapping_add(k * 4))
     };
     crate::object::move_to(m, container, obj);
+}
+
+/// 94E25's record of the enchanted items it took off (dwords per slot),
+/// and their conditions before (dwords).
+pub const TAKEN_OFF: u32 = 0x1A_A4CC;
+pub const TAKEN_CONDITION: u32 = 0x1A_A460;
+const INVEN_C: u32 = 0x17_704C;
+
+/// 94DB4: take `item` out of the first slot holding it, its enchantments
+/// undone (96B77).
+pub fn take_off(m: &mut Machine, h: &mut impl InvHooks, item: u32) {
+    for n in 0..SLOT_COUNT {
+        if slot(m, n) == item {
+            unequip_effects(m, h, item, n);
+            set_slot(m, n, 0);
+            return;
+        }
+    }
+}
+
+/// 94E25: take every enchanted equipped item off (as around a cure),
+/// remembering it and its condition per slot (TAKEN_OFF,
+/// TAKEN_CONDITION, both cleared first) and setting its condition to
+/// its maximum, so putting it back cannot find it broken.
+pub fn equipment_off(m: &mut Machine, h: &mut impl InvHooks) {
+    memset_at(m, TAKEN_OFF, 0, 0x6C, INVEN_C, 0x4FA, 0x6C);
+    memset_at(m, TAKEN_CONDITION, 0, 0x6C, INVEN_C, 0x4FB, 0x6C);
+    for n in 0..SLOT_COUNT {
+        let o = slot(m, n);
+        if o == 0 {
+            continue;
+        }
+        let b = o.wrapping_add(0x47);
+        if m.r16(b + 0x43) as i16 == -1 {
+            continue;
+        }
+        m.w32(TAKEN_OFF + 4 * n, o);
+        m.w32(TAKEN_CONDITION + 4 * n, m.r16(b + 0x2C) as u32);
+        m.w16(b + 0x2C, m.r16(b + 0x2E));
+        take_off(m, h, slot(m, n));
+    }
+}
+
+/// 94F31: put them back on (95F82, which picks the slot again) and give
+/// each its condition back.
+pub fn equipment_on(m: &mut Machine, h: &mut impl EquipHooks) -> Option<()> {
+    for n in 0..SLOT_COUNT {
+        let o = m.r32(TAKEN_OFF + 4 * n);
+        if o != 0 {
+            equip(m, h, o)?;
+            let o = m.r32(TAKEN_OFF + 4 * n);
+            let c = m.r16(TAKEN_CONDITION + 4 * n);
+            m.w16(o.wrapping_add(0x73), c);
+        }
+    }
+    Some(())
 }
 
 /// The arrows 972C7 found or made ([195AF4]).

@@ -80,10 +80,9 @@ pub trait EffectHooks: SpellHooks + DamageHooks + ItemHooks {
     /// 1D739, a text box: what effect type 33h reaches (44EE0, the first
     /// entry of the table after the appliers').
     fn stray_text(&mut self, m: &mut Machine);
-    /// 94E25: take the equipment's effects off (around the disease cure).
-    fn equipment_off(&mut self, m: &mut Machine);
-    /// 94F31: put them back on.
-    fn equipment_on(&mut self, m: &mut Machine);
+    /// The disease cure's equipment off/on (94E25/94F31, ported)
+    /// reaching the unported: disease::CurseHooks::equip_call.
+    fn equip_call(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32;
 }
 
 /// The change of shape's (disease::shapechange's) callees, from the
@@ -690,11 +689,8 @@ impl<H: EffectHooks> CurseHooks for Cure<'_, H> {
     fn free_location(&mut self, _: &mut Machine) {
         unreachable!("the cure goes nowhere")
     }
-    fn equipment_off(&mut self, m: &mut Machine) {
-        self.0.equipment_off(m)
-    }
-    fn equipment_on(&mut self, m: &mut Machine) {
-        self.0.equipment_on(m)
+    fn equip_call(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32 {
+        self.0.equip_call(m, addr, args)
     }
 }
 

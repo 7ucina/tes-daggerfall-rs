@@ -65,7 +65,7 @@ for addr, tag, regs in [(0x5c897, 'P', ('eax',)), (0x5c1ca, 'M', ('eax', 'edx', 
                         (0x5c6a2, 'R', ('eax',)), (0x7d7ba, 'Q', ()),
                         # the appliers' presentation
                         (0x7d3ca, 'pick', ('eax',)), (0x82487, 'chan', ()), (0x926ad, 'inv', ('eax', 'edx', 'ebx')),
-                        (0x1d739, 'stray', ()), (0x94e25, 'eqoff', ()), (0x94f31, 'eqon', ()),
+                        (0x1d739, 'stray', ()),
                         # the create-item pick's: items made elsewhere (972C7, the
                         # arrows' stack, runs for real)
                         (0x60430, 'mitem', ('eax', 'edx')), (0x6077f, 'art', ('eax', 'edx')),

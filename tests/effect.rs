@@ -80,11 +80,9 @@ impl EffectHooks for Rec {
     fn stray_text(&mut self, _: &mut Machine) {
         self.calls.push("stray".into());
     }
-    fn equipment_off(&mut self, _: &mut Machine) {
-        self.calls.push("eqoff".into());
-    }
-    fn equipment_on(&mut self, _: &mut Machine) {
-        self.calls.push("eqon".into());
+    fn equip_call(&mut self, _: &mut Machine, addr: u32, args: &[u32]) -> u32 {
+        // the cure on the player (94E25/94F31) is not among the cases
+        unreachable!("equip_call {addr:x} {args:x?}")
     }
 }
 
