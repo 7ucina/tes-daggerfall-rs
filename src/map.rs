@@ -362,7 +362,7 @@ pub fn apply_saved_bits(m: &mut Machine, h: &mut impl ArchiveHooks, region: u32)
     Some(())
 }
 
-/// 1DD39 (and 1DF7F): load region `region`'s location table from
+/// 1DD39 / 1DF7F (which only calls it): load region `region`'s location table from
 /// MAPS.BSA (saving the old region's discovery bits first), count the
 /// locations per kind and per dungeon kind, apply the saved bits, and
 /// find the location the player stands in.

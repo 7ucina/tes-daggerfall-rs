@@ -528,6 +528,21 @@ stubbed from harness/timestubs.py. Still standing, and why:
    8795D; maploads 1E928/1EC32. Replaces 876AD in crime/disease/save.
    Prereq: map, archive, links, quests. Split: the state part (which
    location, objects/people made, quest relink) first.
+   DONE (src/area.rs, src/enter.rs; tests/area.rs on the real MAPS.BSA,
+   tests/enter.rs on pool worlds): areas 1DFCD, 1E0C6, 1E1F1, 1E34D,
+   1E3D3, 1E502 (1DF7F counted with 1DD39), 86397, 8795D, 87D71, 87E68
+   (shared with qinit), 87F76; leaving 86D37 (with 8EB52, 8EAF1/8EAA7,
+   92280, 4105A, 279B9, 64301), 86314, 866B4, 876AD, the door check
+   86F50 and its lock 135E6. Hooks that stand: 7FA4B (support.c: the
+   area's state kept on leaving), 86794 (loading a dungeon: mostly
+   XnGine and blocks), 87281 (a building's front door), 86B0B, 88732,
+   88A68, 28C72, XnGine C2D81/C2FF5/14B45B; 1E928/1EC32 build a town's
+   blocks from BLOCKS.BSA (3D world: left as engine). 7461D/74024 (house
+   entering, the activate dispatcher) not started. Not wired: qinit's
+   87F76/1E3D3/86397 hooks (gen_qinit scripts its locations to steer the
+   place matching), disease's 1E34D/86397 and crime/disease/save's 876AD
+   and save's 86D37 (their generators have no MAPS.BSA, pool world or
+   86D37's hook set; each is a generator move first).
 7. **guild services (M/L)** - 6DC35 dispatcher's rule parts (training
    cost/limits, promotions, services by rank: identify, buy spells,
    daedra summoning 202C5), 7110F, 70887. Prereq: guild, spell.

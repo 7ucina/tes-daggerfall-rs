@@ -866,48 +866,17 @@ pub fn record_object(m: &Machine, kind: u32, rec: u32) -> u32 {
 }
 
 /// The current map's locations (11h-byte entries), their count.
-const MAP_LOCATIONS: u32 = 0x19_6A9C;
-const MAP_COUNT: u32 = 0x19_6A28;
-const MAPLOGIC_C: u32 = 0x17_6C94;
-
-/// A location entry's type (dword +04 bits 25..29) is under 3.
-fn small_location(m: &Machine, e: u32) -> bool {
-    (m.r32(e + 4) & 0x3FFF_FFFF) >> 25 < 3
-}
-
-/// 87E68: load a random location of the current map into `area` (it is
-/// cleared first): one of those whose type is under 3 (1E3D3); with none,
-/// only 86397.
+/// 87E68 (area::random_with) with qinit's area hooks: a random location
+/// of the current map whose type is under 3 into `area` (1E3D3), with
+/// none only 86397.
 pub fn area_random(m: &mut Machine, h: &mut impl QinitHooks, area: u32) {
-    memset_at(m, area, 0, 0x14, MAPLOGIC_C, 0x3DF, 4);
-    let list = m.r32(MAP_LOCATIONS);
-    let count = m.r32(MAP_COUNT) as i32;
-    let mut n = 0;
-    for i in 0..count.max(0) {
-        if m.faulted() {
-            return;
+    crate::area::random_with(m, area, |m, i| {
+        match i {
+            Some(i) => h.area_index(m, area, i),
+            None => h.area_free(m, area),
         }
-        if small_location(m, list.wrapping_add(0x11 * i as u32)) {
-            n += 1;
-        }
-    }
-    if n == 0 {
-        h.area_free(m, area);
-        return;
-    }
-    let mut k = rem0(rand(m) as i32, n) + 1;
-    for i in 0..count {
-        if m.faulted() {
-            return;
-        }
-        if small_location(m, list.wrapping_add(0x11 * i as u32)) {
-            k -= 1;
-        }
-        if k == 0 {
-            h.area_index(m, area, i as u32);
-            return;
-        }
-    }
+        Some(())
+    });
 }
 
 const LOGBOOK: u32 = 0x19_59B0;

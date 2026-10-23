@@ -3,6 +3,7 @@
 //! emulator.
 
 pub mod archive;
+pub mod area;
 pub mod attack;
 pub mod bank;
 pub mod boot;
@@ -22,6 +23,7 @@ pub mod disease;
 pub mod disk;
 pub mod dos;
 pub mod effect;
+pub mod enter;
 pub mod exe;
 pub mod fcvt;
 pub mod faction;

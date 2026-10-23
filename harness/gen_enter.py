@@ -1,0 +1,299 @@
+"""Entering and leaving areas (maplogic.c, tests/enter.rs): leaving the
+area 86D37 (with 8EB52, 8EAF1/8EAA7, 92280, 4105A, 279B9, 64301 run for
+real), leaving the region's 86314, re-placing the player 866B4, moving
+into a location 876AD, the door check 86F50 and its lock 135E6 - on a
+pool-backed world (harness/poolworld.py) restored before each case.
+
+Each case builds its world from steps written in the line (both sides
+run them in order):
+  p S            the player object (poolworld.player, block S bytes)
+  c P S K ID     a child of object P (index: 0 the world, then each made)
+                 of S bytes, kind byte K, id ID (+1Fh)
+  l A B          object A's partner link (+33h) to object B
+  w/h/b AT V     a dword/word/byte at AT
+  o AT I OFF     the address of object I plus OFF at AT
+  f AT SEED N    N bytes of fill(SEED) at AT
+  a AT N         a heap block of N bytes (A00AF, maplogic.c line 1) at AT
+  T R C          POLITIC and CLIMATE tables of region R, climate C
+The hooks' answers (C2D81, 41347, 342E3, 14B45B) come with the op.
+
+Unported callees are stubbed and logged: 7FA4B, C2FF5, 69D36, 87281,
+86794, 28C72, 88732, C2D81, 88A68, 86B0B, 7CBA1, 3F09F, 69938, 70370,
+41347, 40C87, 342E3, 138E4, 9A6D0, XnGine 14B45B, and 1DF7F (loading a
+region's tables). Region and climate come from synthetic POLITIC and
+CLIMATE tables (one run a row).
+
+Line: case K | steps | op args | calls | result | digests"""
+import os
+import random
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+import emu  # noqa: E402
+from fill import fill, fnv  # noqa: E402
+from poolworld import PoolWorld  # noqa: E402
+
+SCRATCH = 0x3C0000          # synthetic tables and records (0x18000 bytes)
+POLITIC, CLIMATE = 0x3C0000, 0x3C1000
+LOCS = 0x3C2000             # the location table
+LOCREC = 0x3C4000           # the location's map record (30h) and its
+BUILDINGS = 0x3C4100        # building records (1Ah each)
+SPOT_REC = 0x3C5000         # [195A98]'s record
+COPYBUF = 0x3C8000          # [195C44] (the automap copy: 2804h bytes)
+MAPLOGIC_C = 0x176c94
+
+pw = PoolWorld(sys.argv[1], sys.argv[2])
+e = pw.e
+r = random.Random(int(sys.argv[3]) if len(sys.argv) > 3 else 1)
+count = int(sys.argv[4]) if len(sys.argv) > 4 else 1500
+
+calls = []
+rets = {}
+
+
+def ret_of(a):
+    return lambda: rets.get(a, 0)
+
+
+for a, tag, regs in ((0x7fa4b, 'FA', ()), (0xc2ff5, 'CAM', ()), (0x69d36, 'SND', ()),
+                     (0x87281, 'DOOR', ('eax',)), (0x86794, 'DUN', ('eax',)), (0x28c72, 'C72', ()),
+                     (0x88732, '732', ()), (0x88a68, 'A68', ()), (0x86b0b, 'BLK', ('eax',)),
+                     (0x7cba1, 'MSG', ('eax',)), (0x3f09f, 'BOX', ('eax', 'edx')),
+                     (0x69938, 'S', ('eax', 'edx', 'ebx')), (0x70370, 'REP', ('eax', 'edx')),
+                     (0x40c87, 'G', ('eax',)), (0x138e4, 'J', ('eax',)), (0x9a6d0, 'FL', ('eax', 'edx')),
+                     (0x1df7f, 'R', ('eax',))):
+    e.record(a, tag, calls, regs=regs)
+for a, tag, regs in ((0xc2d81, 'ID', ('eax', 'edx')), (0x41347, 'SEEN', ()), (0x342e3, 'Q', ('eax',)),
+                     (0x14b45b, 'Y', ('eax', 'edx'))):
+    e.record(a, tag, calls, regs=regs, ret=ret_of(a))
+
+
+def tables(reg, clim):
+    """POLITIC and CLIMATE with one run a row."""
+    for base, v in ((POLITIC, reg), (CLIMATE, clim)):
+        e.write(base, b''.join((2000).to_bytes(4, 'little') for _ in range(500)) + bytes([0xff, 0x7f, v]))
+    e.w32(0x196b00, POLITIC)
+    e.w32(0x196b04, CLIMATE)
+
+
+def build(steps):
+    objs = [pw.world()]
+    for s in steps:
+        k = s[0]
+        a = [int(x, 16) for x in s[1:]]
+        if k == 'p':
+            objs.append(pw.player(a[0]))
+        elif k == 'c':
+            o = pw.child(objs[a[0]], a[1])
+            e.w8(o, a[2])
+            e.w32(o + 0x1f, a[3])
+            objs.append(o)
+        elif k == 'l':
+            e.w32(objs[a[0]] + 0x33, objs[a[1]])
+        elif k == 'w':
+            e.w32(a[0], a[1])
+        elif k == 'h':
+            e.w16(a[0], a[1])
+        elif k == 'b':
+            e.w8(a[0], a[1])
+        elif k == 'o':
+            e.w32(a[0], objs[a[1]] + a[2])
+        elif k == 'f':
+            e.write(a[0], bytes(fill(a[1], a[2])))
+        elif k == 'T':
+            tables(a[0], a[1])
+        elif k == 'a':
+            e.w32(a[0], e.call(0xa00af, eax=a[1], edx=MAPLOGIC_C, ebx=1))
+    return objs
+
+
+def setup(steps):
+    """A world for the case: the player and its items, the entity, the
+    area's objects and people, the tables and records."""
+    def st(*xs):
+        steps.append([xs[0]] + ['%x' % (x & 0xFFFFFFFF) for x in xs[1:]])
+
+    st('p', 0x300)
+    n = 2
+    # the player's items: some of class 100 already
+    for _ in range(r.randrange(4)):
+        st('c', 1, 0x6b, r.choice([2, 2, 3]), r.choice([100 << 16 | r.randrange(10000, 10010),
+                                                          r.getrandbits(16) << 16 | r.getrandbits(16)]))
+        n += 1
+    # the area's objects: of the world's class, of others; links
+    wid = r.choice([5, 7, 0x2a]) << 16 | r.getrandbits(16)
+    area_objs = []
+    for _ in range(r.randrange(6)):
+        cls = r.choice([wid >> 16, wid >> 16, 9])
+        st('c', r.choice([0] + area_objs), 0x50, r.randrange(4), cls << 16 | r.getrandbits(16))
+        area_objs.append(n)
+        n += 1
+    if area_objs and r.random() < 0.5:
+        a, b = r.choice(area_objs), r.choice(area_objs)
+        st('l', a, b)
+    # the entity, somewhere in the world
+    st('c', r.choice([0] + area_objs), 0x60, 1, 0x30001)
+    ent = n
+    n += 1
+    st('o', 0x195aa4, ent, 0)
+    # people (trees)
+    people = r.randrange(5)
+    for i in range(people):
+        st('c', 0, 0x40, 4, 0x80000 + i)
+        st('c', n, 0x20, 2, 0x80100 + i)
+        st('o', 0x199670 + 4 * i, n, 0)
+        n += 2
+    st('w', 0x1996f4, people)
+    # the world: its location, id, link
+    if area_objs and r.random() < 0.4:
+        st('l', 0, r.choice(area_objs))
+    # quest root
+    st('w', 0x1959a8, 0)
+    # tables and records
+    st('w', 0x195bdc, LOCREC)
+    st('f', LOCREC, r.getrandbits(32), 0x30)
+    st('w', LOCREC + 0x2b, BUILDINGS)
+    st('h', LOCREC + 0x29, 8)
+    st('b', LOCREC + 0x22, r.choice([0, 1]))
+    st('f', BUILDINGS, r.getrandbits(32), 0x1a * 8)
+    st('w', 0x195a98, SPOT_REC)
+    st('w', 0x195c44, COPYBUF)
+    st('b', 0x1789fa, r.choice([0, 1, 2, 3, 3]))
+    st('w', 0x187f28, r.choice([0, wid - 0x10000, r.getrandbits(32)]))
+    st('w', 0x1a94c4, r.choice([0xFFFFFFFF, 0x12345, 0]))
+    st('b', 0x196289, r.choice([0, 0, 0, 1]))
+    if r.random() < 0.5:
+        st('a', 0x196da4, 0x100)
+    else:
+        st('w', 0x196da4, r.choice([0, 0x97979797]))
+    st('w', 0x196da0, 0)
+    for at in (0x196a8c + 4, 0x196a8c + 8):
+        if r.random() < 0.3:
+            st('a', at, 0x40)
+    # the location table: sorted ids
+    nloc = r.randrange(1, 12)
+    ids = sorted(r.sample(range(0x100, 0x1000), nloc))
+    st('w', 0x196a28, nloc)
+    st('w', 0x196a9c, LOCS)
+    for i, lid in enumerate(ids):
+        x, z = r.getrandbits(22) << 3, r.getrandbits(21) << 3
+        st('w', LOCS + 0x11 * i, lid | r.getrandbits(12) << 20)
+        st('w', LOCS + 0x11 * i + 4, x | r.randrange(14) << 25 | r.choice([0, 0, 1]) << 31)
+        st('w', LOCS + 0x11 * i + 8, z | r.randrange(1, 16) << 24 | r.randrange(1, 16) << 28)
+        st('b', LOCS + 0x11 * i + 0xC, r.choice([0xff, r.randrange(19)]))
+    st('w', 0x196a80, r.choice([0, LOCS + 0x11 * r.randrange(nloc)]))
+    st('b', 0x196268, r.choice([17, 23, 5]))
+    return wid, ids, area_objs, ent
+
+
+def world_step(steps, wid, here):
+    """The world's id and location (after the steps that made it)."""
+    steps.append(['w', '%x' % (e.u32(0x195ac4) + 0x1f), '%x' % wid])
+    steps.append(['h', '%x' % (e.u32(0x195ac4) + 0x1b), '%x' % here])
+
+
+def digests():
+    return '%s %08x %08x' % (pw.digests(), fnv(e.read(SCRATCH, 0x6000)), fnv(e.read(0, 0x100)))
+
+
+for k in range(count):
+    pw.restore()
+    e.write(0, bytes(0x100))
+    calls.clear()
+    rets.clear()
+    steps = []
+    wid, ids, area_objs, ent = setup(steps)
+    here = r.choice([0xFFFF, r.randrange(12), 3])
+    world_step(steps, wid, here)
+    steps.append(['T', '%x' % r.choice([17, 23, 5]), '%x' % r.choice([0xe0, 0xe2, 0xdf])])
+    objs = build(steps)
+    # the entity's position: in a location or not
+    within = None
+    if ids and r.random() < 0.6:
+        i = within = r.randrange(len(ids))
+        x = e.u32(0x3C2000 + 0x11 * i + 4) & 0x1FFFFFF
+        z = e.u32(0x3C2000 + 0x11 * i + 8) & 0xFFFFFF
+        pos = (x + r.randrange(0x1000), z + r.randrange(0x1000))
+    else:
+        pos = (r.getrandbits(25), r.getrandbits(24))
+    rets[0xc2d81] = r.choice(ids + [0x12345, 0xFFFFFFFF])
+    if within is not None and r.random() < 0.6:
+        # the location under the player is the one it stands in
+        rets[0xc2d81] = ids[within]
+    rets[0x41347] = r.choice([0, 0, 1])
+    rets[0x342e3] = r.choice([0, 1])
+    rets[0x14b45b] = r.getrandbits(16)
+    op = r.choice(['leave', 'leave', 'region', 'repos', 'relocate', 'relocate', 'enter', 'enter', 'enter',
+                   'pick'])
+    args = []
+    if op == 'leave':
+        args = [r.choice([here, 0xFFFF, r.randrange(12)])]
+    elif op == 'relocate':
+        reg = r.choice([e.u8(0x196268), r.choice([17, 23, 5])])
+        out = r.choice([1, 2, 3, 0, e.u8(0x1789fa)])
+        loc = r.choice([here, r.randrange(len(ids))]) if ids else 0
+        args = [reg, out, loc, r.randrange(8)]
+    elif op == 'enter':
+        b = 0x3C4100 + 0x1a * r.randrange(8)
+        args = [b]
+    elif op == 'pick':
+        b = 0x3C4100 + 0x1a * r.randrange(8)
+        args = [b, r.choice([r.randrange(-2, 25), 3, 12, 19, 20]), 0]
+    # per-op extras written as steps (both sides)
+    extra = []
+    pe = e.u32(0x195aa4)
+    extra.append(['w', '%x' % (pe + 7), '%x' % pos[0]])
+    extra.append(['w', '%x' % (pe + 0xf), '%x' % pos[1]])
+    pl = e.u32(0x195be0)
+    extra.append(['f', '%x' % (pl + 0x60), '%x' % r.getrandbits(32), '%x' % 0x1c0])
+    extra.append(['b', '%x' % (pl + 0x89), '%x' % r.choice([0, 0x40, 0x41])])
+    extra.append(['h', '%x' % (pl + 0xeb), '%x' % r.choice([r.randrange(100), 0x30])])
+    extra.append(['h', '%x' % (pl + 0xfd), '%x' % (r.randrange(-20, 120) & 0xFFFF)])
+    extra.append(['b', '%x' % 0x196276, '%x' % r.choice([2, 2, 0])])
+    extra.append(['b', '%x' % 0x196280, '%x' % r.choice([0, 1])])
+    extra.append(['b', '%x' % 0x1962a3, '%x' % r.choice([0, 1])])
+    if op in ('enter', 'pick'):
+        b = args[0]
+        extra.append(['b', '%x' % (b + 0x18), '%x' % r.choice([0x18, 0x11, 0x13, 0x15, 5, 2, 0x10, 0x14])])
+        extra.append(['b', '%x' % (b + 0xf), '%x' % r.choice([0, 0x10, 0x12])])
+        extra.append(['h', '%x' % (b + 0x12), '%x' % r.choice([0x6c, 0x2a, 0x29, 0x10])])
+        extra.append(['b', '%x' % (b + 8), '%x' % r.choice([0, 3, 9, 10, 0x30])])
+        if r.random() < 0.15:
+            extra.append(['w', '%x' % (b + 0x14), '%x' % e.u32(pl + 0x74)])
+        elif area_objs and r.random() < 0.6:
+            extra.append(['w', '%x' % (b + 0x14), '%x' % e.u32(objs[r.choice(area_objs)] + 0x1f)])
+        if op == 'enter' and r.random() < 0.5:
+            # breaking in: none of the ways in that come first
+            extra.append(['b', '%x' % (b + 0x18), '%x' % r.choice([0x15, 0x16, 0x13])])
+            extra.append(['b', '%x' % (b + 0xf), '0'])
+            extra.append(['h', '%x' % (b + 0x12), '10'])
+            extra.append(['b', '%x' % (b + 8), '%x' % r.choice([0, 3, 9])])
+            extra.append(['b', '%x' % (pl + 0x89), '%x' % r.choice([0, 1])])
+            extra.append(['b', '196289', '0'])
+            extra.append(['b', '196276', '2'])
+            extra.append(['b', '196280', '%x' % r.choice([0, 0, 1])])
+            extra.append(['h', '%x' % (pl + 0xeb), '%x' % r.choice([r.randrange(30, 100), 0x60])])
+            rets[0x342e3] = 0
+            rets[0x41347] = r.choice([0, 1])
+        if op == 'pick':
+            args[2] = r.choice([pe, e.u32(0x195ac4)])
+            extra.append(['h', '%x' % (args[2] + 0x19), '%x' % r.choice([0, e.u16(pl + 0xeb), 0x30])])
+    build(extra)
+    steps += extra
+    head = 'case %x | %s | %s %s' % (k, ' '.join(':'.join(s) for s in steps), op,
+                                     ' '.join('%x' % (a & 0xFFFFFFFF) for a in args))
+    rets_s = ' '.join('%x' % (rets[a] & 0xFFFFFFFF) for a in (0xc2d81, 0x41347, 0x342e3, 0x14b45b))
+    fn = {'leave': 0x86d37, 'region': 0x86314, 'repos': 0x866b4, 'relocate': 0x876ad, 'enter': 0x86f50,
+          'pick': 0x135e6}[op]
+    regs = dict(zip(('eax', 'edx', 'ebx', 'ecx'), [a & 0xFFFFFFFF for a in args]))
+    try:
+        res = '%x' % e.call(fn, **regs)
+        if op not in ('enter', 'pick'):
+            res = '-'
+    except emu.Fault:
+        res = 'fault'
+    except emu.Hang:
+        res = 'hang'
+    print('%s %s | %s | %s | %s' % (head, rets_s, ' ; '.join(calls) or '-', res,
+                                    digests() if res not in ('fault', 'hang') else '-'))
