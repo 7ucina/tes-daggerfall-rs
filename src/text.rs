@@ -111,6 +111,18 @@ fn str_eq(m: &Machine, a: u32, b: u32) -> Option<bool> {
     }
 }
 
+/// 4A231: `v` in decimal into `buf`, led by '+' when above zero; returns
+/// buf.
+pub(crate) fn plus(m: &mut Machine, v: i32, buf: u32) -> u32 {
+    if v > 0 {
+        m.w8(buf, b'+');
+        itoa(m, v, buf + 1);
+    } else {
+        itoa(m, v, buf);
+    }
+    buf
+}
+
 /// A0DD9 itoa (base 10, signed) into `buf`; returns buf.
 pub(crate) fn itoa(m: &mut Machine, v: i32, buf: u32) -> u32 {
     let s = v.to_string();
@@ -559,6 +571,12 @@ fn handler(m: &mut Machine, h: &mut impl TextHooks, at: u32) -> Option<u32> {
         0x4_7A03 => itoa(m, m.r32(0x19_0CAC) as i32, WORK),
         0x4_85F4 => itoa(m, (m.r8(p + 0x81) as u32).wrapping_mul(50000) as i32, WORK),
         0x4_79CB => utoa(m, m.r32(p + 0x85), WORK),
+        // %dam: the strength's damage modifier, %enc: the carry limit (801A4)
+        0x4_7006 => plus(m, (m.r16(p + 0x20) as i16 as i32) / 10 - 5, WORK),
+        0x4_73F0 => {
+            let v = m.guard(|m| crate::money::carry_limit(m))?;
+            itoa(m, v, WORK)
+        }
         // the player's first name
         0x4_8987 => {
             let mut i = 0;

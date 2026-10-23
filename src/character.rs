@@ -593,3 +593,251 @@ pub fn skill_tally(m: &mut Machine, h: &mut impl ProgressHooks) {
         }
     }
 }
+
+// career.c's questionnaire: the twelve questions of BIOGnnT0.TXT asked
+// (or answered by chance), each answer's effect lines applied, then the
+// class's biography from TEXT.RSC written to BIO.DAT.
+
+/// The questionnaire's file text (in [195C44], after a leading newline).
+const CAREER_C: u32 = 0x17_0738;
+const BIOG_FMT: u32 = 0x17_0741;
+const BIOG_PICTURE: u32 = 0x17_0750;
+const BIO_DAT: u32 = 0x17_075D;
+/// The answers counted for the current question (word).
+const ANSWERS: u32 = 0x19_0D64;
+/// The answer taken (word).
+const ANSWER: u32 = 0x19_0D66;
+/// Where the current question's answers begin.
+const ANSWER_TEXT: u32 = 0x19_0DE4;
+/// Set: the questionnaire is shown (the player answers).
+const SHOWN: u32 = 0x19_6D86;
+/// The question's window: an entry of 0Ch bytes per line (x, y words).
+const LAYOUT: u32 = 0x17_9F74;
+/// The ten region bytes 245EF picks the questionnaire's region from.
+const REGION_PICKS: u32 = 0x17_9FF8;
+
+/// What the questionnaire reaches beyond career.c's rules.
+pub trait StoryHooks: CareerHooks + crate::text::TextHooks {
+    /// 7CA1F: draw the text at `text` at (x, y) (colour 91h, shadow 8Dh).
+    fn draw(&mut self, m: &mut Machine, text: u32, x: i32, y: i32);
+    /// 24AB1: the player clicks one of the answers (its index).
+    fn choose(&mut self, m: &mut Machine) -> u16;
+    /// 3F09F: the message box `id` (flag `flag`).
+    fn message(&mut self, m: &mut Machine, id: u32, flag: u32);
+}
+
+/// CE7A7 (XnGine): the first of `n` positions from `p` where the word
+/// is `w` (stepping a byte at a time), else 0.
+pub fn find_word(m: &Machine, mut p: u32, w: u16, n: u32) -> u32 {
+    let mut n = n;
+    loop {
+        if m.r16(p) == w {
+            return p;
+        }
+        p = p.wrapping_add(1);
+        n = n.wrapping_sub(1);
+        if n == 0 {
+            return 0;
+        }
+    }
+}
+
+/// 249CE: the lines of a question or answer from `p` (each ends CR LF; a
+/// question's next lines are those led by tabs, which are skipped - an
+/// answer, `one`, takes one line), drawn when shown at the window's line
+/// [190D64] (+15h across, +5 down past the question, 10 a line). The CR
+/// is cleared while drawing and put back.
+fn lines(m: &mut Machine, h: &mut impl StoryHooks, mut p: u32, one: bool) -> u32 {
+    let at = LAYOUT.wrapping_add((m.r16(ANSWERS) as i16 as i32 * 0xC) as u32);
+    let x = (m.r16(at) as i16 as i32).wrapping_add(0x15);
+    let mut y = m.r16(at + 2) as i16 as i32;
+    if m.r16(ANSWERS) != 0 {
+        y = y.wrapping_add(5);
+    }
+    loop {
+        let cr = memchr(m, p, 0xD, 2000);
+        m.w8(cr, 0);
+        if m.r8(SHOWN) != 0 {
+            h.draw(m, p, x as i16 as i32, y as i16 as i32);
+        }
+        y = y.wrapping_add(10);
+        m.w8(cr, 0xD);
+        p = cr.wrapping_add(2);
+        if one || m.r8(p) != 9 {
+            return p;
+        }
+        while m.r8(p) == 9 {
+            p = p.wrapping_add(1);
+        }
+    }
+}
+
+/// 248FE: question text from `p` (past its number) and its answers, each
+/// counted in [190D64] and laid out by 249CE; [190DE4] keeps where the
+/// answers begin. Lines that do not start with a letter or digit after an
+/// answer (its effect lines) are passed over; a digit-led line (the next
+/// question) or the end stops. None where it would walk for ever.
+fn question(m: &mut Machine, h: &mut impl StoryHooks, p: u32) -> Option<()> {
+    let p = skip_token(m, p);
+    m.w16(ANSWERS, 0);
+    let mut p = lines(m, h, p, false);
+    m.w32(ANSWER_TEXT, p);
+    let (mut steps, mut restarts) = (0u32, 0);
+    while ctype(m, m.r8(p)) & 0x20 == 0 && m.r8(p) != 0 {
+        steps += 1;
+        if steps > WALK_LIMIT {
+            return None;
+        }
+        if m.faulted() {
+            return Some(());
+        }
+        m.w16(ANSWERS, m.r16(ANSWERS).wrapping_add(1));
+        let q = skip_token(m, p);
+        p = lines(m, h, q, true);
+        while ctype(m, m.r8(p)) & 0xE0 == 0 && m.r8(p) != 0 {
+            steps += 1;
+            if steps > WALK_LIMIT {
+                return None;
+            }
+            if m.faulted() {
+                return Some(());
+            }
+            p = memchr(m, p, 10, 2000).wrapping_add(1);
+            // as in 2487C: a second restart at 1 only repeats itself
+            if p == 1 {
+                restarts += 1;
+                if restarts == 2 {
+                    return None;
+                }
+            }
+        }
+    }
+    Some(())
+}
+
+/// How many lines a walk may pass before the port takes it as the
+/// original's endless one (a backstop; the restart below catches the
+/// usual case).
+const WALK_LIMIT: u32 = 0x4_0000;
+
+/// 2487C: find question `n` (a line led by a digit whose number is `n`)
+/// in the questionnaire at [195C44] and lay it out (248FE). Without one
+/// the search walks on past the text: None where it faults or would walk
+/// for ever.
+fn find_question(m: &mut Machine, h: &mut impl StoryHooks, n: i32) -> Option<()> {
+    let mut p = m.r32(CLASS_RECORDS);
+    let mut restarts = 0;
+    for _ in 0..WALK_LIMIT {
+        p = memchr(m, p, 10, 2000).wrapping_add(1);
+        if m.faulted() {
+            return None;
+        }
+        // no newline within 2000 bytes: the walk starts again at 1; the
+        // second time round it can only repeat itself (it writes nothing)
+        if p == 1 {
+            restarts += 1;
+            if restarts == 2 {
+                return None;
+            }
+        }
+        if ctype(m, m.r8(p)) & 0x20 != 0 && atoi(m, p) == n {
+            return question(m, h, p);
+        }
+    }
+    None
+}
+
+/// 24C06: apply answer [190D66] to question `q` ([190CAC]): its line
+/// ("a.", "b."... among the answers), then each tab-led effect line after
+/// it (24C88).
+fn apply_answer(m: &mut Machine, h: &mut impl StoryHooks, q: u32) -> Option<()> {
+    m.w32(QUESTION, q);
+    let w = 0x2E61u16.wrapping_add(m.r16(ANSWER));
+    let at = find_word(m, m.r32(ANSWER_TEXT), w, 2000);
+    let mut p = memchr(m, at, 10, 2000).wrapping_add(1);
+    while m.r8(p) == 9 {
+        p = biography_line(m, h, p)?;
+    }
+    Some(())
+}
+
+/// 245EF: the background questionnaire of class `class` (12h: the custom
+/// class, taken as its nearest standard class 25340), shown and answered
+/// by the player when `shown`, else answered at random (24BD9); then the
+/// class's biography (TEXT.RSC record 1014h + class, its FDh/FCh made
+/// line ends and FBh spaces) written to BIO.DAT and the box 23h shown.
+/// Before: the player's +91h ten bytes kept at [196D7C], [196266] a roll
+/// of 0..5, the region [190D68] one of ten, [190D6A] = 1, and two rolls
+/// kept at [190C74] and [190C78]. None where the original faults.
+pub fn questionnaire(m: &mut Machine, h: &mut impl StoryHooks, class: i32, shown: bool) -> Option<()> {
+    m.guard(|m| questionnaire_inner(m, h, class, shown))?
+}
+
+fn questionnaire_inner(m: &mut Machine, h: &mut impl StoryHooks, mut class: i32, shown: bool) -> Option<()> {
+    use crate::cstring::{memcpy_at, memset_at};
+    use crate::random::{rand, range};
+    m.w8(SHOWN, shown as u8);
+    let reps = m.r32(PLAYER).wrapping_add(0x91);
+    memcpy_at(m, 0x19_6D7C, reps, 10, CAREER_C, 0x30, 10);
+    let roll = rand(m) as i32;
+    m.w8(0x19_6266, (roll % 6) as u8);
+    let k = range(m, 0, 9)?;
+    m.w16(REGION, m.r8(REGION_PICKS.wrapping_add(k as u32)) as u16);
+    m.w16(NO_MORE, 1);
+    let a = rand(m);
+    m.w32(0x19_0C74, a);
+    let b = rand(m);
+    m.w32(0x19_0C78, b);
+    if class == 0x12 {
+        class = nearest_class(m, h);
+    }
+    crate::disk::sprintf_at(m, CAREER_C, 0x3B, NAME_BUF, BIOG_FMT, &[class as u32])?;
+    let text = m.r32(CLASS_RECORDS);
+    memset_at(m, text, 0, 64000, CAREER_C, 0x3C, 4);
+    h.load_file(m, NAME_BUF, text.wrapping_add(1));
+    m.w8(m.r32(CLASS_RECORDS), 10);
+    if shown {
+        h.load_file(m, BIOG_PICTURE, m.r32(WORK));
+    }
+    for q in 0..12 {
+        if shown {
+            memcpy_at(m, m.r32(0x14_3550), m.r32(WORK), 64000, CAREER_C, 0x45, 4);
+            m.w8(0x14_7964, m.r8(0x14_7964) & 0xFE);
+        }
+        find_question(m, h, q + 1)?;
+        if m.faulted() {
+            return None;
+        }
+        let pick = if shown {
+            h.choose(m)
+        } else {
+            let n = m.r16(ANSWERS) as i16 as i32;
+            range(m, 0, n - 1)? as u16
+        };
+        m.w16(ANSWER, pick);
+        apply_answer(m, h, q as u32)?;
+        if m.faulted() {
+            return None;
+        }
+    }
+    let id = (class + 0x1014) as i16 as i32 as u32;
+    let bio = crate::text::load_record(m, h, id, 0, 0)?;
+    let mut p = bio;
+    while m.r8(p) != 0 {
+        match m.r8(p) {
+            0xFD | 0xFC => m.w8(p, 0),
+            0xFB => m.w8(p, 0x20),
+            _ => {}
+        }
+        p = p.wrapping_add(1);
+        if m.faulted() {
+            return None;
+        }
+    }
+    crate::disk::write_hd(m, BIO_DAT, bio, p.wrapping_sub(bio).wrapping_add(1))?;
+    if bio != 0 && bio != 0x9797_9797 {
+        crate::heap::release(m, bio, CAREER_C, 0x5E);
+    }
+    h.message(m, 0x23, 1);
+    Some(())
+}
