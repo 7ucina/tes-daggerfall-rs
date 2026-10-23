@@ -277,11 +277,14 @@ fn matches_original() {
                 format!("{:x}:{:x}", m.r32(converse::LINES), m.r32(converse::HEAD_LINES))
             }
             "news" => match m.guard(|m| converse::any_news(m, &mut h)).flatten() {
-                Some(()) => format!("ok:{:x}", m.r16(0x19_66A2)),
+                Some(()) => {
+                    let (list, n) = (m.r32(0x19_657C) as usize, m.r16(0x19_66A2) as usize);
+                    format!("ok:{n:x}:{:08x}", common::fnv(&m.mem[list..list + (6 * n).min(0x1000)]))
+                }
                 None => ended(&m),
             },
             "lines" => match m.guard(|m| converse::topic_lines(m, &mut h)).flatten() {
-                Some(()) => format!("ok:{:x}", m.r32(0x19_65B8)),
+                Some(()) => format!("ok:{:x}:{:x}", m.r32(0x19_65B8), m.r16(0x14_2948)),
                 None => ended(&m),
             },
             "cats" => {
@@ -302,6 +305,12 @@ fn matches_original() {
             }
             "ask" => {
                 converse::reset_log(&mut m);
+                m.w8(0x19_0D0F, 1);
+                for k in 0..hex(args[0]) {
+                    put(&mut m, RUMS, format!("Heading {k}\0").as_bytes());
+                    converse::add_line(&mut m, RUMS);
+                }
+                m.w8(0x19_0D0F, 0);
                 match m.guard(|m| converse::ask(m, &mut h)).flatten() {
                     Some(()) => format!("ok:{:x}", m.r32(converse::LINES)),
                     None => ended(&m),

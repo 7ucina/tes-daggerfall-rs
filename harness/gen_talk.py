@@ -565,7 +565,7 @@ def topics(writes):
     records, the subject and the rows noted."""
     nt = r.choice([0, 1, 3, 6])
     writes += [(0x196598, w32(DIRBUF + 0xFD00)), (0x196574, w32(nt))]
-    for k in range(nt):
+    for k in range(16):
         a = DIRBUF + 0xFD00 + 0x13 * k
         writes += [(a, bytes([r.choice([0, 1, 2, 5, 0xE])])), (a + 3, w32(RECS + 0x1A * r.randrange(12)))]
     writes += [(0x1966B5, bytes([r.choice([0, 1, 2, 5, 0xE, 0xE])])),
@@ -576,7 +576,10 @@ def topics(writes):
                (0x1965A4, w32(r.choice([0, 1, 2]))), (0x1965C0, w32(r.choice([0, 1]))),
                (0x1965BC, w32(r.choice([0, 1, 2]))), (0x190D0F, b'\0')]
     for i in range(12):
-        writes.append((RECS + 0x1A * i + 0x12, w16(r.choice([0, 1, 0x10, 0x8001, r.randrange(32)]))))
+        writes.append((RECS + 0x1A * i + 0x12, w16(r.choice([0, 1, 0x10, 0x8001, r.randrange(32), 0x29, 0x1A,
+                                                               0x19E]))))
+        if r.random() < 0.3:
+            writes.append((RECS + 0x1A * i + 0x18, bytes([r.choice([0x29, 0xF, 0xA, 2])])))
 
 
 for n in range(count, count + EXTRA):
@@ -595,7 +598,8 @@ for n in range(count, count + EXTRA):
     factions(writes, ids)
     news_world(writes)
     topics(writes)
-    writes += [(0x1965E0, w32(OBJ)), (0x195D28, w32(TOPIC)), (0x196268, bytes([r.choice([0, 1, 2, 5])])),
+    writes += [(0x1965E0, w32(r.choice([OBJ] * 5 + [0]))), (0x195D28, w32(TOPIC)),
+               (0x1965F0, w32(r.choice([0xD, 4, 2, 0xD, -1]))), (0x196268, bytes([r.choice([0, 1, 2, 5])])),
                (0x1966B7, bytes([r.choice([0, 1, 1, 1])])), (0x1966B4, bytes([r.choice([0, 0, 1])])),
                (0x1966AA, bytes([r.randrange(256)])), (0x1789FA, bytes([r.choice([3, 1, 0])])),
                (0x12AC06, w16(r.choice([0x47, 0x4E, 0x55, 0x40, 0x70, r.randrange(200)]))),
@@ -609,6 +613,14 @@ for n in range(count, count + EXTRA):
         writes.append((prev + 0x37 if prev else KIDS + 0x300 + 0x37, w32(o)))
         prev = o
     pressed = [r.choice([0, 0, 1]) for _ in range(2)]
+    if op == 'click' and r.random() < 0.6:
+        # the "where is" page, its categories up or not, a row listed
+        writes += [(0x1966AE, b'\1'), (0x1966B1, b'\0'), (0x1966B0, bytes([r.choice([0, 1])])),
+                   (0x12AC02, bytes([r.choice([0, 1])])), (0x1965B8, w32(5)), (0x1965F4, w32(0)),
+                   (0x12AC06, w16(0x47 + 7 * r.randrange(5)))]
+    if op == 'ask' and r.random() < 0.4:
+        writes += [(0x1966B1, b'\3'), (0x1966B0, b'\0'), (0x1789FA, bytes([r.choice([1, 1, 3])])),
+                   (0x1965BC, w32(r.randrange(3)))]
     answers.update(pressed=lambda: pressed.pop(0) if pressed else 0)
     if op in ('news', 'ask') and r.random() < 0.6:
         pid = struct.unpack('<I', [b for a, b in writes if a == OBJ + 0x1F][0])[0]
@@ -620,11 +632,13 @@ for n in range(count, count + EXTRA):
     if op == 'news':
         res = run(0x1889E)
         if res not in ('fault', 'exit'):
-            res = 'ok:%x' % e.u16(0x1966A2)
+            # (its first 1000h bytes: a row's text kept at 196620 can run over
+            # the count, 1966A2, and the list then on past the cleared area)
+            res = 'ok:%x:%08x' % (e.u16(0x1966A2), fnv(e.read(e.u32(0x19657C), min(6 * e.u16(0x1966A2), 0x1000))))
     elif op == 'lines':
         res = run(0x17179)
         if res not in ('fault', 'exit'):
-            res = 'ok:%x' % e.u32(0x1965B8)
+            res = 'ok:%x:%x' % (e.u32(0x1965B8), e.u16(0x142948))
     elif op == 'cats':
         res = run(0x18172)
         if res not in ('fault', 'exit'):
@@ -641,6 +655,13 @@ for n in range(count, count + EXTRA):
         res = run(0x4CC82)
     else:
         e.call(0x17055)
+        heads = r.choice([0, 0, 1, 3])
+        args = '%x' % heads
+        e.w8(0x190D0F, 1)
+        for k in range(heads):
+            e.write(RUMS, b'Heading %d\0' % k)
+            e.call(0x16CF2, eax=RUMS)
+        e.w8(0x190D0F, 0)
         res = run(0x1625D)
         if res not in ('fault', 'exit'):
             res = 'ok:%x' % e.u32(0x1965A8)

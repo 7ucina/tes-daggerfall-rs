@@ -770,11 +770,16 @@ fn list_row(m: &mut Machine, h: &mut impl TalkHooks, text: u32, line: u32) -> bo
     true
 }
 
-fn add_news(m: &mut Machine, a: u16, b: u16, quest: u16) {
-    let at = m.r32(NEWS).wrapping_add((m.r16(NEWS_COUNT) as i16 as i32 as u32).wrapping_mul(6));
-    m.w16(at, a);
-    m.w16(at + 2, b);
-    m.w16(at + 4, quest);
+/// A news entry from the words +`o` and +`o` + 2 of `r` and the quest's
+/// number, each read as it is copied (the list can run over them).
+fn add_news(m: &mut Machine, r: u32, o: u32) {
+    let at = |m: &Machine| m.r32(NEWS).wrapping_add((m.r16(NEWS_COUNT) as i16 as i32 as u32).wrapping_mul(6));
+    let v = m.r16(r.wrapping_add(o));
+    m.w16(at(m), v);
+    let v = m.r16(r.wrapping_add(o + 2));
+    m.w16(at(m).wrapping_add(2), v);
+    let v = m.r16(m.r32(0x19_9780));
+    m.w16(at(m).wrapping_add(4), v);
     m.w16(NEWS_COUNT, m.r16(NEWS_COUNT).wrapping_add(1));
 }
 
@@ -793,13 +798,12 @@ pub fn quest_news(m: &mut Machine, h: &mut impl TalkHooks) -> Option<()> {
             let blk = q.wrapping_add(0x47);
             m.w32(0x19_9764, blk);
             m.w32(0x19_9780, blk);
-            let quest = m.r16(blk);
             let mut r = section(m, blk, 4);
             let mut i = 0;
             while i < m.r16(blk.wrapping_add(0x18)) as i16 as i32 {
                 let (a, b) = (m.r16(r.wrapping_add(0x14)), m.r16(r.wrapping_add(0x16)));
                 if (a != 0 || b != 0) && m.r8(r.wrapping_add(2)) & 0x80 == 0 {
-                    add_news(m, a, b, quest);
+                    add_news(m, r, 0x14);
                     news_row(m, h, m.r32(r.wrapping_add(0xC)), 0x6FE)?;
                 }
                 if m.faulted() {
@@ -817,7 +821,7 @@ pub fn quest_news(m: &mut Machine, h: &mut impl TalkHooks) -> Option<()> {
                     && m.r16(r.wrapping_add(2)) & 0x8000 == 0
                     && (place == 0 || place != m.r32(TALKED_TO))
                 {
-                    add_news(m, a, b, quest);
+                    add_news(m, r, 0x10);
                     news_row(m, h, m.r32(r.wrapping_add(8)), 0x71D)?;
                 }
                 if m.faulted() {
@@ -834,7 +838,7 @@ pub fn quest_news(m: &mut Machine, h: &mut impl TalkHooks) -> Option<()> {
                     && m.r8(r.wrapping_add(2)) & 0x80 == 0
                     && (m.r16(r.wrapping_add(3)) != 9 || m.r16(r.wrapping_add(5)) != 5)
                 {
-                    add_news(m, a, b, quest);
+                    add_news(m, r, 0xF);
                     news_row(m, h, m.r32(r.wrapping_add(7)), 0x73C)?;
                 }
                 if m.faulted() {
