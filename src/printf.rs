@@ -476,7 +476,19 @@ pub fn vsprintf(m: &mut Machine, buf: u32, fmt: u32, va: u32) -> Option<u32> {
 }
 
 /// A0F5C sprintf(buf, fmt, ...): `va` addresses the arguments after fmt.
-/// None where the original's checker reports a bad pointer (below 10h).
+/// None where the checker's pointer test A88CD finds `buf` or `fmt` below
+/// 10h - unported, not a fault: the original carries on. It sets the
+/// checker's error (A926C: [188AAE] = 0Eh, [188AB2] |= 2000h) and reports
+/// through A375B, whose log (AB521, [188A43] bit 10h, set at boot) first
+/// creates DAGGER\MEMCHECK.LOG with a dated header (AAEAD: fopen A3093,
+/// time B6E97, localtime B6FF9, fputs B6E16) and appends the message
+/// (B702B). It then calls the handler [189330]; main installs the empty
+/// 9DBF9 there, while a harness booted to main still has the runtime's
+/// ADE60. Then sprintf formats into low memory as usual and returns the
+/// count. A caller that goes on to the fatal box (archive.rs's not-found
+/// message with [195C44] unset) therefore ends the game in the original
+/// where the port gives None. Porting it needs stdio's write side and
+/// the C runtime's time.
 pub fn sprintf(m: &mut Machine, buf: u32, fmt: u32, va: u32) -> Option<u32> {
     mc_enter(m, 0x15);
     if buf < 0x10 || fmt < 0x10 {

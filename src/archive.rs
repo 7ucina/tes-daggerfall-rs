@@ -100,7 +100,9 @@ pub fn close(m: &mut Machine, h: u32) {
 /// 12FCE: the record index of `name` (first `n` characters, any case) in a
 /// named archive, or of id `n` in another. Not found: the message goes to
 /// [195C44] and the error hook, and the result is 0 - as for the first
-/// record.
+/// record. With [195C44] unset the original's sprintf logs the bad pointer
+/// to MEMCHECK.LOG, writes the message into low memory and reaches the
+/// fatal box; the port's sprintf gives None there (see printf::sprintf).
 pub fn find(m: &mut Machine, hooks: &mut impl ArchiveHooks, h: u32, name: u32, n: u32) -> Option<u32> {
     let named = kind(m, h) == 0x100;
     let mut rec = m.r32(DIRS + 4 * h);
