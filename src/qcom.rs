@@ -479,9 +479,9 @@ pub fn run(m: &mut Machine, h: &mut impl QcomHooks, q: u32) -> Option<()> {
                                 rep_event(m, f, 0xFFFF_FFFE);
                             }
                             let msg = if failed != 0 { 0x3EF } else { 0x3EE };
-                            h.call(m, 0x1_D766, &[q, msg, 0, 8]);
+                            crate::rumour::quest_rumour(m, &mut crate::rumour::ByCall(h), q, msg, 0, 8)?;
                             h.call(m, 0x4_CE24, &[q, failed as u32]);
-                            h.call(m, 0x1_D8AD, &[]);
+                            crate::rumour::compact(m, &mut crate::rumour::ByCall(h))?;
                         }
                         h.call(m, 0x4_BCA6, &[q]);
                         ended = true;
