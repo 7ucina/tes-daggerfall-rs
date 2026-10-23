@@ -18,6 +18,7 @@
 //! the byte +21E), +EB Lockpicking (skill 0Dh), +F7 Stealth (skill 13h).
 
 use crate::attack::{self, AttackHooks};
+use crate::building::{self, BuildingHooks};
 use crate::character::add_skill_uses;
 use crate::combat::BlowHooks;
 use crate::damage::{DamageHooks, HitHooks};
@@ -53,7 +54,10 @@ const MEMBERS_ONLY_1: u32 = 0x17_622D;
 const MEMBERS_ONLY_2: u32 = 0x17_6255;
 const COUNT: u32 = 0x19_0BE4;
 
-pub trait ClickHooks {
+/// What click reaches unported (or ported with worlds of their own) beyond
+/// these goes to `BuildingHooks::call` by address: the building flows
+/// (building.rs: talking 751DB/756C6, entering 74C81/74ECA) run ported.
+pub trait ClickHooks: BuildingHooks {
     /// 7CBA1: a line on the message bar (`text` points at the string).
     fn message(&mut self, m: &mut Machine, text: u32);
     /// 7CB4F: the same for "You are too far away" (given the pointer).
@@ -75,8 +79,6 @@ pub trait ClickHooks {
     fn open_window(&mut self, m: &mut Machine, obj: u32, arg: u32, kind: u32);
     /// 59973: an NPC's id.
     fn npc_id(&mut self, m: &mut Machine, npc: u32) -> u32;
-    /// 751DB: talking to an NPC (or a building's keeper).
-    fn npc_click(&mut self, m: &mut Machine, npc: u32);
     /// 8B48B: a person's name (names.rs person_name, which needs NAMEGEN).
     fn person_name(&mut self, m: &mut Machine, npc: u32) -> u32;
     /// 5ABE6: cast a held spell on a creature.
@@ -98,15 +100,10 @@ pub trait ClickHooks {
     fn ship(&mut self, m: &mut Machine);
     /// 7653C: a door's own click (the rest of the door handling).
     fn door(&mut self, m: &mut Machine, a: u32, obj: u32);
-    /// 756C6: click on a person-like flat (talk).
-    fn person_click(&mut self, m: &mut Machine, obj: u32);
     /// 5FE55: fill an empty treasure chest.
     fn fill_chest(&mut self, m: &mut Machine, obj: u32);
     /// 76A8F: a chest's opening (picture, sound).
     fn chest_opened(&mut self, m: &mut Machine, obj: u32);
-    /// 74C81 / 74ECA: entering a shop-like building / any other building.
-    fn enter_shop(&mut self, m: &mut Machine, a: u32, rec: u32, b: u32);
-    fn enter(&mut self, m: &mut Machine, a: u32, rec: u32, b: u32);
 }
 
 /// 1345E (13438 calls it): pick the lock of `obj`. Returns 1 when it
@@ -254,7 +251,7 @@ pub fn click_npc(m: &mut Machine, h: &mut impl ClickHooks, npc: u32) -> Option<(
                 let text = m.r32(TOO_FAR);
                 h.far(m, text);
             } else {
-                h.npc_click(m, npc);
+                building::talk(m, h, npc)?;
             }
         }
         _ => {}
@@ -430,7 +427,7 @@ pub fn click_person(m: &mut Machine, h: &mut impl ClickHooks, obj: u32) -> Optio
                 let text = m.r32(TOO_FAR);
                 h.far(m, text);
             } else {
-                h.person_click(m, obj);
+                building::person(m, h, obj)?;
             }
         }
         _ => {}
@@ -465,28 +462,30 @@ pub fn click_chest(m: &mut Machine, h: &mut impl ClickHooks, obj: u32) {
 
 /// 7499C: entering building record `rec` by its kind (+18h): shops (5, 10)
 /// and the members-only halls (11: guild 1's members; 14: a membership
-/// with bit 80h) through 74C81, houses and the rest (0, 2-4, 6, 8, 9, 12,
-/// 13) through 74ECA; 1, 7 and 15 up go nowhere.
-pub fn enter_building(m: &mut Machine, h: &mut impl ClickHooks, a: u32, rec: u32, b: u32) {
+/// with bit 80h; else the notice 3EC2A) through 74C81, houses and the rest
+/// (0, 2-4, 6, 8, 9, 12, 13) through 74ECA (building.rs); 1, 7 and 15 up
+/// go nowhere. None where the original faults.
+pub fn enter_building(m: &mut Machine, h: &mut impl BuildingHooks, a: u32, rec: u32, b: u32) -> Option<()> {
     match m.r8(rec + 0x18) {
-        5 | 10 => h.enter_shop(m, a, rec, b),
+        5 | 10 => building::enter_shop(m, h, a, rec, b)?,
         11 => {
             if membership(m, 1) == 0 {
-                h.notice(m, MEMBERS_ONLY_1, 1);
+                h.call(m, 0x3_EC2A, &[MEMBERS_ONLY_1, 1]);
             } else {
-                h.enter_shop(m, a, rec, b);
+                building::enter_shop(m, h, a, rec, b)?;
             }
         }
         14 => {
             if membership_bits(m, 0x80) == 0 {
-                h.notice(m, MEMBERS_ONLY_2, 1);
+                h.call(m, 0x3_EC2A, &[MEMBERS_ONLY_2, 1]);
             } else {
-                h.enter_shop(m, a, rec, b);
+                building::enter_shop(m, h, a, rec, b)?;
             }
         }
-        0 | 2..=4 | 6 | 8 | 9 | 12 | 13 => h.enter(m, a, rec, b),
+        0 | 2..=4 | 6 | 8 | 9 | 12 | 13 => building::enter_house(m, h, a, rec, b)?,
         _ => {}
     }
+    Some(())
 }
 
 /// 7667A: does the list under [195A00] hold an object whose +49h word is

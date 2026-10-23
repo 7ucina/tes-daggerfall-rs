@@ -1,0 +1,293 @@
+"""click.c's building flows (tests/building.rs): entering a shop or house
+(74C81, 74ECA, through 7499C too) with its shelf's stock (74AF2, 76A32,
+74C10, the book list 75172 and pick 74ABA), talking to a person (751DB,
+756C6, 4CD80), the screens (758F0, 767A6, 75B7A), a door (7461D) and the
+activate dispatcher (74024).
+
+Each case restores a pool-backed world (harness/poolworld.py) with the
+player and its containers, fills the fixed buffers from fill(case*16+k) and applies
+overrides ('addr:width:value', z = zero a span, s = a string, c = a pool
+child made there: the shelf's old contents, the player's memberships).
+Callees outside the
+flows (and the ported ones with worlds of their own: guild halls 6DC35,
+talk 15674, the quest loader 4BDB7) are stubbed and logged as 'addr regs';
+the ones whose value is used answer from per-address queues in the line.
+The object library, item making 5E540/45A1D, the faction lookups, the
+memberships, the quest-file pick 4C274, the quest events 4BBD8, opening
+hours 4B28C, the building lock 135E6, treasure 5FA0E and the book files
+(6CD6E, read, close) run for real.
+
+Line: case op seed | overrides (with 'parent:c:size' creations, in order)
+| answers | args | result | calls | digests: the buffers, DGROUP, the arena, the arena top, the seed"""
+import os
+import random
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+import emu  # noqa: E402
+from fill import fill, fnv  # noqa: E402
+from poolworld import PoolWorld  # noqa: E402
+
+A, STOCK, RECS, NPC, BLD, CAM, PICK, DOOR, FAC, LIST, BUF, WB = (
+    0x300000, 0x301000, 0x302000, 0x303000, 0x304000, 0x305000, 0x306000, 0x306800, 0x307000,
+    0x309000, 0x30A000, 0x30C000)
+BUFS = [(A, 0x100), (STOCK, 0x600), (RECS, 0x100), (NPC, 0x100), (BLD, 0x80), (CAM, 0x100),
+        (PICK, 0x10), (DOOR, 0x100), (FAC, 0x5C * 12), (LIST, 0x200), (BUF, 0x1400), (WB, 0x40)]
+SHELF = 0x1960d9
+OPS = ['shop', 'shop', 'house', 'house', 'enter', 'restock', 'putback', 'visited', 'title', 'book',
+       'talk', 'talk', 'talk', 'person', 'first', 'screen', 'door', 'door', 'activate']
+# stubbed callees: the registers they take
+STUBS = {0x7d24f: 1, 0x922f6: 3, 0x5f75b: 2, 0x60430: 2, 0x6077f: 2, 0x5ee0c: 3, 0x59b7b: 1,
+         0x12b136: 0, 0x6cb53: 2, 0x4bdb7: 1, 0x59973: 1, 0x31843: 3, 0x2c406: 1, 0x4cb5d: 1,
+         0x15674: 1, 0x6dc35: 1, 0x1ee84: 1, 0x86794: 1, 0x28c72: 0, 0x7cba1: 1, 0x287bd: 2,
+         0x87281: 1, 0x873de: 0, 0x3f09f: 2, 0x926ad: 3, 0x28bcd: 0, 0x86d37: 1, 0x64589: 2,
+         0x5c6a2: 1, 0x7d7ba: 0, 0x5bcde: 1, 0x75e08: 2, 0x75e7b: 2, 0x75ea2: 2, 0x75f48: 2,
+         0x75fff: 2, 0x76460: 2, 0x7606c: 2, 0x76088: 2, 0x762b6: 2, 0x763c6: 2, 0x76503: 2,
+         0x3ec2a: 2, 0x69938: 3, 0x70370: 2, 0x614fb: 1, 0x4d195: 1}
+REGS = ('eax', 'edx', 'ebx', 'ecx')
+ANSWERED = (0x59973, 0x31843, 0x2c406, 0x6cb53)
+# the books there are (books\bokNNNNN.txt)
+BOOKS = sorted(int(f[3:8]) for f in os.listdir(os.path.join(sys.argv[2], 'ARENA2', 'BOOKS'))
+               if f.upper().startswith('BOK'))
+
+pw = PoolWorld(sys.argv[1], sys.argv[2])
+e = pw.e
+r = random.Random(int(sys.argv[3]) if len(sys.argv) > 3 else 1)
+count = int(sys.argv[4]) if len(sys.argv) > 4 else 3000
+calls, queues, state = [], {}, {'yes': 0}
+
+
+def stub(addr, n):
+    def fn(m):
+        calls.append(' '.join(['%x' % addr] + ['%x' % m.reg(x) for x in REGS[:n]]))
+        if addr == 0x12b136:  # the wait: the flag clears
+            m.w8(0x12ac00, 0)
+        if addr == 0x3f09f and m.reg('edx') == 5:  # the question's box answers
+            m.w8(0x196271, state['yes'])
+        q = queues.get(addr)
+        m.set_reg('eax', q.pop(0) if q else 0)
+    return fn
+
+
+for a, n in STUBS.items():
+    e.stub(a, stub(a, n))
+
+
+class Over:
+    def __init__(self):
+        self.ops = []
+
+    def w(self, a, width, v):
+        v &= (1 << (8 * width)) - 1
+        e.write(a, v.to_bytes(width, 'little'))
+        self.ops.append('%x:%d:%x' % (a, width, v))
+
+    def c(self, parent, size):
+        """8DCE3(parent, 0, size), replayed in order."""
+        self.ops.append('%x:c:%x' % (parent, size))
+        return pw.child(parent, size)
+
+    def s(self, a, b):
+        e.write(a, b)
+        self.ops.append('%x:s:%s' % (a, b.hex()))
+
+    def z(self, a, n):
+        e.write(a, bytes(n))
+        self.ops.append('%x:z:%x' % (a, n))
+
+
+def link(o, a, kind, parent, nxt, prev=0):
+    o.w(a, 1, kind)
+    o.w(a + 0x37, 4, nxt)
+    o.w(a + 0x3B, 4, prev)
+    o.w(a + 0x33, 4, 0)
+    o.w(a + 0x3F, 4, 0)
+    o.w(a + 0x43, 4, parent)
+
+
+def pick(*vals):
+    return r.choice(vals)
+
+
+for n in range(count):
+    pw.restore()
+    player = pw.player()
+    o = Over()
+    for k, (a, size) in enumerate(BUFS):
+        e.write(a, fill(n * 16 + k, size))
+    op = r.choice(OPS)
+    # the shelf, blank, maybe with old contents (pool objects)
+    o.z(SHELF, 0x47)
+    for _ in range(pick(0, 0, 1, 3)):
+        c = o.c(SHELF, 0x6b)
+        o.w(c, 1, 2)
+    # the player's memberships (kind 0Ah children: +49h guild, +4Ah faction)
+    for _ in range(pick(0, 1, 2, 3)):
+        c = o.c(player, 0x60)
+        o.w(c, 1, 0xA)
+        o.w(c + 0x47, 1, pick(0, 3, 6, 9, r.randrange(256)))
+        o.w(c + 0x49, 1, pick(0, 1, 2, 3, 0x80, 0x81, r.randrange(256)))
+        o.w(c + 0x4A, 2, pick(0, 0x2A, 0x6C, 0x29, r.randrange(0x400)))
+    pl = player + 0x47
+    o.w(pl + 0x40, 2, pick(0, 0, 0x200, 1, r.randrange(0x10000)))
+    o.w(pl + 0x81, 1, pick(1, 5, 10, 30, r.randrange(256)))
+    o.w(pl + 0x89, 1, pick(0, 0x40, r.randrange(256)))
+    o.w(pl + 0xEB, 2, pick(5, 50, 95, r.randrange(0x10000)))
+    o.w(pl + 0x21E, 1, r.randrange(256))
+    # the camera, its area, the world block
+    o.w(0x195aa4, 4, CAM)
+    camp = pick(CAM + 0x80, 0)
+    o.w(CAM + 0x43, 4, camp)
+    o.w(CAM + 0x80, 1, pick(1, 1, 0x2B, 0))
+    o.w(CAM + 0x80 + 0x43, 4, 0)
+    o.w(0x195ac4, 4, e.u32(0x195ac4))
+    # building records: the world block's list (+2Bh) at RECS, 1Ah each
+    wb = e.u32(0x195ac4)
+    for i in range(6):
+        rc = RECS + 0x1A * i
+        o.w(rc + 0x18, 1, pick(*range(16), r.randrange(256)))
+        o.w(rc + 0x19, 1, pick(0, 1, 2, 5, 12, 20, r.randrange(256)))
+        o.w(rc + 0x12, 2, pick(0x2A, 0x6C, 0x29, 0x28, 0x1A2, r.randrange(0x400)))
+        o.w(rc + 0x14, 4, r.getrandbits(32))
+        o.w(rc + 8, 1, pick(0, 5, 10, r.randrange(256)))
+    rec = RECS + 0x1A * r.randrange(6)
+    o.w(0x196280, 1, pick(0, 1))
+    o.w(0x1940d7, 1, r.randrange(256))
+    o.w(0x1940d9, 1, r.randrange(256))
+    # the building (A), its stock (kind 24h children)
+    pic = pick(0x1234, 0x4A80, r.randrange(0x10000))
+    ns = pick(0, 1, 3, 6)
+    link(o, A, 0x2B, 0, 0)
+    o.w(A + 0x3F, 4, STOCK if ns else 0)
+    link(o, DOOR, 0x2B, 0, 0)
+    for i in range(ns):
+        s = STOCK + 0x100 * i
+        link(o, s, pick(0x24, 0x24, 0x24, 2), A, STOCK + 0x100 * (i + 1) if i + 1 < ns else 0,
+             STOCK + 0x100 * (i - 1) if i else 0)
+        o.w(s + 0x1B, 2, pick(pic, pic, pic, r.randrange(0x10000)))
+        o.w(s + 0x67, 2, pick(7, 7, 0x17, r.randrange(30)))
+        o.w(s + 0x8A, 2, pick(0xFFFF, 0, r.randrange(0x10000)))
+        o.w(s + 0x86, 2, r.choice(BOOKS) if r.random() < 0.85 else r.randrange(0x10000))
+        o.w(s + 0x15, 1, r.randrange(256))
+    # the visit's list
+    nv = pick(0, 0, 1, 3)
+    o.w(0x1a4c8c, 4, nv)
+    for i in range(nv):
+        o.w(0x1a4b80 + 4 * i, 4, pick(pic, r.randrange(0x10000)))
+    o.w(0x195c44, 4, BUF)
+    # the data roots (books, quest files): the CD's and the hard disk's
+    o.s(0x191834, b'd:\\dagger\\arena2\\\0' if r.random() < 0.9 else b'd:\\nowhere\\\0')
+    o.s(0x1917e4, b'c:\\dagger\\arena2\\\0')
+    o.w(0x195aec, 4, pick(A, DOOR))
+    o.w(0x195f58, 2, r.randrange(0x10000))
+    # factions: a little tree at FAC (12 records; TREE the first)
+    o.w(0x19672c, 4, FAC)
+    for i in range(12):
+        f = FAC + 0x5C * i
+        o.w(f, 1, pick(7, 7, 8, 0, 1, r.randrange(16)))
+        o.w(f + 1, 1, pick(0xFF, 0, 1, 5, r.randrange(62)))
+        o.w(f + 0x21, 2, pick(0x2A, 0x6C, 0x354, 0x1FE, 0x29, i + 0x100, r.randrange(0x400)))
+        o.w(f + 0x50, 4, FAC + 0x5C * (i + 1) if i % 4 != 3 and i + 1 < 12 else 0)
+        o.w(f + 0x54, 4, FAC + 0x5C * (i + 1) if i % 4 == 3 and i + 1 < 12 else 0)
+        o.w(f + 0x58, 4, pick(0, 0, FAC + 0x5C * r.randrange(12)))
+    o.w(0x196268, 1, pick(0, 1, 5, r.randrange(62)))
+    # the [195A00] list (7667A)
+    o.w(0x195a00, 4, LIST)
+    nl = pick(0, 1, 3)
+    o.w(LIST + 0x3F, 4, LIST + 0x40 if nl else 0)
+    for i in range(nl):
+        a = LIST + 0x40 * (i + 1)
+        o.w(a + 0x37, 4, LIST + 0x40 * (i + 2) if i + 1 < nl else 0)
+        o.w(a + 0x49, 2, pick(0x2A, 0x6C, 0x354, r.randrange(0x400)))
+    if op == 'talk':
+        base = 0x18f061 + 0x50 * e.u8(0x196268)
+        for i in range(0x1D):
+            o.w(base + i, 1, pick(0, 0, 0, 1) if r.random() < 0.8 else 0)
+    # the person, standing in building BLD (kind 2Bh, +15h bit 0, its record
+    # index +1Bh) or not
+    o.w(NPC, 1, pick(8, 8, 0x35, 2))
+    o.w(NPC + 0x26, 1, pick(0, 0, 0, 1, r.randrange(256)))
+    o.w(NPC + 0x43, 4, pick(BLD, BLD, 0))
+    o.w(NPC + 0x47, 2, pick(0x354, 0x2A, 0x6C, 0x1FE, 0, 0xFFFF, 0x100 + r.randrange(12), r.randrange(0x400)))
+    o.w(NPC + 0x49, 1, pick(0, 8, 0x80, 0x88, r.randrange(256)))
+    o.w(BLD, 1, 0x2B)
+    o.w(BLD + 0x15, 2, pick(1, 1, 0))
+    o.w(BLD + 0x1B, 2, pick(0, 1, 2, 3, 4, 5, 0xFFFF))
+    o.w(BLD + 0x43, 4, 0)
+    o.w(wb + 0x2B, 4, RECS)
+    o.w(0x1997ae, 1, pick(0, 0, 1))
+    o.w(0x196274, 1, pick(0, 0x1A, 0x1B, 0x1C, r.randrange(256)))
+    o.w(0x12ac00, 1, pick(0, 0, 1))
+    # the door and its pick record; the door's picture
+    o.w(PICK + 4, 4, DOOR)
+    o.w(DOOR, 1, pick(6, 0x2B, 0x38, 0x2B, 2, 8, 0x12, 0x20, 0x21, 0x22, 0x2C, 0x35, r.randrange(256)))
+    o.w(DOOR + 0x43, 4, pick(BLD, BLD, 0))
+    o.w(DOOR + 0x19, 2, pick(0, e.u16(pl + 0xEB), r.randrange(0x10000)))
+    o.w(0x195dc0, 4, DOOR)
+    o.w(DOOR + 2, 2, pick(0x38, 0x47, 0x48, 0x4A, 0x51, 0x5F, 0x14B, 0x4A + 100, r.randrange(0x200)) << 7
+        | pick(0, 1, 3, 4, r.randrange(128)))
+    o.w(0x195d54, 4, pick(pic, r.randrange(0x10000)))
+    o.w(0x1959e8, 4, pick(0, 1))
+    o.w(0x195b40, 4, pick(0, 0, 0, DOOR + 0x80))
+    o.w(DOOR + 0x80 + 0x4E, 1, pick(3, 1))
+    o.w(0x120290, 4, pick(0, 0x80, 0x81, r.randrange(0x200)))
+    o.w(0x196a88, 4, r.getrandbits(32))
+    for k in range(0x15):
+        o.w(0x187644 + 2 * k, 2, e.u16(0x187644 + 2 * k))
+    state['yes'] = pick(1, 0, 2)
+    queues.clear()
+    for a in ANSWERED:
+        queues[a] = [pick(0, 0, 1, r.getrandbits(16)) for _ in range(3)]
+    ansline = '%x ' % state['yes'] + ' '.join('%x=%s' % (a, ','.join('%x' % v for v in queues[a]))
+                                             for a in ANSWERED)
+    seed = r.getrandbits(32)
+    e.w32(emu.RAND_SEED, seed)
+    calls.clear()
+    args = []
+    try:
+        if op in ('shop', 'house', 'enter'):
+            args = [A, rec, pic]
+            res = e.call({'shop': 0x74c81, 'house': 0x74eca, 'enter': 0x7499c}[op], eax=A, edx=rec, ebx=pic)
+        elif op == 'restock':
+            args = [A, pick(7, 0xFFFFFFFF, 0x17), pic]
+            res = e.call(0x74af2, eax=args[0], edx=args[1], ebx=args[2])
+        elif op == 'putback':
+            res = e.call(0x74c10)
+        elif op == 'visited':
+            args = [pick(pic, r.randrange(0x10000))]
+            res = e.call(0x76a32, eax=args[0])
+        elif op == 'title':
+            args = [BUF, r.choice(BOOKS) if r.random() < 0.8 else pick(99999, r.randrange(0x10000))]
+            res = e.call(0x75172, eax=BUF, edx=args[1])
+        elif op == 'book':
+            args = [r.randrange(4)]
+            res = e.call(0x74aba, eax=args[0])
+        elif op == 'talk':
+            args = [NPC]
+            res = e.call(0x751db, eax=NPC)
+        elif op == 'person':
+            args = [NPC]
+            res = e.call(0x756c6, eax=NPC)
+        elif op == 'first':
+            args = [NPC + 0x47]
+            res = e.call(0x4cd80, eax=NPC + 0x47)
+        elif op == 'screen':
+            args = [pick(0x758f0, 0x767a6, 0x75b7a), pick(0, 1, 0x17628f)]
+            res = e.call(args[0], eax=args[1])
+        elif op == 'door':
+            args = [PICK]
+            res = e.call(0x7461d, eax=PICK)
+        else:
+            args = [PICK, DOOR]
+            res = e.call(0x74024, eax=PICK, edx=DOOR)
+        res = '%x' % res
+    except (emu.Fault, emu.Hang) as x:
+        if os.environ.get('WHY'):
+            sys.stderr.write('%d %s %s\n' % (n, op, x))
+        res = 'fault'
+    ds = ' '.join('%08x' % fnv(e.read(a, s)) for a, s in BUFS) + ' %s %x' % (
+        pw.digests(), e.u32(emu.RAND_SEED))
+    print('%d %s %x | %s | %s | %s | %s | %s | %s' % (
+        n, op, seed, ' '.join(o.ops), ansline, ' '.join('%x' % v for v in args) or '-',
+        res, ' ; '.join(calls) or '-', ds))

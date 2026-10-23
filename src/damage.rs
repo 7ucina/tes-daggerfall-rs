@@ -154,7 +154,7 @@ impl<H: DamageHooks> crate::qcom::QcomHooks for Quests<'_, H> {
 
 /// 4BBD8(kind, obj, 0): a quest event about `obj` (15h hurt, 2 killed).
 fn event(m: &mut Machine, h: &mut impl DamageHooks, kind: u32, obj: u32) -> Option<()> {
-    crate::quests::trigger(m, &mut Quests(h), kind, obj, 0)
+    crate::quests::trigger(m, &mut Quests(h), kind, obj, 0).map(|_| ())
 }
 
 pub trait DamageHooks {

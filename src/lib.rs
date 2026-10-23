@@ -8,6 +8,7 @@ pub mod area;
 pub mod attack;
 pub mod bank;
 pub mod boot;
+pub mod building;
 pub mod calendar;
 pub mod character;
 pub mod click;
