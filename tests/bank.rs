@@ -36,9 +36,9 @@ impl BankHooks for Script {
         self.calls.push(format!("C {id:x} {v:x}"));
         v
     }
-    fn ship_model(&mut self, _: &mut Machine, model: u32, variant: u32, climate: u32) -> u32 {
+    fn load_model(&mut self, _: &mut Machine, id: u32) -> u32 {
         let v = self.answer();
-        self.calls.push(format!("S {model:x} {variant:x} {climate:x} {v:x}"));
+        self.calls.push(format!("S {id:x} {v:x}"));
         v
     }
 }
@@ -116,6 +116,10 @@ fn matches_original() {
             "buyship" => buy_ship(m, &mut h),
             "back" => back(m),
             "offer" => offer_ships(m, &mut h),
+            "model" => {
+                let (a, b, c) = (m.r32(0x3F_0000), m.r32(0x3F_0004), m.r32(0x3F_0008));
+                ship_model(m, &mut h, a, b, c);
+            }
             o => panic!("{o}"),
         }
         let calls = if h.calls.is_empty() { "-".to_string() } else { h.calls.join(" ; ") };

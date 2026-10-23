@@ -5,7 +5,9 @@ row picks and scrolling 6C722/6C76F/6C796/6C7D2, buy 6C818/6C924, back
 6C9C3, ships on offer 6B987.
 
 Hooks stubbed with scripted answers (recorded): messages 3F09F, notice
-3EC2A, amount 6CA5C, confirm 6C9E2, ship model 8523E. The money routines
+3EC2A, amount 6CA5C, confirm 6C9E2, the 3D object load 85163 (8523E, a
+ship's model, runs for real; op model calls it on the dwords at 3F0000h).
+The money routines
 (can carry 7F57B, wealth 7F558, take gold 7F1E3) and the objects run for
 real, on a pool-backed world (harness/poolworld.py): the player object
 and its containers are pool objects, letters of credit are made by 8DCE3
@@ -30,7 +32,9 @@ REGIONS = [(ACC, 0x40), (PL, 0x100), (TOWN, 0x40)]
 OPS = {'deposit': 0x6bccc, 'withdraw': 0x6bd2d, 'cash': 0x6be24, 'letter': 0x6be5c, 'repay': 0x6bf30,
        'loan': 0x6c008, 'houses': 0x6c0f7, 'sellhouse': 0x6c153, 'ships': 0x6c1c9, 'sellship': 0x6c225,
        'pickhouse': 0x6c722, 'up': 0x6c76f, 'down': 0x6c796, 'pickship': 0x6c7d2, 'buyhouse': 0x6c818,
-       'buyship': 0x6c924, 'back': 0x6c9c3, 'offer': 0x6b987}
+       'buyship': 0x6c924, 'back': 0x6c9c3, 'offer': 0x6b987, 'model': 0x8523e}
+# 8523E's arguments for 'model' (the dwords at ARGS)
+ARGS = 0x3f0000
 
 pw = PoolWorld(sys.argv[1], sys.argv[2])
 e = pw.e
@@ -46,7 +50,7 @@ e.record(0x3f09f, 'M', calls, regs=('eax', 'edx'))
 e.record(0x3ec2a, 'N', calls, regs=('eax', 'edx'))
 e.record(0x6ca5c, 'A', calls, regs=(), ret=answer)
 e.record(0x6c9e2, 'C', calls, regs=('eax',), ret=answer)
-e.record(0x8523e, 'S', calls, regs=('eax', 'edx', 'ebx'), ret=answer)
+e.record(0x85163, 'S', calls, regs=('eax',), ret=answer)
 
 
 def amount():
@@ -125,9 +129,17 @@ for n in range(int(sys.argv[4]) if len(sys.argv) > 4 else 6000):
         # an affordable letter: the pool makes it
         setw('d', ACC, r.choice([100000, 10 ** 7]))
         answers[0] = r.choice([100, 101, 5000, 50000])
+    if op == 'model':
+        setw('b', 0x196280, r.choice([0, 1]))
+        setw('d', ARGS, r.choice([4, 4, 4, 0x19f, 3, 5, r.getrandbits(16)]))
+        setw('d', ARGS + 4, r.choice([0x2e, 0x2f, 0x2d, 0x30, 6, 8, r.getrandbits(16)]))
+        setw('d', ARGS + 8, r.choice([0, 1, 7, r.getrandbits(8)]))
     ans = list(answers)
     calls.clear()
-    e.call(OPS[op])
+    if op == 'model':
+        e.call(OPS[op], eax=e.u32(ARGS), edx=e.u32(ARGS + 4), ebx=e.u32(ARGS + 8))
+    else:
+        e.call(OPS[op])
     ds = ' '.join('%08x' % fnv(e.read(a, s)) for a, s in REGIONS) + ' ' + pw.digests()
     print('%s %d |' % (op, n), ' '.join('%s=%x' % kv for kv in over.items()), ' '.join(over_t), '|',
           ' '.join('%x' % a for a in ans), '|', ' ; '.join(calls) or '-', '|', ds)
