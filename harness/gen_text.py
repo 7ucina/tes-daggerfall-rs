@@ -260,11 +260,15 @@ for n in range(int(sys.argv[3]) if len(sys.argv) > 3 else 3000):
             put(tgt + 0x80, 4, r.randrange(1, 0x400))
             put(tgt + 0x8a, 2, 0xFFFF)
         elif kind == 0x12:
-            put(tgt + 0x8a, 1, r.choice([r.randrange(0x2C), 0x2B, 0x2C, 0x40]))
+            # (2Ch: the first of the people, weighed by sex, not the table)
+            put(tgt + 0x8a, 1, r.choice([r.randrange(0x2C), 0x2B, 0x2C, 0x2C, 0x40]))
             put(tgt + 0x87, 2, r.randrange(4))
         first = 0
+        # (each node its own place: a repeat would link it to itself, and
+        # the walk would go round for ever)
+        homes = r.sample(range(16), 4)
         for j in range(r.choice([1, 2, 3, 4])):
-            ch = BUFS + 0x400 * r.randrange(16) + 0x200 + 0x90 * (j % 2)
+            ch = BUFS + 0x400 * homes[j] + 0x200
             put(ch, 1, r.choice([2, 2, 2, 7]))
             put(ch + 0x37, 4, first)
             put(ch + 0x3f, 4, 0)
@@ -285,11 +289,12 @@ for n in range(int(sys.argv[3]) if len(sys.argv) > 3 else 3000):
         put(0x195aa0, 4, r.choice([0, 0, 0, tgt]))   # the player's own (+CC gold)
         put(tgt + 0xcc, 4, r.randrange(0x10000))
     elif k < 0.8:
-        me = BUFS + 0x400 * r.randrange(16) + 0x200
+        homes = r.sample(range(16), 4)
+        me = BUFS + 0x400 * homes[3] + 0x200
         put(0x195aa0, 4, me)
         first = 0
         for j in range(r.choice([1, 2, 3])):
-            ms = BUFS + 0x400 * r.randrange(16) + 0x300
+            ms = BUFS + 0x400 * homes[j] + 0x300
             put(ms, 1, r.choice([0xA, 0xA, 0xA, 2]))
             put(ms + 0x37, 4, first)
             put(ms + 0x3f, 4, 0)
