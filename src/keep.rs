@@ -409,8 +409,8 @@ pub fn load_automap(m: &mut Machine) -> Option<()> {
 
 /// 88A68: the sky of the area's kind [1A94C8]: its haze byte (+2 of the
 /// 83h-byte record at 1A94D4) held to 50, the record's 81h bytes from
-/// +2 copied to XnGine's C2BB8, [1A94CC] the kind's colour (17CA0A) x 100
-/// + 2, [1A94D0] the record's first word; both one more under a terrain
+/// +2 copied to XnGine's C2BB8, [1A94CC] the kind's colour (17CA0A) times
+/// 100 plus 2, [1A94D0] the record's first word; both one more under a terrain
 /// whose weather (195E2A, low 7 bits) is 5 or, in a month without leaves
 /// (17A288), in terrains 1, 3, 5; else [1A94CC] two more under weather 4.
 pub fn sky(m: &mut Machine) {
@@ -765,7 +765,7 @@ pub fn send_home(m: &mut Machine, o: u32) {
         return;
     }
     let k = m.r8(building_record(m, o) + 0x18);
-    if (k < 0xB || (k > 0xB && (k < 0xE || k > 0xF))) && rand(m) % 100 >= 0x5A {
+    if (k < 0xB || (k > 0xB && !(0xE..=0xF).contains(&k))) && rand(m) % 100 >= 0x5A {
         return;
     }
     m.w8(o + 0x17, 0);
