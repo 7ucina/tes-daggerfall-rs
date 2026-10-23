@@ -696,3 +696,162 @@ The end state is a bit-exact, tested *game-logic core* (rules, world
 state, quests, saves) with hooks where the original draws, plays sound or
 reads input - the part hardest to reproduce faithfully - onto which a new
 renderer/input/audio layer is built.
+
+# Coverage audit 4 (master cedc557)
+
+tools/coverage.py: **1116 of 3056 game functions, 268003 of 673012 bytes
+(40%)**, up from 848 / 184 KB at audit 3 (+268 functions, +84 KB). Audit
+3's whole queue is merged: wiring 1-2, small hooks, conversation,
+inventory actions, rumours, entering/leaving areas, guild services,
+spellbook/spellmaker, creature AI, player attack, new game, main loop,
+plus pool-backed generator worlds and the harness speed-up (all
+generators under 60 s; regen_check 332 s). In flight: the remaining
+expander codes (%hnt, %pqn, %pqp, %kg, 494E1.. - parse.c).
+
+## 1. Remaining per module (bytes left, largest first)
+
+G game state, M mixed (rules inside screens or the 3D world), P
+presentation, E engine, C C runtime. Ranges are re/modules.txt's (by
+assert strings), so a module also takes the unnamed code after it.
+
+| module | fns | bytes ported/total | left | kind | what is left |
+|---|---|---|---|---|---|
+| xxdef.c | 53/458 | 6840/64552 | 56.4 K | C | the C library: x87 float, stdio write side, time/localtime, the checker's reporting (A375B, MEMCHECK.LOG), DOS/BIOS calls |
+| travel.c (+) | 48/211 | 5689/31916 | 25.6 K | P | travel map screen; its rules are in travel.rs |
+| inven.c | 30/101 | 10843/28791 | 17.5 K | M | the inventory window (92ED8, list building, 922F6 open state), drag and drop, 934F6 picture |
+| click.c | 13/71 | 2521/16381 | 13.5 K | M | entering a building's service (751DB: bank, guild, tavern), 744FD/74589, house search 7461D, activate 74024, 74C81/74ECA, 1490D, 612A1 |
+| xerftrc.c | 10/125 | 1790/14743 | 12.6 K | C/P | error/trace reporting, start-up messages |
+| support.c | 14/86 | 1612/14162 | 12.3 K | M | area state kept on leaving 7FA4B, object placing 7D819, message line (P) |
+| text.c | 9/44 | 3525/15422 | 11.6 K | P | windows, message boxes 3F09F/3EDF4/7DE23 |
+| automap.c | 10/62 | 1404/12353 | 10.7 K | P | |
+| colstuff.c | 1/17 | 978/11319 | 10.1 K | E | collision and movement 2257C, 2294E |
+| itemmakr.c | 11/47 | 2165/12038 | 9.6 K | P | screens (rules ported) |
+| intrface.c | 2/39 | 427/9489 | 8.8 K | P | HUD |
+| args.c | 1/12 | 1587/8885 | 7.1 K | P | debug/cheat keys 830C7 |
+| sheet.c, note.c, options.c | 5/109 | 1687/22240 | 20.1 K | P | |
+| init.c | 8/29 | 2543/9080 | 6.4 K | M | data loading 4ED36 (XnGine), shutdown 4F5F3 |
+| generate.c, custom.c | 38/93 | 8428/19936 | 11.2 K | P | class screens (rules ported) |
+| objlib.c | 0/24 | 0/6279 | 6.1 K | M | objects by building kind 84A7C, 85407, 86149 |
+| equip.c | 22/46 | 10355/16037 | 5.5 K | M | 5EE0C, item pictures |
+| maplogic.c | 20/39 | 6371/11992 | 5.5 K | M | dungeon load 86794, front door 87281, 86B0B, 88732, 88A68 |
+| parse.c | 189/257 | 12736/18238 | 5.4 K | G | expander codes (round in flight) |
+| kludge.c | 2/28 | 242/5692 | 5.3 K | - | debug kits; 4504D has no caller |
+| runspell.c | 14/28 | 4155/9405 | 5.1 K | M | creature cast 5BCDE, missiles 5C1CA, area 5C6A2, 5C897 |
+| talk.c | 65/97 | 22464/27230 | 4.7 K | M | topic page redraw 15176 (P), 16AA3, 17DE3 |
+| qmisc.c | 14/25 | 1833/5708 | 3.8 K | G | 310E1 (quest object make), 3053E, 30A6E, 31658, 319B6 |
+| bank.c | 19/30 | 2392/6109 | 3.6 K | M | amount input 6CA5C, confirm 6C9E2 (P), 8523E |
+| mplace.c | 1/11 | 217/3902 | 3.6 K | E | placing things in blocks 25BDD |
+| qcom.c | 12/20 | 9882/13234 | 3.3 K | G | 2B5EF, 2C5ED |
+| tavern.c | 3/24 | 321/3576 | 3.2 K | G | rooms and drinks 1F525/1F5FD |
+| potions, damage, maploads, loadsave, quests, rest, links, disease | | | 2.5-2.9 K each | M | mostly screens; state: maploads 1E928/1EC32 (BLOCKS.BSA, E), quests 4C075 offer, damage 2F490 effect object, rest 7193D loop |
+| guilds, spells, weapons, career, object, qinit, jmem, main, people, monster, trade, spfx | | | 1-2.2 K each | M | small leftovers listed in each round's status above |
+| sound, profile, fs2df, pflc, icons, intro, objcode, char, keys, question, engsupp, logbook, book, sosez, inpstr, color, camera, int, sky | | | ~57 K | P | |
+
+Of the 405 KB left: **~140 KB in G/M modules**, ~150 KB P, ~70 KB C
+runtime (xxdef + xerftrc), ~14 KB engine (colstuff, mplace), plus
+XnGine's 81 KB.
+
+## 2. Hooks still standing
+
+125 unported routines are named in hook traits (a script over `pub
+trait` bodies; addresses in trait docs count). Most named:
+
+| routine | traits | what | kind |
+|---|---|---|---|
+| 3F09F | 15 | message box by text id | P |
+| 69938 | 11 | sound | P |
+| 7CA1F, 12B136, 12DB50, 7CB4F, 7D3CA, 7D62B, 59973, 37856 | 2-4 | drawing, pictures, pick lists, question box, name entry | P |
+| 3EDF4, 7DE23 | 4 | quest message window | P |
+| 728D2 | 4 | weapon pictures | P |
+| C808D, 23C72, 9A915, C2D81, C2FF5, CE70D | 1-3 | heading, line of sight, block lookup (XnGine) | E |
+| 41347, 2F490, 77960 | 2-3 | creature/effect objects placed in 3D | M |
+| 287BD, 64589, 87281, 13F4B | 2 | map marker, door/activate parts | M |
+| 342E3, 20057 | 2 | building keeper, terrain | G (small) |
+| 751DB, 744FD, 74589, 922F6, 1490D, 612A1 | 1 | click.c's building flows | M |
+| 6CA5C, 6C9E2, 8523E | 1 | bank input/confirm | P |
+
+## 3. Wireable now: ported routines still named in a hook trait
+
+78 routines are ported yet still named in some trait. Some are trait
+docs naming the port a method forwards to, so each needs a look; the
+real candidates, by module:
+
+- **40C87 guards**: click, rest, enter, talk, attack (needs the creature
+  hook set on those traits, or the `ByCall` adapter frame.rs uses).
+- **876AD enter**: crime, disease, save; **86397/1E34D** disease;
+  **87F76/1E3D3/86397/78566** qinit (gen_qinit steers places through
+  these: move it to the real area code with scripted MAPS.BSA picks).
+- **4AB2F time passing**: talk, travel (too slow before the native stub
+  hook; retry now), disease.
+- **Magic items 60430/6077F/5F75B**: itemgen (needs a generator making
+  those groups).
+- **8DA91** crime; **1374D/7425E/8B48B** click (steal, switch);
+  **5ABE6** click, spellbook; **4BC43/417C8** spellbook.
+- **733AD/73DF9/5B107/2E914** ai; **2D62F/63512** frame (frame.rs routes
+  some through `ByCall`; the trait entries are what is left).
+- **63495, 96F95, 8A4E4, 5AFD5** in the damage/inventory break paths.
+- **1CF3E/1D113/1D176/1D8AD** in rest's and crime's time passing (they
+  run without the game files; `TimeHooks::real_rumours`).
+
+## 4. Ranked queue
+
+1. **Text codes (M, in flight)**: the remaining expander codes, so the
+   tests stop skipping "U" cases (section 5).
+2. **Wiring 3 (M)**: section 3, by value: guards in click/rest/enter/
+   talk/attack, enter's 876AD in crime/disease/save, qinit on the real
+   area code, time passing in talk/travel, click's steal/switch paths.
+3. **C runtime: stdio's write side, time, the checker's report (M)**:
+   fopen for writing A3093, fputs B6E16, fprintf B702B, fflush B700B,
+   time B6E97, localtime B6FF9, and A375B/AB521/AAEAD (MEMCHECK.LOG). A
+   null buffer to sprintf (archive's not-found message with [195C44]
+   unset) logs and carries on in the original; the port gives None
+   (printf.rs). Prerequisite for any faithful C-runtime error path.
+4. **click.c's building flows (M/L)**: 751DB (bank, guild 6DC35, tavern
+   by building kind), 744FD/74589, 74C81/74ECA, 7461D house search,
+   74024 activate; puts guildsvc/bank/tavern behind one entry.
+5. **Tavern and people (S)**: tavern.c 1F525/1F5FD (rooms, drinks,
+   prices), people.c 41455.., trade.c's remaining text.
+6. **Quest leftovers (S/M)**: qmisc 310E1/3053E/30A6E/31658/319B6, qcom
+   2B5EF/2C5ED, quests 4C075 (the offer), 4CFA7.
+7. **Objects by building and area state (M)**: objlib 84A7C/85407/86149,
+   support 7FA4B (area state kept on leaving), maplogic 86794 (the dungeon
+   load's state part), 87281, 86B0B, 88732, 88A68.
+8. **Spells in the world (M)**: runspell 5BCDE (creature cast), the state
+   parts of 5C1CA/5C6A2/5C897 (missile flight stays a hook), damage 2F490.
+9. **Inventory window state (M)**: 922F6 open state, 92ED8 list
+   building, drag/drop rules, 5EE0C.
+10. **Rest loop and smaller M leftovers (S/M)**: rest 7193D, bank 8523E,
+    talk 16AA3/17DE3, potions/loadsave/links remainders.
+
+## 5. Tests that skip cases without comparing state
+
+| test | skipped | why |
+|---|---|---|
+| talk | 98 of 3400 lines (U) | the case reaches an unported expander code; `unported += 1; continue` - nothing compared. Hid two converse mutants (15C18's 0Eh test, 1625D's 1F8Ch) |
+| textrsc | 44 of 1000 (U); 30 hang | U as talk; a hang (a scan going round forever) compares the result only |
+| story | 16 of 800 (U); 91 item-maker lines | U as talk; the item maker's 5DE74 box is not modelled, so those lines are not digested |
+| rumour | 1 of 2000 (U) | as talk |
+| qinit | 57 hang | a place fitting no location: the original draws forever; skipped |
+| time | `unported` lines (none now) | a rumour text meeting a missing code |
+| all tests | fault lines | by convention a fault compares the result only (the original stops mid-routine). Lines containing "fault", an upper bound: text 580, frame 377, time 234, career 217, qinit 125, moon 100, spellbook 83, creature 79, config 74, custom 68, effect 63, shelf 57, monster 55, textnames 52, story 51, rest 49 |
+
+The U skips are the ones that hide behaviour: the case runs real code
+before it reaches the missing code, and none of that is compared. Once
+the text-codes round lands, a U line should be a test failure, not a
+skip.
+
+## 6. End state
+
+Audit 3 put the portable game-state remainder at 130-150 KB of 234 KB,
+i.e. a port of roughly 315-335 KB. Since then **84 KB** has been ported
+(268 KB now), so about **55-65% of that estimate is done**. Of the ~140
+KB still in G/M modules, an estimated **50-70 KB** is rules this method
+can reach (the queue above); the rest is screens and the 3D world
+interleaved with them. Kludge.c (5 KB) is dead code. The C runtime's ~70
+KB matters only where game state passes through it (round 3).
+
+The end state is unchanged: a bit-exact game-logic core with hooks where
+the original draws, plays sound, reads input or moves things in 3D. The
+main loop (frame.rs) now runs whole frames of that core against the
+original; a playable port still needs a renderer, input, audio and the
+collision/movement engine on top.
