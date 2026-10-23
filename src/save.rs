@@ -1050,7 +1050,7 @@ pub fn load_game<H: TreeLoadHooks + QcomHooks>(m: &mut Machine, h: &mut H, slot:
     crate::quest::swizzle_all(m, &mut boxed, m.r32(QUESTS), false)?;
     crate::quests::relink(m, h)?;
     if m.r8(OUTDOORS) == 3 {
-        h.call(m, 0x2_8F56, &[]);
+        crate::keep::mark_seen(m)?;
     }
     if m.r8(OUTDOORS) == 2 {
         let rec = crate::qinit::building_record(m, m.r32(AREA_OBJECT));

@@ -42,17 +42,21 @@ impl RegionHooks for Rec {
 }
 
 impl EnterHooks for Rec {
-    fn call(&mut self, _: &mut Machine, addr: u32, args: &[u32]) -> u32 {
+    fn call(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32 {
+        if addr == 0x8_6794 {
+            // the dungeon load leaves the player in a dungeon
+            m.w8(0x17_89FA, 3);
+        }
         let (tag, ret) = match addr {
-            0x7_FA4B => ("FA", None),
             0xC_2FF5 => ("CAM", None),
             0x6_9D36 => ("SND", None),
-            0x8_7281 => ("DOOR", None),
             0x8_6794 => ("DUN", None),
-            0x2_8C72 => ("C72", None),
             0x8_8732 => ("732", None),
-            0x8_8A68 => ("A68", None),
             0x8_6B0B => ("BLK", None),
+            0x7_6CF7 => ("CF7", None),
+            0x6_0430 => ("MAG", None),
+            0x6_077F => ("ART", None),
+            0x5_F75B => ("BOOK", None),
             0x7_CBA1 => ("MSG", None),
             0x3_F09F => ("BOX", None),
             0x6_9938 => ("S", None),
@@ -192,12 +196,13 @@ fn matches_original() {
         assert_eq!(res, p[4], "{line:.300}");
         let m = &pw.m;
         let d = format!(
-            "{} {:08x} {:08x} {:08x} {:x}",
+            "{} {:08x} {:08x} {:08x} {:x} {:08x}",
             pw.digests(),
             common::fnv(&m.mem[SCRATCH as usize..SCRATCH as usize + 0x6000]),
             common::fnv(&m.mem[0..0x100]),
             common::fnv(&m.mem[0xC_23C4..0xC_23D0]),
-            m.r32(0x12_DE00)
+            m.r32(0x12_DE00),
+            common::fnv(&m.mem[0x3C_8000..0x3C_8000 + 50000])
         );
         assert_eq!(d, p[5], "{line:.300}");
         n += 1;

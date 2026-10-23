@@ -35,14 +35,14 @@ impl RegionHooks for Rec {
 impl EnterHooks for Rec {
     fn call(&mut self, _: &mut Machine, addr: u32, args: &[u32]) -> u32 {
         let (tag, ret) = match addr {
-            0x7_FA4B => ("FA", None),
             0xC_2FF5 => ("CAM", None),
             0x6_9D36 => ("SND", None),
-            0x8_7281 => ("DOOR", None),
             0x8_6794 => ("DUN", None),
-            0x2_8C72 => ("C72", None),
             0x8_8732 => ("732", None),
-            0x8_8A68 => ("A68", None),
+            0x7_6CF7 => ("CF7", None),
+            0x6_0430 => ("MAG", None),
+            0x6_077F => ("ART", None),
+            0x5_F75B => ("BOOK", None),
             0x8_6B0B => ("BLK", None),
             0x7_CBA1 => ("MSG", None),
             0x3_F09F => ("BOX", None),
@@ -141,15 +141,21 @@ fn matches_original() {
         let rets: Vec<u32> = w[w.len() - 4..].iter().map(|x| hex(x)).collect();
         let mut h = Rec { calls: Vec::new(), rets: [rets[0], rets[1], rets[2], rets[3]] };
         let m = &mut pw.m;
-        let got = match w[0] {
-            "leave" => leave(m, &mut h, a[0]).map(|_| None),
-            "region" => leave_region(m, &mut h).map(|_| None),
-            "repos" => reposition(m, &mut h).map(|_| None),
-            "relocate" => relocate(m, &mut h, a[0], a[1], a[2], a[3]).map(|_| None),
-            "enter" => may_enter(m, &mut h, a[0]).map(Some),
-            "pick" => pick_lock(m, &mut h, a[0], a[1] as i32, a[2]).map(Some),
-            o => panic!("{o}"),
-        };
+        let got = m
+            .guard(|m| match w[0] {
+                "leave" => leave(m, &mut h, a[0]).map(|_| None),
+                "region" => leave_region(m, &mut h).map(|_| None),
+                "repos" => reposition(m, &mut h).map(|_| None),
+                "relocate" => relocate(m, &mut h, a[0], a[1], a[2], a[3]).map(|_| None),
+                "enter" => may_enter(m, &mut h, a[0]).map(Some),
+                "pick" => pick_lock(m, &mut h, a[0], a[1] as i32, a[2]).map(Some),
+                o => panic!("{o}"),
+            })
+            .flatten();
+        let exited = pw.m.exit_code == Some(10);
+        if exited {
+            h.calls.push("X".to_string());
+        }
         *ops.entry(format!("{} {}", w[0], p[4])).or_insert(0) += 1;
         let calls = if h.calls.is_empty() { "-".to_string() } else { h.calls.join(" ; ") };
         if p[4] == "fault" {
@@ -161,6 +167,7 @@ fn matches_original() {
         let res = match got {
             Some(Some(v)) => format!("{v:x}"),
             Some(None) => "-".to_string(),
+            None if exited => "exit".to_string(),
             None => "fault".to_string(),
         };
         assert_eq!(res, p[4], "{line:.300}");
