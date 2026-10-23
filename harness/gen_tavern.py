@@ -93,6 +93,11 @@ class Over:
         self.ops.append('%x:c:%x' % (parent, size))
         return pw.child(parent, size)
 
+    def f(self, at, size, seed):
+        """fill(seed, size) written at `at`."""
+        e.write(at, fill(seed, size))
+        self.ops.append('%x:f:%x:%x' % (at, size, seed))
+
     def a(self, at, size):
         """A00AF(size, tavern.c, 1): a heap block, its address at `at`."""
         p = e.call(0xa00af, eax=size, edx=TAVERN_C, ebx=1)
@@ -110,6 +115,9 @@ def marker_word(kind):
     return 0xC7 << 7 | ((kind + 2) & 0x1F) | pick(0, 0x20, 0x40)
 
 
+far = [0]
+
+
 def markers(o, aim):
     """The area's objects at MK: flats (22h), blocks with lists (2Bh, at
     LST), a dungeon block (38h) and others, linked as siblings; their
@@ -125,7 +133,7 @@ def markers(o, aim):
         o.w(a + 0x3F, 4, 0)
         o.w(a + 0x15, 2, pick(0, 0, 1))
         o.w(a + 0x1F, 4, r.getrandbits(32))
-        o.w(a + 7, 4, wx + r.randrange(0, 0x7C00))
+        o.w(a + 7, 4, wx + r.randrange(0, 0x7C00) if r.random() < (0.95 - far[0]) else r.getrandbits(32))
         o.w(a + 0xF, 4, wz + r.randrange(0, 0x7C00))
         o.w(a + 0xB, 4, r.getrandbits(32))
         if kind == 0x22:
@@ -137,7 +145,7 @@ def markers(o, aim):
             o.w(a + 0x50, 4, lst)
             for j in range(cnt):
                 ent = lst + 0x11 * j
-                o.w(ent, 4, wx + r.randrange(0, 0x7C00))
+                o.w(ent, 4, wx + r.randrange(0, 0x7C00) if r.random() < (0.95 - far[0]) else r.getrandbits(32))
                 o.w(ent + 4, 4, r.getrandbits(32))
                 o.w(ent + 8, 4, wz + r.randrange(0, 0x7C00))
                 o.w(ent + 0xC, 2, marker_word(pick(2, 2, 0)) if r.random() < 0.8 else r.randrange(0x10000))
@@ -151,7 +159,7 @@ def markers(o, aim):
                 ent = base + 0x11 * j
                 if ent + 0x11 > a + 0x200:
                     break
-                o.w(ent, 4, wx + r.randrange(0, 0x7C00))
+                o.w(ent, 4, wx + r.randrange(0, 0x7C00) if r.random() < (0.95 - far[0]) else r.getrandbits(32))
                 o.w(ent + 4, 4, r.getrandbits(32))
                 o.w(ent + 8, 4, wz + r.randrange(0, 0x7C00))
                 o.w(ent + 0xC, 2, marker_word(pick(2, 2, 3)) if r.random() < 0.8 else r.randrange(0x10000))
@@ -167,6 +175,8 @@ for n in range(count):
     op = r.choice(OPS)
     k = n // len(OPS)
     aim = r.random() < 0.6
+    # the eve of Heart's Day, one night, no knight: a stay ending on the day
+    eve = aim and op in ('rent', 'frame') and r.random() < 0.2
     pl = player + 0x47
     clock = pick(r.getrandbits(32), r.randrange(0, 518400 * 3), 45 * 1440 + r.randrange(-2880, 2880),
                  r.randrange(0, 518400))
@@ -194,7 +204,7 @@ for n in range(count):
         o.w(f + 0x50, 4, FAC + 0x5C * (i + 1) if i + 1 < 6 else 0)
         o.w(f + 0x54, 4, 0)
         o.w(f + 0x58, 4, 0)
-    for _ in range(pick(0, 0, 1, 2)):
+    for _ in range(0 if eve else pick(0, 0, 1, 2)):
         c = o.c(player, 0x60)
         o.w(c, 1, 0xA)
         o.w(c + 0x47, 1, pick(0, 2, 3, 4, 9))
@@ -219,17 +229,25 @@ for n in range(count):
     o.w(WORLD + 0xF, 4, pick(0, 0x10000, r.getrandbits(20)))
     o.w(0x195ce0, 4, pick(0, 0x400, 0x3FF, r.randrange(0x8000)))
     o.w(0x195ce4, 4, pick(0, 0x400, 0x3FF, r.randrange(0x8000)))
+    # every marker off the grid (the grid read in 9A0A0 then faults)
+    far[0] = 0.95 if op == 'nth' and r.random() < 0.25 else 0
     markers(o, aim)
+    # the grid (zero in the booted session) and the scratch flat filled
+    if r.random() < 0.7:
+        o.f(0x1940e4, 0x1000, n * 16 + 9)
+    if r.random() < 0.7:
+        o.f(0x195f6a, 0x47, n * 16 + 10)
     # the screen's state
     o.w(0x19626f, 1, pick(0, 0x14, 0x14, 8))
-    o.w(0x196274, 1, pick(0x14, 0x14, 0x14, 8, 0, 0x13))
+    o.w(0x196274, 1, pick(0x14, 0x14, 0x14, 8, 0, 0x13, 0x15, 0x20))
     o.w(0x190d23, 1, pick(0, 0, 1, 2, 3, 0xFF))
     o.w(0x1940d4, 1, pick(0, 0, 4, 1, 5, r.randrange(256)))
     o.w(0x12ac00, 1, pick(0, 1, 1))
     o.w(0x196279, 1, pick(0, 0, 1))
     o.w(0x142309, 1, pick(0, 0, 0, 0, 1))
     o.w(0x142324, 1, pick(0, 0, 0, 1))
-    o.w(0x195b8c, 4, pick(0, 1, 2, 3, 7, 30, 350, 351, 0x10001, r.getrandbits(32)))
+    o.w(0x195b8c, 4, pick(0, 1, 2, 3, 7, 30, 350, 351, 0x10001, 0xFFFF8000, 0xFFFFFFFF, 0xFFFF0003,
+                          r.getrandbits(32)))
     o.w(0x195d30, 4, pick(0, 7, 13, 100, r.getrandbits(32)))
     o.w(0x196271, 1, pick(0, 1, 2))
     pic = pick(0, 0x97979797, 1, 1, 1)
@@ -252,7 +270,7 @@ for n in range(count):
         mx_, my_ = pick((x0 + 1, y0 + 1), (x1 - 1, y1 - 1), (x0, y0 + 1), (x1, y1 - 1), (x0 + 1, y0),
                         (x1 - 1, y1), ((x0 + x1) // 2, (y0 + y1) // 2))
         o.w(0x12ac00, 1, 1)
-        o.w(0x196279, 1, 0)
+        o.w(0x196279, 1, pick(0, 0, 0, 1))
         o.w(0x142309, 1, 0)
         o.w(0x142324, 1, 0)
         o.w(0x1940d4, 1, pick(0, 0, 0, 4, 5))
@@ -270,6 +288,9 @@ for n in range(count):
         if r.random() < 0.25:  # a night on Heart's Day itself: nothing to pay
             o.w(0x195b8c, 4, 1)
             o.w(0x195bf4, 4, 45 * 1440 + r.randrange(1440) + 518400 * r.randrange(3))
+        if eve:
+            o.w(0x195b8c, 4, 1)
+            o.w(0x195bf4, 4, 44 * 1440 + r.randrange(1440) + 518400 * r.randrange(3))
         o.w(REC + 2, 4, e.u32(0x195bf4) + pick(0, 1, 0x5A0, 0x5A0 * 5 + 1))
         o.w(REC + 0xF, 1, pick(2, 0, 3))
     if aim and op == 'pay':
@@ -280,7 +301,7 @@ for n in range(count):
     queues.clear()
     queues[0x42f0f] = [pick(0, 0, 1) for _ in range(2)] + [0]
     queues[0x6cb53] = [r.getrandbits(24)]
-    queues[0x7d5d9] = [pick(0, 1, 2, 3, 4, 5, 0xFFFFFFFF, 0xFFFFFFFE, r.randrange(30))]
+    queues[0x7d5d9] = [pick(0, 1, 2, 3, 4, 5, 0xFFFFFFFF, 0xFFFFFFFE, 73, 74, 81, 85, r.randrange(30))]
     ansline = '%x ' % state['yes'] + ' '.join('%x=%s' % (a, ','.join('%x' % v for v in queues[a]))
                                              for a in ANSWERED)
     seed = r.getrandbits(32)
@@ -294,7 +315,8 @@ for n in range(count):
     if op == 'open':
         args = [pick(0, 1, 0x10000, 0x10001)]
     elif op == 'buy':
-        args = [pick(0, 1, 2, 3, 4, 5, r.randrange(40))]
+        # past the table (unchecked) the bytes run up to 108
+        args = [pick(0, 1, 2, 3, 4, 5, 73, 74, 81, 85, r.randrange(40))]
     elif op in ('extend', 'book'):
         args = [pick(0x5A0, 0, 0x5A0 * 7, r.getrandbits(32))]
     elif op == 'first':

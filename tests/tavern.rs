@@ -53,6 +53,10 @@ fn over(pw: &mut PoolWorld, ops: &str) {
             "c" => {
                 pw.child(a, hex(f[2]));
             }
+            "f" => {
+                let n = hex(f[2]) as usize;
+                pw.m.mem[a as usize..a as usize + n].copy_from_slice(&common::fill(hex(f[3]) as u64, n));
+            }
             "a" => {
                 let p = daggerfall::heap::alloc(&mut pw.m, hex(f[2]), 0x17_0569, 1);
                 pw.m.w32(a, p);
