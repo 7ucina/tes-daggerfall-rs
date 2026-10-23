@@ -280,6 +280,14 @@ def case(n):
         args = [o] if op != 'info' else [o, b]
     elif op == 'gold':
         args = [r.choice([0, 1, 99, 100, 5000, 10 ** 6, r.getrandbits(32)] + [r.randrange(300000)] * 6)]
+        if r.random() < 0.5:
+            # just under or at the limit: no coins carried, strength s
+            # (limit s + s/2, nothing equipped), gold/100 near four times it
+            st = r.randrange(1, 100)
+            lim = 4 * (st + (st >> 1))
+            w(writes, pb + 0x20, 2, st)
+            w(writes, pb + 0x85, 4, 0)
+            args = [lim * 100 - r.randrange(lim + 2) + r.randrange(2) * 99]
     else:
         g = r.choice(GROUPS + [4, 5, 7, 1, 1])
         k = r.randrange(counts[g]) if g in counts else r.randrange(8)
