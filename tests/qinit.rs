@@ -39,12 +39,17 @@ struct Rec {
 }
 
 impl QcomHooks for Rec {
-    fn call(&mut self, _: &mut Machine, addr: u32, args: &[u32]) -> u32 {
+    fn call(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32 {
         let a: Vec<String> = args.iter().map(|v| format!("{v:x}")).collect();
         let (tag, ret) = match addr {
             0x2_C589 => ("K", None),
             0x4_C075 => ("Y", Some(self.answer)),
-            0x1_D766 => ("L", None),
+            0x4_A748 => {
+                // the quest message (gen_qinit's stub writes the same text)
+                let t = format!("Q{:x} news\0", args[1] & 0xFFFF);
+                m.mem[0x19_0FE4..0x19_0FE4 + t.len()].copy_from_slice(t.as_bytes());
+                ("L", None)
+            }
             0x3_F09F => ("S", None),
             0x3_10E1 => ("J", None),
             0x4_5E45 => ("V", Some(0)),
