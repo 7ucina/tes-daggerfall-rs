@@ -34,6 +34,10 @@ impl BuildingHooks for Rec {
             s.push_str(&format!(" {a:x}"));
         }
         self.calls.push(s);
+        if matches!(addr, 0x8_6794 | 0x8_6D37 | 0x8_7281) {
+            let w = m.r32(0x19_6A88);
+            m.w32(0x19_6A88, w.wrapping_add(1));
+        }
         if addr == 0x12_B136 {
             m.w8(0x12_AC00, 0);
         }

@@ -63,6 +63,8 @@ def stub(addr, n):
         calls.append(' '.join(['%x' % addr] + ['%x' % m.reg(x) for x in REGS[:n]]))
         if addr == 0x12b136:  # the wait: the flag clears
             m.w8(0x12ac00, 0)
+        if addr in (0x86794, 0x86d37, 0x87281):  # a new area: the world's count moves
+            m.w32(0x196a88, m.u32(0x196a88) + 1)
         if addr == 0x3f09f and m.reg('edx') == 5:  # the question's box answers
             m.w8(0x196271, state['yes'])
         q = queues.get(addr)
@@ -142,8 +144,8 @@ for n in range(count):
     o.w(CAM + 0x80, 1, pick(1, 1, 0x2B, 0))
     o.w(CAM + 0x80 + 0x43, 4, 0)
     o.w(0x195ac4, 4, e.u32(0x195ac4))
-    # building records: the world block's list (+2Bh) at RECS, 1Ah each
-    wb = e.u32(0x195ac4)
+    # building records: the world block's ([195BDC]) list (+2Bh) at RECS,
+    # 1Ah each
     for i in range(6):
         rc = RECS + 0x1A * i
         o.w(rc + 0x18, 1, pick(*range(16), r.randrange(256)))
@@ -173,8 +175,11 @@ for n in range(count):
     # the visit's list
     nv = pick(0, 0, 1, 3)
     o.w(0x1a4c8c, 4, nv)
-    for i in range(nv):
+    for i in range(max(nv, 1)):  # (an empty list's first slot too)
         o.w(0x1a4b80 + 4 * i, 4, pick(pic, r.randrange(0x10000)))
+    for i in range(4):  # the book list's ids (74ABA)
+        o.w(0x190444 + 2 * i, 2, pick(r.randrange(0x8000), 0x8000 + r.randrange(0x8000)))
+    o.w(0x1961f5, 1, pick(0, 0, 1))
     o.w(0x195c44, 4, BUF)
     # the data roots (books, quest files): the CD's and the hard disk's
     o.s(0x191834, b'd:\\dagger\\arena2\\\0' if r.random() < 0.9 else b'd:\\nowhere\\\0')
@@ -185,13 +190,14 @@ for n in range(count):
     o.w(0x19672c, 4, FAC)
     for i in range(12):
         f = FAC + 0x5C * i
-        o.w(f, 1, pick(7, 7, 8, 0, 1, r.randrange(16)))
+        o.w(f, 1, pick(7, 7, 8, 0, 1, 0xE, 0xF, r.randrange(16)))
         o.w(f + 1, 1, pick(0xFF, 0, 1, 5, r.randrange(62)))
         o.w(f + 0x21, 2, pick(0x2A, 0x6C, 0x354, 0x1FE, 0x29, i + 0x100, r.randrange(0x400)))
         o.w(f + 0x50, 4, FAC + 0x5C * (i + 1) if i % 4 != 3 and i + 1 < 12 else 0)
         o.w(f + 0x54, 4, FAC + 0x5C * (i + 1) if i % 4 == 3 and i + 1 < 12 else 0)
         o.w(f + 0x58, 4, pick(0, 0, FAC + 0x5C * r.randrange(12)))
     o.w(0x196268, 1, pick(0, 1, 5, r.randrange(62)))
+    o.w(FAC + 0x5C * r.randrange(12) + 1, 1, e.u8(0x196268))  # a faction of the region
     # the [195A00] list (7667A)
     o.w(0x195a00, 4, LIST)
     nl = pick(0, 1, 3)
@@ -215,7 +221,8 @@ for n in range(count):
     o.w(BLD + 0x15, 2, pick(1, 1, 0))
     o.w(BLD + 0x1B, 2, pick(0, 1, 2, 3, 4, 5, 0xFFFF))
     o.w(BLD + 0x43, 4, 0)
-    o.w(wb + 0x2B, 4, RECS)
+    o.w(0x195bdc, 4, WB)
+    o.w(WB + 0x2B, 4, RECS)
     o.w(0x1997ae, 1, pick(0, 0, 1))
     o.w(0x196274, 1, pick(0, 0x1A, 0x1B, 0x1C, r.randrange(256)))
     o.w(0x12ac00, 1, pick(0, 0, 1))
@@ -235,6 +242,58 @@ for n in range(count):
     o.w(0x196a88, 4, r.getrandbits(32))
     for k in range(0x15):
         o.w(0x187644 + 2 * k, 2, e.u16(0x187644 + 2 * k))
+    k = n // len(OPS)
+    if op == 'talk' and r.random() < 0.6:
+        # aim at the building kinds' arms: no quest, in a building with a
+        # record of each kind, a faction of the person's word that is not
+        # a daedra's, serving or not; every third a guild hall's faction
+        o.w(NPC + 0x26, 1, 1)
+        o.w(NPC + 0x43, 4, BLD)
+        o.w(BLD + 0x15, 2, 1)
+        i = k % 6
+        o.w(BLD + 0x1B, 2, i)
+        o.w(RECS + 0x1A * i + 0x18, 1, k % 17)
+        f = FAC + 0x5C * (k % 12)
+        o.w(f, 1, pick(0, 1, 7))
+        o.w(f + 0x58, 4, pick(0, 0, FAC + 0x5C * ((k + 5) % 12)))
+        o.w(f + 0x21, 2, pick(0x2A, 0x6C, 0x29, 0x100 + k % 12, 0x100 + k % 12))
+        o.w(NPC + 0x47, 2, e.u16(f + 0x21) | pick(0, 8) if e.u16(f + 0x21) >= 0x100 else e.u16(f + 0x21))
+        o.w(NPC + 0x49, 1, pick(0, 8, 0x88))
+        o.w(0x196274, 1, 0)
+    if op == 'talk' and r.random() < 0.1:  # an unknown faction word: low memory's byte read
+        o.w(NPC + 0x26, 1, 1)
+        o.w(NPC + 0x47, 2, pick(0xFFFF, 0))
+        o.w(0, 1, pick(8, 0))
+    if op in ('door', 'activate') and r.random() < 0.6:
+        # aim at the doors: a building's or a dungeon's, each picture
+        # archive and record, on foot in a town
+        o.w(DOOR, 1, pick(6, 0x2B, 0x38))
+        o.w(DOOR + 0x43, 4, pick(BLD, BLD, 0))
+        o.w(BLD + 0x15, 2, 1)
+        i = k % 6
+        o.w(BLD + 0x1B, 2, i)
+        arch = (0x38, 0x47, 0x48, 0x4A, 0x51, 0x5F, 0x14B, 0x4A + 100, 0x4B)[k % 9]
+        o.w(DOOR + 2, 2, arch << 7 | pick(3, 3, 0, 1, 4, 5))
+        o.w(pl + 0x40, 2, pick(0, 0, 0x200))
+        o.w(CAM + 0x80, 1, pick(1, 1, 0))
+        o.w(0x120290, 4, pick(0, 0x80))
+        o.w(0x195b40, 4, 0)
+        o.w(0x1959e8, 4, pick(1, 1, 0))
+        if r.random() < 0.3:  # a closed house picked open (135E6 at 13h)
+            o.w(DOOR + 2, 2, 0x48 << 7 | 3)
+            o.w(DOOR + 0x43, 4, BLD)
+            o.w(pl + 0x89, 1, 0)
+            o.w(pl + 0xEB, 2, pick(90, 95, 100, 0x5F + 0x13 * 5, r.randrange(200)))
+            o.w(RECS + 0x1A * i + 8, 1, 0)
+            o.w(RECS + 0x1A * i + 0x12, 2, 0x100)
+            o.w(RECS + 0x1A * i + 0x18, 1, pick(0x10, 0x10, 5))
+        if r.random() < 0.2:  # a house's door whose kind is 187644's table's last
+            o.w(DOOR + 2, 2, 0x4A << 7 | 3)
+            o.w(DOOR + 0x43, 4, BLD)
+            o.w(pl + 0x40, 2, 0)
+            o.w(CAM + 0x43, 4, CAM + 0x80)
+            o.w(CAM + 0x80, 1, 1)
+            o.w(RECS + 0x1A * i + 0x12, 2, e.u16(0x187644 + 2 * pick(0x14, 0x14, 9, 0x15)))
     state['yes'] = pick(1, 0, 2)
     queues.clear()
     for a in ANSWERED:
