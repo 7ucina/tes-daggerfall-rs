@@ -49,15 +49,30 @@ enum Body {
     Mem(u32),
 }
 
+/// Where the engine's characters go: a buffer (A9529, AC38B) or a stream
+/// (A367E: fputc AD34B).
+#[derive(Clone, Copy)]
+pub(crate) enum Sink {
+    Buf(u32),
+    Stream(u32),
+}
+
 struct Out {
-    at: u32,
+    sink: Sink,
     count: u32,
 }
 
 impl Out {
     fn emit(&mut self, m: &mut Machine, c: u8) {
-        m.w8(self.at, c);
-        self.at += 1;
+        match &mut self.sink {
+            Sink::Buf(at) => {
+                m.w8(*at, c);
+                *at += 1;
+            }
+            Sink::Stream(fp) => {
+                crate::stdio::fputc(m, c as u32, *fp);
+            }
+        }
         self.count += 1;
     }
 }
@@ -405,7 +420,15 @@ fn parse(m: &Machine, mut p: u32, args: &mut Args, sp: &mut Spec) -> u32 {
 
 /// A953C vsprintf into `buf`; returns the length (the NUL not counted).
 pub fn vsprintf(m: &mut Machine, buf: u32, fmt: u32, va: u32) -> Option<u32> {
-    let mut out = Out { at: buf, count: 0 };
+    let n = prtf(m, Sink::Buf(buf), fmt, va)?;
+    m.w8(buf.wrapping_add(n), 0);
+    Some(n)
+}
+
+/// AD466 __prtf: format `fmt` with the arguments at `va` into `sink`; the
+/// characters given out.
+pub(crate) fn prtf(m: &mut Machine, sink: Sink, fmt: u32, va: u32) -> Option<u32> {
+    let mut out = Out { sink, count: 0 };
     let mut args = Args(va);
     let mut p = fmt;
     let mut sp = Spec { width: 0, prec: 0, zeros: 0, flags: 0, conv: 0, pad: b' ', prefix: [0; 3] };
@@ -471,29 +494,23 @@ pub fn vsprintf(m: &mut Machine, buf: u32, fmt: u32, va: u32) -> Option<u32> {
             }
         }
     }
-    m.w8(buf + out.count, 0);
     Some(out.count)
 }
 
 /// A0F5C sprintf(buf, fmt, ...): `va` addresses the arguments after fmt.
-/// None where the checker's pointer test A88CD finds `buf` or `fmt` below
-/// 10h - unported, not a fault: the original carries on. It sets the
-/// checker's error (A926C: [188AAE] = 0Eh, [188AB2] |= 2000h) and reports
-/// through A375B, whose log (AB521, [188A43] bit 10h, set at boot) first
-/// creates DAGGER\MEMCHECK.LOG with a dated header (AAEAD: fopen A3093,
-/// time B6E97, localtime B6FF9, fputs B6E16) and appends the message
-/// (B702B). It then calls the handler [189330]; main installs the empty
-/// 9DBF9 there, while a harness booted to main still has the runtime's
-/// ADE60. Then sprintf formats into low memory as usual and returns the
-/// count. A caller that goes on to the fatal box (archive.rs's not-found
-/// message with [195C44] unset) therefore ends the game in the original
-/// where the port gives None. Porting it needs stdio's write side and
-/// the C runtime's time.
+/// The checker's pointer test A88CD looks at `buf`, then `fmt`: one below
+/// 10h is reported (crt::check_pointer: the checker's error, the message
+/// to DAGGER\MEMCHECK.LOG - its header first - and to the handler
+/// [189330], which prints it to stdout until main installs the empty
+/// 9DBF9) and sprintf carries on, formatting from or into low memory as
+/// usual; it returns the count. None only where the report is unported
+/// (a TZ to parse, the checker switched on, another handler).
 pub fn sprintf(m: &mut Machine, buf: u32, fmt: u32, va: u32) -> Option<u32> {
     mc_enter(m, 0x15);
-    if buf < 0x10 || fmt < 0x10 {
-        return None;
-    }
+    let what = m.r32(0x18_D68B);
+    crate::crt::check_pointer(m, what, buf)?;
+    let what = m.r32(0x18_D687);
+    crate::crt::check_pointer(m, what, fmt)?;
     let n = vsprintf(m, buf, fmt, va);
     mc_leave(m);
     n

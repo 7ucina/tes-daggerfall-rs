@@ -3,7 +3,8 @@ routines pass time (4AB2F / 4AC01) and now let the original's time code
 run: each call is logged as "addr regs..." (hex) into the given list,
 and the tests' TimeHooks::call (common::time_call) logs the same. The
 log can grow long (every minute runs a dozen of these), so generators
-put its length and digest (time_digest) in the line, as gen_time does.
+put its length and digest (time_digest) in the line, as gen_time does;
+a TimeLog keeps only those two, hashed natively as the stubs fire.
 
 4C274 (a quest file pick) answers none. The climate's terrain kind 1FFF1,
 a blessing ending 70A8E and the world update's rumours (1CF3E, 1D113,
@@ -13,6 +14,7 @@ rumour text's unported callees (2CE9E quest symbols, 342E3 a building's
 keeper) answer 0, and the fatal box 50069 is logged and ends the run
 unless an error is already being reported (emu.fatal_box)."""
 from fill import fnv
+from stubhook import DigestLog as TimeLog  # noqa: F401  (a log kept as its digest)
 
 # callee -> registers it takes (as the port passes them)
 STUBS = {0x8a9a3: ('eax', 'edx'), 0x278e4: (), 0x28940: (), 0x9d986: ('eax',),
@@ -58,5 +60,8 @@ def install(e, log, skip=(), rumours=True):
 
 
 def time_digest(log):
-    """The log's length and digest, as one field 'count:digest'."""
+    """The log's length and digest, as one field 'count:digest' (a list
+    or a TimeLog)."""
+    if isinstance(log, TimeLog):
+        return '%d:%08x' % log.digest()
     return '%d:%08x' % (len(log), fnv('\n'.join(log).encode()))

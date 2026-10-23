@@ -12,7 +12,9 @@ operations:
   c H                12F27 close
 and the error hook's calls (E MSG). Names are written hex.
 Then: errno, crc32 of the runtime/checker variables, the archive tables,
-the path and message buffers, the fixed buffers and the used DPMI arena."""
+the path and message buffers, the fixed buffers and the used DPMI arena;
+last the message buffer [195C44] (0 in a fifth of the cases), low memory's
+crc32 and the files written (name:length:crc32)."""
 import os
 import random
 import sys
@@ -51,7 +53,10 @@ for n in range(count):
     e.fatal_box('E', calls)
     e.write(0x1917E4, HD + b'\0')
     e.write(0x191834, CD + b'\0')
-    e.w32(0x195C44, MSG)
+    # [195C44] unset: the not-found message's sprintf reports the null buffer
+    # (MEMCHECK.LOG, stdout) and writes the message into low memory
+    msgp = MSG if r.random() < 0.8 else 0
+    e.w32(0x195C44, msgp)
     for a, k in [(FILES_AREA, 0x8000), (DIRS_AREA, 0x1000), (MSG, 0x100), (DIRBUF, 0x10000), (LOADBUF, 0x10000)]:
         e.write(a, bytes(k))
     e.w32(0x1A49FC, DIRS_AREA); e.w32(0x1A49F8, DIRS_AREA)
@@ -152,5 +157,6 @@ for n in range(count):
         ops.append(pending + '=exit')
     top = d.arena
     sums = [zlib.crc32(e.read(a, k)) for a, k in REGIONS] + [zlib.crc32(e.read(0x1000000, top - 0x1000000))]
+    files = ' '.join('%s:%x:%08x' % (k, len(v), zlib.crc32(bytes(v))) for k, v in sorted(d.files.items()))
     print(n, '|', tables, '|', ' ; '.join(ops), '|', ' ; '.join(calls), '| %x %x' % (e.u32(0x1AD404), top),
-          ' '.join('%08x' % s for s in sums))
+          ' '.join('%08x' % s for s in sums), '| %x %08x %s' % (msgp, zlib.crc32(e.read(0, 0x100)), files or '-'))
