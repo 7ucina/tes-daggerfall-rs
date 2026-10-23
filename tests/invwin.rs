@@ -160,6 +160,8 @@ fn matches_original() {
         let wagon = pw.child(world, 0x10);
         let pile = pw.child(world, 0x10);
         let bag = pw.child(player, 0x10);
+        // the category containers as made (a case may clear their slots)
+        let cats: Vec<u32> = (0..4).map(|k| pw.m.r32(common::CONTAINERS + 4 * k)).collect();
         pw.m.w32(0x19_59E8, wagon);
         let n64: u64 = n.parse().unwrap();
         for (k, (b, s)) in BUFS.into_iter().enumerate() {
@@ -171,13 +173,16 @@ fn matches_original() {
         }
         let mut objs = vec![];
         for t in p[1].split(' ') {
-            if let Some(it) = t.strip_prefix('+') {
+            if t == "+g" {
+                // an empty ground pile
+                pw.child(world, 0x10);
+            } else if let Some(it) = t.strip_prefix('+') {
                 let f: Vec<&str> = it.split('/').collect();
                 let parent = match f[0] {
                     "p" => pile,
                     "w" => wagon,
                     "b" => bag,
-                    c if c.starts_with('c') => pw.m.r32(common::CONTAINERS + 4 * c[1..].parse::<u32>().unwrap()),
+                    c if c.starts_with('c') => cats[c[1..].parse::<usize>().unwrap()],
                     i => objs[i[1..].parse::<usize>().unwrap()],
                 };
                 objs.push(pw.item(&mut h, parent, hex(f[1]), hex(f[2])));
@@ -196,6 +201,14 @@ fn matches_original() {
         let m = &mut pw.m;
         let res: Option<Option<u32>> = match op {
             "frame" => frame(m, &mut h).map(|_| None),
+            "sdown" => {
+                scroll_down(m, LEFT_TOP, 0x1A_A58A);
+                Some(None)
+            }
+            "sdown2" => {
+                scroll_down(m, RIGHT_TOP, 0x1A_A584);
+                Some(None)
+            }
             "open" => open(m, &mut h, a[0], a[1], a[2]).map(|v| Some(v & 0xFF)),
             "over" => open_over(m, &mut h, a[0], a[1], a[2]).map(|_| None),
             "close" => close(m, &mut h).map(|_| None),

@@ -225,7 +225,7 @@ def world():
     return player
 
 
-OPS = (['frame'] * 14 + ['open'] * 2 + ['over'] + ['close'] * 3 + ['draw'] * 3 + ['slot'] * 2 + ['row'] * 3 +
+OPS = (['sdown', 'sdown2'] + ['frame'] * 14 + ['open'] * 2 + ['over'] + ['close'] * 3 + ['draw'] * 3 + ['slot'] * 2 + ['row'] * 3 +
        ['doll'] * 2 + ['own'] * 4 + ['pilec'] * 2 + ['hide', 'steal', 'identify', 'giveback', 'gold', 'weapons', 'values', 'nohorse',
                        'wagon', 'arrows', 'share', 'room', 'tab', 'showwagon'])
 
@@ -302,6 +302,8 @@ def case(n):
     # (holidays 1Dh, 2Bh, 31h in region 0 at 42978h, 63498h, 704B8h)
     w(writes, 0x195bf4, 4, r.choice([0, 0x1000, 0x80000, r.getrandbits(32), 0x42978, 0x63498, 0x704b8]))
     w(writes, 0x196268, 1, r.choice([0, 0, r.randrange(62)]))
+    # the region's price factor (per mille; a booted session has none)
+    w(writes, 0x18f092 + 0x50 * e.u8(0x196268), 2, r.choice([0, 1000, 1000, 1500, 800]))
     w(writes, 0x195d2c, 4, r.choice([0, 0, 10, 1000, r.getrandbits(32)]))
     w(writes, 0x195d30, 4, r.choice([0, 10, 10, 1000, 1000, r.getrandbits(32)]))
     w(writes, 0x1aa5f7, 1, r.choice([0, 1]))
@@ -416,6 +418,46 @@ def case(n):
         if r.random() < 0.3:
             # the quality byte equal to the guild's kind (0Bh)
             w(writes, SHOPREC + 0x19, 1, 0xb)
+    if op in ('draw', 'frame') and kind in (1, 3) and r.random() < 0.5:
+        # priced: lent items the player holds (a selling shop), items
+        # left with the repairer
+        for _ in range(3):
+            o = item(writes, objs, 'b' if kind == 1 else 'p')
+            if kind == 1:
+                w(writes, o + 0x15, 2, r.choice([0x20, 0x20, 0]))
+    if op == 'draw' and r.random() < 0.4:
+        w(writes, 0x196274, 1, 0xa)
+        # what the 0Ah screen leaves out: arrows, letters, kinds 12h
+        for g, k in [(3, 0x12), (1, 0x12), (0x1b, 1), (0x1b, 2)]:
+            if r.random() < 0.5:
+                o = item(writes, objs, 'c0')
+                w(writes, o + 0x47 + 0x20, 2, g)
+                w(writes, o + 0x47 + 0x22, 2, k)
+                w(writes, o + 0x47 + 0x43, 2, 0xffff)
+                w(writes, o + 0x47 + 0x3d, 2, r.choice([1, 5]))
+                w(writes, o + 0x15, 2, 0)
+                w(writes, o, 1, 2)
+        w(writes, OTHER, 4, PARENTS['c0'])
+    if op == 'values' and r.random() < 0.6:
+        # magic items loose in a category container the player carries
+        w(writes, PARENTS['b'], 1, 0x34)
+        w(writes, PARENTS['b'] + 0x1b, 2, r.randrange(6))
+        for _ in range(2):
+            o = item(writes, objs, r.choice(['b', 'i%d' % (len(objs) - 1)] if objs else ['b']))
+            w(writes, o + 0x47 + 0x43, 2, r.choice([1, 5, 0x15]))
+            w(writes, o + 0x47 + 0x47, 2, 0xffff)
+            if r.random() < 0.5:
+                # inside another item, or a person (kind 1)
+                p = e.u32(o + 0x43)
+                if p != PARENTS['b']:
+                    w(writes, p, 1, r.choice([2, 1]))
+    if op == 'close' and r.random() < 0.4:
+        # closing over an empty ground pile
+        writes.append('+g')
+        g = pw.child(pw.world(), 0x10)
+        w(writes, g, 1, 0x21)
+        w(writes, 0x195b20, 4, g)
+        w(writes, 0x195b34, 4, g)
     sel = r.choice(objs + [0]) if objs else 0
     w(writes, SELECTED, 4, sel)
     for i in range(5):
@@ -500,7 +542,7 @@ def case(n):
         args = [r.choice([0, 1])]
     elif op == 'tab':
         args = [r.randrange(0x29, 0x2d)]
-    addr = {'frame': 0x92903, 'open': 0x926ad, 'over': 0x922f6, 'close': 0x92bf7, 'draw': 0x92ed8,
+    addr = {'sdown': 0x93f0c, 'sdown2': 0x93f72, 'frame': 0x92903, 'open': 0x926ad, 'over': 0x922f6, 'close': 0x92bf7, 'draw': 0x92ed8,
             'slot': 0x9401e, 'own': 0x946d4, 'pilec': 0x945c0, 'row': 0x94264, 'doll': 0x94324, 'hide': 0x98224, 'steal': 0x97e4b,
             'identify': 0x980df, 'giveback': 0x98008, 'gold': 0x97de2, 'weapons': 0x98f7a,
             'values': 0x991e7, 'nohorse': 0x97271, 'wagon': 0x9721f, 'arrows': 0x973b3, 'share': 0x94d5a,

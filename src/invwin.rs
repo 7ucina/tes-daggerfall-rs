@@ -855,7 +855,7 @@ fn scroll_up(m: &mut Machine, top: u32) {
 }
 
 /// 93F0C / 93F72: a list one row down while rows are hidden below.
-fn scroll_down(m: &mut Machine, top: u32, total: u32) {
+pub fn scroll_down(m: &mut Machine, top: u32, total: u32) {
     let left = sx(m.r16(total).wrapping_sub(4));
     if left > 0 && (m.r32(top) as i32) < left {
         m.w32(top, m.r32(top).wrapping_add(1));
