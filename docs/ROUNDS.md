@@ -523,6 +523,14 @@ stubbed from harness/timestubs.py. Still standing, and why:
 8. **spellbook & spellmaker (M)** - spells.c 37014 (buying, the
    spellmaker's record and cost via 3A0C0), deleting/sorting the book;
    38911 is UI. Prereq: spell.
+   DONE (src/spellmaker.rs, src/spellbook.rs): all of spells.c but 36F18
+   and the name entry 37856 (hooks: drawing, 8C566 input); the book's
+   frame 4193C, 42380, ready spell 5AE5F. Left: the book's button
+   handlers (table 17B6D0: 420AF, 420CE, 420F0, 422B1, 422EE, 42337 -
+   likely its deleting/sorting, not looked at), its opening/closing
+   417C8/41D27 and list building 41672/41E7D; 5AE5F's callees stay
+   hooks (67027, 4BC43, 5ABE6 are ported - a wiring round can connect
+   them); 5A91A (another ready path).
 9. **creature AI state (L)** - monster.c 6243B/63B47 attacks (2E914
    ported), 63846, 63512, 63FCF; equip.c 615E0 set-up; mplace 25BDD.
    Movement/collision (colstuff) stays engine: hook it. Prereq:
