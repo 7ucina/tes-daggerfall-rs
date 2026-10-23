@@ -94,8 +94,6 @@ pub trait TalkHooks: TextHooks {
     fn load_image(&mut self, m: &mut Machine, name: u32) -> u32;
     /// 411BF: person `obj`'s face picture into `face`.
     fn person_face(&mut self, m: &mut Machine, obj: u32, face: u32);
-    /// 1D46A: RUMOR.DAT's text about a person of id `id` (0: none).
-    fn rumour(&mut self, m: &mut Machine, id: u32) -> u32;
     /// 17A61: draw list line `text` at (`x`, `y`), colour `colour` (None:
     /// the stale stack word 174C3 passes), `width` wide.
     fn list_item(&mut self, m: &mut Machine, text: u32, x: u32, y: u32, colour: Option<u32>, width: u32);

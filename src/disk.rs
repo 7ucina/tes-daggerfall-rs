@@ -32,7 +32,7 @@ pub const DIRS: u32 = 0x1A_49F8;
 pub const DIRS_END: u32 = 0x1A_49FC;
 /// "disk.c", the checker's file tag.
 pub const DISK_C: u32 = 0x17_5D00;
-const FMT_2S: u32 = 0x17_5D60; // "%s%s"
+pub(crate) const FMT_2S: u32 = 0x17_5D60; // "%s%s"
 const ATF: u32 = 0x17_5D6B;
 const AMF: u32 = 0x17_5D6F;
 const FMT_3S: u32 = 0x17_5D73; // "%s%s%s"

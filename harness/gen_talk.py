@@ -57,8 +57,9 @@ calls, answers = [], {}
 images = []
 
 
-def rec(addr, tag, regs, ret_key=None, pop=0):
-    e.record(addr, tag, calls, regs=regs, ret=(lambda: answers[ret_key]()) if ret_key else None, pop=pop)
+def rec(addr, tag, regs, ret_key=None, pop=0, unless=None):
+    e.record(addr, tag, calls, regs=regs, ret=(lambda: answers[ret_key]()) if ret_key else None, pop=pop,
+             unless=unless)
 
 
 rec(0x3F09F, 'M', ('eax',))
@@ -72,9 +73,9 @@ rec(0xC7FD9, 'D', ('eax', 'edx', 'ebx', 'ecx'), 'dist')
 rec(0x41347, 'G', (), 'seen')
 rec(0x40C87, 'S', ('eax',))
 rec(0x12DB50, 'X', ('eax',))
-rec(0x6CB53, 'I', ('eax', 'edx'), 'image')
+# the picture loads; 1D46A's load of RUMOR.DAT runs for real
+rec(0x6CB53, 'I', ('eax', 'edx'), 'image', unless=lambda ret: 0x1D46A <= ret < 0x1D54B)
 rec(0x411BF, 'A', ('eax', 'edx'))
-rec(0x1D46A, 'U', ('eax',), 'rumour')
 rec(0x12B136, 'Z', ())
 rec(0x342E3, 'B', ('eax',), 'npc')
 rec(0x2CE9E, 'Q', ('eax', 'edx', 'ebx'), 'symbol')
@@ -270,8 +271,19 @@ def convo(writes, ids):
                (OBJ + 0x1F, w32(r.getrandbits(32))), (OBJ + 0x1A, bytes([r.randrange(256)])),
                (OBJ + 0x43, w32(r.choice([0, 0, 0, PLACES])))]
     answers.update(seen=lambda: r.choice([0, 0, 1, 2, 3]), image=lambda: images.pop(0) if images else 0,
-                   rumour=lambda: r.choice([0, 0, 0, 0, RUMS]),
                    npc=lambda: r.choice([0, 0, 1]), symbol=lambda: QSTR + 0x20 * r.randrange(8))
+
+
+def rumour_file(pid):
+    """A synthetic RUMOR.DAT (gen_rumour's layout): a few rumours, some
+    about the person `pid` (flag 2), with invented text."""
+    out = b''
+    for _ in range(r.randrange(0, 5)):
+        body = bytes(r.choice(b'abcdefgh ijk.,') for _ in range(r.randrange(1, 40))) + b'\0'
+        flags = r.choice([2, 2, 8, 1, 0x22])
+        who = r.choice([pid, pid, r.getrandbits(32)])
+        out += struct.pack('<HHIBBB9sHIII', 0, 0, 100, 0, flags, 0, b'', 0, who, len(body), 0) + body
+    return out
 
 
 def session():
@@ -331,6 +343,7 @@ for n in range(count):
     snap.restore()
     session()
     hit[0] = 0
+    rumours = None
     op = r.choice(OPS)
     seed = r.getrandbits(32)
     fills = [(a, sz, n * 16 + k) for k, (a, sz) in enumerate(BUFS)]
@@ -444,6 +457,10 @@ for n in range(count):
         if op == 'converse':
             obj = r.choice([OBJ, OBJ, OBJ, 0])
             args += ' %x' % obj
+            if r.random() < 0.5:  # RUMOR.DAT, read for real by 1D46A
+                pid = struct.unpack('<I', [b for a, b in writes if a == OBJ + 0x1F][0])[0]
+                rumours = rumour_file(pid)
+                d.files['DAGGER\\RUMOR.DAT'] = bytearray(rumours)
             res = run(0x14AE8, eax=obj)
         elif op == 'reaction':
             res = run(0x19067)
@@ -507,7 +524,7 @@ for n in range(count):
             res = '%x' % e.call(0x166C5, eax=alt)
         else:
             res = '%x' % e.call(0x1811D, eax=TOPIC + 0x20)
-    print('%s %d %x %s | %s | %s | %s | %s %s | %s' % (
+    print('%s %d %x %s | %s | %s | %s | %s %s | %s | %s' % (
         op, n, seed, 'U' if hit[0] else 'P', ','.join('%x:%x:%d' % f for f in fills),
         ','.join('%x:%s' % (a, b.hex()) for a, b in writes if b), args or '-',
-        res, ' ; '.join(calls) or '-', digests()))
+        res, ' ; '.join(calls) or '-', digests(), '-' if rumours is None else rumours.hex() or 'e'))

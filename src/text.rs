@@ -308,6 +308,23 @@ fn handler(m: &mut Machine, h: &mut impl TextHooks, at: u32) -> Option<u32> {
         // keeps the second of two rand()s (kept)
         0x4_7767 => leader(m, 0x19_670C, true, |m| m.r32(m.r32(0x19_671C) + 0x27) & 0xFFFF)?,
         0x4_88C0 => leader(m, 0x19_671C, false, |m| m.r32(m.r32(0x19_671C) + 0x27) >> 16)?,
+        0x4_8865 => {
+            // %olf: how the old leader of [19671C] died, picked with its
+            // seed; the seed put back is the first rand()'s value (kept)
+            let saved = rand(m);
+            srand(m, m.r32(m.r32(0x19_671C).wrapping_add(0x27)) & 0xFFFF);
+            let r = crate::random::range(m, 0, 5)? as u32;
+            let s = m.r32(0x17_C650 + 4 * r);
+            srand(m, saved);
+            s
+        }
+        // %ptm: the name of the faction whose id the region record of
+        // [19671C]'s region holds (+0)
+        0x4_8D5E => {
+            let region = m.r8(m.r32(0x19_671C).wrapping_add(1)) as u32;
+            let id = m.r16(0x18_F090 + 0x50 * region) as i16 as i32 as u32;
+            crate::faction::find(m, id).wrapping_add(3)
+        }
         0x4_747E => {
             // %ef: a first name only (cut at the first space)
             let set = m.r8(0x19_6267);

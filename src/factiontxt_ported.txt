@@ -1,0 +1,5 @@
+# FACTION.TXT's field handlers (the keyword table at 179D9C: hash word,
+# handler dword), all ported inside factiontxt.rs's `field` by keyword
+# index; 3/15/16 only skip a number and 17 skips the line.
+1bd1a 1bd9c 1be07 1be8b 1befe 1bf99 1c01d 1c0a1 1c143 1c1e5
+1c268 1c314 1c45f 1c4e2 1c565 1c5e8 1c65b 1c6ce 1c2be

@@ -20,7 +20,8 @@ Then the quest file loader 4BDB7 on every 12th real quest in ARENA2 by
 name (every 3rd of them through 4C242, the start of a picked file), and on
 a few names it refuses (empty, N0C00Y01.QBN, a missing file, a quest
 already running). Its other callees are stubbed: 2C589 (K), the offer
-4C075 (Y, answered from the seed), the log 1D766 (L), message 3F09F (S),
+4C075 (Y, answered from the seed), the quest message 4A748 (L; 1D766
+runs for real, appending to RUMOR.DAT), message 3F09F (S),
 310E1 (J), the map marker 45E45 (V); the error box 50069 ends the game
 (the case is 'exit'). The line holds only the name; the result is the
 block, digested over the file's length.
@@ -146,7 +147,16 @@ e.stub(0x1e3d3, area_index)
 e.stub(0x87e68, count_draw)
 e.record(0x2c589, 'K', calls, regs=())
 e.record(0x4c075, 'Y', calls, regs=('eax',), ret=lambda: answer[0])
-e.record(0x1d766, 'L', calls, regs=('eax', 'edx', 'ebx', 'ecx'))
+
+
+def quest_message(m):
+    """4A748 (1D766, the quest told as a rumour, runs for real): the quest
+    message into 190FE4, a synthetic text."""
+    calls.append('L %x %x' % (m.reg('eax'), m.reg('edx')))
+    m.write(0x190fe4, b'Q%x news\0' % (m.reg('edx') & 0xFFFF))
+
+
+e.stub(0x4a748, quest_message)
 e.record(0x3f09f, 'S', calls, regs=('eax', 'edx'))
 e.record(0x310e1, 'J', calls, regs=('eax', 'edx'))
 e.record(0x45e45, 'V', calls, regs=('eax',), ret=lambda: 0)

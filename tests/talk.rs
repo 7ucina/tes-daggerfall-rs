@@ -112,9 +112,6 @@ impl TalkHooks for Replay {
     fn person_face(&mut self, _: &mut Machine, obj: u32, face: u32) {
         self.call("A", &[obj, face], false);
     }
-    fn rumour(&mut self, _: &mut Machine, id: u32) -> u32 {
-        self.call("U", &[id], true)
-    }
     fn list_item(&mut self, _: &mut Machine, text: u32, x: u32, y: u32, colour: Option<u32>, width: u32) {
         match colour {
             Some(c) => self.call("L", &[text, x, y, c, width], false),
@@ -192,6 +189,13 @@ fn matches_original() {
         m.dos = Dos::new(root.clone());
         m.exit_code = None;
         session(&mut m);
+        // RUMOR.DAT, read for real by 1D46A
+        if p[6] != "-" {
+            let b: Vec<u8> = (0..if p[6] == "e" { 0 } else { p[6].len() }).step_by(2).map(|i| u8::from_str_radix(&p[6][i..i + 2], 16).unwrap()).collect();
+            let f = m.dos.create("\\DAGGER\\RUMOR.DAT").unwrap();
+            m.dos.write(f, &b).unwrap();
+            m.dos.close(f).unwrap();
+        }
         for f in p[1].split(',') {
             let v: Vec<&str> = f.split(':').collect();
             let (a, n, s) = (hex(v[0]) as usize, hex(v[1]) as usize, v[2].parse::<u64>().unwrap());

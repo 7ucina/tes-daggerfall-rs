@@ -35,7 +35,8 @@
 //! quest whose name has Y at +5, else 0; +06 the name's first 8 bytes),
 //! then 332F7 sets it up. On success the offer (4C075, unless the name
 //! starts with S) decides: taken, the logbook is tidied, the quest maps
-//! relinked (quests.rs 4C759) and the quest logged (1D766); refused or
+//! relinked (quests.rs 4C759) and the quest told as a rumour (rumour.rs
+//! 1D766); refused or
 //! failed, the quest is ended again (4BCA6, and message 600 for a
 //! failure).
 
@@ -1012,7 +1013,7 @@ pub fn load<H: QinitHooks + QcomHooks>(m: &mut Machine, h: &mut H, name: u32) ->
         quests::relink(m, h)?;
         let cur = m.r32(CURRENT);
         m.w32(quests::RUNNING_FLAG, cur);
-        h.call(m, 0x1_D766, &[cur, 0x3ED, 0, 4]);
+        crate::rumour::quest_rumour(m, &mut crate::rumour::ByCall(h), cur, 0x3ED, 0, 4)?;
         Some(q)
     } else {
         quests::end_current(m, h)?;

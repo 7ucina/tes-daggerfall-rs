@@ -49,6 +49,7 @@ pub mod quest;
 pub mod quests;
 pub mod random;
 pub mod rest;
+pub mod rumour;
 pub mod save;
 pub mod spell;
 pub mod spellbook;
