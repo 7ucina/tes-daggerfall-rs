@@ -6,7 +6,8 @@
 //! The routines it calls that live elsewhere go through one hook,
 //! `TimeHooks::call(addr, args)`, recorded by the tests; the ported ones
 //! without hooks of their own (4B0C3 split_clock, 3522C roll_weather, the
-//! dice) run for real, as do the world's update 19676, the werebeast's
+//! dice, the climate's terrain kind 1FFF1 and a blessing ending 70A8E)
+//! run for real, as do the world's update 19676, the werebeast's
 //! schedule 6770E/67550 and the guards 40C87, their own callees going
 //! through the same hook. The curse coming due (676A4, ported in
 //! disease.rs) stays a hook here: its curses pass time (4AC01) again.
@@ -199,7 +200,7 @@ pub fn pass_time(m: &mut Machine, h: &mut impl TimeHooks, minutes: u32) -> Optio
             return Some(());
         }
         m.w32(STAGE, 0x7D2);
-        let region = h.call(m, 0x1_FFF1, &[]);
+        let region = crate::map::climate_kind(m);
         roll_weather(m, region);
         m.w32(STAGE, 0x7D3);
         h.call(m, 0x2_78E4, &[]);
@@ -286,7 +287,7 @@ pub fn pass_time(m: &mut Machine, h: &mut impl TimeHooks, minutes: u32) -> Optio
         }
     }
     m.w32(STAGE, 0x7EA);
-    h.call(m, 0x7_0A8E, &[]);
+    m.guard(crate::guildsvc::blessing_ends)??;
     m.w32(STAGE, 0x7EB);
     for i in 0..n {
         let t = m.r32(CLOCK).wrapping_sub(n).wrapping_add(i).wrapping_add(1);

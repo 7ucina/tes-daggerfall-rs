@@ -5,13 +5,14 @@ and the tests' TimeHooks::call (common::time_call) logs the same. The
 log can grow long (every minute runs a dozen of these), so generators
 put its length and digest (time_digest) in the line, as gen_time does.
 
-1FFF1 answers region 0; 4C274 (a quest file pick) answers none."""
+4C274 (a quest file pick) answers none. The climate's terrain kind 1FFF1
+and a blessing ending 70A8E run for real (time.rs calls the ports)."""
 from fill import fnv
 
 # callee -> registers it takes (as the port passes them)
-STUBS = {0x8a9a3: ('eax', 'edx'), 0x1fff1: (), 0x278e4: (), 0x28940: (), 0x9d986: ('eax',),
+STUBS = {0x8a9a3: ('eax', 'edx'), 0x278e4: (), 0x28940: (), 0x9d986: ('eax',),
          0x5a72f: ('eax',), 0x7cba1: ('eax',), 0x3ec2a: ('eax', 'edx'), 0x58e15: ('eax', 'edx'), 0x728d2: (),
-         0x72360: (), 0x34f3f: (), 0x4b9a1: (), 0x4bae2: (), 0x4ba0f: (), 0x70a8e: (),
+         0x72360: (), 0x34f3f: (), 0x4b9a1: (), 0x4bae2: (), 0x4ba0f: (),
          0x26565: ('eax', 'edx'), 0x676a4: (), 0x8b3ea: (),
          0x1d113: (), 0x1d176: (), 0x1d8ad: ()}
 
@@ -22,8 +23,6 @@ def install(e, log, skip=()):
     def stub(addr, regs):
         def fn(m):
             log.append(' '.join(['%x' % addr] + ['%x' % m.reg(x) for x in regs]))
-            if addr == 0x1fff1:
-                m.set_reg('eax', 0)
         e.stub(addr, fn)
 
     for a, regs in STUBS.items():
