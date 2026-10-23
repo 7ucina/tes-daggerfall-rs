@@ -35,7 +35,7 @@ GLOBALS = [(0x187ca8, 1), (0x190500, 0x20), (0x190c80, 0x180), (0x1940d0, 8), (0
 
 e = emu.Emu(sys.argv[1])
 r = random.Random(int(sys.argv[2]) if len(sys.argv) > 2 else 1)
-calls, answers, tlog = [], {}, []
+calls, answers, tlog = [], {}, timestubs.TimeLog()
 
 
 def ans(key):

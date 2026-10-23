@@ -30,7 +30,7 @@ import factree  # noqa: E402
 import timestubs  # noqa: E402
 from fill import fill, fnv  # noqa: E402
 
-tlog = []  # time passing's callees (timestubs), the curse line's last field
+tlog = timestubs.TimeLog()  # time passing's callees (timestubs), the curse line's last field
 
 REC, PB, VOBJ = 0x300000, 0x301000, 0x302000
 TREE = 0x310000

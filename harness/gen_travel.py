@@ -17,6 +17,7 @@ Line: kind case seed | overrides | result | calls | digests | time log
 (a faulting journey's result is 'fault')"""
 import os
 import random
+import struct
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -41,17 +42,16 @@ e, d, _, _ = dos.boot(sys.argv[1], sys.argv[2], ['Z.CFG'])
 snap = [(a, e.read(a, n)) for a, n in (DG, ARENA)]
 r = random.Random(int(sys.argv[3]) if len(sys.argv) > 3 else 1)
 calls, answers = [], {}
-count = [0]
-
-
-def term(m):
-    count[0] += 1
-    m.set_reg('eax', terrain(m.reg('eax'), m.reg('edx')))
-
-
-e.stub(0x20057, term)
+# 20057 (the terrain at x, z) answers terrain() and counts its calls in
+# TERMS: written as code over the routine (it is called every minute time
+# passes; a Python stub there cost more than the rest of the run)
+TERMS = 0x7f0000
+e.write(0x20057, bytes.fromhex('5251' '89d1' 'c1e90b' 'c1e80c' '31c8' '31d2' 'b909000000' 'f7f1' '89d0'
+                               'ff05') + struct.pack('<I', TERMS) + bytes.fromhex('595ac3'))
+# push edx; push ecx; ecx = z >> 11; eax = (x >> 12) ^ ecx; eax %= 9 (div);
+# inc [TERMS]; pop ecx; pop edx; ret
 e.record(0x2001f, 'H', calls, regs=())
-tlog = []
+tlog = timestubs.TimeLog()
 timestubs.install(e, tlog)
 
 
@@ -150,7 +150,7 @@ for n in range(4000):
     over = common(n)
     calls.clear()
     tlog.clear()
-    count[0] = 0
+    e.w32(TERMS, 0)
     seed = r.getrandbits(32)
     if kind == 'cost':
         x, z = r.getrandbits(32), r.getrandbits(32)
@@ -192,6 +192,6 @@ for n in range(4000):
         res = e.call(0x9cacb, eax=QUERY)
     # DGROUP below the start-up stack (1B4000h+: boot's residue, not modelled)
     ds = ' '.join('%08x' % fnv(e.read(a, k)) for a, k in WATCH + [ARENA, (0x170000, 0x44000)])
-    res = res if res == 'fault' else '%x %d' % (res, count[0])
+    res = res if res == 'fault' else '%x %d' % (res, e.u32(TERMS))
     print('%s %d %s | %s | %s | %s | %s | %s' % (kind, n, args, over, res, ' ; '.join(calls) or '-', ds,
                                                timestubs.time_digest(tlog)))

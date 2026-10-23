@@ -34,7 +34,7 @@ KINDS = {'recover': 0x71606, 'fatigue': 0x7242f, 'tick': 0x72360, 'breath': 0x72
 e = emu.Emu(sys.argv[1])
 r = random.Random(int(sys.argv[2]) if len(sys.argv) > 2 else 1)
 calls = []
-tlog = []
+tlog = timestubs.TimeLog()
 ans = {}
 
 
