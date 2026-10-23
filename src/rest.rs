@@ -15,6 +15,7 @@
 use crate::character::add_skill_uses;
 use crate::guild::membership;
 use crate::machine::Machine;
+use crate::time::{TimeHooks, pass_time};
 use crate::random::range;
 use crate::spell::in_sunlight;
 
@@ -93,13 +94,13 @@ const BREATH_TICKS: u32 = 0x1A_4A24;
 /// original recurses without end when STR+END is not positive).
 const MAX_DEPTH: u32 = 64;
 
-pub trait RestHooks {
+/// Time passing (time.rs) runs for real; its own unported callees go to
+/// TimeHooks::call.
+pub trait RestHooks: TimeHooks {
     /// 3F09F: show message `id`.
     fn message(&mut self, m: &mut Machine, id: u32);
     /// 3EC2A: show the text at `text`.
     fn notice(&mut self, m: &mut Machine, text: u32);
-    /// 4AC01: `minutes` pass.
-    fn pass_time(&mut self, m: &mut Machine, minutes: u32);
     /// 69938: a sound at an object (the player's death sound, from the
     /// ported death 2ECBE).
     fn sound(&mut self, m: &mut Machine, id: u32, obj: u32, vol: u32);
@@ -202,7 +203,7 @@ fn fatigue(m: &mut Machine, h: &mut impl RestHooks, delta: i32, depth: u32) -> O
     }
     h.message(m, 0x42F);
     m.w8(PASSED_OUT, 1);
-    h.pass_time(m, 0x3C);
+    pass_time(m, h, 0x3C)?;
     recover(m, h, obj, depth + 1)?;
     m.w8(PASSED_OUT, 0);
     Some(())

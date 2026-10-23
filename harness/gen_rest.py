@@ -1,6 +1,10 @@
 """rest.c: an hour's recovery 71606, fatigue 7242F, a moment's fatigue
 72360, breath 72517, may-I-rest 7269F, room expired 72851, starting a
-rest 717EC (tests/rest.rs). Callees outside rest.c are stubbed and
+rest 717EC (tests/rest.rs). Passing out lets time pass for real (4AC01,
+time.rs), its callees stubbed as gen_time.py's (harness/timestubs.py,
+logged apart: the line holds the log's length and digest; the notice
+3EC2A goes to this generator's own stub). DGROUP is restored from the
+image every case. Other callees outside rest.c are stubbed and
 recorded; skill uses 3D01C, the dice, the sunlight check and the
 membership lookup 702A0 (over memberships set under the player object)
 run for real.
@@ -16,6 +20,7 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import emu  # noqa: E402
+import timestubs  # noqa: E402
 from fill import fill, fnv  # noqa: E402
 
 PREC, OBJ, CRE, BLD, ITEM, WORLD, HERE = 0x300000, 0x301000, 0x302000, 0x303000, 0x304000, 0x305000, 0x306000
@@ -29,6 +34,7 @@ KINDS = {'recover': 0x71606, 'fatigue': 0x7242f, 'tick': 0x72360, 'breath': 0x72
 e = emu.Emu(sys.argv[1])
 r = random.Random(int(sys.argv[2]) if len(sys.argv) > 2 else 1)
 calls = []
+tlog = []
 ans = {}
 
 
@@ -38,14 +44,16 @@ def rec(addr, tag, regs, key=None):
 
 rec(0x3f09f, 'M', ('eax', 'edx'))
 rec(0x3ec2a, 'N', ('eax', 'edx'))
-rec(0x4ac01, 'T', ('eax',))
 rec(0x69938, 'S', ('eax', 'edx', 'ebx'))  # the player's death (2ECBE, run for real) sounds
 rec(0x144d00, 'B', ('eax', 'edx', 'ebx', 'ecx'))
 rec(0x7df35, 'G', ('eax',), 'building')
 rec(0x1f5fd, 'R', (), 'rented')
 rec(0x1f525, 'U', ())
-rec(0x40c87, 'W', ('eax',))
+# time passing's own guard call (4AC01, run for real) reaches the ported 40C87
+e.record(0x40c87, 'W', calls, regs=('eax',), unless=lambda ret: 0x4ab2f <= ret < 0x4b0c3)
 rec(0x6cb53, 'I', ('eax', 'edx'), 'image')
+timestubs.install(e, tlog, skip={0x3ec2a, 0x72360})  # 72360 is rest.c's own
+image = e.read(0x170000, 0x46000)
 
 
 def w(over, a, size, v):
@@ -55,6 +63,7 @@ def w(over, a, size, v):
 for n in range(int(sys.argv[3]) if len(sys.argv) > 3 else 6000):
     kind = r.choice(list(KINDS) + ['recover', 'fatigue', 'tick', 'breath'])
     bufs = (PREC, OBJ, CRE, BLD)
+    e.write(0x170000, image)
     for k, a in enumerate(bufs):
         e.write(a, fill(n * 4 + k, SIZE))
     over = []
@@ -143,6 +152,7 @@ for n in range(int(sys.argv[3]) if len(sys.argv) > 3 else 6000):
     ans.update(building=r.choice([0, BLD, BLD]), rented=r.choice([0, 1]),
                image=r.getrandbits(32))
     calls.clear()
+    tlog.clear()
     args = {}
     if kind == 'recover':
         args = dict(eax=r.choice([player_obj, CRE, OBJ]))
@@ -156,8 +166,8 @@ for n in range(int(sys.argv[3]) if len(sys.argv) > 3 else 6000):
         calls[:] = []
     ds = ' '.join('%08x' % fnv(e.read(a, SIZE)) for a in bufs)
     gl = ''.join(e.read(a, s).hex() for a, s in GLOBALS)
-    print('%s %d %x %s | %s | %s %s | %s %s %x' % (
+    print('%s %d %x %s | %s | %s %s | %s %s %s' % (
         kind, n, seed, ' '.join('%x' % v for v in args.values()) or '-',
         ' '.join('%x:%d:%x' % o for o in over), res, ' ; '.join(calls) or '-',
         ds if res != 'fault' else '-', gl if res != 'fault' else '-',
-        e.u32(emu.RAND_SEED) if res != 'fault' else 0))
+        ('%x %s' % (e.u32(emu.RAND_SEED), timestubs.time_digest(tlog))) if res != 'fault' else 0))
