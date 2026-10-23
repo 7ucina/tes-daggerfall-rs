@@ -11,6 +11,7 @@ pub mod click;
 pub mod clib;
 pub mod combat;
 pub mod config;
+pub mod converse;
 pub mod creature;
 pub mod crime;
 pub mod custom;
