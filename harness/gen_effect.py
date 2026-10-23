@@ -13,14 +13,15 @@ death 2ECBE, the disease cure 8AF3E, landing 5B408, cost, saving throw,
 the object library and the dice run for real; so do the casting picture
 5C897, the casting flash 2F490 (from 5ABE6/5B107), missiles 5C1CA and area
 spells 5C6A2/7D7BA (missile.rs), their own callees stubbed as
-harness/missilestubs.py does with the answers in setup op M. 5B408's stale stack word
-(see spell.rs) is planted at its entry. Effect types from 34h run past
+harness/missilestubs.py does with the answers in setup op M. 5B408's
+stale stack word (see spell.rs) is planted at its entry. Effect types from 34h run past
 the appliers' table into unrelated code: stopped at CAE0E, 'garbage'.
 
 Each case restores one booted session (boot + 8D8CC) and builds its state
 with a setup script both sides replay: C P SIZE (child of object P or W
 the world), F ADDR SEED N (fill), X ADDR HEX (bytes), Z ADDR N (zeros),
-b/h/d ADDR VALUE, A GUARDS INFECTED (the damage answers); addresses oN+X
+b/h/d ADDR VALUE, A GUARDS INFECTED (the damage answers), M KEY:LIST..
+(the missile stubs' answers); addresses oN+X
 are object N plus X.
 
 Line: case | setup | op args | result calls | digests"""
