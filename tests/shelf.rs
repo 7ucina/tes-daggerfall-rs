@@ -252,7 +252,7 @@ fn run(m: &mut Machine, h: &mut Rec, op: &str, args: &[u32]) -> Option<u32> {
             let bytes = [args[18] as u8, args[19] as u8, args[20] as u8, args[21] as u8];
             picklist::setup(m, h, LIST, regs, words, bytes, drawn as u8);
             for &t in &args[24..] {
-                let mut s = WORDS[t as usize].to_vec();
+                let mut s = WORDS.get(t as usize).map_or(vec![b'X'; 40], |w| w.to_vec());
                 s.push(0);
                 put(m, 0x3A_7F00, &s);
                 picklist::add(m, LIST, 0x3A_7F00, (t * 0x101) as u16);

@@ -133,7 +133,7 @@ def world(r, types):
         'extra': r.choice([0, 0, 1]),
         'xspells': spells(r.choice([0, 1, 3])) if r.random() < 0.5 else None,
         'st': [r.choice([0, 4, 0x80, 0x84]), r.choice([0, 1, 0x20, 0x80, 0xa0, 2]), r.choice([0, 0, 5, 8]),
-               r.choice([0, 5, 8]), r.choice([0, 0, 0, 1, -1]) & 0xffffffff, r.choice([0, 0, 0, 30]),
+               r.choice([0, 5, 8]), r.choice([0, 0, 0, 1, -1]) & 0xffffffff, r.choice([0, 0, 0, 30, 0xffffffff]),
                r.choice([0, 0, 1]), r.choice([0, 0, 1, 3]), r.choice([0, 7, 0xffff]),
                r.choice([0, 1, 2]), r.getrandbits(32), r.randrange(256)],
         'pics': [r.choice([0, 1, 1, 2]) for _ in range(3)],
@@ -151,7 +151,8 @@ def enc_world(w):
 
 def arguments(r, op, w):
     if op == 'pick':
-        texts = [r.randrange(len(WORDS)) for _ in range(r.choice([0, 1, 2, 4, 9, 20]))]
+        # (a 40-letter text fills an entry's 28h bytes, its NUL in the next)
+        texts = [r.randrange(len(WORDS) + 1) for _ in range(r.choice([0, 1, 2, 4, 9, 20]))]
         return ([r.choice([0, 0, 1, 0x80]), r.choice([0, 1])]
                 + [r.randrange(-5, 300) & 0xffff for _ in range(16)] + [r.randrange(256) for _ in range(4)]
                 + [r.choice([0, 0, 1, 7, 0xffff, 0xfffe]), r.choice([0, 1])] + texts)
@@ -275,7 +276,7 @@ def run(e, op, args):
         e.call(0x8ca9a, eax=LIST, edx=regs[0], ebx=regs[1], ecx=regs[2],
                stack=list(words) + list(bts) + [drawn])
         for t in args[24:]:
-            e.write(0x3a7f00, WORDS[t] + b'\0')
+            e.write(0x3a7f00, (WORDS[t] if t < len(WORDS) else b'X' * 40) + b'\0')
             e.call(0x8ccc8, eax=LIST, edx=0x3a7f00, ebx=t * 0x101)
         if free:
             e.call(0x8cf0e, eax=LIST)
