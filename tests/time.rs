@@ -35,6 +35,7 @@ impl TimeHooks for Rec {
 fn matches_original() {
     let Some(mut pw) = common::PoolWorld::new() else { return };
     let mut cases = 0;
+    let mut skipped = 0;
     for line in common::vectors("time.txt").lines() {
         let p: Vec<&str> = line.split(" | ").collect();
         let head: Vec<&str> = p[0].split(' ').collect();
@@ -113,7 +114,17 @@ fn matches_original() {
         let mut h = Rec { log: Vec::new(), die: o[10] as i32 as i64 };
         let res = if head[0] == "pass" { pass_minutes(m, &mut h, minutes) } else { real_time(m, &mut h) };
         let r: Vec<&str> = p[2].split(' ').collect();
-        assert_eq!(res.map(|_| "ok").unwrap_or("fault"), r[0], "{line}");
+        if r[0] == "unported" {
+            // a rumour's text met a %code the port lacks
+            skipped += 1;
+            continue;
+        }
+        let got = match res {
+            Some(()) => "ok",
+            None if m.exit_code == Some(10) => "exit",
+            None => "fault",
+        };
+        assert_eq!(got, r[0], "{line}");
         let joined = h.log.join("\n");
         assert_eq!(
             (h.log.len().to_string(), format!("{:08x}", common::fnv(joined.as_bytes()))),
@@ -126,8 +137,12 @@ fn matches_original() {
             .map(|&(a, z)| format!("{:08x}", common::fnv(&m.mem[a..a + z])))
             .collect();
         let seed = m.r32(SEED);
-        assert_eq!(format!("{} {:x} {}", ds.join(" "), seed, pw.digests()), p[3], "{line}");
+        let files: Vec<String> =
+            m.dos.written_files().iter().map(|(k, v)| format!("{k}:{:x}:{:08x}", v.len(), common::fnv(v))).collect();
+        let files = if files.is_empty() { "-".to_string() } else { files.join(" ") };
+        assert_eq!(format!("{} {:x} {} {files}", ds.join(" "), seed, pw.digests()), p[3], "{line}");
         cases += 1;
     }
-    assert_eq!(cases, 1200);
+    assert_eq!(cases + skipped, 1200);
+    assert!(skipped < 60, "{skipped} cases met unported %codes");
 }

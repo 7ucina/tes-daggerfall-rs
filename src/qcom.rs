@@ -63,8 +63,9 @@ pub trait QcomHooks {
 struct Ports<'a, H: QcomHooks>(&'a mut H);
 
 impl<H: QcomHooks> FactionHooks for Ports<'_, H> {
-    fn rumour(&mut self, m: &mut Machine, a: u32, b: u32, amount: u32, kind: u32, text: u32) {
+    fn rumour(&mut self, m: &mut Machine, a: u32, b: u32, amount: u32, kind: u32, text: u32) -> Option<()> {
         self.0.call(m, 0x1_CF3E, &[a, b, amount, kind, text]);
+        Some(())
     }
 }
 

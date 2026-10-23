@@ -1,16 +1,20 @@
 """tamriel.c's time passing: 4AC01 (pass N minutes) and 4AB52 (real time
 drives the clock) with every routine outside it stubbed and recorded;
 4B0C3, 3522C's weather roll, the climate's terrain kind 1FFF1, the
-world's update 19676 (with its rumour calls 1CF3E/1D113/1D176/1D8AD
-stubbed), a blessing ending 70A8E and the dice run for real
+world's update 19676 with its rumours (1CF3E/1D113/1D176/1D8AD: RUMOR.DAT
+in the session's DOS, TEXT.RSC read), a blessing ending 70A8E and the
+dice run for real
 (tests/time.rs). The session is a pool world (harness/poolworld.py,
 restored each case): an ending blessing is a real pool object, deleted.
 
 Line: kind case | overrides | calls (count, digest of the joined log) |
 digests of the player buffers and the faction tree, seed, then the pool
-world's (DGROUP, arena, arena top) | the faction tree's spec
+world's (DGROUP, arena, arena top) and the files written (RUMOR.DAT) |
+the faction tree's spec
 (harness/factree.py; '-' for none).
-A scripted stub call (by index) sets the death flag [195D7C] = -1."""
+A scripted stub call (by index) sets the death flag [195D7C] = -1.
+The result is ok, fault, exit (the fatal box) or unported (a rumour's
+text met a %code the port lacks: the test skips the line's state)."""
 import os
 import random
 import sys
@@ -46,15 +50,20 @@ for a, regs in STUBS.items():
     stub(a, regs)
 
 
-def rumour(m):
-    """1CF3E (ret 4): the text id is its stack argument."""
-    if len(log) == script['die']:
-        m.w32(0x195d7c, 0xFFFFFFFF)
-    log.append('1cf3e %x %x %x %x %x' % (m.reg('eax'), m.reg('edx'), m.reg('ebx'), m.reg('ecx'), m.stack_arg(0)))
-    m.pop_args = 4
+e.fatal_box('50069', log)
+PORTED = set(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'src',
+                               'text_ported.txt')).read().split())
+hit = [0]
 
 
-e.stub(0x1cf3e, rumour)
+def dispatch(uc, a, size, _):
+    """The expander's handler dispatch (as gen_rumour.py): a code the
+    port lacks marks the case."""
+    if '%x' % e.u32(e.reg('eax') + 5) not in PORTED:
+        hit[0] = 1
+
+
+e.uc.hook_add(emu.UC_HOOK_CODE, dispatch, begin=0x46625, end=0x46625)
 
 
 def pick(m):
@@ -86,6 +95,14 @@ for n in range(int(sys.argv[4]) if len(sys.argv) > 4 else 1200):
                         r.choice([200001, 0xFFFFFFFF])])  # (200000 itself runs 200000 minutes)
     noplayer = r.choice([0, 0, 0, 1])
     flag5 = r.choice([0, 1])
+    # aimed: the clock just before a full world update (every 0xD5C0), rumours kept
+    # ([1962A5]) and a faction tree, so the update writes RUMOR.DAT
+    aimed = r.random() < 0.15
+    if aimed:
+        kind = 'pass'
+        clock = (r.randrange(1, 2000) * 0xd5c0 - r.randrange(0, 3)) & 0xFFFFFFFF
+        minutes = r.randrange(3, 8)
+        flag5 = 1
     travel = r.choice([0, 0, 1])
     ncre = r.choice([0, 0, 1, 3])
     cres = [r.choice([CRE + 0x40 * i, 0x96969696]) for i in range(ncre)]
@@ -178,9 +195,10 @@ for n in range(int(sys.argv[4]) if len(sys.argv) > 4 else 1200):
     if bare:
         e.write(PLAYER_REC + 0x16F, bytes(4 * 0x1B))
     e.w8(0x19627f, reason)
-    spec = factree.random_spec(r) if r.random() < 0.35 else ''
+    spec = factree.random_spec(r) if aimed or r.random() < 0.35 else ''
     factree.build(e, spec)
     log.clear()
+    hit[0] = 0
     res = 'ok'
     try:
         if kind == 'pass':
@@ -189,10 +207,15 @@ for n in range(int(sys.argv[4]) if len(sys.argv) > 4 else 1200):
             e.call(0x4ab52, budget=200_000_000)
     except (emu.Fault, emu.Hang):
         res = 'fault'
+    except emu.GameExit:
+        res = 'exit'
+    if hit[0]:
+        res = 'unported'
     joined = '\n'.join(log).encode()
     ds = ' '.join('%08x' % fnv(e.read(a, z)) for a, z in
                   ((PLAYER_OBJ, SIZE), (PLAYER_REC, SIZE), (CRE, SIZE),
                    (factree.BASE, factree.SIZE * factree.MAX)))
-    print('%s %d | %s | %s %d %08x | %s %x %s | %s' % (kind, n, ' '.join('%x' % x for x in over), res, len(log),
-                                                        fnv(joined), ds, e.u32(emu.RAND_SEED), pw.digests(),
-                                                        spec or '-'))
+    files = ' '.join('%s:%x:%08x' % (k, len(v), fnv(bytes(v))) for k, v in sorted(pw.d.files.items())) or '-'
+    print('%s %d | %s | %s %d %08x | %s %x %s %s | %s' % (kind, n, ' '.join('%x' % x for x in over), res, len(log),
+                                                           fnv(joined), ds, e.u32(emu.RAND_SEED), pw.digests(),
+                                                           files, spec or '-'))

@@ -157,9 +157,16 @@ pub fn write(
     if m.r8(KEEP) == 0 {
         return Some(());
     }
-    if text_id != 0x1C7 && text_id != 0x1C8 && event == 100 && player_ties(m, a) == 0 && player_ties(m, b) == 0 {
-        m.w32(faction::WALK, walk);
-        return Some(());
+    if text_id != 0x1C7 && text_id != 0x1C8 && event == 100 {
+        // the walks of the player's objects fault where the original stops
+        let tied = player_ties(m, a) != 0;
+        fits(m, 0, 0)?;
+        if !tied && player_ties(m, b) == 0 {
+            fits(m, 0, 0)?;
+            m.w32(faction::WALK, walk);
+            return Some(());
+        }
+        fits(m, 0, 0)?;
     }
     let told = told as u8;
     m.w32(faction::SEEK_B, a);

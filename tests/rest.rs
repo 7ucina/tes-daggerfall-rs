@@ -39,6 +39,10 @@ impl TimeHooks for Rec {
         }
         common::time_call(&mut self.tlog, addr, args)
     }
+    // gen_rest runs without the game's files: the rumours are stubs
+    fn real_rumours(&self) -> bool {
+        false
+    }
 }
 
 impl RestHooks for Rec {

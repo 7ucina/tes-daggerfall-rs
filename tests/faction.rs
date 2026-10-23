@@ -16,8 +16,9 @@ struct Rec {
 }
 
 impl FactionHooks for Rec {
-    fn rumour(&mut self, _: &mut Machine, a: u32, b: u32, amount: u32, kind: u32, text: u32) {
+    fn rumour(&mut self, _: &mut Machine, a: u32, b: u32, amount: u32, kind: u32, text: u32) -> Option<()> {
         self.calls.push(format!("R {a:x} {b:x} {amount:x} {kind:x} {text:x}"));
+        Some(())
     }
 }
 
@@ -143,8 +144,8 @@ fn matches_original() {
             "random_kind" => random_of_kind(&mut m, a[0]).map_or("fault".into(), |v| format!("{v:x}")),
             "strongest" => format!("{:x}", strongest_below(&mut m, a[0])),
             "counts" => format!("{:x},{:x}", ally_count(&m, a[0]), enemy_count(&m, a[0])),
-            "make_ally" => format!("{:x}", make_ally(&mut m, &mut h, a[0], a[1], a[2])),
-            "make_enemy" => format!("{:x}", make_enemy(&mut m, &mut h, a[0], a[1], a[2])),
+            "make_ally" => format!("{:x}", make_ally(&mut m, &mut h, a[0], a[1], a[2]).unwrap()),
+            "make_enemy" => format!("{:x}", make_enemy(&mut m, &mut h, a[0], a[1], a[2]).unwrap()),
             "break_ally" => {
                 break_ally(&mut m, &mut h, a[0], a[1]);
                 "v".into()

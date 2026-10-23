@@ -42,6 +42,10 @@ impl TimeHooks for Rec {
     fn call(&mut self, _: &mut Machine, addr: u32, args: &[u32]) -> u32 {
         common::time_call(&mut self.tlog, addr, args)
     }
+    // gen_crime runs without the game's files: the rumours are stubs
+    fn real_rumours(&self) -> bool {
+        false
+    }
 }
 
 impl CrimeHooks for Rec {
