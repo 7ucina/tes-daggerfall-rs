@@ -1,14 +1,20 @@
 """The equip dispatcher 95F82 (tests/equip.rs): which slot an item of each
 group and kind goes to, through the slot operations of gen_inventory.py.
 
-Stubbed and recorded: sounds 69938, deleting the gold item 8DA4D, the
-item breaking 96F95, messages 3F09F, the
-equipped event 4BBD8, ending an effect 8A4E4, new objects 8DCE3 (handing
-out NEWOBJ), starting a spell 5AFD5. The dice, has_effect 5B772, the
-spell's cost 3A0C0 and the checked memcpy run for real.
+Stubbed and recorded: sounds 69938, the item breaking 96F95, messages
+3F09F, the equipped event's quest messages 3EDF4/7DE23, ending an
+effect 8A4E4, starting a spell 5AFD5. The dice, has_effect 5B772, the
+spell's cost 3A0C0, the checked memcpy, the held spell's new object
+8DCE3 and deleting the gold item 8DA4D run for real, on a pool-backed
+world (harness/poolworld.py): the item equipped (ITEM) is a pool object,
+a world child with a 0B9h block (0x100 bytes in all), filled from its
+buffer and then given back its real links (+33h..+46h) so deleting it
+unlinks and frees it; every third case gives it a child (deleting the
+gold alone leaves the child). The NEWOBJ buffer is still filled and digested.
 
 Line: OP case seed args | buffer overrides | globals | result calls |
-digests of the buffers and checker variables, then the globals after."""
+digests of the buffers and checker variables, the globals after, then
+DGROUP, the arena and the arena top."""
 import os
 import random
 import sys
@@ -17,18 +23,22 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import emu  # noqa: E402
 from fill import Bufs, fnv  # noqa: E402
+from poolworld import PoolWorld  # noqa: E402
 
-PLAYER, CLASS, ITEM, OLD, NEWOBJ, BOOK, ENT, EFF, WORLDOBJ = (
-    0x300000, 0x301000, 0x302000, 0x303000, 0x304000, 0x305000, 0x306000, 0x307000, 0x308000)
+pw = PoolWorld(sys.argv[1], sys.argv[2])
+e = pw.e
+pw.restore()
+ITEM = pw.child(pw.world(), 0xb9)
+PLAYER, CLASS, OLD, NEWOBJ, BOOK, ENT, EFF = (
+    0x300000, 0x301000, 0x303000, 0x304000, 0x305000, 0x306000, 0x307000)
 AT = [PLAYER, CLASS, ITEM, OLD, NEWOBJ, BOOK, ENT, EFF]
 SIZES = [0x400, 0x40, 0x100, 0x100, 0x100, 0x200, 0x100, 0x100]
 MC = [(0x188a9b, 9), (0x188aba, 4), (0x188aa3, 1), (0x188acc, 1)]
 GLOBALS = [(0x195bf4, 4), (0x195b84, 4), (0x195dbc, 4), (0x195b44, 4), (0x196274, 1), (0x1940d8, 1),
            (0x1aa454, 4), (0x195aa4, 4)]
 
-e = emu.Emu(sys.argv[1])
-r = random.Random(int(sys.argv[2]) if len(sys.argv) > 2 else 1)
-count = int(sys.argv[3]) if len(sys.argv) > 3 else 5000
+r = random.Random(int(sys.argv[3]) if len(sys.argv) > 3 else 1)
+count = int(sys.argv[4]) if len(sys.argv) > 4 else 5000
 kinds = e.read(0x17b202, 0x100)
 valid = [t for t in range(0xff) if 1 <= kinds[t] <= 7]
 # kinds 4 and 5 (chance or magnitude only) survive 96CCF zeroing the
@@ -40,10 +50,8 @@ e.record(0x3f09f, 'M', calls, regs=('eax', 'edx'))
 e.record(0x3edf4, 'P', calls, regs=('eax', 'edx', 'ebx'))
 e.record(0x7de23, 'T', calls, regs=('eax',))
 e.record(0x8a4e4, 'X', calls, regs=('eax',))
-e.record(0x8dce3, 'N', calls, regs=('eax', 'edx', 'ebx'), ret=lambda: NEWOBJ)
 e.record(0x5afd5, 'S', calls, regs=('eax',))
 e.record(0x69938, 'Y', calls, regs=('eax', 'edx', 'ebx'))
-e.record(0x8da4d, 'D', calls, regs=('eax',))
 IDS = [3, 0x11, 0x2a, 0x40]
 
 
@@ -80,6 +88,11 @@ def item(b, k, n):
 
 
 def case(n):
+    pw.restore()
+    assert pw.child(pw.world(), 0xb9) == ITEM
+    if n % 3 == 0:
+        pw.child(ITEM, 0x10)  # a child, which deleting the gold leaves
+    links = e.read(ITEM + 0x33, 0x14)
     b = Bufs(n * 16, SIZES)
     op = 'equip'
     item(b, 2, n)
@@ -123,6 +136,7 @@ def case(n):
     b.set(0, 0x8d, 2, r.choice([0, 3, 100, r.getrandbits(16), b.b[2][0x47 + 0x30], b.b[3][0x47 + 0x30]]))
     for a, x in zip(AT, b.b):
         e.write(a, x)
+    e.write(ITEM + 0x33, links)
     g = [r.getrandbits(32), r.choice([0, 0, 5, 100, 0x10005, r.getrandbits(32)]), r.choice([0, 1]),
          r.getrandbits(32), r.choice([4, 4, 0, r.randrange(256)]), r.randrange(256), r.getrandbits(32),
          r.getrandbits(32)]
@@ -131,7 +145,6 @@ def case(n):
     e.w32(0x195be0, PLAYER)
     e.w32(0x195bec, CLASS)
     e.w32(0x195aa0, ENT)
-    e.w32(0x195ac4, WORLDOBJ)
     e.w32(0x195b04, BOOK)
     e.write(0x188a9b, bytes(9))
     e.write(0x188aba, bytes(4))
@@ -148,6 +161,7 @@ def case(n):
         ds = ' '.join('%08x' % fnv(e.read(a, s)) for a, s in zip(AT, SIZES))
         ds += ' %08x %s %x' % (fnv(b''.join(e.read(a, s) for a, s in MC)),
                                 ' '.join(e.read(a, s)[::-1].hex() for a, s in GLOBALS), e.u32(emu.RAND_SEED))
+        ds += ' ' + pw.digests()
         res = '%s %s | %s' % (v, ' ; '.join(calls) or '-', ds)
     except (emu.Fault, emu.Hang):
         res = 'fault'

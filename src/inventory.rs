@@ -15,6 +15,8 @@
 
 use crate::cstring::{memcpy_at, memset_at};
 use crate::machine::{MEM_TOP, Machine};
+use crate::itemgen::{ItemHooks, item_of_kind};
+use crate::object::{create_child, delete_one};
 use crate::qcom::QcomHooks;
 use crate::random::range;
 use crate::spell::{has_effect, spell_cost};
@@ -47,8 +49,6 @@ pub trait InvHooks {
     fn quest_call(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32;
     /// 8A4E4: end a spell effect.
     fn remove_effect(&mut self, m: &mut Machine, effect: u32);
-    /// 8DCE3(parent, 0, size): a new child object.
-    fn new_object(&mut self, m: &mut Machine, parent: u32, size: u32) -> u32;
     /// 5AFD5: start the spell object.
     fn start_spell(&mut self, m: &mut Machine, obj: u32);
 }
@@ -195,7 +195,8 @@ pub fn unequip_effects(m: &mut Machine, h: &mut impl InvHooks, item: u32, slot: 
 /// 96CCF: apply the item's enchantments as it goes into slot `slot`; a
 /// cast-when-held spell (type 1) becomes a kind-9 spell object copied from
 /// the spellbook, and the item wears by the last such spell's cost. None
-/// where the spellbook search runs off the address space.
+/// where the spellbook search runs off the address space or the pool has no
+/// room for the spell object (8DCE3).
 pub fn equip_effects(m: &mut Machine, h: &mut impl InvHooks, item: u32, slot: u32) -> Option<()> {
     let b = item.wrapping_add(0x47);
     let player = m.r32(PLAYER);
@@ -213,7 +214,8 @@ pub fn equip_effects(m: &mut Machine, h: &mut impl InvHooks, item: u32, slot: u3
                         return None;
                     }
                 }
-                let obj = h.new_object(m, m.r32(WORLD), 0x59);
+                // 8DCE3: None where the pool is full
+                let obj = create_child(m, m.r32(WORLD), 0, 0x59)?;
                 m.w8(obj, 9);
                 m.w16(obj + 0x15, 3);
                 memcpy_at(m, obj + 0x47, book.wrapping_add(i * 0x59), 0x59, 0x17_704C, 0x82C, 4);
@@ -442,20 +444,6 @@ pub fn equipment_on(m: &mut Machine, h: &mut impl EquipHooks) -> Option<()> {
 /// The arrows 972C7 found or made ([195AF4]).
 pub const ARROWS: u32 = 0x19_5AF4;
 
-/// What giving arrows reaches outside the inventory rules (real in a
-/// pool-backed world: object::create_child, itemgen::item_of_kind,
-/// give_item, object::delete_tree).
-pub trait ArrowHooks {
-    /// 8DCE3(parent, 0, size): a new child object.
-    fn new_object(&mut self, m: &mut Machine, parent: u32, size: u32) -> Option<u32>;
-    /// 5E540(group, kind, block): make the item.
-    fn make_item(&mut self, m: &mut Machine, group: u32, kind: u32, block: u32) -> Option<()>;
-    /// 97101: into the player's inventory.
-    fn stow(&mut self, m: &mut Machine, obj: u32);
-    /// 8DA91: delete an object tree.
-    fn delete(&mut self, m: &mut Machine, obj: u32) -> Option<()>;
-}
-
 /// 91D20: is `o` the arrows a stack is kept in (kind 2, words +1Dh 3E6h
 /// and +1Bh 0)? Remembered in ARROWS when it is.
 fn is_arrows(m: &mut Machine, o: u32) -> u32 {
@@ -472,22 +460,24 @@ fn is_arrows(m: &mut Machine, o: u32) -> u32 {
 /// capped at 199; with none, a new arrows item (6Bh block, kind 2, words
 /// +1Dh 3E6h / +1Bh 0, made as 3/12h) is the stack, holding the count,
 /// and put in the inventory when the owner is the player. `item` is then
-/// deleted when `delete` is nonzero.
-pub fn give_arrows(m: &mut Machine, h: &mut impl ArrowHooks, owner: u32, item: u32, delete: u32) -> Option<()> {
+/// deleted when `delete` is nonzero. The object library (8DCE3, 8DA91),
+/// the item maker (5E540, through `h`) and 97101 run for real; None where
+/// the pool fails.
+pub fn give_arrows(m: &mut Machine, h: &mut impl ItemHooks, owner: u32, item: u32, delete: u32) -> Option<()> {
     m.w32(ARROWS, 0);
     let first = m.r32(owner.wrapping_add(0x3F));
     crate::object::search(m, first, &mut is_arrows);
     if m.r32(ARROWS) == 0 {
-        let p = h.new_object(m, owner, 0x6B)?;
+        let p = create_child(m, owner, 0, 0x6B)?;
         m.w32(ARROWS, p);
         m.w8(p, 2);
         m.w16(p + 0x1D, 0x3E6);
         m.w16(p + 0x1B, 0);
-        h.make_item(m, 3, 0x12, p + 0x47)?;
+        item_of_kind(m, h, 3, 0x12, p + 0x47)?;
         let count = m.r8(item.wrapping_add(0x78));
         m.w8(p + 0x78, count);
         if owner == m.r32(PLAYER_ENTITY) {
-            h.stow(m, p);
+            give_item(m, p);
         }
     } else {
         let a = m.r32(ARROWS);
@@ -495,7 +485,7 @@ pub fn give_arrows(m: &mut Machine, h: &mut impl ArrowHooks, owner: u32, item: u
         m.w8(a + 0x78, n as u8);
     }
     if delete != 0 {
-        h.delete(m, item)?;
+        crate::object::delete_tree(m, item)?;
     }
     Some(())
 }
@@ -573,8 +563,6 @@ pub trait EquipHooks: InvHooks {
     /// 69938: a sound (id, at [195AA4], volume 100) - only when the
     /// inventory screen is up (mode byte [196274] = 4).
     fn sound(&mut self, m: &mut Machine, id: u32, at: u32, volume: u32);
-    /// 8DA4D: delete the object alone (object::delete_one is the port).
-    fn delete_object(&mut self, m: &mut Machine, obj: u32);
 }
 
 /// Mode byte: 4 while the inventory screen is up.
@@ -632,7 +620,8 @@ pub fn equip(m: &mut Machine, h: &mut impl EquipHooks, obj: u32) -> Option<()> {
                 equip_sound(m, h, 0xCC);
                 let v = m.r32(LOOSE_GOLD).wrapping_add(m.r32(b + 0x24));
                 m.w32(LOOSE_GOLD, v);
-                h.delete_object(m, obj);
+                // 8DA4D; None where the pool is broken
+                delete_one(m, obj)?;
             }
         }
         2 => {

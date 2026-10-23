@@ -486,12 +486,19 @@ pub const BACKGROUND_PEOPLE: u32 = 0x19_66FC;
 /// player's object (`new_object`, 8DCE3), of kind 2Dh + ally, flags +15h
 /// |= 3, numbered (+1Bh) by the count before it, holding the person's
 /// 230h bytes at +47h and the class's 4Ah at +277h; returns its number.
-pub fn add_person(m: &mut Machine, new_object: impl FnOnce(&mut Machine) -> u32, person: u32, class: u32, ally: u32) -> u32 {
+/// None where the object can't be made (the pool is full).
+pub fn add_person(
+    m: &mut Machine,
+    new_object: impl FnOnce(&mut Machine) -> Option<u32>,
+    person: u32,
+    class: u32,
+    ally: u32,
+) -> Option<u32> {
     let count = BACKGROUND_PEOPLE.wrapping_add(ally.wrapping_mul(4));
     if m.r32(count) == 8 {
-        return 0xFFFF;
+        return Some(0xFFFF);
     }
-    let p = new_object(m);
+    let p = new_object(m)?;
     m.w8(p, (ally as u8).wrapping_add(0x2D));
     m.w8(p + 0x15, m.r8(p + 0x15) | 3);
     let k = m.r32(count);
@@ -499,5 +506,5 @@ pub fn add_person(m: &mut Machine, new_object: impl FnOnce(&mut Machine) -> u32,
     m.w16(p + 0x1B, k as u16);
     crate::cstring::memcpy_at(m, p + 0x47, person, 0x230, 0x17_0464, 0x536, 4);
     crate::cstring::memcpy_at(m, p + 0x277, class, 0x4A, 0x17_0464, 0x537, 4);
-    m.r16(p + 0x1B) as u32
+    Some(m.r16(p + 0x1B) as u32)
 }

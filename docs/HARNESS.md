@@ -31,6 +31,13 @@ How a routine gets ported and checked. Read this before starting a round.
   custom.rs `flip`, gen_qcom's VGA memset).
 - Watcom register convention: EAX, EDX, EBX, ECX, then the stack (callee
   pops). `e.call(addr, eax=, edx=, ebx=, ecx=, stack=[...])`.
+- Routines that create, give or delete objects: run the generator on
+  `harness/poolworld.py` (a booted session with the object system
+  started, restored per case; the player, its containers and items made
+  by the original's 8DCE3/5E540) and the test on `common::PoolWorld`,
+  making the same objects in the same order so addresses match; digest
+  with `digests()` (DGROUP, the arena, its top). Objects in plain
+  buffers can't be deleted or moved for real.
 - Routines that need the C runtime (heap, files, stdio): start from
   `dos.boot(exe, game_dir, args)` — the original's start-up run to main()
   in 0.07 s. The port side is `boot::boot(image, args, env)`; the heap is

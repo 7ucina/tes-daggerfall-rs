@@ -7,10 +7,8 @@ use common::{fill, fnv};
 const LINE: u32 = 0x30_0000;
 const PLAYER: u32 = 0x30_2000;
 const FACTION: u32 = 0x30_3000;
-const OBJ: u32 = 0x30_4000;
 const CLASS: u32 = 0x30_5000;
 const RECS: u32 = 0x30_6000;
-const ENTITY: u32 = 0x30_F000;
 const WORK: u32 = 0x31_0000;
 const PSIZE: usize = 0x400;
 const WINDOW: u32 = 0x18_DD00;
@@ -43,18 +41,17 @@ impl CareerHooks for Rec {
     fn expand(&mut self, _: &mut Machine, fmt: u32, dest: u32) {
         self.calls.push(format!("X {fmt:x} {dest:x}"));
     }
-    fn new_object(&mut self, _: &mut Machine, owner: u32, a: u32, kind: u32) -> u32 {
-        self.calls.push(format!("N {owner:x} {a:x} {kind:x} {OBJ:x}"));
-        OBJ
+}
+
+impl daggerfall::itemgen::ItemHooks for Rec {
+    fn magic_item(&mut self, _: &mut Machine, item: u32, arg: u32) {
+        self.calls.push(format!("I {item:x} {arg:x}"));
     }
-    fn make_item(&mut self, _: &mut Machine, group: u32, index: i32, dest: u32) {
-        self.calls.push(format!("M {group:x} {:x} {dest:x}", index as u32));
+    fn artifact(&mut self, _: &mut Machine, item: u32, arg: u32) {
+        self.calls.push(format!("A {item:x} {arg:x}"));
     }
-    fn give_item(&mut self, _: &mut Machine, owner: u32, object: u32, flag: u32) {
-        self.calls.push(format!("G {owner:x} {object:x} {flag:x}"));
-    }
-    fn stow_item(&mut self, _: &mut Machine, object: u32) {
-        self.calls.push(format!("S {object:x}"));
+    fn book(&mut self, _: &mut Machine, item: u32, kind: u32) {
+        self.calls.push(format!("B {item:x} {kind:x}"));
     }
 }
 
@@ -102,8 +99,8 @@ fn nearest_class_matches_original() {
 
 #[test]
 fn biography_line_matches_original() {
-    let Some(mut m) = common::machine() else { return };
-    let (mut cases, mut faults) = (0, 0);
+    let Some(mut pw) = common::PoolWorld::new() else { return };
+    let (mut cases, mut faults, mut arrows) = (0, 0, 0);
     for line in common::vectors("career.txt").lines().filter(|l| l.starts_with("bio ")) {
         let p: Vec<&str> = line.split(" | ").collect();
         let i: Vec<&str> = p[0].split(' ').collect();
@@ -111,39 +108,41 @@ fn biography_line_matches_original() {
         let text: Vec<u8> = (0..i[2].len() / 2).map(|k| hex(&i[2][2 * k..2 * k + 2]) as u8).collect();
         let mut buf = text.clone();
         buf.resize(0x100, 0);
-        put(&mut m, LINE, &buf);
-        for (k, (a, size)) in [(PLAYER, PSIZE), (FACTION, 0x40), (OBJ, 0x2D0), (WINDOW, WSIZE)].into_iter().enumerate() {
-            put(&mut m, a, &fill(n * 8 + k as u64, size));
+        // the pool world: the player object and its containers are real
+        pw.restore();
+        pw.player();
+        let m = &mut pw.m;
+        m.mem[LINE as usize..LINE as usize + 0x3_0000].fill(0);
+        put(m, LINE, &buf);
+        for (k, (a, size)) in [(PLAYER, PSIZE), (FACTION, 0x40), (WINDOW, WSIZE)].into_iter().enumerate() {
+            put(m, a, &fill(n * 8 + k as u64, size));
         }
         m.w32(0x19_0CAC, hex(i[3]) as u32);
         m.w16(0x19_0D68, hex(i[4]) as u16);
-        if hex(i[5]) != 0 {
-            m.w16(OBJ + 0x47 + 0x20, 3);
-            m.w16(OBJ + 0x47 + 0x22, 0x12);
-        }
-        put(&mut m, PERSON, &fill(n * 8 + 5, PERSON_SIZE));
+        put(m, PERSON, &fill(n * 8 + 5, PERSON_SIZE));
         m.w32(0x19_66FC, (n % 9) as u32); // the background's enemies and allies so far
         m.w32(0x19_6700, (n / 9 % 9) as u32);
         m.w32(0x19_5BE0, PLAYER);
-        m.w32(0x19_5AA0, ENTITY);
         m.w32(0x14_7954, WORK);
-        let mut h = Rec { calls: Vec::new(), faction: hex(i[6]) as u32 };
-        let got = biography_line(&mut m, &mut h, LINE);
+        let mut h = Rec { calls: Vec::new(), faction: hex(i[5]) as u32 };
+        let got = biography_line(m, &mut h, LINE);
+        if m.r32(daggerfall::inventory::ARROWS) != 0 {
+            arrows += 1;
+        }
         if p[1] == "fault" {
             assert_eq!(got, None, "{line}");
             faults += 1;
         } else {
-            let ds: Vec<String> = [(PLAYER, PSIZE), (FACTION, 0x40), (OBJ, 0x2D0), (WINDOW, WSIZE),
-                                   (PERSON, PERSON_SIZE), (0x19_03A4, 16)]
+            let ds: Vec<String> = [(PLAYER, PSIZE), (FACTION, 0x40), (WINDOW, WSIZE), (PERSON, PERSON_SIZE), (0x19_03A4, 16)]
                 .iter()
-                .map(|&(a, s)| digest(&m, a, s))
+                .map(|&(a, s)| digest(m, a, s))
                 .collect();
-            let want = format!("{:x} {:02x} {}", got.expect(line), m.r8(0x19_62AB), ds.join(" "));
+            let want = format!("{:x} {:02x} {} {}", got.expect(line), m.r8(0x19_62AB), ds.join(" "), pw.digests_skipping(&common::CHECKER));
             assert_eq!(want, p[1], "{line}");
         }
         assert_eq!(h.calls.join(" ; "), p[2], "{line}");
         cases += 1;
     }
     assert_eq!(cases, 6000);
-    assert!(faults > 0);
+    assert!(faults > 0 && arrows > 40, "{faults} faults, {arrows} cases reached the arrows stack");
 }

@@ -212,3 +212,97 @@ pub fn vectors(name: &str) -> &'static str {
     let text = std::fs::read_to_string(&p).unwrap_or_else(|e| panic!("{}: {e}", p.display()));
     Box::leak(text.into_boxed_str())
 }
+
+/// harness/poolworld.py's twin: a booted session with the object system
+/// started, restored before each case, where the player, its containers
+/// and items are made by the ported 8DCE3 and 5E540 in the generator's
+/// order (so the pool, and every object address, matches).
+pub struct PoolWorld {
+    pub m: Machine,
+    image: Vec<u8>,
+    stack: Vec<u8>,
+    top: u32,
+    arena: Vec<u8>,
+    dos: daggerfall::dos::Dos,
+}
+
+pub const WORLD: u32 = 0x19_5AC4;
+pub const PLAYER_OBJECT: u32 = 0x19_5AA0;
+pub const PLAYER: u32 = 0x19_5BE0;
+pub const CONTAINERS: u32 = 0x19_59D8;
+/// The memory checker's record of the last checked call (poolworld.CHECKER).
+pub const CHECKER: [(u32, usize); 4] = [(0x18_8A9B, 9), (0x18_8ABA, 4), (0x18_8AA3, 1), (0x18_8ACC, 1)];
+
+impl PoolWorld {
+    pub fn new() -> Option<PoolWorld> {
+        let img = image()?;
+        let mut m = daggerfall::boot::boot(&img, &["Z.CFG"], &["PATH=C:\\"]).unwrap().m;
+        daggerfall::object::init(&mut m).unwrap();
+        let top = m.dpmi_top;
+        Some(PoolWorld {
+            image: m.mem[0x1_0000..0x1B_6000].to_vec(),
+            stack: m.mem[0x3E_0000..0x40_0000].to_vec(),
+            arena: m.mem[0x100_0000..top as usize].to_vec(),
+            dos: m.dos.clone(),
+            top,
+            m,
+        })
+    }
+
+    /// Back to the session as booted (the ranges dos.Snapshot keeps).
+    pub fn restore(&mut self) {
+        let m = &mut self.m;
+        if m.dpmi_top > self.top {
+            m.mem[self.top as usize..m.dpmi_top as usize].fill(0);
+        }
+        m.dpmi_top = self.top;
+        m.mem[0x1_0000..0x1B_6000].copy_from_slice(&self.image);
+        m.mem[0x3E_0000..0x40_0000].copy_from_slice(&self.stack);
+        m.mem[0x100_0000..self.top as usize].copy_from_slice(&self.arena);
+        m.dos = self.dos.clone();
+        m.exit_code = None;
+    }
+
+    /// The player object and its four containers (poolworld.player).
+    pub fn player(&mut self) -> u32 {
+        let m = &mut self.m;
+        let world = m.r32(WORLD);
+        let p = daggerfall::object::create_child(m, world, 0, 0x200).unwrap();
+        for k in 0..4 {
+            let c = daggerfall::object::create_child(m, world, 0, 0x10).unwrap();
+            m.w32(CONTAINERS + 4 * k, c);
+        }
+        m.w32(PLAYER_OBJECT, p);
+        m.w32(PLAYER, p + 0x47);
+        p
+    }
+
+    /// A blank child object (poolworld.child).
+    pub fn child(&mut self, parent: u32, size: u32) -> u32 {
+        daggerfall::object::create_child(&mut self.m, parent, 0, size).unwrap()
+    }
+
+    /// An item object under `parent` (poolworld.item).
+    pub fn item(&mut self, h: &mut impl daggerfall::itemgen::ItemHooks, parent: u32, group: u32, kind: u32) -> u32 {
+        let o = self.child(parent, 0x6B);
+        self.m.w8(o, 2);
+        daggerfall::itemgen::item_of_kind(&mut self.m, h, group, kind, o + 0x47).unwrap();
+        o
+    }
+
+    /// DGROUP below the stack, the arena, the arena top (poolworld.digests).
+    pub fn digests(&self) -> String {
+        self.digests_skipping(&[])
+    }
+
+    /// The same with the spans in `skip` read as zero.
+    pub fn digests_skipping(&self, skip: &[(u32, usize)]) -> String {
+        let m = &self.m;
+        let mut dg = m.mem[0x17_0000..0x1B_4000].to_vec();
+        for &(a, n) in skip {
+            let at = (a - 0x17_0000) as usize;
+            dg[at..at + n].fill(0);
+        }
+        format!("{:08x} {:08x} {:x}", fnv(&dg), fnv(&m.mem[0x100_0000..m.dpmi_top as usize]), m.dpmi_top)
+    }
+}
