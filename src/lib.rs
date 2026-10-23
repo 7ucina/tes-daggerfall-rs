@@ -5,6 +5,7 @@
 pub mod ai;
 pub mod archive;
 pub mod area;
+pub mod arrive;
 pub mod attack;
 pub mod bank;
 pub mod boot;

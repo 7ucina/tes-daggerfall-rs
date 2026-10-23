@@ -13,16 +13,19 @@ run them in order):
   w/h/b AT V     a dword/word/byte at AT
   o AT I OFF     the address of object I plus OFF at AT
   f AT SEED N    N bytes of fill(SEED) at AT
+  v AT N V       N bytes of V at AT
   a AT N         a heap block of N bytes (A00AF, maplogic.c line 1) at AT
   T R C          POLITIC and CLIMATE tables of region R, climate C
 The hooks' answers (C2D81, 41347, 342E3, 14B45B) come with the op.
 
-Unported callees are stubbed and logged: C2FF5, 69D36, 86794, 88732,
-C2D81, 86B0B, 7CBA1, 3F09F, 69938, 70370, 41347, 40C87, 342E3, 138E4,
+Unported callees are stubbed and logged: C2FF5, 69D36, 86794, C2D81,
+86B0B, 4A6B5 (a TEXT.RSC record), C3FCB, C3A60 (XnGine: a terrain
+quarter redone), 7CBA1, 3F09F, 69938, 70370, 41347, 40C87, 342E3, 138E4,
 9A6D0, 76CF7, the item makers 60430/6077F/5F75B, XnGine 14B45B, 1DF7F
 (loading a region's tables) and the fatal box ("X"). The area's kept
 state 7FA4B, a house's front door 87281, the sky 88A68 and the dungeon's
-automap load 28C72 run for real (src/keep.rs). Region and climate come from synthetic POLITIC and
+automap load 28C72 run for real (src/keep.rs), and so do the terrain
+quarters 88732 with 88281 (on two filled 100h x 100h maps). Region and climate come from synthetic POLITIC and
 CLIMATE tables (one run a row).
 
 Line: case K | steps | op args | calls | result | digests"""
@@ -43,6 +46,7 @@ LOCREC = 0x3C4000           # the location's map record (30h) and its
 BUILDINGS = 0x3C4100        # building records (1Ah each)
 SPOT_REC = 0x3C5000         # [195A98]'s record
 COPYBUF = 0x3C8000          # [195C44] (the automap copy: 2804h bytes)
+TERRAIN = (0x600000, 0x620000)  # XnGine's two terrain maps (C28BC, C28C0)
 MAPLOGIC_C = 0x176c94
 
 pw = PoolWorld(sys.argv[1], sys.argv[2])
@@ -59,7 +63,8 @@ def ret_of(a):
 
 
 for a, tag, regs in ((0xc2ff5, 'CAM', ()), (0x69d36, 'SND', ()), (0x86794, 'DUN', ('eax',)),
-                     (0x88732, '732', ()), (0x86b0b, 'BLK', ('eax',)), (0x76cf7, 'CF7', ()),
+                     (0x86b0b, 'BLK', ('eax',)), (0x76cf7, 'CF7', ()),
+                     (0x4a6b5, 'TXT', ('eax', 'edx', 'ebx')), (0xc3fcb, 'C3F', ()), (0xc3a60, 'C3A', ('eax',)),
                      (0x60430, 'MAG', ('eax', 'edx')), (0x6077f, 'ART', ('eax', 'edx')),
                      (0x5f75b, 'BOOK', ('eax', 'edx')),
                      (0x7cba1, 'MSG', ('eax',)), (0x3f09f, 'BOX', ('eax', 'edx')),
@@ -103,6 +108,8 @@ def build(steps):
             e.w8(a[0], a[1])
         elif k == 'o':
             e.w32(a[0], objs[a[1]] + a[2])
+        elif k == 'v':
+            e.write(a[0], bytes([a[2]]) * a[1])
         elif k == 'f':
             e.write(a[0], bytes(fill(a[1], a[2])))
         elif k == 'T':
@@ -183,12 +190,57 @@ def setup(steps):
     for i, lid in enumerate(ids):
         x, z = r.getrandbits(22) << 3, r.getrandbits(21) << 3
         st('w', LOCS + 0x11 * i, lid | r.getrandbits(12) << 20)
-        st('w', LOCS + 0x11 * i + 4, x | r.randrange(14) << 25 | r.choice([0, 0, 1]) << 31)
+        kind = r.choice([r.randrange(14), r.randrange(32), 0])
+        st('w', LOCS + 0x11 * i + 4, x | kind << 25 | r.choice([0, 0, 1]) << 31)
         st('w', LOCS + 0x11 * i + 8, z | r.randrange(1, 16) << 24 | r.randrange(1, 16) << 28)
         st('b', LOCS + 0x11 * i + 0xC, r.choice([0xff, r.randrange(19)]))
     st('w', 0x196a80, r.choice([0, LOCS + 0x11 * r.randrange(nloc)]))
+    # XnGine's quarter ids, the ones last set up, the terrain maps
+    for i in range(4):
+        q = r.choice(ids + [0, 0x12345, ids[0]])
+        st('w', 0xc2893 + 4 * i, q)
+        st('w', 0x1a94a0 + 4 * i, r.choice([q, q, 0, r.choice(ids)]))
+        st('w', 0x1a94b0 + 4 * i, r.choice([0, 0, 1]))
+    for i, at in enumerate(TERRAIN):
+        st('w', 0xc28bc + 4 * i, at)
+        st('f', at, r.getrandbits(32), 0x11000)
+    if r.random() < 0.35:
+        aim_quarter(st, ids)
     st('b', 0x196268, r.choice([17, 23, 5]))
     return wid, ids, area_objs, ent
+
+
+def aim_quarter(st, ids):
+    """A quarter whose location is new and whose rectangle 88281 meets
+    at an edge: a clamp exactly at 7Ch, both clamps at 1 (an edge of 0:
+    the division by zero), a low z byte of 0, kinds of 10h and up, and
+    the terrain flat and high (the 7Fh cap)."""
+    q, i = r.randrange(4), r.randrange(len(ids))
+    st('w', 0xc2893 + 4 * q, ids[i])
+    st('w', 0x1a94a0 + 4 * q, 0)
+    kind = r.choice([0, 0, 4, 0x10, 0x11, 0x1f, r.randrange(32)])
+    inset = 1 if kind & 0x1f == 0 else 2
+    w, h = r.randrange(1, 16), r.randrange(1, 16)
+    wide, high = (w - inset) * 16 + 8, (h - inset) * 16 + 8
+    mode = r.choice(['eqx', 'eqz', 'div0', 'both'])
+    xi = r.randrange(0x80)
+    zi = r.randrange(1, 0x81)
+    if mode in ('eqx', 'both') and 0 <= 0x7c - wide < 0x80:
+        xi = 0x7c - wide
+    if mode in ('eqz', 'both') and 0 < 0x7c - high <= 0x80:
+        zi = 0x7c - high
+    if mode == 'div0':
+        xi = zi = 0x7b
+    add = 0x600 if inset == 1 else 0xe00
+    x = ((xi << 8) + r.randrange(256) - add + (r.getrandbits(10) << 15)) & 0x1ffffff
+    c = (h << 12) - 0x601 if inset == 1 else ((h - 1) << 12) + 0x1ff
+    lb = r.choice([0, 0, r.randrange(256)])
+    z = ((((0x80 - zi) & 0x7f) << 8) + lb - c + (r.getrandbits(9) << 15)) & 0xffffff
+    at = LOCS + 0x11 * i
+    st('w', at + 4, x | kind << 25)
+    st('w', at + 8, z | w << 24 | h << 28)
+    if r.random() < 0.5:
+        st('v', TERRAIN[0], 0x10000, r.choice([0xff, 0x7f, 0x7e, 0xfe]))
 
 
 def world_step(steps, wid, here):
@@ -198,12 +250,14 @@ def world_step(steps, wid, here):
 
 
 def digests():
-    return '%s %08x %08x' % (pw.digests(), fnv(e.read(SCRATCH, 0x6000)), fnv(e.read(0, 0x100)))
+    return '%s %08x %08x %08x' % (pw.digests(), fnv(e.read(SCRATCH, 0x6000)), fnv(e.read(0, 0x100)),
+                                  fnv(e.read(TERRAIN[0], 0x40000)))
 
 
 for k in range(count):
     pw.restore()
     e.write(0, bytes(0x100))
+    e.write(TERRAIN[0], bytes(0x40000))
     calls.clear()
     rets.clear()
     steps = []
@@ -295,8 +349,10 @@ for k in range(count):
         res = '%x' % e.call(fn, **regs)
         if op not in ('enter', 'pick'):
             res = '-'
-    except emu.Fault:
+    except emu.Fault as x:
         res = 'fault'
+        if os.environ.get('WHY'):
+            sys.stderr.write('%s %s\n' % (op, x))
     except emu.GameExit:
         res = 'exit'
     except emu.Hang:
