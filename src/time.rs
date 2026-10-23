@@ -147,9 +147,6 @@ impl<H: TimeHooks> GuardHooks for Callees<'_, H> {
     fn heading(&mut self, m: &mut Machine, x0: u32, z0: u32, x1: u32, z1: u32) -> u32 {
         self.0.call(m, 0xC_808D, &[x0, z0, x1, z1])
     }
-    fn off_view(&mut self, m: &mut Machine, facing: u32, heading: u32) -> i32 {
-        self.0.call(m, 0x6_2EF7, &[facing, heading]) as i32
-    }
     fn place_guard(&mut self, m: &mut Machine, guard: u32) -> u32 {
         self.0.call(m, 0x7_7960, &[guard, 0x200, 0x800])
     }
