@@ -25,6 +25,7 @@ pub mod disk;
 pub mod dos;
 pub mod effect;
 pub mod enter;
+pub mod frame;
 pub mod exe;
 pub mod fcvt;
 pub mod faction;

@@ -1,0 +1,296 @@
+"""The game's frame (tests/frame.rs, src/frame.rs): 1025B run for several
+frames in a row on one world, with the player's figures 10585, the view
+10B11 and the shake 10EA6 inside it.
+
+A pool-backed world (harness/poolworld.py), made in this order every
+case: the player (300h) and its containers, the camera (80h), four
+creatures (300h), a weapon (6Bh) and a message buffer (100h, for
+[195C44]) under the world. Bodies get
+fill(seed) bytes, then the case's writes (the creatures' fields as
+gen_ai.py makes them, the hands' weapon state as gen_attack.py, the
+frame's globals). Low memory is put back as booted every case. Each
+frame then takes its own writes (the input: ticks, the frame's length,
+the keys and modes) and runs 1025B.
+
+What runs for real is what the port runs (src/frame.rs): 1025B, 10585,
+10B11, 10EA6, the guards 40F7F/40C87, real time 4AB52 (time passing,
+its callees stubbed as harness/timestubs.py does), the creatures 61E9B,
+303F1, 70496, 8DD46, the weapon 72E85 with the swing 733AD and what it
+reaches, breath 72517. Every other routine they call is stubbed here
+("addr args", hex, into one log): registers in order, the 7 dwords at
+EBX for 2257C, the 3 at EDX for C2000; 13F4B and CE70D fill their
+buffer (EBX, ECX) from the case's answers; each stub answers EAX from
+its queue (0 when empty), 7E350 EDX too. The words 63512 and 2D62F find
+uninitialised in their frames are read at each call (stale).
+
+Line: n | writes | answers | frame writes ; ... | stale | per frame:
+result calls digests seed ; ..."""
+import os
+import random
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+import emu  # noqa: E402
+import timestubs  # noqa: E402
+from fill import fill, fnv  # noqa: E402
+from poolworld import PoolWorld  # noqa: E402
+
+pw = PoolWorld(sys.argv[1], sys.argv[2])
+e = pw.e
+r = random.Random(int(sys.argv[3]) if len(sys.argv) > 3 else 1)
+count = int(sys.argv[4]) if len(sys.argv) > 4 else 300
+BUDGET = 40_000_000
+LOW = e.read(0, 0x10000)
+KINDS = 0x18487E
+
+# the stubbed callees and their argument counts (as the port passes them)
+ARGS = {
+    0x138e4: 1, 0x1b470: 2, 0x1df7f: 1, 0x1f525: 0, 0x1f5fd: 0, 0x23c72: 2, 0x23d16: 0, 0x287bd: 2, 0x28c72: 0,
+    0x2f369: 1, 0x2f3fa: 1, 0x2f490: 3, 0x2f72f: 4, 0x2fa97: 0, 0x310e1: 2, 0x3478d: 0, 0x3ec2a: 1,
+    0x3f09f: 1, 0x3f557: 0, 0x3fc4b: 0, 0x3fcbd: 0, 0x401f1: 1, 0x4083a: 3, 0x40afd: 0, 0x40fc1: 1, 0x410d7: 1,
+    0x41347: 0, 0x4259c: 1, 0x42f0f: 1, 0x45e45: 1, 0x4d195: 1, 0x50c23: 0, 0x5a9f8: 2,
+    0x5aae4: 3, 0x5b107: 3, 0x5b772: 2, 0x5cb47: 0, 0x5ce17: 0, 0x5f75b: 2, 0x601ed: 2, 0x60430: 2, 0x6077f: 2,
+    0x614fb: 1, 0x64589: 2, 0x64708: 0, 0x65937: 2, 0x67d4f: 0, 0x68c06: 0, 0x6987b: 0,
+    0x698ec: 0, 0x69938: 3, 0x69b7f: 0, 0x69d36: 0, 0x6a54b: 1, 0x6cb53: 1, 0x70370: 2, 0x7193d: 0, 0x7242f: 1,
+    0x76b50: 0, 0x77960: 3, 0x77a23: 0, 0x77b9e: 0, 0x797e2: 2, 0x7cb4f: 1, 0x7cba1: 1, 0x7cc66: 0,
+    0x7dc28: 0, 0x7e097: 0, 0x7e441: 1, 0x7fa4b: 0, 0x80051: 0, 0x82df6: 0, 0x86794: 1, 0x86b0b: 1, 0x87281: 1,
+    0x88732: 0, 0x88a68: 0, 0x96f95: 1, 0x99a37: 0, 0x9a6d0: 2, 0x9a915: 2, 0xc2043: 3, 0xc2d81: 2,
+    0xc2e05: 0, 0xc2ff5: 0, 0xc808d: 4, 0xc9c70: 0, 0xcb381: 3, 0xcb39a: 4, 0xcb473: 2, 0xcdc99: 1, 0xce6d4: 2,
+    0x12a4f0: 0, 0x12a870: 1, 0x12b136: 0, 0x12db50: 1, 0x12f79c: 0, 0x135d00: 3, 0x135e39: 0, 0x135e90: 0,
+    0x136ab4: 0, 0x137000: 4, 0x137725: 2, 0x13e600: 0, 0x144d00: 4, 0x14b45b: 2,
+    # 1025B's other systems
+    0x26476: 0, 0x3533f: 0, 0x5c8ca: 0, 0x78235: 0, 0x4bae2: 0, 0x44e89: 0, 0x8f31f: 0, 0x37014: 0,
+    0x3b59e: 0, 0x92903: 0, 0x4193c: 0, 0x56004: 0, 0x59c84: 0, 0x6a75c: 0, 0x6b6bb: 0, 0x685ec: 0,
+    0x2118b: 0, 0x3cfb9: 0, 0x9ac43: 0, 0x8b080: 0, 0x1ef2e: 0, 0x75968: 0, 0x75bf2: 0, 0x76826: 0,
+    0x75101: 0, 0x5d876: 0, 0x433da: 0, 0x2f992: 0, 0x14ea8: 0, 0x3ca57: 0, 0x7cd98: 0, 0x13c56: 0,
+    0x76af4: 0, 0x30d02: 0, 0x4c242: 0,
+}
+REGS = ('eax', 'edx', 'ebx', 'ecx')
+calls = []
+q = {}
+stales = {0x63512: [], 0x2d62f: []}
+
+
+def answer(a):
+    v = q.get(a)
+    return v.pop(0) if v else 0
+
+
+def plain(addr, n):
+    def fn(m):
+        args = [m.reg(x) for x in REGS[:n]]
+        calls.append(' '.join('%x' % v for v in [addr] + args))
+        m.set_reg('eax', answer(addr))
+    return fn
+
+
+def collide(m):
+    """2257C(obj, 0, &to, flag): the 7 dwords at EBX."""
+    to = m.reg('ebx')
+    v = [m.reg('eax'), m.reg('edx')] + [m.u32(to + 4 * i) for i in range(7)] + [m.reg('ecx')]
+    calls.append(' '.join('%x' % x for x in [0x2257c] + v))
+    m.set_reg('eax', answer(0x2257c))
+
+
+def aim(m):
+    """C2000(from, &to, out): the 3 dwords at EDX."""
+    to = m.reg('edx')
+    v = [m.reg('eax')] + [m.u32(to + 4 * i) for i in range(3)] + [m.reg('ebx')]
+    calls.append(' '.join('%x' % x for x in [0xc2000] + v))
+    m.set_reg('eax', answer(0xc2000))
+
+
+def filler(addr, n, reg, k):
+    """A routine filling k dwords at `reg` from its answers."""
+    def fn(m):
+        args = [m.reg(x) for x in REGS[:n]]
+        calls.append(' '.join('%x' % v for v in [addr] + args))
+        out = m.reg(reg)
+        for i in range(k):
+            m.w32(out + 4 * i, answer(addr))
+        m.set_reg('eax', 0)
+    return fn
+
+
+def clock(m):
+    """7E350: EDX:EAX."""
+    calls.append('7e350 %x %x' % (m.reg('eax'), m.reg('edx')))
+    m.set_reg('eax', answer(0x7e350))
+    m.set_reg('edx', answer(0x7e351))
+
+
+def staler(addr, off):
+    def fn(m):
+        stales[addr].append(m.u32(m.reg('esp') - off))
+        return emu.PASS
+    return fn
+
+
+timestubs.install(e, calls, skip=(0x3ec2a, 0x7cba1, 0x4bae2))
+for a, n in ARGS.items():
+    e.stub(a, plain(a, n))
+e.stub(0x2257c, collide)
+e.stub(0xc2000, aim)
+e.stub(0x13f4b, filler(0x13f4b, 2, 'ebx', 2))
+e.stub(0xce70d, filler(0xce70d, 3, 'ecx', 3))
+e.stub(0x7e350, clock)
+e.stub(0x63512, staler(0x63512, 0x10))
+e.stub(0x2d62f, staler(0x2d62f, 0x30))
+
+KIND_FLAGS = {k: e.u16(KINDS + 0x1d * k) for k in range(0, 0x3b)}
+RANGED = [k for k, f in KIND_FLAGS.items() if f & 0x20] or [0x12]
+
+
+def near(w, o, base, spread):
+    for k, v in zip((7, 0xb, 0xf), base):
+        w.append((o + k, 4, (v + r.randrange(-spread, spread + 1)) & 0xFFFFFFFF))
+
+
+def creature(w, c, others, player):
+    """gen_ai.py's creature fields."""
+    b = c + 0x47
+    kind = r.choice([0x12, 0x15, 0x1d, 0x2a, 0x2b, 0x30, r.choice(RANGED), r.randrange(0x3b)])
+    w += [(c, 1, 0x12), (b + 0x43, 1, kind), (b + 0x40, 2, r.choice([0, 0x80, 0x100, 0x180, 0x8180, 0x4180, 2])),
+          (b + 0x70, 4, r.choice(others + [player, player, 0])),
+          (b + 0x74, 4, r.choice([0, 0, 5, 30, 1000])), (b + 0x4c, 4, r.choice([0, 0, 1, 0x100, 0x8000])),
+          (b + 0x8d, 2, r.choice([0, 0, 5, 100])), (b + 0x1fd, 4, r.choice([0, 0, 1, 2, 50])),
+          (b + 0x229, 1, r.choice([0, 0, 1])), (b + 0x6c, 2, r.randrange(0x10000)),
+          (b + 0x6e, 2, r.choice([0, 3, 6, 10, 25, 40, 50])),
+          (b + 0x21d, 1, r.choice([0, 1, 2, 3, 5, 0xff])), (b + 0x21e, 1, r.choice([2, 4, 8, 1, 0, 3])),
+          (b + 0x21f, 1, r.choice([0, 0, 1, 12])), (b + 0x220, 1, r.choice([0, 5, 6, 7])),
+          (b + 0x2c, 2, r.choice([0, 1, 8, 40, 60, 100, 200])),
+          (b + 0x7c, 2, r.randrange(1, 100)), (b + 0x7e, 2, r.randrange(1, 100)),
+          (b + 0x89, 1, r.choice([0, 0, 1, 8])), (b + 0x8a, 1, r.choice([0, 0, 1, 4, 0x40])),
+          (b + 0x82, 1, r.randrange(6)), (b + 0x1f8, 1, r.choice([0, 0x18])),
+          (b + 0x1fa, 1, r.choice([0, 0x92])), (b + 0x22, 2, r.randrange(101)),
+          (c + 0x24, 2, r.choice([0, 0, 1])), (c + 0x241, 1, r.randrange(30)),
+          (c + 0x2d5, 1, r.choice([0xff, 0xff, 8, 0x20, 0x18, 0])),
+          (c + 0x2d8, 1, r.choice([0, 0x18])), (c + 0x2d1, 2, r.choice([0, 0, 1, 2, 3])),
+          (c + 0x15, 2, r.choice([0, 0x10]))]
+
+
+def frame_writes(player, weapon):
+    """The frame's input: the ticks move on, the frame's length, keys."""
+    pb = player + 0x47
+    w = [(0x46c, 4, (e.u32(0x46c) + r.choice([0, 1, 5, 30, 89, 90, 91, 180, 1000])) & 0xFFFFFFFF),
+         (0x195ab0, 4, r.choice([16, 33, 33, 70, 100, 1]))]
+    for a, s, vals in [(0x1940d6, 1, [0, 0x40, 0x40, 0x41]), (0x1940d9, 1, [0, 0, 0x10]),
+                       (0x1940da, 1, [0, 0, 0x20, 0x40]), (0x1940db, 1, [0, 0, 4, 0x10, 0x20]),
+                       (0x1940d8, 1, [0, 0, 0, 0x40]), (0x196274, 1, [0, 0, 0, 0, 2, 4, 8, 0x15]),
+                       (0x19626f, 1, [0, 4]), (0x196270, 1, [0, 0, 0, 1]), (0x196272, 1, [0, 0, 0, 1]),
+                       (0x1789f8, 2, [0xffff, 0xffff, 0]), (0x195b40, 4, [0, 0, 0, 1]),
+                       (0x19626a, 1, [0, 1]), (0x1959ac, 4, [0, 1, 0x10, r.getrandbits(32)]),
+                       (pb + 0x40, 2, [0, 0, 0x200, 0x400, 1, 0x600]), (0x19627d, 1, [0, 0, 1]),
+                       (0x1962a0, 1, [0, 0, 1]), (0x12ac00, 1, [0, 0, 0, 0]), (0x187ca8, 1, [1, 1, 1, 0]),
+                       (0x195d7c, 4, [0, 0, 0, 1, 33, 500, 0xFFFFFFFF]), (0x18dc00, 4, [0, 0, 4, 9]),
+                       (0x178a14, 4, [0xFFFFFFFF, 0xFFFFFFFF, 0, 1, 3]), (0x19627f, 1, [0, 1, 2, 3])]:
+        if r.random() < 0.35:
+            w.append((a, s, r.choice(vals)))
+    return w
+
+
+for n in range(count):
+    pw.restore()
+    e.write(0, LOW)
+    player = pw.player(size=0x300)
+    world = pw.world()
+    cam = pw.child(world, 0x80)
+    crs = [pw.child(world, 0x300) for _ in range(4)]
+    weapon = pw.child(world, 0x6b)
+    text = pw.child(world, 0x100)
+    for k, o in enumerate([player] + crs):
+        e.write(o + 0x47, fill(n * 8 + k, 0x300))
+    w = []
+    base = [r.randrange(-5000, 5000), r.randrange(-500, 500), r.randrange(-5000, 5000)]
+    spread = r.choice([3, 20, 60, 100, 300, 800])
+    for o in [player, cam] + crs:
+        near(w, o, base, spread)
+        w += [(o + 1, 2, r.randrange(0x10000)), (o + 3, 2, r.randrange(0x10000)), (o + 5, 2, r.randrange(0x10000))]
+    for c in crs:
+        creature(w, c, [x for x in crs if x != c], player)
+    pb = player + 0x47
+    w += [(player, 1, r.choice([0x12, 0x2c, 0])), (pb + 0x20d, 4, r.choice([0, 7])),
+          (pb + 0x89, 1, r.choice([0, 0, 0, 1, 0x20])), (pb + 0x8b, 1, r.choice([0, 0, 0x40, 0x10, 0x50])),
+          (pb + 0x64, 4, r.choice([0, 5, 10, 0x7fffffff])), (pb + 0x81, 1, r.randrange(1, 30)),
+          (pb + 0x2c, 2, r.choice([0, 30, 50, 100, 150])), (pb + 0x22, 2, r.randrange(0, 400)),
+          (pb + 0x8d, 2, r.randrange(0, 400)), (pb + 0x7c, 2, r.randrange(1, 200)), (pb + 0x7e, 2, 200),
+          (pb + 0x40, 2, r.choice([0, 0, 0x200, 0x400, 1]))]
+    ncr = r.choice([0, 1, 2, 3, 4, 4])
+    order = crs[:]
+    r.shuffle(order)
+    for i in range(ncr):
+        w.append((0x190504 + 4 * i, 4, order[i]))
+    for i in range(4):
+        w += [(0x19552c + 4 * i, 4, crs[i]), (0x19532c + 4 * i, 4, crs[i] + 0x47)]
+    hand = r.choice([0, 1])
+    w += [(weapon, 1, 2), (weapon + 0x7f, 1, r.getrandbits(8))]
+    for hd in range(2):
+        w += [(0x1a4a30 + 4 * hd, 4, r.choice([0, weapon])), (0x1a4a38 + 4 * hd, 4, r.randrange(4)),
+              (0x1a4a50 + 4 * hd, 4, r.choice([0, 1, 5, 30])),
+              (0x1a4a58 + 4 * hd, 4, r.choice([0, 0x1234, 0x1234])),
+              (0x1a4a60 + 4 * hd, 4, r.choice([0, 1, 2, 3, 4, 5, 200])),
+              (0x1a4a68 + 4 * hd, 4, r.choice([0, 0, 0x1875ae])),
+              (0x1a4a70 + 4 * hd, 4, r.choice([0, 0, 1, 2, 3])),
+              (0x19597c + 4 * hd, 4, r.choice([0, 0, 0, 1, 40]))]
+    vehicle = r.choice([0, 0, 0, crs[3]])
+    w += [(0x195b14, 4, ncr), (0x195aa4, 4, cam), (0x195a88, 4, vehicle), (0x196277, 1, r.choice([0, 1])),
+          (0x1789fa, 1, r.choice([0, 2, 2, 3, 3])), (0x195cb0, 4, r.choice([0, 1, 2, 3])),
+          (0x195c78, 4, r.choice([0, 0, 1])), (0x187ca8, 1, r.choice([1, 1, 1, 0])),
+          (0x12de00, 4, r.choice([10000, 10000, base[1], base[1] + 60])),
+          (0x187ca9, 4, r.choice([0, 0, 10])), (0x195bf4, 4, r.choice([7, 8, 9, 100])),
+          (0x187ca4, 4, r.choice([0, 30])), (0x46c, 4, r.getrandbits(32)), (0x196d64, 2, r.getrandbits(16)),
+          (0x195c74, 4, base[1] + r.randrange(-200, 200)), (0x199d74, 4, r.choice([0, 0, 1])),
+          (0x19628c, 1, r.randrange(10)), (0x19626a, 1, hand), (0x1aa600, 4, r.getrandbits(32)),
+          (0x195d60, 4, r.choice([0, 0, 10, 100])), (0x195d8c, 4, r.choice([0, 0, 10, 100])),
+          (0x18dc18, 4, r.choice([0, 30, 60])), (0x18dc14, 4, r.randrange(0x800)),
+          (0x18dc28, 1, r.randrange(4)), (0x1959b8, 4, r.randrange(0x800)), (0x1959bc, 4, r.randrange(0x800)),
+          (0x195cec, 4, r.randrange(0x2000)), (0x195d70, 4, r.choice([0, 10])),
+          (0x1a3aa8, 2, r.choice([0, 5, 0xfffb])), (0x132f58, 1, 0),
+          (0x195a98, 4, r.choice([cam, player])), (0x195bec, 4, r.choice([cam, player])),
+          (0x195bf8, 4, r.choice([cam, player])), (0x195b68, 4, r.choice([cam, player])),
+          (0x18dbfc, 4, 0), (0x195c44, 4, text + 0x47), (emu.RAND_SEED, 4, r.getrandbits(32))]
+    w = [(a, s, v & ((1 << (8 * s)) - 1)) for a, s, v in w]
+    for a, s, v in w:
+        e.write(a, v.to_bytes(s, 'little'))
+    q.clear()
+    q.update({0x23c72: [r.choice([0, 1, 1]) for _ in range(30)],
+              0x40afd: [r.choice([0, 0, 1]) for _ in range(10)],
+              0x12a870: [r.choice([0, 0, 0, 0, 0, 1]) for _ in range(12)],
+              0xc808d: [r.randrange(0x800) for _ in range(30)],
+              0x13f4b: [r.choice([0, 1]), r.choice([0, crs[0]])] * 4,
+              0x77960: [r.choice([0, 1]) for _ in range(6)],
+              0x7e350: [r.getrandbits(16) for _ in range(6)], 0x7e351: [r.getrandbits(16) for _ in range(6)],
+              0xce6d4: [r.randrange(-20, 20) & 0xFFFFFFFF for _ in range(6)]})
+    ans = ' '.join('%x=%s' % (a, ','.join('%x' % v for v in vs)) for a, vs in sorted(q.items()))
+    for s in stales.values():
+        s.clear()
+    nf = r.choice([1, 2, 3, 4, 6])
+    fws, outs = [], []
+    for f in range(nf):
+        fw = [(a, s, v & ((1 << (8 * s)) - 1)) for a, s, v in frame_writes(player, weapon)]
+        fws.append(fw)
+        for a, s, v in fw:
+            e.write(a, v.to_bytes(s, 'little'))
+        calls.clear()
+        try:
+            e.call(0x1025b, budget=BUDGET)
+            res = 'ok'
+        except emu.GameExit:
+            res = 'exit'
+        except emu.Hang:
+            res = 'hang'
+        except emu.Fault:
+            res = 'fault'
+        outs.append('%s %s %s %x' % (res, timestubs.time_digest(calls), pw.digests(), e.u32(emu.RAND_SEED)))
+        if os.environ.get('FRAME_DEBUG'):
+            print('#', n, f, ' ; '.join(calls), file=sys.stderr)
+            if res == 'fault':
+                print('fault', n, f, getattr(e, 'fault', ''), file=sys.stderr)
+        if res in ('exit', 'hang', 'fault'):
+            break
+    print('%d | %s | %s | %s | %s | %s' % (
+        n, ' '.join('%x:%d:%x' % t for t in w), ans,
+        ' ; '.join(' '.join('%x:%d:%x' % t for t in fw) or '-' for fw in fws),
+        ' '.join('%x=%s' % (a, ','.join('%x' % v for v in vs)) for a, vs in sorted(stales.items())),
+        ' ; '.join(outs)))

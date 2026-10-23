@@ -1,0 +1,809 @@
+//! The game's frame (main.c 1025B..10EA6): the per-frame order of the
+//! game's systems, the player's per-frame figures (10585), the camera
+//! (10B11) and the screen shake (10EA6).
+//!
+//! 1025B calls some seventy routines in a fixed order, the debug stage
+//! word [18DBFC] marking the steps. The ported ones run for real here:
+//! the guards' countdown 40F7F, real time 4AB52 (time passing), the
+//! creatures 61E9B, a pending answer 303F1, the guild invitations 70496,
+//! the camera's vehicle 8DD46, the player's figures 10585, the weapon's
+//! frame 72E85 and breath 72517, and through them the swing 733AD,
+//! damage 2E914, the guards 40C87, the lycanthropy test 67270, hearing 6328F, the polar point CE6E2,
+//! the animation state 62700, the building record 7DF35 and leaving the
+//! region's area 86314. Everything else - the renderer, sound, input,
+//! the engine and the unported systems - goes to `FrameHooks::call` by
+//! address, and so do four ported frames whose hook sets are large and
+//! which act only while their screen is up: the spellmaker 37014, the
+//! spellbook 4193C, the court 2118B and starting a picked quest 4C242.
+//!
+//! `ByCall` is the adapter that gives the ported routines their hook
+//! sets: each hook is the call it stands for, `FrameHooks::call(addr,
+//! args)` with the routine's register arguments in order; a callee that
+//! fills a buffer on the stack (13F4B, CE70D) answers through
+//! `call_out`.
+
+use crate::ai::{self, AiHooks, Move};
+use crate::archive::ArchiveHooks;
+use crate::attack::{self, AttackHooks};
+use crate::combat::BlowHooks;
+use crate::creature::CreatureHooks;
+use crate::damage::{self, DamageHooks, HitHooks};
+use crate::enter::{self, EnterHooks};
+use crate::guards::{self, GuardHooks};
+use crate::itemgen::ItemHooks;
+use crate::machine::Machine;
+use crate::map::RegionHooks;
+use crate::monster::MonsterHooks;
+use crate::qinit;
+use crate::rest::{self, RestHooks};
+use crate::time::{self, TimeHooks};
+
+/// What the frame reaches outside the ported rules.
+pub trait FrameHooks {
+    /// The routine at `addr` called with `args` (EAX, EDX, EBX, ECX, then
+    /// the stack); its EAX.
+    fn call(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32;
+    /// The same for a routine that answers in EDX:EAX (7E350): (EAX, EDX).
+    fn call2(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> (u32, u32);
+    /// The same for a routine that fills the dwords of a buffer on the
+    /// caller's stack (13F4B, CE70D): the buffer's contents in `out`.
+    fn call_out(&mut self, m: &mut Machine, addr: u32, args: &[u32], out: &mut [u32]) -> u32;
+    /// The dword a routine finds uninitialised in its frame, left by what
+    /// ran there before: 63512's ebp-0Ch, 2D62F's ebp-2Ch.
+    fn stale(&mut self, m: &mut Machine, addr: u32) -> u32;
+}
+
+const STAGE: u32 = 0x18_DBFC;
+const PLAYER: u32 = 0x19_5BE0;
+const PLAYER_OBJECT: u32 = 0x19_5AA0;
+const CAMERA: u32 = 0x19_5AA4;
+/// The vehicle the camera rides with (a kind-12h object), or 0.
+const VEHICLE: u32 = 0x19_5A88;
+/// The frame's length (ms).
+const FRAME: u32 = 0x19_5AB0;
+/// The creatures move at all.
+const AWAKE: u32 = 0x18_7CA8;
+/// The area kind: 1 outdoors, 2 a building, 3 a dungeon.
+const AREA: u32 = 0x17_89FA;
+const MODE: u32 = 0x19_6274;
+const TICKS: u32 = 0x46C;
+
+/// The ported routines' hook sets on a `FrameHooks`. `failed` is set when
+/// a ported routine reached through a hook faulted (a hook cannot answer
+/// None); the frame then stops there.
+pub struct ByCall<'a, H: FrameHooks> {
+    pub h: &'a mut H,
+    pub failed: bool,
+}
+
+impl<'a, H: FrameHooks> ByCall<'a, H> {
+    pub fn new(h: &'a mut H) -> Self {
+        ByCall { h, failed: false }
+    }
+
+    /// A message (3F09F) or message box (3EC2A) is logged by its first
+    /// argument alone: some callers pass a flag, some do not.
+    fn call(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32 {
+        let n = match addr {
+            0x3_F09F | 0x3_EC2A => args.len().min(1),
+            _ => args.len(),
+        };
+        self.h.call(m, addr, &args[..n])
+    }
+
+    fn real<T: Default>(&mut self, r: Option<T>) -> T {
+        r.unwrap_or_else(|| {
+            self.failed = true;
+            T::default()
+        })
+    }
+
+    /// 40C87(now): the guards, run for real.
+    fn guards(&mut self, m: &mut Machine, now: u32) -> u32 {
+        let r = guards::send(m, self, now);
+        self.real(r);
+        0
+    }
+
+    /// The calls the ported routines make by address: the ported ones
+    /// among them run for real.
+    fn by_address(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32 {
+        let a = |i: usize| args.get(i).copied().unwrap_or(0);
+        match addr {
+            0x4_0C87 => self.guards(m, a(0)),
+            0x7_33AD => {
+                let r = attack::swing(m, self, a(0));
+                self.real(r);
+                0
+            }
+            0x7_3DF9 => {
+                let r = attack::creature_arrow(m, self, a(0), a(1));
+                self.real(r);
+                0
+            }
+            0x2_E914 => {
+                let r = damage::apply_damage(m, self, a(0), a(1) as i32, a(2));
+                self.real(r) as u32
+            }
+            0x6_328F => {
+                let r = ai::hears(m, a(0), a(1), a(2), a(3));
+                self.real(r)
+            }
+            _ => self.call(m, addr, args),
+        }
+    }
+}
+
+impl<H: FrameHooks> AiHooks for ByCall<'_, H> {
+    fn heading(&mut self, m: &mut Machine, x0: u32, z0: u32, x1: u32, z1: u32) -> u32 {
+        self.call(m, 0xC_808D, &[x0, z0, x1, z1])
+    }
+    fn collide(&mut self, m: &mut Machine, obj: u32, to: &Move, flag: u32) {
+        let [x, y, z] = to.to;
+        let [a, b, c] = to.turn;
+        self.call(m, 0x2_257C, &[obj, 0, x, y, z, a, b, c, to.table, flag]);
+    }
+    fn sight(&mut self, m: &mut Machine, a: u32, b: u32) -> u32 {
+        self.call(m, 0x2_3C72, &[a, b])
+    }
+    fn sound(&mut self, m: &mut Machine, id: u32, obj: u32, volume: u32) {
+        self.call(m, 0x6_9938, &[id, obj, volume]);
+    }
+    fn block_at(&mut self, m: &mut Machine, x: u32, z: u32) -> u32 {
+        self.call(m, 0x9_A915, &[x, z])
+    }
+    fn call(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32 {
+        self.by_address(m, addr, args)
+    }
+    fn stale(&mut self, m: &mut Machine) -> u32 {
+        self.h.stale(m, 0x6_3512)
+    }
+}
+
+impl<H: FrameHooks> TimeHooks for ByCall<'_, H> {
+    fn call(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32 {
+        self.by_address(m, addr, args)
+    }
+    /// The world update's rumours are stubs: the frame's world has no
+    /// RUMOR.DAT.
+    fn real_rumours(&self) -> bool {
+        false
+    }
+}
+
+impl<H: FrameHooks> ArchiveHooks for ByCall<'_, H> {
+    fn error(&mut self, m: &mut Machine, msg: u32) {
+        self.call(m, 0x5_0069, &[msg]);
+    }
+}
+
+impl<H: FrameHooks> ItemHooks for ByCall<'_, H> {
+    fn magic_item(&mut self, m: &mut Machine, item: u32, arg: u32) {
+        self.call(m, 0x6_0430, &[item, arg]);
+    }
+    fn artifact(&mut self, m: &mut Machine, item: u32, arg: u32) {
+        self.call(m, 0x6_077F, &[item, arg]);
+    }
+    fn book(&mut self, m: &mut Machine, item: u32, kind: u32) {
+        self.call(m, 0x5_F75B, &[item, kind]);
+    }
+}
+
+impl<H: FrameHooks> MonsterHooks for ByCall<'_, H> {
+    fn outfitted(&mut self, m: &mut Machine, creature: u32) {
+        self.call(m, 0x4_D195, &[creature]);
+    }
+}
+
+impl<H: FrameHooks> CreatureHooks for ByCall<'_, H> {
+    fn texture(&mut self, m: &mut Machine, id: u32) -> u32 {
+        self.call(m, 0x13_5D00, &[id, 5, 0])
+    }
+    fn texture_wait(&mut self, m: &mut Machine) {
+        self.call(m, 0x13_5E39, &[]);
+    }
+    fn extra_pictures(&mut self, m: &mut Machine, id: u32) {
+        self.call(m, 0xC_DC99, &[id]);
+    }
+    fn animation(&mut self, m: &mut Machine, creature: u32) {
+        ai::act(m, self, creature, 0);
+    }
+    fn treasure_extra(&mut self, m: &mut Machine, creature: u32) {
+        self.call(m, 0x6_14FB, &[creature]);
+    }
+    fn place(&mut self, m: &mut Machine, creature: u32) -> u32 {
+        self.call(m, 0x7_7960, &[creature, 0x60, 0x12C])
+    }
+}
+
+impl<H: FrameHooks> GuardHooks for ByCall<'_, H> {
+    fn heading(&mut self, m: &mut Machine, x0: u32, z0: u32, x1: u32, z1: u32) -> u32 {
+        self.call(m, 0xC_808D, &[x0, z0, x1, z1])
+    }
+    fn place_guard(&mut self, m: &mut Machine, guard: u32) -> u32 {
+        self.call(m, 0x7_7960, &[guard, 0x200, 0x800])
+    }
+    fn dress(&mut self, m: &mut Machine, person: u32) {
+        self.call(m, 0x4_10D7, &[person]);
+    }
+    fn polar(&mut self, m: &mut Machine, angle: u32, radius: u32, x: u32, z: u32) {
+        let (px, pz) = ai::polar(m, angle, radius);
+        m.w32(x, px);
+        m.w32(z, pz);
+    }
+    fn ground(&mut self, m: &mut Machine, x: u32, z: u32) -> u32 {
+        self.call(m, 0x14_B45B, &[x, z])
+    }
+    fn free_spot(&mut self, m: &mut Machine, person: u32, x: u32, z: u32) -> u32 {
+        self.call(m, 0x4_083A, &[person, x, z])
+    }
+}
+
+impl<H: FrameHooks> RestHooks for ByCall<'_, H> {
+    fn message(&mut self, m: &mut Machine, id: u32) {
+        self.call(m, 0x3_F09F, &[id]);
+    }
+    fn notice(&mut self, m: &mut Machine, text: u32) {
+        self.call(m, 0x3_EC2A, &[text]);
+    }
+    fn sound(&mut self, m: &mut Machine, id: u32, obj: u32, vol: u32) {
+        self.call(m, 0x6_9938, &[id, obj, vol]);
+    }
+    fn draw_breath(&mut self, m: &mut Machine, x: u32, y: u32, w: u32, h: u32) {
+        self.call(m, 0x14_4D00, &[x, y, w, h]);
+    }
+    fn building(&mut self, m: &mut Machine, object: u32) -> u32 {
+        qinit::building_record(m, object)
+    }
+    fn room_rented(&mut self, m: &mut Machine) -> u32 {
+        self.call(m, 0x1_F5FD, &[])
+    }
+    fn use_room(&mut self, m: &mut Machine) {
+        self.call(m, 0x1_F525, &[]);
+    }
+    fn warn(&mut self, m: &mut Machine, n: u32) {
+        self.guards(m, n);
+    }
+    fn load_image(&mut self, m: &mut Machine, name: u32) -> u32 {
+        self.call(m, 0x6_CB53, &[name])
+    }
+}
+
+impl<H: FrameHooks> HitHooks for ByCall<'_, H> {
+    fn disease(&mut self, m: &mut Machine, target: u32, table: u32) {
+        self.call(m, 0x6_5937, &[target, table]);
+    }
+    fn has_effect(&mut self, m: &mut Machine, target: u32, effect: u32) -> u32 {
+        self.call(m, 0x5_B772, &[target, effect])
+    }
+    fn add_effect(&mut self, m: &mut Machine, attacker: u32, target: u32, effect: u32) {
+        self.call(m, 0x5_AAE4, &[attacker, target, effect]);
+    }
+    fn black_out(&mut self, m: &mut Machine, target: u32) {
+        self.call(m, 0x2_F369, &[target]);
+    }
+}
+
+impl<H: FrameHooks> DamageHooks for ByCall<'_, H> {
+    fn guards_near(&mut self, m: &mut Machine) -> u32 {
+        self.call(m, 0x4_0AFD, &[])
+    }
+    fn surrender(&mut self, m: &mut Machine, flag: u32) {
+        self.call(m, 0x4_0FC1, &[flag]);
+    }
+    fn faction_event(&mut self, m: &mut Machine, faction: u32, delta: u32) {
+        self.call(m, 0x1_B470, &[faction, delta]);
+    }
+    fn message_id(&mut self, m: &mut Machine, id: u32, _flag: u32) {
+        self.call(m, 0x3_F09F, &[id]);
+    }
+    fn hurt_effect(&mut self, m: &mut Machine, obj: u32) {
+        self.call(m, 0x2_F490, &[obj, 0, 2]);
+    }
+    fn player_hurt(&mut self, m: &mut Machine, amount: i32) {
+        self.call(m, 0x2_F3FA, &[amount as u32]);
+    }
+    fn transform(&mut self, m: &mut Machine, item: u32, obj: u32) {
+        self.call(m, 0x7_97E2, &[item, obj]);
+    }
+    fn quest_call(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32 {
+        self.by_address(m, addr, args)
+    }
+    fn sound(&mut self, m: &mut Machine, id: u32, obj: u32, vol: u32) {
+        self.call(m, 0x6_9938, &[id, obj, vol]);
+    }
+    fn message(&mut self, m: &mut Machine, text: u32) {
+        self.call(m, 0x7_CBA1, &[text]);
+    }
+    fn loot(&mut self, m: &mut Machine, obj: u32, place: u32) {
+        let mut a = vec![obj, 0];
+        a.extend((0..7).map(|i| m.r32(place + 4 * i)));
+        a.push(0);
+        self.call(m, 0x2_257C, &a);
+    }
+    fn break_item(&mut self, m: &mut Machine, item: u32) -> Option<()> {
+        self.call(m, 0x9_6F95, &[item]);
+        Some(())
+    }
+    fn infected(&mut self, m: &mut Machine) -> u32 {
+        crate::disease::is_werebeast(m) as u32
+    }
+    fn strike_cast(&mut self, m: &mut Machine, spell: u32, target: u32) {
+        self.call(m, 0x5_A9F8, &[spell, target]);
+    }
+    fn strike_effect(&mut self, m: &mut Machine, attacker: u32, target: u32, spell: u32) {
+        self.call(m, 0x5_AAE4, &[attacker, target, spell]);
+    }
+}
+
+impl<H: FrameHooks> BlowHooks for ByCall<'_, H> {
+    fn splash(&mut self, m: &mut Machine, target: u32, force: i32, angle: u32, size: i32) {
+        self.call(m, 0x2_F72F, &[target, force as u32, angle, size as u32]);
+    }
+    fn wear(&mut self, m: &mut Machine, item: u32, dealt: i32) {
+        self.call(m, 0x6_01ED, &[item, dealt as u32]);
+    }
+}
+
+impl<H: FrameHooks> AttackHooks for ByCall<'_, H> {
+    fn call(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32 {
+        self.by_address(m, addr, args)
+    }
+    fn heading(&mut self, m: &mut Machine, x0: u32, z0: u32, x1: u32, z1: u32) -> u32 {
+        self.call(m, 0xC_808D, &[x0, z0, x1, z1])
+    }
+    fn pick(&mut self, m: &mut Machine) -> (u32, u32) {
+        let mut out = [0; 2];
+        self.h.call_out(m, 0x1_3F4B, &[0xA0, 100], &mut out);
+        (out[0], out[1])
+    }
+    fn ahead(&mut self, m: &mut Machine, h1: u32, h3: u32, len: u32) -> [u32; 3] {
+        let mut out = [0; 3];
+        self.h.call_out(m, 0xC_E70D, &[h1, h3, len], &mut out);
+        out
+    }
+    fn aim(&mut self, m: &mut Machine, from: u32, to: [u32; 3], out: u32) {
+        self.call(m, 0xC_2000, &[from, to[0], to[1], to[2], out]);
+    }
+    fn stale(&mut self, m: &mut Machine) -> i32 {
+        self.h.stale(m, 0x2_D62F) as i32
+    }
+}
+
+impl<H: FrameHooks> RegionHooks for ByCall<'_, H> {
+    fn leave_area(&mut self, m: &mut Machine) {
+        let r = enter::leave_region(m, self);
+        self.real(r);
+    }
+    fn load_region(&mut self, m: &mut Machine, region: u32) {
+        self.call(m, 0x1_DF7F, &[region]);
+    }
+}
+
+impl<H: FrameHooks> EnterHooks for ByCall<'_, H> {
+    fn call(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32 {
+        self.by_address(m, addr, args)
+    }
+}
+
+/// The result of a ported routine run under the adapter: None where it,
+/// or a ported routine its hooks ran, faulted.
+fn done<T>(failed: bool, r: Option<T>) -> Option<T> {
+    if failed { None } else { r }
+}
+
+/// 10EA6: the screen shake's offset this frame (x, z). While the shake
+/// [18DC00] lasts its timer [18DC18] runs down by the frame; at 0 it
+/// restarts at 3Ch, the shake drops by 2, its angle [18DC14] turns by 80h
+/// and the offset is CE6D4(shake, angle) on both axes, negated by
+/// [18DC28] bits 0 and 1; between steps the last offset ([18DC2C],
+/// [18DBF8]) holds.
+pub fn shake(m: &mut Machine, h: &mut impl FrameHooks) -> (u32, u32) {
+    if m.r32(0x18_DC00) == 0 {
+        return (0, 0);
+    }
+    let t = m.r32(0x18_DC18).wrapping_sub(m.r32(FRAME));
+    m.w32(0x18_DC18, t);
+    if t as i32 > 0 {
+        return (m.r32(0x18_DC2C), m.r32(0x18_DBF8));
+    }
+    m.w32(0x18_DC18, 0x3C);
+    m.w32(0x18_DC00, m.r32(0x18_DC00).wrapping_sub(2));
+    m.w32(0x18_DC14, m.r32(0x18_DC14).wrapping_add(0x80) & 0x7FF);
+    let v = h.call(m, 0xC_E6D4, &[m.r32(0x18_DC00), m.r32(0x18_DC14)]);
+    let (mut x, mut z) = (v, v);
+    if m.r8(0x18_DC28) & 1 != 0 {
+        x = x.wrapping_neg();
+    }
+    if m.r8(0x18_DC28) & 2 != 0 {
+        z = z.wrapping_neg();
+    }
+    m.w32(0x18_DC2C, x);
+    m.w32(0x18_DBF8, z);
+    (x, z)
+}
+
+/// XnGine's camera (C23B8 heading, C23BC pitch, C23C0 roll, C23C4/C23C8/
+/// C23CC x/y/z).
+const VIEW: u32 = 0xC_23B8;
+const EYE_Y: u32 = 0xC_23C8;
+/// The water's level (10000: none).
+const WATER: u32 = 0x12_DE00;
+/// Set while the view must be drawn again (the area moved under it).
+const REDRAW: u32 = 0x1A_949D;
+
+/// 10B11: the view, while the creatures move ([187CA8]). The eye goes to
+/// the camera's x and z, its y the camera's less 48h (23h with [1940DB]
+/// bit 2) and [195D70], 32h more for a rider (player +40h bits 600h); a
+/// dying player's ([195D7C] > 0) sinks towards the camera's y - 14h by
+/// [195D7C]/1000, and on a horse ([1962A0]) not dying it is 32h higher.
+/// The headings are the vehicle's ([195A98] +1/+3/+5) plus the turns
+/// [1959B8]/[1959BC] (to 11 bits). Swimming ([19627D]) or riding, the bob
+/// [195CEC] moves on by frame x 800h / 1000 (13 bits): swimming above the
+/// floor (+5) the eye bobs by twice 1788E8's step less 3, and the roll by
+/// 178968's. Near the water's surface (9DEAC of the gap under 5) the eye
+/// drops 10. The shake (10EA6) turns the view; then it is drawn (hooks)
+/// and drawn again while [1A949D] is set. Outdoors the location under
+/// the player is found again (C2E05, 866B4, again from the top when that
+/// moved the area) and the sky drawn (13E600 with [1A94CC]/[1A94D0]). A
+/// frame the renderer (12A870(2 outdoors, else 0)) or [132F58] refuses is
+/// done again, from the top, with the textures loaded (135E39) - twice
+/// in a row is the fatal "Insufficient texture memory" box; else away
+/// from the water's level 12F79C draws its surface.
+pub fn camera(m: &mut Machine, h: &mut impl FrameHooks) -> Option<()> {
+    let mut refused = 0;
+    if m.r8(AWAKE) == 0 {
+        return Some(());
+    }
+    m.w8(REDRAW, 0);
+    h.call(m, 0x9_9A37, &[]);
+    loop {
+        let cam = m.r32(CAMERA);
+        m.w32(VIEW + 0xC, m.r32(cam + 7));
+        m.w32(VIEW + 0x14, m.r32(cam + 0xF));
+        let eye = if m.r8(0x19_40DB) & 4 != 0 { 0x23 } else { 0x48 };
+        let mut y = m.r32(cam + 0xB).wrapping_sub(eye).wrapping_sub(m.r32(0x19_5D70));
+        m.w32(EYE_Y, y);
+        if m.r16(m.r32(PLAYER) + 0x40) & 0x600 != 0 {
+            y = y.wrapping_sub(0x32);
+            m.w32(EYE_Y, y);
+        }
+        let dying = m.r32(0x19_5D7C) as i32;
+        if dying > 0 {
+            let base = m.r32(cam + 0xB).wrapping_sub(0x14);
+            let d = (y.wrapping_sub(base) as i32).wrapping_mul(dying);
+            y = (d / 1000) as u32;
+            y = y.wrapping_add(m.r32(cam + 0xB)).wrapping_sub(0x14);
+            m.w32(EYE_Y, y);
+        }
+        if m.r8(0x19_62A0) != 0 && dying <= 0 {
+            m.w32(EYE_Y, m.r32(EYE_Y).wrapping_add(0x32));
+        }
+        let v = m.r32(0x19_5A98);
+        m.w32(VIEW, (m.r16(v + 1) as i16 as u32).wrapping_add(m.r32(0x19_59B8)) & 0x7FF);
+        m.w32(VIEW + 4, (m.r16(v + 3) as i16 as u32).wrapping_add(m.r32(0x19_59BC)) & 0x7FF);
+        m.w32(VIEW + 8, m.r16(v + 5) as i16 as u32);
+        if m.r8(0x19_627D) != 0 || m.r8(0x19_62A0) != 0 {
+            let step = ((m.r32(FRAME) << 11) as i32 / 1000) as u32;
+            let bob = m.r32(0x19_5CEC).wrapping_add(step) & 0x1FFF;
+            m.w32(0x19_5CEC, bob);
+            let at = (bob as i32 >> 8) as u32 * 4;
+            if m.r8(0x19_627D) != 0 && (m.r32(0x19_5C74).wrapping_add(5) as i32) < m.r32(EYE_Y) as i32 {
+                let d = m.r32(0x17_88E8 + at).wrapping_mul(2).wrapping_sub(3);
+                m.w32(EYE_Y, m.r32(EYE_Y).wrapping_add(d));
+            }
+            m.w32(VIEW + 8, m.r32(VIEW + 8).wrapping_add(m.r32(0x17_8968 + at)));
+        }
+        // 9DEAC: abs
+        if m.r32(WATER) != 10000 && (m.r32(EYE_Y).wrapping_sub(m.r32(WATER)) as i32).wrapping_abs() < 5 {
+            m.w32(EYE_Y, m.r32(EYE_Y).wrapping_sub(10));
+        }
+        let (dx, dz) = shake(m, h);
+        m.w32(VIEW, m.r32(VIEW).wrapping_add(dx) & 0x7FF);
+        m.w32(VIEW + 4, m.r32(VIEW + 4).wrapping_add(dz) & 0x7FF);
+        m.w32(STAGE, 200);
+        h.call(m, 0x13_5E90, &[]);
+        h.call(m, 0x12_A4F0, &[]);
+        h.call(m, 0x13_6AB4, &[]);
+        h.call(m, 0x13_7000, &[m.r32(VIEW), m.r32(VIEW + 4), m.r32(VIEW + 8), 0x13_6E00]);
+        h.call(m, 0x13_7725, &[0x13_6E00, 0x13_6E24]);
+        m.w32(STAGE, 0xC9);
+        h.call(m, 0x8_2DF6, &[]);
+        m.w32(STAGE, 0xCA);
+        if m.r8(REDRAW) != 0 {
+            continue;
+        }
+        if m.r8(AREA) == 1 {
+            h.call(m, 0xC_2E05, &[]);
+            let mut b = ByCall::new(h);
+            let r = enter::reposition(m, &mut b);
+            done(b.failed, r)?;
+            if m.r8(REDRAW) != 0 {
+                continue;
+            }
+            m.w16(0xC_287F, m.r16(0x1A_94CC));
+            m.w16(0xC_287D, m.r16(0x1A_94D0));
+            m.w32(STAGE, 0xCB);
+            h.call(m, 0x13_E600, &[]);
+            m.w32(STAGE, 0xCC);
+        }
+        m.w32(0x18_DC10, m.r32(0x13_F76C));
+        m.w32(STAGE, 0xCD);
+        let drawn = h.call(m, 0x12_A870, &[if m.r8(AREA) == 1 { 2 } else { 0 }]);
+        m.w32(STAGE, 0xCE);
+        m.w32(0x18_DC08, m.r32(0x13_F76C));
+        if drawn == 0 && m.r8(0x13_2F58) == 0 {
+            if m.r32(WATER) != 10000 && m.r32(EYE_Y) != m.r32(WATER) {
+                h.call(m, 0x12_F79C, &[]);
+            }
+            return Some(());
+        }
+        refused += 1;
+        if refused != 1 && m.fatal_box(|m| {
+            h.call(m, 0x5_0069, &[0x17_00A0]);
+        }) {
+            return None;
+        }
+        m.w8(0x13_2F58, 0);
+        h.call(m, 0x13_5E39, &[]);
+    }
+}
+
+/// 10585: the player's figures for the frame. The guards' look-out
+/// [195C78]: none in a town ([1789FA] 1), outdoors the clock's gap
+/// (7E350(0, 7E441(2)): EDX - EAX, not below 0), in a dungeon whether
+/// [19628C] is over 5; when it is up they are sent (40C87(0)) with
+/// [19627E] 2 (new) or 3. The speed: the body's ([195A88]'s block when
+/// riding a kind-12h vehicle, else the player's) +2Ch speed less 32h plus
+/// [187CA9] (with [1940DB] bit 2: speed + 32h); riding (+40h bit 200h)
+/// E1h more and the hoof sound [1940DC], a cart (bit 400h) 64h more and
+/// [1940E0]; else running ([1940D9] bit 10h, not swimming) times
+/// (Running x 256 / 200 + 140h) / 256, or swimming or on a horse without
+/// +8Bh bit 10h a quarter plus speed x (Swimming x 256 / 200) / 256. The
+/// sound plays (CB39A) unless a mode is up, at a step from the ticks with
+/// [19628E]. [195F4E] = speed x frame / 1000. Then the strides and the
+/// sight range from +2Ch (46h..800), the timers [195D60], [19597C]/
+/// [195980] (each hand's "equipped" message when it runs out), [195D7C]
+/// (the dying: at 0 it goes to -1 and 2FA97 ends it, the loader running
+/// while [12AC00]) and [195D8C]; the encumbrance (+8Fh: the body's +22h
+/// by 1788D3's factor for the vehicle's kind, plus [1A3AA8]; +8Dh not
+/// above it); a light spell past its time ([195BF4] beyond +64h) ends
+/// (5BC5B(player, 23h)).
+pub fn player_frame(m: &mut Machine, h: &mut impl FrameHooks) -> Option<()> {
+    let was = m.r32(0x19_5C78);
+    match m.r8(AREA) {
+        1 => m.w32(0x19_5C78, 0),
+        2 => {
+            let t = h.call(m, 0x7_E441, &[2]);
+            let (eax, edx) = h.call2(m, 0x7_E350, &[0, t]);
+            let d = edx.wrapping_sub(eax);
+            m.w32(0x19_5C78, if (d as i32) < 0 { 0 } else { d });
+        }
+        3 => m.w32(0x19_5C78, (m.r8(0x19_628C) > 5) as u32),
+        _ => {}
+    }
+    if m.r32(0x19_5C78) != 0 {
+        m.w8(0x19_627E, if was == 0 { 2 } else { 3 });
+        let mut b = ByCall::new(h);
+        let r = guards::send(m, &mut b, 0);
+        done(b.failed, r)?;
+    }
+    let v = m.r32(VEHICLE);
+    let body = if v != 0 && m.r8(v) == 0x12 { v + 0x47 } else { m.r32(PLAYER) };
+    let mut speed = if m.r8(0x19_40DB) & 4 != 0 {
+        (m.r16(body + 0x2C) as i16 as i32).wrapping_add(0x32)
+    } else {
+        (m.r32(0x18_7CA9) as i32).wrapping_add((m.r16(body + 0x2C) as i16 as i32).wrapping_sub(0x32))
+    };
+    let p = m.r32(PLAYER);
+    let mut sound = 0;
+    let skill = |m: &Machine, at: u32| ((m.r16(p + at) as i16 as i32) << 8) / 200;
+    if m.r16(p + 0x40) & 0x200 != 0 {
+        speed = speed.wrapping_add(0xE1);
+        sound = m.r32(0x19_40DC);
+    } else if m.r16(p + 0x40) & 0x400 != 0 {
+        speed = speed.wrapping_add(100);
+        sound = m.r32(0x19_40E0);
+    } else if m.r8(0x19_40D9) & 0x10 != 0 && m.r8(0x19_627D) == 0 {
+        speed = speed.wrapping_mul(skill(m, 0x11B).wrapping_add(0x140)) / 256;
+    } else if (m.r8(0x19_62A0) != 0 || m.r8(0x19_627D) != 0) && m.r8(p + 0x8B) & 0x10 == 0 {
+        let t = speed.wrapping_mul(skill(m, 0x103)) / 256;
+        speed = (speed >> 2).wrapping_add(t);
+    }
+    if sound != 0 && m.r8(MODE) == 0 {
+        let step = if m.r8(0x19_628E) == 0 { 0 } else { (m.r32(TICKS) >> 1) & 3 };
+        let pitch = if m.r16(m.r32(0x19_5BF8)) & 1 != 0 { m.r16(m.r32(0x19_5B68) + 6) as u32 } else { 0 };
+        h.call(m, 0xC_B39A, &[sound, step, pitch, 0]);
+    }
+    m.w16(0x19_5F4E, (speed.wrapping_mul(m.r32(FRAME) as i32) / 1000) as u16);
+    if m.r16(p + 0x40) & 1 != 0 {
+        m.w32(0x19_5B10, 0xC);
+        m.w32(0x19_5B18, 0);
+    } else {
+        m.w32(0x19_5B10, 6);
+        m.w32(0x19_5B18, 0x200);
+    }
+    let sight = (100 - m.r16(p + 0x2C) as i16 as i32).wrapping_mul(2).wrapping_add(0x46) as u32;
+    m.w32(0x19_5C4C, sight.clamp(0x46, 800));
+    let frame = m.r32(FRAME);
+    if m.r32(0x19_5D60) != 0 {
+        let t = m.r32(0x19_5D60).wrapping_sub(frame);
+        m.w32(0x19_5D60, if (t as i32) < 0 { 0 } else { t });
+    }
+    for (timer, text) in [(0x19_597C, 0x17_0077), (0x19_5980, 0x17_008C)] {
+        if m.r32(timer) as i32 > 0 {
+            let t = m.r32(timer).wrapping_sub(frame);
+            m.w32(timer, t);
+            if t as i32 <= 0 {
+                m.w32(timer, 0);
+                h.call(m, 0x7_CBA1, &[text]);
+            }
+        }
+    }
+    if m.r8(MODE) != 8 && m.r8(MODE) != 2 && m.r8(0x19_6270) != 0 {
+        h.call(m, 0x3_F557, &[]);
+    }
+    if m.r32(0x19_5B14) == 0 {
+        m.w8(0x19_628D, 0);
+    }
+    let kind = (m.r16(m.r32(0x19_5BEC) + 4) as i32 >> 10) & 7;
+    let factor = m.r16(0x17_88D3 + 2 * kind as u32) as i16 as i32;
+    let load = (m.r16(body + 0x22) as i16 as i32).wrapping_mul(factor) / 256;
+    m.w16(p + 0x8F, load as u16);
+    m.w16(p + 0x8F, m.r16(p + 0x8F).wrapping_add(m.r16(0x1A_3AA8)));
+    if (m.r16(p + 0x8F) as i16) < m.r16(p + 0x8D) as i16 {
+        m.w16(p + 0x8D, m.r16(p + 0x8F));
+    }
+    if m.r32(0x19_5D7C) as i32 > 0 {
+        let t = m.r32(0x19_5D7C).wrapping_sub(frame);
+        m.w32(0x19_5D7C, t);
+        if t == 0 {
+            m.w32(0x19_5D7C, u32::MAX);
+        }
+    }
+    if (m.r32(0x19_5D7C) as i32) < 0 {
+        h.call(m, 0x2_FA97, &[]);
+        while m.r8(0x12_AC00) != 0 {
+            h.call(m, 0x12_B136, &[]);
+        }
+    }
+    if m.r32(0x19_5D8C) != 0 {
+        let t = m.r32(0x19_5D8C).wrapping_sub(frame);
+        m.w32(0x19_5D8C, if (t as i32) < 0 { 0 } else { t });
+    }
+    h.call(m, 0xC_DC99, &[0x111]);
+    h.call(m, 0xC_DC99, &[0x116]);
+    if m.r8(p + 0x8B) & 0x40 != 0 && m.r32(p + 0x64) < m.r32(0x19_5BF4) {
+        crate::effect::remove_type(m, m.r32(PLAYER_OBJECT), 0x23)?;
+        m.w8(p + 0x8B, m.r8(p + 0x8B) & 0xBF);
+        m.w32(p + 0x219, 0);
+    }
+    if m.r8(0x19_59AC) & 0xF == 0 {
+        h.call(m, 0x6_987B, &[]);
+    }
+    h.call(m, 0x6_9B7F, &[]);
+    Some(())
+}
+
+/// 1025B: one frame of the game. The sound and input first (6A54B(62h),
+/// 77B9E, every 16th frame 698EC, 7E097, C9C70, 50C23, 77A23); the player
+/// object takes the camera's place and the camera moves under its vehicle
+/// (8DD46) when riding one that is on a surface ([196277]) and it is not
+/// already there. Then 64708, 3478D, the view (10B11), the light and the
+/// people (7DC28, 3FC4B) while the creatures move, the interface
+/// (12DB50(4); the hand cursors [195B20]/[195B34] reset to 1960D9 unless a
+/// mode is up - 4, or 8 over the map [19626F] 4), the systems in order
+/// (the guards' countdown 40F7F and real time 4AB52 among them), the
+/// creatures (61E9B, 3FCBD) while they move, the screens and their frames
+/// (37014, 4193C, 2118B ...), a pending answer (303F1), the invitations
+/// (70496), "Climbing mode" ([195BFC], [195B98] 2) with [1940DB] bit 10h,
+/// the player's figures (10585), resting 7193D, the weapon (72E85),
+/// breath (72517) and the last of the drawing. [18DBFC] marks the steps.
+pub fn frame(m: &mut Machine, h: &mut impl FrameHooks) -> Option<()> {
+    h.call(m, 0x6_A54B, &[0x62]);
+    h.call(m, 0x7_7B9E, &[]);
+    if m.r8(0x19_59AC) & 0xF == 0 {
+        h.call(m, 0x6_98EC, &[]);
+    }
+    m.w32(STAGE, 0x63);
+    h.call(m, 0x7_E097, &[]);
+    h.call(m, 0xC_9C70, &[]);
+    m.w32(STAGE, 0x64);
+    h.call(m, 0x5_0C23, &[]);
+    h.call(m, 0x7_7A23, &[]);
+    let (cam, po) = (m.r32(CAMERA), m.r32(PLAYER_OBJECT));
+    for k in [7, 0xB, 0xF] {
+        m.w32(po + k, m.r32(cam + k));
+    }
+    let v = m.r32(VEHICLE);
+    if v != 0 && m.r8(0x19_6277) != 0 && m.r32(m.r32(CAMERA) + 0x43) != v {
+        crate::object::move_to(m, v, m.r32(CAMERA));
+    }
+    m.w32(STAGE, 0x65);
+    h.call(m, 0x6_4708, &[]);
+    m.w32(STAGE, 0x66);
+    h.call(m, 0x3_478D, &[]);
+    m.w32(STAGE, 0x67);
+    camera(m, h)?;
+    m.w32(STAGE, 0x68);
+    if m.r8(AWAKE) != 0 {
+        h.call(m, 0x7_DC28, &[]);
+        h.call(m, 0x3_FC4B, &[]);
+    }
+    m.w32(STAGE, 0x6B);
+    m.w8(0x12_B508, 0x92);
+    h.call(m, 0x12_DB50, &[4]);
+    let map_up = m.r8(0x19_626F) == 4 && m.r8(MODE) == 8;
+    if !map_up && m.r8(MODE) != 4 {
+        m.w32(0x19_5B20, 0x19_60D9);
+        m.w32(0x19_5B34, 0x19_60D9);
+    }
+    for a in [0x2_6476, 0x3_533F, 0x5_C8CA, 0x7_8235] {
+        h.call(m, a, &[]);
+    }
+    let mut b = ByCall::new(h);
+    let r = guards::countdown(m, &mut b);
+    done(b.failed, r)?;
+    h.call(m, 0x7_6B50, &[]);
+    let mut b = ByCall::new(h);
+    let r = time::real_time(m, &mut b);
+    done(b.failed, r)?;
+    m.w32(STAGE, 0x6D);
+    h.call(m, 0x5_CB47, &[]);
+    h.call(m, 0x5_CE17, &[]);
+    m.w32(STAGE, 0x6E);
+    if m.r8(AWAKE) != 0 {
+        let mut b = ByCall::new(h);
+        let r = ai::frame(m, &mut b);
+        done(b.failed, r)?;
+        m.w32(STAGE, 0x6F);
+        h.call(m, 0x3_FCBD, &[]);
+        m.w32(STAGE, 0x70);
+    }
+    h.call(m, 0x4_BAE2, &[]);
+    m.w32(STAGE, 0x71);
+    for a in [0x4_4E89, 0x8_F31F, 0x3_7014, 0x3_B59E, 0x9_2903] {
+        h.call(m, a, &[]);
+    }
+    h.call(m, 0x4_259C, &[0]);
+    for a in [0x4_193C, 0x5_6004, 0x5_9C84] {
+        h.call(m, a, &[]);
+    }
+    m.w32(STAGE, 0x72);
+    for a in [
+        0x6_A75C, 0x6_B6BB, 0x6_85EC, 0x2_118B, 0x3_CFB9, 0x9_AC43, 0x8_B080, 0x1_EF2E, 0x7_5968, 0x7_5BF2, 0x7_6826,
+        0x7_5101, 0x5_D876, 0x4_33DA,
+    ] {
+        h.call(m, a, &[]);
+    }
+    m.w32(STAGE, 0x73);
+    for a in [0x2_F992, 0x1_4EA8, 0x3_CA57, 0x7_CD98, 0x1_3C56] {
+        h.call(m, a, &[]);
+    }
+    m.w32(STAGE, 0x74);
+    for a in [0x7_6AF4, 0x3_0D02, 0x4_C242] {
+        h.call(m, a, &[]);
+    }
+    crate::qcom::answer(m);
+    h.call(m, 0x6_8C06, &[]);
+    crate::guild::invitations_due(m);
+    m.w32(STAGE, 0x75);
+    if m.r8(0x19_40DB) & 0x10 != 0 {
+        m.w32(0x19_5BFC, m.r32(0x18_45C8));
+        m.w32(0x19_5B98, 2);
+    }
+    h.call(m, 0x2_3D16, &[]);
+    h.call(m, 0x6_7D4F, &[]);
+    player_frame(m, h)?;
+    h.call(m, 0x7_193D, &[]);
+    let mut b = ByCall::new(h);
+    let r = attack::weapon_frame(m, &mut b);
+    done(b.failed, r)?;
+    let mut b = ByCall::new(h);
+    rest::breath(m, &mut b);
+    done(b.failed, Some(()))?;
+    h.call(m, 0x7_CC66, &[]);
+    h.call(m, 0x8_0051, &[]);
+    m.w32(STAGE, 0x76);
+    Some(())
+}
