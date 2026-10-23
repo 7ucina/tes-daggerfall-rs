@@ -23,8 +23,9 @@
 //! the region events 13E17/13F06 (talk.rs), the quest loader 4BDB7
 //! (type 8, qinit.rs; its own unported callees through `Loader`),
 //! catching disease 65937, curing diseases 8AF3E, the vampire and
-//! werebeast cures 6691F/67309, and the quest-object helpers 3077F/30854
-//! ported here. Their own unported callees reach `call` by address too
+//! werebeast cures 6691F/67309, the quest-object helpers 3077F/30854 and
+//! the clocks 2C5ED/2C9C2 ported here (a clock's travel time through
+//! travel.rs 9CEC4, which asks `terrain`), and qmisc.rs's handlers. Their own unported callees reach `call` by address too
 //! (through `Ports`), so one call log covers everything.
 //!
 //! Kept quirks: types 13h and 14h pass 306FE a 1 or 0 it never reads;
