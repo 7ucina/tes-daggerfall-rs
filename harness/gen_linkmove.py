@@ -65,6 +65,8 @@ for n in range(count):
     st(COUNT, 4, nl)
     # the objects' ids (the world's + index - 1 for some), models
     for k, o in enumerate(objs):
+        for off in (1, 3, 5, 7, 0xb, 0xf):
+            st(o + off, 2, pick(0, 0x8000, r.randrange(0x10000)))
         st(o + 0x1f, 4, pick(wid + k, wid + k + 7, wid + 0x8000 + k, r.getrandbits(32)))
         st(o + 0x1d, 2, pick(0, r.randrange(0x10000)))
         st(o + 0x1b, 2, pick(0, r.randrange(0x10000)))
@@ -106,6 +108,23 @@ for n in range(count):
     if op == 'start':
         o = r.choice(objs)
         args = [o, pick(1, 2, 3, 4, 5, 6, 7, 10, 8, 9, 0x102)]
+        if nl >= 3 and r.random() < 0.4:
+            # the object's records: one idle (state 0) or already moving
+            # ahead of one that starts
+            i0 = r.randrange(nl - 1)
+            i1 = r.randrange(i0 + 1, min(nl, 0x40))
+            for i in (i0, i1):
+                st(LINKS + SIZE * i, 2, e.u16(o + 0x1f))
+                st(LINKS + SIZE * i + 2, 1, args[1] & 0xFF if args[1] not in (8, 9) else 2)
+            if r.random() < 0.5:
+                st(LINKS + SIZE * i0 + 2, 1, 0)
+            else:
+                st(ACOUNT, 4, 1)
+                st(ACTIVE, 4, LINKS + SIZE * i0)
+        if r.random() < 0.05:
+            # no links at all: the object is never looked at
+            st(COUNT, 4, 0)
+            args[0] = 0x97979797
     elif op == 'ready':
         args = [LINKS + SIZE * r.randrange(max(min(nl, 0x40), 1))]
     elif op == 'dir':
