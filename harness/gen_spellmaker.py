@@ -10,7 +10,9 @@ library permission, the effect slot [195F30] and an id list at 380000h,
 then calls one routine. The messages 3F09F, the notice 3EC2A, the sound
 69938, the pick list 7D24F, the library pick 39C09 (answering a work
 buffer record or 0), the setting page's drawing (3F181, CB552, 3F358,
-12B49E, 7CA1F, 7CAEB) and the fatal box 50069 are stubbed and recorded;
+12B49E, 7CA1F, 7CAEB), the frame's (12DB50, CE31C, CD20E, 5A5D2, 7EC8F,
+the list 392AD, the menu 7D62B, the name entry 37856) and the fatal box
+50069 are stubbed and recorded;
 objects, money, the files (SPELLS.STD, the pictures) and the heap run for
 real. SPELLS.STD is read back afterwards to compare what was written.
 
@@ -19,7 +21,10 @@ ids (- for no book) | lseed density idrange wseed | ids | out eax | calls
 | digests: DGROUP, the heap arena, its top, the work buffer (and the
 18000h after it), the library, SPELLS.STD as read back | the setting page:
 its groups, mode, held button, flags, arrow, drag, step, mouse x y, drag
-start x y"""
+start x y | the frame: mode, mode at 19626F, menu answer and slot, list
+open, font height, the list's choice and callback, a key down. Under 7D00h in the
+work buffer (the list's types) every case has the effects with a cost
+formula in turn."""
 import os
 import random
 import struct
@@ -57,7 +62,7 @@ OPS = [('open', 0x36f69, 'flag'), ('close', 0x37732, None),
        ('id', 0x39a8f, None), ('id', 0x39a8f, None), ('inbook', 0x39b93, 'id'),
        ('libnames', 0x39d24, 'filter'), ('libids', 0x39e5f, 'ids'), ('libdel', 0x39f94, None),
        ('libload', 0x39fd6, None), ('libsave', 0x3a036, None), ('practice', 0x3a2ad, 'n')] + \
-    [('page', 0x38911, None)] * 8
+    [('page', 0x38911, None)] * 8 + [('frame', 0x37014, None)] * 8
 
 
 def main():
@@ -70,6 +75,8 @@ def main():
     types = [t for t in range(0x33) if e.u32(NAMES + 4 * t)]
     costed = [t for t in types if 1 <= e.u8(0x17b202 + t) <= 7]
     boxes = [struct.unpack('<hhhh', e.read(0x17b317 + 12 * i, 8)) for i in range(0x21)] + [(0x119, 0x5e, 0x130, 0x6d)]
+    buttons_at = [struct.unpack('<hhhh', e.read(0x17b23f + 12 * i, 8)) for i in range(0x12)]
+    rows = [(0, 0x1e + 0x20 * i, 320, 0x1e + 0x20 * i + 8) for i in range(3)]
     snap = dos.Snapshot(e, d)
     calls = []
     pick = [0]
@@ -88,6 +95,15 @@ def main():
         calls.append('U %x %x %x %x %x' % (m.reg('eax'), m.reg('edx'), m.reg('ebx'), m.reg('ecx'), m.stack_arg(0)))
         m.pop_args = 12
     e.stub(0x7caeb, number)
+    e.record(0x12db50, 'F', calls, regs=('eax',))
+    e.record(0xce31c, 'I', calls, regs=('eax', 'edx', 'ebx', 'ecx'), pop=4)
+    e.record(0xcd20e, 'J', calls, regs=('eax', 'edx', 'ebx'))
+    e.record(0x5a5d2, 'K', calls, regs=('eax', 'edx', 'ebx'))
+    e.record(0x7ec8f, 'X', calls, regs=('eax', 'edx', 'ebx', 'ecx'), pop=4)
+    e.record(0x392ad, 'Z', calls, regs=(), ret=lambda: frame_state[6])
+    e.record(0x7d62b, 'Y', calls, regs=('eax',), pop=12)
+    e.record(0x37856, 'B 37856', calls, regs=('eax',))
+    frame_state = [0] * 8
     e.fatal_box('E', calls)
     for n in range(count):
         snap.restore()
@@ -101,7 +117,7 @@ def main():
         seed = r.getrandbits(32)
         buttons = r.choice([0, 0, 0, 1, 2, 2, 3])
         allowed = r.choice([0, 1, 1, 0xff])
-        slot = r.choice([0, 1, 2, 2] + [0xffff] * (name != 'page'))
+        slot = r.choice([0, 1, 2, 2] + [0xffff] * (name not in ('page', 'frame')))
         gold = r.choice([0, 50, 500, 5000, 100000, r.getrandbits(32)] + [10 ** 7] * 3 * (name == 'buy'))
         pk = r.choice([0, r.randrange(0x80), r.randrange(0x59)])
         pick[0] = 0 if pk == 0 else WORK[0] + pk * 0x59
@@ -117,6 +133,13 @@ def main():
             rec[2 * arg], rec[2 * arg + 1] = 0x1d, r.randrange(4)
         if name == 'page':
             rec[2 * slot] = r.choice(costed)
+        if name == 'frame':
+            # every effect with a cost formula, one slot free unless all
+            # three are set (the list's callback then puts its effect in
+            # the free slot, 38911 prices the slot being set)
+            free = r.choice([k for k in range(3) if k != slot] + [None])
+            for k in range(3):
+                rec[2 * k] = 0xff if k == free else r.choice(costed)
         rec[6] = r.randrange(5)
         rec[7] = r.randrange(5)
         for i in range(3):
@@ -134,22 +157,42 @@ def main():
         if r.random() < 0.85:
             ids += b'\xff'
         # the setting page's state, and the mouse on one of its boxes
-        bx = boxes[-1] if name == 'page' and r.random() < 0.25 else r.choice(boxes)  # [-1]: the close box
-        page = [r.choice([0, 1, 2, 3, 4, 5, 6, 7]), r.choice([0, 4]), r.choice([0, 0, 1]), r.choice([0, 4]),
+        bx = boxes[-1] if name == 'page' and r.random() < 0.25 else \
+            r.choice(boxes + buttons_at * 3 + [buttons_at[17]] * 8 + rows * 12) if name == 'frame' \
+            else r.choice(boxes)  # [-1]: the close box
+        page = [r.choice([0, 1, 2, 3, 4, 5, 6, 7]), r.choice([0, 4]), r.choice([0, 0, 1, buttons]), r.choice([0, 4]),
                 r.randrange(11), r.choice([r.randrange(-120, 121), 30, -30, 31, -29, 60, 61, -60]) & 0xffff,
                 r.choice([1, 0xffff, 0, 3]),
                 r.choice([r.randrange(bx[0] + 1, bx[2]), bx[0], bx[2], r.randrange(320)]),
                 r.choice([r.randrange(bx[1] + 1, bx[3]), bx[1], bx[3], r.randrange(200)]), r.randrange(320), r.randrange(200)]
+        # the frame's state: modes, the menu's answer and slot, the list
+        # open, the font height, the list's choice and callback
+        fs = [r.choice([0, 2, 2, 2, 8]), r.choice([0, 0, 2]), r.choice([0, 0, 1, 2]),
+              r.choice([0xffff, 0xffff, slot]), r.choice([0, 0, 4]), r.choice([8, 8, 8, 7]),
+              r.choice([0xffff, 0xfffe, r.randrange(8)]), r.choice([0x38228, 0x3817f])]
+        if name == 'frame' and r.random() < 0.5:
+            page[0] = 0  # no setting page: the slots' clicks and the buttons
+        if name == 'frame' and r.random() < 0.4:
+            # a fresh click on the main screen, nothing else open
+            page[0], page[2], fs[0], fs[4] = 0, 0, 2, 0
+            buttons = r.choice([1, 2, 3])
+        # a key down: 37732 waits for its release, so only with a setting
+        # page open (which keeps the frame from closing)
+        key = 1 if name == 'frame' and page[0] and r.random() < 0.25 else 0
+        fs.append(key)
+        frame_state[:] = fs
         # the session
         e.w32(emu.RAND_SEED, seed)
         e.w8(0x12ac00, buttons)
         e.w8(0x195ae8, allowed)
         e.w16(0x195f30, slot)
-        e.w8(0x142309, 0)
+        e.w8(0x142309, fs[8])
         e.write(REC, bytes(rec))
         e.w32(0x178a0a, REC)
         put_page(e, page)
+        put_frame(e, fs)
         build(e, seed, gold, book, lseed, density, idrange, wseed, ids)
+        e.write(WORK[0] + 0x7d00, bytes(costed[k % len(costed)] for k in range(0x40)))
         calls.clear()
         try:
             eax = e.call(addr, eax=REC if name == 'practice' else arg, edx=arg if name == 'practice' else 0,
@@ -165,11 +208,23 @@ def main():
             e.write(READBACK, bytes(0x2c80))
             e.call(0x6cb53, eax=0x170b69, edx=READBACK)
             digs += ' %08x' % fnv(e.read(READBACK, 0x2c80))
-        print('%d %s %x %x %x %x %x %x %x | %s | %s | %x %x %x %x | %s | %s %x | %s | %s | %s' % (
+        print('%d %s %x %x %x %x %x %x %x | %s | %s | %x %x %x %x | %s | %s %x | %s | %s | %s | %s' % (
             n, name, arg, seed, buttons, allowed, slot, gold, pk, bytes(rec).hex(),
             '-' if book is None else ','.join(map(str, book)) or 'empty',
             lseed, density, idrange, wseed, ids.hex() or '-', out, eax & 0xffffffff,
-            ' ; '.join(calls) or '-', digs, ' '.join('%x' % v for v in page)))
+            ' ; '.join(calls) or '-', digs, ' '.join('%x' % v for v in page), ' '.join('%x' % v for v in fs)))
+
+
+def put_frame(e, fs):
+    """The frame's state (tests/spellmaker.rs sets the same)."""
+    mode, mode2, answer, menu, listing, height, _, callback, _ = fs
+    e.w8(0x196274, mode)
+    e.w8(0x19626f, mode2)
+    e.w8(0x196271, answer)
+    e.w16(0x19962c, menu)
+    e.w8(0x1940d4, listing)
+    e.w16(0x12da44, height)
+    e.w32(0x195b7c, callback)
 
 
 def put_page(e, page):

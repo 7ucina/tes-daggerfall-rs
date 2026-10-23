@@ -20,6 +20,7 @@ const SPELLS_STD: u32 = 0x17_0B69;
 struct Rec {
     calls: Vec<String>,
     pick: u32,
+    list: u32,
 }
 
 impl ArchiveHooks for Rec {
@@ -63,6 +64,42 @@ impl SpellmakerHooks for Rec {
     fn number(&mut self, _: &mut Machine, r: [u32; 4], value: u32) {
         self.calls.push(format!("U {:x} {:x} {:x} {:x} {value:x}", r[0], r[1], r[2], r[3]));
     }
+    fn font(&mut self, _: &mut Machine, n: u32) {
+        self.calls.push(format!("F {n:x}"));
+    }
+    fn image(&mut self, _: &mut Machine, src: u32, dst: u32, w: u32, h: u32) {
+        self.calls.push(format!("I {src:x} {dst:x} {w:x} {h:x}"));
+    }
+    fn icon(&mut self, _: &mut Machine, x: u32, y: u32, icon: u32) {
+        self.calls.push(format!("J {x:x} {y:x} {icon:x}"));
+    }
+    fn label(&mut self, _: &mut Machine, text: u32, w: u32, y: u32) {
+        self.calls.push(format!("K {text:x} {w:x} {y:x}"));
+    }
+    fn tips(&mut self, _: &mut Machine) {
+        self.calls.push("X 5 16 12 17b23f".into());
+    }
+    fn poll_list(&mut self, _: &mut Machine) -> u32 {
+        self.calls.push(format!("Z {:x}", self.list));
+        self.list
+    }
+    fn menu(&mut self, _: &mut Machine, id: u32) {
+        self.calls.push(format!("Y {id:x}"));
+    }
+    fn button(&mut self, _: &mut Machine, handler: u32, arg: u32) {
+        self.calls.push(format!("B {handler:x} {arg:x}"));
+    }
+}
+
+/// gen_spellmaker.put_frame.
+fn put_frame(m: &mut Machine, v: &[u32]) {
+    m.w8(0x19_6274, v[0] as u8);
+    m.w8(0x19_626F, v[1] as u8);
+    m.w8(0x19_6271, v[2] as u8);
+    m.w16(0x19_962C, v[3] as u16);
+    m.w8(0x19_40D4, v[4] as u8);
+    m.w16(0x12_DA44, v[5] as u16);
+    m.w32(0x19_5B7C, v[7]);
 }
 
 /// gen_spellmaker.put_page.
@@ -153,6 +190,7 @@ fn run(m: &mut Machine, h: &mut Rec, name: &str, arg: u32) -> Option<Option<u32>
         "buy" => done(buy(m, h)),
         "new" => done(new_spell(m, h)),
         "page" => done(setting_page(m, h)),
+        "frame" => done(frame(m, h)),
         "sub" => {
             choose_subtype(m, arg);
             Some(None)
@@ -208,7 +246,12 @@ fn matches_original() {
     put(&mut base, 0x19_17E4, b"c:\\dagger\\arena2\\\0");
     put(&mut base, 0x19_1834, b"d:\\dagger\\arena2\\\0");
     let mut m = Machine::new(&img);
-    let (mut cases, mut bought, mut saved, mut listed, mut pages) = (0, 0, 0, 0, 0);
+    // the effect types with a name and a cost formula
+    let costed: Vec<u8> = (0..0x33u32)
+        .filter(|&t| base.r32(0x18_2686 + 4 * t) != 0 && (1..=7).contains(&base.r8(0x17_B202 + t)))
+        .map(|t| t as u8)
+        .collect();
+    let (mut cases, mut bought, mut saved, mut listed, mut pages, mut frames) = (0, 0, 0, 0, 0, 0);
     for line in common::vectors("spellmaker.txt").lines() {
         let p: Vec<&str> = line.split(" | ").collect();
         m.mem.copy_from_slice(&base.mem);
@@ -222,15 +265,20 @@ fn matches_original() {
         m.w8(BUTTONS, hex(head[4]) as u8);
         m.w8(LIBRARY_ALLOWED, hex(head[5]) as u8);
         m.w16(0x19_5F30, hex(head[6]) as u16);
-        m.w8(0x14_2309, 0);
         put(&mut m, WORK_RECORD, &bytes(p[1]));
         m.w32(0x17_8A0A, WORK_RECORD);
         put_page(&mut m, p[8]);
+        let fs: Vec<u32> = p[9].split(' ').map(hex).collect();
+        put_frame(&mut m, &fs);
+        m.w8(0x14_2309, fs[8] as u8);
         let lib: Vec<&str> = p[3].split(' ').collect();
         let ids = if p[4] == "-" { vec![] } else { bytes(p[4]) };
         build(&mut m, seed, hex(head[7]), p[2], &lib, &ids);
+        for k in 0..0x40 {
+            m.w8(WORK_AREA.0 + 0x7D00 + k as u32, costed[k % costed.len()]);
+        }
         let pk = hex(head[8]);
-        let mut h = Rec { calls: Vec::new(), pick: if pk == 0 { 0 } else { WORK_AREA.0 + pk * 0x59 } };
+        let mut h = Rec { calls: Vec::new(), pick: if pk == 0 { 0 } else { WORK_AREA.0 + pk * 0x59 }, list: fs[6] };
         let res = run(&mut m, &mut h, name, arg);
         let (out, eax) = p[5].split_once(' ').unwrap();
         match out {
@@ -267,13 +315,14 @@ fn matches_original() {
             ("libsave" | "buy", c) if c.contains("M 6aa") => saved += 1,
             ("menu" | "effect", c) if c.contains("L ") => listed += 1,
             ("page", c) if c.contains("U ") => pages += 1,
+            ("frame", c) if c.contains("K ") => frames += 1,
             _ => {}
         }
         cases += 1;
     }
     assert_eq!(cases, 3000);
     assert!(
-        bought > 15 && saved > 50 && listed > 50 && pages > 200,
-        "{bought} bought, {saved} saved, {listed} lists, {pages} setting pages"
+        bought > 15 && saved > 50 && listed > 50 && pages > 200 && frames > 100,
+        "{bought} bought, {saved} saved, {listed} lists, {pages} setting pages, {frames} frames"
     );
 }

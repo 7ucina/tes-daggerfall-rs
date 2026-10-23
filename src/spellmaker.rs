@@ -32,14 +32,14 @@
 
 use crate::archive::ArchiveHooks;
 use crate::character::{add_skill_uses, memchr};
-use crate::cstring::{memcpy_at, memset_at, strcpy_at, strlen};
+use crate::cstring::{memcpy_at, memset_at, strcat_at, strcpy_at, strlen};
 use crate::disk::{load_file, write_hd};
 use crate::heap::release;
 use crate::machine::Machine;
-use crate::money::{can_afford, take_gold};
+use crate::money::{can_afford, take_gold, wealth};
 use crate::object::{count_kind, create_child, find_item, new_id, post_order};
 use crate::random::rem0;
-use crate::spell::{COST_RECORD, FACTORS, FOUND_OBJECT, FOUND_SLOT, cost_formula};
+use crate::spell::{COST_RECORD, FACTORS, FOUND_OBJECT, FOUND_SLOT, cost_formula, spell_cost};
 use crate::text::itoa;
 
 pub trait SpellmakerHooks: ArchiveHooks {
@@ -67,6 +67,24 @@ pub trait SpellmakerHooks: ArchiveHooks {
     fn text(&mut self, m: &mut Machine, text: u32, x: u32, y: u32, a: u32, b: u32);
     /// 7CAEB: draw the number `value` in the box (x0, y0)-(x1, y1).
     fn number(&mut self, m: &mut Machine, rect: [u32; 4], value: u32);
+    /// 12DB50: select font `n`.
+    fn font(&mut self, m: &mut Machine, n: u32);
+    /// CE31C: copy a `w` x `h` part of a picture from `src` to `dst`.
+    fn image(&mut self, m: &mut Machine, src: u32, dst: u32, w: u32, h: u32);
+    /// CD20E: draw spell icon `icon` at (x, y).
+    fn icon(&mut self, m: &mut Machine, x: u32, y: u32, icon: u32);
+    /// 5A5D2: draw the text at `text` in a field `w` wide at row `y`.
+    fn label(&mut self, m: &mut Machine, text: u32, w: u32, y: u32);
+    /// 7EC8F: the screen's button tips (the table at 17B23F).
+    fn tips(&mut self, m: &mut Machine);
+    /// 392AD: run the open pick list: the entry chosen, or negative.
+    fn poll_list(&mut self, m: &mut Machine) -> u32;
+    /// 7D62B: a menu from TEXT.RSC record `id` (the answer comes in
+    /// [196271] on a later frame).
+    fn menu(&mut self, m: &mut Machine, id: u32);
+    /// A handler the port does not have (37856, the name entry), called
+    /// with `arg`.
+    fn button(&mut self, m: &mut Machine, handler: u32, arg: u32);
 }
 
 /// The spell record the spellmaker works on.
@@ -122,6 +140,200 @@ fn right_click(m: &Machine) -> bool {
 fn help(m: &mut Machine, h: &mut impl SpellmakerHooks, id: u32) {
     m.w8(SCREEN_FLAGS, m.r8(SCREEN_FLAGS) | 1);
     h.message(m, id, 1);
+}
+
+/// The menu's answer for the effect in [19962C]: 1 edit, else delete.
+const MENU_ANSWER: u32 = 0x19_6271;
+/// Bit 4: a pick list is open.
+const LIST_OPEN: u32 = 0x19_40D4;
+const MODE: u32 = 0x19_6274;
+/// The screen's buttons (x0, y0, x1, y1, handler), 12h of them.
+const BUTTON_TABLE: u32 = 0x17_B23F;
+const ELEMENT_BUTTONS: [u32; 5] = [0x3_78D1, 0x3_7934, 0x3_7997, 0x3_79FA, 0x3_7A5D];
+const TARGET_BUTTONS: [u32; 5] = [0x3_7B6A, 0x3_7BCE, 0x3_7C31, 0x3_7C94, 0x3_7CF7];
+
+/// Run handler `addr` of the spellmaker's tables with `arg` (the
+/// original calls through the table; the port has all but 37856).
+fn dispatch(m: &mut Machine, h: &mut impl SpellmakerHooks, addr: u32, arg: u32) -> Option<()> {
+    if let Some(e) = ELEMENT_BUTTONS.iter().position(|&a| a == addr) {
+        set_element(m, h, e as u8);
+    } else if let Some(t) = TARGET_BUTTONS.iter().position(|&a| a == addr) {
+        set_target(m, h, t as u8);
+    } else {
+        match addr {
+            0x3_7E07 => buy(m, h)?,
+            0x3_8067 => new_spell(m, h)?,
+            0x3_7732 => {
+                close(m, h)?;
+            }
+            0x3_83CC => effect_menu(m, h),
+            0x3_9993 => icon_button(m),
+            0x3_99FD => cycle_icon(m, 1),
+            0x3_9A46 => cycle_icon(m, -1),
+            0x3_8228 => choose_effect(m, h, arg),
+            0x3_817F => choose_subtype(m, arg),
+            _ => h.button(m, addr, arg),
+        }
+    }
+    Some(())
+}
+
+/// 37014: the spellmaker's frame, while it is open (36F69): the screen
+/// with the spell points, the wealth, the gold price shown (the effects'
+/// cost words summed to 16 bits, times the target's multiplier, halved,
+/// times 4), the spell-point cost (3A0C0), name, element, target, icon
+/// and effects; the effect slots' clicks (390D3); an open pick list's
+/// choice to its callback; the setting page (38911); the effect menu's
+/// answer (1: edit - its settings opened, or with none its cost word set
+/// by its formula; else the effect deleted, its settings reset to 1);
+/// the menu forgotten outside mode 8; the tips; a key closes it (37732);
+/// a click on a button runs it (in mode 2, no page or list open).
+pub fn frame(m: &mut Machine, h: &mut impl SpellmakerHooks) -> Option<()> {
+    if open(m, h, 0)? == 0 {
+        return Some(());
+    }
+    let pic = m.r32(PICTURE_PTRS[0]);
+    h.blit(m, pic);
+    h.font(m, 4);
+    let r = rec(m);
+    let sum = m.r16(r + 8).wrapping_add(m.r16(r + 0xA)).wrapping_add(m.r16(r + 0xC));
+    let mult = m.r16(ELEMENT_MULT + 2 * m.r8(r + 7) as u32) as i16 as i32;
+    let gold = (sum as i16 as i32).wrapping_mul(mult) >> 1;
+    let caster = m.r32(0x19_5BE0);
+    let points = m.r16(caster + 0x8D) as i16 as i32;
+    let buf = 0x19_03A4;
+    let s = itoa(m, points, buf);
+    h.text(m, s, 0x2B, 0x95, 0x91, 0x9C);
+    let w = wealth(m) as i32;
+    let s = itoa(m, w, buf);
+    h.text(m, s, 0x28, 0x9E, 0x91, 0x9C);
+    let s = itoa(m, (gold as i16 as i32) << 2, buf);
+    h.text(m, s, 0x3B, 0xA7, 0x91, 0x9C);
+    let cost = spell_cost(m, r, caster)?;
+    let s = itoa(m, cost, buf);
+    h.text(m, s, 0x46, 0xB0, 0x91, 0x9C);
+    let r = rec(m);
+    h.text(m, r + 0x2F, 0x3C, 0xB9, 0x91, 0x9C);
+    let (screen, masks) = (m.r32(0x14_3550), m.r32(PICTURE_PTRS[1]));
+    let e = m.r8(r + 6) as u32;
+    h.image(m, masks + e * 0x280 + 0x18, screen + e * 0x1400 + 0x8FAB, 0x10, 0x10);
+    let t = m.r8(r + 7) as u32;
+    h.image(m, masks + t * 0x280, screen + t * 0x1400 + 0x8F93, 0x18, 0x10);
+    let icon = m.r8(r + 0x48) as u32;
+    h.icon(m, 0x120, 0x5E, icon);
+    h.font(m, 1);
+    m.w8(0x12_B508, 0x92);
+    for i in 0..3u32 {
+        let r = rec(m);
+        let ty = m.r8(r + 2 * i) as u32;
+        if ty == 0xFF {
+            continue;
+        }
+        let name = m.r32(NAMES + 4 * ty);
+        strcpy_at(m, buf, name, 0xA0, SPELLS_C, 0x281);
+        let sub = m.r8(r + 2 * i + 1) as u32;
+        let sub_name = SUB_NAMES + ty * 0x30 + 4 * sub;
+        if sub != 0xFF && m.r32(sub_name) != 0 {
+            strcat_at(m, buf, 0x17_0B1C, SPELLS_C, 0x284, 0xA0);
+            let n = m.r32(sub_name);
+            strcat_at(m, buf, n, SPELLS_C, 0x285, 0xA0);
+        }
+        h.label(m, buf, 0xA0, i * 0x20 + 0x1E);
+    }
+    h.font(m, 4);
+    if m.r8(SETTINGS) == 0 && m.r8(LIST_OPEN) & 4 == 0 {
+        slot_clicks(m, h);
+    }
+    if m.r8(LIST_OPEN) & 4 != 0 {
+        let i = h.poll_list(m) as u16 as i16;
+        if i > -1 {
+            let v = m.r8(m.r32(WORK).wrapping_add(i as i32 as u32) + 0x7D00) as u32;
+            let cb = m.r32(LIST_CALLBACK);
+            dispatch(m, h, cb, v)?;
+        }
+    }
+    setting_page(m, h)?;
+    let menu = m.r16(MENU_SLOT) as i16;
+    if menu > -1 && m.r8(MENU_ANSWER) != 0 {
+        let r = rec(m);
+        let at = r.wrapping_add((menu as i32 as u32).wrapping_mul(2));
+        if m.r8(MENU_ANSWER) == 1 {
+            m.w16(FOUND_SLOT, menu as u16);
+            let mut sub = m.r8(at + 1) as u32;
+            if sub as i16 == 0xFF {
+                sub = 0;
+            }
+            let ty = m.r8(at) as u32;
+            m.w8(SETTINGS, m.r8(SETTINGS_TABLE + ty * 12 + sub));
+            if m.r8(SETTINGS) == 0 {
+                let kind = m.r8(COST_KIND + ty);
+                let cost = cost_formula(m, kind)?;
+                m.w16(at + 8, cost as u16);
+            }
+        } else {
+            m.w8(at + 1, 0xFF);
+            m.w8(at, 0xFF);
+            let n = menu as i32 as u32;
+            memset_at(m, r.wrapping_add(0xE).wrapping_add(n.wrapping_mul(3)), 1, 3, SPELLS_C, 0x2A9, 3);
+            memset_at(m, r.wrapping_add(0x17).wrapping_add(n.wrapping_mul(3)), 1, 3, SPELLS_C, 0x2AA, 3);
+            memset_at(m, r.wrapping_add(0x20).wrapping_add(n.wrapping_mul(5)), 1, 5, SPELLS_C, 0x2AB, 5);
+            m.w16(at + 8, 0);
+        }
+        m.w16(MENU_SLOT, 0xFFFF);
+    }
+    if m.r16(MENU_SLOT) as i16 > -1 && m.r8(MODE) != 8 {
+        m.w16(MENU_SLOT, 0xFFFF);
+    }
+    if m.r8(SETTINGS) == 0 && m.r8(LIST_OPEN) & 4 == 0 {
+        h.tips(m);
+    }
+    if m.r8(0x14_2309) != 0 && m.r8(SETTINGS) == 0 {
+        close(m, h)?;
+    }
+    if m.r8(BUTTONS) == 0 || m.r8(0x19_6279) != 0 {
+        return Some(());
+    }
+    if m.r8(MODE) != 2 || m.r8(SETTINGS) != 0 || m.r8(LIST_OPEN) & 4 != 0 {
+        return Some(());
+    }
+    for i in 0..0x12u32 {
+        let b = BUTTON_TABLE + i * 0xC;
+        let (x, y) = (m.r16(MOUSE_X) as i16, m.r16(MOUSE_Y) as i16);
+        if x > m.r16(b) as i16 && x < m.r16(b + 4) as i16 && y > m.r16(b + 2) as i16 && y < m.r16(b + 6) as i16 {
+            let source = m.r32(SOUND_SOURCE);
+            h.sound(m, 0xCB, source, 0x6E);
+            let handler = m.r32(b + 8);
+            dispatch(m, h, handler, i * 0xC)?;
+        }
+    }
+    Some(())
+}
+
+/// 390D3: clicks on the effect slots' rows (each 20h high from 1Eh, a
+/// font line tall): a right-click shows the effect's help (4B0h + its
+/// text), a left-click opens its menu (record 6ACh) for that slot.
+pub fn slot_clicks(m: &mut Machine, h: &mut impl SpellmakerHooks) {
+    for s in 0..3u32 {
+        if m.r8(rec(m) + 2 * s) == 0xFF {
+            continue;
+        }
+        let top = (s * 0x20 + 0x1E) as i32;
+        let inside = |m: &Machine| {
+            let y = m.r16(MOUSE_Y) as i16 as i32;
+            top < y && y < top + m.r16(0x12_DA44) as i16 as i32
+        };
+        let (b, held) = (m.r8(BUTTONS), m.r8(0x19_6279));
+        if b & 2 != 0 && held != b && inside(m) {
+            m.w8(SCREEN_FLAGS, m.r8(SCREEN_FLAGS) | 1);
+            let id = effect_text(m, s).wrapping_add(0x4B0) as u16 as i16 as i32 as u32;
+            h.message(m, id, 1);
+        }
+        let (b, held) = (m.r8(BUTTONS), m.r8(0x19_6279));
+        if b & 1 != 0 && held != b && inside(m) {
+            m.w16(MENU_SLOT, s as u16);
+            h.menu(m, 0x6AC);
+        }
+    }
 }
 
 /// 36F69: open the spellmaker (with `opening`: its three pictures, a new
