@@ -965,3 +965,24 @@ Still by address: 9A0A0's other callers (42C94.., 46279, 6641F, 7748E..)
 could now use objcode::nth.
 qmisc's 1EE84/1F0C5 (called "the area view" in section 9) are the
 tavern screen's open and close, now ported here: wireable.
+
+## 11. Round 8 status: spells in the world
+
+Ported (src/missile.rs): a creature's missile 5C1CA (5BCDE is the player's
+held missile let go at the cursor, not a creature's cast), a frame of
+flight 5C448, an area spell 5C6A2, a hit 5C856 (naming 5CA87/5CA28 into
+the object's +76h, over its direction - kept; the name search runs on past
+80h records while they are not in use), the casting picture 5C897/5C8CA,
+the hit queue 7D774/7D7BA, damage.c's flash 2F490 and XnGine's CE70D.
+Hooks: C2000/C2043, 23EC2, 219B8, 23C72, sounds, 2F72F, 135DE4, 7E31C,
+CDB7A (MissileHooks; the tests' answers are harness/missilestubs.py and
+tests/common's MissileAnswers).
+
+Wired: effect.rs (5ABE6's picture and flash, 5B107's missiles, the area
+spells and their queue - EffectHooks lost five hooks), frame.rs (5C8CA).
+Still by address: building.rs's 74024 (5C6A2/7D7BA/5BCDE: gen_building's
+held spell is a stand-in in its door buffer, not a pool object, so the
+real launch would walk garbage), attack.rs's and damage.rs's 2F490 (a
+person's or creature's hurt: their generators would need the missile
+stubs), 7D819's flight branch (7D819 itself is unported), the rest of
+runspell.c (5B206, 5B24C, 5B6AE, 5CB47, 5CE17, 5D151).

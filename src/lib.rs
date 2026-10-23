@@ -44,6 +44,7 @@ pub mod links;
 pub mod machine;
 pub mod map;
 pub mod magicitem;
+pub mod missile;
 pub mod money;
 pub mod monster;
 pub mod names;

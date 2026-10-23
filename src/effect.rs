@@ -23,6 +23,7 @@ use crate::disease::{CurseHooks, ScheduleHooks, cure_diseases, shapechange};
 use crate::inventory::{InvHooks, give_arrows, give_item};
 use crate::itemgen::{ItemHooks, item_of_kind};
 use crate::machine::Machine;
+use crate::missile::{self, MissileHooks};
 use crate::object::{clone, create_child, delete_one, delete_tree, move_to, new_id};
 use crate::random::range;
 use crate::spell::{FOUND_OBJECT, FOUND_SLOT, SpellHooks, find_effect, spell_cost, spell_lands};
@@ -51,23 +52,13 @@ pub const TARGET_SLOT: u32 = 0x3E_8000;
 /// ported (damage.rs) through DamageHooks, whose `sound` (69938) and
 /// `message` (7CBA1) the runtime uses too; SpellHooks' `message` is the
 /// same 7CBA1.
-pub trait EffectHooks: SpellHooks + DamageHooks + ItemHooks {
-    /// 5C897: the player's casting picture for `element`.
-    fn cast_picture(&mut self, m: &mut Machine, element: u32);
-    /// 2F490(creature, 3, 3): a creature's casting flash.
-    fn flash(&mut self, m: &mut Machine, creature: u32);
-    /// 5C1CA: launch the spell as a missile from `caster` at `target`.
-    fn missile(&mut self, m: &mut Machine, spell: u32, caster: u32, target: u32);
+pub trait EffectHooks: SpellHooks + DamageHooks + ItemHooks + MissileHooks {
     /// 3EC2A(text, flag): a message box (the special spell's refusal).
     fn notice(&mut self, m: &mut Machine, text: u32, flag: u32);
     /// 58E15(0, 0): the paper doll redrawn (after a change of shape).
     fn paper_doll(&mut self, m: &mut Machine);
     /// 728D2: the hands' pictures (after a change of shape).
     fn hands(&mut self, m: &mut Machine);
-    /// 5C6A2: an area spell going off at its position.
-    fn area(&mut self, m: &mut Machine, spell: u32);
-    /// 7D7BA.
-    fn after_area(&mut self, m: &mut Machine);
     /// 7D3CA: put up the pick list `list` (a 0-ended array of string
     /// pointers; 8B054 then sets the routine the pick goes to).
     fn pick_list(&mut self, m: &mut Machine, list: u32);
@@ -390,9 +381,9 @@ fn cast_(m: &mut Machine, h: &mut impl EffectHooks, spell: u32, target: u32, for
         let src = m.r32(LISTENER);
         DamageHooks::sound(h, m, s, src, 0x6E);
         if caster == player && m.r8(0x19_6291) == 0 {
-            h.cast_picture(m, element);
+            missile::cast_picture(m, element);
         } else {
-            h.flash(m, caster);
+            missile::flash(m, h, caster, 3, 3)?;
         }
     }
     let mut target = target;
@@ -1012,7 +1003,7 @@ pub fn dispatch(m: &mut Machine, h: &mut impl EffectHooks, spell: u32, caster: u
         0 => {
             cast_(m, h, spell, caster, 0, stale)?;
             if caster != m.r32(PLAYER_ENTITY) {
-                h.flash(m, caster);
+                missile::flash(m, h, caster, 3, 3)?;
             }
             1
         }
@@ -1021,7 +1012,7 @@ pub fn dispatch(m: &mut Machine, h: &mut impl EffectHooks, spell: u32, caster: u
             1
         }
         2 | 4 => {
-            h.missile(m, spell, caster, target);
+            missile::launch(m, h, spell, caster, target)?;
             0
         }
         _ => 1,
@@ -1090,8 +1081,8 @@ fn start_(m: &mut Machine, h: &mut impl EffectHooks, spell: u32, target: u32, st
                 let v = m.r32(l + k);
                 m.w32(spell + k, v);
             }
-            h.area(m, spell);
-            h.after_area(m);
+            missile::area(m, h, spell)?;
+            missile::cast_queued(m, h)?;
         }
         _ => {}
     }
