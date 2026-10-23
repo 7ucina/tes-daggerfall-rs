@@ -31,6 +31,7 @@ struct Rec {
     building: u32,
     quest: u32,
     closed: u32,
+    yes: u32,
 }
 
 impl Rec {
@@ -65,8 +66,12 @@ impl ClickHooks for Rec {
     fn describe_creature(&mut self, _: &mut Machine, b: u32, r: u32) {
         self.log("C", &[b, r]);
     }
-    fn quest_call(&mut self, _: &mut Machine, addr: u32, args: &[u32]) -> u32 {
+    fn quest_call(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32 {
         self.log(&format!("E{addr:x}"), args);
+        // the question box answers into [196271]
+        if addr == 0x3_F09F && args[1] == 5 {
+            m.w8(0x19_6271, self.yes as u8);
+        }
         0
     }
     fn give(&mut self, _: &mut Machine, o: u32) {
@@ -114,9 +119,6 @@ impl ClickHooks for Rec {
         let v = self.closed;
         self.log("O", &[v]);
         v
-    }
-    fn crime(&mut self, _: &mut Machine, k: u32) {
-        self.log("R", &[k]);
     }
     fn guards(&mut self, _: &mut Machine, n: u32) {
         self.log("U", &[n]);
@@ -169,8 +171,8 @@ fn matches_original() {
             }
         }
         let ans: Vec<u32> = p[2].split(' ').map(hex).collect();
-        let mut r = Rec { calls: Vec::new(), npc: ans[0], name: ans[1], building: ans[2], quest: ans[3], closed: ans[4] };
-        let stale = ans[5];
+        let mut r = Rec { calls: Vec::new(), npc: ans[0], name: ans[1], building: ans[2], quest: ans[3], closed: ans[4], yes: ans[5] };
+        let stale = ans[6];
         m.w32(SEED, hex(h[2]));
         let a1 = hex(h[3]);
         let res: Option<u32> = match op {
@@ -216,7 +218,7 @@ fn matches_original() {
                 enter_building(&mut m, &mut r, a1, REC, a1 ^ 0x5555);
                 None
             }
-            "hasid" => Some(has_id(&m, ans[6])),
+            "hasid" => Some(has_id(&m, ans[7])),
             "feature" => Some(region_feature(&mut m)),
             o => panic!("{o}"),
         };

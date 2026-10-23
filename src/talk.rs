@@ -30,6 +30,7 @@ use crate::disease::{resistance, wears_enchantment};
 use crate::faction;
 use crate::guild::membership_bits;
 use crate::heap::{alloc, release};
+use crate::damage::question;
 use crate::machine::Machine;
 use crate::object::find_by_id;
 use crate::random::range;
@@ -73,8 +74,6 @@ pub trait TalkHooks {
     fn load_face(&mut self, m: &mut Machine, face: u32);
     /// 14AE8: the conversation proper with `obj`.
     fn converse(&mut self, m: &mut Machine, obj: u32);
-    /// 7DDC9: the yes/no question `id`.
-    fn question(&mut self, m: &mut Machine, id: u32);
     /// 4AB2F: `minutes` pass.
     fn pass_time(&mut self, m: &mut Machine, minutes: u32);
     /// 4A044: a random word of `tongue` (a string).
@@ -203,6 +202,12 @@ pub fn start(m: &mut Machine, h: &mut impl TalkHooks, obj: u32) {
     h.converse(m, m.r32(TALKED_TO));
 }
 
+/// 7DDC9 (damage::question): the yes/no question `id`, shown by 3F09F.
+fn ask(m: &mut Machine, h: &mut impl TalkHooks, id: u32) {
+    let id = question(m, id);
+    h.message(m, id);
+}
+
 /// 15A50: one step of settling the language fee: ask, name a fee of
 /// 50..75 less the disposition (none at 0 or below), take it from the
 /// gold carried (refunded with a message if that runs below 0), the time
@@ -213,7 +218,7 @@ pub fn fee_step(m: &mut Machine, h: &mut impl TalkHooks) -> u32 {
         let mut finish = false;
         match step {
             0 => {
-                h.question(m, 0x1C20);
+                ask(m, h, 0x1C20);
                 m.w8(FEE_STEP, 1);
             }
             1 => {
@@ -223,10 +228,10 @@ pub fn fee_step(m: &mut Machine, h: &mut impl TalkHooks) -> u32 {
                     let fee = range(m, 0x32, 0x4B).unwrap().wrapping_sub(m.r32(DISPOSITION) as i32);
                     m.w32(FEE, fee as u32);
                     if fee > 0 {
-                        h.question(m, 0x1C22);
+                        ask(m, h, 0x1C22);
                         m.w8(FEE_STEP, 3);
                     } else {
-                        h.question(m, 0x1C21);
+                        ask(m, h, 0x1C21);
                         m.w8(FEE_STEP, 2);
                     }
                 }

@@ -3,7 +3,8 @@ refusals, the language fee's start) with 713B3, the language fee's steps
 15A50, a creature's garbled speech 169D4, the topic answer 166C5 and the
 distance to a topic's place 1811D, on a booted machine restored before
 every case. The faction walk 192EE, membership walk 70308, resistance
-tally 679BB, worn-enchantment check 67C04, object search 8E925, heap and
+tally 679BB, worn-enchantment check 67C04, object search 8E925, the
+question 7DDC9 (its box 3F09F stubbed), heap and
 checked strcat run for real; the rest is stubbed and recorded.
 
 Line: OP case seed | fills | writes | args | result calls | digests.
@@ -41,7 +42,6 @@ rec(0x7CBA1, 'N', ('eax',))
 rec(0x59973, 'P', ('eax',), 'person')
 rec(0x16AA3, 'F', ('eax',))
 rec(0x14AE8, 'C', ('eax',))
-rec(0x7DDC9, 'Q', ('eax',))
 rec(0x4AB2F, 'T', ('eax',))
 rec(0x4A044, 'W', ('eax',), 'word')
 rec(0x17DE3, 'K', ('eax',), 'known')

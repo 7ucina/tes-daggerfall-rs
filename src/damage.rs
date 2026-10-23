@@ -243,8 +243,11 @@ fn offence(m: &mut Machine, h: &mut impl DamageHooks) -> Option<()> {
     Some(())
 }
 
-/// 7DDC9: the guards' challenge: court state set up, message `id`.
-fn challenge(m: &mut Machine, h: &mut impl DamageHooks, id: u32) {
+/// 7DDC9: a yes/no question: the answer [196271] cleared and the box's
+/// state set up. The caller then shows it, 3F09F(the returned id, 5),
+/// through its own message hook: the box answers into [196271]. The id
+/// is a short (sign-extended).
+pub fn question(m: &mut Machine, id: u32) -> u32 {
     m.w8(0x19_6271, 0);
     m.w8(0x19_608F, 4);
     m.w8(0x19_6090, 5);
@@ -252,6 +255,12 @@ fn challenge(m: &mut Machine, h: &mut impl DamageHooks, id: u32) {
     m.w8(0x19_6033, 0x15);
     m.w8(0x19_6034, 0x31);
     m.w8(0x12_B508, 0x92);
+    id as u16 as i16 as i32 as u32
+}
+
+/// 7DDC9 for the guards' challenge (message `id`).
+fn challenge(m: &mut Machine, h: &mut impl DamageHooks, id: u32) {
+    let id = question(m, id);
     h.message_id(m, id, 5);
 }
 
