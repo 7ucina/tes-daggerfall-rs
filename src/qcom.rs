@@ -50,12 +50,19 @@ const REGION: u32 = 0x19_6268;
 const REGIONS: u32 = 0x18_F08C;
 const FLAGS_DA: u32 = 0x19_40DA;
 const PLAYER: u32 = 0x19_5BE0;
+/// The player's world position (+07h x, +0Bh z).
+const WHERE: u32 = 0x19_5AA4;
 const ACTION: usize = 0x57;
 
 pub trait QcomHooks {
     /// An unported routine at `addr` with the given register arguments
     /// (EAX, EDX, EBX, ECX in order); its EAX.
     fn call(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32;
+    /// 20057: the terrain at world (x, z) (travel time's per-step
+    /// question; a test may answer it without logging).
+    fn terrain(&mut self, m: &mut Machine, x: u32, z: u32) -> u32 {
+        self.call(m, 0x2_0057, &[x, z])
+    }
 }
 
 /// The ported routines' own unported callees, passed on to `call` by
@@ -74,6 +81,16 @@ impl<H: QcomHooks> FactionHooks for Ports<'_, H> {
 impl<H: QcomHooks> crate::time::TimeHooks for Ports<'_, H> {
     fn call(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32 {
         self.0.call(m, addr, args)
+    }
+}
+
+/// A clock's travel time (2FF2C, travel.rs 9CEC4) asks the terrain.
+impl<H: QcomHooks> crate::travel::TravelHooks for Ports<'_, H> {
+    fn terrain(&mut self, m: &mut Machine, x: u32, z: u32) -> u32 {
+        self.0.terrain(m, x, z)
+    }
+    fn terrain_here(&mut self, m: &mut Machine) {
+        self.0.call(m, 0x2_001F, &[]);
     }
 }
 
@@ -184,6 +201,11 @@ impl<H: QcomHooks> crate::qinit::QinitHooks for Loader<'_, H> {
 /// it belongs to the area [196A8C] shows); its partner (+33h) is deleted
 /// too when `both`, else unlinked from it.
 pub fn delete_quest_object(m: &mut Machine, h: &mut impl QcomHooks, o: u32, both: u32) -> Option<()> {
+    // a stray object pointer (an item handed over, its slot reused) faults
+    m.guard(|m| delete_quest_object_at(m, h, o, both)).flatten()
+}
+
+fn delete_quest_object_at(m: &mut Machine, h: &mut impl QcomHooks, o: u32, both: u32) -> Option<()> {
     if o == 0 {
         return Some(());
     }
@@ -213,7 +235,7 @@ pub fn delete_quest_object(m: &mut Machine, h: &mut impl QcomHooks, o: u32, both
 /// a scratch child of the item group's container (by the table at 18822C;
 /// [1959DC] when the item's +8Ah word is set), then handed over
 /// (inventory::give_item, 97101).
-pub fn give_quest_item(m: &mut Machine, h: &mut impl QcomHooks, item: u32) -> Option<()> {
+pub fn give_quest_item(m: &mut Machine, item: u32) -> Option<()> {
     let block = item.wrapping_add(0x47);
     let container = if m.r16(block + 0x43) as i16 == -1 {
         let group = m.r8(0x18_822C + m.r16(block + 0x20) as u32) as u32;
@@ -222,7 +244,7 @@ pub fn give_quest_item(m: &mut Machine, h: &mut impl QcomHooks, item: u32) -> Op
         m.r32(0x19_59DC)
     };
     let scratch = create_child(m, container, 0, 0)?;
-    let copy = h.call(m, 0x3_10E1, &[item, scratch]);
+    let copy = crate::qmisc::twin(m, item, scratch)?;
     delete_tree(m, scratch)?;
     crate::inventory::give_item_checked(m, copy)
 }
@@ -429,7 +451,7 @@ pub fn clocks(m: &mut Machine, h: &mut impl QcomHooks, q: u32) -> Option<()> {
             clear_by_symbol(m, c)?;
         }
         if m.r16(c + 2) & 0x40 != 0 {
-            h.call(m, 0x2_C5ED, &[q, c, 0]);
+            m.guard(|m| clock(m, h, q, c, 0)).flatten()?;
         }
         c = c.wrapping_add(0x21);
         i += 1;
@@ -468,7 +490,7 @@ pub fn run(m: &mut Machine, h: &mut impl QcomHooks, q: u32) -> Option<()> {
                     mark(m, h, q, a);
                     let cur = m.r32(CURRENT);
                     h.call(m, 0x3_EDF4, &[cur, 0x3EC, 1]);
-                    h.call(m, 0x3_053E, &[q, a]);
+                    m.guard(|m| crate::qmisc::hand_over(m, h, q, a)).flatten()?;
                 }
             }
             6 => {
@@ -555,13 +577,13 @@ pub fn run(m: &mut Machine, h: &mut impl QcomHooks, q: u32) -> Option<()> {
             }
             0xC => {
                 if go(m) {
-                    clock_switch(m, h, q, a, 0x40);
+                    m.guard(|m| clock_switch(m, h, q, a, 0x40)).flatten()?;
                     mark(m, h, q, a);
                 }
             }
             0xD => {
                 if cond(m, a, 0) != 0 {
-                    clock_switch(m, h, q, a, 0);
+                    m.guard(|m| clock_switch(m, h, q, a, 0)).flatten()?;
                     mark(m, h, q, a);
                 }
             }
@@ -610,7 +632,7 @@ pub fn run(m: &mut Machine, h: &mut impl QcomHooks, q: u32) -> Option<()> {
             0x1A => {
                 if go(m) {
                     let item = d(m, 0x20);
-                    give_quest_item(m, h, item)?;
+                    m.guard(|m| give_quest_item(m, item)).flatten()?;
                     mark(m, h, q, a);
                 }
             }
@@ -729,12 +751,18 @@ pub fn run(m: &mut Machine, h: &mut impl QcomHooks, q: u32) -> Option<()> {
                     let o = d(m, 0x20);
                     if o != 0 {
                         let set = m.r8(0x18_41E3 + m.r8(REGION) as u32) as u32;
-                        if ty == 0x37 {
-                            let flag = (m.r16(o + 0x15) & 4) as u32;
-                            h.call(m, 0x3_0A6E, &[o, set, flag, m.r32(o + 0x1F)]);
-                        } else {
-                            h.call(m, 0x3_0A6E, &[o, set, 0, m.r16(o + 0x1D) as u32]);
-                        }
+                        // a stray item pointer faults
+                        m.guard(|m| {
+                            if ty == 0x37 {
+                                let flag = (m.r16(o + 0x15) & 4) as u32;
+                                let id = m.r32(o + 0x1F);
+                                crate::qmisc::item_icon(m, o, set, flag, id)
+                            } else {
+                                let n = m.r16(o + 0x1D) as u32;
+                                crate::qmisc::item_icon(m, o, set, 0, n)
+                            }
+                        })
+                        .flatten()?;
                     }
                     mark(m, h, q, a);
                 }
@@ -821,7 +849,8 @@ pub fn run(m: &mut Machine, h: &mut impl QcomHooks, q: u32) -> Option<()> {
             }
             0x43 => {
                 if undone {
-                    standing(m, q, a);
+                    // the flag numbers are not checked: a wild one faults
+                    m.guard(|m| standing(m, q, a))?;
                 }
             }
             0x46 => {
@@ -862,9 +891,9 @@ pub fn run(m: &mut Machine, h: &mut impl QcomHooks, q: u32) -> Option<()> {
                 if go(m) {
                     if m.r8(MODE) == 0x13 {
                         h.call(m, 0x9_B2E2, &[100]);
-                        h.call(m, 0x3_1658, &[q, a, 1]);
+                        m.guard(|m| crate::qmisc::pickpocket(m, h, q, a, 1)).flatten()?;
                     } else {
-                        h.call(m, 0x3_1658, &[q, a, 0]);
+                        m.guard(|m| crate::qmisc::pickpocket(m, h, q, a, 0)).flatten()?;
                     }
                 }
             }
@@ -908,7 +937,7 @@ pub fn run(m: &mut Machine, h: &mut impl QcomHooks, q: u32) -> Option<()> {
             }
             0x53 => {
                 if go(m) {
-                    h.call(m, 0x3_19B6, &[a]);
+                    m.guard(|m| crate::qmisc::move_to_place(m, h, a)).flatten()?;
                 }
             }
             0x54 => {
@@ -958,14 +987,169 @@ pub fn run(m: &mut Machine, h: &mut impl QcomHooks, q: u32) -> Option<()> {
 
 /// 2CB34: start (with bit 40h) or stop the clock [a+1Ch]; starting a
 /// stopped one runs 2C5ED first.
-pub fn clock_switch(m: &mut Machine, h: &mut impl QcomHooks, q: u32, a: u32, on: u32) {
+pub fn clock_switch(m: &mut Machine, h: &mut impl QcomHooks, q: u32, a: u32, on: u32) -> Option<()> {
     let c = record(m, q, 6, sx(m.r16(a + 0x1C)));
     if on & 0x40 == 0 {
         m.w8(c + 2, m.r8(c + 2) & 0xBF);
     } else if m.r16(c + 2) & 0x40 == 0 {
-        h.call(m, 0x2_C5ED, &[q, c, 1]);
+        clock(m, h, q, c, 1)?;
         m.w8(c + 2, m.r8(c + 2) | 0x40);
     }
+    Some(())
+}
+
+/// 2C96B: a clock's target, by the record number `index` (a short): the
+/// object of place record `index` (section 3, its +0Ch) when `place` (a
+/// word) is set, else of person record `index` (section 4, its +10h).
+fn clock_target(m: &Machine, q: u32, index: u32, place: u32) -> u32 {
+    if place as u16 == 0 {
+        m.r32(record(m, q, 4, sx(index as u16)).wrapping_add(0x10))
+    } else {
+        m.r32(record(m, q, 3, sx(index as u16)).wrapping_add(0xC))
+    }
+}
+
+/// 2FF2C: minutes of travel from `from` (0: the player's position
+/// [195AA4]) to `to` (their +07h/+0Bh world x and z), plus 0B40h.
+fn trip(m: &mut Machine, h: &mut impl QcomHooks, from: u32, to: u32) -> Option<u32> {
+    let f = if from == 0 { m.r32(WHERE) } else { from };
+    let (x0, z0) = (m.r32(f.wrapping_add(7)), m.r32(f.wrapping_add(0xB)));
+    let (x1, z1) = (m.r32(to.wrapping_add(7)), m.r32(to.wrapping_add(0xB)));
+    let t = crate::travel::travel_time(m, &mut Ports(h), x0, z0, x1, z1, 0)?;
+    Some(t.wrapping_add(0xB40))
+}
+
+/// Whether object `p`'s +23h byte is one of the five at 17A13Ch (its
+/// clock gets 2760h more minutes).
+fn far(m: &Machine, p: u32) -> bool {
+    crate::character::memchr(m, 0x17_A13C, m.r8(p.wrapping_add(0x23)), 5) != 0
+}
+
+/// 2C5ED: clock `c` (21h bytes) of quest `q`. With `start` (a word) set,
+/// it starts: unless +2 has bit 400h its targets (+15h, +19h; kinds 2-5
+/// at +4) turn from record numbers into objects (2C96B; the place bits
+/// 100h/200h) and +3 gets bit 4; +0Dh takes the clock [195BF4]; the
+/// length +11h is rolled between +5 and +9 (kind 0), taken from +5 (1),
+/// or the travel time to the targets in minutes ×1.5 (2-5; 2760h more for
+/// each target listed far), doubled by bit 10h. Word [178A0E] is 219h
+/// meanwhile. Without `start`: a clock past its length runs out (2C9C2).
+/// None where the travel or the walk faults.
+pub fn clock(m: &mut Machine, h: &mut impl QcomHooks, q: u32, c: u32, start: u32) -> Option<()> {
+    let saved = m.r16(0x17_8A0E);
+    if start as u16 == 0 {
+        if m.r32(CLOCK).wrapping_sub(m.r32(c + 0xD)) > m.r32(c + 0x11) {
+            expire(m, h, q, c)?;
+        }
+        return Some(());
+    }
+    m.w16(0x17_8A0E, 0x219);
+    if m.r16(c + 2) & 0x400 == 0 {
+        m.w8(c + 3, m.r8(c + 3) | 4);
+        match m.r8(c + 4).wrapping_sub(2) {
+            0 | 2 => {
+                let t = clock_target(m, q, m.r32(c + 0x15), (m.r16(c + 2) & 0x100) as u32);
+                m.w32(c + 0x15, t);
+                m.w32(c + 0x19, 0);
+            }
+            1 | 3 => {
+                let t = clock_target(m, q, m.r32(c + 0x15), (m.r16(c + 2) & 0x100) as u32);
+                m.w32(c + 0x15, t);
+                let t = clock_target(m, q, m.r32(c + 0x19), (m.r16(c + 2) & 0x200) as u32);
+                m.w32(c + 0x19, t);
+            }
+            _ => {
+                m.w32(c + 0x19, 0);
+                m.w32(c + 0x15, m.r32(c + 0x19));
+            }
+        }
+    }
+    m.w32(c + 0xD, m.r32(CLOCK));
+    let (a, b) = (m.r32(c + 0x15), m.r32(c + 0x19));
+    match m.r8(c + 4) {
+        0 => {
+            let v = range(m, m.r32(c + 5) as i32, m.r32(c + 9) as i32)?;
+            m.w32(c + 0x11, v as u32);
+        }
+        1 => m.w32(c + 0x11, m.r32(c + 5)),
+        2 | 4 => {
+            let t = trip(m, h, 0, a)?;
+            m.w32(c + 0x11, t.wrapping_mul(0x180) >> 8);
+            if far(m, a) {
+                m.w32(c + 0x11, m.r32(c + 0x11).wrapping_add(0x2760));
+            }
+        }
+        3 => {
+            let t = trip(m, h, a, b)?;
+            m.w32(c + 0x11, t.wrapping_mul(0x180) >> 8);
+            if far(m, a) || far(m, b) {
+                m.w32(c + 0x11, m.r32(c + 0x11).wrapping_add(0x2760));
+            }
+        }
+        5 => {
+            let t = trip(m, h, 0, a)?;
+            m.w32(c + 0x11, t.wrapping_mul(0x180) >> 8);
+            let t = trip(m, h, a, b)?;
+            m.w32(c + 0x11, m.r32(c + 0x11).wrapping_add(t.wrapping_mul(0x180) >> 8));
+            if far(m, a) {
+                m.w32(c + 0x11, m.r32(c + 0x11).wrapping_add(0x2760));
+            }
+            if far(m, b) {
+                m.w32(c + 0x11, m.r32(c + 0x11).wrapping_add(0x2760));
+            }
+        }
+        _ => {}
+    }
+    if m.r16(c + 2) & 0x10 != 0 {
+        m.w32(c + 0x11, m.r32(c + 0x11) << 1);
+    }
+    m.w16(0x17_8A0E, saved);
+    Some(())
+}
+
+/// 2C9C2: clock `c` has run out. Its flag (bit 80h of +2) is set (bits
+/// 0-1) or toggled (bit 2); a repeating clock (bit 8) starts again
+/// (2C5ED), any other stops (bit 40h cleared); the section-9 task of its
+/// symbol (+1Dh) takes the flag.
+fn expire(m: &mut Machine, h: &mut impl QcomHooks, q: u32, c: u32) -> Option<()> {
+    let f = m.r16(c + 2);
+    if f & 3 != 0 {
+        m.w8(c + 2, m.r8(c + 2) | 0x80);
+    } else if f & 4 != 0 {
+        m.w8(c + 2, m.r8(c + 2) ^ 0x80);
+    }
+    if m.r16(c + 2) & 8 != 0 {
+        clock(m, h, q, c, 1)?;
+    } else {
+        m.w8(c + 2, m.r8(c + 2) & 0xBF);
+    }
+    let mut n = m.r16(q + 0x22) as i16 as i32 as u32;
+    let mut rec = record(m, q, 9, 0);
+    while n != 0 {
+        if rec as u64 + 8 > crate::machine::MEM_TOP as u64 {
+            return None; // a negative count walks off the address space
+        }
+        if m.r32(rec + 4) == m.r32(c + 0x1D) {
+            let flag = (m.r16(c + 2) & 0x80) as u8;
+            set_task(m, rec, flag);
+            break;
+        }
+        rec = rec.wrapping_add(8);
+        n = n.wrapping_sub(1);
+    }
+    Some(())
+}
+
+/// 2C589: start every clock of the current quest [199764].
+pub fn start_clocks(m: &mut Machine, h: &mut impl QcomHooks) -> Option<()> {
+    let mut c = section(m, m.r32(CURRENT), 6);
+    let mut i = 0i32;
+    while i < m.r16(m.r32(CURRENT) + 0x1C) as i16 as i32 {
+        let q = m.r32(CURRENT);
+        clock(m, h, q, c, 1)?;
+        c = c.wrapping_add(0x21);
+        i += 1;
+    }
+    Some(())
 }
 
 /// 2CC40: while slot 1's task is clear, count [a+2Bh] down; at 0 the task

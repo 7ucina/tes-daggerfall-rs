@@ -524,7 +524,9 @@ fn relink_one(m: &mut Machine, h: &mut impl QcomHooks, o: u32) -> bool {
     } else if m.r32(world + 0x1F) >> 16 == m.r32(o + 0x1F) >> 16 {
         let p = find_by_id(m, world, m.r32(o + 0x1F));
         if p == 0 || m.r8(o) != m.r8(p) {
-            h.call(m, 0x3_10E1, &[o, p]);
+            if crate::qmisc::twin(m, o, p).is_none() {
+                return false;
+            }
         } else {
             m.w8(p + 0x26, m.r8(o + 0x26));
             m.w32(p + 0x33, o);
@@ -553,4 +555,57 @@ pub fn relink(m: &mut Machine, h: &mut impl QcomHooks) -> Option<()> {
         });
         ok.then_some(())
     })?
+}
+
+/// 4CDE3: quest `q`'s faction ([q+2], a short; none when 0) gets
+/// reputation event 5 (the quest done).
+pub fn reputation_end(m: &mut Machine, q: u32) {
+    let id = m.r16(q + 2);
+    if id != 0 {
+        let f = crate::faction::find(m, id as i16 as i32 as u32);
+        crate::faction::rep_event(m, f, 5);
+    }
+}
+
+/// 4C075: offer quest `q` to the player; 1 when it is taken. A guild or
+/// temple quest (its first letter in "TUVWXYZ123456789") is offered on
+/// the letter's picture screen (51DCF with the picture at 1850E5, text
+/// 1000; 1 = yes), the answer shown (3EAh taken, 3E9h refused), the
+/// screen cleared (the VGA page: a call, as everywhere) and restored
+/// (4FF2E; [195D48] 10000, [19629B] 0). A quest whose +0Bh letter is 'Y'
+/// asks in a box (7DE23 with 1000), waiting while the mode is 8 (7CD98,
+/// 3F358, 81425, CDD81 with 1), takes [196271] = 1 as yes and tells the
+/// quest's message 3EAh or 3E9h (3EDF4). Any other is taken unasked.
+/// Word [12B508] is 92h throughout.
+pub fn offer(m: &mut Machine, h: &mut impl QcomHooks, q: u32) -> u32 {
+    m.w8(0x12_B508, 0x92);
+    let c = crate::cstring::toupper(m.r8(q + 6) as u32);
+    let at = crate::cstring::strchr(m, 0x18_50D4, c);
+    if at != 0 {
+        let pic = m.r32(0x18_50E5 + 4 * (at - 0x18_50D4));
+        let yes = (h.call(m, 0x5_1DCF, &[pic, 1000, 1]) == 1) as u32;
+        let answer = if yes != 0 { 0x3EA } else { 0x3E9 };
+        h.call(m, 0x5_1DCF, &[pic, answer, 0]);
+        h.call(m, 0xA_0040, &[0xA_0000, 0, 0xFA00]);
+        h.call(m, 0x4_FF2E, &[]);
+        m.w32(0x19_5D48, 10000);
+        m.w8(0x19_629B, 0);
+        return yes;
+    }
+    if crate::cstring::toupper(m.r8(q + 0xB) as u32) != 0x59 {
+        return 1;
+    }
+    h.call(m, 0x7_DE23, &[1000]);
+    while m.r8(0x19_6274) == 8 {
+        h.call(m, 0x7_CD98, &[]);
+        h.call(m, 0x3_F358, &[]);
+        h.call(m, 0x8_1425, &[]);
+        h.call(m, 0xC_DD81, &[1]);
+    }
+    let yes = (m.r8(0x19_6271) == 1) as u32;
+    m.w8(0x12_B508, 0x92);
+    let msg = if yes != 0 { 0x3EA } else { 0x3E9 };
+    let cur = m.r32(crate::quest::CURRENT);
+    h.call(m, 0x3_EDF4, &[cur, msg, 1]);
+    yes
 }

@@ -4,7 +4,8 @@ its conditions 29324/294E5/29441/28FAD/29490/29738), a delivery to one
 quest 2B26B, ending the current quest 4BCA6 (3081B/8ECBD/8EBFD), a new quest number 4C787, the name
 list 4C4A0, picking a quest file 4C274 (over the real ARENA2 listing: the
 names it rolls among are the game's own file names, only digested), and
-relinking the quest maps 4C759/4C588/4C526 (310E1 stubbed).
+relinking the quest maps 4C759/4C588/4C526 (310E1, the twin made for an
+object with none, runs for real).
 
 The error box 50069 ends the game (exit code 10): a case reaching it is
 'exit' (the port gives None).
@@ -30,7 +31,7 @@ from fill import fill, fnv  # noqa: E402
 RES, TASKREC, SCR, NAMES, MARK = 0x340000, 0x342000, 0x370000, 0x371000, 0x372000
 BUFS = [(RES, 0x800), (TASKREC, 0x100), (SCR, 0x1000), (NAMES, 0x40), (MARK, 0x10)]
 IMAGE = (0x10000, 0x1B4000 - 0x10000)
-STUBS = {0x3F09F: 2, 0x7DE23: 1, 0x3EDF4: 3, 0x45E45: 1, 0x50069: 1, 0x310E1: 2}
+STUBS = {0x3F09F: 2, 0x7DE23: 1, 0x3EDF4: 3, 0x45E45: 1, 0x50069: 1}
 REGS = ('eax', 'edx', 'ebx', 'ecx')
 
 e, d, _, _ = dos.boot(sys.argv[1], sys.argv[2], ['Z.CFG'])
@@ -243,8 +244,12 @@ for n in range(count):
         else:
             res = e.call(0x4C4A0, eax=NAMES, edx=int(p[1], 16), budget=5_000_000)
         res = 'exit' if fatal[0] else 'ok %x' % res
-    except (emu.Fault, emu.Hang):
+    except emu.Fault:
         res = 'fault'
+    except emu.Hang:
+        # a relink whose twins (310E1) go under objects of the tree being
+        # walked grows it without end, in the game too: not replayed
+        res = 'hang'
     top = d.arena
     ds = ['%08x' % fnv(e.read(*IMAGE))] + ['%08x' % fnv(e.read(a, s)) for a, s in BUFS]
     ds.append('%08x' % fnv(e.read(0x1000000, top - 0x1000000)))
