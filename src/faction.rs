@@ -477,3 +477,27 @@ pub fn break_ally(m: &mut Machine, h: &mut impl FactionHooks, a: u32, slot: u32)
 pub fn break_enemy(m: &mut Machine, h: &mut impl FactionHooks, a: u32, slot: u32) -> u32 {
     unpact(m, h, a, slot, ENEMIES, 0x57B)
 }
+
+/// The background's people so far: enemies (dword), then allies.
+pub const BACKGROUND_PEOPLE: u32 = 0x19_66FC;
+
+/// 1C713: add the background's person (`ally` 0: an enemy, 1: an ally):
+/// at 8 of that kind already, FFFFh; else a new 27Ah-byte child of the
+/// player's object (`new_object`, 8DCE3), of kind 2Dh + ally, flags +15h
+/// |= 3, numbered (+1Bh) by the count before it, holding the person's
+/// 230h bytes at +47h and the class's 4Ah at +277h; returns its number.
+pub fn add_person(m: &mut Machine, new_object: impl FnOnce(&mut Machine) -> u32, person: u32, class: u32, ally: u32) -> u32 {
+    let count = BACKGROUND_PEOPLE.wrapping_add(ally.wrapping_mul(4));
+    if m.r32(count) == 8 {
+        return 0xFFFF;
+    }
+    let p = new_object(m);
+    m.w8(p, (ally as u8).wrapping_add(0x2D));
+    m.w8(p + 0x15, m.r8(p + 0x15) | 3);
+    let k = m.r32(count);
+    m.w32(count, k.wrapping_add(1));
+    m.w16(p + 0x1B, k as u16);
+    crate::cstring::memcpy_at(m, p + 0x47, person, 0x230, 0x17_0464, 0x536, 4);
+    crate::cstring::memcpy_at(m, p + 0x277, class, 0x4A, 0x17_0464, 0x537, 4);
+    m.r16(p + 0x1B) as u32
+}

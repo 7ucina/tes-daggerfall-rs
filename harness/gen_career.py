@@ -3,8 +3,9 @@
   bio   24C88 one background-questionnaire effect line
 
 The C library's malloc-debugger wrappers (memset A0040, trace A0ED9,
-sprintf A0F5C) are stubbed as plain memset/sprintf; memchr and atoi run
-for real. Other systems are stubbed and their calls recorded."""
+sprintf A0F5C) are stubbed as plain memset/sprintf; memchr, atoi and
+the background person 1C713 (faction::add_person; its 8DCE3 answers OBJ)
+run for real. Other systems are stubbed and their calls recorded."""
 import os
 import random
 import re
@@ -60,7 +61,6 @@ e.stub(0xa0f5c, sprintf)
 e.stub(0x6cb53, load)
 e.record(0x192ee, 'F', calls, regs=('eax',), ret=lambda: answers.pop(0))
 e.record(0x4633f, 'X', calls)
-e.record(0x1c713, 'P', calls, regs=('eax', 'edx', 'ebx'))
 e.record(0x8dce3, 'N', calls, regs=('eax', 'edx', 'ebx'), ret=lambda: OBJ)
 e.record(0x5e540, 'M', calls, regs=('eax', 'edx', 'ebx'))
 e.record(0x972c7, 'G', calls, regs=('eax', 'edx', 'ebx'))
@@ -111,7 +111,7 @@ def bio(n):
     text = ws() + token() + r.choice(['', ' ', ' junk 7']) + '\n' + r.choice(['', 'GP 5', '\t3 4']) + '\nZ\n'
     raw = text.encode('latin-1')
     e.write(LINE, raw + bytes(0x100 - len(raw)))
-    for k, (a, size) in enumerate([(PLAYER, PSIZE), (FACTION, 0x40), (OBJ, 0x100), (WINDOW, WSIZE)]):
+    for k, (a, size) in enumerate([(PLAYER, PSIZE), (FACTION, 0x40), (OBJ, 0x2D0), (WINDOW, WSIZE)]):
         e.write(a, fill(n * 8 + k, size))
     q = r.choice([r.randrange(12), r.randrange(0x20)])
     region = r.choice([r.randrange(10), r.randrange(40) - 4])
@@ -122,6 +122,8 @@ def bio(n):
         e.w16(OBJ + 0x47 + 0x20, 3)
         e.w16(OBJ + 0x47 + 0x22, 0x12)
     e.write(WORK + 0x11170, fill(n * 8 + 5, PERSON_SIZE))
+    e.w32(0x1966fc, n % 9)  # the background's enemies and allies so far (1C713)
+    e.w32(0x196700, n // 9 % 9)
     e.w32(0x195be0, PLAYER)
     e.w32(0x195aa0, ENTITY)
     e.w32(0x147954, WORK)
@@ -135,7 +137,7 @@ def bio(n):
               '| fault |', ' ; '.join(calls))
         return
     digests = [fnv(e.read(a, s)) for a, s in
-               [(PLAYER, PSIZE), (FACTION, 0x40), (OBJ, 0x100), (WINDOW, WSIZE),
+               [(PLAYER, PSIZE), (FACTION, 0x40), (OBJ, 0x2D0), (WINDOW, WSIZE),
                 (PERSON, PERSON_SIZE), (0x1903a4, 16)]]
     print('bio', n, raw.hex(), '%x %x %x %x' % (q, region, int(item), answer),
           '|', '%x %02x' % (ret, e.u8(0x1962ab)), ' '.join('%08x' % d for d in digests),
