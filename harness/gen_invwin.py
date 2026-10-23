@@ -1,0 +1,474 @@
+"""The inventory window (tests/invwin.rs, src/invwin.rs): a frame of it
+92903 with a scripted click on one of its buttons or cells, opening it
+926AD / 922F6, closing it 92BF7, drawing it 92ED8, and directly the
+clicks (9401E slots, 94264 rows, 94324 the paper doll, 945C0, 946D4),
+hiding 98224, stealing 97E4B, identifying 980DF, giving back 98008,
+dropping gold 97DE2, the weapons in hand 98F7A, the values 991E7, the
+wagon 97271/9721F/97CC9, arrows 973B3, the hidden share 94D5A and
+5FD36.
+
+A pool-backed world (harness/poolworld.py, as gen_invuse): the player
+and its four category containers, the wagon, a pile on the floor and a
+bag the player carries, then the case's items (8DCE3 + 5E540) under
+those. Everything the window calls that is ported runs for real: the
+inventory actions 94FA8/949AA/954DD (their own unported callees stubbed
+as gen_invuse does), 95F82, 97101, 96B77, 972C7, the object library, the
+haggle (97A85, 97B2A, 9784E, 97BD9, 97764), money, quest events 4BBD8,
+the text expander (%it, %kg), sprintf/itoa, the screen copies (A1023
+into [143550], a buffer here) and 9830F (the stack words it never sets
+are read at its entry and logged "9830f longest index").
+
+Stubbed and recorded (tag = the address): the message boxes 3EC2A /
+3F09F, the message line 7CBA1, the pictures 92349/92476, 144F68/144FB4,
+7CA1F, 93A6A/93BD9/93DCB, 58E15, CE31C, CD308/CD31A/135E90, sounds
+69938, 30F39, 728D2, 3B1F3, the guards 40C87, the number typed 8C4E4
+(puts the case's amount in [195B8C]), the key binding 42F0F (answers the
+case's value), the closing callback [195ADC] (4F5F3 here), the input
+12B136 (clears [12AC00]), and gen_invuse's list.
+
+Line: OP n seed args | set-up | result calls | digests."""
+import os
+import random
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+import emu  # noqa: E402
+from fill import fill, fnv  # noqa: E402
+from poolworld import PoolWorld  # noqa: E402
+
+pw = PoolWorld(sys.argv[1], sys.argv[2])
+e = pw.e
+r = random.Random(int(sys.argv[3]) if len(sys.argv) > 3 else 1)
+count = int(sys.argv[4]) if len(sys.argv) > 4 else 3000
+
+SCRATCH, SLOTBUF, CAMERA, CREATURE, MAPREC = 0x600000, 0x620000, 0x621000, 0x622000, 0x623000
+SHOPREC, REPREC, KINDS, FLAGBUF, HITMAP = 0x624000, 0x624100, 0x624200, 0x624300, 0x625000
+SCREEN, PICS = 0x700000, 0x710000
+CIF = PICS + 9 * 0x10000
+# fill()ed every case: [195C44]'s two buffers, the sound slot record,
+# the camera, the creature, the map record, the shop and repairer
+# records, the shop's kinds, the wagon flag byte, the hit map, the screen
+BUFS = [(SCRATCH + 0xd6d8, 0x200), (SCRATCH + 0xf618, 0x100), (SLOTBUF, 0x80), (CAMERA, 0x20),
+        (CREATURE, 0x100), (MAPREC, 0x40), (SHOPREC, 0x40), (REPREC, 0x10), (KINDS, 0x40), (FLAGBUF, 0x10),
+        (HITMAP, 0x7d * 0xd0), (SCREEN, 64000)]
+# the pictures [1AA41C..1AA43C] (filled, then headers written), the icons
+PICBUFS = [(PICS + k * 0x10000, 0x10000) for k in range(9)]
+SELECTED, OTHER, WAGON = 0x1aa55c, 0x1aa57c, 0x1959e8
+LOW = e.read(0, 0x10000)
+
+calls = []
+frame = [None]
+answers = {}
+for addr, regs in [(0x3ec2a, ('eax', 'edx')), (0x3f09f, ('eax', 'edx')), (0x7cba1, ('eax',)),
+                   (0x5a91a, ('eax',)), (0x3b1f3, ('eax',)), (0x2e914, ('eax', 'edx', 'ebx')),
+                   (0x3edf4, ('eax', 'edx', 'ebx')), (0x3eee0, ('eax', 'edx', 'ebx')),
+                   (0x417c8, ('eax',)), (0x59b7b, ('eax',)), (0x58e15, ('eax', 'edx')), (0x728d2, ()),
+                   (0x4bc43, ('eax', 'edx')), (0x5abe6, ('eax', 'edx', 'ebx')), (0x88213, ('eax', 'edx')),
+                   (0x5f5e7, ('eax',)), (0x75172, ('eax', 'edx')), (0x69938, ('eax', 'edx', 'ebx')),
+                   (0x96f95, ('eax',)), (0x7de23, ('eax',)), (0x8a4e4, ('eax',)), (0x5afd5, ('eax',)),
+                   (0x60430, ('eax', 'edx')), (0x6077f, ('eax', 'edx')), (0x5f75b, ('eax', 'edx')),
+                   (0x92349, ()), (0x92476, ()), (0xcd308, ()), (0xcd31a, ()), (0x135e90, ()),
+                   (0x93a6a, ('eax', 'edx', 'ebx')),
+                   (0x93bd9, ('eax', 'edx', 'ebx')), (0x93dcb, ('eax', 'edx', 'ebx', 'ecx')),
+                   (0x30f39, ()), (0x40c87, ('eax',)),
+                   (0x4f5f3, ())]:
+    e.record(addr, '%x' % addr, calls, regs=regs)
+spawned = [0]
+e.record(0x63495, '63495', calls, regs=('eax',), ret=lambda: spawned[0])
+e.record(0x42f0f, '42f0f', calls, regs=('eax',), ret=lambda: answers['key'])
+
+
+def five(addr):
+    """A routine with a fifth (stack) argument: logged too, popped."""
+    def fn(m):
+        calls.append('%x %s %x' % (addr, ' '.join('%x' % m.reg(x) for x in ('eax', 'edx', 'ebx', 'ecx')),
+                                   m.stack_arg(0)))
+        m.pop_args = 4
+    e.stub(addr, fn)
+
+
+for a in (0x144f68, 0x144fb4, 0x7ca1f, 0xce31c):
+    five(a)
+
+
+def typed(m):
+    m.w32(0x195b8c, answers['typed'])
+    calls.append('8c4e4 %x' % m.reg('eax'))
+
+
+def input_event(m):
+    m.w8(0x12ac00, 0)
+    calls.append('12b136')
+
+
+def map_frame(m):
+    f = m.reg('eax')
+    frame[0] = f
+    m.w32(f + 0xc, MAPREC)
+    calls.append('880f8 F')
+
+
+def map_go(m):
+    calls.append('86397 %s' % ('F' if m.reg('eax') == frame[0] else '%x' % m.reg('eax')))
+
+
+def repair_entry(m):
+    # 9830F's stack words it never sets: [ebp-34h], [ebp-2Ch] once it
+    # has pushed ebp
+    ebp = m.reg('esp') - 4
+    calls.append('9830f %x %x' % (m.u32(ebp - 0x34), m.u32(ebp - 0x2c)))
+    return emu.PASS
+
+
+e.stub(0x8c4e4, typed)
+e.stub(0x12b136, input_event)
+e.stub(0x880f8, map_frame)
+e.stub(0x86397, map_go)
+e.stub(0x9830f, repair_entry)
+
+LISTS = 0x185f88
+counts = {}
+for g in range(0x1d):
+    if g in (4, 5, 0xb):
+        continue
+    lst = e.u32(LISTS + 4 * g)
+    n = 0
+    while n < 64 and e.u16(lst + 2 * n) != 0xffff:
+        n += 1
+    if n:
+        counts[g] = n
+GROUPS = sorted(counts)
+PARENTS = {}
+# the button tables: per shop kind 7 buttons, then 45 cells
+BUTTONS = [[(e.read(0x188281 + kind * 0x54 + i * 12, 12)) for i in range(7)] for kind in range(5)]
+CELLS = [e.read(0x188425 + i * 12, 12) for i in range(0x2d)]
+
+
+def rect(b):
+    v = [int.from_bytes(b[k:k + 2], 'little', signed=True) for k in (0, 2, 4, 6)]
+    return v
+
+
+def w(writes, a, size, v):
+    v &= (1 << 8 * size) - 1
+    e.write(a, v.to_bytes(size, 'little'))
+    writes.append('%x=%d:%x' % (a, size, v))
+
+
+def make(writes, objs, where, g, k):
+    vg = g if g in counts and k < counts[g] else r.choice(GROUPS)
+    vk = k if vg == g else r.randrange(counts[vg])
+    writes.append('+%s/%x/%x' % (where, vg, vk))
+    parent = objs[int(where[1:])] if where[0] == 'i' else PARENTS[where]
+    o = pw.item(parent, vg, vk)
+    objs.append(o)
+    if (e.u16(o + 0x47 + 0x20), e.u16(o + 0x47 + 0x22)) != (g, k):
+        w(writes, o + 0x47 + 0x20, 2, g)
+        w(writes, o + 0x47 + 0x22, 2, k)
+    return o
+
+
+KINDS_OF = [(1, None), (1, 1), (2, None), (3, None), (3, 8), (3, 0x12), (3, 0x12), (6, None), (0xc, None),
+            (0x17, 0), (0x17, 0), (0x17, 1), (0x1b, 1), (0x1c, 0), (0x1a, None), (0x19, None), (0xe, None),
+            (7, None), (None, None)]
+
+
+def pick_kind():
+    g, k = r.choice(KINDS_OF)
+    if g is None:
+        g = r.choice(GROUPS)
+    if k is None:
+        k = r.randrange(counts[g]) if g in counts else r.randrange(16)
+    return g, k
+
+
+def item(writes, objs, where):
+    o = make(writes, objs, where, *pick_kind())
+    b = o + 0x47
+    w(writes, o, 1, r.choice([2] * 8 + [0x36, 0x36, 0x32]))
+    w(writes, o + 0x15, 2, r.choice([0, 0, 0, 0x20, 0x20, 2, 0x200, r.getrandbits(16)]))
+    w(writes, o + 0x17, 2, r.choice([0, 1, 5, r.getrandbits(16)]))
+    w(writes, o + 0x1d, 2, r.choice([0, 0, 0x3e6, r.getrandbits(16)]))
+    w(writes, o + 0x26, 1, r.choice([0, 0, 0, 1]))
+    w(writes, o + 0x2b, 4, r.choice([0, 100, 0x10000, r.getrandbits(32)]))
+    w(writes, b + 0x24, 4, r.choice([0, 1, 50, 1000, 123456, r.getrandbits(32)]))
+    w(writes, b + 0x2a, 2, r.choice([0, 0x20, 0x40, 4, r.getrandbits(16)]))
+    mx = r.choice([0, 100, 1000, 0xffff, r.randrange(0x10000)])
+    w(writes, b + 0x2e, 2, mx)
+    w(writes, b + 0x2c, 2, r.choice([0, 1, 50, mx, mx, r.randrange(0x10000)]))
+    w(writes, b + 0x31, 1, r.choice([0, 1, 10, 199, r.randrange(256)]))
+    w(writes, b + 0x3d, 2, r.choice([0, 1, 0x10, r.getrandbits(16)]))
+    w(writes, b + 0x39, 4, r.choice([0, 1, 10, 100, 1000, 3000, r.getrandbits(16)]))
+    if r.random() < 0.5:
+        w(writes, b + 0x43, 2, 0xffff)
+    else:
+        for i in range(r.randrange(1, 4)):
+            w(writes, b + 0x43 + 4 * i, 2, r.choice([0, 1, 5, 0x15, r.randrange(0x30)]))
+            w(writes, b + 0x45 + 4 * i, 2, r.choice([0, 3, 0x11, r.randrange(0x40)]))
+        w(writes, b + 0x43 + 4 * (i + 1), 2, 0xffff)
+    return o
+
+
+def world():
+    player = pw.player()
+    PARENTS.clear()
+    for k in range(4):
+        PARENTS['c%d' % k] = e.u32(0x1959d8 + 4 * k)
+    PARENTS['w'] = pw.child(pw.world(), 0x10)
+    PARENTS['p'] = pw.child(pw.world(), 0x10)
+    PARENTS['b'] = pw.child(player, 0x10)
+    e.w32(WAGON, PARENTS['w'])
+    return player
+
+
+OPS = (['frame'] * 14 + ['open'] * 2 + ['over'] + ['close'] * 3 + ['draw'] * 3 + ['slot'] * 2 + ['row'] * 3 +
+       ['doll'] * 2 + ['own'] * 4 + ['pilec'] * 2 + ['hide', 'steal', 'identify', 'giveback', 'gold', 'weapons', 'values', 'nohorse',
+                       'wagon', 'arrows', 'share', 'room', 'tab', 'showwagon'])
+
+
+def case(n):
+    pw.restore()
+    e.write(0, LOW)
+    calls.clear()
+    frame[0] = None
+    seed = r.getrandbits(32)
+    e.w32(emu.RAND_SEED, seed)
+    player = world()
+    writes, objs = [], []
+    op = r.choice(OPS)
+    pb = player + 0x47
+    for k, (buf, size) in enumerate(BUFS + PICBUFS):
+        e.write(buf, bytes(fill(n * 32 + k, size)))
+    # picture headers: [1AA438] laid out like the screen from (0, 0)
+    for k in range(9):
+        w(writes, 0x1aa41c + 4 * k, 4, PICS + k * 0x10000)
+    shop = PICS + 7 * 0x10000
+    w(writes, shop, 2, 0)
+    w(writes, shop + 2, 2, 0)
+    w(writes, shop + 4, 2, 0x140)
+    # the icons: twelve records of 8x8
+    w(writes, 0x1aa440, 4, CIF)
+    for i in range(12):
+        rec = CIF + i * 0x4c
+        w(writes, rec + 4, 2, r.choice([8, 8, 0x20, 1]))
+        w(writes, rec + 6, 2, r.choice([8, 8, 0x10, 1]))
+        w(writes, rec + 10, 2, 0x40)
+    w(writes, 0x143550, 4, SCREEN)
+    w(writes, 0x195c44, 4, SCRATCH)
+    w(writes, 0x195af4, 4, SLOTBUF)
+    w(writes, 0x195aa4, 4, CAMERA)
+    w(writes, 0x195a9c, 4, SHOPREC)
+    w(writes, SHOPREC + 0x18, 1, r.choice([0xb, 0xb, 0xd, 9, 1, r.randrange(256)]))
+    w(writes, SHOPREC + 0x19, 1, r.randrange(1, 21))
+    w(writes, SHOPREC + 0x12, 2, r.choice([0x28, 0, 5]))
+    w(writes, 0x1a4a14, 4, r.choice([0, REPREC, REPREC]))
+    w(writes, REPREC + 2, 1, r.choice([3, 0, 1]))
+    w(writes, REPREC, 1, r.choice([0, 1, 4, 255]))
+    w(writes, 0x195d84, 4, KINDS)
+    kinds = r.sample(range(0x1d), r.randrange(0, 8))
+    for i, g in enumerate(kinds):
+        w(writes, KINDS + 2 * i, 1, g)
+    w(writes, KINDS + 2 * len(kinds), 1, 0xff)
+    w(writes, 0x195bf8, 4, FLAGBUF)
+    w(writes, 0x195b74, 4, HITMAP)
+    w(writes, 0x195b64, 4, r.getrandbits(32))
+    for off in (7, 0xb, 0xf):
+        w(writes, CAMERA + off, 4, r.choice([0, 0x1000, r.getrandbits(32)]))
+    w(writes, MAPREC + 0x1b, 2, r.getrandbits(16))
+    # the player: strength, gold, skills, spell points
+    w(writes, pb + 0x20, 2, r.choice([10, 40, 70, 100, r.randrange(101)]))
+    w(writes, pb + 0x43, 1, r.choice([0, 0, 0, 5, 9]))
+    w(writes, pb + 0x85, 4, r.choice([0, 100, 50000, r.getrandbits(32)]))
+    w(writes, pb + 0x8d, 2, r.choice([0, 5, 100, r.getrandbits(16)]))
+    w(writes, pb + 0xf7, 2, r.choice([0, 30, 100, r.randrange(0x10000)]))
+    w(writes, pb + 0x21e, 1, r.randrange(256))
+    for i in range(7):
+        w(writes, pb + 0x44 + i, 1, r.randrange(256))
+    # the window's state
+    kind = r.choice([0, 0, 0, 1, 2, 3, 3, 4])
+    w(writes, 0x195d38, 4, kind)
+    w(writes, 0x195d44, 4, r.choice([1, 2, 2, 3, 3, 4, 5]))
+    w(writes, 0x196274, 1, r.choice([4, 4, 4, 4, 0, 8, 0xa]))
+    w(writes, 0x19626f, 1, r.choice([0, 0, 4, 0xa]))
+    w(writes, 0x195d7c, 4, r.choice([0, 0, 0, 1]))
+    w(writes, 0x1940d8, 1, r.choice([0, 0, 4, r.randrange(256)]))
+    w(writes, 0x1940d6, 1, r.choice([0, 0, 4, 0x80, r.randrange(256)]))
+    w(writes, 0x1940d4, 1, r.choice([0, 0, 2]))
+    w(writes, 0x1940db, 1, r.choice([0, 0, 0x80, r.randrange(256)]))
+    w(writes, 0x195bf4, 4, r.choice([0, 0x1000, 0x80000, r.getrandbits(32)]))
+    w(writes, 0x196268, 1, r.randrange(62))
+    w(writes, 0x195d2c, 4, r.choice([0, 0, 10, 1000, r.getrandbits(32)]))
+    w(writes, 0x195d30, 4, r.choice([0, 10, 10, 1000, 1000, r.getrandbits(32)]))
+    w(writes, 0x1aa5f7, 1, r.choice([0, 1]))
+    w(writes, 0x196271, 1, r.choice([0, 0, 0, 2]))
+    w(writes, 0x1aa458, 4, r.choice([0, 5, 50, 0x8000]))
+    w(writes, 0x1aa560, 4, r.choice([0, 0, 1, 3]))
+    w(writes, 0x1aa564, 4, r.choice([0, 0, 1, 3]))
+    w(writes, 0x1aa58a, 2, r.choice([0, 3, 5, 9]))
+    w(writes, 0x1aa584, 2, r.choice([0, 3, 5, 9]))
+    w(writes, 0x1aa5f9, 1, r.randrange(4))
+    w(writes, 0x1aa5f8, 1, r.choice([1, 2, 3, 4]))
+    w(writes, 0x196288, 1, r.choice([1, 2, 3, 4]))
+    w(writes, 0x1962b1, 1, r.choice([0, 1]))
+    w(writes, 0x1789fa, 1, r.choice([0, 1, 3]))
+    w(writes, 0x1962af, 1, r.choice([0, 0, 1]))
+    w(writes, 0x19628a, 1, r.choice([0, 0, 1]))
+    w(writes, 0x195adc, 4, r.choice([0, 0, 0x4f5f3]))
+    w(writes, 0x19597c, 4, r.choice([0, 0, 1, 0x100]))
+    w(writes, 0x195980, 4, r.choice([0, 0, 1, 0x100]))
+    w(writes, 0x195d54, 4, r.choice([0, 1, r.getrandbits(16)]))
+    w(writes, 0x1788df, 4, r.choice([0x100, 0x80, 0x200]))
+    w(writes, 0x142309, 1, 0)
+    w(writes, 0x12ac00, 1, r.choice([0, 1, 1, 1]))
+    w(writes, 0x196279, 1, r.choice([0, 0, 0, 1]))
+    answers['key'] = r.choice([0, 1])
+    answers['typed'] = r.choice([0, 1, 50, 1000, r.getrandbits(32)])
+    writes.append('k=%x t=%x' % (answers['key'], answers['typed']))
+    # the containers as the game makes them: the four categories and the
+    # wagon kind 34h (+1Bh the category, 4 the wagon's), the pile 21h
+    if r.random() < 0.85:
+        for k in range(4):
+            w(writes, PARENTS['c%d' % k], 1, 0x34)
+            w(writes, PARENTS['c%d' % k] + 0x1b, 2, k)
+        w(writes, PARENTS['w'], 1, 0x34)
+        w(writes, PARENTS['w'] + 0x15, 2, 3)
+        w(writes, PARENTS['w'] + 0x1b, 2, 4)
+        w(writes, PARENTS['p'], 1, r.choice([0x21, 0x21, 2]))
+        # the bag the player carries: a container of a category at times
+        # (its items then get their values from their enchantments, 99155)
+        w(writes, PARENTS['b'], 1, r.choice([0x34, 0x34, 2, 0]))
+        w(writes, PARENTS['b'] + 0x1b, 2, r.choice([0, 3, 4, 5]))
+    # items about: in the categories, the wagon, the pile, the bag
+    for _ in range(r.randrange(10)):
+        item(writes, objs, r.choice(['c0', 'c0', 'c1', 'c2', 'c3', 'w', 'p', 'p', 'p', 'b']))
+    if r.random() < 0.3:
+        w(writes, WAGON, 4, 0)
+    pile = PARENTS['p']
+    w(writes, 0x195b20, 4, r.choice([pile, pile, pile, PARENTS['w'], PARENTS['b']]))
+    # the pile it started from: the pile itself or one above it (rarely
+    # not above it: closing then walks to 0 and spins there)
+    b20 = e.u32(0x195b20)
+    w(writes, 0x195b34, 4, r.choice([b20] * 6 + [e.u32(b20 + 0x43)] * 3 + [pile]))
+    w(writes, 0x195da8, 4, pile)
+    w(writes, 0x1aa53c, 4, pile)
+    w(writes, OTHER, 4, r.choice([PARENTS['c0'], PARENTS['c1'], PARENTS['c2'], PARENTS['c3'], PARENTS['w']]))
+    for k in range(4):
+        if r.random() < 0.1:
+            w(writes, 0x1959d8 + 4 * k, 4, 0)
+    # some worn: weapons in hand, armour
+    for o in objs:
+        if r.random() < 0.3:
+            s = r.choice([0x13, 0x15, 0, 1, 2, 3, 5, 9, 0xb, r.randrange(27)])
+            w(writes, pb + 0x16f + 4 * s, 4, o)
+    w(writes, 0x1aa44c, 4, r.choice([0, e.u32(pb + 0x1bb)] + objs[:2]))
+    w(writes, 0x1aa450, 4, r.choice([0, e.u32(pb + 0x1c3)] + objs[:2]))
+    w(writes, 0x1aa448, 4, r.randrange(18))
+    w(writes, 0x1aa444, 4, r.randrange(18))
+    # the hit map: mostly nothing, some slots
+    for _ in range(40):
+        w(writes, HITMAP + r.randrange(0x7d * 0xd0), 1, r.choice([0, 0x40 + r.randrange(27)]))
+    if kind == 3 and objs:
+        # at the repairer: damaged items, an empty pile at times, not
+        # always a guild
+        for o in objs:
+            if r.random() < 0.6:
+                mx = e.u16(o + 0x47 + 0x2e)
+                w(writes, o + 0x47 + 0x2c, 2, r.randrange(mx) if mx else 0)
+        if r.random() < 0.6:
+            w(writes, SHOPREC + 0x18, 1, r.choice([1, 2, 0xd]))
+        if r.random() < 0.7:
+            w(writes, 0x195d44, 4, 3)
+    sel = r.choice(objs + [0]) if objs else 0
+    w(writes, SELECTED, 4, sel)
+    for i in range(5):
+        w(writes, 0x1aa568 + 4 * i, 4, r.choice(objs + [0, 0]) if objs else 0)
+        w(writes, 0x1aa548 + 4 * i, 4, r.choice(objs + [0, 0]) if objs else 0)
+    args = []
+    x = y = 0
+    if op == 'frame':
+        if r.random() < 0.9:
+            # the window up, a fresh click
+            w(writes, 0x196274, 1, 4)
+            w(writes, 0x195d7c, 4, 0)
+            w(writes, 0x12ac00, 1, 1)
+            w(writes, 0x196279, 1, 0)
+        # a click inside a button or cell of this kind
+        if r.random() < 0.4:
+            b = rect(r.choice(BUTTONS[kind]))
+        else:
+            b = rect(CELLS[r.choice(list(range(0x2d)) + list(range(0x1b, 0x2d)) * 2 + list(range(0xc)))])
+        if b[2] - b[0] > 1 and b[3] - b[1] > 1:
+            x, y = r.randrange(b[0] + 1, b[2]), r.randrange(b[1] + 1, b[3])
+        else:
+            x, y = r.randrange(320), r.randrange(200)
+        if r.random() < 0.15:
+            # the paper doll: a point on a slot of the hit map
+            x, y = r.randrange(49, 160), r.randrange(13, 197)
+            w(writes, HITMAP + (y - 5) * 0x7d + x - 0x29, 1, 0x40 + r.choice([0x13, 0x15, 0, 2, r.randrange(27)]))
+        w(writes, 0x12ac04, 2, x)
+        w(writes, 0x12ac06, 2, y)
+    elif op == 'open':
+        args = [r.choice([0, 1, 2]), r.choice([0, 0, 2, 4]), r.choice([1, 2, 3])]
+    elif op == 'over':
+        args = [r.choice([pile, PARENTS['b']]), r.choice([0, 2, 3, 4]), r.choice([1, 2, 3])]
+    elif op in ('own', 'pilec'):
+        args = [r.choice(objs)] if objs else [item(writes, objs, 'p')]
+    elif op == 'slot':
+        args = [r.randrange(12)]
+    elif op == 'row':
+        args = [r.randrange(0x1b, 0x25), 0x1b]
+    elif op == 'doll':
+        x, y = r.randrange(49, 160), r.randrange(13, 197)
+        w(writes, HITMAP + (y - 5) * 0x7d + x - 0x29, 1, r.choice([0, 0x40 + r.randrange(27)]))
+        w(writes, 0x12ac04, 2, x)
+        w(writes, 0x12ac06, 2, y)
+    elif op == 'weapons':
+        args = [r.choice([0, 1, 1])]
+    elif op == 'arrows':
+        args = [r.choice([player, PARENTS['p'], PARENTS['b']]), r.choice([1, 0x18, 0xfa, 199, 0xffffffff])]
+        if r.random() < 0.5:
+            item(writes, objs, r.choice(['i%d' % (len(objs) - 1)] if objs else ['b']))
+    elif op == 'room':
+        args = [r.choice([0, 1])]
+    elif op == 'tab':
+        args = [r.randrange(0x29, 0x2d)]
+    addr = {'frame': 0x92903, 'open': 0x926ad, 'over': 0x922f6, 'close': 0x92bf7, 'draw': 0x92ed8,
+            'slot': 0x9401e, 'own': 0x946d4, 'pilec': 0x945c0, 'row': 0x94264, 'doll': 0x94324, 'hide': 0x98224, 'steal': 0x97e4b,
+            'identify': 0x980df, 'giveback': 0x98008, 'gold': 0x97de2, 'weapons': 0x98f7a,
+            'values': 0x991e7, 'nohorse': 0x97271, 'wagon': 0x9721f, 'arrows': 0x973b3, 'share': 0x94d5a,
+            'room': 0x5fd36, 'tab': 0x93fb1, 'showwagon': 0x97cc9}[op]
+    calls.clear()
+    regs = args + [0] * (4 - len(args))
+    try:
+        v = e.call(addr, eax=regs[0], edx=regs[1], ebx=regs[2], ecx=regs[3], budget=5_000_000)
+        if frame[0] is not None and e.u32(0x190eac) == frame[0]:
+            e.w32(0x190eac, 0)
+        if os.environ.get('INVWIN_DUMP') == str(n):
+            open(os.environ['INVWIN_DUMP_TO'], 'wb').write(e.read(0x170000, 0x1800000 - 0x170000))
+        ds = ' '.join('%08x' % fnv(e.read(a, s)) for a, s in BUFS)
+        ds += ' %x %s' % (e.u32(emu.RAND_SEED), pw.digests())
+        res = '%x %s | %s' % (v, ' ; '.join(calls) or '-', ds)
+    except emu.Hang:
+        res = 'hang'
+        if os.environ.get('INVWIN_DEBUG'):
+            res += ' eip %x' % e.uc.reg_read(emu.UC_X86_REG_EIP)
+    except emu.Fault:
+        res = 'fault'
+    return '%s %d %x %s | %s | %s' % (op, n, seed, ' '.join('%x' % a for a in args) or '-',
+                                      ' '.join(writes), res)
+
+
+STATS = {}
+if os.environ.get('INVWIN_STATS'):
+    # how often each routine of the window runs (to aim the cases)
+    for a in os.environ['INVWIN_STATS'].split(','):
+        STATS[int(a, 16)] = 0
+
+        def hit(uc, addr, size, _):
+            STATS[addr] += 1
+        e.uc.hook_add(emu.UC_HOOK_CODE, hit, begin=int(a, 16), end=int(a, 16))
+for n in range(count):
+    print(case(n))
+if STATS:
+    sys.stderr.write(' '.join('%x:%d' % kv for kv in sorted(STATS.items())) + '\n')

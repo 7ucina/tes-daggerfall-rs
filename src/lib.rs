@@ -38,6 +38,7 @@ pub mod guildsvc;
 pub mod heap;
 pub mod inventory;
 pub mod invuse;
+pub mod invwin;
 pub mod item;
 pub mod itemgen;
 pub mod links;
