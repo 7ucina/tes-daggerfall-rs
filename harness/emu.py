@@ -6,6 +6,7 @@ vectors mean the same thing on both sides.
 
 Calls use Watcom's register convention: arguments in EAX, EDX, EBX, ECX,
 the rest pushed right to left; the callee pops stack arguments."""
+import ctypes
 import os
 import struct
 import sys
@@ -18,6 +19,7 @@ from unicorn.x86_const import (UC_X86_REG_GDTR, UC_X86_REG_CS, UC_X86_REG_DS, UC
 
 sys.path.insert(0, os.path.dirname(__file__))
 import le  # noqa: E402
+import stubhook  # noqa: E402
 
 MEM_TOP = 0x2000000         # mapped below: image, stack, DPMI arena (= Machine's MEM_TOP)
 STACK_TOP = 0x3F0000
@@ -71,23 +73,54 @@ _SITES = {}
 
 def division_sites(image):
     """Every div/idiv in the functions Ghidra found (re/decomp/functions.tsv),
-    computed once per process."""
+    computed once per process, and cached on disk (harness/__pycache__,
+    keyed by functions.tsv and the image's bytes): disassembling every
+    function took about 4 s at each generator's start."""
     if not _SITES:
-        import capstone
-        md = capstone.Cs(capstone.CS_ARCH_X86, capstone.CS_MODE_32)
-        md.detail = True
+        import hashlib
+        import pickle
         path = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 're', 'decomp', 'functions.tsv')
-        for line in open(path):
-            a, n, _ = line.split('\t')
-            f, n = int(a, 16), int(n)
-            o = [o for o in image.objs if o.base <= f < o.base + len(o.data)]
-            if not o:
-                continue
-            o = o[0]
-            for ins in md.disasm(bytes(o.data[f - o.base:f - o.base + n]), f):
-                if ins.mnemonic in ('div', 'idiv'):
-                    _SITES[ins.address] = Division(ins)
+        h = hashlib.sha1(open(path, 'rb').read())
+        for o in image.objs:
+            h.update(b'%x' % o.base)
+            h.update(bytes(o.data))
+        cache = os.path.join(os.path.dirname(os.path.abspath(__file__)), '__pycache__',
+                             'divsites-%s.pickle' % h.hexdigest()[:16])
+        try:
+            with open(cache, 'rb') as f:
+                for addr, fields in pickle.load(f):
+                    site = Division.__new__(Division)
+                    site.__dict__.update(fields)
+                    _SITES[addr] = site
+            return list(_SITES)
+        except (OSError, EOFError, pickle.UnpicklingError):
+            _SITES.clear()
+        _scan_divisions(image, path)
+        try:
+            os.makedirs(os.path.dirname(cache), exist_ok=True)
+            tmp = cache + '.%d' % os.getpid()
+            with open(tmp, 'wb') as f:
+                pickle.dump([(a, vars(s)) for a, s in _SITES.items()], f)
+            os.replace(tmp, cache)
+        except OSError:
+            pass
     return list(_SITES)
+
+
+def _scan_divisions(image, path):
+    import capstone
+    md = capstone.Cs(capstone.CS_ARCH_X86, capstone.CS_MODE_32)
+    md.detail = True
+    for line in open(path):
+        a, n, _ = line.split('\t')
+        f, n = int(a, 16), int(n)
+        o = [o for o in image.objs if o.base <= f < o.base + len(o.data)]
+        if not o:
+            continue
+        o = o[0]
+        for ins in md.disasm(bytes(o.data[f - o.base:f - o.base + n]), f):
+            if ins.mnemonic in ('div', 'idiv'):
+                _SITES[ins.address] = Division(ins)
 
 
 RAND = 0x9dc25
@@ -118,6 +151,11 @@ class Emu:
         self.le = le.LE(exe)
         self.uc = Uc(UC_ARCH_X86, UC_MODE_32)
         self.uc.mem_map(0, MEM_TOP)
+        # the libunicorn calls behind read/write/reg/set_reg, made directly:
+        # the binding's per-call register class lookup and buffer copies
+        # were most of a stub's cost
+        from unicorn.unicorn_py3.unicorn import uclib
+        self._lib, self._uch, self._r32 = uclib, self.uc._uch, ctypes.c_uint32()
         self.image = {}
         for o in self.le.objs:
             self.uc.mem_write(o.base, bytes(o.data))
@@ -132,7 +170,22 @@ class Emu:
         # round to nearest, exceptions masked
         self.uc.reg_write(UC_X86_REG_FPCW, 0x127F)
         self.hooks = {}       # address -> fn(emu); fn returns to caller itself
-        self.uc.hook_add(UC_HOOK_CODE, self._code, begin=RET_MAGIC, end=RET_MAGIC)
+        # stubs and RET_MAGIC through one native hook (stubhook.py: a code
+        # hook per stub made every instruction check them all)
+        self._stubhook = stubhook.install(self, self._stub, RET_MAGIC)
+        if self._stubhook is None:
+            self.uc.hook_add(UC_HOOK_CODE, self._code, begin=RET_MAGIC, end=RET_MAGIC)
+        else:
+            # native logging stubs' lines reach their logs when any run ends
+            # (generators call uc.emu_start themselves too)
+            start, flush = self.uc.emu_start, self._stubhook.flush
+
+            def emu_start(*args, **kw):
+                try:
+                    return start(*args, **kw)
+                finally:
+                    flush()
+            self.uc.emu_start = emu_start
         self.uc.hook_add(UC_HOOK_MEM_INVALID, self._invalid)
         self.fault = None
         self.exited = None
@@ -142,6 +195,24 @@ class Emu:
         if not divhook.install(self, _SITES):  # no C compiler: slow per-site hooks
             for a in _SITES:
                 self.uc.hook_add(UC_HOOK_CODE, self._division, begin=a, end=a)
+
+    def close(self):
+        """Free the unicorn instance now (its memory and translation cache,
+        about 1 GB of address space) rather than whenever the garbage
+        collector gets to the Emu's reference cycles (its hooks refer back
+        to it): gen_boot, booting a machine per case, held hundreds of MB.
+        The Emu is unusable afterwards."""
+        import gc
+        uc = self.__dict__.pop('uc', None)
+        if uc is not None:
+            uc._Uc__finalizer()
+        self.hooks = {}
+        self._stubhook = None
+        self.__dict__.pop('_divhook', None)
+        # the hook callbacks' closures refer back to the Uc and this Emu
+        # (and the Dos): collect those cycles now
+        del uc
+        gc.collect()
 
     @property
     def divide_errors(self):
@@ -211,10 +282,18 @@ class Emu:
 
     # memory
     def read(self, a, n):
-        return bytes(self.uc.mem_read(a, n))
+        buf = ctypes.create_string_buffer(n)
+        status = self._lib.uc_mem_read(self._uch, a, buf, n)
+        if status:
+            raise UcError(status, a, n)
+        return buf.raw
 
     def write(self, a, b):
-        self.uc.mem_write(a, bytes(b))
+        if not isinstance(b, bytes):
+            b = bytes(b)
+        status = self._lib.uc_mem_write(self._uch, a, b, len(b))
+        if status:
+            raise UcError(status, a, len(b))
 
     def u8(self, a):
         return self.read(a, 1)[0]
@@ -235,10 +314,18 @@ class Emu:
         self.write(a, struct.pack('<I', v & 0xFFFFFFFF))
 
     def reg(self, r):
-        return self.uc.reg_read(REGS[r])
+        status = self._lib.uc_reg_read(self._uch, REGS[r], ctypes.byref(self._r32))
+        if status:
+            raise UcError(status, REGS[r])
+        return self._r32.value
 
     def set_reg(self, r, v):
-        self.uc.reg_write(REGS[r], v & 0xFFFFFFFF)
+        self._set(REGS[r], v)
+
+    def _set(self, regid, v):
+        status = self._lib.uc_reg_write(self._uch, regid, ctypes.byref(ctypes.c_uint32(v & 0xFFFFFFFF)))
+        if status:
+            raise UcError(status, regid)
 
     # hooks: replace a routine by Python (stubs for I/O, video, etc.)
     def stub(self, addr, fn):
@@ -246,9 +333,12 @@ class Emu:
         (plain ret; set emu.pop_args for ret N)."""
         if addr in self.hooks:
             self.hooks[addr] = fn
+            if self._stubhook is not None and 0 <= addr < stubhook.LIMIT:
+                self._stubhook.python(addr)   # (a native logging stub before)
             return
         self.hooks[addr] = fn
-        self.uc.hook_add(UC_HOOK_CODE, self._stub, begin=addr, end=addr)
+        if self._stubhook is None or not self._stubhook.python(addr):
+            self.uc.hook_add(UC_HOOK_CODE, self._stub, begin=addr, end=addr)
 
     def record(self, addr, tag, log, regs=('eax', 'edx'), ret=None, pop=0, unless=None):
         """Stub addr: append "tag r1 r2 ..." (hex) to log; ret() gives EAX
@@ -265,7 +355,16 @@ class Emu:
                 m.set_reg('eax', v)
             m.pop_args = pop
             log.append(' '.join(parts))
+        if ret is None and unless is None and self._stubhook is not None and \
+                self._stubhook.log(addr, log, tag, [REGS[r] for r in regs], pop):
+            self.hooks[addr] = fn      # (looked up by some generators; runs natively)
+            return
         self.stub(addr, fn)
+
+    def log_stub(self, addr, log, regs=()):
+        """Stub addr: append "addr r1 r2 ..." (hex) to log and return (the
+        time stubs' form, harness/timestubs.py)."""
+        self.record(addr, '%x' % addr, log, regs=regs)
 
     def fatal_box(self, tag, log, regs=('eax',)):
         """Stub 50069, the fatal error box: log "tag msg" like record(), clear
@@ -294,7 +393,7 @@ class Emu:
         esp = self.reg('esp')
         ret = self.u32(esp)
         self.set_reg('esp', esp + 4 + self.pop_args)
-        uc.reg_write(UC_X86_REG_EIP, ret)
+        self._set(UC_X86_REG_EIP, ret)
 
     def _code(self, uc, addr, size, _):
         uc.emu_stop()
