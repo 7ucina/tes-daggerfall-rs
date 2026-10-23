@@ -257,6 +257,56 @@ pub fn insert_after(m: &mut Machine, a: u32, b: u32) {
     m.w32(b + 0x43, m.r32(a + 0x43));
 }
 
+/// 8E152: swap `a` and `b` among their siblings (next +37h, previous
+/// +3Bh): neighbours relinked around each other, or, apart, their places
+/// exchanged; the parent's first child follows whichever is now first.
+pub fn swap(m: &mut Machine, a: u32, b: u32) {
+    let (first, second);
+    if m.r32(a + 0x37) == b || m.r32(b + 0x37) == a {
+        (first, second) = if m.r32(b + 0x37) == a { (b, a) } else { (a, b) };
+        let prev = m.r32(first + 0x3B);
+        if prev != 0 {
+            m.w32(prev + 0x37, second);
+        }
+        let next = m.r32(second + 0x37);
+        if next != 0 {
+            m.w32(next + 0x3B, first);
+        }
+        m.w32(second + 0x3B, m.r32(first + 0x3B));
+        m.w32(first + 0x37, m.r32(second + 0x37));
+        m.w32(first + 0x3B, second);
+        m.w32(second + 0x37, first);
+    } else {
+        (first, second) = (a, b);
+        let (next, prev) = (m.r32(b + 0x37), m.r32(b + 0x3B));
+        let ap = m.r32(a + 0x3B);
+        if ap != 0 {
+            m.w32(ap + 0x37, b);
+        }
+        m.w32(b + 0x37, m.r32(a + 0x37));
+        m.w32(b + 0x3B, m.r32(a + 0x3B));
+        let bn = m.r32(b + 0x37);
+        if bn != 0 {
+            m.w32(bn + 0x3B, b);
+        }
+        let bp = m.r32(b + 0x3B);
+        if bp != 0 {
+            m.w32(bp + 0x37, a);
+        }
+        m.w32(a + 0x37, next);
+        m.w32(a + 0x3B, prev);
+        if next != 0 {
+            m.w32(next + 0x3B, a);
+        }
+    }
+    for p in [first, second] {
+        let parent = m.r32(p + 0x43);
+        if m.r32(p + 0x3B) == 0 && parent != 0 {
+            m.w32(parent + 0x3F, p);
+        }
+    }
+}
+
 /// 8E0F5: make `child` a child of `parent` (first, or after the first).
 pub fn add_child(m: &mut Machine, parent: u32, child: u32) {
     if m.r32(parent + 0x3F) == 0 {
