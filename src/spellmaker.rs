@@ -421,7 +421,7 @@ pub fn set_target(m: &mut Machine, h: &mut impl SpellmakerHooks, target: u8) {
     }
 }
 
-/// 37D5A (with 37DBB for each slot): the effects' target class into
+/// 37D5A / 37DBB (37DBB for each slot): the effects' target class into
 /// [19962F] - the last effect not usable either way decides; 2 (any) when
 /// there is none.
 pub fn target_class(m: &mut Machine) -> u32 {
@@ -673,8 +673,8 @@ const SETTING_ARROWS: [(u32, u32, u32, u32); 11] = [
     (5, 0x24, 0x14, 0),
 ];
 
-/// 3859F / 385DE / 3861E / 38660 / 3869F / 386DF / 38721 / 38763 /
-/// 387A6 / 387EB / 38830: setting `which` of the effect in slot [195F30]
+/// 3859F / 385DE / 3861E / 38660 / 3869F / 386DF / 38721 / 38763 / 387A6 / 387EB / 38830:
+/// setting `which` of the effect in slot [195F30]
 /// moved by `delta` (38872): duration base, plus, per levels (at most 60,
 /// 60, 20), chance the same (100, 100, 20), magnitude base min/max and
 /// plus min/max (100, a min pushing its max up, a max pulling its min
@@ -881,7 +881,7 @@ pub fn assign_id(m: &mut Machine) -> Option<()> {
     None
 }
 
-/// 39B93 (with its visit 39B50): 1 if a spell of the player's book has id
+/// 39B93 / 39B50 (its visit): 1 if a spell of the player's book has id
 /// `id` (the last such in [195B50]).
 pub fn in_book(m: &mut Machine, id: u8) -> u32 {
     m.w32(FOUND_OBJECT, 0);
