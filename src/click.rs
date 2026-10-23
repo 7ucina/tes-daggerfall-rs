@@ -68,8 +68,6 @@ pub trait ClickHooks {
     /// The message boxes 3F09F, 3EDF4 and 7DE23: the item-taken event's
     /// (quests::trigger's) quest messages, and the break-in question.
     fn quest_call(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32;
-    /// 97101: the item goes into the player's inventory.
-    fn give(&mut self, m: &mut Machine, obj: u32);
     /// 922F6: open a container's or the world's item window.
     fn open_window(&mut self, m: &mut Machine, obj: u32, arg: u32, kind: u32);
     /// 59973: an NPC's id.
@@ -80,8 +78,6 @@ pub trait ClickHooks {
     fn person_name(&mut self, m: &mut Machine, npc: u32) -> u32;
     /// 5ABE6: cast a held spell on a creature.
     fn cast(&mut self, m: &mut Machine, spell: u32, target: u32, forced: u32);
-    /// 8DA91: delete an object tree.
-    fn delete(&mut self, m: &mut Machine, obj: u32);
     /// 1374D: steal from (pickpocket) an object.
     fn steal(&mut self, m: &mut Machine, obj: u32);
     /// 7425E: work a switch (1 when trying to steal it).
@@ -181,7 +177,8 @@ pub fn pick_up(m: &mut Machine, h: &mut impl ClickHooks, obj: u32) -> Option<()>
     } else {
         // 4BBD8(3, obj, 0): the item-taken event
         crate::quests::trigger(m, &mut Quests(h), 3, obj, 0)?;
-        h.give(m, obj);
+        // 97101
+        crate::inventory::give_item(m, obj);
     }
     Some(())
 }
@@ -262,15 +259,16 @@ pub fn click_npc(m: &mut Machine, h: &mut impl ClickHooks, npc: u32) -> Option<(
 }
 
 /// 75F48: click on a creature: a held touch spell lands first (under A0h:
-/// cast, the spell object deleted); then mode 2 steals within reach, modes
-/// 0, 1, 3 describe it.
-pub fn click_creature(m: &mut Machine, h: &mut impl ClickHooks, obj: u32) {
+/// cast, the spell object and its tree deleted, 8DA91); then mode 2
+/// steals within reach, modes 0, 1, 3 describe it. None where the
+/// deletion meets a broken pool (the original faults).
+pub fn click_creature(m: &mut Machine, h: &mut impl ClickHooks, obj: u32) -> Option<()> {
     let block = obj + 0x47;
     let spell = m.r32(HELD_SPELL);
     if spell != 0 && distance(m) < 0xA0 {
         h.cast(m, spell, obj, 0);
         let spell = m.r32(HELD_SPELL);
-        h.delete(m, spell);
+        crate::object::delete_tree(m, spell)?;
         m.w32(HELD_SPELL, 0);
     }
     match mode(m) {
@@ -285,6 +283,7 @@ pub fn click_creature(m: &mut Machine, h: &mut impl ClickHooks, obj: u32) {
         }
         _ => {}
     }
+    Some(())
 }
 
 /// 75FFF: click on a switch within reach: mode 2 works it as a theft.

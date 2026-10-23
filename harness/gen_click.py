@@ -1,13 +1,17 @@
 """click.c's activation handlers and the lockpick roll (tests/click.rs).
 
-Each case restores DGROUP from the image, fills the world's buffers from
-fill(case*16+k) and applies overrides written into the line as
-'addr:width:value' (z = zero a span), so the test replays them. Callees
-outside the rules are stubbed and recorded with scripted answers; the
-ported carried weight, carry limit, memberships, skill uses, dice,
-sprintf and strcpy run for real.
+Each case restores a pool-backed world (harness/poolworld.py: a booted
+session with the object system started; the player's containers and a
+held spell object, every fourth with a child, are pool objects), fills
+the world's buffers from fill(case*16+k) and applies overrides written
+into the line as 'addr:width:value' (z = zero a span), so the test
+replays them. Callees outside the rules are stubbed and recorded with
+scripted answers; the ported carried weight, carry limit, memberships,
+skill uses, dice, sprintf, strcpy, giving the picked-up item 97101 (into
+its container) and deleting the held spell 8DA91 run for real.
 
-Line: case op | overrides | answers | result | calls | digests"""
+Line: case op | overrides | answers | result | calls | digests: the
+buffers, DGROUP, the arena, the arena top, the dice seed"""
 import os
 import random
 import sys
@@ -16,13 +20,13 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import emu  # noqa: E402
 from fill import fill, fnv  # noqa: E402
+from poolworld import PoolWorld  # noqa: E402
 
 PL, PO, OBJ, CH, PM, REC, CODE, LIST, NAME, SPELL, CLS = (
     0x300000, 0x301000, 0x302000, 0x303000, 0x304000, 0x305000, 0x306000, 0x307000, 0x308000,
     0x309000, 0x30A000)
 BUFS = [(PL, 0x400), (PO, 0x200), (OBJ, 0x300), (CH, 0x400), (PM, 0x200), (REC, 0x40), (CODE, 0x10),
         (LIST, 0x300), (NAME, 0x20), (SPELL, 0x100), (CLS, 0x100)]
-DG, DGEND = 0x170000, 0x1B4000
 STALE_SLOT = emu.STACK_TOP - 0x20  # 76088's [ebp-18h]
 OPS = ['lock', 'lock', 'pickup', 'treasure', 'item', 'npc', 'creature', 'switch', 'door', 'door',
        'corpse', 'person', 'chest', 'enter', 'hasid', 'feature']
@@ -30,10 +34,10 @@ ENTRY = {'lock': 0x1345e, 'pickup': 0x75839, 'treasure': 0x757f9, 'item': 0x75e0
          'creature': 0x75f48, 'switch': 0x75fff, 'door': 0x76088, 'corpse': 0x762b6, 'person': 0x763c6,
          'chest': 0x76460, 'enter': 0x7499c, 'hasid': 0x7667a, 'feature': 0x766d1}
 
-e = emu.Emu(sys.argv[1])
-r = random.Random(int(sys.argv[2]) if len(sys.argv) > 2 else 1)
-count = int(sys.argv[3]) if len(sys.argv) > 3 else 6000
-dgroup = e.read(DG, DGEND - DG)
+pw = PoolWorld(sys.argv[1], sys.argv[2])
+e = pw.e
+r = random.Random(int(sys.argv[3]) if len(sys.argv) > 3 else 1)
+count = int(sys.argv[4]) if len(sys.argv) > 4 else 6000
 calls, answers = [], {}
 
 
@@ -47,10 +51,10 @@ for addr, tag, regs, ret in [
         (0x744fd, 'I', ('eax',), None), (0x74589, 'C', ('eax', 'edx'), None),
         # the item-taken event 4BBD8 runs; its quest messages are logged
         (0x3edf4, 'E3edf4', ('eax', 'edx', 'ebx'), None),
-        (0x7de23, 'E7de23', ('eax',), None), (0x97101, 'G', ('eax',), None),
+        (0x7de23, 'E7de23', ('eax',), None),
         (0x922f6, 'W', ('eax', 'edx', 'ebx'), None), (0x59973, 'D', ('eax',), ans('npc')),
         (0x751db, 'T', ('eax',), None), (0x8b48b, 'P', ('eax',), ans('name')),
-        (0x5abe6, 'K', ('eax', 'edx', 'ebx'), None), (0x8da91, 'X', ('eax',), None),
+        (0x5abe6, 'K', ('eax', 'edx', 'ebx'), None),
         (0x1374d, 'A', ('eax',), None), (0x7425e, 'V', ('eax', 'edx'), None),
         (0x7df35, 'B', ('eax',), ans('building')), (0x1490d, 'Q', ('eax',), ans('quest')),
         (0x612a1, 'O', (), ans('closed')), (0x40c87, 'U', ('eax',), None),
@@ -95,7 +99,11 @@ def link(o, a, kind, parent, nxt):
 
 
 for n in range(count):
-    e.write(DG, dgroup)
+    pw.restore()
+    pw.player()
+    held = pw.child(pw.world(), 0x59)
+    if n % 4 == 0:
+        pw.child(held, 0x10)
     for k, (a, size) in enumerate(BUFS):
         e.write(a, fill(n * 16 + k, size))
     o = Over()
@@ -125,6 +133,8 @@ for n in range(count):
     o.w(OBJ, 1, kind)
     o.w(OBJ + 0x43, 4, 0)
     o.w(OBJ + 0x37, 4, 0)
+    o.w(OBJ + 0x3B, 4, 0)
+    o.w(OBJ + 0x33, 4, 0)  # no partner (97101 gives one the item's id)
     nk = r.choice([0, 0, 1, 2, 4])
     o.w(OBJ + 0x3F, 4, CH if nk else 0)
     for i in range(nk):
@@ -147,7 +157,7 @@ for n in range(count):
     o.w(0x196276, 1, r.choice([0, 1, 2, 3, 0, 2, 4, r.randrange(256)]))
     o.w(0x120290, 4, r.choice([0, 0x7F, 0x80, 0x81, 0x95, 0x96, 0x97, 0x9F, 0xA0, 0xFF, 0x100, 0x101,
                                r.randrange(0x200), r.getrandbits(32)]))
-    o.w(0x195b48, 4, r.choice([0, 0, SPELL]))
+    o.w(0x195b48, 4, r.choice([0, 0, held]))
     # buildings
     o.w(REC + 0x14, 4, r.choice([e.u32(PL + 0x74), r.getrandbits(32)]))
     o.w(REC + 0x18, 1, r.choice(list(range(16)) + [r.randrange(256)]))
@@ -218,7 +228,7 @@ for n in range(count):
         res = '%x' % res
     except (emu.Fault, emu.Hang):
         res = 'fault'
-    ds = ' '.join('%08x' % fnv(e.read(a, s)) for a, s in BUFS) + ' %08x %x' % (
-        fnv(e.read(DG, DGEND - DG)), e.u32(emu.RAND_SEED))
+    ds = ' '.join('%08x' % fnv(e.read(a, s)) for a, s in BUFS) + ' %s %x' % (
+        pw.digests(), e.u32(emu.RAND_SEED))
     print('%d %s %x %x | %s | %s | %s | %s | %s' % (n, op, seed, a1, ' '.join(o.ops), ansline, res,
                                                    ' ; '.join(calls) or '-', ds))
