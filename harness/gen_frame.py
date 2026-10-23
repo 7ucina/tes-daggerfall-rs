@@ -178,7 +178,7 @@ def creature(w, c, others, player):
 def frame_writes(player, weapon):
     """The frame's input: the ticks move on, the frame's length, keys."""
     pb = player + 0x47
-    FLEN = r.choice([16, 33, 33, 70, 100, 1])
+    FLEN = r.choice([16, 33, 33, 70, 100, 1, 500])
     w = [(0x46c, 4, (e.u32(0x46c) + r.choice([0, 1, 5, 30, 89, 90, 91, 180, 1000])) & 0xFFFFFFFF),
          (0x195ab0, 4, FLEN)]
     for a, s, vals in [(0x1940d6, 1, [0, 0x40, 0x40, 0x41]), (0x1940d9, 1, [0, 0, 0x10]),
@@ -232,7 +232,10 @@ for n in range(count):
           (spell, 1, r.choice([9, 9, 0])), (spell + 0x47 + 2 * r.randrange(3), 1, r.choice([0x23, 0x23, 0x24])),
           (lyc, 1, r.choice([0, 0, 0, 0xb])), (lyc + 0x47, 1, r.choice([0x65, 0x66, 0])),
           (gear, 1, 2), (0x1940dc, 4, r.choice([0, 0x31, 0x32])), (0x1940e0, 4, r.choice([0, 0x41])),
-          (0x19628d, 1, r.choice([0, 1]))]
+          (0x19628d, 1, r.choice([0, 1])), (pb + 0x222, 1, r.choice([0, 100, 3])),
+          (pb + 0x21f, 1, r.choice([0, 100, 3])),
+          (pb + 0x211, 4, r.choice([0, 6, 7, 8, 9, 10, 100, 101])),
+          (pb + 0x215, 4, r.choice([0, 7, 8, 9, 100]))]
     if r.random() < 0.7:
         # the equipment slots (+16Fh) empty: walks over them stay sane
         w += [(pb + 0x16f + 4 * i, 4, 0) for i in range(20)]
