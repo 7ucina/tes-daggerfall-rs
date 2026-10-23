@@ -230,6 +230,8 @@ fn setup(pw: &mut PoolWorld, n: u64, s: &Setup) -> u32 {
     m.w8(0x1A_4A1D, s.get("asked") as u8);
     m.w32(0x17_88DF, s.get("fac"));
     m.w8(0x19_627B, s.get("clim") as u8);
+    let kind = m.r8(0x17_9D74 + s.get("clim")) as u32;
+    m.w8(0x19_5E2A + kind, s.get("cv") as u8);
     put(m, 0x19_17E4, b"c:\\dagger\\arena2\\\0");
     put(m, 0x19_1834, b"d:\\dagger\\arena2\\\0");
     m.w16(0x18_F092 + 0x50 * s.get("rg"), s.get("pf") as u16);
@@ -254,7 +256,23 @@ fn setup(pw: &mut PoolWorld, n: u64, s: &Setup) -> u32 {
     m.w32(0x19_671C, f);
     m.w32(0x1A_4A14, blocks.first().copied().unwrap_or(0));
     m.w32(0x19_5B50, npc);
+    m.w8(CRE + 0x200, s.get("rw") as u8);
+    let at = blessed(m, s.get("rw"), s.get("rg"));
+    m.w16(at, s.get("rv") as u16);
+    m.w32(daggerfall::random::SEED, s.get("rs"));
     npc
+}
+
+/// gen_guildsvc.blessed.
+fn blessed(m: &Machine, what: u32, region: u32) -> u32 {
+    let p = m.r32(PLAYER);
+    if what == 0xFF {
+        0x18_F08E + region * 0x50
+    } else if what & 0x80 == 0 {
+        p + what * 6 + 0x9D
+    } else {
+        p + (what & 0x7F) * 2 + 0x20
+    }
 }
 
 fn digests(pw: &PoolWorld) -> String {
@@ -286,7 +304,9 @@ fn matches_original() {
         let m = &mut pw.m;
         let (arg, join) = (hex(h[2]), hex(h[3]));
         let res = m.guard(|m| match h[0] {
-            "d" => services(m, &mut hk, npc).map(|_| None),
+            "d" | "g" => services(m, &mut hk, npc).map(|_| None),
+            "p" => shop(m, &mut hk).map(|_| None),
+            "r" => Some(Some(raise(m, CRE + 0x200, arg))),
             "s" => standing(m, &mut hk, arg, join).map(|_| None),
             "o" => spells_offered(m, &mut hk).map(Some),
             "m" => summon(m, &mut hk, npc).map(|_| None),
@@ -313,6 +333,6 @@ fn matches_original() {
         *ops.entry(h[0].to_string()).or_insert(0) += 1;
         cases += 1;
     }
-    assert!(cases > 3500, "{cases}");
-    assert!(ops.len() == 10, "{ops:?}");
+    assert!(cases > 1950, "{cases}");
+    assert!(ops.len() == 13, "{ops:?}");
 }

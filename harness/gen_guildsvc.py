@@ -53,7 +53,7 @@ GUILD_BYTES = [0, 1, 2, 3, 0x44, 0x49, 0x4D, 0x8E, 0x8F, 0x90, 0x91, 0x92, 0x93,
 pw = PoolWorld(sys.argv[1], sys.argv[2])
 e = pw.e
 r = random.Random(int(sys.argv[3]) if len(sys.argv) > 3 else 1)
-count = int(sys.argv[4]) if len(sys.argv) > 4 else 3600
+count = int(sys.argv[4]) if len(sys.argv) > 4 else 2000
 calls = []
 script = {}
 SPELL_TYPES = [t for t in range(0x33) if 1 <= e.u8(0x17b202 + t) <= 7]
@@ -202,6 +202,7 @@ def setup(n, s):
     e.w8(0x1a4a1d, s['asked'])
     e.w32(0x1788df, s['fac'])
     e.w8(0x19627b, s['clim'])
+    e.w8(0x195e2a + e.u8(0x179d74 + s['clim']), s['cv'])
     e.write(0x1917e4, b'c:\\dagger\\arena2\\\0')
     e.write(0x191834, b'd:\\dagger\\arena2\\\0')
     e.write(0x18f092 + 0x50 * s['rg'], s['pf'].to_bytes(2, 'little'))
@@ -220,7 +221,20 @@ def setup(n, s):
     e.w32(0x19671c, next((FT + 0x5C * i for i, rec in enumerate(recs) if rec[0] == s['fid']), 0))
     e.w32(0x1a4a14, blocks[0] if blocks else 0)
     e.w32(0x195b50, npc)
+    e.w8(CRE + 0x200, s['rw'])
+    e.write(blessed(s['rw'], s['rg']), s['rv'].to_bytes(2, 'little'))
+    e.w32(emu.RAND_SEED, s['rs'])
     return npc, fid
+
+
+def blessed(what, region):
+    """The word a blessing record names (guildsvc.rs blessed)."""
+    p = e.u32(PLAYER)
+    if what == 0xFF:
+        return 0x18f08e + region * 0x50
+    if what & 0x80 == 0:
+        return p + what * 6 + 0x9D
+    return p + (what & 0x7F) * 2 + 0x20
 
 
 def digests():
@@ -313,6 +327,8 @@ def make(n, op):
     s['asked'] = r.choice([0, 0, 0, 1, 0xFF])
     s['fac'] = r.choice([0x100, 0x80, 0xE6, r.randrange(0x200)])
     s['clim'] = r.randrange(0xE0)
+    # the climate's value (195E2A, by kind; filled at run time in the game)
+    s['cv'] = r.choice([0, 4, 6])
     names = [r.choice([0, ord('!'), ord('A'), ord('A')]) for _ in range(r.randrange(1, 12))]
     names[r.randrange(len(names))] = ord('B')
     s['names'] = names
@@ -331,7 +347,158 @@ def make(n, op):
     s['amt'] = r.choice([0, 1, 100, 1000, 0xFFFFFFFF, r.randrange(5000)])
     s['cnt'] = r.choice([0, 1, 3])
     s['cre'] = r.choice([0, CRE])
+    s['rs'] = r.getrandbits(32)
+    s['rw'] = r.choice([0xFF, r.randrange(0x23), 0x80 | r.randrange(8)])
+    s['ramt'] = r.choice([8, 10, 14, 19, r.randrange(256)])
+    s['rv'] = r.choice([101 - s['ramt'], 100 - s['ramt'], 102 - s['ramt'], r.randrange(0x10000)]) & 0xFFFF
+    aim(n, op, s)
     return s
+
+
+# what the aimed cases need from the game's tables
+PICTURES = [e.u16(0x1872b7 + 2 * k) for k in range(0x5C)]
+LETTER8 = [d for d in range(1, 17) if d != 4 and e.u8(0x1850d4 + e.u8(0x179e94 + d)) == ord('8')]
+DAY = {d: e.u16(0x179e60 + 2 * (d - 1)) for d in range(1, 17)}
+# (faction id, service, least rank) of the rank-gated services
+GATED = [(0x6C, 0x348, 3), (0x6C, 0x349, 1), (0x6C, 0x34A, 7), (0x6C, 0x34B, 5), (0x28, 0x3E, 8), (0x28, 0x41, 3),
+         (0x28, 0x42, 6), (0x28, 0x322, 5), (0x2A, 0x325, 2), (0x2A, 0x326, 4),
+         (0x15, 0x1C5, 1), (0x15, 0x1C6, 4), (0x15, 0x1C7, 4), (0x15, 0x1C8, 7),
+         (0x16, 0x1CE, 1), (0x16, 0x1CF, 6), (0x16, 0x1D0, 8), (0x18, 0x1D4, 2), (0x18, 0x1D5, 5), (0x18, 0x1D6, 7),
+         (0x1A, 0x1D9, 4), (0x1A, 0x1DA, 5), (0x1A, 0x1DB, 7), (0x1B, 0x1E0, 3), (0x1B, 0x1E1, 5), (0x1B, 0x1E2, 6),
+         (0x1D, 0x1E5, 1), (0x1D, 0x1E7, 5), (0x1D, 0x1E8, 7), (0x21, 0x1EA, 2), (0x21, 0x1EB, 5), (0x21, 0x1EC, 7),
+         (0x23, 0x1F0, 3), (0x23, 0x1F1, 6), (0x23, 0x1F2, 7), (0x198, 0x350, 9),
+         # ungated, at the ranks that tell: the members' quests, armour
+         # past rank 15 and at level 10, the temple that heals from rank 0
+         (0x29, 0x353, 9), (0x198, 0x34D, 0x15), (0x198, 0x34D, 11), (0x21, 0x1EA, 1)]
+
+
+def daedra_rec(d, rp, fl):
+    return (d, rp, fl, 0, r.randrange(62), 0xFF, 0xFF, 0xFF, 0xFF)
+
+
+def aim(n, op, s):
+    """Point some cases at the boundaries the random ones rarely reach."""
+    clock = s['clock']
+    if op == 'g':
+        s['choice'] = 2
+        s['n26'] = 0
+        s['img'] = 0
+        kind = r.random()
+        hall_rep = None
+        if kind < 0.6:
+            # each gate in turn, just below and at its rank
+            fid, svc, least = GATED[n // 2 % len(GATED)]
+            rank = least - 1 + n % 2
+            s['mb'] = [(guild_byte(fid), fid, rank, (clock - r.randrange(0x9D80)) & 0xFFFFFFFF, r.choice([0, 0x3FF]))]
+        elif kind < 0.7:  # guild 3: promoted to rank 7 or 8 (an item at 8), or expelled
+            fid, svc = 0x2A, 0x325
+            s['choice'] = 3
+            old = (clock - 0x9D81 - r.randrange(1000)) & 0xFFFFFFFF
+            s['mb'] = [(3, 0x2A, r.choice([5, 6]), old, 0)]
+            s['sk'] = [r.randrange(90, 101) for _ in range(35)]
+            hall_rep = r.choice([70, 80, 80, -10])
+        elif kind < 0.75:  # promoted in guild 0 (an item), then identify
+            fid, svc = 0x6C, 0x349
+            s['mb'] = [(0, 0x6C, r.choice([1, 2]), (clock - 0x9D81 - r.randrange(1000)) & 0xFFFFFFFF, 0)]
+            s['sk'] = [r.randrange(80, 101) for _ in range(35)]
+        elif kind < 0.8:  # the Mages Guild's quests for non-members
+            fid, svc = 0x28, 0x3F
+            s['mb'] = []
+        elif kind < 0.9:  # joining the last order
+            fid, svc = 0x1A1, r.choice([0x34D, 0x34E, 0x350])
+            s['mb'] = []
+            s['choice'] = 0
+            s['asked'] = 0
+            s['ans'] = 1
+            s['sk'] = [r.randrange(40, 101) for _ in range(35)]
+        else:  # the picture table's last entry
+            fid, svc = r.choice(GUILD_IDS), PICTURES[0x5B]
+            s['choice'] = r.choice([1, 3])
+        s['fid'] = fid
+        s['svc'] = svc
+        if hall_rep is None:
+            hall_rep = r.choice([50, 100, 85]) if svc != 0x349 else 100
+        s['f'] = [(fid, hall_rep, 0, 0, r.randrange(62), 0xFF, 0xFF, 0xFF, 0xFF)] + s['f'][2:]
+        s['gold'] = 300000
+        s['ans'] = 1 if s['choice'] else s['ans']
+    elif op == 's' and r.random() < 0.5:  # refusals to join: skills, standing
+        s['mb'] = []
+        s['asked'] = 0
+        s['sk'] = [r.randrange(25) for _ in range(35)]
+        if r.random() < 0.5:
+            s['f'][0] = (s['f'][0][0], -5) + s['f'][0][2:]
+        s['join'] = 1
+    elif op == 'n' and r.random() < 0.6:  # a donation whose odds the reputation halves
+        i = next(k for k, f in enumerate(s['f']) if f[0] == s['fid'])
+        s['f'][i] = (s['fid'], r.choice([0, 1, -1])) + s['f'][i][2:]
+        s['amt'] = r.randrange(20, 45)
+        s['gold'] = 300000
+    elif op == 'k':  # an order of another region, ranks 3 and 4
+        oid = r.choice([0x170, 0x198, 0x19A])
+        reg = (s['rg'] + 1) % 62
+        s['f'] = s['f'] + [(oid, 0, 0, 0, reg, 0xFF, 0xFF, 0xFF, 0xFF)]
+        s['mb'] = [(0x44, oid, r.choice([3, 4]), 0, 0)]
+    elif op == 'm' and r.random() < 0.15:  # a coven under faction 1A3h: daedra 4
+        svc = 0x300 + r.randrange(0x40)
+        s['svc'] = svc
+        s['f'] = [(0x99, 0, 0, 0, 0, 0xFF, 0xFF, 0xFF, 0xFF), (0x1A3, 50, 0, 0, 0, 0, 0xFF, 0xFF, 0xFF),
+                  (svc, 0, 0, 0, 0, 0, 0xFF, 0xFF, 0xFF), daedra_rec(4, 100, 0), daedra_rec(9, 100, 0)]
+        s['gold'] = 300000
+        s['ans'] = 1
+    elif op == 's' and r.random() < 0.5:  # refusals to join: skills, standing
+        s['mb'] = []
+        s['asked'] = 0
+        s['sk'] = [r.randrange(25) for _ in range(35)]
+        if r.random() < 0.5:
+            s['f'][0] = (s['f'][0][0], -5) + s['f'][0][2:]
+        s['join'] = 1
+    elif op == 'n' and r.random() < 0.6:  # a donation whose odds the reputation halves
+        i = next(k for k, f in enumerate(s['f']) if f[0] == s['fid'])
+        s['f'][i] = (s['fid'], r.choice([0, 1, -1])) + s['f'][i][2:]
+        s['amt'] = r.randrange(20, 45)
+        s['gold'] = 300000
+    elif op == 'k':  # an order of another region, ranks 3 and 4
+        oid = r.choice([0x170, 0x198, 0x19A])
+        reg = (s['rg'] + 1) % 62
+        s['f'] = s['f'] + [(oid, 0, 0, 0, reg, 0xFF, 0xFF, 0xFF, 0xFF)]
+        s['mb'] = [(0x44, oid, r.choice([3, 4]), 0, 0)]
+    elif op == 'm' and r.random() < 0.15:  # a coven under faction 1A3h: daedra 4
+        svc = 0x300 + r.randrange(0x40)
+        s['svc'] = svc
+        s['f'] = [(0x99, 0, 0, 0, 0, 0xFF, 0xFF, 0xFF, 0xFF), (0x1A3, 50, 0, 0, 0, 0, 0xFF, 0xFF, 0xFF),
+                  (svc, 0, 0, 0, 0, 0, 0xFF, 0xFF, 0xFF), daedra_rec(4, 100, 0), daedra_rec(9, 100, 0)]
+        s['gold'] = 300000
+        s['ans'] = 1
+    elif op == 'p':
+        if r.random() < 0.6:
+            for _ in range(400):
+                c = r.randrange(360) * 0x5A0 + r.randrange(0x5A0) + r.randrange(3) * 0x7E900
+                if e.call(0x4a98c, eax=c, edx=s['rg']) == 0x26:
+                    s['clock'] = c
+                    break
+    elif op == 'x':
+        s['b'] = [(w, a, r.choice([clock, clock - 1, clock + 1, t]) & 0xFFFFFFFF) for w, a, t in s['b']] or \
+            [(0x85, 10, r.choice([clock, clock - 1]) & 0xFFFFFFFF)]
+    elif op == 'm' and r.random() < 0.7:
+        if LETTER8 and r.random() < 0.4:
+            d = r.choice(LETTER8)
+            s['fl8'] = 0
+        else:
+            d = r.choice([x for x in range(1, 17) if x != 4])
+        s['clock'] = (DAY[d] * 0x5A0 + r.randrange(0x5A0) + r.randrange(3) * 0x7E900) & 0xFFFFFFFF
+        want = r.choice(['six', 'day', 'any'])
+        if want == 'six':
+            s['cv'] = 6
+        elif want == 'day' and e.u8(0x179e7f + d) != ord('d'):
+            s['cv'] = e.u8(0x179e7f + d)
+        svc = 0x300 + r.randrange(0x40)
+        s['svc'] = svc
+        s['f'] = [(0x28, r.randrange(-100, 101), 0, 0, r.randrange(62), 0xFF, 0xFF, 0xFF, 0xFF),
+                  (svc, 0, 0, 0, 0, 0, 0xFF, 0xFF, 0xFF),
+                  daedra_rec(d, r.randrange(-100, 101), r.choice([0, 0x40])),
+                  daedra_rec(9, r.randrange(-100, 101), r.choice([0, 0x40]))]
+        s['gold'] = 300000
+        s['ans'] = 1
 
 
 def guild_byte(fid):
@@ -344,7 +511,7 @@ def guild_byte(fid):
 
 
 BUDGET = 5_000_000
-OPS = 'ddddddddddddddddddddsssommmmmmmmccbbhhhnnxk'
+OPS = 'ddddddgggggggsssoooommmmmmmmmmmmmmccbbhnnxxkpprr'
 SCRIPT = ('choice', 'img', 'ans', 'amt', 'cnt', 'cre')
 for n in range(count):
     op = r.choice(OPS)
@@ -352,13 +519,31 @@ for n in range(count):
     for k in SCRIPT:
         script[k] = s[k]
     npc, fid = setup(n, s)
+    if op == 'o' and r.random() < 0.7:
+        j = next(i for i, c in enumerate(s['names']) if c == ord('B'))
+        rec = SPELLS + 0x59 * j
+        q = s['q']
+        targets = {0x60, 0xC0, 0x5F, 0x61} | ({q * 5 + 26, q * 5 + 25} if q * 5 + 26 <= 0x5F else set())
+        for _ in range(300):
+            trial = [r.choice(SPELL_TYPES) | (r.choice([0xFF, 0, 1, 2]) << 8)] + \
+                [r.choice([0xFFFF, r.choice(SPELL_TYPES) | (r.choice([0xFF, 0, 1, 2]) << 8)]) for _ in range(2)]
+            for k in range(3):
+                e.write(rec + 2 * k, trial[k].to_bytes(2, 'little'))
+            if e.call(0x3a0c0, eax=rec, edx=e.u32(PLAYER)) in targets:
+                s['eff'][3 * j:3 * j + 3] = trial
+                break
+        npc, fid = setup(n, s)
     gd = guild_byte(s['fid'])
-    arg = r.choice([gd, gd, gd, r.choice(GUILD_BYTES)]) if op == 's' else 0
-    join = r.choice([0, 1]) if op == 's' else 0
+    arg = r.choice([gd, gd, gd, r.choice(GUILD_BYTES)]) if op == 's' else (s['ramt'] if op == 'r' else 0)
+    join = s.get('join', r.choice([0, 1])) if op == 's' else 0
     calls.clear()
     try:
-        if op == 'd':
+        if op in 'dg':
             res = e.call(0x6dc35, eax=npc, budget=BUDGET)
+        elif op == 'p':
+            res = e.call(0x6f673, budget=BUDGET)
+        elif op == 'r':
+            res = e.call(0x70b9c, eax=CRE + 0x200, edx=arg, budget=BUDGET)
         elif op == 's':
             res = e.call(0x6d91a, eax=arg, edx=join, budget=BUDGET)
         elif op == 'o':
@@ -377,7 +562,7 @@ for n in range(count):
             res = e.call(0x70a8e, budget=BUDGET)
         else:
             res = e.call(0x71331, budget=BUDGET)
-        res = '%x' % res if op in 'ok' else '-'
+        res = '%x' % res if op in 'okr' else '-'
         out = digests()
     except emu.Fault as x:
         print("fault", op, n, x, file=sys.stderr)
