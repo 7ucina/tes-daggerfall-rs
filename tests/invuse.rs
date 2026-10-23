@@ -112,12 +112,16 @@ fn matches_original() {
         let pile = pw.child(world, 0x10);
         let bag = pw.child(player, 0x10);
         pw.m.w32(WAGON, wagon);
-        for (b, s) in BUFS {
-            pw.m.mem[b as usize..b as usize + s].fill(0);
+        let n64: u64 = n.parse().unwrap();
+        for (k, (b, s)) in BUFS.into_iter().enumerate() {
+            pw.m.mem[b as usize..b as usize + s].copy_from_slice(&common::fill(n64 * 8 + k as u64, s));
         }
         let mut objs = vec![];
         for t in p[1].split(' ') {
-            if let Some(it) = t.strip_prefix('+') {
+            if t == "+e" {
+                // a held spell's effect under the player
+                pw.child(player, 0x59);
+            } else if let Some(it) = t.strip_prefix('+') {
                 let f: Vec<&str> = it.split('/').collect();
                 let parent = match f[0] {
                     "p" => pile,
@@ -143,7 +147,8 @@ fn matches_original() {
             "take" => take(m, &mut h, a[0]),
             "info" => describe(m, &mut h, a[0], a[1]).map(|_| u32::MAX),
             "gold" => m.guard(|m| add_gold(m, &mut h, a[0])).flatten().map(|_| u32::MAX),
-            "make" => m.guard(|m| make_carried(m, &mut h, a[0], a[1], a[2], a[3])).flatten(),
+            "make" if a[3] != 0 => m.guard(|m| make_equipped(m, &mut h, a[0], a[1], a[2])).flatten(),
+            "make" => m.guard(|m| make_carried(m, &mut h, a[0], a[1], a[2])).flatten(),
             _ => panic!("{op}"),
         };
         *seen.entry(op.to_string()).or_default() += 1;

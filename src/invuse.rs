@@ -309,22 +309,26 @@ pub fn read_map(m: &mut Machine, h: &mut impl ActionHooks, item: u32) -> Option<
 /// 45A1D: an item of `group` (a word) and `kind` made under `parent`
 /// (kind 2, 6Bh block); one whose flags (+2Ah bit 3) say it comes in a
 /// container is put inside a new 1/1 item, which is what is returned.
-/// The result is equipped (95F82) when `equipped` is nonzero.
-pub fn make_carried(m: &mut Machine, h: &mut (impl ItemHooks + EquipHooks), parent: u32, group: u32, kind: u32, equipped: u32) -> Option<u32> {
+/// With ECX nonzero the original also equips the result (`make_equipped`).
+pub fn make_carried(m: &mut Machine, h: &mut impl ItemHooks, parent: u32, group: u32, kind: u32) -> Option<u32> {
     let p = create_child(m, parent, 0, 0x6B)?;
     m.w8(p, 2);
     item_of_kind(m, h, group & 0xFFFF, kind, p + 0x47)?;
-    let mut r = p;
-    if m.r16(p + 0x47 + 0x2A) & 8 != 0 {
-        let q = create_child(m, parent, 0, 0x6B)?;
-        m.w8(q, 2);
-        move_to(m, q, p);
-        item_of_kind(m, h, 1, 1, q + 0x47)?;
-        r = q;
+    if m.r16(p + 0x47 + 0x2A) & 8 == 0 {
+        return Some(p);
     }
-    if equipped != 0 {
-        equip(m, h, r)?;
-    }
+    let q = create_child(m, parent, 0, 0x6B)?;
+    m.w8(q, 2);
+    move_to(m, q, p);
+    item_of_kind(m, h, 1, 1, q + 0x47)?;
+    Some(q)
+}
+
+/// 45A1D with ECX nonzero: `make_carried`, then the result equipped
+/// (95F82).
+pub fn make_equipped(m: &mut Machine, h: &mut (impl ItemHooks + EquipHooks), parent: u32, group: u32, kind: u32) -> Option<u32> {
+    let r = make_carried(m, h, parent, group, kind)?;
+    equip(m, h, r)?;
     Some(r)
 }
 
@@ -332,12 +336,12 @@ pub fn make_carried(m: &mut Machine, h: &mut (impl ItemHooks + EquipHooks), pare
 /// (weight plus gold/100, signed) they become a letter of credit (7F51B:
 /// a 1Bh/2 item in the letters' container, +6Bh the sum), else the
 /// player's gold (+85h).
-pub fn add_gold(m: &mut Machine, h: &mut (impl ItemHooks + EquipHooks), gold: u32) -> Option<()> {
+pub fn add_gold(m: &mut Machine, h: &mut impl ItemHooks, gold: u32) -> Option<()> {
     let player = m.r32(PLAYER_ENTITY);
     let w = (carried_weight(m, player) as i32).wrapping_add(gold as i32 / 100);
     if w > carry_limit(m).wrapping_shl(2) {
         let letters = m.r32(LETTERS);
-        let o = make_carried(m, h, letters, 0x1B, 2, 0)?;
+        let o = make_carried(m, h, letters, 0x1B, 2)?;
         m.w32(o + 0x6B, gold);
     } else {
         let a = m.r32(PLAYER) + 0x85;

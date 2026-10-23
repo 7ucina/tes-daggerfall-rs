@@ -33,7 +33,7 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import emu  # noqa: E402
-from fill import fnv  # noqa: E402
+from fill import fill, fnv  # noqa: E402
 from poolworld import PoolWorld  # noqa: E402
 
 pw = PoolWorld(sys.argv[1], sys.argv[2])
@@ -98,6 +98,9 @@ for g in range(0x1d):
     if n:
         counts[g] = n
 GROUPS = sorted(counts)
+# the light tables' run ends (both tables have the same shape)
+LIGHT = e.read(0x185ffc, 0x80)
+RUN_ENDS = [i for i in range(0x7f) if LIGHT[i] and LIGHT[i + 1] != LIGHT[i]]
 
 
 def make(items, writes, objs, where, g, k):
@@ -108,7 +111,7 @@ def make(items, writes, objs, where, g, k):
     items.append('+%s/%x/%x' % (where, vg, vk))
     o = build(where, vg, vk, objs)
     objs.append(o)
-    if (vg, vk) != (g, k):
+    if (e.u16(o + 0x47 + 0x20), e.u16(o + 0x47 + 0x22)) != (g, k):
         w(writes, o + 0x47 + 0x20, 2, g)
         w(writes, o + 0x47 + 0x22, 2, k)
     return o
@@ -140,7 +143,7 @@ def world():
     return player
 
 
-USE = [(0x1a, None), (9, 5), (0, None), (0x1b, 0), (7, None), (6, None), (0xc, None), (1, 1), (2, None),
+USE = [(0x1a, None), (0x1a, None), (0x1a, None), (0xc, None), (0xc, None), (6, None), (9, 5), (0, None), (0x1b, 0), (7, None), (6, None), (0xc, None), (1, 1), (2, None),
        (3, None), (0x1c, 0), (0x17, 0), (0x1b, 8), (3, 0x12), (0x1b, 4), (0xd, None), (0x1b, 1), (0x1b, 2),
        (0x1b, 6), (1, None), (None, None)]
 
@@ -181,28 +184,28 @@ def case(n):
     player = world()
     writes, objs = [], []
     items = writes
-    op = r.choice(['use'] * 5 + ['take'] * 5 + ['info'] * 3 + ['gold', 'make'])
+    op = r.choice(['use'] * 5 + ['take'] * 5 + ['info'] * 3 + ['gold'] * 2 + ['make'])
     pb = player + 0x47
     # the player: strength, level, gold, an equipped item or two
-    w(writes, pb + 0x20, 2, r.choice([10, 40, 70, 100, r.randrange(0x10000)]))
+    w(writes, pb + 0x20, 2, r.choice([10, 40, 70, 100, r.randrange(101), r.randrange(0x10000)]))
     w(writes, pb + 0x81, 1, r.randrange(256))
     w(writes, pb + 0x85, 4, r.choice([0, 100, 50000, r.getrandbits(32)]))
-    for buf, size in BUFS:
-        e.write(buf, bytes(size))
+    for k, (buf, size) in enumerate(BUFS):
+        e.write(buf, bytes(fill(n * 8 + k, size)))
     w(writes, 0x195c44, 4, SCRATCH)
     w(writes, 0x195af4, 4, SLOTBUF)
     w(writes, 0x195aa4, 4, CAMERA)
     for off in (7, 0xb, 0xf):
         w(writes, CAMERA + off, 4, r.getrandbits(32))
     w(writes, MAPREC + 0x1b, 2, r.getrandbits(16))
-    w(writes, 0x195b14, 4, r.choice([0, 0, 1, r.getrandbits(32)]))
+    w(writes, 0x195b14, 4, r.choice([0, 1, 1, r.getrandbits(32)]))
     w(writes, 0x12ac00, 1, r.choice([0, 0, 1]))
     w(writes, 0x1940d8, 1, r.randrange(256))
     w(writes, 0x185c14, 2, r.getrandbits(16))
     w(writes, 0x19629a, 1, r.choice([0, 1, 5]))
     w(writes, 0x195b20, 4, 0)
     w(writes, 0x196274, 1, r.choice([4, 4, 0, r.randrange(256)]))
-    spawned[0] = r.choice([0, CREATURE])
+    spawned[0] = r.choice([0, CREATURE, CREATURE])
     writes.append('s=%x' % spawned[0])
     # a few other items about
     for _ in range(r.randrange(4)):
@@ -217,7 +220,7 @@ def case(n):
         b = o + 0x47
         first = None
         if g == 0x1a:
-            first = (0x1a, r.choice([3, 4, 5, 8, 9, 9, r.randrange(12)]))
+            first = (0x1a, r.choice([3, 4, 4, 5, 8, 8, 9, 9, r.randrange(12)]))
             w(writes, b + 0x20, 2, r.choice(GROUPS))
         if r.random() < 0.7 or first:
             enchant(writes, o, first)
@@ -230,7 +233,15 @@ def case(n):
         w(writes, b + 0x24, 4, r.choice([0, 0, 50, 1000, 123456, r.getrandbits(32)]))
         w(writes, b + 0x39, 4, r.choice([0, 1, 10, 100, 1000, 3000, r.getrandbits(16)]))
         w(writes, b + 0x2a, 2, r.choice([0, 0x800, 8, r.getrandbits(16)]))
-        w(writes, b + 0x32, 2, r.choice([0, 1, 2, 5, r.randrange(0x80), r.getrandbits(16)]))
+        w(writes, b + 0x32, 2, r.choice([0, 1, 2, 5, r.randrange(0x80), r.randrange(0x80), r.getrandbits(16)]))
+        mx = r.choice([0, 100, 1000, 0xffff, r.randrange(0x10000)])
+        w(writes, b + 0x2e, 2, mx)
+        w(writes, b + 0x2c, 2, r.choice([0, 1, 50, 100, 101, 102, mx, r.randrange(0x10000)]))
+        if g in (6, 0xc):
+            w(writes, b + 0x22, 2, r.choice([8, 9, 10, 0xb, 0xc, 0xd, 0xe, 0xf, r.randrange(16)]))
+            if r.random() < 0.5:
+                # a step at the end of a run, where 5E722 goes back
+                w(writes, b + 0x32, 2, r.choice(RUN_ENDS) | r.choice([0, 0x80]))
         if r.random() < 0.3:
             w(writes, o, 1, 0x36)
         # contents: a potion, a note, a letter's sheet
@@ -249,17 +260,34 @@ def case(n):
         w(writes, SELECTED, 4, sel)
         w(writes, OTHER, 4, r.choice([PARENTS['w'], PARENTS['p'], PARENTS['p']]))
         if r.random() < 0.3:
-            w(writes, pb + 0x16f + 4 * r.randrange(27), 4, sel)
+            slot = r.randrange(27)
+            w(writes, pb + 0x16f + 4 * slot, 4, sel)
+            if r.random() < 0.6:
+                # a held spell of the item's in that slot: an effect under
+                # the player (kind 9, +8Fh 0C8h + slot, +90h the spell id)
+                sid = r.choice([3, 0x11, 0x2a])
+                w(writes, sel + 0x47 + 0x43, 2, 1)
+                w(writes, sel + 0x47 + 0x45, 2, sid)
+                w(writes, sel + 0x47 + 0x47, 2, 0xffff)
+                eff = pw.child(player, 0x59)
+                writes.append('+e')
+                w(writes, eff, 1, 9)
+                w(writes, eff + 0x8f, 1, 0xc8 + r.choice([slot, slot, r.randrange(27)]))
+                w(writes, eff + 0x90, 1, sid)
         if r.random() < 0.2:
             w(writes, 0x195b20, 4, o)
         args = [o] if op != 'info' else [o, b]
     elif op == 'gold':
-        args = [r.choice([0, 1, 99, 100, 5000, 10 ** 6, r.getrandbits(32)])]
+        args = [r.choice([0, 1, 99, 100, 5000, 10 ** 6, r.getrandbits(32)] + [r.randrange(300000)] * 6)]
     else:
         g = r.choice(GROUPS + [4, 5, 7, 1, 1])
         k = r.randrange(counts[g]) if g in counts else r.randrange(8)
         args = [PARENTS[r.choice(['p', 'b', 'c0'])], g | (r.choice([0, 0, 0x10000]) if g != 4 else 0), k,
                 r.choice([0, 0, 1])]
+    if os.environ.get('WHY') and op == 'use':
+        o = args[0]
+        sys.stderr.write('L %x %x %x %x %x\n' % (e.u16(o + 0x67), e.u16(o + 0x69), e.u16(o + 0x79), e.u16(o + 0x15) & 0x20,
+                                                e.u16(o + 0x8a)))
     calls.clear()
     addr = {'use': 0x94fa8, 'take': 0x949aa, 'info': 0x954dd, 'gold': 0x7f185, 'make': 0x45a1d}[op]
     regs = args + [0] * (4 - len(args))
