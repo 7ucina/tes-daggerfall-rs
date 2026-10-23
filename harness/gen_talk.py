@@ -69,6 +69,8 @@ rec(0x16AA3, 'F', ('eax',))
 rec(0x4AB2F, 'T', ('eax',))
 rec(0x17DE3, 'K', ('eax',), 'known')
 rec(0x287BD, 'R', ('eax', 'edx'))
+# 1664A's quest message (4A748: the quest's QRC)
+rec(0x4A748, 'H', ('eax', 'edx'), unless=lambda ret: ret != 0x166A3)
 rec(0xC7FD9, 'D', ('eax', 'edx', 'ebx', 'ecx'), 'dist')
 rec(0x41347, 'G', (), 'seen')
 rec(0x40C87, 'S', ('eax',))
@@ -98,12 +100,17 @@ e.stub(0x17A61, list_item)
 # a text handler the port lacks ran (gen_textrsc's flag U)
 PORTED = set(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'src',
                                'text_ported.txt')).read().split())
+# and those needing the conversation's hooks (TextHooks::hint)
+PORTED |= set(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'src',
+                                'text_talk_ported.txt')).read().split())
 hit = [0]
 
 
 def dispatch(uc, a, size, _):
     if '%x' % e.u32(e.reg('eax') + 5) not in PORTED:
         hit[0] = 1
+        if os.environ.get('UNPORTED_LOG'):
+            sys.stderr.write('unported %x\n' % e.u32(e.reg('eax') + 5))
 
 
 e.uc.hook_add(emu.UC_HOOK_CODE, dispatch, begin=0x46625, end=0x46625)
@@ -629,6 +636,18 @@ for n in range(count, count + EXTRA):
         # where is, the subject 0Eh (15C18 sets no building)
         writes += [(0x1966AE, b'\1'), (0x1966B1, b'\0'), (0x1966B0, b'\0'), (0x1966B5, b'\x0e'),
                    (0x1966B7, b'\1')]
+    elif aim < 0.8:
+        # the first page's answer (179A7E) a %hnt/%hnt2 record (1C6B..)
+        # with no topic asked: 166C5's answer table, flagged answers a
+        # quest's message
+        writes += [(0x1966AE, b'\0'), (0x1966B1, b'\0'), (0x1966B4, b'\0'), (0x1966B7, b'\1'),
+                   (0x1965C0, w32(1)), (0x1965A4, w32(r.randrange(3))), (0x1965BC, w32(r.randrange(3))),
+                   (0x1965DC, w32(r.choice([0, 0, 1]))), (0x19657C, w32(ANS)), (0x1965E8, w32(r.randrange(4))),
+                   (0x190D11, bytes([r.randrange(256)]))]
+        for k in range(4):
+            writes += [(ANS + 6 * k, w16(r.choice([0, 0x1C52, 0x1C61, r.randrange(0x10000)]))),
+                       (ANS + 6 * k + 2, w16(r.choice([0, 0x1C53, 0x4C62, r.randrange(0x10000)]))),
+                       (ANS + 6 * k + 4, w16(r.choice([0, 0, 1, 0x80])))]
     answers.update(pressed=lambda: pressed.pop(0) if pressed else 0)
     if op in ('news', 'ask') and r.random() < 0.6:
         pid = struct.unpack('<I', [b for a, b in writes if a == OBJ + 0x1F][0])[0]

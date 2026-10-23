@@ -70,9 +70,15 @@ impl TextHooks for Replay {
     fn error(&mut self, _: &mut Machine, msg: u32) {
         self.call("E", &[msg], false);
     }
+    fn hint(&mut self, m: &mut Machine, alt: u32) -> Option<u32> {
+        daggerfall::talk::hint(m, self, alt)
+    }
 }
 
 impl TalkHooks for Replay {
+    fn quest_message(&mut self, _: &mut Machine, quest: u32, msg: u32) {
+        self.call("H", &[quest, msg], false);
+    }
     fn message(&mut self, _: &mut Machine, id: u32) {
         self.call("M", &[id], false);
     }

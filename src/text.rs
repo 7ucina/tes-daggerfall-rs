@@ -26,14 +26,22 @@
 //! 191DA. TEXT.RSC's records (4A6B5 through text.c's 3D412 and 3D9B1, at
 //! the end) are behind %n (a named person) and the quest lists q1..q12b
 //! (4A044); those handlers are in text_rsc.txt too, checked with TEXT.RSC
-//! open (gen_textrsc.py). Still unported: %kg (the carried weight, 4A3EC's
-//! object walk), %pqp (7DF35), and the codes through 494E1, 4A231, 4A56A,
-//! 4A0C0, 4AA47, 1664A, 801A4, C808D. Any other gives None. A handler
-//! returning a pointer below 1000 goes to the fatal error box (None: the
-//! game ended).
+//! open (gen_textrsc.py). %hnt and %hnt2 give the conversation's answer
+//! (1664A, ported as talk::hint) through TextHooks::hint, so only hooks
+//! with a conversation have them (src/text_talk_ported.txt, gen_talk.py).
+//! Still unported: %sp (37856), which opens the spellmaker's name entry
+//! (8C566's text field on XnGine 142790, then the message box 3EC2A) -
+//! presentation only. Any other gives None. A handler returning a pointer
+//! below 1000 goes to the fatal error box (None: the game ended).
 
+use crate::calendar::{date_string, holiday_index};
 use crate::character::atoi;
-use crate::cstring::{memcpy_at, strchr, strcpy_at, strlen};
+use crate::faction;
+use crate::guild::membership_bits;
+use crate::money::carried_weight;
+use crate::qinit::{building_kind, building_record};
+use crate::random::range;
+use crate::cstring::{memcpy_at, strcat_at, strchr, strcpy_at, strlen};
 use crate::heap::mc_site;
 use crate::machine::{MEM_TOP, Machine};
 use crate::names;
@@ -60,6 +68,12 @@ pub trait TextHooks {
     /// 50069: the fatal error box's message (Machine::fatal_box ends the
     /// game); a handler gave no text.
     fn error(&mut self, _m: &mut Machine, _msg: u32) {}
+    /// 1664A (%hnt, %hnt2): the conversation's answer to its topic said
+    /// into 190FE4 (talk::hint, `alt` its second answer); None by default:
+    /// hooks without a conversation leave the code unported.
+    fn hint(&mut self, _m: &mut Machine, _alt: u32) -> Option<u32> {
+        None
+    }
 }
 
 fn ok(a: u32, n: u32) -> Option<()> {
@@ -81,6 +95,255 @@ fn faction_title(m: &Machine, f: u32) -> u32 {
         return m.r32(0x18_37E0);
     }
     by(m, m.r8(p + 2))
+}
+
+/// The handlers' 4A6B5 call: TEXT.RSC's record `id` into 190FE4.
+fn record(m: &mut Machine, h: &mut impl TextHooks, id: u32) -> Option<u32> {
+    text_record(m, h, id, 0, 0)?;
+    Some(WORK)
+}
+
+/// A faction's name (192EE + 3; 3 when there is none, which the
+/// expander's error box catches).
+fn faction_name(m: &Machine, id: u32) -> u32 {
+    faction::find(m, id).wrapping_add(3)
+}
+
+/// An item's template (the 30h-byte records at 17D22A, by group +20 and
+/// kind +22 through the table at 185F88).
+fn template(m: &Machine, item: u32) -> u32 {
+    let g = m.r16(item + 0x20) as u32;
+    let k = m.r16(item + 0x22) as u32;
+    let at = m.r32(0x18_5F88u32.wrapping_add(g * 4)).wrapping_add(k * 2);
+    (m.r16(at) as i16 as i32 as u32).wrapping_mul(0x30).wrapping_add(0x17_D22A)
+}
+
+/// 4A56A: item `o`'s name: kind 1Ah (+43) its own text, an item without
+/// bit 20h of +2A its template's name (both into 190FE4, whatever `dst`);
+/// else its own text into `dst` with each '%' (and the two characters
+/// after it) replaced by the template's name.
+fn item_name(m: &mut Machine, o: u32, dst: u32) -> Option<()> {
+    if m.r16(o + 0x43) as i16 == 0x1A {
+        strcpy_at(m, WORK, o, 0x800, PARSE_C, 0x7AF);
+        return Some(());
+    }
+    if m.r16(o + 0x2A) & 0x20 == 0 {
+        let t = template(m, o);
+        strcpy_at(m, WORK, t, 0x800, PARSE_C, 0x7B5);
+        return Some(());
+    }
+    let (mut i, mut out) = (0u32, dst);
+    loop {
+        ok(o.wrapping_add(i), 1)?;
+        let c = m.r8(o + i);
+        if c == 0 {
+            break;
+        }
+        if c == b'%' {
+            let t = template(m, o);
+            strcpy_at(m, out, t, 4, PARSE_C, 0x7BD);
+            out = out.wrapping_add(strlen(m, out));
+            i += 3;
+        } else {
+            m.w8(out, c);
+            out += 1;
+            i += 1;
+        }
+    }
+    m.w8(out, 0);
+    Some(())
+}
+
+/// 4CF37: a weapon's material bonus: of its metal (+36) when its kind of
+/// material (+37) is 2, plus 2Dh; else of that kind.
+fn material_bonus(m: &Machine, item: u32) -> i32 {
+    if m.r8(item + 0x37) == 2 {
+        m.r16(0x17_CF72 + 2 * m.r8(item + 0x36) as u32) as i16 as i32 + 0x2D
+    } else {
+        m.r16(0x18_5128 + 2 * m.r8(item + 0x37) as u32) as i16 as i32
+    }
+}
+
+/// 4A0C0: the name (8BD50) of a building of `kind` in the town's list
+/// ([195BDC] +2B, +29 records of 1Ah): none counted, the blank; one, the
+/// list's first record whatever its kind; more, a roll 1..count - but the
+/// search stops at the first of the kind each time (kept): always it.
+fn building_of_kind(m: &mut Machine, h: &mut impl TextHooks, kind: u32) -> Option<u32> {
+    let town = m.r32(0x19_5BDC);
+    let mut p = m.r32(town + 0x2B);
+    let mut count = 0u32;
+    let mut i = 0u32;
+    while (i as u16 as i16 as i32) < m.r16(town + 0x29) as i32 {
+        ok(p.wrapping_add(0x18), 1)?;
+        if m.r8(p + 0x18) as u32 == kind & 0xFFFF {
+            count += 1;
+        }
+        i += 1;
+        p = p.wrapping_add(0x1A);
+    }
+    if count as u16 == 0 {
+        return Some(m.r32(BLANK));
+    }
+    let mut c = if count as u16 as i16 == 1 { 0 } else { (range(m, 0, count as u16 as i16 as i32 - 1)? + 1) as u32 };
+    let mut p = m.r32(m.r32(0x19_5BDC) + 0x2B);
+    while c as u16 != 0 {
+        loop {
+            ok(p, 0x1A)?;
+            if m.r8(p + 0x18) as u32 == kind & 0xFFFF {
+                break;
+            }
+            p = p.wrapping_add(0x1A);
+        }
+        c = c.wrapping_sub(1);
+    }
+    names::building_name(m, h, p)
+}
+
+/// 14BC00 (XnGine): the integer square root by bisection over the bits
+/// below the highest set one (at most 15); bsr of 0 leaves `prev`, the
+/// register's old value (kept).
+fn isqrt(v: u32, prev: u32) -> u32 {
+    let top = if v == 0 { prev } else { 31 - v.leading_zeros() };
+    let mut sh = top.wrapping_sub(1);
+    if sh as i32 > 15 {
+        sh = 15;
+    }
+    let mut bit = 1u32 << (sh & 31);
+    let mut root = 0u32;
+    while bit != 0 {
+        let t = root.wrapping_add(bit);
+        if t.wrapping_mul(t) as i32 <= v as i32 {
+            root = t;
+        }
+        bit >>= 1;
+    }
+    root
+}
+
+/// 1372F3 (XnGine): the angle (0..7FFh) whose cosine (the table at
+/// 150A00, 1.0 = 10000000h) is nearest `c`: a first guess from the table
+/// at 15DC00, then a walk to where the cosine crosses `c`. None where the
+/// walk never crosses (the original spins).
+fn arccos(m: &Machine, c: u32) -> Option<u32> {
+    let cos = |m: &Machine, i: u32| m.r32(0x15_0A00 + 4 * (i & 0x7FF)) as i32;
+    let c = (c as i32).clamp(-0x1000_0000, 0x1000_0000);
+    let idx = (c.wrapping_add(0x40000) >> 0x13).clamp(-0x200, 0x1FF);
+    let a = m.r32(0x15_DC00u32.wrapping_add((idx * 4) as u32)).wrapping_add(0x600) & 0x7FF;
+    if c == cos(m, a) {
+        return Some(a);
+    }
+    let up = c > cos(m, a);
+    let (mut lo, mut hi) = if up { (a, (a + 1) & 0x7FF) } else { (a.wrapping_sub(1) & 0x7FF, a) };
+    for _ in 0..0x800 {
+        let x = cos(m, lo);
+        if x == c {
+            return Some(lo);
+        }
+        let (dx, dy) = (x.wrapping_sub(c), cos(m, hi).wrapping_sub(c));
+        if (dx ^ dy) < 0 {
+            return Some(if dx.wrapping_abs() > dy.wrapping_abs() { hi } else { lo });
+        }
+        if up {
+            lo = (lo + 1) & 0x7FF;
+            hi = (hi + 1) & 0x7FF;
+        } else {
+            lo = lo.wrapping_sub(1) & 0x7FF;
+            hi = hi.wrapping_sub(1) & 0x7FF;
+        }
+    }
+    None
+}
+
+/// C808D (XnGine): the heading (0..7FFh) from (x0, z0) to (x1, z1): the
+/// arccosine of dz / the distance (at least 8), turned for dx >= 0. A
+/// quotient past 32 bits divides by zero's handler: 0.
+pub fn heading(m: &Machine, x0: u32, z0: u32, x1: u32, z1: u32) -> Option<u32> {
+    let dx = x1.wrapping_sub(x0);
+    let dz = z1.wrapping_sub(z0);
+    let sq = dx.wrapping_mul(dx).wrapping_add(dz.wrapping_mul(dz));
+    let mut r = isqrt(sq, dz << 28);
+    if r <= 8 {
+        r = 8;
+    }
+    let q = ((dz as i32 as i64) << 28) / (r as i32 as i64);
+    let q = if q < i32::MIN as i64 || q > i32::MAX as i64 { 0 } else { q as i32 as u32 };
+    let a = arccos(m, q)?;
+    Some(if dx as i32 >= 0 { 0x7FF - a } else { a })
+}
+
+/// 17AF9 (%1com): the person's comment on the topic, from the record
+/// words at 179C7C (+4 per [1966B2]): when [1966AA] has bit 2, the second
+/// word's record (with the first in [195F5C] while there is no answer
+/// yet, [195D34] <= 0), else the word at 179C88 (+2 per).
+fn comment(m: &mut Machine, h: &mut impl TextHooks) -> Option<u32> {
+    let b = m.r8(0x19_66B2) as u32;
+    if m.r16(0x19_66AA) & 2 != 0 {
+        if m.r32(0x19_5D34) as i32 <= 0 {
+            m.w16(0x19_5F5C, m.r16(0x17_9C7C + 4 * b));
+        }
+        text_record(m, h, m.r16(0x17_9C7E + 4 * b) as u32, 0, 0)?;
+        m.w16(0x19_5F5C, 0);
+    } else {
+        text_record(m, h, m.r16(0x17_9C88 + 2 * b) as u32, 0, 0)?;
+    }
+    Some(WORK)
+}
+
+/// 57981: the name (+2F) of the first of the 80h spell records at
+/// [195B04] (59h bytes) in use (+2F set) with id `id` (+49); else 17570A.
+fn spell_name(m: &Machine, id: u8) -> u32 {
+    for j in 0..0x80u32 {
+        let rec = m.r32(0x19_5B04).wrapping_add(j * 0x59);
+        if m.r8(rec + 0x2F) != 0 && m.r8(rec + 0x49) == id {
+            return rec + 0x2F;
+        }
+    }
+    0x17_570A
+}
+
+/// 58B76: a magic item's powers as text at 1913E4, a line a power: of
+/// the ten (type +43, subtype +45 words, 4 apart; type -1 unused), the
+/// type's name (types below 0Fh from 180A7A, the rest from 180ACE) and,
+/// with a subtype, its name (a spell's for types 0..2, 1830E6's for 0Fh,
+/// else the type's own table: 1857A1 / 18586F), then 175738; each line
+/// built in 1903A4. Past the last one byte is skipped before the NUL
+/// (kept). An item without bit 20h of +2A: 175723.
+fn item_powers(m: &mut Machine, item: u32) -> Option<u32> {
+    const FILE: u32 = 0x17_56A3;
+    const LINE: u32 = 0x19_03A4;
+    if m.r16(item + 0x2A) & 0x20 == 0 {
+        return Some(0x17_5723);
+    }
+    let mut out = 0x19_13E4u32;
+    for i in 0..10u32 {
+        let e = m.r16(item + 0x43 + 4 * i) as i16 as i32;
+        if e == -1 {
+            continue;
+        }
+        let sub = m.r16(item + 0x45 + 4 * i) as i16 as i32;
+        let low = e < 0xF;
+        mc_site(m, FILE, if low { 0x468 } else { 0x473 });
+        let names: u32 = if low { 0x18_0A7A } else { 0x18_0ACE };
+        let name = m.r32(names.wrapping_add((e * 4) as u32));
+        sprintf_args(m, LINE, 0x17_5734, &[name])?;
+        if sub != -1 {
+            let (src, line) = if low && e < 3 {
+                (spell_name(m, m.r8(item + 0x45 + 4 * i)), 0x46C)
+            } else if low {
+                (m.r32(m.r32(0x18_57A1u32.wrapping_add((e * 4) as u32)).wrapping_add((sub * 4) as u32)), 0x46E)
+            } else if e == 0xF {
+                (m.r32(0x18_30E6u32.wrapping_add((sub * 4) as u32)), 0x477)
+            } else {
+                (m.r32(m.r32(0x18_586Fu32.wrapping_add((e * 4) as u32)).wrapping_add((sub * 4) as u32)), 0x479)
+            };
+            strcat_at(m, LINE, src, FILE, line, 0xA0);
+        }
+        strcat_at(m, LINE, 0x17_5738, FILE, 0x47C, 0xA0);
+        strcpy_at(m, out, LINE, 4, FILE, 0x47D);
+        out = out.wrapping_add(strlen(m, out));
+    }
+    m.w8(out.wrapping_add(1), 0);
+    Some(0x19_13E4)
 }
 
 /// 998C8: a symbol name's hash (h = 2h + byte).
@@ -164,6 +427,13 @@ fn player_word(m: &Machine, off: u32) -> i32 {
 fn adv(m: &Machine, scale: u32, off: u32) -> i32 {
     let base = m.r32(0x17_8A0A);
     m.r8(base.wrapping_add(m.r32(0x19_5F30).wrapping_mul(scale)).wrapping_add(off)) as i8 as i32
+}
+
+/// The byte at `off` of the advancement table's entry for [195F30] (a
+/// word here, five bytes an entry; signed).
+fn class_byte(m: &Machine, off: u32) -> i32 {
+    let i = (m.r16(0x19_5F30) as i16 as i32).wrapping_mul(5) as u32;
+    m.r8(i.wrapping_add(m.r32(0x17_8A0A)).wrapping_add(off)) as i8 as i32
 }
 
 /// The comparison handlers r1..r5 (49647..497BF).
@@ -577,6 +847,217 @@ fn handler(m: &mut Machine, h: &mut impl TextHooks, at: u32) -> Option<u32> {
             let v = m.guard(|m| crate::money::carry_limit(m))?;
             itoa(m, v, WORK)
         }
+        // TEXT.RSC's records (4A6B5) into 190FE4
+        0x4_6947 => record(m, h, m.r16(0x19_5DC8) as u32)?,
+        0x4_808C => record(m, h, 0xC8)?,
+        0x4_8A7D => record(m, h, m.r16(0x19_5DCA) as u32)?,
+        0x4_8AB0 => record(m, h, m.r16(0x19_5DCC) as u32)?,
+        0x4_98FB => record(m, h, m.r16(0x19_5DC6) as u32)?,
+        0x4_99AE => record(m, h, (m.r8(m.r32(0x19_5A84) + 0x43) as u32).wrapping_add(0xC9))?,
+        0x4_8BB6 => {
+            // %prn: with bit 4 of [1940D7] set while it reads
+            m.w8(0x19_40D7, m.r8(0x19_40D7) | 4);
+            text_record(m, h, 0x1FA4, 0, 0)?;
+            m.w8(0x19_40D7, m.r8(0x19_40D7) & 0xFB);
+            WORK
+        }
+        // %hod: today's holiday's record
+        0x4_7CC7 => {
+            let i = holiday_index(m, m.r32(CLOCK), m.r8(0x19_6268) as u32);
+            record(m, h, i.wrapping_add(0x209E))?
+        }
+        // %nh: today's holiday's name, %nhd: its date
+        0x4_86C2 => m.r32(0x17_CAC3u32.wrapping_add(4 * holiday_index(m, m.r32(CLOCK), m.r8(0x19_6268) as u32))),
+        0x4_86F2 => {
+            let i = holiday_index(m, m.r32(CLOCK), m.r8(0x19_6268) as u32);
+            let day = m.r16(0x17_CA24u32.wrapping_add(2 * i)) as i16 as i32;
+            date_string(m, day.wrapping_mul(0x5A0) as u32, WORK)?
+        }
+        // %hnt, %hnt2: the conversation's answer (1664A)
+        0x4_7D78 => h.hint(m, 0)?,
+        0x4_7DA3 => h.hint(m, 1)?,
+        // the item's name (4A56A) unless it has none of its own (+43 -1)
+        0x4_6787 | 0x4_847E | 0x4_9C70 => {
+            let item = m.r32(ITEM);
+            if m.r16(item + 0x43) as i16 == -1 {
+                item
+            } else {
+                item_name(m, item, WORK)?;
+                WORK
+            }
+        }
+        // %mod: the weapon's modifier: its kind above 6 less 6, else its
+        // material's (4CF37) / 10
+        0x4_6A00 => {
+            let item = m.r32(ITEM);
+            let k = m.r16(item + 0x22) as i32;
+            if k >= 7 {
+                plus(m, k - 6, WORK)
+            } else {
+                let v = material_bonus(m, item) / 10;
+                plus(m, v, WORK)
+            }
+        }
+        // %hea/%hmd and %thd: (attribute / 10) - 5
+        0x4_7C14 => plus(m, player_word(m, 0x28) / 10 - 5, WORK),
+        0x4_9A77 => plus(m, player_word(m, 0x26) / 10 - 5, WORK),
+        // %brd, %dnc: a name seeded from the building 4A8B6 gives - always
+        // 0, so low memory's +1F and +1B (kept)
+        0x4_6A7F | 0x4_6F78 => {
+            let saved = rand(m);
+            let w = m.r32(0x1F);
+            srand(m, (w & 0xFFFF) ^ (w >> 16));
+            let k = building_kind(m, m.r16(0x1B) as u32);
+            let gender = m.r8(k.wrapping_add(6)) & 1;
+            let set = m.r8(0x18_41E3 + m.r8(0x19_6268) as u32);
+            let r = names::make_name(m, set, gender)?;
+            srand(m, saved);
+            r
+        }
+        // %dpr: a random entry of 17D04A other than the player's (+42 >> 5)
+        0x4_7094 => {
+            let mut k = rand(m) & 7;
+            while (m.r8(m.r32(PLAYER) + 0x42) >> 5) as u32 == k {
+                k = rand(m) & 7;
+            }
+            m.r32(0x17_D04A + 4 * k)
+        }
+        // faction names (192EE + 3)
+        0x4_74EF => faction_name(m, m.r16(m.r32(0x19_5A9C) + 0x12) as i16 as i32 as u32),
+        0x4_8AE3 => faction_name(m, m.r16(m.r32(0x19_5B30) + 0x4C) as i16 as i32 as u32),
+        0x4_8D21 => {
+            let r = m.r8(m.r32(0x19_671C) + 1) as u32;
+            faction_name(m, m.r16(0x18_F090 + 0x50 * r) as i16 as i32 as u32)
+        }
+        0x4_9B43 => faction_name(m, m.r8(m.r32(PLAYER) + 0x21D) as u32),
+        0x4_7A7C => {
+            // %god: the temple's god (in a temple, kind 0Eh: the faction's
+            // parent, else itself), else the region's temple's parent
+            let at = m.r32(0x19_5A9C);
+            if m.r8(0x17_89FA) == 2 && m.r8(at + 0x18) == 0xE {
+                let f = faction::find(m, m.r16(at + 0x12) as i16 as i32 as u32);
+                if f != 0 && m.r32(f + 0x58) != 0 {
+                    m.r32(f + 0x58).wrapping_add(3)
+                } else if f != 0 {
+                    f + 3
+                } else {
+                    blank
+                }
+            } else {
+                let id = m.r16(0x17_C912 + 4 * m.r8(0x19_6268) as u32) as i16 as i32 as u32;
+                let f = faction::find(m, id);
+                if f != 0 { m.r32(f + 0x58).wrapping_add(3) } else { blank }
+            }
+        }
+        0x4_80BC => {
+            // %kno: the knightly order the player belongs to (70308 bit
+            // 40h), else the faction at [19671C]
+            let b = membership_bits(m, 0x40);
+            if b != 0 {
+                faction_name(m, m.r16(b + 3) as i16 as i32 as u32)
+            } else if m.r32(0x19_671C) != 0 {
+                m.r32(0x19_671C) + 3
+            } else {
+                blank
+            }
+        }
+        // %ltn: the region's legal reputation's word
+        0x4_82CF => {
+            let v = (m.r16(0x18_F08E + 0x50 * m.r8(0x19_6268) as u32) as i16 as i32).clamp(-100, 100);
+            let mut i = 0u32;
+            loop {
+                ok(0x17_C552u32.wrapping_add(8 * i), 4)?;
+                let (lo, hi) = (m.r32(0x17_C54E + 8 * i) as i32, m.r32(0x17_C552 + 8 * i) as i32);
+                if v >= lo && v <= hi {
+                    break;
+                }
+                i += 1;
+            }
+            m.r32(0x18_509F + 4 * i)
+        }
+        // %mat: the item's material
+        0x4_839F => {
+            let item = m.r32(ITEM);
+            let (g, k) = (m.r16(item + 0x20), m.r16(item + 0x22));
+            if g == 2 && (k >= 7 || k == 5) {
+                0x17_1177
+            } else if g == 2 && m.r8(item + 0x37) != 2 {
+                m.r32(0x17_CFD2 + 4 * m.r8(item + 0x37) as u32)
+            } else {
+                m.r32(0x17_CF4A + 4 * m.r8(item + 0x36) as u32)
+            }
+        }
+        // %qua: the item's condition's word
+        0x4_8D9B => {
+            let item = m.r32(ITEM);
+            let max = m.r16(item + 0x2E) as i32;
+            let q = if max != 0 { ((m.r16(item + 0x2C) as i32 * 100) / max) as u8 } else { 0 };
+            let mut i = 0u8;
+            while q > m.r8(0x17_CFF6 + i as u32) {
+                i = i.wrapping_add(1);
+            }
+            m.r32(0x17_CFFE + 4 * i as u32)
+        }
+        // %nt, %tem: a building of kind 0Fh / 0Eh (4A0C0)
+        0x4_873D => building_of_kind(m, h, 0xF)?,
+        0x4_9ABF => building_of_kind(m, h, 0xE)?,
+        // %kg: the target's carried weight (4A3EC), in quarters
+        0x4_7F95 => {
+            let o = m.r32(TARGET);
+            let w = m.guard(|m| carried_weight(m, o))?;
+            if w & 3 != 0 {
+                mc_site(m, PARSE_C, 0x34F);
+                let quarter = m.r32(0x17_C52C + 4 * (w & 3));
+                sprintf_args(m, WORK, 0x17_116D, &[((w as i32) >> 2) as u32, quarter])?;
+            } else {
+                mc_site(m, PARSE_C, 0x351);
+                sprintf_args(m, WORK, 0x17_1173, &[((w as i32) >> 2) as u32])?;
+            }
+            WORK
+        }
+        // %pen: the pen name - expanded from [184269] when [190D16] is 2,
+        // else copied from its table - into [195C44]
+        0x4_8B18 => {
+            let dst = m.r32(0x19_5C44);
+            let k = m.r8(0x19_0D16) as i8 as i32;
+            if k == 2 {
+                let src = m.r32(0x18_4269);
+                expand(m, h, src, dst)?;
+            } else {
+                let src = m.r32(0x18_4261u32.wrapping_add((k * 4) as u32));
+                strcpy_at(m, dst, src, 4, PARSE_C, 0x49E);
+            }
+            m.r32(0x19_5C44)
+        }
+        // %pqp: the name of the building quest person [195D50] is in
+        0x4_8C1C => {
+            let b = building_record(m, m.r32(0x19_5D50));
+            names::building_name(m, h, b)?
+        }
+        // %di: the direction of the place at (195A90, 195A94) from the
+        // player (C808D's heading, in eighths)
+        0x4_70EB => {
+            let me = m.r32(0x19_5AA4);
+            let h = heading(m, m.r32(me + 7), m.r32(me + 0xF), m.r32(0x19_5A90), m.r32(0x19_5A94))?;
+            m.r32(0x17_D206 + 4 * ((((h as i32 >> 2) + 0x20) & 0x1FF) >> 6) as u32)
+        }
+        // %1am, %2am, %1bm, %2bm: the class's advancement bytes at
+        // +22h/23h/20h/21h (by the word [195F30], five a class)
+        0x4_6856 => itoa(m, class_byte(m, 0x22), WORK),
+        0x4_6899 => itoa(m, class_byte(m, 0x23), WORK),
+        0x4_6B93 => itoa(m, class_byte(m, 0x20), WORK),
+        0x4_6BD6 => itoa(m, class_byte(m, 0x21), WORK),
+        0x4_A021 => comment(m, h)?,
+        // %mpw: a magic item's powers: its TEXT.RSC record (+69 from
+        // 21FCh) when +2A has bit 800h, else listed (58B76)
+        0x4_8663 => {
+            let item = m.r32(ITEM);
+            if m.r16(item + 0x2A) & 0x800 != 0 {
+                record(m, h, (m.r16(item + 0x69) as i16 as i32 as u32).wrapping_add(0x21FC))?
+            } else {
+                item_powers(m, item)?
+            }
+        }
         // the player's first name
         0x4_8987 => {
             let mut i = 0;
@@ -726,7 +1207,10 @@ pub fn expand(m: &mut Machine, h: &mut impl TextHooks, src: u32, dst: u32) -> Op
                 let entry = arr.wrapping_add((k as i32 * 9) as u32);
                 if str_eq(m, entry, TOKEN)? {
                     ok(entry.wrapping_add(5), 4)?;
-                    let r = handler(m, h, m.r32(entry + 5))?;
+                    // a handler's reads through wild pointers fault where
+                    // the original's do
+                    let at = m.r32(entry + 5);
+                    let r = m.guard(|m| handler(m, h, at)).flatten()?;
                     if r < 1000 {
                         // a handler with no text: the fatal error box
                         // naming the pointer and the code
