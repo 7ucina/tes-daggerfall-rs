@@ -59,12 +59,19 @@ pub struct Dos {
     deleted: HashSet<String>,
     /// Searches in progress, by DTA address: entries still to report.
     searches: HashMap<u32, Vec<Found>>,
+    /// The clock int 21h AH=2Ah/2Ch read: year, month, day, day of the
+    /// week (0 Sunday), hour, minute, second, hundredths. It stands still
+    /// (harness dos.py's `clock`, the same default).
+    pub clock: [u16; 8],
 }
+
+/// The model's clock unless a case sets it: Sunday 1 September 1996, noon.
+pub const CLOCK: [u16; 8] = [1996, 9, 1, 0, 12, 0, 0, 0];
 
 impl Dos {
     /// `root`: the directory standing for C:\ (None: no files at all).
     pub fn new(root: Option<PathBuf>) -> Dos {
-        let mut d = Dos { root, ..Default::default() };
+        let mut d = Dos { root, clock: CLOCK, ..Default::default() };
         for h in 0..5 {
             d.handles.insert(h, DosFile { name: None, data: Vec::new(), pos: 0, device: true });
         }

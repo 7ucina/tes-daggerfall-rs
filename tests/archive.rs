@@ -79,7 +79,8 @@ fn matches_original() {
         let mut m = daggerfall::boot::boot(&img, &["Z.CFG"], &["PATH=C:\\"]).unwrap().m;
         put(&mut m, disk::HD_PATH, b"c:\\dagger\\arena2\\\0");
         put(&mut m, disk::CD_PATH, b"d:\\dagger\\arena2\\\0");
-        m.w32(archive::MESSAGE, MSG);
+        let last: Vec<&str> = p[5].split(' ').collect();
+        m.w32(archive::MESSAGE, hex(last[0]));
         m.w32(disk::DIRS_END, DIRS_AREA);
         m.w32(disk::DIRS, DIRS_AREA);
         m.w32(disk::FILES_END, FILES_AREA);
@@ -163,6 +164,9 @@ fn matches_original() {
         }
         let arena = &m.mem[0x100_0000..m.dpmi_top as usize];
         assert_eq!(format!("{:08x}", crc32(arena)), o[10], "arena, case {}", p[0]);
+        assert_eq!(format!("{:08x}", crc32(&m.mem[0..0x100])), last[1], "low memory, case {}", p[0]);
+        let files: Vec<String> = m.dos.written_files().iter().map(|(k, v)| format!("{k}:{:x}:{:08x}", v.len(), crc32(v))).collect();
+        assert_eq!(if files.is_empty() { "-".to_string() } else { files.join(" ") }, last[2..].join(" "), "files, case {}", p[0]);
         cases += 1;
     }
     assert_eq!(cases, 300);
