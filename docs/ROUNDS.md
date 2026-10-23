@@ -484,6 +484,17 @@ stubbed from harness/timestubs.py. Still standing, and why:
    hook's fake pointers); 342E3, 5A9F8, 20057, 1E3D3/1E34D; and the
    pool-backed generator worlds that 97101/8DA91/8DCE3 in click, bank,
    character and inventory need.
+   *Pool-world round*: harness/poolworld.py (and tests/common's
+   PoolWorld) give generators a booted session with the object system
+   started, restored per case, the player and its containers made by
+   8DCE3. On it: bank (8DCE3/5E540 for letters of credit, 8DA91 cashing
+   them), inventory (8DCE3 for a held spell's object), equip (8DA4D
+   deleting gold), click (97101 picking up, 8DA91 the held spell),
+   career (8DCE3/5E540/972C7/97101 for starting items, 8DCE3 for the
+   background people; 972C7's ArrowHooks folded into real calls). Still
+   standing: 8DA91 in crime (gen_crime is at its 60 s budget with time
+   passing; a per-case restore would add about 30 s), 8DA4D/65A8C in
+   combat's blow, 97101 in qcom, and the magic items 60430/6077F/5F75B.
 3. **conversation (L)** - talk.c 14AE8 entry, 15176 topic answers,
    1839C/174C3 symbol answers (2CE9E ported), 18BDC, 16AA3/17DE3; NPC
    disposition, where-is answers, rumour pick. Pictures/windows hooks.
