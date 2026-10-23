@@ -1,0 +1,172 @@
+"""pickbook.c / runspell.c: casting from the spellbook (src/spellbook.rs,
+tests/spellbook.rs): the book's frame 4193C, the cost percentage 42380
+and readying a spell 5AE5F.
+
+Each case restores one booted object session and builds with the
+original's 8DCE3 a player (its block from fill, then the spell points,
+the silence bit, the 27 item slots and the enchantment record at +173h
+set) and up to six spell objects (records with real effect types, ids,
+targets, names perhaps marked '$' after their end) listed at 190DE4,
+then calls one routine. The book's screen and input (417C8 open, 144FB4,
+7CA1F, 12DB50, 7D53F the pick list, 41E7D, 41D27 close, the button
+handlers of 17B6D0), the message line 7CBA1, the sound 69938, the
+werebeast's change 67027, the quest event 4BC43, casting 5ABE6 and the
+fatal box are stubbed and recorded; spell costs, skills, objects and the
+C library run for real.
+
+Line: case op seed | open choice current mode key buttons busy x y | flags4
+silence points max free minutes creatures quiet level | slots | enchant |
+spells (id target name-mark ; ...) | out eax | calls | digests: DGROUP, the
+heap arena, its top, the screen, the list items"""
+import os
+import random
+import struct
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+import dos  # noqa: E402
+import emu  # noqa: E402
+from fill import fill, fnv  # noqa: E402
+
+DG = (0x170000, 0x1B4000 - 0x170000)
+SCREEN = (0x3B0000, 0xFA00)
+SAVED = (0x3C0000, 0xFA00)
+ITEMS = (0x3A0000, 0x400)
+PIC = 0x3A8000
+NAMES = 0x182686
+TABLE = 0x17b6d0
+
+
+def main():
+    r = random.Random(int(sys.argv[3]) if len(sys.argv) > 3 else 1)
+    count = int(sys.argv[4]) if len(sys.argv) > 4 else 2000
+    e, d, _, _ = dos.boot(sys.argv[1], sys.argv[2], ['Z.CFG'])
+    e.call(0x8d8cc)
+    types = [t for t in range(0x33) if e.u32(NAMES + 4 * t) and 1 <= e.u8(0x17b202 + t) <= 7]
+    rects = [struct.unpack('<hhhhI', e.read(TABLE + 12 * i, 12)) for i in range(9)]
+    snap = dos.Snapshot(e, d)
+    calls = []
+    answer = {'open': 0, 'choice': 0}
+    e.record(0x417c8, 'O', calls, regs=('eax',), ret=lambda: answer['open'])
+    e.record(0x144fb4, 'G', calls, regs=(), pop=4)
+    e.record(0x7ca1f, 'T', calls, regs=('eax', 'edx', 'ebx', 'ecx'), pop=4)
+    e.record(0x12db50, 'F', calls, regs=('eax',))
+    e.record(0x7d53f, 'Q', calls, regs=('eax',), ret=lambda: answer['choice'])
+    e.record(0x41e7d, 'S', calls, regs=('eax',))
+    e.record(0x41d27, 'C', calls, regs=())
+    e.record(0x69938, 'D', calls, regs=('eax', 'edx', 'ebx'))
+    for x in rects:
+        if x[4] != 0x41d27:
+            e.record(x[4], 'B %x' % x[4], calls, regs=())
+    e.record(0x7cba1, 'Y', calls, regs=('eax',))
+    e.record(0x67027, 'W', calls, regs=())
+    e.record(0x4bc43, 'V', calls, regs=('eax', 'edx'))
+    e.record(0x5abe6, 'K', calls, regs=('eax', 'edx', 'ebx'))
+    e.fatal_box('E', calls)
+    for n in range(count):
+        snap.restore()
+        op = r.choice(['frame'] * 6 + ['percent', 'ready', 'ready'])
+        seed = r.getrandbits(32)
+        nsp = r.randrange(1, 7)
+        ui = [r.choice([0, 1, 1, 1]), r.choice([0, 0, 1, 2, nsp - 1, 0xfffe, 0xffff, 0xffff]) & 0xffff,
+              r.randrange(nsp), r.choice([0, 2, 2, 1]), r.choice([0, 0, 0, 1]), r.choice([0, 1, 2]),
+              r.choice([0, 0, 1])]
+        rect = r.choice(rects)
+        ui += [r.choice([r.randrange(rect[0] + 1, rect[2]), r.randrange(320), rect[0], rect[2]]),
+               r.choice([r.randrange(rect[1] + 1, rect[3]), r.randrange(200), rect[1], rect[3]])]
+        st = [r.choice([0, 0x80, 0x80, 0xff]), r.choice([0, 0, 0, 1]), r.choice([0, 5, 30, 200, 2000]),
+              r.randrange(0x10000), r.choice([0, 0, 3, 100]),
+              r.choice([r.getrandbits(32), (32 * r.randrange(50000) + r.choice([0, 7, 8, 15, 16, 23, 24, 31]))
+                        * 0x5a0 + r.randrange(0x5a0)]), r.choice([0, 0, 0, 1]),
+              r.choice([0, 1]), r.randrange(30)]
+        slots = [r.choice([0, 0, 0, 1]) for _ in range(27)] if r.random() < 0.7 else [0] * 27
+        enchant = []
+        for _ in range(r.choice([0, 1, 3, 10])):
+            enchant.append((r.choice([3, 3, 3, 1, 0x10]), r.choice([0, 1, 2, 3, 4, 5, 6, 7, 11])))
+        spells = []
+        for _ in range(nsp):
+            spells.append((r.choice([0x5c, r.randrange(256), r.randrange(256)]), r.choice([0, 0, 1, 2, 3, 4, 5]),
+                           r.choice([0, 0, 0x24]), r.getrandbits(32),
+                           [r.choice(types) if r.random() < 0.7 else 0xff for _ in range(3)]))
+        e.w32(emu.RAND_SEED, seed)
+        answer['open'], answer['choice'] = ui[0], ui[1]
+        build(e, seed, ui, st, slots, enchant, spells)
+        calls.clear()
+        try:
+            if op == 'frame':
+                eax = e.call(0x4193c, budget=40_000_000)
+            elif op == 'percent':
+                eax = e.call(0x42380, budget=5_000_000)
+            else:
+                eax = e.call(0x5ae5f, eax=e.u32(0x190de4 + 4 * ui[2]), budget=5_000_000)
+            out = 'ok'
+        except emu.GameExit:
+            out, eax = 'exit', 0
+        except (emu.Fault, emu.Hang):
+            out, eax = 'fault', 0
+        digs = '%08x %08x %x %08x %08x' % (fnv(e.read(*DG)), fnv(e.read(0x1000000, d.arena - 0x1000000)), d.arena,
+                                           fnv(e.read(*SCREEN)), fnv(e.read(*ITEMS)))
+        print('%d %s %x | %s | %s | %s | %s | %s | %s %x | %s | %s' % (
+            n, op, seed, ' '.join('%x' % v for v in ui), ' '.join('%x' % v for v in st),
+            ''.join(map(str, slots)), ' '.join('%x,%x' % k for k in enchant) or '-',
+            ' ; '.join('%x %x %x %x %s' % (i, t, mk, ns, bytes(ty).hex()) for i, t, mk, ns, ty in spells),
+            out, eax & 0xffffffff, ' ; '.join(calls) or '-', digs))
+
+
+def build(e, seed, ui, st, slots, enchant, spells):
+    """The case's world (tests/spellbook.rs builds the same)."""
+    world = e.u32(0x195ac4)
+    player = e.call(0x8dce3, eax=world, edx=0, ebx=0x200)
+    block = player + 0x47
+    e.write(block, bytes(fill(seed, 0x200)))
+    flags4, silence, points, mx, free, minutes, creatures, quiet, level = st
+    e.w8(block + 0x8a, (e.u8(block + 0x8a) & 0xfe) | silence)
+    e.w16(block + 0x8d, points)
+    e.w16(block + 0x8f, mx)
+    e.w16(block + 0x22, level)
+    for i, s in enumerate(slots):
+        e.w32(block + 0x16f + 4 * i, s)
+    for j in range(10):
+        e.w32(block + 0x173 + 0x43 + 4 * j, 0xffffffff)
+    for j, (k, s) in enumerate(enchant):
+        e.w16(block + 0x173 + 0x43 + 4 * j, k)
+        e.w16(block + 0x173 + 0x45 + 4 * j, s)
+    e.w32(0x195aa0, player)
+    e.w32(0x195be0, block)
+    e.w32(0x195aa4, player)
+    e.w8(0x1940d4, flags4)
+    e.w32(0x1959fc, free)
+    e.w32(0x195bf4, minutes)
+    e.w32(0x195b14, creatures)
+    e.w8(0x19629a, quiet)
+    for i, (sid, tgt, mark, nseed, ty) in enumerate(spells):
+        o = e.call(0x8dce3, eax=player, edx=0, ebx=0x59)
+        e.w8(o, 9)
+        rec = bytearray(fill(nseed, 0x59))
+        for k in range(3):
+            rec[2 * k], rec[2 * k + 1] = ty[k], 0xff
+        rec[7] = tgt
+        rec[0x2f:0x2f + 8] = b'Spell%02d\0' % i
+        rec[0x37] = mark  # the byte after the name's end
+        rec[0x49] = sid
+        e.write(o + 0x47, bytes(rec))
+        e.w32(0x190de4 + 4 * i, o)
+    opn, choice, cur, mode, key, buttons, busy, x, y = ui
+    e.w16(0x1a9ae1, cur)
+    e.w8(0x196270, mode)
+    e.w8(0x142309, key)
+    e.w8(0x12ac00, buttons)
+    e.w8(0x196279, busy)
+    e.w16(0x12ac04, x)
+    e.w16(0x12ac06, y)
+    e.w32(0x143550, SCREEN[0])
+    e.w32(0x1996f8, SAVED[0])
+    e.write(SAVED[0], bytes(fill(seed ^ 0x5a5a, SAVED[1])))
+    e.write(SCREEN[0], bytes(SCREEN[1]))
+    e.w32(0x1a9ae7, ITEMS[0])
+    e.write(ITEMS[0], bytes(ITEMS[1]))
+    e.w32(0x195be8, PIC)
+
+
+main()
