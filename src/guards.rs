@@ -8,6 +8,7 @@
 //! parent; the person it replaces is turned into a kind-35h one and
 //! moved off out of sight around the camera.
 
+use crate::attack::turn;
 use crate::creature::{CreatureHooks, create};
 use crate::machine::Machine;
 use crate::object::{create_child, delete_tree, new_id};
@@ -35,9 +36,6 @@ pub trait GuardHooks: CreatureHooks {
     /// C808D(x0, z0, x1, z1): XnGine's heading from the camera to a
     /// person.
     fn heading(&mut self, m: &mut Machine, x0: u32, z0: u32, x1: u32, z1: u32) -> u32;
-    /// 62EF7(camera heading, heading, &out): how far the person is out of
-    /// view (600 and more: out of sight).
-    fn off_view(&mut self, m: &mut Machine, facing: u32, heading: u32) -> i32;
     /// 77960(guard, 200h, 800h): place a guard; 0 when there is no room.
     fn place_guard(&mut self, m: &mut Machine, guard: u32) -> u32;
     /// 410D7: the person's look for its new kind.
@@ -177,7 +175,10 @@ pub fn send(m: &mut Machine, h: &mut impl GuardHooks, now: u32) -> Option<()> {
             let cam = m.r32(CAMERA);
             let to = h.heading(m, m.r32(cam + 7), m.r32(cam + 0xF), m.r32(p + 7), m.r32(p + 0xF));
             let facing = m.r16(m.r32(CAMERA) + 3) as i16 as i32 as u32;
-            if h.off_view(m, facing, to) < 600 {
+            // 62EF7: how far the person is out of view (600 and more: out
+            // of sight); its side goes to a local
+            let mut side = 0;
+            if (turn(facing, to, &mut side) as i32) < 600 {
                 continue;
             }
         }

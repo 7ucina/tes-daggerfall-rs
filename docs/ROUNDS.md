@@ -600,6 +600,17 @@ generators make no items of those groups).
    ported), 63846, 63512, 63FCF; equip.c 615E0 set-up; mplace 25BDD.
    Movement/collision (colstuff) stays engine: hook it. Prereq:
    creature, damage, combat.
+   DONE (src/ai.rs, tests/ai.rs): the frame 61E9B, foes 61CBC, deciding
+   615E0, closing in 63512 (63846, 63FCF, 63ED8, 6379A), 62700/62855,
+   62229, 6310D/633BC, 6328F, 631DD/631AA, 629F8/62B0A/62C15/62CB6
+   (6299F, 5C9BF, 8EA20), casting 62D57, 62EBE, the knock back 2F824,
+   gravity 80CF9, falling 63B47, mplace's settling 2682B, XnGine's polar
+   CE6E2; guards.rs's off_view is now attack::turn. Hooks: C808D, 2257C,
+   23C72, 9A915, 69938 and the ported 733AD, 73DF9, 5B107, 2E914 (their
+   hook sets are not on AiHooks - a wiring round can bring them in).
+   622EB/6243B (a wandering walk) have no caller.
+   Left: mplace 25BDD/26081/2599F (placing things in blocks: 3D),
+   colstuff 2257C. 61E9B's caller is main.c 1025B (round 12).
 10. **player attack (M)** - weapons.c 733AD (melee: target pick -> 2D62F
     blow -> damage), 72E85 bows (arrows), 7425E; steal 1374D. Input and
     swing animation as hooks. Prereq: combat, damage, creature.
