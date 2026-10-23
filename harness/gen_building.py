@@ -294,6 +294,19 @@ for n in range(count):
             o.w(CAM + 0x43, 4, CAM + 0x80)
             o.w(CAM + 0x80, 1, 1)
             o.w(RECS + 0x1A * i + 0x12, 2, e.u16(0x187644 + 2 * pick(0x14, 0x14, 9, 0x15)))
+    want = None
+    if op == 'house' and r.random() < 0.3:
+        # a house not yet stocked: the extra item's roll (1..100 under 25)
+        # set on its boundary
+        o.w(rec + 0x18, 1, 0)
+        o.w(A + 0x3F, 4, 0)
+        o.w(0x1a4c8c, 4, 0)
+        want = pick(24, 25, 26)
+    if op == 'activate' and r.random() < 0.5:
+        # each kind's handler: out of reach, nothing held
+        o.w(0x195b40, 4, 0)
+        o.w(0x120290, 4, 0x81)
+        o.w(DOOR, 1, (2, 6, 8, 0x12, 0x20, 0x21, 0x22, 0x23, 0x2B, 0x2C, 0x35, 0x38, 0x37)[k % 13])
     state['yes'] = pick(1, 0, 2)
     queues.clear()
     for a in ANSWERED:
@@ -301,6 +314,8 @@ for n in range(count):
     ansline = '%x ' % state['yes'] + ' '.join('%x=%s' % (a, ','.join('%x' % v for v in queues[a]))
                                              for a in ANSWERED)
     seed = r.getrandbits(32)
+    while want is not None and ((seed * 0x41C64E6D + 0x3039) >> 16 & 0x7FFF) % 100 + 1 != want:
+        seed = r.getrandbits(32)
     e.w32(emu.RAND_SEED, seed)
     calls.clear()
     args = []
