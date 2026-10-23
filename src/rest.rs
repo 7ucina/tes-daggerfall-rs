@@ -488,6 +488,16 @@ fn key_wait(m: &Machine) -> Option<()> {
     (m.r8(0x14_2324) == 0).then_some(())
 }
 
+/// 7269F from the rest screen: None where the game ended in it (the
+/// guards' warning can reach the fatal box) - nothing after it runs.
+fn may_rest(m: &mut Machine, h: &mut impl RestHooks) -> Option<u32> {
+    let r = can_rest(m, h)?;
+    if m.exit_code.is_some() {
+        return None;
+    }
+    Some(r)
+}
+
 /// An hour has passed on screen: more than [1A4A20] ticks since the last.
 fn hour_due(m: &Machine) -> bool {
     m.r32(TICKS).wrapping_sub(m.r32(LAST_TICK)) > m.r32(HOUR_TICKS)
@@ -547,7 +557,7 @@ fn rest_frame_body(m: &mut Machine, h: &mut impl RestHooks) -> Option<()> {
             }
             if clicked(m, 0x57, 0x3F, 0x86, 0x56) {
                 wait_release(m, h);
-                if can_rest(m, h)? == 0 {
+                if may_rest(m, h)? == 0 {
                     end_rest(m, h);
                     return Some(());
                 }
@@ -560,7 +570,7 @@ fn rest_frame_body(m: &mut Machine, h: &mut impl RestHooks) -> Option<()> {
                 key_wait(m)?;
             } else if clicked(m, 0x88, 0x3F, 0xB7, 0x56) {
                 wait_release(m, h);
-                if can_rest(m, h)? == 0 {
+                if may_rest(m, h)? == 0 {
                     end_rest(m, h);
                     return Some(());
                 }
@@ -664,11 +674,12 @@ impl<H: RestHooks> crate::character::ProgressHooks for Tally<'_, H> {
     fn message(&mut self, m: &mut Machine, text: u32) {
         self.0.call(m, 0x7_CBA1, &[text]);
     }
-    fn popup(&mut self, m: &mut Machine, id: u32, flag: u32) {
-        self.0.call(m, 0x3_F09F, &[id, flag]);
+    // 3CCA3's popup is always 3F09F(id, 1)
+    fn popup(&mut self, m: &mut Machine, id: u32, _flag: u32) {
+        self.0.message(m, id);
     }
     fn sound(&mut self, m: &mut Machine, id: u32, entity: u32, volume: u32) {
-        self.0.call(m, 0x6_9938, &[id, entity, volume]);
+        self.0.sound(m, id, entity, volume);
     }
 }
 

@@ -54,7 +54,7 @@ ARGS = {
     0x41347: 0, 0x4259c: 1, 0x42f0f: 1, 0x45e45: 1, 0x4d195: 1, 0x50c23: 0, 0x5a9f8: 2,
     0x5aae4: 3, 0x5b107: 3, 0x5b772: 2, 0x5cb47: 0, 0x5ce17: 0, 0x5f75b: 2, 0x601ed: 2, 0x60430: 2, 0x6077f: 2,
     0x614fb: 1, 0x64589: 2, 0x64708: 0, 0x65937: 2, 0x67d4f: 0, 0x68c06: 0, 0x6987b: 0,
-    0x698ec: 0, 0x69938: 3, 0x69b7f: 0, 0x69d36: 0, 0x6a54b: 1, 0x6cb53: 1, 0x70370: 2, 0x7193d: 0, 0x7242f: 1,
+    0x698ec: 0, 0x69938: 3, 0x69b7f: 0, 0x69d36: 0, 0x6a54b: 1, 0x6cb53: 1, 0x70370: 2, 0x7242f: 1,
     0x76b50: 0, 0x77960: 3, 0x77a23: 0, 0x77b9e: 0, 0x797e2: 2, 0x7cb4f: 1, 0x7cba1: 1, 0x7cc66: 0,
     0x7dc28: 0, 0x7e097: 0, 0x7e441: 1, 0x7fa4b: 0, 0x80051: 0, 0x82df6: 0, 0x86794: 1, 0x86b0b: 1, 0x87281: 1,
     0x88732: 0, 0x88a68: 0, 0x96f95: 1, 0x99a37: 0, 0x9a6d0: 2, 0x9a915: 2, 0xc2043: 3, 0xc2d81: 2,
@@ -67,6 +67,8 @@ ARGS = {
     0x2118b: 0, 0x3cfb9: 0, 0x9ac43: 0, 0x8b080: 0, 0x75968: 0, 0x75bf2: 0, 0x76826: 0,
     0x75101: 0, 0x5d876: 0, 0x433da: 0, 0x2f992: 0, 0x14ea8: 0, 0x3ca57: 0, 0x7cd98: 0, 0x13c56: 0,
     0x76af4: 0, 0x30d02: 0, 0x4c242: 0,
+    # the rest screen 7193D's (and 7212B's)
+    0x143914: 1, 0x8c4e4: 1, 0x6d13e: 1, 0xc1500: 4, 0x4ff2e: 0, 0x66b7a: 0, 0x66c5b: 0,
 }
 REGS = ('eax', 'edx', 'ebx', 'ecx')
 # what the frame writes outside DGROUP: XnGine's view (C23B8..C23CF), the
@@ -84,8 +86,12 @@ def answer(a):
 
 def plain(addr, n):
     def fn(m):
+        if addr == 0x7242f and 0x71606 <= m.u32(m.reg('esp')) < 0x717ec:
+            return emu.PASS  # an hour's rest (71606, the port's) changes fatigue for real
         args = [m.reg(x) for x in REGS[:n]]
         calls.append(' '.join('%x' % v for v in [addr] + args))
+        if addr == 0x12b136:  # the mouse event taken: the button let go
+            m.w8(0x12ac00, 0)
         m.set_reg('eax', answer(addr))
     return fn
 
@@ -125,6 +131,26 @@ def clock(m):
     m.set_reg('edx', answer(0x7e351))
 
 
+def with_stack(addr):
+    """144F68 and 7CA85: four registers and a stack argument (ret 4)."""
+    def fn(m):
+        args = [m.reg(x) for x in REGS] + [m.stack_arg(0)]
+        calls.append(' '.join('%x' % v for v in [addr] + args))
+        m.set_reg('eax', answer(addr))
+        m.pop_args = 4
+    return fn
+
+
+def vga(m):
+    """The checked memset only where it clears the VGA page (7212B's
+    movies): the four registers and two stack arguments (ret 8)."""
+    if m.reg('eax') != 0xA0000:
+        return emu.PASS
+    args = [m.reg(x) for x in REGS] + [m.stack_arg(0), m.stack_arg(1)]
+    calls.append(' '.join('%x' % v for v in [0xa0040] + args))
+    m.pop_args = 8
+
+
 def staler(addr, off):
     def fn(m):
         stales[addr].append(m.u32(m.reg('esp') - off))
@@ -140,6 +166,9 @@ e.stub(0xc2000, aim)
 e.stub(0x13f4b, filler(0x13f4b, 2, 'ebx', 2))
 e.stub(0xce70d, filler(0xce70d, 3, 'ecx', 3))
 e.stub(0x7e350, clock)
+e.stub(0x144f68, with_stack(0x144f68))
+e.stub(0x7ca85, with_stack(0x7ca85))
+e.stub(0xa0040, vga)
 e.stub(0x63512, staler(0x63512, 0x10))
 e.stub(0x2d62f, staler(0x2d62f, 0x30))
 
@@ -183,8 +212,8 @@ def frame_writes(player, weapon):
          (0x195ab0, 4, FLEN)]
     for a, s, vals in [(0x1940d6, 1, [0, 0x40, 0x40, 0x41]), (0x1940d9, 1, [0, 0, 0x10]),
                        (0x1940da, 1, [0, 0, 0x20, 0x40]), (0x1940db, 1, [0, 0, 4, 0x10, 0x20]),
-                       (0x1940d8, 1, [0, 0, 0, 0x40]), (0x196274, 1, [0, 0, 0, 0, 2, 4, 8, 0x15]),
-                       (0x19626f, 1, [0, 4]), (0x196270, 1, [0, 0, 0, 1]), (0x196272, 1, [0, 0, 0, 1]),
+                       (0x1940d8, 1, [0, 0, 0, 0x40]), (0x196274, 1, [0, 0, 0, 0, 2, 4, 8, 0x15, 0x10, 0x10]),
+                       (0x19626f, 1, [0, 4, 0x10]), (0x196270, 1, [0, 0, 0, 1]), (0x196272, 1, [0, 0, 0, 1]),
                        (0x1789f8, 2, [0xffff, 0xffff, 0]), (0x195b40, 4, [0, 0, 0, 1]),
                        (0x19626a, 1, [0, 1]), (0x1959ac, 4, [0, 1, 8, 0x10, r.getrandbits(32)]),
                        (pb + 0x40, 2, [0, 0, 0x200, 0x400, 1, 0x600]), (0x19627d, 1, [0, 0, 1]),
@@ -193,9 +222,19 @@ def frame_writes(player, weapon):
                        (0x195d8c, 4, [0, FLEN - 1, FLEN, FLEN + 1]), (0x18dc18, 4, [0, FLEN, FLEN + 1]),
                        (0x19628e, 1, [0, 1]), (0x19628c, 1, [5, 6]), (pb + 0x8b, 1, [0, 0x10, 0x40, 0x50]), (0x187ca8, 1, [1, 1, 1, 0]),
                        (0x195d7c, 4, [0, 0, 0, 1, FLEN, FLEN + 1, 500, 0xFFFFFFFF]), (0x18dc00, 4, [0, 0, 4, 9]),
-                       (0x178a14, 4, [0xFFFFFFFF] * 6 + [0, 1, 3]), (0x19627f, 1, [0, 1, 2, 3])]:
+                       (0x178a14, 4, [0xFFFFFFFF] * 6 + [0, 1, 3]), (0x19627f, 1, [0, 1, 2, 3]),
+                       # the rest screen (7193D): its state, the hours, the
+                       # clicks on its buttons, an hour's ticks
+                       (0x190d1a, 1, [0, 1, 2, 3]), (0x1a4a2c, 1, [0, 0, 1]), (0x190dd0, 2, [1, 2, 5]),
+                       (0x195b8c, 4, [2, 3, 100]), (0x1a4a20, 4, [9, 9, 0x20]),
+                       (0x190cbc, 4, [0, e.u32(0x46c)]), (0x195998, 4, [0, 0x10000000])]:
         if r.random() < 0.35:
             w.append((a, s, r.choice(vals)))
+    if r.random() < 0.12:
+        # a click on the rest screen's buttons (choose, until healed,
+        # loiter; stop)
+        w += [(0x196274, 1, 0x10), (0x12ac00, 1, 1), (0x12ac04, 2, r.choice([0x60, 0x90, 0xc0, 0x90, 10])),
+              (0x12ac06, 2, r.choice([0x40, 0x50, 0x50, 0x10]))]
     return w
 
 
