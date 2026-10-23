@@ -243,16 +243,18 @@ class Dos:
             e.set_reg('edx', f.pos >> 16)
             self._ret(True, f.pos & 0xFFFF)
         elif ah == 0x41:
-            k = self.key(self.cstr(edx))
-            on_host = self.resolve(k) is not None and k not in self.deleted
+            path = self.cstr(edx)
+            k = self.key(path)
+            on_host = self.resolve(path) is not None and k not in self.deleted
             ok = self.files.pop(k, None) is not None or on_host
             if on_host:
                 self.deleted.add(k)
             self._ret(ok, None if ok else 2)
         elif ah == 0x43:            # attributes
-            k = self.key(self.cstr(edx))
-            ok = k in self.files or (self.resolve(k) is not None and k not in self.deleted)
-            if ok and os.path.isdir(self.resolve(k) or ''):
+            path = self.cstr(edx)
+            k = self.key(path)
+            ok = k in self.files or (self.resolve(path) is not None and k not in self.deleted)
+            if ok and os.path.isdir(self.resolve(path) or ''):
                 e.set_reg('ecx', 0x10)
             elif ok:
                 e.set_reg('ecx', 0x20)

@@ -1,0 +1,213 @@
+//! Casting from the spellbook (pickbook.c 4193C, 42380, runspell.c 5AE5F)
+//! against the original (harness/gen_spellbook.py).
+use daggerfall::machine::Machine;
+use daggerfall::object::{create_child, init};
+use daggerfall::random::SEED;
+use daggerfall::spellbook::*;
+mod common;
+use common::{fill, fnv, hex};
+
+const DG: (u32, usize) = (0x17_0000, 0x1B_4000 - 0x17_0000);
+const SCREEN: (u32, usize) = (0x3B_0000, 0xFA00);
+const SAVED: (u32, usize) = (0x3C_0000, 0xFA00);
+const ITEMS: (u32, usize) = (0x3A_0000, 0x400);
+const PIC: u32 = 0x3A_8000;
+
+struct Rec {
+    calls: Vec<String>,
+    open: u32,
+    choice: u32,
+}
+
+impl Rec {
+    fn log(&mut self, s: String) {
+        self.calls.push(s);
+    }
+}
+
+impl BookHooks for Rec {
+    fn open(&mut self, _: &mut Machine, forced: u32) -> u32 {
+        self.log(format!("O {forced:x} {:x}", self.open));
+        self.open
+    }
+    fn picture(&mut self, _: &mut Machine, _: u32) {
+        self.log("G".into());
+    }
+    fn text(&mut self, _: &mut Machine, text: u32, x: u32, y: u32, a: u32, _: u32) {
+        self.log(format!("T {text:x} {x:x} {y:x} {a:x}"));
+    }
+    fn font(&mut self, _: &mut Machine, n: u32) {
+        self.log(format!("F {n:x}"));
+    }
+    fn poll(&mut self, _: &mut Machine, list: u32) -> u32 {
+        self.log(format!("Q {list:x} {:x}", self.choice));
+        self.choice
+    }
+    fn show(&mut self, _: &mut Machine, record: u32) {
+        self.log(format!("S {record:x}"));
+    }
+    fn close(&mut self, _: &mut Machine) {
+        self.log("C".into());
+    }
+    fn sound(&mut self, _: &mut Machine, sound: u32, source: u32, volume: u32) {
+        self.log(format!("D {sound:x} {source:x} {volume:x}"));
+    }
+    fn button(&mut self, _: &mut Machine, handler: u32) {
+        // 41D27 is the close routine (stubbed as such in the generator)
+        self.log(if handler == 0x4_1D27 { "C".into() } else { format!("B {handler:x}") });
+    }
+    fn say(&mut self, _: &mut Machine, text: u32) {
+        self.log(format!("Y {text:x}"));
+    }
+    fn shapechange(&mut self, _: &mut Machine) {
+        self.log("W".into());
+    }
+    fn broadcast(&mut self, _: &mut Machine, kind: u32, obj: u32) {
+        self.log(format!("V {kind:x} {obj:x}"));
+    }
+    fn cast(&mut self, _: &mut Machine, spell: u32, target: u32, forced: u32) {
+        self.log(format!("K {spell:x} {target:x} {forced:x}"));
+    }
+}
+
+fn put(m: &mut Machine, a: u32, b: &[u8]) {
+    for (i, &x) in b.iter().enumerate() {
+        m.w8(a + i as u32, x);
+    }
+}
+
+fn digest(m: &Machine, a: u32, n: usize) -> String {
+    format!("{:08x}", fnv(&m.mem[a as usize..a as usize + n]))
+}
+
+fn nums(s: &str) -> Vec<u32> {
+    s.split(' ').map(hex).collect()
+}
+
+/// gen_spellbook.build.
+fn build(m: &mut Machine, seed: u32, ui: &[u32], st: &[u32], slots: &str, enchant: &str, spells: &str) {
+    let world = m.r32(0x19_5AC4);
+    let player = create_child(m, world, 0, 0x200).unwrap();
+    let block = player + 0x47;
+    put(m, block, &fill(seed as u64, 0x200));
+    m.w8(block + 0x8A, (m.r8(block + 0x8A) & 0xFE) | st[1] as u8);
+    m.w16(block + 0x8D, st[2] as u16);
+    m.w16(block + 0x8F, st[3] as u16);
+    m.w16(block + 0x22, st[8] as u16);
+    for (i, c) in slots.bytes().enumerate() {
+        m.w32(block + 0x16F + 4 * i as u32, (c - b'0') as u32);
+    }
+    for j in 0..10 {
+        m.w32(block + 0x173 + 0x43 + 4 * j, 0xFFFF_FFFF);
+    }
+    if enchant != "-" {
+        for (j, ks) in enchant.split(' ').enumerate() {
+            let (k, s) = ks.split_once(',').unwrap();
+            m.w16(block + 0x173 + 0x43 + 4 * j as u32, hex(k) as u16);
+            m.w16(block + 0x173 + 0x45 + 4 * j as u32, hex(s) as u16);
+        }
+    }
+    m.w32(0x19_5AA0, player);
+    m.w32(0x19_5BE0, block);
+    m.w32(0x19_5AA4, player);
+    m.w8(0x19_40D4, st[0] as u8);
+    m.w32(FREE_POINTS, st[4]);
+    m.w32(0x19_5BF4, st[5]);
+    m.w32(0x19_5B14, st[6]);
+    m.w8(0x19_629A, st[7] as u8);
+    for (i, sp) in spells.split(" ; ").enumerate() {
+        let f: Vec<&str> = sp.split(' ').collect();
+        let o = create_child(m, player, 0, 0x59).unwrap();
+        m.w8(o, 9);
+        let mut rec = fill(hex(f[3]) as u64, 0x59);
+        let ty: Vec<u8> = (0..3).map(|k| u8::from_str_radix(&f[4][2 * k..2 * k + 2], 16).unwrap()).collect();
+        for k in 0..3 {
+            rec[2 * k] = ty[k];
+            rec[2 * k + 1] = 0xFF;
+        }
+        rec[7] = hex(f[1]) as u8;
+        rec[0x2F..0x37].copy_from_slice(format!("Spell{i:02}\0").as_bytes());
+        rec[0x37] = hex(f[2]) as u8;
+        rec[0x49] = hex(f[0]) as u8;
+        put(m, o + 0x47, &rec);
+        m.w32(LISTED + 4 * i as u32, o);
+    }
+    m.w16(CURRENT, ui[2] as u16);
+    m.w8(0x19_6270, ui[3] as u8);
+    m.w8(0x14_2309, ui[4] as u8);
+    m.w8(0x12_AC00, ui[5] as u8);
+    m.w8(0x19_6279, ui[6] as u8);
+    m.w16(0x12_AC04, ui[7] as u16);
+    m.w16(0x12_AC06, ui[8] as u16);
+    m.w32(0x14_3550, SCREEN.0);
+    m.w32(0x19_96F8, SAVED.0);
+    put(m, SAVED.0, &fill((seed ^ 0x5A5A) as u64, SAVED.1));
+    put(m, SCREEN.0, &vec![0; SCREEN.1]);
+    m.w32(LIST_ITEMS, ITEMS.0);
+    put(m, ITEMS.0, &[0; ITEMS.1]);
+    m.w32(0x19_5BE8, PIC);
+}
+
+#[test]
+fn matches_original() {
+    let Some(img) = common::image() else { return };
+    let mut base = daggerfall::boot::boot(&img, &["Z.CFG"], &["PATH=C:\\"]).unwrap().m;
+    init(&mut base).unwrap();
+    let mut m = Machine::new(&img);
+    let (mut cases, mut cast, mut held, mut refused) = (0, 0, 0, 0);
+    for line in common::vectors("spellbook.txt").lines() {
+        let p: Vec<&str> = line.split(" | ").collect();
+        m.mem.copy_from_slice(&base.mem);
+        m.dpmi_top = base.dpmi_top;
+        m.dos = base.dos.clone();
+        m.exit_code = None;
+        let head: Vec<&str> = p[0].split(' ').collect();
+        let (case, op, seed) = (head[0], head[1], hex(head[2]));
+        m.w32(SEED, seed);
+        let ui = nums(p[1]);
+        build(&mut m, seed, &ui, &nums(p[2]), p[3], p[4], p[5]);
+        let mut h = Rec { calls: Vec::new(), open: ui[0], choice: ui[1] };
+        let res = match op {
+            "frame" => frame(&mut m, &mut h).map(|_| None),
+            "percent" => cost_percent(&m).map(Some),
+            _ => {
+                let spell = m.r32(LISTED + 4 * ui[2]);
+                Some(Some(ready(&mut m, &mut h, spell)))
+            }
+        };
+        let (out, eax) = p[6].split_once(' ').unwrap();
+        if out == "ok" {
+            let r = res.unwrap_or_else(|| panic!("case {case} {op}: None"));
+            if let Some(x) = r {
+                assert_eq!(format!("{x:x}"), eax, "return, case {case} {op}");
+            }
+        } else {
+            assert_eq!(res, None, "case {case} {op}");
+        }
+        let got = if h.calls.is_empty() { "-".to_string() } else { h.calls.join(" ; ") };
+        assert_eq!(got, p[7], "calls, case {case} {op}");
+        let ds = format!(
+            "{} {} {:x} {} {}",
+            digest(&m, DG.0, DG.1),
+            digest(&m, 0x100_0000, (m.dpmi_top - 0x100_0000) as usize),
+            m.dpmi_top,
+            digest(&m, SCREEN.0, SCREEN.1),
+            digest(&m, ITEMS.0, ITEMS.1)
+        );
+        assert_eq!(ds, p[8], "state, case {case} {op}");
+        if op == "frame" {
+            if p[7].contains("V 49") {
+                cast += 1;
+            }
+            if p[7].contains("Y 170e17") || p[7].contains("Y 18") && !p[7].contains("V 49") {
+                refused += 1;
+            }
+        }
+        if m.r32(HELD_TOUCH) != 0 || m.r32(HELD_AIMED) != 0 {
+            held += 1;
+        }
+        cases += 1;
+    }
+    assert_eq!(cases, 1500);
+    assert!(cast > 75 && held > 75 && refused > 35, "{cast} cast, {held} held, {refused} refused");
+}
