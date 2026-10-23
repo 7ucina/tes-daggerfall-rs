@@ -311,3 +311,85 @@ impl PoolWorld {
         format!("{:08x} {:08x} {:x}", fnv(&dg), fnv(&m.mem[0x100_0000..m.dpmi_top as usize]), m.dpmi_top)
     }
 }
+
+/// The answers harness/missilestubs.py gives a missile's callees (lists
+/// "sight", "way", "col" and "met" in the line's answers).
+#[derive(Default)]
+pub struct MissileAnswers {
+    pub sight: Vec<u32>,
+    pub way: Vec<u32>,
+    pub col: Vec<u32>,
+    pub met: u32,
+    /// What 135DE4 answers.
+    pub picture: u32,
+}
+
+#[allow(dead_code)]
+impl MissileAnswers {
+    pub fn new(ans: &std::collections::HashMap<&str, &str>, picture: u32) -> MissileAnswers {
+        let list = |k: &str| ans.get(k).map_or(vec![], |s| s.split(',').filter(|x| !x.is_empty()).map(hex).collect());
+        MissileAnswers { sight: list("sight"), way: list("way"), col: list("col"), met: ans.get("met").map_or(0, |s| hex(s)), picture }
+    }
+
+    fn pop(v: &mut Vec<u32>) -> u32 {
+        if v.is_empty() { 0 } else { v.remove(0) }
+    }
+
+    /// missilestubs.py's stub for `addr` (logging into `calls`), or None
+    /// for a callee it only records.
+    pub fn call(&mut self, m: &mut daggerfall::machine::Machine, addr: u32, args: &[u32], calls: &mut Vec<String>) -> Option<u32> {
+        let hx = |v: &[u32]| v.iter().map(|x| format!("{x:x}")).collect::<Vec<_>>().join(" ");
+        Some(match addr {
+            0x2_3C72 => {
+                let v = Self::pop(&mut self.sight);
+                calls.push(format!("23c72 {} {v:x}", hx(args)));
+                v
+            }
+            0x2_3EC2 => {
+                let v = Self::pop(&mut self.way);
+                calls.push(format!("23ec2 {} {v:x}", hx(args)));
+                if v != 0 {
+                    m.w32(0x19_5C48, self.met);
+                }
+                v
+            }
+            0x2_19B8 => {
+                let v = Self::pop(&mut self.col);
+                calls.push(format!("219b8 {} {v:x}", hx(args)));
+                for i in 0..3 {
+                    m.w32(args[0] + 7 + 4 * i as u32, args[1 + i]);
+                }
+                if v & 0xA != 0 {
+                    m.w32(0x19_5C48, self.met);
+                }
+                v
+            }
+            0x13_5DE4 => {
+                calls.push(format!("135de4 {}", hx(args)));
+                self.picture
+            }
+            0xC_2000 => {
+                let (x, y, z, out) = (args[1], args[2], args[3], args[4]);
+                for (i, v) in [x ^ y, y ^ z, z ^ x].into_iter().enumerate() {
+                    m.w32(out + 4 * i as u32, v);
+                }
+                calls.push(format!("c2000 {}", hx(args)));
+                0
+            }
+            0xC_2043 => {
+                let (dir, len, out) = (args[0], args[1], args[2]);
+                calls.push(format!("step {dir:x} {len:x}"));
+                let d = [0, 4, 8].map(|k| m.r32(dir + k));
+                if (d[0] ^ len) & 7 == 0 {
+                    return Some(0);
+                }
+                for (i, v) in d.iter().enumerate() {
+                    let at = out + 4 * i as u32;
+                    m.w32(at, m.r32(at).wrapping_add(((*v as i32) >> 3) as u32).wrapping_add(len));
+                }
+                out
+            }
+            _ => return None,
+        })
+    }
+}

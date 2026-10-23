@@ -240,6 +240,12 @@ impl<H: FrameHooks> GuardHooks for ByCall<'_, H> {
     }
 }
 
+impl<H: FrameHooks> crate::missile::MissileHooks for ByCall<'_, H> {
+    fn call(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32 {
+        ByCall::call(self, m, addr, args)
+    }
+}
+
 impl<H: FrameHooks> crate::building::BuildingHooks for ByCall<'_, H> {
     fn call(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32 {
         ByCall::call(self, m, addr, args)
@@ -739,9 +745,11 @@ pub fn frame(m: &mut Machine, h: &mut impl FrameHooks) -> Option<()> {
         m.w32(0x19_5B20, 0x19_60D9);
         m.w32(0x19_5B34, 0x19_60D9);
     }
-    for a in [0x2_6476, 0x3_533F, 0x5_C8CA, 0x7_8235] {
+    for a in [0x2_6476, 0x3_533F] {
         h.call(m, a, &[]);
     }
+    crate::missile::picture_frame(m, &mut ByCall::new(h));
+    h.call(m, 0x7_8235, &[]);
     let mut b = ByCall::new(h);
     let r = guards::countdown(m, &mut b);
     done(b.failed, r)?;

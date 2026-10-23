@@ -67,12 +67,27 @@ pub trait MissileHooks {
     /// y, z, h1, h3, h5) moving with collisions (flags: 2 and 8 a hit;
     /// [195C48]), C2000(from, x, y, z, out) the direction, 2F72F(obj,
     /// force, heading, reach), 135DE4(file, frame) a picture's record,
-    /// 7E31C(obj), CDB7A(picture, frame, y), 5ABE6(spell, target, 0).
+    /// 7E31C(obj), CDB7A(picture, frame, y), 5ABE6(spell, target, 0);
+    /// C2043 for the default `step`.
     fn call(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32;
     /// C2043(dir, len, &p): the step `len` along the direction at `dir`
-    /// added to p (None: too long, nothing added).
-    fn step(&mut self, m: &mut Machine, dir: u32, len: u32) -> Option<[u32; 3]>;
+    /// added to p (None: too long, nothing added). By default `call`
+    /// (0xC2043, dir, len, at) adds it to zeros at [`STEP_AT`] and
+    /// answers nonzero.
+    fn step(&mut self, m: &mut Machine, dir: u32, len: u32) -> Option<[u32; 3]> {
+        for k in [0, 4, 8] {
+            m.w32(STEP_AT + k, 0);
+        }
+        if self.call(m, 0xC_2043, &[dir, len, STEP_AT]) == 0 {
+            return None;
+        }
+        Some([0, 4, 8].map(|k| m.r32(STEP_AT + k)))
+    }
 }
+
+/// Where `MissileHooks::step` has C2043 put its step (the port's stand-in
+/// for the caller's stack).
+pub const STEP_AT: u32 = SCRATCH_VA + 0x20;
 
 /// CE70D (XnGine): add to the point at `out` the step `len` along the
 /// headings: x and z by `h3` (the table products >> 28, 150200h's and

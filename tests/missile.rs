@@ -6,7 +6,7 @@ use daggerfall::machine::Machine;
 use daggerfall::missile::*;
 use daggerfall::random::SEED;
 mod common;
-use common::{PoolWorld, fill, fnv, hex};
+use common::{MissileAnswers, PoolWorld, fill, fnv, hex};
 
 const SCR: u32 = 0x3A_0000;
 const BOOK_AT: u32 = SCR + 0x1000;
@@ -14,81 +14,21 @@ const BOOK_AT: u32 = SCR + 0x1000;
 #[derive(Default)]
 struct Rec {
     calls: Vec<String>,
-    sight: Vec<u32>,
-    way: Vec<u32>,
-    col: Vec<u32>,
-    met: u32,
-}
-
-fn pop(v: &mut Vec<u32>) -> u32 {
-    if v.is_empty() { 0 } else { v.remove(0) }
-}
-
-impl Rec {
-    fn log(&mut self, tag: &str, v: &[u32]) {
-        let mut s = tag.to_string();
-        for x in v {
-            s += &format!(" {x:x}");
-        }
-        self.calls.push(s);
-    }
+    ans: MissileAnswers,
 }
 
 impl MissileHooks for Rec {
     fn call(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32 {
-        let mut a = args.to_vec();
-        let v = match addr {
-            0x2_3C72 => pop(&mut self.sight),
-            0x2_3EC2 => {
-                let v = pop(&mut self.way);
-                if v != 0 {
-                    m.w32(MET, self.met);
-                }
-                v
-            }
-            0x2_19B8 => {
-                let v = pop(&mut self.col);
-                for i in 0..3 {
-                    m.w32(args[0] + 7 + 4 * i as u32, args[1 + i]);
-                }
-                if v & 0xA != 0 {
-                    m.w32(MET, self.met);
-                }
-                v
-            }
-            0x13_5DE4 => {
-                self.log("135de4", args);
-                return SCR;
-            }
-            0xC_2000 => {
-                let (x, y, z, out) = (args[1], args[2], args[3], args[4]);
-                for (i, v) in [x ^ y, y ^ z, z ^ x].into_iter().enumerate() {
-                    m.w32(out + 4 * i as u32, v);
-                }
-                self.log("c2000", args);
-                return 0;
-            }
-            _ => {
-                self.log(&format!("{addr:x}"), args);
-                return 0;
-            }
-        };
-        a.push(v);
-        self.log(&format!("{addr:x}"), &a);
-        v
-    }
-    fn step(&mut self, m: &mut Machine, dir: u32, len: u32) -> Option<[u32; 3]> {
-        self.log("step", &[dir, len]);
-        let d = [0, 4, 8].map(|k| m.r32(dir + k));
-        if (d[0] ^ len) & 7 == 0 {
-            return None;
+        if let Some(v) = self.ans.call(m, addr, args, &mut self.calls) {
+            return v;
         }
-        Some(d.map(|v| ((v as i32) >> 3) as u32).map(|v| v.wrapping_add(len)))
+        let mut s = format!("{addr:x}");
+        for x in args {
+            s += &format!(" {x:x}");
+        }
+        self.calls.push(s);
+        0
     }
-}
-
-fn list(s: &str) -> Vec<u32> {
-    s.split(',').filter(|x| !x.is_empty()).map(hex).collect()
 }
 
 #[test]
@@ -134,13 +74,7 @@ fn matches_original() {
             let (a, s, v) = (hex(f[0]) as usize, f[1].parse::<usize>().unwrap(), hex(f[2]));
             m.mem[a..a + s].copy_from_slice(&v.to_le_bytes()[..s]);
         }
-        let mut h = Rec {
-            sight: list(ans["sight"]),
-            way: list(ans["way"]),
-            col: list(ans["col"]),
-            met: hex(ans["met"]),
-            ..Default::default()
-        };
+        let mut h = Rec { ans: MissileAnswers::new(&ans, SCR), ..Default::default() };
         let got: Option<u32> = match op {
             "launch" => launch(m, &mut h, args[0], args[1], args[2]).map(|_| 0),
             "letgo" => let_go(m, &mut h, args[0]).map(|_| 0),
