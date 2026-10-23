@@ -986,3 +986,38 @@ real launch would walk garbage), attack.rs's and damage.rs's 2F490 (a
 person's or creature's hurt: their generators would need the missile
 stubs), 7D819's flight branch (7D819 itself is unported), the rest of
 runspell.c (5B206, 5B24C, 5B6AE, 5CB47, 5CE17, 5D151).
+
+## 12. Round 7 status: area state and building objects
+
+Ported (src/keep.rs): support.c's kept state - 7FA4B on leaving and 7F8AE
+on coming back, with their visits 7FCBF, 7FD7E, 7FDEA, 7FEB9, 7FF73, 7FFE7
+and the deferred deletions 7D723; automap.c's automap object 27515, the
+marks 28F56 (visit 28ED1, 28E24, 28EAA), the dungeon's automap load 28C72
+and the buffer 27947; the sky 88A68; a house's front door 87281 with 871FA
+(door lock 7E3CD, closing time 4B4A2, welcome box 97C2E, shelf stock
+14853/1490D/6103A, lights 99D0D); the area grids 7E5C2/7E74E, 88213 and
+the shop keeper's way home 86A71. Coverage 1285 of 3056 functions.
+
+Wired: enter.rs (86D37 keeps the area, 86F50 restores it and runs the sky
+and the front door, 876AD the front door and the automap load), newgame.rs
+(the dungeon start's 28C72; gen_newgame's 86794 stub now leaves [1789FA]
+3 as the real load does, which had hidden 28C72's whole body), save.rs
+(load_game's 28F56).
+
+Mutations: keep.rs 110 of 113 caught on the final vectors. The three
+misses are equivalent: the haze clamp `> 32h` vs `>= 32h` (32h is stored
+back), and in 7E5C2 `x < lx` vs `x <= lx && x != 0` and lx starting at 100
+instead of 10000 (only dx = -lx for a negative least x is kept, and
+neither changes a negative least x). The wiring's aimed mutants: caught by
+saveload and newgame, except 28F56's flag in newgame, unobservable there -
+the marks come from the automap object's +847h, and a new game's automap
+object is always freshly made, all marks zero (saveload and keep catch it).
+
+Kept bugs: 28C72 clears 50000 bytes at [195C44], whose buffer is 2804h.
+
+Left (still hooks): maplogic 86794 (the dungeon load's state part, 733
+bytes), 86B0B (556) and 88732 (400) in enter.rs; objlib's objects by
+building kind 84A7C (994), 85407 (523), 86149 (459); building.rs's
+dungeon door still calls 86794/28C72/87281 by address (BuildingHooks is
+not EnterHooks, and gen_building's 86794 stub would need the dungeon flag
+like gen_newgame's); frame.rs and attack.rs stub 7FA4B/87281/28C72.
