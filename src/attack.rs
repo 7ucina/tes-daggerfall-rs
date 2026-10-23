@@ -291,11 +291,8 @@ impl<H: AttackHooks> crate::click::ClickHooks for Lock<'_, H> {
     fn cast(&mut self, _: &mut Machine, _: u32, _: u32, _: u32) {
         unreachable!()
     }
-    fn steal(&mut self, _: &mut Machine, _: u32) {
-        unreachable!()
-    }
-    fn switch(&mut self, _: &mut Machine, _: u32, _: u32) {
-        unreachable!()
+    fn attack_call(&mut self, _: &mut Machine, _: u32, _: &[u32]) -> u32 {
+        unreachable!("1345E reaches none of the attack's callees")
     }
     fn building(&mut self, _: &mut Machine, _: u32) -> u32 {
         unreachable!()

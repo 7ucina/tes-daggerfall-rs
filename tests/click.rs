@@ -30,6 +30,9 @@ struct Rec {
     quest: u32,
     closed: u32,
     yes: u32,
+    /// 41347's and 6328F's answers (the attack's stealing and doors)
+    seen: u32,
+    hears: u32,
 }
 
 impl Rec {
@@ -91,11 +94,26 @@ impl ClickHooks for Rec {
     fn cast(&mut self, _: &mut Machine, s: u32, t: u32, f: u32) {
         self.log("K", &[s, t, f]);
     }
-    fn steal(&mut self, _: &mut Machine, o: u32) {
-        self.log("A", &[o]);
-    }
-    fn switch(&mut self, _: &mut Machine, o: u32, s: u32) {
-        self.log("V", &[o, s]);
+    fn attack_call(&mut self, _: &mut Machine, addr: u32, args: &[u32]) -> u32 {
+        match addr {
+            0x4_1347 => {
+                let v = self.seen;
+                self.log("G", &[v]);
+                v
+            }
+            0x6_328F => {
+                let v = self.hears;
+                let mut a = args.to_vec();
+                a.push(v);
+                self.log("h", &a);
+                v
+            }
+            0x4_01F1 => {
+                self.log("a", args);
+                0
+            }
+            _ => panic!("attack_call {addr:x}"),
+        }
     }
     fn building(&mut self, _: &mut Machine, o: u32) -> u32 {
         let v = self.building;
@@ -171,7 +189,17 @@ fn matches_original() {
             }
         }
         let ans: Vec<u32> = p[2].split(' ').map(hex).collect();
-        let mut r = Rec { calls: Vec::new(), npc: ans[0], name: ans[1], building: ans[2], quest: ans[3], closed: ans[4], yes: ans[5] };
+        let mut r = Rec {
+            calls: Vec::new(),
+            npc: ans[0],
+            name: ans[1],
+            building: ans[2],
+            quest: ans[3],
+            closed: ans[4],
+            yes: ans[5],
+            seen: ans[7],
+            hears: ans[8],
+        };
         let stale = ans[6];
         m.w32(SEED, hex(h[2]));
         let a1 = hex(h[3]);
@@ -192,11 +220,19 @@ fn matches_original() {
                 None
             }
             "creature" => {
-                click_creature(m, &mut r, OBJ).unwrap();
+                if click_creature(m, &mut r, OBJ).is_none() {
+                    assert_eq!(p[3], "fault", "{line:.200}");
+                    cases += 1;
+                    continue;
+                }
                 None
             }
             "switch" => {
-                click_switch(m, &mut r, OBJ);
+                if click_switch(m, &mut r, OBJ).is_none() {
+                    assert_eq!(p[3], "fault", "{line:.200}");
+                    cases += 1;
+                    continue;
+                }
                 None
             }
             "door" => {
@@ -208,7 +244,11 @@ fn matches_original() {
                 None
             }
             "person" => {
-                click_person(m, &mut r, OBJ);
+                if click_person(m, &mut r, OBJ).is_none() {
+                    assert_eq!(p[3], "fault", "{line:.200}");
+                    cases += 1;
+                    continue;
+                }
                 None
             }
             "chest" => {
@@ -219,7 +259,7 @@ fn matches_original() {
                 enter_building(m, &mut r, a1, REC, a1 ^ 0x5555);
                 None
             }
-            "hasid" => Some(has_id(m, ans[7])),
+            "hasid" => Some(has_id(m, ans[9])),
             "feature" => Some(region_feature(m)),
             o => panic!("{o}"),
         };
