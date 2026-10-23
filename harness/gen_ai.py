@@ -105,7 +105,7 @@ AI = pow(A, -1, 1 << 32)
 def aim(k, val, first_ok=None):
     """A seed whose k-th rand() (1-based) gives `val`; with `first_ok`,
     one whose first rand() also passes it."""
-    for _ in range(64):
+    for _ in range(64 if first_ok is None else 1 << 17):
         s = (val << 16) | r.getrandbits(16) | (r.getrandbits(1) << 31)
         for _ in range(k):
             s = ((s - C) * AI) & 0xFFFFFFFF
@@ -164,6 +164,10 @@ def spell(w, s, player_ids):
     w += [(s, 1, 9), (rec + 7, 1, r.choice([0, 1, 2, 3, 4, 5])), (s + 0x4e, 1, r.choice([0, 1, 2, 3, 4])),
           (s + 0x90, 1, r.choice(player_ids + [0x10, 0x11, 0x12]))]
 
+
+HEAD = [0.2] * 9 + [0.69, 0.83, 0.64, 0.45, 0.1, 0.36, 0.75, 0.72, 0.9, 0.5]
+MODES = ['ranged', 'aimcast', 'strike', 'touch', 'ignore', 'held', 'nearp', 'generic']
+HEADN = 800
 
 for n in range(count):
     pw.restore()
@@ -233,7 +237,9 @@ for n in range(count):
     calls.clear()
     stales.clear()
     c0 = crs[0]
-    k = r.random()
+    # a fixed head of aimed cases, then the random tail
+    head = n < HEADN
+    k = HEAD[n % len(HEAD)] if head else r.random()
     if k < 0.16:
         op, addr, args = 'frame', 0x61e9b, []
     elif k < 0.34:
@@ -284,14 +290,20 @@ for n in range(count):
         op, addr, args = 'child', 0x8ea20, [c0, 9]
     # aimed cases: rolls, distances and turns at their boundaries
     x = []
-    if r.random() < 0.5 or op == 'noise':
+    if head or r.random() < 0.5 or op == 'noise':
         if op == 'noise':
+            if head:
+                hk = n // len(HEAD)
+                x += at_dist(cam, [0x7f, 0x80, 0x3ff, 0x400][hk % 4])
+                x += [(c0 + 0x47 + 0x1fa, 1, 0), (c0 + 0x47 + 0x43, 1, 0x12), (c0 + 0x87, 2, 0x180),
+                      (emu.RAND_SEED, 4, aim(2, [2, 32000, 32001, 1, 3][hk // 4 % 5], lambda v: v < 0xc4))]
+        if op == 'noise' and not head:
             x += at_dist(cam, r.choice([0x3ff, 0x400, 0x100, 0x7f, 0x80, 0x200]))
             x.append((c0 + 0x47 + 0x1fa, 1, r.choice([0x92, 0x93, 0, 0])))
             x.append((c0 + 0x47 + 0x43, 1, r.choice([0x2a, 0x2b, 0x12, 0x12])))
             x.append((c0 + 0x87, 2, r.choice([0x180, 0x100, 0])))
             x.append((emu.RAND_SEED, 4, aim(1, r.choice([0xc3, 0xc4, 0, 5])) if r.random() < 0.3 else
-                      aim(2, r.choice([0, 1, 2, 3, 31999, 32000, 32000, 32000]), lambda v: v < 0xc4)))
+                      aim(2, r.choice([0, 1, 2, 3, 31999, 32000, 32000, 32000, 32001, 32004]), lambda v: v < 0xc4)))
         elif op == 'hears':
             odds = e.u16(player + 0x47 + 0xfd) * args[2] // 1024 * 2
             x.append((emu.RAND_SEED, 4, aim(1, max(0, (odds - 1 + r.choice([0, 1, -1])) % 100))))
@@ -306,7 +318,24 @@ for n in range(count):
             half = (e.u16(c0 + 0x47 + 0x22) & 0x7fff) // 2
             x += [(args[1] + 0xd1, 1, e.u8(args[1] + 0xd1) | 4), (c0 + 0x47 + 0x8d, 2, 0x7000),
                   (c0 + 0x47 + 0x8a, 1, e.u8(c0 + 0x47 + 0x8a) & 0xfe)]
-            x.append((emu.RAND_SEED, 4, aim(2, max(0, half - r.choice([1, 2])))))
+            mine = own[c0]
+            if mine and r.random() < 0.5:
+                # the first spell is cast with exactly (or one off) the
+                # points it costs: 3A0C0 asked on a copy of the state
+                sp0 = mine[0]
+                e.write(sp0 + 0x90, bytes([0x30]))
+                saved = [(a3, e.read(a3, n3)) for a3, n3 in ((0x170000, 0x44000), (0x1000000, pw.d.arena - 0x1000000))]
+                cost = e.call(0x3a0c0, eax=sp0 + 0x47, edx=c0 + 0x47) & 0xFFFF
+                for a3, b3 in saved:
+                    e.write(a3, b3)
+                x += [(sp0 + 0x90, 1, 0x30), (c0 + 0x47 + 0x8d, 2, (cost + r.choice([0, 0, -1, 1])) & 0xFFFF)]
+                cnt = len(mine)
+                x.append((emu.RAND_SEED, 4, aim(2, max(0, half - r.choice([1, 2])), lambda v: v % cnt == 0)))
+            else:
+                x.append((emu.RAND_SEED, 4, aim(2, max(0, half - r.choice([1, 2])))))
+        elif op == 'square':
+            x.append((c0 + r.choice([7, 0xf]), 4, (e.u32(c0 + 7) & ~0x3f | r.choice([7, 8, 9, 0x1f, 0x20, 0x38, 0x39]))
+                      & 0xFFFFFFFF))
         elif op == 'octant':
             f = args[1]
             dx = r.choice([0, 5, -5])
@@ -320,6 +349,21 @@ for n in range(count):
             if op == 'step':
                 x += [(args[1] + 0xb, 4, (y + 0x2d + r.choice([10, 11, -10, -11, 0])) & 0xFFFFFFFF),
                       (0x12de00, 4, (y - 0x28 + r.choice([0, 1, -1, 0x10])) & 0xFFFFFFFF)]
+        elif op == 'chase' and r.random() < 0.5:
+            b0, f = c0 + 0x47, args[2]
+            fx_, fz_ = e.u32(f + 7), e.u32(f + 0xf)
+            ox_, oz_ = e.u32(c0 + 7), e.u32(c0 + 0xf)
+
+            def sgn(v):
+                return v - (1 << 32) if v & 0x80000000 else v
+            below = 2 if sgn(fz_) < sgn(oz_) else 0
+            v = (abs(sgn((fz_ - oz_) & 0xFFFFFFFF)) < abs(sgn((fx_ - ox_) & 0xFFFFFFFF))) + below
+            octn = 7 - v if sgn(fx_) < sgn(ox_) else v
+            dr = r.choice([4, 8, 2])
+            way = (e.u32(0x186a14 + 4 * octn) + {2: 0, 4: 0x400, 8: 0x600}[dr]) & 0x7ff
+            x += [(b0 + 0x40, 2, r.choice([0, 0x80])), (b0 + 0x21d, 1, 1 | dr), (b0 + 0x21e, 1, dr),
+                  (b0 + 0x21f, 1, r.choice([0, 3])), (c0 + 3, 2, way)]
+            args[4] = 0x200
         elif op == 'chase':
             b0 = c0 + 0x47
             x += [(b0 + 0x40, 2, 0x180), (b0 + 0x21d, 1, 0), (b0 + 0x220, 1, r.choice([5, 6, 7])),
@@ -343,6 +387,7 @@ for n in range(count):
                       (c + 0xf, 4, e.u32(ob + 0xf))]
             q['sight'] = [r.choice([0, 0, 1]) for _ in range(12)]
         elif op == 'frame':
+            x.append((0x46c, 4, 200 * r.randrange(1000) + r.choice([3, 4, 5])))
             if r.random() < 0.3:
                 x += [(0x195b14, 4, 1), (0x190504, 4, c0), (c0 + 0x87, 2, r.choice([2, 4, 6, 0]))]
             else:
@@ -354,6 +399,7 @@ for n in range(count):
             x += [(c0 + 0x47 + 0x43, 1, kd), (c0 + 0x2d5, 1, r.choice([0xff, 0xff, 8, 0x20, 0x39]))]
             if kd == 0x1d:
                 x.append((c0 + 0x47 + 0x40, 2, r.choice([0x4000, 0])))
+                args[2] = r.choice([8, 0x20, 0, 0x30])
         elif op == 'face':
             args[1] = (e.u16(c0 + 3) + r.choice([0x3f, 0x40, 0x41, -0x3f, -0x40])) & 0x7ff
         elif op == 'decide':
@@ -372,13 +418,28 @@ for n in range(count):
                   (b + 0x1f8, 1, r.choice([0, 0x18])), (c + 0x2d5, 1, r.choice([0x18, 0xff, 0xff])),
                   (c + 0x2d8, 1, r.choice([0x18, 0])), (b + 0x82, 1, r.choice([0, 2, 5])),
                   (player + 0x47 + 0x81, 1, r.choice([10, 30, 1]))]
-            mode = r.choice(['ranged', 'aimcast', 'strike', 'touch', 'generic', 'generic'])
-            if mode != 'generic':
+            mode = MODES[(n // len(HEAD)) % len(MODES)] if head else r.choice(MODES + ['generic'])
+            if mode in ('held', 'nearp'):
+                args[2] = foe = player if mode == 'nearp' else crs[(i + 1) % 4]
+                dd = r.choice([0x5a, 0x5b, 0x5c, 0x168, 0x169, 0x16c]) if mode == 'nearp' else 0x20
+                x += [(b + 0x1fd, 4, 5), (b + 0x43, 1, 0x12),
+                      (b + 0x40, 2, 0x8180 if mode == 'held' else r.choice([0x180, 0x100])),
+                      (foe + 7, 4, (e.u32(c + 7) + dd) & 0xFFFFFFFF), (foe + 0xb, 4, e.u32(c + 0xb)),
+                      (foe + 0xf, 4, e.u32(c + 0xf))]
+                to = (e.u32(c + 7) ^ e.u32(c + 0xf) ^ ((e.u32(c + 7) + dd) & 0xFFFFFFFF) ^ e.u32(c + 0xf)) & 0x7ff
+                x.append((c + 3, 2, (to + r.choice([0x7f, 0x80, -0x7f, -0x80, 0])) & 0x7ff))
+                mode = 'held'
+            if mode == 'ignore':
+                args[2] = foe = player
+                to = (e.u32(c + 7) ^ e.u32(c + 0xf) ^ e.u32(player + 7) ^ e.u32(player + 0xf)) & 0x7ff
+                x += [(b + 0x1fd, 4, 0), (c + 3, 2, (to + r.choice([0x200, 0x201, -0x200, -0x201])) & 0x7ff)]
+            if mode not in ('generic', 'ignore', 'held'):
                 args[2] = foe = crs[(i + 1) % 4]
                 spd = r.choice([8, 40, 200])
-                dd = {'ranged': 0x200, 'aimcast': r.choice([0x100, 0x101, 0x200]), 'strike': 0x20,
+                dd = {'ranged': r.choice([0x200, 0xf0, 0xf1]), 'aimcast': r.choice([0x100, 0x101, 0x200, 0x800, 0x7ff, 0xf0, 0xf1]), 'strike': r.choice([0x20, 0x3c, 0x3d, 0x3e]),
                       'touch': 0x20}[mode]
-                x += [(b + 0x43, 1, r.choice(RANGED) if mode == 'ranged' else 0x12), (b + 0x40, 2, 0x180),
+                fl = r.choice([0x180, 0x4180, 0x2180]) if mode == 'strike' else 0x180
+                x += [(b + 0x43, 1, r.choice(RANGED) if mode == 'ranged' else 0x12), (b + 0x40, 2, fl),
                       (b + 0x2c, 2, spd), (foe + 7, 4, (e.u32(c + 7) + dd) & 0xFFFFFFFF),
                       (foe + 0xb, 4, e.u32(c + 0xb)), (foe + 0xf, 4, e.u32(c + 0xf)), (c + 0x2d5, 1, 0xff)]
                 to = (e.u32(c + 7) ^ e.u32(c + 0xf) ^ ((e.u32(c + 7) + dd) & 0xFFFFFFFF) ^ e.u32(c + 0xf)) & 0x7ff
@@ -402,7 +463,7 @@ for n in range(count):
                     x += [(b + 0x8d, 2, r.choice([1, 50])), (b + 0x74, 4, r.choice([0, 500, 5000]))]
                     x.append((emu.RAND_SEED, 4, aim(1, 0x7000)))
             sp = e.u16(c + 0x47 + 0x2c) or 1
-            if mode == 'generic':
+            if mode in ('generic', 'ignore'):
                 vals = [999, 1000, 0, 0x28, 1, 39, 40, 41, ((sp >> 3) + 5) % sp, ((sp >> 3) + 6) % sp]
                 x.append((emu.RAND_SEED, 4, aim(r.choice([2, 2, 3]), r.choice(vals), lambda v: v >= 0xc4)))
             if mode == 'generic' and r.random() < 0.6:
