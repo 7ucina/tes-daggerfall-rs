@@ -85,10 +85,10 @@ pub fn draw(m: &mut Machine, h: &mut impl PickHooks, list: u32) {
     h.blit(m, x, y, ww, hh, pic);
 }
 
-/// 8CC33: the rows shown (the list's height over the font's, [12DA44]
-/// + 1; a font of height -1 divides by zero: 0) and the scroll thumb:
-/// the whole bar less one while the entries fit, else the bar less two
-/// times the rows over the entries.
+/// 8CC33: the rows shown (the list's height over the font's, one more
+/// than [12DA44]; a font of height -1 divides by zero: 0) and the scroll
+/// thumb: the whole bar less one while the entries fit, else the bar
+/// less two times the rows over the entries.
 pub fn scroll(m: &mut Machine, list: u32) {
     let rows = div0(m.r16(list + 0xB) as i16 as i32, (m.r16(FONT_HEIGHT) as i16 as i32).wrapping_add(1));
     m.w16(list + 0x2B, rows as u16);
