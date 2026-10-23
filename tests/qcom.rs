@@ -36,6 +36,9 @@ impl QcomHooks for Replay {
         self.at += 1;
         *ret
     }
+    fn terrain(&mut self, _: &mut Machine, x: u32, z: u32) -> u32 {
+        ((x >> 12) ^ (z >> 11)) % 9
+    }
 }
 
 fn unhex(s: &str) -> Vec<u8> {
@@ -62,6 +65,9 @@ fn matches_original() {
         let c = create_child(&mut m, world, 0, 0x10).unwrap();
         m.w32(0x19_59D8 + 4 * k, c);
     }
+    // gen_qcom.py writes the terrain's answer as code over 20057
+    let patch = unhex("525189d1c1e90bc1e80c31c831d2b909000000f7f189d0ff050000 7f00595ac3".replace(' ', "").as_str());
+    m.mem[0x2_0057..0x2_0057 + patch.len()].copy_from_slice(&patch);
     let image = m.mem[IMAGE.0..IMAGE.0 + IMAGE.1].to_vec();
     let top = m.dpmi_top;
     let arena = m.mem[ARENA..top as usize].to_vec();

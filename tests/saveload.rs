@@ -76,7 +76,6 @@ impl QcomHooks for Rec {
             0x6_98AF => "D",
             0x6_9D36 => "F",
             0xC_010F => "X",
-            0x3_10E1 => "Q",
             0x5_0069 => {
                 self.push("E", &args[..1]);
                 return 0;

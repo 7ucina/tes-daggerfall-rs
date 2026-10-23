@@ -910,7 +910,37 @@ the quest events 31843/2C406/4CB5D, loading a dungeon
 the picture loads 6CB53 and the activate dispatcher's targets (click.rs's
 handlers, tested there; 75E7B, 7606C, 76503 unported).
 
-## 9. Round 5 status: taverns, people, trade text
+## 9. Round 6 status: quest leftovers
+
+Ported: qcom's clocks - 2C5ED (start: targets made objects by 2C96B,
+length rolled, taken, or the travel time 2FF2C through travel.rs 9CEC4;
+check: run out), 2C9C2 (run out: flag, restart, task) and 2C589 (start a
+new quest's clocks); qmisc.c whole as src/qmisc.rs - 310E1 (a quest
+object's world twin), 3053E (the hand-over when a quest ends), 30A6E (the
+item icons), 31658 (the pickpocket's give), 319B6 (the move to a quest
+place); quests.c 4CDE3 (the quest's reputation event) and the offer
+4C075. Wired into qcom's handlers (types 4, 1Ah, 37h/3Fh, 4Ch, 53h, the
+clock types), the quest loader (2C589, 4C075) and the relink (4C588's
+310E1); every generator that stubbed them runs them for real.
+
+Not done:
+- qinit on the real area code (87F76/1E3D3/86397): gen_qinit's place
+  matching rests on its scripted locations (LOCS, fill_area), and the
+  test's 57 hang cases are places that fit no scripted location. Real
+  MAPS.BSA areas need gen_area's session (MAPS.BSA open, the region
+  tables by 1DD39) in gen_qinit and aimed region/location picks so the
+  places still match - a round of its own.
+- 4CFA7 (an armour/condition figure over the 27 equipment slots): its
+  only caller is the outfitting 4D195, unported, so it would not be
+  reached.
+- 2B5EF (from main 10010): the quest debugger's overlay - keys, drawing
+  the quest's tasks, clocks and timers on screen; presentation.
+- Still by address in qmisc: the guild notes 70624 (705D9/705FD, the
+  Mages Guild tutorial quests), the area view 1EE84/1F0C5, the region
+  load 1DD39, entering 876AD and 86794 (gen_qcom has no MAPS.BSA), the
+  outdoors test 8661C, the message box 7CBA1.
+
+## 10. Round 5 status: taverns, people, trade text
 
 Ported (src/tavern.rs): the tavern screen - opening 1EE84 (building kind
 0Fh in 751DB is the tavern, not a palace; building.rs now opens it),
@@ -933,4 +963,5 @@ stashed across areas), people.c's 41455, trade.c's haggling screen 684E9
 (the only setter of screen mode 0Dh, so 685EC's body never runs).
 Still by address: 9A0A0's other callers (42C94.., 46279, 6641F, 7748E..)
 could now use objcode::nth.
-
+qmisc's 1EE84/1F0C5 (called "the area view" in section 9) are the
+tavern screen's open and close, now ported here: wireable.

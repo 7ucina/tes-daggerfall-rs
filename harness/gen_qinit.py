@@ -19,10 +19,11 @@ class word is logged on entry. Everything else runs for real.
 Then the quest file loader 4BDB7 on every 12th real quest in ARENA2 by
 name (every 3rd of them through 4C242, the start of a picked file), and on
 a few names it refuses (empty, N0C00Y01.QBN, a missing file, a quest
-already running). Its other callees are stubbed: 2C589 (K), the offer
-4C075 (Y, answered from the seed), the quest message 4A748 (L; 1D766
+already running). The clocks 2C589 and the offer 4C075 run for real
+(their screens and the terrain stubbed, below). Its other callees are
+stubbed: the quest message 4A748 (L; 1D766
 runs for real, appending to RUMOR.DAT), message 3F09F (S),
-310E1 (J), the map marker 45E45 (V); the error box 50069 ends the game
+the map marker 45E45 (V); the error box 50069 ends the game
 (the case is 'exit'). The line holds only the name; the result is the
 block, digested over the file's length.
 
@@ -76,6 +77,10 @@ e.write(NAME, b'MONSTER.BSA\0')
 bsa = e.call(0x12e04, eax=NAME, edx=0, ebx=0)
 e.w32(0x195AC8, bsa)
 e.w32(0x195C44, MSG)
+# (the terrain's code, below, goes in before the snapshot)
+TERMS = 0x7f0000
+e.write(0x20057, bytes.fromhex('5251' '89d1' 'c1e90b' 'c1e80c' '31c8' '31d2' 'b909000000' 'f7f1' '89d0'
+                               'ff05') + TERMS.to_bytes(4, 'little') + bytes.fromhex('595ac3'))
 snap = dos.Snapshot(e, d)
 
 
@@ -145,8 +150,38 @@ draws = [0]
 e.stub(0x87f76, area_load)
 e.stub(0x1e3d3, area_index)
 e.stub(0x87e68, count_draw)
-e.record(0x2c589, 'K', calls, regs=())
-e.record(0x4c075, 'Y', calls, regs=('eax',), ret=lambda: answer[0])
+# the clocks 2C589 starts and the offer 4C075 run for real: a clock's
+# travel time asks the terrain at every step (20057 answers
+# ((x >> 12) ^ (z >> 11)) % 9 as code, gen_travel.py's, counting its calls
+# at TERMS); the offer's screens are stubbed: the picture screen 51DCF
+# (Y: EAX picture, EBX text, ECX 1 asks - answered from the seed - or 0
+# shows), the VGA clear (Z, the memset at 4C159 only), 4FF2E (Q); the
+# box 7DE23 (U: sets mode 8 and the answer [196271]) and its wait 7CD98,
+# 3F358, 81425 (C, D, I) and CDD81 (N: mode 0 again), the message 3EDF4
+# (M3; the offer's call only); the terrain's code went in above
+e.record(0x2001f, 'H2', calls, regs=())   # the terrain under the player
+e.record(0x51dcf, 'Y', calls, regs=('eax', 'ebx', 'ecx'), ret=lambda: answer[0])
+e.record(0xa0040, 'Z', calls, regs=('eax', 'edx', 'ebx'), pop=8, unless=lambda ret: ret != 0x4c15e)
+e.record(0x4ff2e, 'Q', calls, regs=())
+
+
+def ask_box(m):
+    calls.append('U %x' % m.reg('eax'))
+    m.w8(0x196274, 8)
+    m.w8(0x196271, 1 if answer[0] else 2)
+
+
+def box_wait(m):
+    calls.append('N %x' % m.reg('eax'))
+    m.w8(0x196274, 0)
+
+
+e.stub(0x7de23, ask_box)
+e.record(0x7cd98, 'C', calls, regs=())
+e.record(0x3f358, 'D', calls, regs=())
+e.record(0x81425, 'I', calls, regs=())
+e.stub(0xcdd81, box_wait)
+e.record(0x3edf4, 'M3', calls, regs=('eax', 'edx', 'ebx'), unless=lambda ret: ret != 0x4c226)
 
 
 def quest_message(m):
@@ -158,7 +193,6 @@ def quest_message(m):
 
 e.stub(0x4a748, quest_message)
 e.record(0x3f09f, 'S', calls, regs=('eax', 'edx'))
-e.record(0x310e1, 'J', calls, regs=('eax', 'edx'))
 e.record(0x45e45, 'V', calls, regs=('eax',), ret=lambda: 0)
 answer = [1]
 e.record(0x86397, 'F', calls, regs=('eax',))

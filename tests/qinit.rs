@@ -42,8 +42,23 @@ impl QcomHooks for Rec {
     fn call(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32 {
         let a: Vec<String> = args.iter().map(|v| format!("{v:x}")).collect();
         let (tag, ret) = match addr {
-            0x2_C589 => ("K", None),
-            0x4_C075 => ("Y", Some(self.answer)),
+            0x2_001F => ("H2", None),
+            0x5_1DCF => ("Y", Some(self.answer)),
+            0xA_0040 => ("Z", None),
+            0x4_FF2E => ("Q", None),
+            0x7_DE23 => {
+                m.w8(0x19_6274, 8);
+                m.w8(0x19_6271, if self.answer != 0 { 1 } else { 2 });
+                ("U", None)
+            }
+            0x7_CD98 => ("C", None),
+            0x3_F358 => ("D", None),
+            0x8_1425 => ("I", None),
+            0xC_DD81 => {
+                m.w8(0x19_6274, 0);
+                ("N", None)
+            }
+            0x3_EDF4 => ("M3", None),
             0x4_A748 => {
                 // the quest message (gen_qinit's stub writes the same text)
                 let t = format!("Q{:x} news\0", args[1] & 0xFFFF);
@@ -51,7 +66,6 @@ impl QcomHooks for Rec {
                 ("L", None)
             }
             0x3_F09F => ("S", None),
-            0x3_10E1 => ("J", None),
             0x4_5E45 => ("V", Some(0)),
             0x5_0069 => ("Err", None),
             _ => panic!("unexpected call {addr:x}"),
@@ -63,6 +77,10 @@ impl QcomHooks for Rec {
         }
         self.calls.push(parts.join(" "));
         ret.unwrap_or(0)
+    }
+    fn terrain(&mut self, _: &mut Machine, x: u32, z: u32) -> u32 {
+        // gen_qinit.py writes this answer as code over 20057
+        ((x >> 12) ^ (z >> 11)) % 9
     }
 }
 
