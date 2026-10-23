@@ -5,8 +5,11 @@ for real (tests/blow.rs), and so do damage 2E914 (and the death it can
 bring, 2ECBE), the strike enchantments 2E2CF and the kind-12h strike-back
 2FC03 - their callees stubbed as gen_death.py's (harness/dmgstubs.py,
 scripted answers in the line). Everything else reaching other systems is
-stubbed and recorded: splash, poison, wear, and the
-disease/effect calls of 2F02C. The skill tally 3D01C and the reveal 5B828 (effect::reveal) run for real. The objects' tree links are cleared and
+stubbed and recorded: splash, wear, and the disease/effect calls of
+2F02C. A coated weapon's poison 65A8C (disease.rs catch_special) and the
+coating's deletion 8DA4D run for real: the cases run on a pool-backed
+session (harness/poolworld.py, restored each case), the coating made by
+8DCE3 under the weapon. The skill tally 3D01C and the reveal 5B828 (effect::reveal) run for real. The objects' tree links are cleared and
 the slots a blow does not wield from hold the weapon or nothing, so a
 death walks only these objects.
 
@@ -19,6 +22,7 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import dmgstubs  # noqa: E402
+from poolworld import PoolWorld  # noqa: E402
 import emu  # noqa: E402
 from fill import Bufs, fnv  # noqa: E402
 
@@ -57,7 +61,8 @@ def tame_block(b, r, k, natural):
 
 
 def main():
-    e = emu.Emu(sys.argv[1])
+    pw = PoolWorld(sys.argv[1], sys.argv[2])
+    e = pw.e
     calls = []
     hq = []
     answers = {'guards': 0, 'infected': 0, 'faction': 0}
@@ -69,9 +74,6 @@ def main():
     # calls too, among them)
     dmgstubs.install(e, calls, answers)
     e.record(0x2f72f, 'K', calls, regs=('eax', 'edx', 'ebx', 'ecx'))
-    e.record(0x65a8c, 'P', calls, regs=('eax', 'edx'))
-    # the coating's deletion; the spell 5B828 ends (8A4E4 -> 8DA91) is deleted for real
-    e.record(0x8da4d, 'F', calls, regs=('eax',), unless=lambda ra: 0x8da91 <= ra < 0x8dadd)
     e.record(0x601ed, 'W', calls, regs=('eax', 'edx'))
     # 2F02C's callees
     e.record(0x65937, 'Z', calls, regs=('eax', 'edx'))
@@ -88,7 +90,7 @@ def main():
     e.stub(0xa1079, memchr)
     r = random.Random(4)
     start = int(os.environ.get("START", 0))
-    for n in range(int(sys.argv[2]) if len(sys.argv) > 2 else 8000):
+    for n in range(int(sys.argv[3]) if len(sys.argv) > 3 else 6000):
         b = Bufs(n * 6, SIZES)
         realistic = r.random() < 0.85
         armed = r.random() < 0.6
@@ -153,8 +155,9 @@ def main():
                 b.set(2, 0x47 + 0x43 + 4 * j, 2, t)
                 b.set(2, 0x47 + 0x45 + 4 * j, 2, a)
             b.set(2, 0x47 + 0x43 + 4 * len(pairs), 2, 0xffff)
-        b.set(2, 0x3f, 4, r.choice([0, 0, P]))
-        b.set(3, 0x47, 1, r.getrandbits(8))
+        b.set(2, 0x3f, 4, 0)
+        coated = r.choice([0, 0, 1])
+        coat_kind = r.getrandbits(8)
         b.set(5, 0xd, 1, r.choice([0, r.getrandbits(8)]))
         g = [player, player + 0x47, r.getrandbits(32), r.choice([0, 0, 0x15]),
              r.choice([0, r.randrange(-3, 6)]), r.choice([0, r.randrange(-10, 10)]),
@@ -167,10 +170,14 @@ def main():
         answers['guards'] = r.choice([0, 0, 1])
         answers['infected'] = r.choice([0, 1])
         ans = '%x.%x/' % (answers['guards'], answers['infected']) + \
-            ','.join('%x' % v for v in hq)
+            ','.join('%x' % v for v in hq) + '/%x.%x' % (coated, coat_kind)
         seed = r.getrandbits(32)
+        pw.restore()
         for a, buf in zip(ADDRS, b.b):
             e.write(a, buf)
+        if coated:  # the coating: a pool object under the weapon
+            coat = pw.child(W, 0x40)
+            e.w8(coat + 0x47, coat_kind)
         for (a, s), v in zip(GLOBALS, g):
             e.write(a, (v & ((1 << 8 * s) - 1)).to_bytes(s, 'little'))
         e.w32(0x195b14, 0)
@@ -185,7 +192,7 @@ def main():
         try:
             e.call(0x2d62f, eax=attacker, edx=target, ebx=slot, budget=BUDGET)
             out = ' '.join('%08x' % fnv(e.read(a, s)) for a, s in zip(ADDRS, SIZES))
-            out += ' %x %d' % (e.u32(0x195aa8), e.u32(emu.RAND_SEED))
+            out += ' %x %d %s' % (e.u32(0x195aa8), e.u32(emu.RAND_SEED), pw.digests())
         except emu.Hang as x:
             out = "hang %s" % x
         except emu.Fault as x:

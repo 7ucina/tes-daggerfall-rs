@@ -12,8 +12,8 @@ creatures (300h, kind 12h), two people (100h, kind 35h) and a door
 a key (group 1Bh kind 3) and an arrows object (6Bh). The bodies of the
 player, creatures and people get fill(seed) bytes; then the case's
 writes. Blows (2D62F) run for real with their callees stubbed as
-gen_blow.py's (harness/dmgstubs.py, 2F72F, 65A8C, 8DA4D from 2D62F,
-601ED, 65937, 5B772, 2F369; A1079 as Python); 1345E, 4B28C, 7DF35,
+gen_blow.py's (harness/dmgstubs.py, 2F72F, 601ED, 65937, 5B772,
+2F369; A1079 as Python); 65A8C, 1345E, 4B28C, 7DF35,
 8E3F7/8E55F, 8DCE3, 5E540, 8DA4D/8DA91, 2FBCC, 3D01C, 70370, sprintf run
 for real. Low memory is put back as booted every case.
 
@@ -60,8 +60,6 @@ def popper(key):
 answers = {'guards': 0, 'infected': 0}
 dmgstubs.install(e, calls, answers)
 e.record(0x2f72f, 'K', calls, regs=('eax', 'edx', 'ebx', 'ecx'))
-e.record(0x65a8c, 'P', calls, regs=('eax', 'edx'))
-e.record(0x8da4d, 'F', calls, regs=('eax',), unless=lambda ra: not 0x2d62f <= ra < 0x2e032)
 e.record(0x601ed, 'W', calls, regs=('eax', 'edx'))
 e.record(0x65937, 'Z', calls, regs=('eax', 'edx'))
 e.record(0x5b772, 'H', calls, regs=('eax', 'edx'), ret=popper('has'))

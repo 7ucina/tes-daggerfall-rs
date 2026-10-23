@@ -63,12 +63,6 @@ impl BlowHooks for Rec {
     fn splash(&mut self, _: &mut Machine, target: u32, force: i32, angle: u32, size: i32) {
         self.log("K", &[target, force as u32, angle, size as u32]);
     }
-    fn poison(&mut self, _: &mut Machine, target: u32, kind: u32) {
-        self.log("P", &[target, kind]);
-    }
-    fn free_object(&mut self, _: &mut Machine, obj: u32) {
-        self.log("F", &[obj]);
-    }
     fn wear(&mut self, _: &mut Machine, item: u32, dealt: i32) {
         self.log("W", &[item, dealt as u32]);
     }
