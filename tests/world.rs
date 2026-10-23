@@ -16,9 +16,6 @@ struct Rec {
 }
 
 impl FactionHooks for Rec {
-    fn membership(&mut self, _: &mut Machine, _: u32) -> u32 {
-        panic!("19676 asks for no membership")
-    }
     fn rumour(&mut self, _: &mut Machine, a: u32, b: u32, amount: u32, kind: u32, text: u32) {
         self.log.push(format!("R {a:x} {b:x} {amount:x} {kind:x} {text:x}"));
     }

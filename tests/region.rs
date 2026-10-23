@@ -110,12 +110,6 @@ fn matches_original() {
                     fn pass_time(&mut self, _: &mut Machine, _: u32) {
                         unreachable!()
                     }
-                    fn find_item(&mut self, _: &mut Machine, _: u32) -> u32 {
-                        unreachable!()
-                    }
-                    fn membership(&mut self, _: &mut Machine, _: u32) -> u32 {
-                        unreachable!()
-                    }
                 }
                 m.w32(travel::SPEED, hex(w[3]));
                 m.w16(travel::OPTIONS, hex(w[4]) as u16);

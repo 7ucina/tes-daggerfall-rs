@@ -1,7 +1,6 @@
 //! damage.c 2E55C (enchantment/class bonus) and 2E8AE (heal) against the
 //! original (harness/gen_enchant.py).
-use daggerfall::combat::{CombatHooks, enchantment_bonus, heal};
-use daggerfall::machine::Machine;
+use daggerfall::combat::{enchantment_bonus, heal};
 mod common;
 use common::hex;
 
@@ -15,11 +14,6 @@ struct Rec {
     dmg: common::DmgAnswers,
 }
 
-impl CombatHooks for Rec {
-    fn tally_skill(&mut self, _: &mut Machine, _: u32, _: u32) {
-        unreachable!()
-    }
-}
 
 damage_hooks!(Rec);
 

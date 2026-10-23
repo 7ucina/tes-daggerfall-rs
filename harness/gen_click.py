@@ -46,18 +46,29 @@ for addr, tag, regs, ret in [
         (0x64589, 'L', ('eax', 'edx'), None), (0x69938, 'S', ('eax', 'edx', 'ebx'), None),
         (0x744fd, 'I', ('eax',), None), (0x74589, 'C', ('eax', 'edx'), None),
         # the item-taken event 4BBD8 runs; its quest messages are logged
-        (0x3f09f, 'E3f09f', ('eax', 'edx'), None), (0x3edf4, 'E3edf4', ('eax', 'edx', 'ebx'), None),
+        (0x3edf4, 'E3edf4', ('eax', 'edx', 'ebx'), None),
         (0x7de23, 'E7de23', ('eax',), None), (0x97101, 'G', ('eax',), None),
         (0x922f6, 'W', ('eax', 'edx', 'ebx'), None), (0x59973, 'D', ('eax',), ans('npc')),
         (0x751db, 'T', ('eax',), None), (0x8b48b, 'P', ('eax',), ans('name')),
         (0x5abe6, 'K', ('eax', 'edx', 'ebx'), None), (0x8da91, 'X', ('eax',), None),
         (0x1374d, 'A', ('eax',), None), (0x7425e, 'V', ('eax', 'edx'), None),
         (0x7df35, 'B', ('eax',), ans('building')), (0x1490d, 'Q', ('eax',), ans('quest')),
-        (0x612a1, 'O', (), ans('closed')), (0x7ddc9, 'R', ('eax',), None), (0x40c87, 'U', ('eax',), None),
+        (0x612a1, 'O', (), ans('closed')), (0x40c87, 'U', ('eax',), None),
         (0x9a7b8, 'H', (), None), (0x7653c, 'Y', ('eax', 'edx'), None), (0x756c6, 'Z', ('eax',), None),
         (0x5fe55, 'J', ('eax',), None), (0x76a8f, 'j', ('eax',), None),
         (0x74c81, 'p', ('eax', 'edx', 'ebx'), None), (0x74eca, 'q', ('eax', 'edx', 'ebx'), None)]:
     e.record(addr, tag, calls, regs=regs, ret=ret)
+
+
+def box(m):
+    """3F09F, the message box (logged); as the question 7DDC9 shows it
+    (flag 5) it answers into [196271]."""
+    calls.append('E3f09f %x %x' % (m.reg('eax'), m.reg('edx')))
+    if m.reg('edx') == 5:
+        m.w8(0x196271, answers['yes'])
+
+
+e.stub(0x3f09f, box)
 
 
 class Over:
@@ -179,9 +190,10 @@ for n in range(count):
     e.w32(STALE_SLOT, stale)
     door_bias = op == 'door' and r.random() < 0.7
     answers.update(npc=r.getrandbits(16), name=NAME, building=REC if door_bias else r.choice([REC, REC, 0]),
-                   quest=1 if door_bias else r.choice([0, 1]), closed=1 if door_bias else r.choice([0, 1, 1]))
-    ansline = '%x %x %x %x %x %x' % (answers['npc'], answers['name'], answers['building'], answers['quest'],
-                                     answers['closed'], stale)
+                   quest=1 if door_bias else r.choice([0, 1]), closed=1 if door_bias else r.choice([0, 1, 1]),
+                   yes=r.choice([1, 1, 0, 2]))
+    ansline = '%x %x %x %x %x %x %x' % (answers['npc'], answers['name'], answers['building'], answers['quest'],
+                                        answers['closed'], answers['yes'], stale)
     seed = r.getrandbits(32)
     if op == 'door' and r.random() < 0.3:
         # land the guards' roll (the call's first rand) exactly on 108 - Stealth

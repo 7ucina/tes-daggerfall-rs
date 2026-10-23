@@ -21,6 +21,7 @@ use crate::character::add_skill_uses;
 use crate::cstring::strcpy_at;
 use crate::guild::{membership, membership_bits};
 use crate::heap::mc_site;
+use crate::damage::question;
 use crate::machine::Machine;
 use crate::money::{carried_weight, carry_limit};
 use crate::object::post_order;
@@ -64,8 +65,8 @@ pub trait ClickHooks {
     fn describe_item(&mut self, m: &mut Machine, block: u32);
     /// 74589: the same for a creature (block, its resistances).
     fn describe_creature(&mut self, m: &mut Machine, block: u32, resist: u32);
-    /// The item-taken event's (quests::trigger's) unported callees: its
-    /// quest messages 3F09F, 3EDF4 and 7DE23.
+    /// The message boxes 3F09F, 3EDF4 and 7DE23: the item-taken event's
+    /// (quests::trigger's) quest messages, and the break-in question.
     fn quest_call(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32;
     /// 97101: the item goes into the player's inventory.
     fn give(&mut self, m: &mut Machine, obj: u32);
@@ -91,8 +92,6 @@ pub trait ClickHooks {
     fn quest_building(&mut self, m: &mut Machine, code: u32) -> u32;
     /// 612A1: is the building locked / closed (nonzero).
     fn closed(&mut self, m: &mut Machine) -> u32;
-    /// 7DDC9: a crime (25h breaking and entering).
-    fn crime(&mut self, m: &mut Machine, kind: u32);
     /// 40C87: send the guards.
     fn guards(&mut self, m: &mut Machine, n: u32);
     /// 9A7B8: the ship's door.
@@ -351,7 +350,10 @@ pub fn click_door(m: &mut Machine, h: &mut impl ClickHooks, a: u32, obj: u32, st
                 h.open_window(m, 0x19_6092, 0, 4);
                 return;
             }
-            h.crime(m, 0x25);
+            // 7DDC9 (damage::question 25h, breaking and entering) and its
+            // box, which answers into [196271]
+            let id = question(m, 0x25);
+            h.quest_call(m, 0x3_F09F, &[id, 5]);
             if m.r8(0x19_6271) != 1 {
                 return;
             }

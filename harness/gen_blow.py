@@ -5,8 +5,8 @@ for real (tests/blow.rs), and so do damage 2E914 (and the death it can
 bring, 2ECBE), the strike enchantments 2E2CF and the kind-12h strike-back
 2FC03 - their callees stubbed as gen_death.py's (harness/dmgstubs.py,
 scripted answers in the line). Everything else reaching other systems is
-stubbed and recorded: skill tally, reveal, splash, poison, wear, and the
-disease/effect calls of 2F02C. The objects' tree links are cleared and
+stubbed and recorded: reveal, splash, poison, wear, and the
+disease/effect calls of 2F02C. The skill tally 3D01C runs for real. The objects' tree links are cleared and
 the slots a blow does not wield from hold the weapon or nothing, so a
 death walks only these objects.
 
@@ -68,7 +68,6 @@ def main():
     # damage's callees (69938 sound, 7CBA1 message and 5AAE4, which 2F02C
     # calls too, among them)
     dmgstubs.install(e, calls, answers)
-    e.record(0x3d01c, 'S', calls)
     e.record(0x5b828, 'R', calls, regs=('eax',))
     e.record(0x2f72f, 'K', calls, regs=('eax', 'edx', 'ebx', 'ecx'))
     e.record(0x65a8c, 'P', calls, regs=('eax', 'edx'))

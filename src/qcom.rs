@@ -63,9 +63,6 @@ pub trait QcomHooks {
 struct Ports<'a, H: QcomHooks>(&'a mut H);
 
 impl<H: QcomHooks> FactionHooks for Ports<'_, H> {
-    fn membership(&mut self, m: &mut Machine, flags: u32) -> u32 {
-        crate::guild::membership_bits(m, flags)
-    }
     fn rumour(&mut self, m: &mut Machine, a: u32, b: u32, amount: u32, kind: u32, text: u32) {
         self.0.call(m, 0x1_CF3E, &[a, b, amount, kind, text]);
     }
@@ -482,7 +479,7 @@ pub fn run(m: &mut Machine, h: &mut impl QcomHooks, q: u32) -> Option<()> {
                             let failed = m.r8(q + 0xF) & 2;
                             if failed == 0 && m.r16(q + 2) != 0 {
                                 let f = find(m, sx(m.r16(q + 2)));
-                                rep_event(m, &mut Ports(h), f, 0xFFFF_FFFE);
+                                rep_event(m, f, 0xFFFF_FFFE);
                             }
                             let msg = if failed != 0 { 0x3EF } else { 0x3EE };
                             h.call(m, 0x1_D766, &[q, msg, 0, 8]);
@@ -786,7 +783,7 @@ pub fn run(m: &mut Machine, h: &mut impl QcomHooks, q: u32) -> Option<()> {
                     if let Some(id) = id {
                         let f = find(m, sx(id));
                         let delta = d(m, 0x2B);
-                        rep_event(m, &mut Ports(h), f, delta);
+                        rep_event(m, f, delta);
                     }
                     mark(m, h, q, a);
                 }

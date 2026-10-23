@@ -16,6 +16,7 @@
 
 use crate::object::post_order;
 use crate::cstring::{memcpy_at, stricmp, strlen, strnicmp};
+use crate::guild::{membership, membership_bits};
 use crate::heap::{alloc, release};
 use crate::machine::Machine;
 
@@ -61,10 +62,6 @@ pub trait TravelHooks {
     fn terrain_here(&mut self, m: &mut Machine);
     /// 4AB2F: let `minutes` pass.
     fn pass_time(&mut self, m: &mut Machine, minutes: u32);
-    /// 702A0: an inventory item of `kind` (its block), or 0.
-    fn find_item(&mut self, m: &mut Machine, kind: u32) -> u32;
-    /// 70308: the player's membership `kind` (its block), or 0.
-    fn membership(&mut self, m: &mut Machine, kind: u32) -> u32;
 }
 
 /// Signed division by 2^k, truncating (the original's sar/shl/sbb/sar).
@@ -214,7 +211,9 @@ pub fn travel_time(m: &mut Machine, h: &mut impl TravelHooks, x0: u32, z0: u32, 
             m.w32(SCREEN_COPY, FREED);
         }
     }
-    let item = h.find_item(m, 0x91);
+    // 702A0 with guild 91h, which (sign-extended) no guild byte matches:
+    // the search finds a membership of faction 0 (kept)
+    let item = membership(m, 0x91);
     if item == 0 {
         return total as u32;
     }
@@ -225,14 +224,14 @@ pub fn travel_time(m: &mut Machine, h: &mut impl TravelHooks, x0: u32, z0: u32, 
 /// 9D61E: the journey's gold: 5 a night at inns (plus 5) unless a
 /// membership 40h lodges the player, and 25 a day at sea (plus 25) by
 /// ship without one's own ship. Days count from the journey's hours.
-pub fn journey_fare(m: &mut Machine, h: &mut impl TravelHooks) -> u32 {
+pub fn journey_fare(m: &mut Machine) -> u32 {
     let hours = (m.r32(JOURNEY) as i32).wrapping_add(0x3B) / 0x3C;
     let sea = m.r32(SEA_PIXELS) as i32;
     let mut fare = 0i32;
-    if opts(m) & 0x10 != 0 && h.membership(m, 0x40) == 0 {
+    if opts(m) & 0x10 != 0 && membership_bits(m, 0x40) == 0 {
         fare = hours.wrapping_sub(sea) / 24 * 5 + 5;
     }
-    if sea != 0 && m.r32(m.r32(PLAYER) + 0x78) == 0 && opts(m) & 8 != 0 && h.membership(m, 0x40) == 0 {
+    if sea != 0 && m.r32(m.r32(PLAYER) + 0x78) == 0 && opts(m) & 8 != 0 && membership_bits(m, 0x40) == 0 {
         fare = fare.wrapping_add((sea / 24 + 1).wrapping_mul(0x19));
     }
     fare as u32
@@ -260,7 +259,7 @@ pub fn plan_journey(m: &mut Machine, h: &mut impl TravelHooks) {
         m.w32(JOURNEY, div2k((m.r32(JOURNEY) as i32).wrapping_shl(7), 8) as u32);
     }
     if opts(m) & 8 != 0 && m.r32(m.r32(PLAYER) + 0x78) == 0 {
-        let fare = journey_fare(m, h);
+        let fare = journey_fare(m);
         if crate::money::can_afford(m, fare) == 0 {
             m.w8(OPTIONS, m.r8(OPTIONS) ^ 0xC);
         }

@@ -8,19 +8,14 @@ use common::hex;
 const FACS: u32 = 0x30_0000;
 const REC: u32 = 0x5C;
 const MEMB: u32 = 0x31_0000;
+const PO: u32 = 0x31_1000;
 const GLOBALS: [u32; 4] = [0x19_5B84, 0x19_0BE4, 0x19_670C, 0x19_671C];
 
 struct Rec {
     calls: Vec<String>,
-    answers: Vec<u32>,
 }
 
 impl FactionHooks for Rec {
-    fn membership(&mut self, _: &mut Machine, flags: u32) -> u32 {
-        let v = if self.answers.is_empty() { 0 } else { self.answers.remove(0) };
-        self.calls.push(format!("M {flags:x} {v:x}"));
-        v
-    }
     fn rumour(&mut self, _: &mut Machine, a: u32, b: u32, amount: u32, kind: u32, text: u32) {
         self.calls.push(format!("R {a:x} {b:x} {amount:x} {kind:x} {text:x}"));
     }
@@ -92,14 +87,26 @@ fn matches_original() {
         let facs: Vec<Fac> = p[1].split(' ').map(parse).collect();
         place(&mut m, n, &facs);
         m.w32(COUNT, hex(h0[2]));
-        for (g, v) in GLOBALS.iter().zip(h0[6].split('.')) {
+        for (g, v) in GLOBALS.iter().zip(h0[4].split('.')) {
             m.w32(*g, hex(v));
         }
-        let memb = common::fill(n + 77777, 8);
-        m.mem[MEMB as usize..MEMB as usize + 8].copy_from_slice(&memb);
-        m.w16(MEMB + 3, hex(h0[5]) as u16);
+        // the player's memberships (guild.faction), walked by 70308
+        let memb = common::fill(n + 77777, 0x180);
+        m.mem[MEMB as usize..MEMB as usize + 0x180].copy_from_slice(&memb);
+        let membs: Vec<&str> = if h0[3] == "-" { Vec::new() } else { h0[3].split(',').collect() };
+        m.w32(0x19_5AA0, PO);
+        m.w32(PO + 0x3F, if membs.is_empty() { 0 } else { MEMB });
+        for (i, mb) in membs.iter().enumerate() {
+            let (g, fid) = mb.split_once('.').unwrap();
+            let o = MEMB + 0x80 * i as u32;
+            m.w8(o, 0xA);
+            m.w32(o + 0x37, if i + 1 < membs.len() { o + 0x80 } else { 0 });
+            m.w32(o + 0x3F, 0);
+            m.w8(o + 0x49, hex(g) as u8);
+            m.w16(o + 0x4A, hex(fid) as u16);
+        }
         m.w32(SEED, hex(h0[1]));
-        let mut h = Rec { calls: Vec::new(), answers: vec![hex(h0[3]), hex(h0[4])] };
+        let mut h = Rec { calls: Vec::new() };
         let op: Vec<&str> = p[2].split(' ').collect();
         let a: Vec<u32> = op[1..].iter().filter(|s| **s != "-").map(|s| hex(s)).collect();
         let res = match op[0] {
@@ -118,11 +125,11 @@ fn matches_original() {
                 "v".into()
             }
             "change" => {
-                change_rep(&mut m, &mut h, a[0], a[1]);
+                change_rep(&mut m, a[0], a[1]);
                 "v".into()
             }
             "event" => {
-                rep_event(&mut m, &mut h, a[0], a[1]);
+                rep_event(&mut m, a[0], a[1]);
                 "v".into()
             }
             "enemy" => format!("{:x}", is_enemy(&m, a[0], a[1])),

@@ -447,6 +447,26 @@ vectors regenerated:
 Size S/M: no new porting, but many generators change (mostly by losing
 stub lines). Run it alone (it touches most test files).
 
+Done in the wiring round: 3D01C (combat), 70308/702A0 (faction, travel,
+crime, rest), 7DDC9 (damage::question in click, talk, trade - it is the
+yes/no question, not a crime routine), 67027 (effect's special spell),
+time passing in rest (4AC01) and crime (4AB2F) with time's callees
+stubbed from harness/timestubs.py. Still standing, and why:
+- 97101, 8DA91/8DA4D, 8DCE3/5E540, 65A8C: the click, bank, combat,
+  character, inventory and blow generators build objects in plain
+  buffers, not in the jmem pool; these need pool-backed worlds.
+- 40C87, 7DF35 in click/rest: guards need the creature set-up (78566)
+  and 7DF35 the world's building list; both answer scripted today.
+- 60430/6077F/5F75B: itemgen/effect/qcom stub them as item makers whose
+  own callees (5E540, the pool) the generators don't provide.
+- 4A044 in talk: needs TEXT.RSC opened in gen_talk and the expander's
+  hooks (quest symbols) behind it.
+- 4AB2F in talk, travel, qcom: talk passes the player's word +28h
+  (up to 32767 minutes) and travel whole journeys, about a dozen logged
+  stub calls a minute - too slow for their case counts; qcom not tried.
+- time's own call(4C274/1FFF1/5A72F/72360): routing them to the ports
+  changes gen_time's stubs; rest's test routes 72360 to rest.rs.
+
 ## 4. Ranked queue
 
 1. **wiring (S/M)** - §3. Prereq: none. Run alone.

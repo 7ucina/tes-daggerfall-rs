@@ -58,9 +58,6 @@ pub trait TimeHooks {
 struct World<'a, H>(&'a mut H);
 
 impl<H: TimeHooks> FactionHooks for World<'_, H> {
-    fn membership(&mut self, m: &mut Machine, flags: u32) -> u32 {
-        self.0.call(m, 0x7_0308, &[flags])
-    }
     fn rumour(&mut self, m: &mut Machine, a: u32, b: u32, amount: u32, kind: u32, text: u32) {
         self.0.call(m, 0x1_CF3E, &[a, b, amount, kind, text]);
     }

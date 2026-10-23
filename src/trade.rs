@@ -21,6 +21,7 @@
 use crate::calendar::{CLOCK, holiday_today};
 use crate::character::add_skill_uses;
 use crate::cstring::memcpy_at;
+use crate::damage::question;
 use crate::machine::Machine;
 use crate::object;
 use crate::spell::spell_cost;
@@ -42,8 +43,6 @@ const REGION_PRICES: u32 = 0x18_F092;
 const PRICE_HOLIDAY: u32 = 0x2B;
 
 pub trait TradeHooks {
-    /// 7DDC9: the shopkeeper's remark `n`.
-    fn remark(&mut self, m: &mut Machine, n: u32);
     /// 3F09F: message `n`.
     fn message(&mut self, m: &mut Machine, n: u32, k: u32);
 }
@@ -142,7 +141,9 @@ pub fn remark(m: &mut Machine, h: &mut impl TradeHooks) {
     if m.r32(SHOP_KIND) == 2 {
         n += 3;
     }
-    h.remark(m, n);
+    // 7DDC9 (damage::question) then its box
+    let n = question(m, n);
+    h.message(m, n, 5);
 }
 
 /// 97B2A: the deal: 0 without a haggle, 1 when free, -1 when off, else the

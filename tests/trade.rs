@@ -16,9 +16,6 @@ struct Rec {
 }
 
 impl TradeHooks for Rec {
-    fn remark(&mut self, _: &mut Machine, n: u32) {
-        self.calls.push(format!("R {n:x}"));
-    }
     fn message(&mut self, _: &mut Machine, n: u32, k: u32) {
         self.calls.push(format!("M {n:x} {k:x}"));
     }

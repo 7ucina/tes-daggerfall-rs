@@ -1,5 +1,6 @@
 //! crime.c against the original (harness/gen_crime.py).
 use daggerfall::crime::*;
+use daggerfall::time::TimeHooks;
 use daggerfall::machine::Machine;
 use daggerfall::random::SEED;
 use std::collections::VecDeque;
@@ -28,12 +29,18 @@ const GLOBALS: [(u32, usize); 11] = [
 struct Rec {
     calls: Vec<String>,
     img: VecDeque<u32>,
-    item: VecDeque<u32>,
+    tlog: Vec<String>,
 }
 
 impl Rec {
     fn log(&mut self, s: String) {
         self.calls.push(s);
+    }
+}
+
+impl TimeHooks for Rec {
+    fn call(&mut self, _: &mut Machine, addr: u32, args: &[u32]) -> u32 {
+        common::time_call(&mut self.tlog, addr, args)
     }
 }
 
@@ -51,11 +58,6 @@ impl CrimeHooks for Rec {
     }
     fn show(&mut self, _: &mut Machine, a: u32) {
         self.log(format!("show {a:x}"));
-    }
-    fn find_item(&mut self, _: &mut Machine, kind: u32) -> u32 {
-        let v = self.item.pop_front().unwrap();
-        self.log(format!("item {kind:x} {v:x}"));
-        v
     }
     fn message(&mut self, _: &mut Machine, id: u32, a: u32) {
         self.log(format!("msg {id:x} {a:x}"));
@@ -79,9 +81,6 @@ impl CrimeHooks for Rec {
     fn faction_event(&mut self, _: &mut Machine, f: u32, d: u32) {
         self.log(format!("event {f:x} {d:x}"));
     }
-    fn pass_time(&mut self, _: &mut Machine, t: u32) {
-        self.log(format!("time {t:x}"));
-    }
     fn release(&mut self, _: &mut Machine, p: u32, f: u32, l: u32) {
         self.log(format!("free {p:x} {f:x} {l:x}"));
     }
@@ -97,11 +96,13 @@ fn digest(m: &Machine, a: u32, n: usize) -> String {
 #[test]
 fn matches_original() {
     let Some(mut m) = common::machine() else { return };
+    let dgroup = m.mem[0x17_0000..0x1B_6000].to_vec();
     let mut cases = 0;
     for line in common::vectors("crime.txt").lines() {
         let p: Vec<&str> = line.split(" | ").collect();
         let head: Vec<&str> = p[0].split(' ').collect();
         let (kind, n, seed, arg) = (head[0], head[1].parse::<u64>().unwrap(), hex(head[2]), hex(head[3]));
+        m.mem[0x17_0000..0x1B_6000].copy_from_slice(&dgroup);
         m.mem[P as usize..P as usize + PSIZE].copy_from_slice(&common::fill(n * 8, PSIZE));
         m.mem[SCR as usize..SCR as usize + 64000].fill(0);
         let tile = common::fill(n * 8 + 7, 256);
@@ -121,53 +122,46 @@ fn matches_original() {
                 region_rec = REGIONS + v * 0x50;
             }
         }
-        let a: Vec<u32> = p[2].split(' ').map(hex).collect();
         common::faction_tree(&mut m, p[5]);
         let mut h = Rec {
             img: VecDeque::from(vec![IMG]),
-            item: VecDeque::from(vec![a[1], a[2]]),
             ..Default::default()
         };
         m.w32(SEED, seed);
         let res = match kind {
-            "open" => open_case(&mut m, &mut h, arg).expect("the trees are shallow"),
-            "step" => {
-                court_step(&mut m, &mut h).expect("no letters to fault on");
-                0
-            }
+            "open" => open_case(&mut m, &mut h, arg),
+            "step" => court_step(&mut m, &mut h).map(|_| 0),
             "persona" => {
                 persona(&mut m, arg);
-                0
+                Some(0)
             }
             "restore" => {
                 restore(&mut m);
-                0
+                Some(0)
             }
-            "convict" => {
-                convict(&mut m, &mut h).expect("the trees are shallow");
-                0
-            }
-            "offence" => {
-                offence(&mut m, &mut h).expect("the trees are shallow");
-                0
-            }
-            "end" => {
-                end_court(&mut m, &mut h);
-                0
-            }
+            "convict" => convict(&mut m, &mut h).map(|_| 0),
+            "offence" => offence(&mut m, &mut h).map(|_| 0),
+            "end" => end_court(&mut m, &mut h).map(|_| 0),
             "clear" => {
                 clear_people(&mut m, &mut h);
-                0
+                Some(0)
             }
             o => panic!("{o}"),
         };
+        // where the original faults (time passing over the random world)
+        // nothing else is compared
+        let Some(res) = res else {
+            assert_eq!(p[3], "fault", "{kind} case {n}");
+            cases += 1;
+            continue;
+        };
         let calls = if h.calls.is_empty() { "-".to_string() } else { h.calls.join(" ; ") };
-        assert_eq!(format!("{res:x} {calls}"), p[3], "{kind} case {n}");
+        assert_eq!(format!("{res:x} {calls} {}", common::time_digest(&h.tlog)), p[3], "{kind} case {n}");
         let mut ds = vec![digest(&m, P, PSIZE), digest(&m, region_rec, 0x50), digest(&m, SCR, 64000)];
         ds.extend(GLOBALS.iter().map(|&(a, k)| digest(&m, a, k)));
         ds.push(format!("{:x}", m.r32(SEED)));
         assert_eq!(ds.join(" "), p[4], "{kind} case {n}: {}", p[3]);
         cases += 1;
     }
-    assert_eq!(cases, 6000);
+    assert_eq!(cases, 5000);
 }

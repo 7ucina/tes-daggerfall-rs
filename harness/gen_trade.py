@@ -1,6 +1,6 @@
 """Shop prices and haggling (tests/trade.rs): region price 977F2, shop
-price 97BD9, the offer 9784E, the basket 97764, the remark 97A85 (7DDC9
-stubbed), the deal 97B2A, the spell price 7069D; and, on booted object
+price 97BD9, the offer 9784E, the basket 97764, the remark 97A85 (the question
+7DDC9 real, its 3F09F stubbed), the deal 97B2A, the spell price 7069D; and, on booted object
 sessions, buying a spell 6F9EF (3F09F message stubbed; spell cost,
 objects, memcpy and the money routines 7F2A8 can-pay / 7F1E3 pay real,
 on gold carried and maybe a letter of credit).
@@ -26,7 +26,6 @@ calls = []
 
 
 def stubs(e):
-    e.record(0x7ddc9, 'R', calls, regs=('eax',))
     e.record(0x3f09f, 'M', calls, regs=('eax', 'edx'))
 
 

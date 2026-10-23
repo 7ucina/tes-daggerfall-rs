@@ -1,13 +1,15 @@
 """Faction rules (tests/faction.rs) on synthetic faction trees: lookups,
 reputation and power changes and their spread, relations, random picks,
-alliances. The player-membership lookup 70308 and the rumour writer 1CF3E
-are stubbed and recorded.
+alliances. The player-membership lookup 70308 runs for real over the
+player object's memberships (kind 0Ah objects under [195AA0]: guild byte
++49h, faction word +4Ah; listed in the line as guild.faction); the
+rumour writer 1CF3E is stubbed and recorded.
 
 The tree: N records of 5Ch at FACS, filled from fill(case) then given a
 structure, written in the line per faction as
   parent.type.region.id.rep.power.allies.enemies
 (parent -1 for top level; allies/enemies ',' separated, -1 empty).
-Line: case seed count answers memb-id globals | tree | op args | result calls | digests."""
+Line: case seed count memberships globals | tree | op args | result calls | digests."""
 import os
 import random
 import sys
@@ -17,12 +19,11 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import emu  # noqa: E402
 from fill import fill, fnv  # noqa: E402
 
-FACS, REC, MEMB = 0x300000, 0x5C, 0x310000
+FACS, REC, MEMB, PO = 0x300000, 0x5C, 0x310000, 0x311000
 GLOBALS = [0x195b84, 0x190be4, 0x19670c, 0x19671c]
 e = emu.Emu(sys.argv[1])
 r = random.Random(int(sys.argv[2]) if len(sys.argv) > 2 else 1)
-calls, answers = [], []
-e.record(0x70308, 'M', calls, regs=('eax',), ret=lambda: answers.pop(0) if answers else 0)
+calls = []
 
 
 def rumour(m):
@@ -93,11 +94,21 @@ for n in range(int(sys.argv[3]) if len(sys.argv) > 3 else 8000):
     g0 = [r.choice([0, 0, 1, r.getrandbits(32)]) for _ in GLOBALS]
     for g, v in zip(GLOBALS, g0):
         e.w32(g, v)
-    memb_id = r.choice([facs[r.randrange(k)]['id'], r.randrange(0x400), 0])
-    e.write(MEMB, fill(n + 77777, 8))
-    e.w16(MEMB + 3, memb_id)
-    answers[:] = [r.choice([0, MEMB]) for _ in range(2)]
-    ans = ' '.join('%x' % a for a in answers)
+    # the player's memberships: guild byte (0x40/0x80 are what the rules
+    # ask for) and faction id
+    membs = [(r.choice([0x40, 0x80, 0xC0, 0, 1, r.randrange(256)]),
+              r.choice([facs[r.randrange(k)]['id'], r.randrange(0x400), 0])) for _ in range(r.choice([0, 1, 1, 2, 3]))]
+    e.write(MEMB, fill(n + 77777, 0x80 * 3))
+    e.w32(0x195aa0, PO)
+    e.w32(PO + 0x3F, MEMB if membs else 0)
+    for i, (g, fid) in enumerate(membs):
+        o = MEMB + 0x80 * i
+        e.w8(o, 0xA)
+        e.w32(o + 0x37, o + 0x80 if i + 1 < len(membs) else 0)
+        e.w32(o + 0x3F, 0)
+        e.w8(o + 0x49, g)
+        e.w16(o + 0x4A, fid)
+    ans = ','.join('%x.%x' % mb for mb in membs)
     seed = r.getrandbits(32)
     e.w32(emu.RAND_SEED, seed)
     calls.clear()
@@ -129,6 +140,6 @@ for n in range(int(sys.argv[3]) if len(sys.argv) > 3 else 8000):
     if op in ('add_rep', 'add_power', 'spread', 'change', 'event', 'break_ally', 'break_enemy'):
         res = 'v' if res != 'fault' else res  # no return value
     ds = '%08x %s' % (fnv(e.read(FACS, REC * k)), ' '.join('%x' % e.u32(g) for g in GLOBALS))
-    print('%d %x %x %s %x %s | %s | %s %s | %s %s | %s %x' % (
-        n, seed, count, ans or '-', memb_id, '.'.join('%x' % v for v in g0), describe(facs), op, ' '.join('%x' % x for x in a) or '-',
+    print('%d %x %x %s %s | %s | %s %s | %s %s | %s %x' % (
+        n, seed, count, ans or '-', '.'.join('%x' % v for v in g0), describe(facs), op, ' '.join('%x' % x for x in a) or '-',
         res, ' ; '.join(calls) or '-', ds, e.u32(emu.RAND_SEED)))

@@ -13,7 +13,9 @@
 //! The rest state at 1A4A28 (image), 1A4A2C, 190D1A, 190DD0, 190CBC.
 
 use crate::character::add_skill_uses;
+use crate::guild::membership;
 use crate::machine::Machine;
+use crate::time::{TimeHooks, pass_time};
 use crate::random::range;
 use crate::spell::in_sunlight;
 
@@ -92,20 +94,18 @@ const BREATH_TICKS: u32 = 0x1A_4A24;
 /// original recurses without end when STR+END is not positive).
 const MAX_DEPTH: u32 = 64;
 
-pub trait RestHooks {
+/// Time passing (time.rs) runs for real; its own unported callees go to
+/// TimeHooks::call.
+pub trait RestHooks: TimeHooks {
     /// 3F09F: show message `id`.
     fn message(&mut self, m: &mut Machine, id: u32);
     /// 3EC2A: show the text at `text`.
     fn notice(&mut self, m: &mut Machine, text: u32);
-    /// 4AC01: `minutes` pass.
-    fn pass_time(&mut self, m: &mut Machine, minutes: u32);
     /// 69938: a sound at an object (the player's death sound, from the
     /// ported death 2ECBE).
     fn sound(&mut self, m: &mut Machine, id: u32, obj: u32, vol: u32);
     /// 144D00: the breath bar (x, y, w, h).
     fn draw_breath(&mut self, m: &mut Machine, x: u32, y: u32, w: u32, h: u32);
-    /// 702A0: the player's item or membership of `kind` (its block), or 0.
-    fn find(&mut self, m: &mut Machine, kind: u32) -> u32;
     /// 7DF35: the record of the building the object is in, or 0.
     fn building(&mut self, m: &mut Machine, object: u32) -> u32;
     /// 1F5FD: is a room rented here?
@@ -203,7 +203,7 @@ fn fatigue(m: &mut Machine, h: &mut impl RestHooks, delta: i32, depth: u32) -> O
     }
     h.message(m, 0x42F);
     m.w8(PASSED_OUT, 1);
-    h.pass_time(m, 0x3C);
+    pass_time(m, h, 0x3C)?;
     recover(m, h, obj, depth + 1)?;
     m.w8(PASSED_OUT, 0);
     Some(())
@@ -259,7 +259,9 @@ pub fn breath(m: &mut Machine, h: &mut impl RestHooks) {
     }
     if m.r32(BREATH) == 0 {
         m.w32(BREATH, ((end >> 1).min(0x32)) as u32);
-        let item = h.find(m, 0x95);
+        // 702A0 for guild 95h, which (sign-extended) no guild byte matches:
+        // a membership of faction 0 is found (kept)
+        let item = membership(m, 0x95);
         if item != 0 {
             let more = m.r8(item) as u32 * 3;
             m.w32(BREATH, m.r32(BREATH).wrapping_add(more));
@@ -327,7 +329,7 @@ pub fn can_rest(m: &mut Machine, h: &mut impl RestHooks) -> u32 {
                 h.use_room(m);
                 return 1;
             }
-            if m.r16(here + 0x12) == 0x29 && h.find(m, 2) != 0 {
+            if m.r16(here + 0x12) == 0x29 && membership(m, 2) != 0 {
                 h.use_room(m);
                 return 1;
             }

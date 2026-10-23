@@ -2,6 +2,7 @@
 use daggerfall::machine::Machine;
 use daggerfall::random::SEED;
 use daggerfall::rest::*;
+use daggerfall::time::TimeHooks;
 mod common;
 use common::hex;
 
@@ -18,10 +19,26 @@ const GLOBALS: [(u32, u32); 15] = [
 /// Scripted answers, and the calls in emu.record's format.
 struct Rec {
     calls: Vec<String>,
-    find: u32,
+    tlog: Vec<String>,
     building: u32,
     rented: u32,
     image: u32,
+}
+
+impl TimeHooks for Rec {
+    fn call(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32 {
+        // 72360 is rest.c's own (run for real); gen_rest's own stub of
+        // 3EC2A takes the time code's call too
+        if addr == 0x7_2360 {
+            let _ = tick_fatigue(m, self);
+            return 0;
+        }
+        if addr == 0x3_EC2A {
+            self.calls.push(format!("N {:x} {:x}", args[0], args[1]));
+            return 0;
+        }
+        common::time_call(&mut self.tlog, addr, args)
+    }
 }
 
 impl RestHooks for Rec {
@@ -31,18 +48,11 @@ impl RestHooks for Rec {
     fn notice(&mut self, _: &mut Machine, text: u32) {
         self.calls.push(format!("N {text:x} 1"));
     }
-    fn pass_time(&mut self, _: &mut Machine, minutes: u32) {
-        self.calls.push(format!("T {minutes:x}"));
-    }
     fn sound(&mut self, _: &mut Machine, id: u32, obj: u32, vol: u32) {
         self.calls.push(format!("S {id:x} {obj:x} {vol:x}"));
     }
     fn draw_breath(&mut self, _: &mut Machine, x: u32, y: u32, w: u32, h: u32) {
         self.calls.push(format!("B {x:x} {y:x} {w:x} {h:x}"));
-    }
-    fn find(&mut self, _: &mut Machine, kind: u32) -> u32 {
-        self.calls.push(format!("F {kind:x} {:x}", self.find));
-        self.find
     }
     fn building(&mut self, _: &mut Machine, object: u32) -> u32 {
         self.calls.push(format!("G {object:x} {:x}", self.building));
@@ -67,11 +77,13 @@ impl RestHooks for Rec {
 #[test]
 fn matches_original() {
     let Some(mut m) = common::machine() else { return };
+    let dgroup = m.mem[0x17_0000..0x1B_6000].to_vec();
     let mut cases = 0;
     for line in common::vectors("rest.txt").lines() {
         let p: Vec<&str> = line.split(" | ").collect();
         let a: Vec<&str> = p[0].split(' ').collect();
         let n: u64 = a[1].parse().unwrap();
+        m.mem[0x17_0000..0x1B_6000].copy_from_slice(&dgroup);
         for (k, &at) in BUFS.iter().enumerate() {
             m.mem[at as usize..at as usize + SIZE].copy_from_slice(&common::fill(n * 4 + k as u64, SIZE));
         }
@@ -96,7 +108,7 @@ fn matches_original() {
         };
         let mut h = Rec {
             calls: Vec::new(),
-            find: answer("F ").unwrap_or(0),
+            tlog: Vec::new(),
             building: answer("G ").unwrap_or(0),
             rented: answer("R ").unwrap_or(0),
             image: answer("I ").unwrap_or(0),
@@ -141,6 +153,7 @@ fn matches_original() {
                 .collect();
             ds.push(gl);
             ds.push(format!("{:x}", m.r32(SEED)));
+            ds.push(common::time_digest(&h.tlog));
             assert_eq!(ds.join(" "), p[3], "{line:.300}");
         }
         cases += 1;

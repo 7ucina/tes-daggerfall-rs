@@ -22,6 +22,23 @@ pub fn machine() -> Option<Machine> {
     image().map(|i| Machine::new(&i))
 }
 
+/// A call time passing (time.rs, run for real) routes to `call`, logged
+/// as harness/timestubs.py logs the stubs: "addr args..." (hex). Every
+/// stub answers 0 (1FFF1's region 0, 4C274's no quest).
+pub fn time_call(log: &mut Vec<String>, addr: u32, args: &[u32]) -> u32 {
+    let mut s = format!("{addr:x}");
+    for a in args {
+        s += &format!(" {a:x}");
+    }
+    log.push(s);
+    0
+}
+
+/// timestubs.time_digest: the log's length and digest, "count:digest".
+pub fn time_digest(log: &[String]) -> String {
+    format!("{}:{:08x}", log.len(), fnv(log.join("\n").as_bytes()))
+}
+
 pub fn fnv(b: &[u8]) -> u32 {
     b.iter().fold(0x811C_9DC5u32, |h, &x| (h ^ x as u32).wrapping_mul(0x0100_0193))
 }

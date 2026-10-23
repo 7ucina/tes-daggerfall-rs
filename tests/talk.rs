@@ -59,9 +59,6 @@ impl TalkHooks for Replay {
     fn converse(&mut self, _: &mut Machine, obj: u32) {
         self.call("C", &[obj], false);
     }
-    fn question(&mut self, _: &mut Machine, id: u32) {
-        self.call("Q", &[id], false);
-    }
     fn pass_time(&mut self, _: &mut Machine, minutes: u32) {
         self.call("T", &[minutes], false);
     }

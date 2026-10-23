@@ -1,5 +1,5 @@
 //! damage.c 2D62F, one blow, against the original (harness/gen_blow.py).
-use daggerfall::combat::{BlowHooks, CombatHooks, LAST_WEAPON, blow};
+use daggerfall::combat::{BlowHooks, LAST_WEAPON, blow};
 use daggerfall::damage::HitHooks;
 use daggerfall::machine::Machine;
 use daggerfall::random::SEED;
@@ -42,11 +42,6 @@ impl Rec {
     }
 }
 
-impl CombatHooks for Rec {
-    fn tally_skill(&mut self, _: &mut Machine, skill: u32, times: u32) {
-        self.log("S", &[skill, times]);
-    }
-}
 
 impl HitHooks for Rec {
     fn disease(&mut self, _: &mut Machine, target: u32, table: u32) {

@@ -52,8 +52,14 @@ impl EffectHooks for Rec {
     fn missile(&mut self, _: &mut Machine, spell: u32, caster: u32, target: u32) {
         self.calls.push(format!("M {spell:x} {caster:x} {target:x}"));
     }
-    fn special(&mut self, _: &mut Machine) {
-        self.calls.push("X 0".into());
+    fn notice(&mut self, _: &mut Machine, text: u32, flag: u32) {
+        self.calls.push(format!("notice {text:x} {flag:x}"));
+    }
+    fn paper_doll(&mut self, _: &mut Machine) {
+        self.calls.push("doll".into());
+    }
+    fn hands(&mut self, _: &mut Machine) {
+        self.calls.push("hands".into());
     }
     fn area(&mut self, _: &mut Machine, spell: u32) {
         self.calls.push(format!("R {spell:x}"));
