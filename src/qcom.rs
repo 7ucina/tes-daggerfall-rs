@@ -191,10 +191,11 @@ pub fn delete_quest_object(m: &mut Machine, h: &mut impl QcomHooks, o: u32, both
             m.w8(r + 3, m.r8(r + 3) & 0xF);
         }
     }
-    delete_tree(m, o)?;
+    // a garbage tree faults in the original's walk
+    m.guard(|m| delete_tree(m, o)).flatten()?;
     if partner != 0 {
         if both != 0 {
-            delete_tree(m, partner)?;
+            m.guard(|m| delete_tree(m, partner)).flatten()?;
         } else {
             m.w32(partner + 0x33, 0);
             m.w8(partner + 0x26, 0);
@@ -205,7 +206,8 @@ pub fn delete_quest_object(m: &mut Machine, h: &mut impl QcomHooks, o: u32, both
 
 /// 30854: give the player a copy of quest item `item`: made (310E1) under
 /// a scratch child of the item group's container (by the table at 18822C;
-/// [1959DC] when the item's +8Ah word is set), then handed over (97101).
+/// [1959DC] when the item's +8Ah word is set), then handed over
+/// (inventory::give_item, 97101).
 pub fn give_quest_item(m: &mut Machine, h: &mut impl QcomHooks, item: u32) -> Option<()> {
     let block = item.wrapping_add(0x47);
     let container = if m.r16(block + 0x43) as i16 == -1 {
@@ -217,8 +219,7 @@ pub fn give_quest_item(m: &mut Machine, h: &mut impl QcomHooks, item: u32) -> Op
     let scratch = create_child(m, container, 0, 0)?;
     let copy = h.call(m, 0x3_10E1, &[item, scratch]);
     delete_tree(m, scratch)?;
-    h.call(m, 0x9_7101, &[copy]);
-    Some(())
+    crate::inventory::give_item_checked(m, copy)
 }
 
 fn sx(v: u16) -> u32 {
