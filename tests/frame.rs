@@ -1,0 +1,133 @@
+//! The game's frame 1025B (with 10585, 10B11, 10EA6 and the ported
+//! systems it runs) for several frames in a row against the original
+//! (harness/gen_frame.py).
+use daggerfall::frame::{FrameHooks, frame};
+use daggerfall::machine::Machine;
+use daggerfall::random::SEED;
+use std::collections::HashMap;
+mod common;
+use common::{PoolWorld, fill, hex, time_digest};
+
+/// What the frame writes outside DGROUP (gen_frame.XN).
+const XN: [(usize, usize); 4] = [(0xC_23B8, 0x18), (0xC_287D, 4), (0x12_B508, 1), (0x13_2F58, 1)];
+
+#[derive(Default)]
+struct Rec {
+    calls: Vec<String>,
+    answers: HashMap<u32, Vec<u32>>,
+    stales: HashMap<u32, Vec<u32>>,
+}
+
+fn pop(v: Option<&mut Vec<u32>>) -> u32 {
+    match v {
+        Some(v) if !v.is_empty() => v.remove(0),
+        _ => 0,
+    }
+}
+
+impl Rec {
+    fn log(&mut self, addr: u32, args: &[u32]) {
+        let mut s = format!("{addr:x}");
+        for a in args {
+            s += &format!(" {a:x}");
+        }
+        self.calls.push(s);
+    }
+}
+
+impl FrameHooks for Rec {
+    fn call(&mut self, _: &mut Machine, addr: u32, args: &[u32]) -> u32 {
+        self.log(addr, args);
+        pop(self.answers.get_mut(&addr))
+    }
+    fn call2(&mut self, _: &mut Machine, addr: u32, args: &[u32]) -> (u32, u32) {
+        self.log(addr, args);
+        (pop(self.answers.get_mut(&addr)), pop(self.answers.get_mut(&(addr + 1))))
+    }
+    fn call_out(&mut self, _: &mut Machine, addr: u32, args: &[u32], out: &mut [u32]) -> u32 {
+        self.log(addr, args);
+        for o in out.iter_mut() {
+            *o = pop(self.answers.get_mut(&addr));
+        }
+        0
+    }
+    fn stale(&mut self, _: &mut Machine, addr: u32) -> u32 {
+        pop(self.stales.get_mut(&addr))
+    }
+}
+
+fn queues(s: &str) -> HashMap<u32, Vec<u32>> {
+    s.split(' ')
+        .filter_map(|kv| kv.split_once('='))
+        .map(|(a, v)| (hex(a), v.split(',').filter(|x| !x.is_empty()).map(hex).collect()))
+        .collect()
+}
+
+fn write(m: &mut Machine, ws: &str) {
+    for t in ws.split(' ').filter(|t| !t.is_empty() && *t != "-") {
+        let f: Vec<&str> = t.split(':').collect();
+        let (a, s, v) = (hex(f[0]) as usize, f[1].parse::<usize>().unwrap(), hex(f[2]));
+        m.mem[a..a + s].copy_from_slice(&v.to_le_bytes()[..s]);
+    }
+}
+
+#[test]
+fn matches_original() {
+    let Some(mut pw) = PoolWorld::new() else { return };
+    let low = pw.m.mem[..0x1_0000].to_vec();
+    let debug = std::env::var_os("FRAME_DEBUG").is_some();
+    let (mut cases, mut frames, mut exits) = (0, 0, 0);
+    for line in common::vectors("frame.txt").lines() {
+        let p: Vec<&str> = line.split(" | ").collect();
+        let n: u64 = p[0].parse().unwrap();
+        pw.restore();
+        pw.m.mem[..0x1_0000].copy_from_slice(&low);
+        let player = pw.player_sized(0x300);
+        let world = pw.m.r32(common::WORLD);
+        let _cam = pw.child(world, 0x80);
+        let crs: Vec<u32> = (0..4).map(|_| pw.child(world, 0x300)).collect();
+        let _weapon = pw.child(world, 0x6B);
+        let _text = pw.child(world, 0x100);
+        let _gear = pw.child(crs[3], 0x10);
+        let _spell = pw.child(player, 0x59);
+        let _lyc = pw.child(player, 0x50);
+        for (k, &o) in [player].iter().chain(&crs).enumerate() {
+            let b = fill(n * 8 + k as u64, 0x300);
+            pw.m.mem[o as usize + 0x47..o as usize + 0x347].copy_from_slice(&b);
+        }
+        write(&mut pw.m, p[1]);
+        let mut h = Rec { answers: queues(p[2]), stales: queues(p[4]), ..Default::default() };
+        let outs: Vec<&str> = p[5].split(" ; ").collect();
+        for (f, fw) in p[3].split(" ; ").enumerate() {
+            write(&mut pw.m, fw);
+            h.calls.clear();
+            let got = pw.m.guard(|m| frame(m, &mut h)).flatten();
+            if debug {
+                eprintln!("# {n} {f} {}", h.calls.join(" ; "));
+            }
+            let o: Vec<&str> = outs[f].split(' ').collect();
+            match o[0] {
+                "ok" => assert!(got.is_some(), "frame {f}: {line}"),
+                "exit" => {
+                    assert!(got.is_none() && pw.m.exit_code == Some(10), "frame {f}: {line}");
+                    exits += 1;
+                }
+                _ => {
+                    assert!(got.is_none() && pw.m.exit_code.is_none(), "frame {f}: {line}");
+                    break;
+                }
+            }
+            assert_eq!(time_digest(&h.calls), o[1], "frame {f} calls: {line}");
+            assert_eq!(pw.digests(), o[2..5].join(" "), "frame {f} state: {line}");
+            let xn: Vec<u8> = XN.iter().flat_map(|&(a, k)| pw.m.mem[a..a + k].to_vec()).collect();
+            assert_eq!(format!("{:08x}", common::fnv(&xn)), o[5], "frame {f} view: {line}");
+            assert_eq!(pw.m.r32(SEED), hex(o[6]), "frame {f} seed: {line}");
+            frames += 1;
+            if o[0] == "exit" {
+                break;
+            }
+        }
+        cases += 1;
+    }
+    assert!(cases >= 200 && frames >= 500 && exits >= 1, "{cases} {frames} {exits}");
+}

@@ -747,7 +747,7 @@ fn cure(m: &mut Machine, h: &mut impl EffectHooks, rec: u32, n: u32, target: u32
 /// bugs from XnGine's helpers: CE4C4 gives the slot 1-based, so the FFh
 /// lands on the next slot's type (the third slot's on the element byte
 /// +6), and CE4E0 checks slots 0 and 1 (slot 1 twice), never 2.
-fn remove_type(m: &mut Machine, obj: u32, ty: u8) -> Option<()> {
+pub(crate) fn remove_type(m: &mut Machine, obj: u32, ty: u8) -> Option<()> {
     let mut o = m.r32(obj + 0x3F);
     while o != 0 && !m.faulted() {
         if m.r8(o) == 9 {
