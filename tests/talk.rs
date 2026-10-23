@@ -121,6 +121,9 @@ impl TalkHooks for Replay {
     fn drain(&mut self, _: &mut Machine) {
         self.call("Z", &[], false);
     }
+    fn pressed(&mut self, _: &mut Machine, code: u32) -> u32 {
+        self.call("J", &[code], true)
+    }
 }
 
 fn unhex(s: &str) -> Vec<u8> {
@@ -272,6 +275,46 @@ fn matches_original() {
                     converse::layout(&mut m, RUMS, hex(f[1]), hex(f[2]));
                 }
                 format!("{:x}:{:x}", m.r32(converse::LINES), m.r32(converse::HEAD_LINES))
+            }
+            "news" => match m.guard(|m| converse::any_news(m, &mut h)).flatten() {
+                Some(()) => {
+                    let (list, n) = (m.r32(0x19_657C) as usize, m.r16(0x19_66A2) as usize);
+                    format!("ok:{n:x}:{:08x}", common::fnv(&m.mem[list..list + (6 * n).min(0x1000)]))
+                }
+                None => ended(&m),
+            },
+            "lines" => match m.guard(|m| converse::topic_lines(m, &mut h)).flatten() {
+                Some(()) => format!("ok:{:x}:{:x}", m.r32(0x19_65B8), m.r16(0x14_2948)),
+                None => ended(&m),
+            },
+            "cats" => {
+                converse::answer_lines(&mut m, &mut h);
+                format!("ok:{:x}", m.r32(0x19_65B8))
+            }
+            "click" => match converse::click_list(&mut m, &mut h, hex(args[0])) {
+                Some(()) => format!("ok:{:x}", m.r32(0x19_65E8)),
+                None => ended(&m),
+            },
+            "knows" => {
+                let r = converse::knows(&mut m);
+                hx(&m, r)
+            }
+            "person" => {
+                let r = m.guard(converse::random_person).flatten();
+                hx(&m, r)
+            }
+            "ask" => {
+                converse::reset_log(&mut m);
+                m.w8(0x19_0D0F, 1);
+                for k in 0..hex(args[0]) {
+                    put(&mut m, RUMS, format!("Heading {k}\0").as_bytes());
+                    converse::add_line(&mut m, RUMS);
+                }
+                m.w8(0x19_0D0F, 0);
+                match m.guard(|m| converse::ask(m, &mut h)).flatten() {
+                    Some(()) => format!("ok:{:x}", m.r32(converse::LINES)),
+                    None => ended(&m),
+                }
             }
             op => {
                 for (at, k) in [0x19_65EC, 0x19_5BE8, 0x19_65E4, 0x19_658C, 0x19_65F8].into_iter().zip(&args) {

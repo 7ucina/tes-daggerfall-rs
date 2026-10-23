@@ -9,9 +9,10 @@
 
 use crate::cstring::{memcpy_at, strcpy_at, strlen};
 use crate::disease::{ScheduleHooks, shapechange};
-use crate::heap::mc_site;
+use crate::heap::{alloc, mc_site, release};
 use crate::machine::Machine;
-use crate::object::{create_child, delete_tree, new_id};
+use crate::object::{create_child, delete_tree, find_item, new_id, post_order, swap};
+use crate::picklist::{self, PickHooks};
 use crate::printf::sprintf_args;
 use crate::spell::spell_cost;
 use crate::spellmaker::practice;
@@ -33,12 +34,8 @@ pub trait BookHooks: ScheduleHooks {
     fn poll(&mut self, m: &mut Machine, list: u32) -> u32;
     /// 41E7D: draw the spell `record` browsed.
     fn show(&mut self, m: &mut Machine, record: u32);
-    /// 41D27: close the book.
-    fn close(&mut self, m: &mut Machine);
     /// 69938: a sound.
     fn sound(&mut self, m: &mut Machine, sound: u32, source: u32, volume: u32);
-    /// The book's button handlers (the table at 17B6D0).
-    fn button(&mut self, m: &mut Machine, handler: u32);
     /// 7CBA1: a line on the message bar.
     fn say(&mut self, m: &mut Machine, text: u32);
     /// 4BC43: event `kind` about `obj` to the running quests.
@@ -85,7 +82,7 @@ const PRESS_TO_FIRE: u32 = 0x18_42D5;
 /// when it is done at once). While browsing: the spell under the cursor
 /// shown (renamed from the list while editing, [196270] = 2), the book
 /// closed on a key or on leaving, and a click on a button runs it.
-pub fn frame(m: &mut Machine, h: &mut impl BookHooks) -> Option<()> {
+pub fn frame(m: &mut Machine, h: &mut impl ShelfHooks) -> Option<()> {
     if h.open(m, 0) == 0 {
         return Some(());
     }
@@ -102,7 +99,7 @@ pub fn frame(m: &mut Machine, h: &mut impl BookHooks) -> Option<()> {
     let choice = h.poll(m, BOOK_LIST) as u16 as i16;
     if choice > -1 {
         let spell = m.r32(LISTED + 4 * m.r16(CURRENT) as u32);
-        h.close(m);
+        close(m, h);
         return cast_chosen(m, h, spell);
     }
     let record = m.r32(LISTED + 4 * m.r16(CURRENT) as u32).wrapping_add(0x47);
@@ -113,7 +110,7 @@ pub fn frame(m: &mut Machine, h: &mut impl BookHooks) -> Option<()> {
         strcpy_at(m, entry, record + 0x2F, 0x28, PICKBOOK_C, 0xC1);
     }
     if m.r8(0x14_2309) != 0 || choice == -2 {
-        h.close(m);
+        close(m, h);
     }
     if m.r8(BUTTONS) == 0 || m.r8(0x19_6279) != 0 {
         return Some(());
@@ -125,7 +122,7 @@ pub fn frame(m: &mut Machine, h: &mut impl BookHooks) -> Option<()> {
             let source = m.r32(SOUND_SOURCE);
             h.sound(m, 0xCD, source, 100);
             let handler = m.r32(b + 8);
-            h.button(m, handler);
+            press(m, h, handler)?;
         }
     }
     Some(())
@@ -291,4 +288,304 @@ pub fn ready(m: &mut Machine, h: &mut impl BookHooks, spell: u32) -> Option<u32>
         }
         _ => Some(1),
     }
+}
+
+/// The book's own screens and input beyond BookHooks (the list is never
+/// drawn, so PickHooks' blit is not reached from here).
+pub trait ShelfHooks: BookHooks + PickHooks {
+    /// A button handler the port does not run (37856 the name entry,
+    /// 39993 the icon button).
+    fn button(&mut self, m: &mut Machine, handler: u32);
+    /// 3F09F: the message box with text `id` (EDX `flag`).
+    fn help(&mut self, m: &mut Machine, id: u32, flag: u32);
+    /// 42F0F: whether key `code` is down.
+    fn key(&mut self, m: &mut Machine, code: u32) -> u32;
+    /// 7CB4F: a line on the message bar.
+    fn not_ready(&mut self, m: &mut Machine, text: u32);
+    /// 6CB53: load the picture file `name`; its memory.
+    fn load(&mut self, m: &mut Machine, name: u32) -> u32;
+    /// The keyboard interrupt letting go of the key [142309] that 41D27
+    /// waits on (the hook clears it).
+    fn release_key(&mut self, m: &mut Machine);
+    /// 12B136: the mouse read again (the hook ends with [12AC00] clear).
+    fn mouse(&mut self, m: &mut Machine);
+    /// 926AD (2, [195D38], [196288]) back to the inventory, 3B1F3 (1)
+    /// back to the spellmaker, as `addr` with its arguments.
+    fn back(&mut self, m: &mut Machine, addr: u32, args: &[u32]);
+}
+
+const LIST_COUNT: u32 = 0x19_0D64;
+const FLAGS4: u32 = 0x19_40D4;
+const FLAGS8: u32 = 0x19_40D8;
+const MODE: u32 = 0x19_6274;
+const SCREEN_COPY: u32 = 0x19_96F8;
+const BOOK_PIC: u32 = 0x19_5BE8;
+const MASK_PIC: u32 = 0x19_5B58;
+const FREED: u32 = 0x9797_9797;
+
+/// 41672: list the object `o` if it is a spell (kind 9): "cost name"
+/// (170DEFh) from its record at +47h: a name marked '$' after its end
+/// costs a quarter, one starting '!' is listed without the '!' (both at
+/// full cost when the mark is missing); added to the book's list
+/// (8CCC8) and noted at 190DE4 + 4 x [190D64]++.
+pub fn list_spell(m: &mut Machine, o: u32) -> Option<()> {
+    if m.r8(o) != 9 {
+        return Some(());
+    }
+    let rec = o + 0x47;
+    let name = rec + 0x2F;
+    let marked = |m: &Machine| m.r8(rec.wrapping_add(strlen(m, name)).wrapping_add(0x30)) == b'$';
+    if m.r8(name) == b'!' || marked(m) {
+        let mut cost = spell_cost(m, rec, m.r32(PLAYER))?;
+        if marked(m) {
+            cost >>= 2;
+            mc_site(m, PICKBOOK_C, 0x3E);
+            sprintf_args(m, 0x19_03A4, 0x17_0DEF, &[cost as u32, name])?;
+        } else {
+            mc_site(m, PICKBOOK_C, 0x41);
+            sprintf_args(m, 0x19_03A4, 0x17_0DEF, &[cost as u32, rec + 0x30])?;
+        }
+    } else {
+        mc_site(m, PICKBOOK_C, 0x44);
+        let cost = spell_cost(m, rec, m.r32(PLAYER))?;
+        sprintf_args(m, 0x19_03A4, 0x17_0DEF, &[cost as u32, name])?;
+    }
+    picklist::add(m, BOOK_LIST, 0x19_03A4, 0);
+    let n = m.r16(LIST_COUNT);
+    m.w16(LIST_COUNT, n.wrapping_add(1));
+    m.w32(LISTED.wrapping_add((n as i16 as i32 as u32).wrapping_mul(4)), o);
+    Some(())
+}
+
+/// 42112: the book's list: the player's spellbook (the item 1Bh/0) - 0
+/// without one, or with an empty one unless the player's block +40h has
+/// bit 4 - set up (8CA9A, undrawn) with each spell under it (41672,
+/// post-order) and, with that bit, those under the player's first
+/// kind-1Ch child. None listed: the list freed and message 0Ch, 0; else
+/// [1940D8] bit 0 cleared, [1940D4] bit 4 set, 1.
+pub fn list_book(m: &mut Machine, h: &mut impl ShelfHooks) -> Option<u32> {
+    m.w16(LIST_COUNT, 0);
+    let book = find_item(m, m.r32(PLAYER_OBJ), 0x1B, 0);
+    if book == 0 {
+        return Some(0);
+    }
+    if m.r32(book + 0x3F) == 0 && m.r16(m.r32(PLAYER) + 0x40) & 4 == 0 {
+        return Some(0);
+    }
+    picklist::setup(
+        m,
+        h,
+        BOOK_LIST,
+        [0x1B, 0x1E, 0x6F],
+        [0x83, 0x90, 0x1D, 8, 0xF, 0x90, 0x96, 8, 0xF, 0x90, 0x2D, 9, 0x68],
+        [0x92, 0x92, 0xF4, 0x72],
+        0,
+    );
+    list_under(m, m.r32(book + 0x3F))?;
+    if m.r16(m.r32(PLAYER) + 0x40) & 4 != 0 {
+        let mut o = m.r32(m.r32(PLAYER_OBJ) + 0x3F);
+        while o != 0 {
+            if m.r8(o) == 0x1C {
+                list_under(m, m.r32(o + 0x3F))?;
+                break;
+            }
+            o = m.r32(o + 0x37);
+            if m.faulted() {
+                return None;
+            }
+        }
+    }
+    if m.r16(LIST_COUNT) == 0 {
+        picklist::free(m, BOOK_LIST);
+        h.help(m, 0xC, 1);
+        return Some(0);
+    }
+    m.w8(FLAGS8, m.r8(FLAGS8) & 0xFE);
+    m.w8(FLAGS4, m.r8(FLAGS4) | 4);
+    Some(1)
+}
+
+fn list_under(m: &mut Machine, first: u32) -> Option<()> {
+    let mut ok = true;
+    post_order(m, first, &mut |m, o| {
+        if ok && list_spell(m, o).is_none() {
+            ok = false;
+        }
+        0
+    });
+    if !ok || m.faulted() {
+        return None;
+    }
+    Some(())
+}
+
+/// 4204E (by 420AF, 420CE, 420F0 for slots 0-2): the help text of the
+/// browsed spell's effect in `slot` (39224 + 4B0h), unless the slot is
+/// empty (type FFh); [195F30] notes the slot, [1940D5] bit 0 set.
+pub fn effect_help(m: &mut Machine, h: &mut impl ShelfHooks, slot: u32) {
+    let rec = m.r32(crate::spell::COST_RECORD);
+    if m.r8(rec.wrapping_add((slot as i16 as i32 as u32).wrapping_mul(2))) == 0xFF {
+        return;
+    }
+    m.w16(0x19_5F30, slot as u16);
+    m.w8(0x19_40D5, m.r8(0x19_40D5) | 1);
+    let id = crate::spellmaker::effect_text(m, slot).wrapping_add(0x4B0) as u16 as i16 as i32 as u32;
+    h.help(m, id, 1);
+}
+
+/// 422B1: delete the browsed spell (its object, the record's owner at
+/// -47h) and list the book again; the book closed when nothing is left.
+pub fn delete_spell(m: &mut Machine, h: &mut impl ShelfHooks) -> Option<()> {
+    let o = m.r32(crate::spell::COST_RECORD).wrapping_sub(0x47);
+    delete_tree(m, o)?;
+    picklist::free(m, BOOK_LIST);
+    if list_book(m, h)? == 0 {
+        close(m, h);
+    }
+    Some(())
+}
+
+/// 422EE (`up`) / 42337: swap the browsed spell with the one before (+3Bh)
+/// or after (+37h) it, if any (8E152), and list the book again.
+pub fn move_spell(m: &mut Machine, h: &mut impl ShelfHooks, up: bool) -> Option<()> {
+    let o = m.r32(crate::spell::COST_RECORD).wrapping_sub(0x47);
+    let other = m.r32(o.wrapping_add(if up { 0x3B } else { 0x37 }));
+    if other != 0 {
+        swap(m, o, other);
+        picklist::free(m, BOOK_LIST);
+        list_book(m, h)?;
+    }
+    Some(())
+}
+
+/// The book's buttons (the table at 17B6D0) the port runs.
+pub fn press(m: &mut Machine, h: &mut impl ShelfHooks, handler: u32) -> Option<()> {
+    match handler {
+        0x4_20AF => effect_help(m, h, 0),
+        0x4_20CE => effect_help(m, h, 1),
+        0x4_20F0 => effect_help(m, h, 2),
+        0x4_22B1 => delete_spell(m, h)?,
+        0x4_22EE => move_spell(m, h, true)?,
+        0x4_2337 => move_spell(m, h, false)?,
+        0x4_1D27 => close(m, h),
+        _ => h.button(m, handler),
+    }
+    Some(())
+}
+
+fn free_pic(m: &mut Machine, at: u32, line: u32) {
+    let p = m.r32(at);
+    if p != 0 && p != FREED {
+        release(m, p, PICKBOOK_C, line);
+        m.w32(at, FREED);
+    }
+}
+
+/// 41D27: close the book: its list freed (when [1940D4] bit 4 says it
+/// is up), the key and the mouse let go, the mode 0, the pictures and
+/// the saved screen freed; back to the spellmaker ([1940D8] bit 20h,
+/// 3B1F3), the inventory (bit 80h, 926AD) or the game ([187CA8] = 1).
+pub fn close(m: &mut Machine, h: &mut impl ShelfHooks) {
+    if m.r8(FLAGS4) & 4 != 0 {
+        m.w8(FLAGS4, m.r8(FLAGS4) & 0xFB);
+        picklist::free(m, BOOK_LIST);
+    }
+    if m.r8(0x14_2309) != 0 {
+        h.release_key(m);
+    }
+    while m.r8(BUTTONS) != 0 {
+        h.mouse(m);
+    }
+    m.w8(FLAGS8, m.r8(FLAGS8) & 0xFD);
+    m.w8(MODE, 0);
+    free_pic(m, BOOK_PIC, 0xDE);
+    free_pic(m, MASK_PIC, 0xDF);
+    free_pic(m, SCREEN_COPY, 0xE0);
+    m.w8(0x19_6272, 0);
+    let f = m.r8(FLAGS8);
+    if f & 0x20 != 0 {
+        m.w8(FLAGS8, f & 0xDF);
+        h.back(m, 0x3_B1F3, &[1]);
+    } else if f & 0x80 != 0 {
+        m.w8(FLAGS8, f & 0x7F);
+        let (a, b) = (m.r32(0x19_5D38), m.r8(0x19_6288) as u32);
+        h.back(m, 0x9_26AD, &[2, a, b]);
+    } else {
+        m.w8(0x18_7CA8, 1);
+    }
+}
+
+/// 417C8: open the book: 1 at once in the spellmaker's view of it (the
+/// previous mode 5, the mode 8); 0 while creatures are about ([195D7C] >
+/// 0). Asked for (`forced`, or in the game, mode 0, by key 1Ch): refused
+/// before the recovery time is up ("You are not ready yet"); else the
+/// list made (none: 0) and the book set up - casting ([1940D4] bit 80h),
+/// the screen saved (FA00h bytes), the mode 5, its pictures loaded, a
+/// sound. Then whether the mode is 5.
+pub fn open(m: &mut Machine, h: &mut impl ShelfHooks, forced: u32) -> Option<u32> {
+    if m.r8(0x19_626F) == 5 && m.r8(MODE) == 8 {
+        return Some(1);
+    }
+    if m.r32(0x19_5D7C) as i32 > 0 {
+        return Some(0);
+    }
+    if forced as u16 != 0 || (m.r8(MODE) == 0 && h.key(m, 0x1C) != 0) {
+        if m.r32(RECOVERY) != 0 {
+            let text = m.r32(0x18_4876);
+            h.not_ready(m, text);
+            return Some(0);
+        }
+        h.font(m, 4);
+        m.w8(FLAGS8, m.r8(FLAGS8) & 0xFE);
+        if list_book(m, h)? == 0 {
+            return Some(0);
+        }
+        m.w8(FLAGS4, m.r8(FLAGS4) | 0x80);
+        m.w8(0x18_7CA8, 0);
+        m.w8(FLAGS8, m.r8(FLAGS8) | 2);
+        let copy = alloc(m, 0xFA00, PICKBOOK_C, 0x65);
+        m.w32(SCREEN_COPY, copy);
+        let screen = m.r32(0x14_3550);
+        memcpy_at(m, copy, screen, 0xFA00, PICKBOOK_C, 0x66, 4);
+        m.w8(MODE, 5);
+        let p = h.load(m, 0x17_0DF7);
+        m.w32(BOOK_PIC, p);
+        let p = h.load(m, 0x17_0E04);
+        m.w32(MASK_PIC, p);
+        m.w8(0x19_6272, 1);
+        let source = m.r32(SOUND_SOURCE);
+        h.sound(m, 0xED, source, 100);
+    }
+    Some((m.r8(MODE) == 5) as u32)
+}
+
+/// 5A91A: cast the spell whose byte +49h is `id` from the game's spell
+/// list ([195B04], 59h-byte records, the first named one; the search has
+/// no end - None where it runs off memory): a kind-9 copy with a fresh
+/// id under the sound source's parent, readied (5AE5F; deleted when done
+/// with). Its cost (3A0C0).
+pub fn cast_listed(m: &mut Machine, h: &mut impl BookHooks, id: u32) -> Option<u32> {
+    let parent = m.r32(m.r32(SOUND_SOURCE).wrapping_add(0x43));
+    let o = create_child(m, parent, 0, 0x59)?;
+    let mut k = 0u32;
+    loop {
+        let rec = m.r32(0x19_5B04).wrapping_add(k.wrapping_mul(0x59));
+        if m.r8(rec.wrapping_add(0x2F)) != 0 && m.r8(rec.wrapping_add(0x49)) as u32 == id {
+            break;
+        }
+        if m.faulted() {
+            return None;
+        }
+        k = k.wrapping_add(1);
+    }
+    m.w8(o, 9);
+    let fresh = new_id(m, m.r32(m.r32(0x19_5AC4).wrapping_add(0x1F)) >> 16);
+    m.w32(o + 0x1F, fresh);
+    let rec = m.r32(0x19_5B04).wrapping_add(k.wrapping_mul(0x59));
+    memcpy_at(m, o + 0x47, rec, 0x59, 0x17_57F4, 0x67, 4);
+    let cost = spell_cost(m, o + 0x47, m.r32(PLAYER))?;
+    if ready(m, h, o)? != 0 {
+        delete_tree(m, o)?;
+    }
+    Some(cost as u32)
 }

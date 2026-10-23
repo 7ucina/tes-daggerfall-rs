@@ -8,8 +8,10 @@ the silence bit, the 27 item slots and the enchantment record at +173h
 set) and up to six spell objects (records with real effect types, ids,
 targets, names perhaps marked '$' after their end) listed at 190DE4,
 then calls one routine. The book's screen and input (417C8 open, 144FB4,
-7CA1F, 12DB50, 7D53F the pick list, 41E7D, 41D27 close, the button
-handlers of 17B6D0), the message line 7CBA1, the sound 69938, the
+7CA1F, 12DB50, 7D53F the pick list, 41E7D, the buttons 37856 and
+39993 of 17B6D0; the others and 41D27 close run, with the message box
+3F09F, the mouse 12B136 (it lets go), 926AD and 3B1F3 stubbed and the
+keyboard interrupt 41D27 waits on modelled), the message line 7CBA1, the sound 69938, the
 werebeast's change 67027, the quest event 4BC43, casting 5ABE6 and the
 fatal box are stubbed and recorded; spell costs, skills, objects and the
 C library run for real.
@@ -22,6 +24,8 @@ import os
 import random
 import struct
 import sys
+
+from unicorn import UC_HOOK_CODE
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
@@ -54,11 +58,24 @@ def main():
     e.record(0x12db50, 'F', calls, regs=('eax',))
     e.record(0x7d53f, 'Q', calls, regs=('eax',), ret=lambda: answer['choice'])
     e.record(0x41e7d, 'S', calls, regs=('eax',))
-    e.record(0x41d27, 'C', calls, regs=())
     e.record(0x69938, 'D', calls, regs=('eax', 'edx', 'ebx'))
+    # the buttons 37856 (name entry) and 39993 (icon) stay stubs; the
+    # others (spellbook::press), the close 41D27 and their callees run
     for x in rects:
-        if x[4] != 0x41d27:
+        if x[4] in (0x37856, 0x39993):
             e.record(x[4], 'B %x' % x[4], calls, regs=())
+    e.record(0x3f09f, 'X', calls, regs=('eax', 'edx'))
+    e.record(0x926ad, 'I', calls, regs=('eax', 'edx', 'ebx'))
+    e.record(0x3b1f3, 'U', calls, regs=('eax',))
+
+    def mouse(m):
+        calls.append('M')
+        m.w8(0x12ac00, 0)
+    e.stub(0x12b136, mouse)
+
+    def release(uc, addr, size, data):
+        e.w8(0x142309, 0)
+    e.uc.hook_add(UC_HOOK_CODE, release, begin=0x41d4f, end=0x41d4f)
     e.record(0x7cba1, 'Y', calls, regs=('eax',))
     # the werebeast's change 67027 runs for real; its callees:
     e.record(0x3ec2a, 'N', calls, regs=('eax', 'edx'))
@@ -170,12 +187,16 @@ def build(e, seed, ui, st, slots, enchant, spells):
     e.w16(0x12ac04, x)
     e.w16(0x12ac06, y)
     e.w32(0x143550, SCREEN[0])
-    e.w32(0x1996f8, SAVED[0])
-    e.write(SAVED[0], bytes(fill(seed ^ 0x5a5a, SAVED[1])))
+    # the saved screen, the list's entries and the picture from the
+    # game's allocator (41D27 frees them)
+    saved = e.call(0xa00af, eax=SAVED[1], edx=0x170de4, ebx=1)
+    e.w32(0x1996f8, saved)
+    e.write(saved, bytes(fill(seed ^ 0x5a5a, SAVED[1])))
     e.write(SCREEN[0], bytes(SCREEN[1]))
-    e.w32(0x1a9ae7, ITEMS[0])
-    e.write(ITEMS[0], bytes(ITEMS[1]))
-    e.w32(0x195be8, PIC)
+    items = e.call(0xa00af, eax=ITEMS[1], edx=0x170de4, ebx=2)
+    e.w32(0x1a9ae7, items)
+    e.write(items, bytes(ITEMS[1]))
+    e.w32(0x195be8, e.call(0xa00af, eax=0x40, edx=0x170de4, ebx=3))
     if st[9] != 0xff:
         e.w8(block + 0x43, st[9])
     if st[10] != 0xffffffff:

@@ -48,6 +48,7 @@ pub mod newgame;
 pub mod object;
 pub mod politics;
 pub mod qinit;
+pub mod picklist;
 pub mod potion;
 pub mod printf;
 pub mod qcom;

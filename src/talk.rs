@@ -99,6 +99,8 @@ pub trait TalkHooks: TextHooks {
     fn list_item(&mut self, m: &mut Machine, text: u32, x: u32, y: u32, colour: Option<u32>, width: u32);
     /// 12B136: take the next input event (while [12AC00] is set).
     fn drain(&mut self, m: &mut Machine);
+    /// 7D068: whether key `code` was pressed.
+    fn pressed(&mut self, m: &mut Machine, code: u32) -> u32;
 }
 
 /// 713B3: the player's knightly rank when the order (membership 80h)
