@@ -10,10 +10,11 @@ const BUFS: [u32; 4] = [0x30_0000, 0x30_1000, 0x30_2000, 0x30_3000];
 const ITEM: u32 = 0x30_4000;
 const BLD: u32 = 0x30_3000;
 const SIZE: usize = 0x400;
-const GLOBALS: [(u32, u32); 15] = [
+const GLOBALS: [(u32, u32); 19] = [
     (0x12_B508, 1), (0x19_62A4, 1), (0x19_5CDC, 4), (0x1A_4A24, 4), (0x19_627E, 1), (0x19_5AF0, 4),
     (0x1A_4A2C, 1), (0x1A_4A28, 4), (0x19_6274, 1), (0x19_6272, 1), (0x19_0D1A, 1), (0x19_0DD0, 2),
-    (0x19_0CBC, 4), (0x18_7CA8, 1), (0x19_6299, 1),
+    (0x19_0CBC, 4), (0x18_7CA8, 1), (0x19_6299, 1), (0x19_5F6A, 0x47), (0x19_5B84, 4), (0x1A_A644, 4),
+    (0x1A_A648, 4),
 ];
 
 /// Scripted answers, and the calls in emu.record's format.
@@ -21,7 +22,6 @@ struct Rec {
     calls: Vec<String>,
     tlog: Vec<String>,
     building: u32,
-    rented: u32,
     image: u32,
 }
 
@@ -61,13 +61,6 @@ impl RestHooks for Rec {
     fn building(&mut self, _: &mut Machine, object: u32) -> u32 {
         self.calls.push(format!("G {object:x} {:x}", self.building));
         self.building
-    }
-    fn room_rented(&mut self, _: &mut Machine) -> u32 {
-        self.calls.push(format!("R {:x}", self.rented));
-        self.rented
-    }
-    fn use_room(&mut self, _: &mut Machine) {
-        self.calls.push("U".into());
     }
     fn warn(&mut self, _: &mut Machine, n: u32) {
         self.calls.push(format!("W {n:x}"));
@@ -114,7 +107,6 @@ fn matches_original() {
             calls: Vec::new(),
             tlog: Vec::new(),
             building: answer("G ").unwrap_or(0),
-            rented: answer("R ").unwrap_or(0),
             image: answer("I ").unwrap_or(0),
         };
         let res = match a[0] {
@@ -125,7 +117,7 @@ fn matches_original() {
                 breath(&mut m, &mut h);
                 Some(0)
             }
-            "canrest" => Some(can_rest(&mut m, &mut h)),
+            "canrest" => can_rest(&mut m, &mut h),
             "expired" => Some(room_expired(&mut m, &mut h)),
             "start" => {
                 start_rest(&mut m, &mut h);

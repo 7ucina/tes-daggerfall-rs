@@ -240,6 +240,12 @@ impl<H: FrameHooks> GuardHooks for ByCall<'_, H> {
     }
 }
 
+impl<H: FrameHooks> crate::building::BuildingHooks for ByCall<'_, H> {
+    fn call(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32 {
+        ByCall::call(self, m, addr, args)
+    }
+}
+
 impl<H: FrameHooks> RestHooks for ByCall<'_, H> {
     fn message(&mut self, m: &mut Machine, id: u32) {
         self.call(m, 0x3_F09F, &[id]);
@@ -255,12 +261,6 @@ impl<H: FrameHooks> RestHooks for ByCall<'_, H> {
     }
     fn building(&mut self, m: &mut Machine, object: u32) -> u32 {
         qinit::building_record(m, object)
-    }
-    fn room_rented(&mut self, m: &mut Machine) -> u32 {
-        self.call(m, 0x1_F5FD, &[])
-    }
-    fn use_room(&mut self, m: &mut Machine) {
-        self.call(m, 0x1_F525, &[]);
     }
     fn warn(&mut self, m: &mut Machine, n: u32) {
         self.guards(m, n);
@@ -772,9 +772,16 @@ pub fn frame(m: &mut Machine, h: &mut impl FrameHooks) -> Option<()> {
     }
     m.w32(STAGE, 0x72);
     for a in [
-        0x6_A75C, 0x6_B6BB, 0x6_85EC, 0x2_118B, 0x3_CFB9, 0x9_AC43, 0x8_B080, 0x1_EF2E, 0x7_5968, 0x7_5BF2, 0x7_6826,
-        0x7_5101, 0x5_D876, 0x4_33DA,
+        0x6_A75C, 0x6_B6BB, 0x6_85EC, 0x2_118B, 0x3_CFB9, 0x9_AC43, 0x8_B080,
     ] {
+        h.call(m, a, &[]);
+    }
+    {
+        let mut b = ByCall::new(h);
+        let r = crate::tavern::frame(m, &mut b);
+        done(b.failed, r)?;
+    }
+    for a in [0x7_5968, 0x7_5BF2, 0x7_6826, 0x7_5101, 0x5_D876, 0x4_33DA] {
         h.call(m, a, &[]);
     }
     m.w32(STAGE, 0x73);
