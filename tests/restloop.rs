@@ -9,6 +9,8 @@ use common::{hex, PoolWorld};
 
 const BUFS: [(u32, usize); 4] = [(0x30_0000, 0x80), (0x30_1000, 0x40), (0x30_2000, 0x40), (0x30_3000, 0x80)];
 const PROMPT: (u32, usize) = (0x31_0000 + 55000, 0x80);
+/// Bytes outside DGROUP the screen writes (gen_restloop's LOW).
+const LOW: [u32; 4] = [0x12_B508, 0x14_2309, 0x14_2324, 0x12_AC00];
 /// Time passing's callees as harness/timestubs.py stubs them (but 3EC2A
 /// and rest.c's own 72360): logged apart.
 const TIME: [u32; 23] = [
@@ -154,14 +156,12 @@ fn matches_original() {
             continue;
         }
         assert!(got.is_some(), "{n} {op}: the port stops, the original carries on");
-        if std::env::var("DUMP").map(|v| v == n.to_string()).unwrap_or(false) {
-            std::fs::write(std::env::var("DUMPF").unwrap(), &pw.m.mem[0x17_0000..0x1B_4000]).unwrap();
-        }
         let calls = if h.calls.is_empty() { "-".to_string() } else { h.calls.join(" ; ") };
         assert_eq!(calls, p[5], "{n} {op}: calls");
         let mut ds: Vec<String> =
             BUFS.iter().map(|&(a, s)| format!("{:08x}", common::fnv(&pw.m.mem[a as usize..a as usize + s]))).collect();
         ds.push(format!("{:08x}", common::fnv(&pw.m.mem[PROMPT.0 as usize..PROMPT.0 as usize + PROMPT.1])));
+        ds.push(LOW.iter().map(|&a| format!("{:02x}", pw.m.r8(a))).collect());
         ds.push(pw.digests());
         ds.push(format!("{:x}", pw.m.r32(SEED)));
         ds.push(common::time_digest(&h.tlog));

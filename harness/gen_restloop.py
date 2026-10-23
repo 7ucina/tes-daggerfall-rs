@@ -18,7 +18,7 @@ two); 6CB53 (an image: the case's heap blocks), 7DF35 (the building) and
 go.
 
 Line: case op seed | overrides | answers | frames | result | calls |
-digests: the buffers, the prompt text, DGROUP, the arena, the arena top,
+digests: the buffers, the prompt text, the bytes at LOW (hex), DGROUP, the arena, the arena top,
 the seed, the time log. A frame is 'ticks.button.x.y' (the ticks added
 to [46C] before it, the button [12AC00] and the mouse)."""
 import os
@@ -35,6 +35,9 @@ from poolworld import PoolWorld  # noqa: E402
 CLS, REC, BLD, CAM, TXT, SLOT = 0x300000, 0x301000, 0x302000, 0x303000, 0x310000, 0x304000
 BUFS = [(CLS, 0x80), (REC, 0x40), (BLD, 0x40), (CAM, 0x80)]
 PROMPT = (TXT + 55000, 0x80)
+# bytes outside DGROUP the screen writes: the colour, the interruption, the
+# key flag, the button
+LOW = (0x12b508, 0x142309, 0x142324, 0x12ac00)
 REST_C = 0x1760d6
 # address -> registers logged; (stack arguments logged, popped bytes)
 STUBS = {0x143914: 1, 0x5ce17: 0, 0x144f68: 4, 0x12b136: 0, 0x8c4e4: 1, 0x3ec2a: 2, 0x3f09f: 2,
@@ -111,6 +114,9 @@ def pick(*vals):
 
 def inside(button, edge):
     x0, y0, x1, y1 = button
+    if edge and r.random() < 0.3:
+        # the edges between the choice's buttons (86h|88h, B7h|B9h)
+        return pick(0x86, 0x87, 0x88, 0xB7, 0xB8, 0xB9, 0xE8, 0xE9, 0x56, 0x57), pick(0x3F, 0x56, 0x4C, 0x50)
     return pick((x0, y0), (x1, y1), (x0, y1), (x1, y0), ((x0 + x1) // 2, (y0 + y1) // 2),
                 (x0 - 1, y0), (x1 + 1, y1), (x0, y0 - 1), (x1, y1 + 1)) if edge else \
         ((x0 + x1) // 2 + r.randrange(-8, 9), (y0 + y1) // 2 + r.randrange(-4, 5))
@@ -152,6 +158,12 @@ for n in range(count):
     o.w(0x142309, 1, pick(0, 0, 0, 0, 0, 0, 1))
     o.w(0x142324, 1, pick(0, 0, 0, 0, 0, 1))
     o.w(0x196279, 1, pick(0, 0, 0, 0, 1))
+    # what 7212B sets back (zeros and 10000 in the booted session)
+    o.w(0x196272, 1, pick(0, 1, 2))
+    o.w(0x196294, 1, pick(0, 1))
+    o.w(0x19629b, 1, pick(0, 1))
+    o.w(0x195d48, 4, pick(10000, 0, 3))
+    o.w(0x12b508, 1, pick(0, 0x91))
     # the room (72851: the building of the camera [195AA4] - 7DF35 answers)
     o.w(0x195aa4, 4, CAM)
     o.w(CAM + 0x43, 4, 0)
@@ -184,7 +196,16 @@ for n in range(count):
     o.w(pl + 0x28, 2, en)
     o.w(pl + 0x30, 2, pick(st, 50, r.randrange(101)))
     o.w(pl + 0x38, 2, pick(en, 50, r.randrange(101)))
-    o.w(pl + 0x9B, 2, pick((st + en) << 6, (st + en) << 6, ((st + en) << 6) - 1, 64, 0, r.randrange(0x10000)))
+    if aim and r.random() < 0.15:
+        # STR + END negative: the fatigue word (unsigned) against a
+        # negative most
+        st, en = 0x10000 - pick(1, 2, 0x40), pick(0, 0, 1)
+        o.w(pl + 0x20, 2, st)
+        o.w(pl + 0x28, 2, en)
+        o.w(pl + 0x7C, 2, mx)
+        o.w(pl + 0x8D, 2, sp)
+    most = ((st if st < 0x8000 else st - 0x10000) + (en if en < 0x8000 else en - 0x10000)) << 6
+    o.w(pl + 0x9B, 2, pick(most, most, most - 1, 64, 0, r.randrange(0x10000)))
     o.w(pl + 0x9D, 2, r.randrange(101))
     o.w(pl + 0x43, 1, pick(0, 1, 7, 8))
     o.w(pl + 0x1FD, 4, clock - pick(0, 960, 961, 5000))
@@ -194,7 +215,7 @@ for n in range(count):
     o.w(CLS + 4, 2, pick(0, 8, r.randrange(0x10000)))
     o.w(0x195d7c, 4, pick(0, 0, 0, 1))
     # a transformation waiting (7212B's movies) and the last tally
-    o.w(pl + 0x1F3, 4, pick(0, 0, 1, r.getrandbits(32)))
+    o.w(pl + 0x1F3, 4, pick(0, 0, 1, 0x100, r.getrandbits(32)))
     o.w(pl + 0x40, 2, pick(0, 0x10, 0x10, 0xFFEF, r.randrange(0x10000)))
     o.w(pl + 0x6C, 2, pick(0, 1, 0x100))
     o.w(0x195998, 4, clock - pick(0, 0x168, 0x169, 5000, r.getrandbits(32)))
@@ -244,7 +265,8 @@ for n in range(count):
         res = 'hang'
     except emu.GameExit:
         res = 'exit'
-    print('%d %s %x | %s | %s | %s | %s | %s | %s %08x %s %x %s' % (
+    low = ''.join('%02x' % e.u8(a) for a in LOW)
+    print('%d %s %x | %s | %s | %s | %s | %s | %s %08x %s %s %x %s' % (
         n, op, seed, ' '.join(o.ops), ansline, ' '.join('%x.%x.%x.%x' % f for f in frames) or '-', res,
         ' ; '.join(calls) or '-', ' '.join('%08x' % fnv(e.read(a, s)) for a, s in BUFS),
-        fnv(e.read(*PROMPT)), pw.digests(), e.u32(emu.RAND_SEED), timestubs.time_digest(tlog)))
+        fnv(e.read(*PROMPT)), low, pw.digests(), e.u32(emu.RAND_SEED), timestubs.time_digest(tlog)))
