@@ -32,6 +32,9 @@ SYNFILE = 'DAGGER\\SYN.RSC'
 QCODES = ['q1', 'q2', 'q3', 'q4', 'q5', 'q6', 'q7', 'q8', 'q9', 'q10', 'q11', 'q12'] + \
     ['q%d%s' % (i, s) for s in 'ab' for i in range(1, 13)]
 
+# the other handlers reading a record (4A6B5; src/text_rsc.txt)
+RCODES = ['sub', 'adj', 'pp1', 'pp2', 'jok', 'oth', 'prn', 'hod']
+
 e, d, _, _ = dos.boot(sys.argv[1], sys.argv[2], ['Z.CFG'])
 snap = dos.Snapshot(e, d)
 r = random.Random(int(sys.argv[3]) if len(sys.argv) > 3 else 1)
@@ -45,12 +48,24 @@ def qstub(m):
 
 
 e.stub(0x2ce9e, qstub)
+
+
+def hstub(m):
+    """1664A, the conversation's answer (%hnt, %hnt2; tests/talk.rs has it)."""
+    quest.append('H:%x' % m.reg('eax'))
+    m.set_reg('eax', QSTR)
+
+
+e.stub(0x1664a, hstub)
 e.fatal_box('E', quest)
 
 # every handler the port lacks: note that the original ran one (the real
 # records hold any code; the port may give None there - flag U)
 PORTED = set(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'src',
                                'text_ported.txt')).read().split())
+# (%hnt and %hnt2 call the stubbed 1664A)
+PORTED |= set(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'src',
+                                'text_talk_ported.txt')).read().split())
 hit = [0]
 
 
@@ -60,6 +75,8 @@ def dispatch(uc, a, size, _):
     f = e.u32(e.reg('eax') + 5)
     if '%x' % f not in PORTED:
         hit[0] = 1
+        if os.environ.get('UNPORTED_LOG'):
+            sys.stderr.write('unported %x\n' % e.u32(e.reg('eax') + 5))
     if os.environ.get('TEXTRSC_DEBUG'):
         sys.stderr.write('  token %r -> %x\n' % (e.read(e.reg('ebp') - 0x440, 8).split(b'\0')[0], f))
 
@@ -175,11 +192,15 @@ for n in range(count):
         ids = [r.choice(real_ids) if r.random() < 0.9 else r.getrandbits(16) for _ in range(0x24)]
         for i, v in enumerate(ids):
             e.w16(0x190be4 + 4 * i, v)
+        # the records %sub, %adj, %pp1 and %pp2 name: the first four ids
+        for i in range(4):
+            e.w16(0x195dc6 + 2 * i, ids[i])
         named = r.choice([0, 0, r.choice(real_ids)])
         e.w16(0x195f5c, named)
         parts = []
         for _ in range(r.randrange(1, 4)):
-            parts.append(r.choice(['%' + r.choice(QCODES)] * 3 + ['%n', 'Hi ', ', ']))
+            parts.append(r.choice(['%' + r.choice(QCODES)] * 3 + ['%' + r.choice(RCODES)] * 2 +
+                                  ['%n', 'Hi ', ', ']))
         tmpl = ''.join(parts)
         e.write(SRC, tmpl.encode() + b'\0')
         args = '%s %x %x %s %s' % (common, old, named, ''.join('%04x' % v for v in ids), tmpl.encode().hex())

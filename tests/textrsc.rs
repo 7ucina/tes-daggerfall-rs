@@ -30,6 +30,11 @@ impl TextHooks for Rec {
     fn error(&mut self, _: &mut Machine, msg: u32) {
         self.0.push(format!("E:{msg:x}"));
     }
+    /// 1664A, stubbed by the generator (tests/talk.rs has it): the quest text
+    fn hint(&mut self, _: &mut Machine, alt: u32) -> Option<u32> {
+        self.0.push(format!("H:{alt:x}"));
+        Some(QSTR)
+    }
 }
 
 fn unhex(s: &str) -> Vec<u8> {
@@ -101,6 +106,10 @@ fn matches_original() {
                 let ids = unhex(g[5]);
                 for i in 0..0x24 {
                     m.w16(0x19_0BE4 + 4 * i as u32, u16::from_be_bytes([ids[2 * i], ids[2 * i + 1]]));
+                }
+                // the records %sub, %adj, %pp1 and %pp2 name
+                for i in 0..4 {
+                    m.w16(0x19_5DC6 + 2 * i as u32, u16::from_be_bytes([ids[2 * i], ids[2 * i + 1]]));
                 }
                 put(&mut m, SRC, &[unhex(g[6]), vec![0]].concat());
                 text::expand(&mut m, &mut h, SRC, DST)

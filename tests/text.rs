@@ -106,6 +106,15 @@ fn setup(m: &mut Machine, n: u64, over: &[u32]) {
     m.w16(a, next() as u16);
     let a = m.r32(0x19_5BDC) + 0x22;
     m.w8(a, next() as u8);
+    // the aimed writes: (address, width, value) after their count
+    for _ in 0..next() {
+        let (a, w, v) = (next(), next(), next());
+        match w {
+            1 => m.w8(a, v as u8),
+            2 => m.w16(a, v as u16),
+            _ => m.w32(a, v),
+        }
+    }
 }
 
 #[test]

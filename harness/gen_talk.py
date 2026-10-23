@@ -69,6 +69,8 @@ rec(0x16AA3, 'F', ('eax',))
 rec(0x4AB2F, 'T', ('eax',))
 rec(0x17DE3, 'K', ('eax',), 'known')
 rec(0x287BD, 'R', ('eax', 'edx'))
+# 1664A's quest message (4A748: the quest's QRC)
+rec(0x4A748, 'H', ('eax', 'edx'), unless=lambda ret: ret != 0x166A3)
 rec(0xC7FD9, 'D', ('eax', 'edx', 'ebx', 'ecx'), 'dist')
 rec(0x41347, 'G', (), 'seen')
 rec(0x40C87, 'S', ('eax',))
@@ -98,12 +100,17 @@ e.stub(0x17A61, list_item)
 # a text handler the port lacks ran (gen_textrsc's flag U)
 PORTED = set(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'src',
                                'text_ported.txt')).read().split())
+# and those needing the conversation's hooks (TextHooks::hint)
+PORTED |= set(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'src',
+                                'text_talk_ported.txt')).read().split())
 hit = [0]
 
 
 def dispatch(uc, a, size, _):
     if '%x' % e.u32(e.reg('eax') + 5) not in PORTED:
         hit[0] = 1
+        if os.environ.get('UNPORTED_LOG'):
+            sys.stderr.write('unported %x\n' % e.u32(e.reg('eax') + 5))
 
 
 e.uc.hook_add(emu.UC_HOOK_CODE, dispatch, begin=0x46625, end=0x46625)
