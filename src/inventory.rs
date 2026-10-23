@@ -250,7 +250,7 @@ pub fn equip_effects(m: &mut Machine, h: &mut impl InvHooks, item: u32, slot: u3
 }
 
 /// The equipped event's callees through InvHooks.
-struct Quests<'a, H>(&'a mut H);
+pub(crate) struct Quests<'a, H>(pub(crate) &'a mut H);
 
 impl<H: InvHooks> QcomHooks for Quests<'_, H> {
     fn call(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32 {

@@ -7,7 +7,7 @@ MONSTER.BSA and CLASS00..18.CFG, MONSTER.BSA is open with its handle at
 Also monster.c's spawn 63495 (78566's stale class word, read on entry,
 is logged with the op). Stubbed and recorded: placement 77960, textures 135D00 (answers 0 a scripted number of
 times, then a planted record) and 135E39, extra pictures CDC99, the
-animation state 62700, the treasure extras 614FB / 45A1D, 4D195 (after
+animation state 62700, the treasure extra 614FB (45A1D runs for real), 4D195 (after
 equipment), magic items 60430, artifacts 6077F, books 5F75B, the error box
 50069. Everything else runs for real: the object system, heap, archive,
 disk, item maker, outfitting.
@@ -66,7 +66,6 @@ e.record(0x135e39, 'W', calls, regs=())
 e.record(0xcdc99, 'X', calls, regs=('eax',))
 e.record(0x62700, 'A', calls, regs=('eax', 'edx', 'ebx'))
 e.record(0x614fb, 'E', calls, regs=('eax',))
-e.record(0x45a1d, 'Q', calls, regs=('eax', 'edx', 'ebx', 'ecx'))
 e.record(0x4d195, 'O', calls, regs=('eax',))
 e.record(0x60430, 'M', calls, regs=('eax', 'edx'))
 e.record(0x6077f, 'R', calls, regs=('eax', 'edx'))
