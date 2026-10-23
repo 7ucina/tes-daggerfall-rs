@@ -125,6 +125,22 @@ pub fn turn_light(m: &mut Machine, b: u32) {
 /// 5AE5F's callees through ActionHooks (the book's own never come up).
 struct Book<'a, H>(&'a mut H);
 
+/// The change of shape's (67027's) callees.
+impl<H: ActionHooks> crate::disease::ScheduleHooks for Book<'_, H> {
+    fn message(&mut self, m: &mut Machine, text: u32) {
+        self.0.call(m, 0x7_CBA1, &[text]);
+    }
+    fn notice(&mut self, m: &mut Machine, text: u32, flag: u32) {
+        self.0.call(m, 0x3_EC2A, &[text, flag]);
+    }
+    fn paper_doll(&mut self, m: &mut Machine) {
+        self.0.call(m, 0x5_8E15, &[0, 0]);
+    }
+    fn hands(&mut self, m: &mut Machine) {
+        self.0.call(m, 0x7_28D2, &[]);
+    }
+}
+
 impl<H: ActionHooks> crate::spellbook::BookHooks for Book<'_, H> {
     fn open(&mut self, _: &mut Machine, _: u32) -> u32 {
         unreachable!("5AE5F opens no book")
@@ -156,9 +172,6 @@ impl<H: ActionHooks> crate::spellbook::BookHooks for Book<'_, H> {
     fn say(&mut self, m: &mut Machine, text: u32) {
         self.0.call(m, 0x7_CBA1, &[text]);
     }
-    fn shapechange(&mut self, m: &mut Machine) {
-        self.0.call(m, 0x6_7027, &[]);
-    }
     fn broadcast(&mut self, m: &mut Machine, kind: u32, obj: u32) {
         self.0.call(m, 0x4_BC43, &[kind, obj]);
     }
@@ -182,7 +195,7 @@ pub fn drink(m: &mut Machine, h: &mut impl ActionHooks, potion: u32) -> Option<(
     m.w32(o + 0x1F, id);
     memcpy_at(m, o + 0x47, potion.wrapping_add(0x5B), 0x59, POTIONS_C, 0x21C, 4);
     m.w8(FROM_ITEM, 1);
-    crate::spellbook::ready(m, &mut Book(h), o);
+    crate::spellbook::ready(m, &mut Book(h), o)?;
     m.w8(FROM_ITEM, saved);
     delete_tree(m, o)?;
     Some(())

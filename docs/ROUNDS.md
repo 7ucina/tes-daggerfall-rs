@@ -467,6 +467,31 @@ stubbed from harness/timestubs.py. Still standing, and why:
 - time's own call(4C274/1FFF1/5A72F/72360): routing them to the ports
   changes gen_time's stubs; rest's test routes 72360 to rest.rs.
 
+*Wiring round 2* (gen_time now a pool world, GENS time:$G):
+- time.rs runs 1FFF1 (map::climate_kind; its value is unobservable -
+  3522C only reads an unused byte with it), 70A8E (blessing_ends; gen_time
+  gives the player real pool blessings ending near the clock) and the
+  world update's rumours 1CF3E/1D113/1D176/1D8AD (rumour.rs on the
+  session's RUMOR.DAT; 15% of cases aimed at a full update, the files
+  digested). rest and crime pass time without the game's files: their
+  rumours stay stubs (TimeHooks::real_rumours false).
+  FactionHooks::rumour returns Option now (a faulting rumour stops the
+  world update, as in the original), and rumour::write stops after a
+  faulting player-ties walk.
+- qcom's 30854 hands quest items over through inventory::give_item_checked
+  (97101, guarded); 3077F's deletions run guarded.
+- spellbook 5AE5F runs 67027 (disease::shapechange) for spell 5Ch, its
+  callees through ScheduleHooks (BookHooks' supertrait).
+Still standing: 5AE5F's 4BC43 (needs QcomHooks) and 5ABE6 (EffectHooks)
+in gen_spellbook/gen_invuse; time's 4C274, 5A72F (EffectHooks per
+minute) and 72360 (rest's fatigue: its passing out passes time again
+and can kill - the death hook set) and 676A4 (re-entrant); 8DA91 in
+crime (time budget); qinit's 87F76/1E3D3/86397 (gen_qinit steers its
+places through them); the area callers in disease/crime/save (no
+MAPS.BSA or pool world in their generators); the magic items
+60430/6077F/5F75B (reached through ItemHooks in time and qcom, whose
+generators make no items of those groups).
+
 ## 4. Ranked queue
 
 1. **wiring (S/M)** - §3. Prereq: none. Run alone.
@@ -604,6 +629,19 @@ stubbed from harness/timestubs.py. Still standing, and why:
     into the world), 5069B, kludge.c 4504D (starting kit), career.c
     245EF biography; 4ED36's data loading only where it fills game
     tables. Prereq: character, custom, itemgen.
+    DONE (src/newgame.rs, tests/newgame.rs; character::questionnaire,
+    tests/story.rs): 5069B (the player's object tree), 4F47C (a fresh
+    world), 50220 with 50344/80E34 (a new character's figures), 4F4B7
+    (the start position), 50E3F (the world reset after a game ends);
+    245EF with 2487C/248FE/249CE/24BD9/24C06 and XnGine CE7A7; the
+    expander's %dam 47006 (4A231) and %enc 473F0. Corrections: 4F5F3 is
+    the shutdown (it frees ~30 start-up buffers between engine calls),
+    not the new character - left; kludge.c 4504D (the debug "Deathstroke
+    Bunwun" kit) has no caller (44F85, its only one, is unreferenced) -
+    left. The new character's flow is intro.c 3A3CE (screens: province,
+    class, the questionnaire, then 9063D, 50220, 4F4B7); its own state
+    is a few record clears. Left: 24AB1 (the click, a hook), the
+    logbook pages 255B7/2576B/2581C/254E2/25539, 4ED36's data loading.
 12. **main loop spine (M)** - main.c 1025B/10585/10B11: the per-frame
     order of the ported systems (time, effects, guards, AI hooks). With
     it the port runs the game's frame without a renderer: input and

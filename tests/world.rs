@@ -16,8 +16,9 @@ struct Rec {
 }
 
 impl FactionHooks for Rec {
-    fn rumour(&mut self, _: &mut Machine, a: u32, b: u32, amount: u32, kind: u32, text: u32) {
+    fn rumour(&mut self, _: &mut Machine, a: u32, b: u32, amount: u32, kind: u32, text: u32) -> Option<()> {
         self.log.push(format!("R {a:x} {b:x} {amount:x} {kind:x} {text:x}"));
+        Some(())
     }
 }
 

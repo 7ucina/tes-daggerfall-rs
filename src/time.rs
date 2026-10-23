@@ -6,7 +6,8 @@
 //! The routines it calls that live elsewhere go through one hook,
 //! `TimeHooks::call(addr, args)`, recorded by the tests; the ported ones
 //! without hooks of their own (4B0C3 split_clock, 3522C roll_weather, the
-//! dice) run for real, as do the world's update 19676, the werebeast's
+//! dice, the climate's terrain kind 1FFF1 and a blessing ending 70A8E)
+//! run for real, as do the world's update 19676 (its rumours too), the werebeast's
 //! schedule 6770E/67550 and the guards 40C87, their own callees going
 //! through the same hook. The curse coming due (676A4, ported in
 //! disease.rs) stays a hook here: its curses pass time (4AC01) again.
@@ -31,6 +32,8 @@ use crate::monster::MonsterHooks;
 use crate::politics::{reputations_fade, rulers_standing};
 use crate::faction::FactionHooks;
 use crate::random::range;
+use crate::rumour;
+use crate::text::TextHooks;
 use crate::world::{self, WorldHooks};
 
 const STAGE: u32 = 0x18_DBFC;
@@ -51,28 +54,75 @@ pub trait TimeHooks {
     /// A routine outside tamriel.c, called with `args` (EAX, EDX, ...).
     /// Returns its EAX where the caller uses it.
     fn call(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32;
+    /// Whether the world update's rumours (1CF3E, 1D113, 1D176, 1D8AD)
+    /// are written for real (rumour.rs, RUMOR.DAT): yes, unless the
+    /// session has no game files (then they go to `call`, as stubs).
+    fn real_rumours(&self) -> bool {
+        true
+    }
 }
 
-/// The world's update (19676) reaches its rumour calls through the time
-/// hooks.
-struct World<'a, H>(&'a mut H);
+/// The world's update (19676): its rumours are written for real (rumour.rs:
+/// 1CF3E, 1D113, 1D176, 1D8AD), their text expander's unported callees
+/// through the time hooks. A rumour that faults (None) is noted in `.1`
+/// (the hooks return nothing) and time passing stops after the update.
+struct World<'a, H>(&'a mut H, bool);
+
+impl<H: TimeHooks> TextHooks for World<'_, H> {
+    fn quest_symbol(&mut self, m: &mut Machine, name: u32, kind: u32, other: u32) -> Option<u32> {
+        Some(self.0.call(m, 0x2_CE9E, &[name, kind, other]))
+    }
+    fn building_npc(&mut self, m: &mut Machine, building: u32) -> u32 {
+        self.0.call(m, 0x3_42E3, &[building])
+    }
+    fn error(&mut self, m: &mut Machine, msg: u32) {
+        self.0.call(m, 0x5_0069, &[msg]);
+    }
+}
 
 impl<H: TimeHooks> FactionHooks for World<'_, H> {
-    fn rumour(&mut self, m: &mut Machine, a: u32, b: u32, amount: u32, kind: u32, text: u32) {
-        self.0.call(m, 0x1_CF3E, &[a, b, amount, kind, text]);
+    fn rumour(&mut self, m: &mut Machine, a: u32, b: u32, amount: u32, kind: u32, text: u32) -> Option<()> {
+        if !self.0.real_rumours() {
+            self.0.call(m, 0x1_CF3E, &[a, b, amount, kind, text]);
+            return Some(());
+        }
+        let r = m.guard(|m| rumour::write(m, self, a, b, amount, kind, text)).flatten();
+        if r.is_none() {
+            self.1 = true;
+        }
+        r
     }
 }
 
 impl<H: TimeHooks> WorldHooks for World<'_, H> {
     fn rumours_compact(&mut self, m: &mut Machine) {
-        self.0.call(m, 0x1_D8AD, &[]);
+        if !self.0.real_rumours() {
+            self.0.call(m, 0x1_D8AD, &[]);
+        } else if !self.1 && rumour::compact(m, self).is_none() {
+            self.1 = true;
+        }
     }
     fn rumours_open(&mut self, m: &mut Machine) {
-        self.0.call(m, 0x1_D113, &[]);
+        if !self.0.real_rumours() {
+            self.0.call(m, 0x1_D113, &[]);
+        } else if !self.1 && rumour::open(m).is_none() {
+            self.1 = true;
+        }
     }
     fn rumours_close(&mut self, m: &mut Machine) {
-        self.0.call(m, 0x1_D176, &[]);
+        if !self.0.real_rumours() {
+            self.0.call(m, 0x1_D176, &[]);
+        } else if !self.1 {
+            rumour::close(m);
+        }
     }
+}
+
+/// 19676 with `kind`, the rumours written for real; None where one faults.
+fn update_world(m: &mut Machine, h: &mut impl TimeHooks, kind: u32) -> Option<()> {
+    let mut w = World(h, false);
+    world::update(m, &mut w, kind)?;
+    (!w.1).then_some(())
 }
 
 /// The werebeast's schedule (disease.c) and the guards (40C87) reach
@@ -196,7 +246,7 @@ pub fn pass_time(m: &mut Machine, h: &mut impl TimeHooks, minutes: u32) -> Optio
             return Some(());
         }
         m.w32(STAGE, 0x7D2);
-        let region = h.call(m, 0x1_FFF1, &[]);
+        let region = crate::map::climate_kind(m);
         roll_weather(m, region);
         m.w32(STAGE, 0x7D3);
         h.call(m, 0x2_78E4, &[]);
@@ -220,11 +270,11 @@ pub fn pass_time(m: &mut Machine, h: &mut impl TimeHooks, minutes: u32) -> Optio
         let t = old.wrapping_add(i) as i32;
         let mut r = t % 0x2760;
         if r == 0 {
-            world::update(m, &mut World(h), 1)?;
+            update_world(m, h, 1)?;
             r = t % 0xD5C0;
             if r == 0 {
                 m.w32(STAGE, 0x7D8);
-                world::update(m, &mut World(h), 2)?;
+                update_world(m, h, 2)?;
                 m.w32(STAGE, 0x7D9);
                 cure_quests(m, &mut Callees(h), 0)?;
                 m.w32(STAGE, 0x7DA);
@@ -283,7 +333,7 @@ pub fn pass_time(m: &mut Machine, h: &mut impl TimeHooks, minutes: u32) -> Optio
         }
     }
     m.w32(STAGE, 0x7EA);
-    h.call(m, 0x7_0A8E, &[]);
+    m.guard(crate::guildsvc::blessing_ends)??;
     m.w32(STAGE, 0x7EB);
     for i in 0..n {
         let t = m.r32(CLOCK).wrapping_sub(n).wrapping_add(i).wrapping_add(1);

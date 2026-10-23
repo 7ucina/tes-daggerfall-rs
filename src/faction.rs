@@ -40,8 +40,9 @@ const PARENT: u32 = 0x58;
 
 /// Routines outside the faction code.
 pub trait FactionHooks {
-    /// 1CF3E: a rumour about `a` and `b` (amount, kind, text id).
-    fn rumour(&mut self, m: &mut Machine, a: u32, b: u32, amount: u32, kind: u32, text: u32);
+    /// 1CF3E: a rumour about `a` and `b` (amount, kind, text id); None
+    /// where it faults (its caller stops there, as the original does).
+    fn rumour(&mut self, m: &mut Machine, a: u32, b: u32, amount: u32, kind: u32, text: u32) -> Option<()>;
 }
 
 fn rd(m: &Machine, a: u32) -> u32 {
@@ -428,11 +429,12 @@ pub fn enemy_count(m: &Machine, f: u32) -> u32 {
 
 /// 1CCC6 / 1CD56: `b` becomes `a`'s ally (enemy) in `a`'s slot `slot` and
 /// `a` takes `b`'s first free slot (searched without a bound), unless
-/// `b` already has three. A rumour goes out. Returns 1 if made.
-fn pact(m: &mut Machine, h: &mut impl FactionHooks, a: u32, slot: u32, b: u32, list: u32, text: u32) -> u32 {
+/// `b` already has three. A rumour goes out. Returns 1 if made (None
+/// where the rumour faults).
+fn pact(m: &mut Machine, h: &mut impl FactionHooks, a: u32, slot: u32, b: u32, list: u32, text: u32) -> Option<u32> {
     let full = if list == ALLIES { ally_count(m, b) } else { enemy_count(m, b) };
     if full == 3 {
-        return 0;
+        return Some(0);
     }
     m.w32(a.wrapping_add(slot.wrapping_mul(4)).wrapping_add(list), b);
     let mut i = 0u32;
@@ -440,25 +442,25 @@ fn pact(m: &mut Machine, h: &mut impl FactionHooks, a: u32, slot: u32, b: u32, l
         i += 1;
     }
     m.w32(b.wrapping_add(i * 4).wrapping_add(list), a);
-    h.rumour(m, a, b, 100, 0, text);
-    1
+    h.rumour(m, a, b, 100, 0, text)?;
+    Some(1)
 }
 
-pub fn make_ally(m: &mut Machine, h: &mut impl FactionHooks, a: u32, slot: u32, b: u32) -> u32 {
+pub fn make_ally(m: &mut Machine, h: &mut impl FactionHooks, a: u32, slot: u32, b: u32) -> Option<u32> {
     pact(m, h, a, slot, b, ALLIES, 0x578)
 }
 
-pub fn make_enemy(m: &mut Machine, h: &mut impl FactionHooks, a: u32, slot: u32, b: u32) -> u32 {
+pub fn make_enemy(m: &mut Machine, h: &mut impl FactionHooks, a: u32, slot: u32, b: u32) -> Option<u32> {
     pact(m, h, a, slot, b, ENEMIES, 0x579)
 }
 
 /// 1CDE6 / 1CE92: `a` drops the ally (enemy) in its slot `slot`, which
 /// drops `a` in turn if found among its first three (the search reads one
 /// slot past them before giving up). A rumour goes out first. Returns 1.
-fn unpact(m: &mut Machine, h: &mut impl FactionHooks, a: u32, slot: u32, list: u32, text: u32) -> u32 {
+fn unpact(m: &mut Machine, h: &mut impl FactionHooks, a: u32, slot: u32, list: u32, text: u32) -> Option<u32> {
     let at = a.wrapping_add(slot.wrapping_mul(4)).wrapping_add(list);
     let b = rd(m, at);
-    h.rumour(m, a, b, 100, 0, text);
+    h.rumour(m, a, b, 100, 0, text)?;
     m.w32(at, 0);
     let mut i = 0u32;
     while rd(m, b.wrapping_add(i * 4).wrapping_add(list)) != a && i < 3 {
@@ -467,14 +469,14 @@ fn unpact(m: &mut Machine, h: &mut impl FactionHooks, a: u32, slot: u32, list: u
     if i != 3 {
         m.w32(b.wrapping_add(i * 4).wrapping_add(list), 0);
     }
-    1
+    Some(1)
 }
 
-pub fn break_ally(m: &mut Machine, h: &mut impl FactionHooks, a: u32, slot: u32) -> u32 {
+pub fn break_ally(m: &mut Machine, h: &mut impl FactionHooks, a: u32, slot: u32) -> Option<u32> {
     unpact(m, h, a, slot, ALLIES, 0x57A)
 }
 
-pub fn break_enemy(m: &mut Machine, h: &mut impl FactionHooks, a: u32, slot: u32) -> u32 {
+pub fn break_enemy(m: &mut Machine, h: &mut impl FactionHooks, a: u32, slot: u32) -> Option<u32> {
     unpact(m, h, a, slot, ENEMIES, 0x57B)
 }
 

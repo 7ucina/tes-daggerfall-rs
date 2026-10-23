@@ -362,6 +362,26 @@ pub const BROKEN: u32 = 0x19_5A80;
 /// a letter of credit (group 1Bh, kind 0), into the general one; any other
 /// into its group's.
 pub fn give_item(m: &mut Machine, obj: u32) {
+    give_ids(m, obj);
+    place(m, obj);
+}
+
+/// 97101 for an object that may lie (or whose partner may lie) past the
+/// address space: None where the original faults, stopping there.
+pub fn give_item_checked(m: &mut Machine, obj: u32) -> Option<()> {
+    m.guard(|m| {
+        give_ids(m, obj);
+        if m.faulted() {
+            return None;
+        }
+        place(m, obj);
+        (!m.faulted()).then_some(())
+    })
+    .flatten()
+}
+
+/// 97101's first half: a fresh id, shared with the partner.
+fn give_ids(m: &mut Machine, obj: u32) {
     let id = crate::object::new_id(m, 0x64);
     m.w32(obj + 0x1F, id);
     for _ in 0..2 {
@@ -371,6 +391,10 @@ pub fn give_item(m: &mut Machine, obj: u32) {
             m.w32(partner + 0x1F, id);
         }
     }
+}
+
+/// 97101's second half: no caster, into its group's container.
+fn place(m: &mut Machine, obj: u32) {
     m.w32(obj + 0x2F, 0);
     let b = obj + 0x47;
     let enchanted = m.r16(b + 0x43) as i16 != -1;
