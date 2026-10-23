@@ -33,7 +33,7 @@ QCODES = ['q1', 'q2', 'q3', 'q4', 'q5', 'q6', 'q7', 'q8', 'q9', 'q10', 'q11', 'q
     ['q%d%s' % (i, s) for s in 'ab' for i in range(1, 13)]
 
 # the other handlers reading a record (4A6B5; src/text_rsc.txt)
-RCODES = ['sub', 'adj', 'pp1', 'pp2', 'jok', 'oth', 'prn', 'hod']
+RCODES = ['sub', 'adj', 'pp1', 'pp2', 'jok', 'oth', 'prn', 'hod', '1am', '2am', '1bm', '2bm', '1com']
 
 e, d, _, _ = dos.boot(sys.argv[1], sys.argv[2], ['Z.CFG'])
 snap = dos.Snapshot(e, d)
@@ -195,6 +195,11 @@ for n in range(count):
         # the records %sub, %adj, %pp1 and %pp2 name: the first four ids
         for i in range(4):
             e.w16(0x195dc6 + 2 * i, ids[i])
+        # the class (%1am.. ) and the comment state (%1com) from the next ids
+        e.w16(0x195f30, ids[4] & 0x3F)
+        e.w16(0x1966aa, ids[5])
+        e.w8(0x1966b2, ids[6] & 3)
+        e.w32(0x195d34, ids[7] & 1)
         named = r.choice([0, 0, r.choice(real_ids)])
         e.w16(0x195f5c, named)
         parts = []

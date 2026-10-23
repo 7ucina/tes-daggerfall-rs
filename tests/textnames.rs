@@ -107,6 +107,9 @@ fn world(m: &mut Machine, n: u64, over: &[u32]) -> u32 {
     put(m, TOWN, &[0; 0x40]);
     set(m, TOWN + 0x29, 2);
     set(m, TOWN + 0x2B, 4);
+    // %brd and %dnc's low memory (4A8B6 gives 0)
+    set(m, 0x1B, 2);
+    set(m, 0x1F, 4);
     let answer = over[over.len() - 3];
     let (a, b) = (over[over.len() - 2], over[over.len() - 1]);
     m.w32(0x19_0BE4, a);

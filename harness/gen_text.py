@@ -70,8 +70,13 @@ WORDS = [0x196d7c, 0x196d7e, 0x196d80, 0x196d82, 0x196d84, 0x190dc8, 0x190dca]
 DWORDS = [0x195d30, 0x195d2c, 0x190cac, 0x190bec, 0x195bf4]
 
 
+# the newest handlers, picked more often (their fields are aimed below)
+AIMED = [c for c in ['arm', 'it', 'wep', 'mod', 'hea', 'hmd', 'thd', 'dpr', 'fon', 'god', 'kno', 'prg', 'vam',
+                     'ltn', 'mat', 'qua', 'kg', 'pen', 'nh', 'nhd', 'di', 'mpw'] if c in ported]
+
+
 def word(text):
-    return r.choice(['%' + r.choice(ported)] * 6 + ['%' + r.choice(unported)] +
+    return r.choice(['%' + r.choice(ported)] * 6 + ['%' + r.choice(AIMED)] * 4 + ['%' + r.choice(unported)] +
                     ['%' + r.choice(['rt', 't', 'tgm', 'lt1', 'lt2'])] +
                     ['%' + r.choice(['qq', 'xyz', 'Q', 'Z', 'K', 'W', '0', '5', '9', 'zab12', 'z',
                                      'pcnx', 'g2s', '', ' ', '%'])] +
@@ -195,7 +200,7 @@ for n in range(int(sys.argv[3]) if len(sys.argv) > 3 else 3000):
     for j in range(3):
         put(sp + 0x59 * j + 0x2f, 1, r.choice([0, 0x41]))
         put(sp + 0x59 * j + 0x49, 1, r.randrange(4))
-    mx = r.choice([0, 100, 1000, r.randrange(1, 0x10000)])
+    mx = r.choice([0, 1, 100, 1000, r.randrange(1, 0x10000)])
     put(it + 0x2e, 2, mx)
     put(it + 0x2c, 2, r.randrange(mx + 1) if r.random() < 0.8 else r.getrandbits(16))
     name = r.choice([b'Ring %ab\0\0\0\0', b'%xx of y\0\0\0\0', b'Plain\0\0\0\0\0\0\0', b'a%b%cd%e\0\0\0\0'])
@@ -216,8 +221,16 @@ for n in range(int(sys.argv[3]) if len(sys.argv) > 3 else 3000):
     put(p + 0x42, 1, r.randrange(256))
     put(p + 0x21d, 1, r.choice(ids + [r.randrange(256)]) & 0xFF)
     put(0x190d16, 1, r.choice([2, 2, 0, 1, 3, 0xFF]))
-    over += [len(aim)] + [x for t in aim for x in t]
+    # the target's child (%kg's weight walk): no further links
+    c = e.u32(e.u32(0x195aa8) + 0x3f)
+    if BUFS <= c < BUFS + 0x4000:
+        put(c + 0x37, 4, 0)
+        put(c + 0x3f, 4, 0)
+    # the factions' names (the tree is built first; its nodes are zeroed)
     factree.build(e, spec)
+    for i in range(len(ids)):
+        put(factree.BASE + factree.SIZE * i + 3, 4, struct.unpack('<I', bytes([0x41 + i % 26, 0x61 + i % 7, 0x62, 0]))[0])
+    over += [len(aim)] + [x for t in aim for x in t]
     text = ''.join(r.choice('abc XY.,') for _ in range(r.randrange(0, 4)))
     tmpl = ''.join(r.choice([word('n%d' % k) for k in range(3)] + [r.choice('Hello, there! ') * r.randrange(1, 3)])
                    for _ in range(r.randrange(1, 8))) + text

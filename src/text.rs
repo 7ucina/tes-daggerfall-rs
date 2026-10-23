@@ -257,7 +257,7 @@ fn arccos(m: &Machine, c: u32) -> Option<u32> {
 /// C808D (XnGine): the heading (0..7FFh) from (x0, z0) to (x1, z1): the
 /// arccosine of dz / the distance (at least 8), turned for dx >= 0. A
 /// quotient past 32 bits divides by zero's handler: 0.
-pub(crate) fn heading(m: &Machine, x0: u32, z0: u32, x1: u32, z1: u32) -> Option<u32> {
+pub fn heading(m: &Machine, x0: u32, z0: u32, x1: u32, z1: u32) -> Option<u32> {
     let dx = x1.wrapping_sub(x0);
     let dz = z1.wrapping_sub(z0);
     let sq = dx.wrapping_mul(dx).wrapping_add(dz.wrapping_mul(dz));

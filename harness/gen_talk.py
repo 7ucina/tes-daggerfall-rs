@@ -636,6 +636,18 @@ for n in range(count, count + EXTRA):
         # where is, the subject 0Eh (15C18 sets no building)
         writes += [(0x1966AE, b'\1'), (0x1966B1, b'\0'), (0x1966B0, b'\0'), (0x1966B5, b'\x0e'),
                    (0x1966B7, b'\1')]
+    elif aim < 0.8:
+        # the first page's answer (179A7E) a %hnt/%hnt2 record (1C6B..)
+        # with no topic asked: 166C5's answer table, flagged answers a
+        # quest's message
+        writes += [(0x1966AE, b'\0'), (0x1966B1, b'\0'), (0x1966B4, b'\0'), (0x1966B7, b'\1'),
+                   (0x1965C0, w32(1)), (0x1965A4, w32(r.randrange(3))), (0x1965BC, w32(r.randrange(3))),
+                   (0x1965DC, w32(r.choice([0, 0, 1]))), (0x19657C, w32(ANS)), (0x1965E8, w32(r.randrange(4))),
+                   (0x190D11, bytes([r.randrange(256)]))]
+        for k in range(4):
+            writes += [(ANS + 6 * k, w16(r.choice([0, 0x1C52, 0x1C61, r.randrange(0x10000)]))),
+                       (ANS + 6 * k + 2, w16(r.choice([0, 0x1C53, 0x4C62, r.randrange(0x10000)]))),
+                       (ANS + 6 * k + 4, w16(r.choice([0, 0, 1, 0x80])))]
     answers.update(pressed=lambda: pressed.pop(0) if pressed else 0)
     if op in ('news', 'ask') and r.random() < 0.6:
         pid = struct.unpack('<I', [b for a, b in writes if a == OBJ + 0x1F][0])[0]

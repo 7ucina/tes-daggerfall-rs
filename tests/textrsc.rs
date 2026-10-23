@@ -111,6 +111,11 @@ fn matches_original() {
                 for i in 0..4 {
                     m.w16(0x19_5DC6 + 2 * i as u32, u16::from_be_bytes([ids[2 * i], ids[2 * i + 1]]));
                 }
+                let id = |i: usize| u16::from_be_bytes([ids[2 * i], ids[2 * i + 1]]);
+                m.w16(0x19_5F30, id(4) & 0x3F);
+                m.w16(0x19_66AA, id(5));
+                m.w8(0x19_66B2, (id(6) & 3) as u8);
+                m.w32(0x19_5D34, (id(7) & 1) as u32);
                 put(&mut m, SRC, &[unhex(g[6]), vec![0]].concat());
                 text::expand(&mut m, &mut h, SRC, DST)
             }
