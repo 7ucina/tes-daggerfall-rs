@@ -293,7 +293,7 @@ pub fn hears(m: &mut Machine, _kind: u32, hostile: u32, dist: u32, alerted: u32)
     Some((range(m, 1, 100)? > odds) as u32)
 }
 
-/// 631DD: will a creature of `kind` take on the player? Always (1)
+/// 631DD / 631AA: will a creature of `kind` take on the player? Always (1)
 /// without the player's +89h bits 3004h; with bit 4 when the kind is one
 /// of the 14 at 187FB8 (631AA: memchr's address, or 0); otherwise those
 /// (1), or a 1..100 roll of at most 4 (8 with +8Ah bit 20h).
@@ -344,8 +344,9 @@ fn player_has(m: &mut Machine, id: u8) -> u32 {
     0
 }
 
-/// 629F8 (`aimed` set: spells sent at a foe, target kinds 2 and 4) and
-/// 62B0A (0 and 1, on itself or by touch): creature `index` picks one of
+/// 629F8 / 62B0A: creature `index` picks (629F8, `aimed` set: spells sent
+/// at a foe, target kinds 2 and 4; 62B0A: 0 and 1, on itself or by
+/// touch) one of
 /// its spells of those kinds at random ([195AD8]) - one the player is
 /// not under (5C9BF): 1. None with +D1h bit 0 (silenced).
 pub fn pick_spell(m: &mut Machine, index: u32, aimed: bool) -> Option<u32> {
@@ -375,7 +376,7 @@ pub fn pick_spell(m: &mut Machine, index: u32, aimed: bool) -> Option<u32> {
     Some((player_has(m, m.r8(sp + 0x90)) == 0) as u32)
 }
 
-/// 62C15 / 62CB6 (alike, no callers): a random spell (8EA20) of creature
+/// 62C15 / 62CB6: (alike, no callers) a random spell (8EA20) of creature
 /// `index` that the player is not under.
 pub fn any_spell(m: &mut Machine, index: u32) -> u32 {
     let obj = m.r32(CREATURES + 4 * index);
@@ -390,7 +391,7 @@ pub fn any_spell(m: &mut Machine, index: u32) -> u32 {
     (m.r32(0x19_5AD8) != 0) as u32
 }
 
-/// 8EA20: a random one (rand % their count) of `obj`'s descendants of
+/// 8EA20 / 8E9C0: a random one (rand % their count) of `obj`'s descendants of
 /// `kind`, counted (8E7E0) and walked (8E55F) from its first child; 0
 /// if none.
 pub fn random_child(m: &mut Machine, obj: u32, kind: u8) -> u32 {
@@ -604,16 +605,19 @@ pub fn square_up(m: &mut Machine, h: &mut impl AiHooks, obj: u32, side: u32) -> 
 }
 
 /// 63512: creature `obj` (block `b`) closes on `foe` along `heading`,
-/// `off` being how far that is from its facing. Not yet blocked (+40h
-/// & 180h clear, or +21Dh bit 0 set... see below): it steps (63846),
-/// turning first when 20h or more off; a step that got nowhere on the
-/// ground six times running sets +21Dh bit 0 (follow the wall), one that
-/// got somewhere clears +21Dh. Following a wall it heads along the
+/// `off` being how far that is from its facing. Aware of it (+40h & 180h)
+/// and not following a wall (+21Dh bit 0): it steps (63846), turning
+/// first when 20h or more off; a step that got nowhere on the ground
+/// seven times running sets +21Dh bit 0, one that got somewhere clears
+/// +21Dh. Otherwise (a hostile one lets the wall go once +21Fh has run
+/// out) it heads along the
 /// direction in +21Eh (2, 4, 8: the compass heading of the foe's eighth
 /// 6379A, a quarter or three quarters on), squaring up (63ED8) or
-/// turning first; then it steps that way, and when blocked tries the
+/// turning first; then it steps that way unless that way is already
+/// marked blocked in +21Dh (a failed step marks it), when it tries the
 /// next direction (+21Eh doubles; past 8 back to 2 and the wall is let
-/// go, as it is when hostile).
+/// go, as it is when the foe is in sight). The direction's heading comes
+/// from a stale stack slot for any other +21Eh.
 pub fn chase(m: &mut Machine, h: &mut impl AiHooks, obj: u32, b: u32, foe: u32, heading: u32, off: u32) -> Option<()> {
     let off = off as i32;
     let stale = h.stale(m);
