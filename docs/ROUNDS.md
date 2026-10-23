@@ -646,6 +646,24 @@ generators make no items of those groups).
     order of the ported systems (time, effects, guards, AI hooks). With
     it the port runs the game's frame without a renderer: input and
     drawing as hooks. Prereq: most of the above.
+    *Done (src/frame.rs):* 1025B, 10585, 10B11, 10EA6. One frame runs for
+    real the guards' countdown, real time (time passing), the creatures,
+    303F1, 70496, 8DD46, the weapon's frame (and the swing, blows,
+    damage), breath and the view's state; `ByCall` routes the ported
+    callees those reach (40C87, 733AD, 73DF9, 2E914, 6328F, 67270, CE6E2,
+    62700, 7DF35, 86314) to the ports and everything else to one
+    `FrameHooks::call`. Still hooks inside the frame: the spellmaker
+    37014, the spellbook 4193C, the court 2118B and 4C242 (large hook
+    sets; they act only while their screen is up), and ~55 unported
+    systems. tests/frame.rs is the first test running many modules
+    together: up to six frames in a row per world, comparing each
+    frame's calls, DGROUP, the arena, XnGine's view block and the seed.
+    Found: sprintf to a null buffer (archive.rs's not-found message with
+    no [195C44]) is the memory checker's report into the fatal box in
+    the original, None (a fault) in printf.rs - left, the frame's world
+    has a message buffer. Not reached by the frame's world: guards'
+    step_aside (no area people), guard creation past MONSTER.BSA (not
+    open: the fatal box), breath's building record.
 
 Also small: disease 680DD/67D4F (vampire sunlight/feeding damage), qcom
 2B5EF/2C5ED, qmisc 310E1, quests 4C075 (the offer), rest 7193D's rule
