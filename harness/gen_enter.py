@@ -17,10 +17,12 @@ run them in order):
   T R C          POLITIC and CLIMATE tables of region R, climate C
 The hooks' answers (C2D81, 41347, 342E3, 14B45B) come with the op.
 
-Unported callees are stubbed and logged: 7FA4B, C2FF5, 69D36, 87281,
-86794, 28C72, 88732, C2D81, 88A68, 86B0B, 7CBA1, 3F09F, 69938, 70370,
-41347, 40C87, 342E3, 138E4, 9A6D0, XnGine 14B45B, and 1DF7F (loading a
-region's tables). Region and climate come from synthetic POLITIC and
+Unported callees are stubbed and logged: C2FF5, 69D36, 86794, 88732,
+C2D81, 86B0B, 7CBA1, 3F09F, 69938, 70370, 41347, 40C87, 342E3, 138E4,
+9A6D0, 76CF7, the item makers 60430/6077F/5F75B, XnGine 14B45B, 1DF7F
+(loading a region's tables) and the fatal box ("X"). The area's kept
+state 7FA4B, a house's front door 87281, the sky 88A68 and the dungeon's
+automap load 28C72 run for real (src/keep.rs). Region and climate come from synthetic POLITIC and
 CLIMATE tables (one run a row).
 
 Line: case K | steps | op args | calls | result | digests"""
@@ -56,9 +58,10 @@ def ret_of(a):
     return lambda: rets.get(a, 0)
 
 
-for a, tag, regs in ((0x7fa4b, 'FA', ()), (0xc2ff5, 'CAM', ()), (0x69d36, 'SND', ()),
-                     (0x87281, 'DOOR', ('eax',)), (0x86794, 'DUN', ('eax',)), (0x28c72, 'C72', ()),
-                     (0x88732, '732', ()), (0x88a68, 'A68', ()), (0x86b0b, 'BLK', ('eax',)),
+for a, tag, regs in ((0xc2ff5, 'CAM', ()), (0x69d36, 'SND', ()), (0x86794, 'DUN', ('eax',)),
+                     (0x88732, '732', ()), (0x86b0b, 'BLK', ('eax',)), (0x76cf7, 'CF7', ()),
+                     (0x60430, 'MAG', ('eax', 'edx')), (0x6077f, 'ART', ('eax', 'edx')),
+                     (0x5f75b, 'BOOK', ('eax', 'edx')),
                      (0x7cba1, 'MSG', ('eax',)), (0x3f09f, 'BOX', ('eax', 'edx')),
                      (0x69938, 'S', ('eax', 'edx', 'ebx')), (0x70370, 'REP', ('eax', 'edx')),
                      (0x40c87, 'G', ('eax',)), (0x138e4, 'J', ('eax',)), (0x9a6d0, 'FL', ('eax', 'edx')),
@@ -67,6 +70,7 @@ for a, tag, regs in ((0x7fa4b, 'FA', ()), (0xc2ff5, 'CAM', ()), (0x69d36, 'SND',
 for a, tag, regs in ((0xc2d81, 'ID', ('eax', 'edx')), (0x41347, 'SEEN', ()), (0x342e3, 'Q', ('eax',)),
                      (0x14b45b, 'Y', ('eax', 'edx'))):
     e.record(a, tag, calls, regs=regs, ret=ret_of(a))
+e.fatal_box('X', calls, regs=())
 
 
 def tables(reg, clim):
@@ -293,6 +297,8 @@ for k in range(count):
             res = '-'
     except emu.Fault:
         res = 'fault'
+    except emu.GameExit:
+        res = 'exit'
     except emu.Hang:
         res = 'hang'
     print('%s %s | %s | %s | %s' % (head, rets_s, ' ; '.join(calls) or '-', res,
