@@ -158,9 +158,11 @@ def words():
     return r.choice(['Who', 'What now', 'A b c', 'Q', 'x y'])
 
 
-def questionnaire():
+def questionnaire(aim=0):
     """Twelve numbered questions (now and then one missing, a stray line,
-    answers out of letter order, a question of no answers)."""
+    a line led by a capital among the answers, a question of no answers).
+    With `aim`, question 1 has two answers, the second ("b.") `aim` bytes
+    into them: at the edge of CE7A7's 2000-byte search."""
     out = [r.choice(['', 'Background\r\n', '; notes\r\n'])]
     numbers = list(range(1, 13))
     if r.random() < 0.01:
@@ -171,12 +173,16 @@ def questionnaire():
             out.append('\t%s\r\n' % words())
         n = r.choice([0, 1, 2, 2, 3, 3, 3, 4, 5]) if r.random() < 0.15 else r.choice([2, 3, 3, 4])
         letters = 'abcdefgh'
+        if aim and q == 1:
+            out[-1] = '1. %s\r\n' % words()
+            out.append('a. ' + 'x' * (aim - 5) + '\r\nb. y\r\n\tGP 7\r\n\t#5\r\n')
+            continue
         for a in range(n):
             out.append('%s. %s\r\n' % (letters[a], words()))
             for _ in range(r.choice([0, 1, 1, 2, 3])):
                 out.append('\t%s\r\n' % effect())
             if r.random() < 0.05:
-                out.append(r.choice(['-- x\r\n', '\r\n']))
+                out.append(r.choice(['-- x\r\n', '\r\n', 'Extra x\r\n']))
     if r.random() < 0.5:
         out.append('13. stray\r\n')
     return ''.join(out).encode('latin-1')
@@ -267,14 +273,22 @@ for k in range(count):
     shown = r.choice([0, 0, 1])
     mod, rseed, cseed = r.choice([0, 0x23, 8, 4]), r.getrandbits(32), r.getrandbits(32)
     recs, ccls = nearest_recs(rseed, cseed, mod)
+    # the buffers hold something before (the class records, a picture)
+    e.write(TEXTBUF, fill(rseed ^ 0x55, 64000))
+    e.write(WORK, fill(cseed ^ 0x55, 64000))
+    flag = r.getrandbits(8)
+    e.w8(0x147964, flag)
     e.write(TEXTBUF, recs)
     e.write(CLASS, ccls)
     e.w32(0x195c44, TEXTBUF)
     e.w32(0x195bec, CLASS)
     hd = r.choice(['C:\\DAGGER\\', 'C:\\DAGGER\\SAVE0\\'])
     e.write(0x1917e4, hd.encode() + b'\0')
-    qtext[0] = questionnaire()
+    aim = r.choice([1999, 2000]) if r.random() < 0.04 else 0
+    qtext[0] = questionnaire(aim)
     pk = [r.choice([0, 0, 1, 1, 2, 3, r.randrange(8)]) for _ in range(12)]
+    if aim:
+        shown, pk[0] = 1, 1
     picks[:] = pk
     answers[:] = [r.choice([FACTION, 0]) for _ in range(8)]
     fans = list(answers)
@@ -294,9 +308,9 @@ for k in range(count):
     e.w32(0x195d6c, fd)
     quiet = r.choice([0, 0, 0, 1])
     e.w8(0x196295, quiet)
-    head = 'story %x %%s %x %x %x %s %s %s %x %x %s %x %x %x %x %x %x' % (
+    head = 'story %x %%s %x %x %x %s %s %s %x %x %s %x %x %x %x %x %x %x' % (
         k, cls, shown, seed, ''.join('%x' % p for p in pk), ''.join('1' if a else '0' for a in fans),
-        hd.encode().hex(), mod, quiet, pkind, pseed, fseed, rseed, cseed, enemies, allies)
+        hd.encode().hex(), mod, quiet, pkind, pseed, fseed, rseed, cseed, enemies, allies, flag)
     try:
         e.call(0x245ef, eax=cls, edx=shown, budget=10_000_000)
         res = '-'
@@ -314,7 +328,9 @@ for k in range(count):
         continue
     # the item maker's message (sprintf into 1911E4, puts) is not
     # modelled: no digests after its box
-    dig = '-' if item_box[0] else '%s %08x %08x %08x %08x' % (pw.digests(), fnv(e.read(PLAYER, 0x50000)), fnv(e.read(0, 0x10000)),
-                                       fnv(e.read(QSTR, 0x100)), e.u32(emu.RAND_SEED))
+    bio = d.files.get(d.key(hd + 'bio.dat'))
+    dig = '-' if item_box[0] else '%s %08x %08x %08x %08x %x %s' % (
+        pw.digests(), fnv(e.read(PLAYER, 0x50000)), fnv(e.read(0, 0x10000)), fnv(e.read(QSTR, 0x100)),
+        e.u32(emu.RAND_SEED), e.u8(0x147964), '-' if bio is None else '%x:%08x' % (len(bio), fnv(bytes(bio))))
     print(head % ('U' if hit[0] else 'P'), '|', qtext[0].hex(), '|', rsc, '|', ' ; '.join(calls) or '-', '|',
           res, '|', dig)

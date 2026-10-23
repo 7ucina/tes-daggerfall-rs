@@ -122,7 +122,7 @@ fn matches_original() {
         let hd = unhex(a[8]);
         let (md, quiet, pkind) = (hex(a[9]) as u8, hex(a[10]) as u8, a[11]);
         let (pseed, fseed, rseed, cseed) = (hex(a[12]), hex(a[13]), hex(a[14]), hex(a[15]));
-        let (enemies, allies) = (hex(a[16]), hex(a[17]));
+        let (enemies, allies, flag) = (hex(a[16]), hex(a[17]), hex(a[18]));
         m.w32(SEED, seed);
         let rec = if pkind == "p" { plausible(pseed) } else { fill(pseed as u64, PSIZE) };
         put(m, PLAYER, &rec);
@@ -133,6 +133,9 @@ fn matches_original() {
         m.w32(0x19_66FC, enemies);
         m.w32(0x19_6700, allies);
         let (recs, ccls) = nearest_recs(rseed, cseed, md);
+        put(m, TEXTBUF, &fill((rseed ^ 0x55) as u64, 64000));
+        put(m, WORK, &fill((cseed ^ 0x55) as u64, 64000));
+        m.w8(0x14_7964, flag as u8);
         put(m, TEXTBUF, &recs);
         put(m, CLASS, &ccls);
         m.w32(0x19_5C44, TEXTBUF);
@@ -177,13 +180,19 @@ fn matches_original() {
             continue;
         }
         let m = &pw.m;
+        let path = format!("{}bio.dat", String::from_utf8_lossy(&hd));
+        let bio = match m.dos.written(&path) {
+            Some(b) => format!("{:x}:{:08x}", b.len(), fnv(b)),
+            None => "-".to_string(),
+        };
         let d = format!(
-            "{} {:08x} {:08x} {:08x} {:08x}",
+            "{} {:08x} {:08x} {:08x} {:08x} {:x} {bio}",
             pw.digests(),
             fnv(&m.mem[PLAYER as usize..PLAYER as usize + 0x5_0000]),
             fnv(&m.mem[0..0x1_0000]),
             fnv(&m.mem[QSTR as usize..QSTR as usize + 0x100]),
-            m.r32(SEED)
+            m.r32(SEED),
+            m.r8(0x14_7964)
         );
         assert_eq!(d, p[5], "{:.300}", p[0]);
     }
