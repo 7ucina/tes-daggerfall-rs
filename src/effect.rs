@@ -20,7 +20,7 @@
 use crate::cstring::{memcpy_at, strcpy_at, strlen};
 use crate::damage::{DamageHooks, apply_damage, die};
 use crate::disease::{CurseHooks, ScheduleHooks, cure_diseases, shapechange};
-use crate::inventory::{ArrowHooks, InvHooks, give_arrows, give_item};
+use crate::inventory::{InvHooks, give_arrows, give_item};
 use crate::itemgen::{ItemHooks, item_of_kind};
 use crate::machine::Machine;
 use crate::object::{clone, create_child, delete_one, delete_tree, move_to, new_id};
@@ -975,28 +975,9 @@ fn create_pick_(m: &mut Machine, h: &mut impl EffectHooks, choice: u32) -> Optio
     give_item(m, item);
     if m.r16(item + 0x67) == 3 && m.r16(item + 0x69) == 0x12 {
         let p = m.r32(PLAYER_ENTITY);
-        give_arrows(m, &mut Arrows(h), p, item, 1)?;
+        give_arrows(m, h, p, item, 1)?;
     }
     Some(())
-}
-
-/// 972C7's callees in the real world: the object library, the item maker
-/// (with the effect hooks' ItemHooks) and the inventory.
-struct Arrows<'a, H>(&'a mut H);
-
-impl<H: ItemHooks> ArrowHooks for Arrows<'_, H> {
-    fn new_object(&mut self, m: &mut Machine, parent: u32, size: u32) -> Option<u32> {
-        create_child(m, parent, 0, size)
-    }
-    fn make_item(&mut self, m: &mut Machine, group: u32, kind: u32, block: u32) -> Option<()> {
-        item_of_kind(m, self.0, group, kind, block)
-    }
-    fn stow(&mut self, m: &mut Machine, obj: u32) {
-        give_item(m, obj);
-    }
-    fn delete(&mut self, m: &mut Machine, obj: u32) -> Option<()> {
-        delete_tree(m, obj).map(|_| ())
-    }
 }
 
 /// 8992F: soul trap, on creatures only (block +1FAh from 80h says

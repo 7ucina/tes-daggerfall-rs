@@ -15,6 +15,7 @@
 
 use crate::cstring::{memcpy_at, memset_at};
 use crate::machine::{MEM_TOP, Machine};
+use crate::itemgen::{ItemHooks, item_of_kind};
 use crate::object::{create_child, delete_one};
 use crate::qcom::QcomHooks;
 use crate::random::range;
@@ -443,20 +444,6 @@ pub fn equipment_on(m: &mut Machine, h: &mut impl EquipHooks) -> Option<()> {
 /// The arrows 972C7 found or made ([195AF4]).
 pub const ARROWS: u32 = 0x19_5AF4;
 
-/// What giving arrows reaches outside the inventory rules (real in a
-/// pool-backed world: object::create_child, itemgen::item_of_kind,
-/// give_item, object::delete_tree).
-pub trait ArrowHooks {
-    /// 8DCE3(parent, 0, size): a new child object.
-    fn new_object(&mut self, m: &mut Machine, parent: u32, size: u32) -> Option<u32>;
-    /// 5E540(group, kind, block): make the item.
-    fn make_item(&mut self, m: &mut Machine, group: u32, kind: u32, block: u32) -> Option<()>;
-    /// 97101: into the player's inventory.
-    fn stow(&mut self, m: &mut Machine, obj: u32);
-    /// 8DA91: delete an object tree.
-    fn delete(&mut self, m: &mut Machine, obj: u32) -> Option<()>;
-}
-
 /// 91D20: is `o` the arrows a stack is kept in (kind 2, words +1Dh 3E6h
 /// and +1Bh 0)? Remembered in ARROWS when it is.
 fn is_arrows(m: &mut Machine, o: u32) -> u32 {
@@ -473,22 +460,24 @@ fn is_arrows(m: &mut Machine, o: u32) -> u32 {
 /// capped at 199; with none, a new arrows item (6Bh block, kind 2, words
 /// +1Dh 3E6h / +1Bh 0, made as 3/12h) is the stack, holding the count,
 /// and put in the inventory when the owner is the player. `item` is then
-/// deleted when `delete` is nonzero.
-pub fn give_arrows(m: &mut Machine, h: &mut impl ArrowHooks, owner: u32, item: u32, delete: u32) -> Option<()> {
+/// deleted when `delete` is nonzero. The object library (8DCE3, 8DA91),
+/// the item maker (5E540, through `h`) and 97101 run for real; None where
+/// the pool fails.
+pub fn give_arrows(m: &mut Machine, h: &mut impl ItemHooks, owner: u32, item: u32, delete: u32) -> Option<()> {
     m.w32(ARROWS, 0);
     let first = m.r32(owner.wrapping_add(0x3F));
     crate::object::search(m, first, &mut is_arrows);
     if m.r32(ARROWS) == 0 {
-        let p = h.new_object(m, owner, 0x6B)?;
+        let p = create_child(m, owner, 0, 0x6B)?;
         m.w32(ARROWS, p);
         m.w8(p, 2);
         m.w16(p + 0x1D, 0x3E6);
         m.w16(p + 0x1B, 0);
-        h.make_item(m, 3, 0x12, p + 0x47)?;
+        item_of_kind(m, h, 3, 0x12, p + 0x47)?;
         let count = m.r8(item.wrapping_add(0x78));
         m.w8(p + 0x78, count);
         if owner == m.r32(PLAYER_ENTITY) {
-            h.stow(m, p);
+            give_item(m, p);
         }
     } else {
         let a = m.r32(ARROWS);
@@ -496,7 +485,7 @@ pub fn give_arrows(m: &mut Machine, h: &mut impl ArrowHooks, owner: u32, item: u
         m.w8(a + 0x78, n as u8);
     }
     if delete != 0 {
-        h.delete(m, item)?;
+        crate::object::delete_tree(m, item)?;
     }
     Some(())
 }

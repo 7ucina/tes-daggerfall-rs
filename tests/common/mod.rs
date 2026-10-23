@@ -230,6 +230,8 @@ pub const WORLD: u32 = 0x19_5AC4;
 pub const PLAYER_OBJECT: u32 = 0x19_5AA0;
 pub const PLAYER: u32 = 0x19_5BE0;
 pub const CONTAINERS: u32 = 0x19_59D8;
+/// The memory checker's record of the last checked call (poolworld.CHECKER).
+pub const CHECKER: [(u32, usize); 4] = [(0x18_8A9B, 9), (0x18_8ABA, 4), (0x18_8AA3, 1), (0x18_8ACC, 1)];
 
 impl PoolWorld {
     pub fn new() -> Option<PoolWorld> {
@@ -290,12 +292,17 @@ impl PoolWorld {
 
     /// DGROUP below the stack, the arena, the arena top (poolworld.digests).
     pub fn digests(&self) -> String {
+        self.digests_skipping(&[])
+    }
+
+    /// The same with the spans in `skip` read as zero.
+    pub fn digests_skipping(&self, skip: &[(u32, usize)]) -> String {
         let m = &self.m;
-        format!(
-            "{:08x} {:08x} {:x}",
-            fnv(&m.mem[0x17_0000..0x1B_4000]),
-            fnv(&m.mem[0x100_0000..m.dpmi_top as usize]),
-            m.dpmi_top
-        )
+        let mut dg = m.mem[0x17_0000..0x1B_4000].to_vec();
+        for &(a, n) in skip {
+            let at = (a - 0x17_0000) as usize;
+            dg[at..at + n].fill(0);
+        }
+        format!("{:08x} {:08x} {:x}", fnv(&dg), fnv(&m.mem[0x100_0000..m.dpmi_top as usize]), m.dpmi_top)
     }
 }

@@ -24,6 +24,8 @@ PLAYER = 0x195be0
 CONTAINERS = 0x1959d8
 # DGROUP below the stack
 DGROUP = (0x170000, 0x1B4000 - 0x170000)
+# the memory checker's record of the last checked call (site, operation)
+CHECKER = [(0x188a9b, 9), (0x188aba, 4), (0x188aa3, 1), (0x188acc, 1)]
 
 
 class PoolWorld:
@@ -62,8 +64,12 @@ class PoolWorld:
         self.e.call(0x5e540, eax=group, edx=kind, ebx=o + 0x47)
         return o
 
-    def digests(self):
-        """DGROUP below the stack, the heap arena (the pool lives in it)
-        and the arena top."""
-        return '%08x %08x %x' % (fnv(self.e.read(*DGROUP)),
+    def digests(self, skip=()):
+        """DGROUP below the stack (the (address, size) spans in `skip`
+        read as zero), the heap arena (the pool lives in it) and the
+        arena top."""
+        dg = bytearray(self.e.read(*DGROUP))
+        for a, n in skip:
+            dg[a - DGROUP[0]:a - DGROUP[0] + n] = bytes(n)
+        return '%08x %08x %x' % (fnv(bytes(dg)),
                                  fnv(self.e.read(0x1000000, self.d.arena - 0x1000000)), self.d.arena)
