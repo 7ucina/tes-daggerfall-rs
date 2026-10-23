@@ -20,7 +20,7 @@
 use crate::cstring::{memcpy_at, strcpy_at, strlen};
 use crate::damage::{DamageHooks, apply_damage, die};
 use crate::disease::{CurseHooks, ScheduleHooks, cure_diseases, shapechange};
-use crate::inventory::{InvHooks, give_item};
+use crate::inventory::{ArrowHooks, InvHooks, give_arrows, give_item};
 use crate::itemgen::{ItemHooks, item_of_kind};
 use crate::machine::Machine;
 use crate::object::{clone, create_child, delete_one, delete_tree, move_to, new_id};
@@ -52,8 +52,6 @@ pub const TARGET_SLOT: u32 = 0x3E_8000;
 /// `message` (7CBA1) the runtime uses too; SpellHooks' `message` is the
 /// same 7CBA1.
 pub trait EffectHooks: SpellHooks + DamageHooks + ItemHooks {
-    /// 972C7(owner, item, 1): give the created arrows equipped.
-    fn give_equipped(&mut self, m: &mut Machine, owner: u32, item: u32, flag: u32);
     /// 5C897: the player's casting picture for `element`.
     fn cast_picture(&mut self, m: &mut Machine, element: u32);
     /// 2F490(creature, 3, 3): a creature's casting flash.
@@ -962,8 +960,8 @@ const CREATABLE: u32 = 0x18_7F44;
 /// 88C0E: the create-item list's pick `choice`: a new item (6Bh block)
 /// in the world, expiring at [1A99F4h], of the choice's group and kind
 /// (5E540; the list's materials are not applied), marked created (+72h
-/// bit 10h) and given to the player (97101); arrows (3/12h) also go to
-/// 972C7 equipped.
+/// bit 10h) and given to the player (97101); arrows (3/12h) then join
+/// the player's stack (972C7, inventory::give_arrows) and are deleted.
 pub fn create_pick(m: &mut Machine, h: &mut impl EffectHooks, choice: u32) -> Option<()> {
     m.guard(|m| create_pick_(m, h, choice))?
 }
@@ -981,9 +979,28 @@ fn create_pick_(m: &mut Machine, h: &mut impl EffectHooks, choice: u32) -> Optio
     give_item(m, item);
     if m.r16(item + 0x67) == 3 && m.r16(item + 0x69) == 0x12 {
         let p = m.r32(PLAYER_ENTITY);
-        h.give_equipped(m, p, item, 1);
+        give_arrows(m, &mut Arrows(h), p, item, 1)?;
     }
     Some(())
+}
+
+/// 972C7's callees in the real world: the object library, the item maker
+/// (with the effect hooks' ItemHooks) and the inventory.
+struct Arrows<'a, H>(&'a mut H);
+
+impl<H: ItemHooks> ArrowHooks for Arrows<'_, H> {
+    fn new_object(&mut self, m: &mut Machine, parent: u32, size: u32) -> Option<u32> {
+        create_child(m, parent, 0, size)
+    }
+    fn make_item(&mut self, m: &mut Machine, group: u32, kind: u32, block: u32) -> Option<()> {
+        item_of_kind(m, self.0, group, kind, block)
+    }
+    fn stow(&mut self, m: &mut Machine, obj: u32) {
+        give_item(m, obj);
+    }
+    fn delete(&mut self, m: &mut Machine, obj: u32) -> Option<()> {
+        delete_tree(m, obj).map(|_| ())
+    }
 }
 
 /// 8992F: soul trap, on creatures only (block +1FAh from 80h says

@@ -40,9 +40,6 @@ impl ItemHooks for Rec {
 }
 
 impl EffectHooks for Rec {
-    fn give_equipped(&mut self, _: &mut Machine, owner: u32, item: u32, flag: u32) {
-        self.calls.push(format!("give {owner:x} {item:x} {flag:x}"));
-    }
     fn cast_picture(&mut self, _: &mut Machine, element: u32) {
         self.calls.push(format!("P {element:x}"));
     }
