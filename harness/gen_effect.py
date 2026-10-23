@@ -4,7 +4,8 @@ minute tick 5A72F/5A7D5/8A90C, end 8A4E4/8A550, scale 5BA28, stacking
 8B1CC, a disease record's drift 8AC9B, and the per-type appliers 5B9DF
 (through CAE0E; op 'apply' calls it alone, cast reaches it).
 
-Stubbed and recorded: casting picture 5C897, missile 5C1CA, special 67027,
+Stubbed and recorded: casting picture 5C897, missile 5C1CA, the change of
+shape's (67027, run for real) message box 3EC2A, paper doll 58E15 and hands 728D2,
 area 5C6A2/7D7BA, the appliers' presentation (pick list 7D3CA, sound
 channel 82487, inventory 926AD, question 7D62B, text 1D739, equipment
 94E25/94F31), and damage's and death's callees as dmgstubs.py records
@@ -59,7 +60,8 @@ ANS = {'guards': 0, 'infected': 0}
 # 69938, messages 7CBA1/3F09F, item breaks 96F95 and the casting flash
 # 2F490 as gen_death.py records them. 5AAE4 is the add op's own routine.
 dmgstubs.install(e, calls, ANS, skip={0x5aae4})
-for addr, tag, regs in [(0x5c897, 'P', ('eax',)), (0x5c1ca, 'M', ('eax', 'edx', 'ebx')), (0x67027, 'X', ('eax',)),
+for addr, tag, regs in [(0x5c897, 'P', ('eax',)), (0x5c1ca, 'M', ('eax', 'edx', 'ebx')),
+                        (0x3ec2a, 'notice', ('eax', 'edx')), (0x58e15, 'doll', ()), (0x728d2, 'hands', ()),
                         (0x5c6a2, 'R', ('eax',)), (0x7d7ba, 'Q', ()),
                         # the appliers' presentation
                         (0x7d3ca, 'pick', ('eax',)), (0x82487, 'chan', ()), (0x926ad, 'inv', ('eax', 'edx', 'ebx')),
@@ -280,7 +282,7 @@ for n in range(count):
                 c = s.create(who, 0x40)
                 s.fill((c, 0x47), n * 16 + 13 + c, 0x40)
                 s.put('b', (c, 0), 0xB)
-                s.put('b', (c, 0x47), r.choice([0x10, 0x63, 0x64, 0x80, 0x90, 0xFF]))
+                s.put('b', (c, 0x47), r.choice([0x10, 0x63, 0x64, 0x65, 0x66, 0x80, 0x90, 0xFF]))
                 for i in range(8):
                     s.put('h', (c, 0x47 + 0x1F + 2 * i), r.choice([0, 1, 5, r.randrange(0x10000)]))
             else:
@@ -389,6 +391,15 @@ for n in range(count):
             s.put('b', (sp, 0), 9)
             spell_record(s, (sp, 0x47), n * 5 + 3)
             s.put('d', (sp, 0x2F), (r.choice([P, M]), 0))
+            if op == 'start' and r.random() < 0.3:  # the special spell: a werebeast's change of shape
+                s.put('b', (sp, 0x47 + 0x49), 0x5C)
+                s.put('b', (P, 0x47 + 0x43), r.choice([0, 7, 9, 10]))
+                s.put('b', (P, 0x47 + 0x1F2), r.choice([0, 7]))
+                s.put('d', (P, 0x47 + 0x201), (e.u32(0x195bf4) - r.choice([0, 0x4AF, 0x4B0, 5000])) & 0xFFFFFFFF)
+                if r.random() < 0.6:
+                    c = s.create(P, 0x40)
+                    s.put('b', (c, 0), 0xB)
+                    s.put('b', (c, 0x47), r.choice([0x65, 0x66]))
             t = who()
             own = [o for o in objs if e.u8(o) == 9 and e.u32(o + 0x43) == objs[t]]
             if own and r.random() < 0.4:  # an effect the target already has: stacking

@@ -19,7 +19,7 @@
 
 use crate::cstring::{memcpy_at, strcpy_at, strlen};
 use crate::damage::{DamageHooks, apply_damage, die};
-use crate::disease::{CurseHooks, cure_diseases};
+use crate::disease::{CurseHooks, ScheduleHooks, cure_diseases, shapechange};
 use crate::inventory::{InvHooks, give_item};
 use crate::itemgen::{ItemHooks, item_of_kind};
 use crate::machine::Machine;
@@ -60,8 +60,12 @@ pub trait EffectHooks: SpellHooks + DamageHooks + ItemHooks {
     fn flash(&mut self, m: &mut Machine, creature: u32);
     /// 5C1CA: launch the spell as a missile from `caster` at `target`.
     fn missile(&mut self, m: &mut Machine, spell: u32, caster: u32, target: u32);
-    /// 67027(0): the special spell 5Ch.
-    fn special(&mut self, m: &mut Machine);
+    /// 3EC2A(text, flag): a message box (the special spell's refusal).
+    fn notice(&mut self, m: &mut Machine, text: u32, flag: u32);
+    /// 58E15(0, 0): the paper doll redrawn (after a change of shape).
+    fn paper_doll(&mut self, m: &mut Machine);
+    /// 728D2: the hands' pictures (after a change of shape).
+    fn hands(&mut self, m: &mut Machine);
     /// 5C6A2: an area spell going off at its position.
     fn area(&mut self, m: &mut Machine, spell: u32);
     /// 7D7BA.
@@ -82,6 +86,25 @@ pub trait EffectHooks: SpellHooks + DamageHooks + ItemHooks {
     fn equipment_off(&mut self, m: &mut Machine);
     /// 94F31: put them back on.
     fn equipment_on(&mut self, m: &mut Machine);
+}
+
+/// The change of shape's (disease::shapechange's) callees, from the
+/// effect hooks.
+struct Shape<'a, H>(&'a mut H);
+
+impl<H: EffectHooks> ScheduleHooks for Shape<'_, H> {
+    fn message(&mut self, m: &mut Machine, text: u32) {
+        DamageHooks::message(self.0, m, text);
+    }
+    fn notice(&mut self, m: &mut Machine, text: u32, flag: u32) {
+        self.0.notice(m, text, flag);
+    }
+    fn paper_doll(&mut self, m: &mut Machine) {
+        self.0.paper_doll(m);
+    }
+    fn hands(&mut self, m: &mut Machine) {
+        self.0.hands(m);
+    }
 }
 
 fn flags(m: &Machine, ty: u8) -> u8 {
@@ -1015,7 +1038,8 @@ fn start_(m: &mut Machine, h: &mut impl EffectHooks, spell: u32, target: u32, st
     m.w32(spell + 0x2F, player);
     let rec = spell + 0x47;
     if m.r8(rec + 0x49) == 0x5C {
-        h.special(m);
+        // 67027(0): the werebeast's change of shape, cast
+        shapechange(m, &mut Shape(h), 0)?;
         return Some(1);
     }
     match m.r8(rec + 7) {
