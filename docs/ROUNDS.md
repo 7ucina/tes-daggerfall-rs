@@ -460,7 +460,7 @@ stubbed from harness/timestubs.py. Still standing, and why:
 - 60430/6077F/5F75B: itemgen/effect/qcom stub them as item makers whose
   own callees (5E540, the pool) the generators don't provide.
 - 4A044 in talk: needs TEXT.RSC opened in gen_talk and the expander's
-  hooks (quest symbols) behind it.
+  hooks (quest symbols) behind it. (Wired by the conversation round.)
 - 4AB2F in talk, travel, qcom: talk passes the player's word +28h
   (up to 32767 minutes) and travel whole journeys, about a dozen logged
   stub calls a minute - too slow for their case counts; qcom not tried.
@@ -488,6 +488,12 @@ stubbed from harness/timestubs.py. Still standing, and why:
    1839C/174C3 symbol answers (2CE9E ported), 18BDC, 16AA3/17DE3; NPC
    disposition, where-is answers, rumour pick. Pictures/windows hooks.
    Prereq: talk, text, faction, quest. Replaces talk's 4 hooks.
+   *Done in part (src/converse.rs)*: 14AE8 with 19067, 18ACE/18BDC,
+   17E5B/174C3/1822D, 18339, the log 17055/1710E/16B91/16CF2/16DA8/
+   17021, 1652C/165C3 and 15F4E; talk's `converse` and `word` hooks are
+   gone. Left: 15176 (the topic page redraw - mostly presentation),
+   1839C/1889E (the "any news" list), 17179/17B98 (the topic list
+   lines), 18172, the answer table 1625D, 16AA3/17DE3 (still hooks).
 4. **inventory actions (M/L)** - inven.c 94FA8 use item (drink, read,
    cast from item, soul gems), 949AA take/drop/transfer, 954DD recipes
    in hand, 934F6 list building (the state part). Prereq: inventory,

@@ -1,15 +1,21 @@
 """talk.c (tests/talk.rs): starting a conversation 15674 (disposition,
 refusals, the language fee's start) with 713B3, the language fee's steps
 15A50, a creature's garbled speech 169D4, the topic answer 166C5 and the
-distance to a topic's place 1811D, on a booted machine restored before
-every case. The faction walk 192EE, membership walk 70308, resistance
-tally 679BB, worn-enchantment check 67C04, object search 8E925, the
-question 7DDC9 (its box 3F09F stubbed), heap and
-checked strcat run for real; the rest is stubbed and recorded.
+distance to a topic's place 1811D; the conversation proper 14AE8 (also
+run from 15674 and 15A50) with its reaction roll 19067, greeting 18ACE /
+18BDC, topic lists 17E5B / 174C3, log 17055 / 16B91 and end 15F4E; on a
+booted machine restored before every case, TEXT.RSC opened afresh (a
+synthetic font, as gen_textrsc). The faction walk 192EE, membership walk
+70308, resistance tally 679BB, worn-enchantment check 67C04, object
+search 8E925, the question 7DDC9 (its box 3F09F stubbed), the building
+record 7DF35, TEXT.RSC's records 4A6B5 / 4A044, heap and the checked
+string routines run for real; the rest is stubbed and recorded (50069
+too: a case the game ends there gives 'exit').
 
-Line: OP case seed | fills | writes | args | result calls | digests.
-fills: addr:size:fillseed,...  writes: addr:hex,... (applied after the
-fills, in order)."""
+Line: OP case seed flag | fills | writes | args | result calls | digests.
+flag: U where the original ran a text handler the port lacks (the port
+may give None there). fills: addr:size:fillseed,...  writes:
+addr:hex,... (applied after the fills, in order)."""
 import os
 import random
 import sys
@@ -23,30 +29,90 @@ from fill import fill, fnv  # noqa: E402
 REC, OBJ, PB, PO, FACS, EQ, CTRL, WORDS, W, POS, TOPIC, ANS, KIDS = (
     0x300000, 0x301000, 0x302000, 0x303000, 0x304000, 0x306000, 0x307000, 0x308000, 0x309000,
     0x30A000, 0x30B000, 0x30C000, 0x30D000)
+WB, RECS, QOBJ, PERS, PLACES, QSTR, RUMS = (0x310000, 0x311000, 0x312000, 0x313000, 0x313800,
+                                           0x314000, 0x314400)
+DIRBUF, SCR, FONT, NAME = 0x320000, 0x340000, 0x360000, 0x3F0000
 BUFS = [(REC, 0x400), (OBJ, 0x400), (PB, 0x400), (PO, 0x60), (FACS, 0x2000), (EQ, 0x100),
-        (CTRL, 0x10), (WORDS, 0x100), (W, 0x60), (POS, 0x60), (TOPIC, 0x40), (ANS, 0x100), (KIDS, 0x400)]
+        (CTRL, 0x10), (WORDS, 0x100), (W, 0x60), (POS, 0x60), (TOPIC, 0x40), (ANS, 0x100), (KIDS, 0x400),
+        (WB, 0x40), (RECS, 0x400), (QOBJ, 0x800), (PERS, 0x400), (PLACES, 0x400), (QSTR, 0x100),
+        (RUMS, 0x100)]
+# digested only: the RSC directory and topic list, the scratch texts, low memory
+SEEN = [(DIRBUF, 0x14000), (SCR + 90000, 0x800), (SCR + 95000, 0x800), (0, 0x10000)]
+ROSTER = 0x179D0C
 
 e, d, _, _ = dos.boot(sys.argv[1], sys.argv[2], ['Z.CFG'])
 snap = dos.Snapshot(e, d)
+# the creature careers' tongues (talk.rs TONGUES)
+import struct  # noqa: E402
+_rsc = dos.host_bytes(os.path.join(sys.argv[2], 'ARENA2', 'TEXT.RSC'))
+_dir = [struct.unpack_from('<HI', _rsc, 2 + 6 * k) for k in range(struct.unpack_from('<h', _rsc, 0)[0] // 6)]
+# records short enough for a word: 169D4 appends 4A044's text (at 190FE4)
+# to 191016, 32h bytes on, so a longer one copies onto itself through all
+# memory
+REAL_IDS = [i for (i, a), (_, b) in zip(_dir, _dir[1:]) if i != 0xFFFF and b - a < 0x28]
+TONGUES = sorted({e.u16(0x179ACC + 4 * c + 2) for c in range(0x2B)})
 r = random.Random(int(sys.argv[3]) if len(sys.argv) > 3 else 1)
 count = int(sys.argv[4]) if len(sys.argv) > 4 else 4000
 calls, answers = [], {}
+images = []
 
 
-def rec(addr, tag, regs, ret_key=None):
-    e.record(addr, tag, calls, regs=regs, ret=(lambda: answers[ret_key]) if ret_key else None)
+def rec(addr, tag, regs, ret_key=None, pop=0):
+    e.record(addr, tag, calls, regs=regs, ret=(lambda: answers[ret_key]()) if ret_key else None, pop=pop)
 
 
 rec(0x3F09F, 'M', ('eax',))
 rec(0x7CBA1, 'N', ('eax',))
 rec(0x59973, 'P', ('eax',), 'person')
 rec(0x16AA3, 'F', ('eax',))
-rec(0x14AE8, 'C', ('eax',))
 rec(0x4AB2F, 'T', ('eax',))
-rec(0x4A044, 'W', ('eax',), 'word')
 rec(0x17DE3, 'K', ('eax',), 'known')
 rec(0x287BD, 'R', ('eax', 'edx'))
 rec(0xC7FD9, 'D', ('eax', 'edx', 'ebx', 'ecx'), 'dist')
+rec(0x41347, 'G', (), 'seen')
+rec(0x40C87, 'S', ('eax',))
+rec(0x12DB50, 'X', ('eax',))
+rec(0x6CB53, 'I', ('eax', 'edx'), 'image')
+rec(0x411BF, 'A', ('eax', 'edx'))
+rec(0x1D46A, 'U', ('eax',), 'rumour')
+rec(0x12B136, 'Z', ())
+rec(0x342E3, 'B', ('eax',), 'npc')
+rec(0x2CE9E, 'Q', ('eax', 'edx', 'ebx'), 'symbol')
+e.fatal_box('E', calls)
+
+
+def list_item(m):
+    """17A61 (5 arguments, the width on the stack): 174C3's places pass a
+    colour never set (L4, without it)."""
+    if m.u32(m.reg('esp')) == 0x176B0:
+        calls.append('L4 %x %x %x %x' % (m.reg('eax'), m.reg('edx'), m.reg('ebx'), m.stack_arg(0)))
+    else:
+        calls.append('L %x %x %x %x %x' % (m.reg('eax'), m.reg('edx'), m.reg('ebx'), m.reg('ecx'),
+                                           m.stack_arg(0)))
+    m.pop_args = 4
+
+
+e.stub(0x17A61, list_item)
+
+# a text handler the port lacks ran (gen_textrsc's flag U)
+PORTED = set(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'src',
+                               'text_ported.txt')).read().split())
+hit = [0]
+
+
+def dispatch(uc, a, size, _):
+    if '%x' % e.u32(e.reg('eax') + 5) not in PORTED:
+        hit[0] = 1
+
+
+e.uc.hook_add(emu.UC_HOOK_CODE, dispatch, begin=0x46625, end=0x46625)
+
+
+def font():
+    """gen_textrsc's synthetic font."""
+    e.w32(0x12da74, FONT + 0x100)
+    for i in range(-0x21, 0xDF):
+        e.w16(FONT + 0x100 + 6 + 4 * i, (i * 7) % 11 + 1)
 
 
 def w16(v):
@@ -88,11 +154,17 @@ def world(n, writes):
         parents.append(parent)
         writes += [(f, bytes([r.choice([1, 2, 3, 4, 4, 5, 6, 7, 8, 9, 0xE, 0xF])])),
                    (f + 1, bytes([r.choice([0, 1, 2, 0xFF, r.randrange(64)])])),
-                   (f + 0x1D, w16(r.choice([0, 15, -15, 40, -40, r.randrange(-100, 101)]))),
+                   (f + 0x1D, w16(r.choice([0, 15, -15, 29, 30, 31, 40, -40, r.randrange(-100, 101)]))),
                    (f + 0x21, w16(fid)), (f + 0x33, w16(r.choice([0, 3, 999, 1000, 1001]))),
                    (f + 0x36, bytes([r.choice([0, 1, 2, 3, 4, 5, 9])])),
                    (f + 0x50, w32(0)), (f + 0x54, w32(0)),
                    (f + 0x58, w32(FACS + 0x5C * parent if parent >= 0 else 0))]
+    # allies (+38h) and enemies (+44h): other records, rarely an id
+    for i in range(nf):
+        for k in range(6):
+            v = r.choice([0, 0, 0, FACS + 0x5C * r.randrange(nf), FACS + 0x5C * r.randrange(nf),
+                          r.randrange(1000)])
+            writes.append((FACS + 0x5C * i + 0x38 + 4 * k, w32(v)))
     last = {}
     first = 0
     for i, p in enumerate(parents):
@@ -109,7 +181,7 @@ def world(n, writes):
     writes.append((0x19672C, w32(first)))
     # inventory: a knightly membership and enchanted items under PO
     kids = []
-    if r.random() < 0.5:
+    for _ in range(r.choice([0, 0, 1, 1, 2, 3])):
         kids.append(('m', r.choice([0x80, 0x81, 0x40, 0xFF]), r.choice(ids + [5]), r.randrange(10)))
     for _ in range(r.choice([0, 0, 1, 2])):
         kids.append(('i',))
@@ -135,6 +207,89 @@ def world(n, writes):
     return ids
 
 
+def convo(writes, ids):
+    """The conversation's world: building records under [195BDC], the
+    world tree and the player's position (1811D), running quests under
+    [195A00] with people (section 3) and places (section 4), and the
+    globals 14AE8 and its callees read."""
+    nrec = r.choice([0, 1, 3, 6, 12])
+    wid, tid = r.getrandbits(32), r.getrandbits(32)
+    writes += [(0x195BDC, w32(WB)), (WB + 0x29, w16(nrec)), (WB + 0x2B, w32(RECS)),
+               (0x195AC4, w32(W)), (0x195AA4, w32(POS)), (W + 0x1F, w32(wid)), (W + 0x37, w32(0)),
+               (W + 0x3F, w32(KIDS + 0x300)), (KIDS + 0x300 + 0x1F, w32(tid)),
+               (KIDS + 0x300 + 0x37, w32(0)), (KIDS + 0x300 + 0x3F, w32(0)), (KIDS + 0x300 + 0x43, w32(W))]
+    for i in range(nrec):
+        a = RECS + 0x1A * i
+        writes += [(a + 0x18, bytes([r.choice([0, 1, 2, 5, 7, 0xC, 0xF, 0x10, 0x11, 0x20, r.randrange(256)])])),
+                   (a + 0xF, bytes([r.choice([0, 8, r.randrange(256)])])),
+                   (a + 0x14, w32(r.choice([wid, tid, tid, r.getrandbits(32)])))]
+    # places: kind 2Bh with +15 bit 0 and a record, or not; parents earlier
+    # places only (7DF35 walks a loop of parents forever)
+    for j in range(8):
+        a = PLACES + 0x40 * j
+        writes += [(a, bytes([r.choice([0x2B, 0x2B, 0x2B, 1, 3])])),
+                   (a + 0x15, w16(r.choice([1, 1, 0, 3]))),
+                   (a + 0x1B, w16(r.choice(list(range(max(nrec, 1))) + [0xFFFF]))),
+                   (a + 0x43, w32(r.choice([0, 0, PLACES + 0x40 * r.randrange(j)]) if j else 0))]
+    for j in range(8):
+        writes.append((PERS + 0x40 * j + 0x33, w32(r.choice([0, PLACES + 0x40 * r.randrange(8),
+                                                             PLACES + 0x40 * r.randrange(8), OBJ]))))
+    # quests
+    nq = r.choice([0, 1, 1, 2, 3])
+    writes.append((0x195A00, w32(QOBJ)))
+    prev = QOBJ + 0x3F - 0x37
+    for i in range(nq):
+        q = QOBJ + 0x200 * i + 0x100
+        b = q + 0x47
+        n3, n4 = r.choice([0, 1, 2, 4]), r.choice([0, 1, 2, 4])
+        writes += [(prev + 0x37, w32(q)), (q, bytes([r.choice([0xE, 0xE, 0xE, 4])])), (q + 0x37, w32(0)),
+                   (b, bytes([r.randrange(256)])), (b + 0x24 + 6, w16(0xC0)), (b + 0x24 + 8, w16(0x60)),
+                   (b + 0x16, w16(n3)), (b + 0x18, w16(n4))]
+        for k in range(n4):
+            a = b + 0x60 + 0x18 * k
+            writes += [(a + 2, bytes([r.choice([0, 0, 0x80, r.randrange(256)])])),
+                       (a + 0x10, w32(r.choice([PERS + 0x40 * r.randrange(8)] * 3 + [0])))]
+        for k in range(n3):
+            a = b + 0xC0 + 0x14 * k
+            writes += [(a + 2, w16(r.choice([0, 0, 0x8000, r.getrandbits(16)]))),
+                       (a + 0xC, w32(r.choice([PERS + 0x40 * r.randrange(8)] * 3 + [0])))]
+        prev = q
+    if nq == 0:
+        writes.append((QOBJ + 0x3F, w32(0)))
+    for k in range(8):
+        writes.append((QSTR + 0x20 * k, b'Q%d some place\0' % k))
+    writes.append((RUMS, b'They say the %s are restless.\0' % r.choice([b'rats', b'dead'])))
+    # the list window's rows
+    writes += [(0x1965B8, w32(r.choice([0, 0, 2, 5]))), (0x1965F4, w32(r.choice([0, 0, 1, 3]))),
+               (0x1965F0, w32(r.choice([0xD, 4, 2]))), (0x1965E8, w32(r.choice([0, 1, 2, 3]))),
+               (0x1966B8, bytes([r.choice([0, 1, 2])])),
+               (0x142309, b'\0'), (0x12AC00, b'\0')]
+    # the player's etiquette and streetwise, the person
+    writes += [(REC + 0xA3, w16(r.choice([0, 30, 70, 100, r.randrange(101)]))),
+               (REC + 0xA9, w16(r.choice([0, 30, 70, 100, r.randrange(101)]))),
+               (OBJ + 0x1F, w32(r.getrandbits(32))), (OBJ + 0x1A, bytes([r.randrange(256)])),
+               (OBJ + 0x43, w32(r.choice([0, 0, 0, PLACES])))]
+    answers.update(seen=lambda: r.choice([0, 0, 1, 2, 3]), image=lambda: images.pop(0) if images else 0,
+                   rumour=lambda: r.choice([0, 0, 0, 0, RUMS]),
+                   npc=lambda: r.choice([0, 0, 1]), symbol=lambda: QSTR + 0x20 * r.randrange(8))
+
+
+def session():
+    """Per case, after the restore (tests/talk.rs does the same): low
+    memory and the directory buffer cleared, the font, TEXT.RSC opened,
+    the scratch pointer, three heap blocks the picture loads hand out."""
+    e.write(0, bytes(0x10000))
+    # the directory buffer, the topic list and the scratch texts (174C3's
+    # runaway list can run on through them, as far as the font)
+    e.write(DIRBUF, bytes(FONT + 0x400 - DIRBUF))
+    font()
+    e.write(NAME, b'ARENA2\\TEXT.RSC\0')
+    e.w32(0x195d78, e.call(0x9dc59, stack=[NAME, 0x200, 0]))
+    e.w32(0x195c44, DIRBUF)
+    e.w32(0x147954, SCR)
+    images[:] = [e.call(0xA00AF, eax=0x100, edx=0x1703F0, ebx=0) for _ in range(3)]
+
+
 def apply(fills, writes):
     for a, n, s in fills:
         e.write(a, fill(s, n))
@@ -146,22 +301,48 @@ def digests():
     top = d.arena
     # DGROUP below the start-up stack (1B4000h+: boot's residue, not modelled)
     out = [fnv(e.read(0x170000, 0x44000)), fnv(e.read(0x1000000, top - 0x1000000))]
-    out += [fnv(e.read(a, n)) for a, n in BUFS]
+    out += [fnv(e.read(a, n)) for a, n in BUFS + SEEN]
     return ' '.join('%08x' % x for x in out) + ' %x' % e.u32(emu.RAND_SEED)
 
 
+def run(addr, **regs):
+    """Call addr: its result in hex, 'fault' or 'exit' (the game ended)."""
+    try:
+        return '%x' % e.call(addr, **regs)
+    except (emu.Fault, emu.Hang):
+        return 'fault'
+    except emu.GameExit:
+        return 'exit'
+
+
+def factions(writes, ids):
+    """The talked-to faction (and its social one), the disposition."""
+    f = FACS + 0x5C * r.randrange(len(ids))
+    writes += [(0x196590, w32(f)), (0x196594, w32(r.choice([f, f, FACS + 0x5C * r.randrange(len(ids))]))),
+               (0x195D34, w32(r.choice([-30, -1, 0, 5, 9, 10, 29, 30, 50, r.randrange(-40, 60)])))]
+
+
+OPS = (['start'] * 4 + ['fee'] * 3 + ['garble', 'answer', 'answer', 'dist']
+       + ['event', 'event', 'endevent', 'rumour', 'rumclear']
+       + ['converse'] * 6 + ['reaction'] * 3 + ['greet'] * 3 + ['layout', 'layout', 'end'] + ['qtopics'] * 3
+       + ['places'] * 2)
+
 for n in range(count):
     snap.restore()
-    op = r.choice(['start'] * 4 + ['fee'] * 3 + ['garble', 'answer', 'answer', 'dist']
-                  + ['event', 'event', 'endevent', 'rumour', 'rumclear'])
+    session()
+    hit[0] = 0
+    op = r.choice(OPS)
     seed = r.getrandbits(32)
     fills = [(a, sz, n * 16 + k) for k, (a, sz) in enumerate(BUFS)]
     writes = [(emu.RAND_SEED, w32(seed))]
     for a, sz, s in fills:
         e.write(a, fill(s, sz))
     ids = world(n, writes)
-    answers.update(person=PB, word=WORDS + 16 * r.randrange(8), known=r.choice([0, 1]),
-                   dist=r.choice([0, 0x7FF, 0x800, 0x801, r.getrandbits(16), r.getrandbits(32)]))
+    dist = r.choice([0, 0x7FF, 0x800, 0x801, r.getrandbits(16), r.getrandbits(32)])
+    known = r.choice([0, 1])
+    answers.update(person=lambda: PB, known=lambda: known, dist=lambda: dist)
+    if op in ('start', 'fee', 'converse', 'qtopics', 'places'):
+        convo(writes, ids)
     writes.append((WORDS, b''.join((bytes([0x61 + k]) * r.randrange(1, 6) + b' ').ljust(16, b'\0')
                                    for k in range(8))))
     args = ''
@@ -177,14 +358,16 @@ for n in range(count):
                                                                 0, 0x2A, 0x2B])])))
         apply([], writes)
         calls.clear()
-        e.call(0x15674, eax=OBJ)
-        res = '-'
+        res = run(0x15674, eax=OBJ)
+        if res not in ('fault', 'exit'):
+            res = '-'
     elif op == 'fee':
         steps = r.randrange(1, 5)
+        factions(writes, ids)
         writes += [(0x1966B9, bytes([r.choice([1, 1, 1, 0])])), (0x1966B6, bytes([r.choice([0, 1, 2, 3, 4])])),
                    (0x195D34, w32(r.choice([0, 10, 50, 75, -20, r.randrange(-30, 100)]))),
                    (0x195D58, w32(r.choice([0, 10, 60, r.getrandbits(16)]))),
-                   (0x1965E0, w32(OBJ)),
+                   (0x1965E0, w32(OBJ)), (OBJ, bytes([r.choice([8, 0x35, 0x12])])),
                    (REC + 0x85, w32(r.choice([0, 5, 50, 1000, r.getrandbits(32)]))),
                    (REC + 0x28, w16(r.choice([0, 60, -5, r.getrandbits(16)])))]
         apply([], writes)
@@ -194,15 +377,22 @@ for n in range(count):
         calls.clear()
         for a in script:
             e.w8(0x196271, a)
-            out.append('%x' % e.call(0x15A50))
+            out.append(run(0x15A50))
+            if out[-1] in ('fault', 'exit'):
+                break
         res = ','.join(out)
     elif op == 'garble':
         sk = r.choice([0x10, 0x11, 0x12, r.randrange(0x23)])
-        writes += [(0x1966A8, w16(sk)), (0x1966A6, w16(r.randrange(16))),
-                   (REC + 0x9D + 6 * sk, w16(r.choice([0, 50, 100, 101, -5, r.randrange(0, 101)])))]
+        tongue = r.choice(TONGUES) if r.random() < 0.7 else r.randrange(0x24)
+        # the tongue's word (4A044: the record named at 190BE4 + 4 * tongue);
+        # without a real record there TEXT.RSC's scan spins (a fault)
+        if r.random() < 0.9:
+            writes.append((0x190BE4 + 4 * tongue, w16(r.choice(REAL_IDS))))
+        writes += [(0x1966A8, w16(sk)), (0x1966A6, w16(tongue)),
+                   (REC + 0x9D + 6 * sk, w16(r.choice([0, 0, 0, 10, 50, 101, -5, r.randrange(0, 101)])))]
         apply([], writes)
         calls.clear()
-        res = '%x' % e.call(0x169D4, eax=0x31337)
+        res = run(0x169D4, eax=0x31337, budget=5_000_000)
     elif op in ('event', 'endevent'):
         region = r.choice([0, 1, 17, 61, r.randrange(62)])
         event = r.choice([0x12, 0x12, r.randrange(0x1D), r.randrange(0x1D)])
@@ -212,11 +402,9 @@ for n in range(count):
         apply([], writes)
         args = '%x %x' % (region, event)
         calls.clear()
-        try:
-            e.call(0x13E17 if op == 'event' else 0x13F06, eax=region, edx=event)
+        res = run(0x13E17 if op == 'event' else 0x13F06, eax=region, edx=event)
+        if res != 'fault':
             res = 'ok'
-        except (emu.Fault, emu.Hang):
-            res = 'fault'
     elif op in ('rumour', 'rumclear'):
         writes += [(0x1940DA, bytes([r.choice([0, 8, 0xFF, 0xF7])])), (0x196470, w32(r.getrandbits(16)))]
         apply([], writes)
@@ -233,6 +421,68 @@ for n in range(count):
         else:
             e.call(0x13DB6)
         res = 'ok'
+    elif op in ('converse', 'reaction', 'greet', 'end', 'qtopics', 'places'):
+        factions(writes, ids)
+        writes += [(0x1965E0, w32(OBJ)), (OBJ, bytes([r.choice([8, 0x35, 0x35, 0x12])])),
+                   (0x19626F, bytes([r.choice([0, 0, 0, 0xC])])), (0x196274, bytes([r.choice([0, 0, 0, 8])])),
+                   (0x190D10, bytes([r.choice([0, 1])])), (0x1966BA, bytes([r.choice([0, 0, 1])])),
+                   (0x1966B2, bytes([r.choice([0, 1, 2])])), (0x1966AE, bytes([r.choice([0, 1, 1])])),
+                   (0x1966B1, bytes([r.choice([0, 0, 1, 2, 3])])),
+                   (0x1966AC, w16(r.choice([0, 0, 10, -10, r.randrange(-50, 50)])))]
+        for k in range(3):
+            writes.append((0x1965CC + 4 * k, w32(r.choice([0, 0, 0, 5, -20, r.randrange(-10, 50), r.randrange(30, 51)]))))
+        apply([], writes)
+        # the face block and pictures: none, freed, or a heap block
+        for at in (0x1965EC, 0x195BE8, 0x1965E4, 0x19658C, 0x1965F8):
+            k = r.choice(['none', 'freed', 'alloc'])
+            args += ' %s' % k
+            e.w32(at, {'none': 0, 'freed': 0x97979797}[k] if k != 'alloc'
+                  else e.call(0xA00AF, eax=0x40, edx=0x1703F0, ebx=1))
+        e.w32(0x196598, DIRBUF + 0xFD00)
+        e.write(DIRBUF + 0xFD00, fill(n * 16 + 15, 0x800))
+        calls.clear()
+        if op == 'converse':
+            obj = r.choice([OBJ, OBJ, OBJ, 0])
+            args += ' %x' % obj
+            res = run(0x14AE8, eax=obj)
+        elif op == 'reaction':
+            res = run(0x19067)
+        elif op == 'greet':
+            fid = r.choice(ids + [0x200, 999])
+            args += ' %x' % fid
+            res = run(0x18ACE, eax=fid)
+        elif op == 'end':
+            res = run(0x15F4E)
+        elif op == 'qtopics':
+            mode = r.choice([4, 4, 5, 5, 6, 3])
+            count0 = r.choice([0, 1, 3])
+            e.w32(0x196574, count0)
+            args += ' %x %x' % (mode, count0)
+            res = run(0x174C3, eax=mode)
+        else:
+            res = run(0x17E5B)
+        if op in ('end', 'places', 'qtopics') and res not in ('fault', 'exit'):
+            res = 'ok:%x' % e.u32(0x196574)
+        args = args.strip()
+    elif op == 'layout':
+        apply([], writes)
+        calls.clear()
+        e.call(0x17055)
+        texts = []
+        for _ in range(r.randrange(1, 5)):
+            words = [bytes(r.choice(b'abcdefghij%,.') for _ in range(r.randrange(1, 12)))
+                     for _ in range(r.randrange(0, 30))]
+            t = b' '.join(words)
+            if r.random() < 0.2:
+                t = t.replace(b' ', b'\x01', 2)
+            x1, x2 = r.choice([(0xBE, 0x12E), (0x86, 0xF5), (0, 40), (100, 50)])
+            head = r.choice([0, 0, 1])
+            texts.append('%s,%x,%x,%x' % (t.hex() or '-', x1, x2, head))
+            e.write(RUMS, t + b'\0')
+            e.w8(0x190D0F, head)
+            e.call(0x16B91, eax=RUMS, edx=x1, ebx=0x42, ecx=x2, stack=[0xBF])
+        args = ' '.join(texts)
+        res = '%x:%x' % (e.u32(0x1965A8), e.u32(0x1965D8))
     else:
         # topic state, a world tree with the topic's place, the player's position
         tid = r.getrandbits(32)
@@ -257,7 +507,7 @@ for n in range(count):
             res = '%x' % e.call(0x166C5, eax=alt)
         else:
             res = '%x' % e.call(0x1811D, eax=TOPIC + 0x20)
-    print('%s %d %x | %s | %s | %s | %s %s | %s' % (
-        op, n, seed, ','.join('%x:%x:%d' % f for f in fills),
+    print('%s %d %x %s | %s | %s | %s | %s %s | %s' % (
+        op, n, seed, 'U' if hit[0] else 'P', ','.join('%x:%x:%d' % f for f in fills),
         ','.join('%x:%s' % (a, b.hex()) for a, b in writes if b), args or '-',
         res, ' ; '.join(calls) or '-', digests()))

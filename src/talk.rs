@@ -25,6 +25,7 @@
 //! +2A personality, +40 bit 0 sex, +85 gold carried, +91 a reputation
 //! word per social kind, +9D+6n skill n (+9F its uses).
 
+use crate::converse::converse;
 use crate::cstring::strcat_at;
 use crate::disease::{resistance, wears_enchantment};
 use crate::faction;
@@ -34,6 +35,7 @@ use crate::damage::question;
 use crate::machine::Machine;
 use crate::object::find_by_id;
 use crate::random::range;
+use crate::text::{quest_list, TextHooks};
 
 pub const TALKED_TO: u32 = 0x19_65E0;
 pub const BLOCK: u32 = 0x19_659C;
@@ -61,8 +63,9 @@ const FREED: u32 = 0x9797_9797;
 const TALK_C: u32 = 0x17_03F0;
 const NO_RESPONSE: u32 = 0x17_03F7;
 
-/// Routines outside talk.c a conversation reaches.
-pub trait TalkHooks {
+/// Routines outside talk.c a conversation reaches (TextHooks: those of
+/// TEXT.RSC's records and the quests' symbols).
+pub trait TalkHooks: TextHooks {
     /// 3F09F: message box `id`.
     fn message(&mut self, m: &mut Machine, id: u32);
     /// 7CBA1: the notice line `text`.
@@ -72,18 +75,32 @@ pub trait TalkHooks {
     /// 16AA3: load face picture `face` into the face block (presentation:
     /// FACES.CIF / CHLD00I0.RCI).
     fn load_face(&mut self, m: &mut Machine, face: u32);
-    /// 14AE8: the conversation proper with `obj`.
-    fn converse(&mut self, m: &mut Machine, obj: u32);
     /// 4AB2F: `minutes` pass.
     fn pass_time(&mut self, m: &mut Machine, minutes: u32);
-    /// 4A044: a random word of `tongue` (a string).
-    fn word(&mut self, m: &mut Machine, tongue: u32) -> u32;
     /// 17DE3: is the topic's place `place` known (nonzero)?
     fn place_known(&mut self, m: &mut Machine, place: u32) -> u32;
     /// 287BD: mark `obj`'s place `record` on the map.
     fn reveal(&mut self, m: &mut Machine, obj: u32, record: u32);
     /// C7FD9 (XnGine): distance between two points.
     fn distance(&mut self, m: &mut Machine, x1: u32, z1: u32, x2: u32, z2: u32) -> u32;
+    /// 41347: which of the guards about see the player (bit 0 a person,
+    /// bit 1 a guard).
+    fn crime_seen(&mut self, m: &mut Machine) -> u32;
+    /// 40C87: send the guards (`reason`).
+    fn send_guards(&mut self, m: &mut Machine, reason: u32);
+    /// 12DB50 (XnGine): the screen's mode `n`.
+    fn mode(&mut self, m: &mut Machine, n: u32);
+    /// 6CB53 with no destination: picture file `name` loaded onto the heap.
+    fn load_image(&mut self, m: &mut Machine, name: u32) -> u32;
+    /// 411BF: person `obj`'s face picture into `face`.
+    fn person_face(&mut self, m: &mut Machine, obj: u32, face: u32);
+    /// 1D46A: RUMOR.DAT's text about a person of id `id` (0: none).
+    fn rumour(&mut self, m: &mut Machine, id: u32) -> u32;
+    /// 17A61: draw list line `text` at (`x`, `y`), colour `colour` (None:
+    /// the stale stack word 174C3 passes), `width` wide.
+    fn list_item(&mut self, m: &mut Machine, text: u32, x: u32, y: u32, colour: Option<u32>, width: u32);
+    /// 12B136: take the next input event (while [12AC00] is set).
+    fn drain(&mut self, m: &mut Machine);
 }
 
 /// 713B3: the player's knightly rank when the order (membership 80h)
@@ -100,22 +117,22 @@ pub fn knight_rank(m: &mut Machine) -> u32 {
 /// 15674: start talking to `obj` (a person, kind 8 or 35h, or a creature,
 /// kind 12h): refusals, the disposition, then the language fee or the
 /// conversation.
-pub fn start(m: &mut Machine, h: &mut impl TalkHooks, obj: u32) {
+pub fn start(m: &mut Machine, h: &mut impl TalkHooks, obj: u32) -> Option<()> {
     m.w32(FACE, 0);
     m.w8(FACE_LOADED, 0);
     m.w32(TALKED_TO, obj);
     if m.r16(obj + 0x19) & 0x8000 != 0 {
         h.message(m, 0x1C25);
-        return;
+        return Some(());
     }
     let kind = m.r8(obj);
     if kind != 8 && kind != 0x12 && kind != 0x35 {
         h.message(m, 0x1C24);
-        return;
+        return Some(());
     }
     if kind == 0x35 && m.r16(obj + 0x1D) & 1 != 0 {
         h.notice(m, NO_RESPONSE);
-        return;
+        return Some(());
     }
     m.w16(FLAGS, 0);
     let block;
@@ -135,7 +152,7 @@ pub fn start(m: &mut Machine, h: &mut impl TalkHooks, obj: u32) {
         m.w16(TONGUE, m.r16(TONGUES + career * 4 + 2));
         if skill == 0 {
             h.message(m, 0x1C24);
-            return;
+            return Some(());
         }
         if skill == 1 {
             m.w8(FLAGS, m.r8(FLAGS) & 0xFE);
@@ -186,7 +203,7 @@ pub fn start(m: &mut Machine, h: &mut impl TalkHooks, obj: u32) {
             release(m, face, TALK_C, 0x232);
             m.w32(FACE, FREED);
         }
-        return;
+        return Some(());
     }
     m.w8(FEE_ACTIVE, 0);
     let block = m.r32(BLOCK);
@@ -197,9 +214,10 @@ pub fn start(m: &mut Machine, h: &mut impl TalkHooks, obj: u32) {
         // 164CD (does the player speak it?) always says yes
         m.w8(FEE_ACTIVE, 1);
         m.w8(FEE_STEP, 0);
-        return;
+        return Some(());
     }
-    h.converse(m, m.r32(TALKED_TO));
+    converse(m, h, m.r32(TALKED_TO))?;
+    Some(())
 }
 
 /// 7DDC9 (damage::question): the yes/no question `id`, shown by 3F09F.
@@ -211,8 +229,9 @@ fn ask(m: &mut Machine, h: &mut impl TalkHooks, id: u32) {
 /// 15A50: one step of settling the language fee: ask, name a fee of
 /// 50..75 less the disposition (none at 0 or below), take it from the
 /// gold carried (refunded with a message if that runs below 0), the time
-/// passes, then talk. Returns the fee flag (1 while settling).
-pub fn fee_step(m: &mut Machine, h: &mut impl TalkHooks) -> u32 {
+/// passes, then talk. Returns the fee flag (1 while settling); None where
+/// the conversation's start (14AE8) faults.
+pub fn fee_step(m: &mut Machine, h: &mut impl TalkHooks) -> Option<u32> {
     if m.r8(FEE_ACTIVE) == 1 {
         let step = m.r8(FEE_STEP);
         let mut finish = false;
@@ -223,7 +242,7 @@ pub fn fee_step(m: &mut Machine, h: &mut impl TalkHooks) -> u32 {
             }
             1 => {
                 if m.r8(ANSWER) == 2 {
-                    h.converse(m, m.r32(TALKED_TO));
+                    converse(m, h, m.r32(TALKED_TO))?;
                 } else {
                     let fee = range(m, 0x32, 0x4B).unwrap().wrapping_sub(m.r32(DISPOSITION) as i32);
                     m.w32(FEE, fee as u32);
@@ -257,36 +276,46 @@ pub fn fee_step(m: &mut Machine, h: &mut impl TalkHooks) -> u32 {
         }
         if finish {
             if m.r8(ANSWER) == 2 {
-                h.converse(m, m.r32(TALKED_TO));
+                converse(m, h, m.r32(TALKED_TO))?;
             } else {
                 let minutes = m.r16(m.r32(PLAYER) + 0x28) as i16 as i32 as u32;
                 h.pass_time(m, minutes);
-                h.converse(m, m.r32(TALKED_TO));
+                converse(m, h, m.r32(TALKED_TO))?;
             }
         }
     }
-    m.r8(FEE_ACTIVE) as u32
+    Some(m.r8(FEE_ACTIVE) as u32)
 }
 
 /// 169D4: what a creature's `sentence` sounds like: the player's tongue
 /// skill gets its uses set to 1 (not added to), then unless a 1..100 roll
-/// falls within the skill, 2..4 random words of the tongue in 191016.
-pub fn garble(m: &mut Machine, h: &mut impl TalkHooks, sentence: u32) -> u32 {
+/// falls within the skill, 2..4 random words of the tongue (its quest
+/// list, 4A044) in 191016. None where reading a word does, or where the
+/// copy faults: 191016 lies 32h bytes into 190FE4, where 4A044 leaves the
+/// word, so a word that long is appended onto itself without end.
+pub fn garble(m: &mut Machine, h: &mut impl TalkHooks, sentence: u32) -> Option<u32> {
+    m.guard(|m| garbled(m, h, sentence)).flatten()
+}
+
+fn garbled(m: &mut Machine, h: &mut impl TalkHooks, sentence: u32) -> Option<u32> {
     let skill = m.r16(TONGUE_SKILL) as u32 * 6;
     let p = m.r32(PLAYER);
     m.w16(p.wrapping_add(skill).wrapping_add(0x9F), 1);
     let value = m.r16(p.wrapping_add(skill).wrapping_add(0x9D)) as i16 as i32;
     if range(m, 1, 100).unwrap() <= value {
-        return sentence;
+        return Some(sentence);
     }
     let words = range(m, 2, 4).unwrap();
     m.w8(GARBLED, 0);
     for _ in 0..words {
         let tongue = m.r16(TONGUE) as u32;
-        let w = h.word(m, tongue);
+        let w = quest_list(m, h, tongue)?;
         strcat_at(m, GARBLED, w, TALK_C, 0x423, 4);
+        if m.faulted() {
+            return None;
+        }
     }
-    GARBLED
+    Some(GARBLED)
 }
 
 /// Topic state 166C5 reads.
