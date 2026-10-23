@@ -27,7 +27,9 @@ calls = []
 
 
 def rumour(m):
+    """1CF3E (ret 4): the text id is its stack argument, which it pops."""
     calls.append('R %x %x %x %x %x' % (m.reg('eax'), m.reg('edx'), m.reg('ebx'), m.reg('ecx'), m.stack_arg(0)))
+    m.pop_args = 4
 
 
 e.stub(0x1cf3e, rumour)
