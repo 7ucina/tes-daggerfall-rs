@@ -21,8 +21,6 @@ const BUFS: [(u32, usize); 11] = [
 ];
 const OBJ: u32 = 0x30_2000;
 const REC: u32 = 0x30_5000;
-const DG: usize = 0x17_0000;
-const DGEND: usize = 0x1B_4000;
 
 struct Rec {
     calls: Vec<String>,
@@ -74,9 +72,6 @@ impl ClickHooks for Rec {
         }
         0
     }
-    fn give(&mut self, _: &mut Machine, o: u32) {
-        self.log("G", &[o]);
-    }
     fn open_window(&mut self, _: &mut Machine, o: u32, a: u32, k: u32) {
         self.log("W", &[o, a, k]);
     }
@@ -95,9 +90,6 @@ impl ClickHooks for Rec {
     }
     fn cast(&mut self, _: &mut Machine, s: u32, t: u32, f: u32) {
         self.log("K", &[s, t, f]);
-    }
-    fn delete(&mut self, _: &mut Machine, o: u32) {
-        self.log("X", &[o]);
     }
     fn steal(&mut self, _: &mut Machine, o: u32) {
         self.log("A", &[o]);
@@ -148,15 +140,23 @@ impl ClickHooks for Rec {
 
 #[test]
 fn matches_original() {
-    let Some(mut m) = common::machine() else { return };
-    let dgroup = m.mem[DG..DGEND].to_vec();
-    let mut cases = 0;
+    let Some(mut pw) = common::PoolWorld::new() else { return };
+    let (mut cases, mut given, mut deleted) = (0, 0, 0);
     for line in common::vectors("click.txt").lines() {
         let p: Vec<&str> = line.split(" | ").collect();
         let h: Vec<&str> = p[0].split(' ').collect();
         let n: u64 = h[0].parse().unwrap();
         let op = h[1];
-        m.mem[DG..DGEND].copy_from_slice(&dgroup);
+        // the pool world: the player's containers, and a held spell
+        // object (every fourth with a child)
+        pw.restore();
+        pw.player();
+        let world = pw.m.r32(common::WORLD);
+        let held = pw.child(world, 0x59);
+        if n % 4 == 0 {
+            pw.child(held, 0x10);
+        }
+        let m = &mut pw.m;
         for (k, &(a, size)) in BUFS.iter().enumerate() {
             m.mem[a as usize..a as usize + size].copy_from_slice(&common::fill(n * 16 + k as u64, size));
         }
@@ -175,51 +175,52 @@ fn matches_original() {
         let stale = ans[6];
         m.w32(SEED, hex(h[2]));
         let a1 = hex(h[3]);
+        let left = m.r32(daggerfall::object::POOL_LEFT);
         let res: Option<u32> = match op {
-            "lock" => Some(pick_lock(&mut m, &mut r, OBJ)),
+            "lock" => Some(pick_lock(m, &mut r, OBJ)),
             "pickup" => {
-                pick_up(&mut m, &mut r, OBJ).unwrap();
+                pick_up(m, &mut r, OBJ).unwrap();
                 None
             }
-            "treasure" => Some(treasure_count(&mut m, OBJ)),
+            "treasure" => Some(treasure_count(m, OBJ)),
             "item" => {
-                click_item(&mut m, &mut r, OBJ).unwrap();
+                click_item(m, &mut r, OBJ).unwrap();
                 None
             }
             "npc" => {
-                click_npc(&mut m, &mut r, OBJ).unwrap();
+                click_npc(m, &mut r, OBJ).unwrap();
                 None
             }
             "creature" => {
-                click_creature(&mut m, &mut r, OBJ);
+                click_creature(m, &mut r, OBJ).unwrap();
                 None
             }
             "switch" => {
-                click_switch(&mut m, &mut r, OBJ);
+                click_switch(m, &mut r, OBJ);
                 None
             }
             "door" => {
-                click_door(&mut m, &mut r, a1, OBJ, stale);
+                click_door(m, &mut r, a1, OBJ, stale);
                 None
             }
             "corpse" => {
-                click_corpse(&mut m, &mut r, OBJ).unwrap();
+                click_corpse(m, &mut r, OBJ).unwrap();
                 None
             }
             "person" => {
-                click_person(&mut m, &mut r, OBJ);
+                click_person(m, &mut r, OBJ);
                 None
             }
             "chest" => {
-                click_chest(&mut m, &mut r, OBJ);
+                click_chest(m, &mut r, OBJ);
                 None
             }
             "enter" => {
-                enter_building(&mut m, &mut r, a1, REC, a1 ^ 0x5555);
+                enter_building(m, &mut r, a1, REC, a1 ^ 0x5555);
                 None
             }
-            "hasid" => Some(has_id(&m, ans[7])),
-            "feature" => Some(region_feature(&mut m)),
+            "hasid" => Some(has_id(m, ans[7])),
+            "feature" => Some(region_feature(m)),
             o => panic!("{o}"),
         };
         if let Some(v) = res {
@@ -231,10 +232,18 @@ fn matches_original() {
             .iter()
             .map(|&(a, s)| format!("{:08x}", common::fnv(&m.mem[a as usize..a as usize + s])))
             .collect();
-        ds.push(format!("{:08x}", common::fnv(&m.mem[DG..DGEND])));
-        ds.push(format!("{:x}", m.r32(SEED)));
+        if m.r32(OBJ + 0x43) != 0 {
+            given += 1;
+        }
+        if m.r32(daggerfall::object::POOL_LEFT) > left {
+            deleted += 1;
+        }
+        let seed = m.r32(SEED);
+        ds.push(pw.digests());
+        ds.push(format!("{seed:x}"));
         assert_eq!(ds.join(" "), p[5], "digests ({op} case {n})");
         cases += 1;
     }
     assert_eq!(cases, 6000);
+    assert!(given > 100 && deleted > 30, "{given} items given, {deleted} held spells deleted");
 }

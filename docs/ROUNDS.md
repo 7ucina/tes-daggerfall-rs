@@ -474,6 +474,27 @@ stubbed from harness/timestubs.py. Still standing, and why:
    over the ported 95F82), 86397, 1C713, 342E3, 5A9F8 spell item, 5B828
    end effects by type, 20057's save hook, 1E3D3/1E34D/1DF7F area
    records. Replaces the multi-trait state hooks of §2 in one go.
+   Done: 5B828 (effect::reveal, in the blow), 1C713 (faction::add_person,
+   in career), 972C7 (inventory::give_arrows, in effect's create item),
+   94E25/94DB4/94F31 (inventory::equipment_off/on, in disease's cures and
+   skill bonuses, effect's cure and qcom; CurseHooks::equip_call carries
+   their unported callees). Still standing: 972C7 in career (its 8DA91
+   would free OBJ, not a pool block); 86397 (disease passes a stack record
+   only 1E34D's hook fills; qinit's area at 1970C8 holds the area loader
+   hook's fake pointers); 342E3, 5A9F8, 20057, 1E3D3/1E34D; and the
+   pool-backed generator worlds that 97101/8DA91/8DCE3 in click, bank,
+   character and inventory need.
+   *Pool-world round*: harness/poolworld.py (and tests/common's
+   PoolWorld) give generators a booted session with the object system
+   started, restored per case, the player and its containers made by
+   8DCE3. On it: bank (8DCE3/5E540 for letters of credit, 8DA91 cashing
+   them), inventory (8DCE3 for a held spell's object), equip (8DA4D
+   deleting gold), click (97101 picking up, 8DA91 the held spell),
+   career (8DCE3/5E540/972C7/97101 for starting items, 8DCE3 for the
+   background people; 972C7's ArrowHooks folded into real calls). Still
+   standing: 8DA91 in crime (gen_crime is at its 60 s budget with time
+   passing; a per-case restore would add about 30 s), 8DA4D/65A8C in
+   combat's blow, 97101 in qcom, and the magic items 60430/6077F/5F75B.
 3. **conversation (L)** - talk.c 14AE8 entry, 15176 topic answers,
    1839C/174C3 symbol answers (2CE9E ported), 18BDC, 16AA3/17DE3; NPC
    disposition, where-is answers, rumour pick. Pictures/windows hooks.

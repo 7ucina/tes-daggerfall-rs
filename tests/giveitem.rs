@@ -36,9 +36,6 @@ impl InvHooks for Rec {
     fn remove_effect(&mut self, _: &mut Machine, effect: u32) {
         self.0.push(format!("X {effect:x}"));
     }
-    fn new_object(&mut self, _: &mut Machine, _: u32, _: u32) -> u32 {
-        panic!("nothing is created")
-    }
     fn start_spell(&mut self, _: &mut Machine, _: u32) {
         panic!("nothing starts")
     }

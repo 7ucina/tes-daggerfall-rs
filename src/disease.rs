@@ -16,8 +16,8 @@
 use crate::cstring::{memcpy_at, strcpy_at, strlen};
 use crate::quests::PICKED;
 use crate::machine::{MEM_TOP, Machine};
-use crate::inventory::{InvHooks, wear};
-use crate::itemgen::{ItemHooks, item_of_kind};
+use crate::inventory::{EquipHooks, InvHooks, wear};
+use crate::itemgen::{NoItemHooks, item_of_kind};
 use crate::object::{create_child, delete_one, delete_tree, find_item, new_id, post_order};
 use crate::politics::region_faction;
 use crate::random::range;
@@ -177,10 +177,60 @@ pub trait CurseHooks {
     fn clear_place_flag(&mut self, m: &mut Machine, obj: u32, n: u32);
     /// 86397: free the location's work record.
     fn free_location(&mut self, m: &mut Machine);
-    /// 94E25: take the equipment's effects off.
-    fn equipment_off(&mut self, m: &mut Machine);
-    /// 94F31: put them back on.
-    fn equipment_on(&mut self, m: &mut Machine);
+    /// What taking the equipment off and putting it back on (94E25,
+    /// 94F31: inventory::equipment_off/on, ported) reaches that is not
+    /// ported: the sound 69938(id, at, volume), the quest messages
+    /// 3EDF4/7DE23 of the equipped event, and 5AFD5(spell), starting a
+    /// held spell. 3F09F goes to `message`.
+    fn equip_call(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32;
+}
+
+/// The equipment's routines' callees, from the curse hooks; the effects
+/// ended (8A4E4), objects made (8DCE3) and deleted (8DA4D) for real. A
+/// fault inside one of those sets `faulted`.
+struct Equipping<'a, H> {
+    h: &'a mut H,
+    faulted: bool,
+}
+
+impl<H: CurseHooks> InvHooks for Equipping<'_, H> {
+    fn break_item(&mut self, _: &mut Machine, _: u32) -> Option<()> {
+        unreachable!("taking off and putting on breaks nothing")
+    }
+    fn message(&mut self, m: &mut Machine, id: u32, flag: u32) {
+        self.h.message(m, id, flag);
+    }
+    fn quest_call(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32 {
+        self.h.equip_call(m, addr, args)
+    }
+    fn remove_effect(&mut self, m: &mut Machine, effect: u32) {
+        if crate::effect::end_effect(m, effect).is_none() {
+            self.faulted = true;
+        }
+    }
+    fn start_spell(&mut self, m: &mut Machine, obj: u32) {
+        self.h.equip_call(m, 0x5_AFD5, &[obj]);
+    }
+}
+
+impl<H: CurseHooks> EquipHooks for Equipping<'_, H> {
+    fn sound(&mut self, m: &mut Machine, id: u32, at: u32, volume: u32) {
+        self.h.equip_call(m, 0x6_9938, &[id, at, volume]);
+    }
+}
+
+/// 94E25 with the curse hooks; None where it faults.
+fn equipment_off(m: &mut Machine, h: &mut impl CurseHooks) -> Option<()> {
+    let mut e = Equipping { h, faulted: false };
+    m.guard(|m| crate::inventory::equipment_off(m, &mut e))?;
+    if e.faulted { None } else { Some(()) }
+}
+
+/// 94F31 with the curse hooks; None where it faults.
+fn equipment_on(m: &mut Machine, h: &mut impl CurseHooks) -> Option<()> {
+    let mut e = Equipping { h, faulted: false };
+    m.guard(|m| crate::inventory::equipment_on(m, &mut e))??;
+    if e.faulted { None } else { Some(()) }
 }
 
 /// Attribute `i` loses `amount` to the record. An attribute below 1 is
@@ -654,7 +704,7 @@ fn swap_kinds(m: &mut Machine, first: u32) {
 pub fn cure_diseases(m: &mut Machine, h: &mut impl CurseHooks, obj: u32, block: u32) -> Option<()> {
     let player = block == m.r32(PLAYER);
     if player {
-        h.equipment_off(m);
+        equipment_off(m, h)?;
     }
     let mut o = m.r32(obj + 0x3F);
     while o != 0 {
@@ -676,7 +726,7 @@ pub fn cure_diseases(m: &mut Machine, h: &mut impl CurseHooks, obj: u32, block: 
     m.w32(p + 0x1F3, 0);
     m.w16(p + 0x6C, 0);
     if player {
-        h.equipment_on(m);
+        equipment_on(m, h)?;
     }
     Some(())
 }
@@ -719,22 +769,6 @@ const VAMPIRE_SPELLS: u32 = 0x18_6DE3;
 const LOCATIONS: u32 = 0x19_6A30;
 const REGION: u32 = 0x19_6268;
 const WORLD_OBJECT: u32 = 0x19_5AC4;
-
-/// The item hooks of the spellbook's creation: group 1Bh never reaches
-/// them.
-struct NoItemHooks;
-
-impl ItemHooks for NoItemHooks {
-    fn magic_item(&mut self, _: &mut Machine, _: u32, _: u32) {
-        unreachable!("the spellbook is group 1Bh")
-    }
-    fn artifact(&mut self, _: &mut Machine, _: u32, _: u32) {
-        unreachable!("the spellbook is group 1Bh")
-    }
-    fn book(&mut self, _: &mut Machine, _: u32, _: u32) {
-        unreachable!("the spellbook is group 1Bh")
-    }
-}
 
 /// Attribute `i` +20 in the vampirism record `rec` and on the player,
 /// value and maximum, the excess over 100 of attribute `cap_of`'s maximum
@@ -876,16 +910,20 @@ pub fn become_vampire(m: &mut Machine, h: &mut impl CurseHooks) -> Option<()> {
 }
 
 /// 66B7A: take the vampire's and the werebeast's skill bonuses (their
-/// +30s) off, after the equipment's effects (94E25).
-pub fn skill_bonuses_off(m: &mut Machine, h: &mut impl CurseHooks) {
-    h.equipment_off(m);
+/// +30s) off, after the equipment's effects (94E25). None where taking
+/// the equipment off faults.
+pub fn skill_bonuses_off(m: &mut Machine, h: &mut impl CurseHooks) -> Option<()> {
+    equipment_off(m, h)?;
     skill_bonuses(m, 0x1Eu16.wrapping_neg());
+    Some(())
 }
 
-/// 66C5B: put them back, after the equipment's effects (94F31).
-pub fn skill_bonuses_on(m: &mut Machine, h: &mut impl CurseHooks) {
-    h.equipment_on(m);
+/// 66C5B: put them back, after the equipment's effects (94F31). None
+/// where putting the equipment back faults.
+pub fn skill_bonuses_on(m: &mut Machine, h: &mut impl CurseHooks) -> Option<()> {
+    equipment_on(m, h)?;
     skill_bonuses(m, 0x1E);
+    Some(())
 }
 
 fn skill_bonuses(m: &mut Machine, d: u16) {

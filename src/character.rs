@@ -29,7 +29,10 @@
 //! stubs them as plain memset/sprintf. memchr A1079 and atoi A0D13 are
 //! ported exactly.
 
+use crate::inventory::{give_arrows, give_item};
+use crate::itemgen::item_of_kind;
 use crate::machine::{MEM_TOP, Machine};
+use crate::object::create_child;
 
 pub const PLAYER: u32 = 0x19_5BE0;
 pub const PLAYER_CLASS: u32 = 0x19_5BEC;
@@ -114,24 +117,17 @@ pub fn slot_weight(slot: i32) -> i32 {
     }
 }
 
-/// Routines outside career.c that creation reaches.
-pub trait CareerHooks {
+/// Routines outside career.c that creation reaches; the item maker's
+/// magic items, artifacts and books (ItemHooks) among them. The objects
+/// (8DCE3), the item maker (5E540) and giving items (972C7, 97101) run
+/// for real.
+pub trait CareerHooks: crate::itemgen::ItemHooks {
     /// 6CB53 (disk.c): load the file named at `name` into `dest`.
     fn load_file(&mut self, m: &mut Machine, name: u32, dest: u32);
     /// 192EE (faction.c): the faction record for `id`, or 0.
     fn faction(&mut self, m: &mut Machine, id: i32) -> u32;
     /// 4633F (parse.c): expand the text macro at `fmt` (a name) into `dest`.
     fn expand(&mut self, m: &mut Machine, fmt: u32, dest: u32);
-    /// 1C713 (faction.c): add the background's person (0 enemy, 1 ally).
-    fn add_person(&mut self, m: &mut Machine, person: u32, class: u32, ally: u32);
-    /// 8DCE3 (object.c): a new object owned by `owner`.
-    fn new_object(&mut self, m: &mut Machine, owner: u32, a: u32, kind: u32) -> u32;
-    /// 5E540 (equip.c): make an item of `group`/`index` at `dest`.
-    fn make_item(&mut self, m: &mut Machine, group: u32, index: i32, dest: u32);
-    /// 972C7 (inven.c): give `object` to `owner` (equipped).
-    fn give_item(&mut self, m: &mut Machine, owner: u32, object: u32, flag: u32);
-    /// 97101 (inven.c): put `object` into the player's inventory.
-    fn stow_item(&mut self, m: &mut Machine, object: u32);
 }
 
 /// 25340: the standard class (0..17) nearest the player's custom class,
@@ -268,17 +264,35 @@ pub fn biography_line(m: &mut Machine, h: &mut impl CareerHooks, line: u32) -> O
             h.load_file(m, NAME_BUF, class);
             if kind == b'E' {
                 h.expand(m, ENEMY_NAME_FMT, person);
-                h.add_person(m, person, class, 0);
+                crate::faction::add_person(
+                    m,
+                    |m| {
+                        let owner = m.r32(PLAYER_ENTITY);
+                        create_child(m, owner, 0, 0x27A)
+                    },
+                    person,
+                    class,
+                    0,
+                )?;
             } else {
                 h.expand(m, ALLY_NAME_FMT, person);
-                h.add_person(m, person, class, 1);
+                crate::faction::add_person(
+                    m,
+                    |m| {
+                        let owner = m.r32(PLAYER_ENTITY);
+                        create_child(m, owner, 0, 0x27A)
+                    },
+                    person,
+                    class,
+                    1,
+                )?;
             }
         }
         0x5449 => {
             // "IT group count index": a starting item
             p = skip_token(m, p);
             let group = atoi(m, p);
-            let obj = h.new_object(m, m.r32(PLAYER_ENTITY), 0, 0x6B);
+            let obj = create_child(m, m.r32(PLAYER_ENTITY), 0, 0x6B)?;
             m.w8(obj, 2);
             m.w16(obj.wrapping_add(0x15), 1);
             p = skip_token(m, p);
@@ -286,12 +300,15 @@ pub fn biography_line(m: &mut Machine, h: &mut impl CareerHooks, line: u32) -> O
             let count = atoi(m, skip_token(m, p));
             m.w8(ITEM_COUNT, (count as u8).wrapping_add(1));
             let index = atoi(m, p);
-            h.make_item(m, group as u16 as u32, index, item);
+            // 5E540: a group past the lists reads off the address space
+            m.guard(|m| item_of_kind(m, h, group as u16 as u32, index as u32, item))??;
             if m.r16(item.wrapping_add(0x20)) == 3 && m.r16(item.wrapping_add(0x22)) == 0x12 {
                 m.w8(item.wrapping_add(0x31), 1);
-                h.give_item(m, m.r32(PLAYER_ENTITY), obj, 1);
+                // 972C7: onto the arrows stack, this item deleted
+                give_arrows(m, h, m.r32(PLAYER_ENTITY), obj, 1)?;
             } else {
-                h.stow_item(m, obj);
+                // 97101
+                give_item(m, obj);
             }
         }
         _ => {

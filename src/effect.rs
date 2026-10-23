@@ -20,12 +20,12 @@
 use crate::cstring::{memcpy_at, strcpy_at, strlen};
 use crate::damage::{DamageHooks, apply_damage, die};
 use crate::disease::{CurseHooks, ScheduleHooks, cure_diseases, shapechange};
-use crate::inventory::{InvHooks, give_item};
+use crate::inventory::{InvHooks, give_arrows, give_item};
 use crate::itemgen::{ItemHooks, item_of_kind};
 use crate::machine::Machine;
 use crate::object::{clone, create_child, delete_one, delete_tree, move_to, new_id};
 use crate::random::range;
-use crate::spell::{SpellHooks, spell_cost, spell_lands};
+use crate::spell::{FOUND_OBJECT, FOUND_SLOT, SpellHooks, find_effect, spell_cost, spell_lands};
 
 pub const PLAYER_ENTITY: u32 = 0x19_5AA0;
 pub const PLAYER: u32 = 0x19_5BE0;
@@ -52,8 +52,6 @@ pub const TARGET_SLOT: u32 = 0x3E_8000;
 /// `message` (7CBA1) the runtime uses too; SpellHooks' `message` is the
 /// same 7CBA1.
 pub trait EffectHooks: SpellHooks + DamageHooks + ItemHooks {
-    /// 972C7(owner, item, 1): give the created arrows equipped.
-    fn give_equipped(&mut self, m: &mut Machine, owner: u32, item: u32, flag: u32);
     /// 5C897: the player's casting picture for `element`.
     fn cast_picture(&mut self, m: &mut Machine, element: u32);
     /// 2F490(creature, 3, 3): a creature's casting flash.
@@ -82,10 +80,9 @@ pub trait EffectHooks: SpellHooks + DamageHooks + ItemHooks {
     /// 1D739, a text box: what effect type 33h reaches (44EE0, the first
     /// entry of the table after the appliers').
     fn stray_text(&mut self, m: &mut Machine);
-    /// 94E25: take the equipment's effects off (around the disease cure).
-    fn equipment_off(&mut self, m: &mut Machine);
-    /// 94F31: put them back on.
-    fn equipment_on(&mut self, m: &mut Machine);
+    /// The disease cure's equipment off/on (94E25/94F31, ported)
+    /// reaching the unported: disease::CurseHooks::equip_call.
+    fn equip_call(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32;
 }
 
 /// The change of shape's (disease::shapechange's) callees, from the
@@ -228,6 +225,47 @@ fn end_effect_(m: &mut Machine, spell: u32) -> Option<()> {
         }
     }
     delete_tree(m, spell)?;
+    Some(())
+}
+
+/// Revealing effects (type, flag mask) - invisibility, chameleon, shadow.
+const REVEALED: u32 = 0x18_5C3F;
+
+/// 5B828: `obj` attacks, which ends its invisibility, chameleon and
+/// shadow (flags +D0h, tested as a word for 3004h): for each of the three
+/// types an active spell with one (5B905) has that effect undone (8A550)
+/// when its subtype byte is 0 - and the spell ended (8A4E4) when it was
+/// the first effect and no second follows; with no such spell the flag
+/// bit is cleared. None where the original faults.
+pub fn reveal(m: &mut Machine, obj: u32) -> Option<()> {
+    m.guard(|m| reveal_(m, obj))?
+}
+
+fn reveal_(m: &mut Machine, obj: u32) -> Option<()> {
+    if m.r16(obj + 0xD0) & 0x3004 == 0 {
+        return Some(());
+    }
+    for i in 0..3 {
+        let ty = m.r32(REVEALED + 8 * i);
+        // the chance and parameter go to the routine's own dead local
+        let rec = find_effect(m, obj, ty, 0, 0);
+        if rec == 0 {
+            let mask = m.r32(REVEALED + 8 * i + 4);
+            m.w32(obj + 0xD0, m.r32(obj + 0xD0) & !mask);
+            continue;
+        }
+        let n = m.r16(FOUND_SLOT) as i16 as i32 as u32;
+        if m.r8(rec.wrapping_add(n.wrapping_mul(2)).wrapping_add(1)) != 0 {
+            continue;
+        }
+        end_one(m, rec, n, obj);
+        if m.r16(FOUND_SLOT) == 0 && m.r8(rec + 2) == 0xFF {
+            end_effect_(m, m.r32(FOUND_OBJECT))?;
+        }
+        if m.faulted() {
+            return None;
+        }
+    }
     Some(())
 }
 
@@ -651,11 +689,8 @@ impl<H: EffectHooks> CurseHooks for Cure<'_, H> {
     fn free_location(&mut self, _: &mut Machine) {
         unreachable!("the cure goes nowhere")
     }
-    fn equipment_off(&mut self, m: &mut Machine) {
-        self.0.equipment_off(m)
-    }
-    fn equipment_on(&mut self, m: &mut Machine) {
-        self.0.equipment_on(m)
+    fn equip_call(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32 {
+        self.0.equip_call(m, addr, args)
     }
 }
 
@@ -921,8 +956,8 @@ const CREATABLE: u32 = 0x18_7F44;
 /// 88C0E: the create-item list's pick `choice`: a new item (6Bh block)
 /// in the world, expiring at [1A99F4h], of the choice's group and kind
 /// (5E540; the list's materials are not applied), marked created (+72h
-/// bit 10h) and given to the player (97101); arrows (3/12h) also go to
-/// 972C7 equipped.
+/// bit 10h) and given to the player (97101); arrows (3/12h) then join
+/// the player's stack (972C7, inventory::give_arrows) and are deleted.
 pub fn create_pick(m: &mut Machine, h: &mut impl EffectHooks, choice: u32) -> Option<()> {
     m.guard(|m| create_pick_(m, h, choice))?
 }
@@ -940,7 +975,7 @@ fn create_pick_(m: &mut Machine, h: &mut impl EffectHooks, choice: u32) -> Optio
     give_item(m, item);
     if m.r16(item + 0x67) == 3 && m.r16(item + 0x69) == 0x12 {
         let p = m.r32(PLAYER_ENTITY);
-        h.give_equipped(m, p, item, 1);
+        give_arrows(m, h, p, item, 1)?;
     }
     Some(())
 }
@@ -1119,9 +1154,6 @@ impl<H: InvHooks + EffectHooks> InvHooks for RealInv<'_, H> {
         if end_effect(m, effect).is_none() {
             self.faulted = true;
         }
-    }
-    fn new_object(&mut self, m: &mut Machine, parent: u32, size: u32) -> u32 {
-        create_child(m, parent, 0, size).unwrap_or(0)
     }
     fn start_spell(&mut self, m: &mut Machine, obj: u32) {
         if start(m, self.h, obj, obj + 0x47, self.stale).is_none() {
