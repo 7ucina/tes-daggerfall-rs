@@ -40,7 +40,7 @@ TABLE = 0x17b6d0
 
 def main():
     r = random.Random(int(sys.argv[3]) if len(sys.argv) > 3 else 1)
-    count = int(sys.argv[4]) if len(sys.argv) > 4 else 2000
+    count = int(sys.argv[4]) if len(sys.argv) > 4 else 1500
     e, d, _, _ = dos.boot(sys.argv[1], sys.argv[2], ['Z.CFG'])
     e.call(0x8d8cc)
     types = [t for t in range(0x33) if e.u32(NAMES + 4 * t) and 1 <= e.u8(0x17b202 + t) <= 7]

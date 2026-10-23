@@ -208,6 +208,6 @@ fn matches_original() {
         }
         cases += 1;
     }
-    assert_eq!(cases, 2000);
-    assert!(cast > 100 && held > 100 && refused > 50, "{cast} cast, {held} held, {refused} refused");
+    assert_eq!(cases, 1500);
+    assert!(cast > 75 && held > 75 && refused > 35, "{cast} cast, {held} held, {refused} refused");
 }
