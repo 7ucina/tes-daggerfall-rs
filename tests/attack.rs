@@ -1,0 +1,215 @@
+//! The player's attack, doors and stealing (733AD, 7425E, 1374D, 97488,
+//! 73980, 73DF9, 73F5D, 99922, 13A00, 138E4, 40BCD, 72851, 62EF7, 63DDC)
+//! against the original (harness/gen_attack.py).
+use daggerfall::attack::*;
+use daggerfall::combat::BlowHooks;
+use daggerfall::damage::HitHooks;
+use daggerfall::itemgen::NoItemHooks;
+use daggerfall::machine::Machine;
+use daggerfall::random::SEED;
+mod common;
+use common::{PoolWorld, fill, fnv, hex};
+
+const SCR: u32 = 0x3A_0000;
+
+#[derive(Default)]
+struct Rec {
+    calls: Vec<String>,
+    dmg: common::DmgAnswers,
+    seen: Vec<u32>,
+    sight: Vec<u32>,
+    hear: Vec<u32>,
+    has: Vec<u32>,
+    pick: (u32, u32),
+    stale: Vec<u32>,
+}
+
+damage_hooks!(Rec);
+
+fn pop(v: &mut Vec<u32>) -> u32 {
+    if v.is_empty() { 0 } else { v.remove(0) }
+}
+
+impl Rec {
+    fn log(&mut self, tag: &str, v: &[u32]) {
+        let mut s = tag.to_string();
+        for x in v {
+            s += &format!(" {x:x}");
+        }
+        self.calls.push(s);
+    }
+}
+
+impl HitHooks for Rec {
+    fn disease(&mut self, _: &mut Machine, target: u32, table: u32) {
+        self.log("Z", &[target, table]);
+    }
+    fn has_effect(&mut self, _: &mut Machine, target: u32, effect: u32) -> u32 {
+        let v = pop(&mut self.has);
+        self.log("H", &[target, effect, v]);
+        v
+    }
+    fn add_effect(&mut self, _: &mut Machine, attacker: u32, target: u32, effect: u32) {
+        self.log("effect", &[attacker, target, effect]);
+    }
+    fn black_out(&mut self, _: &mut Machine, target: u32) {
+        self.log("B", &[target]);
+    }
+}
+
+impl BlowHooks for Rec {
+    fn splash(&mut self, _: &mut Machine, target: u32, force: i32, angle: u32, size: i32) {
+        self.log("K", &[target, force as u32, angle, size as u32]);
+    }
+    fn poison(&mut self, _: &mut Machine, target: u32, kind: u32) {
+        self.log("P", &[target, kind]);
+    }
+    fn free_object(&mut self, _: &mut Machine, obj: u32) {
+        self.log("F", &[obj]);
+    }
+    fn wear(&mut self, _: &mut Machine, item: u32, dealt: i32) {
+        self.log("W", &[item, dealt as u32]);
+    }
+}
+
+impl AttackHooks for Rec {
+    fn call(&mut self, _: &mut Machine, addr: u32, args: &[u32]) -> u32 {
+        let v = match addr {
+            0x4_1347 => pop(&mut self.seen),
+            0x2_3C72 => pop(&mut self.sight),
+            0x6_328F => pop(&mut self.hear),
+            _ => {
+                let tag = if addr == 0x2_F490 { "hurt".to_string() } else { format!("{addr:x}") };
+                self.log(&tag, args);
+                return 0;
+            }
+        };
+        let mut a = args.to_vec();
+        a.push(v);
+        self.log(&format!("{addr:x}"), &a);
+        v
+    }
+    fn heading(&mut self, _: &mut Machine, x0: u32, z0: u32, x1: u32, z1: u32) -> u32 {
+        let v = (x0 ^ z0 ^ x1 ^ z1) & 0x7FF;
+        self.log("H", &[x0, z0, x1, z1, v]);
+        v
+    }
+    fn pick(&mut self, _: &mut Machine) -> (u32, u32) {
+        self.log("pick", &[self.pick.0, self.pick.1]);
+        self.pick
+    }
+    fn ahead(&mut self, _: &mut Machine, h1: u32, h3: u32, len: u32) -> [u32; 3] {
+        self.log("A", &[h1, h3, len]);
+        [h1.wrapping_mul(7).wrapping_add(len), h3.wrapping_sub(len), h1 ^ h3]
+    }
+    fn aim(&mut self, m: &mut Machine, from: u32, to: [u32; 3], out: u32) {
+        self.log("aim", &[from, to[0], to[1], to[2], out]);
+        for (i, v) in [to[0] ^ to[1], to[1] ^ to[2], to[2] ^ to[0]].into_iter().enumerate() {
+            m.w32(out + 4 * i as u32, v);
+        }
+    }
+    fn stale(&mut self, _: &mut Machine) -> i32 {
+        pop(&mut self.stale) as i32
+    }
+}
+
+fn list(s: &str) -> Vec<u32> {
+    s.split(',').filter(|x| !x.is_empty()).map(hex).collect()
+}
+
+#[test]
+fn matches_original() {
+    let Some(mut pw) = PoolWorld::new() else { return };
+    let low = pw.m.mem[..0x1_0000].to_vec();
+    let mut cases = 0;
+    let mut kinds = std::collections::HashMap::new();
+    for line in common::vectors("attack.txt").lines() {
+        let p: Vec<&str> = line.split(" | ").collect();
+        let head: Vec<&str> = p[0].split(' ').collect();
+        let n: u64 = head[0].parse().unwrap();
+        let op = head[1];
+        let args: Vec<u32> = head[2..].iter().filter(|s| !s.is_empty()).map(|s| hex(s)).collect();
+        let ans: std::collections::HashMap<&str, &str> =
+            p[2].split(' ').filter_map(|kv| kv.split_once(':')).collect();
+        pw.restore();
+        pw.m.mem[..0x1_0000].copy_from_slice(&low);
+        let player = pw.player_sized(0x300);
+        let world = pw.m.r32(common::WORLD);
+        let _cam = pw.child(world, 0x80);
+        let crs: Vec<u32> = (0..3).map(|_| pw.child(world, 0x300)).collect();
+        let ppl: Vec<u32> = (0..2).map(|_| pw.child(world, 0x100)).collect();
+        let _door = pw.child(world, 0x80);
+        pw.item(&mut NoItemHooks, player, 3, hex(ans["wk"]));
+        pw.item(&mut NoItemHooks, player, 0x1B, 3);
+        pw.child(player, 0x6B);
+        let mut bodies = vec![player];
+        bodies.extend(&crs);
+        bodies.extend(&ppl);
+        for (k, &o) in bodies.iter().enumerate() {
+            let size = if ppl.contains(&o) { 0x100 } else { 0x300 };
+            let b = fill(n * 8 + k as u64, size);
+            pw.m.mem[o as usize + 0x47..o as usize + 0x47 + size].copy_from_slice(&b);
+        }
+        pw.m.mem[SCR as usize..SCR as usize + 0x200].fill(0);
+        let recs = fill(n * 8 + 7, 0xD0);
+        pw.m.mem[SCR as usize + 0x100..SCR as usize + 0x1D0].copy_from_slice(&recs);
+        let m = &mut pw.m;
+        for t in p[1].split(' ') {
+            let f: Vec<&str> = t.split(':').collect();
+            let (a, s, v) = (hex(f[0]) as usize, f[1].parse::<usize>().unwrap(), hex(f[2]));
+            m.mem[a..a + s].copy_from_slice(&v.to_le_bytes()[..s]);
+        }
+        let (pf, po) = ans["pick"].split_once('.').unwrap();
+        let (g, inf) = ans["dmg"].split_once('.').unwrap();
+        let mut h = Rec {
+            dmg: common::DmgAnswers { guards: hex(g), infected: hex(inf) },
+            seen: list(ans["seen"]),
+            sight: list(ans["sight"]),
+            hear: list(ans["hear"]),
+            has: list(ans["has"]),
+            pick: (hex(pf), hex(po)),
+            stale: list(ans["stale"]),
+            ..Default::default()
+        };
+        let got: Option<u32> = match op {
+            "swing" => swing(m, &mut h, args[0]).map(|_| 0),
+            "door" => use_door(m, &mut h, args[0], args[1]).map(|_| 0),
+            "steal" => steal(m, &mut h, args[0]).map(|_| 0),
+            "arrow" => m.guard(|m| use_arrow(m, args[0])).flatten(),
+            "loose" => loose_arrow(m, &mut h).map(|_| 0),
+            "carrow" => creature_arrow(m, &mut h, args[0], args[1]).map(|_| 0),
+            "near" => m.guard(|m| nearest(m, args[0], args[1], args[2])),
+            "move" => m.guard(|m| set_moving(m, &mut h, args[0], args[1])),
+            "key" => m.guard(|m| find_key(m, args[0], args[1], args[2])),
+            "judge" => m.guard(|m| judge_lock(m, &mut h, args[0])).map(|_| 0),
+            "about" => Some(creatures_about(m)),
+            "shut" => in_shut_building(m),
+            "turn" => {
+                let mut side = m.r32(args[2]);
+                let v = turn(args[0], args[1], &mut side);
+                m.w32(args[2], side);
+                Some(v)
+            }
+            "alert" => m.guard(|m| alert(m, &mut h, args[0])).map(|_| 0),
+            _ => panic!("{op}"),
+        };
+        let o: Vec<&str> = p[3].splitn(2, ' ').collect();
+        let res = o[0];
+        if res == "fault" || res == "hang" {
+            assert!(got.is_none(), "{line}");
+        } else {
+            assert!(got.is_some(), "{line}");
+            if ["arrow", "near", "move", "key", "about", "shut", "turn"].contains(&op) {
+                assert_eq!(got, Some(hex(res)), "{line}");
+            }
+            let want = p[4].rsplitn(2, ' ').collect::<Vec<_>>();
+            let digest = format!("{} {:08x}", pw.digests(), fnv(&pw.m.mem[SCR as usize..SCR as usize + 0x100]));
+            assert_eq!(digest, want[1], "{line}");
+            assert_eq!(pw.m.r32(SEED), want[0].parse::<u32>().unwrap(), "{line}");
+            assert_eq!(h.calls.join(" ; "), if o[1] == "-" { "" } else { o[1] }, "{line}");
+        }
+        *kinds.entry(op.to_string()).or_insert(0) += 1;
+        cases += 1;
+    }
+    assert!(cases >= 1500, "{cases} {kinds:?}");
+}

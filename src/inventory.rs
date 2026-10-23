@@ -446,7 +446,7 @@ pub const ARROWS: u32 = 0x19_5AF4;
 
 /// 91D20: is `o` the arrows a stack is kept in (kind 2, words +1Dh 3E6h
 /// and +1Bh 0)? Remembered in ARROWS when it is.
-fn is_arrows(m: &mut Machine, o: u32) -> u32 {
+pub(crate) fn is_arrows(m: &mut Machine, o: u32) -> u32 {
     if m.r8(o) == 2 && m.r16(o + 0x1D) == 0x3E6 && m.r16(o + 0x1B) == 0 {
         m.w32(ARROWS, o);
         1

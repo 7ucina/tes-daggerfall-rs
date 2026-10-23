@@ -265,9 +265,14 @@ impl PoolWorld {
 
     /// The player object and its four containers (poolworld.player).
     pub fn player(&mut self) -> u32 {
+        self.player_sized(0x200)
+    }
+
+    /// The same with a player block of `size` bytes.
+    pub fn player_sized(&mut self, size: u32) -> u32 {
         let m = &mut self.m;
         let world = m.r32(WORLD);
-        let p = daggerfall::object::create_child(m, world, 0, 0x200).unwrap();
+        let p = daggerfall::object::create_child(m, world, 0, size).unwrap();
         for k in 0..4 {
             let c = daggerfall::object::create_child(m, world, 0, 0x10).unwrap();
             m.w32(CONTAINERS + 4 * k, c);
