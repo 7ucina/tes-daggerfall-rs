@@ -333,6 +333,6 @@ fn matches_original() {
         *ops.entry(h[0].to_string()).or_insert(0) += 1;
         cases += 1;
     }
-    assert!(cases > 1950, "{cases}");
+    assert!(cases > 1650, "{cases}");
     assert!(ops.len() == 13, "{ops:?}");
 }

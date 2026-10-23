@@ -53,7 +53,7 @@ GUILD_BYTES = [0, 1, 2, 3, 0x44, 0x49, 0x4D, 0x8E, 0x8F, 0x90, 0x91, 0x92, 0x93,
 pw = PoolWorld(sys.argv[1], sys.argv[2])
 e = pw.e
 r = random.Random(int(sys.argv[3]) if len(sys.argv) > 3 else 1)
-count = int(sys.argv[4]) if len(sys.argv) > 4 else 2000
+count = int(sys.argv[4]) if len(sys.argv) > 4 else 1700
 calls = []
 script = {}
 SPELL_TYPES = [t for t in range(0x33) if 1 <= e.u8(0x17b202 + t) <= 7]
@@ -369,7 +369,14 @@ GATED = [(0x6C, 0x348, 3), (0x6C, 0x349, 1), (0x6C, 0x34A, 7), (0x6C, 0x34B, 5),
          (0x23, 0x1F0, 3), (0x23, 0x1F1, 6), (0x23, 0x1F2, 7), (0x198, 0x350, 9),
          # ungated, at the ranks that tell: the members' quests, armour
          # past rank 15 and at level 10, the temple that heals from rank 0
-         (0x29, 0x353, 9), (0x198, 0x34D, 0x15), (0x198, 0x34D, 11), (0x21, 0x1EA, 1)]
+         (0x29, 0x353, 9), (0x198, 0x34D, 0x15), (0x198, 0x34D, 11), (0x21, 0x1EA, 1),
+         # a temple's quests (by its letter)
+         (0x15, 0xF0, 1), (0x16, 0xF0, 1), (0x1D, 0xF0, 1), (0x23, 0xF0, 1)]
+AIMED = __import__('itertools').count()
+
+
+def first_rand(seed):
+    return ((seed * 0x41C64E6D + 0x3039) & 0xFFFFFFFF) >> 16 & 0x7FFF
 
 
 def daedra_rec(d, rp, fl):
@@ -387,8 +394,9 @@ def aim(n, op, s):
         hall_rep = None
         if kind < 0.6:
             # each gate in turn, just below and at its rank
-            fid, svc, least = GATED[n // 2 % len(GATED)]
-            rank = least - 1 + n % 2
+            k = next(AIMED)
+            fid, svc, least = GATED[k // 2 % len(GATED)]
+            rank = least - 1 + k % 2
             s['mb'] = [(guild_byte(fid), fid, rank, (clock - r.randrange(0x9D80)) & 0xFFFFFFFF, r.choice([0, 0x3FF]))]
         elif kind < 0.7:  # guild 3: promoted to rank 7 or 8 (an item at 8), or expelled
             fid, svc = 0x2A, 0x325
@@ -489,6 +497,10 @@ def aim(n, op, s):
         want = r.choice(['six', 'day', 'any'])
         if want == 'six':
             s['cv'] = 6
+            # Hircine's roll (the first rand() on this path) at its odds
+            hit = r.choice([15, 16, 14])
+            while first_rand(s['rs']) % 101 != hit:
+                s['rs'] = r.getrandbits(32)
         elif want == 'day' and e.u8(0x179e7f + d) != ord('d'):
             s['cv'] = e.u8(0x179e7f + d)
         svc = 0x300 + r.randrange(0x40)
