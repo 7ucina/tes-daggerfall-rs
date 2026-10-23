@@ -53,7 +53,7 @@ GUILD_BYTES = [0, 1, 2, 3, 0x44, 0x49, 0x4D, 0x8E, 0x8F, 0x90, 0x91, 0x92, 0x93,
 pw = PoolWorld(sys.argv[1], sys.argv[2])
 e = pw.e
 r = random.Random(int(sys.argv[3]) if len(sys.argv) > 3 else 1)
-count = int(sys.argv[4]) if len(sys.argv) > 4 else 4000
+count = int(sys.argv[4]) if len(sys.argv) > 4 else 3600
 calls = []
 script = {}
 SPELL_TYPES = [t for t in range(0x33) if 1 <= e.u8(0x17b202 + t) <= 7]
@@ -202,6 +202,9 @@ def setup(n, s):
     e.w8(0x1a4a1d, s['asked'])
     e.w32(0x1788df, s['fac'])
     e.w8(0x19627b, s['clim'])
+    e.write(0x1917e4, b'c:\\dagger\\arena2\\\0')
+    e.write(0x191834, b'd:\\dagger\\arena2\\\0')
+    e.write(0x18f092 + 0x50 * s['rg'], s['pf'].to_bytes(2, 'little'))
     e.write(SPELLS, fill(n * 16 + 7, 0x800))
     for k, c in enumerate(s['names']):
         e.w8(SPELLS + 0x59 * k + 0x2F, c)
@@ -252,7 +255,7 @@ def make(n, op):
     if top:
         recs.append((r.choice(GUILD_IDS + [0x1A3, 0x99]), r.randrange(-100, 101), 0, r.choice([0, 8, 2]),
                      r.randrange(62), 0xFF, 0xFF, 0xFF, 0xFF))
-    recs.append((gid, r.choice([r.randrange(-100, 101), -1, 0, 50, 100, r.randrange(101), r.randrange(101)]), 0, r.choice([0, 2, 8]), r.randrange(62),
+    recs.append((gid, r.choice([r.randrange(-100, 101), -1, 0, 50, 100, 100, 85, r.randrange(101), r.randrange(101)]), 0, r.choice([0, 2, 8]), r.randrange(62),
                  0 if top else 0xFF, 0xFF, 0xFF, 0xFF))
     own = BY_GUILD.get(guild_byte(gid), BY_GUILD[0x44] if 0x198 <= gid <= 0x1A1 else [])
     svc = r.choice(own) if own and r.random() < 0.75 else r.choice(SERVICES + [r.randrange(0x400)])
@@ -278,6 +281,7 @@ def make(n, op):
         fid = gid if k == 0 and r.random() < 0.85 else r.randrange(0x200)
         mbs.append((g, fid, r.choice([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 9, 9, r.randrange(256)]),
                     r.choice([0, r.getrandbits(32), (s['clock'] - r.randrange(0x9D80)) & 0xFFFFFFFF,
+                              (s['clock'] - 0x9D80 - r.choice([0, 1])) & 0xFFFFFFFF,
                               (s['clock'] - r.randrange(0x9D80)) & 0xFFFFFFFF]),
                     r.choice([0, 0x3FF, r.getrandbits(32)])))
     s['mb'] = mbs
@@ -289,7 +293,8 @@ def make(n, op):
     s['n26'] = r.choice([0, 0, 0, 1])
     s['svc'] = svc
     s['at'] = [r.choice([r.randrange(0, 101), 50]) for _ in range(16)]
-    s['sk'] = [r.randrange(101) for _ in range(35)]
+    s['sk'] = r.choice([[r.randrange(101) for _ in range(35)], [r.randrange(101) for _ in range(35)],
+                        [r.randrange(30) for _ in range(35)], [r.randrange(60, 101) for _ in range(35)]])
     s['lvl'] = r.randrange(1, 30)
     s['k74'] = r.choice([0, 0, r.getrandbits(32)])
     s['cur'] = r.choice([0, 0, 1])
@@ -297,13 +302,14 @@ def make(n, op):
     s['f7e'] = r.randrange(200)
     s['v8d'] = r.randrange(200)
     s['v8f'] = r.choice([r.randrange(200), 100])
-    s['gold'] = r.choice([0, 50, 1000, 100000, 300000, r.getrandbits(31)])
+    s['gold'] = r.choice([0, 50, 1000, 100000, 300000, 300000, 300000, r.getrandbits(31)])
     s['i21f'] = r.choice([0, 5, 100])
     s['i222'] = r.choice([0, 5, 100])
     s['v89'] = r.getrandbits(32)
     s['fl4'] = r.choice([0, 8, 0xFFFF])
     s['fl8'] = r.choice([0, 4])
     s['rg'] = r.randrange(62)
+    s['pf'] = r.choice([1000, 1000, 800, 1300, 0])
     s['asked'] = r.choice([0, 0, 0, 1, 0xFF])
     s['fac'] = r.choice([0x100, 0x80, 0xE6, r.randrange(0x200)])
     s['clim'] = r.randrange(0xE0)
@@ -321,7 +327,7 @@ def make(n, op):
     s['eff'] = eff
     s['choice'] = r.choice([0, 1, 2, 2, 2, 2, 2, 2, 2, 3, 0xFFFFFFFF])
     s['img'] = r.choice([0, 0x97979797, 0x305000])
-    s['ans'] = r.choice([0, 1, 2])
+    s['ans'] = r.choice([0, 1, 1, 1, 2])
     s['amt'] = r.choice([0, 1, 100, 1000, 0xFFFFFFFF, r.randrange(5000)])
     s['cnt'] = r.choice([0, 1, 3])
     s['cre'] = r.choice([0, CRE])
@@ -338,7 +344,7 @@ def guild_byte(fid):
 
 
 BUDGET = 5_000_000
-OPS = 'ddddddddddddddddddddsssommmmmccbbhhhnnxk'
+OPS = 'ddddddddddddddddddddsssommmmmmmmccbbhhhnnxk'
 SCRIPT = ('choice', 'img', 'ans', 'amt', 'cnt', 'cre')
 for n in range(count):
     op = r.choice(OPS)

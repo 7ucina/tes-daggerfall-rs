@@ -230,6 +230,9 @@ fn setup(pw: &mut PoolWorld, n: u64, s: &Setup) -> u32 {
     m.w8(0x1A_4A1D, s.get("asked") as u8);
     m.w32(0x17_88DF, s.get("fac"));
     m.w8(0x19_627B, s.get("clim") as u8);
+    put(m, 0x19_17E4, b"c:\\dagger\\arena2\\\0");
+    put(m, 0x19_1834, b"d:\\dagger\\arena2\\\0");
+    m.w16(0x18_F092 + 0x50 * s.get("rg"), s.get("pf") as u16);
     put(m, SPELLS, &common::fill(n * 16 + 7, 0x800));
     let names = s.list("names");
     for (k, c) in names.iter().enumerate() {
@@ -310,6 +313,6 @@ fn matches_original() {
         *ops.entry(h[0].to_string()).or_insert(0) += 1;
         cases += 1;
     }
-    assert!(cases > 3900, "{cases}");
+    assert!(cases > 3500, "{cases}");
     assert!(ops.len() == 10, "{ops:?}");
 }

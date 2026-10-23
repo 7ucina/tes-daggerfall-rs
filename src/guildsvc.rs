@@ -1,16 +1,16 @@
 //! guilds.c's services (the guild hall's dispatcher 6DC35 and what it
 //! reaches: joining and promotion, the temples' healing, curing and
 //! blessings, donations, the Mages Guild's spell list, the knightly
-//! orders' armour and the Dark Brotherhood's contract) and daedra.c's
+//! orders' armour and their rank-9 assignment) and daedra.c's
 //! summoning 202C5.
 //!
 //! The building's faction is the word +12h of [195A9C]; its record goes
 //! into [19671C] and the player's membership of it (guild.rs) into
 //! [1A4A14] (block: +0 rank, +2 guild number, +3 faction id, +5 joined,
 //! +9 the armour ranks drawn, a bit mask). The guild number comes from the
-//! faction's id (70EC0): 0..3 the four guilds (0 needs bit 80h or 40h
-//! memberships checked as well), 44h..4Dh the knightly orders, 8Eh..95h
-//! the temples, -1 none. The person clicked is at [195B50]: +47h the
+//! faction's id (70EC0): 0..3 the four guilds, 44h..4Dh the knightly
+//! orders (bit 40h), 8Eh..95h the temples (bit 80h), -1 none; one may
+//! not join a second order or temple. The person clicked is at [195B50]: +47h the
 //! service it offers (a word), +26h set for a quest giver who talks
 //! instead, +1Fh its id.
 //!
@@ -597,7 +597,7 @@ pub fn heal(m: &mut Machine, h: &mut impl ServiceHooks) -> Option<()> {
     skill_bonuses_on(m, &mut Via(h))
 }
 
-/// 71331: whether the Dark Brotherhood (a 40h membership) counts here:
+/// 71331: whether a knightly order (a 40h membership) counts here:
 /// its faction's region is the current one, or the rank is above 3.
 pub fn brotherhood_here(m: &mut Machine) -> u32 {
     let b = membership_bits(m, 0x40);
@@ -1129,7 +1129,7 @@ fn armour(m: &mut Machine, h: &mut impl ServiceHooks, npc: u32) -> Option<()> {
     Some(())
 }
 
-/// 6DC35's Dark Brotherhood contract (350h): with none under way (+74h)
+/// 6DC35's knightly order assignment (350h): with none under way (+74h)
 /// a rank-9 member gets one of the targets the world walk (8E3F7 with
 /// 6B7EE) lists at 1A3FAC (14h each, [1A41F3] of them), its region and
 /// the player's name noted for the text; lower ranks 1CCh.
