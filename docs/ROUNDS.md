@@ -467,6 +467,31 @@ stubbed from harness/timestubs.py. Still standing, and why:
 - time's own call(4C274/1FFF1/5A72F/72360): routing them to the ports
   changes gen_time's stubs; rest's test routes 72360 to rest.rs.
 
+*Wiring round 2* (gen_time now a pool world, GENS time:$G):
+- time.rs runs 1FFF1 (map::climate_kind; its value is unobservable -
+  3522C only reads an unused byte with it), 70A8E (blessing_ends; gen_time
+  gives the player real pool blessings ending near the clock) and the
+  world update's rumours 1CF3E/1D113/1D176/1D8AD (rumour.rs on the
+  session's RUMOR.DAT; 15% of cases aimed at a full update, the files
+  digested). rest and crime pass time without the game's files: their
+  rumours stay stubs (TimeHooks::real_rumours false).
+  FactionHooks::rumour returns Option now (a faulting rumour stops the
+  world update, as in the original), and rumour::write stops after a
+  faulting player-ties walk.
+- qcom's 30854 hands quest items over through inventory::give_item_checked
+  (97101, guarded); 3077F's deletions run guarded.
+- spellbook 5AE5F runs 67027 (disease::shapechange) for spell 5Ch, its
+  callees through ScheduleHooks (BookHooks' supertrait).
+Still standing: 5AE5F's 4BC43 (needs QcomHooks) and 5ABE6 (EffectHooks)
+in gen_spellbook/gen_invuse; time's 4C274, 5A72F (EffectHooks per
+minute) and 72360 (rest's fatigue: its passing out passes time again
+and can kill - the death hook set) and 676A4 (re-entrant); 8DA91 in
+crime (time budget); qinit's 87F76/1E3D3/86397 (gen_qinit steers its
+places through them); the area callers in disease/crime/save (no
+MAPS.BSA or pool world in their generators); the magic items
+60430/6077F/5F75B (reached through ItemHooks in time and qcom, whose
+generators make no items of those groups).
+
 ## 4. Ranked queue
 
 1. **wiring (S/M)** - §3. Prereq: none. Run alone.

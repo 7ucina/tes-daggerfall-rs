@@ -143,11 +143,12 @@ fn pick(m: &mut Machine) -> Option<u32> {
 }
 
 /// Tell the region's rumour of `f` about `other` (a region faction only).
-fn region_rumour(m: &mut Machine, h: &mut impl WorldHooks, f: u32, other: u32, kind: u32, text: u32) {
+fn region_rumour(m: &mut Machine, h: &mut impl WorldHooks, f: u32, other: u32, kind: u32, text: u32) -> Option<()> {
     if m.r8(f) == 7 && m.r8(f + 1) != 0xFF {
         let r = region_of(m, f);
-        h.rumour(m, f, other, kind, r, text);
+        h.rumour(m, f, other, kind, r, text)?;
     }
+    Some(())
 }
 
 /// 19676: the world's update; `kind` 1 does nothing, 2 is the full one,
@@ -196,7 +197,7 @@ pub fn update(m: &mut Machine, h: &mut impl WorldHooks, kind: u32) -> Option<()>
         }
     }
     for text in 0x5AA..=0x5B0 {
-        h.rumour(m, 0, 0, 100, 0, text);
+        h.rumour(m, 0, 0, 100, 0, text)?;
     }
     h.rumours_close(m);
     m.w8(LAST_REGION, m.r8(REGION));
@@ -258,7 +259,7 @@ fn pacts(m: &mut Machine, h: &mut impl WorldHooks, f: u32, q5: i32) -> Option<()
         let roll = roll100(m)?;
         let ally = m.r32(f + ALLIES + 4 * i);
         if ally != 0 && standing(m, f, ally, q5).wrapping_add(0x46) < roll {
-            break_ally(m, h, f, i);
+            break_ally(m, h, f, i)?;
         }
     }
     for i in 0..3 {
@@ -269,7 +270,7 @@ fn pacts(m: &mut Machine, h: &mut impl WorldHooks, f: u32, q5: i32) -> Option<()
         let roll = roll100(m)?;
         let enemy = m.r32(f + ENEMIES + 4 * i);
         if enemy != 0 && standing(m, f, enemy, q5) < roll {
-            break_enemy(m, h, f, i);
+            break_enemy(m, h, f, i)?;
         }
     }
     for i in 0..3 {
@@ -282,9 +283,9 @@ fn pacts(m: &mut Machine, h: &mut impl WorldHooks, f: u32, q5: i32) -> Option<()
         }
         let roll = roll100(m)?;
         if standing(m, f, p, q5) > roll {
-            region_rumour(m, h, f, p, 0x1A, 0x5C9);
-            region_rumour(m, h, p, f, 0x1A, 0x5C9);
-            make_ally(m, h, f, i, p);
+            region_rumour(m, h, f, p, 0x1A, 0x5C9)?;
+            region_rumour(m, h, p, f, 0x1A, 0x5C9)?;
+            make_ally(m, h, f, i, p)?;
         }
         break;
     }
@@ -345,9 +346,9 @@ fn war(m: &mut Machine, h: &mut impl WorldHooks, f: u32) -> Option<()> {
         // never taken: at war means regional, and a regional faction's
         // event 0 became event 1 before the pacts (kept)
         let e = foe(m, f);
-        h.rumour(m, f, e, 0, region_of(m, f), 0x5C7);
+        h.rumour(m, f, e, 0, region_of(m, f), 0x5C7)?;
         let er = region_of(m, e);
-        h.rumour(m, e, f, 0, er, 0x5C7);
+        h.rumour(m, e, f, 0, er, 0x5C7)?;
         start_event(m, region_of(m, f), 1)?;
         start_event(m, er, 1)?;
     } else if event(m, r, 1) {
@@ -378,7 +379,7 @@ fn battle(m: &mut Machine, h: &mut impl WorldHooks, f: u32) -> Option<()> {
     if ours < theirs {
         if theirs.wrapping_sub(ours) > ours {
             let e = foe(m, f);
-            h.rumour(m, e, f, 100, 0, 0x580);
+            h.rumour(m, e, f, 100, 0, 0x580)?;
             let half = power16(m, f) / 2;
             let e = foe(m, f);
             add_power(m, e, half as u32);
@@ -387,11 +388,11 @@ fn battle(m: &mut Machine, h: &mut impl WorldHooks, f: u32) -> Option<()> {
             start_event(m, region_of(m, f), 3)?;
         } else {
             let e = foe(m, f);
-            h.rumour(m, f, e, 100, 0, 0x57F);
+            h.rumour(m, f, e, 100, 0, 0x57F)?;
         }
     } else if ours.wrapping_sub(theirs) > theirs {
         let e = foe(m, f);
-        h.rumour(m, f, e, 100, 0, 0x580);
+        h.rumour(m, f, e, 100, 0, 0x580)?;
         let half = power16(m, foe(m, f)) / 2;
         add_power(m, f, half as u32);
         let e = foe(m, f);
@@ -399,7 +400,7 @@ fn battle(m: &mut Machine, h: &mut impl WorldHooks, f: u32) -> Option<()> {
         start_event(m, region_of(m, f), 2)?;
     } else {
         let e = foe(m, f);
-        h.rumour(m, f, e, 100, 0, 0x57F);
+        h.rumour(m, f, e, 100, 0, 0x57F)?;
     }
     Some(())
 }
@@ -425,13 +426,13 @@ fn new_enemy(m: &mut Machine, h: &mut impl WorldHooks, f: u32, q5: i32) -> Optio
         if standing(m, f, p, q5).wrapping_add(bonus).wrapping_add(0x46) >= roll {
             break;
         }
-        region_rumour(m, h, f, p, 0x1B, 0x5CA);
-        region_rumour(m, h, p, f, 0x1B, 0x5CA);
-        make_enemy(m, h, f, i, p);
+        region_rumour(m, h, f, p, 0x1B, 0x5CA)?;
+        region_rumour(m, h, p, f, 0x1B, 0x5CA)?;
+        make_enemy(m, h, f, i, p)?;
         if is_regional(m, f) != 0 && is_regional(m, p) != 0 && borders(m, f, p) != 0 {
-            h.rumour(m, f, p, 100, 0, 0x57F);
-            region_rumour(m, h, f, p, 0x1C, 0x5C7);
-            region_rumour(m, h, p, f, 0x1C, 0x5C7);
+            h.rumour(m, f, p, 100, 0, 0x57F)?;
+            region_rumour(m, h, f, p, 0x1C, 0x5C7)?;
+            region_rumour(m, h, p, f, 0x1C, 0x5C7)?;
             start_event(m, region_of(m, f), 0)?;
             start_event(m, region_of(m, p), 0)?;
         }
@@ -451,7 +452,7 @@ fn ruler(m: &mut Machine, h: &mut impl WorldHooks, f: u32) -> Option<()> {
     if roll <= t.wrapping_add(0x46) {
         return Some(());
     }
-    region_rumour(m, h, f, 0, 0xC, 0x5C8);
+    region_rumour(m, h, f, 0, 0xC, 0x5C8)?;
     let q = range(m, 0, 0x32)?;
     m.w32(f + QUALITY, (q + 0x14) as u32);
     let seed = m.r32(f + SEED) << 16;
@@ -460,7 +461,7 @@ fn ruler(m: &mut Machine, h: &mut impl WorldHooks, f: u32) -> Option<()> {
     m.w32(f + SEED, (seed & 0xFFFF_0000) | low);
     // the player's objects may point past memory: the original faults
     if m.guard(|m| player_ties(m, f))? != 0 {
-        h.rumour(m, f, 0, 100, 0, 0x57E);
+        h.rumour(m, f, 0, 100, 0, 0x57E)?;
     }
     Some(())
 }
@@ -478,16 +479,16 @@ fn region_events(m: &mut Machine, h: &mut impl WorldHooks, f: u32) -> Option<()>
     } else if event(m, r, 8) {
         let t = odds(m);
         if roll100(m)? < t {
-            h.rumour(m, f, 0, 7, r, 0x5C5);
+            h.rumour(m, f, 0, 7, r, 0x5C5)?;
             start_event(m, r, 9)?;
         }
     } else if event(m, r, 7) {
-        h.rumour(m, f, 0, 7, r, 0x5C5);
+        h.rumour(m, f, 0, 7, r, 0x5C5)?;
         start_event(m, r, 8)?;
     } else if range(m, 1, 100)? <= 2 {
         let t = quality.wrapping_add(allies as u32);
         if roll100(m)? > t {
-            h.rumour(m, f, 0, 7, r, 0x5C5);
+            h.rumour(m, f, 0, 7, r, 0x5C5)?;
             start_event(m, r, 7)?;
         }
     }
@@ -505,18 +506,18 @@ fn region_events(m: &mut Machine, h: &mut impl WorldHooks, f: u32) -> Option<()>
         unrest(m);
         let t = odds(m);
         if roll100(m)? < t {
-            h.rumour(m, f, 0, 4, r, 0x5C6);
+            h.rumour(m, f, 0, 4, r, 0x5C6)?;
             start_event(m, r, 6)?;
         }
     } else if event(m, r, 4) {
         unrest(m);
-        h.rumour(m, f, 0, 4, r, 0x5C6);
+        h.rumour(m, f, 0, 4, r, 0x5C6)?;
         start_event(m, r, 5)?;
     } else if range(m, 1, 100)? <= 2 {
         let t = quality.wrapping_add(allies as u32);
         if roll100(m)? > t {
             unrest(m);
-            h.rumour(m, f, 0, 4, r, 0x5C6);
+            h.rumour(m, f, 0, 4, r, 0x5C6)?;
             start_event(m, r, 4)?;
         }
     }
@@ -530,7 +531,7 @@ fn region_events(m: &mut Machine, h: &mut impl WorldHooks, f: u32) -> Option<()>
         let t = (power16(m, g) - power16(m, f) + 5) / 5;
         if (range(m, 0, 100)?) < t && power16(m, g) < power16(m, f) * 2 {
             m.w16(REGION_EVENTS + 0x4C + 0x50 * r, m.r16(g.wrapping_add(0x21)));
-            h.rumour(m, f, 0, 0x12, r, 0x5C4);
+            h.rumour(m, f, 0, 0x12, r, 0x5C4)?;
             start_event(m, r, 0x12)?;
             dec_power(m, g);
         } else {
@@ -545,7 +546,7 @@ fn region_events(m: &mut Machine, h: &mut impl WorldHooks, f: u32) -> Option<()>
     let royals = (power16(m, a) + power16(m, b)) / 2;
     let t = (royals - power16(m, f) + 5) / 5;
     if range(m, 0, 100)? < t {
-        h.rumour(m, 0, 0, 0xB, r, 0x582);
+        h.rumour(m, 0, 0, 0xB, r, 0x582)?;
         start_event(m, r, 0xB)?;
         dec_power(m, f);
     } else {
@@ -561,7 +562,7 @@ fn region_events(m: &mut Machine, h: &mut impl WorldHooks, f: u32) -> Option<()>
     } else {
         let t = (power16(m, g) - power16(m, f) + 5) / 5;
         if range(m, 0, 100)? < t {
-            h.rumour(m, f, 0, 0xA, r, 0x5C3);
+            h.rumour(m, f, 0, 0xA, r, 0x5C3)?;
             start_event(m, r, 0xA)?;
             dec_power(m, g);
         } else {

@@ -24,7 +24,7 @@ pub fn machine() -> Option<Machine> {
 
 /// A call time passing (time.rs, run for real) routes to `call`, logged
 /// as harness/timestubs.py logs the stubs: "addr args..." (hex). Every
-/// stub answers 0 (1FFF1's region 0, 4C274's no quest).
+/// stub answers 0 (4C274's no quest).
 pub fn time_call(log: &mut Vec<String>, addr: u32, args: &[u32]) -> u32 {
     let mut s = format!("{addr:x}");
     for a in args {

@@ -48,7 +48,7 @@ STUBS = {
     0x319B6: 1,
     # the ported routines' own unported callees
     0x1CF3E: 5, 0x58E15: 0, 0x4AB2F: 1, 0x1E34D: 1, 0x876AD: 4, 0x9A0A0: 3, 0x9A6D0: 2,
-    0x86397: 0, 0x97101: 1, 0x45E45: 1, 0x310E1: 2,
+    0x86397: 0, 0x45E45: 1, 0x310E1: 2,
     # the rumour routines' (1D766, 1D8AD run for real; there is no RUMOR.DAT
     # under the hard-disk root here, so they stop at 6CE7E)
     0x4A748: 2, 0x3EC2A: 2, 0x2CE9E: 3, 0x342E3: 1,
@@ -71,6 +71,9 @@ PLAYER_OBJ = e.call(0x8dce3, eax=world, edx=0, ebx=0x300)
 CONTAINER = e.call(0x8dce3, eax=world, edx=0, ebx=0x40)
 OBJS = [e.call(0x8dce3, eax=world, edx=0, ebx=0x80) for _ in range(8)]
 MEMB = e.call(0x8dce3, eax=PLAYER_OBJ, edx=0, ebx=0x0D)  # a guild membership's place
+# the four inventory containers 97101 sorts items into
+for k in range(4):
+    e.w32(0x1959d8 + 4 * k, e.call(0x8dce3, eax=world, edx=0, ebx=0x10))
 PLAYER = PLAYER_OBJ + 0x47
 snap = dos.Snapshot(e, d)
 
@@ -85,7 +88,9 @@ def stub(addr, n):
         if addr == 0x45E45:
             ret = answers.choice([0, MARK])
         elif addr == 0x310E1:
-            ret = answers.getrandbits(32)
+            # the copy 97101 (run for real) hands to the player: one of the
+            # session's pool objects
+            ret = answers.choice(OBJS)
         elif addr in (0x290DD, 0x297BA, 0x8661C):
             ret = answers.choice([0, 1, 1])
         elif addr == 0x6D13E:
@@ -186,7 +191,8 @@ for n in range(count):
         w(ops, o + 0x33, '<I', r.choice([0, r.choice([x for x in OBJS if x != o])]))
         w(ops, o + 0x71, '<H', r.choice([0, 0x200, r.randrange(0x10000)]))
         w(ops, o + 0x47 + 0x43, '<h', r.choice([-1, 0, 1]))
-        w(ops, o + 0x47 + 0x20, '<H', r.randrange(30))
+        # 97101 sorts items by group, letters of credit (1Bh kind 0) aside
+        w(ops, o + 0x47 + 0x20, '<HH', r.choice([0x1B, r.randrange(30)]), r.choice([0, 1, r.randrange(0x10000)]))
         if r.random() < 0.5:  # the world's id kind: the quest-map marker path
             w(ops, o + 0x21, '<H', 0xFFFF)
     for i in range(40):

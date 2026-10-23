@@ -8,6 +8,7 @@
 //! the casting itself are hooks (`BookHooks`).
 
 use crate::cstring::{memcpy_at, strcpy_at, strlen};
+use crate::disease::{ScheduleHooks, shapechange};
 use crate::heap::mc_site;
 use crate::machine::Machine;
 use crate::object::{create_child, delete_tree, new_id};
@@ -15,7 +16,9 @@ use crate::printf::sprintf_args;
 use crate::spell::spell_cost;
 use crate::spellmaker::practice;
 
-pub trait BookHooks {
+/// The werebeast's change of shape (spell 5Ch, disease::shapechange
+/// 67027, run for real) reaches its callees through ScheduleHooks.
+pub trait BookHooks: ScheduleHooks {
     /// 417C8: open the book (`forced` 0: only if a key asked); 1 while it
     /// is open.
     fn open(&mut self, m: &mut Machine, forced: u32) -> u32;
@@ -38,8 +41,6 @@ pub trait BookHooks {
     fn button(&mut self, m: &mut Machine, handler: u32);
     /// 7CBA1: a line on the message bar.
     fn say(&mut self, m: &mut Machine, text: u32);
-    /// 67027: the werebeast's change of shape (spell 5Ch).
-    fn shapechange(&mut self, m: &mut Machine);
     /// 4BC43: event `kind` about `obj` to the running quests.
     fn broadcast(&mut self, m: &mut Machine, kind: u32, obj: u32);
     /// 5ABE6: cast the spell object `spell` on `target`.
@@ -178,7 +179,7 @@ fn cast_chosen(m: &mut Machine, h: &mut impl BookHooks, spell: u32) -> Option<()
     let id = new_id(m, 0x64);
     m.w32(copy + 0x1F, id);
     memcpy_at(m, copy + 0x47, spell + 0x47, 0x59, PICKBOOK_C, 0xB5, 4);
-    if ready(m, h, copy) != 0 {
+    if ready(m, h, copy)? != 0 {
         delete_tree(m, copy)?;
     }
     Some(())
@@ -252,19 +253,20 @@ pub fn cost_percent(m: &Machine) -> Option<u32> {
 /// (130 - 50 x block word +22h), the quests hear of it (event 49h), and
 /// by its target kind it is cast on the caster (0) or held for a touch
 /// (1) or an aim (2-4, "Press button to fire spell"). 1 when it is done
-/// with (the caller deletes it), 0 while held.
-pub fn ready(m: &mut Machine, h: &mut impl BookHooks, spell: u32) -> u32 {
+/// with (the caller deletes it), 0 while held; None where the change of
+/// shape faults.
+pub fn ready(m: &mut Machine, h: &mut impl BookHooks, spell: u32) -> Option<u32> {
     let player = m.r32(PLAYER_OBJ);
     m.w32(spell + 0x2F, player);
     let id = m.r8(spell + 0x90);
     m.w16(0x18_5C14, id as u16);
     if id == 0x5C {
-        h.shapechange(m);
-        return 1;
+        shapechange(m, h, 0)?;
+        return Some(1);
     }
     let block = m.r32(PLAYER);
     if m.r8(0x19_629A) == 0 && m.r8(block + 0x8A) & 1 != 0 {
-        return 1;
+        return Some(1);
     }
     let level = m.r16(block + 0x22) as i16 as i32;
     m.w32(RECOVERY, 0x82i32.wrapping_sub(level.wrapping_mul(0x32)) as u32);
@@ -273,20 +275,20 @@ pub fn ready(m: &mut Machine, h: &mut impl BookHooks, spell: u32) -> u32 {
         0 => {
             let player = m.r32(PLAYER_OBJ);
             h.cast(m, spell, player, 0);
-            1
+            Some(1)
         }
         1 => {
             let text = m.r32(PRESS_TO_FIRE);
             h.say(m, text);
             m.w32(HELD_TOUCH, spell);
-            0
+            Some(0)
         }
         2..=4 => {
             let text = m.r32(PRESS_TO_FIRE);
             h.say(m, text);
             m.w32(HELD_AIMED, spell);
-            0
+            Some(0)
         }
-        _ => 1,
+        _ => Some(1),
     }
 }
