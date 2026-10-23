@@ -42,6 +42,7 @@ pub mod magicitem;
 pub mod money;
 pub mod monster;
 pub mod names;
+pub mod newgame;
 pub mod object;
 pub mod politics;
 pub mod qinit;
