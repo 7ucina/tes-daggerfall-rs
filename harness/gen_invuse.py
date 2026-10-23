@@ -105,7 +105,8 @@ RUN_ENDS = [i for i in range(0x7f) if LIGHT[i] and LIGHT[i + 1] != LIGHT[i]]
 
 def make(items, writes, objs, where, g, k):
     """An item under `where` made as a valid group/kind, then (g, k)
-    written over it."""
+    written over it where it differs (5E540's light kinds of group 0Ch
+    come out as group 6)."""
     vg = g if g in counts and k < counts[g] else r.choice(GROUPS)
     vk = k if vg == g else r.randrange(counts[vg])
     items.append('+%s/%x/%x' % (where, vg, vk))
@@ -284,10 +285,6 @@ def case(n):
         k = r.randrange(counts[g]) if g in counts else r.randrange(8)
         args = [PARENTS[r.choice(['p', 'b', 'c0'])], g | (r.choice([0, 0, 0x10000]) if g != 4 else 0), k,
                 r.choice([0, 0, 1])]
-    if os.environ.get('WHY') and op == 'use':
-        o = args[0]
-        sys.stderr.write('L %x %x %x %x %x\n' % (e.u16(o + 0x67), e.u16(o + 0x69), e.u16(o + 0x79), e.u16(o + 0x15) & 0x20,
-                                                e.u16(o + 0x8a)))
     calls.clear()
     addr = {'use': 0x94fa8, 'take': 0x949aa, 'info': 0x954dd, 'gold': 0x7f185, 'make': 0x45a1d}[op]
     regs = args + [0] * (4 - len(args))
@@ -298,9 +295,7 @@ def case(n):
         ds = ' '.join('%08x' % fnv(e.read(a, s)) for a, s in BUFS)
         ds += ' %x %s' % (e.u32(emu.RAND_SEED), pw.digests())
         res = '%x %s | %s' % (v, ' ; '.join(calls) or '-', ds)
-    except (emu.Fault, emu.Hang) as x:
-        if os.environ.get('WHY'):
-            sys.stderr.write('%s %d %s\n' % (op, n, x))
+    except (emu.Fault, emu.Hang):
         res = 'fault'
     return '%s %d %x %s | %s | %s' % (op, n, seed, ' '.join('%x' % a for a in args) or '-',
                                       ' '.join(writes), res)

@@ -2,8 +2,8 @@
 //! (94FA8), taking it (949AA) and asking what it is (954DD) - with their
 //! helpers: light sources (5E722), drinking a potion (9038D), a quest's
 //! own item (98B91), the map item (98C7E), the gold taken (7F185, a letter
-//! of credit 7F51B past what the player can carry) and making a carried
-//! item (45A1D).
+//! of credit 7F51B past what the player can carry), an object's partner
+//! sharing its id (98F1D) and making a carried item (45A1D).
 //!
 //! The item picked on the screen is [1AA55C]; the container shown beside
 //! the player's is [1AA57C] (the wagon [1959E8] when it is the wagon).
@@ -332,22 +332,36 @@ pub fn make_equipped(m: &mut Machine, h: &mut (impl ItemHooks + EquipHooks), par
     Some(r)
 }
 
+/// 7F51B: a letter of credit for `gold` in the letters' container (a
+/// 1Bh/2 item, +6Bh the sum).
+pub fn letter_of_credit(m: &mut Machine, h: &mut impl ItemHooks, gold: u32) -> Option<()> {
+    let letters = m.r32(LETTERS);
+    let o = make_carried(m, h, letters, 0x1B, 2)?;
+    m.w32(o + 0x6B, gold);
+    Some(())
+}
+
 /// 7F185: `gold` coins go to the player: past four times the carry limit
-/// (weight plus gold/100, signed) they become a letter of credit (7F51B:
-/// a 1Bh/2 item in the letters' container, +6Bh the sum), else the
+/// (weight plus gold/100, signed) as a letter of credit, else into the
 /// player's gold (+85h).
 pub fn add_gold(m: &mut Machine, h: &mut impl ItemHooks, gold: u32) -> Option<()> {
     let player = m.r32(PLAYER_ENTITY);
     let w = (carried_weight(m, player) as i32).wrapping_add(gold as i32 / 100);
     if w > carry_limit(m).wrapping_shl(2) {
-        let letters = m.r32(LETTERS);
-        let o = make_carried(m, h, letters, 0x1B, 2)?;
-        m.w32(o + 0x6B, gold);
+        letter_of_credit(m, h, gold)?;
     } else {
         let a = m.r32(PLAYER) + 0x85;
         m.w32(a, m.r32(a).wrapping_add(gold));
     }
     Some(())
+}
+
+/// 98F1D: the partner (+33h) takes the object's id.
+pub fn share_id(m: &mut Machine, obj: u32) {
+    let partner = m.r32(obj + 0x33);
+    if partner != 0 {
+        m.w32(partner + 0x1F, m.r32(obj + 0x1F));
+    }
 }
 
 /// 949AA: take `obj` (from a pile, the wagon, or out of what the player
@@ -423,13 +437,9 @@ fn take_inner(m: &mut Machine, h: &mut impl ActionHooks, obj: u32) -> Option<u32
     m.w32(GOLD_TAKEN, 0);
     let id = new_id(m, 100);
     m.w32(obj + 0x1F, id);
-    for _ in 0..2 {
-        // here and in 98F1D
-        let partner = m.r32(obj + 0x33);
-        if partner != 0 {
-            m.w32(partner + 0x1F, m.r32(obj + 0x1F));
-        }
-    }
+    // once here, once more in 98F1D
+    share_id(m, obj);
+    share_id(m, obj);
     if m.r16(b + 0x20) == 0x1C && m.r16(b + 0x22) == 0 {
         if obj != m.r32(OWN_GOLD) {
             m.w32(GOLD_TAKEN, m.r32(GOLD_TAKEN).wrapping_add(m.r32(b + 0x24)));

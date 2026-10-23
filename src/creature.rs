@@ -79,8 +79,6 @@ pub trait CreatureHooks: MonsterHooks + ArchiveHooks {
     fn animation(&mut self, m: &mut Machine, creature: u32);
     /// 614FB: the 3% treasure extra.
     fn treasure_extra(&mut self, m: &mut Machine, creature: u32);
-    /// 45A1D: the 2% treasure extra (args 1Bh, 4, 0).
-    fn treasure_quest(&mut self, m: &mut Machine, creature: u32);
     /// 77960: place a spawned creature in the world (args 60h, 12Ch);
     /// 0 when there is no room.
     fn place(&mut self, m: &mut Machine, creature: u32) -> u32;
@@ -205,7 +203,8 @@ pub fn treasure(m: &mut Machine, h: &mut impl CreatureHooks, table: u32, owner: 
         h.treasure_extra(m, owner);
     }
     if range(m, 1, 100)? < 2 {
-        h.treasure_quest(m, owner);
+        // 45A1D: the 2% extra, a 1Bh/4 item (a potion recipe)
+        crate::invuse::make_carried(m, &mut crate::itemgen::NoItemHooks, owner, 0x1B, 4)?;
     }
     Some(())
 }
