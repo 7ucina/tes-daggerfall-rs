@@ -194,7 +194,7 @@ for n in range(count):
     w += [(pb + 0x1bb, 4, r.choice([0, weapon])), (pb + 0x1bf, 4, r.choice([0, weapon])),
           (pb + 0x1c3, 4, r.choice([0, weapon])),
           (pb + 0x89, 1, r.choice([0, 0x20, 0x40, 0x60, r.getrandbits(8)])), (pb + 0x21e, 1, r.randrange(101)),
-          (pb + 0xeb, 2, r.choice([r.randrange(101), r.randrange(0x10000)])), (pb + 0xf7, 2, r.randrange(101)),
+          (pb + 0xeb, 2, r.choice([r.randrange(101), r.randrange(0x10000), 0x1d, 0x1e, 0x22, 0x23, 0x2c, 0x2d])), (pb + 0xf7, 2, r.randrange(101)),
           (pb + 0xfd, 2, r.randrange(101)), (pb + 0x85, 4, r.randrange(1000)),
           (pb + 0x74, 4, r.choice([0, 1, 7])), (pb + 0x5c, 4, r.choice([0, 0, 1])),
           (pb + 0x211, 4, r.choice([0, 0, 5])), (pb + 0x222, 1, r.choice([0, 3, 5, 100])),
@@ -284,7 +284,9 @@ for n in range(count):
         args = []
         op, addr = 'shut', 0x72851
     elif k < 0.96:
-        args = [r.randrange(0x10000), r.randrange(0x10000), SCR + 0xC0]
+        a0 = r.randrange(0x10000)
+        args = [a0, r.choice([r.randrange(0x10000), a0 + 0x400, a0 - 0x400, a0 + 0x401, a0 - 0x401, a0]) & 0xFFFF,
+                SCR + 0xC0]
         e.w32(SCR + 0xC0, 0x5555)
         op, addr = 'turn', 0x62ef7
     else:
