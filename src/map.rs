@@ -213,8 +213,14 @@ impl<H: crate::travel::TravelHooks> crate::travel::TravelHooks for RealTerrain<H
     fn terrain_here(&mut self, m: &mut Machine) {
         terrain_here(m);
     }
-    fn pass_time(&mut self, m: &mut Machine, minutes: u32) {
-        self.0.pass_time(m, minutes)
+}
+
+impl<H: crate::travel::TravelHooks> crate::time::TimeHooks for RealTerrain<H> {
+    fn call(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32 {
+        self.0.call(m, addr, args)
+    }
+    fn real_rumours(&self) -> bool {
+        self.0.real_rumours()
     }
 }
 

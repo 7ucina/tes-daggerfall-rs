@@ -19,6 +19,7 @@ use crate::cstring::{memcpy_at, stricmp, strlen, strnicmp};
 use crate::guild::{membership, membership_bits};
 use crate::heap::{alloc, release};
 use crate::machine::Machine;
+use crate::time::{TimeHooks, pass_minutes};
 
 pub const OPTIONS: u32 = 0x17_8A0E;
 pub const SPEED: u32 = 0x1A_A69C;
@@ -54,14 +55,13 @@ const SCREEN: u32 = 0x14_3550;
 const SCREEN_COPY: u32 = 0x1A_A690;
 const FREED: u32 = 0x9797_9797;
 
-/// Routines outside travel.c.
-pub trait TravelHooks {
+/// Routines outside travel.c (TimeHooks: time passing's, the journey
+/// running time.rs's 4AB2F for real).
+pub trait TravelHooks: TimeHooks {
     /// 20057: terrain kind at a world position.
     fn terrain(&mut self, m: &mut Machine, x: u32, z: u32) -> u32;
     /// 2001F: terrain under the player (result unused here).
     fn terrain_here(&mut self, m: &mut Machine);
-    /// 4AB2F: let `minutes` pass.
-    fn pass_time(&mut self, m: &mut Machine, minutes: u32);
 }
 
 /// Signed division by 2^k, truncating (the original's sar/shl/sbb/sar).
@@ -138,9 +138,10 @@ pub fn place_magnifier(m: &mut Machine) {
 /// 9CEC4: minutes from world position (x0, z0) to (x1, z1). With `go`
 /// set (and [1AA6A6] not 'd') the journey is made: time passes and the
 /// player arrives rested (unless reckless: then fatigue is as it was).
-/// An item of kind 91h shortens the result by (5Fh - its byte)%.
+/// An item of kind 91h shortens the result by (5Fh - its byte)%. None
+/// where time passing faults.
 #[allow(clippy::too_many_arguments)]
-pub fn travel_time(m: &mut Machine, h: &mut impl TravelHooks, x0: u32, z0: u32, x1: u32, z1: u32, go: u32) -> u32 {
+pub fn travel_time(m: &mut Machine, h: &mut impl TravelHooks, x0: u32, z0: u32, x1: u32, z1: u32, go: u32) -> Option<u32> {
     if m.r32(KEEP_SCREEN) != 0 {
         let copy = alloc(m, 0xFA00, FILE, 0x3D8);
         m.w32(SCREEN_COPY, copy);
@@ -189,7 +190,7 @@ pub fn travel_time(m: &mut Machine, h: &mut impl TravelHooks, x0: u32, z0: u32, 
         if opts(m) & 3 == 2 {
             total = div2k(total.wrapping_shl(7), 8);
         }
-        h.pass_time(m, total as u32);
+        pass_minutes(m, h, total as u32)?;
         let player = m.r32(PLAYER);
         if opts(m) & 3 == 2 {
             m.w16(player + 0x9B, fatigue);
@@ -215,10 +216,10 @@ pub fn travel_time(m: &mut Machine, h: &mut impl TravelHooks, x0: u32, z0: u32, 
     // the search finds a membership of faction 0 (kept)
     let item = membership(m, 0x91);
     if item == 0 {
-        return total as u32;
+        return Some(total as u32);
     }
     let pct = (0x5Fi32 - m.r8(item) as i32).wrapping_shl(8) / 100;
-    div2k(total.wrapping_mul(pct), 8) as u32
+    Some(div2k(total.wrapping_mul(pct), 8) as u32)
 }
 
 /// 9D61E: the journey's gold: 5 a night at inns (plus 5) unless a
@@ -253,7 +254,8 @@ pub fn plan_journey(m: &mut Machine, h: &mut impl TravelHooks) {
     let pos = m.r32(POSITION);
     let (x0, z0) = (m.r32(pos + 7), m.r32(pos + 0xF));
     let (x1, z1) = (m.r32(DEST_X), m.r32(DEST_Z));
-    let t = travel_time(m, h, x0, z0, x1, z1, 0);
+    // (no journey is made: no time passes, so never None)
+    let t = travel_time(m, h, x0, z0, x1, z1, 0).unwrap_or(0);
     m.w32(JOURNEY, t);
     if opts(m) & 3 == 2 {
         m.w32(JOURNEY, div2k((m.r32(JOURNEY) as i32).wrapping_shl(7), 8) as u32);
