@@ -8,9 +8,12 @@ and CLASS00..18.CFG, MONSTER.BSA is open, a camera object and a pool of
 Stubbed and recorded besides gen_creature's (textures, pictures, the
 animation state, treasure extras, magic items, books, placement 77960,
 the error box): XnGine's heading C808D (answers a mix of its
-arguments), 62EF7 (a scripted out-of-view value), 410D7, CE6E2 (writes
+arguments), 410D7, CE6E2 (writes
 a point made from its arguments), the ground height 14B45B (a mix) and
-4083A (a scripted free/taken answer).
+4083A (a scripted free/taken answer). 62EF7 (the turn) runs for real;
+half the cases face the camera so the first person is out of view by
+just under, at or just over 600 (`cam:` the camera's heading word,
+written after the setup).
 
 Line: case | setup | op | result calls | digests seed"""
 import os
@@ -56,7 +59,7 @@ POOL = [e.call(0x8dce3, eax=world, edx=0, ebx=0x100) for _ in range(12)]
 snap = dos.Snapshot(e, d)
 
 calls = []
-script = {'off': [], 'free': [], 'place': 1}
+script = {'free': [], 'place': 1}
 
 
 def texture():
@@ -78,7 +81,6 @@ e.record(0x6077f, 'R', calls, regs=('eax', 'edx'))
 e.record(0x5f75b, 'B', calls, regs=('eax', 'edx'))
 e.fatal_box('Err', calls)
 e.record(0x77960, 'P', calls, regs=('eax', 'edx', 'ebx'), ret=lambda: script['place'])
-e.record(0x62ef7, 'V', calls, regs=('eax', 'edx'), ret=lambda: popped('off', 1000))
 e.record(0x410d7, 'D', calls, regs=('eax',))
 e.record(0x4083a, 'S', calls, regs=('eax', 'edx', 'ebx'), ret=lambda: popped('free', 0))
 
@@ -141,10 +143,16 @@ for n in range(count):
     region = e.u8(0x196268)
     spec = factree.random_spec(r, focus=region, want=0xF) if r.random() < 0.7 else ''
     factree.build(e, spec)
-    script['off'] = [r.choice([0, 599, 600, 1000]) for _ in range(12)]
+    # aim the camera at the first person: out of view by just under, at
+    # or just over 600 (62EF7 runs for real)
+    first = next((p for p in people if p), 0)
+    if first and r.random() < 0.5:
+        v = (e.u32(CAM + 7) ^ e.u32(CAM + 0xF) ^ e.u32(first + 7) ^ e.u32(first + 0xF)) & 0x7FF
+        t = r.choice([599, 600, 601, 0x400, 0x3FF, 0])
+        e.write(CAM + 3, (((v - t) & 0x7FF) if r.random() < 0.5 else ((v + t) & 0x7FF)).to_bytes(2, 'little'))
     script['free'] = [r.choice([0, 0, 0, 1]) for _ in range(r.choice([0, 3, 12, 40]))]
     script['place'] = r.choice([1, 1, 0])
-    scr = 'tree:%s off:%s free:%s place:%x' % (spec or '-', ','.join('%x' % v for v in script['off']),
+    scr = 'tree:%s cam:%x free:%s place:%x' % (spec or '-', e.u16(CAM + 3),
                                       ','.join('%x' % v for v in script['free']) or '-', script['place'])
     calls.clear()
     k = r.random()

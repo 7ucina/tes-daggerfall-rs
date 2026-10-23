@@ -23,7 +23,6 @@ const IMAGE: (u32, u32) = (0x1_0000, 0x1B_4000 - 0x1_0000);
 
 struct Rec {
     calls: Vec<String>,
-    off: Vec<u32>,
     free: Vec<u32>,
     place: u32,
 }
@@ -84,11 +83,6 @@ impl GuardHooks for Rec {
         let v = (x0 ^ z0 ^ x1 ^ z1) & 0x7FF;
         self.calls.push(format!("H {x0:x} {z0:x} {x1:x} {z1:x} {v:x}"));
         v
-    }
-    fn off_view(&mut self, _: &mut Machine, facing: u32, heading: u32) -> i32 {
-        let v = pop(&mut self.off, 1000);
-        self.calls.push(format!("V {facing:x} {heading:x} {v:x}"));
-        v as i32
     }
     fn place_guard(&mut self, _: &mut Machine, guard: u32) -> u32 {
         self.calls.push(format!("P {guard:x} 200 800 {:x}", self.place));
@@ -171,11 +165,12 @@ fn matches_original() {
         m.dos = dos.clone();
         let n: u64 = p[0].parse().unwrap();
         put(&mut m, BOOK, &common::fill(n + 900_000, 256 * 0x59));
-        let mut h = Rec { calls: Vec::new(), off: Vec::new(), free: Vec::new(), place: 0 };
+        let mut facing = None;
+        let mut h = Rec { calls: Vec::new(), free: Vec::new(), place: 0 };
         for f in p[1].split(' ') {
             let (k, v) = f.split_once(':').unwrap();
             match k {
-                "off" => h.off = list(v),
+                "cam" => facing = Some(hex(v)),
                 "free" => h.free = list(v),
                 "place" => h.place = hex(v),
                 "tree" => common::faction_tree(&mut m, if v == "-" { "" } else { v }),
@@ -189,6 +184,10 @@ fn matches_original() {
                     }
                 }
             }
+        }
+        if let Some(c) = facing {
+            let a = m.r32(0x19_5AA4);
+            m.w16(a + 3, c as u16);
         }
         let op: Vec<&str> = p[2].split(' ').collect();
         let res = match op[0] {
