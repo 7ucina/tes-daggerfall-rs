@@ -202,6 +202,9 @@ def item(writes, objs, where):
     w(writes, b + 0x39, 4, r.choice([0, 1, 10, 100, 1000, 3000, r.getrandbits(16)]))
     if r.random() < 0.5:
         w(writes, b + 0x43, 2, 0xffff)
+        if r.random() < 0.3:
+            # what follows the end mark (5E540 leaves FFFFh)
+            w(writes, b + 0x45, 2, r.getrandbits(16))
     else:
         for i in range(r.randrange(1, 4)):
             w(writes, b + 0x43 + 4 * i, 2, r.choice([0, 1, 5, 0x15, r.randrange(0x30)]))
@@ -278,7 +281,7 @@ def case(n):
     w(writes, MAPREC + 0x1b, 2, r.getrandbits(16))
     # the player: strength, gold, skills, spell points
     w(writes, pb + 0x20, 2, r.choice([10, 40, 70, 100, r.randrange(101)]))
-    w(writes, pb + 0x43, 1, r.choice([0, 0, 0, 5, 9]))
+    w(writes, pb + 0x43, 1, r.choice([0, 0, 0, 5, 8, 9]))
     w(writes, pb + 0x85, 4, r.choice([0, 100, 50000, r.getrandbits(32)]))
     w(writes, pb + 0x8d, 2, r.choice([0, 5, 100, r.getrandbits(16)]))
     w(writes, pb + 0xf7, 2, r.choice([0, 30, 100, r.randrange(0x10000)]))
@@ -286,7 +289,7 @@ def case(n):
     for i in range(7):
         w(writes, pb + 0x44 + i, 1, r.randrange(256))
     # the window's state
-    kind = r.choice([0, 0, 0, 1, 2, 3, 3, 4])
+    kind = r.choice([0, 0, 0, 1, 2, 3, 3, 4] + ([5] if op == 'giveback' else []))
     w(writes, 0x195d38, 4, kind)
     w(writes, 0x195d44, 4, r.choice([1, 2, 2, 3, 3, 4, 5]))
     w(writes, 0x196274, 1, r.choice([4, 4, 4, 4, 0, 8, 0xa]))
@@ -296,8 +299,9 @@ def case(n):
     w(writes, 0x1940d6, 1, r.choice([0, 0, 4, 0x80, r.randrange(256)]))
     w(writes, 0x1940d4, 1, r.choice([0, 0, 2]))
     w(writes, 0x1940db, 1, r.choice([0, 0, 0x80, r.randrange(256)]))
-    w(writes, 0x195bf4, 4, r.choice([0, 0x1000, 0x80000, r.getrandbits(32)]))
-    w(writes, 0x196268, 1, r.randrange(62))
+    # (holidays 1Dh, 2Bh, 31h in region 0 at 42978h, 63498h, 704B8h)
+    w(writes, 0x195bf4, 4, r.choice([0, 0x1000, 0x80000, r.getrandbits(32), 0x42978, 0x63498, 0x704b8]))
+    w(writes, 0x196268, 1, r.choice([0, 0, r.randrange(62)]))
     w(writes, 0x195d2c, 4, r.choice([0, 0, 10, 1000, r.getrandbits(32)]))
     w(writes, 0x195d30, 4, r.choice([0, 10, 10, 1000, 1000, r.getrandbits(32)]))
     w(writes, 0x1aa5f7, 1, r.choice([0, 1]))
@@ -320,10 +324,14 @@ def case(n):
     w(writes, 0x195d54, 4, r.choice([0, 1, r.getrandbits(16)]))
     w(writes, 0x1788df, 4, r.choice([0x100, 0x80, 0x200]))
     w(writes, 0x142309, 1, 0)
+    w(writes, 0x1962a9, 1, r.choice([0, 1]))
+    w(writes, 0x1aa588, 2, r.choice([0, 2]))
+    w(writes, 0x1aa586, 2, r.choice([0, 2]))
+    w(writes, 0x195d68, 4, r.choice([0, 1]))
     w(writes, 0x12ac00, 1, r.choice([0, 1, 1, 1]))
     w(writes, 0x196279, 1, r.choice([0, 0, 0, 1]))
     answers['key'] = r.choice([0, 1])
-    answers['typed'] = r.choice([0, 1, 50, 1000, r.getrandbits(32)])
+    answers['typed'] = r.choice([0, 1, 50, 1000, r.getrandbits(32), e.u32(pb + 0x85), e.u32(pb + 0x85) + 1])
     writes.append('k=%x t=%x' % (answers['key'], answers['typed']))
     # the containers as the game makes them: the four categories and the
     # wagon kind 34h (+1Bh the category, 4 the wagon's), the pile 21h
@@ -337,11 +345,27 @@ def case(n):
         w(writes, PARENTS['p'], 1, r.choice([0x21, 0x21, 2]))
         # the bag the player carries: a container of a category at times
         # (its items then get their values from their enchantments, 99155)
-        w(writes, PARENTS['b'], 1, r.choice([0x34, 0x34, 2, 0]))
+        w(writes, PARENTS['b'], 1, r.choice([0x34, 0x34, 2, 0, 1]))
         w(writes, PARENTS['b'] + 0x1b, 2, r.choice([0, 3, 4, 5]))
     # items about: in the categories, the wagon, the pile, the bag
     for _ in range(r.randrange(10)):
-        item(writes, objs, r.choice(['c0', 'c0', 'c1', 'c2', 'c3', 'w', 'p', 'p', 'p', 'b']))
+        item(writes, objs, r.choice(['c0', 'c0', 'c1', 'c2', 'c3', 'w', 'p', 'p', 'p', 'b', 'b']))
+    if r.random() < 0.3:
+        # a full category, so its list scrolls
+        c = r.choice(['c0', 'c1'])
+        for _ in range(r.randrange(4, 9)):
+            item(writes, objs, c)
+    for o in objs:
+        if r.random() < 0.15:
+            # an arrows stack, some lent
+            w(writes, o + 0x1d, 2, 0x3e6)
+            w(writes, o + 0x47 + 0x20, 2, 3)
+            w(writes, o + 0x47 + 0x22, 2, 0x12)
+            w(writes, o + 0x73, 2, r.choice([0, 0, 1, 5, 0x105]))
+            w(writes, o + 0x78, 1, r.choice([5, 10, 199]))
+    if len(objs) > 1 and r.random() < 0.3:
+        a, b = r.sample(objs, 2)
+        w(writes, a + 0x33, 4, b)
     if r.random() < 0.3:
         w(writes, WAGON, 4, 0)
     pile = PARENTS['p']
@@ -352,7 +376,17 @@ def case(n):
     w(writes, 0x195b34, 4, r.choice([b20] * 6 + [e.u32(b20 + 0x43)] * 3 + [pile]))
     w(writes, 0x195da8, 4, pile)
     w(writes, 0x1aa53c, 4, pile)
-    w(writes, OTHER, 4, r.choice([PARENTS['c0'], PARENTS['c1'], PARENTS['c2'], PARENTS['c3'], PARENTS['w']]))
+    w(writes, OTHER, 4, r.choice([PARENTS['c0'], PARENTS['c1'], PARENTS['c2'], PARENTS['c3'], PARENTS['w']] +
+                                 objs[:1]))
+    w(writes, 0x1aa45c, 4, r.choice([0, 0, 0, pile, PARENTS['b']]))
+    if r.random() < 0.05:
+        w(writes, 0x195b34, 4, 0x1960d9)
+    # items at the edge of reach (A0h from the camera)
+    for o in objs:
+        if r.random() < 0.2:
+            for off in (0xb, 0xf):
+                w(writes, o + off, 4, e.u32(CAMERA + off))
+            w(writes, o + 7, 4, e.u32(CAMERA + 7) + r.choice([0x9f, 0xa0, 0xa1, -0xa0, -0xa1]))
     for k in range(4):
         if r.random() < 0.1:
             w(writes, 0x1959d8 + 4 * k, 4, 0)
@@ -379,6 +413,9 @@ def case(n):
             w(writes, SHOPREC + 0x18, 1, r.choice([1, 2, 0xd]))
         if r.random() < 0.7:
             w(writes, 0x195d44, 4, 3)
+        if r.random() < 0.3:
+            # the quality byte equal to the guild's kind (0Bh)
+            w(writes, SHOPREC + 0x19, 1, 0xb)
     sel = r.choice(objs + [0]) if objs else 0
     w(writes, SELECTED, 4, sel)
     for i in range(5):
@@ -414,10 +451,40 @@ def case(n):
         args = [r.choice([pile, PARENTS['b']]), r.choice([0, 2, 3, 4]), r.choice([1, 2, 3])]
     elif op in ('own', 'pilec'):
         args = [r.choice(objs)] if objs else [item(writes, objs, 'p')]
+        if r.random() < 0.4:
+            w(writes, 0x195d44, 4, 2)
+        if op == 'own' and r.random() < 0.3:
+            # dropping into the wagon, its load at the 3000 limit
+            o = args[0]
+            w(writes, 0x195b20, 4, e.u32(WAGON) or PARENTS['w'])
+            wag = e.u32(0x195b20)
+            saved = e.u32(0x195b54)   # 4A3EC's running total, put back
+            e.w8(0x1962ae, 1)
+            b = e.call(0x4a3ec, eax=wag)
+            e.w8(0x1962ae, 0)
+            want = 3000 - b + r.choice([0, 1])
+            lo, hi = 0, 0xffff
+            while lo < hi:
+                mid = (lo + hi) // 2
+                e.w32(o + 0x47 + 0x39, mid)
+                if e.call(0x4a3ec, eax=o) < want:
+                    lo = mid + 1
+                else:
+                    hi = mid
+            w(writes, o + 0x47 + 0x39, 4, lo)
+            e.w32(0x195b54, saved)
+    elif op == 'steal' and r.random() < 0.5:
+        # the skill set so the chance lands on the roll (or one off)
+        sd = e.u32(emu.RAND_SEED)
+        roll = e.call(0x9dc25) % 0x65
+        e.w32(emu.RAND_SEED, sd)
+        asked, carried = e.u32(0x195d2c), e.u32(0x190ca8)
+        tr = lambda v, d: int(v / d) if v < 0x80000000 else -int((0x100000000 - v) / d)
+        w(writes, pb + 0xf7, 2, roll + tr(asked, 32) + tr(carried, 4) + r.choice([-1, 0, 0, 1]))
     elif op == 'slot':
         args = [r.randrange(12)]
     elif op == 'row':
-        args = [r.randrange(0x1b, 0x25), 0x1b]
+        args = [r.randrange(0x1b, 0x27), 0x1b]
     elif op == 'doll':
         x, y = r.randrange(49, 160), r.randrange(13, 197)
         w(writes, HITMAP + (y - 5) * 0x7d + x - 0x29, 1, r.choice([0, 0x40 + r.randrange(27)]))

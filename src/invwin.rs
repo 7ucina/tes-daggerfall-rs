@@ -401,13 +401,15 @@ fn close_body(m: &mut Machine, h: &mut impl ActionHooks) -> Option<()> {
         m.w32(PILE, 0);
     }
     // up from the pile to the one the window started from; one that is
-    // not above it walks to 0 and spins there forever in the original
+    // not above it walks on (to 0, then through low memory) and goes
+    // round forever in the original: a pile met twice is that hang
+    let mut seen = std::collections::HashSet::new();
     while m.r32(PILE) != m.r32(PILE_ROOT) {
         let p = m.r32(PILE);
-        let up = m.guard(|m| m.r32(p.wrapping_add(0x43)))?;
-        if up == p {
+        if !seen.insert(p) {
             return None;
         }
+        let up = m.guard(|m| m.r32(p.wrapping_add(0x43)))?;
         m.w32(PILE, up);
     }
     let p = m.r32(PILE);
@@ -1419,9 +1421,16 @@ fn lend_back(m: &mut Machine, h: &mut impl crate::itemgen::ItemHooks, o: u32) ->
 fn settle_lent(m: &mut Machine, h: &mut impl ActionHooks) -> Option<()> {
     m.w32(0x19_5D68, 0);
     let root = m.r32(m.r32(PLAYER_ENTITY).wrapping_add(0x3F));
-    let mut failed = false;
+    // items moved during these walks can be met again and again: the
+    // original then goes round for ever. Past VISITS visits the walk is
+    // taken for that hang, the visits stop acting and the result is None.
+    const VISITS: u32 = 100_000;
+    let (mut failed, mut n) = (false, 0u32);
     pre_order(m, root, &mut |m: &mut Machine, o| {
-        if lend_back(m, h, o).is_none() {
+        n += 1;
+        if n > VISITS {
+            failed = true;
+        } else if !failed && lend_back(m, h, o).is_none() {
             failed = true;
         }
         0
@@ -1432,11 +1441,17 @@ fn settle_lent(m: &mut Machine, h: &mut impl ActionHooks) -> Option<()> {
     if m.r8(0x19_628A) != 0 {
         let root = m.r32(m.r32(PLAYER_ENTITY).wrapping_add(0x3F));
         pre_order(m, root, &mut |m: &mut Machine, o| {
-            if m.r8(o) == 2 {
+            n += 1;
+            if n > VISITS {
+                failed = true;
+            } else if m.r8(o) == 2 {
                 give_item(m, o);
             }
             0
         });
+        if failed {
+            return None;
+        }
     }
     for i in 0..0x1B {
         let o = slot_at(m, i);
