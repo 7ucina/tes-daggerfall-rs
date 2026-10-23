@@ -626,7 +626,7 @@ pub fn end(m: &mut Machine, h: &mut impl TalkHooks) -> Option<()> {
 /// 14AE8: talk with `obj`: a guard's if the guards are after the player
 /// (41347 bit 1: sent for, 40C87); else the window's state, topics, log,
 /// the person's face, then the first words - a rumour about them
-/// (1D46A), or the greeting (a refusal ends it with a message box), or
+/// (rumour.rs 1D46A, RUMOR.DAT read into [195C44]), or the greeting (a refusal ends it with a message box), or
 /// by disposition. 1 while talking (mode 0Ch); straight 1 if already in
 /// a conversation's sub-mode (19626F 0Ch, mode 8). None where the
 /// original faults or ends the game.
@@ -687,7 +687,7 @@ fn opened(m: &mut Machine, h: &mut impl TalkHooks, obj: u32) -> Option<u32> {
         if m.r8(FACE_LOADED) == 0 {
             h.person_face(m, m.r32(TALKED_TO), m.r32(FACE));
         }
-        let rumour = h.rumour(m, m.r32(m.r32(TALKED_TO).wrapping_add(0x1F)));
+        let rumour = crate::rumour::about_person(m, h, m.r32(m.r32(TALKED_TO).wrapping_add(0x1F)))?;
         let own = m.r32(OWN_FACTION);
         let of = if matches!(m.r8(own), 0xE | 0xF) { own } else { m.r32(FACTION) };
         let id = m.r16(of.wrapping_add(0x21)) as u32;
