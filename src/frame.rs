@@ -206,7 +206,8 @@ impl<H: FrameHooks> CreatureHooks for ByCall<'_, H> {
         self.call(m, 0xC_DC99, &[id]);
     }
     fn animation(&mut self, m: &mut Machine, creature: u32) {
-        ai::act(m, self, creature, 0);
+        // 62700(creature, 0, 30h): the state is EBX
+        ai::act(m, self, creature, 0x30);
     }
     fn treasure_extra(&mut self, m: &mut Machine, creature: u32) {
         self.call(m, 0x6_14FB, &[creature]);

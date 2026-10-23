@@ -8,6 +8,9 @@ use std::collections::HashMap;
 mod common;
 use common::{PoolWorld, fill, hex, time_digest};
 
+/// What the frame writes outside DGROUP (gen_frame.XN).
+const XN: [(usize, usize); 4] = [(0xC_23B8, 0x18), (0xC_287D, 4), (0x12_B508, 1), (0x13_2F58, 1)];
+
 #[derive(Default)]
 struct Rec {
     calls: Vec<String>,
@@ -85,6 +88,9 @@ fn matches_original() {
         let crs: Vec<u32> = (0..4).map(|_| pw.child(world, 0x300)).collect();
         let _weapon = pw.child(world, 0x6B);
         let _text = pw.child(world, 0x100);
+        let _gear = pw.child(crs[3], 0x10);
+        let _spell = pw.child(player, 0x59);
+        let _lyc = pw.child(player, 0x50);
         for (k, &o) in [player].iter().chain(&crs).enumerate() {
             let b = fill(n * 8 + k as u64, 0x300);
             pw.m.mem[o as usize + 0x47..o as usize + 0x347].copy_from_slice(&b);
@@ -113,7 +119,9 @@ fn matches_original() {
             }
             assert_eq!(time_digest(&h.calls), o[1], "frame {f} calls: {line}");
             assert_eq!(pw.digests(), o[2..5].join(" "), "frame {f} state: {line}");
-            assert_eq!(pw.m.r32(SEED), hex(o[5]), "frame {f} seed: {line}");
+            let xn: Vec<u8> = XN.iter().flat_map(|&(a, k)| pw.m.mem[a..a + k].to_vec()).collect();
+            assert_eq!(format!("{:08x}", common::fnv(&xn)), o[5], "frame {f} view: {line}");
+            assert_eq!(pw.m.r32(SEED), hex(o[6]), "frame {f} seed: {line}");
             frames += 1;
             if o[0] == "exit" {
                 break;
