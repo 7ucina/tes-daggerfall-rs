@@ -18,7 +18,8 @@
 use crate::calendar::{CLOCK, YEAR};
 use crate::cstring::strcpy_at;
 use crate::machine::Machine;
-use crate::object::post_order;
+use crate::itemgen::{NoItemHooks, item_of_kind};
+use crate::object::{create_child, delete_tree, post_order};
 
 pub const ACCOUNT: u32 = 0x1A_41EC;
 pub const PLAYER: u32 = 0x19_5BE0;
@@ -52,12 +53,6 @@ pub trait BankHooks {
     fn ask_amount(&mut self, m: &mut Machine) -> u32;
     /// 6C9E2: ask yes/no with message `id`; nonzero = yes.
     fn confirm(&mut self, m: &mut Machine, id: u32) -> u32;
-    /// 8DCE3: a new child object of `parent` with a block of `size`.
-    fn create_object(&mut self, m: &mut Machine, parent: u32, size: u32) -> u32;
-    /// 5E540: make item `group`/`kind` in the block at `block`.
-    fn make_item(&mut self, m: &mut Machine, group: u32, kind: u32, block: u32);
-    /// 8DA91: destroy object `obj`.
-    fn free_object(&mut self, m: &mut Machine, obj: u32);
     /// 8523E: the model of ship `model`/`variant` for climate `climate`.
     fn ship_model(&mut self, m: &mut Machine, model: u32, variant: u32, climate: u32) -> u32;
 }
@@ -139,58 +134,68 @@ pub fn withdraw(m: &mut Machine, h: &mut impl BankHooks) {
     }
 }
 
-/// 6BDB8: a letter of credit (item 1Bh/2) goes into the account.
-pub fn cash_letter(m: &mut Machine, h: &mut impl BankHooks, obj: u32) {
+/// 6BDB8: a letter of credit (item 1Bh/2) goes into the account and is
+/// deleted with whatever it holds (8DA91). None where the deletion meets
+/// a broken pool (the original faults).
+pub fn cash_letter(m: &mut Machine, obj: u32) -> Option<()> {
     if m.r8(obj) != 2 {
-        return;
+        return Some(());
     }
     let block = obj + 0x47;
     if m.r16(block + 0x20) != 0x1B || m.r16(block + 0x22) != 2 {
-        return;
+        return Some(());
     }
     let v = m.r32(block + 0x24);
     add_balance(m, v);
-    h.free_object(m, obj);
+    delete_tree(m, obj).map(|_| ())
 }
 
 /// 6BE24: cash in every letter of credit the player carries.
-pub fn cash_letters(m: &mut Machine, h: &mut impl BankHooks) {
+pub fn cash_letters(m: &mut Machine, h: &mut impl BankHooks) -> Option<()> {
     if h.confirm(m, 0x123) == 0 {
-        return;
+        return Some(());
     }
     let first = m.r32(m.r32(PLAYER_OBJECT) + 0x3F);
     // 8E3F7 (object.rs)
+    let mut ok = true;
     post_order(m, first, &mut |m, o| {
-        cash_letter(m, h, o);
+        if ok && cash_letter(m, o).is_none() {
+            ok = false;
+        }
         0
     });
+    ok.then_some(())
 }
 
-/// 6BE5C: buy a letter of credit; the fee is amount/100 + 1.
-pub fn buy_letter(m: &mut Machine, h: &mut impl BankHooks) {
+/// 6BE5C: buy a letter of credit; the fee is amount/100 + 1. The letter
+/// is a new object (8DCE3) under the inventory container, made item
+/// 1Bh/2 (5E540). None where the pool is full (the original goes on
+/// writing through object 0).
+pub fn buy_letter(m: &mut Machine, h: &mut impl BankHooks) -> Option<()> {
     if balance(m) <= 0 {
-        return;
+        return Some(());
     }
     let n = h.ask_amount(m) as i32;
     if n < 1 {
-        return;
+        return Some(());
     }
     if n < 100 {
         h.message(m, 0x125, 1);
-        return;
+        return Some(());
     }
     let cost = (n / 100 + 1).wrapping_add(n);
     if cost > balance(m) {
         h.message(m, 0x124, 1);
-        return;
+        return Some(());
     }
     add_balance(m, (cost as u32).wrapping_neg());
     let parent = m.r32(INVENTORY);
-    let obj = h.create_object(m, parent, 0x6B);
+    let obj = create_child(m, parent, 0, 0x6B)?;
     m.w8(obj, 2);
     m.w16(obj + 0x15, 1);
-    h.make_item(m, 0x1B, 2, obj + 0x47);
+    item_of_kind(m, &mut NoItemHooks, 0x1B, 2, obj + 0x47)?;
     m.w32(obj + 0x6B, n as u32);
+    Some(())
 }
 
 /// 6BF30: pay back the loan, from the account first and then the gold

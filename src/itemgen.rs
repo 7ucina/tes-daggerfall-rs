@@ -50,6 +50,22 @@ pub trait ItemHooks {
     fn book(&mut self, m: &mut Machine, item: u32, kind: u32);
 }
 
+/// The item hooks of a caller whose group never reaches them (the
+/// spellbook and letters of credit are group 1Bh).
+pub struct NoItemHooks;
+
+impl ItemHooks for NoItemHooks {
+    fn magic_item(&mut self, _: &mut Machine, _: u32, _: u32) {
+        unreachable!("group 1Bh makes no magic item")
+    }
+    fn artifact(&mut self, _: &mut Machine, _: u32, _: u32) {
+        unreachable!("group 1Bh makes no artifact")
+    }
+    fn book(&mut self, _: &mut Machine, _: u32, _: u32) {
+        unreachable!("group 1Bh makes no book")
+    }
+}
+
 fn w16(m: &mut Machine, a: u32, v: u32) {
     m.w16(a, v as u16);
 }

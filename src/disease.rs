@@ -17,7 +17,7 @@ use crate::cstring::{memcpy_at, strcpy_at, strlen};
 use crate::quests::PICKED;
 use crate::machine::{MEM_TOP, Machine};
 use crate::inventory::{EquipHooks, InvHooks, wear};
-use crate::itemgen::{ItemHooks, item_of_kind};
+use crate::itemgen::{NoItemHooks, item_of_kind};
 use crate::object::{create_child, delete_one, delete_tree, find_item, new_id, post_order};
 use crate::politics::region_faction;
 use crate::random::range;
@@ -780,22 +780,6 @@ const VAMPIRE_SPELLS: u32 = 0x18_6DE3;
 const LOCATIONS: u32 = 0x19_6A30;
 const REGION: u32 = 0x19_6268;
 const WORLD_OBJECT: u32 = 0x19_5AC4;
-
-/// The item hooks of the spellbook's creation: group 1Bh never reaches
-/// them.
-struct NoItemHooks;
-
-impl ItemHooks for NoItemHooks {
-    fn magic_item(&mut self, _: &mut Machine, _: u32, _: u32) {
-        unreachable!("the spellbook is group 1Bh")
-    }
-    fn artifact(&mut self, _: &mut Machine, _: u32, _: u32) {
-        unreachable!("the spellbook is group 1Bh")
-    }
-    fn book(&mut self, _: &mut Machine, _: u32, _: u32) {
-        unreachable!("the spellbook is group 1Bh")
-    }
-}
 
 /// Attribute `i` +20 in the vampirism record `rec` and on the player,
 /// value and maximum, the excess over 100 of attribute `cap_of`'s maximum
