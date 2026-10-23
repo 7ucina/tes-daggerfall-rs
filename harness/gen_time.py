@@ -17,15 +17,10 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import emu  # noqa: E402
 import factree  # noqa: E402
 from fill import fill, fnv  # noqa: E402
+from timestubs import STUBS  # noqa: E402  (callee -> registers it takes)
 
 PLAYER_OBJ, PLAYER_REC, CRE = 0x300000, 0x301000, 0x302000
 SIZE = 0x400
-# callee -> registers it takes (as the port passes them)
-STUBS = {0x8a9a3: ('eax', 'edx'), 0x1fff1: (), 0x278e4: (), 0x28940: (), 0x9d986: ('eax',),
-         0x5a72f: ('eax',), 0x7cba1: ('eax',), 0x3ec2a: ('eax', 'edx'), 0x58e15: ('eax', 'edx'), 0x728d2: (),
-         0x72360: (), 0x34f3f: (), 0x4b9a1: (), 0x4bae2: (), 0x4ba0f: (), 0x70a8e: (),
-         0x26565: ('eax', 'edx'), 0x676a4: (), 0x8b3ea: (),
-         0x1d113: (), 0x1d176: (), 0x1d8ad: ()}
 
 e = emu.Emu(sys.argv[1])
 r = random.Random(int(sys.argv[2]) if len(sys.argv) > 2 else 1)
