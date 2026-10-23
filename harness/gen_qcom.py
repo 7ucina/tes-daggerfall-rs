@@ -9,7 +9,10 @@ setup ops both sides replay ('f ADDR LEN SEED' fills with fill(),
 
 The routines other modules ported run for real (faction lookup and
 reputation event with the membership lookup, catching and curing
-diseases, the quest-object helpers, and type 8's quest loader 4BDB7:
+diseases, the quest-object helpers, the clocks 2C5ED (their travel times
+through travel.rs 9CEC4: the terrain 20057 is code answering a formula,
+unlogged), qmisc's 310E1/3053E/30A6E/31658/319B6, and type 8's quest
+loader 4BDB7:
 here it meets a quest of the rolled name already running under the
 quests' parent [195A00] (a buffer in the block's spare room), or finds no
 such file - the data roots are left empty, so the set-up itself, tested
@@ -39,22 +42,25 @@ FACID = 0x123
 
 # stubs: address -> registers read; returns per address
 STUBS = {
-    0x340A2: 2, 0x7212B: 0, 0x3EDF4: 3, 0x3053E: 2,
+    0x340A2: 2, 0x7212B: 0, 0x3EDF4: 3,
     0x4CE24: 2, 0x4BCA6: 1, 0x295BE: 2, 0x29670: 2, 0x292C5: 2, 0x33764: 2, 0x6AED1: 3, 0x6B072: 2, 0x889DD: 2, 0x340F3: 2, 0x30275: 2, 0x3009A: 2, 0x341E7: 2,
     0x290DD: 2, 0x4C874: 2, 0x4C835: 2, 0x4C8CF: 2, 0x4C890: 2,
-    0x12B136: 0, 0x6D13E: 1, 0xC1500: 4, 0xA0040: 3, 0x4FF2E: 0, 0x30A6E: 4,
+    0x12B136: 0, 0x6D13E: 1, 0xC1500: 4, 0xA0040: 3, 0x4FF2E: 0,
     0x69938: 3, 0x30F63: 2, 0x30FEF: 2, 0x297BA: 2,
-    0x8661C: 2, 0x9B2E2: 1, 0x31658: 3, 0x3F09F: 2, 0x7DE23: 1, 0x922F6: 3, 0x2C5ED: 3,
-    0x319B6: 1,
+    0x8661C: 2, 0x9B2E2: 1, 0x3F09F: 2, 0x7DE23: 1, 0x922F6: 3,
+    0x2001F: 0,
+    # qmisc's callees (3053E, 31658, 319B6 run for real): the guild notes,
+    # the area view and region loads, the place entered, the message box
+    0x70624: 2, 0x1EE84: 1, 0x1F0C5: 0, 0x7CBA1: 1, 0x1DD39: 1, 0x86794: 1,
     # the ported routines' own unported callees
     0x1CF3E: 5, 0x58E15: 0, 0x4AB2F: 1, 0x1E34D: 1, 0x876AD: 4, 0x9A0A0: 3, 0x9A6D0: 2,
-    0x86397: 0, 0x45E45: 1, 0x310E1: 2,
+    0x86397: 0, 0x45E45: 1,
     # the rumour routines' (1D766, 1D8AD run for real; there is no RUMOR.DAT
     # under the hard-disk root here, so they stop at 6CE7E)
     0x4A748: 2, 0x3EC2A: 2, 0x2CE9E: 3, 0x342E3: 1,
     # the quest loader's (unreached here: no file is found)
     0x135D00: 3, 0x135E39: 0, 0xCDC99: 1, 0x62700: 3, 0x614FB: 1, 0x4D195: 1,
-    0x60430: 2, 0x6077F: 2, 0x5F75B: 2, 0x77960: 3, 0x87F76: 4, 0x1E3D3: 2, 0x2C589: 0, 0x4C075: 1,
+    0x60430: 2, 0x6077F: 2, 0x5F75B: 2, 0x77960: 3, 0x87F76: 4, 0x1E3D3: 2,
     0x50069: 1,
 }
 POPS = {0xA0040: 8, 0x1CF3E: 4}  # stack arguments the callee pops
@@ -75,6 +81,13 @@ MEMB = e.call(0x8dce3, eax=PLAYER_OBJ, edx=0, ebx=0x0D)  # a guild membership's 
 for k in range(4):
     e.w32(0x1959d8 + 4 * k, e.call(0x8dce3, eax=world, edx=0, ebx=0x10))
 PLAYER = PLAYER_OBJ + 0x47
+# a clock's travel time (2C5ED: 2FF2C, 9CEC4) asks the terrain at every
+# step: 20057 answers ((x >> 12) ^ (z >> 11)) % 9 (gen_travel.py's code,
+# counting its calls at TERMS, which no digest covers); the test answers
+# the same unlogged
+TERMS = 0x7f0000
+e.write(0x20057, bytes.fromhex('5251' '89d1' 'c1e90b' 'c1e80c' '31c8' '31d2' 'b909000000' 'f7f1' '89d0'
+                               'ff05') + struct.pack('<I', TERMS) + bytes.fromhex('595ac3'))
 snap = dos.Snapshot(e, d)
 
 
@@ -87,11 +100,7 @@ def stub(addr, n):
         args = [m.reg(x) for x in REGS[:min(n, 4)]] + [m.stack_arg(i) for i in range(n - 4)]
         if addr == 0x45E45:
             ret = answers.choice([0, MARK])
-        elif addr == 0x310E1:
-            # the copy 97101 (run for real) hands to the player: one of the
-            # session's pool objects
-            ret = answers.choice(OBJS)
-        elif addr in (0x290DD, 0x297BA, 0x8661C):
+        elif addr in (0x290DD, 0x297BA, 0x8661C, 0x1EE84):
             ret = answers.choice([0, 1, 1])
         elif addr == 0x6D13E:
             ret = answers.getrandbits(32)
@@ -105,6 +114,17 @@ def stub(addr, n):
 
 for a, n in STUBS.items():
     stub(a, n)
+
+
+def stale(m):
+    # 3053E's error line reads [ebp-1Ch], which only an earlier pass of
+    # its loop sets: logged as a call of 306C5 (the read) with no arguments
+    v = m.u32(m.reg('ebp') - 0x1c)
+    log.append('306c5 =%x' % v)
+    return emu.PASS
+
+
+e.stub(0x306c5, stale)
 
 
 def apply(ops):
@@ -170,6 +190,16 @@ for n in range(count):
             lo = r.choice([1, 2, 3])
             w(ops, a + 0x1C, '<i', lo)
             w(ops, a + 0x2B, '<i', lo + r.choice([0, 0, 1]))
+        if ty == 4 and r.random() < 0.7:
+            # hand-over (3053E): items in slots 1-4 (+20h, +2Fh, +3Eh, +4Dh),
+            # some unused (-1 at +1Ch, +2Bh, +3Ah, +49h), some missing
+            for k in range(1, 5):
+                w(ops, a + 15 * k + 0xD, '<i', r.choice([-1, 0, 1, 5]))
+                w(ops, a + 15 * k + 0x11, '<I', r.choice(OBJS + OBJS + [0]))
+        if ty == 0x53 and r.random() < 0.7:
+            # 319B6: a place of the location table (LOC, 11h-byte entries)
+            w(ops, a + 0x3A, '<i', r.choice([r.randrange(5), 0xFFFFF, r.randrange(1 << 20)]))
+            w(ops, a + 0x20, '<I', r.choice(OBJS))
         if ty == 0x2A and r.random() < 0.7:  # region events: start, end, or swap
             ev = r.randrange(0x14)
             w(ops, a + 0x1C, '<i', 101)
@@ -179,6 +209,20 @@ for n in range(count):
         c = CLK + 0x21 * i
         w(ops, c + 2, '<H', r.choice([0, 2, 0x40, 0x42, 0x82, r.randrange(0x10000)]))
         w(ops, c + 0x1D, '<I', r.randrange(6))
+        if r.random() < 0.7:
+            # a clock 2C5ED can run: kind 0-5, a length range, its targets
+            # as small record numbers (or objects, bit 400h), the clocks
+            # around it (+0Dh started, +11h length) near the time
+            fl = r.choice([0x40, 0x48, 0x41, 0x44, 0x40 | r.randrange(0x800), r.randrange(0x10000)])
+            w(ops, c + 2, '<HB', fl, r.randrange(256))
+            w(ops, c + 4, '<Bii', r.choice([0, 1, 2, 3, 4, 5, 5, 6]), r.choice(NUMS), r.choice(NUMS))
+            w(ops, c + 0xD, '<II', r.choice([0, r.getrandbits(32)]), r.choice([0, 1, 60, 1440, r.getrandbits(32)]))
+            w(ops, c + 0x15, '<II', r.choice([0, 1, 2, 3, r.choice(OBJS)]), r.choice([0, 1, 2, 3, r.choice(OBJS)]))
+    # place (section 3, +0Ch) and person (section 4, +10h) records naming
+    # objects, at world positions; some objects listed far (+23h)
+    for k in range(4):
+        w(ops, QB + 0x700 + 0x14 * k + 0xC, '<I', r.choice(OBJS + [OBJS[0], 0]))
+        w(ops, QB + 0xA00 + 0x18 * k + 0x10, '<I', r.choice(OBJS + [OBJS[1], 0]))
     for i in range(n9):
         s = SEC9 + 8 * i
         w(ops, s + 2, '<BBI', r.choice([0, 0, 1]), r.randrange(256), r.randrange(6))
@@ -190,6 +234,8 @@ for n in range(count):
         # a partner other than itself (a self-partner deletes freed memory)
         w(ops, o + 0x33, '<I', r.choice([0, r.choice([x for x in OBJS if x != o])]))
         w(ops, o + 0x71, '<H', r.choice([0, 0x200, r.randrange(0x10000)]))
+        w(ops, o + 7, '<i4xi', r.randrange(0x200000, 0x7E00000), r.randrange(0x200000, 0x3E00000))
+        w(ops, o + 0x23, '<B', r.choice([4, 7, 0xA, 0xC, 0xE, 0, 1, r.randrange(256)]))
         w(ops, o + 0x47 + 0x43, '<h', r.choice([-1, 0, 1]))
         # 97101 sorts items by group, letters of credit (1Bh kind 0) aside
         w(ops, o + 0x47 + 0x20, '<HH', r.choice([0x1B, r.randrange(30)]), r.choice([0, 1, r.randrange(0x10000)]))
@@ -197,6 +243,36 @@ for n in range(count):
             w(ops, o + 0x21, '<H', 0xFFFF)
     for i in range(40):
         w(ops, LOC + 0x11 * i + 0xC, '<B', r.choice([0xFF, 0, 1]))
+        if r.random() < 0.3:  # small place numbers (low 20 bits) for 319B6
+            w(ops, LOC + 0x11 * i, '<I', r.randrange(5) | (r.randrange(4096) << 20))
+    # 3053E: a tutorial quest's name, the item records (section 0, 13h
+    # bytes, +0Bh the item) of a small count, the mode-4 container
+    if r.random() < 0.15:
+        ops.append('w %x %s' % (QB + 6, r.choice([b'L0A01L00', b'o0a0al00', b'L0A01L01']).hex()))
+    if r.random() < 0.7:
+        w(ops, QB + 0x10, '<h', r.choice([0, 1, 3, 8, -1]))
+        for k in range(3):
+            w(ops, QB + 0x400 + 0x13 * k + 0xB, '<I', r.choice(OBJS + [0]))
+    w(ops, 0x195B20, '<I', r.choice([CONTAINER, PLAYER_OBJ]))
+    # 30A6E: the item icons (10 slots of 0Ah at 195A14; +2 nonzero in use)
+    # and the four pictures 195D04.. plus 195D14 (records stepped by
+    # their +0Ah word)
+    used = r.choice([0, 0, 1, 3, 9, 10])
+    for k in range(10):
+        w(ops, 0x195A14 + 10 * k + 2, '<I', r.getrandbits(32) | 1 if k < used else 0)
+    w(ops, 0x195D04, '<5I', *[LOC + 0x20 * k for k in range(5)])
+    for k in range(32):
+        w(ops, LOC + 0x20 * k + 0xA, '<H', r.choice([0, 4, 0x14, r.randrange(0x40)]))
+    # 31658: the street conditions, mostly met
+    if r.random() < 0.5:
+        w(ops, 0x19629E, '<B', 0)
+        w(ops, 0x195B14, '<I', 0)
+        w(ops, 0x1962A8, '<B', 0)
+        w(ops, 0x1789FA, '<B', r.choice([1, 1, 1, 0]))
+        w(ops, BDC + 0x22, '<B', r.choice([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 0x80]))
+        # 196280 against the player's race (+43h, 8 a vampire: the fill
+        # rarely makes one; a vampire's cure 6691F reads a stale record)
+        w(ops, 0x196280, '<B', r.choice([1, 1, 1, 0]))
     w(ops, FAC + 0x1D, '<h', r.randrange(-100, 101))
     w(ops, FAC + 0x36, '<B', r.choice([0, 1, 4, 5, 9]))
     # one faction: the tree, no family, allies/enemies none or itself
@@ -216,9 +292,14 @@ for n in range(count):
     w(ops, PLAYER + 0x81, '<B', r.randrange(1, 40))
     w(ops, PLAYER + 0x89, '<I', 0)
     w(ops, 0x1952EC, '<' + 'B' * 32, *[r.choice([0, 0, 1, r.randrange(256)]) for _ in range(32)])
-    w(ops, 0x195BF4, '<I',
-      r.choice([r.getrandbits(32), r.randrange(0, 518400 * 3), 1440 * r.randrange(400)]))
-    w(ops, 0x196274, '<B', r.choice([0, 0, 4, 0x10, 0x13]))
+    clock = r.choice([r.getrandbits(32), r.randrange(0, 518400 * 3), 1440 * r.randrange(400)])
+    w(ops, 0x195BF4, '<I', clock)
+    # clocks right at their end (2C5ED: run out only once past it)
+    for i in range(nclk):
+        if r.random() < 0.3:
+            ln = r.choice([0, 1, 60, 1440])
+            w(ops, CLK + 0x21 * i + 0xD, '<II', (clock - ln - r.choice([0, 0, 1, -1])) & 0xFFFFFFFF, ln)
+    w(ops, 0x196274, '<B', r.choice([0, 0, 0, 4, 0x10, 0x13]))
     region = r.choice([r.randrange(62), 0x1F])
     w(ops, 0x196268, '<B', region)
     # some region events already running (flags at 18F044 + 50h*region)
@@ -230,6 +311,7 @@ for n in range(count):
     w(ops, 0x199768, '<I', r.choice([0, LAST]))
     w(ops, LAST + 0x3F, '<I', r.choice([0, 1]))
     w(ops, 0x195AA4, '<I', WHO)
+    w(ops, WHO + 7, '<i4xi', r.randrange(0x200000, 0x7E00000), r.randrange(0x200000, 0x3E00000))
     w(ops, 0x195BDC, '<I', BDC)
     w(ops, 0x195BE0, '<I', PLAYER)
     w(ops, 0x196A9C, '<I', LOC)

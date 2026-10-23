@@ -19,7 +19,7 @@ real.
 
 Stubbed (recorded): 6A654 G, 12B136 I (sets [12AC00] on every third
 call), 86D37 M, 20057 P, 876AD R, C2FF5 C, 78C79 O, 72AA0 W, 4F3F6 S,
-28F56 U, 12A2D0 V, 12A274 T, 698AF D, 69D36 F, C010F X, 310E1 Q; 50069 E
+28F56 U, 12A2D0 V, 12A274 T, 698AF D, 69D36 F, C010F X; 50069 E (310E1 runs for real)
 (ends the run: 'exit').
 
 The world is written as objects 'parent kind size pokes...' (parent: w,
@@ -71,7 +71,7 @@ for addr, tag, regs in ((0x6a654, 'G', ('eax',)), (0x86d37, 'M', ('eax',)), (0x2
                         (0x78c79, 'O', ()), (0x72aa0, 'W', ()), (0x4f3f6, 'S', ()),
                         (0x28f56, 'U', ()), (0x12a2d0, 'V', ('eax', 'edx', 'ebx', 'ecx')),
                         (0x12a274, 'T', ('eax', 'edx')), (0x698af, 'D', ('eax',)), (0x69d36, 'F', ()),
-                        (0xc010f, 'X', ('eax',)), (0x310e1, 'Q', ('eax', 'edx'))):
+                        (0xc010f, 'X', ('eax',))):
     e.record(addr, tag, log, regs=regs)
 
 

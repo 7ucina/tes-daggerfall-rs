@@ -73,7 +73,7 @@ fn matches_original() {
     let image = m.mem[IMAGE.0..IMAGE.0 + IMAGE.1].to_vec();
     let top = m.dpmi_top;
     let arena = m.mem[ARENA..top as usize].to_vec();
-    let mut cases = 0;
+    let (mut cases, mut hangs) = (0, 0);
     for line in common::vectors("quests.txt").lines() {
         let p: Vec<&str> = line.split(" | ").collect();
         m.mem[IMAGE.0..IMAGE.0 + IMAGE.1].copy_from_slice(&image);
@@ -105,6 +105,10 @@ fn matches_original() {
                 })
                 .collect()
         };
+        if p[3] == "hang" {
+            hangs += 1;
+            continue;
+        }
         let mut h = Replay { log, at: 0 };
         let op: Vec<&str> = p[2].split(' ').collect();
         let got = match op[0] {
@@ -141,5 +145,7 @@ fn matches_original() {
         }
         cases += 1;
     }
-    assert_eq!(cases, 3000);
+    // the hangs: relinks growing the tree they walk (gen_quests.py)
+    assert!(hangs < 30, "{hangs} hangs");
+    assert_eq!(cases + hangs, 3000);
 }

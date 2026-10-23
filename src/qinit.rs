@@ -976,8 +976,8 @@ pub fn load<H: QinitHooks + QcomHooks>(m: &mut Machine, h: &mut H, name: u32) ->
         h.call(m, 0x3_F09F, &[600, 1]);
         return Some(0);
     }
-    h.call(m, 0x2_C589, &[]);
-    if tolower(m.r8(q + 6) as u32) == 0x73 || h.call(m, 0x4_C075, &[q]) != 0 {
+    crate::qcom::start_clocks(m, h)?;
+    if tolower(m.r8(q + 6) as u32) == 0x73 || quests::offer(m, h, q) != 0 {
         logbook_tidy(m);
         quests::relink(m, h)?;
         let cur = m.r32(CURRENT);
