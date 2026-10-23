@@ -664,3 +664,111 @@ pub fn front_door(m: &mut Machine, h: &mut impl EnterHooks, rec: u32) -> Option<
     }
     Some(())
 }
+
+/// 7E5C2: the area's flats of kind 2Fh (the world's children) gridded
+/// into the 400h-slot table at 1940E4 (cleared first) by their place
+/// against the world's corner in 400h steps, the grid shifted
+/// ([195CE0], [195CE4]) so the lowest sits at 0 (from at most 10000
+/// below).
+pub fn grid_flats(m: &mut Machine) {
+    grid(m, 0x2F, 10, 0x351, true);
+}
+
+/// 7E74E: the same for kind 26h in 1000h steps, unshifted.
+pub fn grid_people(m: &mut Machine) {
+    grid(m, 0x26, 12, 0x370, false);
+}
+
+fn grid(m: &mut Machine, kind: u8, shift: u32, line: u32, shifted: bool) {
+    const GRID: u32 = 0x19_40E4;
+    let world = m.r32(WORLD);
+    memset_at(m, GRID, 0, 0x1000, SUPPORT_C, line, 0x1000);
+    let (mut dx, mut dz) = (0, 0);
+    if shifted {
+        let (mut lx, mut lz) = (10000i32, 10000i32);
+        let mut o = m.r32(world + 0x3F);
+        while o != 0 && !m.faulted() {
+            if m.r8(o) == kind {
+                let x = m.r32(o + 7).wrapping_sub(m.r32(world + 7)) as i32;
+                if x < lx {
+                    lx = x;
+                }
+                let z = m.r32(o + 0xF).wrapping_sub(m.r32(world + 0xF)) as i32;
+                if z < lz {
+                    lz = z;
+                }
+            }
+            o = m.r32(o + 0x37);
+        }
+        dx = if lx < 0 { lx.wrapping_neg() } else { 0 };
+        dz = if lz < 0 { lz.wrapping_neg() } else { 0 };
+        m.w32(0x19_5CE0, dx as u32);
+        m.w32(0x19_5CE4, dz as u32);
+    }
+    let step = 1i32 << shift;
+    let mut o = m.r32(world + 0x3F);
+    while o != 0 && !m.faulted() {
+        if m.r8(o) == kind {
+            let z = (m.r32(o + 0xF).wrapping_sub(m.r32(world + 0xF)) as i32).wrapping_add(dz);
+            let x = (m.r32(o + 7).wrapping_sub(m.r32(world + 7)) as i32).wrapping_add(dx);
+            let slot = (z / step).wrapping_shl(5).wrapping_add(x / step);
+            m.w32(GRID.wrapping_add(slot.wrapping_shl(2) as u32), o);
+        }
+        o = m.r32(o + 0x37);
+    }
+}
+
+/// 28E24: thing `o` (in a dungeon with an automap, not yet flagged +15h
+/// bit 7) flagged and its id's bit set in the automap's marks.
+pub fn mark_one(m: &mut Machine, o: u32) {
+    if o == 0 || m.r8(OUTDOORS) != 3 || m.r32(AUTOMAP) == 0 || m.r16(o + 0x15) & 0x80 != 0 {
+        return;
+    }
+    m.w8(o + 0x15, m.r8(o + 0x15) | 0x80);
+    let id = m.r32(o + 0x1F);
+    let at = ((id & 0xFFFF) >> 3).wrapping_add(m.r32(AUTOMAP)).wrapping_add(0x847);
+    m.w8(at, m.r8(at) | (1u8 << (id & 7)));
+}
+
+/// 28EAA: the automap object found or made (27515) and kept.
+pub fn find_automap(m: &mut Machine) -> Option<()> {
+    automap_object(m)?;
+    m.w32(AUTOMAP, m.r32(AUTOMAP_FOUND));
+    Some(())
+}
+
+/// 27947: the automap's map buffer [196DA4] of 1000h bytes a block of
+/// the location (+20h x +21h; its size at [196DA8]) from the heap,
+/// cleared.
+pub fn automap_buffer(m: &mut Machine) {
+    let loc = m.r32(LOCATION);
+    let n = (m.r8(loc + 0x20) as u32 * m.r8(loc + 0x21) as u32).wrapping_mul(0x1000);
+    m.w32(0x19_6DA8, n);
+    let p = crate::heap::alloc(m, n, AUTOMAP_C, 0x246);
+    m.w32(0x19_6DA4, p);
+    memset_at(m, p, 0, n, AUTOMAP_C, 0x247, 4);
+}
+
+/// 88213: location `i` of the region's table [196A9C] (11h bytes each)
+/// marked visited: +7 bit 6 cleared, then +4 bit 30 from `seen`'s bit 0.
+pub fn mark_location(m: &mut Machine, i: u32, seen: u32) {
+    let rec = m.r32(0x19_6A9C).wrapping_add(i.wrapping_mul(0x11));
+    m.w8(rec + 7, m.r8(rec + 7) & 0xBF);
+    m.w32(rec + 4, m.r32(rec + 4) | (seen & 1) << 30);
+}
+
+/// 86A71: a shop keeper (kind 20h) of a building that is not of kind
+/// 0Bh, 0Eh or 0Fh leaves 90 times in 100 (one d100); of those kinds
+/// always: +17h and +18h cleared, +15h bit 6 set.
+pub fn send_home(m: &mut Machine, o: u32) {
+    if m.r8(o) != 0x20 {
+        return;
+    }
+    let k = m.r8(building_record(m, o) + 0x18);
+    if (k < 0xB || (k > 0xB && (k < 0xE || k > 0xF))) && rand(m) % 100 >= 0x5A {
+        return;
+    }
+    m.w8(o + 0x17, 0);
+    m.w8(o + 0x18, 0);
+    m.w8(o + 0x15, m.r8(o + 0x15) | 0x40);
+}

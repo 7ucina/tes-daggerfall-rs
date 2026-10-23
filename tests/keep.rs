@@ -63,12 +63,13 @@ impl EnterHooks for Rec {
     }
 }
 
-/// gen_keep.build: the plain steps, then the automap marks ('m') and the
-/// shelf's old stock ('s') in order.
-fn build(pw: &mut PoolWorld, steps: &str) {
+/// gen_keep.build: the plain steps, then the automap marks ('m'), the
+/// shelf's old stock ('s') and the automap pointer ('A') in order; the
+/// objects made.
+fn build(pw: &mut PoolWorld, steps: &str) -> Vec<u32> {
     let mut objs = vec![pw.m.r32(common::WORLD)];
     let steps: Vec<Vec<&str>> = steps.split(' ').map(|s| s.split(':').collect()).collect();
-    for s in steps.iter().filter(|s| s[0] != "m" && s[0] != "s") {
+    for s in steps.iter().filter(|s| !matches!(s[0], "m" | "s" | "A")) {
         if s[0] == "F" {
             let data = fill(hex(s[2]) as u64, hex(s[3]) as usize);
             let m = &mut pw.m;
@@ -103,8 +104,12 @@ fn build(pw: &mut PoolWorld, steps: &str) {
             k => panic!("step {k}"),
         }
     }
-    for s in steps.iter().filter(|s| s[0] == "m" || s[0] == "s") {
-        if s[0] == "m" {
+    for s in steps.iter().filter(|s| matches!(s[0], "m" | "s" | "A")) {
+        if s[0] == "A" {
+            let n = hex(s[1]) as usize;
+            let v = if n == 0 { 0 } else { objs[n] };
+            pw.m.w32(keep::AUTOMAP, v);
+        } else if s[0] == "m" {
             let o = objs[hex(s[1]) as usize] + 0x47;
             let b = fill(hex(s[2]) as u64, 0x2800);
             pw.m.mem[o as usize..o as usize + 0x2800].copy_from_slice(&b);
@@ -113,6 +118,7 @@ fn build(pw: &mut PoolWorld, steps: &str) {
             pw.m.w32(c + 0x1F, hex(s[1]));
         }
     }
+    objs
 }
 
 #[test]
@@ -131,8 +137,9 @@ fn matches_original() {
         pw.m.mem[0..0x100].fill(0);
         pw.m.mem[SCRATCH as usize..SCRATCH as usize + 0x2000].fill(0);
         pw.m.mem[COPY as usize..COPY as usize + 50000].fill(0);
-        build(&mut pw, p[1]);
+        let objs = build(&mut pw, p[1]);
         let op: Vec<&str> = p[2].split(' ').collect();
+        let args: Vec<u32> = if op[1] == "-" { vec![] } else { op[1].split(',').map(hex).collect() };
         let rets = [hex(op[2]), hex(op[3]), hex(op[4])];
         let mut h = Rec { calls: Vec::new(), rets };
         let m = &mut pw.m;
@@ -145,7 +152,36 @@ fn matches_original() {
                 keep::sky(m);
                 Some(())
             }),
-            "door" => m.guard(|m| keep::front_door(m, &mut h, hex(op[1]))),
+            "door" => m.guard(|m| keep::front_door(m, &mut h, args[0])),
+            "grid" => m.guard(|m| {
+                keep::grid_flats(m);
+                Some(())
+            }),
+            "grid2" => m.guard(|m| {
+                keep::grid_people(m);
+                Some(())
+            }),
+            "mark1" => m.guard(|m| {
+                keep::mark_one(m, objs[args[0] as usize]);
+                Some(())
+            }),
+            "amap" => m.guard(|m| {
+                keep::automap_buffer(m);
+                Some(())
+            }),
+            "fresh" => m.guard(|m| {
+                keep::mark_location(m, args[0], args[1]);
+                Some(())
+            }),
+            "shops" => m.guard(|m| {
+                let world = m.r32(common::WORLD);
+                daggerfall::object::post_order(m, world, &mut |m, o| {
+                    keep::send_home(m, o);
+                    0
+                });
+                Some(())
+            }),
+            "defer" => m.guard(keep::deferred),
             o => panic!("op {o}"),
         }
         .flatten();

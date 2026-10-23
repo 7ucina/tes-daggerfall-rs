@@ -15,6 +15,8 @@ run them in order):
   w/h/b AT V     a dword/word/byte at AT
   f AT SEED N    N bytes of fill(SEED) at AT
   F NAME SEED N  a file DAGGER\\NAME of N bytes of fill(SEED)
+then, after those: m I SEED (object I's 2800h marks from fill), s ID (a
+child of the shelf 196120 with id ID), A I ([196DA0] object I, 0 none).
 
 Unported callees are stubbed and logged: 7CBA1, 3F09F, 69D36, 76CF7,
 9A6D0 (its answer in the line), 60430, 6077F, 5F75B, 342E3 and 41347
@@ -120,6 +122,9 @@ def setup(op):
     player = 1
     w.n = 2
     wcls = r.choice([5, 7, 0x2a, 0x2a, 1200, 999, 1000])
+    if op in ('keep', 'restore') and r.random() < 0.25:
+        # the class-1000 edge of the other holder (7FA4B, 7F8AE)
+        wcls = r.choice([999, 1000])
     wid = wcls << 16 | r.randrange(10000, 10050)
     w.st('x', 0, 0x1f, wid)
     w.st('y', 0, 0x1b, r.choice([3, 0xFFFF]))
@@ -167,7 +172,7 @@ def setup(op):
     # the holders (children of the player's object)
     holders = {}
     for at, kind in ((0x1959f4, 0x34), (0x1959f8, 0x34), (0x1959ec, 0x34), (0x1959f0, 0x34)):
-        if r.random() < (0.85 if at in (0x1959f8, 0x1959f4) else 0.5):
+        if r.random() < (0.85 if at in (0x1959f8, 0x1959f4) or (at == 0x1959f0 and wcls in (999, 1000)) else 0.5):
             h = w.child(player, 0x20, kind, 0x34 << 16 | r.getrandbits(16))
             w.st('o', at, h, 0)
             holders[at] = h
@@ -181,7 +186,7 @@ def setup(op):
         if builds and r.random() < 0.7:
             house = bids[r.randrange(12)]
     w.st('x', player, pr_off + 0x74, house)
-    w.st('x', player, pr_off + 0x78, r.choice([0, 0, 1, 0x1234]))
+    w.st('x', player, pr_off + 0x78, r.choice([0, 0, 1, 0x1234]) if wcls not in (999, 1000) else 1)
     w.st('y', player, pr_off + 0x40, r.choice([0, 1]))
     w.facts = dict(clock=clock, wid=wid, wcls=wcls, bids=bids, builds=builds, holders=holders,
                    nrec=nrec, player=player)
@@ -240,7 +245,10 @@ def sky_world(w):
     w.st('f', SKY, r.getrandbits(32), 0x83 * 13)
     for i in range(13):
         w.st('b', SKY + 0x83 * i + 2, r.choice([0x31, 0x32, 0x33, 0xff, r.randrange(256)]))
-    w.st('b', 0x19627b, r.choice([0xe0, 0xe1, 0xe2, 0xe3, 0xe5, 0xdf, r.randrange(0xdf, 0xe8)]))
+    w.st('b', 0x19627b, r.choice([0xe0, 0xe1, 0xe2, 0xe3, 0xe5, 0xe6, 0xe7, 0xe6, 0xdf, r.randrange(0xdf, 0xe9)]))
+    # the clock on a month's edge (the year 7E900h minutes, a month A8C0h)
+    clock = r.randrange(40) * 0x7e900 + r.choice([0, 1, 2, 10, 11]) * 0xa8c0 + r.choice([-1, 0, 1, 0x100])
+    w.st('w', CLOCK, clock & 0xFFFFFFFF)
     w.st('f', 0x195e2a, r.getrandbits(32), 8)
     for i in range(8):
         w.st('b', 0x195e2a + i, r.choice([4, 5, 0x84, 0x85, 0, 3, 6]))
@@ -261,13 +269,28 @@ def door_world(w, rec):
     for i in range(nfl):
         at = BLOCK + 0x42 * i
         w.st('h', at, r.choice([0x1a2, 0x19a, 0x19a, 0x199]))
-        w.st('b', at + 2, r.choice([3, 4, 7, 8, 0x32, 0x33, 0x20, 0x26, 0x27, 0x1f, 0, 2, 5, 0xb, 0xf, 0x11]))
+        w.st('b', at + 2, r.choice([3, 4, 7, 8, 0x32, 0x33, 0x20, 0x26, 0x27, 0x1f, 0, 2, 5, 0xb, 0xe, 0xf, 0x11]))
     for _ in range(r.randrange(3)):
         o = w.child(house, 0x60, r.choice([0x22, 0x22, 2]), 9 << 16 | r.getrandbits(16))
         w.st('y', o, 0x1b, r.choice([0xf, 0x10, 0x2f, 0x30, 0x11, 3]))
-    w.st('b', rec + 0x18, r.choice([0, 2, 5, 0xd, 0xe, 1, 3, 0x11, 0x14, 0x15, 0xf]))
-    w.st('b', rec + 0x19, r.choice([0, 3, 4, 7, 8, 0xd, 0xe, 0x11, 0x12, 0x14]))
-    w.st('b', rec + 0xf, r.choice([0, 0x10, 0x12]))
+    kind = r.choice([0, 2, 5, 0xd, 0xe, 1, 3, 0x11, 0x14, 0x15, 0xf])
+    w.st('b', rec + 0x18, kind)
+    w.st('b', rec + 0x19, r.choice([0, 1, 3, 4, 6, 7, 8, 0xb, 0xd, 0xe, 0x10, 0x11, 0x12, 0x14]))
+    w.st('b', rec + 0xf, r.choice([0, 0x10, 0x12, 8, 0xff, 0x0c]))
+    # the house is the record's building (its doors locked or not by the hours)
+    if r.random() < 0.6:
+        w.st('y', house, 0x15, 1)
+        w.st('y', house, 0x1b, (rec - RECS) // 0x1a)
+        for _ in range(r.randrange(1, 3)):
+            d = w.child(house, 0x60, 8, 9 << 16 | r.getrandbits(16))
+            w.st('z', d, 0x16, r.choice([0, 2, 0xff]))
+            w.st('y', d, 0x15, r.choice([0, 0x800]))
+            w.st('z', d, 0x26, r.choice([0, 0, 1]))
+    # the kind's opening and closing hours (4B4A2's edges)
+    hours = [e.u8(0x17c5b8 + 2 * kind) * 60, e.u8(0x17c5b9 + 2 * kind) * 60]
+    day = r.choice([0x168, 0x169, 0x437, 0x438, 0x439, r.randrange(0x5a0)] +
+                   [h + d for h in hours for d in (-1, 0, 1)]) % 0x5a0
+    w.st('w', CLOCK, r.randrange(1000, 20000) * 0x5a0 + day)
     w.st('h', rec + 0x12, r.choice([0x6c, 0x2a, 0x29, 0x10]))
     w.st('b', rec + 8, r.choice([0, 3, 9, 10]))
     if r.random() < 0.3:
@@ -303,7 +326,7 @@ for k in range(count):
     calls.clear()
     rets.clear()
     op = r.choice(['keep', 'keep', 'keep', 'restore', 'restore', 'restore', 'mark', 'mark', 'load', 'sky',
-                   'door', 'door', 'door'])
+                   'door', 'door', 'door', 'grid', 'grid2', 'mark1', 'amap', 'fresh', 'shops', 'defer'])
     w = setup(op)
     args = []
     if op == 'restore':
@@ -312,16 +335,66 @@ for k in range(count):
         mark_world(w)
         if op == 'load':
             w.st('w', 0x195c44, COPY)
+            w.st('f', COPY, r.getrandbits(32), 50000)
             if r.random() < 0.7:
                 w.st('F', 'at%05d.amf' % w.facts['wcls'], r.getrandbits(32), r.choice([0x2804, 100, 60000, 0]))
     elif op == 'sky':
         sky_world(w)
+    elif op in ('grid', 'grid2'):
+        # flats (kind 2Fh / 26h) about the world's corner
+        f = w.facts
+        wx, wz = r.getrandbits(24), r.getrandbits(24)
+        w.st('x', 0, 7, wx)
+        w.st('x', 0, 0xf, wz)
+        step = 0x400 if op == 'grid' else 0x1000
+        # the shift a grid of flats left (7E74E leaves it be)
+        w.st('w', 0x195ce0, r.choice([0, 0x123]))
+        w.st('w', 0x195ce4, r.choice([0, 0x456]))
+        for _ in range(r.randrange(8)):
+            o = w.child(0, 0x60, r.choice([0x2f, 0x26, 0x2f, 0x26, 2]), 9 << 16 | r.getrandbits(16))
+            span = step * r.choice([1, 4, 31])
+            dx = r.choice([0, -1, 1, step - 1, step, -step, -step - 1, r.randrange(-span, span)])
+            dz = r.choice([0, -1, 1, step - 1, step, -step, r.randrange(-span, span)])
+            w.st('x', o, 7, wx + dx)
+            w.st('x', o, 0xf, wz + dz)
+    elif op == 'mark1':
+        f = w.facts
+        mark_world(w)
+        o = w.child(r.choice([0] + f['builds']), 0x60, r.choice([6, 0x22, 2]), r.choice([f['wcls'], 9]) << 16 |
+                    r.randrange(0x400))
+        w.st('y', o, 0x15, r.choice([0, 0x80, 1, 0x180]))
+        a = w.child(f['player'], 0x2847, 0x33, f['wcls'] << 16 | 1)
+        w.steps.append(['m', '%x' % a, '%x' % r.getrandbits(32)])
+        w.steps.append(['A', '%x' % r.choice([0, a, a])])
+        args = [o]
+    elif op == 'amap':
+        w.st('b', LOCREC + 0x20, r.randrange(5))
+        w.st('b', LOCREC + 0x21, r.randrange(5))
+    elif op == 'fresh':
+        w.st('w', 0x196a9c, BLOCK)
+        w.st('f', BLOCK, r.getrandbits(32), 0x11 * 12)
+        args = [r.randrange(12), r.choice([0, 1, 2, 3, 0xfffffffe])]
+    elif op == 'shops':
+        f = w.facts
+        for b in f['builds'] or [w.child(0, 0x60, 0x2b, 0x777)]:
+            for _ in range(r.randrange(1, 4)):
+                o = w.child(b, 0x60, r.choice([0x20, 0x20, 0x20, 2]), 9 << 16 | r.getrandbits(16))
+                w.st('z', o, 0x15, r.choice([0, 0x40, 1]))
+                w.st('z', o, 0x17, r.randrange(256))
+        for i in range(12):
+            w.st('b', RECS + 0x1a * i + 0x18, r.choice([0xa, 0xb, 0xc, 0xd, 0xe, 0xf, 0x10, 0, 0x14]))
+        # a seed whose first d100 is 89, 90 or 91 (86A71 keeps the keeper under 90)
+        want = r.choice([89, 90, 90, 91, None])
+        seed = r.getrandbits(32)
+        while want is not None and (((seed * 0x41c64e6d + 0x3039) & 0xFFFFFFFF) >> 16 & 0x7fff) % 100 != want:
+            seed = r.getrandbits(32)
+        w.st('w', 0x1889f0, seed)
     elif op == 'door':
         rec = RECS + 0x1a * r.randrange(12) if r.random() < 0.95 else 0
         if rec:
             door_world(w, rec)
         args = [rec]
-    if op in ('keep',) and r.random() < 0.2:
+    if op == 'defer' or (op == 'keep' and r.random() < 0.2):
         # objects listed for deletion
         f = w.facts
         dl = [w.child(f['player'], 0x40, 0x50, 0x50 << 16 | i) for i in range(r.randrange(1, 3))]
@@ -332,8 +405,12 @@ for k in range(count):
     rets[0x342e3] = r.choice([0, 0, 1])
     rets[0x41347] = r.choice([0, 1])
     # build (the automap marks and shelf stock written after the plain steps)
-    objs = build([s for s in w.steps if s[0] not in 'ms'])
+    objs = build([s for s in w.steps if s[0] not in 'msA'])
     for s in w.steps:
+        if s[0] == 'A':
+            # [196DA0] the automap object (index N; 0 none) for 28E24
+            n = int(s[1], 16)
+            e.w32(0x196da0, objs[n] if n else 0)
         if s[0] == 'm':
             o = int(s[1], 16)
             e.write(objs[o] + 0x47, bytes(fill(int(s[2], 16), 0x2800)))
@@ -341,11 +418,16 @@ for k in range(count):
             c = pw.child(0x196120, 0x40)
             e.w32(c + 0x1f, int(s[1], 16))
     head = 'case %x | %s | %s %s %s' % (k, ' '.join(':'.join(s) for s in w.steps), op,
-                                        ' '.join('%x' % a for a in args) or '-',
+                                        ','.join('%x' % a for a in args) or '-',
                                         ' '.join('%x' % rets[a] for a in (0x9a6d0, 0x342e3, 0x41347)))
     fn = {'keep': 0x7fa4b, 'restore': 0x7f8ae, 'mark': 0x28f56, 'load': 0x28c72, 'sky': 0x88a68,
-          'door': 0x87281}[op]
+          'door': 0x87281, 'grid': 0x7e5c2, 'grid2': 0x7e74e, 'mark1': 0x28e24, 'amap': 0x27947,
+          'fresh': 0x88213, 'shops': 0x8e3f7, 'defer': 0x7d723}[op]
     regs = dict(zip(('eax', 'edx'), args))
+    if op == 'mark1':
+        regs = {'eax': objs[args[0]]}
+    elif op == 'shops':
+        regs = {'eax': objs[0], 'edx': 0x86a71}
     try:
         e.call(fn, **regs)
         res = 'ok'
