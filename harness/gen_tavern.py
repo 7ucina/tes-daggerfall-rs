@@ -297,6 +297,13 @@ for n in range(count):
         g = e.u32(pl + 0x85)
         o.w(0x195d30, 4, pick(g, g + 1, g - 1, 0))
         o.w(0x196271, 1, pick(0, 1, 2))
+    if op == 'pay':
+        # (a side stream, so the main one stays put) the days paid for, a
+        # negative word among them: the stay's minutes are signed
+        side = random.Random(n)
+        o.w(0x190d64, 2, side.choice([1, 3, 0x8000, 0xFFFF, 0xFFF0]))
+        o.w(0x195d30, 4, side.choice([0, 0, e.u32(pl + 0x85)]))
+        o.w(0x196271, 1, side.choice([0, 1]))
     state['yes'] = pick(1, 0, 2)
     queues.clear()
     queues[0x42f0f] = [pick(0, 0, 1) for _ in range(2)] + [0]
@@ -327,6 +334,14 @@ for n in range(count):
         args = [MK, pick(2, 2, 0, 3)]
     elif op == 'grid':
         args = [e.u32(WORLD + 7) + r.randrange(-0x400, 0x8000), e.u32(WORLD + 0xF) + r.randrange(-0x400, 0x8000)]
+        if r.random() < 0.6:
+            # just west or south of the world's corner, no offsets: the
+            # division by 1024 rounds towards zero (to 0), a shift to -1
+            e.w32(0x195ce0, 0)
+            e.w32(0x195ce4, 0)
+            o.ops += ['195ce0:4:0', '195ce4:4:0']
+            o.f(0x1940e4 - 0x100, 0x1100, n * 16 + 11)
+            args = [e.u32(WORLD + 7) - pick(1, 0x200, 0x3FF, 0, 0x400), e.u32(WORLD + 0xF) - pick(1, 0x3FF, 0, 0x400, 0x200)]
     args = [a & 0xFFFFFFFF for a in args]
     regs = dict(zip(('eax', 'edx', 'ebx'), args))
     try:

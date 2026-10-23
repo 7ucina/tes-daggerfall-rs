@@ -905,7 +905,32 @@ Still by address (BuildingHooks::call): the guild halls' dispatcher
 6DC35 (its own world, gen_guildsvc), talk's start 15674 (gen_talk), the
 quest loader 4BDB7 (gen_qinit), filling a shelf by kind 5EE0C (equip.c,
 660 bytes, unported), the book list menu 7D24F, 59B7B (reading a book),
-1EE84 (the palace), the quest events 31843/2C406/4CB5D, loading a dungeon
+the quest events 31843/2C406/4CB5D, loading a dungeon
 86794, leaving 86D37, 287BD/87281/873DE (a house's front door), 926AD,
 the picture loads 6CB53 and the activate dispatcher's targets (click.rs's
 handlers, tested there; 75E7B, 7606C, 76503 unported).
+
+## 9. Round 5 status: taverns, people, trade text
+
+Ported (src/tavern.rs): the tavern screen - opening 1EE84 (building kind
+0Fh in 751DB is the tavern, not a palace; building.rs now opens it),
+its frame 1EF2E (run by frame.rs's main loop), closing 1F0C5 and the four
+buttons (179E24h: room 1F15D, back to talk 1F4FE through 756C6, food
+1F3BC, leave); renting - the day count's price 1F1C2 (7 a day, a day less
+over Heart's Day, free to a knight here 71331, else haggled through
+trade.rs's 9784E/97A85/97B2A), paying 1F32D, rented 1F5FD, days left
+1F653, extended 1F6BB, booked on a random bed 1F592, used 1F525; meals
+1F3BC/1F40E (holiday prices 4A98C, fatigue to its most). The beds are
+objcode.c's markers (src/objcode.rs): the visit 99D75, 9A022, 9A0A0,
+9A139 (keeps the last marker from its pick on - kept) and the grid
+square 9A915.
+
+Wired: rest.c's 7269F runs 1F5FD/1F525 for real (RestHooks lost
+room_rented/use_room); the main loop runs 1EF2E; 751DB opens the tavern.
+
+Not ported, no caller: tavern.c's 1F6E2..1FBF5 (rented rooms' keys
+stashed across areas), people.c's 41455, trade.c's haggling screen 684E9
+(the only setter of screen mode 0Dh, so 685EC's body never runs).
+Still by address: 9A0A0's other callers (42C94.., 46279, 6641F, 7748E..)
+could now use objcode::nth.
+
