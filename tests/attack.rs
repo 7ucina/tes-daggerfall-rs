@@ -21,6 +21,8 @@ struct Rec {
     hear: Vec<u32>,
     has: Vec<u32>,
     pick: (u32, u32),
+    key: Vec<u32>,
+    at: Vec<u32>,
     stale: Vec<u32>,
 }
 
@@ -78,6 +80,8 @@ impl AttackHooks for Rec {
             0x4_1347 => pop(&mut self.seen),
             0x2_3C72 => pop(&mut self.sight),
             0x6_328F => pop(&mut self.hear),
+            0x4_2F0F => pop(&mut self.key),
+            0xC_B381 => pop(&mut self.at),
             _ => {
                 let tag = if addr == 0x2_F490 { "hurt".to_string() } else { format!("{addr:x}") };
                 self.log(&tag, args);
@@ -167,6 +171,8 @@ fn matches_original() {
             sight: list(ans["sight"]),
             hear: list(ans["hear"]),
             has: list(ans["has"]),
+            key: list(ans["key"]),
+            at: list(ans["at"]),
             pick: (hex(pf), hex(po)),
             stale: list(ans["stale"]),
             ..Default::default()
@@ -185,11 +191,16 @@ fn matches_original() {
             "about" => Some(creatures_about(m)),
             "shut" => in_shut_building(m),
             "turn" => {
-                let mut side = m.r32(args[2]);
+                // the generator plants 5555h there first
+                m.w32(args[2], 0x5555);
+                let mut side = 0x5555;
                 let v = turn(args[0], args[1], &mut side);
                 m.w32(args[2], side);
                 Some(v)
             }
+            "frame" => weapon_frame(m, &mut h).map(|_| 0),
+            "bow" => m.guard(|m| bow_frame(m, &mut h)).flatten().map(|_| 0),
+            "start" => m.guard(|m| start_swing(m, &mut h, args[0])),
             "alert" => m.guard(|m| alert(m, &mut h, args[0])).map(|_| 0),
             _ => panic!("{op}"),
         };

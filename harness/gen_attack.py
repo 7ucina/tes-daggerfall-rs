@@ -79,9 +79,12 @@ def memchr(m):
 e.stub(0xa1079, memchr)
 for a, regs in ((0x7cb4f, ('eax',)), (0x3ec2a, ('eax', 'edx')), (0x64589, ('eax', 'edx')),
                 (0x40c87, ('eax',)), (0x401f1, ('eax',)), (0x287bd, ('eax', 'edx')), (0x87281, ('eax',)),
-                (0xc2043, ('eax', 'edx', 'ebx'))):
+                (0xc2043, ('eax', 'edx', 'ebx')), (0xcb473, ('eax', 'edx')), (0xcb39a, ('eax', 'edx', 'ebx', 'ecx')),
+                (0x7242f, ('eax',))):
     e.record(a, '%x' % a, calls, regs=regs)
 e.record(0x41347, '41347', calls, regs=(), ret=popper('seen'))
+e.record(0x42f0f, '42f0f', calls, regs=('eax',), ret=popper('key'))
+e.record(0xcb381, 'cb381', calls, regs=('eax', 'edx', 'ebx'), ret=popper('at'))
 e.record(0x23c72, '23c72', calls, regs=('eax', 'edx'), ret=popper('sight'))
 e.record(0x6328f, '6328f', calls, regs=('eax', 'edx', 'ebx', 'ecx'), ret=popper('hear'))
 
@@ -234,22 +237,54 @@ for n in range(count):
           (0x196274, 1, r.choice([0, 0, 0, 0x15])), (0x1a4b7a, 2, r.choice([0, r.randrange(-3, 6) & 0xFFFF])),
           (0x18dddc, 4, r.choice([0, r.randrange(-5, 10) & 0xFFFFFFFF])), (0x19628d, 1, 0), (0x1970c4, 1, 0),
           (emu.RAND_SEED, 4, r.getrandbits(32))]
+    for hd in range(2):
+        w += [(0x1a4a30 + 4 * hd, 4, r.choice([0, weapon])), (0x1a4a38 + 4 * hd, 4, r.randrange(4)),
+              (0x1a4a50 + 4 * hd, 4, r.choice([0, 1, 5, 30, 0xFFFFFFF0])),
+              (0x1a4a58 + 4 * hd, 4, r.choice([0, 0x1234, 0x5678])),
+              (0x1a4a60 + 4 * hd, 4, r.choice([0, 1, 2, 3, 4, 5, 6, 200, 201, 250, 1500])),
+              (0x1a4a68 + 4 * hd, 4, r.choice([0, 0, 0x1875b7, 0x1875b7, 0x1875ae, SCR + 0x1e0])),
+              (0x1a4a70 + 4 * hd, 4, r.choice([0, 0, 1, 2, 3, 4, 5])),
+              (0x19597c + 4 * hd, 4, r.choice([0, 0, 0, 1]))]
+    for i in range(8):
+        w.append((SCR + 0x1e0 + i, 1, r.choice([0, 1, 2, 3, 4, 5, 7, 0xff])))
+    # the weapon frame's gate: mostly open
+    gate = r.random() < 0.7
+
+    def g(open_value, *others):
+        return open_value if gate else r.choice((open_value,) + others)
+    hand = r.choice([0, 1])
+    w += [(0x19597c + 4 * hand, 4, g(0, 1)), (0x1a4a58 + 4 * hand, 4, g(0x1234, 0)),
+          (pb + 0x89, 1, g(r.choice([0, 0x20, 0x40, 0x60]), 1, 0x41)), (0x19626a, 1, hand)]
+    w += [(pb + 0x2c, 2, r.randrange(101)), (0x1789f8, 2, g(0xFFFF, 0)),
+          (0x195b40, 4, g(0, 1)), (0x196272, 1, g(0, 1)),
+          (0x1940da, 1, g(0, 0x40)), (0x1940db, 1, g(0, 0x20)),
+          (0x1940d6, 1, g(0x40, 0, r.getrandbits(8))), (0x195ab0, 4, r.choice([1, 3, 10, 60])),
+          (0x1343c0, 4, r.getrandbits(32)), (0x1aa600, 4, r.getrandbits(32)), (0x195b68, 4, SCR + 0x1c0),
+          (SCR + 0x1c6, 2, r.randrange(0x10000)), (0x196279, 1, r.choice([0, 2])), (0x12ac00, 1, r.choice([0, 2])),
+          (0x195f64, 2, r.randrange(-80, 80) & 0xFFFF), (0x195f66, 2, r.randrange(-80, 80) & 0xFFFF)]
     for a, s, v in w:
         e.write(a, v.to_bytes(s, 'little'))
     q.update(seen=[r.choice([0, 0, 1]) for _ in range(4)], sight=[r.choice([0, 1, 1]) for _ in range(8)],
              hear=[r.choice([0, 1]) for _ in range(8)], has=[r.choice([0, 1]) for _ in range(6)],
-             pick=(r.choice([0, 1, 1, 3]), r.choice([door, door, crs[0]])))
+             pick=(r.choice([0, 1, 1, 3]), r.choice([door, door, crs[0]])),
+             key=[r.choice([0, 1, 1])], at=[r.getrandbits(32)])
     answers['guards'] = r.choice([0, 0, 1])
     answers['infected'] = r.choice([0, 1])
-    ans = ('wk:%x ' % wk) + 'seen:%s sight:%s hear:%s has:%s pick:%x.%x dmg:%x.%x' % tuple(
-        [','.join('%x' % v for v in q[k]) for k in ('seen', 'sight', 'hear', 'has')] +
+    ans = ('wk:%x ' % wk) + 'seen:%s sight:%s hear:%s has:%s key:%s at:%s pick:%x.%x dmg:%x.%x' % tuple(
+        [','.join('%x' % v for v in q[k]) for k in ('seen', 'sight', 'hear', 'has', 'key', 'at')] +
         list(q['pick']) + [answers['guards'], answers['infected']])
     calls.clear()
     stales.clear()
     k = r.random()
-    if k < 0.35:
+    if k < 0.25:
         args = [r.choice([player, player, player, crs[0]])]
         op, addr = 'swing', 0x733ad
+    elif k < 0.32:
+        args = []
+        op, addr = 'frame', 0x72e85
+    elif k < 0.35:
+        args = []
+        op, addr = 'bow', 0x72c23
     elif k < 0.5:
         args = [door, r.choice([0, 1])]
         op, addr = 'door', 0x7425e
@@ -289,9 +324,12 @@ for n in range(count):
                 SCR + 0xC0]
         e.w32(SCR + 0xC0, 0x5555)
         op, addr = 'turn', 0x62ef7
-    else:
+    elif k < 0.98:
         args = [r.choice([0, crs[0], crs[1]])]
         op, addr = 'alert', 0x63ddc
+    else:
+        args = [r.choice([0, 1])]
+        op, addr = 'start', 0x72ac7
     regs = dict(zip(('eax', 'edx', 'ebx', 'ecx'), args))
     try:
         res = '%x' % e.call(addr, budget=BUDGET, **regs)

@@ -805,3 +805,227 @@ pub fn in_shut_building(m: &mut Machine) -> Option<u32> {
         (m.r8(rec + 0xF) & 2 != 0 && m.r32(0x19_5BF4) > m.r32(rec + 2)) as u32
     })
 }
+
+/// The weapon's state by hand (dwords at +4 x hand): the weapon object,
+/// the swing's direction, when it began, the frame timer, the picture,
+/// the frame (or the bow's wait), the frame script (FFh-ended; 0 none),
+/// and the frames left.
+pub const WEAPON_OBJECT: u32 = 0x1A_4A30;
+pub const SWING_DIR: u32 = 0x1A_4A38;
+pub const SWING_TIME: u32 = 0x1A_4A48;
+pub const FRAME_TIMER: u32 = 0x1A_4A50;
+pub const PICTURE: u32 = 0x1A_4A58;
+pub const FRAME: u32 = 0x1A_4A60;
+pub const SCRIPT: u32 = 0x1A_4A68;
+pub const FRAMES_LEFT: u32 = 0x1A_4A70;
+/// The bow's frame script, and the one a downward hand-to-hand swing gets.
+pub const BOW_SCRIPT: u32 = 0x18_75B7;
+pub const KICK_SCRIPT: u32 = 0x18_75AE;
+/// The game clock in ticks, and the ticks this frame took.
+const TICKS: u32 = 0x13_43C0;
+const FRAME_TICKS: u32 = 0x19_5AB0;
+/// The light table the weapon is drawn with, and its base.
+const SHADE: u32 = 0x19_5B80;
+const SHADE_BASE: u32 = 0x1A_A600;
+/// Input flags: [1940D6] bit 6 the attack held; [1940DA] bit 6 and
+/// [1940DB] bit 5 keep the weapon down.
+const INPUT: u32 = 0x19_40D6;
+
+fn hand_at(m: &Machine, table: u32) -> u32 {
+    table.wrapping_add(m.r8(HAND) as u32 * 4)
+}
+
+/// How far the weapon sits down the screen: 0 on foot ([195BF8] word
+/// bit 0), else less the word +6 of [195B68].
+fn bob(m: &Machine) -> u32 {
+    if m.r16(m.r32(0x19_5BF8)) & 1 != 0 { 0 } else { (m.r16(m.r32(0x19_5B68) + 6) as u32).wrapping_neg() }
+}
+
+/// 72AC7: start a swing of hand `hand` from the mouse's move ([195F64],
+/// [195F66]) while the attack is held (42F0F(21h)), when it went 2Dh
+/// and more: its time, its direction (C808D's heading / 80h) picks the
+/// swing (18755E), the to-hit and damage words (18756E, 18758E); a
+/// downward swing (2) of an empty hand kicks (script 1875AE; the hand
+/// read at +1BBh + 8 x [19626A] - kept). Five frames to go; 1 when
+/// started.
+pub fn start_swing(m: &mut Machine, h: &mut impl AttackHooks, hand: u32) -> u32 {
+    if h.call(m, 0x4_2F0F, &[0x21]) == 0 {
+        return 0;
+    }
+    let dx = m.r16(0x19_5F64) as i16 as i32 as u32;
+    let dy = m.r16(0x19_5F66) as i16 as i32 as u32;
+    if (across(0, 0, dx, dy) as i32) < 0x2D {
+        return 0;
+    }
+    m.w32(SWING_TIME.wrapping_add(hand.wrapping_mul(4)), m.r32(TICKS));
+    let dir = (h.heading(m, 0, 0, dx, dy) as i32 >> 7) as u32;
+    let kind = m.r8(0x18_755E_u32.wrapping_add(dir));
+    m.w32(SWING_DIR.wrapping_add(hand.wrapping_mul(4)), kind as u32);
+    m.w16(0x1A_4B7A, m.r16(0x18_756E_u32.wrapping_add(dir.wrapping_mul(2))));
+    m.w16(0x1A_4B7C, m.r16(0x18_758E_u32.wrapping_add(dir.wrapping_mul(2))));
+    let held = m.r8(HAND) as u32;
+    if kind == 2 && m.r32(m.r32(PLAYER) + held * 8 + 0x1BB) == 0 {
+        m.w32(hand_at(m, SCRIPT), KICK_SCRIPT);
+        m.w32(hand_at(m, FRAME), 0);
+    } else {
+        m.w32(hand_at(m, SCRIPT), 0);
+    }
+    m.w32(FRAMES_LEFT.wrapping_add(hand.wrapping_mul(4)), 5);
+    1
+}
+
+/// 72C23: the bow's frame while the attack is held and the hand is
+/// free ([19597C] by hand 0). Past 200 the frame is the wait after a
+/// shot, run down by the frame's ticks (back to 0 under 200). Else
+/// (200 starts over) on frame byte 3 the string is drawn once the attack
+/// key comes up ([196279] bit 1 clear, [12AC00] bit 1 set: sound 6, next
+/// frame); otherwise on to the next frame, which looses the arrow on 5
+/// (73980, 7242F(-11)), and on 7 starts the wait (100 less the player's
+/// +2Ch, x 10, + 1000) without drawing. The frame is drawn (CB39A).
+pub fn bow_frame(m: &mut Machine, h: &mut impl AttackHooks) -> Option<()> {
+    if m.r8(INPUT) & 0x40 == 0 || m.r32(hand_at(m, 0x19_597C)) != 0 {
+        return Some(());
+    }
+    let frame = hand_at(m, FRAME);
+    if m.r32(frame) as i32 > 200 {
+        m.w32(frame, m.r32(frame).wrapping_sub(m.r32(FRAME_TICKS)));
+        if (m.r32(frame) as i32) < 200 {
+            m.w32(frame, 0);
+        }
+        return Some(());
+    }
+    if m.r32(frame) == 200 {
+        m.w32(frame, 0);
+    }
+    let byte = |m: &Machine| m.r8(m.r32(hand_at(m, SCRIPT)).wrapping_add(m.r32(hand_at(m, FRAME))));
+    if byte(m) == 3 {
+        if m.r8(0x19_6279) & 2 == 0 && m.r8(0x12_AC00) & 2 != 0 {
+            let cam = m.r32(CAMERA);
+            h.sound(m, 6, cam, 100);
+            let f = hand_at(m, FRAME);
+            m.w32(f, m.r32(f).wrapping_add(1));
+        }
+    } else {
+        let f = hand_at(m, FRAME);
+        m.w32(f, m.r32(f).wrapping_add(1));
+        if byte(m) == 5 {
+            loose_arrow_(m, h)?;
+            h.call(m, 0x7_242F, &[0xFFFF_FFF5]);
+        }
+        if byte(m) == 7 {
+            let wait = (100 - m.r16(m.r32(PLAYER) + 0x2C) as i16 as i32).wrapping_mul(10) + 1000;
+            m.w32(hand_at(m, FRAME), wait as u32);
+            return Some(());
+        }
+    }
+    let hand = m.r8(HAND) as u32;
+    let off = bob(m);
+    let (pic, b) = (m.r32(hand_at(m, PICTURE)), byte(m) as u32);
+    h.call(m, 0xC_B39A, &[pic, b, off, hand]);
+    Some(())
+}
+
+/// 72E85: the weapon's frame, when the hand is free, not paralysed
+/// (player +89h bit 0), nothing up ([1789F8] negative, no spell held
+/// [195B40], [196272] clear, [1940DA] bit 6 clear), the weapon drawn
+/// ([1A4A58]) and up ([1940DB] bit 5 clear) and the attack held. A bow
+/// draws from the arrows (97488(0); none: "You have no arrows", the
+/// attack let go) through 72C23. Otherwise the weapon's light table
+/// follows its object's +7Fh; at rest it is drawn (CB473) and a swing
+/// may start (72AC7, the frame timer 1). Swinging, both hands' timers
+/// run down and the frame is drawn (CB381, CB39A: the script's byte or
+/// 5 less the frames left); when the hand's timer runs out it restarts
+/// (115 less the player's +2Ch, x 3), a frame passes (the script's FFh
+/// ends it, else two frames are left) and on the script's 4 (or, with no
+/// script, three frames left) the blow falls: the player takes the
+/// camera's place and swings (733AD, 7242F(-11)). The light table is
+/// put back.
+pub fn weapon_frame(m: &mut Machine, h: &mut impl AttackHooks) -> Option<()> {
+    m.guard(|m| weapon_frame_(m, h))?
+}
+
+fn weapon_frame_(m: &mut Machine, h: &mut impl AttackHooks) -> Option<()> {
+    let p = m.r32(PLAYER);
+    if m.r32(hand_at(m, 0x19_597C)) != 0
+        || m.r8(p + 0x89) & 1 != 0
+        || m.r16(0x17_89F8) as i16 >= 0
+        || m.r32(0x19_5B40) != 0
+        || m.r8(0x19_6272) != 0
+        || m.r8(0x19_40DA) & 0x40 != 0
+        || m.r32(hand_at(m, PICTURE)) == 0
+        || m.r8(0x19_40DB) & 0x20 != 0
+        || m.r8(INPUT) & 0x40 == 0
+    {
+        return Some(());
+    }
+    if m.r32(hand_at(m, SCRIPT)) == BOW_SCRIPT {
+        if use_arrow(m, 0)? == 0 {
+            h.call(m, 0x7_CB4F, &[0x17_6184]);
+            m.w8(INPUT, m.r8(INPUT) & 0xBF);
+        } else {
+            bow_frame(m, h)?;
+        }
+        return Some(());
+    }
+    let weapon = m.r32(hand_at(m, WEAPON_OBJECT));
+    if weapon != 0 {
+        let shade = m.r32(SHADE_BASE).wrapping_add((m.r8(weapon + 0x7F) as u32) << 8);
+        m.w32(SHADE, shade);
+    }
+    if m.r8(INPUT) & 0x40 != 0 && m.r32(hand_at(m, FRAMES_LEFT)) == 0 {
+        let pic = m.r32(hand_at(m, PICTURE));
+        let off = bob(m);
+        h.call(m, 0xC_B473, &[pic, off]);
+    }
+    if m.r32(hand_at(m, FRAMES_LEFT)) == 0 {
+        m.w32(hand_at(m, FRAME_TIMER), 1);
+        let hand = m.r8(HAND) as u32;
+        start_swing(m, h, hand);
+        m.w32(SHADE, m.r32(SHADE_BASE));
+        return Some(());
+    }
+    for t in [FRAME_TIMER, FRAME_TIMER + 4] {
+        if m.r32(t) as i32 > 0 {
+            m.w32(t, m.r32(t).wrapping_sub(m.r32(FRAME_TICKS)));
+        }
+    }
+    let hand = m.r8(HAND) as u32;
+    let off = bob(m);
+    let script = m.r32(hand_at(m, SCRIPT));
+    let shown = if script != 0 {
+        m.r8(script.wrapping_add(m.r32(hand_at(m, FRAME)))) as u32
+    } else {
+        5u32.wrapping_sub(m.r32(hand_at(m, FRAMES_LEFT)))
+    };
+    let (pic, dir) = (m.r32(hand_at(m, PICTURE)), m.r32(hand_at(m, SWING_DIR)));
+    let at = h.call(m, 0xC_B381, &[pic, dir, off]);
+    h.call(m, 0xC_B39A, &[at, shown, off, hand]);
+    if m.r32(hand_at(m, FRAME_TIMER)) as i32 <= 0 {
+        let wait = (0x73 - m.r16(m.r32(PLAYER) + 0x2C) as i16 as i32).wrapping_mul(3);
+        m.w32(hand_at(m, FRAME_TIMER), wait as u32);
+        m.w32(hand_at(m, SWING_TIME), m.r32(TICKS));
+        let left = hand_at(m, FRAMES_LEFT);
+        m.w32(left, m.r32(left).wrapping_sub(1));
+        let f = hand_at(m, FRAME);
+        m.w32(f, m.r32(f).wrapping_add(1));
+        let byte = |m: &Machine| m.r8(m.r32(hand_at(m, SCRIPT)).wrapping_add(m.r32(hand_at(m, FRAME))));
+        if m.r32(hand_at(m, SCRIPT)) != 0 {
+            let left = if byte(m) == 0xFF { 0 } else { 2 };
+            m.w32(hand_at(m, FRAMES_LEFT), left);
+        }
+        let falls = if m.r32(hand_at(m, SCRIPT)) != 0 { byte(m) == 4 } else { m.r32(hand_at(m, FRAMES_LEFT)) == 3 };
+        if falls {
+            let (cam, player) = (m.r32(CAMERA), m.r32(PLAYER_OBJECT));
+            for k in [7, 0xB, 0xF] {
+                m.w32(player + k, m.r32(cam + k));
+            }
+            for k in [1, 3, 5] {
+                m.w16(player + k, m.r16(cam + k));
+            }
+            swing_(m, h, player)?;
+            h.call(m, 0x7_242F, &[0xFFFF_FFF5]);
+        }
+    }
+    m.w32(SHADE, m.r32(SHADE_BASE));
+    Some(())
+}
