@@ -2,11 +2,13 @@
 use daggerfall::effect::*;
 use daggerfall::inventory::{InvHooks, equip_effects, unequip_effects};
 use daggerfall::itemgen::ItemHooks;
+use daggerfall::damage::DamageHooks;
 use daggerfall::machine::Machine;
+use daggerfall::missile::MissileHooks;
 use daggerfall::object::{create_child, init};
 use daggerfall::spell::SpellHooks;
 mod common;
-use common::hex;
+use common::{MissileAnswers, hex};
 
 const BOOK: u32 = 0x38_0000;
 const LISTEN: u32 = 0x39_0000;
@@ -17,9 +19,37 @@ const BOOK_N: usize = 6;
 struct Rec {
     calls: Vec<String>,
     dmg: common::DmgAnswers,
+    ans: MissileAnswers,
+    /// 5B408's stale word, for the casts the hit queue makes.
+    stale: u32,
 }
 
 damage_hooks!(Rec);
+
+// the missiles' callees as harness/missilestubs.py stubs them; the sound
+// as dmgstubs records it, and the queued hits cast for real (5ABE6)
+impl MissileHooks for Rec {
+    fn call(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32 {
+        if let Some(v) = self.ans.call(m, addr, args, &mut self.calls) {
+            return v;
+        }
+        match addr {
+            0x6_9938 => DamageHooks::sound(self, m, args[0], args[1], args[2]),
+            0x5_ABE6 => {
+                let stale = self.stale;
+                if cast(m, self, args[0], args[1], args[2], stale).is_none() {
+                    // the original faulted inside: so does the caller
+                    let _ = m.r8(daggerfall::machine::MEM_TOP);
+                }
+            }
+            _ => {
+                let args: Vec<String> = args.iter().map(|a| format!("{a:x}")).collect();
+                self.calls.push(format!("{addr:x} {}", args.join(" ")));
+            }
+        }
+        0
+    }
+}
 
 impl SpellHooks for Rec {
     fn message(&mut self, _: &mut Machine, text: u32) {
@@ -40,15 +70,6 @@ impl ItemHooks for Rec {
 }
 
 impl EffectHooks for Rec {
-    fn cast_picture(&mut self, _: &mut Machine, element: u32) {
-        self.calls.push(format!("P {element:x}"));
-    }
-    fn flash(&mut self, _: &mut Machine, creature: u32) {
-        self.calls.push(format!("hurt {creature:x} 3 3"));
-    }
-    fn missile(&mut self, _: &mut Machine, spell: u32, caster: u32, target: u32) {
-        self.calls.push(format!("M {spell:x} {caster:x} {target:x}"));
-    }
     fn notice(&mut self, _: &mut Machine, text: u32, flag: u32) {
         self.calls.push(format!("notice {text:x} {flag:x}"));
     }
@@ -57,12 +78,6 @@ impl EffectHooks for Rec {
     }
     fn hands(&mut self, _: &mut Machine) {
         self.calls.push("hands".into());
-    }
-    fn area(&mut self, _: &mut Machine, spell: u32) {
-        self.calls.push(format!("R {spell:x}"));
-    }
-    fn after_area(&mut self, _: &mut Machine) {
-        self.calls.push("Q".into());
     }
     fn pick_list(&mut self, _: &mut Machine, list: u32) {
         self.calls.push(format!("pick {list:x}"));
@@ -142,6 +157,7 @@ fn matches_original() {
         m.dpmi_top = base.dpmi_top;
         let mut objs: Vec<u32> = Vec::new();
         let mut dmg = common::DmgAnswers::default();
+        let mut ans = MissileAnswers::default();
         for op in p[1].split(" ; ") {
             let w: Vec<&str> = op.split(' ').collect();
             match w[0] {
@@ -169,11 +185,18 @@ fn matches_original() {
                 "h" => m.w16(addr(&objs, w[1]), addr(&objs, w[2]) as u16),
                 "d" => m.w32(addr(&objs, w[1]), addr(&objs, w[2])),
                 "A" => dmg = common::DmgAnswers { guards: hex(w[1]), infected: hex(w[2]) },
+                "M" => ans = MissileAnswers::new(&w[1..].iter().filter_map(|kv| kv.split_once(':')).collect(), NAMES),
                 o => panic!("setup {o}"),
             }
         }
         let a: Vec<&str> = p[2].split(' ').collect();
-        let mut h = Rec { calls: Vec::new(), dmg };
+        // the stale word is the last argument of the ops that pass it
+        let stale = match a[0] {
+            "add" | "cast" => hex(a[4]),
+            "start" | "fx" | "unfx" => hex(a[3]),
+            _ => 0,
+        };
+        let mut h = Rec { calls: Vec::new(), dmg, ans, stale };
         let got: Option<u32> = match a[0] {
             "apply" => apply(&mut m, &mut h, obj(&objs, a[1]), hex(a[2]), obj(&objs, a[3])).map(|_| 0),
             "dpick" => dispel_pick(&mut m, &mut h, hex(a[1])).map(|_| 0),
@@ -189,12 +212,17 @@ fn matches_original() {
             "fx" | "unfx" => {
                 let mut real = RealInv { h: &mut h, stale: hex(a[3]), faulted: false };
                 let (item, slot) = (obj(&objs, a[1]), hex(a[2]));
-                let done = if a[0] == "fx" {
-                    equip_effects(&mut m, &mut real, item, slot)
-                } else {
-                    unequip_effects(&mut m, &mut real, item, slot);
-                    Some(())
-                };
+                // (a garbage world tree faults in the original: guarded)
+                let done = m
+                    .guard(|m| {
+                        if a[0] == "fx" {
+                            equip_effects(m, &mut real, item, slot)
+                        } else {
+                            unequip_effects(m, &mut real, item, slot);
+                            Some(())
+                        }
+                    })
+                    .flatten();
                 if real.faulted { None } else { done.map(|_| 0) }
             }
             "none" => Some(0),
