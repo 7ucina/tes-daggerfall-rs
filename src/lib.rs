@@ -30,6 +30,7 @@ pub mod faction;
 pub mod factiontxt;
 pub mod guards;
 pub mod guild;
+pub mod guildsvc;
 pub mod heap;
 pub mod inventory;
 pub mod invuse;

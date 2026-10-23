@@ -546,6 +546,20 @@ stubbed from harness/timestubs.py. Still standing, and why:
 7. **guild services (M/L)** - 6DC35 dispatcher's rule parts (training
    cost/limits, promotions, services by rank: identify, buy spells,
    daedra summoning 202C5), 7110F, 70887. Prereq: guild, spell.
+   DONE (src/guildsvc.rs): 6DC35 whole (by guild number 70EC0 and the
+   person's service word; picture table 710AE), standing/joining and
+   promotion 6D91A, guild item 7141A, 6F55F/70715/6F673/705B0 wrappers,
+   guild quest 70DFD, donating 70D48, curing 70755, blessing
+   70887/70B9C/70A8E/70AFA, temple healing 71518/71475, 71331, the Mages
+   Guild's spell list 6FDBE, daedra summoning 202C5. No skill training
+   is reached from 6DC35 (its services are identify 61398, recharge
+   5F401, the shop 5F1BD, the potion maker 8F246, the spellmaker 36F69,
+   the item maker 55E35, the spell shop 6F59F, item windows 922F6 and
+   7567B; 3C9C1 shows the help texts). Left as hooks: the hall's menu
+   7110F (input loop), the spell
+   shop's screen 6F59F/6F73A/6F7B5/6F92F/6FAD4 (its buy 6F9EF is ported
+   in trade.rs), 6FD03.. (help texts), and the callees above; 70A8E's
+   caller is not wired (who calls it is not looked at).
 8. **spellbook & spellmaker (M)** - spells.c 37014 (buying, the
    spellmaker's record and cost via 3A0C0), deleting/sorting the book;
    38911 is UI. Prereq: spell.
