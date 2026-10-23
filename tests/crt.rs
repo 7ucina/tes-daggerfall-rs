@@ -79,7 +79,12 @@ fn matches_original() {
                             fp = stdio::fopen(&mut m, NAME + 0x20, NAME + 0x28).unwrap_or(0);
                             Some(fp)
                         }
+                        "so" => {
+                            fp = stdio::STDOUT;
+                            continue;
+                        }
                         _ if fp == 0 => Some(0),
+                        "g" => stdio::fgetc(&mut m, fp),
                         "c" => Some(stdio::fputc(&mut m, o[0], fp)),
                         "p" => Some(stdio::fputs(&mut m, o[0], fp)),
                         "f" => {
@@ -91,6 +96,7 @@ fn matches_original() {
                             stdio::printf(&mut m, o[0], a)
                         }
                         "F" => stdio::fflush(&mut m, fp),
+                        "C" if fp == stdio::STDOUT => stdio::fflush(&mut m, fp),
                         "C" => {
                             let r = stdio::fclose(&mut m, fp);
                             fp = 0;
@@ -112,10 +118,11 @@ fn matches_original() {
         let mut files: Vec<String> = m.dos.written_files().iter().map(|(k, v)| format!("{k}:{:x}:{:08x}", v.len(), fnv(v))).collect();
         files.sort();
         let digs = format!(
-            "{:08x} {:08x} {:08x} {}",
+            "{:08x} {:08x} {:08x} {:08x} {}",
             fnv(&m.mem[0x17_0000..0x1B_4000]),
             fnv(&m.mem[0x100_0000..m.dpmi_top as usize]),
             fnv(&m.mem[0..0x1000]),
+            fnv(&m.mem[T as usize..T as usize + 0x200]),
             if files.is_empty() { "-".to_string() } else { files.join(" ") }
         );
         assert_eq!(digs, p[5], "digests: {} {}", head[0], head[1]);

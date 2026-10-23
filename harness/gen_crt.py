@@ -14,7 +14,10 @@ kind of operation:
 
 Line: op n | clock (8 hex) | writes (addr:hex, ...) | operations (';') |
 results (',') | digests: DGROUP below the start-up stack, the used arena,
-low memory (1000h), each file written (name:length:fnv)."""
+low memory (1000h), the case's time_t and struct tm (200h at 300000h),
+each file written (name:length:fnv). The clock's cases may set the zone,
+the daylight-saving rules and an environment with names near TZ; streams
+may be stdout (its flags set) or a file read with fgetc ACA64."""
 import calendar
 import datetime
 import os
@@ -27,7 +30,7 @@ import dos  # noqa: E402
 import emu  # noqa: E402
 from fill import fnv  # noqa: E402
 
-T, TM, STRS, ARGV = 0x300000, 0x300100, 0x301000, 0x302000
+T, TM, STRS, ARGV, ENV = 0x300000, 0x300100, 0x301000, 0x302000, 0x302800
 NAME = 0x303000
 
 exe, game = sys.argv[1], sys.argv[2]
@@ -116,6 +119,52 @@ def fmt_and_args():
     return b''.join(parts), args
 
 
+def zone(writes):
+    """The zone's settings and daylight-saving rules, and an environment
+    with names near TZ (one that is TZ itself would be parsed: unported)."""
+    if r.random() < 0.4:
+        writes.append((0x18DA3C, w32(r.choice([18000, 0, -3600, 43200, 50000, 86400, -50000, r.randrange(-90000, 90000)]))))
+        writes.append((0x18DA40, w32(r.choice([3600, 0, 7200, -3600, 50000]))))
+    if r.random() < 0.15:
+        e_, = strs(writes, [b''])
+        writes.append((0x18DA8A, w32(e_)))
+    rules = []
+    if r.random() < 0.6:
+        for at in (0x18D9F4, 0x18DA18):
+            kind = r.choice([0, 0, 0, 1, 2, 3])
+            rule = [r.choice([0, 30, 59]), r.choice([0, 30, 59]), r.choice([0, 1, 2, 3, 23]), r.choice([1, 2, 3, 4, 5, 5]),
+                    r.randrange(12), 0, r.randrange(7), r.choice([0, 1, 58, 59, 60, 100, 300, 364, 365]), kind]
+            if rules and r.random() < 0.4:
+                # the end a day or a week from the start: BA350's comparison
+                rule = list(rules[0])
+                if rule[8] == 0:
+                    rule[3] = max(1, min(5, rule[3] + r.choice([0, 0, 1, -1])))
+                    rule[6] = (rule[6] + r.choice([0, 1, 6])) % 7
+                else:
+                    rule[7] += r.choice([0, 1, -1])
+                    rule[8] = r.choice([rule[8], 1, 2])
+            writes.append((at, b''.join(w32(x) for x in rule)))
+            rules.append(rule)
+    if r.random() < 0.3:
+        env = strs(writes, r.sample([b'PATH=C:\\', b'TZ', b'TZA=1', b'XTZ=1', b'T=1', b'tzz'], r.randrange(1, 5)))
+        writes.append((ENV, b''.join(w32(a) for a in env) + w32(0)))
+        writes.append((0x18D768, w32(r.choice([ENV, ENV, 0]))))
+    return rules
+
+
+def in_month(rule):
+    """A time_t on a random day of a rule's month (its weekday tests' edges
+    fall on some of them), near the rule's hour, local EST."""
+    y = r.randrange(1971, 2037)
+    mo = rule[4] + 1
+    dim = calendar.monthrange(y, mo)[1]
+    w = dim - 7 if rule[3] == 5 else (rule[3] - 1) * 7 + 1
+    day = r.randint(1, dim) if r.random() < 0.3 else max(1, min(dim, w + r.randrange(-1, 9)))
+    dd = datetime.date(y, mo, day)
+    h = max(0, min(23, rule[2] + r.choice([-1, 0, 0, 1])))
+    return ((dd - datetime.date(1970, 1, 1)).days * 86400 + (h + 5) * 3600 + r.choice([-1, 0, 1, 1800])) & 0xFFFFFFFF
+
+
 for n in range(count):
     snap.restore()
     e.write(0, bytes(0x10000))  # low memory: dos.Snapshot keeps 10000h up
@@ -123,13 +172,23 @@ for n in range(count):
     clk = clock()
     d.clock = list(clk)
     writes = []
-    op = r.choice(['time', 'mktime', 'ctime', 'report', 'report', 'report', 'stream', 'stream'])
+    op = r.choice(['time', 'mktime', 'mktime', 'ctime', 'ctime', 'ctime', 'report', 'report', 'report', 'stream', 'stream'])
     ops, res = [], []
+    rules = zone(writes) if op in ('time', 'mktime', 'ctime') else []
     if op == 'time':
         writes.append((T, w32(r.getrandbits(32))))
     elif op == 'mktime':
         k = r.random()
-        if k < 0.5:
+        if k < 0.2:  # around the epoch, and years 0..2 (1900-1902)
+            v = [r.randrange(60), r.randrange(60), r.randrange(24), r.choice([29, 30, 31]), 11, 69] if r.random() < 0.6 else \
+                [r.randrange(60), r.randrange(60), r.randrange(24), r.choice([1, 2]), 0, r.choice([70, 0, 1, 2])]
+            # the last day before the epoch tests the zone's sign
+            writes.append((0x18DA3C, w32(r.choice([18000, 0, -3600, -86400, 3600]))))
+            if r.random() < 0.4:
+                v = [r.randrange(60), r.randrange(60), 23, 31, 11, 69]
+                writes.append((0x18DA3C, w32(r.choice([0, -60]))))
+                writes.append((0x18DA40, w32(r.choice([-3600, -7200]))))
+        elif k < 0.5:
             v = [r.randrange(60), r.randrange(60), r.randrange(24), r.randrange(1, 32), r.randrange(12),
                  r.randrange(70, 207)]
         elif k < 0.85:
@@ -137,11 +196,32 @@ for n in range(count):
                  r.randrange(-30, 40), r.randrange(-10, 220)]
         else:
             v = [r.choice([0, -1, 0x7FFFFFFF, -0x80000000, r.getrandbits(32)]) for _ in range(6)]
-        v += [r.getrandbits(32), r.getrandbits(32), r.choice([-1, -1, 0, 1, 5])]
+        v += [r.getrandbits(32), r.getrandbits(32), r.choice([-1, -1, 0, 1, 1, 5])]
         writes.append((TM, b''.join(w32(x) for x in v)))
     elif op == 'ctime':
-        t = edge_time() if r.random() < 0.5 else r.choice([0, 0xFFFFFFFF, 0x7FFFFFFF, r.getrandbits(32),
-                                                            r.randrange(315532800, 2147483647)])
+        k = r.random()
+        if k < 0.12:
+            # a last-week start rule whose weekday falls on day dim-7 (not its
+            # last such day), the date after it, past the rule's hour
+            y = r.randrange(1971, 2037)
+            mo = r.randrange(0, 9)
+            dim = calendar.monthrange(y, mo + 1)[1]
+            wd = (datetime.date(y, mo + 1, dim - 7).weekday() + 1) % 7
+            start = [0, 0, 2, 5, mo, 0, wd, 0, 0]
+            end = [0, 0, 2, r.choice([1, 5]), r.randrange(mo + 1, 12), 0, r.randrange(7), 0, 0]
+            writes.append((0x18D9F4, b''.join(w32(x) for x in start)))
+            writes.append((0x18DA18, b''.join(w32(x) for x in end)))
+            dd = datetime.date(y, mo + 1, r.randint(dim - 7, dim - 1))
+            t = ((dd - datetime.date(1970, 1, 1)).days * 86400 + (5 + r.choice([1, 2, 3, 12])) * 3600) & 0xFFFFFFFF
+        elif rules and k < 0.6:
+            t = in_month(r.choice(rules))
+        elif k < 0.75:  # the first day: BA65B's two ways round at noon, with zones past it
+            t = r.choice([0, 43199, 43200, 43201, 86399])
+            writes.append((0x18DA3C, w32(r.choice([18000, 43200, 43201, 50000, 0, -3600]))))
+        elif k < 0.9:
+            t = edge_time()
+        else:
+            t = r.choice([0, 0xFFFFFFFF, 0x7FFFFFFF, r.getrandbits(32), r.randrange(315532800, 2147483647)])
         writes.append((T, w32(t)))
         writes.append((0x1AD4C0, w32(r.getrandbits(32)) * 9))
     elif op == 'report':
@@ -152,14 +232,18 @@ for n in range(count):
             writes.append((0x188A42, bytes([r.randrange(256) & ~2])))
         writes.append((0x189330, w32(r.choice([0xADE60, 0xADE60, 0x9DBF9]))))
         if r.random() < 0.4:
-            path = r.choice([b'C:\\SRC\\MAGIC.C', b'FILE.C', b'\\A\\B\\', b'X' * 17])  # the site is built in 20h bytes of stack
+            path = r.choice([b'C:\\SRC\\MAGIC.C', b'FILE.C', b'\\A\\B\\', b'X' * 17, b'D' * 130 + b'\\F.C'])  # the site is built in 20h bytes of stack
             fp, = strs(writes, [path])
             writes.append((0x188AA4, w32(fp)))
             writes.append((0x188AA8, w32(r.choice([0, 1, 1234, 0xFFFFFFFF]))))
-        writes.append((0x188AAC, bytes([r.choice([0, 0, 0x15, 0x16, r.randrange(0x40)])])))
+        # the operation being checked (not 10h or 4Dh, malloc's: the log's
+        # buffer then grows the heap down a path of the checker's that hangs)
+        writes.append((0x188AAC, bytes([r.choice([0, 0, 0x15, 0x16, r.choice([o for o in range(0x5F) if o not in (0x10, 0x4D)])])])))
         writes.append((0x188AAD, bytes([r.choice([0, 0, 1, 2])])))
         writes.append((0x188ACC, bytes([r.choice([0, 0, 1, 2])])))
         writes.append((0x188ACE, bytes([r.choice([0, 0, 1, 3])])))
+        writes.append((0x18932C, bytes([r.choice([0, 0, 0, 1, 2])])))
+        writes.append((0x18932D, bytes([r.choice([0, 0, 0, 1, 2])])))
         if r.random() < 0.3:
             argv = strs(writes, [b'C:\\DAGGER\\FALL.EXE', b'Z.CFG', b'-x', b'arg three'][:r.randrange(1, 5)])
             argc = r.choice([len(argv), 0, 1])
@@ -172,12 +256,16 @@ for n in range(count):
                        (0x188A76, bytes([r.randrange(256)])), (0x18D85C, bytes([r.randrange(2)])),
                        (0x18D958, bytes([r.randrange(2)])), (0x18929C, w32(r.randrange(2))),
                        (0x1AA6E4, w32(r.getrandbits(20)))]
-        if r.random() < 0.2:
+        if r.random() < 0.2:  # the exceptions handled: none, or one
             writes.append((0x1892F4, bytes([0xFF] if r.random() < 0.5 else [r.randrange(255), 0, 0, 0, 0, 0, 0, 0xFF])))
         # a format in low memory: no %s or %n (random pointers), NUL-ended
         low = bytes(r.choice(b'AB%dxu9-. ') for _ in range(r.randrange(15))) + b'\0'
         writes.append((0, low))
         calls = r.randrange(1, 4)
+        # the case's low pointers are all buffers or all formats: a buffer
+        # written over a later call's format makes it run on into whatever
+        # the earlier calls left
+        low_buf = r.random() < 0.55
         for _ in range(calls):
             f, args = fmt_and_args()
             fa, = strs(writes, [f])
@@ -185,21 +273,31 @@ for n in range(count):
             # one of the two below 10h (both: the output runs over the format
             # it is reading and on through memory)
             k = r.random()
-            if k < 0.45:
-                ba = r.randrange(16)
+            if k < 0.8 and low_buf:
+                ba = r.choice([r.randrange(16), 0x10])
             elif k < 0.8:
-                fa = r.randrange(16)
+                fa = r.choice([r.randrange(16), 0x10])
+                # low memory's conversions take arguments of their own
+                args += [r.getrandbits(32) for _ in range(8)]
             ops.append('s %x %x %s' % (ba, fa, ' '.join('%x' % a for a in args)))
     else:
         writes.append((NAME, b'OUT.TXT\0'))
         writes.append((NAME + 0x10, r.choice([b'w', b'wb', b'w+', b'wt', b'r+b']) + b'\0'))
         writes.append((NAME + 0x20, b'Z.CFG\0'))
         writes.append((NAME + 0x28, b'r\0'))
-        ops.append('o' if r.random() < 0.85 else 'or')
+        first = r.choice(['o'] * 6 + ['or', 'or', 'so'])
+        ops.append(first)
+        if first == 'so':
+            # stdout as booted, or with its flags set: unbuffered, line or full
+            # buffering, end-of-file / error bits
+            writes.append((0x1890A2 + 0xC, bytes([r.choice([2, 2, 0x12, 0x22, 0x32]),
+                                                  r.choice([0, 2, 4, 4, 1, 0x20 | 4])])))
         for _ in range(r.randrange(1, 8)):
             k = r.random()
-            if k < 0.3:
-                ops.append('c %x' % r.choice([0x0A, 0x41, 0x0D, 0x1A, r.randrange(256)]))
+            if first == 'or' and r.random() < 0.5:
+                ops.append('g')
+            elif k < 0.3:
+                ops.append('c %x' % r.choice([0x0A, 0x41, 0x0D, 0x1A, 0x141, 0xFFFFFF0A, r.randrange(256)]))
             elif k < 0.6:
                 s = text(0, r.choice([10, 200, 0x1100]))
                 at = 0x304000 + 0x2000 * len(ops)
@@ -243,8 +341,12 @@ for n in range(count):
                 elif f[0] == 'or':
                     fp = e.call(0xA3093, eax=NAME + 0x20, edx=NAME + 0x28)
                     res.append(fp)
+                elif f[0] == 'so':
+                    fp = 0x1890A2
                 elif fp == 0:
                     res.append(0)
+                elif f[0] == 'g':
+                    res.append(e.call(0xACA64, eax=fp))
                 elif f[0] == 'c':
                     res.append(e.call(0xAD34B, eax=int(f[1], 16), edx=fp))
                 elif f[0] == 'p':
@@ -255,6 +357,8 @@ for n in range(count):
                     res.append(e.call(0x9DAEE, stack=[int(x, 16) for x in f[1:] if x]))
                 elif f[0] == 'F':
                     res.append(e.call(0xB704C, eax=fp))
+                elif f[0] == 'C' and fp == 0x1890A2:
+                    res.append(e.call(0xB704C, eax=fp))
                 elif f[0] == 'C':
                     res.append(e.call(0xA31C7, eax=fp))
                     fp = 0
@@ -263,8 +367,8 @@ for n in range(count):
         print(n, repr(x)[:200], file=sys.stderr)
         out = 'fault'
     files = ' '.join('%s:%x:%08x' % (k, len(v), fnv(bytes(v))) for k, v in sorted(d.files.items()))
-    digs = '%08x %08x %08x' % (fnv(e.read(0x170000, 0x44000)), fnv(e.read(0x1000000, d.arena - 0x1000000)),
-                               fnv(e.read(0, 0x1000)))
+    digs = '%08x %08x %08x %08x' % (fnv(e.read(0x170000, 0x44000)), fnv(e.read(0x1000000, d.arena - 0x1000000)),
+                                    fnv(e.read(0, 0x1000)), fnv(e.read(T, 0x200)))
     print('%s %d | %s | %s | %s | %s | %s %s' % (
         op, n, ' '.join('%x' % c for c in clk), ','.join('%x:%s' % (a, b.hex()) for a, b in writes),
         ';'.join(ops) or '-', out, digs, files or '-'))
