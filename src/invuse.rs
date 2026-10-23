@@ -160,14 +160,8 @@ impl<H: ActionHooks> crate::spellbook::BookHooks for Book<'_, H> {
     fn show(&mut self, _: &mut Machine, _: u32) {
         unreachable!("5AE5F draws no book")
     }
-    fn close(&mut self, _: &mut Machine) {
-        unreachable!("5AE5F opens no book")
-    }
     fn sound(&mut self, m: &mut Machine, sound: u32, source: u32, volume: u32) {
         self.0.sound(m, sound, source, volume);
-    }
-    fn button(&mut self, _: &mut Machine, _: u32) {
-        unreachable!("5AE5F opens no book")
     }
     fn say(&mut self, m: &mut Machine, text: u32) {
         self.0.call(m, 0x7_CBA1, &[text]);

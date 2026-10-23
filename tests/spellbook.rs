@@ -1,5 +1,6 @@
 //! Casting from the spellbook (pickbook.c 4193C, 42380, runspell.c 5AE5F)
 //! against the original (harness/gen_spellbook.py).
+use daggerfall::heap::alloc;
 use daggerfall::machine::Machine;
 use daggerfall::object::{create_child, init};
 use daggerfall::random::SEED;
@@ -9,9 +10,8 @@ use common::{fill, fnv, hex};
 
 const DG: (u32, usize) = (0x17_0000, 0x1B_4000 - 0x17_0000);
 const SCREEN: (u32, usize) = (0x3B_0000, 0xFA00);
-const SAVED: (u32, usize) = (0x3C_0000, 0xFA00);
+const SAVED: (u32, usize) = (0, 0xFA00);
 const ITEMS: (u32, usize) = (0x3A_0000, 0x400);
-const PIC: u32 = 0x3A_8000;
 
 struct Rec {
     calls: Vec<String>,
@@ -61,15 +61,8 @@ impl BookHooks for Rec {
     fn show(&mut self, _: &mut Machine, record: u32) {
         self.log(format!("S {record:x}"));
     }
-    fn close(&mut self, _: &mut Machine) {
-        self.log("C".into());
-    }
     fn sound(&mut self, _: &mut Machine, sound: u32, source: u32, volume: u32) {
         self.log(format!("D {sound:x} {source:x} {volume:x}"));
-    }
-    fn button(&mut self, _: &mut Machine, handler: u32) {
-        // 41D27 is the close routine (stubbed as such in the generator)
-        self.log(if handler == 0x4_1D27 { "C".into() } else { format!("B {handler:x}") });
     }
     fn say(&mut self, _: &mut Machine, text: u32) {
         self.log(format!("Y {text:x}"));
@@ -79,6 +72,42 @@ impl BookHooks for Rec {
     }
     fn cast(&mut self, _: &mut Machine, spell: u32, target: u32, forced: u32) {
         self.log(format!("K {spell:x} {target:x} {forced:x}"));
+    }
+}
+
+impl daggerfall::picklist::PickHooks for Rec {
+    fn blit(&mut self, _: &mut Machine, _: u32, _: u32, _: u32, _: u32, _: u32) {
+        unreachable!("the book's list is not drawn")
+    }
+}
+
+impl ShelfHooks for Rec {
+    fn button(&mut self, _: &mut Machine, handler: u32) {
+        self.log(format!("B {handler:x}"));
+    }
+    fn help(&mut self, _: &mut Machine, id: u32, flag: u32) {
+        self.log(format!("X {id:x} {flag:x}"));
+    }
+    fn key(&mut self, _: &mut Machine, _: u32) -> u32 {
+        unreachable!("the frame opens through BookHooks::open")
+    }
+    fn not_ready(&mut self, _: &mut Machine, _: u32) {
+        unreachable!("the frame opens through BookHooks::open")
+    }
+    fn load(&mut self, _: &mut Machine, _: u32) -> u32 {
+        unreachable!("the frame opens through BookHooks::open")
+    }
+    fn release_key(&mut self, m: &mut Machine) {
+        m.w8(0x14_2309, 0);
+    }
+    fn mouse(&mut self, m: &mut Machine) {
+        self.log("M".into());
+        m.w8(0x12_AC00, 0);
+    }
+    fn back(&mut self, _: &mut Machine, addr: u32, args: &[u32]) {
+        let tag = if addr == 0x9_26AD { "I" } else { "U" };
+        let a: Vec<String> = args.iter().map(|v| format!("{v:x}")).collect();
+        self.log(format!("{tag} {}", a.join(" ")));
     }
 }
 
@@ -152,12 +181,15 @@ fn build(m: &mut Machine, seed: u32, ui: &[u32], st: &[u32], slots: &str, enchan
     m.w16(0x12_AC04, ui[7] as u16);
     m.w16(0x12_AC06, ui[8] as u16);
     m.w32(0x14_3550, SCREEN.0);
-    m.w32(0x19_96F8, SAVED.0);
-    put(m, SAVED.0, &fill((seed ^ 0x5A5A) as u64, SAVED.1));
+    let saved = alloc(m, SAVED.1 as u32, 0x17_0DE4, 1);
+    m.w32(0x19_96F8, saved);
+    put(m, saved, &fill((seed ^ 0x5A5A) as u64, SAVED.1));
     put(m, SCREEN.0, &vec![0; SCREEN.1]);
-    m.w32(LIST_ITEMS, ITEMS.0);
-    put(m, ITEMS.0, &[0; ITEMS.1]);
-    m.w32(0x19_5BE8, PIC);
+    let items = alloc(m, ITEMS.1 as u32, 0x17_0DE4, 2);
+    m.w32(LIST_ITEMS, items);
+    put(m, items, &[0; ITEMS.1]);
+    let pic = alloc(m, 0x40, 0x17_0DE4, 3);
+    m.w32(0x19_5BE8, pic);
     if st[9] != 0xFF {
         m.w8(block + 0x43, st[9] as u8);
     }

@@ -73,8 +73,8 @@ rec(0xC7FD9, 'D', ('eax', 'edx', 'ebx', 'ecx'), 'dist')
 rec(0x41347, 'G', (), 'seen')
 rec(0x40C87, 'S', ('eax',))
 rec(0x12DB50, 'X', ('eax',))
-# the picture loads; 1D46A's load of RUMOR.DAT runs for real
-rec(0x6CB53, 'I', ('eax', 'edx'), 'image', unless=lambda ret: 0x1D46A <= ret < 0x1D54B)
+# the picture loads; 1D2F0 and 1D46A load RUMOR.DAT for real
+rec(0x6CB53, 'I', ('eax', 'edx'), 'image', unless=lambda ret: 0x1D2F0 <= ret < 0x1D54B)
 rec(0x411BF, 'A', ('eax', 'edx'))
 rec(0x12B136, 'Z', ())
 rec(0x342E3, 'B', ('eax',), 'npc')
@@ -527,4 +527,153 @@ for n in range(count):
     print('%s %d %x %s | %s | %s | %s | %s %s | %s | %s' % (
         op, n, seed, 'U' if hit[0] else 'P', ','.join('%x:%x:%d' % f for f in fills),
         ','.join('%x:%s' % (a, b.hex()) for a, b in writes if b), args or '-',
+        res, ' ; '.join(calls) or '-', digests(), '-' if rumours is None else rumours.hex() or 'e'))
+
+
+# The lists and the ask button (converse.rs: 1889E/1839C news, 17179 topic
+# lines with 17B98/17C58/17CEF, 18172/182C6 categories, 17348 the list
+# click, 18F7C, 4CC82, 1625D ask with 15D47/15C18/16C87): a second pass
+# after the cases above (their lines stay as they were), with the key
+# test 7D068 stubbed from here on.
+EXTRA = int(sys.argv[5]) if len(sys.argv) > 5 else 900
+rec(0x7D068, 'J', ('eax',), 'pressed')
+PEOPLE = 0x315000
+OPS2 = ['news'] * 3 + ['lines'] * 3 + ['cats'] * 2 + ['click'] * 3 + ['knows'] * 2 + ['person'] * 2 + ['ask'] * 6
+
+
+def news_world(writes):
+    """Sections 0 (items) of the running quests, and some empty or hidden
+    news words in sections 3/4."""
+    for i in range(3):
+        b = QOBJ + 0x200 * i + 0x100 + 0x47
+        n0 = r.choice([0, 1, 2, 4])
+        writes += [(b + 0x24, w16(0x100)), (b + 0x10, w16(n0))]
+        for k in range(n0):
+            a = b + 0x100 + 0x13 * k
+            writes += [(a + 2, bytes([r.choice([0, 0, 0x80])])),
+                       (a + 3, w16(r.choice([9, 9, 1]))), (a + 5, w16(r.choice([5, 5, 2]))),
+                       (a + 0xF, w16(r.choice([0, 0x10, 3]))), (a + 0x11, w16(r.choice([0, 0, 7])))]
+        for k in range(4):
+            a = b + 0x60 + 0x18 * k
+            writes += [(a + 0x14, w16(r.choice([0, 0, 5]))), (a + 0x16, w16(r.choice([0, 0, 9])))]
+            a = b + 0xC0 + 0x14 * k
+            writes += [(a + 0x10, w16(r.choice([0, 0, 5]))), (a + 0x12, w16(r.choice([0, 0, 9])))]
+
+
+def topics(writes):
+    """The topic list (at DIRBUF + FD00h) with categories and building
+    records, the subject and the rows noted."""
+    nt = r.choice([0, 1, 3, 6])
+    writes += [(0x196598, w32(DIRBUF + 0xFD00)), (0x196574, w32(nt))]
+    for k in range(16):
+        a = DIRBUF + 0xFD00 + 0x13 * k
+        writes += [(a, bytes([r.choice([0, 1, 2, 5, 0xE])])), (a + 3, w32(RECS + 0x1A * r.randrange(12)))]
+    writes += [(0x1966B5, bytes([r.choice([0, 1, 2, 5, 0xE, 0xE])])),
+               (0x1966B0, bytes([r.choice([0, 0, 1])])),
+               (0x1966AE, bytes([r.choice([0, 1, 1, 2])])), (0x1966B1, bytes([r.choice([0, 0, 1, 2, 3])])),
+               (0x196612, bytes(r.randrange(16) for _ in range(16))),
+               (0x1964B0, bytes(r.randrange(6) for _ in range(16))),
+               (0x1965A4, w32(r.choice([0, 1, 2]))), (0x1965C0, w32(r.choice([0, 1]))),
+               (0x1965BC, w32(r.choice([0, 1, 2]))), (0x190D0F, b'\0')]
+    for i in range(12):
+        writes.append((RECS + 0x1A * i + 0x12, w16(r.choice([0, 1, 0x10, 0x8001, r.randrange(32), 0x29, 0x1A,
+                                                               0x19E]))))
+        if r.random() < 0.3:
+            writes.append((RECS + 0x1A * i + 0x18, bytes([r.choice([0x29, 0xF, 0xA, 2])])))
+
+
+for n in range(count, count + EXTRA):
+    snap.restore()
+    session()
+    hit[0] = 0
+    rumours = None
+    op = r.choice(OPS2)
+    seed = r.getrandbits(32)
+    fills = [(a, sz, n * 16 + k) for k, (a, sz) in enumerate(BUFS)]
+    writes = [(emu.RAND_SEED, w32(seed))]
+    for a, sz, s in fills:
+        e.write(a, fill(s, sz))
+    ids = world(n, writes)
+    convo(writes, ids)
+    factions(writes, ids)
+    news_world(writes)
+    topics(writes)
+    writes += [(0x1965E0, w32(r.choice([OBJ] * 5 + [0]))), (0x195D28, w32(TOPIC)),
+               (0x1965F0, w32(r.choice([0xD, 4, 2, 0xD, -1]))), (0x196268, bytes([r.choice([0, 1, 2, 5])])),
+               (0x1966B7, bytes([r.choice([0, 1, 1, 1])])), (0x1966B4, bytes([r.choice([0, 0, 1])])),
+               (0x1966AA, bytes([r.randrange(256)])), (0x1789FA, bytes([r.choice([3, 1, 0])])),
+               (0x12AC06, w16(r.choice([0x47, 0x4E, 0x55, 0x40, 0x70, r.randrange(200)]))),
+               (0x12AC02, bytes([r.choice([0, 0, 1])])), (0x142948, w16(r.randrange(0x10000)))]
+    # people of the world tree for 4CC82 (kind 8, +49h bit 80h)
+    prev = 0
+    for j in range(r.choice([0, 1, 3, 5])):
+        o = PEOPLE + 0x80 * j
+        writes += [(o, bytes([r.choice([8, 8, 2])])), (o + 0x49, bytes([r.choice([0x80, 0x80, 0])])),
+                   (o + 0x37, w32(0)), (o + 0x3F, w32(0)), (o + 0x43, w32(W)), (o + 0x3B, w32(prev))]
+        writes.append((prev + 0x37 if prev else KIDS + 0x300 + 0x37, w32(o)))
+        prev = o
+    pressed = [r.choice([0, 0, 1]) for _ in range(2)]
+    if op == 'click' and r.random() < 0.6:
+        # the "where is" page, its categories up or not, a row listed
+        writes += [(0x1966AE, b'\1'), (0x1966B1, b'\0'), (0x1966B0, bytes([r.choice([0, 1])])),
+                   (0x12AC02, bytes([r.choice([0, 1])])), (0x1965B8, w32(5)), (0x1965F4, w32(0)),
+                   (0x12AC06, w16(0x47 + 7 * r.randrange(5)))]
+    aim = r.random() if op == 'ask' else 1
+    if aim < 0.4:
+        # any work: answered on the person's reaction once someone is about
+        writes += [(0x1966B1, b'\3'), (0x1966B0, b'\0'), (0x1789FA, bytes([r.choice([1, 1, 3])])),
+                   (0x1965BC, w32(r.randrange(3)))]
+        if aim < 0.2:
+            writes += [(0x1966B7, b'\1'), (0x1966B4, b'\0'), (0x1965E8, w32(1)), (0x1966AE, b'\0')]
+    elif aim < 0.6:
+        # where is, the subject 0Eh (15C18 sets no building)
+        writes += [(0x1966AE, b'\1'), (0x1966B1, b'\0'), (0x1966B0, b'\0'), (0x1966B5, b'\x0e'),
+                   (0x1966B7, b'\1')]
+    answers.update(pressed=lambda: pressed.pop(0) if pressed else 0)
+    if op in ('news', 'ask') and r.random() < 0.6:
+        pid = struct.unpack('<I', [b for a, b in writes if a == OBJ + 0x1F][0])[0]
+        rumours = rumour_file(pid)
+        d.files['DAGGER\\RUMOR.DAT'] = bytearray(rumours)
+    apply([], writes)
+    args = '-'
+    calls.clear()
+    if op == 'news':
+        res = run(0x1889E)
+        if res not in ('fault', 'exit'):
+            # (its first 1000h bytes: a row's text kept at 196620 can run over
+            # the count, 1966A2, and the list then on past the cleared area)
+            res = 'ok:%x:%08x' % (e.u16(0x1966A2), fnv(e.read(e.u32(0x19657C), min(6 * e.u16(0x1966A2), 0x1000))))
+    elif op == 'lines':
+        res = run(0x17179)
+        if res not in ('fault', 'exit'):
+            res = 'ok:%x:%x' % (e.u32(0x1965B8), e.u16(0x142948))
+    elif op == 'cats':
+        res = run(0x18172)
+        if res not in ('fault', 'exit'):
+            res = 'ok:%x' % e.u32(0x1965B8)
+    elif op == 'click':
+        k = r.choice([100, 0, 100])
+        args = '%x' % k
+        res = run(0x17348, eax=k)
+        if res not in ('fault', 'exit'):
+            res = 'ok:%x' % e.u32(0x1965E8)
+    elif op == 'knows':
+        res = run(0x18F7C)
+    elif op == 'person':
+        res = run(0x4CC82)
+    else:
+        e.call(0x17055)
+        heads = r.choice([0, 0, 1, 3])
+        args = '%x' % heads
+        e.w8(0x190D0F, 1)
+        for k in range(heads):
+            e.write(RUMS, b'Heading %d\0' % k)
+            e.call(0x16CF2, eax=RUMS)
+        e.w8(0x190D0F, 0)
+        res = run(0x1625D)
+        if res not in ('fault', 'exit'):
+            res = 'ok:%x' % e.u32(0x1965A8)
+    print('%s %d %x %s | %s | %s | %s | %s %s | %s | %s' % (
+        op, n, seed, 'U' if hit[0] else 'P', ','.join('%x:%x:%d' % f for f in fills),
+        ','.join('%x:%s' % (a, b.hex()) for a, b in writes if b), args,
         res, ' ; '.join(calls) or '-', digests(), '-' if rumours is None else rumours.hex() or 'e'))
