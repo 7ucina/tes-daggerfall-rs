@@ -70,7 +70,6 @@ impl QcomHooks for Rec {
             0x7_8C79 => "O",
             0x7_2AA0 => "W",
             0x4_F3F6 => "S",
-            0x2_8F56 => "U",
             0x12_A2D0 => "V",
             0x12_A274 => "T",
             0x6_98AF => "D",

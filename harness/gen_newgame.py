@@ -13,9 +13,11 @@ run them in order), gen_enter's steps plus:
   F PATH SEED N  the file at the path string PATH written whole (6CC89)
                  with N bytes of fill(SEED)
 
-Unported callees are stubbed and logged: gen_enter's (7FA4B, C2FF5,
-69D36, 87281, 86794, 28C72, 88732, C2D81, 88A68, 86B0B, 7CBA1, 3F09F,
-69938, 70370, 41347, 40C87, 342E3, 138E4, 9A6D0, 14B45B, 1DF7F), the
+Unported callees are stubbed and logged: gen_enter's (C2FF5, 69D36,
+86794, 88732, C2D81, 86B0B, 7CBA1, 3F09F, 69938, 70370, 41347, 40C87,
+342E3, 138E4, 9A6D0, 76CF7, the item makers 60430/6077F/5F75B, 14B45B,
+1DF7F; the kept state 7FA4B, the front door 87281, the sky 88A68 and the
+dungeon's automap load 28C72 run for real, src/keep.rs), the
 character screen 4F3F6 (INFO), the weapon pictures 728D2 (WP), and the
 world-flag test 9A663 (FT, its answer given). The fatal error box 50069
 ends a case (exit).
@@ -56,9 +58,10 @@ def ret_of(a):
     return lambda: rets.get(a, 0)
 
 
-for a, tag, regs in ((0x7fa4b, 'FA', ()), (0xc2ff5, 'CAM', ()), (0x69d36, 'SND', ()),
-                     (0x87281, 'DOOR', ('eax',)), (0x86794, 'DUN', ('eax',)), (0x28c72, 'C72', ()),
-                     (0x88732, '732', ()), (0x88a68, 'A68', ()), (0x86b0b, 'BLK', ('eax',)),
+for a, tag, regs in ((0xc2ff5, 'CAM', ()), (0x69d36, 'SND', ()),
+                     (0x88732, '732', ()), (0x86b0b, 'BLK', ('eax',)), (0x76cf7, 'CF7', ()),
+                     (0x60430, 'MAG', ('eax', 'edx')), (0x6077f, 'ART', ('eax', 'edx')),
+                     (0x5f75b, 'BOOK', ('eax', 'edx')),
                      (0x7cba1, 'MSG', ('eax',)), (0x3f09f, 'BOX', ('eax', 'edx')),
                      (0x69938, 'S', ('eax', 'edx', 'ebx')), (0x70370, 'REP', ('eax', 'edx')),
                      (0x40c87, 'G', ('eax',)), (0x138e4, 'J', ('eax',)), (0x9a6d0, 'FL', ('eax', 'edx')),
@@ -68,6 +71,16 @@ for a, tag, regs in ((0xc2d81, 'ID', ('eax', 'edx')), (0x41347, 'SEEN', ()), (0x
                      (0x14b45b, 'Y', ('eax', 'edx')), (0x9a663, 'FT', ('eax', 'edx'))):
     e.record(a, tag, calls, regs=regs, ret=ret_of(a))
 e.fatal_box('E', calls)
+
+
+def dungeon(m):
+    """86794 (the dungeon load) logged; it leaves [1789FA] 3 (in a
+    dungeon), which 28C72 and the rest of the new game test."""
+    calls.append('DUN %x' % m.reg('eax'))
+    m.w8(0x1789fa, 3)
+
+
+e.stub(0x86794, dungeon)
 
 
 def tables(reg, clim):
@@ -185,6 +198,10 @@ def area(steps, objs):
     steps.st('b', LOCREC + 0x22, r.choice([0, 1]))
     steps.st('f', BUILDINGS, r.getrandbits(32), 0x1a * 8)
     steps.st('w', 0x195c44, COPYBUF)
+    if r.random() < 0.5:
+        # the area's automap file (28C72 reads it into the copy, 28F56 marks)
+        steps.s(SCRATCH + 0x7800, strz('at%05d.amf' % (wid >> 16)))
+        steps.st('F', SCRATCH + 0x7800, r.getrandbits(32), r.choice([0x2804, 100, 60000, 0]))
     steps.st('b', 0x1789fa, r.choice([0, 1, 2, 3]))
     steps.st('w', 0x187f28, r.choice([0, wid - 0x10000, r.getrandbits(32)]))
     steps.st('w', 0x1a94c4, r.choice([0xFFFFFFFF, 0x12345, 0]))
@@ -214,8 +231,8 @@ def area(steps, objs):
 
 
 def digests():
-    return '%s %08x %08x %08x %x' % (pw.digests(), fnv(e.read(SCRATCH, 0x6000)), fnv(e.read(0, 0x100)),
-                                     fnv(e.read(0xc23c4, 12)), e.u32(0x12de00))
+    return '%s %08x %08x %08x %x %08x' % (pw.digests(), fnv(e.read(SCRATCH, 0x6000)), fnv(e.read(0, 0x100)),
+                                          fnv(e.read(0xc23c4, 12)), e.u32(0x12de00), fnv(e.read(COPYBUF, 50000)))
 
 
 OPS = ['tree', 'world', 'speed', 'finish', 'finish', 'start', 'start', 'start', 'reset', 'reset']

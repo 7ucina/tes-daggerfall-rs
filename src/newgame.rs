@@ -201,7 +201,7 @@ pub fn start_position(m: &mut Machine, h: &mut impl NewGameHooks) -> Option<()> 
         let world = m.r32(WORLD);
         h.call(m, 0x9_A6D0, &[world, 8]);
         h.call(m, 0x8_6794, &[0xFFFF_FFFF]);
-        h.call(m, 0x2_8C72, &[]);
+        crate::keep::load_automap(m)?;
         let world = m.r32(WORLD);
         if h.call(m, 0x9_A663, &[world, 6]) != 0 {
             h.call(m, 0x9_A6D0, &[world, 6]);
