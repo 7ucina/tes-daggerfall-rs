@@ -3,9 +3,10 @@
 vitals 21775, a persona's coin flips 20BBB (tests/crime.rs).
 
 Every callee outside the court is stubbed and recorded, with scripted
-answers (the court picture's buffer, special items; gold carried is set
-and the money routines run for real); the checked memcpy, the dice, the
-skill uses 3D01C and the region's faction 191DA (on a faction tree,
+answers (the court picture's buffer; gold carried is set and the money
+routines run for real); the checked memcpy, the dice, the skill uses
+3D01C, the membership lookup 702A0 (over memberships set under the
+player object) and the region's faction 191DA (on a faction tree,
 harness/factree.py) run for real.
 
 Line: kind case seed arg | sets (ADDR:SIZE:VALUE, hex) | answers |
@@ -20,7 +21,7 @@ import emu  # noqa: E402
 import factree  # noqa: E402
 from fill import fill, fnv  # noqa: E402
 
-P, WORLD, SND, ITEM, IMG, SCR = 0x300000, 0x301000, 0x302000, 0x303000, 0x310000, 0x330000
+P, WORLD, SND, MEMB, IMG, SCR = 0x300000, 0x301000, 0x302000, 0x303000, 0x310000, 0x330000
 PSIZE = 0x400
 GLOBALS = [(0x187ca8, 1), (0x190500, 0x20), (0x190c80, 0x180), (0x1940d0, 8), (0x195aa0, 4),
            (0x195b10, 0xf0), (0x195d60, 0x20), (0x195f30, 8), (0x196260, 0x60), (0x196b00, 0x10),
@@ -40,16 +41,16 @@ def rec(addr, tag, regs, key=None, pop=0, unless=None):
 
 
 def in_money(ret):
-    """Called from support.c's money routines (ported and run for real):
-    the object walk, flush and delete they use run for real too."""
-    return 0x7f1e3 <= ret < 0x7f680
+    """Called from support.c's money routines or guilds.c's membership
+    walks (ported and run for real): the object walk, flush and delete
+    they use run for real too."""
+    return 0x7f1e3 <= ret < 0x7f680 or 0x702a0 <= ret < 0x70360
 
 
 rec(0x6974e, 'snd', ('eax',))
 rec(0x876ad, 'leave', ('eax', 'edx', 'ebx', 'ecx'))
 rec(0x6cb53, 'img', ('eax', 'edx'), 'img')
 rec(0xcdd81, 'show', ('eax',))
-rec(0x702a0, 'item', ('eax',), 'item')
 rec(0x3f09f, 'msg', ('eax', 'edx'))
 rec(0x8e3f7, 'walk', ('eax', 'edx'), unless=in_money)
 rec(0x7d723, 'after', (), unless=in_money)
@@ -107,9 +108,19 @@ for n in range(int(sys.argv[3]) if len(sys.argv) > 3 else 6000):
     put(0x195be8, 4, r.choice([IMG, IMG, 0, 0x97979797]) if kind != 'step' else IMG)
     who = r.choice([P, 0x305000])
     put(0x195aa0, 4, who)
-    put(who + 0x3f, 4, 0)  # the player carries no letters of credit here
+    # the player carries no letters of credit here, but memberships (kind
+    # 0Ah: guild byte +49h, faction word +4Ah; 702A0 reads the first byte)
+    nm = r.choice([0, 0, 1, 2])
+    put(who + 0x3f, 4, MEMB if nm else 0)
+    for i in range(nm):
+        o = MEMB + 0x80 * i
+        put(o, 1, 0xa)
+        put(o + 0x37, 4, o + 0x80 if i + 1 < nm else 0)
+        put(o + 0x3f, 4, 0)
+        put(o + 0x47, 1, r.randrange(0, 0x20))
+        put(o + 0x49, 1, r.choice([0, 3, 3, 1, r.randrange(256)]))
+        put(o + 0x4a, 2, r.choice([0, 0x10, r.randrange(0x10000)]))
     put(0x19627e, 1, r.randrange(0, 12))
-    put(ITEM, 1, r.randrange(0, 0x20))
     cnt = r.choice([0, 0, 1, 3, 5])
     put(0x195b14, 4, cnt)
     for i in range(cnt):
@@ -131,8 +142,8 @@ for n in range(int(sys.argv[3]) if len(sys.argv) > 3 else 6000):
     gold = r.choice([0, 10, 100, 1000, 100000, r.getrandbits(20)])
     put(P + 0x85, 4, gold)  # gold carried: the money routines run for real
     answers.clear()
-    answers.update(img=[IMG], item=[r.choice([0, ITEM]), r.choice([0, ITEM])])
-    anstxt = '%x %x %x' % (gold, answers['item'][0], answers['item'][1])
+    answers.update(img=[IMG])
+    anstxt = '%x' % gold
     # the faction tree 191DA searches for the region's type-0Fh faction
     spec = factree.random_spec(r, focus=e.u8(0x196268), want=0xf)
     factree.build(e, spec)

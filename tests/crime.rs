@@ -28,7 +28,6 @@ const GLOBALS: [(u32, usize); 11] = [
 struct Rec {
     calls: Vec<String>,
     img: VecDeque<u32>,
-    item: VecDeque<u32>,
 }
 
 impl Rec {
@@ -51,11 +50,6 @@ impl CrimeHooks for Rec {
     }
     fn show(&mut self, _: &mut Machine, a: u32) {
         self.log(format!("show {a:x}"));
-    }
-    fn find_item(&mut self, _: &mut Machine, kind: u32) -> u32 {
-        let v = self.item.pop_front().unwrap();
-        self.log(format!("item {kind:x} {v:x}"));
-        v
     }
     fn message(&mut self, _: &mut Machine, id: u32, a: u32) {
         self.log(format!("msg {id:x} {a:x}"));
@@ -121,11 +115,9 @@ fn matches_original() {
                 region_rec = REGIONS + v * 0x50;
             }
         }
-        let a: Vec<u32> = p[2].split(' ').map(hex).collect();
         common::faction_tree(&mut m, p[5]);
         let mut h = Rec {
             img: VecDeque::from(vec![IMG]),
-            item: VecDeque::from(vec![a[1], a[2]]),
             ..Default::default()
         };
         m.w32(SEED, seed);

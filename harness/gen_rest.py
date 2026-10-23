@@ -1,7 +1,9 @@
 """rest.c: an hour's recovery 71606, fatigue 7242F, a moment's fatigue
 72360, breath 72517, may-I-rest 7269F, room expired 72851, starting a
 rest 717EC (tests/rest.rs). Callees outside rest.c are stubbed and
-recorded; skill uses 3D01C, the dice and the sunlight check run for real.
+recorded; skill uses 3D01C, the dice, the sunlight check and the
+membership lookup 702A0 (over memberships set under the player object)
+run for real.
 
 Line: kind case seed | overrides addr:size:value ... | result calls |
 digests player object creature building, globals (hex bytes), seed.
@@ -39,7 +41,6 @@ rec(0x3ec2a, 'N', ('eax', 'edx'))
 rec(0x4ac01, 'T', ('eax',))
 rec(0x69938, 'S', ('eax', 'edx', 'ebx'))  # the player's death (2ECBE, run for real) sounds
 rec(0x144d00, 'B', ('eax', 'edx', 'ebx', 'ecx'))
-rec(0x702a0, 'F', ('eax',), 'find')
 rec(0x7df35, 'G', ('eax',), 'building')
 rec(0x1f5fd, 'R', (), 'rented')
 rec(0x1f525, 'U', ())
@@ -121,14 +122,25 @@ for n in range(int(sys.argv[3]) if len(sys.argv) > 3 else 6000):
     w(over, BLD + 0x18, 1, r.choice([0xF, 0xF, 1]))
     w(over, BLD + 0xf, 1, r.choice([2, 0, 3]))
     w(over, BLD + 2, 4, (clock + r.choice([-1, 0, 1, 1000])))
-    w(over, ITEM, 1, r.randrange(256))
+    # the player object's memberships (kind 0Ah: guild byte +49h, faction
+    # word +4Ah; 702A0 hands back the block, whose first byte rest reads)
+    nm = r.choice([0, 0, 1, 2])
+    w(over, player_obj + 0x3f, 4, ITEM if nm else 0)
+    for i in range(nm):
+        o = ITEM + 0x80 * i
+        w(over, o, 1, 0xa)
+        w(over, o + 0x37, 4, o + 0x80 if i + 1 < nm else 0)
+        w(over, o + 0x3f, 4, 0)
+        w(over, o + 0x47, 1, r.randrange(256))
+        w(over, o + 0x49, 1, r.choice([2, 2, 0, 0x95, r.randrange(256)]))
+        w(over, o + 0x4a, 2, r.choice([0, 0x10, r.randrange(0x10000)]))
     for a, size in GLOBALS:  # a cut-off case leaves them as it stopped
         e.write(a, bytes(size))
     for a, size, v in over:
         e.write(a, v.to_bytes(size, 'little'))
     seed = r.getrandbits(32)
     e.w32(emu.RAND_SEED, seed)
-    ans.update(find=r.choice([0, ITEM]), building=r.choice([0, BLD, BLD]), rented=r.choice([0, 1]),
+    ans.update(building=r.choice([0, BLD, BLD]), rented=r.choice([0, 1]),
                image=r.getrandbits(32))
     calls.clear()
     args = {}

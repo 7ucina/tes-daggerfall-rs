@@ -25,6 +25,7 @@
 
 use crate::character::add_skill_uses;
 use crate::cstring::memcpy_at;
+use crate::guild::membership;
 use crate::machine::Machine;
 use crate::money;
 use crate::politics::region_faction;
@@ -60,8 +61,6 @@ pub trait CrimeHooks {
     fn load_image(&mut self, m: &mut Machine, name: u32, b: u32) -> u32;
     /// CDD81: present the screen.
     fn show(&mut self, m: &mut Machine, a: u32);
-    /// 702A0: the player's item of a special kind (pointer to its byte), or 0.
-    fn find_item(&mut self, m: &mut Machine, kind: u32) -> u32;
     /// 3F09F: a message.
     fn message(&mut self, m: &mut Machine, id: u32, a: u32);
     /// 8E3F7: walk the world's objects with the callback 20C55.
@@ -275,7 +274,7 @@ pub fn open_case(m: &mut Machine, h: &mut impl CrimeHooks, crime: u32) -> Option
         m.w8(0x18_7CA8, 0);
         m.w8(0x19_40D5, m.r8(0x19_40D5) | 0x40);
         m.w16(0x19_5F34, 0xC2);
-        let p = h.find_item(m, 0);
+        let p = membership(m, 0);
         let crime_b = m.r8(CRIME) as i8 as i32;
         if (crime_b == 4 || crime_b == 3) && p != 0 {
             let b = m.r8(p) as i32;
@@ -284,7 +283,7 @@ pub fn open_case(m: &mut Machine, h: &mut impl CrimeHooks, crime: u32) -> Option
                 return Some(0);
             }
         }
-        let p = h.find_item(m, 3);
+        let p = membership(m, 3);
         let crime_b = m.r8(CRIME) as i8 as i32;
         if (crime_b <= 2 || crime_b == 0xB) && p != 0 {
             let b = m.r8(p) as i32;

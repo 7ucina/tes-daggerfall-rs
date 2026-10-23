@@ -18,7 +18,6 @@ const GLOBALS: [(u32, u32); 15] = [
 /// Scripted answers, and the calls in emu.record's format.
 struct Rec {
     calls: Vec<String>,
-    find: u32,
     building: u32,
     rented: u32,
     image: u32,
@@ -39,10 +38,6 @@ impl RestHooks for Rec {
     }
     fn draw_breath(&mut self, _: &mut Machine, x: u32, y: u32, w: u32, h: u32) {
         self.calls.push(format!("B {x:x} {y:x} {w:x} {h:x}"));
-    }
-    fn find(&mut self, _: &mut Machine, kind: u32) -> u32 {
-        self.calls.push(format!("F {kind:x} {:x}", self.find));
-        self.find
     }
     fn building(&mut self, _: &mut Machine, object: u32) -> u32 {
         self.calls.push(format!("G {object:x} {:x}", self.building));
@@ -96,7 +91,6 @@ fn matches_original() {
         };
         let mut h = Rec {
             calls: Vec::new(),
-            find: answer("F ").unwrap_or(0),
             building: answer("G ").unwrap_or(0),
             rented: answer("R ").unwrap_or(0),
             image: answer("I ").unwrap_or(0),
