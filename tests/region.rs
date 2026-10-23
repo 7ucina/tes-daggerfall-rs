@@ -107,7 +107,9 @@ fn matches_original() {
                     fn terrain_here(&mut self, _: &mut Machine) {
                         unreachable!()
                     }
-                    fn pass_time(&mut self, _: &mut Machine, _: u32) {
+                }
+                impl daggerfall::time::TimeHooks for NoHooks {
+                    fn call(&mut self, _: &mut Machine, _: u32, _: &[u32]) -> u32 {
                         unreachable!()
                     }
                 }

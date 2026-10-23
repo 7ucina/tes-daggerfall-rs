@@ -74,15 +74,20 @@ pub trait ServiceHooks {
 /// The hooks of the ported callees, through `call`.
 struct Via<'a, H>(&'a mut H);
 
+/// Becoming a vampire passes time for real (time.rs); its callees go to
+/// `call` by address.
+impl<H: ServiceHooks> crate::time::TimeHooks for Via<'_, H> {
+    fn call(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32 {
+        self.0.call(m, addr, args)
+    }
+}
+
 impl<H: ServiceHooks> CurseHooks for Via<'_, H> {
     fn redraw(&mut self, m: &mut Machine) {
         self.0.call(m, 0x5_8E15, &[0, 0]);
     }
     fn message(&mut self, m: &mut Machine, id: u32, flag: u32) {
         self.0.call(m, 0x3_F09F, &[id, flag]);
-    }
-    fn pass_time(&mut self, m: &mut Machine, minutes: u32) {
-        self.0.call(m, 0x4_AB2F, &[minutes]);
     }
     fn load_location(&mut self, m: &mut Machine, index: u32) -> u32 {
         self.0.call(m, 0x1_E34D, &[index])

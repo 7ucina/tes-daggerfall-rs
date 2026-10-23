@@ -1,5 +1,6 @@
 //! travel.c rules against the original (harness/gen_travel.py).
 use daggerfall::machine::Machine;
+use daggerfall::time::TimeHooks;
 use daggerfall::travel::*;
 mod common;
 use common::{fill, hex};
@@ -14,7 +15,7 @@ const QUERY: u32 = 0x30_6000;
 const SCREEN: u32 = 0x31_0000;
 const DG: (usize, usize) = (0x17_0000, 0x4_6000);
 const ARENA: (usize, usize) = (0x100_0000, 0x2_0000);
-const WATCH: [(u32, usize); 7] = [
+const WATCH: [(u32, usize); 8] = [
     (PLY, 0x300),
     (CLS, 0x40),
     (0x19_0CE0, 0x90),
@@ -22,11 +23,28 @@ const WATCH: [(u32, usize); 7] = [
     (0x17_8A0E, 2),
     (0x18_8A40, 0x90),
     (ARENA.0 as u32, ARENA.1),
+    // DGROUP below the start-up stack (boot's residue there is not
+    // modelled): time passing's clock, weather, stages
+    (0x17_0000, 0x4_4000),
 ];
 
 struct Rec {
     calls: Vec<String>,
     terrain: u32,
+    /// time passing's callees (timestubs)
+    tlog: Vec<String>,
+}
+
+/// The journey passes time for real (time.rs), its callees logged as
+/// gen_travel's timestubs log them.
+impl TimeHooks for Rec {
+    fn call(&mut self, _: &mut Machine, addr: u32, args: &[u32]) -> u32 {
+        common::time_call(&mut self.tlog, addr, args)
+    }
+    // the rumours of the world's update are stubs (no RUMOR.DAT)
+    fn real_rumours(&self) -> bool {
+        false
+    }
 }
 
 impl TravelHooks for Rec {
@@ -36,9 +54,6 @@ impl TravelHooks for Rec {
     }
     fn terrain_here(&mut self, _: &mut Machine) {
         self.calls.push("H".into());
-    }
-    fn pass_time(&mut self, _: &mut Machine, minutes: u32) {
-        self.calls.push(format!("T {minutes:x}"));
     }
 }
 
@@ -148,6 +163,7 @@ fn matches_original() {
         let mut h = Rec {
             calls: Vec::new(),
             terrain: 0,
+            tlog: Vec::new(),
         };
         let res = match a[0] {
             "cost" => pixel_cost(&mut m, &mut h, hex(a[2]), hex(a[3])),
@@ -157,7 +173,14 @@ fn matches_original() {
             }
             "time" => {
                 let c: Vec<u32> = a[2..7].iter().map(|s| hex(s)).collect();
-                travel_time(&mut m, &mut h, c[0], c[1], c[2], c[3], c[4])
+                match m.guard(|m| travel_time(m, &mut h, c[0], c[1], c[2], c[3], c[4])).flatten() {
+                    Some(t) => t,
+                    None => {
+                        assert_eq!(p[2], "fault", "result: {line:.200}");
+                        cases += 1;
+                        continue;
+                    }
+                }
             }
             "fare" => journey_fare(&mut m),
             "plan" => {
@@ -190,6 +213,7 @@ fn matches_original() {
             .map(|&(at, k)| format!("{:08x}", common::fnv(&m.mem[at as usize..at as usize + k])))
             .collect();
         assert_eq!(ds.join(" "), p[4], "memory: {line:.200}");
+        assert_eq!(common::time_digest(&h.tlog), p[5], "time passing: {line:.200}");
         cases += 1;
     }
     assert_eq!(cases, 4000);

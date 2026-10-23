@@ -5,6 +5,7 @@ use daggerfall::machine::Machine;
 use daggerfall::random::SEED;
 use daggerfall::talk::*;
 use daggerfall::text::{self, TextHooks};
+use daggerfall::time::TimeHooks;
 mod common;
 use common::hex;
 
@@ -46,6 +47,8 @@ struct Replay {
     tags: Vec<String>,
     at: usize,
     case: String,
+    /// time passing's callees (timestubs)
+    tlog: Vec<String>,
 }
 
 impl Replay {
@@ -70,9 +73,40 @@ impl TextHooks for Replay {
     fn error(&mut self, _: &mut Machine, msg: u32) {
         self.call("E", &[msg], false);
     }
+    fn hint(&mut self, m: &mut Machine, alt: u32) -> Option<u32> {
+        daggerfall::talk::hint(m, self, alt)
+    }
+}
+
+/// The fee's journey passes time for real (time.rs); its callees are
+/// logged as gen_talk's timestubs log them, but the notice line and the
+/// rumour text's callees, which are gen_talk's own.
+impl TimeHooks for Replay {
+    fn call(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32 {
+        match addr {
+            0x7_CBA1 => {
+                Replay::call(self, "N", &args[..1], false);
+                0
+            }
+            0x3_42E3 => self.building_npc(m, args[0]),
+            0x2_CE9E => self.quest_symbol(m, args[0], args[1], args[2]).unwrap_or(0),
+            0x5_0069 => {
+                Replay::call(self, "E", &args[..1], false);
+                0
+            }
+            _ => common::time_call(&mut self.tlog, addr, args),
+        }
+    }
+    // the rumours of the world's update are stubs (timestubs' default)
+    fn real_rumours(&self) -> bool {
+        false
+    }
 }
 
 impl TalkHooks for Replay {
+    fn quest_message(&mut self, _: &mut Machine, quest: u32, msg: u32) {
+        self.call("H", &[quest, msg], false);
+    }
     fn message(&mut self, _: &mut Machine, id: u32) {
         self.call("M", &[id], false);
     }
@@ -84,9 +118,6 @@ impl TalkHooks for Replay {
     }
     fn load_face(&mut self, _: &mut Machine, face: u32) {
         self.call("F", &[face], false);
-    }
-    fn pass_time(&mut self, _: &mut Machine, minutes: u32) {
-        self.call("T", &[minutes], false);
     }
     fn place_known(&mut self, _: &mut Machine, place: u32) -> u32 {
         self.call("K", &[place], true)
@@ -209,7 +240,7 @@ fn matches_original() {
             put(&mut m, hex(a), &unhex(b));
         }
         let (res, log) = p[4].split_once(' ').unwrap();
-        let mut h = Replay { want: vec![], tags: vec![], at: 0, case: format!("{} {}", head[0], head[1]) };
+        let mut h = Replay { want: vec![], tags: vec![], at: 0, case: format!("{} {}", head[0], head[1]), tlog: vec![] };
         if log != "-" {
             for c in log.split(" ; ") {
                 let mut it = c.split(' ');
@@ -367,6 +398,7 @@ fn matches_original() {
         }
         ds.push(format!("{:x}", m.r32(SEED)));
         assert_eq!(ds.join(" "), p[5], "digests: {}", h.case);
+        assert_eq!(common::time_digest(&h.tlog), p[7], "time passing: {}", h.case);
         cases += 1;
     }
     eprintln!("{seen:?}");

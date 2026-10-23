@@ -35,6 +35,7 @@ use crate::damage::question;
 use crate::machine::Machine;
 use crate::object::find_by_id;
 use crate::random::range;
+use crate::time::TimeHooks;
 use crate::text::{quest_list, TextHooks};
 
 pub const TALKED_TO: u32 = 0x19_65E0;
@@ -64,8 +65,9 @@ const TALK_C: u32 = 0x17_03F0;
 const NO_RESPONSE: u32 = 0x17_03F7;
 
 /// Routines outside talk.c a conversation reaches (TextHooks: those of
-/// TEXT.RSC's records and the quests' symbols).
-pub trait TalkHooks: TextHooks {
+/// TEXT.RSC's records and the quests' symbols; TimeHooks: time passing's,
+/// the fee's journey running time.rs's 4AB2F for real).
+pub trait TalkHooks: TextHooks + TimeHooks {
     /// 3F09F: message box `id`.
     fn message(&mut self, m: &mut Machine, id: u32);
     /// 7CBA1: the notice line `text`.
@@ -75,12 +77,13 @@ pub trait TalkHooks: TextHooks {
     /// 16AA3: load face picture `face` into the face block (presentation:
     /// FACES.CIF / CHLD00I0.RCI).
     fn load_face(&mut self, m: &mut Machine, face: u32);
-    /// 4AB2F: `minutes` pass.
-    fn pass_time(&mut self, m: &mut Machine, minutes: u32);
     /// 17DE3: is the topic's place `place` known (nonzero)?
     fn place_known(&mut self, m: &mut Machine, place: u32) -> u32;
     /// 287BD: mark `obj`'s place `record` on the map.
     fn reveal(&mut self, m: &mut Machine, obj: u32, record: u32);
+    /// 4A748: running quest `quest`'s message `msg` (its QRC, 3E7D7)
+    /// expanded into 190FE4.
+    fn quest_message(&mut self, m: &mut Machine, quest: u32, msg: u32);
     /// C7FD9 (XnGine): distance between two points.
     fn distance(&mut self, m: &mut Machine, x1: u32, z1: u32, x2: u32, z2: u32) -> u32;
     /// 41347: which of the guards about see the player (bit 0 a person,
@@ -279,7 +282,7 @@ pub fn fee_step(m: &mut Machine, h: &mut impl TalkHooks) -> Option<u32> {
                 converse(m, h, m.r32(TALKED_TO))?;
             } else {
                 let minutes = m.r16(m.r32(PLAYER) + 0x28) as i16 as i32 as u32;
-                h.pass_time(m, minutes);
+                crate::time::pass_minutes(m, h, minutes)?;
                 converse(m, h, m.r32(TALKED_TO))?;
             }
         }
@@ -378,6 +381,24 @@ pub fn answer(m: &mut Machine, h: &mut impl TalkHooks, alt: u32) -> u32 {
         return flag | m.r16(rec) as i16 as i32 as u32;
     }
     flag | second
+}
+
+/// 1664A: the answer to the current topic (166C5, `alt` as there) said
+/// into 190FE4: a flagged one (8000h) is message `id & 7FFFh` of the
+/// running quest numbered [190D11] (4BB64, kept in [199780] and [199764]
+/// even when none runs; 4A748 a hook), else TEXT.RSC's record `id`
+/// (4A6B5). The expander's %hnt and %hnt2 (TextHooks::hint).
+pub fn hint(m: &mut Machine, h: &mut impl TalkHooks, alt: u32) -> Option<u32> {
+    let id = answer(m, h, alt);
+    if id & 0x8000 != 0 {
+        let q = crate::quests::find(m, m.r8(0x19_0D11) as i8 as i32 as u32);
+        m.w32(0x19_9780, q);
+        m.w32(0x19_9764, q);
+        h.quest_message(m, q, id & 0x7FFF);
+    } else {
+        crate::text::text_record(m, h, id, 0, 0)?;
+    }
+    Some(crate::text::WORK)
 }
 
 /// 1811D: how far the place of topic record `record` is from the player.

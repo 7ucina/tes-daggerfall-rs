@@ -147,6 +147,9 @@ def world(n):
     e.write(TOWN, bytes(0x40))
     put(TOWN + 0x29, 2, r.choice([0, 1, 3]))
     put(TOWN + 0x2b, 4, REC - r.choice([0, 0x1a]))
+    # what %brd and %dnc read through 4A8B6's 0: low memory's +1B and +1F
+    put(0x1b, 2, r.choice([0, 0x10, 0x1F, r.getrandbits(16)]))
+    put(0x1f, 4, r.getrandbits(32))
     answer[0] = r.choice([0, NPC])
     over.append(answer[0])
     # %qdt's clock and the clock

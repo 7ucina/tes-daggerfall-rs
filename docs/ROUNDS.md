@@ -855,3 +855,35 @@ the original draws, plays sound, reads input or moves things in 3D. The
 main loop (frame.rs) now runs whole frames of that core against the
 original; a playable port still needs a renderer, input, audio and the
 collision/movement engine on top.
+
+## 7. Wiring 3 status
+
+Wired (each a mutation in the callee now fails the caller's test):
+
+- **Time passing 4AB2F** in talk (the fee's journey), travel (a journey
+  made; travel_time now returns Option) and disease (becoming a vampire,
+  21 days): TalkHooks, TravelHooks and CurseHooks extend TimeHooks; the
+  generators install timestubs and their lines carry the time log's
+  digest (travel's also DGROUP below the start-up stack). Real time
+  passing exposed a gen_travel bug: its nesting test read the wrong spec
+  field, so the original's inventory was never nested while the test's
+  was - unseen until time's walk of the player's first child.
+- **Stealing 1374D and doors/switches 7425E** in click, through attack.rs
+  on an adapter over ClickHooks (`attack_call` for 41347, 6328F, 401F1).
+
+Still standing:
+
+- **Guards 40C87** in click, rest, enter, talk, attack: sending guards
+  with `now` set always makes them (40E9D: the pool and 78566 with
+  MONSTER.BSA), which none of those generators' worlds has; time.rs's
+  Callees adapter would serve once one does.
+- **876AD** in crime/disease/save and **86397/1E34D** in disease: need
+  gen_enter's world (pool, location table, building records).
+- **qinit's 87F76/1E3D3/86397**: gen_qinit's scripted locations are what
+  lets place matching succeed; real MAPS.BSA data needs aimed picks (a
+  round of its own).
+- **Magic items 60430/6077F/5F75B** in itemgen: gen_itemgen is an
+  unbooted machine with no magic item table or book files.
+- **Crime's 8DA91**: gen_crime is not on a pool world.
+- **Spellbook 5AE5F's 4BC43/5ABE6**: need the QcomHooks/EffectHooks sets
+  on BookHooks.

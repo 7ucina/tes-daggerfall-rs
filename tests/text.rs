@@ -106,6 +106,15 @@ fn setup(m: &mut Machine, n: u64, over: &[u32]) {
     m.w16(a, next() as u16);
     let a = m.r32(0x19_5BDC) + 0x22;
     m.w8(a, next() as u8);
+    // the aimed writes: (address, width, value) after their count
+    for _ in 0..next() {
+        let (a, w, v) = (next(), next(), next());
+        match w {
+            1 => m.w8(a, v as u8),
+            2 => m.w16(a, v as u16),
+            _ => m.w32(a, v),
+        }
+    }
 }
 
 #[test]
@@ -120,8 +129,9 @@ fn matches_original() {
         let head: Vec<&str> = p[0].split(' ').collect();
         let n: u64 = head[0].parse().unwrap();
         let over: Vec<u32> = p[2].split(' ').map(hex).collect();
-        setup(&mut m, n, &over);
+        // (the tree before the overrides: the aimed ones name its factions)
         common::faction_tree(&mut m, p[4]);
+        setup(&mut m, n, &over);
         let tmpl: Vec<u8> = (0..p[1].len() / 2).map(|i| u8::from_str_radix(&p[1][2 * i..2 * i + 2], 16).unwrap()).collect();
         m.mem[SRC as usize..SRC as usize + tmpl.len() + 1].copy_from_slice(&[tmpl.as_slice(), &[0]].concat());
         m.mem[DST as usize..DST as usize + 0x2000].fill(0);

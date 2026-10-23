@@ -119,6 +119,8 @@ hit = [0]
 def dispatch(uc, a, size, _):
     if '%x' % e.u32(e.reg('eax') + 5) not in PORTED:
         hit[0] = 1
+        if os.environ.get('UNPORTED_LOG'):
+            sys.stderr.write('unported %x\n' % e.u32(e.reg('eax') + 5))
         if os.environ.get('STORY_DEBUG'):
             sys.stderr.write('U %x %r\n' % (e.u32(e.reg('eax') + 5), e.read(e.reg('ebp') - 0x440, 8).split(b'\0')[0]))
 
