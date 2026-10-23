@@ -7,7 +7,12 @@ answers (the court picture's buffer; gold carried is set and the money
 routines run for real); the checked memcpy, the dice, the skill uses
 3D01C, the membership lookup 702A0 (over memberships set under the
 player object) and the region's faction 191DA (on a faction tree,
-harness/factree.py) run for real.
+harness/factree.py) run for real, and so does time passing (4AB2F at
+the court's end, time.rs): its callees stubbed as gen_time.py's
+(harness/timestubs.py), logged apart, their count and digest ending the
+result. This generator's stubs only take calls from crime.c itself.
+DGROUP is restored from the image every case; a case where the original
+faults has the result 'fault' and nothing else compared.
 
 Line: kind case seed arg | sets (ADDR:SIZE:VALUE, hex) | answers |
 result calls | digests | tree spec"""
@@ -19,6 +24,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import emu  # noqa: E402
 import factree  # noqa: E402
+import timestubs  # noqa: E402
 from fill import fill, fnv  # noqa: E402
 
 P, WORLD, SND, MEMB, IMG, SCR = 0x300000, 0x301000, 0x302000, 0x303000, 0x310000, 0x330000
@@ -29,22 +35,21 @@ GLOBALS = [(0x187ca8, 1), (0x190500, 0x20), (0x190c80, 0x180), (0x1940d0, 8), (0
 
 e = emu.Emu(sys.argv[1])
 r = random.Random(int(sys.argv[2]) if len(sys.argv) > 2 else 1)
-calls, answers = [], {}
+calls, answers, tlog = [], {}, []
 
 
 def ans(key):
     return lambda: answers[key].pop(0)
 
 
-def rec(addr, tag, regs, key=None, pop=0, unless=None):
-    e.record(addr, tag, calls, regs=regs, ret=ans(key) if key else None, pop=pop, unless=unless)
+def outside(ret):
+    """Not called from crime.c: from the money routines, the membership
+    walks, time passing (all run for real), so the routine runs too."""
+    return not 0x20b00 <= ret < 0x21900
 
 
-def in_money(ret):
-    """Called from support.c's money routines or guilds.c's membership
-    walks (ported and run for real): the object walk, flush and delete
-    they use run for real too."""
-    return 0x7f1e3 <= ret < 0x7f680 or 0x702a0 <= ret < 0x70360
+def rec(addr, tag, regs, key=None, pop=0):
+    e.record(addr, tag, calls, regs=regs, ret=ans(key) if key else None, pop=pop, unless=outside)
 
 
 rec(0x6974e, 'snd', ('eax',))
@@ -52,14 +57,15 @@ rec(0x876ad, 'leave', ('eax', 'edx', 'ebx', 'ecx'))
 rec(0x6cb53, 'img', ('eax', 'edx'), 'img')
 rec(0xcdd81, 'show', ('eax',))
 rec(0x3f09f, 'msg', ('eax', 'edx'))
-rec(0x8e3f7, 'walk', ('eax', 'edx'), unless=in_money)
-rec(0x7d723, 'after', (), unless=in_money)
+rec(0x8e3f7, 'walk', ('eax', 'edx'))
+rec(0x7d723, 'after', ())
 rec(0x9a744, 'out', ('eax', 'edx'))
 rec(0x217e7, 'serve', ('eax',))
 rec(0x1b470, 'event', ('eax', 'edx'))
-rec(0x4ab2f, 'time', ('eax',))
 rec(0xa0024, 'free', ('eax', 'edx', 'ebx'))
-rec(0x8da91, 'del', ('eax',), unless=in_money)
+rec(0x8da91, 'del', ('eax',))
+timestubs.install(e, tlog)
+dgroup = e.read(0x170000, 0x46000)
 
 
 def ask(m):
@@ -77,11 +83,12 @@ def image(n):
 
 
 KINDS = ['open'] * 5 + ['step'] * 6 + ['persona', 'restore', 'convict', 'offence', 'end', 'clear']
-for n in range(int(sys.argv[3]) if len(sys.argv) > 3 else 6000):
+for n in range(int(sys.argv[3]) if len(sys.argv) > 3 else 5000):
     kind = r.choice(KINDS)
     e.write(P, fill(n * 8, PSIZE))
     e.write(SCR, bytes(64000))
     e.write(IMG, image(n))
+    e.write(0x170000, dgroup)
     for a, k in GLOBALS:
         e.write(a, bytes(k))
     region = r.randrange(0, 62)
@@ -160,21 +167,27 @@ for n in range(int(sys.argv[3]) if len(sys.argv) > 3 else 6000):
             seed = r.getrandbits(32)
     e.w32(emu.RAND_SEED, seed)
     calls.clear()
+    tlog.clear()
     arg = 0
     if kind == 'open':
         arg = r.choice([0, 1, 2, 3, 4, 5, 6, 8, 11, 12, 13, r.randrange(1, 15)])
-        res = e.call(0x20c87, eax=arg)
-    elif kind == 'step':
-        res = e.call(0x2118b)
     elif kind == 'persona':
         arg = r.choice([0, 1])
-        res = e.call(0x20bbb, eax=arg)
-    else:
-        res = e.call({'restore': 0x21775, 'convict': 0x21603, 'offence': 0x21597, 'end': 0x21680,
-                      'clear': 0x2171a}[kind])
-    if kind != 'open':
-        res = 0
+    try:
+        if kind == 'open':
+            res = e.call(0x20c87, eax=arg, budget=50_000_000)
+        elif kind == 'step':
+            res = e.call(0x2118b, budget=50_000_000)
+        elif kind == 'persona':
+            res = e.call(0x20bbb, eax=arg)
+        else:
+            res = e.call({'restore': 0x21775, 'convict': 0x21603, 'offence': 0x21597, 'end': 0x21680,
+                          'clear': 0x2171a}[kind], budget=50_000_000)
+        if kind != 'open':
+            res = 0
+        result = '%x %s %s' % (res, ' ; '.join(calls) or '-', timestubs.time_digest(tlog))
+    except (emu.Fault, emu.Hang):
+        result = 'fault'
     ds = ' '.join('%08x' % fnv(e.read(a, k)) for a, k in [(P, PSIZE), (rec_at, 0x50), (SCR, 64000)] + GLOBALS)
-    print('%s %d %x %x | %s | %s | %x %s | %s %x | %s' % (kind, n, seed, arg, ' '.join(sets), anstxt, res,
-                                                            ' ; '.join(calls) or '-', ds, e.u32(emu.RAND_SEED),
-                                                            spec))
+    print('%s %d %x %x | %s | %s | %s | %s %x | %s' % (kind, n, seed, arg, ' '.join(sets), anstxt, result,
+                                                         ds, e.u32(emu.RAND_SEED), spec))

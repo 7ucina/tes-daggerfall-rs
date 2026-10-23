@@ -27,6 +27,7 @@ use crate::character::add_skill_uses;
 use crate::cstring::memcpy_at;
 use crate::guild::membership;
 use crate::machine::Machine;
+use crate::time::{TimeHooks, pass_minutes};
 use crate::money;
 use crate::politics::region_faction;
 use crate::random::{rand, range};
@@ -52,7 +53,9 @@ const FILE: u32 = 0x17_06E1;
 const FREED: u32 = 0x9797_9797;
 
 /// Routines outside crime.c the court reaches.
-pub trait CrimeHooks {
+/// Time passing (time.rs) runs for real; its own unported callees go to
+/// TimeHooks::call.
+pub trait CrimeHooks: TimeHooks {
     /// 6974E: a sound.
     fn sound(&mut self, m: &mut Machine, s: u32);
     /// 876AD (region, 1, the world's word +1B, 0) indoors-to-court.
@@ -76,8 +79,6 @@ pub trait CrimeHooks {
     fn serve(&mut self, m: &mut Machine, days: u32);
     /// 1B470: the reputation event of the region's faction (kind 0Fh).
     fn faction_event(&mut self, m: &mut Machine, faction: u32, delta: u32);
-    /// 4AB2F: time passes (minutes).
-    fn pass_time(&mut self, m: &mut Machine, minutes: u32);
     /// A0024: free a heap block (file, line).
     fn release(&mut self, m: &mut Machine, ptr: u32, file: u32, line: u32);
     /// 8DA91: delete an object and its tree.
@@ -169,10 +170,10 @@ pub fn clear_people(m: &mut Machine, h: &mut impl CrimeHooks) {
 
 /// 21680: the court ends: four hours pass (fatigue kept), the picture is
 /// freed, the people cleared.
-pub fn end_court(m: &mut Machine, h: &mut impl CrimeHooks) {
+pub fn end_court(m: &mut Machine, h: &mut impl CrimeHooks) -> Option<()> {
     let p = m.r32(PLAYER);
     let fatigue = m.r16(p + 0x9B);
-    h.pass_time(m, 0xF0);
+    pass_minutes(m, h, 0xF0)?;
     let p = m.r32(PLAYER);
     m.w16(p + 0x9B, fatigue);
     m.w8(0x18_7CA8, 1);
@@ -185,6 +186,7 @@ pub fn end_court(m: &mut Machine, h: &mut impl CrimeHooks) {
     }
     clear_people(m, h);
     m.w8(0x19_40D5, m.r8(0x19_40D5) & 0xBF);
+    Some(())
 }
 
 /// The way out by a special item (20FE1 and 21079): message, vitals,
@@ -198,8 +200,7 @@ fn escape(m: &mut Machine, h: &mut impl CrimeHooks, msg: u32) -> Option<()> {
     h.walk(m, w, 0x2_0C55);
     h.after_walk(m);
     m.w32(0x19_5B14, 0);
-    end_court(m, h);
-    Some(())
+    end_court(m, h)
 }
 
 /// 20C87: open a case for crime `crime` (from 1), or with 0 only ask
@@ -332,7 +333,7 @@ pub fn court_step(m: &mut Machine, h: &mut impl CrimeHooks) -> Option<()> {
                             m.w8(STEP, 3);
                         } else {
                             h.put_out(m, m.r32(WORLD), 8);
-                            end_court(m, h);
+                            end_court(m, h)?;
                         }
                     } else {
                         let w = money::wealth(m);
@@ -415,7 +416,7 @@ pub fn court_step(m: &mut Machine, h: &mut impl CrimeHooks) -> Option<()> {
             h.put_out(m, m.r32(WORLD), 0xC);
             m.w8(STEP, 100);
         }
-        100 => end_court(m, h),
+        100 => end_court(m, h)?,
         _ => {}
     }
     Some(())
