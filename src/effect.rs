@@ -25,7 +25,7 @@ use crate::itemgen::{ItemHooks, item_of_kind};
 use crate::machine::Machine;
 use crate::object::{clone, create_child, delete_one, delete_tree, move_to, new_id};
 use crate::random::range;
-use crate::spell::{SpellHooks, spell_cost, spell_lands};
+use crate::spell::{FOUND_OBJECT, FOUND_SLOT, SpellHooks, find_effect, spell_cost, spell_lands};
 
 pub const PLAYER_ENTITY: u32 = 0x19_5AA0;
 pub const PLAYER: u32 = 0x19_5BE0;
@@ -228,6 +228,47 @@ fn end_effect_(m: &mut Machine, spell: u32) -> Option<()> {
         }
     }
     delete_tree(m, spell)?;
+    Some(())
+}
+
+/// Revealing effects (type, flag mask) - invisibility, chameleon, shadow.
+const REVEALED: u32 = 0x18_5C3F;
+
+/// 5B828: `obj` attacks, which ends its invisibility, chameleon and
+/// shadow (flags +D0h, tested as a word for 3004h): for each of the three
+/// types an active spell with one (5B905) has that effect undone (8A550)
+/// when its subtype byte is 0 - and the spell ended (8A4E4) when it was
+/// the first effect and no second follows; with no such spell the flag
+/// bit is cleared. None where the original faults.
+pub fn reveal(m: &mut Machine, obj: u32) -> Option<()> {
+    m.guard(|m| reveal_(m, obj))?
+}
+
+fn reveal_(m: &mut Machine, obj: u32) -> Option<()> {
+    if m.r16(obj + 0xD0) & 0x3004 == 0 {
+        return Some(());
+    }
+    for i in 0..3 {
+        let ty = m.r32(REVEALED + 8 * i);
+        // the chance and parameter go to the routine's own dead local
+        let rec = find_effect(m, obj, ty, 0, 0);
+        if rec == 0 {
+            let mask = m.r32(REVEALED + 8 * i + 4);
+            m.w32(obj + 0xD0, m.r32(obj + 0xD0) & !mask);
+            continue;
+        }
+        let n = m.r16(FOUND_SLOT) as i16 as i32 as u32;
+        if m.r8(rec.wrapping_add(n.wrapping_mul(2)).wrapping_add(1)) != 0 {
+            continue;
+        }
+        end_one(m, rec, n, obj);
+        if m.r16(FOUND_SLOT) == 0 && m.r8(rec + 2) == 0xFF {
+            end_effect_(m, m.r32(FOUND_OBJECT))?;
+        }
+        if m.faulted() {
+            return None;
+        }
+    }
     Some(())
 }
 

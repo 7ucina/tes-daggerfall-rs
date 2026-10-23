@@ -62,9 +62,6 @@ impl HitHooks for Rec {
 }
 
 impl BlowHooks for Rec {
-    fn reveal(&mut self, _: &mut Machine, obj: u32) {
-        self.log("R", &[obj]);
-    }
     fn splash(&mut self, _: &mut Machine, target: u32, force: i32, angle: u32, size: i32) {
         self.log("K", &[target, force as u32, angle, size as u32]);
     }
