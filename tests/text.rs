@@ -11,6 +11,8 @@ const QSTR: u32 = 0x32_0000;
 const BUFS: u32 = 0x33_0000;
 const MC: (usize, usize) = (0x18_8A40, 0x90);
 const WORK: (usize, usize) = (0x19_0FE4, 0x100);
+/// %mpw's lines (58B76), with the NUL written one past their end.
+const POWERS: (usize, usize) = (0x19_13E4, 0x400);
 
 const PTRS: [u32; 23] = [
     0x19_5BE0, 0x19_5A80, 0x19_5AA8, 0x19_5AC4, 0x19_5BDC, 0x19_6728, 0x19_6720, 0x19_671C, 0x19_670C,
@@ -53,6 +55,7 @@ fn setup(m: &mut Machine, n: u64, over: &[u32]) {
     m.mem[QSTR as usize..QSTR as usize + q.len()].copy_from_slice(q.as_bytes());
     m.mem[MC.0..MC.0 + MC.1].fill(0);
     m.mem[WORK.0..WORK.0 + WORK.1].fill(0);
+    m.mem[POWERS.0..POWERS.0 + POWERS.1].fill(0xAA);
     m.w32(Z_NUMBER, 0);
     let mut it = over.iter().copied();
     let mut next = || it.next().unwrap();
@@ -162,6 +165,7 @@ fn matches_original() {
                 (hex(want[5]), hex(want[6]), hex(want[7])),
                 "seeds, case {n}: {text:?}"
             );
+            assert_eq!(d(POWERS.0, POWERS.1), want[8], "powers, case {n}: {text:?}");
             compared += 1;
         }
         cases += 1;
