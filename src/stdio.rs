@@ -15,8 +15,10 @@
 //! Open streams are linked from [1AD3F8] by 8-byte records (next, FILE);
 //! fclose moves a record to the free list at [1AA710] for the next fopen.
 //!
-//! Paths the game never takes (writing, appending, devices, temporary
-//! files, conversions other than %s) give None.
+//! Writing: fputc, fputs, vfprintf/fprintf/printf and fflush over the
+//! buffer and ACC4F's flush, as the memory checker's report uses them
+//! (crt.rs). Paths the game never takes (appending on open, temporary
+//! files, fscanf conversions other than %s) give None.
 
 use crate::clib::{self, dos_error, set_errno};
 use crate::cstring::{memset_mc, tolower};
@@ -377,16 +379,182 @@ fn tell(m: &mut Machine, fp: u32) -> u32 {
     if flag1(m, fp) & 0x10 != 0 { pos.wrapping_add(cnt) } else { pos.wrapping_sub(cnt) }
 }
 
+/// B73D8: write `n` bytes untranslated (an append stream seeks to the end
+/// first); the count written, or -1 with errno from the DOS error. A short
+/// write sets errno 12.
+fn raw_write(m: &mut Machine, h: u32, buf: u32, n: u32) -> u32 {
+    if clib::io_mode(m, h) & 0x80 != 0 {
+        if let Err(e) = m.dos.seek(h as u16, 0, 2) {
+            return dos_error(m, e as u32);
+        }
+    }
+    let bytes = m.mem[buf as usize..buf.wrapping_add(n) as usize].to_vec();
+    match m.dos.write(h as u16, &bytes) {
+        Ok(w) => {
+            if w != n {
+                set_errno(m, 12);
+            }
+            w
+        }
+        Err(e) => dos_error(m, e as u32),
+    }
+}
+
+/// ACC4F: write out what is buffered (a dirty stream); a clean one gives
+/// back what it read ahead (unless a device). 0, or -1 (error flag 20h).
+pub fn flush(m: &mut Machine, fp: u32) -> u32 {
+    let mut r = 0;
+    if flag1(m, fp) & 0x10 != 0 {
+        m.w8(fp + FLAGS + 1, flag1(m, fp) & 0xEF);
+        if flag0(m, fp) & 2 != 0 && m.r32(fp + BASE) != 0 {
+            let (h, base, cnt) = (m.r32(fp + HANDLE), m.r32(fp + BASE), m.r32(fp + CNT));
+            let w = raw_write(m, h, base, cnt);
+            if w == EOF {
+                m.w8(fp + FLAGS, flag0(m, fp) | 0x20);
+                r = EOF;
+            } else if w != m.r32(fp + CNT) {
+                set_errno(m, 12);
+                m.w8(fp + FLAGS, flag0(m, fp) | 0x20);
+                r = EOF;
+            }
+        }
+    } else if m.r32(fp + BASE) != 0 {
+        m.w8(fp + FLAGS, flag0(m, fp) & 0xEF);
+        if flag1(m, fp) & 0x20 == 0 {
+            let cnt = m.r32(fp + CNT);
+            if cnt != 0 {
+                let h = m.r32(fp + HANDLE);
+                if clib::lseek(m, h, cnt.wrapping_neg(), 1) == EOF {
+                    m.w8(fp + FLAGS, flag0(m, fp) | 0x20);
+                    r = EOF;
+                }
+            }
+        }
+    }
+    m.w32(fp + CNT, 0);
+    m.w32(fp + PTR, m.r32(fp + BASE));
+    r
+}
+
+/// AD34B fputc: in text mode \n goes out as \r\n; the buffer is flushed
+/// when full, after a \n on a line-buffered stream, and after every
+/// character on an unbuffered one. The character, or -1.
+pub fn fputc(m: &mut Machine, c: u32, fp: u32) -> u32 {
+    if flag0(m, fp) & 2 == 0 {
+        set_errno(m, 4);
+        m.w8(fp + FLAGS, flag0(m, fp) | 0x20);
+        return EOF;
+    }
+    if m.r32(fp + BASE) == 0 {
+        alloc_buffer(m, fp);
+    }
+    let mut when = 0x400;
+    let put = |m: &mut Machine, b: u8| {
+        m.w8(fp + FLAGS + 1, flag1(m, fp) | 0x10);
+        let p = m.r32(fp + PTR);
+        m.w8(p, b);
+        m.w32(fp + PTR, p.wrapping_add(1));
+        m.w32(fp + CNT, m.r32(fp + CNT).wrapping_add(1));
+    };
+    if c == u32::from(b'\n') {
+        when = 0x600;
+        if flag0(m, fp) & 0x40 == 0 {
+            put(m, b'\r');
+            if m.r32(fp + CNT) == m.r32(fp + BUFSIZE) && flush(m, fp) != 0 {
+                return EOF;
+            }
+        }
+    }
+    put(m, c as u8);
+    if (when & m.r32(fp + FLAGS) != 0 || m.r32(fp + CNT) == m.r32(fp + BUFSIZE)) && flush(m, fp) != 0 {
+        return EOF;
+    }
+    c & 0xFF
+}
+
+/// B6E16 fputs(s, fp): an unbuffered stream is line buffered for the
+/// while and flushed after. The characters written, or -1.
+pub fn fputs(m: &mut Machine, s: u32, fp: u32) -> u32 {
+    if m.r32(fp + BASE) == 0 {
+        alloc_buffer(m, fp);
+    }
+    let unbuffered = flag1(m, fp) & 4 != 0;
+    if unbuffered {
+        m.w8(fp + FLAGS + 1, (flag1(m, fp) & 0xF9) | 2);
+    }
+    let mut r = 0;
+    let mut at = s;
+    loop {
+        let c = m.r8(at);
+        if c == 0 {
+            break;
+        }
+        at = at.wrapping_add(1);
+        if fputc(m, c as u32, fp) == EOF {
+            r = EOF;
+            break;
+        }
+    }
+    if unbuffered {
+        m.w8(fp + FLAGS + 1, (flag1(m, fp) & 0xF9) | 4);
+        if r == 0 {
+            r = flush(m, fp);
+        }
+    }
+    if r == 0 { at.wrapping_sub(s) } else { r }
+}
+
+/// A368F vfprintf(fp, fmt, va): an unbuffered stream is fully buffered
+/// for the while and flushed after; the stream's end-of-file and error
+/// flags are kept across it. The characters, or -1 if an error is set.
+pub fn vfprintf(m: &mut Machine, fp: u32, fmt: u32, va: u32) -> Option<u32> {
+    let kept = m.r32(fp + FLAGS) & 0x30;
+    m.w8(fp + FLAGS, flag0(m, fp) & 0xCF);
+    if m.r32(fp + BASE) == 0 {
+        alloc_buffer(m, fp);
+    }
+    let unbuffered = flag1(m, fp) & 4 != 0;
+    if unbuffered {
+        m.w8(fp + FLAGS + 1, (flag1(m, fp) & 0xFA) | 1);
+    }
+    let mut n = crate::printf::prtf(m, crate::printf::Sink::Stream(fp), fmt, va)?;
+    if unbuffered {
+        m.w8(fp + FLAGS + 1, (flag1(m, fp) & 0xFA) | 4);
+        flush(m, fp);
+    }
+    if flag0(m, fp) & 0x20 != 0 {
+        n = EOF;
+    }
+    m.w32(fp + FLAGS, m.r32(fp + FLAGS) | kept);
+    Some(n)
+}
+
+/// stdout (__iob[1]).
+pub const STDOUT: u32 = 0x18_90A2;
+
+/// 9DAEE printf(fmt, ...) to stdout; `va` addresses the arguments.
+pub fn printf(m: &mut Machine, fmt: u32, va: u32) -> Option<u32> {
+    vfprintf(m, STDOUT, fmt, va)
+}
+
+/// B704C fflush(fp); fflush(NULL) (B7368, every stream) gives None.
+pub fn fflush(m: &mut Machine, fp: u32) -> Option<u32> {
+    if fp == 0 {
+        return None;
+    }
+    Some(flush(m, fp))
+}
+
 /// A3280: flush, put the DOS position where the caller is, close the
 /// handle, free the buffer.
 fn close_stream(m: &mut Machine, fp: u32) -> Option<u32> {
     if m.r32(fp + FLAGS) == 0 {
         return Some(EOF);
     }
-    if flag1(m, fp) & 0x10 != 0 {
-        return None; // ACC4F: flushing written data; streams are read only
-    }
     let mut r = 0;
+    if flag1(m, fp) & 0x10 != 0 {
+        r = flush(m, fp);
+    }
     let pos = tell(m, fp);
     if pos != EOF {
         let h = m.r32(fp + HANDLE);

@@ -74,10 +74,13 @@ How a routine gets ported and checked. Read this before starting a round.
 - The memory checker is off: its wrappers only record the call site and
   an operation byte; port that bookkeeping, it is compared.
   Its pointer test A88CD still runs: a pointer below 10h is reported
-  (A375B: MEMCHECK.LOG created and appended, the handler [189330]) and
-  the routine carries on - unported, the port gives None (printf.rs).
-  Booting to main leaves [189330] at the runtime's ADE60; the game's main
-  installs the empty 9DBF9 there.
+  (crt::check_pointer: MEMCHECK.LOG created with its header and
+  appended, then the handler [189330]) and the routine carries on.
+  Booting to main leaves [189330] at the runtime's ADE60, which prints
+  the message to stdout; the game's main installs the empty 9DBF9 there.
+- The DOS model's clock (int 21h 2Ah/2Ch) stands still at Sunday
+  1 September 1996, noon, unless a case sets it: `Dos.clock` in the port,
+  `d.clock` in harness/dos.py (same layout, src/dos.rs CLOCK).
 - Run `tools/regen_check.sh DIR` and the full `cargo test --release`
   after any merge.
 - Memory caps: every test binary runs under tools/capped.sh (cargo

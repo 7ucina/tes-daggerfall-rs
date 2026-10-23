@@ -18,6 +18,7 @@ import emu as emu_mod  # noqa: E402
 
 from emu import PSP, ENV, SEL_CODE, SEL_PSP, SEL_ENV  # noqa: E402
 DTA_DEFAULT = PSP + 0x80
+CLOCK = (1996, 9, 1, 0, 12, 0, 0, 0)  # Sunday 1 September 1996, noon
 MAIN = 0x10010
 CF = 1
 
@@ -88,6 +89,9 @@ class Dos:
         self.brk_top = emu_mod.MEM_TOP
         self.dta = DTA_DEFAULT
         self.searches = {}         # DTA address -> entries still to find
+        # int 21h 2Ah/2Ch: year, month, day, weekday (0 Sunday), hour, minute,
+        # second, hundredths; it stands still (src/dos.rs CLOCK)
+        self.clock = list(CLOCK)
         uc = e.uc
         uc.reg_write(UC_X86_REG_ES, SEL_PSP)  # the extender's entry state
         tail = (' ' + ' '.join(args)).encode() if args else b''
@@ -188,13 +192,15 @@ class Dos:
             self.dta = edx
         elif ah == 0x2F:
             e.set_reg('ebx', self.dta)
-        elif ah == 0x2A:            # date: 1996-09-01
-            e.set_reg('ecx', 1996)
-            e.set_reg('edx', (9 << 8) | 1)
-            e.set_reg('eax', (eax & ~0xFF) | 0)
-        elif ah == 0x2C:            # time 12:00:00.00
-            e.set_reg('ecx', 12 << 8)
-            e.set_reg('edx', 0)
+        elif ah == 0x2A:            # date (self.clock; default 1996-09-01, a Sunday)
+            y, mo, dd, wd = self.clock[:4]
+            e.set_reg('ecx', y)
+            e.set_reg('edx', (mo << 8) | dd)
+            e.set_reg('eax', (eax & ~0xFF) | wd)
+        elif ah == 0x2C:            # time (self.clock; default 12:00:00.00)
+            h, mi, sec, cs = self.clock[4:]
+            e.set_reg('ecx', (h << 8) | mi)
+            e.set_reg('edx', (sec << 8) | cs)
         elif ah == 0x25 or ah == 0x35:  # set/get vector: ignore
             if ah == 0x35:
                 e.set_reg('ebx', 0)
