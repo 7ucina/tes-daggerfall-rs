@@ -998,8 +998,8 @@ and the buffer 27947; the sky 88A68; a house's front door 87281 with 871FA
 14853/1490D/6103A, lights 99D0D); the area grids 7E5C2/7E74E, 88213 and
 the shop keeper's way home 86A71. Coverage 1285 of 3056 functions.
 
-Wired: enter.rs (86D37 keeps the area, 86F50 restores it and runs the sky
-and the front door, 876AD the front door and the automap load), newgame.rs
+Wired: enter.rs (86D37 keeps the area (7FA4B), 866B4 runs the sky, 876AD
+the front door and the automap load), newgame.rs
 (the dungeon start's 28C72; gen_newgame's 86794 stub now leaves [1789FA]
 3 as the real load does, which had hidden 28C72's whole body), save.rs
 (load_game's 28F56).
@@ -1016,7 +1016,8 @@ object is always freshly made, all marks zero (saveload and keep catch it).
 Kept bugs: 28C72 clears 50000 bytes at [195C44], whose buffer is 2804h.
 
 Left (still hooks): maplogic 86794 (the dungeon load's state part, 733
-bytes), 86B0B (556) and 88732 (400) in enter.rs; objlib's objects by
+bytes), 86B0B (556; the only caller of 7F8AE, so keep::restore is ported
+and tested but not yet called) and 88732 (400) in enter.rs; objlib's objects by
 building kind 84A7C (994), 85407 (523), 86149 (459); building.rs's
 dungeon door still calls 86794/28C72/87281 by address (BuildingHooks is
 not EnterHooks, and gen_building's 86794 stub would need the dungeon flag
