@@ -3,6 +3,7 @@
 //! emulator.
 
 pub mod archive;
+pub mod area;
 pub mod attack;
 pub mod bank;
 pub mod boot;
