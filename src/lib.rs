@@ -50,6 +50,7 @@ pub mod random;
 pub mod rest;
 pub mod save;
 pub mod spell;
+pub mod spellmaker;
 pub mod stdio;
 pub mod talk;
 pub mod text;

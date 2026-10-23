@@ -1,0 +1,178 @@
+"""spells.c: the spellmaker's rules (src/spellmaker.rs, tests/spellmaker.rs).
+
+Each case restores one booted session with the object system started,
+builds with the original's 8DCE3 a player (its block from fill, the gold
+set), perhaps a spellbook (an item of group 1Bh) holding spells with given
+ids, the spell library at [195B04] (fill, each name cleared below a
+density, each id modulo a range), the work buffer [195C44] (fill), the
+spell record being made at 196036 ([178A0A]), the mouse buttons, the
+library permission, the effect slot [195F30] and an id list at 380000h,
+then calls one routine. The messages 3F09F, the notice 3EC2A, the sound
+69938, the pick list 7D24F, the library pick 39C09 (answering a work
+buffer record or 0) and the fatal box 50069 are stubbed and recorded;
+objects, money, the files (SPELLS.STD, the pictures) and the heap run for
+real. SPELLS.STD is read back afterwards to compare what was written.
+
+Line: case op arg seed buttons allowed slot gold pick | record | book spell
+ids (- for no book) | lseed density idrange wseed | ids | out eax | calls
+| digests: DGROUP, the heap arena, its top, the work buffer (and the
+18000h after it), the library,
+SPELLS.STD as read back"""
+import os
+import random
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+import dos  # noqa: E402
+import emu  # noqa: E402
+from fill import fill, fnv  # noqa: E402
+
+DG = (0x170000, 0x1B4000 - 0x170000)
+WORK = (0x340000, 0x8000)
+GAP = (0x348000, 0x18000)  # after the work buffer: a library search may run on
+LIB = (0x360000, 0x2C80)
+IDS = 0x380000
+READBACK = 0x390000
+REC = 0x196036
+NAMES = 0x182686
+
+# (name, address, argument kind)
+OPS = [('open', 0x36f69, 'flag'), ('close', 0x37732, None),
+       ('elem0', 0x378d1, None), ('elem1', 0x37934, None), ('elem2', 0x37997, None),
+       ('elem3', 0x379fa, None), ('elem4', 0x37a5d, None), ('eclass', 0x37ab7, None),
+       ('tgt0', 0x37b6a, None), ('tgt1', 0x37bce, None), ('tgt2', 0x37c31, None),
+       ('tgt3', 0x37c94, None), ('tgt4', 0x37cf7, None), ('tclass', 0x37d5a, None),
+       ('buy', 0x37e07, None), ('buy', 0x37e07, None), ('buy', 0x37e07, None),
+       ('new', 0x38067, None), ('sub', 0x3817f, 'sub'), ('effect', 0x38228, 'type'),
+       ('effect', 0x38228, 'type'), ('menu', 0x383cc, None), ('slot', 0x3853c, 'slottype'),
+       ('set0', 0x3859f, 'delta'), ('set1', 0x385de, 'delta'), ('set2', 0x3861e, 'delta'),
+       ('set3', 0x38660, 'delta'), ('set4', 0x3869f, 'delta'), ('set5', 0x386df, 'delta'),
+       ('set6', 0x38721, 'delta'), ('set7', 0x38763, 'delta'), ('set8', 0x387a6, 'delta'),
+       ('set9', 0x387eb, 'delta'), ('set10', 0x38830, 'delta'), ('text', 0x39224, 'slot'),
+       ('icon', 0x39993, None), ('iconup', 0x399fd, None), ('icondown', 0x39a46, None),
+       ('id', 0x39a8f, None), ('id', 0x39a8f, None), ('inbook', 0x39b93, 'id'),
+       ('libnames', 0x39d24, 'filter'), ('libids', 0x39e5f, 'ids'), ('libdel', 0x39f94, None),
+       ('libload', 0x39fd6, None), ('libsave', 0x3a036, None), ('practice', 0x3a2ad, 'n')]
+
+
+def main():
+    r = random.Random(int(sys.argv[3]) if len(sys.argv) > 3 else 1)
+    count = int(sys.argv[4]) if len(sys.argv) > 4 else 3000
+    e, d, _, _ = dos.boot(sys.argv[1], sys.argv[2], ['Z.CFG'])
+    e.call(0x8d8cc)
+    e.write(0x1917e4, b'c:\\dagger\\arena2\\\0')
+    e.write(0x191834, b'd:\\dagger\\arena2\\\0')
+    types = [t for t in range(0x33) if e.u32(NAMES + 4 * t)]
+    snap = dos.Snapshot(e, d)
+    calls = []
+    pick = [0]
+    e.record(0x3f09f, 'M', calls, regs=('eax', 'edx'))
+    e.record(0x3ec2a, 'N', calls, regs=('eax', 'edx'))
+    e.record(0x69938, 'D', calls, regs=('eax', 'edx', 'ebx'))
+    e.record(0x7d24f, 'L', calls, regs=('eax',))
+    e.record(0x39c09, 'P', calls, regs=(), ret=lambda: pick[0])
+    e.fatal_box('E', calls)
+    for n in range(count):
+        snap.restore()
+        name, addr, kind = r.choice(OPS)
+        arg = {None: 0, 'flag': r.randrange(2), 'sub': r.choice([0, 1, 2, r.randrange(12)]),
+               'type': r.choice(types + [r.randrange(0x33)]),
+               'slottype': r.choice([0xff, 0xff] + types),
+               'delta': r.choice([1, -1, 5, -5, r.randrange(-100, 101)]) & 0xffff,
+               'slot': r.randrange(3), 'id': r.randrange(12),
+               'filter': r.choice([0, IDS]), 'ids': IDS, 'n': r.randrange(1, 4)}[kind]
+        seed = r.getrandbits(32)
+        buttons = r.choice([0, 0, 0, 1, 2, 2, 3])
+        allowed = r.choice([0, 1, 1, 0xff])
+        slot = r.choice([0, 1, 2, 2, 0xffff])
+        gold = r.choice([0, 50, 500, 5000, 100000, r.getrandbits(32)])
+        pk = r.choice([0, r.randrange(0x80), r.randrange(0x59)])
+        pick[0] = 0 if pk == 0 else WORK[0] + pk * 0x59
+        # the record: effects, settings, costs, name, icon, id
+        rec = bytearray(fill(r.getrandbits(32), 0x59))
+        for i in range(3):
+            if r.random() < 0.4:
+                rec[2 * i], rec[2 * i + 1] = 0xff, 0xff
+            else:
+                rec[2 * i] = r.choice(types + [r.randrange(0x33)])
+                rec[2 * i + 1] = r.choice([0xff, 0xff, r.randrange(12)])
+        rec[6] = r.randrange(5)
+        rec[7] = r.randrange(5)
+        for i in range(3):
+            rec[8 + 2 * i:10 + 2 * i] = r.choice([0, 3, 40, 300, r.randrange(0x10000)]).to_bytes(2, 'little')
+        if r.random() < 0.2:
+            rec[0x2f] = 0
+        rec[0x48] = r.choice([0, 0x44, r.randrange(0x45)])
+        # full books (80h, 81h spells) only where the count matters
+        sizes = [0, 1, 3, 8] + ([0x80, 0x81] if name in ('buy', 'id', 'libsave') else [])
+        book = None if r.random() < 0.15 else [r.randrange(16) for _ in range(r.choice(sizes))]
+        lseed, wseed = r.getrandbits(32), r.getrandbits(32)
+        density = r.choice([0, 0x40, 0xc0, 0xff])
+        idrange = r.choice([4, 12, 40, 256])
+        ids = bytes(r.randrange(16) for _ in range(r.randrange(6)))
+        if r.random() < 0.85:
+            ids += b'\xff'
+        # the session
+        e.w32(emu.RAND_SEED, seed)
+        e.w8(0x12ac00, buttons)
+        e.w8(0x195ae8, allowed)
+        e.w16(0x195f30, slot)
+        e.w8(0x142309, 0)
+        e.write(REC, bytes(rec))
+        e.w32(0x178a0a, REC)
+        build(e, seed, gold, book, lseed, density, idrange, wseed, ids)
+        calls.clear()
+        try:
+            eax = e.call(addr, eax=REC if name == 'practice' else arg, edx=arg if name == 'practice' else 0,
+                         budget=40_000_000)
+            out = 'exit' if any(c.startswith('E') for c in calls) else 'ok'
+        except emu.GameExit:
+            out, eax = 'exit', 0
+        except (emu.Fault, emu.Hang):
+            out, eax = 'fault', 0
+        digs = '%08x %08x %x %08x %08x' % (fnv(e.read(*DG)), fnv(e.read(0x1000000, d.arena - 0x1000000)),
+                                           d.arena, fnv(e.read(WORK[0], WORK[1] + GAP[1])), fnv(e.read(*LIB)))
+        if out == 'ok':
+            e.write(READBACK, bytes(0x2c80))
+            e.call(0x6cb53, eax=0x170b69, edx=READBACK)
+            digs += ' %08x' % fnv(e.read(READBACK, 0x2c80))
+        print('%d %s %x %x %x %x %x %x %x | %s | %s | %x %x %x %x | %s | %s %x | %s | %s' % (
+            n, name, arg, seed, buttons, allowed, slot, gold, pk, bytes(rec).hex(),
+            '-' if book is None else ','.join(map(str, book)) or 'empty',
+            lseed, density, idrange, wseed, ids.hex() or '-', out, eax & 0xffffffff,
+            ' ; '.join(calls) or '-', digs))
+
+
+def build(e, seed, gold, book, lseed, density, idrange, wseed, ids):
+    """The case's world (tests/spellmaker.rs builds the same)."""
+    world = e.u32(0x195ac4)
+    player = e.call(0x8dce3, eax=world, edx=0, ebx=0x200)
+    e.write(player + 0x47, bytes(fill(seed, 0x200)))
+    e.w32(player + 0x47 + 0x85, gold)
+    e.w32(0x195aa0, player)
+    e.w32(0x195be0, player + 0x47)
+    e.w32(0x195aa4, player)
+    if book is not None:
+        b = e.call(0x8dce3, eax=player, edx=0, ebx=0x6b)
+        e.w8(b, 2)
+        e.w16(b + 0x67, 0x1b)
+        e.w16(b + 0x69, 0)
+        for i in book:
+            o = e.call(0x8dce3, eax=b, edx=0, ebx=0x59)
+            e.w8(o, 9)
+            e.w8(o + 0x90, i)
+    lib = fill(lseed, LIB[1])
+    for s in range(0x80):
+        if lib[s * 0x59 + 0x2f] < density:
+            lib[s * 0x59 + 0x2f] = 0
+        lib[s * 0x59 + 0x49] %= idrange
+    e.write(LIB[0], bytes(lib))
+    e.w32(0x195b04, LIB[0])
+    e.write(WORK[0], bytes(fill(wseed, WORK[1])))
+    e.write(GAP[0], bytes(GAP[1]))
+    e.w32(0x195c44, WORK[0])
+    e.write(IDS, ids + bytes(0x100 - len(ids)))
+
+
+main()
