@@ -549,6 +549,17 @@ stubbed from harness/timestubs.py. Still standing, and why:
 10. **player attack (M)** - weapons.c 733AD (melee: target pick -> 2D62F
     blow -> damage), 72E85 bows (arrows), 7425E; steal 1374D. Input and
     swing animation as hooks. Prereq: combat, damage, creature.
+    DONE (src/attack.rs, tests/attack.rs): 733AD, 72E85, 72AC7, 72C23,
+    7425E (+99922, 13A00/13981, 138E4), 1374D, 97488, 73980, 73DF9,
+    73F5D, 63DDC, 40BCD, 41409, 72851, 62EF7 (and XnGine C7FD9/C7FF4);
+    combat's 65A8C/8DA4D now run (gen_blow on a pool world). Left:
+    73B3E (an arrow's flight step: collision 219B8), 73ADF, 72916/728D2/
+    73EDB (weapon pictures), 74024 (the activate dispatcher), 7461D
+    (entering a building through its door); click.rs's `steal` and
+    `switch` hooks still stand (ClickHooks would need AttackHooks, which
+    brings the blow's whole hook set); guards.rs's `off_view` (62EF7) can
+    now be the ported `attack::turn`; 40C87, 41347, 401F1 stay hooks in
+    attack.rs (the guards need the creature hook set).
 11. **new game & start-up state (M/L)** - init.c 4F5F3 (new character
     into the world), 5069B, kludge.c 4504D (starting kit), career.c
     245EF biography; 4ED36's data loading only where it fills game

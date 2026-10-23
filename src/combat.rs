@@ -195,10 +195,6 @@ pub const MATERIAL_TEXT: u32 = 0x17_0968;
 pub trait BlowHooks: crate::damage::HitHooks + DamageHooks {
     /// 2F72F: blood splash and knock-back on the target.
     fn splash(&mut self, m: &mut Machine, target: u32, force: i32, angle: u32, size: i32);
-    /// 65A8C (disease.c): poison from a coated weapon.
-    fn poison(&mut self, m: &mut Machine, target: u32, kind: u32);
-    /// 8DA4D (objlib.c): the coating is used up.
-    fn free_object(&mut self, m: &mut Machine, obj: u32);
     /// 601ED (equip.c): an item wears by the damage.
     fn wear(&mut self, m: &mut Machine, item: u32, dealt: i32);
 }
@@ -418,10 +414,11 @@ pub fn blow(m: &mut Machine, h: &mut impl BlowHooks, attacker: u32, target: u32,
     }
     let coat = m.r32(m.r32(weapon_at) + 0x3F);
     if coat != 0 {
+        // the poison (65A8C) takes, and the coating is used up (8DA4D)
         let kind = m.r8(coat + 0x47) as u32;
-        h.poison(m, target, kind);
+        crate::disease::catch_special(m, target, kind, 0)?;
         let coat = m.r32(m.r32(weapon_at) + 0x3F);
-        h.free_object(m, coat);
+        crate::object::delete_one(m, coat)?;
     }
     crate::effect::reveal(m, attacker)?;
     strike_effects(m, h, wb, attacker, target, dealt)?;
