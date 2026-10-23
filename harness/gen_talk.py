@@ -66,7 +66,6 @@ rec(0x3F09F, 'M', ('eax',))
 rec(0x7CBA1, 'N', ('eax',))
 rec(0x59973, 'P', ('eax',), 'person')
 rec(0x16AA3, 'F', ('eax',))
-rec(0x4AB2F, 'T', ('eax',))
 rec(0x17DE3, 'K', ('eax',), 'known')
 rec(0x287BD, 'R', ('eax', 'edx'))
 # 1664A's quest message (4A748: the quest's QRC)
@@ -82,6 +81,13 @@ rec(0x12B136, 'Z', ())
 rec(0x342E3, 'B', ('eax',), 'npc')
 rec(0x2CE9E, 'Q', ('eax', 'edx', 'ebx'), 'symbol')
 e.fatal_box('E', calls)
+# 4AB2F (the fee's journey) passes time for real: its callees as
+# gen_time stubs them (timestubs), logged into tlog, its length and digest
+# the line's last field; the notice line 7CBA1, the rumour text's
+# 342E3/2CE9E and the fatal box stay this generator's own
+import timestubs  # noqa: E402
+tlog = []
+timestubs.install(e, tlog, skip={0x7cba1, 0x342e3, 0x2ce9e, 0x50069})
 
 
 def list_item(m):
@@ -350,6 +356,7 @@ for n in range(count):
     snap.restore()
     session()
     hit[0] = 0
+    tlog.clear()
     rumours = None
     op = r.choice(OPS)
     seed = r.getrandbits(32)
@@ -531,10 +538,11 @@ for n in range(count):
             res = '%x' % e.call(0x166C5, eax=alt)
         else:
             res = '%x' % e.call(0x1811D, eax=TOPIC + 0x20)
-    print('%s %d %x %s | %s | %s | %s | %s %s | %s | %s' % (
+    print('%s %d %x %s | %s | %s | %s | %s %s | %s | %s | %s' % (
         op, n, seed, 'U' if hit[0] else 'P', ','.join('%x:%x:%d' % f for f in fills),
         ','.join('%x:%s' % (a, b.hex()) for a, b in writes if b), args or '-',
-        res, ' ; '.join(calls) or '-', digests(), '-' if rumours is None else rumours.hex() or 'e'))
+        res, ' ; '.join(calls) or '-', digests(), '-' if rumours is None else rumours.hex() or 'e',
+        timestubs.time_digest(tlog)))
 
 
 # The lists and the ask button (converse.rs: 1889E/1839C news, 17179 topic
@@ -593,6 +601,7 @@ for n in range(count, count + EXTRA):
     snap.restore()
     session()
     hit[0] = 0
+    tlog.clear()
     rumours = None
     op = r.choice(OPS2)
     seed = r.getrandbits(32)
@@ -692,7 +701,8 @@ for n in range(count, count + EXTRA):
         res = run(0x1625D)
         if res not in ('fault', 'exit'):
             res = 'ok:%x' % e.u32(0x1965A8)
-    print('%s %d %x %s | %s | %s | %s | %s %s | %s | %s' % (
+    print('%s %d %x %s | %s | %s | %s | %s %s | %s | %s | %s' % (
         op, n, seed, 'U' if hit[0] else 'P', ','.join('%x:%x:%d' % f for f in fills),
         ','.join('%x:%s' % (a, b.hex()) for a, b in writes if b), args,
-        res, ' ; '.join(calls) or '-', digests(), '-' if rumours is None else rumours.hex() or 'e'))
+        res, ' ; '.join(calls) or '-', digests(), '-' if rumours is None else rumours.hex() or 'e',
+        timestubs.time_digest(tlog)))

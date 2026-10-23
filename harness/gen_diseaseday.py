@@ -27,7 +27,10 @@ import dmgstubs  # noqa: E402
 import dos  # noqa: E402
 import emu  # noqa: E402
 import factree  # noqa: E402
+import timestubs  # noqa: E402
 from fill import fill, fnv  # noqa: E402
+
+tlog = []  # time passing's callees (timestubs), the curse line's last field
 
 REC, PB, VOBJ = 0x300000, 0x301000, 0x302000
 TREE = 0x310000
@@ -64,7 +67,13 @@ def stubs(e, calls):
     e.record(0x7cba1, 'M', calls, regs=('eax',))
     e.record(0x58e15, 'R', calls, regs=())
     e.record(0x3f09f, 'G', calls, regs=('eax', 'edx'))
-    e.record(0x4ab2f, 'T', calls, regs=('eax',))
+    # becoming a vampire passes time for real (4AB2F, time.rs): its
+    # callees as gen_time stubs them, logged into tlog (the curse line's
+    # last field), but the message line and the paper doll (M, R above)
+    # (676A4, the curse taking hold, is stubbed only as time passing's
+    # callee: the 'hold' cases call it themselves)
+    timestubs.install(e, tlog, skip={0x7cba1, 0x58e15, 0x676a4})
+    e.record(0x676a4, '676a4', tlog, regs=(), unless=lambda ret: not 0x4ab2f <= ret < 0x4b0c3)
     e.stub(0x1e34d, lambda m: load_location(m, calls))
     e.record(0x876ad, 'P', calls, regs=('eax', 'edx', 'ebx', 'ecx'))
     e.record(0x9a0a0, 'Q', calls, regs=('eax', 'edx', 'ebx'), ret=lambda: ANS['flag'])
@@ -436,6 +445,7 @@ for n in range(800 * COUNT):
     seed = r.getrandbits(32)
     e.w32(emu.RAND_SEED, seed)
     calls.clear()
+    tlog.clear()
     head = 'curse %d %x %s %x | %x %x %x %x %x %x %x %x %x %x %x %x | %s | %s | %s' % (
         n, seed, op, arg, level, state, due, pending, clock, k, world,
         locs, region, ANS['word'], ANS['flag'], ANS['clan'],
@@ -474,4 +484,4 @@ for n in range(800 * COUNT):
     print(head + ' | %s | %s | %08x %08x %08x %08x %x %x %08x %x %x' % (
         ' ; '.join(calls) or '-', shape, block, fnv(e.read(CLS, 0x60)), fnv(e.read(*MC)),
         fnv(e.read(0x1000000, top - 0x1000000)), top, e.u8(0x1940d8), fnv(e.read(OTHER, 0x60)),
-        e.u8(0x196294), e.u32(emu.RAND_SEED)))
+        e.u8(0x196294), e.u32(emu.RAND_SEED)) + ' | ' + timestubs.time_digest(tlog))

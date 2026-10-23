@@ -4,13 +4,17 @@ transport 9D39E (via the real 8E3F7 walk and 9D304), journey time 9CEC4
 heap), the fare 9D61E, planning 9CC3F, finding a location by name 9CACB.
 
 Hooks: terrain 20057 answers terrain(x, z) below (the test computes the
-same; calls are counted, not logged); 2001F and 4AB2F are recorded. The
+same; calls are counted, not logged); 2001F is recorded. A journey made
+passes time for real (4AB2F, time.rs): its callees as gen_time stubs them
+(timestubs, the world update's rumours stubs), logged apart, the log's
+length and digest the line's last field. The
 membership walks 702A0 and 70308 run for real over the inventory tree,
 which holds memberships (kind 0Ah: guild byte +49h, faction word +4Ah)
 besides items; 7F2A8 can afford runs for real. DGROUP and the arena are restored
 from a snapshot before every case.
 
-Line: kind case seed | overrides | result | calls | digests"""
+Line: kind case seed | overrides | result | calls | digests | time log
+(a faulting journey's result is 'fault')"""
 import os
 import random
 import sys
@@ -18,6 +22,8 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import dos  # noqa: E402
+import emu  # noqa: E402
+import timestubs  # noqa: E402
 from fill import fill, fnv  # noqa: E402
 
 PLY, CLS, OBJS, POS, LOCS, NAMES, QUERY, SCREEN = (
@@ -45,7 +51,8 @@ def term(m):
 
 e.stub(0x20057, term)
 e.record(0x2001f, 'H', calls, regs=())
-e.record(0x4ab2f, 'T', calls, regs=('eax',))
+tlog = []
+timestubs.install(e, tlog)
 
 
 def inventory(n):
@@ -74,8 +81,8 @@ def inventory(n):
         e.w16(o + 0x47 + 0x22, w)
         items.append(o)
     first = 0
-    for k, o in enumerate(items):  # chain siblings; nest some as children
-        if spec[k].endswith(':1'):
+    for k, o in enumerate(items):  # chain siblings; nest some as children (spec's 4th field)
+        if spec[k].split(':')[3] == '1':
             parent = items[k - 1]
             e.w32(o + 0x37, e.u32(parent + 0x3f))
             e.w32(parent + 0x3f, o)
@@ -142,6 +149,7 @@ for n in range(4000):
     kind = r.choice(['cost', 'transport', 'time', 'time', 'fare', 'plan', 'find'])
     over = common(n)
     calls.clear()
+    tlog.clear()
     count[0] = 0
     seed = r.getrandbits(32)
     if kind == 'cost':
@@ -158,7 +166,10 @@ for n in range(4000):
             c[3] = (c[1] + r.randrange(-(300 << 15), 300 << 15)) & 0xFFFFFFFF
         go = r.choice([0, 1])
         args = '%x %x %x %x %x' % (*c, go)
-        res = e.call(0x9cec4, eax=c[0], edx=c[1], ebx=c[2], ecx=c[3], stack=[go])
+        try:
+            res = e.call(0x9cec4, eax=c[0], edx=c[1], ebx=c[2], ecx=c[3], stack=[go])
+        except (emu.Fault, emu.Hang):
+            res = 'fault'
     elif kind == 'fare':
         args = '-'
         res = e.call(0x9d61e)
@@ -179,5 +190,8 @@ for n in range(4000):
         e.write(QUERY, q.encode() + b'\0')
         args = '%s %s' % (q.encode().hex() or '-', locs)
         res = e.call(0x9cacb, eax=QUERY)
-    ds = ' '.join('%08x' % fnv(e.read(a, k)) for a, k in WATCH + [ARENA])
-    print('%s %d %s | %s | %x %d | %s | %s' % (kind, n, args, over, res, count[0], ' ; '.join(calls) or '-', ds))
+    # DGROUP below the start-up stack (1B4000h+: boot's residue, not modelled)
+    ds = ' '.join('%08x' % fnv(e.read(a, k)) for a, k in WATCH + [ARENA, (0x170000, 0x44000)])
+    res = res if res == 'fault' else '%x %d' % (res, count[0])
+    print('%s %d %s | %s | %s | %s | %s | %s' % (kind, n, args, over, res, ' ; '.join(calls) or '-', ds,
+                                               timestubs.time_digest(tlog)))

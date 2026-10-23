@@ -17,7 +17,7 @@ const MC: (usize, usize) = (0x18_8A40, 0x90);
 /// The calls made, and becoming a vampire's scripted answers: the
 /// location's word, the world flag.
 #[derive(Default)]
-struct Rec(Vec<String>, u32, u32);
+struct Rec(Vec<String>, u32, u32, Vec<String>);
 
 const LOC: u32 = 0x34_0000;
 const OTHER: u32 = 0x37_0000;
@@ -43,15 +43,30 @@ impl TickHooks for TickRec {
     }
 }
 
+/// Becoming a vampire passes time for real (time.rs): its callees logged
+/// apart as gen_diseaseday's timestubs log them, but the message line
+/// and the paper doll, which are the curse's own (M, R).
+impl daggerfall::time::TimeHooks for Rec {
+    fn call(&mut self, _: &mut Machine, addr: u32, args: &[u32]) -> u32 {
+        match addr {
+            0x7_CBA1 => self.0.push(format!("M {:x}", args[0])),
+            0x5_8E15 => self.0.push("R".into()),
+            _ => return common::time_call(&mut self.3, addr, args),
+        }
+        0
+    }
+    // the world update's rumours are stubs (timestubs' default)
+    fn real_rumours(&self) -> bool {
+        false
+    }
+}
+
 impl CurseHooks for Rec {
     fn redraw(&mut self, _: &mut Machine) {
         self.0.push("R".into());
     }
     fn message(&mut self, _: &mut Machine, id: u32, flag: u32) {
         self.0.push(format!("G {id:x} {flag:x}"));
-    }
-    fn pass_time(&mut self, _: &mut Machine, minutes: u32) {
-        self.0.push(format!("T {minutes:x}"));
     }
     fn load_location(&mut self, m: &mut Machine, index: u32) -> u32 {
         self.0.push(format!("L {index:x}"));
@@ -401,7 +416,7 @@ fn curse(m: &mut Machine, p: &[&str]) -> bool {
         m.w16(common::FACTREE_BASE + i * common::FACTREE_SIZE + 0x23, o[11] as u16);
     }
     m.w32(SEED, hex(h[2]));
-    let mut r = Rec(Vec::new(), o[9], o[10]);
+    let mut r = Rec(Vec::new(), o[9], o[10], Vec::new());
     if std::env::var_os("DD_DEBUG").is_some() {
         eprintln!("{}", p[0]);
     }
@@ -464,6 +479,7 @@ fn curse(m: &mut Machine, p: &[&str]) -> bool {
         m.r8(0x19_6294),
         m.r32(SEED)
     );
+    assert_eq!(common::time_digest(&r.3), p[8], "time passing: {}", p.join(" | "));
     if got != p[7] {
         std::fs::write("scratch/port_arena.bin", &m.mem[0x100_0000..top as usize]).unwrap();
     }

@@ -159,13 +159,13 @@ pub trait TickHooks: crate::damage::DamageHooks {
     fn fatigue(&mut self, m: &mut Machine, amount: u32);
 }
 
-pub trait CurseHooks {
+/// TimeHooks: time passing's callees (becoming a vampire runs time.rs's
+/// 4AB2F for real).
+pub trait CurseHooks: crate::time::TimeHooks {
     /// 58E15(0, 0): redraw the player's picture.
     fn redraw(&mut self, m: &mut Machine);
     /// 3F09F: a message from the text table.
     fn message(&mut self, m: &mut Machine, id: u32, flag: u32);
-    /// 4AB2F: `minutes` pass.
-    fn pass_time(&mut self, m: &mut Machine, minutes: u32);
     /// 1E34D: load location `index` of the region into a work record and
     /// give its word +1Bh.
     fn load_location(&mut self, m: &mut Machine, index: u32) -> u32;
@@ -810,7 +810,7 @@ pub fn become_vampire(m: &mut Machine, h: &mut impl CurseHooks) -> Option<()> {
     h.message(m, 0x191, 1);
     let saved_flag = m.r8(0x19_6294);
     m.w8(0x19_6294, 1);
-    h.pass_time(m, 0x7620);
+    crate::time::pass_minutes(m, h, 0x7620)?;
     m.w8(0x19_6294, saved_flag);
     let count = m.r32(LOCATIONS);
     if count != 0 {

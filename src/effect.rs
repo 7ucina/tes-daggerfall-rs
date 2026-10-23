@@ -664,15 +664,18 @@ fn paralyze(m: &mut Machine, h: &mut impl EffectHooks, rec: u32, n: u32, target:
 /// CurseHooks for cure_diseases, which takes only the equipment off and on.
 struct Cure<'a, H>(&'a mut H);
 
+impl<H: EffectHooks> crate::time::TimeHooks for Cure<'_, H> {
+    fn call(&mut self, _: &mut Machine, _: u32, _: &[u32]) -> u32 {
+        unreachable!("the cure takes no time")
+    }
+}
+
 impl<H: EffectHooks> CurseHooks for Cure<'_, H> {
     fn redraw(&mut self, _: &mut Machine) {
         unreachable!("the cure redraws nothing")
     }
     fn message(&mut self, _: &mut Machine, _: u32, _: u32) {
         unreachable!("the cure says nothing")
-    }
-    fn pass_time(&mut self, _: &mut Machine, _: u32) {
-        unreachable!("the cure takes no time")
     }
     fn load_location(&mut self, _: &mut Machine, _: u32) -> u32 {
         unreachable!("the cure goes nowhere")

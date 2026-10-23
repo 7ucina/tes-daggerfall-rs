@@ -55,7 +55,11 @@ for addr, tag, regs, ret in [
         (0x922f6, 'W', ('eax', 'edx', 'ebx'), None), (0x59973, 'D', ('eax',), ans('npc')),
         (0x751db, 'T', ('eax',), None), (0x8b48b, 'P', ('eax',), ans('name')),
         (0x5abe6, 'K', ('eax', 'edx', 'ebx'), None),
-        (0x1374d, 'A', ('eax',), None), (0x7425e, 'V', ('eax', 'edx'), None),
+        # stealing 1374D and the door or switch 7425E run for real (attack.rs);
+        # what they reach beyond the stubs here: seen by the guards, a
+        # creature hears, a person steps aside
+        (0x41347, 'G', (), ans('seen')), (0x6328f, 'h', ('eax', 'edx', 'ebx', 'ecx'), ans('hears')),
+        (0x401f1, 'a', ('eax',), None),
         (0x7df35, 'B', ('eax',), ans('building')), (0x1490d, 'Q', ('eax',), ans('quest')),
         (0x612a1, 'O', (), ans('closed')), (0x40c87, 'U', ('eax',), None),
         (0x9a7b8, 'H', (), None), (0x7653c, 'Y', ('eax', 'edx'), None), (0x756c6, 'Z', ('eax',), None),
@@ -190,6 +194,21 @@ for n in range(count):
         o.w(CODE, 2, r.choice([0x1A2, 0x19A]))
         if r.random() < 0.7:
             o.w(REC + 0x14, 4, r.getrandbits(32))
+    if op in ('creature', 'person', 'switch') and r.random() < 0.7:
+        # aim at the attack's stealing and door paths (attack.rs): within
+        # reach, mode 2 (stealing) or 0 (working a switch), a Pickpocket
+        # and Streetwise around the rolls, a door's flags and lock
+        o.w(0x196276, 1, r.choice([2, 2, 0]) if op == 'switch' else 2)
+        o.w(0x120290, 4, r.choice([0, 0x40, 0x80]))
+        o.w(PL + 0xF7, 2, r.choice([0, 5, 0x21, 0x50, 0x5F, 0x60, r.randrange(101)]))
+        o.w(PL + 0xFD, 2, r.choice([0, 50, 100, r.randrange(101)]))
+        o.w(PL + 0x89, 1, r.choice([0, 0x40, r.randrange(256)]))
+        o.w(PL + 0x21E, 1, r.randrange(101))
+        if op == 'person':
+            o.w(OBJ + 0x19, 2, 0)
+        if op == 'switch':
+            o.w(OBJ + 0x15, 2, r.choice([0, 0x100, 0x40, r.randrange(0x10000)]))
+            o.w(OBJ + 0x17, 2, r.choice([0, 0, 1, 5, 0x30, r.randrange(0x100)]))
     stale = r.choice([0, REC, r.getrandbits(32)])
     if op == 'door' and r.random() < 0.15:  # mode 1 on a ship's door: the stale word decides
         o.w(0x196276, 1, 1)
@@ -201,9 +220,10 @@ for n in range(count):
     door_bias = op == 'door' and r.random() < 0.7
     answers.update(npc=r.getrandbits(16), name=NAME, building=REC if door_bias else r.choice([REC, REC, 0]),
                    quest=1 if door_bias else r.choice([0, 1]), closed=1 if door_bias else r.choice([0, 1, 1]),
-                   yes=r.choice([1, 1, 0, 2]))
-    ansline = '%x %x %x %x %x %x %x' % (answers['npc'], answers['name'], answers['building'], answers['quest'],
-                                        answers['closed'], answers['yes'], stale)
+                   yes=r.choice([1, 1, 0, 2]), seen=r.choice([0, 0, 1]), hears=r.choice([0, 1]))
+    ansline = '%x %x %x %x %x %x %x %x %x' % (answers['npc'], answers['name'], answers['building'],
+                                              answers['quest'], answers['closed'], answers['yes'], stale,
+                                              answers['seen'], answers['hears'])
     seed = r.getrandbits(32)
     if op == 'door' and r.random() < 0.3:
         # land the guards' roll (the call's first rand) exactly on 108 - Stealth

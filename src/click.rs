@@ -17,7 +17,10 @@
 //! +81 level, +89 flags (40h an open-lock spell is waiting, its strength
 //! the byte +21E), +EB Lockpicking (skill 0Dh), +F7 Stealth (skill 13h).
 
+use crate::attack::{self, AttackHooks};
 use crate::character::add_skill_uses;
+use crate::combat::BlowHooks;
+use crate::damage::{DamageHooks, HitHooks};
 use crate::cstring::strcpy_at;
 use crate::guild::{membership, membership_bits};
 use crate::heap::mc_site;
@@ -78,10 +81,11 @@ pub trait ClickHooks {
     fn person_name(&mut self, m: &mut Machine, npc: u32) -> u32;
     /// 5ABE6: cast a held spell on a creature.
     fn cast(&mut self, m: &mut Machine, spell: u32, target: u32, forced: u32);
-    /// 1374D: steal from (pickpocket) an object.
-    fn steal(&mut self, m: &mut Machine, obj: u32);
-    /// 7425E: work a switch (1 when trying to steal it).
-    fn switch(&mut self, m: &mut Machine, obj: u32, stealing: u32);
+    /// What the attack's stealing (1374D) and door or switch (7425E),
+    /// run ported (attack.rs), reach that click has no hook of its own
+    /// for, by address: 41347 seen by the guards, 6328F a creature hears,
+    /// 401F1 a person steps aside.
+    fn attack_call(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32;
     /// 7DF35: the building record a door belongs to (0 if none).
     fn building(&mut self, m: &mut Machine, obj: u32) -> u32;
     /// 1490D: is the quest building with this code here.
@@ -278,7 +282,7 @@ pub fn click_creature(m: &mut Machine, h: &mut impl ClickHooks, obj: u32) -> Opt
                 let text = m.r32(TOO_FAR);
                 h.far(m, text);
             } else {
-                h.steal(m, obj);
+                attack::steal(m, &mut Attack(h), obj)?;
             }
         }
         _ => {}
@@ -286,17 +290,18 @@ pub fn click_creature(m: &mut Machine, h: &mut impl ClickHooks, obj: u32) -> Opt
     Some(())
 }
 
-/// 75FFF: click on a switch within reach: mode 2 works it as a theft.
-pub fn click_switch(m: &mut Machine, h: &mut impl ClickHooks, obj: u32) {
+/// 75FFF: click on a switch within reach: mode 2 works it as a theft
+/// (7425E, attack.rs). None where that faults.
+pub fn click_switch(m: &mut Machine, h: &mut impl ClickHooks, obj: u32) -> Option<()> {
     if distance(m) > 0x80 {
         let text = m.r32(TOO_FAR);
         h.far(m, text);
-        return;
+        return Some(());
     }
     match mode(m) {
-        0 | 1 | 3 => h.switch(m, obj, 0),
-        2 => h.switch(m, obj, 1),
-        _ => {}
+        0 | 1 | 3 => attack::use_door(m, &mut Attack(h), obj, 0),
+        2 => attack::use_door(m, &mut Attack(h), obj, 1),
+        _ => Some(()),
     }
 }
 
@@ -405,10 +410,11 @@ pub fn click_corpse(m: &mut Machine, h: &mut impl ClickHooks, obj: u32) -> Optio
     Some(())
 }
 
-/// 763C6: click on a person-like flat: stealing (mode 2) within reach
-/// marks it (+1A bit 40h) unless already stolen from (+19 bit 4000h);
-/// otherwise talk within 100h.
-pub fn click_person(m: &mut Machine, h: &mut impl ClickHooks, obj: u32) {
+/// 763C6: click on a person-like flat: stealing (mode 2, 1374D in
+/// attack.rs) within reach marks it (+1A bit 40h) unless already stolen
+/// from (+19 bit 4000h); otherwise talk within 100h. None where the theft
+/// faults.
+pub fn click_person(m: &mut Machine, h: &mut impl ClickHooks, obj: u32) -> Option<()> {
     match mode(m) {
         2 => {
             if distance(m) > 0x80 {
@@ -416,7 +422,7 @@ pub fn click_person(m: &mut Machine, h: &mut impl ClickHooks, obj: u32) {
                 h.far(m, text);
             } else if m.r16(obj + 0x19) & 0x4000 == 0 {
                 m.w8(obj + 0x1A, m.r8(obj + 0x1A) | 0x40);
-                h.steal(m, obj);
+                attack::steal(m, &mut Attack(h), obj)?;
             }
         }
         0 | 1 | 3 => {
@@ -429,6 +435,7 @@ pub fn click_person(m: &mut Machine, h: &mut impl ClickHooks, obj: u32) {
         }
         _ => {}
     }
+    Some(())
 }
 
 /// 76460: click on a treasure chest (picture from archive D8h, or 6600h)
@@ -517,4 +524,112 @@ pub fn region_feature(m: &mut Machine) -> u32 {
         }
     }
     0
+}
+
+/// The attack's stealing (1374D) and door or switch (7425E) on click's
+/// hooks: what they reach goes to click's own hooks (7CBA1, 7CB4F, 3EC2A,
+/// 64589, 69938, 3F09F, the guards 40C87), else by address to
+/// `attack_call`; 67270 (is the player infected, for 70370's thieves'
+/// invitation) runs ported. They reach nothing else of the attack's hook
+/// set.
+struct Attack<'a, H>(&'a mut H);
+
+impl<H: ClickHooks> HitHooks for Attack<'_, H> {
+    fn disease(&mut self, _: &mut Machine, _: u32, _: u32) {
+        unreachable!("no blow")
+    }
+    fn has_effect(&mut self, _: &mut Machine, _: u32, _: u32) -> u32 {
+        unreachable!("no blow")
+    }
+    fn add_effect(&mut self, _: &mut Machine, _: u32, _: u32, _: u32) {
+        unreachable!("no blow")
+    }
+    fn black_out(&mut self, _: &mut Machine, _: u32) {
+        unreachable!("no blow")
+    }
+}
+
+impl<H: ClickHooks> DamageHooks for Attack<'_, H> {
+    fn guards_near(&mut self, _: &mut Machine) -> u32 {
+        unreachable!("no damage")
+    }
+    fn surrender(&mut self, _: &mut Machine, _: u32) {
+        unreachable!("no damage")
+    }
+    fn faction_event(&mut self, _: &mut Machine, _: u32, _: u32) {
+        unreachable!("no damage")
+    }
+    fn message_id(&mut self, m: &mut Machine, id: u32, flag: u32) {
+        self.0.quest_call(m, 0x3_F09F, &[id, flag]);
+    }
+    fn hurt_effect(&mut self, _: &mut Machine, _: u32) {
+        unreachable!("no damage")
+    }
+    fn player_hurt(&mut self, _: &mut Machine, _: i32) {
+        unreachable!("no damage")
+    }
+    fn transform(&mut self, _: &mut Machine, _: u32, _: u32) {
+        unreachable!("no damage")
+    }
+    fn quest_call(&mut self, _: &mut Machine, _: u32, _: &[u32]) -> u32 {
+        unreachable!("no damage")
+    }
+    fn sound(&mut self, m: &mut Machine, id: u32, obj: u32, vol: u32) {
+        self.0.sound(m, id, obj, vol);
+    }
+    fn message(&mut self, m: &mut Machine, text: u32) {
+        self.0.message(m, text);
+    }
+    fn loot(&mut self, _: &mut Machine, _: u32, _: u32) {
+        unreachable!("no damage")
+    }
+    fn break_item(&mut self, _: &mut Machine, _: u32) -> Option<()> {
+        unreachable!("no damage")
+    }
+    fn infected(&mut self, m: &mut Machine) -> u32 {
+        crate::disease::is_werebeast(m) as u32
+    }
+    fn strike_cast(&mut self, _: &mut Machine, _: u32, _: u32) {
+        unreachable!("no blow")
+    }
+    fn strike_effect(&mut self, _: &mut Machine, _: u32, _: u32, _: u32) {
+        unreachable!("no blow")
+    }
+}
+
+impl<H: ClickHooks> BlowHooks for Attack<'_, H> {
+    fn splash(&mut self, _: &mut Machine, _: u32, _: i32, _: u32, _: i32) {
+        unreachable!("no blow")
+    }
+    fn wear(&mut self, _: &mut Machine, _: u32, _: i32) {
+        unreachable!("no blow")
+    }
+}
+
+impl<H: ClickHooks> AttackHooks for Attack<'_, H> {
+    fn call(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32 {
+        match addr {
+            0x7_CB4F => self.0.far(m, args[0]),
+            0x3_EC2A => self.0.notice(m, args[0], args[1]),
+            0x6_4589 => self.0.lock_sound(m, args[0], args[1]),
+            0x4_0C87 => self.0.guards(m, args[0]),
+            _ => return self.0.attack_call(m, addr, args),
+        }
+        0
+    }
+    fn heading(&mut self, _: &mut Machine, _: u32, _: u32, _: u32, _: u32) -> u32 {
+        unreachable!("no swing")
+    }
+    fn pick(&mut self, _: &mut Machine) -> (u32, u32) {
+        unreachable!("no swing")
+    }
+    fn ahead(&mut self, _: &mut Machine, _: u32, _: u32, _: u32) -> [u32; 3] {
+        unreachable!("no swing")
+    }
+    fn aim(&mut self, _: &mut Machine, _: u32, _: [u32; 3], _: u32) {
+        unreachable!("no swing")
+    }
+    fn stale(&mut self, _: &mut Machine) -> i32 {
+        unreachable!("no swing")
+    }
 }
