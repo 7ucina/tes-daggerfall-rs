@@ -618,9 +618,17 @@ for n in range(count, count + EXTRA):
         writes += [(0x1966AE, b'\1'), (0x1966B1, b'\0'), (0x1966B0, bytes([r.choice([0, 1])])),
                    (0x12AC02, bytes([r.choice([0, 1])])), (0x1965B8, w32(5)), (0x1965F4, w32(0)),
                    (0x12AC06, w16(0x47 + 7 * r.randrange(5)))]
-    if op == 'ask' and r.random() < 0.4:
+    aim = r.random() if op == 'ask' else 1
+    if aim < 0.4:
+        # any work: answered on the person's reaction once someone is about
         writes += [(0x1966B1, b'\3'), (0x1966B0, b'\0'), (0x1789FA, bytes([r.choice([1, 1, 3])])),
                    (0x1965BC, w32(r.randrange(3)))]
+        if aim < 0.2:
+            writes += [(0x1966B7, b'\1'), (0x1966B4, b'\0'), (0x1965E8, w32(1)), (0x1966AE, b'\0')]
+    elif aim < 0.6:
+        # where is, the subject 0Eh (15C18 sets no building)
+        writes += [(0x1966AE, b'\1'), (0x1966B1, b'\0'), (0x1966B0, b'\0'), (0x1966B5, b'\x0e'),
+                   (0x1966B7, b'\1')]
     answers.update(pressed=lambda: pressed.pop(0) if pressed else 0)
     if op in ('news', 'ask') and r.random() < 0.6:
         pid = struct.unpack('<I', [b for a, b in writes if a == OBJ + 0x1F][0])[0]
