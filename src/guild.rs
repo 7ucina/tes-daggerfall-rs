@@ -136,7 +136,9 @@ pub fn best_skill(m: &Machine, list: u32, except: u32) -> Option<(i32, u32)> {
             skill = Some(s);
         }
         i += 1;
-        if m.r8(list.wrapping_add(i)) == 0xFF {
+        // a list off the table (a guild number from an unknown faction)
+        // may run past memory, where the original faults
+        if m.r8(list.wrapping_add(i)) == 0xFF || m.faulted() {
             break;
         }
     }
