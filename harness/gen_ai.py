@@ -1,0 +1,282 @@
+"""The creatures' minds (tests/ai.rs, src/ai.rs): the frame 61E9B, the
+choice of foe 61CBC, deciding 615E0, closing in 63512 with its steps
+63846/63FCF/63ED8 and the compass 6379A, the animation state 62700/62855,
+turning 62229, noises 6310D/633BC, hearing 6328F, taking the player on
+631DD, picking spells 629F8/62B0A/62C15 (8EA20) and casting 62D57, the
+knock back 2F824, gravity 80CF9, falling 63B47, settling 2682B and
+XnGine's polar point CE6E2.
+
+A pool-backed world (harness/poolworld.py), made in this order every
+case: the player (300h) and its containers, the camera (80h) and four
+creatures (300h) under the world; then under each creature a spellbook
+(kind 16h, 50h) holding the case's number of spells (59h), and under the
+player its number of spells (59h). Bodies of the player and creatures get
+fill(seed) bytes; spells a record of effect types whose cost formula is
+one of the seven (3A0C0 runs for real). Then the case's writes. Low
+memory is put back as booted every case.
+
+Stubbed (tag): XnGine's heading C808D "H" (answers (a^b^c^d) & 7FFh);
+the collision move 2257C "C" (logs the object, the point, the headings,
+the table and the flag; then takes the next scripted report: [196D64]'s
+bits 1, 2, 10h replaced, [195AB8], [195C74] and [196277] set, and the
+object put at the point unless the report says it stuck); 23C72 "V"
+(answers), 9A915 "B" (answers an object), the sound 69938 "S", and the
+ported routines with hook sets of their own: 733AD, 73DF9, 5B107, 2E914
+(tag = the address). The dword 63512 finds at its ebp-0Ch is read at each
+of its calls (`stale`).
+
+Line: n op args | writes | answers | result calls | digests seed"""
+import os
+import random
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+import emu  # noqa: E402
+from fill import fill, fnv  # noqa: E402
+from poolworld import PoolWorld  # noqa: E402
+
+pw = PoolWorld(sys.argv[1], sys.argv[2])
+e = pw.e
+r = random.Random(int(sys.argv[3]) if len(sys.argv) > 3 else 1)
+count = int(sys.argv[4]) if len(sys.argv) > 4 else 3000
+BUDGET = 20_000_000
+LOW = e.read(0, 0x10000)
+KINDS = 0x18487E
+FORMULA = 0x17B202
+
+calls = []
+stales = []
+q = {}
+
+
+def popper(key, default=0):
+    return lambda: q[key].pop(0) if q[key] else default
+
+
+def heading(m):
+    a, b, c, d = (m.reg(x) for x in ('eax', 'edx', 'ebx', 'ecx'))
+    v = (a ^ b ^ c ^ d) & 0x7FF
+    calls.append('H %x %x %x %x %x' % (a, b, c, d, v))
+    m.set_reg('eax', v)
+
+
+def collide(m):
+    obj, to, flag = m.reg('eax'), m.reg('ebx'), m.reg('ecx')
+    v = [m.u32(to + 4 * i) for i in range(7)]
+    calls.append('C %x %s %x' % (obj, ' '.join('%x' % x for x in v), flag))
+    bits, fall, floor, surf, stuck = q['col'].pop(0) if q['col'] else (0x10, 0, 0, 0, 0)
+    m.w16(0x196d64, (m.u16(0x196d64) & ~0x13) | bits)
+    m.w32(0x195ab8, fall)
+    m.w32(0x195c74, floor)
+    m.w8(0x196277, surf)
+    if not stuck:
+        for i in range(3):
+            m.w32(obj + 7 + 4 * i, v[i])
+
+
+def stale(m):
+    stales.append(m.u32(m.reg('esp') - 0x10))
+    return emu.PASS
+
+
+e.stub(0xc808d, heading)
+e.stub(0x2257c, collide)
+e.stub(0x63512, stale)
+e.record(0x23c72, 'V', calls, regs=('eax', 'edx'), ret=popper('sight'))
+e.record(0x9a915, 'B', calls, regs=('eax', 'edx'), ret=popper('block'))
+e.record(0x69938, 'S', calls, regs=('eax', 'edx', 'ebx'))
+e.record(0x733ad, '733ad', calls, regs=('eax',))
+e.record(0x73df9, '73df9', calls, regs=('eax', 'edx'))
+e.record(0x5b107, '5b107', calls, regs=('eax', 'edx', 'ebx'), ret=lambda: 0)
+e.record(0x2e914, '2e914', calls, regs=('eax', 'edx', 'ebx'), ret=lambda: 0)
+
+KIND_FLAGS = {k: e.u16(KINDS + 0x1d * k) for k in range(0, 0x3b)}
+RANGED = [k for k, f in KIND_FLAGS.items() if f & 0x20] or [0x12]
+FLIERS = [k for k, f in KIND_FLAGS.items() if f & 1] or [0x12]
+SWIMMERS = [k for k, f in KIND_FLAGS.items() if f & 0x40] or [0x12]
+TYPES = [t for t in range(0x60) if 1 <= e.u8(FORMULA + t) <= 7]
+
+
+def near(w, o, base, spread):
+    for k, v in zip((7, 0xb, 0xf), base):
+        w.append((o + k, 4, (v + r.randrange(-spread, spread + 1)) & 0xFFFFFFFF))
+
+
+def creature(w, c, others, player):
+    b = c + 0x47
+    kind = r.choice([0x12, 0x15, 0x1d, 0x1d, 0x2a, 0x2b, 0x30, r.choice(RANGED), r.choice(RANGED),
+                     r.choice(FLIERS), r.choice(SWIMMERS), r.randrange(0x3b), r.randrange(0x12, 0x2b)])
+    flags = r.choice([0, 0x80, 0x100, 0x180, 0x108, 0x188, 0x8000, 0x4000, 0x4180, 0x20, 0x800,
+                      r.getrandbits(16)])
+    w += [(c, 1, 0x12), (b + 0x43, 1, kind), (b + 0x40, 2, flags),
+          (b + 0x70, 4, r.choice(others + [player, player, 0, r.choice([0x1d, 0])])),
+          (b + 0x74, 4, r.choice([0, 0, 0, 5, 30, 1000, r.getrandbits(32)])),
+          (b + 0x4c, 4, r.choice([0, 0, 0, 1, 0x100, 0x1400, 0x1900, 0x3000, 0x8000, -0x200 & 0xFFFFFFFF])),
+          (b + 0x8d, 2, r.choice([0, 0, 5, 100, 0xFFF0])), (b + 0x1fd, 4, r.choice([0, 0, 1, 2, 50])),
+          (b + 0x229, 1, r.choice([0, 0, 1])), (b + 0x6c, 2, r.randrange(0x10000)),
+          (b + 0x6e, 2, r.choice([0, 3, 6, 10, 11, 25, 26, 40, 50, 0xFFF0])),
+          (b + 0x21d, 1, r.choice([0, 1, 2, 3, 5, 0xff])), (b + 0x21e, 1, r.choice([2, 4, 8, 1, 0, 3])),
+          (b + 0x21f, 1, r.choice([0, 0, 1, 12])), (b + 0x220, 1, r.choice([0, 5, 6, 7])),
+          (b + 0x2c, 2, r.choice([0, 1, 8, 40, 60, 100, 200])),
+          (b + 0x7c, 2, r.randrange(100)), (b + 0x7e, 2, r.randrange(100)),
+          (b + 0x89, 1, r.choice([0, 0, 1, 8, r.getrandbits(8)])),
+          (b + 0x8a, 1, r.choice([0, 0, 1, 4, 0x40, r.getrandbits(8)])),
+          (b + 0x82, 1, r.randrange(6)), (b + 0x1f8, 1, r.choice([0, 0x18])),
+          (b + 0x1fa, 1, r.choice([0, 0x92])), (b + 0x22, 2, r.randrange(101)),
+          (b + 0x58, 4, r.getrandbits(32)), (c + 0x24, 2, r.choice([0, 0, 1])),
+          (c + 0x241, 1, r.randrange(30)), (c + 0x264, 1, r.getrandbits(8)),
+          (c + 0x2d5, 1, r.choice([0xff, 0xff, 8, 0x20, 0x39, 0x18, 0])),
+          (c + 0x2d8, 1, r.choice([0, 0x18])), (c + 0x2d1, 2, r.choice([0, 0, 1, 2, 3])),
+          (c + 0x2d2, 1, r.getrandbits(8)), (c + 0x15, 2, r.choice([0, 0x10, r.getrandbits(16)]))]
+
+
+def spell(w, s, player_ids):
+    rec = s + 0x47
+    for k in range(3):
+        if r.random() < 0.6 or k == 0:
+            w += [(rec + 2 * k, 1, r.choice(TYPES)), (rec + 2 * k + 1, 1, r.choice([0xff, 0, 1, 2]))]
+        else:
+            w += [(rec + 2 * k, 1, 0xff)]
+    w += [(s, 1, 9), (rec + 7, 1, r.choice([0, 1, 2, 3, 4, 5])), (s + 0x4e, 1, r.choice([0, 1, 2, 3, 4])),
+          (s + 0x90, 1, r.choice(player_ids + [0x10, 0x11, 0x12]))]
+
+
+for n in range(count):
+    pw.restore()
+    e.write(0, LOW)
+    player = pw.player(size=0x300)
+    world = pw.world()
+    cam = pw.child(world, 0x80)
+    crs = [pw.child(world, 0x300) for _ in range(4)]
+    nbook = [r.choice([0, 1, 2, 3]) for _ in crs]
+    npl = r.choice([0, 0, 1, 2])
+    books, spells = [], []
+    for c, k in zip(crs, nbook):
+        bk = pw.child(c, 0x50)
+        books.append(bk)
+        spells += [pw.child(bk, 0x59) for _ in range(k)]
+    pspells = [pw.child(player, 0x59) for _ in range(npl)]
+    for k, o in enumerate([player] + crs):
+        e.write(o + 0x47, fill(n * 8 + k, 0x300))
+    for j, s in enumerate(spells + pspells):
+        e.write(s + 0x47, fill(n * 64 + 8 + j, 0x59))
+    w = []
+    base = [r.randrange(-5000, 5000), r.randrange(-500, 500), r.randrange(-5000, 5000)]
+    spread = r.choice([3, 20, 60, 100, 300, 800, 3000])
+    for o in [player, cam] + crs:
+        near(w, o, base, spread)
+        w += [(o + 1, 2, r.randrange(0x10000)), (o + 3, 2, r.randrange(0x10000)), (o + 5, 2, r.randrange(0x10000))]
+    for c in crs:
+        creature(w, c, [x for x in crs if x != c], player)
+    for bk in books:
+        w.append((bk, 1, 0x16))
+    pids = [r.randrange(0x20) for _ in pspells]
+    for s, i in zip(pspells, pids):
+        w += [(s, 1, 9), (s + 0x90, 1, i)]
+    for s in spells:
+        spell(w, s, pids)
+    pb = player + 0x47
+    w += [(player, 1, r.choice([0x12, 0x2c, 0x22, 0])), (pb + 0x20d, 4, r.choice([0, 7])),
+          (pb + 0xfd, 2, r.choice([0, 5, 50, 100])), (pb + 0x89, 2, r.choice([0, 0, 4, 0x1000, 0x2000, 0x3004])),
+          (pb + 0x8a, 1, r.choice([0, 0x20])), (pb + 0x81, 1, r.randrange(1, 30)),
+          (pb + 0x229, 1, r.choice([0, 1])), (pb + 0x40, 2, r.getrandbits(16))]
+    ncr = r.choice([0, 1, 2, 3, 4, 4])
+    order = crs[:]
+    r.shuffle(order)
+    for i in range(ncr):
+        w.append((0x190504 + 4 * i, 4, order[i]))
+    for i in range(4):
+        w += [(0x19552c + 4 * i, 4, crs[i]), (0x19532c + 4 * i, 4, crs[i] + 0x47)]
+    w += [(0x195b14, 4, ncr), (0x195ab0, 4, r.choice([1, 16, 33, 70, 100])),
+          (0x1789fa, 1, r.choice([0, 2, 3])), (0x195cb0, 4, r.choice([0, 1, 2, 3])),
+          (0x195c78, 4, r.choice([0, 0, 1])), (0x187ca8, 1, r.choice([1, 1, 1, 0])),
+          (0x12de00, 4, r.choice([10000, 10000, base[1], base[1] + 60])),
+          (0x187ca9, 4, r.choice([0, 0, 10])), (0x195bf4, 4, r.choice([7, 8, 9])),
+          (0x195f4e, 2, r.choice([0, 20, 100])), (0x187ca4, 4, r.choice([0, 30])),
+          (0x46c, 4, r.getrandbits(32)), (0x1940da, 1, r.choice([0, 0x80])), (0x1940db, 1, r.choice([0, 0x20])),
+          (0x196d64, 2, r.getrandbits(16)), (0x195ab8, 4, r.getrandbits(32)), (0x195c74, 4, base[1] + r.randrange(-200, 200)),
+          (0x196277, 1, r.getrandbits(8)), (0x19627d, 1, r.choice([0, 1])), (0x199d74, 4, r.choice([0, 0, 1])),
+          (0x195aa4, 4, cam), (emu.RAND_SEED, 4, r.getrandbits(32))]
+    w = [(a, s, v & ((1 << (8 * s)) - 1)) for a, s, v in w]
+    for a, s, v in w:
+        e.write(a, v.to_bytes(s, 'little'))
+    q.update(sight=[r.choice([0, 1, 1]) for _ in range(12)],
+             block=[r.choice([world, world, cam, player]) for _ in range(4)],
+             col=[(r.choice([0, 0x10, 0x10, 0x11, 2, 0x12, 1]), r.choice([0, 0, 1, 0x2000, 0x8000]),
+                   base[1] + r.randrange(-200, 200) & 0xFFFFFFFF, r.getrandbits(8), r.choice([0, 0, 1]))
+                  for _ in range(12)])
+    ans = 'nb:%s np:%x sight:%s block:%s col:%s' % (
+        ','.join('%x' % k for k in nbook), npl, ','.join('%x' % v for v in q['sight']),
+        ','.join('%x' % v for v in q['block']),
+        ','.join('%x.%x.%x.%x.%x' % t for t in q['col']))
+    calls.clear()
+    stales.clear()
+    c0 = crs[0]
+    k = r.random()
+    if k < 0.16:
+        op, addr, args = 'frame', 0x61e9b, []
+    elif k < 0.34:
+        i = r.randrange(4)
+        c = crs[i]
+        op, addr, args = 'decide', 0x615e0, [c + 0x47, c, r.choice([player, crs[(i + 1) % 4]]), r.randrange(4)]
+    elif k < 0.39:
+        op, addr, args = 'foe', 0x61cbc, [c0, c0 + 0x47, r.randrange(4)]
+    elif k < 0.49:
+        a0 = r.randrange(0x800)
+        op, addr, args = 'chase', 0x63512, [c0, c0 + 0x47, r.choice([player, crs[1]]), a0,
+                                             r.choice([0, 0x1f, 0x20, 0x80, 0x100, 0x101, 0x300])]
+    elif k < 0.54:
+        op, addr, args = 'step', 0x63846, [c0, r.choice([player, crs[1]]), r.randrange(0x10000)]
+    elif k < 0.57:
+        op, addr, args = 'slide', 0x63fcf, [c0, (e.u32(c0 + 7) + r.randrange(-50, 50)) & 0xFFFFFFFF,
+                                            (e.u32(c0 + 0xf) + r.randrange(-50, 50)) & 0xFFFFFFFF]
+    elif k < 0.6:
+        op, addr, args = 'square', 0x63ed8, [c0, r.randrange(4)]
+    elif k < 0.62:
+        op, addr, args = 'octant', 0x6379a, [c0, r.choice([player, crs[1]])]
+    elif k < 0.66:
+        op, addr, args = 'act', 0x62700, [c0, r.randrange(0x800), r.choice([0, 8, 0x10, 0x18, 0x20, 0x30, 0x39, 0x3b, 0x3c])]
+    elif k < 0.68:
+        op, addr, args = 'face', 0x62229, [c0, r.randrange(0x800)]
+    elif k < 0.7:
+        op, addr, args = 'noise', 0x6310d, [c0, c0 + 0x47]
+    elif k < 0.74:
+        op, addr, args = 'hears', 0x6328f, [r.randrange(0x40), r.choice([0, 0x100]),
+                                            r.choice([0, 5, 0x100, 0x3ff, 0x400, 0x401, 0x800]), r.choice([0, 8])]
+    elif k < 0.76:
+        op, addr, args = 'takes', 0x631dd, [r.randrange(0x40)]
+    elif k < 0.81:
+        op, addr, args = r.choice(['aimed', 'touch', 'any']), 0, [r.randrange(4)]
+        addr = {'aimed': 0x629f8, 'touch': 0x62b0a, 'any': 0x62c15}[op]
+    elif k < 0.86:
+        op, addr, args = 'cast', 0x62d57, [c0, r.choice([player, crs[1]])]
+    elif k < 0.89:
+        op, addr, args = 'knock', 0x2f824, [c0, c0 + 0x47]
+    elif k < 0.92:
+        o = r.choice([player, c0])
+        op, addr, args = 'gravity', 0x80cf9, [o, o + 0x47]
+    elif k < 0.96:
+        op, addr, args = 'fall', 0x63b47, []
+    elif k < 0.98:
+        op, addr, args = 'settle', 0x2682b, [c0]
+    else:
+        op, addr, args = 'child', 0x8ea20, [c0, 9]
+    stack = []
+    if op == 'chase':
+        stack = [args[4]]
+        regs = dict(zip(('eax', 'edx', 'ebx', 'ecx'), args[:4]))
+    else:
+        regs = dict(zip(('eax', 'edx', 'ebx', 'ecx'), args))
+    try:
+        res = '%x' % e.call(addr, budget=BUDGET, stack=stack, **regs)
+    except emu.GameExit:
+        res = 'exit'
+    except emu.Hang:
+        res = 'hang'
+    except emu.Fault:
+        res = 'fault'
+    print('%d %s %s | %s | %s stale:%s | %s %s | %s %d' % (
+        n, op, ' '.join('%x' % a for a in args), ' '.join('%x:%d:%x' % t for t in w), ans,
+        ','.join('%x' % v for v in stales), res, ' ; '.join(calls) or '-',
+        pw.digests(), e.u32(emu.RAND_SEED)))

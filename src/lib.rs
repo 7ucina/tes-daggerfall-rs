@@ -2,6 +2,7 @@
 //! (FALL.EXE 1.07.213), checked against the original running under an
 //! emulator.
 
+pub mod ai;
 pub mod archive;
 pub mod area;
 pub mod attack;
