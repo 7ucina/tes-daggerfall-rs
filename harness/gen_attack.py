@@ -185,6 +185,7 @@ for n in range(count):
         near(w, o, base, spread)
         w.append((o + 3, 2, r.randrange(0x10000)))
         w.append((o + 1, 2, r.randrange(0x10000)))
+        w.append((o + 5, 2, r.randrange(0x10000)))
     for o in [player] + crs:
         tame(o, w)
         w.append((o + 0x270, 1, r.choice([0, 0, 1, 2])))
@@ -241,7 +242,7 @@ for n in range(count):
         w += [(0x1a4a30 + 4 * hd, 4, r.choice([0, weapon])), (0x1a4a38 + 4 * hd, 4, r.randrange(4)),
               (0x1a4a50 + 4 * hd, 4, r.choice([0, 1, 5, 30, 0xFFFFFFF0])),
               (0x1a4a58 + 4 * hd, 4, r.choice([0, 0x1234, 0x5678])),
-              (0x1a4a60 + 4 * hd, 4, r.choice([0, 1, 2, 3, 4, 5, 6, 200, 201, 250, 1500])),
+              (0x1a4a60 + 4 * hd, 4, r.choice([0, 1, 2, 3, 3, 4, 4, 5, 6, 200, 201, 250, 1500])),
               (0x1a4a68 + 4 * hd, 4, r.choice([0, 0, 0x1875b7, 0x1875b7, 0x1875ae, SCR + 0x1e0])),
               (0x1a4a70 + 4 * hd, 4, r.choice([0, 0, 1, 2, 3, 4, 5])),
               (0x19597c + 4 * hd, 4, r.choice([0, 0, 0, 1]))]
@@ -249,19 +250,25 @@ for n in range(count):
         w.append((SCR + 0x1e0 + i, 1, r.choice([0, 1, 2, 3, 4, 5, 7, 0xff])))
     # the weapon frame's gate: mostly open
     gate = r.random() < 0.7
+    shut = -1 if gate else r.randrange(10)
+    fields = iter(range(10))
 
     def g(open_value, *others):
-        return open_value if gate else r.choice((open_value,) + others)
+        return r.choice(others) if next(fields) == shut else open_value
     hand = r.choice([0, 1])
     w += [(0x19597c + 4 * hand, 4, g(0, 1)), (0x1a4a58 + 4 * hand, 4, g(0x1234, 0)),
-          (pb + 0x89, 1, g(r.choice([0, 0x20, 0x40, 0x60]), 1, 0x41)), (0x19626a, 1, hand)]
+          (pb + 0x89, 1, g(r.choice([0, 2, 0x20, 0x40, 0x62]), 1, 0x41, 3)), (0x19626a, 1, hand)]
     w += [(pb + 0x2c, 2, r.randrange(101)), (0x1789f8, 2, g(0xFFFF, 0)),
           (0x195b40, 4, g(0, 1)), (0x196272, 1, g(0, 1)),
           (0x1940da, 1, g(0, 0x40)), (0x1940db, 1, g(0, 0x20)),
-          (0x1940d6, 1, g(0x40, 0, r.getrandbits(8))), (0x195ab0, 4, r.choice([1, 3, 10, 60])),
+          (0x1940d6, 1, g(0x40 | r.getrandbits(8), 0, 0xbf)), (0x195ab0, 4, r.choice([1, 3, 10, 60])),
           (0x1343c0, 4, r.getrandbits(32)), (0x1aa600, 4, r.getrandbits(32)), (0x195b68, 4, SCR + 0x1c0),
           (SCR + 0x1c6, 2, r.randrange(0x10000)), (0x196279, 1, r.choice([0, 2])), (0x12ac00, 1, r.choice([0, 2])),
-          (0x195f64, 2, r.randrange(-80, 80) & 0xFFFF), (0x195f66, 2, r.randrange(-80, 80) & 0xFFFF)]
+          (weapon + 0x7e, 1, r.getrandbits(8)), (weapon + 0x7f, 1, r.getrandbits(8))]
+    mx, my = r.choice([(r.randrange(-80, 80), r.randrange(-80, 80)),
+                       (r.randrange(-0x800, 0x800), r.randrange(-0x800, 0x800)),
+                       (0x2d, 0), (0x2c, 0), (0, -0x2d), (0x1e, 0x1e), (0x1e, 0x1d), (0x600, 0), (0x5a0, 0)])
+    w += [(0x195f64, 2, mx & 0xFFFF), (0x195f66, 2, my & 0xFFFF)]
     for a, s, v in w:
         e.write(a, v.to_bytes(s, 'little'))
     q.update(seen=[r.choice([0, 0, 1]) for _ in range(4)], sight=[r.choice([0, 1, 1]) for _ in range(8)],
@@ -276,13 +283,13 @@ for n in range(count):
     calls.clear()
     stales.clear()
     k = r.random()
-    if k < 0.25:
+    if k < 0.22:
         args = [r.choice([player, player, player, crs[0]])]
         op, addr = 'swing', 0x733ad
-    elif k < 0.32:
+    elif k < 0.31:
         args = []
         op, addr = 'frame', 0x72e85
-    elif k < 0.35:
+    elif k < 0.36:
         args = []
         op, addr = 'bow', 0x72c23
     elif k < 0.5:
@@ -315,16 +322,16 @@ for n in range(count):
     elif k < 0.91:
         args = []
         op, addr = 'about', 0x40bcd
-    elif k < 0.93:
+    elif k < 0.915:
         args = []
         op, addr = 'shut', 0x72851
-    elif k < 0.96:
+    elif k < 0.93:
         a0 = r.randrange(0x10000)
         args = [a0, r.choice([r.randrange(0x10000), a0 + 0x400, a0 - 0x400, a0 + 0x401, a0 - 0x401, a0]) & 0xFFFF,
                 SCR + 0xC0]
         e.w32(SCR + 0xC0, 0x5555)
         op, addr = 'turn', 0x62ef7
-    elif k < 0.98:
+    elif k < 0.95:
         args = [r.choice([0, crs[0], crs[1]])]
         op, addr = 'alert', 0x63ddc
     else:
