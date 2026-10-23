@@ -18,6 +18,7 @@ use crate::machine::Machine;
 use crate::time::{TimeHooks, pass_time};
 use crate::random::range;
 use crate::spell::in_sunlight;
+use crate::tavern;
 
 /// The ported death (2ECBE) for the player: on that path it only sounds
 /// and starts the end countdown.
@@ -108,10 +109,6 @@ pub trait RestHooks: TimeHooks {
     fn draw_breath(&mut self, m: &mut Machine, x: u32, y: u32, w: u32, h: u32);
     /// 7DF35: the record of the building the object is in, or 0.
     fn building(&mut self, m: &mut Machine, object: u32) -> u32;
-    /// 1F5FD: is a room rented here?
-    fn room_rented(&mut self, m: &mut Machine) -> u32;
-    /// 1F525: use the room / bed.
-    fn use_room(&mut self, m: &mut Machine);
     /// 40C87: the guards' warning (trespassing).
     fn warn(&mut self, m: &mut Machine, n: u32);
     /// 6CB53: load the image file named at `name`; returns its buffer.
@@ -296,8 +293,13 @@ pub fn breath(m: &mut Machine, h: &mut impl RestHooks) {
 /// below 1000), yes; outdoors (1789FA = 1) yes unless in a town street
 /// of the wrong kind (the guards object, message 11h); indoors (= 2)
 /// only in a rented tavern room, a guild hall with the right membership,
-/// or one's own house (else the guards object).
-pub fn can_rest(m: &mut Machine, h: &mut impl RestHooks) -> u32 {
+/// or one's own house (else the guards object). A rented room puts the
+/// camera at its bed (tavern.rs 1F525). None where the original faults.
+pub fn can_rest(m: &mut Machine, h: &mut impl RestHooks) -> Option<u32> {
+    m.guard(|m| can_rest_body(m, h))
+}
+
+fn can_rest_body(m: &mut Machine, h: &mut impl RestHooks) -> u32 {
     let p = m.r32(PLAYER);
     let world = m.r32(0x19_5AC4);
     if m.r32(p + 0x78) != 0 && (m.r32(world + 0x1F) >> 16) < 1000 {
@@ -321,16 +323,16 @@ pub fn can_rest(m: &mut Machine, h: &mut impl RestHooks) -> u32 {
             let here = m.r32(0x19_5A9C);
             if m.r8(here + 0x18) == 0xF {
                 m.w32(0x19_5AF0, here);
-                if h.room_rented(m) == 0 {
+                if tavern::rented(m) == 0 {
                     let text = m.r32(0x18_5087);
                     h.notice(m, text);
                     return 0;
                 }
-                h.use_room(m);
+                tavern::use_room(m);
                 return 1;
             }
             if m.r16(here + 0x12) == 0x29 && membership(m, 2) != 0 {
-                h.use_room(m);
+                tavern::use_room(m);
                 return 1;
             }
             if m.r32(here + 0x14) != m.r32(m.r32(PLAYER) + 0x74) {

@@ -23,11 +23,13 @@ import emu  # noqa: E402
 import timestubs  # noqa: E402
 from fill import fill, fnv  # noqa: E402
 
-PREC, OBJ, CRE, BLD, ITEM, WORLD, HERE = 0x300000, 0x301000, 0x302000, 0x303000, 0x304000, 0x305000, 0x306000
+PREC, OBJ, CRE, BLD, ITEM, WORLD, HERE, AREA = (0x300000, 0x301000, 0x302000, 0x303000, 0x304000, 0x305000,
+                                                0x306000, 0x307000)
 SIZE = 0x400
 GLOBALS = [(0x12b508, 1), (0x1962a4, 1), (0x195cdc, 4), (0x1a4a24, 4), (0x19627e, 1), (0x195af0, 4),
            (0x1a4a2c, 1), (0x1a4a28, 4), (0x196274, 1), (0x196272, 1), (0x190d1a, 1), (0x190dd0, 2),
-           (0x190cbc, 4), (0x187ca8, 1), (0x196299, 1)]
+           (0x190cbc, 4), (0x187ca8, 1), (0x196299, 1), (0x195f6a, 0x47), (0x195b84, 4), (0x1aa644, 4),
+           (0x1aa648, 4)]
 KINDS = {'recover': 0x71606, 'fatigue': 0x7242f, 'tick': 0x72360, 'breath': 0x72517,
          'canrest': 0x7269f, 'expired': 0x72851, 'start': 0x717ec}
 
@@ -47,8 +49,6 @@ rec(0x3ec2a, 'N', ('eax', 'edx'))
 rec(0x69938, 'S', ('eax', 'edx', 'ebx'))  # the player's death (2ECBE, run for real) sounds
 rec(0x144d00, 'B', ('eax', 'edx', 'ebx', 'ecx'))
 rec(0x7df35, 'G', ('eax',), 'building')
-rec(0x1f5fd, 'R', (), 'rented')
-rec(0x1f525, 'U', ())
 # time passing's own guard call (4AC01, run for real) reaches the ported 40C87
 e.record(0x40c87, 'W', calls, regs=('eax',), unless=lambda ret: 0x4ab2f <= ret < 0x4b0c3)
 rec(0x6cb53, 'I', ('eax', 'edx'), 'image')
@@ -131,6 +131,29 @@ for n in range(int(sys.argv[3]) if len(sys.argv) > 3 else 6000):
     w(over, BLD + 0x18, 1, r.choice([0xF, 0xF, 1]))
     w(over, BLD + 0xf, 1, r.choice([2, 0, 3]))
     w(over, BLD + 2, 4, (clock + r.choice([-1, 0, 1, 1000])))
+    # the tavern's room in the record here (1F5FD, run for real) and the
+    # area's beds (markers of kind 2 under [camera+43h], 1F525's 9A0A0)
+    w(over, HERE + 0xf, 1, r.choice([2, 0, 3, 0xff]))
+    w(over, HERE + 2, 4, (clock + r.choice([-1, 0, 1, 1000])))
+    w(over, HERE + 7, 1, r.choice([0, 1, 2, 5]))
+    w(over, player_obj + 0x43, 4, r.choice([AREA, AREA, AREA, 0]))
+    nb = r.choice([0, 1, 3])
+    w(over, AREA + 0x3f, 4, AREA + 0x80 if nb else 0)
+    w(over, WORLD + 7, 4, 0x10000)
+    w(over, WORLD + 0xf, 4, 0x20000)
+    w(over, 0x195ce0, 4, 0)
+    w(over, 0x195ce4, 4, 0)
+    for i in range(nb):
+        b = AREA + 0x80 * (i + 1)
+        w(over, b, 1, 0x22)
+        w(over, b + 0x37, 4, b + 0x80 if i + 1 < nb else 0)
+        w(over, b + 0x3f, 4, 0)
+        w(over, b + 0x15, 2, 0)
+        w(over, b + 0x1b, 2, 0xc7 << 7 | r.choice([4, 4, 3]))
+        w(over, b + 7, 4, 0x10000 + r.randrange(0x7c00))
+        w(over, b + 0xb, 4, r.getrandbits(32))
+        w(over, b + 0xf, 4, 0x20000 + r.randrange(0x7c00))
+        w(over, b + 0x1f, 4, r.getrandbits(32))
     # the player object's memberships (kind 0Ah: guild byte +49h, faction
     # word +4Ah; 702A0 hands back the block, whose first byte rest reads)
     nm = r.choice([0, 0, 1, 2])
@@ -149,8 +172,7 @@ for n in range(int(sys.argv[3]) if len(sys.argv) > 3 else 6000):
         e.write(a, v.to_bytes(size, 'little'))
     seed = r.getrandbits(32)
     e.w32(emu.RAND_SEED, seed)
-    ans.update(building=r.choice([0, BLD, BLD]), rented=r.choice([0, 1]),
-               image=r.getrandbits(32))
+    ans.update(building=r.choice([0, BLD, BLD]), image=r.getrandbits(32))
     calls.clear()
     tlog.clear()
     args = {}

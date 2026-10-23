@@ -380,7 +380,7 @@ fn of_faction(m: &Machine, f: u32, id: u16) -> bool {
 /// with members (6DC35); by the building's kind: banks (3) the banking
 /// menu, shops (0, 5, 6, 8, 12) the selling menu, a smith (2) or armourer
 /// (9) with +47h bit 3 the repair screen (1A4C9D 2 or FFh), 13 likewise
-/// (3, +49h bit 3), guild halls (11, 14) 6DC35, the palace (15) 1EE84 -
+/// (3, +49h bit 3), guild halls (11, 14) 6DC35, the tavern (15) its screen 1EE84 -
 /// each only to people marked (+49h bit 3) as serving. None where the
 /// original faults.
 pub fn talk(m: &mut Machine, h: &mut impl BuildingHooks, npc: u32) -> Option<()> {
@@ -481,8 +481,7 @@ fn talk_body(m: &mut Machine, h: &mut impl BuildingHooks, npc: u32) -> Option<()
         }
         0xF => {
             if serving {
-                h.call(m, 0x1_EE84, &[1]);
-                return Some(());
+                return crate::tavern::enter(m, h);
             }
         }
         _ => {}
