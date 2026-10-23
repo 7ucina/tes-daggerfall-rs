@@ -135,8 +135,13 @@ def character(steps, objs):
     pl, cl = e.u32(0x195be0), e.u32(0x195bec)
     steps.st('f', pl, r.getrandbits(32), 0x230)
     steps.st('f', cl, r.getrandbits(32), 0x4a)
-    steps.st('b', pl + 0x81, r.choice([0, 1, 1, 2, 3, r.randrange(30), 0xff]))
-    steps.st('b', cl + 0x34, r.choice([0, 1, r.randrange(4, 31), 0xff]))
+    if r.random() < 0.08:
+        # health past 7FFFh (+5Ch takes it sign-extended)
+        steps.st('b', pl + 0x81, r.randrange(0xf0, 0x100))
+        steps.st('b', cl + 0x34, r.randrange(0xf0, 0x100))
+    else:
+        steps.st('b', pl + 0x81, r.choice([0, 1, 1, 2, 3, r.randrange(30), 0xff]))
+        steps.st('b', cl + 0x34, r.choice([0, 1, r.randrange(4, 31), 0xff]))
     steps.st('h', cl + 4, r.getrandbits(16))
     for off in (0x20, 0x28, 0x2c, 0x22):
         steps.st('h', pl + off, r.choice([r.randrange(101), r.getrandbits(16), 0x8000, 0x7fff, 0xffff]))
@@ -209,8 +214,8 @@ def area(steps, objs):
 
 
 def digests():
-    return '%s %08x %08x %08x' % (pw.digests(), fnv(e.read(SCRATCH, 0x6000)), fnv(e.read(0, 0x100)),
-                                  fnv(e.read(0xc23c4, 12)))
+    return '%s %08x %08x %08x %x' % (pw.digests(), fnv(e.read(SCRATCH, 0x6000)), fnv(e.read(0, 0x100)),
+                                     fnv(e.read(0xc23c4, 12)), e.u32(0x12de00))
 
 
 OPS = ['tree', 'world', 'speed', 'finish', 'finish', 'start', 'start', 'start', 'reset', 'reset']
@@ -268,6 +273,9 @@ for k in range(count):
                 else:
                     steps.st('w', 0x1959a8, 0)
                 steps.st('w', 0x195b14, r.randrange(5))
+                # the two tables the reset clears hold something before
+                steps.st('f', 0x18de14, r.getrandbits(32), 0x30)
+                steps.st('f', 0x190504, r.getrandbits(32), 0x200)
                 # FACTION.TXT from the CD root (now and then from nowhere)
                 steps.s(0x191834, strz(r.choice(['d:\\dagger\\arena2\\'] * 9 + ['d:\\nowhere\\'])))
             build(steps[done:], objs)

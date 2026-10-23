@@ -192,11 +192,12 @@ fn matches_original() {
         assert_eq!(res, p[4], "{line:.300}");
         let m = &pw.m;
         let d = format!(
-            "{} {:08x} {:08x} {:08x}",
+            "{} {:08x} {:08x} {:08x} {:x}",
             pw.digests(),
             common::fnv(&m.mem[SCRATCH as usize..SCRATCH as usize + 0x6000]),
             common::fnv(&m.mem[0..0x100]),
-            common::fnv(&m.mem[0xC_23C4..0xC_23D0])
+            common::fnv(&m.mem[0xC_23C4..0xC_23D0]),
+            m.r32(0x12_DE00)
         );
         assert_eq!(d, p[5], "{line:.300}");
         n += 1;
