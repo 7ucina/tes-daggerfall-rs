@@ -453,30 +453,6 @@ def aim(n, op, s):
                   (svc, 0, 0, 0, 0, 0, 0xFF, 0xFF, 0xFF), daedra_rec(4, 100, 0), daedra_rec(9, 100, 0)]
         s['gold'] = 300000
         s['ans'] = 1
-    elif op == 's' and r.random() < 0.5:  # refusals to join: skills, standing
-        s['mb'] = []
-        s['asked'] = 0
-        s['sk'] = [r.randrange(25) for _ in range(35)]
-        if r.random() < 0.5:
-            s['f'][0] = (s['f'][0][0], -5) + s['f'][0][2:]
-        s['join'] = 1
-    elif op == 'n' and r.random() < 0.6:  # a donation whose odds the reputation halves
-        i = next(k for k, f in enumerate(s['f']) if f[0] == s['fid'])
-        s['f'][i] = (s['fid'], r.choice([0, 1, -1])) + s['f'][i][2:]
-        s['amt'] = r.randrange(20, 45)
-        s['gold'] = 300000
-    elif op == 'k':  # an order of another region, ranks 3 and 4
-        oid = r.choice([0x170, 0x198, 0x19A])
-        reg = (s['rg'] + 1) % 62
-        s['f'] = s['f'] + [(oid, 0, 0, 0, reg, 0xFF, 0xFF, 0xFF, 0xFF)]
-        s['mb'] = [(0x44, oid, r.choice([3, 4]), 0, 0)]
-    elif op == 'm' and r.random() < 0.15:  # a coven under faction 1A3h: daedra 4
-        svc = 0x300 + r.randrange(0x40)
-        s['svc'] = svc
-        s['f'] = [(0x99, 0, 0, 0, 0, 0xFF, 0xFF, 0xFF, 0xFF), (0x1A3, 50, 0, 0, 0, 0, 0xFF, 0xFF, 0xFF),
-                  (svc, 0, 0, 0, 0, 0, 0xFF, 0xFF, 0xFF), daedra_rec(4, 100, 0), daedra_rec(9, 100, 0)]
-        s['gold'] = 300000
-        s['ans'] = 1
     elif op == 'p':
         if r.random() < 0.6:
             for _ in range(400):
@@ -511,6 +487,17 @@ def aim(n, op, s):
                   daedra_rec(9, r.randrange(-100, 101), r.choice([0, 0x40]))]
         s['gold'] = 300000
         s['ans'] = 1
+        if want != 'six':
+            # the summoning roll (the second rand()) at the chance or one over
+            day = e.u8(0x179e7f + d)
+            chance = 0x1E + s['f'][2][1] + (0x1E if day == ord('d') or s['cv'] == day else 0)
+            hit = min(max(chance + r.choice([0, 1]), 1), 100)
+            for _ in range(100000):
+                a = (s['rs'] * 0x41C64E6D + 0x3039) & 0xFFFFFFFF
+                b = (a * 0x41C64E6D + 0x3039) & 0xFFFFFFFF
+                if ((a >> 16) & 0x7FFF) % 101 > 15 and 1 + ((b >> 16) & 0x7FFF) % 100 == hit:
+                    break
+                s['rs'] = r.getrandbits(32)
 
 
 def guild_byte(fid):
