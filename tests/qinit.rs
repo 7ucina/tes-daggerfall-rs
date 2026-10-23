@@ -107,9 +107,6 @@ impl CreatureHooks for Rec {
     fn treasure_extra(&mut self, _: &mut Machine, creature: u32) {
         self.calls.push(format!("E {creature:x}"));
     }
-    fn treasure_quest(&mut self, _: &mut Machine, creature: u32) {
-        self.calls.push(format!("Q {creature:x} 1b 4 0"));
-    }
     fn place(&mut self, _: &mut Machine, creature: u32) -> u32 {
         self.calls.push(format!("P {creature:x} 60 12c 1"));
         1

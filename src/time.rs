@@ -138,9 +138,6 @@ impl<H: TimeHooks> CreatureHooks for Callees<'_, H> {
     fn treasure_extra(&mut self, m: &mut Machine, creature: u32) {
         self.0.call(m, 0x6_14FB, &[creature]);
     }
-    fn treasure_quest(&mut self, m: &mut Machine, creature: u32) {
-        self.0.call(m, 0x4_5A1D, &[creature, 0x1B, 4, 0]);
-    }
     fn place(&mut self, m: &mut Machine, creature: u32) -> u32 {
         self.0.call(m, 0x7_7960, &[creature, 0x60, 0x12C])
     }

@@ -509,6 +509,17 @@ stubbed from harness/timestubs.py. Still standing, and why:
    cast from item, soul gems), 949AA take/drop/transfer, 954DD recipes
    in hand, 934F6 list building (the state part). Prereq: inventory,
    potion, effect, item. Screens as hooks.
+   *Done (src/invuse.rs)*: use 94FA8 (light 5E722, drink 9038D, quest
+   item 98B91), take 949AA (the map 98C7E, gold 7F185/7F51B, 98F1D,
+   CE44C's slot search inline), what-is-it 954DD (recipe text 993CB),
+   45A1D (make_carried / make_equipped; creature.rs's 2% extra now calls
+   it - `CreatureHooks::treasure_quest` is gone). 954DD is not "recipes
+   in hand": it is the item's description. No caller hooked 94FA8/949AA/
+   954DD (their callers are the inventory screen, unported). Left: 934F6
+   is presentation (blits the item's picture and draws its overlays; the
+   only state is a +79h bump it undoes), the screen's own loop and 92BF7;
+   casting 5A91A, 5AE5F, 2E914 in the use path, the painting 5F5E7 and
+   a book's title 75172 stay hooks.
 5. **rumours & faction leftovers (S/M)** - 1CF3E rumour writer (write()
    ported), RUMOR.DAT 1D8AD/1D113/1D176/1DA2D, 1C314, 1D1A1, 1D2F0.
    Replaces time's routed rumour calls. Prereq: faction, time.
