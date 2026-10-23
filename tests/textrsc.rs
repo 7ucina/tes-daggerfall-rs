@@ -16,6 +16,7 @@ const DST: u32 = 0x31_0000;
 const QSTR: u32 = 0x32_0000;
 const PLAYER: u32 = 0x33_0000;
 const REC: u32 = 0x33_0400;
+const ITEM: u32 = 0x33_0800;
 
 struct Rec(Vec<String>);
 
@@ -116,6 +117,15 @@ fn matches_original() {
                 m.w16(0x19_66AA, id(5));
                 m.w8(0x19_66B2, (id(6) & 3) as u8);
                 m.w32(0x19_5D34, (id(7) & 1) as u32);
+                // the class's advancement bytes, and %mpw's item (gen_textrsc)
+                let cls = m.r32(0x17_8A0A) + 5 * (id(4) & 0x3F) as u32;
+                for j in 0..4u32 {
+                    m.w8(cls + 0x20 + j, (id(8 + j as usize) as u32 + 0x11 * j) as u8);
+                }
+                put(&mut m, ITEM, &[0; 0x80]);
+                m.w32(0x19_5A80, ITEM);
+                m.w16(ITEM + 0x2A, 0x800);
+                m.w16(ITEM + 0x69, id(12).wrapping_sub(0x21FC));
                 put(&mut m, SRC, &[unhex(g[6]), vec![0]].concat());
                 text::expand(&mut m, &mut h, SRC, DST)
             }
