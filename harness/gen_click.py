@@ -8,7 +8,9 @@ into the line as 'addr:width:value' (z = zero a span), so the test
 replays them. Callees outside the rules are stubbed and recorded with
 scripted answers; the ported carried weight, carry limit, memberships,
 skill uses, dice, sprintf, strcpy, giving the picked-up item 97101 (into
-its container) and deleting the held spell 8DA91 run for real.
+its container), deleting the held spell 8DA91, and talking and entering
+(751DB, 756C6, 74C81, 74ECA in building.rs, their own callees stubbed as
+'addr regs') run for real.
 
 Line: case op | overrides | answers | result | calls | digests: the
 buffers, DGROUP, the arena, the arena top, the dice seed"""
@@ -53,19 +55,41 @@ for addr, tag, regs, ret in [
         (0x3edf4, 'E3edf4', ('eax', 'edx', 'ebx'), None),
         (0x7de23, 'E7de23', ('eax',), None),
         (0x922f6, 'W', ('eax', 'edx', 'ebx'), None), (0x59973, 'D', ('eax',), ans('npc')),
-        (0x751db, 'T', ('eax',), None), (0x8b48b, 'P', ('eax',), ans('name')),
+        (0x8b48b, 'P', ('eax',), ans('name')),
         (0x5abe6, 'K', ('eax', 'edx', 'ebx'), None),
         # stealing 1374D and the door or switch 7425E run for real (attack.rs);
         # what they reach beyond the stubs here: seen by the guards, a
         # creature hears, a person steps aside
         (0x41347, 'G', (), ans('seen')), (0x6328f, 'h', ('eax', 'edx', 'ebx', 'ecx'), ans('hears')),
         (0x401f1, 'a', ('eax',), None),
-        (0x7df35, 'B', ('eax',), ans('building')), (0x1490d, 'Q', ('eax',), ans('quest')),
+        (0x1490d, 'Q', ('eax',), ans('quest')),
         (0x612a1, 'O', (), ans('closed')), (0x40c87, 'U', ('eax',), None),
-        (0x9a7b8, 'H', (), None), (0x7653c, 'Y', ('eax', 'edx'), None), (0x756c6, 'Z', ('eax',), None),
-        (0x5fe55, 'J', ('eax',), None), (0x76a8f, 'j', ('eax',), None),
-        (0x74c81, 'p', ('eax', 'edx', 'ebx'), None), (0x74eca, 'q', ('eax', 'edx', 'ebx'), None)]:
+        (0x9a7b8, 'H', (), None), (0x7653c, 'Y', ('eax', 'edx'), None),
+        (0x5fe55, 'J', ('eax',), None), (0x76a8f, 'j', ('eax',), None)]:
     e.record(addr, tag, calls, regs=regs, ret=ret)
+
+# the door's building record (76088's 7DF35) is scripted; talking (751DB)
+# and the doors of building.rs look it up for real
+e.record(0x7df35, 'B', calls, regs=('eax',), ret=ans('building'), unless=lambda ra: 0x751db <= ra < 0x7567b)
+
+
+def plain(addr, n):
+    """The building flows' callees (building.rs's BuildingHooks::call):
+    'addr regs'; the wait 12B136 clears its flag."""
+    def fn(m):
+        calls.append(' '.join(['%x' % addr] + ['%x' % m.reg(x) for x in ('eax', 'edx', 'ebx', 'ecx')[:n]]))
+        if addr == 0x12b136:
+            m.w8(0x12ac00, 0)
+        m.set_reg('eax', 0)
+    return fn
+
+
+# talking (751DB, 756C6) and entering (74C81, 74ECA) run for real
+# (building.rs); what they reach beyond the stubs above
+for addr, n in [(0x7d24f, 1), (0x5f75b, 2), (0x60430, 2), (0x6077f, 2), (0x5ee0c, 3), (0x12b136, 0),
+                (0x6cb53, 2), (0x4bdb7, 1), (0x31843, 3), (0x2c406, 1), (0x4cb5d, 1), (0x15674, 1),
+                (0x6dc35, 1), (0x1ee84, 1)]:
+    e.stub(addr, plain(addr, n))
 
 
 def box(m):
@@ -236,7 +260,7 @@ for n in range(count):
         if op in ('lock', 'pickup', 'treasure'):
             res = e.call(ENTRY[op], eax=OBJ)
         elif op == 'enter':
-            res = e.call(ENTRY[op], eax=a1, edx=REC, ebx=a1 ^ 0x5555)
+            res = e.call(ENTRY[op], eax=OBJ, edx=REC, ebx=a1 ^ 0x5555)
         elif op == 'hasid':
             hid = r.choice([7, 0x1234, 0x10007, r.randrange(0x10000)])
             ansline += ' %x' % hid

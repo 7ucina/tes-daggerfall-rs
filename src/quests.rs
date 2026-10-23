@@ -303,18 +303,19 @@ pub fn deliver(m: &mut Machine, h: &mut impl QcomHooks, q: u32) -> Option<u32> {
 }
 
 /// 4BBD8: event `kind` about `obj` (or, when 0, `other`) goes to the quest
-/// the object belongs to (its byte +26h). None where the original faults.
-pub fn trigger(m: &mut Machine, h: &mut impl QcomHooks, kind: u32, obj: u32, other: u32) -> Option<()> {
+/// the object belongs to (its byte +26h); returns what 2B26B returns (0
+/// with no such quest). None where the original faults.
+pub fn trigger(m: &mut Machine, h: &mut impl QcomHooks, kind: u32, obj: u32, other: u32) -> Option<u32> {
     m.guard(|m| {
         let id = if obj != 0 { m.r8(obj + 0x26) } else { m.r8(other + 0x26) } as u32;
         let q = find(m, id);
-        if q != 0 {
-            m.w16(EVENT_KIND, kind as u16);
-            m.w32(EVENT_OBJ, obj);
-            m.w32(EVENT_OTHER, other);
-            deliver(m, h, q)?;
+        if q == 0 {
+            return Some(0);
         }
-        Some(())
+        m.w16(EVENT_KIND, kind as u16);
+        m.w32(EVENT_OBJ, obj);
+        m.w32(EVENT_OTHER, other);
+        deliver(m, h, q)
     })?
 }
 

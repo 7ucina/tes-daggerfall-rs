@@ -45,6 +45,29 @@ impl Rec {
     }
 }
 
+/// The building flows' callees: those gen_click records under a tag of its
+/// own (the click's hooks) in that form, the rest as 'addr regs'.
+impl daggerfall::building::BuildingHooks for Rec {
+    fn call(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32 {
+        match addr {
+            0x7_CBA1 => self.message(m, args[0]),
+            0x3_EC2A => self.notice(m, args[0], args[1]),
+            0x6_9938 => self.sound(m, args[0], args[1], args[2]),
+            0x9_22F6 => self.open_window(m, args[0], args[1], args[2]),
+            0x6_4589 => self.lock_sound(m, args[0], args[1]),
+            0x5_9973 => return self.npc_id(m, args[0]),
+            0x3_F09F => return self.quest_call(m, addr, args),
+            _ => {
+                self.log(&format!("{addr:x}"), args);
+                if addr == 0x12_B136 {
+                    m.w8(0x12_AC00, 0);
+                }
+            }
+        }
+        0
+    }
+}
+
 impl ClickHooks for Rec {
     fn message(&mut self, _: &mut Machine, t: u32) {
         self.log("M", &[t]);
@@ -82,9 +105,6 @@ impl ClickHooks for Rec {
         let v = self.npc;
         self.log("D", &[n, v]);
         v
-    }
-    fn npc_click(&mut self, _: &mut Machine, n: u32) {
-        self.log("T", &[n]);
     }
     fn person_name(&mut self, _: &mut Machine, n: u32) -> u32 {
         let v = self.name;
@@ -139,20 +159,11 @@ impl ClickHooks for Rec {
     fn door(&mut self, _: &mut Machine, a: u32, o: u32) {
         self.log("Y", &[a, o]);
     }
-    fn person_click(&mut self, _: &mut Machine, o: u32) {
-        self.log("Z", &[o]);
-    }
     fn fill_chest(&mut self, _: &mut Machine, o: u32) {
         self.log("J", &[o]);
     }
     fn chest_opened(&mut self, _: &mut Machine, o: u32) {
         self.log("j", &[o]);
-    }
-    fn enter_shop(&mut self, _: &mut Machine, a: u32, r: u32, b: u32) {
-        self.log("p", &[a, r, b]);
-    }
-    fn enter(&mut self, _: &mut Machine, a: u32, r: u32, b: u32) {
-        self.log("q", &[a, r, b]);
     }
 }
 
@@ -216,7 +227,11 @@ fn matches_original() {
                 None
             }
             "npc" => {
-                click_npc(m, &mut r, OBJ).unwrap();
+                if click_npc(m, &mut r, OBJ).is_none() {
+                    assert_eq!(p[3], "fault", "{line:.200}");
+                    cases += 1;
+                    continue;
+                }
                 None
             }
             "creature" => {
@@ -256,7 +271,11 @@ fn matches_original() {
                 None
             }
             "enter" => {
-                enter_building(m, &mut r, a1, REC, a1 ^ 0x5555);
+                if enter_building(m, &mut r, OBJ, REC, a1 ^ 0x5555).is_none() {
+                    assert_eq!(p[3], "fault", "{line:.200}");
+                    cases += 1;
+                    continue;
+                }
                 None
             }
             "hasid" => Some(has_id(m, ans[9])),

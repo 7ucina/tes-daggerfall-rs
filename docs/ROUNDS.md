@@ -887,3 +887,25 @@ Still standing:
 - **Crime's 8DA91**: gen_crime is not on a pool world.
 - **Spellbook 5AE5F's 4BC43/5ABE6**: need the QcomHooks/EffectHooks sets
   on BookHooks.
+
+## 8. Round 4 status: click.c's building flows
+
+Ported (src/building.rs): the shelf (1960D9h) - stock moved on entry
+74AF2, the visit's list 76A32, put back 74C10, the books' titles 75172 and
+pick 74ABA; entering shops 74C81 and other buildings 74ECA; the
+person-click dispatcher 751DB (quest offers 4C274/4CD80 first, the
+daedra's screen, the guild halls, then by building kind: banking and
+selling menus, the repair screens, the palace) and plain talk 756C6; the
+screens 758F0/767A6/75B7A; a door 7461D and the activate dispatcher 74024.
+click.rs's 7499C enters through them and ClickHooks extends BuildingHooks
+(the npc_click, person_click, enter_shop and enter hooks are gone; the
+click test runs talking and entering for real).
+
+Still by address (BuildingHooks::call): the guild halls' dispatcher
+6DC35 (its own world, gen_guildsvc), talk's start 15674 (gen_talk), the
+quest loader 4BDB7 (gen_qinit), filling a shelf by kind 5EE0C (equip.c,
+660 bytes, unported), the book list menu 7D24F, 59B7B (reading a book),
+1EE84 (the palace), the quest events 31843/2C406/4CB5D, loading a dungeon
+86794, leaving 86D37, 287BD/87281/873DE (a house's front door), 926AD,
+the picture loads 6CB53 and the activate dispatcher's targets (click.rs's
+handlers, tested there; 75E7B, 7606C, 76503 unported).

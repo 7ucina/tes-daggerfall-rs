@@ -251,6 +251,12 @@ pub fn judge_lock(m: &mut Machine, h: &mut impl AttackHooks, level: u32) {
 /// The hooks 1345E (click.rs) takes, for a door the attack works.
 struct Lock<'a, H: AttackHooks>(&'a mut H);
 
+impl<H: AttackHooks> crate::building::BuildingHooks for Lock<'_, H> {
+    fn call(&mut self, _: &mut Machine, _: u32, _: &[u32]) -> u32 {
+        unreachable!("1345E reaches no building flow")
+    }
+}
+
 impl<H: AttackHooks> crate::click::ClickHooks for Lock<'_, H> {
     fn message(&mut self, m: &mut Machine, text: u32) {
         self.0.message(m, text);
@@ -282,9 +288,6 @@ impl<H: AttackHooks> crate::click::ClickHooks for Lock<'_, H> {
     fn npc_id(&mut self, _: &mut Machine, _: u32) -> u32 {
         unreachable!()
     }
-    fn npc_click(&mut self, _: &mut Machine, _: u32) {
-        unreachable!()
-    }
     fn person_name(&mut self, _: &mut Machine, _: u32) -> u32 {
         unreachable!()
     }
@@ -312,19 +315,10 @@ impl<H: AttackHooks> crate::click::ClickHooks for Lock<'_, H> {
     fn door(&mut self, _: &mut Machine, _: u32, _: u32) {
         unreachable!()
     }
-    fn person_click(&mut self, _: &mut Machine, _: u32) {
-        unreachable!()
-    }
     fn fill_chest(&mut self, _: &mut Machine, _: u32) {
         unreachable!()
     }
     fn chest_opened(&mut self, _: &mut Machine, _: u32) {
-        unreachable!()
-    }
-    fn enter_shop(&mut self, _: &mut Machine, _: u32, _: u32, _: u32) {
-        unreachable!()
-    }
-    fn enter(&mut self, _: &mut Machine, _: u32, _: u32, _: u32) {
         unreachable!()
     }
 }
