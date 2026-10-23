@@ -28,9 +28,7 @@ def install(e, log, skip=(), rumours=True):
     update's rumour routines too (a session without the game's files;
     the test's TimeHooks::real_rumours answers false)."""
     def stub(addr, regs):
-        def fn(m):
-            log.append(' '.join(['%x' % addr] + ['%x' % m.reg(x) for x in regs]))
-        e.stub(addr, fn)
+        e.log_stub(addr, log, regs)
 
     for a, regs in STUBS.items():
         if a not in skip:

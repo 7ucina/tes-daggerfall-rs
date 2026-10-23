@@ -40,3 +40,4 @@ for args, env in cases:
           '# %x %x %x' % (argc, argv, e.u16(0x9e189)),
           '# %x %08x' % (top, fnv(e.read(0x1000000, top - 0x1000000))),
           '#', ' '.join('%08x' % h for h in pages))
+    e.close()

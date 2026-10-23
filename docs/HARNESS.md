@@ -81,6 +81,13 @@ How a routine gets ported and checked. Read this before starting a round.
   `MEMCAP=3G tools/capped.sh .venv/bin/python -I harness/gen_x.py ...`.
   A runaway is then killed alone, not the machine (a quest-loader test
   once grew to 27.7 GB).
+- Stubs dispatch through one native hook (harness/stubhook.py). A
+  `record` without `ret`/`unless` (and `log_stub`, the time stubs) runs
+  entirely in C: its lines reach the log when a run ends or before any
+  Python stub runs, so read logs after `call`, not from a hook you added
+  with `uc.hook_add` yourself. A generator that makes many machines
+  calls `e.close()` on each (gen_boot); the division sites are cached in
+  harness/__pycache__.
 - Tests read vectors with `common::vectors("name.txt")` at run time;
   never `include_str!` them (a 22 MB vector made rustc take 1.1 GB, and
   parallel builds across worktrees ran the machine out of memory).
