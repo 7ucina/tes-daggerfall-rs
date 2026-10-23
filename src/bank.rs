@@ -53,8 +53,19 @@ pub trait BankHooks {
     fn ask_amount(&mut self, m: &mut Machine) -> u32;
     /// 6C9E2: ask yes/no with message `id`; nonzero = yes.
     fn confirm(&mut self, m: &mut Machine, id: u32) -> u32;
-    /// 8523E: the model of ship `model`/`variant` for climate `climate`.
-    fn ship_model(&mut self, m: &mut Machine, model: u32, variant: u32, climate: u32) -> u32;
+    /// 85163: the 3D object `id` loaded (its record).
+    fn load_model(&mut self, m: &mut Machine, id: u32) -> u32;
+}
+
+/// 8523E: the 3D object of model `model`, variant `variant` for climate
+/// `climate` (85163 of climate << 17 + model * 100 + variant); model 4's
+/// variants 2Eh and 2Fh follow [196280] (set: 2Eh).
+pub fn ship_model(m: &mut Machine, h: &mut impl BankHooks, model: u32, variant: u32, climate: u32) -> u32 {
+    let mut variant = variant;
+    if model == 4 && (variant == 0x2E || variant == 0x2F) {
+        variant = if m.r8(0x19_6280) != 0 { 0x2E } else { 0x2F };
+    }
+    h.load_model(m, climate.wrapping_shl(17).wrapping_add(variant).wrapping_add(model.wrapping_mul(100)))
 }
 
 fn account(m: &Machine) -> u32 {
@@ -81,14 +92,14 @@ pub fn offer_ships(m: &mut Machine, h: &mut impl BankHooks) {
     m.w16(0x1A_4148, 0x19F);
     m.w8(0x1A_414A, 6);
     let c = climate(m);
-    let v = h.ship_model(m, 0x19F, 6, c);
+    let v = ship_model(m, h, 0x19F, 6, c);
     m.w32(0x1A_414C, v);
     m.w32(0x1A_418A, 0x3E0_0001);
     m.w32(0x1A_418E, 100_000);
     m.w16(0x1A_4192, 0x19F);
     m.w8(0x1A_4194, 0xB);
     let c = climate(m);
-    let v = h.ship_model(m, 0x19F, 8, c);
+    let v = ship_model(m, h, 0x19F, 8, c);
     m.w32(0x1A_4196, v);
     m.w32(0x1A_41D4, 0x3E1_0001);
     m.w32(0x1A_41D8, 200_000);

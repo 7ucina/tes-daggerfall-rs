@@ -1022,3 +1022,48 @@ building kind 84A7C (994), 85407 (523), 86149 (459); building.rs's
 dungeon door still calls 86794/28C72/87281 by address (BuildingHooks is
 not EnterHooks, and gen_building's 86794 stub would need the dungeon flag
 like gen_newgame's); frame.rs and attack.rs stub 7FA4B/87281/28C72.
+
+## 13. Round 10 status: the rest loop and smaller leftovers
+
+Ported:
+- rest.rs: the rest screen's frame 7193D (choose, the hours typed, the
+  count down or up until healed; each hour passes time 4AC01 and rests
+  71606 for real) and the end of resting 7212B (the transformation
+  movies, the skill tally 3CCA3 after 360 minutes); 8D800 (point in a
+  rectangle). frame.rs runs 7193D for real now (gen_frame: some frames
+  put the rest screen up with a click; 12B136 lets the button go on both
+  sides; 71606's fatigue change 7242F runs for real).
+- links.rs: 64228 (set-up for an area), 64589 (an object used: its
+  records started), 654EA (a record readied), 658CA (turning models),
+  65748 (direction), 657B2 (an object's movement).
+- bank.rs: 8523E (a ship's model id); only 85163 (the 3D object load)
+  stays a hook.
+- talk.rs: the face picture 16AA3 (FACES.CIF / CHLD00I0.RCI).
+
+Fixes found on the way: the skill tally's sprintf now keeps the memory
+checker's call site (sheet.c 2A2h) as the original does; random::div0
+gives 0 for i32::MIN / -1 (the divide-error handler skips an overflowing
+idiv too); gen_talk sets the data paths 1917E4/191834 in most cases (the
+booted session left them empty: no data file ever opened in talk).
+
+Mutations: rest loop 82 of 86 (the misses: free lines A5h/C1h are
+overwritten at once by the prompt's sprintf call site; the movie's last
+two writes repeat values 7212B has just written, with the movie's
+callees hooks; 8D800's corner swap - every rectangle 7193D passes is in
+order); links 53 of 55 (the sixth turn model sits behind the fifth, both
+0; the sign of the distance word is shifted out); bank 8523E 5/5; face
+load 8/8.
+
+Kept bugs: 64589 compares the object id's word sign-extended with the
+record's unsigned word (ids from 8000h never match). Not modelled: a
+negative moving count sends CE44C on through memory, where the original
+finds 64589's own locals on the stack (the port faults: None).
+
+Left: the links' per-frame motion 64708 with 6480F and its per-kind
+handlers (64A35.., moving objects, collisions); talk 17DE3 (place known:
+87D71 and 86397 are ported, but talk's booted session has no location
+tables - it needs gen_area's session or MAPS.BSA loaded to be checked);
+qcom's 7212B call (gen_qcom stubs it); potions 8F11D/8F246/8F31F (the
+potion maker screen)/8F9E1/8FBE8/8FC79/90426/9046D/90572 and loadsave
+7A191/7A3D0/7A42B/7B222/7B5AF/7B624/7B72D/7B75C/7C908.. (screens and the
+save list mostly) - not looked at in depth.

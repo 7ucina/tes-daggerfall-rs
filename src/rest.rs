@@ -11,6 +11,13 @@
 //! Medical skill's value, +103 Swimming's, +74 house, +78 ship, +1FD time
 //! of the last feeding (vampires).
 //! The rest state at 1A4A28 (image), 1A4A2C, 190D1A, 190DD0, 190CBC.
+//!
+//! The rest screen (7193D, one call a frame while the mode [196274] is
+//! 10h): [190D1A] its state - 0 choosing (rest for hours, rest until
+//! healed, loiter), 1 the hours typed into the number entry ([195B8C]),
+//! 2 counting the hours down, 3 counting up until healed; [190DD0] the
+//! hours; [1A4A2C] loitering (no recovery, at most 3 hours); [1A4A20] the
+//! ticks an hour takes on screen and [190CBC] the tick count of the last.
 
 use crate::character::add_skill_uses;
 use crate::guild::membership;
@@ -100,8 +107,9 @@ const MAX_DEPTH: u32 = 64;
 pub trait RestHooks: TimeHooks {
     /// 3F09F: show message `id`.
     fn message(&mut self, m: &mut Machine, id: u32);
-    /// 3EC2A: show the text at `text`.
-    fn notice(&mut self, m: &mut Machine, text: u32);
+    /// 3EC2A: show the text at `text` (`kind` 1 a notice, 2 the hours
+    /// prompt over the number entry).
+    fn notice(&mut self, m: &mut Machine, text: u32, kind: u32);
     /// 69938: a sound at an object (the player's death sound, from the
     /// ported death 2ECBE).
     fn sound(&mut self, m: &mut Machine, id: u32, obj: u32, vol: u32);
@@ -325,7 +333,7 @@ fn can_rest_body(m: &mut Machine, h: &mut impl RestHooks) -> u32 {
                 m.w32(0x19_5AF0, here);
                 if tavern::rented(m) == 0 {
                     let text = m.r32(0x18_5087);
-                    h.notice(m, text);
+                    h.notice(m, text, 1);
                     return 0;
                 }
                 tavern::use_room(m);
@@ -391,4 +399,333 @@ pub fn start_rest(m: &mut Machine, h: &mut impl RestHooks) {
     m.w32(0x19_0CBC, m.r32(TICKS));
     m.w8(0x18_7CA8, 0);
     m.w8(0x19_6299, 0);
+}
+
+const MODE: u32 = 0x19_6274;
+const IMAGE: u32 = 0x1A_4A28;
+const LOITER: u32 = 0x1A_4A2C;
+const STATE: u32 = 0x19_0D1A;
+const HOURS: u32 = 0x19_0DD0;
+const LAST_TICK: u32 = 0x19_0CBC;
+const HOUR_TICKS: u32 = 0x1A_4A20;
+const CLICKED: u32 = 0x12_AC00;
+const REST_C: u32 = 0x17_60D6;
+/// What a freed image pointer is set to.
+const FREED: u32 = 0x9797_9797;
+
+/// 8D800 (with its swap 8D88B): is (x, y) inside the rectangle (x1, y1)
+/// to (x2, y2), edges included? The corners are put in order first; all
+/// compared as signed words.
+pub fn in_rect(x: u32, y: u32, x1: u32, y1: u32, x2: u32, y2: u32) -> bool {
+    let (mut x1, mut y1, mut x2, mut y2) = (x1 as i16, y1 as i16, x2 as i16, y2 as i16);
+    if x2 < x1 {
+        std::mem::swap(&mut x1, &mut x2);
+    }
+    if y2 < y1 {
+        std::mem::swap(&mut y1, &mut y2);
+    }
+    let (x, y) = (x as i16, y as i16);
+    x >= x1 && x <= x2 && y >= y1 && y <= y2
+}
+
+/// A click (the button down, no dialog up) inside a rectangle.
+fn clicked(m: &Machine, x1: u32, y1: u32, x2: u32, y2: u32) -> bool {
+    m.r8(CLICKED) != 0 && m.r8(0x19_6279) == 0 && in_rect(m.r16(0x12_AC04) as u32, m.r16(0x12_AC06) as u32, x1, y1, x2, y2)
+}
+
+/// Until the button is let go (12B136 takes the waiting event).
+fn wait_release(m: &mut Machine, h: &mut impl RestHooks) {
+    while m.r8(CLICKED) != 0 {
+        h.call(m, 0x12_B136, &[]);
+    }
+}
+
+/// Free the screen's image (A0024 from rest.c line `line`).
+fn free_image(m: &mut Machine, line: u32) {
+    let img = m.r32(IMAGE);
+    if img != 0 && img != FREED {
+        crate::heap::release(m, img, REST_C, line);
+        m.w32(IMAGE, FREED);
+    }
+}
+
+/// The screen's picture (144F68: the image's x, y, width and height
+/// words and its pixels at +0Ch).
+fn draw(m: &mut Machine, h: &mut impl RestHooks) {
+    let img = m.r32(IMAGE);
+    let a = [m.r16(img) as u32, m.r16(img + 2) as u32, m.r16(img + 4) as u32, m.r16(img + 6) as u32];
+    if m.faulted() {
+        return;
+    }
+    h.call(m, 0x14_4F68, &[a[0], a[1], a[2], a[3], img.wrapping_add(0xC)]);
+}
+
+/// The hours shown (A0DD9 into 1903A4h, then 7CA85).
+fn show_hours(m: &mut Machine, h: &mut impl RestHooks) {
+    let text = crate::text::itoa(m, m.r16(HOURS) as i16 as i32, 0x19_03A4);
+    h.call(m, 0x7_CA85, &[text, 0x76, 0x3E, 0x92, 0x9C]);
+}
+
+/// The number entry's prompt: the text at [`arg`] formatted by `fmt` into
+/// [195C44] + 55000 (sprintf from rest.c line `line`), a second
+/// terminator one past its end, the entry started (8C4E4(0)) and the
+/// prompt shown (3EC2A kind 2).
+fn prompt(m: &mut Machine, h: &mut impl RestHooks, line: u32, arg: u32, fmt: u32) -> Option<()> {
+    let buf = m.r32(0x19_5C44).wrapping_add(55000);
+    crate::heap::mc_site(m, REST_C, line);
+    let s = m.r32(arg);
+    crate::printf::sprintf_args(m, buf, fmt, &[s])?;
+    let len = crate::cstring::strlen(m, buf);
+    m.w8(buf.wrapping_add(len).wrapping_add(1), 0);
+    h.call(m, 0x8_C4E4, &[0]);
+    h.notice(m, buf, 2);
+    Some(())
+}
+
+/// The original then waits for [142324] (a key's flag) to clear, which
+/// nothing in the loop does: a hang (None) unless it is clear already.
+fn key_wait(m: &Machine) -> Option<()> {
+    (m.r8(0x14_2324) == 0).then_some(())
+}
+
+/// 7269F from the rest screen: None where the game ended in it (the
+/// guards' warning can reach the fatal box) - nothing after it runs.
+fn may_rest(m: &mut Machine, h: &mut impl RestHooks) -> Option<u32> {
+    let r = can_rest(m, h)?;
+    if m.exit_code.is_some() {
+        return None;
+    }
+    Some(r)
+}
+
+/// An hour has passed on screen: more than [1A4A20] ticks since the last.
+fn hour_due(m: &Machine) -> bool {
+    m.r32(TICKS).wrapping_sub(m.r32(LAST_TICK)) > m.r32(HOUR_TICKS)
+}
+
+/// 7193D: the rest screen's frame, in the rest mode (10h, or 8 - the
+/// number entry - over the rest screen, [19626F] 10h). Rest ends (7212B)
+/// when the room's time is up ("Your time for this room has expired."),
+/// in a dungeon or with [196299] set (message 162h), or on an
+/// interruption ([142309]); otherwise by [190D1A]:
+/// - 0, the choice: rest for hours (number entry, 9 ticks an hour),
+///   until healed (state 3), or loiter (number entry, 20h ticks an hour,
+///   no recovery), the first two only where 7269F allows resting;
+/// - 1, the hours typed: more than 99 (loitering 3) refused with message
+///   1Ah (1Bh), else counted down in state 2;
+/// - 2, each hour: an hour passes (4AC01) and is rested (71606, not when
+///   loitering); the stop button or the count at 0 (message 161h, 15Dh
+///   loitering) ends it;
+/// - 3, each hour as 2, counted up, until health, spell points (unless
+///   the class recovers none) and fatigue are full (message 15Eh).
+///
+/// None where the original faults or hangs (waiting for [142324]).
+pub fn rest_frame(m: &mut Machine, h: &mut impl RestHooks) -> Option<()> {
+    m.guard(|m| rest_frame_body(m, h)).flatten()
+}
+
+fn rest_frame_body(m: &mut Machine, h: &mut impl RestHooks) -> Option<()> {
+    m.w8(0x19_629E, 0);
+    let mode = m.r8(MODE);
+    if !(mode == 0x10 || (m.r8(0x19_626F) == 0x10 && mode == 8)) {
+        return Some(());
+    }
+    h.call(m, 0x14_3914, &[0]);
+    h.call(m, 0x5_CE17, &[]);
+    m.w8(0x19_629E, 1);
+    m.w8(COLOUR, 0x92);
+    if room_expired(m, h) != 0 {
+        h.notice(m, 0x17_60B1, 1);
+        end_rest(m, h);
+        return Some(());
+    }
+    if m.r32(IN_DUNGEON) != 0 || m.r8(0x19_6299) != 0 {
+        h.message(m, 0x162);
+        end_rest(m, h);
+        return Some(());
+    }
+    if m.r8(0x14_2309) != 0 {
+        m.w8(0x14_2309, 0);
+        end_rest(m, h);
+        return Some(());
+    }
+    match m.r8(STATE) {
+        0 => {
+            draw(m, h);
+            if m.faulted() {
+                return Some(());
+            }
+            if clicked(m, 0x57, 0x3F, 0x86, 0x56) {
+                wait_release(m, h);
+                if may_rest(m, h)? == 0 {
+                    end_rest(m, h);
+                    return Some(());
+                }
+                m.w32(HOUR_TICKS, 9);
+                m.w8(STATE, 1);
+                free_image(m, 0xA5);
+                let img = h.load_image(m, 0x17_60DD);
+                m.w32(IMAGE, img);
+                prompt(m, h, 0xA8, 0x17_D1FA, 0x17_60EA)?;
+                key_wait(m)?;
+            } else if clicked(m, 0x88, 0x3F, 0xB7, 0x56) {
+                wait_release(m, h);
+                if may_rest(m, h)? == 0 {
+                    end_rest(m, h);
+                    return Some(());
+                }
+                m.w32(HOUR_TICKS, 9);
+                m.w8(STATE, 3);
+                free_image(m, 0xB8);
+                let img = h.load_image(m, 0x17_610F);
+                m.w32(IMAGE, img);
+                m.w32(LAST_TICK, m.r32(TICKS));
+            } else if clicked(m, 0xB9, 0x3F, 0xE8, 0x56) {
+                wait_release(m, h);
+                m.w32(HOUR_TICKS, 0x20);
+                m.w8(STATE, 1);
+                free_image(m, 0xC1);
+                let img = h.load_image(m, 0x17_60DD);
+                m.w32(IMAGE, img);
+                prompt(m, h, 0xC4, 0x17_D1FE, 0x17_611C)?;
+                m.w8(LOITER, 1);
+                m.w8(0x19_6294, 1);
+                key_wait(m)?;
+            }
+        }
+        1 => {
+            if mode != 8 {
+                let loiter = m.r8(LOITER) != 0;
+                let most = if loiter { 3 } else { 0x63 };
+                if m.r32(0x19_5B8C) as i32 > most {
+                    m.w8(0x14_2324, 0);
+                    h.message(m, if loiter { 0x1B } else { 0x1A });
+                    end_rest(m, h);
+                } else {
+                    m.w16(HOURS, m.r16(0x19_5B8C));
+                    m.w8(STATE, 2);
+                    m.w32(LAST_TICK, m.r32(TICKS));
+                }
+            }
+        }
+        2 => {
+            draw(m, h);
+            if m.faulted() {
+                return Some(());
+            }
+            show_hours(m, h);
+            if clicked(m, 0x8C, 0x4C, 0xB3, 0x55) {
+                end_rest(m, h);
+            }
+            if hour_due(m) {
+                pass_time(m, h, 0x3C)?;
+                if m.r8(LOITER) == 0 {
+                    let obj = m.r32(PLAYER_OBJECT);
+                    recover_hour(m, h, obj)?;
+                }
+                m.w16(HOURS, m.r16(HOURS).wrapping_sub(1));
+                m.w32(LAST_TICK, m.r32(TICKS));
+            }
+            if m.r16(HOURS) == 0 {
+                h.message(m, if m.r8(LOITER) != 0 { 0x15D } else { 0x161 });
+                end_rest(m, h);
+            }
+        }
+        3 => {
+            draw(m, h);
+            if m.faulted() {
+                return Some(());
+            }
+            show_hours(m, h);
+            if clicked(m, 0x8C, 0x4C, 0xB3, 0x55) {
+                end_rest(m, h);
+            } else if hour_due(m) {
+                pass_time(m, h, 0x3C)?;
+                let obj = m.r32(PLAYER_OBJECT);
+                recover_hour(m, h, obj)?;
+                m.w16(HOURS, m.r16(HOURS).wrapping_add(1));
+                m.w32(LAST_TICK, m.r32(TICKS));
+            }
+            let p = m.r32(PLAYER);
+            let most = (m.r16(p + 0x20) as i16 as i32).wrapping_add(m.r16(p + 0x28) as i16 as i32).wrapping_shl(6);
+            let full = m.r16(p + 0x7C) == m.r16(p + 0x7E)
+                && (m.r16(p + 0x8D) == m.r16(p + 0x8F) || m.r16(m.r32(0x19_5BEC).wrapping_add(4)) & 8 != 0)
+                && m.r16(p + 0x9B) as u32 == most as u32;
+            if full {
+                h.message(m, 0x15E);
+                end_rest(m, h);
+            }
+        }
+        _ => {}
+    }
+    Some(())
+}
+
+/// 3CCA3's hooks as calls.
+struct Tally<'a, H: RestHooks>(&'a mut H);
+
+impl<H: RestHooks> crate::character::ProgressHooks for Tally<'_, H> {
+    fn strip_modifiers(&mut self, m: &mut Machine) {
+        self.0.call(m, 0x6_6B7A, &[]);
+    }
+    fn restore_modifiers(&mut self, m: &mut Machine) {
+        self.0.call(m, 0x6_6C5B, &[]);
+    }
+    fn message(&mut self, m: &mut Machine, text: u32) {
+        self.0.call(m, 0x7_CBA1, &[text]);
+    }
+    // 3CCA3's popup is always 3F09F(id, 1)
+    fn popup(&mut self, m: &mut Machine, id: u32, _flag: u32) {
+        self.0.message(m, id);
+    }
+    fn sound(&mut self, m: &mut Machine, id: u32, entity: u32, volume: u32) {
+        self.0.sound(m, id, entity, volume);
+    }
+}
+
+/// A transformation's movie: the flag cleared, 6D13E's path of `name`
+/// played by C1500 between two clears of the screen (A0040 of A0000h from
+/// rest.c lines `line` and `line` + 2), then 4FF2E.
+fn movie(m: &mut Machine, h: &mut impl RestHooks, name: u32, line: u32) {
+    let p = m.r32(PLAYER);
+    m.w8(p + 0x40, m.r8(p + 0x40) & 0xEF);
+    wait_release(m, h);
+    let path = h.call(m, 0x6_D13E, &[name]);
+    h.call(m, 0xA_0040, &[0xA_0000, 0, 0xFA00, REST_C, line, 4]);
+    h.call(m, 0xC_1500, &[path, 0, 0, 1]);
+    h.call(m, 0xA_0040, &[0xA_0000, 0, 0xFA00, REST_C, line + 2, 4]);
+    h.call(m, 0x4_FF2E, &[]);
+    m.w8(0x19_629B, 0);
+    m.w32(0x19_5D48, 10000);
+}
+
+/// 7212B: end resting (only in the rest mode): the image freed and the
+/// modes back to play; a transformation waiting ([player+1F3h] set, flag
+/// 10h at +40h) plays its movie - anim0002 with [+6Ch] set, anim0004
+/// without; and more than 360 minutes after the last tally ([195998])
+/// the skills are tallied (3CCA3).
+pub fn end_rest(m: &mut Machine, h: &mut impl RestHooks) {
+    if m.r8(MODE) != 0x10 {
+        return;
+    }
+    free_image(m, 0x10F);
+    m.w8(0x19_6272, 0);
+    m.w8(MODE, 0);
+    m.w8(0x19_626F, 0x10);
+    m.w8(0x18_7CA8, 1);
+    m.w8(0x19_6294, 0);
+    m.w8(0x19_629B, 0);
+    m.w32(0x19_5D48, 10000);
+    let p = m.r32(PLAYER);
+    let waiting = m.r32(p + 0x1F3) != 0 && m.r16(p + 0x40) & 0x10 != 0;
+    if waiting && m.r16(p + 0x6C) != 0 {
+        movie(m, h, 0x17_6141, 0x11D);
+    } else if waiting {
+        movie(m, h, 0x17_614E, 0x129);
+    }
+    let now = m.r32(CLOCK);
+    if now.wrapping_sub(m.r32(0x19_5998)) > 0x168 {
+        m.w32(0x19_5998, now);
+        crate::character::skill_tally(m, &mut Tally(h));
+    }
 }

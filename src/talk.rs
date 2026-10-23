@@ -74,9 +74,6 @@ pub trait TalkHooks: TextHooks + TimeHooks {
     fn notice(&mut self, m: &mut Machine, text: u32);
     /// 59973: a person object's creature block.
     fn person_block(&mut self, m: &mut Machine, obj: u32) -> u32;
-    /// 16AA3: load face picture `face` into the face block (presentation:
-    /// FACES.CIF / CHLD00I0.RCI).
-    fn load_face(&mut self, m: &mut Machine, face: u32);
     /// 17DE3: is the topic's place `place` known (nonzero)?
     fn place_known(&mut self, m: &mut Machine, place: u32) -> u32;
     /// 287BD: mark `obj`'s place `record` on the map.
@@ -169,7 +166,7 @@ pub fn start(m: &mut Machine, h: &mut impl TalkHooks, obj: u32) -> Option<()> {
     m.w32(FACE, face);
     if m.r8(fac) == 4 {
         let n = m.r16(fac.wrapping_add(0x33)) as u32;
-        h.load_face(m, n);
+        load_face(m, n)?;
     }
     let mut f = fac;
     while f != 0 && !matches!(m.r8(f), 2 | 7 | 9) {
@@ -486,4 +483,25 @@ pub fn clear_rumour(m: &mut Machine) {
     }
     m.w32(RUMOUR_BLOCK, 0);
     m.w32(RUMOUR_TEXT, 0);
+}
+
+/// 16AA3: face picture `face` read into the face block [1965EC] (4096
+/// bytes at face * 4096 of FACES.CIF; from 1000 a child's, one of six
+/// picked by the dice - CHLD00I0.RCI's first six for 1000, the next six
+/// above); [190D10] set. None where the original stops (6D13E's path).
+pub fn load_face(m: &mut Machine, face: u32) -> Option<()> {
+    m.w8(0x19_0D10, 1);
+    let (name, at) = if (face as i32) < 1000 {
+        (0x17_0411, face)
+    } else {
+        let base = if face == 1000 { 0 } else { 6 };
+        let k = range(m, 0, 5)?;
+        (0x17_0404, (base + k) as u32)
+    };
+    let fd = crate::disk::open(m, name)?;
+    crate::clib::lseek(m, fd, at.wrapping_shl(12), 0);
+    let buf = m.r32(0x19_65EC);
+    crate::clib::read(m, fd, buf, 0x1000);
+    crate::clib::close(m, fd);
+    Some(())
 }

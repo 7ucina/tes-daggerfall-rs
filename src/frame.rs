@@ -256,7 +256,7 @@ impl<H: FrameHooks> RestHooks for ByCall<'_, H> {
     fn message(&mut self, m: &mut Machine, id: u32) {
         self.call(m, 0x3_F09F, &[id]);
     }
-    fn notice(&mut self, m: &mut Machine, text: u32) {
+    fn notice(&mut self, m: &mut Machine, text: u32, _kind: u32) {
         self.call(m, 0x3_EC2A, &[text]);
     }
     fn sound(&mut self, m: &mut Machine, id: u32, obj: u32, vol: u32) {
@@ -811,7 +811,9 @@ pub fn frame(m: &mut Machine, h: &mut impl FrameHooks) -> Option<()> {
     h.call(m, 0x2_3D16, &[]);
     h.call(m, 0x6_7D4F, &[]);
     player_frame(m, h)?;
-    h.call(m, 0x7_193D, &[]);
+    let mut b = ByCall::new(h);
+    let r = rest::rest_frame(m, &mut b);
+    done(b.failed, r)?;
     let mut b = ByCall::new(h);
     let r = attack::weapon_frame(m, &mut b);
     done(b.failed, r)?;
