@@ -60,7 +60,10 @@ def main():
         if x[4] != 0x41d27:
             e.record(x[4], 'B %x' % x[4], calls, regs=())
     e.record(0x7cba1, 'Y', calls, regs=('eax',))
-    e.record(0x67027, 'W', calls, regs=())
+    # the werebeast's change 67027 runs for real; its callees:
+    e.record(0x3ec2a, 'N', calls, regs=('eax', 'edx'))
+    e.record(0x58e15, 'P', calls, regs=('eax', 'edx'))
+    e.record(0x728d2, 'H', calls, regs=())
     e.record(0x4bc43, 'V', calls, regs=('eax', 'edx'))
     e.record(0x5abe6, 'K', calls, regs=('eax', 'edx', 'ebx'))
     e.fatal_box('E', calls)
@@ -80,6 +83,12 @@ def main():
               r.choice([r.getrandbits(32), (32 * r.randrange(50000) + r.choice([0, 7, 8, 15, 16, 23, 24, 31]))
                         * 0x5a0 + r.randrange(0x5a0)]), r.choice([0, 0, 0, 1]),
               r.choice([0, 1]), r.randrange(30)]
+        # the werebeast's change (spell 5Ch, 67027 run for real): the
+        # state byte (+43h: below 8 human, 9 wolf; FFh left) and the clock
+        # set this far past the last change (+201h; FFFFFFFFh left)
+        # (its own stream: the other draws stay as they were)
+        rw = random.Random(seed ^ 0x5c)
+        st += [rw.choice([0xff, 0, 7, 9]), rw.choice([0xffffffff, 0, 0x4af, 0x4b0, rw.randrange(0x4b0)])]
         slots = [r.choice([0, 0, 0, 1]) for _ in range(27)] if r.random() < 0.7 else [0] * 27
         enchant = []
         for _ in range(r.choice([0, 1, 3, 10])):
@@ -120,7 +129,7 @@ def build(e, seed, ui, st, slots, enchant, spells):
     player = e.call(0x8dce3, eax=world, edx=0, ebx=0x200)
     block = player + 0x47
     e.write(block, bytes(fill(seed, 0x200)))
-    flags4, silence, points, mx, free, minutes, creatures, quiet, level = st
+    flags4, silence, points, mx, free, minutes, creatures, quiet, level = st[:9]
     e.w8(block + 0x8a, (e.u8(block + 0x8a) & 0xfe) | silence)
     e.w16(block + 0x8d, points)
     e.w16(block + 0x8f, mx)
@@ -167,6 +176,10 @@ def build(e, seed, ui, st, slots, enchant, spells):
     e.w32(0x1a9ae7, ITEMS[0])
     e.write(ITEMS[0], bytes(ITEMS[1]))
     e.w32(0x195be8, PIC)
+    if st[9] != 0xff:
+        e.w8(block + 0x43, st[9])
+    if st[10] != 0xffffffff:
+        e.w32(0x195bf4, (e.u32(block + 0x201) + st[10]) & 0xffffffff)
 
 
 main()

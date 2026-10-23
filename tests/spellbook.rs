@@ -25,6 +25,21 @@ impl Rec {
     }
 }
 
+impl daggerfall::disease::ScheduleHooks for Rec {
+    fn message(&mut self, _: &mut Machine, text: u32) {
+        self.log(format!("Y {text:x}"));
+    }
+    fn notice(&mut self, _: &mut Machine, text: u32, flag: u32) {
+        self.log(format!("N {text:x} {flag:x}"));
+    }
+    fn paper_doll(&mut self, _: &mut Machine) {
+        self.log("P 0 0".into());
+    }
+    fn hands(&mut self, _: &mut Machine) {
+        self.log("H".into());
+    }
+}
+
 impl BookHooks for Rec {
     fn open(&mut self, _: &mut Machine, forced: u32) -> u32 {
         self.log(format!("O {forced:x} {:x}", self.open));
@@ -58,9 +73,6 @@ impl BookHooks for Rec {
     }
     fn say(&mut self, _: &mut Machine, text: u32) {
         self.log(format!("Y {text:x}"));
-    }
-    fn shapechange(&mut self, _: &mut Machine) {
-        self.log("W".into());
     }
     fn broadcast(&mut self, _: &mut Machine, kind: u32, obj: u32) {
         self.log(format!("V {kind:x} {obj:x}"));
@@ -146,6 +158,13 @@ fn build(m: &mut Machine, seed: u32, ui: &[u32], st: &[u32], slots: &str, enchan
     m.w32(LIST_ITEMS, ITEMS.0);
     put(m, ITEMS.0, &[0; ITEMS.1]);
     m.w32(0x19_5BE8, PIC);
+    if st[9] != 0xFF {
+        m.w8(block + 0x43, st[9] as u8);
+    }
+    if st[10] != 0xFFFF_FFFF {
+        let last = m.r32(block + 0x201);
+        m.w32(0x19_5BF4, last.wrapping_add(st[10]));
+    }
 }
 
 #[test]
@@ -172,7 +191,7 @@ fn matches_original() {
             "percent" => cost_percent(&m).map(Some),
             _ => {
                 let spell = m.r32(LISTED + 4 * ui[2]);
-                Some(Some(ready(&mut m, &mut h, spell)))
+                ready(&mut m, &mut h, spell).map(Some)
             }
         };
         let (out, eax) = p[6].split_once(' ').unwrap();

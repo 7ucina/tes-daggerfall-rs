@@ -57,7 +57,7 @@ frame = [None]
 for addr, regs in [(0x3ec2a, ('eax', 'edx')), (0x3f09f, ('eax', 'edx')), (0x7cba1, ('eax',)),
                    (0x5a91a, ('eax',)), (0x3b1f3, ('eax',)), (0x2e914, ('eax', 'edx', 'ebx')),
                    (0x3edf4, ('eax', 'edx', 'ebx')), (0x3eee0, ('eax', 'edx', 'ebx')), (0x92bf7, ()),
-                   (0x417c8, ('eax',)), (0x59b7b, ('eax',)), (0x67027, ()), (0x4bc43, ('eax', 'edx')),
+                   (0x417c8, ('eax',)), (0x59b7b, ('eax',)), (0x58e15, ('eax', 'edx')), (0x728d2, ()), (0x4bc43, ('eax', 'edx')),
                    (0x5abe6, ('eax', 'edx', 'ebx')), (0x88213, ('eax', 'edx')),
                    (0x5f5e7, ('eax',)), (0x75172, ('eax', 'edx')), (0x69938, ('eax', 'edx', 'ebx')),
                    (0x96f95, ('eax',)), (0x7de23, ('eax',)), (0x8a4e4, ('eax',)), (0x5afd5, ('eax',)),
