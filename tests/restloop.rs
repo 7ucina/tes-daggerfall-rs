@@ -1,0 +1,173 @@
+//! rest.c's rest screen against the original (harness/gen_restloop.py).
+use daggerfall::machine::Machine;
+use daggerfall::random::SEED;
+use daggerfall::rest::{self, RestHooks};
+use daggerfall::time::TimeHooks;
+use std::collections::HashMap;
+mod common;
+use common::{hex, PoolWorld};
+
+const BUFS: [(u32, usize); 4] = [(0x30_0000, 0x80), (0x30_1000, 0x40), (0x30_2000, 0x40), (0x30_3000, 0x80)];
+const PROMPT: (u32, usize) = (0x31_0000 + 55000, 0x80);
+/// Time passing's callees as harness/timestubs.py stubs them (but 3EC2A
+/// and rest.c's own 72360): logged apart.
+const TIME: [u32; 23] = [
+    0x8_A9A3, 0x2_78E4, 0x2_8940, 0x9_D986, 0x5_A72F, 0x7_CBA1, 0x5_8E15, 0x7_28D2, 0x3_4F3F, 0x4_B9A1,
+    0x4_BAE2, 0x4_BA0F, 0x2_6565, 0x6_76A4, 0x8_B3EA, 0x2_CE9E, 0x3_42E3, 0x1_D113, 0x1_D176, 0x1_D8AD,
+    0x1_CF3E, 0x5_0069, 0x4_C274,
+];
+
+struct Rec {
+    calls: Vec<String>,
+    tlog: Vec<String>,
+    queues: HashMap<u32, Vec<u32>>,
+}
+
+impl Rec {
+    fn log(&mut self, addr: u32, args: &[u32]) {
+        let mut s = format!("{addr:x}");
+        for a in args {
+            s.push_str(&format!(" {a:x}"));
+        }
+        self.calls.push(s);
+    }
+    fn answer(&mut self, addr: u32) -> u32 {
+        match self.queues.get_mut(&addr) {
+            Some(q) if !q.is_empty() => q.remove(0),
+            _ => 0,
+        }
+    }
+}
+
+impl TimeHooks for Rec {
+    fn call(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32 {
+        if addr == 0x7_2360 {
+            let _ = rest::tick_fatigue(m, self);
+            return 0;
+        }
+        if TIME.contains(&addr) {
+            return common::time_call(&mut self.tlog, addr, args);
+        }
+        self.log(addr, args);
+        if addr == 0x12_B136 {
+            m.w8(0x12_AC00, 0);
+        }
+        self.answer(addr)
+    }
+    fn real_rumours(&self) -> bool {
+        false
+    }
+}
+
+impl RestHooks for Rec {
+    fn message(&mut self, _: &mut Machine, id: u32) {
+        self.log(0x3_F09F, &[id, 1]);
+    }
+    fn notice(&mut self, _: &mut Machine, text: u32, kind: u32) {
+        self.log(0x3_EC2A, &[text, kind]);
+    }
+    fn sound(&mut self, _: &mut Machine, id: u32, obj: u32, vol: u32) {
+        self.log(0x6_9938, &[id, obj, vol]);
+    }
+    fn draw_breath(&mut self, _: &mut Machine, x: u32, y: u32, w: u32, h: u32) {
+        self.log(0x14_4D00, &[x, y, w, h]);
+    }
+    fn building(&mut self, _: &mut Machine, object: u32) -> u32 {
+        self.log(0x7_DF35, &[object]);
+        self.answer(0x7_DF35)
+    }
+    fn warn(&mut self, _: &mut Machine, n: u32) {
+        self.log(0x4_0C87, &[n]);
+    }
+    fn load_image(&mut self, _: &mut Machine, name: u32) -> u32 {
+        self.log(0x6_CB53, &[name, 0]);
+        self.answer(0x6_CB53)
+    }
+}
+
+fn over(pw: &mut PoolWorld, ops: &str) {
+    for t in ops.split(' ').filter(|t| !t.is_empty()) {
+        let f: Vec<&str> = t.split(':').collect();
+        let a = hex(f[0]);
+        if f[1] == "a" {
+            let n = hex(f[2]);
+            let p = daggerfall::heap::alloc(&mut pw.m, n, 0x17_60D6, 1);
+            let n = n as usize;
+            pw.m.mem[p as usize..p as usize + n].copy_from_slice(&common::fill(hex(f[3]) as u64, n));
+            pw.m.w32(a, p);
+        } else {
+            let n: usize = f[1].parse().unwrap();
+            pw.m.mem[a as usize..a as usize + n].copy_from_slice(&hex(f[2]).to_le_bytes()[..n]);
+        }
+    }
+}
+
+#[test]
+fn matches_original() {
+    let Some(mut pw) = PoolWorld::new() else { return };
+    let mut cases = 0;
+    let mut seen: HashMap<String, u32> = HashMap::new();
+    for line in common::vectors("restloop.txt").lines() {
+        let p: Vec<&str> = line.split(" | ").collect();
+        let head: Vec<&str> = p[0].split(' ').collect();
+        let (n, op): (u64, &str) = (head[0].parse().unwrap(), head[1]);
+        pw.restore();
+        pw.player_sized(0x300);
+        for (k, &(a, size)) in BUFS.iter().enumerate() {
+            pw.m.mem[a as usize..a as usize + size].copy_from_slice(&common::fill(n * 8 + k as u64, size));
+        }
+        over(&mut pw, p[1]);
+        let mut h = Rec { calls: vec![], tlog: vec![], queues: HashMap::new() };
+        for kv in p[2].split(' ') {
+            let (a, v) = kv.split_once('=').unwrap();
+            h.queues.insert(hex(a), v.split(',').map(hex).collect());
+        }
+        pw.m.w32(SEED, hex(head[2]));
+        let m = &mut pw.m;
+        let got = if op == "end" {
+            rest::end_rest(m, &mut h);
+            Some(())
+        } else {
+            let mut r = rest::rest_frame(m, &mut h);
+            for f in p[3].split(' ').filter(|f| *f != "-") {
+                if r.is_none() {
+                    break;
+                }
+                let v: Vec<u32> = f.split('.').map(hex).collect();
+                m.w32(0x46C, m.r32(0x46C).wrapping_add(v[0]));
+                m.w8(0x12_AC00, v[1] as u8);
+                m.w16(0x12_AC04, v[2] as u16);
+                m.w16(0x12_AC06, v[3] as u16);
+                r = rest::rest_frame(m, &mut h);
+            }
+            r
+        };
+        let res = p[4];
+        let ok = res == "0";
+        *seen.entry(format!("{op} {res}")).or_insert(0) += 1;
+        if !ok {
+            assert!(got.is_none(), "{n} {op}: the original gives {res}, the port {got:?}");
+            if res == "exit" {
+                assert_eq!(pw.m.exit_code, Some(10), "{n} {op}: exit");
+            }
+            cases += 1;
+            continue;
+        }
+        assert!(got.is_some(), "{n} {op}: the port stops, the original carries on");
+        if std::env::var("DUMP").map(|v| v == n.to_string()).unwrap_or(false) {
+            std::fs::write(std::env::var("DUMPF").unwrap(), &pw.m.mem[0x17_0000..0x1B_4000]).unwrap();
+        }
+        let calls = if h.calls.is_empty() { "-".to_string() } else { h.calls.join(" ; ") };
+        assert_eq!(calls, p[5], "{n} {op}: calls");
+        let mut ds: Vec<String> =
+            BUFS.iter().map(|&(a, s)| format!("{:08x}", common::fnv(&pw.m.mem[a as usize..a as usize + s]))).collect();
+        ds.push(format!("{:08x}", common::fnv(&pw.m.mem[PROMPT.0 as usize..PROMPT.0 as usize + PROMPT.1])));
+        ds.push(pw.digests());
+        ds.push(format!("{:x}", pw.m.r32(SEED)));
+        ds.push(common::time_digest(&h.tlog));
+        assert_eq!(ds.join(" "), p[6], "{n} {op}: digests");
+        cases += 1;
+    }
+    eprintln!("{seen:?}");
+    assert!(cases >= 300, "{cases} cases");
+}

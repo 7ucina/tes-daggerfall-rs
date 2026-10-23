@@ -49,8 +49,8 @@ impl RestHooks for Rec {
     fn message(&mut self, _: &mut Machine, id: u32) {
         self.calls.push(format!("M {id:x} 1"));
     }
-    fn notice(&mut self, _: &mut Machine, text: u32) {
-        self.calls.push(format!("N {text:x} 1"));
+    fn notice(&mut self, _: &mut Machine, text: u32, kind: u32) {
+        self.calls.push(format!("N {text:x} {kind:x}"));
     }
     fn sound(&mut self, _: &mut Machine, id: u32, obj: u32, vol: u32) {
         self.calls.push(format!("S {id:x} {obj:x} {vol:x}"));

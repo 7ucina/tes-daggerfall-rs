@@ -256,8 +256,8 @@ impl<H: FrameHooks> RestHooks for ByCall<'_, H> {
     fn message(&mut self, m: &mut Machine, id: u32) {
         self.call(m, 0x3_F09F, &[id]);
     }
-    fn notice(&mut self, m: &mut Machine, text: u32) {
-        self.call(m, 0x3_EC2A, &[text]);
+    fn notice(&mut self, m: &mut Machine, text: u32, kind: u32) {
+        self.call(m, 0x3_EC2A, &[text, kind]);
     }
     fn sound(&mut self, m: &mut Machine, id: u32, obj: u32, vol: u32) {
         self.call(m, 0x6_9938, &[id, obj, vol]);

@@ -489,35 +489,13 @@ pub trait ProgressHooks {
     fn sound(&mut self, m: &mut Machine, id: u32, entity: u32, volume: u32);
 }
 
-/// sprintf(NAME_BUF, fmt, s) for the one-"%s" formats used here.
+/// sprintf(NAME_BUF, fmt, s) from sheet.c line 2A2h (the checker's
+/// call site and operation are kept). A pointer report the port lacks
+/// (sprintf_args None: fmt below 10h with the checker in an unported
+/// state) is not modelled.
 fn format_s(m: &mut Machine, fmt: u32, s: u32) {
-    let read = |m: &Machine, mut a: u32| {
-        let mut v = Vec::new();
-        while m.r8(a) != 0 {
-            v.push(m.r8(a));
-            a += 1;
-        }
-        v
-    };
-    let f = read(m, fmt);
-    let mut out = Vec::new();
-    let mut i = 0;
-    while i < f.len() {
-        if f[i] == b'%' && f.get(i + 1) == Some(&b's') {
-            out.extend(read(m, s));
-            i += 2;
-        } else if f[i] == b'%' && f.get(i + 1) == Some(&b'%') {
-            out.push(b'%');
-            i += 2;
-        } else {
-            out.push(f[i]);
-            i += 1;
-        }
-    }
-    out.push(0);
-    for (k, b) in out.into_iter().enumerate() {
-        m.w8(NAME_BUF + k as u32, b);
-    }
+    crate::heap::mc_site(m, 0x17_0C67, 0x2A2);
+    let _ = crate::printf::sprintf_args(m, NAME_BUF, fmt, &[s]);
 }
 
 /// 3CCA3: the skill tally — raise every skill used enough (up to 100;
