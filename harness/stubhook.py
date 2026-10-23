@@ -36,13 +36,41 @@ typedef void (*code_cb)(void *uc, uint64_t addr, uint32_t size, void *user);
 typedef int (*stop_fn)(void *uc);
 typedef int (*reg_rw)(void *uc, int regid, void *value);
 typedef int (*mem_rd)(void *uc, uint64_t addr, void *bytes, uint64_t size);
-struct spec { uint32_t addr; int32_t nregs; int32_t regs[4]; uint32_t pop; };
+struct dlog { uint32_t h; uint32_t count; };
+struct spec { uint32_t addr; int32_t nregs; int32_t regs[4]; uint32_t pop;
+              struct dlog *dl; const char *tag; };
 struct ent { uint32_t spec; uint32_t v[4]; };
 struct disp {
     const uint8_t *py_bits, *log_bits; uint64_t ret_magic; code_cb py, flush; stop_fn stop;
     reg_rw rr, rw; mem_rd mr; int32_t esp, eip;
     const struct spec *specs; uint32_t nspecs; struct ent *ents; uint32_t nents, cap;
 };
+
+static void hash(struct dlog *l, const char *p, uint32_t n) {
+    uint32_t h = l->h;
+    while (n--) h = (h ^ (uint8_t)*p++) * 0x01000193u;
+    l->h = h;
+}
+
+/* One line "tag r1 r2 .." onto a digest log (its lines joined by \n). */
+void dlog_add(struct dlog *l, const char *p, uint32_t n) {
+    if (l->count++) hash(l, "\n", 1);
+    hash(l, p, n);
+}
+
+static void dlog_line(struct dlog *l, const char *tag, const uint32_t *v, int n) {
+    char buf[64], *o = buf;
+    for (const char *t = tag; *t; ) *o++ = *t++;
+    for (int i = 0; i < n; i++) {
+        char d[8];
+        int k = 0;
+        uint32_t x = v[i];
+        do { d[k++] = "0123456789abcdef"[x & 15]; x >>= 4; } while (x);
+        *o++ = ' ';
+        while (k) *o++ = d[--k];
+    }
+    dlog_add(l, buf, (uint32_t)(o - buf));
+}
 
 static int find(const struct disp *d, uint32_t addr) {
     uint32_t lo = 0, hi = d->nspecs;
@@ -60,13 +88,19 @@ void dispatch(void *uc, uint64_t addr, uint32_t size, struct disp *d) {
         int k = find(d, (uint32_t)addr);
         if (k >= 0) {
             const struct spec *s = &d->specs[k];
-            if (d->nents == d->cap) d->flush(uc, 0, 0, 0);
-            struct ent *e = &d->ents[d->nents++];
-            e->spec = (uint32_t)k;
+            uint32_t vals[4];
             for (int i = 0; i < s->nregs; i++) {
                 uint64_t v = 0;
                 d->rr(uc, s->regs[i], &v);
-                e->v[i] = (uint32_t)v;
+                vals[i] = (uint32_t)v;
+            }
+            if (s->dl) {
+                dlog_line(s->dl, s->tag, vals, s->nregs);
+            } else {
+                if (d->nents == d->cap) d->flush(uc, 0, 0, 0);
+                struct ent *e = &d->ents[d->nents++];
+                e->spec = (uint32_t)k;
+                for (int i = 0; i < s->nregs; i++) e->v[i] = vals[i];
             }
             uint64_t esp = 0;
             uint32_t ret = 0;
@@ -87,7 +121,11 @@ void dispatch(void *uc, uint64_t addr, uint32_t size, struct disp *d) {
 
 class Spec(ctypes.Structure):
     _fields_ = [('addr', ctypes.c_uint32), ('nregs', ctypes.c_int32), ('regs', ctypes.c_int32 * 4),
-                ('pop', ctypes.c_uint32)]
+                ('pop', ctypes.c_uint32), ('dl', ctypes.c_void_p), ('tag', ctypes.c_char_p)]
+
+
+class DLog(ctypes.Structure):
+    _fields_ = [('h', ctypes.c_uint32), ('count', ctypes.c_uint32)]
 
 
 class Ent(ctypes.Structure):
@@ -179,7 +217,7 @@ class StubHook:
         registers regids, hex) to `log` and returns, popping `pop` bytes
         of arguments. False if addr is past the bitmaps or logs too many
         registers."""
-        if not 0 <= addr < LIMIT or len(regids) > 4:
+        if not 0 <= addr < LIMIT or len(regids) > 4 or (isinstance(log, DigestLog) and len(tag) > 20):
             return False
         self.flush()
         self._drop(addr)
@@ -199,10 +237,16 @@ class StubHook:
     def _rebuild(self):
         self.logs.sort(key=lambda x: x[0])
         specs = (Spec * len(self.logs))()
-        for k, (addr, _, _, n, regids, pop) in enumerate(self.logs):
+        self.tags = []
+        for k, (addr, log, tag, n, regids, pop) in enumerate(self.logs):
             specs[k].addr, specs[k].nregs, specs[k].pop = addr, n, pop
             for i, r in enumerate(regids):
                 specs[k].regs[i] = r
+            if isinstance(log, DigestLog) and log.native is not None:
+                t = tag.encode()
+                self.tags.append(t)    # (kept alive while the spec points at it)
+                specs[k].dl = ctypes.cast(ctypes.byref(log.native), ctypes.c_void_p)
+                specs[k].tag = t
         self.specs = specs
         self.disp.specs = ctypes.cast(specs, ctypes.c_void_p)
         self.disp.nspecs = len(self.logs)
@@ -222,6 +266,49 @@ class StubHook:
                 v = e.v
                 log.append(' '.join([tag] + ['%x' % v[j] for j in range(k)]))
         self.disp.nents = 0
+
+
+class DigestLog:
+    """A call log kept only as its length and digest: append(line) as on a
+    list, len(), clear(), digest() = (count, fnv of the lines joined by
+    newlines), the same as len(log) and fill.fnv('\n'.join(log)) of a
+    list. Native logging stubs (StubHook.log) hash their lines into it in C
+    as they fire, in order with the Python appends, never building a line
+    (time passing logs a dozen calls a minute; only the digest is kept)."""
+
+    def __init__(self):
+        try:
+            lib = _load()
+            self._add = lib.dlog_add
+            self._add.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_uint32]
+            self.native = DLog(0x811C9DC5, 0)
+        except Exception:
+            self._add, self.native = None, None
+            self._h, self._n = 0x811C9DC5, 0
+
+    def append(self, line):
+        b = line.encode()
+        if self.native is not None:
+            self._add(ctypes.byref(self.native), b, len(b))
+            return
+        h = self._h
+        for x in (b'\n' + b if self._n else b):
+            h = ((h ^ x) * 0x01000193) & 0xFFFFFFFF
+        self._h, self._n = h, self._n + 1
+
+    def clear(self):
+        if self.native is not None:
+            self.native.h, self.native.count = 0x811C9DC5, 0
+        else:
+            self._h, self._n = 0x811C9DC5, 0
+
+    def digest(self):
+        if self.native is not None:
+            return self.native.count, self.native.h
+        return self._n, self._h
+
+    def __len__(self):
+        return self.digest()[0]
 
 
 def install(emu, fn, ret_magic):

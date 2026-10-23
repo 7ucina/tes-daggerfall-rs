@@ -51,7 +51,7 @@ def term(m):
 
 e.stub(0x20057, term)
 e.record(0x2001f, 'H', calls, regs=())
-tlog = []
+tlog = timestubs.TimeLog()
 timestubs.install(e, tlog)
 
 
