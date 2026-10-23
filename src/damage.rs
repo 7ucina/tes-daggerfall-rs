@@ -212,9 +212,6 @@ impl<H: DamageHooks> crate::inventory::InvHooks for Via<'_, H> {
     fn remove_effect(&mut self, _: &mut Machine, _: u32) {
         unreachable!("wear ends no effect")
     }
-    fn new_object(&mut self, _: &mut Machine, _: u32, _: u32) -> u32 {
-        unreachable!("wear makes no object")
-    }
     fn start_spell(&mut self, _: &mut Machine, _: u32) {
         unreachable!("wear starts no spell")
     }
@@ -652,9 +649,6 @@ impl<H: DamageHooks + BreakSide> crate::inventory::InvHooks for BreakVia<'_, H> 
     }
     fn remove_effect(&mut self, m: &mut Machine, effect: u32) {
         self.0.remove_effect(m, effect)
-    }
-    fn new_object(&mut self, _: &mut Machine, _: u32, _: u32) -> u32 {
-        unreachable!("a break makes no object")
     }
     fn start_spell(&mut self, _: &mut Machine, _: u32) {
         unreachable!("a break starts no spell")

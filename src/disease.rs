@@ -208,12 +208,6 @@ impl<H: CurseHooks> InvHooks for Equipping<'_, H> {
             self.faulted = true;
         }
     }
-    fn new_object(&mut self, m: &mut Machine, parent: u32, size: u32) -> u32 {
-        create_child(m, parent, 0, size).unwrap_or_else(|| {
-            self.faulted = true;
-            0
-        })
-    }
     fn start_spell(&mut self, m: &mut Machine, obj: u32) {
         self.h.equip_call(m, 0x5_AFD5, &[obj]);
     }
@@ -222,11 +216,6 @@ impl<H: CurseHooks> InvHooks for Equipping<'_, H> {
 impl<H: CurseHooks> EquipHooks for Equipping<'_, H> {
     fn sound(&mut self, m: &mut Machine, id: u32, at: u32, volume: u32) {
         self.h.equip_call(m, 0x6_9938, &[id, at, volume]);
-    }
-    fn delete_object(&mut self, m: &mut Machine, obj: u32) {
-        if delete_one(m, obj).is_none() {
-            self.faulted = true;
-        }
     }
 }
 

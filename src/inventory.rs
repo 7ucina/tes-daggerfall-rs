@@ -15,6 +15,7 @@
 
 use crate::cstring::{memcpy_at, memset_at};
 use crate::machine::{MEM_TOP, Machine};
+use crate::object::{create_child, delete_one};
 use crate::qcom::QcomHooks;
 use crate::random::range;
 use crate::spell::{has_effect, spell_cost};
@@ -47,8 +48,6 @@ pub trait InvHooks {
     fn quest_call(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32;
     /// 8A4E4: end a spell effect.
     fn remove_effect(&mut self, m: &mut Machine, effect: u32);
-    /// 8DCE3(parent, 0, size): a new child object.
-    fn new_object(&mut self, m: &mut Machine, parent: u32, size: u32) -> u32;
     /// 5AFD5: start the spell object.
     fn start_spell(&mut self, m: &mut Machine, obj: u32);
 }
@@ -195,7 +194,8 @@ pub fn unequip_effects(m: &mut Machine, h: &mut impl InvHooks, item: u32, slot: 
 /// 96CCF: apply the item's enchantments as it goes into slot `slot`; a
 /// cast-when-held spell (type 1) becomes a kind-9 spell object copied from
 /// the spellbook, and the item wears by the last such spell's cost. None
-/// where the spellbook search runs off the address space.
+/// where the spellbook search runs off the address space or the pool has no
+/// room for the spell object (8DCE3).
 pub fn equip_effects(m: &mut Machine, h: &mut impl InvHooks, item: u32, slot: u32) -> Option<()> {
     let b = item.wrapping_add(0x47);
     let player = m.r32(PLAYER);
@@ -213,7 +213,8 @@ pub fn equip_effects(m: &mut Machine, h: &mut impl InvHooks, item: u32, slot: u3
                         return None;
                     }
                 }
-                let obj = h.new_object(m, m.r32(WORLD), 0x59);
+                // 8DCE3: None where the pool is full
+                let obj = create_child(m, m.r32(WORLD), 0, 0x59)?;
                 m.w8(obj, 9);
                 m.w16(obj + 0x15, 3);
                 memcpy_at(m, obj + 0x47, book.wrapping_add(i * 0x59), 0x59, 0x17_704C, 0x82C, 4);
@@ -573,8 +574,6 @@ pub trait EquipHooks: InvHooks {
     /// 69938: a sound (id, at [195AA4], volume 100) - only when the
     /// inventory screen is up (mode byte [196274] = 4).
     fn sound(&mut self, m: &mut Machine, id: u32, at: u32, volume: u32);
-    /// 8DA4D: delete the object alone (object::delete_one is the port).
-    fn delete_object(&mut self, m: &mut Machine, obj: u32);
 }
 
 /// Mode byte: 4 while the inventory screen is up.
@@ -632,7 +631,8 @@ pub fn equip(m: &mut Machine, h: &mut impl EquipHooks, obj: u32) -> Option<()> {
                 equip_sound(m, h, 0xCC);
                 let v = m.r32(LOOSE_GOLD).wrapping_add(m.r32(b + 0x24));
                 m.w32(LOOSE_GOLD, v);
-                h.delete_object(m, obj);
+                // 8DA4D; None where the pool is broken
+                delete_one(m, obj)?;
             }
         }
         2 => {

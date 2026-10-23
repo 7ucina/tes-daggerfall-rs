@@ -1174,9 +1174,6 @@ impl<H: InvHooks + EffectHooks> InvHooks for RealInv<'_, H> {
             self.faulted = true;
         }
     }
-    fn new_object(&mut self, m: &mut Machine, parent: u32, size: u32) -> u32 {
-        create_child(m, parent, 0, size).unwrap_or(0)
-    }
     fn start_spell(&mut self, m: &mut Machine, obj: u32) {
         if start(m, self.h, obj, obj + 0x47, self.stale).is_none() {
             self.faulted = true;

@@ -105,9 +105,6 @@ impl InvHooks for Rec {
     fn remove_effect(&mut self, _: &mut Machine, _: u32) {
         unreachable!()
     }
-    fn new_object(&mut self, _: &mut Machine, _: u32, _: u32) -> u32 {
-        unreachable!()
-    }
     fn start_spell(&mut self, _: &mut Machine, _: u32) {
         unreachable!()
     }

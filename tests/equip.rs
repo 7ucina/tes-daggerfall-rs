@@ -6,10 +6,7 @@ use daggerfall::random::SEED;
 mod common;
 use common::hex;
 
-const AT: [u32; 8] = [0x30_0000, 0x30_1000, 0x30_2000, 0x30_3000, 0x30_4000, 0x30_5000, 0x30_6000, 0x30_7000];
 const SIZES: [usize; 8] = [0x400, 0x40, 0x100, 0x100, 0x100, 0x200, 0x100, 0x100];
-const NEWOBJ: u32 = 0x30_4000;
-const WORLDOBJ: u32 = 0x30_8000;
 const MC: [(u32, usize); 4] = [(0x18_8A9B, 9), (0x18_8ABA, 4), (0x18_8AA3, 1), (0x18_8ACC, 1)];
 const GLOBALS: [(u32, usize); 8] = [
     (0x19_5BF4, 4),
@@ -41,10 +38,6 @@ impl InvHooks for Rec {
     fn remove_effect(&mut self, _: &mut Machine, effect: u32) {
         self.0.push(format!("X {effect:x}"));
     }
-    fn new_object(&mut self, _: &mut Machine, parent: u32, size: u32) -> u32 {
-        self.0.push(format!("N {parent:x} 0 {size:x} {NEWOBJ:x}"));
-        NEWOBJ
-    }
     fn start_spell(&mut self, _: &mut Machine, obj: u32) {
         self.0.push(format!("S {obj:x}"));
     }
@@ -54,37 +47,47 @@ impl EquipHooks for Rec {
     fn sound(&mut self, _: &mut Machine, id: u32, at: u32, volume: u32) {
         self.0.push(format!("Y {id:x} {at:x} {volume:x}"));
     }
-    fn delete_object(&mut self, _: &mut Machine, obj: u32) {
-        self.0.push(format!("D {obj:x}"));
-    }
 }
 
 #[test]
 fn matches_original() {
-    let Some(mut m) = common::machine() else { return };
-    let mut cases = 0;
+    let Some(mut pw) = common::PoolWorld::new() else { return };
+    let (mut cases, mut deleted) = (0, 0);
     for line in common::vectors("equip.txt").lines() {
+        // the item equipped is a pool object (a world child, 0x100 bytes
+        // in all) filled from its buffer, then given back its real links
+        pw.restore();
+        let world = pw.m.r32(WORLD);
+        let item = pw.child(world, 0xB9);
+        let n: u64 = line.split(' ').nth(1).unwrap().parse().unwrap();
+        if n % 3 == 0 {
+            pw.child(item, 0x10);
+        }
+        let at = [0x30_0000, 0x30_1000, item, 0x30_3000, 0x30_4000, 0x30_5000, 0x30_6000, 0x30_7000];
+        let m = &mut pw.m;
+        let links = m.mem[item as usize + 0x33..item as usize + 0x47].to_vec();
         let p: Vec<&str> = line.split(" | ").collect();
         let head: Vec<&str> = p[0].split(' ').collect();
         let n: u64 = head[1].parse().unwrap();
         let args: Vec<u32> = head[3..].iter().map(|s| hex(s)).collect();
         let b = common::bufs(n * 16, &SIZES, p[1]);
-        common::place(&mut m, &AT, &b);
+        common::place(m, &at, &b);
+        m.mem[item as usize + 0x33..item as usize + 0x47].copy_from_slice(&links);
         for ((a, size), v) in GLOBALS.iter().zip(p[2].split(' ').map(hex)) {
             m.mem[*a as usize..*a as usize + size].copy_from_slice(&v.to_le_bytes()[..*size]);
         }
-        m.w32(PLAYER, AT[0]);
-        m.w32(CLASS, AT[1]);
-        m.w32(PLAYER_ENTITY, AT[6]);
-        m.w32(WORLD, WORLDOBJ);
-        m.w32(SPELLBOOK, AT[5]);
+        m.w32(PLAYER, at[0]);
+        m.w32(CLASS, at[1]);
+        m.w32(PLAYER_ENTITY, at[6]);
+        m.w32(SPELLBOOK, at[5]);
+        let left = m.r32(daggerfall::object::POOL_LEFT);
         for (a, s) in MC {
             m.mem[a as usize..a as usize + s].fill(0);
         }
         m.w32(SEED, hex(head[2]));
         let mut h = Rec(Vec::new());
         assert_eq!(head[0], "equip");
-        let res: Option<u32> = equip(&mut m, &mut h, args[0]).map(|_| u32::MAX);
+        let res: Option<u32> = equip(m, &mut h, args[0]).map(|_| u32::MAX);
         if p[3] == "fault" {
             assert_eq!(res, None, "case {n}: {}", p[0]);
             cases += 1;
@@ -98,16 +101,20 @@ fn matches_original() {
         }
         let calls = if h.0.is_empty() { "-".to_string() } else { h.0.join(" ; ") };
         assert_eq!(calls, r[1], "calls, case {n}: {}", p[0]);
-        let mut ds = common::digests(&m, &AT, &SIZES);
+        if m.r32(daggerfall::object::POOL_LEFT) > left {
+            deleted += 1;
+        }
+        let mut ds = common::digests(m, &at, &SIZES);
         let mc: Vec<u8> = MC.iter().flat_map(|&(a, s)| m.mem[a as usize..a as usize + s].to_vec()).collect();
         ds.push_str(&format!(" {:08x}", common::fnv(&mc)));
         for (a, s) in GLOBALS {
             let v: String = m.mem[a as usize..a as usize + s].iter().rev().map(|b| format!("{b:02x}")).collect();
             ds.push_str(&format!(" {v}"));
         }
-        ds.push_str(&format!(" {:x}", m.r32(SEED)));
+        ds.push_str(&format!(" {:x} {}", m.r32(SEED), pw.digests()));
         assert_eq!(ds, p[4], "state, case {n}: {}", p[0]);
         cases += 1;
     }
     assert_eq!(cases, 5000);
+    assert!(deleted > 20, "{deleted} gold items deleted");
 }
