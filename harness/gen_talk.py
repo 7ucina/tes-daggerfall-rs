@@ -8,8 +8,9 @@ booted machine restored before every case, TEXT.RSC opened afresh (a
 synthetic font, as gen_textrsc). The faction walk 192EE, membership walk
 70308, resistance tally 679BB, worn-enchantment check 67C04, object
 search 8E925, the question 7DDC9 (its box 3F09F stubbed), the building
-record 7DF35, TEXT.RSC's records 4A6B5 / 4A044, heap and the checked
-string routines run for real; the rest is stubbed and recorded (50069
+record 7DF35, TEXT.RSC's records 4A6B5 / 4A044, the face picture 16AA3
+(FACES.CIF / CHLD00I0.RCI, read into the face block), heap and the
+checked string routines run for real; the rest is stubbed and recorded (50069
 too: a case the game ends there gives 'exit').
 
 Line: OP case seed flag | fills | writes | args | result calls | digests.
@@ -65,7 +66,6 @@ def rec(addr, tag, regs, ret_key=None, pop=0, unless=None):
 rec(0x3F09F, 'M', ('eax',))
 rec(0x7CBA1, 'N', ('eax',))
 rec(0x59973, 'P', ('eax',), 'person')
-rec(0x16AA3, 'F', ('eax',))
 rec(0x17DE3, 'K', ('eax',), 'known')
 rec(0x287BD, 'R', ('eax', 'edx'))
 # 1664A's quest message (4A748: the quest's QRC)
@@ -140,6 +140,9 @@ def w32(v):
 def world(n, writes):
     """Player block and object, its inventory (a membership, enchanted
     items), equipment, factions."""
+    if r.random() < 0.7:
+        # the data paths (empty in the booted session: no data file opens)
+        writes += [(0x1917E4, b'c:\\dagger\\arena2\\\0'), (0x191834, b'd:\\dagger\\arena2\\\0')]
     writes += [(0x195BE0, w32(REC)), (0x195AA0, w32(PO)), (0x195BF8, w32(CTRL)),
                (0x196268, bytes([r.choice([0, 1, 2, r.randrange(64)])])),
                (CTRL, w16(r.choice([0, 0, 4, r.getrandbits(16)]))),

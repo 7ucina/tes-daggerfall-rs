@@ -116,9 +116,6 @@ impl TalkHooks for Replay {
     fn person_block(&mut self, _: &mut Machine, obj: u32) -> u32 {
         self.call("P", &[obj], true)
     }
-    fn load_face(&mut self, _: &mut Machine, face: u32) {
-        self.call("F", &[face], false);
-    }
     fn place_known(&mut self, _: &mut Machine, place: u32) -> u32 {
         self.call("K", &[place], true)
     }
