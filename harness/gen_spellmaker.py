@@ -86,7 +86,7 @@ def main():
         buttons = r.choice([0, 0, 0, 1, 2, 2, 3])
         allowed = r.choice([0, 1, 1, 0xff])
         slot = r.choice([0, 1, 2, 2, 0xffff])
-        gold = r.choice([0, 50, 500, 5000, 100000, r.getrandbits(32)])
+        gold = r.choice([0, 50, 500, 5000, 100000, r.getrandbits(32)] + [10 ** 7] * 3 * (name == 'buy'))
         pk = r.choice([0, r.randrange(0x80), r.randrange(0x59)])
         pick[0] = 0 if pk == 0 else WORK[0] + pk * 0x59
         # the record: effects, settings, costs, name, icon, id
@@ -97,6 +97,8 @@ def main():
             else:
                 rec[2 * i] = r.choice(types + [r.randrange(0x33)])
                 rec[2 * i + 1] = r.choice([0xff, 0xff, r.randrange(12)])
+        if name == 'text' and r.random() < 0.3:
+            rec[2 * arg], rec[2 * arg + 1] = 0x1d, r.randrange(4)
         rec[6] = r.randrange(5)
         rec[7] = r.randrange(5)
         for i in range(3):
