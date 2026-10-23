@@ -124,7 +124,7 @@ fn low16(v: i32) -> i32 {
 
 /// 3937B..3988A: the effect's cost by formula `kind` (1-7) for the effect
 /// in FOUND_SLOT. Arithmetic keeps only 16 bits, as the original does.
-fn cost_formula(m: &Machine, kind: u8) -> Option<i32> {
+pub(crate) fn cost_formula(m: &Machine, kind: u8) -> Option<i32> {
     let s = m.r16(FOUND_SLOT) as i16 as i32 as u32;
     let d = |o: u32| rb(m, 3u32.wrapping_mul(s).wrapping_add(o));
     let g = |o: u32| rb(m, 5u32.wrapping_mul(s).wrapping_add(o));

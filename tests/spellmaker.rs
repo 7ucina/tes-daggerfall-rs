@@ -45,6 +45,40 @@ impl SpellmakerHooks for Rec {
         self.calls.push(format!("P {:x}", self.pick));
         self.pick
     }
+    fn help_text(&mut self, _: &mut Machine, id: u32) {
+        self.calls.push(format!("H {id:x}"));
+    }
+    fn blit(&mut self, _: &mut Machine, pic: u32) {
+        self.calls.push(format!("G {pic:x}"));
+    }
+    fn redraw(&mut self, _: &mut Machine) {
+        self.calls.push("R".into());
+    }
+    fn cursor(&mut self, _: &mut Machine, x: u32, y: u32) {
+        self.calls.push(format!("C {x:x} {y:x}"));
+    }
+    fn text(&mut self, _: &mut Machine, text: u32, x: u32, y: u32, a: u32, _: u32) {
+        self.calls.push(format!("T {text:x} {x:x} {y:x} {a:x}"));
+    }
+    fn number(&mut self, _: &mut Machine, r: [u32; 4], value: u32) {
+        self.calls.push(format!("U {:x} {:x} {:x} {:x} {value:x}", r[0], r[1], r[2], r[3]));
+    }
+}
+
+/// gen_spellmaker.put_page.
+fn put_page(m: &mut Machine, s: &str) {
+    let v: Vec<u32> = s.split(' ').map(hex).collect();
+    m.w8(0x19_962E, v[0] as u8);
+    m.w8(0x19_6270, v[1] as u8);
+    m.w8(0x19_6279, v[2] as u8);
+    m.w8(0x19_40D5, v[3] as u8);
+    m.w16(0x19_962A, v[4] as u16);
+    m.w16(0x19_9628, v[5] as u16);
+    m.w16(0x19_5F66, v[6] as u16);
+    m.w16(0x12_AC04, v[7] as u16);
+    m.w16(0x12_AC06, v[8] as u16);
+    m.w16(0x19_5F54, v[9] as u16);
+    m.w16(0x19_5F52, v[10] as u16);
 }
 
 fn bytes(s: &str) -> Vec<u8> {
@@ -118,6 +152,7 @@ fn run(m: &mut Machine, h: &mut Rec, name: &str, arg: u32) -> Option<Option<u32>
         "libids" => library_names_by_id(m, h, arg).map(Some),
         "buy" => done(buy(m, h)),
         "new" => done(new_spell(m, h)),
+        "page" => done(setting_page(m, h)),
         "sub" => {
             choose_subtype(m, arg);
             Some(None)
@@ -173,7 +208,7 @@ fn matches_original() {
     put(&mut base, 0x19_17E4, b"c:\\dagger\\arena2\\\0");
     put(&mut base, 0x19_1834, b"d:\\dagger\\arena2\\\0");
     let mut m = Machine::new(&img);
-    let (mut cases, mut bought, mut saved, mut listed) = (0, 0, 0, 0);
+    let (mut cases, mut bought, mut saved, mut listed, mut pages) = (0, 0, 0, 0, 0);
     for line in common::vectors("spellmaker.txt").lines() {
         let p: Vec<&str> = line.split(" | ").collect();
         m.mem.copy_from_slice(&base.mem);
@@ -190,6 +225,7 @@ fn matches_original() {
         m.w8(0x14_2309, 0);
         put(&mut m, WORK_RECORD, &bytes(p[1]));
         m.w32(0x17_8A0A, WORK_RECORD);
+        put_page(&mut m, p[8]);
         let lib: Vec<&str> = p[3].split(' ').collect();
         let ids = if p[4] == "-" { vec![] } else { bytes(p[4]) };
         build(&mut m, seed, hex(head[7]), p[2], &lib, &ids);
@@ -230,10 +266,14 @@ fn matches_original() {
             ("buy", c) if c.contains("M 6a9") => bought += 1,
             ("libsave" | "buy", c) if c.contains("M 6aa") => saved += 1,
             ("menu" | "effect", c) if c.contains("L ") => listed += 1,
+            ("page", c) if c.contains("U ") => pages += 1,
             _ => {}
         }
         cases += 1;
     }
     assert_eq!(cases, 3000);
-    assert!(bought > 15 && saved > 50 && listed > 50, "{bought} bought, {saved} saved, {listed} lists");
+    assert!(
+        bought > 15 && saved > 50 && listed > 50 && pages > 200,
+        "{bought} bought, {saved} saved, {listed} lists, {pages} setting pages"
+    );
 }

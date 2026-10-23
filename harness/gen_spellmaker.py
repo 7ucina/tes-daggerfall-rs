@@ -9,17 +9,20 @@ spell record being made at 196036 ([178A0A]), the mouse buttons, the
 library permission, the effect slot [195F30] and an id list at 380000h,
 then calls one routine. The messages 3F09F, the notice 3EC2A, the sound
 69938, the pick list 7D24F, the library pick 39C09 (answering a work
-buffer record or 0) and the fatal box 50069 are stubbed and recorded;
+buffer record or 0), the setting page's drawing (3F181, CB552, 3F358,
+12B49E, 7CA1F, 7CAEB) and the fatal box 50069 are stubbed and recorded;
 objects, money, the files (SPELLS.STD, the pictures) and the heap run for
 real. SPELLS.STD is read back afterwards to compare what was written.
 
 Line: case op arg seed buttons allowed slot gold pick | record | book spell
 ids (- for no book) | lseed density idrange wseed | ids | out eax | calls
 | digests: DGROUP, the heap arena, its top, the work buffer (and the
-18000h after it), the library,
-SPELLS.STD as read back"""
+18000h after it), the library, SPELLS.STD as read back | the setting page:
+its groups, mode, held button, flags, arrow, drag, step, mouse x y, drag
+start x y"""
 import os
 import random
+import struct
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -53,7 +56,8 @@ OPS = [('open', 0x36f69, 'flag'), ('close', 0x37732, None),
        ('icon', 0x39993, None), ('iconup', 0x399fd, None), ('icondown', 0x39a46, None),
        ('id', 0x39a8f, None), ('id', 0x39a8f, None), ('inbook', 0x39b93, 'id'),
        ('libnames', 0x39d24, 'filter'), ('libids', 0x39e5f, 'ids'), ('libdel', 0x39f94, None),
-       ('libload', 0x39fd6, None), ('libsave', 0x3a036, None), ('practice', 0x3a2ad, 'n')]
+       ('libload', 0x39fd6, None), ('libsave', 0x3a036, None), ('practice', 0x3a2ad, 'n')] + \
+    [('page', 0x38911, None)] * 8
 
 
 def main():
@@ -64,6 +68,8 @@ def main():
     e.write(0x1917e4, b'c:\\dagger\\arena2\\\0')
     e.write(0x191834, b'd:\\dagger\\arena2\\\0')
     types = [t for t in range(0x33) if e.u32(NAMES + 4 * t)]
+    costed = [t for t in types if 1 <= e.u8(0x17b202 + t) <= 7]
+    boxes = [struct.unpack('<hhhh', e.read(0x17b317 + 12 * i, 8)) for i in range(0x21)] + [(0x119, 0x5e, 0x130, 0x6d)]
     snap = dos.Snapshot(e, d)
     calls = []
     pick = [0]
@@ -72,6 +78,16 @@ def main():
     e.record(0x69938, 'D', calls, regs=('eax', 'edx', 'ebx'))
     e.record(0x7d24f, 'L', calls, regs=('eax',))
     e.record(0x39c09, 'P', calls, regs=(), ret=lambda: pick[0])
+    e.record(0x3f181, 'H', calls, regs=('eax',))
+    e.record(0xcb552, 'G', calls, regs=('eax',))
+    e.record(0x3f358, 'R', calls, regs=())
+    e.record(0x12b49e, 'C', calls, regs=('eax', 'edx'))
+    e.record(0x7ca1f, 'T', calls, regs=('eax', 'edx', 'ebx', 'ecx'), pop=4)
+
+    def number(m):
+        calls.append('U %x %x %x %x %x' % (m.reg('eax'), m.reg('edx'), m.reg('ebx'), m.reg('ecx'), m.stack_arg(0)))
+        m.pop_args = 12
+    e.stub(0x7caeb, number)
     e.fatal_box('E', calls)
     for n in range(count):
         snap.restore()
@@ -85,7 +101,7 @@ def main():
         seed = r.getrandbits(32)
         buttons = r.choice([0, 0, 0, 1, 2, 2, 3])
         allowed = r.choice([0, 1, 1, 0xff])
-        slot = r.choice([0, 1, 2, 2, 0xffff])
+        slot = r.choice([0, 1, 2, 2] + [0xffff] * (name != 'page'))
         gold = r.choice([0, 50, 500, 5000, 100000, r.getrandbits(32)] + [10 ** 7] * 3 * (name == 'buy'))
         pk = r.choice([0, r.randrange(0x80), r.randrange(0x59)])
         pick[0] = 0 if pk == 0 else WORK[0] + pk * 0x59
@@ -99,6 +115,8 @@ def main():
                 rec[2 * i + 1] = r.choice([0xff, 0xff, r.randrange(12)])
         if name == 'text' and r.random() < 0.3:
             rec[2 * arg], rec[2 * arg + 1] = 0x1d, r.randrange(4)
+        if name == 'page':
+            rec[2 * slot] = r.choice(costed)
         rec[6] = r.randrange(5)
         rec[7] = r.randrange(5)
         for i in range(3):
@@ -115,6 +133,13 @@ def main():
         ids = bytes(r.randrange(16) for _ in range(r.randrange(6)))
         if r.random() < 0.85:
             ids += b'\xff'
+        # the setting page's state, and the mouse on one of its boxes
+        bx = boxes[-1] if name == 'page' and r.random() < 0.25 else r.choice(boxes)  # [-1]: the close box
+        page = [r.choice([0, 1, 2, 3, 4, 5, 6, 7]), r.choice([0, 4]), r.choice([0, 0, 1]), r.choice([0, 4]),
+                r.randrange(11), r.choice([r.randrange(-120, 121), 30, -30, 31, -29, 60, 61, -60]) & 0xffff,
+                r.choice([1, 0xffff, 0, 3]),
+                r.choice([r.randrange(bx[0] + 1, bx[2]), bx[0], bx[2], r.randrange(320)]),
+                r.choice([r.randrange(bx[1] + 1, bx[3]), bx[1], bx[3], r.randrange(200)]), r.randrange(320), r.randrange(200)]
         # the session
         e.w32(emu.RAND_SEED, seed)
         e.w8(0x12ac00, buttons)
@@ -123,6 +148,7 @@ def main():
         e.w8(0x142309, 0)
         e.write(REC, bytes(rec))
         e.w32(0x178a0a, REC)
+        put_page(e, page)
         build(e, seed, gold, book, lseed, density, idrange, wseed, ids)
         calls.clear()
         try:
@@ -139,11 +165,27 @@ def main():
             e.write(READBACK, bytes(0x2c80))
             e.call(0x6cb53, eax=0x170b69, edx=READBACK)
             digs += ' %08x' % fnv(e.read(READBACK, 0x2c80))
-        print('%d %s %x %x %x %x %x %x %x | %s | %s | %x %x %x %x | %s | %s %x | %s | %s' % (
+        print('%d %s %x %x %x %x %x %x %x | %s | %s | %x %x %x %x | %s | %s %x | %s | %s | %s' % (
             n, name, arg, seed, buttons, allowed, slot, gold, pk, bytes(rec).hex(),
             '-' if book is None else ','.join(map(str, book)) or 'empty',
             lseed, density, idrange, wseed, ids.hex() or '-', out, eax & 0xffffffff,
-            ' ; '.join(calls) or '-', digs))
+            ' ; '.join(calls) or '-', digs, ' '.join('%x' % v for v in page)))
+
+
+def put_page(e, page):
+    """The setting page's state (tests/spellmaker.rs sets the same)."""
+    groups, mode, held, flags5, arrow, drag, step, x, y, dx, dy = page
+    e.w8(0x19962e, groups)
+    e.w8(0x196270, mode)
+    e.w8(0x196279, held)
+    e.w8(0x1940d5, flags5)
+    e.w16(0x19962a, arrow)
+    e.w16(0x199628, drag)
+    e.w16(0x195f66, step)
+    e.w16(0x12ac04, x)
+    e.w16(0x12ac06, y)
+    e.w16(0x195f54, dx)
+    e.w16(0x195f52, dy)
 
 
 def build(e, seed, gold, book, lseed, density, idrange, wseed, ids):

@@ -39,7 +39,8 @@ use crate::machine::Machine;
 use crate::money::{can_afford, take_gold};
 use crate::object::{count_kind, create_child, find_item, new_id, post_order};
 use crate::random::rem0;
-use crate::spell::{COST_RECORD, FACTORS, FOUND_OBJECT, FOUND_SLOT};
+use crate::spell::{COST_RECORD, FACTORS, FOUND_OBJECT, FOUND_SLOT, cost_formula};
+use crate::text::itoa;
 
 pub trait SpellmakerHooks: ArchiveHooks {
     /// 3F09F: a message box from TEXT.RSC record `id`.
@@ -54,6 +55,18 @@ pub trait SpellmakerHooks: ArchiveHooks {
     /// 39C09: the player picks a library spell (its record in the work
     /// buffer, as 39D24 lists them), or 0.
     fn pick(&mut self, m: &mut Machine) -> u32;
+    /// 3F181: show TEXT.RSC record `id` in the help area.
+    fn help_text(&mut self, m: &mut Machine, id: u32);
+    /// CB552: draw the picture `pic`.
+    fn blit(&mut self, m: &mut Machine, pic: u32);
+    /// 3F358: redraw the screen.
+    fn redraw(&mut self, m: &mut Machine);
+    /// 12B49E: put the mouse cursor at (x, y).
+    fn cursor(&mut self, m: &mut Machine, x: u32, y: u32);
+    /// 7CA1F: draw the text at `text` at (x, y) in colours `a`, `b`.
+    fn text(&mut self, m: &mut Machine, text: u32, x: u32, y: u32, a: u32, b: u32);
+    /// 7CAEB: draw the number `value` in the box (x0, y0)-(x1, y1).
+    fn number(&mut self, m: &mut Machine, rect: [u32; 4], value: u32);
 }
 
 /// The spell record the spellmaker works on.
@@ -459,6 +472,146 @@ pub fn adjust_setting(m: &mut Machine, which: usize, delta: u32) {
     let slot = m.r16(FOUND_SLOT) as i16 as i32 as u32;
     let p = rec(m).wrapping_add(off).wrapping_add(slot.wrapping_mul(stride));
     adjust(m, p, delta as i16 as i32 as u32, max, link);
+}
+
+/// The setting page's flags ([1940D5]): 4 while an arrow is dragged.
+const DRAGGING: u8 = 4;
+/// The drag: the arrow, the step (+1 / -1, or the arrow+1 clicked) and
+/// where it started.
+const DRAG_ARROW: u32 = 0x19_962A;
+const STEP: u32 = 0x19_5F66;
+const DRAG_X: u32 = 0x19_5F54;
+const DRAG_Y: u32 = 0x19_5F52;
+const MOUSE_X: u32 = 0x12_AC04;
+const MOUSE_Y: u32 = 0x12_AC06;
+/// The arrows' boxes (x0, y0, x1, y1, then the handler): 0-10 the
+/// settings' fields (dragged), 11-21 their up halves, 22-32 down halves.
+const ARROWS: u32 = 0x17_B317;
+const COST_KIND: u32 = 0x17_B202;
+
+fn in_box(m: &Machine, b: u32) -> bool {
+    let (x, y) = (m.r16(MOUSE_X) as i16, m.r16(MOUSE_Y) as i16);
+    x > m.r16(b) as i16 && x < m.r16(b + 4) as i16 && y > m.r16(b + 2) as i16 && y < m.r16(b + 6) as i16
+}
+
+/// Whether setting `which` (0-10) belongs to a group the effect has.
+fn has_setting(m: &Machine, which: i32) -> bool {
+    let s = m.r8(SETTINGS);
+    (which < 3 && s & 1 != 0) || (which < 6 && s & 2 != 0) || s & 4 != 0
+}
+
+/// 38911: the setting page of the effect in slot [195F30], while it is
+/// open ([19962E] its groups): its help text (unless the mode is 4); a
+/// click on the close box shuts it; a click on an arrow's half moves
+/// that setting a step (11-21 up, 22-32 down, each 3859F.. by the table
+/// at 17B31F - here adjust_setting); a click on a field starts a drag,
+/// which moves it a step per 30 pixels and puts the cursor back on
+/// release. Then the effect's cost as the caster's school skill scales
+/// it (shown), the settings shown, and the cost word (+8 + 2 slot) set
+/// by the effect's formula (3937B..3988A by 17B202). None where that
+/// dispatch leaves the seven formulas.
+pub fn setting_page(m: &mut Machine, h: &mut impl SpellmakerHooks) -> Option<()> {
+    if m.r8(SETTINGS) == 0 {
+        return Some(());
+    }
+    let slot = m.r16(FOUND_SLOT) as i16 as i32 as u32;
+    if m.r8(0x19_6270) != 4 {
+        let id = effect_text(m, slot).wrapping_add(0x5DC);
+        h.help_text(m, id);
+        m.w8(0x19_6274, 2);
+        m.w8(SCREEN_FLAGS, m.r8(SCREEN_FLAGS) | 0x40);
+        m.w16(0x19_5F34, 0x58);
+    }
+    let buttons = m.r8(BUTTONS);
+    let held = m.r8(0x19_6279);
+    let (x, y) = (m.r16(MOUSE_X) as i16, m.r16(MOUSE_Y) as i16);
+    if buttons & 1 != 0 && held != buttons && x > 0x119 && x < 0x130 && y > 0x5E && y < 0x6D {
+        m.w8(SCREEN_FLAGS, m.r8(SCREEN_FLAGS) | 0x20);
+        h.redraw(m);
+        m.w8(SETTINGS, 0);
+        return Some(());
+    }
+    let pic = m.r32(0x19_9624);
+    h.blit(m, pic);
+    h.redraw(m);
+    if buttons & 1 == 0 || buttons == held {
+        if buttons == 0 && m.r8(SCREEN_FLAGS) & DRAGGING != 0 {
+            m.w8(SCREEN_FLAGS, m.r8(SCREEN_FLAGS) & !DRAGGING);
+            let (cx, cy) = (m.r16(DRAG_X) as i16 as i32 as u32, m.r16(DRAG_Y) as i16 as i32 as u32);
+            h.cursor(m, cx, cy);
+        } else if m.r8(SCREEN_FLAGS) & DRAGGING != 0 {
+            let d = m.r16(DRAG).wrapping_sub(m.r16(STEP));
+            m.w16(DRAG, d);
+            if (d as i16 as i32).wrapping_abs() > 0x1E {
+                let arrow = m.r16(DRAG_ARROW) as i16 as i32;
+                if has_setting(m, arrow) {
+                    adjust_setting(m, arrow as usize, ((d as i16 as i32) / 0x1E) as u32);
+                }
+                m.w16(DRAG, 0);
+            }
+        }
+    } else if let Some(i) = (0xB..0x21u32).find(|&i| in_box(m, ARROWS + i * 0xC)) {
+        m.w16(STEP, if i < 0x16 { 1 } else { 0xFFFF });
+        let k = (i % 0xB) as i32;
+        if has_setting(m, k) {
+            let step = m.r16(STEP) as i16 as i32 as u32;
+            adjust_setting(m, k as usize, step);
+        }
+    } else {
+        m.w16(STEP, 0);
+        for i in 0..0xBu32 {
+            if in_box(m, ARROWS + i * 0xC) {
+                m.w16(STEP, i as u16 + 1);
+            }
+        }
+        if m.r16(STEP) != 0 {
+            m.w16(DRAG_ARROW, m.r16(STEP).wrapping_sub(1));
+            m.w8(SCREEN_FLAGS, m.r8(SCREEN_FLAGS) | DRAGGING);
+            m.w16(DRAG_X, m.r16(MOUSE_X));
+            m.w16(DRAG_Y, m.r16(MOUSE_Y));
+            m.w16(DRAG, 0);
+        }
+    }
+    let r = rec(m);
+    let at = r.wrapping_add(slot.wrapping_mul(2));
+    let cost = m.r16(at + 8) as u32 as i32;
+    let ty = m.r8(at) as u32;
+    let skill = m.r8(SCHOOL_SKILL + m.r8(SCHOOL + ty) as u32) as u32;
+    let caster = m.r32(0x19_5BE0);
+    let value = m.r16(caster.wrapping_add(skill * 6 + 0x9D)) as i16 as i32;
+    let shown = (0x6E - value).wrapping_mul(cost) / 100;
+    let s = itoa(m, shown, 0x19_03A4);
+    h.text(m, s, 0x113, 0x77, 0x91, 0x9C);
+    let groups = m.r8(SETTINGS);
+    let d = |o: u32| r.wrapping_add(slot.wrapping_mul(3)).wrapping_add(o);
+    let g = |o: u32| r.wrapping_add(slot.wrapping_mul(5)).wrapping_add(o);
+    let mut boxes = Vec::new();
+    if groups & 1 != 0 {
+        boxes.extend([(d(0xE), [0x40, 0x5E, 0x57, 0x6D]), (d(0xF), [0x68, 0x5E, 0x7F, 0x6D]), (d(0x10), [0xA0, 0x5E, 0xB7, 0x6D])]);
+    }
+    if groups & 2 != 0 {
+        boxes.extend([(d(0x17), [0x40, 0x72, 0x57, 0x81]), (d(0x18), [0x68, 0x72, 0x7F, 0x81]), (d(0x19), [0xA0, 0x72, 0xB7, 0x81])]);
+    }
+    if groups & 4 != 0 {
+        boxes.extend([
+            (g(0x20), [0x40, 0x86, 0x57, 0x95]),
+            (g(0x21), [0x68, 0x86, 0x7F, 0x95]),
+            (g(0x22), [0x90, 0x86, 0xA7, 0x95]),
+            (g(0x23), [0xB8, 0x86, 0xCF, 0x95]),
+            (g(0x24), [0xF0, 0x86, 0x107, 0x95]),
+        ]);
+    }
+    for (p, rect) in boxes {
+        let v = m.r8(p) as i8 as i32 as u32;
+        h.number(m, rect, v);
+    }
+    let r = rec(m);
+    let at = r.wrapping_add((m.r16(FOUND_SLOT) as i16 as i32 as u32).wrapping_mul(2));
+    let kind = m.r8(COST_KIND + m.r8(at) as u32);
+    let cost = cost_formula(m, kind)?;
+    let at = rec(m).wrapping_add((m.r16(FOUND_SLOT) as i16 as i32 as u32).wrapping_mul(2));
+    m.w16(at + 8, cost as u16);
+    Some(())
 }
 
 /// 39224: the help text of the effect in `slot`: by type, plus the
