@@ -73,6 +73,11 @@ How a routine gets ported and checked. Read this before starting a round.
   9DAEE / exit 9DB11 stubbed; see harness/gen_config.py).
 - The memory checker is off: its wrappers only record the call site and
   an operation byte; port that bookkeeping, it is compared.
+  Its pointer test A88CD still runs: a pointer below 10h is reported
+  (A375B: MEMCHECK.LOG created and appended, the handler [189330]) and
+  the routine carries on - unported, the port gives None (printf.rs).
+  Booting to main leaves [189330] at the runtime's ADE60; the game's main
+  installs the empty 9DBF9 there.
 - Run `tools/regen_check.sh DIR` and the full `cargo test --release`
   after any merge.
 - Memory caps: every test binary runs under tools/capped.sh (cargo
