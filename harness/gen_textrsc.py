@@ -26,14 +26,14 @@ import emu  # noqa: E402
 from fill import fill, fnv  # noqa: E402
 
 NAME, DIRBUF, FONT, SRC, DST, QSTR = 0x3F0000, 0x340000, 0x350000, 0x300000, 0x310000, 0x320000
-PLAYER, REC = 0x330000, 0x330400
+PLAYER, REC, ITEM = 0x330000, 0x330400, 0x330800
 DG = (0x170000, 0x44000)
 SYNFILE = 'DAGGER\\SYN.RSC'
 QCODES = ['q1', 'q2', 'q3', 'q4', 'q5', 'q6', 'q7', 'q8', 'q9', 'q10', 'q11', 'q12'] + \
     ['q%d%s' % (i, s) for s in 'ab' for i in range(1, 13)]
 
 # the other handlers reading a record (4A6B5; src/text_rsc.txt)
-RCODES = ['sub', 'adj', 'pp1', 'pp2', 'jok', 'oth', 'prn', 'hod', '1am', '2am', '1bm', '2bm', '1com']
+RCODES = ['sub', 'adj', 'pp1', 'pp2', 'jok', 'oth', 'prn', 'hod', '1am', '2am', '1bm', '2bm', '1com', 'mpw']
 
 e, d, _, _ = dos.boot(sys.argv[1], sys.argv[2], ['Z.CFG'])
 snap = dos.Snapshot(e, d)
@@ -200,6 +200,16 @@ for n in range(count):
         e.w16(0x1966aa, ids[5])
         e.w8(0x1966b2, ids[6] & 3)
         e.w32(0x195d34, ids[7] & 1)
+        # the class's advancement bytes (%1am.. read +20h..+23h): unloaded
+        # at boot, so set from the next ids, each different
+        cls = e.u32(0x178a0a) + 5 * (ids[4] & 0x3F)
+        for j in range(4):
+            e.w8(cls + 0x20 + j, (ids[8 + j] + 0x11 * j) & 0xFF)
+        # %mpw's item: bit 800h of +2A, its record (+69 from 21FCh) the next id
+        e.write(ITEM, bytes(0x80))
+        e.w32(0x195a80, ITEM)
+        e.w16(ITEM + 0x2a, 0x800)
+        e.w16(ITEM + 0x69, (ids[12] - 0x21FC) & 0xFFFF)
         named = r.choice([0, 0, r.choice(real_ids)])
         e.w16(0x195f5c, named)
         parts = []

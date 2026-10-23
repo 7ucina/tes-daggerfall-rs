@@ -22,6 +22,7 @@ SRC, DST, QSTR = 0x300000, 0x310000, 0x320000
 BUFS = 0x330000          # 16 fill buffers of 400h
 MC = (0x188a40, 0x90)
 WORK = (0x190fe4, 0x100)
+POWERS = (0x1913e4, 0x400)  # %mpw's lines (58B76), with the NUL it writes one past their end
 
 # ported handlers (src/text.rs HANDLERS)
 PORTED = set(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'src',
@@ -75,6 +76,15 @@ AIMED = [c for c in ['arm', 'it', 'wep', 'mod', 'hea', 'hmd', 'thd', 'dpr', 'fon
                      'ltn', 'mat', 'qua', 'kg', 'pen', 'nh', 'nhd', 'di', 'mpw'] if c in ported]
 
 
+# %di's aimed deltas: headings (C808D, run here) within 4 of an eighth's
+# edge (80h + 100h k), where the offset +20h before the >> 6 decides
+OCTANT = []
+while len(OCTANT) < 64:
+    ddx, ddz = r.randrange(-0x4000, 0x4000), r.randrange(-0x4000, 0x4000)
+    if (e.call(0xC808D, eax=0, edx=0, ebx=ddx & 0xFFFFFFFF, ecx=ddz & 0xFFFFFFFF) & 0xFF) in range(124, 132):
+        OCTANT.append((ddx, ddz))
+
+
 def word(text):
     return r.choice(['%' + r.choice(ported)] * 6 + ['%' + r.choice(AIMED)] * 4 + ['%' + r.choice(unported)] +
                     ['%' + r.choice(['rt', 't', 'tgm', 'lt1', 'lt2'])] +
@@ -95,6 +105,7 @@ for n in range(int(sys.argv[3]) if len(sys.argv) > 3 else 3000):
     e.write(QSTR, b'quest%d\0' % n)
     e.write(MC[0], bytes(MC[1]))
     e.write(WORK[0], bytes(WORK[1]))
+    e.write(POWERS[0], b'\xaa' * POWERS[1])  # not 0: the NUL past the end shows
     e.w32(0x199734, 0)  # the %z number, reset per case
     over = []
     for a in PTRS:
@@ -175,7 +186,8 @@ for n in range(int(sys.argv[3]) if len(sys.argv) > 3 else 3000):
     it = e.u32(0x195a80)
     put(it + 0x20, 2, r.choice([2, 2, 2, 0, 1, 3]))
     put(it + 0x22, 2, r.choice([0, 1, 4, 5, 6, 7, 8, 9]))
-    put(it + 0x36, 1, r.randrange(10))
+    # (materials 42 and 44: the bonus table's 4s, where %mod's +2Dh shows)
+    put(it + 0x36, 1, r.choice([r.randrange(10)] * 4 + [42, 44]))
     put(it + 0x37, 1, r.choice([0, 1, 2, 2, 3]))
     put(it + 0x2a, 2, r.choice([0, 0x20, 0x20]))
     put(it + 0x43, 2, r.choice([0xFFFF, 0x1A, 0, 3, 3]))
@@ -193,8 +205,12 @@ for n in range(int(sys.argv[3]) if len(sys.argv) > 3 else 3000):
     put(me + 0xf, 4, z0)
     d = lambda: r.choice([0, 0, 1, -1, 5, -5, r.randrange(-0x800, 0x800), r.randrange(-0x40000, 0x40000),  # noqa: E731
                           r.getrandbits(32)])
-    put(0x195a90, 4, (x0 + d()) & 0xFFFFFFFF)
-    put(0x195a94, 4, (z0 + d()) & 0xFFFFFFFF)
+    if r.random() < 0.4:  # a heading next to an eighth's edge
+        ddx, ddz = r.choice(OCTANT)
+    else:
+        ddx, ddz = d(), d()
+    put(0x195a90, 4, (x0 + ddx) & 0xFFFFFFFF)
+    put(0x195a94, 4, (z0 + ddz) & 0xFFFFFFFF)
     sp = BUFS + 0x400 * r.randrange(16)
     put(0x195b04, 4, sp)
     for j in range(3):
@@ -226,6 +242,66 @@ for n in range(int(sys.argv[3]) if len(sys.argv) > 3 else 3000):
     if BUFS <= c < BUFS + 0x4000:
         put(c + 0x37, 4, 0)
         put(c + 0x3f, 4, 0)
+    # half the cases: a carried-weight tree under the target (%kg, 4A3EC)
+    # - the target an item (arrows, gold, plain), a creature or other, its
+    # children kind-2 items owned by it with weights of any quarter - or
+    # the player's memberships (%kno, 70308: guild byte, faction word)
+    k = r.random()
+    if k < 0.5:
+        tgt = e.u32(0x195aa8)
+        kind = r.choice([2, 2, 2, 0x12, 0x12, 0xA])
+        put(tgt, 1, kind)
+        put(tgt + 0x43, 4, 0)
+        if kind == 2:
+            g, s = r.choice([(3, 0x12), (3, 0x12), (0x17, 0), (1, 2), (0x1C, 0)])
+            put(tgt + 0x67, 2, g)
+            put(tgt + 0x69, 2, s)
+            put(tgt + 0x78, 1, r.randrange(256))
+            put(tgt + 0x80, 4, r.randrange(1, 0x400))
+            put(tgt + 0x8a, 2, 0xFFFF)
+        elif kind == 0x12:
+            # (2Ch: the first of the people, weighed by sex, not the table)
+            put(tgt + 0x8a, 1, r.choice([r.randrange(0x2C), 0x2B, 0x2C, 0x2C, 0x40]))
+            put(tgt + 0x87, 2, r.randrange(4))
+        first = 0
+        # (each node its own place: a repeat would link it to itself, and
+        # the walk would go round for ever)
+        homes = r.sample(range(16), 4)
+        for j in range(r.choice([1, 2, 3, 4])):
+            ch = BUFS + 0x400 * homes[j] + 0x200
+            put(ch, 1, r.choice([2, 2, 2, 7]))
+            put(ch + 0x37, 4, first)
+            put(ch + 0x3f, 4, 0)
+            put(ch + 0x43, 4, tgt)
+            put(ch + 0x67, 2, r.choice([1, 2, 3, 0x1C, 0x17]))
+            put(ch + 0x69, 2, r.choice([0, 0, 0x12]))
+            put(ch + 0x6b, 4, r.randrange(0x10000))
+            put(ch + 0x80, 4, r.choice([r.randrange(1, 0x200), 0, 1, 3, 4, 5, 6, 7]))
+            # (a weight-scaling power 17h first: four times the weight, at least 14h)
+            put(ch + 0x8a, 2, r.choice([0xFFFF, 0xFFFF, 0x17, 0x17, 0xB, 0]))
+            for i in range(1, 10):
+                put(ch + 0x8a + 4 * i, 2, r.choice([0xFFFF] * 6 + [0xB, 0x17, 0]))
+            first = ch
+        put(tgt + 0x3f, 4, first)
+        put(0x1959ec, 4, r.choice([0, 0, 0, tgt]))   # weightless containers
+        put(0x1959e8, 4, r.choice([0, tgt, tgt]))    # the wagon
+        put(0x1962ae, 1, r.choice([0, 1]))
+        put(0x195aa0, 4, r.choice([0, 0, 0, tgt]))   # the player's own (+CC gold)
+        put(tgt + 0xcc, 4, r.randrange(0x10000))
+    elif k < 0.8:
+        homes = r.sample(range(16), 4)
+        me = BUFS + 0x400 * homes[3] + 0x200
+        put(0x195aa0, 4, me)
+        first = 0
+        for j in range(r.choice([1, 2, 3])):
+            ms = BUFS + 0x400 * homes[j] + 0x300
+            put(ms, 1, r.choice([0xA, 0xA, 0xA, 2]))
+            put(ms + 0x37, 4, first)
+            put(ms + 0x3f, 4, 0)
+            put(ms + 0x49, 1, r.choice([0x40, 0x41, 0xC0, 0, 1, 0x80, 0x20]))
+            put(ms + 0x4a, 2, fid())
+            first = ms
+        put(me + 0x3f, 4, first)
     # the factions' names (the tree is built first; its nodes are zeroed)
     factree.build(e, spec)
     for i in range(len(ids)):
@@ -258,7 +334,7 @@ for n in range(int(sys.argv[3]) if len(sys.argv) > 3 else 3000):
         res = '%x' % e.call(0x4633f, eax=SRC, edx=DST)
     except (emu.Fault, emu.Hang):
         res = 'fault'
-    print('%d %s %x | %s | %s | %s %08x %08x %08x %s %x %x %x | %s' % (
+    print('%d %s %x | %s | %s | %s %08x %08x %08x %s %x %x %x %08x | %s' % (
         n, flag, seed, tmpl.encode().hex(), ' '.join('%x' % v for v in over), res,
         fnv(e.read(DST, 0x2000)), fnv(e.read(*WORK)), fnv(e.read(*MC)), ';'.join(quest) or '-',
-        e.u32(emu.RAND_SEED), e.u32(0x19972c), e.u32(0x199734), spec))
+        e.u32(emu.RAND_SEED), e.u32(0x19972c), e.u32(0x199734), fnv(e.read(*POWERS)), spec))

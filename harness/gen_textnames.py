@@ -150,6 +150,15 @@ def world(n):
     # what %brd and %dnc read through 4A8B6's 0: low memory's +1B and +1F
     put(0x1b, 2, r.choice([0, 0x10, 0x1F, r.getrandbits(16)]))
     put(0x1f, 4, r.getrandbits(32))
+    # the building-kind table (504D8: 28h records at 1918D4, [195C90] of
+    # them; empty at boot) - the kind %brd/%dnc ask for at one place or
+    # another, or none, and its gender byte (+6)
+    want = e.u16(0x1b)
+    nk = r.choice([0, 2, 4, 6, 6])
+    put(0x195c90, 4, nk)
+    for i in range(6):
+        put(0x1918d4 + 0x28 * i, 2, r.choice([want, want ^ 1, r.getrandbits(16)]))
+        put(0x1918d4 + 0x28 * i + 6, 1, r.randrange(256))
     answer[0] = r.choice([0, NPC])
     over.append(answer[0])
     # %qdt's clock and the clock

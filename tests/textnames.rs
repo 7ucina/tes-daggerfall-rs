@@ -110,6 +110,12 @@ fn world(m: &mut Machine, n: u64, over: &[u32]) -> u32 {
     // %brd and %dnc's low memory (4A8B6 gives 0)
     set(m, 0x1B, 2);
     set(m, 0x1F, 4);
+    // the building-kind table 504D8 reads (empty at boot)
+    set(m, 0x19_5C90, 4);
+    for i in 0..6 {
+        set(m, 0x19_18D4 + 0x28 * i, 2);
+        set(m, 0x19_18D4 + 0x28 * i + 6, 1);
+    }
     let answer = over[over.len() - 3];
     let (a, b) = (over[over.len() - 2], over[over.len() - 1]);
     m.w32(0x19_0BE4, a);
