@@ -14,7 +14,8 @@ Stubbed and recorded (tag = the address): the message boxes 3EC2A and
 3F09F, the message line 7CBA1, casting 5A91A, spawning 63495 (returns
 the case's creature or 0), rest 3B1F3, damage 2E914, the quest and book
 texts 3EDF4/3EEE0, the screen 92BF7, 417C8, reading a book 59B7B,
-starting a potion's spell 5AE5F, the input 12B136 (takes the event:
+readying a potion's spell 5AE5F's callees (the change of shape
+67027, the quests' event 4BC43, casting 5ABE6), the input 12B136 (takes the event:
 clears [12AC00]), the map 880F8 (puts the location record at the
 frame's +0Ch; the frame logs as F)/88213/86397, the painting 5F5E7, a
 book's title 75172, sounds 69938, and 95F82's callees as gen_equip:
@@ -56,7 +57,8 @@ frame = [None]
 for addr, regs in [(0x3ec2a, ('eax', 'edx')), (0x3f09f, ('eax', 'edx')), (0x7cba1, ('eax',)),
                    (0x5a91a, ('eax',)), (0x3b1f3, ('eax',)), (0x2e914, ('eax', 'edx', 'ebx')),
                    (0x3edf4, ('eax', 'edx', 'ebx')), (0x3eee0, ('eax', 'edx', 'ebx')), (0x92bf7, ()),
-                   (0x417c8, ('eax',)), (0x59b7b, ('eax',)), (0x5ae5f, ('eax',)), (0x88213, ('eax', 'edx')),
+                   (0x417c8, ('eax',)), (0x59b7b, ('eax',)), (0x67027, ()), (0x4bc43, ('eax', 'edx')),
+                   (0x5abe6, ('eax', 'edx', 'ebx')), (0x88213, ('eax', 'edx')),
                    (0x5f5e7, ('eax',)), (0x75172, ('eax', 'edx')), (0x69938, ('eax', 'edx', 'ebx')),
                    (0x96f95, ('eax',)), (0x7de23, ('eax',)), (0x8a4e4, ('eax',)), (0x5afd5, ('eax',)),
                    (0x60430, ('eax', 'edx')), (0x6077f, ('eax', 'edx')), (0x5f75b, ('eax', 'edx'))]:
@@ -144,7 +146,7 @@ def world():
     return player
 
 
-USE = [(0x1a, None), (0x1a, None), (0x1a, None), (0xc, None), (0xc, None), (6, None), (9, 5), (0, None), (0x1b, 0), (7, None), (6, None), (0xc, None), (1, 1), (2, None),
+USE = [(0x1a, None), (0x1a, None), (0x1a, None), (0xc, None), (0xc, None), (6, None), (1, 1), (1, 1), (1, 1), (1, 1), (1, 1), (9, 5), (0, None), (0x1b, 0), (7, None), (6, None), (0xc, None), (1, 1), (2, None),
        (3, None), (0x1c, 0), (0x17, 0), (0x1b, 8), (3, 0x12), (0x1b, 4), (0xd, None), (0x1b, 1), (0x1b, 2),
        (0x1b, 6), (1, None), (None, None)]
 
@@ -246,11 +248,14 @@ def case(n):
         if r.random() < 0.3:
             w(writes, o, 1, 0x36)
         # contents: a potion, a note, a letter's sheet
-        if r.random() < 0.5:
+        if r.random() < 0.5 or (g, k) == (1, 1):
             c = make(items, writes, objs, 'i%d' % objs.index(o), *pick_kind())
-            w(writes, c, 1, r.choice([0x1f, 0x1f, 0xb, 2]))
+            w(writes, c, 1, r.choice([0x1f, 0x1f, 0x1f, 0xb, 2]))
             for i in range(0, 0x59, 4):
                 w(writes, c + 0x5b + i, 4, r.getrandbits(32))
+            # the recipe's target kind (+4Eh of the spell) and spell id (+90h)
+            w(writes, c + 0x5b + 7, 1, r.choice([0, 0, 1, 2, 3, 4, 5, r.randrange(256)]))
+            w(writes, c + 0x5b + 0x49, 1, r.choice([0x5c, 3, r.randrange(256)]))
         if r.random() < 0.2 and len(objs) > 1:
             other = objs[0]
             w(writes, o + 0x33, 4, other)

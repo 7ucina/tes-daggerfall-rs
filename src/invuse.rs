@@ -13,7 +13,7 @@
 //!
 //! The object library, weights (money.rs), give_item 97101, the arrows
 //! 972C7, the slot effects 96B77, the equip dispatcher 95F82, the item
-//! maker 5E540, special diseases 65A8C, quest events 4BBD8 and sprintf
+//! maker 5E540, special diseases 65A8C, quest events 4BBD8, readying a potion (5AE5F) and sprintf
 //! run for real; everything that draws, plays, reads input or casts goes
 //! through `ActionHooks::call` by address.
 
@@ -122,10 +122,57 @@ pub fn turn_light(m: &mut Machine, b: u32) {
     }
 }
 
+/// 5AE5F's callees through ActionHooks (the book's own never come up).
+struct Book<'a, H>(&'a mut H);
+
+impl<H: ActionHooks> crate::spellbook::BookHooks for Book<'_, H> {
+    fn open(&mut self, _: &mut Machine, _: u32) -> u32 {
+        unreachable!("5AE5F opens no book")
+    }
+    fn picture(&mut self, _: &mut Machine, _: u32) {
+        unreachable!("5AE5F draws no book")
+    }
+    fn text(&mut self, _: &mut Machine, _: u32, _: u32, _: u32, _: u32, _: u32) {
+        unreachable!("5AE5F draws no book")
+    }
+    fn font(&mut self, _: &mut Machine, _: u32) {
+        unreachable!("5AE5F draws no book")
+    }
+    fn poll(&mut self, _: &mut Machine, _: u32) -> u32 {
+        unreachable!("5AE5F opens no book")
+    }
+    fn show(&mut self, _: &mut Machine, _: u32) {
+        unreachable!("5AE5F draws no book")
+    }
+    fn close(&mut self, _: &mut Machine) {
+        unreachable!("5AE5F opens no book")
+    }
+    fn sound(&mut self, m: &mut Machine, sound: u32, source: u32, volume: u32) {
+        self.0.sound(m, sound, source, volume);
+    }
+    fn button(&mut self, _: &mut Machine, _: u32) {
+        unreachable!("5AE5F opens no book")
+    }
+    fn say(&mut self, m: &mut Machine, text: u32) {
+        self.0.call(m, 0x7_CBA1, &[text]);
+    }
+    fn shapechange(&mut self, m: &mut Machine) {
+        self.0.call(m, 0x6_7027, &[]);
+    }
+    fn broadcast(&mut self, m: &mut Machine, kind: u32, obj: u32) {
+        self.0.call(m, 0x4_BC43, &[kind, obj]);
+    }
+    fn cast(&mut self, m: &mut Machine, spell: u32, target: u32, forced: u32) {
+        self.0.call(m, 0x5_ABE6, &[spell, target, forced]);
+    }
+}
+
 /// 9038D: drink the potion `potion` (a kind-1Fh object, its recipe at
 /// +5Bh): a spell object (kind 9, 59h block, flag +15h bit 0, a fresh
 /// id of kind 321h) under the world takes the recipe's 59h bytes and is
-/// started (5AE5F, with [19629A] set), then deleted.
+/// readied (spellbook::ready 5AE5F, with [19629A] set) - then deleted,
+/// even when 5AE5F holds it for a target (the held pointer is left
+/// dangling, as in the original).
 pub fn drink(m: &mut Machine, h: &mut impl ActionHooks, potion: u32) -> Option<()> {
     let o = create_child(m, m.r32(WORLD), 0, 0x59)?;
     let saved = m.r8(FROM_ITEM);
@@ -135,7 +182,7 @@ pub fn drink(m: &mut Machine, h: &mut impl ActionHooks, potion: u32) -> Option<(
     m.w32(o + 0x1F, id);
     memcpy_at(m, o + 0x47, potion.wrapping_add(0x5B), 0x59, POTIONS_C, 0x21C, 4);
     m.w8(FROM_ITEM, 1);
-    h.call(m, 0x5_AE5F, &[o]);
+    crate::spellbook::ready(m, &mut Book(h), o);
     m.w8(FROM_ITEM, saved);
     delete_tree(m, o)?;
     Some(())
