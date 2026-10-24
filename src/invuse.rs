@@ -13,7 +13,8 @@
 //!
 //! The object library, weights (money.rs), give_item 97101, the arrows
 //! 972C7, the slot effects 96B77, the equip dispatcher 95F82, the item
-//! maker 5E540, special diseases 65A8C, quest events 4BBD8, readying a potion (5AE5F) and sprintf
+//! maker 5E540, special diseases 65A8C, quest events 4BBD8, readying a potion (5AE5F), closing
+//! the window before a letter or book (92BF7, invwin.rs) and sprintf
 //! run for real; everything that draws, plays, reads input or casts goes
 //! through `ActionHooks::call` by address.
 
@@ -319,13 +320,13 @@ fn use_inner(m: &mut Machine, h: &mut impl ActionHooks) -> Option<()> {
             h.message(m, 0xC, 1);
         } else {
             drain_input(m, h);
-            h.call(m, 0x9_2BF7, &[]);
+            crate::invwin::close(m, h)?;
             h.call(m, 0x4_17C8, &[1]);
             m.w8(FLAGS, m.r8(FLAGS) | 0x80);
         }
     } else if group == 7 {
         drain_input(m, h);
-        h.call(m, 0x9_2BF7, &[]);
+        crate::invwin::close(m, h)?;
         h.call(m, 0x5_9B7B, &[sx16(m.r16(b + 0x3F))]);
         m.w8(FLAGS, m.r8(FLAGS) | 0x80);
     } else if group == 6 || group == 0xC {
