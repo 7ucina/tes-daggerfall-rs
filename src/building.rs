@@ -226,7 +226,8 @@ fn enter_shop_body(m: &mut Machine, h: &mut impl BuildingHooks, a: u32, rec: u32
 /// (picture word `pic`): whether it is open now (4B28C) sets 1940D9 bit 1
 /// and clears 1940D7 bit 1 (or the reverse); its stock (any group) is
 /// moved onto the shelf; with none, and not stocked this visit, it is
-/// filled by kind (5EE0C, kind + 20h and the quality), a house (kind 0)
+/// filled by kind (5EE0C, itemgen::stock_shelf: kind + 20h and the
+/// quality), a house (kind 0)
 /// with a 1Bh/4 item a quarter of the time (1..100 under 25); a kind 9
 /// building with no stock gets two 17h items (kinds 1 and 0) with fresh
 /// ids. The shelf's window opens (922F6, 1 when open). None where the
@@ -249,7 +250,7 @@ fn enter_house_body(m: &mut Machine, h: &mut impl BuildingHooks, a: u32, rec: u3
         note_visit(m, pic);
         let kind = m.r8(rec + 0x18) as u32;
         let q = m.r8(rec + 0x19) as u32;
-        h.call(m, 0x5_EE0C, &[SHELF, kind + 0x20, q]);
+        crate::itemgen::stock_shelf(m, &mut ByCall(h), SHELF, kind + 0x20, q)?;
         if m.r8(rec + 0x18) == 0 && range(m, 1, 100)? < 0x19 {
             crate::invuse::make_carried(m, &mut ByCall(h), SHELF, 0x1B, 4)?;
         }
@@ -550,7 +551,7 @@ fn door_body(m: &mut Machine, h: &mut impl BuildingHooks, pick: u32) -> Option<u
                     let key = m.r16(rec + 0x12);
                     let found = (0..0x15).any(|i| m.r16(0x18_7644 + 2 * i) == key);
                     m.w8(0x19_6263, found as u8);
-                    h.call(m, 0x2_87BD, &[obj, rec]);
+                    crate::keep::mark_place(m, &mut ByCall(h), obj, rec)?;
                     crate::keep::front_door(m, &mut ByCall(h), rec)?;
                 } else {
                     h.call(m, 0x8_73DE, &[]);
@@ -611,10 +612,11 @@ fn door_body(m: &mut Machine, h: &mut impl BuildingHooks, pick: u32) -> Option<u
 /// instead (type 3 at the camera, 5C6A2 and 7D7BA; else 5BCDE). Otherwise
 /// within reach (80h) the object's sound (64589, 2) and a door (7461D);
 /// what that did not take, with the world unchanged ([196A88]), goes by
-/// the object's kind to its click handler (75E08 items, 75E7B, 75EA2
-/// people, 75F48 creatures, 75FFF switches, 76460 chests, 7606C, 76088
-/// doors, 762B6 corpses, 763C6 flats, 76503). None where the original
-/// faults.
+/// the object's kind to its click handler (75E08 items, 75E7B (7653C,
+/// look_at), 75EA2 people, 75F48 creatures, 75FFF switches, 76460
+/// chests, 7606C (nothing), 76088 doors, 762B6 corpses, 763C6 flats,
+/// 76503 (7653C below screen 4)). None where the original faults or the
+/// game ends.
 pub fn activate(m: &mut Machine, h: &mut impl BuildingHooks, pick: u32, obj: u32) -> Option<()> {
     m.guard(|m| activate_body(m, h, pick, obj))?
 }
@@ -647,25 +649,89 @@ fn activate_body(m: &mut Machine, h: &mut impl BuildingHooks, pick: u32, obj: u3
     }
     let handler = match m.r8(obj) {
         2 => 0x7_5E08,
-        6 => 0x7_5E7B,
+        // 75E7B: 7653C
+        6 => return look_at(m, h, obj),
         8 => 0x7_5EA2,
         0x12 => 0x7_5F48,
         0x20 => 0x7_5FFF,
         0x21 => 0x7_6460,
-        0x22 => 0x7_606C,
+        // 7606C does nothing
+        0x22 => return Some(()),
         0x2B => 0x7_6088,
         0x2C => 0x7_62B6,
         0x35 => 0x7_63C6,
-        0x38 => 0x7_6503,
+        // 76503: 7653C below screen 4
+        0x38 => {
+            if m.r8(0x19_6276) <= 3 {
+                look_at(m, h, obj)?;
+            }
+            return Some(());
+        }
         _ => return Some(()),
     };
     h.call(m, handler, &[pick, obj]);
     Some(())
 }
 
+/// The opening hours (open, close) per building kind, byte pairs.
+const HOURS: u32 = 0x17_C5B8;
+/// "...closed... %d ... %d" (the hours a closed building keeps).
+const CLOSED_FMT: u32 = 0x17_62F7;
+/// The picked model's record (74024 notes it).
+const PICKED_MODEL: u32 = 0x19_5AE0;
+
+/// 7653C: an object of a block looked at from outside (75E7B, and 76503
+/// below screen 4): a kind-38h object picked on model 1A1h/27h is 1D739.
+/// Otherwise, standing in a block (its parent of kind 26h) with a
+/// building record (7DF35) not of kind 17h, the building is noted on the
+/// town map (287BD), its name (8BD50) said (7CBA1) and, unless of kind 1,
+/// open now (4B28C) or of kind 0Eh on, its hours too (sprintf of 1762F7
+/// with 17C5B8's pair into 1903A4, click.c 4FAh). None where the original
+/// faults or the map's load ends the game.
+pub fn look_at(m: &mut Machine, h: &mut impl BuildingHooks, obj: u32) -> Option<()> {
+    if m.r8(obj) == 0x38
+        && m.r16(m.r32(PICKED_MODEL) + 0xE) as i16 == 0x1A1
+        && m.r16(m.r32(PICKED_MODEL) + 0x10) as i16 == 0x27
+    {
+        h.call(m, 0x1_D739, &[]);
+        return Some(());
+    }
+    if m.r8(m.r32(obj + 0x43)) != 0x26 {
+        return Some(());
+    }
+    let rec = building_record(m, obj);
+    if rec == 0 || m.r8(rec + 0x18) == 0x17 {
+        return Some(());
+    }
+    crate::keep::mark_place(m, &mut ByCall(h), obj, rec)?;
+    let name = crate::names::building_name(m, &mut ByCall(h), rec)?;
+    h.call(m, 0x7_CBA1, &[name]);
+    let kind = m.r8(rec + 0x18) as u32;
+    if kind != 1 && building_open(m, rec)? == 0 && kind < 0xE {
+        mc_site(m, CLICK_C, 0x4FA);
+        let open = m.r8(HOURS + kind * 2) as u32;
+        let close = m.r8(HOURS + kind * 2 + 1) as u32;
+        sprintf_args(m, MSG, CLOSED_FMT, &[open, close])?;
+        h.call(m, 0x7_CBA1, &[MSG]);
+    }
+    Some(())
+}
+
 // The adapters' remaining hooks: everything by address.
 
 impl<H: BuildingHooks> crate::archive::ArchiveHooks for ByCall<'_, H> {
+    fn error(&mut self, m: &mut Machine, msg: u32) {
+        self.0.call(m, 0x5_0069, &[msg]);
+    }
+}
+
+impl<H: BuildingHooks> crate::text::TextHooks for ByCall<'_, H> {
+    fn quest_symbol(&mut self, m: &mut Machine, name: u32, kind: u32, other: u32) -> Option<u32> {
+        Some(self.0.call(m, 0x2_CE9E, &[name, kind, other]))
+    }
+    fn building_npc(&mut self, m: &mut Machine, building: u32) -> u32 {
+        self.0.call(m, 0x3_42E3, &[building])
+    }
     fn error(&mut self, m: &mut Machine, msg: u32) {
         self.0.call(m, 0x5_0069, &[msg]);
     }

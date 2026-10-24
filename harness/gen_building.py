@@ -15,8 +15,10 @@ talk 15674, the quest loader 4BDB7) are stubbed (the item window 922F6/
 the ones whose value is used answer from per-address queues in the line.
 The object library, item making 5E540/45A1D, the faction lookups, the
 memberships, the quest-file pick 4C274, the quest events 4BBD8, opening
-hours 4B28C, the building lock 135E6, treasure 5FA0E and the book files
-(6CD6E, read, close) run for real.
+hours 4B28C, the building lock 135E6, treasure 5FA0E, the book files
+(6CD6E, read, close), the shelf's stock 5EE0C, the town map's note 287BD
+and the look from outside 7653C (75E7B, 76503) run for real. After the
+random cases come aimed blocks, each on its own stream (see the end).
 
 Line: case op seed | overrides (with 'parent:c:size' creations, in order)
 | answers | args | result | calls | digests: the buffers, DGROUP, the arena, the arena top, the seed"""
@@ -39,12 +41,15 @@ SHELF = 0x1960d9
 OPS = ['shop', 'shop', 'house', 'house', 'enter', 'restock', 'putback', 'visited', 'title', 'book',
        'talk', 'talk', 'talk', 'person', 'first', 'screen', 'door', 'door', 'activate']
 # stubbed callees: the registers they take
-STUBS = {0x7d24f: 1, 0x92349: 0, 0x5f75b: 2, 0x60430: 2, 0x6077f: 2, 0x5ee0c: 3, 0x59b7b: 1,
+STUBS = {0x7d24f: 1, 0x92349: 0, 0x5f75b: 2, 0x60430: 2, 0x6077f: 2, 0x59b7b: 1,
          0x12b136: 0, 0x6cb53: 2, 0x4bdb7: 1, 0x59973: 1, 0x31843: 3, 0x2c406: 1, 0x4cb5d: 1,
-         0x15674: 1, 0x6dc35: 1, 0x7cba1: 1, 0x287bd: 2,
+         0x15674: 1, 0x6dc35: 1, 0x7cba1: 1,
          0x873de: 0, 0x3f09f: 2, 0x64589: 2,
-         0x5c6a2: 1, 0x7d7ba: 0, 0x5bcde: 1, 0x75e08: 2, 0x75e7b: 2, 0x75ea2: 2, 0x75f48: 2,
-         0x75fff: 2, 0x76460: 2, 0x7606c: 2, 0x76088: 2, 0x762b6: 2, 0x763c6: 2, 0x76503: 2,
+         0x5c6a2: 1, 0x7d7ba: 0, 0x5bcde: 1, 0x75e08: 2, 0x75ea2: 2, 0x75f48: 2,
+         0x75fff: 2, 0x76460: 2, 0x76088: 2, 0x762b6: 2, 0x763c6: 2,
+         # 5EE0C (the shelf's stock), 287BD (the town map's note) and the look
+         # 7653C (75E7B, 76503) run for real: 7653C's 1D739, 8BD50's 2CE9E
+         0x1d739: 0, 0x2ce9e: 3,
          0x3ec2a: 2, 0x69938: 3, 0x70370: 2, 0x614fb: 1, 0x4d195: 1,
          # a dungeon's door loads it for real (86794, src/arrive.rs) with its
          # automap (28C72), a house's front door runs (87281, src/keep.rs):
@@ -144,6 +149,8 @@ def case(n, r, aim=None):
             op = 'door' if aim != 'pool' else pick('shop', 'house')
             if aim == 'misc':
                 op = ('door', 'door', 'shop', 'door')[n % 4]  # by the case number: no draw
+            if aim == 'look':
+                op = 'activate'
         # the shelf, blank, maybe with old contents (pool objects)
         o.z(SHELF, 0x47)
         for _ in range(pick(0, 0, 1, 3)):
@@ -457,6 +464,29 @@ def case(n, r, aim=None):
             o.w(0x195b40, 4, 0)
             if pick(0, 1, 1):
                 exhaust(o)
+        if aim == 'look':
+            # a block's object looked at from outside (75E7B/76503 -> 7653C):
+            # its parent a block (kind 26h) under a building with a record
+            # (7DF35), the record's kind (17h passed over; 1 and 0Eh on not
+            # told their hours) and, for kind 38h, the screen and the model
+            i = r.randrange(6)
+            blk = DOOR + 0x90
+            o.w(DOOR, 1, pick(6, 6, 0x38))
+            o.w(DOOR + 0x43, 4, pick(blk, blk, blk, BLD))
+            o.w(blk, 1, 0x26)
+            o.w(blk + 0x43, 4, BLD)
+            o.w(BLD, 1, 0x2B)
+            o.w(BLD + 0x15, 2, pick(1, 1, 1, 0))
+            o.w(BLD + 0x1B, 2, pick(i, i, i, 0xFFFF))
+            o.w(0x195bdc, 4, WB)
+            o.w(WB + 0x2B, 4, RECS)
+            o.w(RECS + 0x1A * i, 2, pick(0x10, 0x1234, 0x7FFF))
+            o.w(RECS + 0x1A * i + 0x18, 1, pick(0, 1, 2, 5, 9, 0xD, 0xE, 0xF, 0x17))
+            o.w(0x196276, 1, pick(0, 3, 4, 5))
+            o.w(PICK + 0xE, 2, pick(0x1A1, 0x1A1, 0x1A2, 0))
+            o.w(PICK + 0x10, 2, pick(0x27, 0x27, 0x28))
+            o.w(0x195b40, 4, 0)
+            o.w(0x120290, 4, 0x81)
         if aim == 'frontdoor':
             # a house's front door (87281) on foot, outdoors, its record of a
             # kind under 11h (86F50 asks 4B28C whether it is open): the
@@ -565,3 +595,9 @@ for n in range(count + 120, count + 160):
 rd = random.Random((int(sys.argv[3]) if len(sys.argv) > 3 else 1) * 1000 + 4)
 for n in range(count + 160, count + 280):
     case(n, rd, aim='misc')
+
+# aim 5 (its own stream, after aim 4): looking at a block's object from
+# outside (7653C: the town map's note, the name, the hours) - see case()
+re_ = random.Random((int(sys.argv[3]) if len(sys.argv) > 3 else 1) * 1000 + 5)
+for n in range(count + 280, count + 400):
+    case(n, re_, aim='look')

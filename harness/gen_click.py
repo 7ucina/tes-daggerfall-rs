@@ -85,9 +85,9 @@ def plain(addr, n):
 
 
 # talking (751DB, 756C6), entering (74C81, 74ECA) and the item window
-# (922F6, invwin.rs) run for real; what they reach beyond the stubs above
-# (92349 the window's drawing)
-for addr, n in [(0x7d24f, 1), (0x5f75b, 2), (0x60430, 2), (0x6077f, 2), (0x5ee0c, 3), (0x12b136, 0), (0x92349, 0),
+# (922F6, invwin.rs) and the shelf's stock (5EE0C, itemgen.rs) run for
+# real; what they reach beyond the stubs above (92349 the window's drawing)
+for addr, n in [(0x7d24f, 1), (0x5f75b, 2), (0x60430, 2), (0x6077f, 2), (0x12b136, 0), (0x92349, 0),
                 (0x6cb53, 2), (0x4bdb7, 1), (0x31843, 3), (0x2c406, 1), (0x4cb5d, 1), (0x15674, 1),
                 (0x6dc35, 1), (0x1ee84, 1)]:
     e.stub(addr, plain(addr, n))
