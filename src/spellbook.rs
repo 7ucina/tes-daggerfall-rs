@@ -821,6 +821,10 @@ fn effect_icons_(m: &mut Machine, h: &mut impl IconHooks) -> Option<()> {
         m.w32(ICONS, m.r32(ICONS).wrapping_add(1));
         o = m.r32(o.wrapping_add(0x37));
     }
+    // a link past the memory: the original stopped at that read
+    if m.faulted() {
+        return None;
+    }
     if m.r32(ICONS) == 0 {
         for i in 0..8 {
             let at = m.r32(PLAYER).wrapping_add(2 * i);

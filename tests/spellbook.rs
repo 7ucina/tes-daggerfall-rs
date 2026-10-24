@@ -212,9 +212,45 @@ const VIEW: u32 = 0x3A_8100;
 /// gen_spellbook.extra: the runspell block's own set-up.
 fn extra(m: &mut Machine, x: &str) {
     let (head, list) = x.split_once(" / ").unwrap();
-    let f = nums(&head[2..]);
+    let (tag, rest) = head.split_once(' ').unwrap();
+    let f = nums(rest);
     let player = m.r32(0x19_5AA0);
-    if head.starts_with('R') {
+    if tag == "R2" {
+        extra(m, &format!("R {:x} {:x} {:x} {:x} {:x} / {list}", f[0], f[1], f[2], f[3], f[4]));
+        m.w32(FREE_POINTS, f[6]);
+        if f[5] == 1 {
+            m.w32(FOUND, m.r32(LISTED));
+        } else if f[5] == 2 && f[4] != 0 {
+            let first = m.r32(m.r32(player + 0x3F) + 0x3F);
+            m.w32(FOUND, if first != 0 { first } else { m.r32(LISTED) });
+        }
+        return;
+    }
+    if tag == "I2" {
+        extra(m, &format!("I {:x} {:x} {:x} {:x} / {list}", f[0], f[1], f[2], f[3]));
+        m.w32(ICONS, f[4]);
+        for i in 0..f[5] {
+            let o = create_child(m, player, 0, 0x59).unwrap();
+            m.w8(o, 9);
+            let own = [true, false, i % 2 == 0, true][f[6] as usize];
+            m.w32(o + 0x2F, if own { player } else { player + 0x47 });
+            m.w8(o + 0x47, 0x10);
+            m.w8(o + 0x49, 0xFF);
+            m.w8(o + 0x47 + 0x48, i as u8);
+            for k in 0..3 {
+                m.w16(o + 0x47 + 2 * k + 0x4A, if f[6] == 3 { 1 } else { 5 });
+            }
+        }
+        if f[7] != 0 {
+            let mut o = m.r32(player + 0x3F);
+            while m.r32(o + 0x37) != 0 {
+                o = m.r32(o + 0x37);
+            }
+            m.w32(o + 0x37, 0xFFFF_FF00);
+        }
+        return;
+    }
+    if tag == "R" {
         m.w32(HELD_AIMED, f[0]);
         m.w32(HELD_TOUCH, f[1]);
         m.w16(LAST_SPELL, f[2] as u16);
@@ -291,7 +327,8 @@ fn matches_original() {
         let effects = |m: &Machine| {
             let mut n = 0;
             let mut o = m.r32(m.r32(0x19_5AA0) + 0x3F);
-            while o != 0 {
+            // (aim block 2's broken link points past the memory)
+            while o != 0 && (o as usize) < m.mem.len() - 0x100 {
                 n += 1;
                 o = m.r32(o + 0x37);
             }
@@ -351,7 +388,7 @@ fn matches_original() {
         }
         cases += 1;
     }
-    assert_eq!(cases, 2100);
+    assert_eq!(cases, 2440);
     assert!(cast > 75 && held > 75 && refused > 35, "{cast} cast, {held} held, {refused} refused");
     assert!(
         recast_cast > 30 && drawn > 150 && ended > 10 && clamped > 10,
