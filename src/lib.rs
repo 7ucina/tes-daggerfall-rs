@@ -75,6 +75,7 @@ pub mod talk;
 pub mod tavern;
 pub mod text;
 pub mod time;
+pub mod townblock;
 pub mod trade;
 pub mod travel;
 pub mod world;
