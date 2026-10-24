@@ -18,11 +18,17 @@ unmutated run (+60 s) is a hang and counts as caught; its whole process
 group is killed. Prints one line per mutant (caught/MISSED/??/BUILD) and
 a summary; exit status 1 unless every mutant was applied, built and
 caught."""
-import os
-import signal
-import subprocess
 import sys
-import time
+
+# tools/ holds dis.py, which would shadow the standard library's dis
+# (traceback and inspect import it): drop the script's own directory
+# from the import path before anything else is imported
+del sys.path[0]
+
+import os  # noqa: E402
+import signal  # noqa: E402
+import subprocess  # noqa: E402
+import time  # noqa: E402
 
 args = sys.argv[1:]
 path, tests = args[0], args[1].split(',')
