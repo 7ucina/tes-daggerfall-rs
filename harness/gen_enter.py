@@ -18,15 +18,27 @@ run them in order):
   T R C          POLITIC and CLIMATE tables of region R, climate C
 The hooks' answers (C2D81, 41347, 342E3, 14B45B) come with the op.
 
-Unported callees are stubbed and logged: C2FF5, 69D36, 86794, C2D81,
-86B0B, 4A6B5 (a TEXT.RSC record), C3FCB, C3A60 (XnGine: a terrain
-quarter redone), 7CBA1, 3F09F, 69938, 70370, 41347, 40C87, 342E3, 138E4,
-9A6D0, 76CF7, the item makers 60430/6077F/5F75B, XnGine 14B45B, 1DF7F
-(loading a region's tables) and the fatal box ("X"). The area's kept
-state 7FA4B, a house's front door 87281, the sky 88A68 and the dungeon's
-automap load 28C72 run for real (src/keep.rs), and so do the terrain
-quarters 88732 with 88281 (on two filled 100h x 100h maps). Region and climate come from synthetic POLITIC and
-CLIMATE tables (one run a row).
+Unported callees are stubbed and logged: C2FF5, 69D36, C2D81, 4A6B5 (a
+TEXT.RSC record), C3FCB, C3A60 (XnGine: a terrain quarter redone),
+7CBA1, 3F09F, 69938, 70370, 41347, 40C87, 342E3, 138E4, 9A6D0, 76CF7,
+the item makers 60430/6077F/5F75B, XnGine 14B45B, 1DF7F (loading a
+region's tables), the fatal box ("X"), and the callees of 86B0B/86794
+that gen_arrive stubs (1EC32, 35D6D, 287BD, 410D7, CE6E2, CD33A, 135E39,
+4083A, C7FD9, 25BDD). The area's kept state 7FA4B, a house's front door
+87281, the sky 88A68 and the dungeon's automap load 28C72 run for real
+(src/keep.rs), and so do the terrain quarters 88732 with 88281 (on two
+filled 100h x 100h maps), a town entered 86B0B and a dungeon loaded
+86794 (src/arrive.rs). In the synthetic cases region and climate come
+from synthetic POLITIC and CLIMATE tables (one run a row), and the
+answers 86B0B's and 86794's callees give are FIXED.
+
+After the synthetic cases, region-backed ones (their own stream; a
+'region R' line starts each session, harness/regionworld.py with
+POLITIC/CLIMATE loaded): 866B4 with the player in or near a real
+location and C2D81 naming it, and 876AD into a real town, building or
+dungeon - so 86B0B and 86794 run on real locations. Their lines carry
+all eight answers (C2D81, 41347, 342E3, 14B45B, 9A6D0, 4083A, C7FD9,
+25BDD's base).
 
 Line: case K | steps | op args | calls | result | digests"""
 import os
@@ -38,6 +50,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import emu  # noqa: E402
 from fill import fill, fnv  # noqa: E402
 from poolworld import PoolWorld  # noqa: E402
+from regionworld import RegionWorld  # noqa: E402
 
 SCRATCH = 0x3C0000          # synthetic tables and records (0x18000 bytes)
 POLITIC, CLIMATE = 0x3C0000, 0x3C1000
@@ -62,20 +75,42 @@ def ret_of(a):
     return lambda: rets.get(a, 0)
 
 
-for a, tag, regs in ((0xc2ff5, 'CAM', ()), (0x69d36, 'SND', ()), (0x86794, 'DUN', ('eax',)),
-                     (0x86b0b, 'BLK', ('eax',)), (0x76cf7, 'CF7', ()),
-                     (0x4a6b5, 'TXT', ('eax', 'edx', 'ebx')), (0xc3fcb, 'C3F', ()), (0xc3a60, 'C3A', ('eax',)),
-                     (0x60430, 'MAG', ('eax', 'edx')), (0x6077f, 'ART', ('eax', 'edx')),
-                     (0x5f75b, 'BOOK', ('eax', 'edx')),
-                     (0x7cba1, 'MSG', ('eax',)), (0x3f09f, 'BOX', ('eax', 'edx')),
-                     (0x69938, 'S', ('eax', 'edx', 'ebx')), (0x70370, 'REP', ('eax', 'edx')),
-                     (0x40c87, 'G', ('eax',)), (0x138e4, 'J', ('eax',)), (0x9a6d0, 'FL', ('eax', 'edx')),
-                     (0x1df7f, 'R', ('eax',))):
-    e.record(a, tag, calls, regs=regs)
-for a, tag, regs in ((0xc2d81, 'ID', ('eax', 'edx')), (0x41347, 'SEEN', ()), (0x342e3, 'Q', ('eax',)),
-                     (0x14b45b, 'Y', ('eax', 'edx'))):
-    e.record(a, tag, calls, regs=regs, ret=ret_of(a))
-e.fatal_box('X', calls, regs=())
+lt_calls = [0]
+
+
+def light_level():
+    """XnGine 25BDD's answer (as gen_arrive's): the base plus 7 per call
+    and 1 per 100h calls."""
+    v = (rets.get(0x25bdd, 0) + 7 * lt_calls[0] + (lt_calls[0] >> 8)) & 0xFF
+    lt_calls[0] += 1
+    return v
+
+
+def stubs(e):
+    for a, tag, regs in ((0xc2ff5, 'CAM', ()), (0x69d36, 'SND', ()), (0x76cf7, 'CF7', ()),
+                         (0x4a6b5, 'TXT', ('eax', 'edx', 'ebx')), (0xc3fcb, 'C3F', ()), (0xc3a60, 'C3A', ('eax',)),
+                         (0x60430, 'MAG', ('eax', 'edx')), (0x6077f, 'ART', ('eax', 'edx')),
+                         (0x5f75b, 'BOOK', ('eax', 'edx')),
+                         (0x7cba1, 'MSG', ('eax',)), (0x3f09f, 'BOX', ('eax', 'edx')),
+                         (0x69938, 'S', ('eax', 'edx', 'ebx')), (0x70370, 'REP', ('eax', 'edx')),
+                         (0x40c87, 'G', ('eax',)), (0x138e4, 'J', ('eax',)),
+                         (0x1df7f, 'R', ('eax',)),
+                         # 86B0B's and 86794's (src/arrive.rs)
+                         (0x1ec32, 'BLK', ()), (0x35d6d, 'DB', ('eax',)), (0x287bd, 'MAP', ('eax', 'edx')),
+                         (0x410d7, 'DR', ('eax',)), (0xce6e2, 'PO', ('eax', 'edx', 'ebx', 'ecx')),
+                         (0xcd33a, 'PAL', ('eax', 'edx', 'ebx')), (0x135e39, 'TW', ())):
+        e.record(a, tag, calls, regs=regs)
+    for a, tag, regs in ((0xc2d81, 'ID', ('eax', 'edx')), (0x41347, 'SEEN', ()), (0x342e3, 'Q', ('eax',)),
+                         (0x14b45b, 'Y', ('eax', 'edx')), (0x9a6d0, 'FL', ('eax', 'edx')),
+                         (0x4083a, 'FS', ('eax', 'edx', 'ebx')), (0xc7fd9, 'DI', ('eax', 'edx', 'ebx', 'ecx'))):
+        e.record(a, tag, calls, regs=regs, ret=ret_of(a))
+    e.record(0x25bdd, 'LT', calls, regs=('eax',), ret=light_level)
+    e.fatal_box('X', calls, regs=())
+
+
+# the answers the synthetic cases give 86B0B's and 86794's callees
+FIXED = {0x9a6d0: 1, 0x4083a: 1, 0xc7fd9: 0x1234, 0x25bdd: 0}
+stubs(e)
 
 
 def tables(reg, clim):
@@ -108,6 +143,14 @@ def build(steps):
             e.w8(a[0], a[1])
         elif k == 'o':
             e.w32(a[0], objs[a[1]] + a[2])
+        elif k == 'x':
+            e.w32(objs[a[0]] + a[1], a[2])
+        elif k == 'y':
+            e.w16(objs[a[0]] + a[1], a[2])
+        elif k == 'z':
+            e.w8(objs[a[0]] + a[1], a[2])
+        elif k == 'q':
+            e.write(objs[a[0]] + a[1], bytes(fill(a[2], a[3])))
         elif k == 'v':
             e.write(a[0], bytes([a[2]]) * a[1])
         elif k == 'f':
@@ -258,8 +301,13 @@ for k in range(count):
     pw.restore()
     e.write(0, bytes(0x100))
     e.write(TERRAIN[0], bytes(0x40000))
+    # (a runaway recursion in the previous case can write its stack over
+    # the synthetic tables)
+    e.write(SCRATCH, bytes(0x18000))
     calls.clear()
     rets.clear()
+    rets.update(FIXED)
+    lt_calls[0] = 0
     steps = []
     wid, ids, area_objs, ent = setup(steps)
     here = r.choice([0xFFFF, r.randrange(12), 3])
@@ -359,3 +407,158 @@ for k in range(count):
         res = 'hang'
     print('%s %s | %s | %s | %s' % (head, rets_s, ' ; '.join(calls) or '-', res,
                                     digests() if res not in ('fault', 'hang') else '-'))
+
+
+# ---------------------------------------------------------------------
+# Region-backed cases (after the synthetic ones, from their own stream):
+# 866B4 and 876AD on a real region (harness/regionworld.py), so 86B0B (a
+# town entered) and 86794 (a dungeon loaded) run for real from them. A
+# 'region R' line starts each region's session.
+R_TERRAIN = (0x680000, 0x6a0000)
+R_HAZE = 0x620000            # [195CF4] (HAZE.000)
+R_BLOCK = 0x630000           # [195BDC]
+R_WORK = 0x600000            # the session's [195C44]
+R_ANSWERED = (0xc2d81, 0x41347, 0x342e3, 0x14b45b, 0x9a6d0, 0x4083a, 0xc7fd9, 0x25bdd)
+
+
+def r_setup(rr, rw, op, loc_rec):
+    steps = []
+
+    def st(*xs):
+        steps.append([xs[0]] + ['%x' % (x & 0xFFFFFFFF) for x in xs[1:]])
+
+    st('p', 0x300)
+    st('c', 0, 0x60, 1, 0x30001)
+    st('o', 0x195aa4, 2, 0)
+    n = 3
+    wcls = rr.choice([5, 7, 0x2a, 0xc35f, 0xc36b])
+    blocks = []
+    for i in range(rr.randrange(12)):
+        kind = rr.choice([8, 8, 0x20, 0x2b, 0x2b, 0x2f, 0x26, 2])
+        st('c', rr.choice([0, 0] + blocks), rr.choice([0x60, 0x80]), kind,
+           rr.choice([wcls << 16 | rr.getrandbits(16), rr.getrandbits(32)]))
+        if kind == 8:
+            st('y', n, 0x47, rr.choice([0, rr.randrange(1, 0x400)]))
+        if kind == 0x2b:
+            st('y', n, 0x15, rr.choice([1, 1, 0]))
+            st('y', n, 0x1b, rr.choice([rr.randrange(4), rr.randrange(0x30), 0xffff]))
+        if kind == 0x2f:
+            st('y', n, 0x19, rr.randrange(0x10000))
+            blocks.append(n)
+        n += 1
+    st('w', e.u32(0x195ac4) + 0x1f, wcls << 16 | rr.getrandbits(16))
+    st('h', e.u32(0x195ac4) + 0x1b, rr.choice([0xffff, 0xffff, rr.randrange(8)]))
+    st('b', 0x19627b, rr.choice([0, rr.randrange(0xdf, 0xea)]))
+    for t in range(6):
+        st('b', 0x195e2a + t, rr.choice([0, 1, 2, 3, 4, 5, 0x82]))
+    st('w', 0x195bdc, R_BLOCK)
+    st('f', R_BLOCK, rr.getrandbits(32), 0x30)
+    st('b', 0x1789fa, rr.choice([0, 1, 1, 2, 3] if op == 'repos' else [0, 1, 2, 3, 3]))
+    st('b', 0x196289, rr.choice([0, 0, 0, 1]))
+    st('w', 0x187f2c, rr.choice([0, 0, 1]))
+    st('w', 0x187f28, rr.choice([0, rr.getrandbits(32)]))
+    st('w', 0x195b14, 0)
+    st('w', 0x199808, rr.choice([1, 0]))
+    st('w', 0x1996f4, 0)
+    st('w', 0x195bf4, rr.getrandbits(28))
+    st('w', 0x195cf4, R_HAZE)
+    st('w', 0x196da4, 0)
+    st('w', 0x196da0, 0)
+    st('w', 0x1959a8, 0)
+    st('w', 0x195af4, 0)
+    st('q', 1, 0x47, rr.getrandbits(32), 0x2b0)
+    st('z', 1, 0x47 + 0x43, rr.choice([0, 3, 8, 20]))
+    st('w', 0x1a94c4, rr.choice([0xFFFFFFFF, 0, e.u32(loc_rec) & 0xFFFFF if loc_rec else 0]))
+    st('w', 0x196a80, rr.choice([0, loc_rec]) if loc_rec else 0)
+    # XnGine's quarters: the ones set up, the ones wanted (some the
+    # location's), the terrain maps
+    lid = e.u32(loc_rec) & 0xFFFFF if loc_rec else 0x12345
+    for i in range(4):
+        q = rr.choice([lid, 0, 0x12345])
+        st('w', 0xc2893 + 4 * i, q)
+        st('w', 0x1a94a0 + 4 * i, rr.choice([q, q, 0]))
+        st('w', 0x1a94b0 + 4 * i, 0)
+    for i, at in enumerate(R_TERRAIN):
+        st('w', 0xc28bc + 4 * i, at)
+        st('f', at, rr.getrandbits(32), 0x11000)
+    return steps
+
+
+def r_digests(rw):
+    return '%s %08x %08x %08x %x' % (rw.digests(), fnv(e.read(R_WORK, 0x40000)), fnv(e.read(0, 0x100)),
+                                     fnv(e.read(R_TERRAIN[0], 0x40000)), e.u8(0x136911))
+
+
+k = count
+rr = random.Random((int(sys.argv[3]) if len(sys.argv) > 3 else 1) * 1000 + 1)
+rcount = int(sys.argv[5]) if len(sys.argv) > 5 else 300
+R_REGIONS = [17, 23, 5]
+for region in R_REGIONS:
+    pw.e.close()
+    pw = RegionWorld(sys.argv[1], sys.argv[2], region, tables=True)
+    e = pw.e
+    stubs(e)
+    print('region %x | -' % region)
+    locs = e.u32(0x196a9c)
+    for _ in range(rcount // len(R_REGIONS)):
+        op = rr.choice(['repos', 'repos', 'relocate', 'relocate', 'relocate'])
+        pw.restore()
+        e.write(0, bytes(0x100))
+        e.write(R_WORK, bytes(0x40000))
+        e.write(R_TERRAIN[0], bytes(0x40000))
+        calls.clear()
+        rets.clear()
+        lt_calls[0] = 0
+        li = rr.randrange(pw.locations) if pw.locations else 0
+        loc_rec = locs + 0x11 * li if pw.locations else 0
+        steps = r_setup(rr, pw, op, loc_rec)
+        objs = build(steps)
+        args = []
+        x0, w = e.u32(loc_rec + 4) & 0x1FFFFFF, e.u32(loc_rec + 8)
+        z0 = w & 0xFFFFFF
+        wide, high = ((w << 4) & 0xFFFFFFFF) >> 28, w >> 28
+        if rr.random() < 0.8:
+            pos = (x0 + rr.randrange(max(wide << 12, 1)), z0 + rr.randrange(max(high << 12, 1)))
+        else:
+            pos = (rr.getrandbits(25), rr.getrandbits(24))
+        rets[0xc2d81] = rr.choice([e.u32(loc_rec) & 0xFFFFF] * 4 + [0x12345])
+        rets[0x41347] = rr.choice([0, 1])
+        rets[0x342e3] = rr.choice([0, 1])
+        rets[0x14b45b] = rr.getrandbits(16)
+        rets[0x9a6d0] = rr.choice([0] + [1] * 6)
+        rets[0x4083a] = rr.choice([0, 1, 1])
+        rets[0xc7fd9] = rr.randrange(60000)
+        rets[0x25bdd] = rr.randrange(256)
+        if op == 'relocate':
+            out = rr.choice([1, 1, 3, 3, 3, 2])
+            reg = rr.choice([region] * 6 + [rr.choice(R_REGIONS)])
+            if out == 3:
+                loc = rr.choice([rr.randrange(pw.dungeons) if pw.dungeons else 0, 0])
+            else:
+                loc = li
+            args = [reg, out, loc, rr.randrange(8)]
+        extra = []
+        pe = e.u32(0x195aa4)
+        extra.append(['w', '%x' % (pe + 7), '%x' % (pos[0] & 0xFFFFFFFF)])
+        extra.append(['w', '%x' % (pe + 0xf), '%x' % (pos[1] & 0xFFFFFFFF)])
+        build(extra)
+        steps += extra
+        head = 'case %x | %s | %s %s' % (k, ' '.join(':'.join(s) for s in steps), op,
+                                         ' '.join('%x' % (a & 0xFFFFFFFF) for a in args))
+        rets_s = ' '.join('%x' % (rets[a] & 0xFFFFFFFF) for a in R_ANSWERED)
+        fn = {'repos': 0x866b4, 'relocate': 0x876ad}[op]
+        regs = dict(zip(('eax', 'edx', 'ebx', 'ecx'), [a & 0xFFFFFFFF for a in args]))
+        try:
+            e.call(fn, **regs)
+            res = '-'
+        except emu.Fault as x:
+            res = 'fault'
+            if os.environ.get('WHY'):
+                sys.stderr.write('%s %s\n' % (op, x))
+        except emu.GameExit:
+            res = 'exit'
+        except emu.Hang:
+            res = 'hang'
+        print('%s %s | %s | %s | %s' % (head, rets_s, ' ; '.join(calls) or '-', res,
+                                        r_digests(pw) if res not in ('fault', 'hang') else '-'))
+        k += 1

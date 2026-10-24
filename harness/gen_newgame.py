@@ -14,13 +14,18 @@ run them in order), gen_enter's steps plus:
                  with N bytes of fill(SEED)
 
 Unported callees are stubbed and logged: gen_enter's (C2FF5, 69D36,
-86794, 88732, C2D81, 86B0B, 7CBA1, 3F09F, 69938, 70370, 41347, 40C87,
+88732's C3FCB/C3A60, C2D81, 7CBA1, 3F09F, 69938, 70370, 41347, 40C87,
 342E3, 138E4, 9A6D0, 76CF7, the item makers 60430/6077F/5F75B, 14B45B,
-1DF7F; the kept state 7FA4B, the front door 87281, the sky 88A68 and the
-dungeon's automap load 28C72 run for real, src/keep.rs), the
-character screen 4F3F6 (INFO), the weapon pictures 728D2 (WP), and the
-world-flag test 9A663 (FT, its answer given). The fatal error box 50069
-ends a case (exit).
+1DF7F, and the arrival pair's 1EC32, 35D6D, 287BD, 410D7, CE6E2, CD33A,
+135E39, 4083A, C7FD9, 25BDD with FIXED answers), the character screen
+4F3F6 (INFO), the weapon pictures 728D2 (WP), and the world-flag test
+9A663 (FT, its answer given). The kept state 7FA4B, the front door
+87281, the sky 88A68, the dungeon's automap load 28C72 (src/keep.rs), a
+town entered 86B0B and a dungeon loaded 86794 (src/arrive.rs) run for
+real. On these synthetic worlds MAPS.BSA is not open, so a dungeon start
+ends in 86794's error box (exit) as the original does there; enter's
+region-backed 876AD cases run the dungeon load on real dungeons. The
+fatal error box 50069 ends a case (exit).
 
 Line: case K | steps | op rets | calls | result | digests"""
 import os
@@ -58,30 +63,43 @@ def ret_of(a):
     return lambda: rets.get(a, 0)
 
 
-for a, tag, regs in ((0xc2ff5, 'CAM', ()), (0x69d36, 'SND', ()),
-                     (0x86b0b, 'BLK', ('eax',)), (0x76cf7, 'CF7', ()),
-                     (0x4a6b5, 'TXT', ('eax', 'edx', 'ebx')), (0xc3fcb, 'C3F', ()), (0xc3a60, 'C3A', ('eax',)),
-                     (0x60430, 'MAG', ('eax', 'edx')), (0x6077f, 'ART', ('eax', 'edx')),
-                     (0x5f75b, 'BOOK', ('eax', 'edx')),
-                     (0x7cba1, 'MSG', ('eax',)), (0x3f09f, 'BOX', ('eax', 'edx')),
-                     (0x69938, 'S', ('eax', 'edx', 'ebx')), (0x70370, 'REP', ('eax', 'edx')),
-                     (0x40c87, 'G', ('eax',)), (0x138e4, 'J', ('eax',)), (0x9a6d0, 'FL', ('eax', 'edx')),
-                     (0x1df7f, 'R', ('eax',)), (0x4f3f6, 'INFO', ()), (0x728d2, 'WP', ())):
-    e.record(a, tag, calls, regs=regs)
-for a, tag, regs in ((0xc2d81, 'ID', ('eax', 'edx')), (0x41347, 'SEEN', ()), (0x342e3, 'Q', ('eax',)),
-                     (0x14b45b, 'Y', ('eax', 'edx')), (0x9a663, 'FT', ('eax', 'edx'))):
-    e.record(a, tag, calls, regs=regs, ret=ret_of(a))
-e.fatal_box('E', calls)
+lt_calls = [0]
 
 
-def dungeon(m):
-    """86794 (the dungeon load) logged; it leaves [1789FA] 3 (in a
-    dungeon), which 28C72 and the rest of the new game test."""
-    calls.append('DUN %x' % m.reg('eax'))
-    m.w8(0x1789fa, 3)
+def light_level():
+    """XnGine 25BDD's answer (as gen_arrive's): the base plus 7 per call
+    and 1 per 100h calls."""
+    v = (rets.get(0x25bdd, 0) + 7 * lt_calls[0] + (lt_calls[0] >> 8)) & 0xFF
+    lt_calls[0] += 1
+    return v
 
 
-e.stub(0x86794, dungeon)
+def stubs(e):
+    for a, tag, regs in ((0xc2ff5, 'CAM', ()), (0x69d36, 'SND', ()), (0x76cf7, 'CF7', ()),
+                         (0x4a6b5, 'TXT', ('eax', 'edx', 'ebx')), (0xc3fcb, 'C3F', ()), (0xc3a60, 'C3A', ('eax',)),
+                         (0x60430, 'MAG', ('eax', 'edx')), (0x6077f, 'ART', ('eax', 'edx')),
+                         (0x5f75b, 'BOOK', ('eax', 'edx')),
+                         (0x7cba1, 'MSG', ('eax',)), (0x3f09f, 'BOX', ('eax', 'edx')),
+                         (0x69938, 'S', ('eax', 'edx', 'ebx')), (0x70370, 'REP', ('eax', 'edx')),
+                         (0x40c87, 'G', ('eax',)), (0x138e4, 'J', ('eax',)),
+                         (0x1df7f, 'R', ('eax',)), (0x4f3f6, 'INFO', ()), (0x728d2, 'WP', ()),
+                         # 86B0B's and 86794's (src/arrive.rs)
+                         (0x1ec32, 'BLK', ()), (0x35d6d, 'DB', ('eax',)), (0x287bd, 'MAP', ('eax', 'edx')),
+                         (0x410d7, 'DR', ('eax',)), (0xce6e2, 'PO', ('eax', 'edx', 'ebx', 'ecx')),
+                         (0xcd33a, 'PAL', ('eax', 'edx', 'ebx')), (0x135e39, 'TW', ())):
+        e.record(a, tag, calls, regs=regs)
+    for a, tag, regs in ((0xc2d81, 'ID', ('eax', 'edx')), (0x41347, 'SEEN', ()), (0x342e3, 'Q', ('eax',)),
+                         (0x14b45b, 'Y', ('eax', 'edx')), (0x9a663, 'FT', ('eax', 'edx')),
+                         (0x9a6d0, 'FL', ('eax', 'edx')), (0x4083a, 'FS', ('eax', 'edx', 'ebx')),
+                         (0xc7fd9, 'DI', ('eax', 'edx', 'ebx', 'ecx'))):
+        e.record(a, tag, calls, regs=regs, ret=ret_of(a))
+    e.record(0x25bdd, 'LT', calls, regs=('eax',), ret=light_level)
+    e.fatal_box('E', calls)
+
+
+# the answers the synthetic cases give 86B0B's and 86794's callees
+FIXED = {0x9a6d0: 1, 0x4083a: 1, 0xc7fd9: 0x1234, 0x25bdd: 0}
+stubs(e)
 
 
 def tables(reg, clim):
@@ -246,6 +264,8 @@ for k in range(count):
     e.write(SCRATCH, bytes(0x18000))
     calls.clear()
     rets.clear()
+    rets.update(FIXED)
+    lt_calls[0] = 0
     steps = Steps()
     objs = [pw.world()]
     # (a reset loads FACTION.TXT afresh, half a second: one case in 25)

@@ -200,7 +200,7 @@ pub fn start_position(m: &mut Machine, h: &mut impl NewGameHooks) -> Option<()> 
     if dungeon {
         let world = m.r32(WORLD);
         h.call(m, 0x9_A6D0, &[world, 8]);
-        h.call(m, 0x8_6794, &[0xFFFF_FFFF]);
+        crate::arrive::load_dungeon(m, h, 0xFFFF_FFFF)?;
         crate::keep::load_automap(m)?;
         let world = m.r32(WORLD);
         if h.call(m, 0x9_A663, &[world, 6]) != 0 {

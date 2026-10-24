@@ -45,18 +45,14 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-import dos  # noqa: E402
 import emu  # noqa: E402
 import factree  # noqa: E402
+from regionworld import RegionWorld  # noqa: E402
 from fill import fill, fnv  # noqa: E402
 
-NAME, FILES_AREA, DIRS_AREA = 0x3F0000, 0x360000, 0x368000
 SCRATCH = 0x600000          # the case's buffers (0x80000 bytes)
-WORK = 0x600000             # [195C44]
-NAMEBUF = 0x610000          # [147954]
 HAZE = 0x620000             # [195CF4] (HAZE.000: 4000h bytes)
 BLOCK = 0x630000            # [195BDC] (the location's block copy)
-SPARE = 0x3A0000            # an area read once per session
 MAPLOGIC_C = 0x176c94
 DGROUP = (0x170000, 0x1B4000 - 0x170000)
 
@@ -83,34 +79,9 @@ rets = {}
 
 def session(region):
     """The booted session with region `region` loaded, and its snapshot."""
-    e, d, _, _ = dos.boot(exe, game, ['Z.CFG'])
-    e.write(0x1917E4, b'c:\\dagger\\arena2\\\0')
-    e.write(0x191834, b'd:\\dagger\\arena2\\\0')
-    e.w32(0x1A49FC, DIRS_AREA)
-    e.w32(0x1A49F8, DIRS_AREA)
-    e.w32(0x1A49F4, FILES_AREA)
-    e.w32(0x1A4A00, FILES_AREA)
-    e.w32(0x1A4A08, 0)
-    for fn, s in ((0x6D491, 'MAPS.BSA'), (0x6D491, 'BLOCKS.BSA'), (0x6D491, 'HAZE.000'), (0x6D430, 'dummy')):
-        e.write(NAME, s.encode() + b'\0')
-        e.call(fn, eax=NAME)
-    e.write(0x1a5b88, b'MAPSAVE.SAV\0')
-    e.w32(0x195c44, WORK)
-    e.w32(0x147954, NAMEBUF)
-    e.write(NAME, b'MAPS.BSA\0')
-    e.w32(0x196aac, e.call(0x12e04, eax=NAME, edx=0, ebx=0))
-    e.call(0x8d8cc)
-    log = []
-    e.record(0x1dc12, 'S', log, regs=('eax',))
-    e.record(0xc2d81, 'C', log, regs=('eax', 'edx'), ret=lambda: 0)
-    e.w8(0x196268, region)
-    e.call(0x1dd39, eax=region)
-    # the region's dungeon ids (MAPDITEM's list, left in the work buffer
-    # by a read into a spare area)
-    e.call(0x1e0c6, eax=SPARE, edx=0)
-    ids = [e.u32(WORK + 8 * i + 4) for i in range(min(e.u32(0x196a84), 0x200))]
-    stubs(e)
-    return e, d, dos.Snapshot(e, d), ids
+    rw = RegionWorld(exe, game, region)
+    stubs(rw.e)
+    return rw.e, rw.d, rw.snap, rw.dungeon_ids
 
 
 def ret_of(a):

@@ -386,15 +386,38 @@ pub fn detach(m: &mut Machine, p: u32) -> u32 {
     parent
 }
 
+/// How deep the tree walks below recurse before they count as the
+/// original's stack running out. A tree whose child links form a cycle
+/// makes 8E3F7 and its kin recurse until the stack overwrites code (the
+/// original faults); real trees are a few levels deep. Past this depth
+/// the walk stops as a fault (an access past MEM_TOP: None inside a
+/// guard) and visits nothing more.
+pub const WALK_DEPTH: u32 = 4096;
+
+/// The fault a walk past WALK_DEPTH stands for.
+fn too_deep(m: &mut Machine, depth: u32) -> bool {
+    if depth > WALK_DEPTH {
+        m.r8(crate::machine::MEM_TOP);
+    }
+    m.faulted()
+}
+
 /// 8E3F7 (and its twin 8E3A7): `p` and its siblings, each after its
 /// children; the next sibling is taken before the visit.
 pub fn post_order(m: &mut Machine, p: u32, f: Visit) {
+    post_order_at(m, p, f, 0)
+}
+
+fn post_order_at(m: &mut Machine, p: u32, f: Visit, depth: u32) {
+    if too_deep(m, depth) {
+        return;
+    }
     let mut o = p;
-    while o != 0 {
+    while o != 0 && !m.faulted() {
         let next = m.r32(o + 0x37);
         let child = m.r32(o + 0x3F);
         if child != 0 {
-            post_order(m, child, f);
+            post_order_at(m, child, f, depth + 1);
         }
         f(m, o);
         o = next;
@@ -403,13 +426,20 @@ pub fn post_order(m: &mut Machine, p: u32, f: Visit) {
 
 /// 8E357: each before its children; next sibling taken before the visit.
 pub fn pre_order(m: &mut Machine, p: u32, f: Visit) {
+    pre_order_at(m, p, f, 0)
+}
+
+fn pre_order_at(m: &mut Machine, p: u32, f: Visit, depth: u32) {
+    if too_deep(m, depth) {
+        return;
+    }
     let mut o = p;
-    while o != 0 {
+    while o != 0 && !m.faulted() {
         let next = m.r32(o + 0x37);
         f(m, o);
         let child = m.r32(o + 0x3F);
         if child != 0 {
-            pre_order(m, child, f);
+            pre_order_at(m, child, f, depth + 1);
         }
         o = next;
     }
@@ -417,12 +447,19 @@ pub fn pre_order(m: &mut Machine, p: u32, f: Visit) {
 
 /// 8E447: post-order, not descending into kind-4 objects.
 pub fn post_order_skip4(m: &mut Machine, p: u32, f: Visit) {
+    post_order_skip4_at(m, p, f, 0)
+}
+
+fn post_order_skip4_at(m: &mut Machine, p: u32, f: Visit, depth: u32) {
+    if too_deep(m, depth) {
+        return;
+    }
     let mut o = p;
-    while o != 0 {
+    while o != 0 && !m.faulted() {
         let next = m.r32(o + 0x37);
         let child = m.r32(o + 0x3F);
         if child != 0 && m.r8(o) != 4 {
-            post_order_skip4(m, child, f);
+            post_order_skip4_at(m, child, f, depth + 1);
         }
         f(m, o);
         o = next;
@@ -432,12 +469,19 @@ pub fn post_order_skip4(m: &mut Machine, p: u32, f: Visit) {
 /// 8E4A8: pre-order, not descending where flags +15h bit 0 is set; the
 /// next sibling is read after the visit.
 pub fn pre_order_open(m: &mut Machine, p: u32, f: Visit) {
+    pre_order_open_at(m, p, f, 0)
+}
+
+fn pre_order_open_at(m: &mut Machine, p: u32, f: Visit, depth: u32) {
+    if too_deep(m, depth) {
+        return;
+    }
     let mut o = p;
-    while o != 0 {
+    while o != 0 && !m.faulted() {
         f(m, o);
         let child = m.r32(o + 0x3F);
         if child != 0 && m.r16(o + 0x15) & 1 == 0 {
-            pre_order_open(m, child, f);
+            pre_order_open_at(m, child, f, depth + 1);
         }
         o = m.r32(o + 0x37);
     }

@@ -16,8 +16,17 @@ const MAPLOGIC_C: u32 = 0x17_6C94;
 
 struct Rec {
     calls: Vec<String>,
-    rets: [u32; 5],
+    /// C2D81, 41347, 342E3, 14B45B, 9A663; then 86B0B's and 86794's
+    /// 9A6D0, 4083A, C7FD9 and 25BDD's base (gen_newgame.FIXED, or the
+    /// line's).
+    rets: Vec<u32>,
+    /// 25BDD's calls so far (the base plus 7 per call, 1 per 100h).
+    lights: u32,
 }
+
+/// The answers the synthetic cases give 86B0B's and 86794's callees
+/// (gen_newgame.FIXED): 9A6D0, 4083A, C7FD9, 25BDD's base.
+const FIXED: [u32; 4] = [1, 1, 0x1234, 0];
 
 impl ArchiveHooks for Rec {
     fn error(&mut self, _: &mut Machine, msg: u32) {
@@ -42,19 +51,20 @@ impl RegionHooks for Rec {
 }
 
 impl EnterHooks for Rec {
-    fn call(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32 {
-        if addr == 0x8_6794 {
-            // the dungeon load leaves the player in a dungeon
-            m.w8(0x17_89FA, 3);
-        }
+    fn call(&mut self, _: &mut Machine, addr: u32, args: &[u32]) -> u32 {
         let (tag, ret) = match addr {
             0xC_2FF5 => ("CAM", None),
             0x6_9D36 => ("SND", None),
-            0x8_6794 => ("DUN", None),
             0x4_A6B5 => ("TXT", None),
             0xC_3FCB => ("C3F", None),
             0xC_3A60 => ("C3A", None),
-            0x8_6B0B => ("BLK", None),
+            0x1_EC32 => ("BLK", None),
+            0x3_5D6D => ("DB", None),
+            0x2_87BD => ("MAP", None),
+            0x4_10D7 => ("DR", None),
+            0xC_E6E2 => ("PO", None),
+            0xC_D33A => ("PAL", None),
+            0x13_5E39 => ("TW", None),
             0x7_6CF7 => ("CF7", None),
             0x6_0430 => ("MAG", None),
             0x6_077F => ("ART", None),
@@ -65,7 +75,6 @@ impl EnterHooks for Rec {
             0x7_0370 => ("REP", None),
             0x4_0C87 => ("G", None),
             0x1_38E4 => ("J", None),
-            0x9_A6D0 => ("FL", None),
             0x4_F3F6 => ("INFO", None),
             0x7_28D2 => ("WP", None),
             0xC_2D81 => ("ID", Some(self.rets[0])),
@@ -73,6 +82,14 @@ impl EnterHooks for Rec {
             0x3_42E3 => ("Q", Some(self.rets[2])),
             0x14_B45B => ("Y", Some(self.rets[3])),
             0x9_A663 => ("FT", Some(self.rets[4])),
+            0x9_A6D0 => ("FL", Some(self.rets[5])),
+            0x4_083A => ("FS", Some(self.rets[6])),
+            0xC_7FD9 => ("DI", Some(self.rets[7])),
+            0x2_5BDD => {
+                let v = self.rets[8].wrapping_add(7 * self.lights + (self.lights >> 8)) & 0xFF;
+                self.lights += 1;
+                ("LT", Some(v))
+            }
             a => panic!("unexpected call {a:x}"),
         };
         let mut s = tag.to_string();
@@ -168,7 +185,7 @@ fn matches_original() {
         build(&mut pw, p[1], &mut objs);
         let w: Vec<&str> = p[2].split(' ').collect();
         let r: Vec<u32> = w[1..].iter().map(|x| hex(x)).collect();
-        let mut h = Rec { calls: Vec::new(), rets: [r[0], r[1], r[2], r[3], r[4]] };
+        let mut h = Rec { calls: Vec::new(), rets: [&r[..], &FIXED].concat(), lights: 0 };
         let m = &mut pw.m;
         let got = match w[0] {
             "tree" => player_tree(m, world),

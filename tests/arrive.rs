@@ -1,7 +1,7 @@
 //! Arriving in an area against the original (harness/gen_arrive.py): a
 //! town entered (86B0B) and a dungeon loaded (86794) on a pool-backed
 //! session with a real region loaded, restored before each case.
-use daggerfall::archive::{self, ArchiveHooks};
+use daggerfall::archive::ArchiveHooks;
 use daggerfall::arrive::{enter_town, load_dungeon};
 use daggerfall::enter::EnterHooks;
 use daggerfall::machine::Machine;
@@ -9,12 +9,7 @@ use daggerfall::map::{MapHooks, RegionHooks};
 mod common;
 use common::{fnv, hex};
 
-const NAME: u32 = 0x3F_0000;
-const FILES_AREA: u32 = 0x36_0000;
-const DIRS_AREA: u32 = 0x36_8000;
 const SCRATCH: u32 = 0x60_0000;
-const WORK: u32 = 0x60_0000;
-const NAMEBUF: u32 = 0x61_0000;
 
 #[derive(Default)]
 struct Rec {
@@ -91,74 +86,6 @@ impl EnterHooks for Rec {
     }
 }
 
-fn put(m: &mut Machine, at: u32, s: &str) {
-    for (i, b) in s.bytes().chain([0]).enumerate() {
-        m.w8(at + i as u32, b);
-    }
-}
-
-/// gen_arrive.session: the booted session with `region` loaded.
-struct Session {
-    m: Machine,
-    image: Vec<u8>,
-    stack: Vec<u8>,
-    top: u32,
-    arena: Vec<u8>,
-    dos: daggerfall::dos::Dos,
-}
-
-impl Session {
-    fn new(region: u32) -> Option<Session> {
-        let img = common::image()?;
-        let mut m = daggerfall::boot::boot(&img, &["Z.CFG"], &["PATH=C:\\"]).unwrap().m;
-        put(&mut m, 0x19_17E4, "c:\\dagger\\arena2\\");
-        put(&mut m, 0x19_1834, "d:\\dagger\\arena2\\");
-        m.w32(0x1A_49FC, DIRS_AREA);
-        m.w32(0x1A_49F8, DIRS_AREA);
-        m.w32(0x1A_49F4, FILES_AREA);
-        m.w32(0x1A_4A00, FILES_AREA);
-        m.w32(0x1A_4A08, 0);
-        for name in ["MAPS.BSA", "BLOCKS.BSA", "HAZE.000"] {
-            put(&mut m, NAME, name);
-            daggerfall::disk::add_file(&mut m, NAME);
-        }
-        put(&mut m, NAME, "dummy");
-        daggerfall::disk::add_dir(&mut m, NAME);
-        put(&mut m, 0x1A_5B88, "MAPSAVE.SAV");
-        m.w32(0x19_5C44, WORK);
-        m.w32(0x14_7954, NAMEBUF);
-        put(&mut m, NAME, "MAPS.BSA");
-        let bsa = archive::open(&mut m, NAME, 0, false).unwrap();
-        m.w32(0x19_6AAC, bsa);
-        daggerfall::object::init(&mut m).unwrap();
-        m.w8(0x19_6268, region as u8);
-        daggerfall::map::load_region(&mut m, &mut Rec::default(), region).unwrap();
-        daggerfall::area::dungeon(&mut m, &mut Rec::default(), 0x3A_0000, 0).unwrap();
-        let top = m.dpmi_top;
-        Some(Session {
-            image: m.mem[0x1_0000..0x1B_6000].to_vec(),
-            stack: m.mem[0x3E_0000..0x40_0000].to_vec(),
-            arena: m.mem[0x100_0000..top as usize].to_vec(),
-            dos: m.dos.clone(),
-            top,
-            m,
-        })
-    }
-
-    fn restore(&mut self) {
-        let m = &mut self.m;
-        if m.dpmi_top > self.top {
-            m.mem[self.top as usize..m.dpmi_top as usize].fill(0);
-        }
-        m.dpmi_top = self.top;
-        m.mem[0x1_0000..0x1B_6000].copy_from_slice(&self.image);
-        m.mem[0x3E_0000..0x40_0000].copy_from_slice(&self.stack);
-        m.mem[0x100_0000..self.top as usize].copy_from_slice(&self.arena);
-        m.dos = self.dos.clone();
-        m.exit_code = None;
-    }
-}
-
 fn build(m: &mut Machine, steps: &str) {
     let mut objs = vec![m.r32(0x19_5AC4)];
     for s in steps.split(' ') {
@@ -212,13 +139,13 @@ fn build(m: &mut Machine, steps: &str) {
 
 #[test]
 fn matches_original() {
-    let mut session: Option<Session> = None;
+    let mut session: Option<common::RegionWorld> = None;
     let mut n = 0;
     let mut kinds = std::collections::HashMap::new();
     for line in common::vectors("arrive.txt").lines() {
         let p: Vec<&str> = line.split(" | ").collect();
         if let Some(r) = p[0].strip_prefix("region ") {
-            session = Session::new(hex(r));
+            session = common::RegionWorld::new(hex(r));
             if session.is_none() {
                 return;
             }
