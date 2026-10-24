@@ -85,9 +85,6 @@ impl EffectHooks for Rec {
     fn release_channel(&mut self, _: &mut Machine) {
         self.calls.push("chan".into());
     }
-    fn inventory(&mut self, _: &mut Machine, a: u32, b: u32, c: u32) {
-        self.calls.push(format!("inv {a:x} {b:x} {c:x}"));
-    }
     fn ask(&mut self, _: &mut Machine, args: [u32; 7]) {
         let args: Vec<String> = args.iter().map(|a| format!("{a:x}")).collect();
         self.calls.push(format!("ask {}", args.join(" ")));
@@ -95,9 +92,18 @@ impl EffectHooks for Rec {
     fn stray_text(&mut self, _: &mut Machine) {
         self.calls.push("stray".into());
     }
-    fn equip_call(&mut self, _: &mut Machine, addr: u32, args: &[u32]) -> u32 {
-        // the cure on the player (94E25/94F31) is not among the cases
-        unreachable!("equip_call {addr:x} {args:x?}")
+    fn equip_call(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32 {
+        // the item window's drawing and input read (type 28h opens it); the
+        // cure on the player (94E25/94F31) is not among the cases
+        match addr {
+            0x9_2349 => self.calls.push("win".into()),
+            0x12_B136 => {
+                self.calls.push("input".into());
+                m.w8(0x12_AC00, 0);
+            }
+            _ => unreachable!("equip_call {addr:x} {args:x?}"),
+        }
+        0
     }
 }
 

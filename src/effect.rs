@@ -64,16 +64,68 @@ pub trait EffectHooks: SpellHooks + DamageHooks + ItemHooks + MissileHooks {
     fn pick_list(&mut self, m: &mut Machine, list: u32);
     /// 82487: let go of the sound channel held in [1A5AD0].
     fn release_channel(&mut self, m: &mut Machine);
-    /// 926AD(1, 4, 8): the inventory screen (effect type 28h).
-    fn inventory(&mut self, m: &mut Machine, a: u32, b: u32, c: u32);
     /// 7D62B: a question box (7 arguments, 3 of them on the stack).
     fn ask(&mut self, m: &mut Machine, args: [u32; 7]);
     /// 1D739, a text box: what effect type 33h reaches (44EE0, the first
     /// entry of the table after the appliers').
     fn stray_text(&mut self, m: &mut Machine);
     /// The disease cure's equipment off/on (94E25/94F31, ported)
-    /// reaching the unported: disease::CurseHooks::equip_call.
+    /// reaching the unported: disease::CurseHooks::equip_call; and the
+    /// item window's (effect type 28h opens it, invwin 926AD(1, 4, 8))
+    /// other than its refusal box 3EC2A (`notice`): 92349 its drawing,
+    /// 12B136 the input read.
     fn equip_call(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32;
+}
+
+/// The item window's callees (invwin 926AD), from the effect hooks: its
+/// refusal box 3EC2A as `notice`, the rest by address (`equip_call`).
+struct Window<'a, H>(&'a mut H);
+
+impl<H: EffectHooks> InvHooks for Window<'_, H> {
+    fn break_item(&mut self, m: &mut Machine, item: u32) -> Option<()> {
+        self.0.equip_call(m, 0x9_6F95, &[item]);
+        Some(())
+    }
+    fn message(&mut self, m: &mut Machine, id: u32, flag: u32) {
+        self.0.equip_call(m, 0x3_F09F, &[id, flag]);
+    }
+    fn quest_call(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32 {
+        self.0.equip_call(m, addr, args)
+    }
+    fn remove_effect(&mut self, m: &mut Machine, effect: u32) {
+        self.0.equip_call(m, 0x8_A4E4, &[effect]);
+    }
+    fn start_spell(&mut self, m: &mut Machine, obj: u32) {
+        self.0.equip_call(m, 0x5_AFD5, &[obj]);
+    }
+}
+
+impl<H: EffectHooks> crate::inventory::EquipHooks for Window<'_, H> {
+    fn sound(&mut self, m: &mut Machine, id: u32, at: u32, volume: u32) {
+        self.0.equip_call(m, 0x6_9938, &[id, at, volume]);
+    }
+}
+
+impl<H: EffectHooks> ItemHooks for Window<'_, H> {
+    fn magic_item(&mut self, m: &mut Machine, item: u32, arg: u32) {
+        self.0.magic_item(m, item, arg);
+    }
+    fn artifact(&mut self, m: &mut Machine, item: u32, arg: u32) {
+        self.0.artifact(m, item, arg);
+    }
+    fn book(&mut self, m: &mut Machine, item: u32, kind: u32) {
+        self.0.book(m, item, kind);
+    }
+}
+
+impl<H: EffectHooks> crate::invuse::ActionHooks for Window<'_, H> {
+    fn call(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32 {
+        if addr == 0x3_EC2A {
+            self.0.notice(m, args[0], args[1]);
+            return 0;
+        }
+        self.0.equip_call(m, addr, args)
+    }
 }
 
 /// The change of shape's (disease::shapechange's) callees, from the
@@ -611,7 +663,7 @@ fn apply_(m: &mut Machine, h: &mut impl EffectHooks, spell: u32, n: u32, target:
                 m.w16(p + 0x8D, m.r16(p + 0x8F));
             }
             m.w32(0x1A_A458, add as i16 as i32 as u32);
-            h.inventory(m, 1, 4, 8);
+            crate::invwin::open(m, &mut Window(h), 1, 4, 8)?;
         }
         0x2A => set(m, target + 0xD3, 1),
         0x2B => {

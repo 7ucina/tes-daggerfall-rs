@@ -75,13 +75,25 @@ MQ = {'sight': [], 'way': [], 'col': [], 'met': 0}
 missilestubs.install(e, calls, MQ, NAMES, skip={0x69938, 0x5abe6})
 for addr, tag, regs in [(0x3ec2a, 'notice', ('eax', 'edx')), (0x58e15, 'doll', ()), (0x728d2, 'hands', ()),
                         # the appliers' presentation
-                        (0x7d3ca, 'pick', ('eax',)), (0x82487, 'chan', ()), (0x926ad, 'inv', ('eax', 'edx', 'ebx')),
+                        (0x7d3ca, 'pick', ('eax',)), (0x82487, 'chan', ()),
+                        # type 28h opens the item window (926AD, run for
+                        # real): its drawing
+                        (0x92349, 'win', ()),
                         (0x1d739, 'stray', ()),
                         # the create-item pick's: items made elsewhere (972C7, the
                         # arrows' stack, runs for real)
                         (0x60430, 'mitem', ('eax', 'edx')), (0x6077f, 'art', ('eax', 'edx')),
                         (0x5f75b, 'book', ('eax', 'edx'))]:
     e.record(addr, tag, calls, regs=regs)
+
+
+def input_read(m):
+    """12B136, the window's input read: the waiting event taken."""
+    calls.append('input')
+    m.w8(0x12ac00, 0)
+
+
+e.stub(0x12b136, input_read)
 
 
 def ask(m):
