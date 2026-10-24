@@ -42,7 +42,7 @@ OPS = ['shop', 'shop', 'house', 'house', 'enter', 'restock', 'putback', 'visited
 STUBS = {0x7d24f: 1, 0x92349: 0, 0x5f75b: 2, 0x60430: 2, 0x6077f: 2, 0x5ee0c: 3, 0x59b7b: 1,
          0x12b136: 0, 0x6cb53: 2, 0x4bdb7: 1, 0x59973: 1, 0x31843: 3, 0x2c406: 1, 0x4cb5d: 1,
          0x15674: 1, 0x6dc35: 1, 0x7cba1: 1, 0x287bd: 2,
-         0x873de: 0, 0x3f09f: 2, 0x28bcd: 0, 0x64589: 2,
+         0x873de: 0, 0x3f09f: 2, 0x64589: 2,
          0x5c6a2: 1, 0x7d7ba: 0, 0x5bcde: 1, 0x75e08: 2, 0x75e7b: 2, 0x75ea2: 2, 0x75f48: 2,
          0x75fff: 2, 0x76460: 2, 0x7606c: 2, 0x76088: 2, 0x762b6: 2, 0x763c6: 2, 0x76503: 2,
          0x3ec2a: 2, 0x69938: 3, 0x70370: 2, 0x614fb: 1, 0x4d195: 1,
@@ -329,7 +329,35 @@ def case(n, r, aim=None):
             # a bad weapon pointer: the shelf's window (922F6) faults in 98F7A
             # (by the case number, no draw)
             o.w(pl + 0x1BB, 4, 0xF1000000)
-        if aim:
+        if aim == 'leavebad':
+            # a dungeon's exit door answered no (1959E8 = 0 sets [196271] to
+            # 2): the area is left (86D37), whose 4105A deletes the people;
+            # the one person's pool header is spoiled in two of three, so
+            # 6A0D4 reports the bad pointer in the fatal box (50069) and the
+            # game ends
+            o.w(DOOR, 1, pick(6, 0x2B, 0x38))
+            o.w(DOOR + 0x43, 4, 0)  # no building: the exit door's arm
+            o.w(DOOR + 2, 2, 0x5F << 7 | pick(3, 0, 1, 4))
+            o.w(e.u32(0x195ac4) + 0x1B, 2, pick(0, 1, 2))
+            o.w(pl + 0x40, 2, 0)
+            o.w(CAM + 0x80, 1, 1)
+            o.w(0x120290, 4, 0)
+            o.w(0x195b40, 4, 0)
+            o.w(0x1959e8, 4, 0)
+            # the player's entity moves to the world (8E005 unlinks it): clean
+            # sibling links
+            ent = e.u32(0x195aa4)
+            o.w(ent + 0x37, 4, 0)
+            o.w(ent + 0x3B, 4, 0)
+            person = o.c(e.u32(0x195ac4), pick(0x10, 0x40))
+            o.w(0x1996f4, 4, 1)
+            o.w(0x199670, 4, person)
+            spoil = pick('magic', 'flags', 'none')
+            if spoil == 'magic':
+                o.w(person - 0x12, 4, pick(0x69696968, 0, 0x96969696))
+            elif spoil == 'flags':
+                o.w(person - 2, 2, pick(3, 0x8001, 2))
+        if aim == 'frontdoor':
             # a house's front door (87281) on foot, outdoors, its record of a
             # kind under 11h (86F50 asks 4B28C whether it is open): the
             # camera's parent chain runs on to a bad pointer in half, so
@@ -418,3 +446,9 @@ for n in range(count):
 ra = random.Random((int(sys.argv[3]) if len(sys.argv) > 3 else 1) * 1000 + 1)
 for n in range(count, count + 60):
     case(n, ra, aim='frontdoor')
+
+# aim 2 (its own stream, after aim 1): leaving the dungeon at its exit
+# door with a spoiled person in the area's list - see case()
+rb = random.Random((int(sys.argv[3]) if len(sys.argv) > 3 else 1) * 1000 + 2)
+for n in range(count + 60, count + 120):
+    case(n, rb, aim='leavebad')

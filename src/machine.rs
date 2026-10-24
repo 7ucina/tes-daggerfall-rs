@@ -23,6 +23,9 @@ pub struct Machine {
     /// Set when the game has ended (the fatal error box 50069 exits with
     /// code 10); the routine that got there returns None.
     pub exit_code: Option<u32>,
+    /// The message of a fatal box raised where no hooks reach (the object
+    /// pool's bad-pointer report): tests log it as the box's call.
+    pub unhooked_fatal: Option<u32>,
 }
 
 impl Machine {
@@ -32,7 +35,7 @@ impl Machine {
             mem[o.base as usize..o.base as usize + o.data.len()].copy_from_slice(&o.data);
         }
         let root = image.path.as_deref().and_then(root_for);
-        Machine { mem, dpmi_top: 0, dos: Dos::new(root), fault: Cell::new(false), guards: Cell::new(0), exit_code: None }
+        Machine { mem, dpmi_top: 0, dos: Dos::new(root), fault: Cell::new(false), guards: Cell::new(0), exit_code: None, unhooked_fatal: None }
     }
 
     /// The bytes at `a..a+n`, or None (noting a fault) past MEM_TOP.
@@ -80,6 +83,12 @@ impl Machine {
         }
         self.exit_code = Some(10);
         true
+    }
+
+    /// The fatal box where no hooks reach: the message is kept in
+    /// `unhooked_fatal` for the tests' call logs.
+    pub fn fatal_box_unhooked(&mut self, msg: u32) -> bool {
+        self.fatal_box(|m| m.unhooked_fatal = Some(msg))
     }
 
     pub fn r8(&self, a: u32) -> u8 {

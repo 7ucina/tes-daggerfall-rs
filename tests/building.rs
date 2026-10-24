@@ -129,6 +129,11 @@ fn matches_original() {
             assert!(got.is_none(), "{n} {op}: the original exits, the port gives {got:?}");
             assert_eq!(pw.m.exit_code, Some(10), "{n} {op}: exit code");
             pw.m.exit_code = None;
+            // a box raised where no hooks reach (the pool's bad pointer)
+            // is the last call
+            if let Some(msg) = pw.m.unhooked_fatal.take() {
+                h.calls.push(format!("50069 {msg:x}"));
+            }
             let calls = if h.calls.is_empty() { "-".to_string() } else { h.calls.join(" ; ") };
             assert_eq!(calls, p[5], "{n} {op}: calls");
             cases += 1;

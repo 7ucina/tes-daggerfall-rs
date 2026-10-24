@@ -37,6 +37,8 @@ pub const SERIAL: u32 = 0x18_7FDC;
 const JMEM_C: u32 = 0x17_5AD4;
 const OBJECT_C: u32 = 0x17_6E44;
 const MAGIC: u32 = 0x6969_6969;
+/// 6A0D4's message for a bad pointer.
+pub const BAD_POINTER: u32 = 0x17_5B02;
 
 /// A traversal's callback: gets the object, answers (searches stop on
 /// nonzero).
@@ -102,10 +104,20 @@ pub fn pool_size(m: &Machine, p: u32) -> u32 {
     m.r32(p.wrapping_sub(6))
 }
 
-/// 6A0D4: give a block back; returns its size. None where the original
-/// reports a bad pointer (header not 69696969h or stray flag bits).
+/// 6A0D4: give a block back; returns its size. A bad pointer (header not
+/// 69696969h, or stray flag bits) goes to the fatal error box 50069
+/// ("bad pointer", 175B02h): the game ends (None, exit code 10). With an
+/// error already being reported ([1962AA] set) the box returns and the
+/// block is freed anyway, as in the original. A header outside memory
+/// faults in the original before any box (the guard's latch: None, no
+/// exit).
 pub fn pool_release(m: &mut Machine, p: u32) -> Option<u32> {
-    if m.r32(p.wrapping_sub(0x12)) != MAGIC || m.r16(p.wrapping_sub(2)) & 0xFFFE != 0 {
+    // the flag word is read only when the header matches
+    let bad = m.r32(p.wrapping_sub(0x12)) != MAGIC || m.r16(p.wrapping_sub(2)) & 0xFFFE != 0;
+    if m.faulted() {
+        return None;
+    }
+    if bad && m.fatal_box_unhooked(BAD_POINTER) {
         return None;
     }
     m.w8(p - 2, m.r8(p - 2) & 0xFE);
