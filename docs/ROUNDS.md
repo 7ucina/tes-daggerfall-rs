@@ -1470,7 +1470,7 @@ region's sign-extended (a faction of 8000h or more never matches);
 84F8F writes +15h/+1Dh through a 0 when its section is empty (none in
 the shipped data).
 
-Not wired: arrive.rs's 86B0B still calls 1EC32 by address. Running it
+(Wired since: §13.) Not wired at the time: arrive.rs's 86B0B called 1EC32 by address. Running it
 for real in gen_arrive took that generator from 22 s to 442 s and 154
 of its town cases over the 50M-instruction budget (its big towns,
 aimed for 4037E, are the costly ones). Wiring needs gen_arrive's town
@@ -1764,7 +1764,7 @@ None); 1985D4's entry 201h is written over 1995D4 (the quarter objects)
 before the fatal box; a person's +47h is overwritten by the raw faction
 word even when 845F1 gave a 0 the region's.
 
-Not wired: arrive.rs's 86794 still calls 35D6D by address. Run for real
+(Wired since: §13.) Not wired at the time: arrive.rs's 86794 called 35D6D by address. Run for real
 in gen_arrive, that generator went from 22 s to an estimated ~900 s
 (863 of its ~1200 lines in 650 s under load) - every dungeon case builds
 all its blocks. Wiring needs gen_arrive's dungeon cases cut down (one or
@@ -1813,3 +1813,73 @@ Left:
   smallest start (1DD39, 876AD, 86794 in a row; an aim block on a
   RegionWorld would do).
 - A region-backed newgame block (section 9).
+
+## 13. Generator speed: the block builders wired into the arrival code
+
+Profiled first (harness: a UC_HOOK_BLOCK counting bytes per function -
+added before the code runs or followed by `uc.ctl_flush_tb()`, since
+blocks already translated never call a new hook; a first profile read
+far too low for that reason). With 1EC32/35D6D real in gen_arrive, 49 of
+120 cases stopped at the 50M budget, not in loops but in quadratic work:
+
+- 8EB88 (a new object's id) searches the whole world tree (8E925) for
+  each serial it tries: 84% of a large town's 86B0B (11.5 s -> 1.8 s
+  with a walk-free stand-in, measuring only);
+- jmem's first-fit allocator 69F8A walks every block, used or free: 73%
+  of what remained.
+
+Neither is fixed by more memory: [1A3F94] (DPMI pages x 4 KB, set by
+69E3C in main, 0 in the booted session) picks the 1.25 MB pool; the
+2 MB one (a 16 MB machine) left all 49 hangs. Unicorn's instruction
+count costs ~7%.
+
+Changed: emu.py maps the guest memory from a host mmap (`e.ram`,
+`e.ram_base`; gen_arrive byte-identical and no slower), and
+harness/fastobj.py runs 69F8A and 8E925 in C on it - object.rs's
+pool_alloc and find_by_id exactly, same writes in the same order,
+falling back to the emulated routine on a pointer outside the arena, a
+tree deeper than WALK_DEPTH or 16M visits (faults and endless walks as
+before). Opt-in: no instruction budget used, no stack left behind;
+gen_frame reads stale stack (its 'staler' stubs) and its lines change
+under it (2D62F's stale value), so it doesn't install them.
+
+| generator | before | after | vectors |
+|---|---|---|---|
+| gen_townblock | 54 s | 22 s | identical |
+| gen_dungeonblock | 42 s | 23 s | identical |
+| gen_arrive (stubbed builders) | 22-27 s | 22-24 s | identical |
+| gen_arrive with the real builders, 120 cases | 212 s, 49 hangs | 35 s, none | - |
+| gen_enter | 52 s | 52 s | identical (no gain: its regions' builders are stubbed) |
+| gen_frame | 55 s | 58 s | differ (stale stack): not installed |
+
+(All under load ~6: another fork running.) What remains of a real-block
+case is spread over real work (888C2 the automap squares 31%, the C
+runtime's copies, 8302D, 84A7C, 12FCE): ~0.6 s for a large town or a
+dungeon, ~0.08 s for a small town.
+
+Wired: EnterHooks::town_blocks / dungeon_block, defaulting to
+townblock::blocks and dungeonblock::block; 86B0B and 86794 stop where a
+builder ends the game or faults. By address still (their generators stub
+the builders): tests/enter, tests/newgame, arrive.txt's lines, building's
+dungeon door; frame takes the defaults (gen_frame doesn't stub 1EC32).
+
+Cases: arrive.txt unchanged; new gen_arriveblocks (gen_arrive with
+REAL_BLOCKS) - 180 random cases over the six regions in ~50 s, then aim
+1 on its own stream: 12 cases where a builder's 12FCE box ends the game
+(a town's RMB name from 1A5B38 with [1A5C26] set; a dungeon's RDB format
+broken to ".QDB"). The builders' XnGine callees are answered as in
+gen_townblock/gen_dungeonblock; the box logs its message.
+
+Mutations: 16 on the wiring (call sites, `?`s, block-record argument,
+loop bound, adapters, the defaults), all caught by tests/arrive after
+aim 1 (the four dropped-`?` mutants were missed until a builder's own
+fatal box was reached: a fault is latched either way). building's
+dungeon override is caught by tests/building; its town override was
+dead (removed), frame's were unreached (removed).
+
+Left:
+- gen_enter's region block still stubs the builders (52 s already; the
+  real ones would add ~0.3 s a case).
+- 845F1's non-person branches are still reached only by gen_townblock's
+  direct op (dungeon data never asks for them).
+

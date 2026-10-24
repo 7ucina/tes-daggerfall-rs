@@ -61,6 +61,25 @@ pub trait EnterHooks: RegionHooks {
     /// 88732's 4A6B5 (a TEXT.RSC record), C3FCB and C3A60 (XnGine: the
     /// terrain quarter redone).
     fn call(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32;
+
+    /// 1EC32: a town's blocks (86B0B). The port's (townblock.rs), its
+    /// XnGine callees through `call`; hooks whose callers stub the
+    /// builder give it to `call` by address instead.
+    fn town_blocks(&mut self, m: &mut Machine) -> Option<()>
+    where
+        Self: Sized,
+    {
+        crate::arrive::town_blocks(m, self)
+    }
+
+    /// 35D6D: one dungeon block, its record at `rec` (86794). The port's
+    /// (dungeonblock.rs), its XnGine callees through `call`.
+    fn dungeon_block(&mut self, m: &mut Machine, rec: u32) -> Option<()>
+    where
+        Self: Sized,
+    {
+        crate::arrive::dungeon_block(m, self, rec)
+    }
 }
 
 /// 8EB52: walk the world and the quest-map root (8E357) visiting nothing.
