@@ -65,7 +65,9 @@ def main():
         if x[4] in (0x37856, 0x39993):
             e.record(x[4], 'B %x' % x[4], calls, regs=())
     e.record(0x3f09f, 'X', calls, regs=('eax', 'edx'))
-    e.record(0x926ad, 'I', calls, regs=('eax', 'edx', 'ebx'))
+    # back to the inventory: the item window (926AD) runs for real; its
+    # drawing
+    e.record(0x92349, '92349', calls, regs=())
     e.record(0x3b1f3, 'U', calls, regs=('eax',))
 
     def mouse(m):
