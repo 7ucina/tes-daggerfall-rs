@@ -262,7 +262,7 @@ def case(n):
     w(writes, 0x195af4, 4, SLOTBUF)
     w(writes, 0x195aa4, 4, CAMERA)
     w(writes, 0x195a9c, 4, SHOPREC)
-    w(writes, SHOPREC + 0x18, 1, r.choice([0xb, 0xb, 0xd, 9, 1, r.randrange(256)]))
+    w(writes, SHOPREC + 0x18, 1, r.choice([0xb, 0xb, 0xd, 9, 1, 0xa, 0xe, r.randrange(256)]))
     w(writes, SHOPREC + 0x19, 1, r.randrange(1, 21))
     w(writes, SHOPREC + 0x12, 2, r.choice([0x28, 0, 5]))
     w(writes, 0x1a4a14, 4, r.choice([0, REPREC, REPREC]))
@@ -425,6 +425,15 @@ def case(n):
             o = item(writes, objs, 'b' if kind == 1 else 'p')
             if kind == 1:
                 w(writes, o + 0x15, 2, r.choice([0x20, 0x20, 0]))
+                w(writes, o + 0x47 + 0x20, 2, r.choice([3, 3, e.u16(o + 0x47 + 0x20)]))
+        if kind == 1 and r.random() < 0.5:
+            # a shop kind at a holiday that halves (or almost halves) its prices
+            shop, day = r.choice([(0xd, 0x704b8), (0xe, 0x704b8), (9, 0x42978), (0xa, 0x42978)])
+            w(writes, SHOPREC + 0x18, 1, shop)
+            w(writes, 0x195bf4, 4, day)
+            w(writes, 0x196268, 1, 0)
+            w(writes, 0x18f092, 2, 1000)
+            w(writes, 0x1940d6, 1, r.choice([0, 0x80]))
     if op == 'draw' and r.random() < 0.4:
         w(writes, 0x196274, 1, 0xa)
         # what the 0Ah screen leaves out: arrows, letters, kinds 12h
