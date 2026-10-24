@@ -41,7 +41,7 @@ def digests():
     return ' '.join('%08x' % x for x in out) + ' %x' % e.u32(emu.RAND_SEED)
 
 
-for n in range(count):
+def plain_case(n, r, aim):
     e.write(REC, fill(n * 8, RSIZE))
     e.write(FAC, fill(n * 8 + 1, 0x60))
     e.write(PO, fill(n * 8 + 2, OSIZE))
@@ -81,12 +81,19 @@ for n in range(count):
     g = r.randrange(22)
     skills = {}
     for s in lists[g]:
-        skills[s] = r.choice([r.randrange(0, 101), r.randrange(0, 30), 22, 21, 4, 3, r.randrange(-5, 5)])
-    # keep a best and a distinct second best above -1: otherwise the
-    # original returns a stale stack word (the port gives None)
-    distinct = sorted(set(lists[g]), key=lists[g].index)
-    skills[distinct[0]] = max(skills[distinct[0]], 0)
-    skills[distinct[1]] = max(skills[distinct[1]], 0)
+        if aim:
+            # mostly no skill above -1, or just one: 700EE then leaves its
+            # skill word stale (which its callers can't see: with none
+            # above -1 the second call finds none either, whatever it skips)
+            skills[s] = r.choice([-1, -1, -5, -0x8000, 0, 0, 22, 30, r.randrange(-5, 5)])
+        else:
+            skills[s] = r.choice([r.randrange(0, 101), r.randrange(0, 30), 22, 21, 4, 3, r.randrange(-5, 5)])
+    if not aim:
+        # this block keeps a best and a distinct second best above -1
+        # (it predates 700EE's stale skill word); the aimed block doesn't
+        distinct = sorted(set(lists[g]), key=lists[g].index)
+        skills[distinct[0]] = max(skills[distinct[0]], 0)
+        skills[distinct[1]] = max(skills[distinct[1]], 0)
     for s, v in skills.items():
         e.write(REC + 0x9D + 6 * s, (v & 0xFFFF).to_bytes(2, 'little'))
     p5c = r.choice([0, 0, r.getrandbits(32)])
@@ -112,7 +119,7 @@ for n in range(count):
         rep, g, p5c, e.u32(REC + 0x211), e.u32(REC + 0x215), e.u8(REC + 0x21F), e.u8(REC + 0x222),
         clock, outdoors, answer[0], len(skills), 0) + ' ' + ','.join('%x.%x' % (s, v & 0xFFFF)
                                                                        for s, v in skills.items())
-    op = r.choice('mmfbssjjrrccd')
+    op = r.choice('jr') if aim else r.choice('mmfbssjjrrccd')
     if op == 'm':
         arg = r.choice([0, 3, r.randrange(22), r.randrange(256), 0x80, 0xFF])
         res = e.call(0x702a0, eax=arg)
@@ -141,6 +148,10 @@ for n in range(count):
         op, n, seed, arg, ' '.join('%x.%x.%x.%x.%x' % (k, gd, f, p & 0xFF, rk) for k, gd, f, p, rk in tree) or '-',
         over, res, ' ; '.join(calls) or '-', digests()))
 
+
+for n in range(count):
+    plain_case(n, r, False)
+
 # joining, on a booted object session: each case a fresh session with a
 # player object under the world root
 for n in range(int(sys.argv[5]) if len(sys.argv) > 5 else 200):
@@ -158,3 +169,10 @@ for n in range(int(sys.argv[5]) if len(sys.argv) > 5 else 200):
     top = d.arena
     print('J %d %x | %s | %s | %x %08x %x' % (n, clock, ' '.join('%x.%x' % j for j in joins), ' '.join(out),
                                               top, fnv(b.read(0x1000000, top - 0x1000000)), b.u32(0x1a4a14)))
+
+# aimed block (own stream, seed * 1000 + 1): joining checks and ranks with
+# no guild skill above -1, or no distinct second best
+AIM = 300
+r = random.Random((int(sys.argv[3]) if len(sys.argv) > 3 else 1) * 1000 + 1)
+for n in range(count, count + AIM):
+    plain_case(n, r, True)

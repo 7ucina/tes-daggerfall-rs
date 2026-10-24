@@ -17,6 +17,15 @@ use crate::machine::Machine;
 pub trait FactionLoadHooks {
     /// 50069: the fatal error box's message (Machine::fatal_box ends the game).
     fn error(&mut self, m: &mut Machine, text: u32);
+    /// 1CA8C reads its count into a stack local [ebp-1Ch] and each record
+    /// into another [ebp-80h] (5Ch bytes): where a read gives less (the
+    /// save gone) the original keeps what the stack held there, which the
+    /// port doesn't. These are the count and record before the count's
+    /// read (generators capture them at 1CAA7). None, the default: a
+    /// failed count read stops the load.
+    fn saved_stale(&mut self, _m: &mut Machine) -> Option<(u32, [u8; 0x5C])> {
+        None
+    }
 }
 
 const REP: u32 = 0x1D;
@@ -355,13 +364,19 @@ fn load_text_inner(m: &mut Machine, h: &mut impl FactionLoadHooks) -> Option<()>
 /// 1CA8C: the factions of a save: FACTION.TXT afresh (1BB95, 1B69D),
 /// then each saved record's first 50h bytes laid over the faction with
 /// its id (reputation clamped to -100..100; a saved id no longer in the
-/// tree writes at address 0, as the original does), links put back. None
-/// when the count cannot be read (the original then uses stale stack).
+/// tree writes at address 0, as the original does), links put back. A
+/// count or record a read doesn't fill keeps the stack's stale bytes
+/// (FactionLoadHooks::saved_stale; None there stops at a failed count).
 pub fn load_saved(m: &mut Machine, h: &mut impl FactionLoadHooks, fd: u32) -> Option<()> {
     free_factions(m);
     load_text(m, h)?;
-    // a failed read leaves the count as stale stack in the original
-    if crate::clib::read(m, fd, SAVED, 4) != 4 {
+    // the count's and record's slots hold stale stack until read
+    let stale = h.saved_stale(m);
+    if let Some((count, rec)) = stale {
+        m.w32(SAVED, count);
+        m.mem[(SAVED + 4) as usize..(SAVED + 4 + 0x5C) as usize].copy_from_slice(&rec);
+    }
+    if crate::clib::read(m, fd, SAVED, 4) != 4 && stale.is_none() {
         return None;
     }
     let n = m.r32(SAVED) as i32;

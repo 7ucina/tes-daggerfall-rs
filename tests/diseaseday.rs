@@ -17,7 +17,7 @@ const MC: (usize, usize) = (0x18_8A40, 0x90);
 /// The calls made, and becoming a vampire's scripted answers: the
 /// location's word, the world flag.
 #[derive(Default)]
-struct Rec(Vec<String>, u32, u32, Vec<String>);
+struct Rec(Vec<String>, u32, u32, Vec<String>, Option<std::collections::VecDeque<[u32; 3]>>);
 
 const LOC: u32 = 0x34_0000;
 const OTHER: u32 = 0x37_0000;
@@ -96,6 +96,12 @@ impl CurseHooks for Rec {
         let args: Vec<String> = args.iter().map(|a| format!("{a:x}")).collect();
         self.0.push(format!("{tag} {}", args.join(" ")));
         0
+    }
+    /// The aimed lines' stale words, one triple per cure call; the other
+    /// lines (no field) keep the default, as they were made.
+    fn cure_stale(&mut self, _: &mut Machine) -> Option<[u32; 3]> {
+        let q = self.4.as_mut()?;
+        Some(q.pop_front().expect("the port made more cure calls than the original"))
     }
 }
 
@@ -416,7 +422,18 @@ fn curse(m: &mut Machine, p: &[&str]) -> bool {
         m.w16(common::FACTREE_BASE + i * common::FACTREE_SIZE + 0x23, o[11] as u16);
     }
     m.w32(SEED, hex(h[2]));
-    let mut r = Rec(Vec::new(), o[9], o[10], Vec::new());
+    // the aimed lines end with the cures' stale words (record, saved
+    // class, disease per call, '.'-joined)
+    let stale = p.last().and_then(|f| f.strip_prefix("stale ")).map(|f| {
+        f.split(' ')
+            .filter(|t| *t != "-")
+            .map(|t| {
+                let v: Vec<u32> = t.split('.').map(hex).collect();
+                [v[0], v[1], v[2]]
+            })
+            .collect::<std::collections::VecDeque<_>>()
+    });
+    let mut r = Rec(Vec::new(), o[9], o[10], Vec::new(), stale);
     if std::env::var_os("DD_DEBUG").is_some() {
         eprintln!("{}", p[0]);
     }
@@ -425,13 +442,14 @@ fn curse(m: &mut Machine, p: &[&str]) -> bool {
         ok = ok.and_then(|_| become_werebeast(m, arg));
     }
     if op == "curew" || op == "werecure" {
-        ok = ok.and_then(|_| cure_werebeast(m, &mut r));
+        // guarded: a stale record or object can point anywhere
+        ok = ok.and_then(|_| m.guard(|m| cure_werebeast(m, &mut r)).flatten());
     }
     if op == "vampcure" {
         ok = become_vampire(m, &mut r);
     }
     if op == "curev" || op == "vampcure" {
-        ok = ok.and_then(|_| cure_vampire(m, &mut r));
+        ok = ok.and_then(|_| m.guard(|m| cure_vampire(m, &mut r)).flatten());
     }
     if op == "hold" {
         ok = curse_takes_hold(m, &mut r);
@@ -454,6 +472,18 @@ fn curse(m: &mut Machine, p: &[&str]) -> bool {
     if p[5] == "fault" {
         assert_eq!(ok, None, "{}", p.join(" | "));
         return false;
+    }
+    if p[5] == "exit" {
+        // a stale object handed to 8DA91: the bad-pointer box ends the game
+        assert_eq!((ok, m.exit_code), (None, Some(10)), "{}", p.join(" | "));
+        if let Some(msg) = m.unhooked_fatal.take() {
+            r.0.push(format!("E {msg:x}"));
+        }
+        assert_eq!(calls(&r), p[6], "{}", p.join(" | "));
+        return false;
+    }
+    if let Some(q) = &r.4 {
+        assert!(q.is_empty(), "the port made fewer cure calls than the original: {}", p.join(" | "));
     }
     assert_eq!(ok, Some(()), "{}", p.join(" | "));
     assert_eq!(calls(&r), p[5], "{}", p.join(" | "));
@@ -520,5 +550,5 @@ fn matches_original() {
         }
         cases += 1;
     }
-    assert_eq!(cases, 7800);
+    assert_eq!(cases, 8100);
 }

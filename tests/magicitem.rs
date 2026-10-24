@@ -23,6 +23,8 @@ const GLOBALS: [(usize, usize); 7] =
 struct Rec {
     calls: Vec<String>,
     answers: Vec<u32>,
+    /// 60430's stale group words (category above 2), in call order
+    stale: std::collections::VecDeque<u32>,
 }
 
 impl daggerfall::item::ItemHooks for Rec {
@@ -30,6 +32,9 @@ impl daggerfall::item::ItemHooks for Rec {
         let v = if self.answers.is_empty() { 0 } else { self.answers.remove(0) };
         self.calls.push(format!("S {spell:x} {caster:x} {v:x}"));
         v
+    }
+    fn group_stale(&mut self, _: &mut Machine) -> Option<u32> {
+        Some(self.stale.pop_front().expect("the port took more stale group words than the original"))
     }
 }
 
@@ -89,17 +94,23 @@ fn matches_original() {
             .filter(|c| c.starts_with("S "))
             .map(|c| hex(c.rsplit(' ').next().unwrap()))
             .collect();
-        let mut h = RealItems(Rec { calls: Vec::new(), answers });
-        let which = hex(a[2]);
-        let res = match a[1] {
-            "magic" => magic_item(&mut m, &mut h, ITEM, which),
-            "artifact" => artifact(&mut m, &mut h, ITEM, which),
-            _ => book(&mut m, ITEM, which),
+        let stale = match p.get(5) {
+            Some(f) => f.strip_prefix("stale ").unwrap().split(',').map(hex).collect(),
+            None => std::collections::VecDeque::new(),
         };
-        if p[2] == "stale" {
-            // the original reads a stale stack word as the group
-            assert_eq!(res, None, "{line:.200}");
-        } else if p[2] == "fault" {
+        let mut h = RealItems(Rec { calls: Vec::new(), answers, stale });
+        let which = hex(a[2]);
+        // guarded as a whole: a stale group can send the item's list, or a
+        // nested magic item, past memory, where the original faults
+        let res = m
+            .guard(|m| match a[1] {
+                "magic" => magic_item(m, &mut h, ITEM, which),
+                "artifact" => artifact(m, &mut h, ITEM, which),
+                _ => book(m, ITEM, which),
+            })
+            .flatten();
+        assert!(h.0.stale.is_empty(), "the port took fewer stale group words than the original: {line:.200}");
+        if p[2] == "fault" {
             assert_eq!(res, None, "{line:.200}");
             let s = session(&img);
             m = s.0;
@@ -121,5 +132,5 @@ fn matches_original() {
         }
         cases += 1;
     }
-    assert_eq!(cases, 3000);
+    assert_eq!(cases, 3500);
 }

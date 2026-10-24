@@ -183,6 +183,16 @@ pub trait CurseHooks: crate::time::TimeHooks {
     /// 3EDF4/7DE23 of the equipped event, and 5AFD5(spell), starting a
     /// held spell. 3F09F goes to `message`.
     fn equip_call(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32;
+    /// The cures 67309/6691F fill three locals only when their walk finds
+    /// the object - the disease's record, the saved class, the disease
+    /// (67309: [ebp-1Ch], [ebp-28h], [ebp-2Ch]; 6691F: [ebp-18h],
+    /// [ebp-24h], [ebp-28h]) - and otherwise use the stale stack words
+    /// there, which the port doesn't keep. These are those words at the
+    /// cure's entry (generators capture them there); asked once per cure
+    /// call. None, the default: a missing object stops the cure.
+    fn cure_stale(&mut self, _m: &mut Machine) -> Option<[u32; 3]> {
+        None
+    }
 }
 
 /// The equipment's routines' callees, from the curse hooks; the effects
@@ -549,8 +559,10 @@ fn restore_attributes(m: &mut Machine, rec: u32) {
 /// its saved object, the saved class and the lycanthropy deleted, the
 /// state restored, the spells with id 5Ch under the item 1Bh/0 deleted -
 /// though the werebeast spell lived under the saved class, already gone
-/// (kept). None where the original would use a saved class it never found.
+/// (kept). A saved class or disease never found is the local's stale stack
+/// word (CurseHooks::cure_stale; None there stops).
 pub fn cure_werebeast(m: &mut Machine, h: &mut impl CurseHooks) -> Option<()> {
+    let stale = h.cure_stale(m);
     let p = m.r32(PLAYER);
     if m.r32(p + 0x1F3) != 0 && m.r16(p + 0x6C) != 0 {
         m.w32(p + 0x1F3, 0);
@@ -560,7 +572,7 @@ pub fn cure_werebeast(m: &mut Machine, h: &mut impl CurseHooks) -> Option<()> {
         return Some(());
     }
     m.w8(p + 0x40, m.r8(p + 0x40) & 0xFB);
-    let (mut saved, mut dis) = (None, None);
+    let [mut rec, mut saved, mut dis] = stale.map_or([None; 3], |s| s.map(Some));
     let mut o = m.r32(m.r32(PLAYER_OBJECT) + 0x3F);
     while o != 0 {
         if m.r8(o) == 0x1C {
@@ -568,20 +580,20 @@ pub fn cure_werebeast(m: &mut Machine, h: &mut impl CurseHooks) -> Option<()> {
         }
         if m.r8(o) == 0xB && matches!(m.r8(o + 0x47), 0x65 | 0x66) {
             dis = Some(o);
+            rec = Some(o + 0x47);
         }
         o = m.r32(o + 0x37);
     }
-    let dis = dis?;
-    restore_attributes(m, dis + 0x47);
+    restore_attributes(m, rec?);
     let p = m.r32(PLAYER);
     for s in WERE_SKILLS {
         m.w16(p + s, m.r16(p + s).wrapping_sub(0x1E));
     }
     let saved = saved?;
     let class = m.r32(CLASS);
-    memcpy_at(m, class, saved + 0x47, 0x4A, DISEASE_FILE, 0x36A, 4);
+    memcpy_at(m, class, saved.wrapping_add(0x47), 0x4A, DISEASE_FILE, 0x36A, 4);
     delete_tree(m, saved)?;
-    delete_tree(m, dis)?;
+    delete_tree(m, dis?)?;
     let p = m.r32(PLAYER);
     m.w8(p + 0x43, m.r8(p + 0x1F2));
     let first = m.r32(m.r32(PLAYER_OBJECT) + 0x3F);
@@ -611,9 +623,10 @@ pub fn cure_werebeast(m: &mut Machine, h: &mut impl CurseHooks) -> Option<()> {
 /// swapped everywhere under the player (6630B), the state restored, and,
 /// only if the item 1Bh/0 exists, its spells marked '$' after their name
 /// deleted along with the saved class and the vampirism (without it both
-/// stay - kept). None where the original would use objects it never
-/// found.
+/// stay - kept). Objects never found are the locals' stale stack words
+/// (CurseHooks::cure_stale; None there stops).
 pub fn cure_vampire(m: &mut Machine, h: &mut impl CurseHooks) -> Option<()> {
+    let stale = h.cure_stale(m);
     let p = m.r32(PLAYER);
     if m.r32(p + 0x1F3) != 0 && m.r16(p + 0x6C) == 0 {
         m.w32(p + 0x1F3, 0);
@@ -623,7 +636,7 @@ pub fn cure_vampire(m: &mut Machine, h: &mut impl CurseHooks) -> Option<()> {
         return Some(());
     }
     m.w8(p + 0x40, m.r8(p + 0x40) & 0xFB);
-    let (mut saved, mut dis, mut rec) = (None, None, None);
+    let [mut rec, mut saved, mut dis] = stale.map_or([None; 3], |s| s.map(Some));
     let mut o = m.r32(m.r32(PLAYER_OBJECT) + 0x3F);
     while o != 0 {
         if m.r8(o) == 0x1C {
@@ -644,7 +657,7 @@ pub fn cure_vampire(m: &mut Machine, h: &mut impl CurseHooks) -> Option<()> {
     }
     let saved = saved?;
     let class = m.r32(CLASS);
-    memcpy_at(m, class, saved + 0x47, 0x4A, DISEASE_FILE, 0x24E, 4);
+    memcpy_at(m, class, saved.wrapping_add(0x47), 0x4A, DISEASE_FILE, 0x24E, 4);
     let first = m.r32(m.r32(PLAYER_OBJECT) + 0x3F);
     post_order(m, first, &mut |m, o| {
         match m.r8(o) {

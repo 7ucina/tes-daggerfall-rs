@@ -10,11 +10,15 @@ use common::{fill, fnv, hex};
 
 const FACTEXT: &[u8] = b"#1\r\n\t#2\r\n\t\t#3\r\n#4\r\n";
 
-struct Rec(Vec<String>);
+/// The calls, and the aimed lines' stale count and record (1CA8C's slots)
+struct Rec(Vec<String>, Option<(u32, [u8; 0x5C])>);
 
 impl FactionLoadHooks for Rec {
     fn error(&mut self, _: &mut Machine, text: u32) {
         self.0.push(format!("E {text:x}"));
+    }
+    fn saved_stale(&mut self, _: &mut Machine) -> Option<(u32, [u8; 0x5C])> {
+        self.1.take()
     }
 }
 
@@ -75,9 +79,20 @@ fn matches_original() {
         }
         fill_vars(&mut m, a[2] as u64);
         m.w32(VERSION, a[4]);
-        let mut h = Rec(Vec::new());
+        // the aimed lines end with 1CA8C's stale count and record
+        let stale = p.get(3).map(|f| {
+            let (c, rec) = f.strip_prefix("stale ").unwrap().split_once('.').unwrap();
+            let mut b = [0u8; 0x5C];
+            for (i, x) in b.iter_mut().enumerate() {
+                *x = u8::from_str_radix(&rec[2 * i..2 * i + 2], 16).unwrap();
+            }
+            (hex(c), b)
+        });
+        let aimed = stale.is_some();
+        let mut h = Rec(Vec::new(), stale);
         let res = load_vars(&mut m, &mut h, a[3]);
-        if a[5] != 0 {
+        assert!(h.1.is_none(), "the port didn't ask for 1CA8C's stale count: {line}");
+        if a[5] != 0 && !aimed {
             // the save is gone: 1CA8C's count would be stale stack
             assert_eq!(res, None, "{line}");
         } else {
@@ -94,5 +109,5 @@ fn matches_original() {
         }
         cases += 1;
     }
-    assert_eq!(cases, 300);
+    assert_eq!(cases, 360);
 }
