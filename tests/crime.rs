@@ -1,5 +1,6 @@
 //! crime.c against the original (harness/gen_crime.py).
 use daggerfall::crime::*;
+use daggerfall::damage::{ScreenHooks, YieldHooks};
 use daggerfall::time::TimeHooks;
 use daggerfall::machine::Machine;
 use daggerfall::random::SEED;
@@ -10,7 +11,26 @@ use common::hex;
 const P: u32 = 0x30_0000;
 const IMG: u32 = 0x31_0000;
 const SCR: u32 = 0x33_0000;
+const WORLD_BUF: u32 = 0x30_1000;
+const PRIS: u32 = 0x34_0000;
+const AIM: u32 = 0x36_0000;
 const PSIZE: usize = 0x400;
+const PRIS_SIZE: usize = 0xFD00;
+/// Zeroed every case, digested after GLOBALS (harness/gen_crime.py MORE).
+const MORE: [(u32, usize); 12] = [
+    (0x18_DC00, 0x40),
+    (0x19_03A0, 0x40),
+    (0x19_5D00, 0x50),
+    (0x19_9780, 4),
+    (0x19_5F68, 0x20),
+    (0x1A_3F30, 0x30),
+    (0x1A_51E8, 0x40),
+    (0x14_294C, 2),
+    (WORLD_BUF, 0x1000),
+    (0x30_5000, 0x1000),
+    (0x30_6000, 0x20),
+    (AIM, 0x4000),
+];
 const GLOBALS: [(u32, usize); 11] = [
     (0x18_7CA8, 1),
     (0x19_0500, 0x20),
@@ -30,6 +50,8 @@ struct Rec {
     calls: Vec<String>,
     img: VecDeque<u32>,
     tlog: Vec<String>,
+    /// The clock C9F08 answers: the next value and the step.
+    clk: (u32, u32),
 }
 
 impl Rec {
@@ -48,10 +70,44 @@ impl TimeHooks for Rec {
     }
 }
 
-impl CrimeHooks for Rec {
-    fn sound(&mut self, _: &mut Machine, s: u32) {
-        self.log(format!("snd {s:x}"));
+impl ScreenHooks for Rec {
+    fn screen(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32 {
+        let mut line = format!("s{addr:x}");
+        for a in args {
+            line += &format!(" {a:x}");
+        }
+        if addr == 0xC_D53C {
+            line += &format!(" {:x}", m.r16(0x14_294C));
+        }
+        let ret = match addr {
+            0x1_1870 => Some(0x5150),
+            0xA_277F => Some(0x277F),
+            0xC_9F08 => {
+                let v = self.clk.0;
+                self.clk.0 = v.wrapping_add(self.clk.1);
+                Some(v)
+            }
+            _ => None,
+        };
+        if let Some(v) = ret {
+            line += &format!(" ={v:x}");
+        }
+        self.log(line);
+        ret.unwrap_or(0)
     }
+}
+
+impl YieldHooks for Rec {
+    fn die(&mut self, _: &mut Machine, obj: u32) -> Option<()> {
+        self.log(format!("die {obj:x}"));
+        Some(())
+    }
+    fn open_case(&mut self, m: &mut Machine, crime: u32) -> Option<()> {
+        open_case(m, self, crime).map(|_| ())
+    }
+}
+
+impl CrimeHooks for Rec {
     fn leave_building(&mut self, _: &mut Machine, a: u32, b: u32, c: u32, d: u32) {
         self.log(format!("leave {a:x} {b:x} {c:x} {d:x}"));
     }
@@ -66,21 +122,12 @@ impl CrimeHooks for Rec {
     fn message(&mut self, _: &mut Machine, id: u32, a: u32) {
         self.log(format!("msg {id:x} {a:x}"));
     }
-    fn walk(&mut self, _: &mut Machine, root: u32, cb: u32) {
-        self.log(format!("walk {root:x} {cb:x}"));
-    }
     fn after_walk(&mut self, _: &mut Machine) {
         self.log("after".into());
     }
     fn ask(&mut self, _: &mut Machine, a: [u32; 7]) {
         let t: Vec<String> = a.iter().map(|v| format!("{v:x}")).collect();
         self.log(format!("ask {}", t.join(" ")));
-    }
-    fn put_out(&mut self, _: &mut Machine, w: u32, k: u32) {
-        self.log(format!("out {w:x} {k:x}"));
-    }
-    fn serve(&mut self, _: &mut Machine, d: u32) {
-        self.log(format!("serve {d:x}"));
     }
     fn faction_event(&mut self, _: &mut Machine, f: u32, d: u32) {
         self.log(format!("event {f:x} {d:x}"));
@@ -114,9 +161,10 @@ fn matches_original() {
             let at = IMG as usize + 256 * k;
             m.mem[at..at + 256].copy_from_slice(&tile);
         }
-        for (a, k) in GLOBALS {
-            m.mem[a as usize..a as usize + k].fill(0);
+        for (a, k) in GLOBALS.iter().chain(MORE.iter()) {
+            m.mem[*a as usize..*a as usize + k].fill(0);
         }
+        m.mem[PRIS as usize..PRIS as usize + PRIS_SIZE].copy_from_slice(&common::fill(n * 8 + 9, PRIS_SIZE));
         let mut region_rec = 0;
         for s in p[1].split(' ') {
             let f: Vec<u32> = s.split(':').map(hex).collect();
@@ -127,8 +175,15 @@ fn matches_original() {
             }
         }
         common::faction_tree(&mut m, p[5]);
+        let img = if kind == "step" || kind == "serve" { vec![PRIS] } else { vec![IMG, PRIS] };
+        let mut clk = (0, 1);
+        if let Some(c) = p[2].split(' ').find_map(|t| t.strip_prefix("clk:")) {
+            let v: Vec<u32> = c.split(':').map(hex).collect();
+            clk = (v[0], v[1]);
+        }
         let mut h = Rec {
-            img: VecDeque::from(vec![IMG]),
+            img: VecDeque::from(img),
+            clk,
             ..Default::default()
         };
         m.w32(SEED, seed);
@@ -150,6 +205,21 @@ fn matches_original() {
                 clear_people(&mut m, &mut h);
                 Some(0)
             }
+            "guards" => Some(daggerfall::damage::guards_near(&mut m)),
+            "yield" => daggerfall::damage::surrender(&mut m, &mut h, arg).map(|_| 0),
+            "flash" => {
+                daggerfall::damage::hurt_flash(&mut m, &mut h, arg as i32);
+                Some(0)
+            }
+            "black" => daggerfall::damage::black_out(&mut m, &mut h).map(|_| 0),
+            "keeper" => Some(daggerfall::quest::building_keeper(&mut m, AIM + 0x40)),
+            "putout" => put_out(&mut m, WORLD_BUF, arg),
+            "song" => {
+                daggerfall::sound::play_music(&mut m, &mut h, AIM + 0x60);
+                Some(0)
+            }
+            "serve" => serve(&mut m, &mut h, arg).map(|_| 0),
+            "walk" => clear_guards(&mut m, WORLD_BUF).map(|_| 0),
             o => panic!("{o}"),
         };
         // where the original faults (time passing over the random world)
@@ -162,10 +232,11 @@ fn matches_original() {
         let calls = if h.calls.is_empty() { "-".to_string() } else { h.calls.join(" ; ") };
         assert_eq!(format!("{res:x} {calls} {}", common::time_digest(&h.tlog)), p[3], "{kind} case {n}");
         let mut ds = vec![digest(&m, P, PSIZE), digest(&m, region_rec, 0x50), digest(&m, SCR, 64000)];
-        ds.extend(GLOBALS.iter().map(|&(a, k)| digest(&m, a, k)));
+        ds.extend(GLOBALS.iter().chain(MORE.iter()).map(|&(a, k)| digest(&m, a, k)));
+        ds.push(digest(&m, PRIS, PRIS_SIZE));
         ds.push(format!("{:x}", m.r32(SEED)));
         assert_eq!(ds.join(" "), p[4], "{kind} case {n}: {}", p[3]);
         cases += 1;
     }
-    assert_eq!(cases, 5000);
+    assert_eq!(cases, 5600);
 }
