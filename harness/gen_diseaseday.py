@@ -384,7 +384,17 @@ def curse_case(n, r, aim):
     # name objects deleted since)
     e.write(0x1aa460, bytes(0xd8))
     kids = []
-    if aim:
+    if aim == 2:
+        # a werebeast's cure without its saved class, a chosen word planted
+        # in that slot (below): the werebeast check needs the disease, so
+        # the record and disease are always found and only the saved class
+        # can be stale - planted as one of the player's own objects, its
+        # delete is clean (or, the disease itself, deleted twice)
+        op = 'curew'
+        kids.append('d%x' % r.choice([0x65, 0x66]))
+        for c in r.sample(['d64', 'd80', 'b', 'z', 'a', 'a'], r.randrange(1, 4)):
+            kids.append(c)
+    elif aim:
         # the cures on trees the game wouldn't build: a werebeast's disease
         # without its saved class, a vampire without its saved class, its
         # vampirism or any disease record (the locals stay stale)
@@ -447,10 +457,12 @@ def curse_case(n, r, aim):
             kids.append('d64')
     book = 0
     worn = []
+    made = []
     for j, c in enumerate(kids):
         size = SIZES[c[0]]
         parent = book if c[0] == 's' and book else po
         o = e.call(0x8dce3, eax=parent, edx=0, ebx=size)
+        made.append(o)
         e.write(o + 0x47, fill(n * 8 + 3 + j * 100, size))
         if c[0] == 'd':
             e.w8(o, 0xb)
@@ -491,6 +503,14 @@ def curse_case(n, r, aim):
     arg = r.choice([0, 1])
     seed = r.getrandbits(32)
     e.w32(emu.RAND_SEED, seed)
+    if aim == 2:
+        # 67309's slots (ebp = STACK_TOP - 8 for a call with no stack
+        # arguments): one of the player's objects as the saved class
+        # [ebp-28h], distinct junk in the record's and disease's
+        top = emu.STACK_TOP - 8
+        e.w32(top - 0x28, r.choice(made))
+        e.w32(top - 0x1c, 0x2f)
+        e.w32(top - 0x2c, 0x8dd09)
     calls.clear()
     tlog.clear()
     STALE.clear()
@@ -557,4 +577,10 @@ for n in range(800 * COUNT):
 # their saved class or disease objects (the stale locals)
 r = random.Random((int(sys.argv[3]) if len(sys.argv) > 3 else 1) * 1000 + 1)
 for n in range(800 * COUNT, 800 * COUNT + 200 * COUNT):
-    curse_case(n, r, True)
+    curse_case(n, r, 1)
+
+# aimed block 2 (seed * 1000 + 2): the werebeast's cure with a planted
+# saved class (one of the player's objects)
+r = random.Random((int(sys.argv[3]) if len(sys.argv) > 3 else 1) * 1000 + 2)
+for n in range(1000 * COUNT, 1000 * COUNT + 100 * COUNT):
+    curse_case(n, r, 2)
