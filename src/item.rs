@@ -38,6 +38,13 @@ pub const CASTER: u32 = 0x19_574C;
 pub trait ItemHooks {
     /// 3A0C0 (spells.c): a spellbook entry's cost for `caster`.
     fn spell_cost(&mut self, m: &mut Machine, spell: u32, caster: u32) -> u32;
+    /// 60430 (magicitem.rs) sets its group local [ebp-1Ch] only for a
+    /// record of category 0-2: a higher category leaves that slot's stale
+    /// stack dword, which the port doesn't keep. This is that word
+    /// (generators capture it at 60540); None, the default, stops there.
+    fn group_stale(&mut self, _m: &mut Machine) -> Option<u32> {
+        None
+    }
 }
 
 fn pair(m: &Machine, at: u32) -> (i32, i32) {

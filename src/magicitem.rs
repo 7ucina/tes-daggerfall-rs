@@ -103,8 +103,9 @@ fn copy_name_and_pairs(m: &mut Machine, item: u32, rec: u32, line: u32) {
 /// 60430: magic item `which` (-1 for a random one) into `item`: an item of
 /// a group its category picks (no arrows), named and enchanted from the
 /// record, its value its enchantment points. None where the original
-/// faults (no magic items to pick from, a zero span) or reads stale stack
-/// (a category above 2 leaves the group unset).
+/// faults (no magic items to pick from, a zero span). A category above 2
+/// leaves the group as its slot's stale stack word
+/// (item::ItemHooks::group_stale; None there stops).
 pub fn magic_item<H: ItemHooks + item::ItemHooks>(m: &mut Machine, h: &mut H, item: u32, which: u32) -> Option<()> {
     let which = if which == 0xFFFF_FFFF { pick(m, false)? } else { which };
     let i = nth(m, false, which);
@@ -119,13 +120,19 @@ pub fn magic_item<H: ItemHooks + item::ItemHooks>(m: &mut Machine, h: &mut H, it
             m.r8(CATEGORY1 + k) as u32
         }
         2 => 3,
-        _ => return None,
+        _ => h.group_stale(m)?,
     };
     if group == 0xC || group == 6 {
         group = if m.r16(m.r32(PLAYER) + 0x40) & 1 != 0 { 0xC } else { 6 };
     }
     loop {
         random_item(m, h, group & 0xFFFF, item)?;
+        // a stale group can send the item's list (or a nested magic item,
+        // whose result the hook drops) past memory: the original stops
+        // at that fault, so inside a guard this does too
+        if m.faulted() {
+            return None;
+        }
         if !(m.r16(item + 0x20) == 3 && m.r16(item + 0x22) == 0x12) {
             break;
         }
@@ -242,6 +249,9 @@ pub struct RealItems<H>(pub H);
 impl<H: item::ItemHooks> item::ItemHooks for RealItems<H> {
     fn spell_cost(&mut self, m: &mut Machine, spell: u32, caster: u32) -> u32 {
         self.0.spell_cost(m, spell, caster)
+    }
+    fn group_stale(&mut self, m: &mut Machine) -> Option<u32> {
+        self.0.group_stale(m)
     }
 }
 
