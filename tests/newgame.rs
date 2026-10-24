@@ -102,6 +102,15 @@ impl EnterHooks for Rec {
         self.calls.push(s);
         ret.unwrap_or(0)
     }
+    // gen_newgame stubs the block builders: by address
+    fn town_blocks(&mut self, m: &mut Machine) -> Option<()> {
+        self.call(m, 0x1_EC32, &[]);
+        Some(())
+    }
+    fn dungeon_block(&mut self, m: &mut Machine, rec: u32) -> Option<()> {
+        self.call(m, 0x3_5D6D, &[rec]);
+        Some(())
+    }
 }
 
 /// POLITIC and CLIMATE with one run a row (gen_newgame.tables).

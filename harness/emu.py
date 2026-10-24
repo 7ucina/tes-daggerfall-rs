@@ -150,7 +150,13 @@ class Emu:
     def __init__(self, exe):
         self.le = le.LE(exe)
         self.uc = Uc(UC_ARCH_X86, UC_MODE_32)
-        self.uc.mem_map(0, MEM_TOP)
+        # the guest memory is a host mapping we own (zeroed, page-aligned),
+        # so native helpers (fastobj.py) can read and write it directly;
+        # unicorn runs on it exactly as on its own allocation
+        import mmap
+        self.ram = mmap.mmap(-1, MEM_TOP)
+        self.ram_base = ctypes.addressof(ctypes.c_char.from_buffer(self.ram))
+        self.uc.mem_map_ptr(0, MEM_TOP, 7, self.ram_base)
         # the libunicorn calls behind read/write/reg/set_reg, made directly:
         # the binding's per-call register class lookup and buffer copies
         # were most of a stub's cost
@@ -213,6 +219,10 @@ class Emu:
         # (and the Dos): collect those cycles now
         del uc
         gc.collect()
+        # the guest memory, once unicorn no longer runs on it
+        ram = self.__dict__.pop('ram', None)
+        if ram is not None:
+            ram.close()
 
     @property
     def divide_errors(self):

@@ -717,6 +717,12 @@ impl<H: BuildingHooks> crate::enter::EnterHooks for ByCall<'_, H> {
     fn call(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32 {
         self.0.call(m, addr, args)
     }
+    // a dungeon's door (86794) builds its blocks by address: gen_building
+    // stubs 35D6D (the adapter never reaches a town's 86B0B)
+    fn dungeon_block(&mut self, m: &mut Machine, rec: u32) -> Option<()> {
+        self.0.call(m, 0x3_5D6D, &[rec]);
+        Some(())
+    }
 }
 
 impl<H: BuildingHooks> crate::monster::MonsterHooks for ByCall<'_, H> {

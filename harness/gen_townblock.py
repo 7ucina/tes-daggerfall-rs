@@ -29,6 +29,9 @@ plus 101h per call), 85163 MDL (base xor the call count), 135DE4 PIC (0
 for the case's first K calls, then PICREC), 135E39 TW, C7F07 OR, and the
 fatal box X. The calls go into the line as their count and FNV digest.
 
+The object system's pool allocator and find-by-id run natively
+(harness/fastobj.py): same results, a third of the time.
+
 Line: case K | op args | steps | answers | ncalls digest | result | digests"""
 import os
 import random
@@ -37,6 +40,7 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import dos  # noqa: E402
+import fastobj  # noqa: E402
 import emu  # noqa: E402
 from fill import fill, fnv  # noqa: E402
 
@@ -92,6 +96,7 @@ def session(region):
     e.w8(0x196268, region)
     e.call(0x1dd39, eax=region)
     stubs(e)
+    fastobj.install(e)
     return e, d, dos.Snapshot(e, d)
 
 

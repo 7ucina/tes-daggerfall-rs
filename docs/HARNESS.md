@@ -98,6 +98,22 @@ How a routine gets ported and checked. Read this before starting a round.
   harness/__pycache__. A log that goes into the line only as its length
   and digest (time passing's) should be a `timestubs.TimeLog`: native
   stubs hash their lines into it in C and never build them.
+- The guest memory is a host mapping (`e.ram`, `e.ram_base`), so C
+  helpers can work on it directly. harness/fastobj.py runs the object
+  system's two quadratic leaves natively - the pool allocator 69F8A and
+  find-by-id 8E925 (8EB88 uses it for every new object's id) - as the
+  exact algorithm of object.rs's, falling back to emulation on anything
+  unusual. Same results and digests, but no instruction budget used and
+  no stack left behind, so it is opt-in (`fastobj.install(e)`): a
+  generator that reads stale stack (gen_frame) must not use it. Inside
+  a fastobj generator the allocator and id search are the port's own
+  algorithm in C, so those calls are no longer checked against the
+  original there: never install it in a generator whose routines under
+  test are the object system itself (gen_object and the pool tests stay
+  emulated - they are what keeps object.rs honest). Before
+  making a generator faster, profile it: a UC_HOOK_BLOCK counting bytes
+  per function (functions.tsv) - added at session start or followed by
+  `uc.ctl_flush_tb()`, since already translated blocks miss a new hook.
 - Tests read vectors with `common::vectors("name.txt")` at run time;
   never `include_str!` them (a 22 MB vector made rustc take 1.1 GB, and
   parallel builds across worktrees ran the machine out of memory).
