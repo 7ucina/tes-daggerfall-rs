@@ -1418,3 +1418,55 @@ interruption branches), **diseaseday** (21 emulated days; already
 TimeLog-hashed - only fewer long cases would help), **enter/newgame**
 once they move onto gen_arrive's region session (load the region once
 per process and restore a snapshot per case, as gen_arrive does).
+
+## 8. Audit 5 round 1 status: Wiring 4 (partial)
+
+Shared session: harness/regionworld.py and tests/common's RegionWorld -
+gen_arrive's region-backed pool session (data paths, disk tables,
+MAPS.BSA open, the object system, region R by 1DD39) as a PoolWorld;
+`tables=True` / `with_tables` also loads POLITIC/CLIMATE/REGFLAT by
+1FE74. gen_arrive and tests/arrive use it (arrive.txt byte-identical).
+
+Now real: enter.rs's 866B4 runs 86B0B and 876AD runs 86794
+(arrive::enter_town / load_dungeon); newgame's dungeon start runs 86794.
+gen_enter keeps its 2000 synthetic cases (stream unchanged; only stub
+lines differ) and adds a region-backed block (own stream, seed*1000+1;
+regions 17, 23, 5 with POLITIC/CLIMATE loaded - the booted session had
+them zero, so check_region saw region 9 everywhere and 866B4 never
+reached 86B0B): 300 cases, 56 reach 86B0B through 866B4 and 148 the
+arrival code through 876AD. gen_newgame's synthetic dungeon starts now
+end in 86794's error box (MAPS.BSA not open), as the original does.
+
+Fault paths found: 88281's modelled fault did not stop its callers
+(flatten/quarters now return None; 866B4 stops); cyclic object trees
+made the port's walks overflow the Rust stack where the original's stack
+overwrites code and faults (object::WALK_DEPTH = 4096: past it the walk
+stops as a fault); the runaway emulated stack also overwrote
+gen_enter's synthetic tables at 3C0000 for the next case (cleared per
+case on both sides).
+
+Mutations (tools/mutate.py): enter wiring 6 of 8 caught; the two misses
+(dropping the `?` after 88281 / 88732) are unobservable: by then the
+fault flag is set, Machine::guard returns None whatever runs after, and
+fault lines compare only that - the `?` only cuts the run short.
+arrive.rs's 52 mutants against the enter test alone: 18 caught (tests/
+arrive keeps 50 of 52). newgame wiring 2 of 3: the dungeon argument
+(-1 vs 0) is not caught - on synthetic worlds both lookups fail into the
+same error box; only a region-backed newgame block would tell them
+apart.
+
+Left (next wiring round):
+- A region-backed newgame block: 4F4B7 always changes region; 86314
+  lets go of the region and the real 1DF7F reload then runs past the
+  emulator's step budget in the file reader (6CDE2, A953B, AD88F) - find
+  what 86314 closes or frees that 1DD39 needs (gen_enter's region block
+  keeps 1DF7F stubbed for the same reason, so its 876AD cases into
+  another region leave the tables freed).
+- qinit 87F76/1E3D3/86397 on real areas (the 57 hangs): gen_qinit's
+  session (MONSTER.BSA, CLASS*.CFG) must merge with RegionWorld's, and
+  its scripted place picker 87E68 be replaced by the real map table.
+- gen_qcom/qmisc/guildsvc's 876AD, 86794, 1E3D3, 87F76, 86397, 1E34D;
+  crime/disease/save's 876AD (their hook traits need EnterHooks and
+  their generators the arrival stubs); talk 17DE3 (location tables).
+- More of arrive.rs from the enter side: aim gen_enter's region block
+  (own stream, an aim block after it) at arrive's mutants.
