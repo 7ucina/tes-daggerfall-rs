@@ -1002,19 +1002,7 @@ fn handler(m: &mut Machine, h: &mut impl TextHooks, at: u32) -> Option<u32> {
         0x4_873D => building_of_kind(m, h, 0xF)?,
         0x4_9ABF => building_of_kind(m, h, 0xE)?,
         // %kg: the target's carried weight (4A3EC), in quarters
-        0x4_7F95 => {
-            let o = m.r32(TARGET);
-            let w = m.guard(|m| carried_weight(m, o))?;
-            if w & 3 != 0 {
-                mc_site(m, PARSE_C, 0x34F);
-                let quarter = m.r32(0x17_C52C + 4 * (w & 3));
-                sprintf_args(m, WORK, 0x17_116D, &[((w as i32) >> 2) as u32, quarter])?;
-            } else {
-                mc_site(m, PARSE_C, 0x351);
-                sprintf_args(m, WORK, 0x17_1173, &[((w as i32) >> 2) as u32])?;
-            }
-            WORK
-        }
+        0x4_7F95 => weight_text(m)?,
         // %pen: the pen name - expanded from [184269] when [190D16] is 2,
         // else copied from its table - into [195C44]
         0x4_8B18 => {
@@ -1078,6 +1066,22 @@ fn handler(m: &mut Machine, h: &mut impl TextHooks, at: u32) -> Option<u32> {
 
 fn is_class(m: &Machine, c: u8, mask: u8) -> bool {
     m.r8(CTYPE + c.wrapping_add(1) as u32) & mask != 0
+}
+
+/// 47F95 (%kg): the carried weight of [195AA8] (4A3EC), in quarters,
+/// printed into the work buffer; returns it.
+pub fn weight_text(m: &mut Machine) -> Option<u32> {
+    let o = m.r32(TARGET);
+    let w = m.guard(|m| carried_weight(m, o))?;
+    if w & 3 != 0 {
+        mc_site(m, PARSE_C, 0x34F);
+        let quarter = m.r32(0x17_C52C + 4 * (w & 3));
+        sprintf_args(m, WORK, 0x17_116D, &[((w as i32) >> 2) as u32, quarter])?;
+    } else {
+        mc_site(m, PARSE_C, 0x351);
+        sprintf_args(m, WORK, 0x17_1173, &[((w as i32) >> 2) as u32])?;
+    }
+    Some(WORK)
 }
 
 /// 4633F: expand `src` into `dst`; returns the end of the output (its

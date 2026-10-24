@@ -55,7 +55,7 @@ pub fn can_afford(m: &mut Machine, gold: u32) -> u32 {
 }
 
 /// 7D6EA: queue `o` for deletion (0 is ignored).
-fn queue_delete(m: &mut Machine, o: u32) {
+pub fn queue_delete(m: &mut Machine, o: u32) {
     if o != 0 {
         let n = m.r32(QUEUED);
         m.w32(QUEUED, n.wrapping_add(1));
@@ -67,7 +67,7 @@ fn queue_delete(m: &mut Machine, o: u32) {
 /// stored inside is deleted twice: the second walk follows the freed
 /// block's stale links, and where those lead past the address space the
 /// original faults - the Machine's panic on that same read becomes None.
-fn flush_deletes(m: &mut Machine) -> Option<()> {
+pub fn flush_deletes(m: &mut Machine) -> Option<()> {
     let mut i = 0;
     while (i as i32) < m.r32(QUEUED) as i32 {
         let o = m.r32(QUEUE + 4 * i);

@@ -13,7 +13,8 @@ sprintf run for real.
 Stubbed and recorded (tag = the address): the message boxes 3EC2A and
 3F09F, the message line 7CBA1, casting 5A91A, spawning 63495 (returns
 the case's creature or 0), rest 3B1F3, damage 2E914, the quest and book
-texts 3EDF4/3EEE0, the screen 92BF7, 417C8, reading a book 59B7B,
+texts 3EDF4/3EEE0, closing the window 92BF7's pictures 92476 and
+30F39 (92BF7 itself runs, src/invwin.rs), 417C8, reading a book 59B7B,
 readying a potion's spell 5AE5F's callees (the change of shape
 67027, the quests' event 4BC43, casting 5ABE6), the input 12B136 (takes the event:
 clears [12AC00]), the map 880F8 (puts the location record at the
@@ -56,7 +57,8 @@ calls = []
 frame = [None]
 for addr, regs in [(0x3ec2a, ('eax', 'edx')), (0x3f09f, ('eax', 'edx')), (0x7cba1, ('eax',)),
                    (0x5a91a, ('eax',)), (0x3b1f3, ('eax',)), (0x2e914, ('eax', 'edx', 'ebx')),
-                   (0x3edf4, ('eax', 'edx', 'ebx')), (0x3eee0, ('eax', 'edx', 'ebx')), (0x92bf7, ()),
+                   (0x3edf4, ('eax', 'edx', 'ebx')), (0x3eee0, ('eax', 'edx', 'ebx')), (0x92476, ()),
+                   (0x30f39, ()),
                    (0x417c8, ('eax',)), (0x59b7b, ('eax',)), (0x58e15, ('eax', 'edx')), (0x728d2, ()), (0x4bc43, ('eax', 'edx')),
                    (0x5abe6, ('eax', 'edx', 'ebx')), (0x88213, ('eax', 'edx')),
                    (0x5f5e7, ('eax',)), (0x75172, ('eax', 'edx')), (0x69938, ('eax', 'edx', 'ebx')),

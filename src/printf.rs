@@ -104,6 +104,17 @@ fn ltoa(v: u32, radix: u32) -> Vec<u8> {
     }
 }
 
+/// A0DD9 itoa: `v` in `radix` written to `buf` (signed in base 10);
+/// returns `buf`.
+pub fn itoa(m: &mut Machine, v: u32, buf: u32, radix: u32) -> u32 {
+    let s = ltoa(v, radix);
+    for (i, &c) in s.iter().enumerate() {
+        m.w8(buf.wrapping_add(i as u32), c);
+    }
+    m.w8(buf.wrapping_add(s.len() as u32), 0);
+    buf
+}
+
 /// AD8BC: `v` in hex, zero-padded on the left to `n` digits.
 fn hex_fixed(v: u32, n: usize) -> Vec<u8> {
     let s = ltoa(v, 16);
