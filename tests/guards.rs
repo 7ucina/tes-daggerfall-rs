@@ -25,6 +25,8 @@ struct Rec {
     calls: Vec<String>,
     free: Vec<u32>,
     place: u32,
+    /// The aimed blocks: 410D7 and 4083A run for real.
+    real: bool,
 }
 
 fn pop(v: &mut Vec<u32>, default: u32) -> u32 {
@@ -88,7 +90,10 @@ impl GuardHooks for Rec {
         self.calls.push(format!("P {guard:x} 200 800 {:x}", self.place));
         self.place
     }
-    fn dress(&mut self, _: &mut Machine, person: u32) {
+    fn dress(&mut self, m: &mut Machine, person: u32) {
+        if self.real {
+            return dress(m, person);
+        }
         self.calls.push(format!("D {person:x}"));
     }
     fn polar(&mut self, m: &mut Machine, angle: u32, radius: u32, x: u32, z: u32) {
@@ -101,7 +106,10 @@ impl GuardHooks for Rec {
         self.calls.push(format!("G {x:x} {z:x} {v:x}"));
         v
     }
-    fn free_spot(&mut self, _: &mut Machine, person: u32, x: u32, z: u32) -> u32 {
+    fn free_spot(&mut self, m: &mut Machine, person: u32, x: u32, z: u32) -> u32 {
+        if self.real {
+            return free_spot(m, self, person, x, z);
+        }
         let v = pop(&mut self.free, 0);
         self.calls.push(format!("S {person:x} {x:x} {z:x} {v:x}"));
         v
@@ -115,6 +123,12 @@ fn put(m: &mut Machine, at: u32, b: &[u8]) {
 fn digest(m: &Machine, a: u32, n: u32) -> String {
     format!("{:08x}", common::fnv(&m.mem[a as usize..(a + n) as usize]))
 }
+
+/// gen_guards.py's aimed maps: the town's cells (fill with LO..HI
+/// cleared) and XnGine's terrain map (fill & MASK).
+const CELLS: u32 = 0x3A_0400;
+const CMARGIN: u32 = 0x400;
+const KMAP: u32 = 0x3C_0000;
 
 fn list(s: &str) -> Vec<u32> {
     if s == "-" { Vec::new() } else { s.split(',').map(hex).collect() }
@@ -166,7 +180,8 @@ fn matches_original() {
         let n: u64 = p[0].parse().unwrap();
         put(&mut m, BOOK, &common::fill(n + 900_000, 256 * 0x59));
         let mut facing = None;
-        let mut h = Rec { calls: Vec::new(), free: Vec::new(), place: 0 };
+        let mut h = Rec { calls: Vec::new(), free: Vec::new(), place: 0, real: false };
+        let mut maps = None;
         for f in p[1].split(' ') {
             let (k, v) = f.split_once(':').unwrap();
             match k {
@@ -174,6 +189,8 @@ fn matches_original() {
                 "free" => h.free = list(v),
                 "place" => h.place = hex(v),
                 "tree" => common::faction_tree(&mut m, if v == "-" { "" } else { v }),
+                "real" => h.real = true,
+                "cells" | "kinds" => maps.get_or_insert_with(Vec::new).push((k, v)),
                 _ => {
                     let v: Vec<&str> = f.split(':').collect();
                     let (a, w, x) = (hex(v[0]), v[1].parse::<u32>().unwrap(), hex(v[2]));
@@ -185,11 +202,25 @@ fn matches_original() {
                 }
             }
         }
+        for (k, v) in maps.unwrap_or_default() {
+            let a: Vec<u32> = v.split(':').map(hex).collect();
+            if k == "cells" {
+                let r = m.r32(0x19_5BDC);
+                let n = (m.r8(r + 0x20) as usize * m.r8(r + 0x21) as usize) << 12;
+                put(&mut m, CELLS - CMARGIN, &vec![0; 0x1_0000 + 2 * CMARGIN as usize]);
+                let b: Vec<u8> = common::fill(a[0] as u64, n).iter().map(|&x| if (x as u32) < a[1] || x as u32 >= a[2] { x } else { 0 }).collect();
+                put(&mut m, CELLS, &b);
+            } else {
+                let b: Vec<u8> = common::fill(a[0] as u64, 0x1_0000).iter().map(|&x| x & a[1] as u8).collect();
+                put(&mut m, KMAP, &b);
+            }
+        }
         if let Some(c) = facing {
             let a = m.r32(0x19_5AA4);
             m.w16(a + 3, c as u16);
         }
         let op: Vec<&str> = p[2].split(' ').collect();
+        let mut spot = None;
         let res = match op[0] {
             "send" => {
                 sent += 1;
@@ -198,6 +229,11 @@ fn matches_original() {
             "count" => countdown(&mut m, &mut h),
             "make" => make_guard(&mut m, &mut h, hex(op[1])),
             "aside" => step_aside(&mut m, &mut h, hex(op[1])),
+            "free" => {
+                let (p, x, z) = (hex(op[1]), hex(op[2]), hex(op[3]));
+                m.guard(|m| free_spot(m, &mut h, p, x, z)).map(|v| spot = Some(v))
+            }
+            "dress" => m.guard(|m| dress(m, hex(op[1]))),
             _ => Some(()),
         };
         let r: Vec<&str> = p[3].splitn(2, ' ').collect();
@@ -212,6 +248,9 @@ fn matches_original() {
                 assert!(res.is_some(), "case {n}: None for {}", p[2]);
                 if op[0] == "is" {
                     assert_eq!(is_guard(&m, hex(op[1])) as u32, hex(v), "case {n}");
+                }
+                if let Some(s) = spot {
+                    assert_eq!(s, hex(v), "case {n}: {}", p[2]);
                 }
             }
         }
@@ -229,6 +268,6 @@ fn matches_original() {
         assert_eq!(format!("{ds} {:x}", m.r32(SEED)), p[4], "case {n}: {}", p[2]);
         cases += 1;
     }
-    assert_eq!(cases, 1500);
+    assert_eq!(cases, 1900);
     assert!(sent > 500);
 }
