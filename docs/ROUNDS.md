@@ -2200,3 +2200,247 @@ Not ported: 797E2 (a 1Ah/6 weapon turns what it strikes: creature.rs's
 78566 needs CreatureHooks/MONSTER.BSA, gen_creature's session) and 20057
 (a wrapper of map.rs's 2010F `terrain_at`, already ported: its hook sites
 in save/qcom/travel only need wiring).
+
+# Coverage audit 6 (master 7e716e3)
+
+tools/coverage.py: **1424 of 3056 game functions, 344992 of 673012 bytes
+(51%)**, up from 1370 / 327 KB at audit 5 (+54 functions, +18 KB). Audit
+5's queue is merged except the parts noted in §3: wiring 4 (a, b, c in
+part), wiring 5 (part), town blocks, dungeon blocks, runspell, object
+placing/shelves/looks (part of 6 and 9), damage and crime leftovers.
+Also since audit 5: harness/regionworld.py (a real region's session),
+harness/entercase.py, harness/fastobj.py (the object system's two
+quadratic leaves natively, opt-in, never in object-system generators),
+the fatal box in object.rs's pool, stale-stack capture in place of five
+case avoidances (§16), and tools/mutate.py's hang/BUILD/lock fixes.
+
+## 1. Remaining per module (bytes left, largest first)
+
+A module runs from its first string-citing function to the next module's
+start (re/modules.txt), so it takes the unnamed code after it. Kinds as
+in audit 5.
+
+| module | fns | bytes ported/total | left | kind | what is left |
+|---|---|---|---|---|---|
+| xxdef.c | 76/458 | 10780/64552 | 52.5 K | C | x87 float, the rest of stdio, DOS/BIOS calls |
+| travel.c | 50/211 | 5813/31916 | 25.5 K | P | the travel map screen |
+| text.c | 14/44 | 4499/15422 | 10.7 K | P | windows and message boxes 3EDF4/7DE23 |
+| xerftrc.c | 19/125 | 3872/14743 | 10.6 K | C/P | error and trace reporting |
+| colstuff.c | 1/17 | 978/11319 | 10.1 K | E | collision and movement 2294E and kin |
+| support.c | 29/86 | 4647/14162 | 9.3 K | M | the frame's sweep 7D819/7DC28 (callees 2599F, 85992, 8591A, 26081, 79913 unported), the message line (P) |
+| automap.c | 21/62 | 3040/12353 | 9.1 K | P | the automap screen |
+| itemmakr.c | 13/47 | 2959/12038 | 8.9 K | P | screens |
+| intrface.c | 2/39 | 427/9489 | 8.8 K | P | HUD screens |
+| click.c | 27/71 | 7340/16381 | 8.8 K | M | 76A8F/9A7B8/5FE55/612A1/744FD/74589, screens |
+| sheet.c, note.c, options.c | 5/109 | 1687/22240 | 20.1 K | P | |
+| init.c | 8/29 | 2543/9080 | 6.4 K | M | data loading 4ED36 (XnGine set-up), shutdown 4F5F3 |
+| sky.c | 1/16 | 275/5801 | 5.4 K | P | sky drawing |
+| args.c | 9/12 | 3429/8885 | 5.3 K | P | debug/cheat keys 830C7 |
+| custom.c, generate.c | 44/93 | 9728/19936 | 10.0 K | P | class screens |
+| kludge.c | 4/28 | 654/5692 | 4.9 K | - | debug kits (dead) |
+| sound.c | 1/24 | 149/4854 | 4.6 K | P | the sound driver |
+| objlib.c | 4/24 | 1750/6279 | 4.4 K | P | 85407 model cache, 86149 camera light (judged P in §8) |
+| inven.c | 82/101 | 24542/28791 | 4.1 K | P/M | the transport screen 98651.., pictures |
+| talk.c | 69/97 | 23049/27230 | 4.1 K | M | 17A61, 3E7D7, 411BF (TalkHooks), topic redraw 15176 (P) |
+| equip.c | 26/46 | 12130/16037 | 3.8 K | P | item pictures |
+| bank.c | 19/30 | 2392/6109 | 3.6 K | P | amount input, confirm |
+| mplace.c | 2/11 | 383/3902 | 3.4 K | E | placing in blocks 25BDD |
+| potions.c, loadsave.c | 34/57 | 12667/18520 | 5.7 K | P | the potion maker and save-list screens |
+| profile, pflc, intro, char, keys, question, logbook, book, icons, sosez, inpstr | | | ~37 K | P | |
+| disease, engsupp, objcode, guilds, picklist, damage, qcom, spells, tavern | | | 1.7-2.5 K each | M | small leftovers (§3) |
+
+Of the 328 KB left: **~75 KB in G/M modules** (down from ~93), ~150 KB P,
+~63 KB C runtime, ~13.5 KB engine, plus XnGine's 81 KB.
+
+## 2. Hooks still standing
+
+95 unported routines (26.2 KB) are named in hook traits (down from 104 /
+28.6 KB); 110 ported routines (42.4 KB) are still named in some trait
+(an adapter's forward or a by-address default - §3). Most named
+unported:
+
+| routine | traits | what | kind |
+|---|---|---|---|
+| 69938 | 12 | sound | P |
+| 12B136, 12DB50, 7CA1F, 7CB4F, 7D3CA, 7D62B, 728D2 | 3-5 | input, pick lists, question box, weapon pictures | P |
+| 3EDF4, 7DE23 | 4 | message windows | P |
+| 41347 | 4 | a person/creature placed in 3D (attack, click, enter, talk) | M |
+| 20057 | 3 | terrain at a map square (qcom, travel, tree load): wraps the ported 2010F | G, wiring only |
+| 23C72, C2000, C2043, C2D81, C2FF5, 219B8, 23EC2 | 1-3 | line of sight, heading/step, block lookup, moving with collisions | E |
+| 58E15 | 3 | the paper doll (1994) | P |
+| 135D00, 135DE4, 135E39, C7F07, 85163, CD20E, 144FB4 | 2-3 | XnGine pictures, matrices, models | E/P |
+| 13F4B, 2F72F | 2 | activate parts, knock-back | M |
+| 77960, 14B45B | 2 | creature place, ground height (guards, town) | M/E |
+| 9A6D0, 4A748, 59973, 92349, 4F3F6 | 2 | marker, rumour pick, talk/click screens, shelf, break | M/P |
+| 17A61, 3E7D7 | 1 | talk's topic lists | M |
+
+## 3. Wireable now: ported routines still reached by a hook or by address
+
+From the "left / still by address / not wired" items of audit 5 §8-§17:
+
+- **Damage callers (§17)**: 40AFD guards_near, 40FC1 surrender, 2F3FA
+  hurt flash, 2F369 black-out, 5A9F8 strike_cast are still
+  DamageHooks/HitHooks methods answered by dmgstubs in eight generators
+  (blow, death, effect, attack, click, frame, diseaseday, ...); surrender
+  also needs crime's 20C87 behind DamageHooks.
+- **342E3 building keeper (§17)**: TextHooks::building_npc and calls by
+  address in time, rumour, invwin, enter; eleven generators stub it
+  (timestubs among them).
+- **20057 terrain (§17)**: wraps map.rs's 2010F; hook sites in save, qcom,
+  travel only need wiring.
+- **876AD area entry (§15)**: crime (gen_crime has no object system),
+  disease (the vampire burial after ~21 days in gen_diseaseday; qcom
+  Ports and guildsvc Via forward the same CurseHooks), save (load_game
+  needs tests/saveload on a real region), qcom's Loader (quest set-up's
+  87F76/1E3D3/86397 by address; gen_qcom needs a region, MONSTER.BSA and
+  class files), guildsvc. Each needs a new session, not an aim block.
+- **gen_enter's builders (§13)**: its region block still stubs 1EC32/
+  35D6D (gen_enter is 50 s alone). fastobj is allowed there (enter does
+  not test the object system).
+- **A region-backed newgame block (§9)**: 4F4B7 always changes region and
+  the real 1DF7F reload runs past the step budget in the file reader.
+- **Wiring 5 leftovers (§10)**: the held spell 74024 on a real missile
+  object (gen_building needs the missile stubs); frame/attack's stubs of
+  7FA4B/87281/28C72; attack/damage's 2F490; frame's 92903 (gen_frame's
+  worlds lack the window's pictures and hit map); guildsvc's and qcom's
+  922F6.
+- **Per-frame input 425F2**: the only caller of 5B24C (recast, §14).
+- **287BD's other callers (§16)**: talk's reveal (talk's session has no
+  map), arrive's guild_marks (EnterHooks lacks TextHooks; unreachable with
+  shipped RMB data), attack.rs's.
+- **The frame's sweep 7D819/7DC28 (§16)**: callees 2599F, 85992, 8591A,
+  26081, 79913 unported (2257C is ported).
+- **diseaseday's held spells**: the generator leaves out type-1 equipped
+  items because "starting one (5AFD5) is not modelled" - 5AFD5 is ported
+  now (effect.rs), so this is wireable (§5).
+
+## 4. Ranked queue
+
+By game-state value per byte; S (<2 KB new code or a few generators), M,
+L.
+
+1. **Verification debt (S/M)**: settle §5's open misses and avoidances
+   first - the cheapest gain in what the vectors actually prove (click's
+   item-taken event: find out why find() misses the aimed quest object;
+   the break-in window's and person's ?; building's load_automap ?
+   with a pool sized to fail at the automap; qinit's tries >= 32h;
+   quest's RealSymbols forward; diseaseday's held spells now that 5AFD5
+   is ported; gen_itemgen's dropped hang lines emitted as compared hang
+   lines).
+2. **Damage-callers wiring (M)**: drop dmgstubs' 40AFD/40FC1/2F3FA/
+   2F369/5A9F8 in the eight generators whose worlds can carry valid
+   people lists, view records and spellbooks; 342E3 for real in time,
+   rumour, invwin, enter (drop timestubs' stub); 20057 in save, qcom,
+   travel.
+3. **Wiring 4d: sessions for the area-entry callers (L)**: save on a
+   real region (load_game's 876AD), qcom's Loader on regionworld + monster
+   and class files (qinit's real defaults through qcom), crime with an
+   object system, disease's burial (an aim block that starts near the
+   burial instead of emulating 21 days), guildsvc.
+4. **Wiring 5 leftovers (M)**: 74024 on a real missile object,
+   frame/attack's 7FA4B/87281/28C72 and 2F490 stubs, guildsvc/qcom 922F6,
+   frame's 92903 once gen_frame's worlds have the window's pictures.
+5. **gen_enter's real builders + the newgame region block (M)**: fastobj
+   in gen_enter, then drop its builder stubs; a newgame block whose
+   region change reloads a small region (or a snapshot of a loaded one)
+   inside the step budget.
+6. **The frame's sweep (M)**: support 7D819/7DC28 with 2599F, 85992,
+   8591A, 26081, 79913 (read first: some are XnGine) - the per-frame walk
+   of objects near the player.
+7. **Talk and click leftovers (S/M)**: talk 17A61/3E7D7/411BF, click
+   76A8F/9A7B8/5FE55/612A1/744FD/74589, 287BD from talk's reveal and
+   attack.
+8. **Per-frame input's state part (M)**: 425F2 - the key-to-action
+   dispatch (recast 5B24C and others); key reading itself stays a hook.
+9. **41347 and 13F4B/2F72F (S/M)**: a person/creature placed (4 traits),
+   activate parts, knock-back - read first for the state/3D line.
+10. **Links' per-frame motion (M, mostly 3D)**: 64708/6480F and the
+    per-kind handlers, collisions as hooks.
+11. **Fault lines that compare state (M)**: §6's tests with hundreds of
+    fault lines (text 681, frame 410, time 234, career 217, stock 203)
+    compare only "fault"; comparing the state written before the faulting
+    access would check real code those lines run.
+
+Not queued (presentation or engine): the transport screen, potion maker
+and save-list screens, 58E15, CB552, 2294E, 4ED36, 4F5F3, 830C7, sky
+drawing, the sound driver.
+
+## 5. Verification debt
+
+Open mutant misses (reachable, not caught, not proven equivalent) and
+generators that still keep cases away from a port/original divergence.
+Classes: **stale** (an uninitialised local the port doesn't model - fix
+by capture, §16), **env** (the divergence depends on the emulator's own
+layout, e.g. its stack, so no game state can match it), **gap** (a real
+gap in the cases or the port).
+
+| item | where | class | note |
+|---|---|---|---|
+| item-taken event's ?, kind 3/4, second argument 0/1 (3 mutants) | click.rs | gap | the aimed quest object doesn't change the outcome; why find() misses it is not established |
+| break-in window's ? | click.rs | gap | 922F6 over 196120 needs a fault or box inside its own guard |
+| person's ? | click.rs | gap | needs a fault inside 751DB's own guard |
+| load_automap's ? | building.rs | gap | its only None besides faults is the exhausted-pool box in the automap object; needs a pool that fits the dungeon load but not the automap |
+| 31B8A `tries >= 32h` | qinit.rs | gap | 49 collisions then no fit; reachable, no case |
+| RealSymbols' dir_stale forward | quest.rs | gap | no quest-path test supplies stale words yet |
+| newgame dungeon id -1 vs 0 | newgame.rs | gap | synthetic worlds fail both lookups into the same box (§9) |
+| enter's region block stubs the builders | gen_enter | gap | the builders are checked through arrive/arriveblocks instead |
+| unused strike spell ids left out | gen_effect | env | the original's search runs past the book into the emulator's stack |
+| a material walk that never ends: case dropped | gen_itemgen | gap | should be a compared hang line (result only), not dropped |
+| a faction made its own enemy: case dropped when it hangs or overflows the stack | gen_world | env | deep recursion runs into the emulator's stack; 0 dropped at 7e716e3 |
+| type-1 held spells left out of equipped items | gen_diseaseday | gap | "5AFD5 not modelled" - it is ported now |
+
+Counts: **10 gap, 2 env, 0 stale** (the five stale avoidances were fixed
+in §16). Not counted: digests that leave out boot residue below the
+start-up stack (gen_talk, gen_travel - a scope choice, nothing steered)
+and gen_text leaving session handlers to gen_textnames/gen_textrsc
+(covered there).
+
+## 6. Tests that skip cases without comparing state
+
+| test | lines | why |
+|---|---|---|
+| dungeonblock | 83 hang | synthetic chain records of no type loop forever (kept bug, None in the port) |
+| tavern | 47 hang | step budget; cause still not classified |
+| restloop | 28 hang | step budget; cause still not classified |
+| qinit | 26 hang | down from 57 (real areas, §12) |
+| story | 26 hang | a question not there |
+| textrsc | 21 hang | a scan going round forever |
+| frame, invwin, keep, quests | 7, 5, 2, 1 hang | runaway walks (kept bugs) |
+| all tests | fault lines | result only. Lines containing "fault" (upper bound): text 681, frame 410, time 234, career 217, stock 203, spellbook 158, qinit 138, building 135, textnames 133, restloop 126, moon 100, diseaseday 94, effect 92, creature 79, config 74, custom 68, tavern 64, shelf 59, monster 55, magicitem 53 |
+
+## 7. End state
+
+Audit 5 put the reachable state at 25-40 KB beyond 327 KB; 18 KB has
+been ported since (345 KB). Of the ~75 KB left in G/M modules, an
+estimated **10-20 KB** is still reachable state: the frame's sweep,
+talk/click leftovers, 41347/13F4B/2F72F, per-frame input's dispatch,
+links' motion at the edges. That keeps the end of the method at about
+**355-365 KB of 673 KB (53-54%)**. Most remaining value is now in
+wiring (§3) and verification (§5, §6), which add no bytes but turn
+stubbed or uncompared paths into checked ones.
+
+## 8. Generator budget
+
+regen_check (JOBS=4) at 7e716e3: **all 98 generators reproduce**.
+Slowest under four jobs: frame 94, crime 89, diseaseday 86, qinit 74,
+restloop 68, enter 65, arriveblocks 53, story 51, travel 48, spellbook
+48 (s).
+
+Alone (one at a time; another fork's work kept the load average at
+3-4): frame **61**, crime 57, diseaseday 52, restloop 51, enter 50,
+qinit 43. Over ~60 s alone: **frame** only; crime, diseaseday, restloop
+and enter are within 10 s of it.
+
+Speed ideas:
+- **frame (61)**: profile per op (HARNESS.md's block hook); a
+  dos.Snapshot per world instead of rebuilding it per case; fastobj is
+  ruled out (stale stack), so any object-system cost must go by fewer
+  objects per world.
+- **crime (57)**: the 1e9-instruction step cases (195-day sentences):
+  cap most sentences, keep a few long ones aimed at the branches.
+- **diseaseday (52)**: 21 emulated days per case; start aimed cases near
+  the event instead of emulating the whole span.
+- **restloop (51)**: cap typed hours in most cases (audit 5 §7's idea,
+  not done).
+- **enter (50)**: fastobj is allowed (enter doesn't test the object
+  system); it would also make room for queue item 5's real builders.
