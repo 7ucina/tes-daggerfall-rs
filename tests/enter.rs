@@ -9,7 +9,6 @@ mod common;
 use common::{hex, PoolWorld};
 
 const SCRATCH: u32 = 0x3C_0000;
-const MAPLOGIC_C: u32 = 0x17_6C94;
 /// XnGine's two terrain maps (gen_enter.TERRAIN).
 const TERRAIN: u32 = 0x60_0000;
 /// The answers the synthetic cases give 86B0B's and 86794's callees
@@ -126,69 +125,6 @@ impl daggerfall::building::BuildingHooks for Rec {
     }
 }
 
-/// POLITIC and CLIMATE with one run a row (gen_enter.tables).
-fn tables(m: &mut Machine, region: u32, climate: u32) {
-    for (base, v) in [(SCRATCH, region), (SCRATCH + 0x1000, climate)] {
-        for i in 0..500 {
-            m.w32(base + 4 * i, 2000);
-        }
-        m.w8(base + 2000, 0xFF);
-        m.w8(base + 2001, 0x7F);
-        m.w8(base + 2002, v as u8);
-    }
-    m.w32(0x19_6B00, SCRATCH);
-    m.w32(0x19_6B04, SCRATCH + 0x1000);
-}
-
-fn build(pw: &mut PoolWorld, steps: &str, objs: &mut Vec<u32>) {
-    for s in steps.split(' ') {
-        let f: Vec<&str> = s.split(':').collect();
-        let a: Vec<u32> = f[1..].iter().map(|x| hex(x)).collect();
-        match f[0] {
-            "p" => {
-                let p = pw.player_sized(a[0]);
-                objs.push(p);
-            }
-            "c" => {
-                let o = pw.child(objs[a[0] as usize], a[1]);
-                pw.m.w8(o, a[2] as u8);
-                pw.m.w32(o + 0x1F, a[3]);
-                objs.push(o);
-            }
-            "l" => {
-                let (x, y) = (objs[a[0] as usize], objs[a[1] as usize]);
-                pw.m.w32(x + 0x33, y);
-            }
-            "w" => pw.m.w32(a[0], a[1]),
-            "h" => pw.m.w16(a[0], a[1] as u16),
-            "b" => pw.m.w8(a[0], a[1] as u8),
-            "o" => {
-                let v = objs[a[1] as usize] + a[2];
-                pw.m.w32(a[0], v);
-            }
-            "x" => pw.m.w32(objs[a[0] as usize] + a[1], a[2]),
-            "y" => pw.m.w16(objs[a[0] as usize] + a[1], a[2] as u16),
-            "z" => pw.m.w8(objs[a[0] as usize] + a[1], a[2] as u8),
-            "q" => {
-                let at = (objs[a[0] as usize] + a[1]) as usize;
-                let b = common::fill(a[2] as u64, a[3] as usize);
-                pw.m.mem[at..at + b.len()].copy_from_slice(&b);
-            }
-            "v" => pw.m.mem[a[0] as usize..(a[0] + a[1]) as usize].fill(a[2] as u8),
-            "f" => {
-                let b = common::fill(a[1] as u64, a[2] as usize);
-                pw.m.mem[a[0] as usize..a[0] as usize + b.len()].copy_from_slice(&b);
-            }
-            "T" => tables(&mut pw.m, a[0], a[1]),
-            "a" => {
-                let p = daggerfall::heap::alloc(&mut pw.m, a[1], MAPLOGIC_C, 1);
-                pw.m.w32(a[0], p);
-            }
-            o => panic!("step {o}"),
-        }
-    }
-}
-
 /// The region-backed cases' buffers (gen_enter.R_WORK, R_TERRAIN).
 const R_WORK: u32 = 0x60_0000;
 const R_TERRAIN: u32 = 0x68_0000;
@@ -222,7 +158,7 @@ fn matches_original() {
         }
         let world = pw.m.r32(0x19_5AC4);
         let mut objs = vec![world];
-        build(pw, p[1], &mut objs);
+        common::build_steps(pw, p[1], &mut objs);
         // the op, its arguments and the hooks' answers (4 and gen_enter's
         // FIXED; all 8 in the region-backed cases)
         let w: Vec<&str> = p[2].split(' ').filter(|s| !s.is_empty()).collect();

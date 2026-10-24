@@ -39,6 +39,19 @@ impl QcomHooks for Replay {
     fn terrain(&mut self, _: &mut Machine, x: u32, z: u32) -> u32 {
         ((x >> 12) ^ (z >> 11)) % 9
     }
+    // gen_qcom stubs the region and area loads: by address
+    fn region_table(&mut self, m: &mut Machine, region: u32) -> Option<()> {
+        self.call(m, 0x1_DD39, &[region]);
+        Some(())
+    }
+    fn relocate(&mut self, m: &mut Machine, region: u32, outdoors: u32, loc: u32, door: u32) -> Option<()> {
+        self.call(m, 0x8_76AD, &[region, outdoors, loc, door]);
+        Some(())
+    }
+    fn load_dungeon(&mut self, m: &mut Machine, n: u32) -> Option<()> {
+        self.call(m, 0x8_6794, &[n]);
+        Some(())
+    }
 }
 
 fn unhex(s: &str) -> Vec<u8> {

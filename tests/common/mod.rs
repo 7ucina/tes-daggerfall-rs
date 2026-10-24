@@ -501,3 +501,72 @@ impl std::ops::DerefMut for RegionWorld {
         &mut self.pw
     }
 }
+
+/// gen_enter's synthetic tables (gen_enter.SCRATCH) and maplogic.c's name.
+pub const ENTER_SCRATCH: u32 = 0x3C_0000;
+const ENTER_MAPLOGIC_C: u32 = 0x17_6C94;
+
+/// POLITIC and CLIMATE with one run a row (gen_enter.tables).
+pub fn enter_tables(m: &mut Machine, region: u32, climate: u32) {
+    for (base, v) in [(ENTER_SCRATCH, region), (ENTER_SCRATCH + 0x1000, climate)] {
+        for i in 0..500 {
+            m.w32(base + 4 * i, 2000);
+        }
+        m.w8(base + 2000, 0xFF);
+        m.w8(base + 2001, 0x7F);
+        m.w8(base + 2002, v as u8);
+    }
+    m.w32(0x19_6B00, ENTER_SCRATCH);
+    m.w32(0x19_6B04, ENTER_SCRATCH + 0x1000);
+}
+
+/// A case's world from its steps (harness/entercase.py's build): gen_enter's
+/// and the arrival code's callers' region-backed cases.
+pub fn build_steps(pw: &mut PoolWorld, steps: &str, objs: &mut Vec<u32>) {
+    for s in steps.split(' ') {
+        let f: Vec<&str> = s.split(':').collect();
+        let a: Vec<u32> = f[1..].iter().map(|x| hex(x)).collect();
+        match f[0] {
+            "p" => {
+                let p = pw.player_sized(a[0]);
+                objs.push(p);
+            }
+            "c" => {
+                let o = pw.child(objs[a[0] as usize], a[1]);
+                pw.m.w8(o, a[2] as u8);
+                pw.m.w32(o + 0x1F, a[3]);
+                objs.push(o);
+            }
+            "l" => {
+                let (x, y) = (objs[a[0] as usize], objs[a[1] as usize]);
+                pw.m.w32(x + 0x33, y);
+            }
+            "w" => pw.m.w32(a[0], a[1]),
+            "h" => pw.m.w16(a[0], a[1] as u16),
+            "b" => pw.m.w8(a[0], a[1] as u8),
+            "o" => {
+                let v = objs[a[1] as usize] + a[2];
+                pw.m.w32(a[0], v);
+            }
+            "x" => pw.m.w32(objs[a[0] as usize] + a[1], a[2]),
+            "y" => pw.m.w16(objs[a[0] as usize] + a[1], a[2] as u16),
+            "z" => pw.m.w8(objs[a[0] as usize] + a[1], a[2] as u8),
+            "q" => {
+                let at = (objs[a[0] as usize] + a[1]) as usize;
+                let b = fill(a[2] as u64, a[3] as usize);
+                pw.m.mem[at..at + b.len()].copy_from_slice(&b);
+            }
+            "v" => pw.m.mem[a[0] as usize..(a[0] + a[1]) as usize].fill(a[2] as u8),
+            "f" => {
+                let b = fill(a[1] as u64, a[2] as usize);
+                pw.m.mem[a[0] as usize..a[0] as usize + b.len()].copy_from_slice(&b);
+            }
+            "T" => enter_tables(&mut pw.m, a[0], a[1]),
+            "a" => {
+                let p = daggerfall::heap::alloc(&mut pw.m, a[1], ENTER_MAPLOGIC_C, 1);
+                pw.m.w32(a[0], p);
+            }
+            o => panic!("step {o}"),
+        }
+    }
+}

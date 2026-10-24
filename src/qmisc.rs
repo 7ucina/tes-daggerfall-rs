@@ -355,7 +355,7 @@ pub fn move_to_place(m: &mut Machine, h: &mut impl QcomHooks, a: u32) -> Option<
     let region = m.r8(0x19_6268) as u32;
     let to = m.r32(a + 0x2B);
     let place = m.r32(a + 0x3A);
-    h.call(m, 0x1_DD39, &[to]);
+    h.region_table(m, to)?;
     let mut p = m.r32(0x19_6A9C);
     let mut i = 0i32;
     loop {
@@ -368,9 +368,9 @@ pub fn move_to_place(m: &mut Machine, h: &mut impl QcomHooks, a: u32) -> Option<
         i += 1;
         p = p.wrapping_add(0x11);
     }
-    h.call(m, 0x1_DD39, &[region]);
-    h.call(m, 0x8_76AD, &[to, 1, i as u32, 0]);
-    h.call(m, 0x8_6794, &[0xFFFF_FFFF]);
+    h.region_table(m, region)?;
+    h.relocate(m, to, 1, i as u32, 0)?;
+    h.load_dungeon(m, 0xFFFF_FFFF)?;
     let partner = m.r32(m.r32(a + 0x20) + 0x33);
     if partner != 0 {
         let w = m.r32(WHERE);
