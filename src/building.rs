@@ -13,9 +13,11 @@
 //!
 //! The screens (758F0 repair, 767A6 the generic menu, 75B7A the daedra)
 //! only note their state ([196274] the screen, [196272] up) and load their
-//! picture. Everything unported - and the ported services with worlds of
-//! their own (guild halls 6DC35, talk 15674, the quest file loader 4BDB7,
-//! loading a dungeon) - goes to `BuildingHooks::call` by address.
+//! picture. The shelf's item window (922F6) and the ground's (926AD) open
+//! through invwin.rs. Everything unported - and the ported services with
+//! worlds of their own (guild halls 6DC35, talk 15674, the quest file
+//! loader 4BDB7, loading a dungeon) - goes to `BuildingHooks::call` by
+//! address.
 
 use crate::calendar::building_open;
 use crate::click;
@@ -212,7 +214,7 @@ fn enter_shop_body(m: &mut Machine, h: &mut impl BuildingHooks, a: u32, rec: u32
         m.w32(BACK_TO, a);
         m.w8(0x1A_4C9C, 1);
     } else {
-        h.call(m, 0x9_22F6, &[SHELF, 1, 4]);
+        crate::invwin::open_over(m, &mut ByCall(h), SHELF, 1, 4)?;
         m.w32(ON_LEAVE, 0x7_4C10);
         m.w32(BACK_TO, a);
     }
@@ -263,7 +265,7 @@ fn enter_house_body(m: &mut Machine, h: &mut impl BuildingHooks, a: u32, rec: u3
         }
     }
     let open = (m.r8(OPEN_FLAGS) & 2 != 0) as u32;
-    h.call(m, 0x9_22F6, &[SHELF, open, 4]);
+    crate::invwin::open_over(m, &mut ByCall(h), SHELF, open, 4)?;
     m.w32(ON_LEAVE, 0x7_4C10);
     m.w32(BACK_TO, a);
     Some(())
@@ -498,7 +500,8 @@ fn talk_body(m: &mut Machine, h: &mut impl BuildingHooks, npc: u32) -> Option<()
 /// and 47h, 48h and 51h (shops: 48h record 3 a closed house picked open,
 /// 135E6 at level 13h, gets treasure 5FA0E 0Eh and its stock; others below
 /// record 4 7499C); with none, 4Ah says it has nothing of value, 5Fh asks
-/// to leave the dungeon (7DDC9 26h, answered yes: 926AD; else the
+/// to leave the dungeon (7DDC9 26h, answered yes: the window over the
+/// ground, invwin 926AD; else the
 /// automap saved, 28BCD, and 86D37). None where the original faults.
 pub fn door(m: &mut Machine, h: &mut impl BuildingHooks, pick: u32) -> Option<u32> {
     m.guard(|m| door_body(m, h, pick))?
@@ -583,7 +586,7 @@ fn door_body(m: &mut Machine, h: &mut impl BuildingHooks, pick: u32) -> Option<u
                 }
                 if m.r8(0x19_6271) == 1 {
                     m.w8(0x19_62B1, 1);
-                    h.call(m, 0x9_26AD, &[1, 0, 2]);
+                    crate::invwin::open(m, &mut ByCall(h), 1, 0, 2)?;
                 } else {
                     h.call(m, 0x2_8BCD, &[]);
                     let here = m.r16(m.r32(0x19_5AC4) + 0x1B) as u32;
@@ -666,6 +669,39 @@ impl<H: BuildingHooks> crate::map::RegionHooks for ByCall<'_, H> {
     }
     fn load_region(&mut self, m: &mut Machine, region: u32) {
         self.0.call(m, 0x1_DF7F, &[region]);
+    }
+}
+
+// The inventory window (922F6, 926AD) runs ported; what it reaches
+// unported goes by address.
+impl<H: BuildingHooks> crate::inventory::InvHooks for ByCall<'_, H> {
+    fn break_item(&mut self, m: &mut Machine, item: u32) -> Option<()> {
+        self.0.call(m, 0x9_6F95, &[item]);
+        Some(())
+    }
+    fn message(&mut self, m: &mut Machine, id: u32, flag: u32) {
+        self.0.call(m, 0x3_F09F, &[id, flag]);
+    }
+    fn quest_call(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32 {
+        self.0.call(m, addr, args)
+    }
+    fn remove_effect(&mut self, m: &mut Machine, effect: u32) {
+        self.0.call(m, 0x8_A4E4, &[effect]);
+    }
+    fn start_spell(&mut self, m: &mut Machine, obj: u32) {
+        self.0.call(m, 0x5_AFD5, &[obj]);
+    }
+}
+
+impl<H: BuildingHooks> crate::inventory::EquipHooks for ByCall<'_, H> {
+    fn sound(&mut self, m: &mut Machine, id: u32, at: u32, volume: u32) {
+        self.0.call(m, 0x6_9938, &[id, at, volume]);
+    }
+}
+
+impl<H: BuildingHooks> crate::invuse::ActionHooks for ByCall<'_, H> {
+    fn call(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32 {
+        self.0.call(m, addr, args)
     }
 }
 

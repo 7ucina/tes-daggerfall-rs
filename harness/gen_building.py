@@ -10,7 +10,8 @@ overrides ('addr:width:value', z = zero a span, s = a string, c = a pool
 child made there: the shelf's old contents, the player's memberships).
 Callees outside the
 flows (and the ported ones with worlds of their own: guild halls 6DC35,
-talk 15674, the quest loader 4BDB7) are stubbed and logged as 'addr regs';
+talk 15674, the quest loader 4BDB7) are stubbed (the item window 922F6/
+926AD runs for real: only its drawing 92349 is stubbed) and logged as 'addr regs';
 the ones whose value is used answer from per-address queues in the line.
 The object library, item making 5E540/45A1D, the faction lookups, the
 memberships, the quest-file pick 4C274, the quest events 4BBD8, opening
@@ -38,10 +39,10 @@ SHELF = 0x1960d9
 OPS = ['shop', 'shop', 'house', 'house', 'enter', 'restock', 'putback', 'visited', 'title', 'book',
        'talk', 'talk', 'talk', 'person', 'first', 'screen', 'door', 'door', 'activate']
 # stubbed callees: the registers they take
-STUBS = {0x7d24f: 1, 0x922f6: 3, 0x5f75b: 2, 0x60430: 2, 0x6077f: 2, 0x5ee0c: 3, 0x59b7b: 1,
+STUBS = {0x7d24f: 1, 0x92349: 0, 0x5f75b: 2, 0x60430: 2, 0x6077f: 2, 0x5ee0c: 3, 0x59b7b: 1,
          0x12b136: 0, 0x6cb53: 2, 0x4bdb7: 1, 0x59973: 1, 0x31843: 3, 0x2c406: 1, 0x4cb5d: 1,
          0x15674: 1, 0x6dc35: 1, 0x86794: 1, 0x28c72: 0, 0x7cba1: 1, 0x287bd: 2,
-         0x87281: 1, 0x873de: 0, 0x3f09f: 2, 0x926ad: 3, 0x28bcd: 0, 0x86d37: 1, 0x64589: 2,
+         0x87281: 1, 0x873de: 0, 0x3f09f: 2, 0x28bcd: 0, 0x86d37: 1, 0x64589: 2,
          0x5c6a2: 1, 0x7d7ba: 0, 0x5bcde: 1, 0x75e08: 2, 0x75e7b: 2, 0x75ea2: 2, 0x75f48: 2,
          0x75fff: 2, 0x76460: 2, 0x7606c: 2, 0x76088: 2, 0x762b6: 2, 0x763c6: 2, 0x76503: 2,
          0x3ec2a: 2, 0x69938: 3, 0x70370: 2, 0x614fb: 1, 0x4d195: 1}
