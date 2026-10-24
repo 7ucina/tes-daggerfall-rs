@@ -17,7 +17,7 @@ reported BUILD, never caught: rewrite it. A test run that takes 3x the
 unmutated run (+60 s) is a hang and counts as caught; its whole process
 group is killed. Prints one line per mutant (caught/MISSED/??/BUILD) and
 a summary; exit status 1 unless every mutant was applied, built and
-caught."""
+caught. Only one sweep runs per checkout at a time (target/mutate.lock)."""
 import sys
 
 # tools/ holds dis.py, which would shadow the standard library's dis
@@ -25,6 +25,7 @@ import sys
 # from the import path before anything else is imported
 del sys.path[0]
 
+import fcntl  # noqa: E402
 import os  # noqa: E402
 import signal  # noqa: E402
 import subprocess  # noqa: E402
@@ -69,6 +70,16 @@ def fails():
     return False
 
 
+# One sweep per checkout: a sweep edits FILE in place, so a second sweep
+# in the same tree builds with the first one's mutant, and two sweeps of
+# one file can each take the other's mutant for the original and leave it
+# in the file. The lock lives in target/ (per checkout, not in git).
+os.makedirs('target', exist_ok=True)
+lock = open('target/mutate.lock', 'w')
+try:
+    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+except BlockingIOError:
+    sys.exit('another mutate.py sweep is running in this checkout; run sweeps one after another')
 orig = open(path).read()
 # the unmutated run sets the time limit: a mutant taking 3x as long (and
 # at least 60 s more) is hung
