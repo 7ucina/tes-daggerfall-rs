@@ -38,6 +38,11 @@
 //! +0 its texture word, +3 a byte, +4 the next linked record, +8 a word.
 //! A flat: +0 its texture word, +2 a word, +4/+5 bytes (a person's
 //! faction), +6 the next linked record, +0Ah its kind (1Dh a person).
+//!
+//! Kept bugs: a record of a type other than 1..3 lists and places the
+//! previous record's object again (36233's local); a chain record of no
+//! type is an endless loop (None); the 201h-th listed object is written
+//! over the quarter slots before the fatal box.
 use crate::archive::{self, ArchiveHooks};
 use crate::character::atoi;
 use crate::cstring::{memset_at, strncpy_at};
