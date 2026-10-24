@@ -986,3 +986,42 @@ real launch would walk garbage), attack.rs's and damage.rs's 2F490 (a
 person's or creature's hurt: their generators would need the missile
 stubs), 7D819's flight branch (7D819 itself is unported), the rest of
 runspell.c (5B206, 5B24C, 5B6AE, 5CB47, 5CE17, 5D151).
+
+## 12. Round 9 status: the inventory window
+
+Ported (src/invwin.rs): opening 926AD/922F6 (over the ground a new pile
+beside the camera), a frame 92903 (the haggled deal settled; the button
+or cell under the click dispatched through the tables at 188281, seven
+per shop kind, and 188425, 45 cells), closing 92BF7, drawing 92ED8 with
+the screen copies real (A1023 into [143550]) and the lists built (95D2C,
+95E32, 958D0, 95B81, the cell 934F6 - at the repairer it makes an item
+whole once its time is up - 93372, 9751E/97616, the condition figures),
+the clicks 9401E, 94264, 94324, 945C0, 946D4, the buttons (97D5A..97DC0,
+scrolls 93EE5..93F72, tabs 93FB1, 922CA, the wagon 97CC9), hiding 98224
+with 5FD36, stealing 97E4B, giving back 98008/92013, dropping gold 97DE2,
+identifying by spell 980DF/9848E, the repairer 99211/992FA (9830F's
+unset stack words come from the hooks), the prices 96997/91DE1,
+96A14/91F7C, 984E0, after a deal 98538/99391/97F6F/921CC, closing's
+96AB4/9219A/98F50, the weapons in hand 98F7A, magic items' values
+991E7/99155, the wagon 97271/971C1/9721F, arrows 973B3, 94D5A, CE44C.
+text.rs's %kg became `weight_text`; printf gained `itoa` (A0DD9).
+
+Hooks (ActionHooks::call by address): pictures 92349/92476, 144F68/
+144FB4, 7CA1F, 93A6A/93BD9/93DCB, 58E15, CE31C, CD308/CD31A/135E90,
+the key binding 42F0F, 8C4E4, 30F39, 728D2, 3B1F3, the guards 40C87,
+[195ADC], and 92BF7's wait for Escape to clear (KEY_WAIT 92C39).
+
+Kept: a pile not under the one the window started from makes closing
+walk on through 0 and low memory for ever (None in the port); an item
+moved under 96AB4's walks can be met again for ever (None past 100000
+visits). The arrows' extra frame 3/8 (+79h up then down) is seen only
+by the picture hook. A booted session's region price factors are all
+zero (every price 0): gen_invwin sets the region's.
+
+Wired: invuse.rs's 94FA8 closes the window for real (letters, books).
+Still by hook: click.rs's open_window (922F6) and building.rs's shelf
+window (922F6), effect.rs's and spellbook.rs's 926AD, frame.rs's 92903
+(the main loop: gen_frame's worlds would need the window's pictures,
+screen and hit map before 92903 could run there), save.rs's own 922CA.
+Not ported: the transport screen 98651/98941/98A15 (a modal loop), 95EDB
+and 98573 (no caller found), 93ECD (empty).

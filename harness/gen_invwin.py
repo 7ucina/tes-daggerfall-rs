@@ -416,6 +416,11 @@ def case(n):
         if r.random() < 0.7:
             w(writes, 0x195d44, 4, 3)
         if r.random() < 0.3:
+            # the repairer's own container (196120) as the pile: items left
+            # there take the day word [195D54]
+            w(writes, 0x195b20, 4, 0x196120)
+            w(writes, 0x195b34, 4, 0x196120)
+        if r.random() < 0.3:
             # the quality byte equal to the guild's kind (0Bh)
             w(writes, SHOPREC + 0x19, 1, 0xb)
     if op in ('draw', 'frame') and kind in (1, 3) and r.random() < 0.5:
@@ -467,6 +472,11 @@ def case(n):
         w(writes, g, 1, 0x21)
         w(writes, 0x195b20, 4, g)
         w(writes, 0x195b34, 4, g)
+    if objs and r.random() < 0.2:
+        # a deletion left queued (7D6EA): closing's 96AB4 empties the
+        # queue before it deletes
+        w(writes, 0x195d68, 4, 1)
+        w(writes, 0x1a51e8, 4, r.choice(objs))
     sel = r.choice(objs + [0]) if objs else 0
     w(writes, SELECTED, 4, sel)
     for i in range(5):
@@ -524,6 +534,13 @@ def case(n):
                     hi = mid
             w(writes, o + 0x47 + 0x39, 4, lo)
             e.w32(0x195b54, saved)
+    elif op == 'identify' and r.random() < 0.5:
+        # the skill on the first item's roll (7D6AE(1, 100) = 1 + rand % 100)
+        sd = e.u32(emu.RAND_SEED)
+        roll = 1 + e.call(0x9dc25) % 100
+        e.w32(emu.RAND_SEED, sd)
+        w(writes, pb + 0x21e, 1, roll + r.choice([-1, 0, 0, 1]))
+        w(writes, pb + 0x8d, 2, 0x7fff)
     elif op == 'steal' and r.random() < 0.5:
         # the skill set so the chance lands on the roll (or one off)
         sd = e.u32(emu.RAND_SEED)
