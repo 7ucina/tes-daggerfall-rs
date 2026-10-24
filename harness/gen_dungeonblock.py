@@ -66,7 +66,7 @@ def session(region):
     e.record(0x135d00, 'PIC', calls, regs=('eax', 'edx', 'ebx'), ret=pic)
     e.record(0x135e39, 'TW', calls, regs=())
     e.record(0xc7f07, 'OR', calls, regs=('eax', 'edx', 'ebx', 'ecx'))
-    e.fatal_box('X', calls, regs=())
+    e.fatal_box('X', calls, regs=('eax',))
     return rw
 
 
@@ -234,7 +234,7 @@ def aim1(rw):
     return 'block', [dn, i], steps
 
 
-def aim2(rw):
+def aim2(rw, extra=False):
     """Aim block 2: 36233 and 367E5 directly on a synthetic record list in
     the work buffer (the RDB's model list at +14h, an action-data list at
     +233Ch, records at +3000h, their resources at +5000h, action records
@@ -242,7 +242,9 @@ def aim2(rw):
     bits, action offsets of 0, a list ending in a link of 0, flags and
     colours with the sign bit, marker frames over 1Fh, picture frames of
     40h on, lights and unknown types in chains, more than 200h objects
-    made."""
+    made. With `extra` (aim block 3): links of 1, stale entries past the
+    count in the list of objects made (offsets with high bits too), and
+    people of faction 0 (845F1 gives them the region's)."""
     e = rw.e
     dn = r.randrange(rw.dungeons)
     read_dungeon(e, dn)
@@ -282,7 +284,7 @@ def aim2(rw):
 
     def link(i):
         # forward only (no cycles): a later record, or an end
-        return r.choice([rec(j) for j in range(i + 1, n)] + [0xffffffff, 0xffffffff, 0])
+        return r.choice([rec(j) for j in range(i + 1, n)] + [0xffffffff, 0xffffffff, 0] + ([1] if extra else []))
     for i in range(n):
         p = B + rec(i)
         w_(steps, 'w', p, rec(i + 1) if i < n - 1 else r.choice([0xffffffff, 0, 0xfffffff0]))
@@ -318,7 +320,10 @@ def aim2(rw):
                 w_(steps, 'b', q + 0xa, r.choice([5, 5, 4]))
             else:
                 w_(steps, 'w', q + 6, link(i))
-                w_(steps, 'b', q + 0xa, r.choice([0x1d, 0x1d, 5, r.getrandbits(8)]))
+                kind = r.choice([0x1d, 0x1d, 5, r.getrandbits(8)])
+                w_(steps, 'b', q + 0xa, kind)
+                if extra and kind == 0x1d and r.random() < 0.5:
+                    w_(steps, 'h', q + 4, 0)
     # the 6392h flat's link 416Bh: a light ending the chain
     w_(steps, 'b', B + 0x416b + 0x14, 2)
     w_(steps, 'w', B + 0x416b + 0x15, 0x5800)
@@ -334,13 +339,29 @@ def aim2(rw):
     w_(steps, 'w', 0x1995e8, B)
     w_(steps, 'w', 0x199604, B)
     w_(steps, 'w', 0x199614, r.choice([0] * 14 + [3, 0x1fe, 0x1ff, 0x200, 0x201]))
+    if extra:
+        # stale entries past the count: what 36A41 must not read. A start
+        # marker of frame 2Ah (k 8, but not 638Ah) under a clear flag is
+        # not made yet starts a chain, so its offset is looked up and not
+        # found - the stale entries name it.
+        j = r.randrange(n)
+        w_(steps, 'b', B + rec(j) + 0x14, 3)
+        q = B + res(j)
+        w_(steps, 'h', q, 0x63aa)
+        w_(steps, 'h', q + 2, r.choice([1, 0x10, r.getrandbits(16) | 1]))
+        w_(steps, 'w', q + 6, link(j))
+        w_(steps, 'b', p + 3, 0)
+        w_(steps, 'w', 0x199614, 0)
+        for i in range(24):
+            w_(steps, 'w', 0x1985d4 + 8 * i, rec(j) | r.choice([0, 0, 0, 0x10000, 0x80000000]))
+            w_(steps, 'w', 0x1985d8 + 8 * i, r.getrandbits(32))
     w_(steps, 'b', 0x1962aa, r.choice([0, 0, 1]))
     return 'list', [dn, rec(0), r.randrange(10)], steps
 
 
 # aimed blocks: after every random case, each from its own stream, so the
 # lines above stay as they were
-for blk, (fn, n_) in enumerate([(aim1, 120), (aim2, 160)], 1):
+for blk, (fn, n_) in enumerate([(aim1, 120), (aim2, 160), (lambda rw: aim2(rw, True), 100)], 1):
     r = random.Random(int(sys.argv[3]) * 1000 + blk if len(sys.argv) > 3 else 1000 + blk)
     region = REGIONS[blk % len(REGIONS)]
     rw = session(region)

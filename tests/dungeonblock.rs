@@ -25,8 +25,8 @@ struct Rec {
 }
 
 impl ArchiveHooks for Rec {
-    fn error(&mut self, _: &mut Machine, _: u32) {
-        self.calls.push("X".to_string());
+    fn error(&mut self, _: &mut Machine, msg: u32) {
+        self.calls.push(format!("X {msg:x}"));
     }
 }
 
