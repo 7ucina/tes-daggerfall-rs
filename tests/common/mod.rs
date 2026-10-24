@@ -238,15 +238,20 @@ impl PoolWorld {
         let img = image()?;
         let mut m = daggerfall::boot::boot(&img, &["Z.CFG"], &["PATH=C:\\"]).unwrap().m;
         daggerfall::object::init(&mut m).unwrap();
+        Some(PoolWorld::snapshot(m))
+    }
+
+    /// A pool world whose restore point is machine `m` as it stands.
+    pub fn snapshot(m: Machine) -> PoolWorld {
         let top = m.dpmi_top;
-        Some(PoolWorld {
+        PoolWorld {
             image: m.mem[0x1_0000..0x1B_6000].to_vec(),
             stack: m.mem[0x3E_0000..0x40_0000].to_vec(),
             arena: m.mem[0x100_0000..top as usize].to_vec(),
             dos: m.dos.clone(),
             top,
             m,
-        })
+        }
     }
 
     /// Back to the session as booted (the ranges dos.Snapshot keeps).
@@ -391,5 +396,90 @@ impl MissileAnswers {
             }
             _ => return None,
         })
+    }
+}
+
+/// harness/regionworld.py's twin: a pool world whose session also has the
+/// data paths and disk tables set, MAPS.BSA open and region `region`'s
+/// tables read (1DD39) - the world 86B0B, 86794, 87F76, 1E3D3 and 876AD
+/// need. Derefs to its PoolWorld.
+pub struct RegionWorld {
+    pub pw: PoolWorld,
+    pub region: u32,
+    pub dungeon_ids: Vec<u32>,
+}
+
+/// The hooks the region load reaches (none answer anything that matters).
+#[derive(Default)]
+struct LoadHooks;
+
+impl daggerfall::archive::ArchiveHooks for LoadHooks {
+    fn error(&mut self, _: &mut Machine, _: u32) {
+        panic!("region load: error box");
+    }
+}
+
+impl daggerfall::map::MapHooks for LoadHooks {
+    fn save_bits(&mut self, _: &mut Machine, _: u32) {}
+    fn location_id(&mut self, _: &mut Machine, _: u32, _: u32) -> u32 {
+        0
+    }
+}
+
+fn put_str(m: &mut Machine, at: u32, s: &str) {
+    for (i, b) in s.bytes().chain([0]).enumerate() {
+        m.w8(at + i as u32, b);
+    }
+}
+
+impl RegionWorld {
+    pub const NAME: u32 = 0x3F_0000;
+    pub const WORK: u32 = 0x60_0000;
+    pub const NAMEBUF: u32 = 0x61_0000;
+
+    pub fn new(region: u32) -> Option<RegionWorld> {
+        const FILES_AREA: u32 = 0x36_0000;
+        const DIRS_AREA: u32 = 0x36_8000;
+        let img = image()?;
+        let mut m = daggerfall::boot::boot(&img, &["Z.CFG"], &["PATH=C:\\"]).unwrap().m;
+        put_str(&mut m, 0x19_17E4, "c:\\dagger\\arena2\\");
+        put_str(&mut m, 0x19_1834, "d:\\dagger\\arena2\\");
+        m.w32(0x1A_49FC, DIRS_AREA);
+        m.w32(0x1A_49F8, DIRS_AREA);
+        m.w32(0x1A_49F4, FILES_AREA);
+        m.w32(0x1A_4A00, FILES_AREA);
+        m.w32(0x1A_4A08, 0);
+        for name in ["MAPS.BSA", "BLOCKS.BSA", "HAZE.000"] {
+            put_str(&mut m, Self::NAME, name);
+            daggerfall::disk::add_file(&mut m, Self::NAME);
+        }
+        put_str(&mut m, Self::NAME, "dummy");
+        daggerfall::disk::add_dir(&mut m, Self::NAME);
+        put_str(&mut m, 0x1A_5B88, "MAPSAVE.SAV");
+        m.w32(0x19_5C44, Self::WORK);
+        m.w32(0x14_7954, Self::NAMEBUF);
+        put_str(&mut m, Self::NAME, "MAPS.BSA");
+        let bsa = daggerfall::archive::open(&mut m, Self::NAME, 0, false).unwrap();
+        m.w32(0x19_6AAC, bsa);
+        daggerfall::object::init(&mut m).unwrap();
+        m.w8(0x19_6268, region as u8);
+        daggerfall::map::load_region(&mut m, &mut LoadHooks, region).unwrap();
+        daggerfall::area::dungeon(&mut m, &mut LoadHooks, 0x3A_0000, 0).unwrap();
+        let n = m.r32(0x19_6A84).min(0x200);
+        let dungeon_ids = (0..n).map(|i| m.r32(Self::WORK + 8 * i + 4)).collect();
+        Some(RegionWorld { pw: PoolWorld::snapshot(m), region, dungeon_ids })
+    }
+}
+
+impl std::ops::Deref for RegionWorld {
+    type Target = PoolWorld;
+    fn deref(&self) -> &PoolWorld {
+        &self.pw
+    }
+}
+
+impl std::ops::DerefMut for RegionWorld {
+    fn deref_mut(&mut self) -> &mut PoolWorld {
+        &mut self.pw
     }
 }
