@@ -101,11 +101,15 @@ def _load():
         so = os.path.join(here, 'divhook-%s.so' % tag)
         if not os.path.exists(so):
             os.makedirs(here, exist_ok=True)
-            src = os.path.join(here, 'divhook-%s.c' % tag)
+            # per-process source and output: generators run in parallel,
+            # and a shared .c rewritten mid-compile once gave a .so with
+            # no dispatch symbol, installed for every later run
+            src = os.path.join(here, 'divhook-%s.%d.c' % (tag, os.getpid()))
             with open(src, 'w') as f:
                 f.write(SRC)
             tmp = so + '.%d' % os.getpid()
             subprocess.run(['cc', '-O2', '-shared', '-fPIC', '-o', tmp, src], check=True)
+            os.remove(src)
             os.replace(tmp, so)
         _lib = ctypes.CDLL(so)
     return _lib

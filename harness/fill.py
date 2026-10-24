@@ -56,11 +56,14 @@ def _clib():
     so = os.path.join(here, 'fast-%s.so' % tag)
     if not os.path.exists(so):
         os.makedirs(here, exist_ok=True)
-        src = os.path.join(here, 'fast-%s.c' % tag)
+        # per-process source too: a shared .c rewritten mid-compile by a
+        # parallel generator gives a broken .so (stubhook.py's race)
+        src = os.path.join(here, 'fast-%s.%d.c' % (tag, os.getpid()))
         with open(src, 'w') as f:
             f.write(_C_SRC)
         tmp = so + '.%d' % os.getpid()
         subprocess.run(['cc', '-O2', '-shared', '-fPIC', '-o', tmp, src], check=True)
+        os.remove(src)
         os.replace(tmp, so)  # atomic: parallel generators may race here
     lib = ctypes.CDLL(so)
     lib.fnv.restype = ctypes.c_uint
