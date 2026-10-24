@@ -116,6 +116,20 @@ How a routine gets ported and checked. Read this before starting a round.
   test records the same calls.
 - Digest every buffer the routine may touch to catch stray writes.
 - Mutation-check: break one condition in the port and see the test fail.
+  Use `tools/mutate.py FILE TESTS -f LIST` (one shared driver; don't
+  write a private copy). It builds with the `mutate` profile (release +
+  incremental: ~3 s per mutant rebuild instead of ~15 s) and refuses to
+  sweep when the tests fail unmutated (a failing baseline makes every
+  mutant look caught). Keep the LIST files: a later sweep re-runs only
+  the lines that matter (below).
+- Aimed cases go in their own block AFTER the generator's random cases,
+  drawn from their own stream (`random.Random(seed * 1000 + k)` for aim
+  block k), never by changing what the main loop draws. Then adding an
+  aim leaves every earlier line of the vector file byte-identical, so
+  mutants already caught stay caught (the test stops at the first
+  differing line, and those lines haven't changed): re-sweep only the
+  misses. Changing the main loop, the set-up or a stub's answers shifts
+  the whole stream and needs a full re-sweep; say so in the commit.
 - Where the original faults (bad pointer, runaway walk), the port
   returns `None`; keep the original's bugs.
 - Division by zero never faults: the game installs a divide-error handler
