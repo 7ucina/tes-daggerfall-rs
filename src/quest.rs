@@ -306,6 +306,9 @@ impl<H: TextHooks> TextHooks for RealSymbols<H> {
     fn building_npc(&mut self, m: &mut Machine, building: u32) -> u32 {
         self.0.building_npc(m, building)
     }
+    fn dir_stale(&mut self, m: &mut Machine) -> u16 {
+        self.0.dir_stale(m)
+    }
 }
 
 // Notes for the next round: the command interpreter, qcom.c 29958
