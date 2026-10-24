@@ -246,6 +246,27 @@ impl<H: FrameHooks> crate::missile::MissileHooks for ByCall<'_, H> {
     }
 }
 
+impl<H: FrameHooks> crate::spellbook::IconHooks for ByCall<'_, H> {
+    fn icon(&mut self, m: &mut Machine, x: u32, y: u32, frame: u32) {
+        ByCall::call(self, m, 0xC_D20E, &[x, y, frame]);
+    }
+}
+
+impl<H: FrameHooks> crate::hud::HudHooks for ByCall<'_, H> {
+    fn blit(&mut self, m: &mut Machine, x: u32, y: u32, w: u32, h: u32, src: u32, flag: u32) {
+        ByCall::call(self, m, 0x14_4ED8, &[x, y, w, h, src, flag]);
+    }
+    fn bar(&mut self, m: &mut Machine, x: u32, y: u32, w: u32, h: u32, src: u32) {
+        ByCall::call(self, m, 0x14_4F68, &[x, y, w, h, src]);
+    }
+    fn picture(&mut self, m: &mut Machine, x: u32, y: u32, w: u32, h: u32, src: u32) {
+        ByCall::call(self, m, 0x14_4FB4, &[x, y, w, h, src]);
+    }
+    fn heading(&mut self, m: &mut Machine, x0: u32, z0: u32, x1: u32, z1: u32) -> u32 {
+        ByCall::call(self, m, 0xC_808D, &[x0, z0, x1, z1])
+    }
+}
+
 impl<H: FrameHooks> crate::building::BuildingHooks for ByCall<'_, H> {
     fn call(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32 {
         ByCall::call(self, m, addr, args)
@@ -758,8 +779,12 @@ pub fn frame(m: &mut Machine, h: &mut impl FrameHooks) -> Option<()> {
     let r = time::real_time(m, &mut b);
     done(b.failed, r)?;
     m.w32(STAGE, 0x6D);
-    h.call(m, 0x5_CB47, &[]);
-    h.call(m, 0x5_CE17, &[]);
+    let mut b = ByCall::new(h);
+    let r = crate::spellbook::effect_icons(m, &mut b);
+    done(b.failed, r)?;
+    let mut b = ByCall::new(h);
+    let r = crate::hud::draw(m, &mut b);
+    done(b.failed, r)?;
     m.w32(STAGE, 0x6E);
     if m.r8(AWAKE) != 0 {
         let mut b = ByCall::new(h);
