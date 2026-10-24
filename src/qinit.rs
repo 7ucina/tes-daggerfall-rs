@@ -98,16 +98,32 @@ const FACTION_PICKS: u32 = 0x17_A270;
 const BUILDING_PICKS: u32 = 0x17_A25C;
 
 pub trait QinitHooks: CreatureHooks {
-    /// 86397: let go of the area loaded into `area` (1970C8).
-    fn area_free(&mut self, m: &mut Machine, area: u32);
+    /// 86397: let go of the area loaded into `area` (1970C8). By default
+    /// the real routine (area.rs); tests on scripted locations override
+    /// the three area hooks.
+    fn area_free(&mut self, m: &mut Machine, area: u32) -> Option<()> {
+        crate::area::free(m, area);
+        Some(())
+    }
     /// 1E3D3: load location `index` of the current map (MAPS.BSA, from
     /// the open handle [196AAC]) into `area`. Fields as 87F76's.
-    fn area_index(&mut self, m: &mut Machine, area: u32, index: u32);
-    /// 87F76: load into `area` the location (`region`, `location`) of the
-    /// kind `kind` asks for: +04 its building count, +08 the buildings
-    /// (6 bytes: record number, flags, id), +0C its object, +10 its block
-    /// (the name; +2B the building records, 1Ah bytes each).
-    fn area_load(&mut self, m: &mut Machine, area: u32, region: u32, location: u32, kind: u32);
+    fn area_index(&mut self, m: &mut Machine, area: u32, index: u32) -> Option<()>
+    where
+        Self: Sized,
+    {
+        crate::area::town(m, self, area, index)
+    }
+    /// 87F76 (person record +04, +06, +03 as EDX, EBX, ECX: the mode, the
+    /// kind, the retry): load a location into `area`: +04 its building
+    /// count, +08 the buildings (6 bytes: record number, flags, id), +0C
+    /// its object, +10 its block (the name; +2B the building records, 1Ah
+    /// bytes each).
+    fn area_load(&mut self, m: &mut Machine, area: u32, mode: u32, kind: u32, retry: u32) -> Option<()>
+    where
+        Self: Sized,
+    {
+        crate::area::load(m, self, area, mode, kind as i32, retry)
+    }
     /// The stack word 78566 reads as its class index when 3323C calls it
     /// (residue of the calls before; see creature::create).
     fn foe_stale(&mut self, m: &mut Machine) -> u32;
@@ -331,10 +347,10 @@ pub fn person(m: &mut Machine, h: &mut impl QinitHooks, rec: u32) -> Option<u32>
             m.w8(rec + 3, m.r8(rec + 3) - 1);
         }
         let (list, count, loc, blk) = if m.r8(rec + 3) != 0 {
-            h.area_free(m, AREA);
-            let (region, location, kind) =
+            h.area_free(m, AREA)?;
+            let (mode, kind, retry) =
                 (m.r16(rec + 4) as u32, m.r16(rec + 6) as i16 as i32 as u32, m.r8(rec + 3) as i8 as i32 as u32);
-            h.area_load(m, AREA, region, location, kind);
+            h.area_load(m, AREA, mode, kind, retry)?;
             (m.r32(AREA + 8), m.r32(AREA + 4), m.r32(AREA + 0xC), m.r32(AREA + 0x10))
         } else {
             (m.r32(BUILDINGS), m.r32(BUILDING_COUNT), m.r32(crate::object::WORLD), m.r32(crate::object::WORLD_BLOCK))
@@ -410,7 +426,7 @@ pub fn person(m: &mut Machine, h: &mut impl QinitHooks, rec: u32) -> Option<u32>
             memcpy_at(m, block, src, 0x1A, QINIT_C, 0x1E3, 4);
         }
         strcpy_at(m, block + 0x1A, blk, 4, QINIT_C, 0x1E5);
-        h.area_free(m, AREA);
+        h.area_free(m, AREA)?;
         return Some(1);
     }
 }
@@ -726,8 +742,8 @@ fn place_(m: &mut Machine, h: &mut impl QinitHooks, rec: u32) -> Option<u32> {
         let (list, count, loc, blk) = if m.r16(rec + 2) & 0xFF == 0 {
             (m.r32(BUILDINGS), m.r32(BUILDING_COUNT), m.r32(crate::object::WORLD), m.r32(WORLD_BLOCK))
         } else {
-            h.area_free(m, AREA);
-            area_random(m, h, AREA);
+            h.area_free(m, AREA)?;
+            area_random(m, h, AREA)?;
             (m.r32(AREA + 8), m.r32(AREA + 4), m.r32(AREA + 0xC), m.r32(AREA + 0x10))
         };
         let buf = m.r32(SCRATCH);
@@ -848,7 +864,7 @@ fn place_(m: &mut Machine, h: &mut impl QinitHooks, rec: u32) -> Option<u32> {
             let id = new_id(m, m.r32(obj + 0x1F) >> 16);
             m.w32(obj + 0x1F, id);
         }
-        h.area_free(m, AREA);
+        h.area_free(m, AREA)?;
         return Some(1);
     }
 }
@@ -869,14 +885,11 @@ pub fn record_object(m: &Machine, kind: u32, rec: u32) -> u32 {
 /// 87E68 (area::random_with) with qinit's area hooks: a random location
 /// of the current map whose type is under 3 into `area` (1E3D3), with
 /// none only 86397.
-pub fn area_random(m: &mut Machine, h: &mut impl QinitHooks, area: u32) {
-    crate::area::random_with(m, area, |m, i| {
-        match i {
-            Some(i) => h.area_index(m, area, i),
-            None => h.area_free(m, area),
-        }
-        Some(())
-    });
+pub fn area_random(m: &mut Machine, h: &mut impl QinitHooks, area: u32) -> Option<()> {
+    crate::area::random_with(m, area, |m, i| match i {
+        Some(i) => h.area_index(m, area, i),
+        None => h.area_free(m, area),
+    })
 }
 
 const LOGBOOK: u32 = 0x19_59B0;

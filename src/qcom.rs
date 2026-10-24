@@ -183,15 +183,18 @@ impl<H: QcomHooks> crate::creature::CreatureHooks for Loader<'_, H> {
 }
 
 impl<H: QcomHooks> crate::qinit::QinitHooks for Loader<'_, H> {
-    fn area_free(&mut self, m: &mut Machine, _area: u32) {
+    fn area_free(&mut self, m: &mut Machine, _area: u32) -> Option<()> {
         // 86397 takes no argument (the area is its global 1970C8)
         self.0.call(m, 0x8_6397, &[]);
+        Some(())
     }
-    fn area_index(&mut self, m: &mut Machine, area: u32, index: u32) {
+    fn area_index(&mut self, m: &mut Machine, area: u32, index: u32) -> Option<()> {
         self.0.call(m, 0x1_E3D3, &[area, index]);
+        Some(())
     }
-    fn area_load(&mut self, m: &mut Machine, area: u32, region: u32, location: u32, kind: u32) {
-        self.0.call(m, 0x8_7F76, &[area, region, location, kind]);
+    fn area_load(&mut self, m: &mut Machine, area: u32, mode: u32, kind: u32, retry: u32) -> Option<()> {
+        self.0.call(m, 0x8_7F76, &[area, mode, kind, retry]);
+        Some(())
     }
     fn foe_stale(&mut self, m: &mut Machine) -> u32 {
         self.0.call(m, 0x7_8566, &[])

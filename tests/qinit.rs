@@ -7,7 +7,7 @@ use daggerfall::disk;
 use daggerfall::itemgen::ItemHooks;
 use daggerfall::machine::Machine;
 use daggerfall::monster::MonsterHooks;
-use daggerfall::object::{create_child, init};
+use daggerfall::object::create_child;
 use daggerfall::qcom::QcomHooks;
 use daggerfall::qinit::{self, QinitHooks};
 use daggerfall::quest;
@@ -16,8 +16,6 @@ mod common;
 use common::hex;
 
 const NAME_BUF: u32 = 0x3F_0000;
-const FILES_AREA: u32 = 0x36_0000;
-const DIRS_AREA: u32 = 0x36_8000;
 const BOOK: u32 = 0x33_0000;
 const TEX: u32 = 0x37_0000;
 const MSG: u32 = 0x37_2000;
@@ -29,11 +27,11 @@ const PSIZE: u32 = 0x200;
 const LOCS: u32 = 0x35_0000;
 const NAME: u32 = 0x3F_0000;
 const LOG: u32 = 0x3B_0000;
-const MAPL: u32 = 0x3B_1000;
+/// The region whose real locations 87F76 / 1E3D3 read (gen_qinit's).
+const REGION: u32 = 17;
 
 struct Rec {
     calls: Vec<String>,
-    areas: Vec<u32>,
     stales: Vec<u32>,
     answer: u32,
 }
@@ -131,36 +129,8 @@ impl CreatureHooks for Rec {
     }
 }
 
-impl Rec {
-    fn next_area(&mut self) -> u32 {
-        if self.areas.is_empty() { 0 } else { self.areas.remove(0) }
-    }
-}
-
-/// The scripted location `i` into `area` (as 87F76 / 1E3D3 would).
-fn fill_area(m: &mut Machine, area: u32, i: u32) {
-    let base = LOCS + 0x800 * (i + 1);
-    m.w16(area, 0x40 + i as u16);
-    m.w32(area + 4, m.r32(base + 0x7FC));
-    m.w32(area + 8, base);
-    m.w32(area + 0xC, base + 0x300);
-    m.w32(area + 0x10, base + 0x400);
-}
-
+// the area hooks run the real 86397, 1E3D3 and 87F76 (their defaults)
 impl QinitHooks for Rec {
-    fn area_free(&mut self, _: &mut Machine, area: u32) {
-        self.calls.push(format!("F {area:x}"));
-    }
-    fn area_load(&mut self, m: &mut Machine, area: u32, region: u32, location: u32, kind: u32) {
-        let i = self.next_area();
-        self.calls.push(format!("G {area:x} {region:x} {location:x} {kind:x} {i:x}"));
-        fill_area(m, area, i);
-    }
-    fn area_index(&mut self, m: &mut Machine, area: u32, index: u32) {
-        let i = self.next_area();
-        self.calls.push(format!("H {area:x} {index:x} {i:x}"));
-        fill_area(m, area, i);
-    }
     fn foe_stale(&mut self, _: &mut Machine) -> u32 {
         if self.stales.is_empty() { 0 } else { self.stales.remove(0) }
     }
@@ -180,24 +150,18 @@ fn digest(m: &Machine, a: u32, n: u32) -> String {
 
 #[test]
 fn matches_original() {
-    let Some(img) = common::image() else { return };
-    let mut m = daggerfall::boot::boot(&img, &["Z.CFG"], &["PATH=C:\\"]).unwrap().m;
-    init(&mut m).unwrap();
-    put(&mut m, disk::HD_PATH, b"c:\\dagger\\arena2\\\0");
-    put(&mut m, disk::CD_PATH, b"d:\\dagger\\arena2\\\0");
-    m.w32(disk::DIRS_END, DIRS_AREA);
-    m.w32(disk::DIRS, DIRS_AREA);
-    m.w32(disk::FILES_END, FILES_AREA);
-    m.w32(disk::FILES, FILES_AREA);
-    m.w32(disk::FILE_COUNT, 0);
+    if common::image().is_none() {
+        return;
+    }
+    // gen_qinit's session: regionworld's (region 17's real locations),
+    // then MONSTER.BSA and the class files
+    let mut m = common::RegionWorld::new(REGION).unwrap().pw.m;
     let files: Vec<String> =
         std::iter::once("MONSTER.BSA".to_string()).chain((0..19).map(|i| format!("CLASS{i:02}.CFG"))).collect();
     for f in &files {
         put(&mut m, NAME_BUF, &[f.as_bytes(), &[0]].concat());
         disk::add_file(&mut m, NAME_BUF);
     }
-    put(&mut m, NAME_BUF, b"dummy\0");
-    disk::add_dir(&mut m, NAME_BUF);
     put(&mut m, NAME_BUF, b"MONSTER.BSA\0");
     let bsa = daggerfall::archive::open(&mut m, NAME_BUF, 0, false).unwrap();
     m.w32(MONSTER_BSA, bsa);
@@ -225,7 +189,6 @@ fn matches_original() {
         let tree = toks.iter().find_map(|t| t.strip_prefix("tree:")).unwrap();
         common::faction_tree(&mut m, tree);
         put(&mut m, LOCS, &common::fill(n * 3 + 7, 0x1800));
-        put(&mut m, MAPL, &common::fill(n * 3 + 9, 0x400));
         put(&mut m, LOG, &common::fill(n * 3 + 10, 0x300));
         let mut mems = Vec::new();
         for t in &toks {
@@ -272,11 +235,10 @@ fn matches_original() {
             hangs += 1;
             continue;
         }
-        let areas = if p[3] == "-" { Vec::new() } else { p[3].split(',').map(hex).collect() };
         let stales = if p[5] == "-" { Vec::new() } else { p[5].split(' ').map(hex).collect() };
         m.w32(SEED, hex(head[1]));
         let answer = ((hex(head[1]) >> 5) & 3 != 0) as u32;
-        let mut h = Rec { calls: Vec::new(), areas, stales, answer };
+        let mut h = Rec { calls: Vec::new(), stales, answer };
         let (res, qa, qsize) = match file {
             None => (qinit::init(&mut m, &mut h, QB), QB, QBSIZE),
             Some((via, name)) => {
@@ -291,7 +253,13 @@ fn matches_original() {
                 };
                 let size = match qa {
                     Some(q) if q != 0 => {
-                        let path = daggerfall::exe::Image::path().parent().unwrap().join("ARENA2").join(name);
+                        // the name as the case gives it (DOS names ignore case)
+                        let dir = daggerfall::exe::Image::path().parent().unwrap().join("ARENA2");
+                        let path = std::fs::read_dir(&dir)
+                            .unwrap()
+                            .map(|f| f.unwrap().path())
+                            .find(|f| f.file_name().unwrap().to_str().unwrap().eq_ignore_ascii_case(name))
+                            .unwrap();
                         std::fs::metadata(path).unwrap().len() as u32
                     }
                     _ => 0,
@@ -341,7 +309,9 @@ fn matches_original() {
         cases += 1;
     }
     assert_eq!(cases + hangs, 664);
-    assert!(hangs < 62, "{hangs} hangs");
+    // places fitting no real location of region 17 (57 on the old scripted
+    // two-location maps)
+    assert!(hangs <= 26, "{hangs} hangs");
 }
 
 /// The save's quest data swizzle (2BC80 to ids, 2BCCF back) on the quest
