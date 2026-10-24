@@ -42,7 +42,7 @@ OPS = ['shop', 'shop', 'house', 'house', 'enter', 'restock', 'putback', 'visited
 STUBS = {0x7d24f: 1, 0x92349: 0, 0x5f75b: 2, 0x60430: 2, 0x6077f: 2, 0x5ee0c: 3, 0x59b7b: 1,
          0x12b136: 0, 0x6cb53: 2, 0x4bdb7: 1, 0x59973: 1, 0x31843: 3, 0x2c406: 1, 0x4cb5d: 1,
          0x15674: 1, 0x6dc35: 1, 0x7cba1: 1, 0x287bd: 2,
-         0x873de: 0, 0x3f09f: 2, 0x28bcd: 0, 0x64589: 2,
+         0x873de: 0, 0x3f09f: 2, 0x64589: 2,
          0x5c6a2: 1, 0x7d7ba: 0, 0x5bcde: 1, 0x75e08: 2, 0x75e7b: 2, 0x75ea2: 2, 0x75f48: 2,
          0x75fff: 2, 0x76460: 2, 0x7606c: 2, 0x76088: 2, 0x762b6: 2, 0x763c6: 2, 0x76503: 2,
          0x3ec2a: 2, 0x69938: 3, 0x70370: 2, 0x614fb: 1, 0x4d195: 1,
@@ -114,6 +114,15 @@ def link(o, a, kind, parent, nxt, prev=0):
     o.w(a + 0x43, 4, parent)
 
 
+def exhaust(o):
+    """The pool exhausted: its head (195E18+4) one in-use block with no
+    successor, so the next object made (8DB21) finds no room and reports
+    it in the fatal box (50069 176E70h)."""
+    for at, width, v in ((0, 4, 0x69696969), (4, 4, 0), (8, 4, 0), (0xC, 4, 0), (0x10, 2, 1)):
+        o.w(0x30E000 + at, width, v)
+    o.w(0x195E1C, 4, 0x30E000)
+
+
 cur = [r]  # the stream the case draws from
 
 
@@ -132,7 +141,9 @@ def case(n, r, aim=None):
             e.write(a, fill(n * 16 + k, size))
         op = r.choice(OPS)
         if aim:
-            op = 'door'
+            op = 'door' if aim != 'pool' else pick('shop', 'house')
+            if aim == 'misc':
+                op = ('door', 'door', 'shop', 'door')[n % 4]  # by the case number: no draw
         # the shelf, blank, maybe with old contents (pool objects)
         o.z(SHELF, 0x47)
         for _ in range(pick(0, 0, 1, 3)):
@@ -329,7 +340,124 @@ def case(n, r, aim=None):
             # a bad weapon pointer: the shelf's window (922F6) faults in 98F7A
             # (by the case number, no draw)
             o.w(pl + 0x1BB, 4, 0xF1000000)
-        if aim:
+        if aim == 'leavebad':
+            # a dungeon's exit door answered no (1959E8 = 0 sets [196271] to
+            # 2): the area is left (86D37), whose 4105A deletes the people;
+            # the one person's pool header is spoiled in two of three, so
+            # 6A0D4 reports the bad pointer in the fatal box (50069) and the
+            # game ends
+            o.w(DOOR, 1, pick(6, 0x2B, 0x38))
+            o.w(DOOR + 0x43, 4, 0)  # no building: the exit door's arm
+            o.w(DOOR + 2, 2, 0x5F << 7 | pick(3, 0, 1, 4))
+            o.w(e.u32(0x195ac4) + 0x1B, 2, pick(0, 1, 2))
+            o.w(pl + 0x40, 2, 0)
+            o.w(CAM + 0x80, 1, 1)
+            o.w(0x120290, 4, 0)
+            o.w(0x195b40, 4, 0)
+            o.w(0x1959e8, 4, 0)
+            # the player's entity moves to the world (8E005 unlinks it): clean
+            # sibling links
+            ent = e.u32(0x195aa4)
+            o.w(ent + 0x37, 4, 0)
+            o.w(ent + 0x3B, 4, 0)
+            person = o.c(e.u32(0x195ac4), pick(0x10, 0x40))
+            o.w(0x1996f4, 4, 1)
+            o.w(0x199670, 4, person)
+            spoil = pick('magic', 'flags', 'none')
+            if spoil == 'magic':
+                o.w(person - 0x12, 4, pick(0x69696968, 0, 0x96969696))
+            elif spoil == 'flags':
+                o.w(person - 2, 2, pick(3, 0x8001, 2))
+        if aim == 'pool':
+            exhaust(o)
+        if aim == 'misc' and n % 4 == 0:
+            # a house's door indoors (the camera's area not kind 1): 873DE
+            # and [196263] cleared - set first so the clearing shows
+            i = r.randrange(6)
+            o.w(DOOR, 1, 0x2B)
+            o.w(DOOR + 0x43, 4, BLD)
+            o.w(BLD + 0x15, 2, 1)
+            o.w(BLD + 0x1B, 2, i)
+            o.w(DOOR + 2, 2, 0x4A << 7 | pick(3, 0, 1))
+            o.w(pl + 0x40, 2, 0)
+            o.w(CAM + 0x43, 4, CAM + 0x80)
+            o.w(CAM + 0x80, 1, pick(0, 2, 0x2B))
+            o.w(0x196263, 1, pick(1, 0xFF))
+            o.w(0x120290, 4, 0)
+            o.w(0x195b40, 4, 0)
+        if aim == 'misc' and n % 4 == 1:
+            # a closed house picked open (48h record 3, 135E6 at 13h) with a
+            # sure lockpick: the treasure (5FA0E 0Eh) for a player whose
+            # +40h word has bit 0 (female), bit 1 or bit 8 set
+            i = r.randrange(6)
+            o.w(DOOR, 1, 0x2B)
+            o.w(DOOR + 0x43, 4, BLD)
+            o.w(BLD + 0x15, 2, 1)
+            o.w(BLD + 0x1B, 2, i)
+            o.w(DOOR + 2, 2, 0x48 << 7 | 3)
+            o.w(pl + 0x40, 2, pick(1, 0x101, 0x100, 2, 3, 0))
+            o.w(pl + 0x89, 1, 0)
+            o.w(pl + 0xEB, 2, pick(190, 255, 100))
+            o.w(RECS + 0x1A * i + 8, 1, 0)
+            o.w(RECS + 0x1A * i + 0x12, 2, 0x100)
+            # kind 9 makes enter_house's own two objects (and 0, on a roll)
+            o.w(RECS + 0x1A * i + 0x18, 1, pick(0x10, 5, 0, 9, 9))
+            o.w(RECS + 0x1A * i + 0x19, 1, pick(0, 0, 1, 5, 12, 20))
+            o.w(0x120290, 4, 0)
+            o.w(0x195b40, 4, 0)
+            o.w(0x1a4c8c, 4, 0)  # not visited this trip: enter_house stocks it
+            room = pick(0, 1, 2)
+            if room == 1:
+                # no room in the pool: the treasure's first item ends the
+                # game in the box
+                exhaust(o)
+            elif room == 2:
+                # room for one 6Bh object (a free block of exactly the C4h
+                # 69F8A needs): the treasure's gold takes it, and the house's
+                # own stock (enter_house) finds none
+                exhaust(o)
+                o.w(0x30E000 + 0xC, 4, 0xC4)
+                o.w(0x30E000 + 0x10, 2, 0)
+        if aim == 'misc' and n % 4 == 2:
+            # a bookshop (record kind 0Ah, 0Bh, 0Eh) with a book on the
+            # shelf, and the disk tables' directory list ([1A49F8]) moved to
+            # the top of memory: 6D13E's walk for the book's file (75172)
+            # runs off the address space
+            o.w(rec + 0x18, 1, pick(0xA, 0xB, 0xE))
+            # the building's stock one book of this picture (group 7), which
+            # 74AF2 moves onto the shelf
+            book = r.choice(BOOKS)
+            link(o, STOCK, 0x24, A, 0)
+            o.w(A + 0x3F, 4, STOCK)
+            o.w(STOCK + 0x1B, 2, pic)
+            o.w(STOCK + 0x67, 2, 7)
+            o.w(STOCK + 0x8A, 2, 0xFFFF)
+            o.w(STOCK + 0x86, 2, book)
+            # a one-entry file table naming the book's file, so the walk
+            # starts; the directory list at the top of memory, or a real
+            # one-entry list (its limit past the entry)
+            o.s(0x30E100, b'BOK%05d.TXT\0' % book)
+            o.w(0x1A4A00, 4, 0x30E100)
+            o.w(0x1A4A08, 4, 1)
+            o.s(0x30E200, b'\0' + (0x7FFFFFFF).to_bytes(4, 'little'))
+            o.w(0x1A49F8, 4, pick(0x1FFFFFE, 0x1FFFFFC, 0x30E200))
+        if aim == 'misc' and n % 4 == 3:
+            # a shop's door (47h, 51h; record under 4) on foot: 7499C enters
+            # the building by its record's kind, whose first object finds
+            # the pool exhausted in two of three
+            i = r.randrange(6)
+            o.w(DOOR, 1, 0x2B)
+            o.w(DOOR + 0x43, 4, BLD)
+            o.w(BLD + 0x15, 2, 1)
+            o.w(BLD + 0x1B, 2, i)
+            o.w(DOOR + 2, 2, pick(0x47, 0x51) << 7 | pick(0, 1, 3))
+            o.w(RECS + 0x1A * i + 0x18, 1, pick(5, 10, 0, 2, 3, 6))
+            o.w(pl + 0x40, 2, 0)
+            o.w(0x120290, 4, 0)
+            o.w(0x195b40, 4, 0)
+            if pick(0, 1, 1):
+                exhaust(o)
+        if aim == 'frontdoor':
             # a house's front door (87281) on foot, outdoors, its record of a
             # kind under 11h (86F50 asks 4B28C whether it is open): the
             # camera's parent chain runs on to a bad pointer in half, so
@@ -418,3 +546,22 @@ for n in range(count):
 ra = random.Random((int(sys.argv[3]) if len(sys.argv) > 3 else 1) * 1000 + 1)
 for n in range(count, count + 60):
     case(n, ra, aim='frontdoor')
+
+# aim 2 (its own stream, after aim 1): leaving the dungeon at its exit
+# door with a spoiled person in the area's list - see case()
+rb = random.Random((int(sys.argv[3]) if len(sys.argv) > 3 else 1) * 1000 + 2)
+for n in range(count + 60, count + 120):
+    case(n, rb, aim='leavebad')
+
+# aim 3 (its own stream, after aim 2): a shop or house entered with the
+# object pool exhausted - see case()
+rc = random.Random((int(sys.argv[3]) if len(sys.argv) > 3 else 1) * 1000 + 3)
+for n in range(count + 120, count + 160):
+    case(n, rc, aim='pool')
+
+# aim 4 (its own stream, after aim 3): an indoor house door, a picked-open
+# house's treasure by the player's +40h bits, a bookshop whose book walk
+# runs off memory - see case()
+rd = random.Random((int(sys.argv[3]) if len(sys.argv) > 3 else 1) * 1000 + 4)
+for n in range(count + 160, count + 280):
+    case(n, rd, aim='misc')

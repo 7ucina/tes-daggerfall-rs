@@ -504,7 +504,7 @@ fn talk_body(m: &mut Machine, h: &mut impl BuildingHooks, npc: u32) -> Option<()
 /// record 4 7499C); with none, 4Ah says it has nothing of value, 5Fh asks
 /// to leave the dungeon (7DDC9 26h, answered yes: the window over the
 /// ground, invwin 926AD; else the
-/// automap saved, 28BCD, and the area left, enter 86D37). None where the
+/// automap saved (save.rs 28BCD, for real), and the area left, enter 86D37). None where the
 /// original faults or
 /// the game ends (`m.exit_code`).
 pub fn door(m: &mut Machine, h: &mut impl BuildingHooks, pick: u32) -> Option<u32> {
@@ -596,7 +596,7 @@ fn door_body(m: &mut Machine, h: &mut impl BuildingHooks, pick: u32) -> Option<u
                     m.w8(0x19_62B1, 1);
                     crate::invwin::open(m, &mut ByCall(h), 1, 0, 2)?;
                 } else {
-                    h.call(m, 0x2_8BCD, &[]);
+                    crate::save::save_automap(m)?;
                     let here = m.r16(m.r32(0x19_5AC4) + 0x1B) as u32;
                     crate::enter::leave(m, &mut ByCall(h), here)?;
                 }

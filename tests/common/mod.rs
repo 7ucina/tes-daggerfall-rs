@@ -266,6 +266,7 @@ impl PoolWorld {
         m.mem[0x100_0000..self.top as usize].copy_from_slice(&self.arena);
         m.dos = self.dos.clone();
         m.exit_code = None;
+        m.unhooked_fatal = None;
     }
 
     /// The player object and its four containers (poolworld.player).

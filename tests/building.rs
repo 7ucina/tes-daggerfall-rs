@@ -125,19 +125,22 @@ fn matches_original() {
         }
         if res == "exit" {
             // the fatal box ended the game (a dungeon's load on a world
-            // with no MAPS.BSA open): its message logged, nothing after
+            // with no MAPS.BSA open, the pool's bad pointer): its message
+            // logged, nothing after; the state where it stopped is
+            // compared below
             assert!(got.is_none(), "{n} {op}: the original exits, the port gives {got:?}");
             assert_eq!(pw.m.exit_code, Some(10), "{n} {op}: exit code");
             pw.m.exit_code = None;
-            let calls = if h.calls.is_empty() { "-".to_string() } else { h.calls.join(" ; ") };
-            assert_eq!(calls, p[5], "{n} {op}: calls");
-            cases += 1;
-            continue;
-        }
-        assert!(got.is_some(), "{n} {op}: the port faults, the original gives {res}");
-        // the routines' results (a void routine's EAX is whatever it left)
-        if matches!(op, "restock" | "visited" | "first" | "screen" | "door") {
-            assert_eq!(format!("{:x}", got.unwrap()), res, "{n} {op}: result");
+            // a box raised where no hooks reach is the last call
+            if let Some(msg) = pw.m.unhooked_fatal.take() {
+                h.calls.push(format!("50069 {msg:x}"));
+            }
+        } else {
+            assert!(got.is_some(), "{n} {op}: the port faults, the original gives {res}");
+            // the routines' results (a void routine's EAX is whatever it left)
+            if matches!(op, "restock" | "visited" | "first" | "screen" | "door") {
+                assert_eq!(format!("{:x}", got.unwrap()), res, "{n} {op}: result");
+            }
         }
         let calls = if h.calls.is_empty() { "-".to_string() } else { h.calls.join(" ; ") };
         assert_eq!(calls, p[5], "{n} {op}: calls");
