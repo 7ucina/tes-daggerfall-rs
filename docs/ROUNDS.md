@@ -1949,3 +1949,52 @@ spell state stays on.
 Left: the caller of 5B24C (425F2, per-frame input); building.rs's held
 spell 74024 (gen_building would need the missile stubs and
 MissileAnswers; not attempted this round).
+
+## 15. Audit 5 round 1c status: Wiring 4c (partial: qmisc's 319B6)
+
+Now real: qmisc's move to a quest place (319B6) runs its region loads
+1DD39, the move 876AD and the dungeon load 86794 through three new
+QcomHooks methods - `region_table`, `relocate`, `load_dungeon` - whose
+defaults are the ports, through `qcom::Enter` (the arrival code's
+unported callees by address, the fatal box as 50069, the discovery bits
+1DC12 ported, 86314 ported, 1DF7F by address); the block builders go
+through two more, `town_blocks`/`dungeon_block` (the ports by default).
+Tests whose generators stub these answer them by address (tests/qcom;
+tests/qmisc's synthetic lines).
+
+Shared: gen_enter's stub lists, step builder, region-case set-up and
+digests are harness/entercase.py (test twin: tests/common's
+build_steps); enter.txt byte-identical.
+
+Cases: gen_qmisc's 2000 lines unchanged; after them, own streams on
+RegionWorld sessions (17, 23, 5, with POLITIC/CLIMATE): aim 1, 150
+cases - places mostly dungeon locations (319B6 loads the world's
+dungeon after placing the player; elsewhere 'Invalid dungeon ID.'),
+some in another region (86314 real, 1DF7F stubbed), some missing: 89 ok,
+59 exits, 2 faults; aim 2, 30 - a region with no MAPTABLE, the place
+often 0 (a run on past the box would find it in the freed table); aim
+3, 30 - the entity at x != z (C2D81's arguments). gen_qmisc 29 s.
+
+Mutations (tools/mutate.py): 319B6's 12 wiring mutants and the Enter
+adapter's 7: all caught but two, unobservable - the early return after
+the second 1DD39 (the current region's table always exists, so its only
+None is a fault, and a faulted guard gives None whatever runs after)
+and after 876AD (with the builders stubbed its only None is a fault; a
+real town builder's box inside 876AD is not reached by this generator).
+
+Left (each needs a new session in its generator, not an aim block):
+- crime's 876AD (CrimeHooks::leave_building, 20C87 from indoors):
+  gen_crime/tests/crime run on a bare machine without the object system;
+  the court after it needs the faction tree and the time stubs on a
+  RegionWorld.
+- disease's 876AD/1E34D/86397 (CurseHooks::place/load_location/
+  free_location, 66352's burial): reached after 7620h minutes of time
+  passing, inside gen_diseaseday (the slowest generator); qcom's Ports
+  and guildsvc's Via forward the same CurseHooks.
+- save's 876AD (TreeLoadHooks::load_area in load_game 7A983): needs
+  tests/saveload's session on a RegionWorld.
+- qcom's Loader (quest set-up's 87F76/1E3D3/86397 by address): the
+  routines run for real in tests/qinit; here gen_qcom's quest session
+  would need RegionWorld's map and MONSTER.BSA/CLASS files.
+- 876AD's exit through a real town builder's box inside 319B6 (the
+  builders are stubbed in gen_qmisc's region cases).

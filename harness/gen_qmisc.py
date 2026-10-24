@@ -268,3 +268,170 @@ for n in range(count):
     ds.append('%08x' % fnv(e.read(0x1000000, top - 0x1000000)))
     print('%d %x | %s | %s %s | %s | %s | %s %x' % (n, seed, ' ; '.join(ops), op, ' '.join('%x' % x for x in args),
                                                 res, ' ; '.join(log) or '-', ' '.join(ds), e.u32(emu.RAND_SEED)))
+
+
+# ---------------------------------------------------------------------
+# Aim 1 (its own stream, after the cases above): 319B6 on a real region
+# (harness/regionworld.py, POLITIC/CLIMATE loaded), its region loads
+# 1DD39, the move 876AD and 86794 run for real (qmisc.rs, through
+# qcom::Enter): 876AD's unported callees stubbed as gen_enter stubs them
+# (harness/entercase.py; 1EC32 and 35D6D too), logged here 'ADDR
+# args=ret'; 1DC12 runs (ported in map.rs). A 'region R' line starts each
+# session; a case's line is 'R n seed | steps | m ACT | ...' with
+# entercase's steps for its world (the player, its entity, the area's
+# objects, XnGine's quarters and terrain), then the item and its partner
+# and the action at ACT.
+from regionworld import RegionWorld  # noqa: E402
+import entercase  # noqa: E402
+
+ACT = 0x700000
+R_REGIONS = [17, 23, 5]
+rr = random.Random((int(sys.argv[3]) if len(sys.argv) > 3 else 1) * 1000 + 1)
+rcount = int(sys.argv[5]) if len(sys.argv) > 5 else 150
+rets = {}
+light = [0]
+
+
+def r_stub(re, addr, regs, answer=None):
+    def fn(m):
+        args = [m.reg(x) for x in regs]
+        ret = answer() if answer else 0
+        m.set_reg('eax', ret)
+        log.append('%x %s=%x' % (addr, ','.join('%x' % v for v in args), ret))
+    re.stub(addr, fn)
+
+
+def r_box(m):
+    log.append('50069 %x=0' % m.reg('eax'))
+    m.w32(0x187CAD, 0)
+    if m.u8(0x1962AA) == 0:
+        m.exited = 10
+        m.uc.emu_stop()
+
+
+def r_light():
+    v = (rets[0x25bdd] + 7 * light[0] + (light[0] >> 8)) & 0xFF
+    light[0] += 1
+    return v
+
+
+# each region's dungeon place ids (a case moving to another region looks
+# its place up there)
+places = {}
+for region in R_REGIONS:
+    rw = RegionWorld(sys.argv[1], sys.argv[2], region)
+    t = rw.e.u32(0x196a9c)
+    places[region] = [rw.e.u32(t + 0x11 * i) & 0xFFFFF for i in range(rw.locations)
+                      if rw.e.u8(t + 0x11 * i + 0xc) != 0xff]
+    rw.e.close()
+
+
+def r_session(region):
+    rw = RegionWorld(sys.argv[1], sys.argv[2], region, tables=True)
+    re = rw.e
+    for a, _, regs in entercase.STUBS:
+        r_stub(re, a, regs)
+    for a, _, regs in entercase.ANSWERED:
+        r_stub(re, a, regs, (lambda a=a: rets[a]))
+    r_stub(re, 0x25bdd, ('eax',), r_light)
+    re.stub(0x50069, r_box)
+    re.stub(0x1dc12, lambda m: emu.PASS)
+    print('region %x | -' % region)
+    locs = re.u32(0x196a9c)
+    dungeons = [i for i in range(rw.locations) if re.u8(locs + 0x11 * i + 0xc) != 0xff]
+    return rw, locs, dungeons
+
+
+def r_case(rr, rw, region, locs, dungeons, k, to=None, place=None, pos=None):
+    """One case; `to` and `place` (when given) replace the drawn ones;
+    `pos` puts the player's entity (object 2) at (x, z)."""
+    re = rw.e
+    seed = rr.getrandbits(32)
+    rw.restore()
+    entercase.r_clear(re)
+    re.write(ACT, bytes(0x100))
+    log.clear()
+    light[0] = 0
+    # mostly a dungeon location (+0Ch not FFh): 319B6 loads the world's
+    # dungeon (86794(-1)) after placing the player, which ends the
+    # game ('Invalid dungeon ID.') anywhere else
+    li = rr.choice(dungeons) if dungeons and rr.random() < 0.75 else \
+        (rr.randrange(rw.locations) if rw.locations else 0)
+    loc_rec = locs + 0x11 * li if rw.locations else 0
+    steps = entercase.r_setup(rr, re, 'relocate', loc_rec)
+    n = 1 + sum(1 for x in steps if x[0] in ('p', 'c'))
+
+    def st(*xs):
+        steps.append([xs[0]] + ['%x' % (x & 0xFFFFFFFF) for x in xs[1:]])
+    # the action's item and the partner it may stand by
+    st('c', 0, 0x80, rr.choice([2, 0x28, 0x29]), rr.getrandbits(32))
+    st('c', 0, 0x80, rr.choice([0x28, 4]), rr.getrandbits(32))
+    if rr.random() < 0.7:
+        st('l', n, n + 1)
+    for off in (7, 0xb, 0xf):
+        st('x', n + 1, off, rr.getrandbits(rr.choice([16, 24])))
+    drawn_place = re.u32(loc_rec) & 0xFFFFF if loc_rec else 0
+    drawn_to = rr.choice([region] * 6 + [rr.choice(R_REGIONS)])
+    if drawn_to != region and places[drawn_to] and rr.random() < 0.8:
+        drawn_place = rr.choice(places[drawn_to])
+    if rr.random() < 0.15:
+        drawn_place = rr.choice([0xFFFFF, rr.getrandbits(20)])
+    to = drawn_to if to is None else to
+    place = drawn_place if place is None else place
+    st('h', ACT + 2, rr.choice([0, 0, 1, 4]))
+    st('o', ACT + 0x20, n, 0)
+    st('w', ACT + 0x2b, to)
+    st('w', ACT + 0x3a, place)
+    if pos is not None:
+        st('x', 2, 7, pos[0])
+        st('x', 2, 0xf, pos[1])
+    entercase.build(rw, steps)
+    rets.clear()
+    rets[0xc2d81] = rr.choice([place] * 4 + [0x12345])
+    rets[0x41347] = rr.choice([0, 1])
+    rets[0x342e3] = rr.choice([0, 1])
+    rets[0x14b45b] = rr.getrandbits(16)
+    rets[0x9a6d0] = rr.choice([0] + [1] * 6)
+    rets[0x4083a] = rr.choice([0, 1, 1])
+    rets[0xc7fd9] = rr.randrange(60000)
+    rets[0x25bdd] = rr.randrange(256)
+    re.w32(emu.RAND_SEED, seed)
+    try:
+        re.call(0x319B6, eax=ACT, budget=50_000_000)
+        res = 'ok'
+    except (emu.Fault, emu.Hang):
+        res = 'fault'
+    except emu.GameExit:
+        res = 'exit'
+    ds = '%s %08x' % (entercase.r_digests(rw), fnv(re.read(ACT, 0x100)))
+    print('R %d %x | %s | m %x | %s | %s | %s %x' % (k, seed, ' '.join(':'.join(s) for s in steps), ACT, res,
+                                                   ' ; '.join(log) or '-', ds, re.u32(emu.RAND_SEED)))
+
+
+rw = None
+k = count
+for region in R_REGIONS:
+    if rw is not None:
+        rw.e.close()
+    rw, locs, dungeons = r_session(region)
+    for _ in range(rcount // len(R_REGIONS)):
+        r_case(rr, rw, region, locs, dungeons, k)
+        k += 1
+
+# Aim 2 (its own stream): a region with no MAPTABLE (1DD39's not-found box
+# ends the game), the place sometimes 0 - after the box the location table
+# is freed and every entry would read as 0 there.
+ra = random.Random((int(sys.argv[3]) if len(sys.argv) > 3 else 1) * 1000 + 2)
+rw.e.close()
+rw, locs, dungeons = r_session(17)
+for _ in range(int(sys.argv[6]) if len(sys.argv) > 6 else 30):
+    r_case(ra, rw, 17, locs, dungeons, k, to=ra.choice([62, 63, 70, 99, 0x100, 0x3e8]),
+           place=ra.choice([0, 0, ra.getrandbits(20)]))
+    k += 1
+
+# Aim 3 (its own stream): the player's entity at a position whose x and z
+# differ (C2D81's arguments, 1DD39's lookup of the location underfoot).
+rb = random.Random((int(sys.argv[3]) if len(sys.argv) > 3 else 1) * 1000 + 3)
+for _ in range(int(sys.argv[7]) if len(sys.argv) > 7 else 30):
+    r_case(rb, rw, 17, locs, dungeons, k, pos=(rb.getrandbits(25), rb.getrandbits(24)))
+    k += 1
