@@ -239,7 +239,7 @@ def case(n):
     e.w32(emu.RAND_SEED, seed)
     player = world()
     writes, objs = [], []
-    op = r.choice(OPS)
+    op = FORCE[0] if FORCE else r.choice(OPS)
     pb = player + 0x47
     for k, (buf, size) in enumerate(BUFS + PICBUFS):
         e.write(buf, bytes(fill(n * 32 + k, size)))
@@ -482,6 +482,7 @@ def case(n):
     for i in range(5):
         w(writes, 0x1aa568 + 4 * i, 4, r.choice(objs + [0, 0]) if objs else 0)
         w(writes, 0x1aa548 + 4 * i, 4, r.choice(objs + [0, 0]) if objs else 0)
+    aim_args = FORCE[1](writes, objs, pb) if FORCE else None
     args = []
     x = y = 0
     if op == 'frame':
@@ -568,6 +569,8 @@ def case(n):
         args = [r.choice([0, 1])]
     elif op == 'tab':
         args = [r.randrange(0x29, 0x2d)]
+    if aim_args is not None:
+        args = aim_args
     addr = {'sdown': 0x93f0c, 'sdown2': 0x93f72, 'frame': 0x92903, 'open': 0x926ad, 'over': 0x922f6, 'close': 0x92bf7, 'draw': 0x92ed8,
             'slot': 0x9401e, 'own': 0x946d4, 'pilec': 0x945c0, 'row': 0x94264, 'doll': 0x94324, 'hide': 0x98224, 'steal': 0x97e4b,
             'identify': 0x980df, 'giveback': 0x98008, 'gold': 0x97de2, 'weapons': 0x98f7a,
@@ -603,7 +606,141 @@ if os.environ.get('INVWIN_STATS'):
         def hit(uc, addr, size, _):
             STATS[addr] += 1
         e.uc.hook_add(emu.UC_HOOK_CODE, hit, begin=int(a, 16), end=int(a, 16))
+FORCE = None
 for n in range(count):
     print(case(n))
+
+
+# Aimed blocks, after the random cases and each from its own stream
+# (docs/HARNESS.md), so the lines above stay as they were.
+def aim_lent_price(writes, objs, pb):
+    """A selling shop prices lent items at full value with [1940D6] bit
+    0 set and bit 7 clear (91DE1's last test reads bit 7 alone)."""
+    w(writes, 0x195d38, 4, 1)
+    w(writes, 0x196268, 1, 0)
+    w(writes, 0x18f092, 2, 1000)
+    w(writes, 0x1940d6, 1, r.choice([1, 0x81, 0]))
+    w(writes, SHOPREC + 0x18, 1, 1)
+    for _ in range(2):
+        o = item(writes, objs, 'b')
+        w(writes, o, 1, 2)
+        w(writes, o + 0x15, 2, 0x20)
+        w(writes, o + 0x1d, 2, 0)
+        w(writes, o + 0x47 + 0x24, 4, r.choice([100, 1000, 5000]))
+    return None
+
+
+def aim_lent_high(writes, objs, pb):
+    """Taking (and equipping) a magic item whose +16h has bit 5 set but
+    not +15h's (945C0 reads the word +15h)."""
+    w(writes, 0x195d44, 4, 2)
+    o = item(writes, objs, 'p')
+    w(writes, o, 1, 2)
+    w(writes, o + 0x15, 2, r.choice([0x2000, 0x2000, 0x20]))
+    w(writes, o + 0x47 + 0x43, 2, r.choice([1, 5]))
+    w(writes, o + 0x47 + 0x47, 2, 0xffff)
+    return [o]
+
+
+def aim_repair_due(writes, objs, pb):
+    """The repairer draws an item whose time is the clock exactly (or a
+    minute either side)."""
+    w(writes, 0x195d38, 4, 3)
+    w(writes, 0x196274, 1, 4)
+    o = item(writes, objs, 'p')
+    w(writes, o, 1, 0x36)
+    w(writes, o + 0x2b, 4, e.u32(0x195bf4) + r.choice([0, 0, 1, -1]))
+    w(writes, 0x195b20, 4, PARENTS['p'])
+    w(writes, 0x195b34, 4, PARENTS['p'])
+    return None
+
+
+def aim_wagon_lent(writes, objs, pb):
+    """Closing the plain window with the wagon (a container the player
+    carries) shown and a lent item in it: 921CC leaves that one alone."""
+    w(writes, 0x195d38, 4, 0)
+    w(writes, PARENTS['b'], 1, 0x34)
+    w(writes, WAGON, 4, PARENTS['b'])
+    w(writes, OTHER, 4, PARENTS['b'])
+    w(writes, 0x195b20, 4, PARENTS['p'])
+    w(writes, 0x195b34, 4, PARENTS['p'])
+    for _ in range(2):
+        o = item(writes, objs, 'b')
+        w(writes, o, 1, 2)
+        w(writes, o + 0x15, 2, 0x20)
+    return None
+
+
+def aim_holiday_groups(writes, objs, pb):
+    """An armourer (0Dh) on its holiday 31h halves only weapons (group 3):
+    lent items of group 3 and others, [1940D6] bit 7 clear."""
+    w(writes, 0x195d38, 4, 1)
+    w(writes, 0x196268, 1, 0)
+    w(writes, 0x18f092, 2, 1000)
+    w(writes, 0x1940d6, 1, 0)
+    w(writes, SHOPREC + 0x18, 1, 0xd)
+    w(writes, 0x195bf4, 4, 0x704b8)
+    for g in (3, r.choice([1, 2, 6])):
+        o = item(writes, objs, 'b')
+        w(writes, o, 1, 2)
+        w(writes, o + 0x15, 2, 0x20)
+        w(writes, o + 0x1d, 2, 0)
+        w(writes, o + 0x47 + 0x20, 2, g)
+        w(writes, o + 0x47 + 0x24, 4, r.choice([100, 1000, 5000]))
+    return None
+
+
+def repairer_slot(writes, objs, pb):
+    """At the repairer (not a guild), the action 'remove' on a damaged
+    plain item worn in a slot, the repairer's own container (196120) the
+    pile: the item takes the day word [195D54]."""
+    w(writes, 0x195d38, 4, 3)
+    w(writes, 0x195d44, 4, 3)
+    w(writes, SHOPREC + 0x18, 1, 1)
+    w(writes, 0x195b20, 4, 0x196120)
+    w(writes, 0x195b34, 4, 0x196120)
+    w(writes, 0x195d54, 4, r.getrandbits(16))
+    o = item(writes, objs, 'c0')
+    w(writes, o, 1, 2)
+    w(writes, o + 0x26, 1, 0)
+    w(writes, o + 0x47 + 0x20, 2, 2)
+    w(writes, o + 0x47 + 0x43, 2, 0xffff)
+    w(writes, o + 0x47 + 0x45, 2, 0xffff)
+    w(writes, o + 0x47 + 0x2e, 2, 1000)
+    w(writes, o + 0x47 + 0x2c, 2, r.choice([0, 500]))
+    n = r.randrange(12)
+    w(writes, pb + 0x16f + 4 * n, 4, o)
+    return o, n
+
+
+def aim_repair_slot(writes, objs, pb):
+    """9401E leaves the item where it was (only the plain window moves it
+    to the pile): worn while kept under the repairer's container."""
+    o, n = repairer_slot(writes, objs, pb)
+    if r.random() < 0.7:
+        writes.append('>r%d' % (len(objs) - 1))
+        e.call(0x8dd46, eax=0x196120, edx=o)
+    return [n]
+
+
+def aim_repair_doll(writes, objs, pb):
+    _, n = repairer_slot(writes, objs, pb)
+    x, y = r.randrange(49, 160), r.randrange(13, 197)
+    w(writes, HITMAP + (y - 5) * 0x7d + x - 0x29, 1, 0x40 + n)
+    w(writes, 0x12ac04, 2, x)
+    w(writes, 0x12ac06, 2, y)
+    return None
+
+
+seed = int(sys.argv[3]) if len(sys.argv) > 3 else 1
+n = count
+for k, (op, fn) in enumerate([('draw', aim_lent_price), ('pilec', aim_lent_high), ('draw', aim_repair_due),
+                              ('close', aim_wagon_lent), ('draw', aim_holiday_groups),
+                              ('slot', aim_repair_slot), ('doll', aim_repair_doll)]):
+    r = random.Random(seed * 1000 + k)
+    FORCE = (op, fn)
+    for _ in range(40):
+        print(case(n))
+        n += 1
 if STATS:
     sys.stderr.write(' '.join('%x:%d' % kv for kv in sorted(STATS.items())) + '\n')

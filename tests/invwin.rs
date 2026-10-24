@@ -173,7 +173,10 @@ fn matches_original() {
         }
         let mut objs = vec![];
         for t in p[1].split(' ') {
-            if t == "+g" {
+            if let Some(k) = t.strip_prefix(">r") {
+                // an item moved under the repairer's container (8DD46)
+                daggerfall::object::move_to(&mut pw.m, 0x19_6120, objs[k.parse::<usize>().unwrap()]);
+            } else if t == "+g" {
                 // an empty ground pile
                 pw.child(world, 0x10);
             } else if let Some(it) = t.strip_prefix('+') {
