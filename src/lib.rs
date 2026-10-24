@@ -37,6 +37,7 @@ pub mod guards;
 pub mod guild;
 pub mod guildsvc;
 pub mod heap;
+pub mod hud;
 pub mod inventory;
 pub mod invuse;
 pub mod invwin;
