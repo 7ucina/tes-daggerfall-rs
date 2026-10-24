@@ -1104,8 +1104,8 @@ Tests: gen_enter regenerated (terrain maps, aimed quarters: each clamp
 at exactly 7Ch, an edge of 0 - the division by zero - kinds 10h and
 up, a low z byte of 0, flat high ground for the 7Fh cap); gen_newgame
 and gen_frame regenerated (88732's callees stubbed instead of 88732).
-gen_arrive: 1200 cases on four regions (pool-backed session, region
-loaded by 1DD39, dungeon ids from MAPDITEM).
+gen_arrive: 1200 cases on six regions (pool-backed session, region
+loaded by 1DD39, dungeon ids from MAPDITEM; aimed as below).
 
 Mutations: quarters/flatten 39 of 40 caught after aiming; the miss is
 equivalent (`0x7C - xi < wide` vs `<=`: at equality the clamp assigns
@@ -1115,29 +1115,31 @@ the same row records 4E3h over it before anything reads it), and
 88732's quarter index read back from [1A94C0] vs the loop's i (written
 just before; only stubbed hooks run between).
 
-arrive.rs: ONLY 18 of 52 caught - the round ran out of turns before
-aiming gen_arrive. The 34 misses are unreached branches, not proven
-equivalents: 8661C's edge, 4037E's kind/size/terrain tests and 405EB's
-range (people are made in 5 cases), all of 4C8EB's tests and the flag
-(no case has a kind-8 person in a building or dungeon with a faction of
-type 2/4/0Ch whose roll passes, and 4CA9D's class list), 1478F's copy,
-base and sky-kind test (its terrain kind is the booted climate), 461E9's
-tower door and 461A3's distance tests (no dungeon block of record 9 in
-the four regions' first dungeons), 2631D's record mask and floor test,
-the C35Fh flag, 28E24's mark, 9A663's kind 9 and [136911]. NEXT: an
-aiming round for gen_arrive - set the climate, put people/lights in
-blocks with factions, pick dungeons with a tower block, place the
-player from the area object's corner, give the player guild membership
-- then re-sweep with /tmp/.../r7b/a.lst's 52 mutants (listed in the
-round's report).
+arrive.rs: 50 of 52 caught after an aiming round (the first sweep's 52
+of 52 was false - the test failed at baseline; honestly it was 18 of
+52). gen_arrive now reads each area before the case (then restores):
+a town's true corner, size and building record kinds (player inside or
+on 8661C's edges; quest people in buildings of kinds 0Bh/0Eh/1/10h+);
+a dungeon's class and corner (an automap object of that class under the
+player - 28EAA keeps only a found one, so 28E24 had never run - and a
+tower's start marker on the area grid). Named areas: dungeons of
+classes C36Bh/C36Dh/C371h/C35Fh (regions 20 and 26 added), dungeons
+with a W0000009 tower block (17/227, 23/17, 26/2, 26/35, 5/10, 5/114,
+5/130), large towns (the 1Eh clamp), towns of kinds 7 and 9. Booted
+zeros that hid branches: the weather bytes 195E2A (now set, with the
+climate DFh..E9h); 25BDD's constant answer made both light tables equal
+(it now steps per call); [136911] was outside the digests. The clock's
+day is often one whose first roll is on 4C8EB's odds (25, 50). The
+player now has guild memberships, but 28D1A's 287BD is still never
+called: no building record the cases reached carried guild word 6Ch or
+2Ah (those seen carry 0, 16h, 28h, 29h, 1FEh); no mutant there survived,
+but a later round could look for a town whose records hold 6Ch/2Ah.
 
-Weak spots (reached by few cases): wandering people (3FC4B's loop, 5 of
-800 town cases: the player must stand inside the town's rectangle as
-copied from MAPS.BSA, a town kind under 9, no creatures); guild halls
-(28D1A's 287BD never: the booted session's player is in no guild). The
-4037E/28D1A mutants were still caught (the zero/no-people paths), but
-an aimed round should set guild membership and place the player from
-the area object's corner.
+The two misses are unobservable: 405EB's range 1 needs the world's +1Bh
+FFFFh, but 86B0B has just copied the town over the world and every town
+record's +1Bh is its index (checked over the six regions' towns); and
+1478F's 10-byte copy (vs 8) is overwritten whole by the five words
+after it (range(0, 4) cannot fail between).
 
 Kept bugs: 3FC4B makes each wandering person a 3-byte object (401F1
 writes its +47h word inside it); 2631D walks up a light's parents for a
