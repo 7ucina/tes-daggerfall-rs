@@ -2,7 +2,7 @@
 //! (harness/gen_qmisc.py).
 use daggerfall::machine::Machine;
 use daggerfall::object::{create_child, init};
-use daggerfall::qcom::QcomHooks;
+use daggerfall::qcom::{Enter, QcomHooks};
 use daggerfall::random::SEED;
 use daggerfall::{qmisc, quests};
 mod common;
@@ -28,6 +28,10 @@ struct Replay {
     answer: u32,
     /// The original faulted: calls past its log are the port's own way on.
     lenient: bool,
+    /// A region-backed case (gen_qmisc's aim 1): 1DD39, 876AD and 86794
+    /// run ported (through qcom::Enter); else, as gen_qmisc stubs them,
+    /// by address.
+    real: bool,
 }
 
 impl QcomHooks for Replay {
@@ -48,10 +52,101 @@ impl QcomHooks for Replay {
         }
         *ret
     }
+    fn region_table(&mut self, m: &mut Machine, region: u32) -> Option<()> {
+        if self.real {
+            return daggerfall::map::load_region(m, &mut Enter(self), region);
+        }
+        self.call(m, 0x1_DD39, &[region]);
+        Some(())
+    }
+    fn relocate(&mut self, m: &mut Machine, region: u32, outdoors: u32, loc: u32, door: u32) -> Option<()> {
+        if self.real {
+            return daggerfall::enter::relocate(m, &mut Enter(self), region, outdoors, loc, door);
+        }
+        self.call(m, 0x8_76AD, &[region, outdoors, loc, door]);
+        Some(())
+    }
+    fn load_dungeon(&mut self, m: &mut Machine, n: u32) -> Option<()> {
+        if self.real {
+            return daggerfall::arrive::load_dungeon(m, &mut Enter(self), n);
+        }
+        self.call(m, 0x8_6794, &[n]);
+        Some(())
+    }
+    // gen_qmisc stubs the block builders (as gen_enter does): by address
+    fn town_blocks(&mut self, m: &mut Machine) -> Option<()> {
+        self.call(m, 0x1_EC32, &[]);
+        Some(())
+    }
+    fn dungeon_block(&mut self, m: &mut Machine, rec: u32) -> Option<()> {
+        self.call(m, 0x3_5D6D, &[rec]);
+        Some(())
+    }
 }
 
 fn unhex(s: &str) -> Vec<u8> {
     (0..s.len()).step_by(2).map(|i| u8::from_str_radix(&s[i..i + 2], 16).unwrap()).collect()
+}
+
+fn parse_log(s: &str) -> Vec<(u32, Vec<u32>, u32)> {
+    if s == "-" {
+        return Vec::new();
+    }
+    s.split(" ; ")
+        .map(|e| {
+            let (call, ret) = e.rsplit_once('=').unwrap();
+            let (addr, args) = call.split_once(' ').unwrap();
+            let args = args.split(',').filter(|s| !s.is_empty()).map(hex).collect();
+            (hex(addr), args, hex(ret))
+        })
+        .collect()
+}
+
+/// gen_qmisc's aim 1: 319B6 on a region-backed session (entercase's
+/// steps, its buffers and the action at ACT).
+const ACT: u32 = 0x70_0000;
+const R_WORK: u32 = 0x60_0000;
+const R_TERRAIN: u32 = 0x68_0000;
+
+fn region_case(rw: &mut common::RegionWorld, line: &str, seen: &mut std::collections::BTreeMap<String, i32>) {
+    let p: Vec<&str> = line.split(" | ").collect();
+    let head: Vec<&str> = p[0].split(' ').collect();
+    rw.restore();
+    let m = &mut rw.m;
+    m.mem[0..0x100].fill(0);
+    m.mem[R_WORK as usize..R_WORK as usize + 0x4_0000].fill(0);
+    m.mem[R_TERRAIN as usize..R_TERRAIN as usize + 0x4_0000].fill(0);
+    m.mem[ACT as usize..ACT as usize + 0x100].fill(0);
+    let world = m.r32(0x19_5AC4);
+    let mut objs = vec![world];
+    common::build_steps(rw, p[1], &mut objs);
+    let m = &mut rw.m;
+    m.w32(SEED, hex(head[2]));
+    let mut h = Replay { log: parse_log(p[4]), at: 0, answer: 0, lenient: p[3] == "fault", real: true };
+    let got = m.guard(|m| qmisc::move_to_place(m, &mut h, ACT)).flatten();
+    *seen.entry(format!("R {}", p[3])).or_insert(0) += 1;
+    if p[3] == "fault" {
+        assert_eq!(got, None, "case {}", head[1]);
+        return;
+    }
+    let res = match got {
+        Some(()) => "ok",
+        None if m.exit_code == Some(10) => "exit",
+        None => "fault",
+    };
+    assert_eq!(res, p[3], "result, case {}", head[1]);
+    assert_eq!(h.at, h.log.len(), "calls missing, case {}", head[1]);
+    let d = format!(
+        "{} {:08x} {:08x} {:08x} {:x} {:08x} {:x}",
+        rw.digests(),
+        common::fnv(&rw.m.mem[R_WORK as usize..R_WORK as usize + 0x4_0000]),
+        common::fnv(&rw.m.mem[0..0x100]),
+        common::fnv(&rw.m.mem[R_TERRAIN as usize..R_TERRAIN as usize + 0x4_0000]),
+        rw.m.r8(0x13_6911),
+        common::fnv(&rw.m.mem[ACT as usize..ACT as usize + 0x100]),
+        rw.m.r32(SEED)
+    );
+    assert_eq!(d, p[5], "memory, case {}", head[1]);
 }
 
 #[test]
@@ -75,7 +170,16 @@ fn matches_original() {
     let top = m.dpmi_top;
     let arena = m.mem[ARENA..top as usize].to_vec();
     let mut seen = std::collections::BTreeMap::new();
+    let mut region: Option<common::RegionWorld> = None;
     for line in common::vectors("qmisc.txt").lines() {
+        if let Some(r) = line.strip_prefix("region ") {
+            region = common::RegionWorld::with_tables(hex(r.split(' ').next().unwrap()));
+            continue;
+        }
+        if line.starts_with("R ") {
+            region_case(region.as_mut().unwrap(), line, &mut seen);
+            continue;
+        }
         let p: Vec<&str> = line.split(" | ").collect();
         let head: Vec<&str> = p[0].split(' ').collect();
         m.mem[IMAGE.0..IMAGE.0 + IMAGE.1].copy_from_slice(&image);
@@ -96,21 +200,10 @@ fn matches_original() {
             }
         }
         m.w32(SEED, hex(head[1]));
-        let log = if p[4] == "-" {
-            Vec::new()
-        } else {
-            p[4].split(" ; ")
-                .map(|e| {
-                    let (call, ret) = e.rsplit_once('=').unwrap();
-                    let (addr, args) = call.split_once(' ').unwrap();
-                    let args = args.split(',').filter(|s| !s.is_empty()).map(hex).collect();
-                    (hex(addr), args, hex(ret))
-                })
-                .collect()
-        };
+        let log = parse_log(p[4]);
         let op: Vec<&str> = p[2].split(' ').collect();
         let a: Vec<u32> = op[1..].iter().map(|s| hex(s)).collect();
-        let mut h = Replay { log, at: 0, answer: if op[0] == "o" { a[1] } else { 0 }, lenient: p[3] == "fault" };
+        let mut h = Replay { log, at: 0, answer: if op[0] == "o" { a[1] } else { 0 }, lenient: p[3] == "fault", real: false };
         let got = match op[0] {
             "t" => m.guard(|m| qmisc::twin(m, a[0], a[1])).flatten().map(|v| format!("ok {v:x}")),
             "h" => m.guard(|m| qmisc::hand_over(m, &mut h, a[0], a[1])).flatten().map(|_| "ok".into()),
@@ -134,5 +227,7 @@ fn matches_original() {
         assert_eq!(m.r32(SEED), hex(want[9]), "seed, case {}", head[0]);
     }
     eprintln!("{seen:?}");
-    assert_eq!(seen.values().sum::<i32>(), 2000);
+    let synthetic: i32 = seen.iter().filter(|(k, _)| !k.starts_with("R ")).map(|(_, v)| v).sum();
+    assert_eq!(synthetic, 2000);
+    assert!(seen.iter().filter(|(k, _)| k.starts_with("R ")).map(|(_, v)| v).sum::<i32>() >= 150);
 }

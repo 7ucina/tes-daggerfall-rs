@@ -88,13 +88,29 @@ pub trait QcomHooks {
     {
         crate::arrive::load_dungeon(m, &mut Enter(self), n)
     }
+    /// 1EC32: a town's blocks, as `Enter`'s EnterHooks::town_blocks (the
+    /// port's townblock.rs by default).
+    fn town_blocks(&mut self, m: &mut Machine) -> Option<()>
+    where
+        Self: Sized,
+    {
+        crate::arrive::town_blocks(m, &mut Enter(self))
+    }
+    /// 35D6D: one dungeon block, its record at `rec`, as `Enter`'s
+    /// EnterHooks::dungeon_block (the port's dungeonblock.rs by default).
+    fn dungeon_block(&mut self, m: &mut Machine, rec: u32) -> Option<()>
+    where
+        Self: Sized,
+    {
+        crate::arrive::dungeon_block(m, &mut Enter(self), rec)
+    }
 }
 
 /// The arrival code's hooks for a `QcomHooks`: its unported callees by
 /// address (`call`), the fatal box as 50069, the discovery bits 1DC12
 /// (ported, map.rs) and the new region's load 1DF7F by address; leaving
 /// the region (86314) runs ported; the block builders 1EC32 and 35D6D
-/// are EnterHooks' defaults (the ports).
+/// through the QcomHooks' own (the ports by default).
 pub struct Enter<'a, H: QcomHooks>(pub &'a mut H);
 
 impl<H: QcomHooks> crate::archive::ArchiveHooks for Enter<'_, H> {
@@ -124,6 +140,12 @@ impl<H: QcomHooks> crate::map::MapHooks for Enter<'_, H> {
 impl<H: QcomHooks> crate::enter::EnterHooks for Enter<'_, H> {
     fn call(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32 {
         self.0.call(m, addr, args)
+    }
+    fn town_blocks(&mut self, m: &mut Machine) -> Option<()> {
+        self.0.town_blocks(m)
+    }
+    fn dungeon_block(&mut self, m: &mut Machine, rec: u32) -> Option<()> {
+        self.0.dungeon_block(m, rec)
     }
 }
 

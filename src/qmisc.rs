@@ -5,8 +5,10 @@
 //! (319B6).
 //!
 //! Unported callees go through `QcomHooks::call` by address (the guild
-//! notes 70624, the area and region loads 1EE84/1F0C5, 1DD39, 876AD and
-//! 86794, the outdoors test 8661C, the message box 7CBA1); 3053E's error
+//! notes 70624, the area loads 1EE84/1F0C5, the outdoors test 8661C, the
+//! message box 7CBA1); 319B6's region loads 1DD39, the move 876AD and the
+//! dungeon load 86794 go through `QcomHooks::region_table`, `relocate` and
+//! `load_dungeon` (the ports by default, through qcom::Enter); 3053E's error
 //! line reads a stack slot no earlier code sets on the first pass, asked
 //! for as a call of 306C5 with no arguments.
 //!
