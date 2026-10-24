@@ -190,7 +190,7 @@ fn matches_original() {
                 "place" => h.place = hex(v),
                 "tree" => common::faction_tree(&mut m, if v == "-" { "" } else { v }),
                 "real" => h.real = true,
-                "cells" | "kinds" => maps.get_or_insert_with(Vec::new).push((k, v)),
+                "cells" | "kinds" | "set" => maps.get_or_insert_with(Vec::new).push((k, v)),
                 _ => {
                     let v: Vec<&str> = f.split(':').collect();
                     let (a, w, x) = (hex(v[0]), v[1].parse::<u32>().unwrap(), hex(v[2]));
@@ -204,7 +204,9 @@ fn matches_original() {
         }
         for (k, v) in maps.unwrap_or_default() {
             let a: Vec<u32> = v.split(':').map(hex).collect();
-            if k == "cells" {
+            if k == "set" {
+                m.w8(a[0], a[1] as u8);
+            } else if k == "cells" {
                 let r = m.r32(0x19_5BDC);
                 let n = (m.r8(r + 0x20) as usize * m.r8(r + 0x21) as usize) << 12;
                 put(&mut m, CELLS - CMARGIN, &vec![0; 0x1_0000 + 2 * CMARGIN as usize]);
@@ -268,6 +270,6 @@ fn matches_original() {
         assert_eq!(format!("{ds} {:x}", m.r32(SEED)), p[4], "case {n}: {}", p[2]);
         cases += 1;
     }
-    assert_eq!(cases, 1900);
+    assert_eq!(cases, 2200);
     assert!(sent > 500);
 }
