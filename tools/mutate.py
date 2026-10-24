@@ -12,8 +12,14 @@ part stands for a newline. OLD must occur exactly once in FILE.
 Builds with the `mutate` profile (release + incremental, Cargo.toml):
 ~3 s per one-line rebuild instead of ~15 s. The tests are run once
 unmutated first; if they fail there, every mutant would look caught, so
-the script stops. Prints one line per mutant (caught/MISSED/??) and a
-summary; exit status 1 if any were missed."""
+the script stops. A mutant that doesn't compile is
+reported BUILD, never caught: rewrite it. A test run that takes 3x the
+unmutated run (+60 s) is a hang and counts as caught; its whole process
+group is killed. Prints one line per mutant (caught/MISSED/??/BUILD) and
+a summary; exit status 1 unless every mutant was applied, built and
+caught."""
+import os
+import signal
 import subprocess
 import sys
 import time
@@ -30,19 +36,44 @@ while rest:
         muts.append(a)
 
 
+def builds():
+    """Compile the test binaries without running them. A mutant that
+    doesn't compile is not a catch: the tests never ran."""
+    cmd = ['cargo', 'test', '--profile', 'mutate', '--no-run']
+    for t in tests:
+        cmd += ['--test', t]
+    return subprocess.run(cmd, capture_output=True, timeout=900).returncode == 0
+
+
 def fails():
     for t in tests:
-        r = subprocess.run(['cargo', 'test', '--profile', 'mutate', '--test', t],
-                           capture_output=True, text=True, timeout=900)
-        if r.returncode != 0:
+        p = subprocess.Popen(['cargo', 'test', '--profile', 'mutate', '--test', t],
+                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+        try:
+            rc = p.wait(timeout=TIMEOUT)
+        except subprocess.TimeoutExpired:
+            # a mutant that makes the port loop forever is caught (the
+            # unmutated run finished). Kill the whole group: killing cargo
+            # alone leaves the hung test binary running.
+            os.killpg(p.pid, signal.SIGKILL)
+            p.wait()
+            return True
+        if rc != 0:
             return True
     return False
 
 
 orig = open(path).read()
+# the unmutated run sets the time limit: a mutant taking 3x as long (and
+# at least 60 s more) is hung
+TIMEOUT = 900
+if not builds():
+    sys.exit('the unmutated tree does not build')
+t0 = time.time()
 if fails():
     sys.exit('baseline fails: the tests must pass unmutated before a sweep means anything')
-missed = bad = 0
+TIMEOUT = 3 * (time.time() - t0) + 60
+missed = bad = nobuild = 0
 start = time.time()
 try:
     for m in muts:
@@ -53,10 +84,15 @@ try:
             bad += 1
             continue
         open(path, 'w').write(orig.replace(old, new))
+        if not builds():
+            print('BUILD', m[:160], flush=True)
+            nobuild += 1
+            continue
         caught = fails()
         print('caught' if caught else 'MISSED', m[:160], flush=True)
         missed += not caught
 finally:
     open(path, 'w').write(orig)
-print('%d mutants: %d missed, %d not applied (%.0f s)' % (len(muts), missed, bad, time.time() - start))
-sys.exit(1 if missed or bad else 0)
+print('%d mutants: %d missed, %d not applied, %d did not build (%.0f s)'
+      % (len(muts), missed, bad, nobuild, time.time() - start))
+sys.exit(1 if missed or bad or nobuild else 0)
