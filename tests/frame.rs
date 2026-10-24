@@ -36,8 +36,12 @@ impl Rec {
 }
 
 impl FrameHooks for Rec {
-    fn call(&mut self, _: &mut Machine, addr: u32, args: &[u32]) -> u32 {
+    fn call(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32 {
         self.log(addr, args);
+        if addr == 0x12_B136 {
+            // the mouse event taken: the button let go (gen_frame's stub)
+            m.w8(0x12_AC00, 0);
+        }
         pop(self.answers.get_mut(&addr))
     }
     fn call2(&mut self, _: &mut Machine, addr: u32, args: &[u32]) -> (u32, u32) {

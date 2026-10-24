@@ -33,13 +33,15 @@ pub fn range(m: &mut Machine, lo: i32, hi: i32) -> Option<i32> {
 /// EAX = EDX = 0 - quotient and remainder both 0. Every division in the
 /// ported routines is a form it resumes correctly (tools/divsites.py), so
 /// ported code divides with these. (`div0` names the convention.)
+/// An idiv whose quotient overflows (i32::MIN / -1) faults the same way
+/// and also gives 0.
 pub fn div0(a: i32, b: i32) -> i32 {
-    if b == 0 { 0 } else { a.wrapping_div(b) }
+    a.checked_div(b).unwrap_or(0)
 }
 
 /// Signed remainder with the handler's 0 for a zero divisor.
 pub fn rem0(a: i32, b: i32) -> i32 {
-    if b == 0 { 0 } else { a.wrapping_rem(b) }
+    a.checked_rem(b).unwrap_or(0)
 }
 
 /// Unsigned quotient with the handler's 0 for a zero divisor.

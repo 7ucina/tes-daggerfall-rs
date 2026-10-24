@@ -52,12 +52,12 @@ const LOCK_OPENS: u32 = 0x18_3298;
 
 /// What entering and leaving reach that is not ported.
 pub trait EnterHooks: RegionHooks {
-    /// An unported callee `addr` with its arguments: 7FA4B (the area's
-    /// state kept on leaving), C2FF5 (XnGine camera), 69D36 (sounds off),
-    /// 87281 (a building's front door), 86794 (load a dungeon), 28C72,
-    /// 88732, C2D81 (XnGine: the location id at x, z), 88A68, 86B0B,
-    /// 7CBA1 (a message), 3F09F (a message), 69938 (a sound), 70370,
-    /// 41347 (seen), 40C87 (guards), 342E3 (a quest's building).
+    /// An unported callee `addr` with its arguments: C2FF5 (XnGine
+    /// camera), 69D36 (sounds off), 86794 (load a dungeon), 88732, C2D81
+    /// (XnGine: the location id at x, z), 86B0B, 7CBA1 (a message),
+    /// 3F09F (a message), 69938 (a sound), 70370, 41347 (seen), 40C87
+    /// (guards), 342E3 (a quest's building); and keep.rs's 76CF7, 9A6D0
+    /// (XnGine: a flat of a kind) and the item makers 60430, 6077F, 5F75B.
     fn call(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32;
 }
 
@@ -143,7 +143,7 @@ pub fn leave(m: &mut Machine, h: &mut impl EnterHooks, here: u32) -> Option<()> 
         return Some(());
     }
     walk_all(m);
-    h.call(m, 0x7_FA4B, &[]);
+    crate::keep::keep(m)?;
     let world = m.r32(WORLD);
     let link = m.r32(world + 0x33);
     if link != 0 {
@@ -230,7 +230,7 @@ pub fn reposition(m: &mut Machine, h: &mut impl EnterHooks) -> Option<()> {
         m.w32(0x1A_94C8, (m.r8(map::CLIMATE_NOW) as u32).wrapping_sub(0xE0));
         let rec = map::find_location(m, m.r32(SPOT));
         m.w32(map::CURRENT_LOCATION, rec);
-        h.call(m, 0x8_8A68, &[]);
+        crate::keep::sky(m);
     }
     if m.r32(map::CURRENT_LOCATION) != 0 {
         let pe = m.r32(PLAYER_ENTITY);
@@ -275,7 +275,7 @@ pub fn relocate(m: &mut Machine, h: &mut impl EnterHooks, region: u32, outdoors:
     if m.r8(REGION) as u32 == region && m.r8(OUTDOORS) as u32 == outdoors && m.r16(world + 0x1B) as u32 == loc {
         if m.r8(OUTDOORS) == 2 {
             let rec = m.r32(m.r32(LOCATION) + 0x2B).wrapping_add(door.wrapping_mul(0x1A));
-            h.call(m, 0x8_7281, &[rec]);
+            crate::keep::front_door(m, h, rec)?;
         } else {
             h.call(m, 0x9_A6D0, &[world, 8]);
         }
@@ -306,12 +306,12 @@ pub fn relocate(m: &mut Machine, h: &mut impl EnterHooks, region: u32, outdoors:
             place(m, h, loc, 0x323)?;
             m.w8(NESTED, m.r8(NESTED).wrapping_add(1));
             let rec = m.r32(m.r32(LOCATION) + 0x2B).wrapping_add(door.wrapping_mul(0x1A));
-            h.call(m, 0x8_7281, &[rec]);
+            crate::keep::front_door(m, h, rec)?;
             m.w8(NESTED, m.r8(NESTED).wrapping_sub(1));
         }
         3 => {
             h.call(m, 0x8_6794, &[loc]);
-            h.call(m, 0x2_8C72, &[]);
+            crate::keep::load_automap(m)?;
         }
         _ => {}
     }

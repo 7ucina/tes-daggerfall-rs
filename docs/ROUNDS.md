@@ -987,7 +987,88 @@ person's or creature's hurt: their generators would need the missile
 stubs), 7D819's flight branch (7D819 itself is unported), the rest of
 runspell.c (5B206, 5B24C, 5B6AE, 5CB47, 5CE17, 5D151).
 
-## 12. Round 9 status: the inventory window
+## 12. Round 7 status: area state and building objects
+
+Ported (src/keep.rs): support.c's kept state - 7FA4B on leaving and 7F8AE
+on coming back, with their visits 7FCBF, 7FD7E, 7FDEA, 7FEB9, 7FF73, 7FFE7
+and the deferred deletions 7D723; automap.c's automap object 27515, the
+marks 28F56 (visit 28ED1, 28E24, 28EAA), the dungeon's automap load 28C72
+and the buffer 27947; the sky 88A68; a house's front door 87281 with 871FA
+(door lock 7E3CD, closing time 4B4A2, welcome box 97C2E, shelf stock
+14853/1490D/6103A, lights 99D0D); the area grids 7E5C2/7E74E, 88213 and
+the shop keeper's way home 86A71. Coverage 1285 of 3056 functions.
+
+Wired: enter.rs (86D37 keeps the area (7FA4B), 866B4 runs the sky, 876AD
+the front door and the automap load), newgame.rs
+(the dungeon start's 28C72; gen_newgame's 86794 stub now leaves [1789FA]
+3 as the real load does, which had hidden 28C72's whole body), save.rs
+(load_game's 28F56).
+
+Mutations: keep.rs 110 of 113 caught on the final vectors. The three
+misses are equivalent: the haze clamp `> 32h` vs `>= 32h` (32h is stored
+back), and in 7E5C2 `x < lx` vs `x <= lx && x != 0` and lx starting at 100
+instead of 10000 (only dx = -lx for a negative least x is kept, and
+neither changes a negative least x). The wiring's aimed mutants: caught by
+saveload and newgame, except 28F56's flag in newgame, unobservable there -
+the marks come from the automap object's +847h, and a new game's automap
+object is always freshly made, all marks zero (saveload and keep catch it).
+
+Kept bugs: 28C72 clears 50000 bytes at [195C44], whose buffer is 2804h.
+
+Left (still hooks): maplogic 86794 (the dungeon load's state part, 733
+bytes), 86B0B (556; the only caller of 7F8AE, so keep::restore is ported
+and tested but not yet called) and 88732 (400) in enter.rs; objlib's objects by
+building kind 84A7C (994), 85407 (523), 86149 (459); building.rs's
+dungeon door still calls 86794/28C72/87281 by address (BuildingHooks is
+not EnterHooks, and gen_building's 86794 stub would need the dungeon flag
+like gen_newgame's); frame.rs and attack.rs stub 7FA4B/87281/28C72.
+
+## 13. Round 10 status: the rest loop and smaller leftovers
+
+Ported:
+- rest.rs: the rest screen's frame 7193D (choose, the hours typed, the
+  count down or up until healed; each hour passes time 4AC01 and rests
+  71606 for real) and the end of resting 7212B (the transformation
+  movies, the skill tally 3CCA3 after 360 minutes); 8D800 (point in a
+  rectangle). frame.rs runs 7193D for real now (gen_frame: some frames
+  put the rest screen up with a click; 12B136 lets the button go on both
+  sides; 71606's fatigue change 7242F runs for real).
+- links.rs: 64228 (set-up for an area), 64589 (an object used: its
+  records started), 654EA (a record readied), 658CA (turning models),
+  65748 (direction), 657B2 (an object's movement).
+- bank.rs: 8523E (a ship's model id); only 85163 (the 3D object load)
+  stays a hook.
+- talk.rs: the face picture 16AA3 (FACES.CIF / CHLD00I0.RCI).
+
+Fixes found on the way: the skill tally's sprintf now keeps the memory
+checker's call site (sheet.c 2A2h) as the original does; random::div0
+gives 0 for i32::MIN / -1 (the divide-error handler skips an overflowing
+idiv too); gen_talk sets the data paths 1917E4/191834 in most cases (the
+booted session left them empty: no data file ever opened in talk).
+
+Mutations: rest loop 82 of 86 (the misses: free lines A5h/C1h are
+overwritten at once by the prompt's sprintf call site; the movie's last
+two writes repeat values 7212B has just written, with the movie's
+callees hooks; 8D800's corner swap - every rectangle 7193D passes is in
+order); links 53 of 55 (the sixth turn model sits behind the fifth, both
+0; the sign of the distance word is shifted out); bank 8523E 5/5; face
+load 8/8.
+
+Kept bugs: 64589 compares the object id's word sign-extended with the
+record's unsigned word (ids from 8000h never match). Not modelled: a
+negative moving count sends CE44C on through memory, where the original
+finds 64589's own locals on the stack (the port faults: None).
+
+Left: the links' per-frame motion 64708 with 6480F and its per-kind
+handlers (64A35.., moving objects, collisions); talk 17DE3 (place known:
+87D71 and 86397 are ported, but talk's booted session has no location
+tables - it needs gen_area's session or MAPS.BSA loaded to be checked);
+qcom's 7212B call (gen_qcom stubs it); potions 8F11D/8F246/8F31F (the
+potion maker screen)/8F9E1/8FBE8/8FC79/90426/9046D/90572 and loadsave
+7A191/7A3D0/7A42B/7B222/7B5AF/7B624/7B72D/7B75C/7C908.. (screens and the
+save list mostly) - not looked at in depth.
+
+## 14. Round 9 status: the inventory window
 
 Ported (src/invwin.rs): opening 926AD/922F6 (over the ground a new pile
 beside the camera), a frame 92903 (the haggled deal settled; the button
