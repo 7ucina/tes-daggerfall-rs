@@ -74,6 +74,14 @@ pub trait TextHooks {
     fn hint(&mut self, _m: &mut Machine, _alt: u32) -> Option<u32> {
         None
     }
+    /// 3D412's directory size is read (2 bytes) into a stack local
+    /// [ebp-18h]: where the read gives less, the original takes whatever
+    /// that slot held - stale stack the port doesn't keep. This is the
+    /// slot's word before the read (generators capture it at 3D43Ah); by
+    /// default the port's stand-in slot as it is.
+    fn dir_stale(&mut self, m: &mut Machine) -> u16 {
+        m.r16(DIR_SIZE)
+    }
 }
 
 fn ok(a: u32, n: u32) -> Option<()> {
@@ -1306,6 +1314,9 @@ fn load_record_inner(m: &mut Machine, h: &mut impl TextHooks, id: u32, flags: u3
     use crate::clib::{lseek, read};
     let fd = m.r32(RSC_HANDLE);
     lseek(m, fd, 0, 0);
+    // the size's slot holds stale stack until the read overwrites it
+    let stale = h.dir_stale(m);
+    m.w16(DIR_SIZE, stale);
     read(m, fd, DIR_SIZE, 2);
     let size = m.r16(DIR_SIZE) as i16;
     let dir = m.r32(DIRECTORY);

@@ -1998,3 +1998,91 @@ Left (each needs a new session in its generator, not an aim block):
   would need RegionWorld's map and MONSTER.BSA/CLASS files.
 - 876AD's exit through a real town builder's box inside 319B6 (the
   builders are stubbed in gen_qmisc's region cases).
+
+## 16. Audit 5 rounds 6 and 9 status: object placing, shelves, the town map's notes, looks from outside
+
+Ported:
+- keep.rs: automap.c's town map notes - 287BD (`mark_place`: a building
+  record's name, 8BD50, noted in the at%05d.atf file of the world's id
+  kind, loaded into [195C44] after its 50000 bytes are cleared, unless the
+  name is there; written back), 281AF (`notes_length`, stops at a zero
+  byte), 284DA (`has_note`, stops at a zero word: kept), 2829B
+  (`add_note`).
+- itemgen.rs: equip.c's 5EE0C (`stock_shelf`: a shelf filled from the
+  stock list of its shelf kind at 186483 by group, chance and the items'
+  rarity against the quality; groups 6/0Ch swapped in the list itself by
+  the player's sex, kept) and 5F0E8 (`stock_books`).
+- building.rs: click.c's 7653C (`look_at`: a block's object looked at from
+  outside - the map note, the name, the hours of a closed building; a
+  kind-38h object on model 1A1h/27h is 1D739) with the activate targets
+  75E7B (7653C), 7606C (nothing) and 76503 (7653C below screen 4).
+Coverage 1414 of 3056 functions after merging master.
+
+Wired: building.rs's enter_house runs 5EE0C, the house door on foot 287BD,
+activate 75E7B/7606C/76503; ByCall gains TextHooks. gen_building drops
+those stubs (1D739, 2CE9E stubbed instead), gen_click drops 5EE0C.
+
+Cases: gen_keep's note block (own stream, 300 after the 2500 random lines:
+'note2' runs it twice so the second finds the name; notes files with a
+zero-low-byte x; the buffer filled first except for TEXT.RSC-named
+records, see below). New gen_stock (1500 random + 300 aimed with a
+synthetic list put in the table: chances from 80h, groups without an item
+list, item indexes from 8000h, shelf kind 0). gen_building aim 5 (120:
+looks from outside).
+
+Mutations: keep.rs 25/34 (8 unobservable: five call-site notes the next
+checked call overwrites, dx's sign - only bits 6-21 reach the stored
+word - and load_file's/write_hd's None after exists_hd opened the same
+path; 1 did not build, its twin dz equivalent the same way); itemgen.rs
+42/44 after the aims (the outer fault check: the latch stays set and the
+item loop's own check returns None the same); building.rs wiring 25/29
+after aim 5 (three dropped ?s whose None is a fault or an unreachable game
+end, and kind < 0Eh vs <= 0Eh: kind 0Eh's hours are 0-25).
+
+Port fixes: 5EE0C's list or item template past memory faults on its read
+in the original; the port's guarded reads gave 0 and ran on until the
+pool ran out - the loops now stop at the latch.
+
+Found, then fixed: 8BD50 on a TEXT.RSC-named record (bit 8000h) reads
+TEXT.RSC's directory into [195C44] via 3D412; with old bytes in that
+buffer the port and the original parted. Root cause: not the DOS models
+(both agree - [195D6C] is 0 in the pool session, stdin, and Watcom's
+read gives 0 bytes without touching memory), nor low memory, but 3D412's
+directory size: it is read (2 bytes) into a stack local [ebp-18h], and
+when the read gives nothing the original takes that slot's stale word
+(6E44h on the first call in this session - 4704 entries of old bytes
+searched - and 0 on a second, the first call's quotient), where the port
+read its stand-in slot 3E8C00h. Fix: TextHooks::dir_stale, the slot's
+word before the read (default: the stand-in slot, so nothing else
+moved); gen_keep captures it at 3D43Ah. gen_keep's aim block 2 (own
+stream, 120 lines after the note block, which is byte-identical) takes
+the combination block 1 keeps out, half of the filled cases with the
+record's id planted in the old bytes at an entry 4448..4703 (or lower),
+so a match makes the record's length garbage and its allocation fail.
+Mutations: text.rs 5/6 (the miss, the word ^ 1, is equivalent: only
+size / 6 is used, and 6E44h/6E45h and 0/1 give the same counts);
+quest.rs's RealSymbols forwarding of dir_stale 0/1 - no RealSymbols user
+supplies stale words yet, so the inner default answers either way.
+
+Same class elsewhere (stale stack the port doesn't model; the generator
+keeps out of it or the port gives None), not changed: gen_magicitem
+(60430's record past the table with a category above 2), gen_diseaseday
+(the cures' saved class/disease locals - cases keep to game-built trees),
+gen_guild (no best and distinct second best above -1), gen_loadvars and
+factiontxt (1CA8C's count read failing on a missing save). gen_click and
+gen_effect already capture or plant their stale words - the pattern the
+fix above follows.
+
+Left:
+- support.c 7D819 with its sweep 7DC28 (the frame's walk of the objects
+  about the player: nearest creature/person 7DB77/7DBDC, people counted,
+  2586B, markers through 2599F (mplace, creature placing), 85992/8591A,
+  doors' lists 1996F4): not started; its callees 2599F, 85992, 8591A,
+  26081, 2257C, 79913 are unported - state at the edges, after the
+  creature-placing work.
+- 287BD's other callers: talk's TalkHooks::reveal (talk's session has no
+  map; tests/talk scripts it), arrive's guild_marks (EnterHooks has no
+  TextHooks; unreachable with the shipped RMB data), attack.rs's (680).
+- Click leftovers 76A8F/9A7B8/5FE55/612A1/744FD/74589 and talk 17A61/
+  3E7D7/411BF; the 5 open click.rs misses of §10 (item-taken event,
+  break-in window ?, person's ?): not attempted.

@@ -772,3 +772,103 @@ pub fn send_home(m: &mut Machine, o: u32) {
     m.w8(o + 0x18, 0);
     m.w8(o + 0x15, m.r8(o + 0x15) | 0x40);
 }
+
+/// The town map's notes: the at%05d.atf file of the world root's id kind
+/// (under the hard-disk root), held in the 50000-byte buffer [195C44]
+/// while one is added. A clock dword, then per note its x and y words and
+/// its name (NUL-terminated).
+const FMT_NOTES: u32 = 0x17_07B8;
+const NOTE_X: u32 = 0x19_0D68;
+const NOTE_Y: u32 = 0x19_0D6A;
+const NOTES_CHANGED: u32 = 0x19_0CE5;
+
+struct NoteBox<'a, H: crate::text::TextHooks>(&'a mut H);
+
+impl<H: crate::text::TextHooks> crate::archive::ArchiveHooks for NoteBox<'_, H> {
+    fn error(&mut self, m: &mut Machine, msg: u32) {
+        self.0.error(m, msg);
+    }
+}
+
+/// 281AF: the notes' length in [195C44] - 4 plus, per note until one
+/// whose first byte is 0, 5 and its name's length.
+pub fn notes_length(m: &Machine) -> u32 {
+    let mut n = 0u32;
+    let mut p = m.r32(COPY).wrapping_add(4);
+    while m.r8(p) != 0 {
+        let len = crate::cstring::strlen(m, p.wrapping_add(4));
+        n = n.wrapping_add(5).wrapping_add(len);
+        p = p.wrapping_add(len).wrapping_add(5);
+    }
+    n.wrapping_add(4)
+}
+
+/// 284DA: is there a note named `name` (stricmp) among those in [195C44]
+/// - until one whose first word is 0 (281AF stops at a 0 byte: kept).
+pub fn has_note(m: &Machine, name: u32) -> bool {
+    let mut p = m.r32(COPY).wrapping_add(4);
+    while m.r16(p) != 0 {
+        if crate::cstring::stricmp(m, p.wrapping_add(4), name) == 0 {
+            return true;
+        }
+        p = p.wrapping_add(crate::cstring::strlen(m, p.wrapping_add(4))).wrapping_add(5);
+    }
+    false
+}
+
+/// 2829B: a note named `name` at [190D68], [190D6A] appended after the
+/// notes (281AF; checked strcpy, size 4 noted, automap.c 337h), and
+/// [190CE5] set.
+pub fn add_note(m: &mut Machine, name: u32) {
+    m.w8(NOTES_CHANGED, 1);
+    let at = notes_length(m);
+    let buf = m.r32(COPY);
+    m.w16(buf.wrapping_add(at), m.r16(NOTE_X));
+    m.w16(buf.wrapping_add(at).wrapping_add(2), m.r16(NOTE_Y));
+    crate::cstring::strcpy_at(m, buf.wrapping_add(at).wrapping_add(4), name, 4, AUTOMAP_C, 0x337);
+}
+
+/// 287BD (automap.c): building record `rec`'s name (8BD50) noted on the
+/// town map at object `obj`'s place: [195C44]'s 50000 bytes cleared (its
+/// buffer is 2804h: kept), the notes file named in 1903A4; when it exists
+/// (6CE7E, under the hard-disk root) it is loaded (6CB53; 6D13E sends .atf
+/// names to the hard-disk root too) and, if it already holds the name
+/// (284DA), that is all. Its clock is set either way. The note
+/// goes at x = (obj - world root)'s x >> 6 and y = the block's +21h times
+/// 64, less its z >> 6, less 1 (2829B), and the notes are written back
+/// (6CD10, 281AF bytes). The name may live in 1903A4 (a TEXT.RSC
+/// record), where the file name overwrites it (kept). None where the
+/// original faults or a load ends the game.
+pub fn mark_place<H: crate::text::TextHooks>(m: &mut Machine, h: &mut H, obj: u32, rec: u32) -> Option<()> {
+    let name = crate::names::building_name(m, h, rec)?;
+    let buf = m.r32(COPY);
+    memset_at(m, buf, 0, 50000, AUTOMAP_C, 0x3C3, 4);
+    mc_site(m, AUTOMAP_C, 0x3C4);
+    let kind = m.r32(m.r32(WORLD) + 0x1F) >> 16;
+    crate::printf::sprintf_args(m, NAME, FMT_NOTES, &[kind])?;
+    if crate::disk::exists_hd(m, NAME)? != 0 {
+        crate::disk::load_file(m, &mut NoteBox(h), NAME, m.r32(COPY))?;
+        let buf = m.r32(COPY);
+        m.w32(buf, m.r32(CLOCK));
+        memcpy_at(m, buf, buf, 50000, AUTOMAP_C, 0x3CA, 4);
+        if has_note(m, name) {
+            return Some(());
+        }
+    } else {
+        let buf = m.r32(COPY);
+        m.w32(buf, m.r32(CLOCK));
+    }
+    let root = m.r32(WORLD);
+    let dx = (m.r32(obj.wrapping_add(7)).wrapping_sub(m.r32(root + 7)) as i32) >> 6;
+    let dz = (m.r32(obj.wrapping_add(0xF)).wrapping_sub(m.r32(root + 0xF)) as i32) >> 6;
+    let block = m.r8(m.r32(LOCATION) + 0x21) as i32;
+    m.w16(NOTE_Y, (block * 0x40 - dz - 1) as u32 as u16);
+    m.w16(NOTE_X, dx as u32 as u16);
+    add_note(m, name);
+    mc_site(m, AUTOMAP_C, 0x3DA);
+    let kind = m.r32(m.r32(WORLD) + 0x1F) >> 16;
+    crate::printf::sprintf_args(m, NAME, FMT_NOTES, &[kind])?;
+    let n = notes_length(m);
+    crate::disk::write_hd(m, NAME, m.r32(COPY), n)?;
+    Some(())
+}

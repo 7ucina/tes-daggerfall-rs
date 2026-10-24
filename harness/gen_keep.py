@@ -15,6 +15,8 @@ run them in order):
   w/h/b AT V     a dword/word/byte at AT
   f AT SEED N    N bytes of fill(SEED) at AT
   F NAME SEED N  a file DAGGER\\NAME of N bytes of fill(SEED)
+  N NAME HEX     a file DAGGER\\NAME of the bytes HEX
+  S AT HEX       the string HEX (NUL added) at AT
 then, after those: m I SEED (object I's 2800h marks from fill), s ID (a
 child of the shelf 196120 with id ID), A I ([196DA0] object I, 0 none).
 
@@ -22,12 +24,26 @@ Unported callees are stubbed and logged: 7CBA1, 3F09F, 69D36, 76CF7,
 9A6D0 (its answer in the line), 60430, 6077F, 5F75B, 342E3 and 41347
 (answers in the line), 40C87, 138E4, 69938, 70370, and the fatal box 50069 ("X").
 
-Line: case K | steps | op args rets | calls | result | digests"""
+After the random cases comes an aimed block on its own stream (seed *
+1000 + 1): 287BD noting a building's name on the town map ('note', and
+'note2' running it twice so the second finds the name), with the hard-disk
+root set and notes files made for it; those lines add the written files'
+digest as a last field. A second aimed block (seed * 1000 + 2) takes the
+case the first keeps out: a TEXT.RSC-named record (8000h) over old buffer
+contents. 8BD50 then reads TEXT.RSC's directory from [195D6C] (0 here,
+which reads nothing), so 3D412's size is its stack slot's stale word;
+those lines add each 3D412 call's stale word (at 3D43Ah) as one more
+field, which the test hands to the port (TextHooks::dir_stale).
+
+Line: case K | steps | op args rets | calls | result | digests [| files]"""
 import os
 import random
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+from unicorn import UC_HOOK_CODE  # noqa: E402
+from unicorn.x86_const import UC_X86_REG_EBP  # noqa: E402
 
 import emu  # noqa: E402
 from fill import fill, fnv  # noqa: E402
@@ -71,6 +87,14 @@ def build(steps):
         if k == 'F':
             data = bytes(fill(int(s[2], 16), int(s[3], 16)))
             pw.d.files['DAGGER\\' + s[1].upper()] = bytearray(data)
+            continue
+        if k == 'N':
+            # a file DAGGER\\NAME of the bytes given in hex
+            pw.d.files['DAGGER\\' + s[1].upper()] = bytearray(bytes.fromhex(s[2]))
+            continue
+        if k == 'S':
+            # a NUL-terminated string (hex) at AT
+            e.write(int(s[1], 16), bytes.fromhex(s[2]) + b'\0')
             continue
         a = [int(x, 16) for x in s[1:]]
         if k == 'p':
@@ -439,3 +463,133 @@ for k in range(count):
         res = 'exit'
     print('%s | %s | %s | %s' % (head, ' ; '.join(calls) or '-', res,
                                  digests() if res not in ('fault', 'hang') else '-'))
+
+
+def files_digest():
+    return '%08x' % fnv('\n'.join('%s:%x:%08x' % (k, len(v), fnv(bytes(v)))
+                                  for k, v in sorted(pw.d.files.items())).encode())
+
+
+NOTE_NAMES = [b'Tavern', b'The Dancing Pig', b'Mages Guild', b'TAVERN', b'tavern', b'', b'Odd',
+              b'The Fighters Guild']
+
+
+def notes_file(clock):
+    """A notes file: the clock, then notes (x, y, name), some zero ends,
+    some a note whose x has a zero low byte (281AF stops there, 284DA
+    goes on)."""
+    out = bytearray(clock.to_bytes(4, 'little'))
+    for _ in range(r.choice([0, 1, 2, 5, 12])):
+        x = r.choice([r.randrange(1, 0x100), 0x100, 0x200, r.getrandbits(16) | 1])
+        y = r.getrandbits(16)
+        out += x.to_bytes(2, 'little') + y.to_bytes(2, 'little') + r.choice(NOTE_NAMES) + b'\0'
+    out += bytes(r.choice([0, 2, 4, 8]))
+    return bytes(out)
+
+
+# 3D412's directory-size slot [ebp-18h] before its 2-byte read: where the
+# read gives less (no TEXT.RSC open here) the original keeps this stale
+# stack word; the aim-2 lines hand them to the port (TextHooks::dir_stale)
+STALE = []
+
+
+def _dir_stale(uc, addr, size, ud):
+    ebp = uc.reg_read(UC_X86_REG_EBP)
+    STALE.append(int.from_bytes(uc.mem_read(ebp - 0x18, 2), 'little'))
+
+
+e.uc.hook_add(UC_HOOK_CODE, _dir_stale, begin=0x3d43a, end=0x3d43a)
+e.uc.ctl_flush_tb()  # blocks translated by the random cases would miss it
+
+
+def note_case(k, r, aim):
+    pw.restore()
+    e.write(0, bytes(0x100))
+    e.write(SCRATCH, bytes(0x2000))
+    e.write(COPY, bytes(50000))
+    calls.clear()
+    rets.clear()
+    op = r.choice(['note', 'note', 'note2'])
+    w = setup(op)
+    f = w.facts
+    w.st('w', 0x195c44, COPY)
+    text_rec = r.random() < 0.05 or aim
+    filled = r.random() < 0.6 and (aim or not text_rec)
+    if filled:
+        # old contents in the buffer (287BD clears all 50000 bytes). With
+        # a TEXT.RSC-named record 8BD50 first reads TEXT.RSC's directory
+        # into this buffer from [195D6C] - 0 here, which reads nothing -
+        # so the old bytes are taken for the directory, and its size is
+        # 3D412's stale stack slot: kept out of this block, which predates
+        # capturing it; aim block 2 has them
+        w.st('f', COPY, r.getrandbits(32), 50000)
+    hd = r.choice([b'', b'', b'c:\\dagger\\', b'c:\\nowhere\\'])
+    w.st('S', 0x1917e4, hd.hex())
+    i = r.randrange(12)
+    rec = RECS + 0x1a * i
+    word = r.getrandbits(15) | (0x8000 if text_rec else 0)
+    w.st('h', rec, word)
+    if aim and filled and r.random() < 0.5:
+        # the record's id (8BD50: the word's low 15 bits) in the old
+        # contents taken for TEXT.RSC's directory, at an entry the stale
+        # size's count reaches (6E44h / 6 = 4704 entries)
+        ent = r.choice([r.randrange(4448, 4704), r.randrange(4448, 4704), r.randrange(0, 4448), 4703])
+        w.st('h', COPY + 6 * ent, word & 0x7fff)
+    w.st('h', rec + 0x12, r.choice([0, 0x2a, 0x6c, 0xffff, r.getrandbits(16)]))
+    w.st('b', rec + 0x18, r.choice([0, 1, 2, 3, 5, 9, 0xa, 0xb, 0xc, 0xd, 0xe, 0xf, 0x14]))
+    if r.random() < 0.15:
+        w.st('x', f['player'], 0x47 + 0x74, f['bids'][i])
+    # the block's +21h (the town's rows) and the object's place about the world's corner
+    w.st('b', LOCREC + 0x21, r.choice([0, 1, 4, 8, 0xff, r.randrange(256)]))
+    wx, wz = r.getrandbits(24), r.getrandbits(24)
+    w.st('x', 0, 7, wx)
+    w.st('x', 0, 0xf, wz)
+    o = w.child(0, 0x60, 0x2b, f['bids'][i])
+    w.st('x', o, 7, wx + r.choice([0, 0x3f, 0x40, -1, -0x40, r.randrange(-0x40000, 0x40000)]))
+    w.st('x', o, 0xf, wz + r.choice([0, 0x3f, 0x40, -1, -0x40, r.randrange(-0x40000, 0x40000)]))
+    name = 'at%05d.atf' % f['wcls']
+    roll = r.random()
+    if roll < 0.55:
+        w.st('N', name, notes_file(f['clock']).hex())
+    elif roll < 0.65:
+        w.st('F', name, r.getrandbits(32), r.choice([0, 4, 100]))
+    elif roll < 0.7:
+        # another kind's file only
+        w.st('N', 'at%05d.atf' % (f['wcls'] + 1), notes_file(f['clock']).hex())
+    rets[0x9a6d0] = 0
+    rets[0x342e3] = r.choice([0, 0, 1])
+    rets[0x41347] = 0
+    objs = build(w.steps)
+    args = [o, rec]
+    head = 'case %x | %s | %s %s %s' % (k, ' '.join(':'.join(s) for s in w.steps), op,
+                                        ','.join('%x' % a for a in args),
+                                        ' '.join('%x' % rets[a] for a in (0x9a6d0, 0x342e3, 0x41347)))
+    STALE.clear()
+    try:
+        for _ in range(2 if op == 'note2' else 1):
+            e.call(0x287bd, eax=objs[o], edx=rec)
+        res = 'ok'
+    except emu.Fault:
+        res = 'fault'
+    except emu.Hang:
+        res = 'hang'
+    except emu.GameExit:
+        res = 'exit'
+    line = '%s | %s | %s | %s | %s' % (head, ' ; '.join(calls) or '-', res,
+                                        digests() if res not in ('fault', 'hang') else '-', files_digest())
+    if aim:
+        line += ' | ' + (','.join('%x' % v for v in STALE) or '-')
+    print(line)
+
+
+AIM_NOTES = 300
+r = random.Random((int(sys.argv[3]) if len(sys.argv) > 3 else 1) * 1000 + 1)
+for k in range(count, count + AIM_NOTES):
+    note_case(k, r, False)
+
+# aim block 2: TEXT.RSC-named records over old buffer contents (the
+# combination block 1 keeps out), with 3D412's stale size words
+AIM_TEXT = 120
+r = random.Random((int(sys.argv[3]) if len(sys.argv) > 3 else 1) * 1000 + 2)
+for k in range(count + AIM_NOTES, count + AIM_NOTES + AIM_TEXT):
+    note_case(k, r, True)
