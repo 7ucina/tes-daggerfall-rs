@@ -73,7 +73,9 @@ def main():
     e.record(0x12db50, 'F', calls, regs=('eax',))
     e.record(0x6cb53, 'P', calls, regs=('eax',), ret=lambda: 0x3a8000 + 0x100 * len(calls))
     e.record(0x69938, 'D', calls, regs=('eax', 'edx', 'ebx'))
-    e.record(0x926ad, 'I', calls, regs=('eax', 'edx', 'ebx'))
+    # back to the inventory: the item window (926AD) runs for real; its
+    # drawing
+    e.record(0x92349, '92349', calls, regs=())
     e.record(0x3b1f3, 'S', calls, regs=('eax',))
     e.record(0x37856, 'B 37856', calls, regs=())
     e.record(0x7cba1, 'Y', calls, regs=('eax',))
@@ -88,13 +90,8 @@ def main():
         e.w8(0x142309, 0)
     e.uc.hook_add(UC_HOOK_CODE, release, begin=0x41d4f, end=0x41d4f)
 
-    for n in range(count):
+    def case(n, op, seed, w, args):
         snap.restore()
-        op = r.choice(['pick'] * 3 + ['swap'] * 2 + ['list'] * 2 + ['press'] * 4 + ['open'] * 3 + ['close'] * 2
-                      + ['cast'] * 2)
-        seed = r.getrandbits(32)
-        w = world(r, types)
-        args = arguments(r, op, w)
         e.w32(emu.RAND_SEED, seed)
         key['down'] = args[1] if op == 'open' else 0
         chain = build(e, seed, w, op, args)
@@ -104,7 +101,9 @@ def main():
             eax = run(e, op, args)
         except emu.GameExit:
             out = 'exit'
-        except (emu.Fault, emu.Hang):
+        except (emu.Fault, emu.Hang) as x:
+            if os.environ.get('WHY'):
+                sys.stderr.write('%d %s %s\n' % (n, op, x))
             out = 'fault'
         cd = fnv(b''.join(struct.pack('<III', e.u32(o + 0x37), e.u32(o + 0x3b), e.u32(o + 0x43)) for o in chain)) \
             if chain else 0
@@ -113,6 +112,32 @@ def main():
             n, op, seed, enc_world(w), ' '.join('%x' % v for v in args), out, eax & 0xffffffff,
             ' ; '.join(calls) or '-', digs))
 
+    for n in range(count):
+        op = r.choice(['pick'] * 3 + ['swap'] * 2 + ['list'] * 2 + ['press'] * 4 + ['open'] * 3 + ['close'] * 2
+                      + ['cast'] * 2)
+        seed = r.getrandbits(32)
+        w = world(r, types)
+        args = arguments(r, op, w)
+        case(n, op, seed, w, args)
+
+    # aim 1 (its own stream): closing back to the inventory (41D27 with
+    # [1940D8] bit 80h; 20h sends it to the spellmaker first) with the
+    # item window (926AD, invwin) let open: the filler player block's
+    # byte +43h is above 8 in most random cases (the window refuses) and
+    # its weapon slots +1BBh/+1C3h hold filler pointers (it faults). Here
+    # +43h is 0..9 and each slot empty or the book object (close2's args).
+    ra = random.Random((int(sys.argv[3]) if len(sys.argv) > 3 else 1) * 1000 + 1)
+    for n in range(count, count + 120):
+        seed = ra.getrandbits(32)
+        w = world(ra, types)
+        w['book'] = 1
+        w['st'][1] = ra.choice([0x80, 0x80, 0x82, 0x81, 0xa0])
+        w['st'][4] = ra.choice([0, 0, 0, 0, 1, 0xffffffff])
+        # [195D38] the window's shop kind: 0 makes how 2 differ from how 1
+        # (no ground pile)
+        w['st'][10] = ra.choice([0, 0, w['st'][10]])
+        args = [ra.choice([0, 0, 3, 8, 8, 9]), ra.choice([0, 0, 1]), ra.choice([0, 0, 1])]
+        case(n, 'close2', seed, w, args)
 
 def world(r, types):
     """The book and the state around it (tests/shelf.rs decodes the same)."""
@@ -234,8 +259,14 @@ def build(e, seed, w, op, args):
     if op == 'press' and objs:
         e.w32(0x178a0a, objs[args[1] % len(objs)] + 0x47)
         e.call(0x42112)
-    elif op == 'close' and objs:
+    elif op in ('close', 'close2') and objs:
         e.call(0x42112)
+    if op == 'close2':
+        # the window's refusal byte and the weapons in hand (the book object
+        # or none)
+        e.w8(block + 0x43, args[0])
+        e.w32(block + 0x1bb, book if args[1] else 0)
+        e.w32(block + 0x1c3, book if args[2] else 0)
     if op == 'swap':
         chain = []
         for _ in range(args[0]):
@@ -293,7 +324,7 @@ def run(e, op, args):
         return 0
     if op == 'open':
         return e.call(0x417c8, eax=args[0])
-    if op == 'close':
+    if op in ('close', 'close2'):
         return e.call(0x41d27)
     return e.call(0x5a91a, eax=args[1], budget=20_000_000)
 

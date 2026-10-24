@@ -952,12 +952,6 @@ pub fn relink_creatures<H: TreeLoadHooks + QcomHooks>(m: &mut Machine, h: &mut H
     Some(())
 }
 
-/// 922CA: [1AA560] cleared, [1AA57C] = [1959D8].
-pub fn reset_dungeon_marks(m: &mut Machine) {
-    m.w32(0x1A_A560, 0);
-    m.w32(0x1A_A57C, m.r32(REGISTERED_34));
-}
-
 /// 7A8BE: outside region 1Fh, with no S0000021 quest running (a kind-0Eh
 /// child of [195A00] whose name at +4Dh is "S0000021", any case), the
 /// tasks flag [195303] set and [19530D] clear: the quest to start is
@@ -1042,7 +1036,7 @@ pub fn load_game<H: TreeLoadHooks + QcomHooks>(m: &mut Machine, h: &mut H, slot:
     crate::quest::item_slots_reload(m)?;
     h.call(m, 0x7_8C79, &[]);
     relink_creatures(m, h)?;
-    reset_dungeon_marks(m);
+    crate::invwin::first_tab(m);
     h.call(m, 0x7_2AA0, &[]);
     h.call(m, 0x4_F3F6, &[]);
     check_main_quest(m);

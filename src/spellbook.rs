@@ -309,8 +309,9 @@ pub trait ShelfHooks: BookHooks + PickHooks {
     fn release_key(&mut self, m: &mut Machine);
     /// 12B136: the mouse read again (the hook ends with [12AC00] clear).
     fn mouse(&mut self, m: &mut Machine);
-    /// 926AD (2, [195D38], [196288]) back to the inventory, 3B1F3 (1)
-    /// back to the spellmaker, as `addr` with its arguments.
+    /// 3B1F3 (1) back to the spellmaker, and the item window's unported
+    /// callees (926AD runs ported, invwin): 92349 its drawing; as `addr`
+    /// with its arguments.
     fn back(&mut self, m: &mut Machine, addr: u32, args: &[u32]);
 }
 
@@ -467,7 +468,7 @@ pub fn press(m: &mut Machine, h: &mut impl ShelfHooks, handler: u32) -> Option<(
         0x4_22B1 => delete_spell(m, h)?,
         0x4_22EE => move_spell(m, h, true)?,
         0x4_2337 => move_spell(m, h, false)?,
-        0x4_1D27 => close(m, h),
+        0x4_1D27 => close(m, h)?,
         _ => h.button(m, handler),
     }
     Some(())
@@ -484,8 +485,9 @@ fn free_pic(m: &mut Machine, at: u32, line: u32) {
 /// 41D27: close the book: its list freed (when [1940D4] bit 4 says it
 /// is up), the key and the mouse let go, the mode 0, the pictures and
 /// the saved screen freed; back to the spellmaker ([1940D8] bit 20h,
-/// 3B1F3), the inventory (bit 80h, 926AD) or the game ([187CA8] = 1).
-pub fn close(m: &mut Machine, h: &mut impl ShelfHooks) {
+/// 3B1F3), the inventory (bit 80h, the item window 926AD) or the game
+/// ([187CA8] = 1). None where the window's object work faults.
+pub fn close(m: &mut Machine, h: &mut impl ShelfHooks) -> Option<()> {
     if m.r8(FLAGS4) & 4 != 0 {
         m.w8(FLAGS4, m.r8(FLAGS4) & 0xFB);
         picklist::free(m, BOOK_LIST);
@@ -509,9 +511,64 @@ pub fn close(m: &mut Machine, h: &mut impl ShelfHooks) {
     } else if f & 0x80 != 0 {
         m.w8(FLAGS8, f & 0x7F);
         let (a, b) = (m.r32(0x19_5D38), m.r8(0x19_6288) as u32);
-        h.back(m, 0x9_26AD, &[2, a, b]);
+        crate::invwin::open(m, &mut Window(h), 2, a, b)?;
     } else {
         m.w8(0x18_7CA8, 1);
+    }
+    Some(())
+}
+
+/// The item window's callees (invwin 926AD) from the book's hooks: the
+/// input read 12B136 (`mouse`), the refusal box 3EC2A (`notice`), sounds,
+/// the rest by address (`back`).
+struct Window<'a, H>(&'a mut H);
+
+impl<H: ShelfHooks> crate::inventory::InvHooks for Window<'_, H> {
+    fn break_item(&mut self, m: &mut Machine, item: u32) -> Option<()> {
+        self.0.back(m, 0x9_6F95, &[item]);
+        Some(())
+    }
+    fn message(&mut self, m: &mut Machine, id: u32, flag: u32) {
+        self.0.back(m, 0x3_F09F, &[id, flag]);
+    }
+    fn quest_call(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32 {
+        self.0.back(m, addr, args);
+        0
+    }
+    fn remove_effect(&mut self, m: &mut Machine, effect: u32) {
+        self.0.back(m, 0x8_A4E4, &[effect]);
+    }
+    fn start_spell(&mut self, m: &mut Machine, obj: u32) {
+        self.0.back(m, 0x5_AFD5, &[obj]);
+    }
+}
+
+impl<H: ShelfHooks> crate::inventory::EquipHooks for Window<'_, H> {
+    fn sound(&mut self, m: &mut Machine, id: u32, at: u32, volume: u32) {
+        BookHooks::sound(self.0, m, id, at, volume);
+    }
+}
+
+impl<H: ShelfHooks> crate::itemgen::ItemHooks for Window<'_, H> {
+    fn magic_item(&mut self, m: &mut Machine, item: u32, arg: u32) {
+        self.0.back(m, 0x6_0430, &[item, arg]);
+    }
+    fn artifact(&mut self, m: &mut Machine, item: u32, arg: u32) {
+        self.0.back(m, 0x6_077F, &[item, arg]);
+    }
+    fn book(&mut self, m: &mut Machine, item: u32, kind: u32) {
+        self.0.back(m, 0x5_F75B, &[item, kind]);
+    }
+}
+
+impl<H: ShelfHooks> crate::invuse::ActionHooks for Window<'_, H> {
+    fn call(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32 {
+        match addr {
+            0x12_B136 => self.0.mouse(m),
+            0x3_EC2A => self.0.notice(m, args[0], args[1]),
+            _ => self.0.back(m, addr, args),
+        }
+        0
     }
 }
 

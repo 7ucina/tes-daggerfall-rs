@@ -94,6 +94,29 @@ impl EnterHooks for Rec {
     }
 }
 
+/// A dungeon's door (building.rs 7461D, gen_enter's aim 2): building.rs
+/// reaches the arrival code through its ByCall, which sends the fatal
+/// box and the region hooks by address too.
+impl daggerfall::building::BuildingHooks for Rec {
+    fn call(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32 {
+        match addr {
+            0x5_0069 => {
+                self.calls.push("X".to_string());
+                0
+            }
+            0x8_6314 => {
+                leave_region(m, self);
+                0
+            }
+            0x1_DF7F => {
+                self.calls.push(format!("R {:x}", args[0]));
+                0
+            }
+            _ => EnterHooks::call(self, m, addr, args),
+        }
+    }
+}
+
 /// POLITIC and CLIMATE with one run a row (gen_enter.tables).
 fn tables(m: &mut Machine, region: u32, climate: u32) {
     for (base, v) in [(SCRATCH, region), (SCRATCH + 0x1000, climate)] {
@@ -210,6 +233,7 @@ fn matches_original() {
                 "relocate" => relocate(m, &mut h, a[0], a[1], a[2], a[3]).map(|_| None),
                 "enter" => may_enter(m, &mut h, a[0]).map(Some),
                 "pick" => pick_lock(m, &mut h, a[0], a[1] as i32, a[2]).map(Some),
+                "door" => daggerfall::building::door(m, &mut h, a[0]).map(Some),
                 o => panic!("{o}"),
             })
             .flatten();

@@ -17,7 +17,6 @@ use crate::machine::Machine;
 use crate::map;
 use crate::object::{self, create_child, delete_children, delete_tree};
 use crate::random::range;
-use crate::save::reset_dungeon_marks;
 
 const INIT_C: u32 = 0x17_5040;
 /// The class record of the player's career.
@@ -115,13 +114,13 @@ pub fn player_tree(m: &mut Machine, root: u32) -> Option<()> {
 }
 
 /// 4F47C: a fresh world: the object system started (8D8CC), the world
-/// kept at [195AD0], the player's objects (5069B), the dungeon marks
-/// (922CA) and the clock's fields (4B0C3).
+/// kept at [195AD0], the player's objects (5069B), the inventory window's
+/// first tab (922CA) and the clock's fields (4B0C3).
 pub fn new_world(m: &mut Machine) -> Option<()> {
     object::init(m)?;
     m.w32(0x19_5AD0, m.r32(WORLD));
     player_tree(m, m.r32(WORLD))?;
-    reset_dungeon_marks(m);
+    crate::invwin::first_tab(m);
     split_clock(m);
     Some(())
 }
@@ -220,7 +219,7 @@ pub fn start_position(m: &mut Machine, h: &mut impl NewGameHooks) -> Option<()> 
 /// 50E3F: the world made new after a game ends: the area left (86D37, if
 /// in one), the quest roots' children deleted (8DA1C), the player's
 /// objects deleted and made again (8DA91, 5069B), the character's figures
-/// (50220), the dungeon marks (922CA), the world flag 8, the clock back to
+/// (50220), the window's first tab (922CA), the world flag 8, the clock back to
 /// its start (7EC2Ah minutes, kept at [195998] too), FACTION.TXT afresh (1B69D), the 62 regions' +4Eh
 /// words rolled 750..1250, two tables cleared, no creatures about. The
 /// stage word [18DBFC] notes 500..505 on the way. None where the original
@@ -237,7 +236,7 @@ pub fn reset_world(m: &mut Machine, h: &mut impl NewGameHooks) -> Option<()> {
     m.w32(STAGE, 501);
     finish_character(m, h)?;
     m.w32(STAGE, 502);
-    reset_dungeon_marks(m);
+    crate::invwin::first_tab(m);
     m.w32(STAGE, 503);
     m.w8(0x19_40D8, m.r8(0x19_40D8) | 8);
     m.w32(CLOCK, 0x7_EC2A);
