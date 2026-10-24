@@ -23,6 +23,23 @@ impl ArchiveHooks for Rec {
     }
 }
 
+impl daggerfall::text::TextHooks for Rec {
+    fn quest_symbol(&mut self, _: &mut Machine, name: u32, kind: u32, other: u32) -> Option<u32> {
+        unreachable!("2CE9E {name:x} {kind:x} {other:x}")
+    }
+    fn building_npc(&mut self, _: &mut Machine, building: u32) -> u32 {
+        self.call_q(building)
+    }
+}
+
+impl Rec {
+    /// 342E3 as the line answers it (logged as gen_keep's 'Q').
+    fn call_q(&mut self, building: u32) -> u32 {
+        self.calls.push(format!("Q {building:x} {:x}", self.rets[1]));
+        self.rets[1]
+    }
+}
+
 impl RegionHooks for Rec {
     fn leave_area(&mut self, _: &mut Machine) {
         unreachable!("86314")
@@ -70,6 +87,20 @@ fn build(pw: &mut PoolWorld, steps: &str) -> Vec<u32> {
     let mut objs = vec![pw.m.r32(common::WORLD)];
     let steps: Vec<Vec<&str>> = steps.split(' ').map(|s| s.split(':').collect()).collect();
     for s in steps.iter().filter(|s| !matches!(s[0], "m" | "s" | "A")) {
+        if s[0] == "N" || s[0] == "S" {
+            let bytes: Vec<u8> = (0..s[2].len() / 2).map(|i| u8::from_str_radix(&s[2][2 * i..2 * i + 2], 16).unwrap()).collect();
+            let m = &mut pw.m;
+            if s[0] == "N" {
+                let f = m.dos.create(&format!("\\DAGGER\\{}", s[1].to_uppercase())).unwrap();
+                m.dos.write(f, &bytes).unwrap();
+                m.dos.close(f).unwrap();
+            } else {
+                let at = hex(s[1]) as usize;
+                m.mem[at..at + bytes.len()].copy_from_slice(&bytes);
+                m.mem[at + bytes.len()] = 0;
+            }
+            continue;
+        }
         if s[0] == "F" {
             let data = fill(hex(s[2]) as u64, hex(s[3]) as usize);
             let m = &mut pw.m;
@@ -182,6 +213,11 @@ fn matches_original() {
                 Some(())
             }),
             "defer" => m.guard(keep::deferred),
+            "note" => m.guard(|m| keep::mark_place(m, &mut h, objs[args[0] as usize], args[1])),
+            "note2" => m.guard(|m| {
+                keep::mark_place(m, &mut h, objs[args[0] as usize], args[1])?;
+                keep::mark_place(m, &mut h, objs[args[0] as usize], args[1])
+            }),
             o => panic!("op {o}"),
         }
         .flatten();
@@ -210,6 +246,11 @@ fn matches_original() {
             fnv(&m.mem[0..0x100])
         );
         assert_eq!(d, p[5], "digests: {line:.300}");
+        if let Some(want) = p.get(6) {
+            let files: Vec<String> =
+                m.dos.written_files().iter().map(|(k, v)| format!("{k}:{:x}:{:08x}", v.len(), fnv(v))).collect();
+            assert_eq!(format!("{:08x}", fnv(files.join("\n").as_bytes())), *want, "files: {line:.300}");
+        }
     }
     eprintln!("{seen:?}");
     assert!(seen.values().sum::<i32>() > 2000);
