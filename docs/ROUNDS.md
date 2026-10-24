@@ -1629,3 +1629,65 @@ Misses, not settled unless said:
   twice (+40h: the low byte of a pointer that is 0 or a pool address).
 These need aims of their own (a later round): most are on paths the
 earlier click/building rounds swept with lists now lost.
+
+### The fatal box and the misses, settled (follow-up round)
+
+Fatal box: object.rs's two 50069 reports now end the game like every
+other box. 6A0D4 (pool_release) reports a bad pointer (175B02h); 8DB21
+(new_object) an exhausted pool (176E70h). With [1962AA] set the box
+returns and both carry on as the original does (the block freed anyway;
+object 0). A header outside memory faults before any box (the guard's
+latch, no exit). No hooks reach either, so Machine::fatal_box_unhooked
+keeps the message in `unhooked_fatal` and the building test logs it as
+the box's call. The other 50069 sites in object.rs's ranges: 69EF7
+(pool_init) already ended the game; 6A23F/6A26D are in 6A1FD, not
+ported. The building test's exit lines now compare the state where the
+game stopped (HARNESS.md's convention; they compared only the calls).
+
+The exit door now saves the automap through save.rs's 28BCD for real:
+gen_building stubbed 28BCD, which the original's 86D37 also calls,
+while the port's leave ran it for real - a mismatch hidden because every
+leave case had faulted in 8E005 on the player entity's garbage sibling
+links.
+
+New aims (each its own stream after the earlier lines, which stay
+byte-identical): gen_building aim 2 (60 exit doors leaving with a
+spoiled person in the area's list: 38 end in the box), aim 3 (40 shop or
+house entries with the pool exhausted), aim 4 (120: an indoor house door
+with [196263] set first; a picked-open house with no room, or room for
+one 6Bh object, record kind 9; a bookshop whose only file-table entry is
+the book and whose directory list sits at the top of memory; a shop's
+door with no room); gen_click's first aimed block (280, seven variants -
+gen_click's loop body is now case(n, r, aim)).
+
+Now caught: enter::leave's ?, the six pool_release and three new_object
+mutants, and of the misses above - building: book_title's ?, [196263] =
+0, treasure's ? and table argument, enter_house's ?,
+click::enter_building's ?, [196271] = 2 (both); click: pick_up's child
+test and weight edge, the quest building code test, the steal's +19h bit
+test, the chest's +3Fh reads (both).
+
+Proven unobservable:
+- strcpy's size 4 vs 5 (1DFh) and 0A0h vs 0A1h (483h): the size is only
+  noted ([188ABA]) at checker depth 1, and [188AAD] only rises in A0ED9
+  with the checker on ([188ACB] = bit 0 of [188A42]), off in the shipped
+  game (heap.rs).
+- the picked-open house's `female` (+41h, & 2): 5FA0E never reads its
+  sex argument (it reads the player's +40h bit 0 again).
+- the corpse name's sprintf ?: its format is the fixed "You see a dead
+  %s." into a constant buffer, so its only None is a fault, which the
+  click's guard turns into None either way.
+- the exit door's save_automap ?: its None is only a fault (fixed
+  formats "at%05d.amf" and "%s%s", constant buffers).
+
+Still open (reachable, not aimed):
+- building: keep::load_automap's ? - besides faults its only None is the
+  exhausted-pool box in automap_object's 2800h object, reached from the
+  door only through gen_enter's real dungeon loads; catching it needs a
+  pool with room for the whole load but not the automap.
+- click: the item-taken event's ?, kind (3 vs 4) and second argument
+  (0 vs 1): the aimed quest object (kind 0Eh under [195A00], +47h = the
+  item's +26h) does not change the outcome - why find() misses it was not
+  established; the break-in window's ? (922F6 over 196120 needs a fault
+  or box inside its own guard); person's ? (a fault inside 751DB's own
+  guard: the aimed quest person did not fault).
