@@ -214,15 +214,15 @@ pub fn surrender(m: &mut Machine, h: &mut impl YieldHooks, flag: u32) -> Option<
     let p = m.r32(PLAYER);
     m.w16(p + 0x7C, 1);
     let crime = m.r8(0x19_627E) as u32;
-    if rep < -0x14 && flag == 0 {
-        h.die(m, m.r32(PLAYER_OBJ))
-    } else if rep < -0x14 || rep > 0 {
-        h.open_case(m, crime)
-    } else if rand(m) & 1 == 0 || flag != 0 {
-        h.open_case(m, crime)
+    // the coin is flipped only between -20 and 0
+    let court = if rep < -0x14 {
+        flag != 0
+    } else if rep > 0 {
+        true
     } else {
-        h.die(m, m.r32(PLAYER_OBJ))
-    }
+        rand(m) & 1 == 0 || flag != 0
+    };
+    if court { h.open_case(m, crime) } else { h.die(m, m.r32(PLAYER_OBJ)) }
 }
 
 // ---- 2E914 damage, 2ECBE death, 2E2CF/2FC03 strike effects ----------
