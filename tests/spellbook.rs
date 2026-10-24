@@ -105,9 +105,10 @@ impl ShelfHooks for Rec {
         m.w8(0x12_AC00, 0);
     }
     fn back(&mut self, _: &mut Machine, addr: u32, args: &[u32]) {
-        let tag = if addr == 0x9_26AD { "I" } else { "U" };
-        let a: Vec<String> = args.iter().map(|v| format!("{v:x}")).collect();
-        self.log(format!("{tag} {}", a.join(" ")));
+        // 3B1F3 back to the spellmaker; else the item window's callees
+        let tag = if addr == 0x3_B1F3 { "U".to_string() } else { format!("{addr:x}") };
+        let a: String = args.iter().map(|v| format!(" {v:x}")).collect();
+        self.log(format!("{tag}{a}"));
     }
 }
 

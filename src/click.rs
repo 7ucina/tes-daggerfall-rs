@@ -75,8 +75,6 @@ pub trait ClickHooks: BuildingHooks {
     /// The message boxes 3F09F, 3EDF4 and 7DE23: the item-taken event's
     /// (quests::trigger's) quest messages, and the break-in question.
     fn quest_call(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32;
-    /// 922F6: open a container's or the world's item window.
-    fn open_window(&mut self, m: &mut Machine, obj: u32, arg: u32, kind: u32);
     /// 59973: an NPC's id.
     fn npc_id(&mut self, m: &mut Machine, npc: u32) -> u32;
     /// 8B48B: a person's name (names.rs person_name, which needs NAMEGEN).
@@ -164,8 +162,7 @@ pub fn pick_lock(m: &mut Machine, h: &mut impl ClickHooks, obj: u32) -> u32 {
 pub fn pick_up(m: &mut Machine, h: &mut impl ClickHooks, obj: u32) -> Option<()> {
     let child = m.r32(obj + 0x3F);
     if child != 0 && m.r8(child) == 2 {
-        h.open_window(m, obj, 0, 5);
-        return Some(());
+        return open_window(m, h, obj, 0, 5);
     }
     let w = carried_weight(m, obj) as i32;
     let player = m.r32(PLAYER_OBJ);
@@ -205,6 +202,12 @@ pub fn treasure_count(m: &mut Machine, corpse: u32) -> u32 {
         0
     });
     m.r32(COUNT)
+}
+
+/// 922F6: open `obj`'s item window (invwin.rs; its drawing and the rest
+/// it reaches unported go to `BuildingHooks::call` by address).
+fn open_window(m: &mut Machine, h: &mut impl ClickHooks, obj: u32, arg: u32, kind: u32) -> Option<()> {
+    crate::invwin::open_over(m, &mut crate::building::ByCall(h), obj, arg, kind)
 }
 
 fn mode(m: &Machine) -> u8 {
@@ -315,8 +318,8 @@ fn ship_door(m: &Machine, rec: u32) -> bool {
 /// outdoors, and the house opens anyway. Otherwise a ship's door is a
 /// ship's door. Mode 1 tests the building record of the last acting click,
 /// a stack word it never sets (`stale`, kept), before handing over to the
-/// door's own click.
-pub fn click_door(m: &mut Machine, h: &mut impl ClickHooks, a: u32, obj: u32, stale: u32) {
+/// door's own click. None where the item window's object work faults.
+pub fn click_door(m: &mut Machine, h: &mut impl ClickHooks, a: u32, obj: u32, stale: u32) -> Option<()> {
     match mode(m) {
         1 => {
             if ship_door(m, stale) {
@@ -329,7 +332,7 @@ pub fn click_door(m: &mut Machine, h: &mut impl ClickHooks, a: u32, obj: u32, st
             if distance(m) > 0x80 {
                 let text = m.r32(TOO_FAR);
                 h.far(m, text);
-                return;
+                return Some(());
             }
             let rec = h.building(m, obj);
             let code = m.r32(BUILDING_CODE);
@@ -343,20 +346,19 @@ pub fn click_door(m: &mut Machine, h: &mut impl ClickHooks, a: u32, obj: u32, st
                 if ship_door(m, rec) {
                     h.ship(m);
                 }
-                return;
+                return Some(());
             }
             let player = m.r32(PLAYER);
             if m.r32(rec + 0x14) == m.r32(player + 0x74) {
                 m.w8(0x19_40D6, m.r8(0x19_40D6) | 4);
-                h.open_window(m, 0x19_6092, 0, 4);
-                return;
+                return open_window(m, h, 0x19_6092, 0, 4);
             }
             // 7DDC9 (damage::question 25h, breaking and entering) and its
             // box, which answers into [196271]
             let id = question(m, 0x25);
             h.quest_call(m, 0x3_F09F, &[id, 5]);
             if m.r8(0x19_6271) != 1 {
-                return;
+                return Some(());
             }
             if m.r8(0x17_89FA) == 2 {
                 let stealth = m.r16(m.r32(PLAYER) + 0xF7) as i16 as i32;
@@ -367,10 +369,11 @@ pub fn click_door(m: &mut Machine, h: &mut impl ClickHooks, a: u32, obj: u32, st
                 }
             }
             m.w8(0x19_40D6, m.r8(0x19_40D6) | 4);
-            h.open_window(m, 0x19_6120, 0, 4);
+            open_window(m, h, 0x19_6120, 0, 4)?;
         }
         _ => {}
     }
+    Some(())
 }
 
 /// 762B6: click on a corpse: mode 1 names what it was (a monster's name
@@ -396,7 +399,7 @@ pub fn click_corpse(m: &mut Machine, h: &mut impl ClickHooks, obj: u32) -> Optio
                 let text = m.r32(TOO_FAR);
                 h.far(m, text);
             } else if treasure_count(m, obj) != 0 {
-                h.open_window(m, obj, 0, 1);
+                open_window(m, h, obj, 0, 1)?;
             } else {
                 let text = m.r32(NO_TREASURE);
                 h.message(m, text);
@@ -437,27 +440,28 @@ pub fn click_person(m: &mut Machine, h: &mut impl ClickHooks, obj: u32) -> Optio
 
 /// 76460: click on a treasure chest (picture from archive D8h, or 6600h)
 /// within reach: an empty one is filled first, it opens, and if it holds
-/// anything its window opens.
-pub fn click_chest(m: &mut Machine, h: &mut impl ClickHooks, obj: u32) {
+/// anything its window opens. None where the window's object work faults.
+pub fn click_chest(m: &mut Machine, h: &mut impl ClickHooks, obj: u32) -> Option<()> {
     if distance(m) > 0x80 {
         let text = m.r32(TOO_FAR);
         h.far(m, text);
-        return;
+        return Some(());
     }
     if mode(m) > 3 {
-        return;
+        return Some(());
     }
     let pic = m.r16(obj + 0x1B) as u32;
     if pic >> 7 != 0xD8 && pic != 0x6600 {
-        return;
+        return Some(());
     }
     if m.r32(obj + 0x3F) == 0 {
         h.fill_chest(m, obj);
     }
     h.chest_opened(m, obj);
     if m.r32(obj + 0x3F) != 0 {
-        h.open_window(m, obj, 0, 5);
+        open_window(m, h, obj, 0, 5)?;
     }
+    Some(())
 }
 
 /// 7499C: entering building record `rec` by its kind (+18h): shops (5, 10)

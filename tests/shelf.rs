@@ -108,9 +108,10 @@ impl ShelfHooks for Rec {
         m.w8(0x12_AC00, 0);
     }
     fn back(&mut self, _: &mut Machine, addr: u32, args: &[u32]) {
-        let tag = if addr == 0x9_26AD { "I" } else { "S" };
-        let a: Vec<String> = args.iter().map(|v| format!("{v:x}")).collect();
-        self.log(format!("{tag} {}", a.join(" ")));
+        // 3B1F3 back to the spellmaker; else the item window's callees
+        let tag = if addr == 0x3_B1F3 { "S".to_string() } else { format!("{addr:x}") };
+        let a: String = args.iter().map(|v| format!(" {v:x}")).collect();
+        self.log(format!("{tag}{a}"));
     }
 }
 
@@ -172,8 +173,9 @@ fn build(m: &mut Machine, seed: u32, w: &[&str], op: &str, args: &[u32]) -> Vec<
     m.w32(0x19_5BE0, block);
     m.w32(0x19_5AA4, player);
     let mut objs = Vec::new();
+    let mut book = 0;
     if hex(w[0]) != 0 {
-        let book = create_child(m, player, 0, 0x40).unwrap();
+        book = create_child(m, player, 0, 0x40).unwrap();
         m.w8(book, 2);
         m.w16(book + 0x67, 0x1B);
         m.w16(book + 0x69, 0);
@@ -212,8 +214,13 @@ fn build(m: &mut Machine, seed: u32, w: &[&str], op: &str, args: &[u32]) -> Vec<
     if op == "press" && !objs.is_empty() {
         m.w32(0x17_8A0A, objs[args[1] as usize % objs.len()] + 0x47);
         list_book(m, &mut h).unwrap();
-    } else if op == "close" && !objs.is_empty() {
+    } else if (op == "close" || op == "close2") && !objs.is_empty() {
         list_book(m, &mut h).unwrap();
+    }
+    if op == "close2" {
+        m.w8(block + 0x43, args[0] as u8);
+        m.w32(block + 0x1BB, if args[1] != 0 { book } else { 0 });
+        m.w32(block + 0x1C3, if args[2] != 0 { book } else { 0 });
     }
     if op == "swap" {
         let chain: Vec<u32> = (0..args[0]).map(|_| create_child(m, player, 0, 0x10).unwrap()).collect();
@@ -275,10 +282,7 @@ fn run(m: &mut Machine, h: &mut Rec, op: &str, args: &[u32]) -> Option<u32> {
             Some(0)
         }
         "open" => open(m, h, args[0]),
-        "close" => {
-            close(m, h);
-            Some(1)
-        }
+        "close" | "close2" => close(m, h).map(|()| 1),
         _ => cast_listed(m, h, args[1]),
     }
 }

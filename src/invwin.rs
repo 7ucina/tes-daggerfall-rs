@@ -172,6 +172,10 @@ pub fn first_tab(m: &mut Machine) {
 /// when it doesn't open, the pile's contents are deleted. None where the
 /// object library fails.
 pub fn open_over(m: &mut Machine, h: &mut impl ActionHooks, pile: u32, kind: u32, pic: u32) -> Option<()> {
+    m.guard(|m| open_over_body(m, h, pile, kind, pic)).flatten()
+}
+
+fn open_over_body(m: &mut Machine, h: &mut impl ActionHooks, pile: u32, kind: u32, pic: u32) -> Option<()> {
     m.w32(PILE, pile);
     m.w32(PILE_ROOT, pile);
     m.w32(PILE_FIRST, pile);
@@ -234,6 +238,9 @@ fn open_body(m: &mut Machine, h: &mut impl ActionHooks, how: u32, kind: u32, pic
         m.w8(WAGON_PICTURE, pic as u8);
         h.call(m, 0x9_2349, &[]);
         weapons_held(m, 0);
+        if m.faulted() {
+            return None;
+        }
         refresh_values(m);
         m.w8(0x19_62A9, 1);
         m.w32(SAVED_PILE, m.r32(PILE));
@@ -1685,7 +1692,12 @@ pub fn weapons_held(m: &mut Machine, when: u32) {
             }
             if now != 0 {
                 m.w32(HELD_WEAPON[k], now);
-                m.w32(HELD_KIND[k], m.r16(now.wrapping_add(0x69)) as u32);
+                let kind = m.r16(now.wrapping_add(0x69)) as u32;
+                if m.faulted() {
+                    // the original stops at the bad weapon pointer (98FDA)
+                    return;
+                }
+                m.w32(HELD_KIND[k], kind);
             }
         } else if m.r32(HELD_WEAPON[k]) != now {
             if m.r32(HELD_WEAPON[k]) != 0 {
@@ -1693,6 +1705,9 @@ pub fn weapons_held(m: &mut Machine, when: u32) {
             }
             if now != 0 {
                 let k2 = m.r16(now.wrapping_add(0x69)) as u32;
+                if m.faulted() {
+                    return;
+                }
                 add[k] = add[k].wrapping_add(m.r32(0x17_887F + k2 * 4));
             }
         }

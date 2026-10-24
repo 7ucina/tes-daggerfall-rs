@@ -282,9 +282,6 @@ impl<H: AttackHooks> crate::click::ClickHooks for Lock<'_, H> {
     fn quest_call(&mut self, _: &mut Machine, _: u32, _: &[u32]) -> u32 {
         unreachable!()
     }
-    fn open_window(&mut self, _: &mut Machine, _: u32, _: u32, _: u32) {
-        unreachable!()
-    }
     fn npc_id(&mut self, _: &mut Machine, _: u32) -> u32 {
         unreachable!()
     }

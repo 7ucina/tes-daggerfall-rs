@@ -562,3 +562,73 @@ for region in R_REGIONS:
         print('%s %s | %s | %s | %s' % (head, rets_s, ' ; '.join(calls) or '-', res,
                                         r_digests(pw) if res not in ('fault', 'hang') else '-'))
         k += 1
+
+
+# ---------------------------------------------------------------------
+# Aim 2 (its own stream): a dungeon's door clicked (click.c 7461D, on
+# building.rs's side) on the real region, the world's id one of the
+# region's dungeons: on foot it loads that dungeon (86794(-1)) and its
+# automap (28C72) for real; not on foot it says so. The door is a child
+# of the world (kind 38h, or 2Bh/6 with archive 38h/14Bh), the pick
+# record at D_PICK.
+D_PICK = 0x6c0000
+ra = random.Random((int(sys.argv[3]) if len(sys.argv) > 3 else 1) * 1000 + 2)
+dcount = int(sys.argv[6]) if len(sys.argv) > 6 else 90
+for region in R_REGIONS:
+    pw.e.close()
+    pw = RegionWorld(sys.argv[1], sys.argv[2], region, tables=True)
+    e = pw.e
+    stubs(e)
+    print('region %x | -' % region)
+    locs = e.u32(0x196a9c)
+    for _ in range(dcount // len(R_REGIONS)):
+        pw.restore()
+        e.write(0, bytes(0x100))
+        e.write(R_WORK, bytes(0x40000))
+        e.write(R_TERRAIN[0], bytes(0x40000))
+        e.write(D_PICK, bytes(0x10))
+        calls.clear()
+        rets.clear()
+        lt_calls[0] = 0
+        li = ra.randrange(pw.locations) if pw.locations else 0
+        loc_rec = locs + 0x11 * li if pw.locations else 0
+        steps = r_setup(ra, pw, 'relocate', loc_rec)
+        # the objects the steps make come first (world, then each p/c)
+        door = 1 + sum(1 for x in steps if x[0] in ('p', 'c'))
+        extra = []
+
+        def dst(*xs):
+            extra.append([xs[0]] + ['%x' % (x & 0xFFFFFFFF) for x in xs[1:]])
+        dst('c', 0, 0x60, ra.choice([0x38, 0x38, 0x2b, 6]), ra.getrandbits(32))
+        dst('y', door, 2, ra.choice([0x38, 0x38, 0x14b, 0x14b + 0x180]) << 7 | ra.randrange(4))
+        dst('o', D_PICK + 4, door, 0)
+        dst('o', 0x195dc0, door, 0)
+        # on foot (player block +40h, bits 9 and 10 clear) mostly
+        dst('y', 1, 0x47 + 0x40, ra.choice([0, 0, 0, 0x200, 0x400]))
+        if pw.dungeons:
+            dst('w', e.u32(0x195ac4) + 0x1f, ra.choice(pw.dungeon_ids[:pw.dungeons]))
+        steps += extra
+        build(steps)
+        rets[0xc2d81] = 0x12345
+        rets[0x41347] = ra.choice([0, 1])
+        rets[0x342e3] = ra.choice([0, 1])
+        rets[0x14b45b] = ra.getrandbits(16)
+        rets[0x9a6d0] = ra.choice([0] + [1] * 8)
+        rets[0x4083a] = ra.choice([0, 1, 1])
+        rets[0xc7fd9] = ra.randrange(60000)
+        rets[0x25bdd] = ra.randrange(256)
+        head = 'case %x | %s | door %x' % (k, ' '.join(':'.join(s) for s in steps), D_PICK)
+        rets_s = ' '.join('%x' % (rets[a] & 0xFFFFFFFF) for a in R_ANSWERED)
+        try:
+            res = '%x' % e.call(0x7461d, eax=D_PICK)
+        except emu.Fault as x:
+            res = 'fault'
+            if os.environ.get('WHY'):
+                sys.stderr.write('door %s\n' % x)
+        except emu.GameExit:
+            res = 'exit'
+        except emu.Hang:
+            res = 'hang'
+        print('%s %s | %s | %s | %s' % (head, rets_s, ' ; '.join(calls) or '-', res,
+                                        r_digests(pw) if res not in ('fault', 'hang') else '-'))
+        k += 1

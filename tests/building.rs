@@ -34,10 +34,6 @@ impl BuildingHooks for Rec {
             s.push_str(&format!(" {a:x}"));
         }
         self.calls.push(s);
-        if matches!(addr, 0x8_6794 | 0x8_6D37 | 0x8_7281) {
-            let w = m.r32(0x19_6A88);
-            m.w32(0x19_6A88, w.wrapping_add(1));
-        }
         if addr == 0x12_B136 {
             m.w8(0x12_AC00, 0);
         }
@@ -121,9 +117,20 @@ fn matches_original() {
         };
         let res = p[4];
         let ok = res != "fault";
-        *seen.entry(format!("{op} {}", if ok { "ok" } else { "fault" })).or_insert(0) += 1;
+        *seen.entry(format!("{op} {res}")).or_insert(0) += 1;
         if !ok {
             assert!(got.is_none(), "{n} {op}: the original faults, the port gives {got:?}");
+            cases += 1;
+            continue;
+        }
+        if res == "exit" {
+            // the fatal box ended the game (a dungeon's load on a world
+            // with no MAPS.BSA open): its message logged, nothing after
+            assert!(got.is_none(), "{n} {op}: the original exits, the port gives {got:?}");
+            assert_eq!(pw.m.exit_code, Some(10), "{n} {op}: exit code");
+            pw.m.exit_code = None;
+            let calls = if h.calls.is_empty() { "-".to_string() } else { h.calls.join(" ; ") };
+            assert_eq!(calls, p[5], "{n} {op}: calls");
             cases += 1;
             continue;
         }
