@@ -127,7 +127,8 @@ def link(o, a, kind, parent, nxt):
     o.w(a + 0x43, 4, parent)
 
 
-for n in range(count):
+def case(n, r, aim=None):
+    """One case from stream r (aim: the aimed block's variant, by n)."""
     pw.restore()
     pw.player()
     held = pw.child(pw.world(), 0x59)
@@ -137,6 +138,9 @@ for n in range(count):
         e.write(a, fill(n * 16 + k, size))
     o = Over()
     op = r.choice(OPS)
+    v = n % 7
+    if aim:
+        op = ('pickup', 'pickup', 'pickup', 'person', 'door', 'chest', 'person')[v]
     # the player: record, object, memberships
     o.w(0x195be0, 4, PL)
     o.w(0x195aa0, 4, PO)
@@ -252,6 +256,64 @@ for n in range(count):
     ansline = '%x %x %x %x %x %x %x %x %x' % (answers['npc'], answers['name'], answers['building'],
                                               answers['quest'], answers['closed'], answers['yes'], stale,
                                               answers['seen'], answers['hears'])
+    if aim:
+        # aimed cases, by the case number (no draw for the choice):
+        # 0 pick-up of a childless object with byte [0] = 2 (75839's child
+        #   test against its pointer, not 1);
+        # 1 a bundle of arrows weighing exactly four times the carry limit
+        #   (STR 20: 4 x 30 = 120 = 120 x 1), carried by a player with no
+        #   gold or things: the limit's edge;
+        # 2 / 3 the item taken / the person talked to belonging to a quest
+        #   (a kind 0Eh child of [195A00] whose +47h word is the object's
+        #   +26h byte): the events (4BBD8) reach it;
+        # 4 a building's door with no building code ([195D3C] = 0) and low
+        #   memory's word 1A2h (the quest-building test against 0, not 1);
+        # 5 a chest (picture 6600h) with nothing in it and a parent whose
+        #   low byte is not 0 (+3Fh read, not +40h);
+        # 6 stealing from a person whose +19h has bit 0 set, bit 14 clear
+        o.w(0x120290, 4, 0)
+        if v in (0, 1, 2):
+            o.w(OBJ, 1, 2)
+            o.w(OBJ + 0x3F, 4, 0)
+            o.w(OBJ + 0x47 + 0x20, 2, 2)
+            o.w(OBJ + 0x47 + 0x22, 2, 0)
+            o.w(OBJ + 0x47 + 0x39, 4, 1)
+            o.w(PL + 0x20, 2, 100)
+            o.w(PO + 0x3F, 4, 0)
+            o.w(PO + 0xCC, 4, 0)
+        if v == 0:
+            o.w(0, 1, 2)
+        if v == 1:
+            o.w(PL + 0x20, 2, 20)
+            o.w(OBJ + 0x47 + 0x20, 2, 3)
+            o.w(OBJ + 0x47 + 0x22, 2, 0x12)
+            o.w(OBJ + 0x47 + 0x31, 1, r.choice([120, 120, 119, 121]))
+        if v in (2, 3):
+            qid = r.choice([1, 5, 0x30])
+            o.w(OBJ + 0x26, 1, qid)
+            o.w(LIST + 0x3F, 4, LIST + 0x40)
+            o.w(LIST + 0x40, 1, 0x0E)
+            o.w(LIST + 0x40 + 0x37, 4, 0)
+            o.w(LIST + 0x40 + 0x47, 2, qid)
+        if v == 3:
+            o.w(0x196276, 1, r.choice([0, 1, 3]))
+        if v == 4:
+            o.w(0x196276, 1, r.choice([0, 2, 3]))
+            o.w(0x195d3c, 4, 0)
+            o.w(0, 2, r.choice([0x1A2, 0x1A2, 0x19A]))
+            o.w(2, 1, 9)
+            answers.update(building=REC, quest=1, closed=1)
+        if v == 5:
+            o.w(0x196276, 1, r.choice([0, 2, 3]))
+            o.w(OBJ + 0x1B, 2, 0x6600)
+            o.w(OBJ + 0x3F, 4, 0)
+            o.w(OBJ + 0x43, 4, r.choice([0x1000123, 0x30A0FF, 0]))
+        if v == 6:
+            o.w(0x196276, 1, 2)
+            o.w(OBJ + 0x19, 2, r.choice([1, 0x4001, 3, 0x4000]))
+        ansline = '%x %x %x %x %x %x %x %x %x' % (answers['npc'], answers['name'], answers['building'],
+                                                  answers['quest'], answers['closed'], answers['yes'], stale,
+                                                  answers['seen'], answers['hears'])
     seed = r.getrandbits(32)
     if op == 'door' and r.random() < 0.3:
         # land the guards' roll (the call's first rand) exactly on 108 - Stealth
@@ -282,3 +344,12 @@ for n in range(count):
         pw.digests(), e.u32(emu.RAND_SEED))
     print('%d %s %x %x | %s | %s | %s | %s | %s' % (n, op, seed, a1, ' '.join(o.ops), ansline, res,
                                                    ' ; '.join(calls) or '-', ds))
+
+
+for n in range(count):
+    case(n, r)
+
+# the aimed block (its own stream, after the random cases) - see case()
+ra = random.Random((int(sys.argv[3]) if len(sys.argv) > 3 else 1) * 1000 + 1)
+for n in range(count, count + 280):
+    case(n, ra, aim=True)
