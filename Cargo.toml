@@ -5,3 +5,9 @@ edition = "2024"
 license = "MIT"
 
 [dependencies]
+
+# Mutation checks (tools/mutate.py): release code with incremental
+# compilation, so one edited line rebuilds in ~3 s instead of ~15 s.
+[profile.mutate]
+inherits = "release"
+incremental = true

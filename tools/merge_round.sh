@@ -12,6 +12,12 @@ branch="worktree-agent-$id"
 wt=".claude/worktrees/agent-$id"
 cd "$(dirname "$0")/.."
 
+# When master hasn't moved since the fork branched (or last merged master
+# in), the merged tree is exactly the branch's tree, which the fork has
+# already run the full suite and clippy on: skip the re-run.
+fresh=0
+git merge-base --is-ancestor master "$branch" && fresh=1
+
 if ! git merge --no-ff -q "$branch" -m "$msg
 
 Co-Authored-By: Claude Opus 5.5 (1M context) <noreply@anthropic.com>"; then
@@ -26,6 +32,9 @@ Co-Authored-By: Claude Opus 5.5 (1M context) <noreply@anthropic.com>"; then
     git commit -q --no-edit
 fi
 
+if [ "$fresh" = 1 ]; then
+    echo "master had not moved: merged tree = $branch's tree; tests not re-run"
+else
 failed=$(timeout 900 cargo test --release 2>&1 | grep -E "test result" | grep -vc " ok\. " || true)
 if [ "$failed" != "0" ]; then
     echo "tests failed after the merge: $failed binaries; worktree kept" >&2
@@ -35,6 +44,7 @@ warnings=$(timeout 600 cargo clippy --release --all-targets 2>&1 | grep -cE "^(w
 if [ "$warnings" != "0" ]; then
     echo "clippy reports $warnings issues after the merge; worktree kept" >&2
     exit 1
+fi
 fi
 
 if [ -d "$wt" ]; then
@@ -46,4 +56,4 @@ if [ -d "$wt" ]; then
     git worktree remove --force "$wt"
 fi
 git branch -d "$branch"
-echo "merged $branch: tests and clippy clean"
+echo "merged $branch"
