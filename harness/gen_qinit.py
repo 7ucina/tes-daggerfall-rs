@@ -336,9 +336,69 @@ def swizzle(qa, qsize, res, seed):
     return ' '.join(out)
 
 
-for n in range(count + len(REAL) + len(EDGE)):
-    real = (REAL + EDGE)[n - count] if n >= count else None
+# aim block 1, after every other case (the lines before it are unchanged;
+# its draws come from r after theirs): a quest of one person whose
+# location 87F76 loads - even j a town of kind -1 (+04 0, the kind rolled;
+# +03 2, retry 1), odd j a dungeon of a kind region 17 has two of (+04 1,
+# kind 2 or 0Ah; +03 3, retry 2) with the world's +1Bh set to one of
+# them (probed by loading it first), so retry 1's "not the player's"
+# would draw again where retry 2 takes it
+AIM = 80
+# aim block 2, after block 1: one place (+04 already -6, +02 low byte 1:
+# another location) set up after the region was changed to 31 or 61 by the
+# real 1DD39 - maps with locations but none of a type under 3, so 87E68
+# reads nothing and only lets the area go (86397), and the place answers 0
+AIM2 = 12
+MAIN = count + len(REAL) + len(EDGE)
+PROBE = 0x3A0000
+
+
+def aim_block(b, j):
+    b = bytearray(b)
+    w16 = lambda a, v: b.__setitem__(slice(a, a + 2), (v & 0xFFFF).to_bytes(2, 'little'))
+    for off in (0x10, 0x12, 0x14, 0x16, 0x18, 0x1A, 0x1C, 0x1E, 0x20):
+        w16(off, 1 if off == 0x18 else 0)
+    for k in range(9):
+        w16(0x24 + 2 * k, 0x40 + (SIZES[4] if k > 4 else 0))
+    b[0x38:0x3C] = bytes(4)
+    rec = 0x40
+    if j % 2 == 0:
+        b[rec + 3] = 2
+        w16(rec + 4, 0)
+        w16(rec + 6, -1)
+    else:
+        b[rec + 3] = 3
+        w16(rec + 4, 1)
+        w16(rec + 6, 2 if j % 4 == 1 else 0xA)
+    w16(rec + 8, r.choice([-1, 0, 1]))
+    return bytes(b)
+
+
+def aim2_block(b):
+    b = bytearray(b)
+    w16 = lambda a, v: b.__setitem__(slice(a, a + 2), (v & 0xFFFF).to_bytes(2, 'little'))
+    for off in (0x10, 0x12, 0x14, 0x16, 0x18, 0x1A, 0x1C, 0x1E, 0x20):
+        w16(off, 1 if off == 0x16 else 0)
+    for k in range(9):
+        w16(0x24 + 2 * k, 0x40 + (SIZES[3] if k > 3 else 0))
+    b[0x38:0x3C] = bytes(4)
+    w16(0x40 + 2, 1 | r.choice([0, 1, 2, 4]) << 8)
+    w16(0x40 + 4, -6)
+    return bytes(b)
+
+
+for n in range(MAIN + AIM + AIM2):
+    real = (REAL + EDGE)[n - count] if count <= n < MAIN else None
+    aim = n - MAIN if MAIN <= n < MAIN + AIM else None
+    aim2 = n - MAIN - AIM if n >= MAIN + AIM else None
     snap.restore()
+    here = None
+    if aim is not None and aim % 2:
+        # the id word (+1Bh) of a dungeon of the case's kind, then back
+        e.w32(emu.RAND_SEED, r.getrandbits(32))
+        e.call(0x87f76, eax=PROBE, edx=1, ebx=2 if aim % 4 == 1 else 0xA, ecx=2)
+        here = e.u16(e.u32(PROBE + 0xC) + 0x1B)
+        snap.restore()
     for a, s in ((TEX, 0x100), (MSG, 0x100), (QB, QBSIZE), (LOCS, 0x2000), (QITEMS, 0x200), (TEXT, 0x100),
                  (LOG, 0x300),
                  (factree.BASE, factree.SIZE * factree.MAX)):
@@ -396,6 +456,10 @@ for n in range(count + len(REAL) + len(EDGE)):
         e.w32(link[0], link[2])
         setup.append(link)
     b = block(n)
+    if aim is not None:
+        b = aim_block(b, aim)
+    if aim2 is not None:
+        b = aim2_block(b)
     qa, qsize = QB, QBSIZE
     if real is not None:
         b = b''
@@ -485,10 +549,19 @@ for n in range(count + len(REAL) + len(EDGE)):
         name = (real[:4].lower() + real[4:8]).encode()
         toks += [(0x195a00, 4, root), (root + 0x3F, 4, qo), (qb + 6, 4, int.from_bytes(name[:4], 'little')),
                  (qb + 10, 4, int.from_bytes(name[4:8], 'little'))]
+    if here is not None:
+        toks.append((world + 0x1B, 2, here))
     for a, w, v in toks:
         e.write(a, v.to_bytes(w, 'little'))
     setup += toks
     aseq = '-'
+    if aim2 is not None:
+        # the region changed by the real 1DD39 (its 1DC12 / C2D81 stubbed
+        # by regionworld), after the set-up
+        reg = 31 if aim2 % 2 == 0 else 61
+        e.w8(0x196268, reg)
+        e.call(0x1dd39, eax=reg)
+        aseq = 'region:%x' % reg
     draws[0] = 0
     answer[0] = int((seed >> 5) & 3 != 0)
     e.w32(emu.RAND_SEED, seed)

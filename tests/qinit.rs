@@ -130,6 +130,14 @@ impl CreatureHooks for Rec {
 }
 
 // the area hooks run the real 86397, 1E3D3 and 87F76 (their defaults)
+// 1DD39's 1DC12 and C2D81 (regionworld stubs them: nothing, 0)
+impl daggerfall::map::MapHooks for Rec {
+    fn save_bits(&mut self, _: &mut Machine, _: u32) {}
+    fn location_id(&mut self, _: &mut Machine, _: u32, _: u32) -> u32 {
+        0
+    }
+}
+
 impl QinitHooks for Rec {
     fn foe_stale(&mut self, _: &mut Machine) -> u32 {
         if self.stales.is_empty() { 0 } else { self.stales.remove(0) }
@@ -236,9 +244,15 @@ fn matches_original() {
             continue;
         }
         let stales = if p[5] == "-" { Vec::new() } else { p[5].split(' ').map(hex).collect() };
+        let mut h = Rec { calls: Vec::new(), stales, answer: 0 };
+        if let Some(reg) = p[3].strip_prefix("region:") {
+            // aim block 2: the region changed by the real 1DD39 after the set-up
+            m.w8(0x19_6268, hex(reg) as u8);
+            daggerfall::map::load_region(&mut m, &mut h, hex(reg)).unwrap();
+        }
         m.w32(SEED, hex(head[1]));
         let answer = ((hex(head[1]) >> 5) & 3 != 0) as u32;
-        let mut h = Rec { calls: Vec::new(), stales, answer };
+        h.answer = answer;
         let (res, qa, qsize) = match file {
             None => (qinit::init(&mut m, &mut h, QB), QB, QBSIZE),
             Some((via, name)) => {
@@ -308,7 +322,7 @@ fn matches_original() {
         }
         cases += 1;
     }
-    assert_eq!(cases + hangs, 664);
+    assert_eq!(cases + hangs, 756);
     // places fitting no real location of region 17 (57 on the old scripted
     // two-location maps)
     assert!(hangs <= 26, "{hangs} hangs");
