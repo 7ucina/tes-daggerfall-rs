@@ -199,7 +199,7 @@ fn matches_original() {
         // the stale word is the last argument of the ops that pass it
         let stale = match a[0] {
             "add" | "cast" => hex(a[4]),
-            "start" | "fx" | "unfx" => hex(a[3]),
+            "start" | "fx" | "unfx" | "strike" => hex(a[3]),
             _ => 0,
         };
         let mut h = Rec { calls: Vec::new(), dmg, ans, stale };
@@ -210,6 +210,7 @@ fn matches_original() {
             "add" => add_effect(&mut m, &mut h, obj(&objs, a[1]), obj(&objs, a[2]), hex(a[3]), hex(a[4])).map(|v| v as u32),
             "cast" => cast(&mut m, &mut h, obj(&objs, a[1]), obj(&objs, a[2]), hex(a[3]), hex(a[4])).map(|_| 0),
             "start" => start(&mut m, &mut h, obj(&objs, a[1]), obj(&objs, a[2]), hex(a[3])),
+            "strike" => strike_cast(&mut m, &mut h, hex(a[2]), obj(&objs, a[1]), hex(a[3])).map(|v| v as u32),
             "tick" => tick_effects(&mut m, &mut h, obj(&objs, a[1])).map(|_| 0),
             "end" => end_effect(&mut m, obj(&objs, a[1])).map(|_| 0),
             "scale" => scale(&mut m, REC, hex(a[1]), hex(a[2]) as i32).map(|_| 0),

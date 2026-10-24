@@ -63,7 +63,10 @@ ANS = {'guards': 0, 'infected': 0}
 # damage and death run (the appliers reach them); their callees, sound
 # 69938, messages 7CBA1/3F09F, item breaks 96F95 and the casting flash
 # 2F490 as gen_death.py records them. 5AAE4 is the add op's own routine.
-dmgstubs.install(e, calls, ANS, skip={0x5aae4, 0x2f490})
+dmgstubs.install(e, calls, ANS, skip={0x5aae4, 0x2f490, 0x5a9f8})
+# the player's weapon casting 5A9F8 as damage reaches it, but run for real
+# when the aimed block calls it
+e.record(0x5a9f8, 'cast', calls, regs=('eax', 'edx'), unless=lambda ra: ra == emu.RET_MAGIC)
 # the casting flash 2F490 runs for real from the cast and the dispatch
 # (5ABE6, 5B107); damage's hurt effect stays recorded
 e.record(0x2f490, 'hurt', calls, regs=('eax', 'edx', 'ebx'), unless=lambda ra: 0x5abe6 <= ra < 0x5b206)
@@ -248,7 +251,7 @@ def active(s, parent, n):
     return o
 
 
-for n in range(count):
+def case(n, r, aim=None):
     for a, b in SNAP:
         e.write(a, b)
     if d.arena > SNAP_TOP:
@@ -332,8 +335,11 @@ for n in range(count):
     stray[0] = False
     s.put('d', 0x3e8000, 0)  # the port's landing slot, outside compared memory
 
-    op = r.choice(['add', 'add', 'cast', 'cast', 'start', 'tick', 'tick', 'end', 'scale', 'stack', 'drain',
-                   'fx', 'fx', 'unfx', 'apply', 'apply', 'apply', 'apply', 'dpick', 'cpick'])
+    if aim is None:
+        op = r.choice(['add', 'add', 'cast', 'cast', 'start', 'tick', 'tick', 'end', 'scale', 'stack', 'drain',
+                       'fx', 'fx', 'unfx', 'apply', 'apply', 'apply', 'apply', 'dpick', 'cpick'])
+    else:
+        op = aim
     objs = s.objs
     calls.clear()
     res = 'ok'
@@ -419,6 +425,19 @@ for n in range(count):
             args = '%x' % k
             e.call(0x88c0e, eax=k)
             v = 0
+        elif op == 'strike':
+            # 5A9F8: the player's weapon casts; the new spell goes under the
+            # listener's parent (+43h)
+            s.put('d', LISTEN + 0x43, (r.choice([P, M, X]), 0))
+            t = who()
+            # an id not in use sends the search on past the book into
+            # whatever follows (the emulator's stack): only ids in use
+            if not used:
+                s.put('b', BOOK + 0x2F, 1)
+                used.append(ids[0])
+            sid = r.choice(used)
+            args = 'o%d %x %x' % (t, sid, stale[0])
+            v = e.call(0x5a9f8, eax=sid, edx=objs[t], budget=50_000_000)
         elif op == 'add' and used:
             c, t, sid = who(), who(), r.choice(used)
             args = 'o%d o%d %x %x' % (c, t, sid, stale[0])
@@ -537,3 +556,11 @@ for n in range(count):
             fnv(e.read(NAMES, 0x400))]
     print(n, '|', ' ; '.join(s.ops), '|', op, args, '|', res, '%x' % (v & 0xFFFFFFFF), ' ; '.join(calls) or '-',
           '|', ' '.join('%08x' % x for x in digs), '%x' % d.arena)
+
+
+for n in range(count):
+    case(n, r)
+# aimed: the player's weapon casting (5A9F8), on its own stream
+r_aim = random.Random((int(sys.argv[3]) if len(sys.argv) > 3 else 1) * 1000 + 1)
+for n in range(count, count + (int(sys.argv[5]) if len(sys.argv) > 5 else 300)):
+    case(n, r_aim, 'strike')
