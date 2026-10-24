@@ -94,7 +94,7 @@ fn ultoa(v: u32, radix: u32) -> Vec<u8> {
 }
 
 /// B7607/A0DD9 ltoa/itoa: signed only in base 10.
-fn ltoa(v: u32, radix: u32) -> Vec<u8> {
+pub(crate) fn ltoa(v: u32, radix: u32) -> Vec<u8> {
     if radix == 10 && (v as i32) < 0 {
         let mut s = vec![b'-'];
         s.extend(ultoa((v as i32).wrapping_neg() as u32, radix));

@@ -1418,3 +1418,64 @@ interruption branches), **diseaseday** (21 emulated days; already
 TimeLog-hashed - only fewer long cases would help), **enter/newgame**
 once they move onto gen_arrive's region session (load the region once
 per process and restore a snapshot per case, as gen_arrive does).
+
+## 8. Round 3 status: town blocks
+
+Ported (src/townblock.rs): maploads.c's town block builder 1EC32 with
+1E576 (the block object, kind 26h), 1E614 (the block's RMB name from
+its kind's template, or the fixed name at 1A5B38, found in BLOCKS.BSA
+and loaded), 1E7A8 (the RMB's section index), 1E854 (a section's
+place and heading; KRAVE01.HS2 makes its record kind 0Bh, faction
+19Eh), 1E928 (the block's own models and flats, kind 38h: people from
+flats with a faction, archives 1F6h..1F8h/1FEh take the climate's
+texture set, lights their picture's level), 888C2 (automap squares)
+and 88551 (ground and scenery into XnGine's terrain maps); objlib.c's
+84F8F (a building: outside, closed by the odds roll for kinds 11h..14h
+not of a guild, always for 15h/16h, else numbered with its inside),
+84A7C (a section copied into a kind-2Bh object, models/flats/section-3
+records turned by 8302D and moved; models over id 10 get their 3D
+object and are set on the ground), 849E4/844FB (editor markers), 848CA
+(people), 847BC/843E0 (doors), 845F1 (people, flats, lights 84480,
+markers), 84E5E (a record's faction; palaces by harbour). 1389 of 3056
+functions, 334 of 673 KB (was 1370 at 70859a2).
+
+State/3D line: all of the above is game state (objects in the pool,
+the location's building records, automap, terrain map bytes). Hooks:
+XnGine's 14B45B (ground height), CE808 (model size), 85163 (model
+object, through bank.rs's 8523E), 135DE4/135E39 (a light's picture
+record), C7F07 (a door's orientation matrix at +53h).
+
+Tests: gen_townblock (480 random cases on four regions' real towns -
+mostly small ones, 1EC32 being heavy in emulation - plus direct ops
+84F8F on a synthetic RMB, 845F1, 843E0, 88551; aim block 1: the
+building counter not 0, 64-square towns (the 42h odds), a fixed name
+differing at the 9th character, filled terrain maps, quarter 4's
+writes put into the digests; aim block 2: 1E928 directly on a
+synthetic RMB). Booted zeros set: the building-kind table ([195C90],
+aimed at the textures the RMBs use), [195BF8]'s word, the terrain maps
+and quarters, the RMB/automap buffers. About 55 s.
+
+Mutations: 526 of 537 caught (one, 84E5E's walk ending at 1, hangs the
+test: caught). The 11 misses are unobservable: 1E614's checker line
+(1DCh) and strcpy size (A0h) are overwritten by the next checked call
+in every path (BLOCKS.BSA has no section with an empty outside, so
+84A7C's memcpy always follows; a missing name gets 12FCE's own
+sprintf); 844FB's and 843E0's zero writes (+13h twice, +1Dh, +17h) and
+their shifted twins (+14h, +1Eh, +18h) land on a new object that 8DCE3
+has zeroed whole, the shifted bytes rewritten after (+15h, the +1Fh id)
+or zero; 1E928's `v >= FFh` vs `> FFh` stores FFh either way.
+
+Kept bugs: 84E5E compares a person's unsigned faction word with the
+region's sign-extended (a faction of 8000h or more never matches);
+84F8F writes +15h/+1Dh through a 0 when its section is empty (none in
+the shipped data).
+
+Not wired: arrive.rs's 86B0B still calls 1EC32 by address. Running it
+for real in gen_arrive took that generator from 22 s to 442 s and 154
+of its town cases over the 50M-instruction budget (its big towns,
+aimed for 4037E, are the costly ones). Wiring needs gen_arrive's town
+cases split: big towns only where 4037E's clamp is aimed and with the
+blocks run, or a faster pool allocator in the harness. Left for the
+dungeon round (35D6D, which also reaches 845F1's flat/light branches
+and 844FB/84480 from 20723..): 845F1's ECX=1 path is covered here by
+the direct op only.
