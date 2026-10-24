@@ -105,7 +105,12 @@ How a routine gets ported and checked. Read this before starting a round.
   exact algorithm of object.rs's, falling back to emulation on anything
   unusual. Same results and digests, but no instruction budget used and
   no stack left behind, so it is opt-in (`fastobj.install(e)`): a
-  generator that reads stale stack (gen_frame) must not use it. Before
+  generator that reads stale stack (gen_frame) must not use it. Inside
+  a fastobj generator the allocator and id search are the port's own
+  algorithm in C, so those calls are no longer checked against the
+  original there: never install it in a generator whose routines under
+  test are the object system itself (gen_object and the pool tests stay
+  emulated - they are what keeps object.rs honest). Before
   making a generator faster, profile it: a UC_HOOK_BLOCK counting bytes
   per function (functions.tsv) - added at session start or followed by
   `uc.ctl_flush_tb()`, since already translated blocks miss a new hook.
