@@ -1629,3 +1629,85 @@ Misses, not settled unless said:
   twice (+40h: the low byte of a pointer that is 0 or a pool address).
 These need aims of their own (a later round): most are on paths the
 earlier click/building rounds swept with lists now lost.
+
+## 11. Audit 5 round 4 status: dungeon blocks
+
+Ported (src/dungeonblock.rs): fs2df.c's block builder 35D6D (the RDB
+named "%c%07d.RDB" from the block record's word - bits 0..9 the number,
+11..13 the letter in NWLSBM, bit 10 the start marker's flag - loaded into
+[195C44]; the four quarter objects, kind 2Fh; each quarter's list built
+after XnGine's 135E90 cache clear, then its actions linked and the start
+marker's light colour/range/level given to the quarters; the RDI in a
+kind-3Ch object), 36233 (records: models kind 6 with id and look from
+the RDB's model list (369A0), 2BFh/2C0h deleted away from the corner
+block, 226h made a door with its duration; lights kind 7; editor markers
+(844FB; frame 0Ah the start marker, 0Fh/10h their fields, a 1..6 roll);
+people (845F1); plain flats kind 21h; each listed in 1985D4 (over 201h:
+the fatal "Object count exceeded."), placed from the world's corner and
+the block's, flats lifted by half their picture's height), 361B7 (a
+model's action from the +233Ch list), 367E5/36AA7 (action chains),
+36C6F/36DC9/36F18 (the 27h-byte action records at 199D78), 36A41.
+1399 of 3056 functions, 338 of 673 KB (was 1389).
+
+State/3D line: all of the above is game state (pool objects, their
+places, the action records the links code runs, the RDB's patched model
+data). Hooks: XnGine's 135D00 (a picture's record, waited on with
+135E39) and C7F07 (a model's orientation matrix at +53h). 135E90 (a
+400h-byte cache and two words cleared) is ported in the module, being
+three stores.
+
+Tests: gen_dungeonblock on regionworld's session (regions 17, 23, 5, 26;
+each case reads dungeon D by 1E0C6 with 86794's copies and opens
+BLOCKS.BSA): 300 random cases (single blocks and runs of 2..3, the
+action count carrying over); aim block 1 (own stream) 35D6D on chosen
+RDBs by rewriting the block record's word - the people blocks
+(S20..S205), the one 6392h 'F' 416Bh flat (S161), start markers and empty
+quarters (M0..M8), 2BFh/2C0h and every marker kind (N...), doors (B...),
+S999, bit 10, letters past NWLSBM and missing numbers (the fatal box,
+some with an error already reported); aim block 2 (own stream) 36233 +
+367E5 directly on a synthetic list in the work buffer - what no shipped
+RDB holds (scanned): type bytes with high bits, action offsets of 0, a
+list ending in 0, flags/colours with the sign bit, marker frames over
+1Fh, picture frames of 40h on, lights and no-type records in chains,
+more than 200h objects; aim block 3 (own stream) the same with links of
+1, people of faction 0 and stale 1985D4 entries past the count (named by
+an unmade frame-2Ah start marker that starts a chain). Chains are
+acyclic (shared action records make cycles, where the original writes
+action records forever). About 45-65 s (by load).
+
+Mutations (tools/mutate.py): 205 written; all caught but 15, each
+unobservable: 35D6D's name site line 3Bh (every path then runs another
+checked call - archive.c's not-found sprintf or 8DCE3's memset - before
+anything reads it); the width +4 vs the height +8 (equal in every RDB),
+a quarter root <= 0 vs < 0 (no RDB has a root of 0; the empty ones are
+negative); the quarters' +13h stored as a byte (the high byte is the
+index's, 0..9); 369A0's first copy of 4 for 3 (the 4th byte is cleared
+after) and third copy of 7 for 8 (its buffer is never read); a model's
++24h 0 written at +26h (8DCE3 zeroed the whole object); 845F1's texture
+and faction passed unsigned (it keeps their low words only); 367E5's and
+36AA7's action offset < 0 vs <= 0 (36233 has already run 361B7 on every
+model of the walked lists, and 361B7 is idempotent; no RDB model has 0);
+`a != 0` vs `g != 0` (an action is never at address 0); 36A41 comparing
+low words (offsets in an RDB of at most 52514 bytes); the head record's
++0Ah cleared at +0Bh (the 27h-byte clear just zeroed it); 135E90 after
+the quarter's records instead of before (36233 only ends the game on
+over 201h objects, and no block holds more than 391 records).
+
+Kept bugs: 36233's object pointer is a local of the whole walk - a
+record of a type other than 1..3 lists and places the previous record's
+object again (as the first record, the original reads a stack slot
+earlier calls left; the port starts from 0; shipped RDBs only hold types
+1..3); 36AA7 on a chain record of no type goes round forever (port:
+None); 1985D4's entry 201h is written over 1995D4 (the quarter objects)
+before the fatal box; a person's +47h is overwritten by the raw faction
+word even when 845F1 gave a 0 the region's.
+
+Not wired: arrive.rs's 86794 still calls 35D6D by address. Run for real
+in gen_arrive, that generator went from 22 s to an estimated ~900 s
+(863 of its ~1200 lines in 650 s under load) - every dungeon case builds
+all its blocks. Wiring needs gen_arrive's dungeon cases cut down (one or
+two blocks, or a dungeon of few blocks) or a faster pool allocator in
+the harness (the same need as 1EC32's in §8). 845F1's non-person
+branches (ECX 1) are still not reached by real data: 36233 calls it
+with ECX 0 (people only); its flats/lights/markers come from other
+callers (20723..).
