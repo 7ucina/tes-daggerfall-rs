@@ -59,7 +59,8 @@ def ret_of(a):
 
 
 for a, tag, regs in ((0xc2ff5, 'CAM', ()), (0x69d36, 'SND', ()),
-                     (0x88732, '732', ()), (0x86b0b, 'BLK', ('eax',)), (0x76cf7, 'CF7', ()),
+                     (0x86b0b, 'BLK', ('eax',)), (0x76cf7, 'CF7', ()),
+                     (0x4a6b5, 'TXT', ('eax', 'edx', 'ebx')), (0xc3fcb, 'C3F', ()), (0xc3a60, 'C3A', ('eax',)),
                      (0x60430, 'MAG', ('eax', 'edx')), (0x6077f, 'ART', ('eax', 'edx')),
                      (0x5f75b, 'BOOK', ('eax', 'edx')),
                      (0x7cba1, 'MSG', ('eax',)), (0x3f09f, 'BOX', ('eax', 'edx')),

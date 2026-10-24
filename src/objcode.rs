@@ -115,6 +115,17 @@ pub fn first(m: &mut Machine, root: u32, kind: u32) -> u32 {
     if m.r8(FOUND) == 0 { 0 } else { FOUND }
 }
 
+/// 9A663: how many markers of `kind` there are under `root` (the walk
+/// counting each in [195B84] instead of stopping).
+pub fn count(m: &mut Machine, root: u32, kind: u32) -> u32 {
+    m.w32(KIND, kind);
+    m.w32(LEFT, 0);
+    m.w32(STEP, 1);
+    clear(m, 0x1C8);
+    search_open(m, root, &mut visit);
+    m.r32(LEFT)
+}
+
 /// 9A0A0: marker number `n` of `kind` under `root` (its index noted at
 /// +17h of the scratch flat), or 0; the grid square under it is read.
 pub fn nth(m: &mut Machine, root: u32, kind: u32, n: u32) -> u32 {

@@ -1106,3 +1106,82 @@ window (922F6), effect.rs's and spellbook.rs's 926AD, frame.rs's 92903
 screen and hit map before 92903 could run there), save.rs's own 922CA.
 Not ported: the transport screen 98651/98941/98A15 (a modal loop), 95EDB
 and 98573 (no caller found), 93ECD (empty).
+
+## 15. Round 7b status: arriving in an area
+
+Ported (src/enter.rs): 88732, the terrain quarters about the camera
+(each whose location changed is noted and looked up, greets the player
+for kinds 4/7/0Ah/0Ch, and has its rectangle flattened by 88281 in
+XnGine's two terrain maps), now run by 866B4 for real. (src/arrive.rs):
+86B0B, a town's area entered (1E3D3, the automap buffer, people
+gridded, 4105A, quest looks 4CA9D/4C8EB, shop keepers home 86A71,
+wandering people 3FC4B/4037E/405EB/8661C through guards.rs's 401F1,
+quest relink 4C759, kept state back 7F8AE - so keep::restore now runs
+from a real caller - guild halls 28D1A, the welcome); 86794, a dungeon
+loaded (1E0C6/1E1F1, BLOCKS.BSA open/close, the tower door
+461E9/461A3/46114, links 64228, flats 7E5C2, sky colours 1478F, the
+start marker's fatal box, the automap 28EAA/28E24/28F56, lights
+263D0/2631D, HAZE.000, marker counts 9A663 = objcode::count). 1311 of
+3056 functions (1311 counted by tools/coverage.py).
+
+Hooks kept: the 3D builders 1EC32 (a town's blocks: 1E576..1E928,
+84F8F/84A7C/847BC/848CA/849E4/843E0/845F1/84E5E, 88551/888C2, about
+6.4 KB - the objects by building kind live here) and 35D6D (a dungeon
+block: 36233.., about 5.4 KB); XnGine's 25BDD, C7FD9, CD33A, 135E39,
+C3FCB, C3A60; TEXT.RSC's 4A6B5 (the expander's own tests cover it).
+objlib's 85407 (the 3D model cache, BNODEs from ARCH3D.BSA, bank.rs's
+`load_model` callee) and 86149 (a light/effect placed at the camera,
+XnGine 136AD8/154D00) are 3D presentation, not game state.
+
+Not wired: enter.rs still reaches 86B0B (866B4) and 86794 (876AD) by
+address. gen_enter's world is synthetic (no MAPS.BSA, no region), so
+running them for real there needs gen_arrive's region-backed session;
+newgame's and frame's generators stub them likewise. qinit 87F76 on the
+real area is still open (same session would serve it).
+
+Tests: gen_enter regenerated (terrain maps, aimed quarters: each clamp
+at exactly 7Ch, an edge of 0 - the division by zero - kinds 10h and
+up, a low z byte of 0, flat high ground for the 7Fh cap); gen_newgame
+and gen_frame regenerated (88732's callees stubbed instead of 88732).
+gen_arrive: 1200 cases on six regions (pool-backed session, region
+loaded by 1DD39, dungeon ids from MAPDITEM; aimed as below).
+
+Mutations: quarters/flatten 39 of 40 caught after aiming; the miss is
+equivalent (`0x7C - xi < wide` vs `<=`: at equality the clamp assigns
+the same value). Two earlier misses proven unobservable and left out of
+the final list: 88281's first memset's line 4E2h (the second memset of
+the same row records 4E3h over it before anything reads it), and
+88732's quarter index read back from [1A94C0] vs the loop's i (written
+just before; only stubbed hooks run between).
+
+arrive.rs: 50 of 52 caught after an aiming round (the first sweep's 52
+of 52 was false - the test failed at baseline; honestly it was 18 of
+52). gen_arrive now reads each area before the case (then restores):
+a town's true corner, size and building record kinds (player inside or
+on 8661C's edges; quest people in buildings of kinds 0Bh/0Eh/1/10h+);
+a dungeon's class and corner (an automap object of that class under the
+player - 28EAA keeps only a found one, so 28E24 had never run - and a
+tower's start marker on the area grid). Named areas: dungeons of
+classes C36Bh/C36Dh/C371h/C35Fh (regions 20 and 26 added), dungeons
+with a W0000009 tower block (17/227, 23/17, 26/2, 26/35, 5/10, 5/114,
+5/130), large towns (the 1Eh clamp), towns of kinds 7 and 9. Booted
+zeros that hid branches: the weather bytes 195E2A (now set, with the
+climate DFh..E9h); 25BDD's constant answer made both light tables equal
+(it now steps per call); [136911] was outside the digests. The clock's
+day is often one whose first roll is on 4C8EB's odds (25, 50). The
+player now has guild memberships, but 28D1A's 287BD is still never
+called: no building record the cases reached carried guild word 6Ch or
+2Ah (those seen carry 0, 16h, 28h, 29h, 1FEh); no mutant there survived,
+but a later round could look for a town whose records hold 6Ch/2Ah.
+
+The two misses are unobservable: 405EB's range 1 needs the world's +1Bh
+FFFFh, but 86B0B has just copied the town over the world and every town
+record's +1Bh is its index (checked over the six regions' towns); and
+1478F's 10-byte copy (vs 8) is overwritten whole by the five words
+after it (range(0, 4) cannot fail between).
+
+Kept bugs: 3FC4B makes each wandering person a 3-byte object (401F1
+writes its +47h word inside it); 2631D walks up a light's parents for a
+block forever when there is none (the port stops at 0; the vectors keep
+lights inside blocks); 28D1A's "no guild" value -5 is compared as a
+dword, so it never matches a word.

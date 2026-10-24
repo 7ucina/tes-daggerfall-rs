@@ -10,6 +10,8 @@ use common::{hex, PoolWorld};
 
 const SCRATCH: u32 = 0x3C_0000;
 const MAPLOGIC_C: u32 = 0x17_6C94;
+/// XnGine's two terrain maps (gen_enter.TERRAIN).
+const TERRAIN: u32 = 0x60_0000;
 
 struct Rec {
     calls: Vec<String>,
@@ -38,7 +40,9 @@ impl EnterHooks for Rec {
             0xC_2FF5 => ("CAM", None),
             0x6_9D36 => ("SND", None),
             0x8_6794 => ("DUN", None),
-            0x8_8732 => ("732", None),
+            0x4_A6B5 => ("TXT", None),
+            0xC_3FCB => ("C3F", None),
+            0xC_3A60 => ("C3A", None),
             0x7_6CF7 => ("CF7", None),
             0x6_0430 => ("MAG", None),
             0x6_077F => ("ART", None),
@@ -109,6 +113,7 @@ fn build(pw: &mut PoolWorld, steps: &str, objs: &mut Vec<u32>) {
                 let v = objs[a[1] as usize] + a[2];
                 pw.m.w32(a[0], v);
             }
+            "v" => pw.m.mem[a[0] as usize..(a[0] + a[1]) as usize].fill(a[2] as u8),
             "f" => {
                 let b = common::fill(a[1] as u64, a[2] as usize);
                 pw.m.mem[a[0] as usize..a[0] as usize + b.len()].copy_from_slice(&b);
@@ -132,6 +137,7 @@ fn matches_original() {
         let p: Vec<&str> = line.split(" | ").collect();
         pw.restore();
         pw.m.mem[0..0x100].fill(0);
+        pw.m.mem[TERRAIN as usize..TERRAIN as usize + 0x4_0000].fill(0);
         let world = pw.m.r32(0x19_5AC4);
         let mut objs = vec![world];
         build(&mut pw, p[1], &mut objs);
@@ -172,10 +178,11 @@ fn matches_original() {
         };
         assert_eq!(res, p[4], "{line:.300}");
         let d = format!(
-            "{} {:08x} {:08x}",
+            "{} {:08x} {:08x} {:08x}",
             pw.digests(),
             common::fnv(&pw.m.mem[SCRATCH as usize..SCRATCH as usize + 0x6000]),
-            common::fnv(&pw.m.mem[0..0x100])
+            common::fnv(&pw.m.mem[0..0x100]),
+            common::fnv(&pw.m.mem[TERRAIN as usize..TERRAIN as usize + 0x4_0000])
         );
         assert_eq!(d, p[5], "{line:.300}");
         n += 1;

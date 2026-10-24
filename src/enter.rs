@@ -16,7 +16,7 @@ use crate::heap::release;
 use crate::machine::Machine;
 use crate::map::{self, RegionHooks, FREED, LOCATIONS, REGION};
 use crate::object;
-use crate::random::{range, rem0};
+use crate::random::{range, rem0, udiv0};
 use crate::save::save_automap;
 
 pub const WORLD: u32 = 0x19_5AC4;
@@ -53,11 +53,13 @@ const LOCK_OPENS: u32 = 0x18_3298;
 /// What entering and leaving reach that is not ported.
 pub trait EnterHooks: RegionHooks {
     /// An unported callee `addr` with its arguments: C2FF5 (XnGine
-    /// camera), 69D36 (sounds off), 86794 (load a dungeon), 88732, C2D81
+    /// camera), 69D36 (sounds off), 86794 (load a dungeon), C2D81
     /// (XnGine: the location id at x, z), 86B0B, 7CBA1 (a message),
     /// 3F09F (a message), 69938 (a sound), 70370, 41347 (seen), 40C87
     /// (guards), 342E3 (a quest's building); and keep.rs's 76CF7, 9A6D0
-    /// (XnGine: a flat of a kind) and the item makers 60430, 6077F, 5F75B.
+    /// (XnGine: a flat of a kind) and the item makers 60430, 6077F, 5F75B;
+    /// 88732's 4A6B5 (a TEXT.RSC record), C3FCB and C3A60 (XnGine: the
+    /// terrain quarter redone).
     fn call(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32;
 }
 
@@ -208,6 +210,137 @@ pub fn leave_region(m: &mut Machine, h: &mut impl EnterHooks) -> Option<()> {
     Some(())
 }
 
+/// XnGine's four location ids about the camera (one per terrain quarter).
+const QUARTERS: u32 = 0xC_2893;
+/// The location ids the quarters were last set up for, and whether each
+/// changed.
+const QUARTER_IDS: u32 = 0x1A_94A0;
+const QUARTER_NEW: u32 = 0x1A_94B0;
+const QUARTER: u32 = 0x1A_94C0;
+/// XnGine's two 100h x 100h terrain maps, and each quarter's offset in
+/// them.
+const TERRAIN_A: u32 = 0xC_28BC;
+const TERRAIN_B: u32 = 0xC_28C0;
+const QUARTER_AT: u32 = 0x18_7F30;
+
+/// Location kinds (bits 25..29 of +4) whose arrival says a text (4A6B5).
+pub fn greets(kind: u32) -> bool {
+    matches!(kind, 4 | 7 | 10 | 12)
+}
+
+/// 88281: flatten the terrain under the current location ([196A80]):
+/// the rectangle of its size in blocks (+8 bits 24..27 wide, 28..31
+/// high; 1 block in from each side, 2 for a walled one, +7 bits 1..5),
+/// clamped to 7Ch, takes in map `a` the average height (low 7 bits) of
+/// its edge plus 1 (an unsigned division; at most 7Fh), and map `b` 0.
+pub fn flatten(m: &mut Machine, a: u32, b: u32) {
+    let loc = m.r32(map::CURRENT_LOCATION);
+    let (inset, x, z) = if m.r8(loc + 7) & 0x3E == 0 {
+        let x = (m.r32(loc + 4) & 0x1FF_FFFF).wrapping_add(0x600);
+        let z = (m.r32(loc + 8) & 0xFF_FFFF).wrapping_add((m.r32(loc + 8) >> 0x1C) << 0xC).wrapping_sub(0x601);
+        (1i32, x, z)
+    } else {
+        let x = (m.r32(loc + 4) & 0x1FF_FFFF).wrapping_add(0xE00);
+        let z = (m.r32(loc + 8) & 0xFF_FFFF)
+            .wrapping_add(((m.r32(loc + 8) >> 0x1C).wrapping_sub(1)) << 0xC)
+            .wrapping_add(0x1FF);
+        (2i32, x, z)
+    };
+    let xi = ((x & 0x7FFF) >> 8) as i32;
+    let zi = 0x80 - ((z & 0x7FFF) >> 8) as i32;
+    let p = a.wrapping_add((zi << 8) as u32).wrapping_add(xi as u32);
+    let mut q = b.wrapping_add((zi << 8) as u32).wrapping_add(xi as u32);
+    let mut wide = ((((m.r32(loc + 8) << 4) >> 0x1C) as i32).wrapping_sub(inset) << 4) + 8;
+    let mut high = (((m.r32(loc + 8) >> 0x1C) as i32).wrapping_sub(inset) << 4) + 8;
+    if 0x7C - xi < wide {
+        wide = 0x7C - xi;
+    }
+    if 0x7C - zi < high {
+        high = 0x7C - zi;
+    }
+    let end = p.wrapping_add((high << 8) as u32);
+    let mut sum = 0u32;
+    let mut s = p;
+    for _ in 0..wide.max(0) {
+        sum = sum.wrapping_add((m.r8(s) & 0x7F) as u32);
+        s = s.wrapping_add(1);
+    }
+    s = p.wrapping_add(0x100);
+    let mut i = 0i32;
+    while high - 2 > i {
+        sum = sum.wrapping_add((m.r8(s) & 0x7F) as u32);
+        sum = sum.wrapping_add((m.r8(s.wrapping_add(wide as u32).wrapping_sub(1)) & 0x7F) as u32);
+        s = s.wrapping_add(0x100);
+        i += 1;
+    }
+    for _ in 0..wide.max(0) {
+        sum = sum.wrapping_add((m.r8(s) & 0x7F) as u32);
+        s = s.wrapping_add(1);
+    }
+    let edge = (wide.wrapping_add(wide).wrapping_add(high.wrapping_add(high)).wrapping_sub(4)) as u32;
+    let level = (udiv0(sum, edge).wrapping_add(1)).min(0x7F);
+    let mut row = p;
+    while row < end {
+        if m.faulted() {
+            return;
+        }
+        // a negative width runs the memset past the end of memory
+        for at in [row, q] {
+            if at as u64 + wide as u32 as u64 > crate::machine::MEM_TOP as u64 {
+                m.r8(crate::machine::MEM_TOP);
+                return;
+            }
+        }
+        memset_at(m, row, level & 0xFF, wide as u32, MAPLOGIC_C, 0x4E2, 4);
+        memset_at(m, q, 0, wide as u32, MAPLOGIC_C, 0x4E3, 4);
+        row = row.wrapping_add(0x100);
+        q = q.wrapping_add(0x100);
+    }
+}
+
+/// 88732: the terrain quarters about the camera (XnGine's ids at
+/// C2893): each whose location changed is noted (1A94A0.., 1A94B0..
+/// set, [1A94C0] its number) and looked up (8649F); a location found
+/// greets the player arriving in it (its kind 4, 7, 0Ah or 0Ch: TEXT.RSC
+/// record 1F4h + its +0Ch byte, said by 7CBA1) unless 876AD is
+/// re-entering, then has its terrain flattened (88281 on the quarter's
+/// part of the two maps; C3FCB); C3A60 redraws the quarter. [196A80] is
+/// put back after.
+pub fn quarters(m: &mut Machine, h: &mut impl EnterHooks) {
+    let pe = m.r32(PLAYER_ENTITY);
+    let (x, z) = (m.r32(pe + 7), m.r32(pe + 0xF));
+    let here = h.call(m, 0xC_2D81, &[x, z]);
+    let saved = m.r32(map::CURRENT_LOCATION);
+    m.w32(QUARTER, 4);
+    for i in 0..4u32 {
+        let want = m.r32(QUARTERS + 4 * i);
+        if m.r32(QUARTER_IDS + 4 * i) == want {
+            continue;
+        }
+        m.w32(QUARTER_IDS + 4 * i, want);
+        m.w32(QUARTER_NEW + 4 * i, 1);
+        m.w32(QUARTER, i);
+        let rec = map::find_location(m, m.r32(QUARTER_IDS + 4 * i));
+        m.w32(map::CURRENT_LOCATION, rec);
+        if rec != 0 {
+            if m.r8(NESTED) == 0 && here == m.r32(QUARTER_IDS + 4 * i) {
+                let loc = m.r32(map::CURRENT_LOCATION);
+                if greets((m.r32(loc + 4) << 2) >> 0x1B) {
+                    h.call(m, 0x4_A6B5, &[m.r8(loc + 0xC) as u32 + 0x1F4, 0, 0]);
+                    h.call(m, 0x7_CBA1, &[0x19_0FE4]);
+                }
+            }
+            let at = m.r32(QUARTER_AT + (m.r32(QUARTER) << 2));
+            let a = at.wrapping_add(m.r32(TERRAIN_A));
+            let b = m.r32(TERRAIN_B).wrapping_add(at);
+            flatten(m, a, b);
+            h.call(m, 0xC_3FCB, &[]);
+        }
+        h.call(m, 0xC_3A60, &[i]);
+    }
+    m.w32(map::CURRENT_LOCATION, saved);
+}
+
 /// 866B4: outdoors (a town or the wilderness), find the location under
 /// the player (XnGine C2D81); a new one leaves the old area, changes
 /// region if walked into another (1FF92), notes the climate (2001F) and
@@ -217,7 +350,7 @@ pub fn reposition(m: &mut Machine, h: &mut impl EnterHooks) -> Option<()> {
     if m.r8(OUTDOORS) > 2 {
         return Some(());
     }
-    h.call(m, 0x8_8732, &[]);
+    quarters(m, h);
     let pe = m.r32(PLAYER_ENTITY);
     let (x, z) = (m.r32(pe + 7), m.r32(pe + 0xF));
     let id = h.call(m, 0xC_2D81, &[x, z]);
