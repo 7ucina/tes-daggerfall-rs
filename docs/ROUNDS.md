@@ -1185,3 +1185,236 @@ writes its +47h word inside it); 2631D walks up a light's parents for a
 block forever when there is none (the port stops at 0; the vectors keep
 lights inside blocks); 28D1A's "no guild" value -5 is compared as a
 dword, so it never matches a word.
+
+# Coverage audit 5 (master c4e16f9)
+
+tools/coverage.py: **1370 of 3056 game functions, 327161 of 673012 bytes
+(49%)**, up from 1116 / 268 KB at audit 4 (+254 functions, +59 KB). Audit
+4's whole queue is merged: text codes, wiring 3, the C runtime's write
+side, click.c's building flows, taverns, quest leftovers, area state
+(7, 7b), spells in the world, the inventory window, the rest loop. Also
+since audit 4: the shared mutation driver tools/mutate.py with the
+incremental `mutate` profile, aimed cases in their own streams
+(HARNESS.md), merge_round.sh skipping an unmoved merge's re-run.
+
+## 1. Remaining per module (bytes left, largest first)
+
+Kinds as in audit 4 (G game state, M mixed, P presentation, E engine, C
+C runtime). A module runs from its first string-citing function to the
+next module's (re/modules.txt), so it takes the unnamed code after it.
+
+| module | fns | bytes ported/total | left | kind | what is left |
+|---|---|---|---|---|---|
+| xxdef.c | 76/458 | 10780/64552 | 52.5 K | C | x87 float, the rest of stdio, DOS/BIOS calls; only where state passes through |
+| travel.c (+) | 50/211 | 5813/31916 | 25.5 K | P | the travel map screen (rules in travel.rs) |
+| text.c | 12/44 | 4212/15422 | 10.9 K | P | windows and message boxes 3EDF4/7DE23 |
+| xerftrc.c | 19/125 | 3872/14743 | 10.6 K | C/P | error and trace reporting |
+| colstuff.c | 1/17 | 978/11319 | 10.1 K | E | collision and movement 2294E (2215 bytes) and kin |
+| automap.c | 17/62 | 2331/12353 | 9.8 K | P | the automap screen |
+| support.c | 27/86 | 4443/14162 | 9.5 K | M | object placing 7D819 (862; its flight branch is missile.rs's), the message line (P) |
+| click.c | 26/71 | 7022/16381 | 9.1 K | M | 7653C/76A8F/9A7B8/5FE55/612A1 (ClickHooks), 75E7B/7606C/76503 (activate targets), screens |
+| itemmakr.c | 13/47 | 2959/12038 | 8.9 K | P | screens (rules ported) |
+| intrface.c | 2/39 | 427/9489 | 8.8 K | P | HUD |
+| args.c | 1/12 | 1587/8885 | 7.1 K | P | debug/cheat keys 830C7 |
+| sheet.c, note.c, options.c | 5/109 | 1687/22240 | 20.1 K | P | |
+| init.c | 8/29 | 2543/9080 | 6.4 K | M | data loading 4ED36 (1728, mostly XnGine set-up), shutdown 4F5F3 (1989) |
+| objlib.c | 1/24 | 104/6279 | 6.0 K | M | the town block's objects: 84A7C (994: a block's object made in the pool, its records placed at the block's corner), 84F8F, 847BC/848CA/849E4/843E0/845F1, 84E5E; 85407 model cache and 86149 camera light are P |
+| sky.c, fs2df.c | 2/27 | 446/10576 | 9.9 K | M/P | 35D6D (1098) + 36233 (1458): a dungeon block built (objects into the pool, models) |
+| custom.c, generate.c | 44/93 | 9728/19936 | 10.0 K | P | class screens (rules ported) |
+| kludge.c | 4/28 | 654/5692 | 4.9 K | - | debug kits (4504D no caller) |
+| equip.c | 24/46 | 11257/16037 | 4.7 K | M | 5EE0C (660: a shelf filled by kind), item pictures |
+| talk.c | 68/97 | 22929/27230 | 4.2 K | M | 17DE3 (120), 17A61, 3E7D7, 411BF (TalkHooks), topic redraw 15176 (P) |
+| inven.c | 82/101 | 24542/28791 | 4.1 K | P/M | the transport screen 98651/98941/98A15, pictures |
+| bank.c | 19/30 | 2392/6109 | 3.6 K | P | amount input 6CA5C, confirm 6C9E2 |
+| mplace.c | 2/11 | 383/3902 | 3.4 K | E | placing things in blocks 25BDD |
+| potions.c, loadsave.c | 34/57 | 12667/18520 | 5.7 K | P | the potion maker and save-list screens |
+| disease, damage, maploads, guilds, qcom, maplogic, spells, engsupp, objcode | | | 2.0-2.5 K each | M | maploads 1E576/1E928/1EC32 (the town's blocks, with objlib); damage 2F369/2F3FA/40AFD/40FC1; the rest small leftovers named in §7-§15 |
+| tavern, runspell, spfx, career, parse, object, qinit, quests, jmem, main, people, weapons, links, trade, monster, qmisc | | | 1.0-1.7 K each | M | runspell 5B206/5B24C/5B6AE/5CB47/5CE17/5D151; links' per-frame motion 64708/6480F; tavern's keys 1F6E2..; people 41455, trade 684E9 (no callers) |
+| profile, sound, pflc, icons, intro, char, keys, question, logbook, book, sosez, inpstr, color, camera, int, song | | | ~50 K | P | |
+
+Of the 338 KB left: **~93 KB in G/M modules** (down from ~140), ~150 KB
+P, ~63 KB C runtime (xxdef + xerftrc), ~13.5 KB engine (colstuff,
+mplace), plus XnGine's 81 KB.
+
+## 2. Hooks still standing
+
+104 unported routines (28.6 KB) are named in hook traits (a script over
+`pub trait` bodies; addresses in trait docs count). Most named:
+
+| routine | traits | what | kind |
+|---|---|---|---|
+| 69938 | 12 | sound | P |
+| 3EDF4, 7DE23 | 4 | quest message window | P |
+| 41347 | 4 | a person/creature object placed in 3D | M |
+| 728D2, 7CA1F, 12B136, 12DB50, 7CB4F, 7D3CA, 7D62B | 3-4 | weapon pictures, drawing, input, pick lists, question box | P |
+| 58E15 | 3 | the paper doll redrawn (1994 bytes) | P |
+| 20057 | 3 | terrain at a map square | G (small) |
+| 23C72, C2000, C2043, C2D81, C2FF5 | 2-3 | line of sight, heading/step, block lookup (XnGine) | E |
+| 287BD | 2 | guild hall map marker (387) | M |
+| 13F4B, 2F72F, 342E3, 77960, 9A6D0 | 2 | activate parts, knock-back, building keeper, creature place, marker | M |
+| 17DE3, 17A61, 411BF, 3E7D7 | 1 | talk's place known, topic lists | M |
+| 217E7, 20C55, 6974E, 9A744 | 1 | crime's leftovers | M |
+| 7653C, 76A8F, 9A7B8, 5FE55, 612A1, 744FD, 74589 | 1 | click.c's remaining flows | M |
+| 2F369, 2F3FA, 40AFD, 40FC1, 5A9F8, 797E2 | 1 | damage's leftovers | M |
+| 4083A, 410D7, 14B45B | 1 | guards' placing | M |
+| CB552 | 1 | spellmaker's (7071 bytes, XnGine) | P/E |
+
+## 3. Wireable now: ported routines still reached by a hook or by address
+
+95 ported routines (35 KB) are still named in some trait (some only as
+the port a method forwards to - each needs a look). With the "still by
+address / not wired" items of §7-§15, by how much each would move into
+real coverage:
+
+- **The arrival pair 86B0B/86794** in enter.rs (866B4/876AD), newgame,
+  frame and qcom (876AD, 86794): gen_enter/gen_newgame/gen_frame/gen_qcom
+  stub them because their worlds are synthetic. gen_arrive's
+  region-backed session (MAPS.BSA open, region by 1DD39) is the world
+  they need. Same session: **qinit 87F76/1E3D3/86397** on the real area
+  (gen_qinit's scripted LOCS; 57 hang cases), **talk 17DE3** (place
+  known: needs location tables), **876AD** in crime/disease/save and
+  **86397/1E34D** in disease (§7).
+- **building.rs's by-address calls**: the dungeon door 86794/28C72/87281
+  (BuildingHooks is not EnterHooks; gen_building's 86794 stub lacks the
+  dungeon flag), 287BD/873DE, 926AD, the held spell 74024 →
+  5C6A2/7D7BA/5BCDE (gen_building's held spell is a door-buffer stand-in,
+  not a pool object), the shelf window 922F6, the guild dispatcher 6DC35,
+  talk's start 15674, the quest loader 4BDB7, the quest events
+  31843/2C406/4CB5D, leaving 86D37.
+- **The inventory window's entries**: click.rs's open_window 922F6,
+  effect.rs's and spellbook.rs's 926AD, save.rs's own 922CA copy,
+  frame.rs's 92903 (gen_frame's worlds need the window's pictures,
+  screen buffer and hit map).
+- **frame.rs and attack.rs stubs of 7FA4B/87281/28C72**; attack.rs's and
+  damage.rs's 2F490 (their generators would need the missile stubs).
+- **Guards 40C87** in click, rest, enter, talk, attack (5 traits): the
+  worlds need the pool + MONSTER.BSA for 40E9D's creature; time.rs's
+  Callees adapter serves once they have one.
+- **qcom's 7212B** (gen_qcom stubs the end of resting); qmisc's
+  1EE84/1F0C5 (the tavern screen, ported); 9A0A0's other callers
+  (42C94.., 46279, 6641F, 7748E..) → objcode::nth.
+- **Magic items 60430/6077F/5F75B** in itemgen and enter (gen_itemgen is
+  unbooted: no magic item table or book files).
+- **Spellbook's 4BC43/417C8/41D27/39993, 5ABE6** (need QcomHooks /
+  EffectHooks on BookHooks/ShelfHooks).
+- **ai's 733AD/73DF9/5B107/2E914/9A915, frame's 2D62F/63512/CE70D**:
+  frame.rs routes some through `ByCall`; the trait entries are what is
+  left.
+- **Time's rumour hooks 1CF3E/1D113/1D176/1D8AD** (time, world, faction).
+- **Small**: crime's 8DA91/8E3F7/A0024/7D723/1B470, damage's
+  21597/67270/96F95/5AAE4, disease's 9A0A0/94E25/94F31/5AFD5, config's
+  9DAEE, talk's 174C3/C7FD9, text's 1664A/2CE9E, career's 192EE/4633F,
+  progress's 66B7A/66C5B.
+
+## 4. Ranked queue
+
+By game-state value per byte; sizes S (<2 KB new code or a few
+generators), M, L.
+
+1. **Wiring 4: the region-backed session (L)**: move gen_enter,
+   gen_newgame, gen_qcom (and gen_frame where it enters an area) onto
+   gen_arrive's MAPS.BSA/region session, then run 86B0B/86794 for real
+   from 866B4/876AD; qinit 87F76/1E3D3/86397 on the real area with aimed
+   region/location picks (the 57 hangs should mostly turn into compared
+   cases); 876AD in crime/disease/save, 86397/1E34D in disease; talk
+   17DE3. One session serves all of §3's first item.
+2. **Wiring 5: building.rs and the window (M)**: building.rs onto
+   EnterHooks (dungeon door 86794/28C72/87281), the held spell 74024 on a
+   real pool object, 922F6/926AD/922CA through invwin.rs from click,
+   building, effect, spellbook and save; frame/attack's 7FA4B/87281/28C72
+   stubs; attack/damage's 2F490 with the missile stubs.
+3. **Town blocks (M/L, M = state)**: maploads 1EC32 (590) with 1E576/
+   1E928 and objlib's 84F8F/84A7C/847BC/848CA/849E4/843E0/845F1/84E5E,
+   88551/888C2 (about 6.4 KB). 84A7C makes a block's object in the pool
+   (8DCE3, kind 2Bh, its id from the world's +25h counter, the block's
+   records copied and moved to the block's corner, records of kind 199
+   handed to 849E4, 848CA/847BC after); 84F8F numbers it and marks
+   buildings of kinds 11h-16h - game state the kept area, saves and
+   quests read. Model loads (8523E→85163, CE808) stay hooks. Judged
+   state, worth porting.
+4. **Dungeon blocks (M, judged state)**: 35D6D (1098) + 36233 (1458) and
+   kin (about 5.4 KB): a dungeon block built (arrive.rs's 86794 calls it
+   per block record at 19676C); read its body first to split pool
+   objects from model/25BDD work. After 3 (likely shares the object
+   makers).
+5. **Guards in the worlds (M)**: give click/rest/enter/talk/attack's
+   generators the pool + MONSTER.BSA so 40C87 → 40E9D runs real
+   creatures (78566 ported); guards.rs's 4083A/410D7/14B45B placing.
+6. **Object placing and shelves (S/M)**: support 7D819 (862, the
+   non-flight branches), equip 5EE0C (660, a shelf filled by kind - the
+   last unported piece of the building flows), 287BD (guild hall marker;
+   aim a town whose records hold 6Ch/2Ah).
+7. **Damage and crime leftovers (S)**: damage 2F369/2F3FA/40AFD/40FC1/
+   5A9F8/797E2, crime 217E7/20C55/6974E/9A744, 342E3 building keeper,
+   20057 terrain.
+8. **runspell remainder (S/M)**: 5B206/5B24C/5B6AE/5CB47/5CE17/5D151
+   (about 2.6 KB) - held spells, spell targets, the rest of casting.
+9. **Talk and click leftovers (S)**: talk 17A61/3E7D7/411BF, click
+   7653C/76A8F/9A7B8/5FE55/612A1/744FD/74589, activate targets
+   75E7B/7606C/76503.
+10. **Links' per-frame motion (M, judged mostly 3D)**: 64708 (263) +
+    6480F (424) and the per-kind handlers 64A35..: doors, platforms and
+    switches moved each frame, collisions through XnGine. The positions
+    are saved, so it is state at the edges, but most of the logic is
+    movement; port only after 1-3, with collision as hooks.
+11. **Generator budget (S)**: the speed items in §7, before more
+    rounds lean on frame/diseaseday.
+
+Not queued (presentation or engine): the transport screen, potion maker
+and save-list screens, 58E15 paper doll, CB552, 2294E collision, 4ED36
+data loading (XnGine set-up), 4F5F3 shutdown, 830C7 cheat keys.
+
+## 5. Tests that skip cases without comparing state
+
+The U skips are gone (audit 4 round 1: U = 0 in talk, textrsc, story,
+rumour, quest). What is left compares the result only:
+
+| test | lines | why |
+|---|---|---|
+| qinit | 57 hang | a place fitting no scripted location: the original draws forever (wiring 4 should shrink this) |
+| tavern | 47 hang | emu.Hang (the step budget ran out); cause not classified - worth a look |
+| story | 26 hang | a question not there: the search walks on for ever; plus the item maker's 5DE74 box lines not digested |
+| restloop | 25 hang | emu.Hang; cause not classified - worth a look |
+| textrsc | 21 hang | a scan going round forever |
+| frame, invwin, quests | 6, 5, 1 hang | runaway walks (kept bugs, None in the port) |
+| all tests | fault lines | by convention a fault compares the result only. Lines containing "fault", an upper bound: text 681, frame 408, time 234, career 217, textnames 133, qinit 118, moon 100, restloop 98, spellbook 83, creature 79, config 74, custom 68, effect 65, tavern 64, shelf 57, monster 55, story 51, talk 40, rest 40, enter 24 |
+
+A fault line runs real code up to the fault and none of it is compared;
+where a test has hundreds (text, frame), a later round could compare the
+state written before the fault (the original stops mid-routine, so only
+writes before the faulting access are defined).
+
+## 6. End state
+
+Audit 4 put the reachable rules at 50-70 KB beyond 268 KB; 59 KB has
+been ported since (327 KB now), so that estimate is essentially used up.
+Of the ~93 KB left in G/M modules, an estimated **25-40 KB** is state
+this method can still reach: the town and dungeon block builders (~12
+KB, rounds 3-4), object placing/shelves, runspell, damage/crime/talk/
+click leftovers, guards' placing - plus wiring rounds that add no bytes
+but turn hooked paths into compared ones. That makes the end of the
+method roughly **355-370 KB of 673 KB (53-55%)**; the rest is screens,
+the C runtime and the 3D/collision engine.
+
+The end state is unchanged: a bit-exact game-logic core with hooks where
+the original draws, plays sound, reads input or moves things in 3D;
+frame.rs runs whole frames of it against the original. A playable port
+still needs a renderer, input, audio and collision/movement on top.
+
+## 7. Generator budget
+
+regen_check (JOBS=4, alongside nothing else) at c4e16f9:
+all 93 generators reproduce; **none is over 60 s** (round 9's 86 s for
+frame was likely concurrent load: mutation sweeps were running). Slowest: frame 56, restloop 51,
+career 43, diseaseday 42, travel 37, spellbook 36, click 35, blow 35,
+bank 35, enter 34, talk 32, quests 32, invwin 32, creature 31.
+
+Watch list (the next rounds grow these): **frame** (wiring 4/5 add real
+area entry and the inventory window to its frames - profile per op
+first; a dos.Snapshot per world instead of rebuilding it per case, as
+fileio/names do, if set-up dominates), **restloop** (long countdowns:
+cap the typed hours in most cases, keep a few long ones aimed at the
+interruption branches), **diseaseday** (21 emulated days; already
+TimeLog-hashed - only fewer long cases would help), **enter/newgame**
+once they move onto gen_arrive's region session (load the region once
+per process and restore a snapshot per case, as gen_arrive does).
