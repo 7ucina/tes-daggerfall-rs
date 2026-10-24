@@ -39,6 +39,8 @@ const OBJECT_C: u32 = 0x17_6E44;
 const MAGIC: u32 = 0x6969_6969;
 /// 6A0D4's message for a bad pointer.
 pub const BAD_POINTER: u32 = 0x17_5B02;
+/// 8DB21's message for an exhausted pool.
+pub const POOL_EXHAUSTED: u32 = 0x17_6E70;
 
 /// A traversal's callback: gets the object, answers (searches stop on
 /// nonzero).
@@ -184,13 +186,15 @@ pub fn init(m: &mut Machine) -> Option<()> {
 
 /// 8DB21: a new object with a `size`-byte block, blank with a fresh id,
 /// or a copy of `template` (header to +37h and block; links cleared),
-/// linked in after `after` if given. None where the pool is exhausted
-/// (the original reports it and carries on with 0).
+/// linked in after `after` if given. An exhausted pool goes to the fatal
+/// error box 50069 (176E70h): the game ends (None, exit code 10); with an
+/// error already being reported ([1962AA] set) the box returns and the
+/// original carries on with object 0.
 pub fn new_object(m: &mut Machine, after: u32, template: u32, size: u32) -> Option<u32> {
     let left = m.r32(POOL_LEFT).wrapping_sub(size.wrapping_add(0x59));
     m.w32(POOL_LEFT, left);
     let p = pool_alloc(m, POOL, size.wrapping_add(0x47));
-    if p == 0 {
+    if p == 0 && m.fatal_box_unhooked(POOL_EXHAUSTED) {
         return None;
     }
     if template == 0 {

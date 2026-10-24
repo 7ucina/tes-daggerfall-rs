@@ -132,7 +132,7 @@ def case(n, r, aim=None):
             e.write(a, fill(n * 16 + k, size))
         op = r.choice(OPS)
         if aim:
-            op = 'door'
+            op = 'door' if aim != 'pool' else pick('shop', 'house')
         # the shelf, blank, maybe with old contents (pool objects)
         o.z(SHELF, 0x47)
         for _ in range(pick(0, 0, 1, 3)):
@@ -357,6 +357,13 @@ def case(n, r, aim=None):
                 o.w(person - 0x12, 4, pick(0x69696968, 0, 0x96969696))
             elif spoil == 'flags':
                 o.w(person - 2, 2, pick(3, 0x8001, 2))
+        if aim == 'pool':
+            # the pool exhausted: its head (195E18+4) one in-use block with
+            # no successor, so the first object made (8DB21) finds no room
+            # and reports it in the fatal box (50069 176E70h)
+            for at, width, v in ((0, 4, 0x69696969), (4, 4, 0), (8, 4, 0), (0xC, 4, 0), (0x10, 2, 1)):
+                o.w(0x30E000 + at, width, v)
+            o.w(0x195E1C, 4, 0x30E000)
         if aim == 'frontdoor':
             # a house's front door (87281) on foot, outdoors, its record of a
             # kind under 11h (86F50 asks 4B28C whether it is open): the
@@ -452,3 +459,9 @@ for n in range(count, count + 60):
 rb = random.Random((int(sys.argv[3]) if len(sys.argv) > 3 else 1) * 1000 + 2)
 for n in range(count + 60, count + 120):
     case(n, rb, aim='leavebad')
+
+# aim 3 (its own stream, after aim 2): a shop or house entered with the
+# object pool exhausted - see case()
+rc = random.Random((int(sys.argv[3]) if len(sys.argv) > 3 else 1) * 1000 + 3)
+for n in range(count + 120, count + 160):
+    case(n, rc, aim='pool')
