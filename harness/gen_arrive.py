@@ -38,6 +38,12 @@ give one): 69D36, C2FF5, 14B45B, 1EC32 (the town's blocks), 35D6D (a
 dungeon block), 76CF7, 9A6D0, 4A6B5, 7CBA1, 287BD, 410D7, CE6E2, 4083A,
 C7FD9, 25BDD, CD33A, 135E39, the item makers, and the fatal box ("X").
 
+With REAL_BLOCKS set (harness/gen_arriveblocks.py) 1EC32 and 35D6D run
+for real instead; see that file for their stubs and the extra answers.
+The object system's pool allocator and find-by-id run natively
+(harness/fastobj.py; same results): with the builders real, a large town
+makes thousands of objects, quadratic in emulation.
+
 Line: case K | steps | op arg rets | calls | result | digests"""
 import os
 import random
@@ -47,6 +53,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import emu  # noqa: E402
 import factree  # noqa: E402
+import fastobj  # noqa: E402
 from regionworld import RegionWorld  # noqa: E402
 from fill import fill, fnv  # noqa: E402
 
@@ -56,6 +63,11 @@ BLOCK = 0x630000            # [195BDC] (the location's block copy)
 MAPLOGIC_C = 0x176c94
 DGROUP = (0x170000, 0x1B4000 - 0x170000)
 
+# gen_arriveblocks.py runs this with REAL_BLOCKS set: the block builders
+# run for real (their XnGine callees stubbed), on fewer cases
+REAL = globals().get('REAL_BLOCKS', False)
+PICREC = 0x79F100           # 135DE4's record (real blocks)
+PICD, SUB = 0x7A0000, 0x7A1000  # 135D00's record and its part (real blocks)
 exe, game = sys.argv[1], sys.argv[2]
 r = random.Random(int(sys.argv[3]) if len(sys.argv) > 3 else 1)
 count = int(sys.argv[4]) if len(sys.argv) > 4 else 1200
@@ -81,6 +93,7 @@ def session(region):
     """The booted session with region `region` loaded, and its snapshot."""
     rw = RegionWorld(exe, game, region)
     stubs(rw.e)
+    fastobj.install(rw.e)
     return rw.e, rw.d, rw.snap, rw.dungeon_ids
 
 
@@ -99,9 +112,38 @@ def light_level():
     return v
 
 
+# real blocks: the answers' bases (set per case) and per-tag call counts
+real = {'sz': 0, 'mdl': 0, 'nils': 0, 'n': {}}
+
+
+def counted(tag):
+    i = real['n'].get(tag, 0)
+    real['n'][tag] = i + 1
+    return i
+
+
+def ground():
+    """14B45B with the blocks real: the case's base plus 13h per call."""
+    return (rets.get(0x14b45b, 0) + 0x13 * counted('Y')) & 0xFFFFFFFF
+
+
+def answer(tag):
+    def f():
+        i = counted(tag)
+        if tag == 'SZ':
+            return (real['sz'] + 0x101 * i) & 0xFFFFFFFF
+        if tag == 'MDL':
+            return (real['mdl'] ^ i) & 0xFFFFFFFF
+        if i < real['nils']:
+            return 0
+        return PICREC if tag == 'PIC' else PICD
+    return f
+
+
 def stubs(e):
-    for a, tag, regs in ((0x69d36, 'SND', ()), (0xc2ff5, 'CAM', ()), (0x1ec32, 'BLK', ()),
-                         (0x35d6d, 'DB', ('eax',)), (0x76cf7, 'CF7', ()), (0x4a6b5, 'TXT', ('eax', 'edx', 'ebx')),
+    builders = () if REAL else ((0x1ec32, 'BLK', ()), (0x35d6d, 'DB', ('eax',)))
+    for a, tag, regs in builders + ((0x69d36, 'SND', ()), (0xc2ff5, 'CAM', ()), (0x76cf7, 'CF7', ()),
+                                    (0x4a6b5, 'TXT', ('eax', 'edx', 'ebx')),
                          (0x7cba1, 'MSG', ('eax',)), (0x287bd, 'MAP', ('eax', 'edx')), (0x410d7, 'DR', ('eax',)),
                          (0xce6e2, 'PO', ('eax', 'edx', 'ebx', 'ecx')), (0xcd33a, 'PAL', ('eax', 'edx', 'ebx')),
                          (0x135e39, 'TW', ()), (0x60430, 'MAG', ('eax', 'edx')), (0x6077f, 'ART', ('eax', 'edx')),
@@ -110,8 +152,20 @@ def stubs(e):
     for a, tag, regs in ((0x14b45b, 'Y', ('eax', 'edx')), (0x9a6d0, 'FL', ('eax', 'edx')),
                          (0x4083a, 'FS', ('eax', 'edx', 'ebx')), (0xc7fd9, 'DI', ('eax', 'edx', 'ebx', 'ecx')),
                          (0x25bdd, 'LT', ('eax',)), (0xc2d81, 'C', ('eax', 'edx'))):
-        e.record(a, tag, calls, regs=regs, ret=light_level if a == 0x25bdd else ret_of(a))
-    e.fatal_box('X', calls, regs=())
+        e.record(a, tag, calls, regs=regs, ret=light_level if a == 0x25bdd else
+                 ground if REAL and a == 0x14b45b else ret_of(a))
+    if REAL:
+        # the builders' XnGine callees (as gen_townblock / gen_dungeonblock
+        # answer them): a model's size and 3D object, the pictures'
+        # records (0 for the case's first `nils` calls: waited on with
+        # 135E39), a door's or model's matrix
+        for a, tag, regs in ((0xce808, 'SZ', ('eax',)), (0x85163, 'MDL', ('eax',)),
+                             (0x135de4, 'PIC', ('eax', 'edx')), (0x135d00, 'PD', ('eax', 'edx', 'ebx'))):
+            e.record(a, tag, calls, regs=regs, ret=answer(tag))
+        e.record(0xc7f07, 'OR', calls, regs=('eax', 'edx', 'ebx', 'ecx'))
+    # (with the blocks real, the box's message too: the builders' boxes
+    # differ only in it)
+    e.fatal_box('X', calls, regs=('eax',) if REAL else ())
 
 
 ANSWERED = (0x14b45b, 0x9a6d0, 0x4083a, 0xc7fd9, 0x25bdd, 0xc2d81)
@@ -335,14 +389,22 @@ def digests(e, d):
 
 k = 0
 per = count // len(REGIONS)
-for region in REGIONS:
+
+
+def region_cases(region, n, aim=None):
+    """n cases on region `region`'s session; aim(op) gives a case its op
+    and extra steps (the aimed blocks)."""
+    global k
     e, d, snap, dungeon_ids = session(region)
     print('region %x | -' % region)
     nloc, ndun = e.u32(0x196a28), e.u32(0x196a84)
     corners = {}
     classes = {}
-    for _ in range(per):
+    for _ in range(n):
         op = r.choice(['town', 'town', 'dungeon'])
+        extra = []
+        if aim:
+            op, extra = aim(op)
         info = {}
         wid = None
         if op == 'town':
@@ -394,6 +456,17 @@ for region in REGIONS:
         rets.clear()
         lt_calls[0] = 0
         steps = setup(e, op, info)
+        if REAL:
+            real['n'] = {}
+            real['sz'], real['mdl'] = r.getrandbits(12), r.getrandbits(32)
+            real['nils'] = r.choice([0, 0, 0, 1, 2])
+            # the pictures' records: 135DE4's +6 (a light's level, FFh on
+            # clamped), 135D00's +0Ch part (+6, +18h: a flat's lift)
+            steps += [['f', '%x' % PICREC, '%x' % r.getrandbits(32), '20'],
+                      ['h', '%x' % (PICREC + 6), '%x' % r.choice([0, 1, 0xfe, 0xff, 0x100, r.getrandbits(16)])],
+                      ['w', '%x' % (PICD + 0xc), '%x' % SUB],
+                      ['f', '%x' % SUB, '%x' % r.getrandbits(32), '40']]
+        steps += extra
         objs = build(e, steps)
         if op == 'town':
             loc = e.u32(0x196a9c) + 0x11 * arg
@@ -420,9 +493,11 @@ for region in REGIONS:
                 e.w32(e.u32(0x195ac4) + 0x1f, wid)
                 steps.append(['w', '%x' % (e.u32(0x195ac4) + 0x1f), '%x' % wid])
             fn = 0x86794
+        answers = [rets[a] & 0xFFFFFFFF for a in ANSWERED]
+        if REAL:
+            answers += [real['sz'], real['mdl'], real['nils']]
         head = 'case %x | %s | %s %x %s' % (
-            k, ' '.join(':'.join(s) for s in steps), op, arg,
-            ' '.join('%x' % (rets[a] & 0xFFFFFFFF) for a in ANSWERED))
+            k, ' '.join(':'.join(s) for s in steps), op, arg, ' '.join('%x' % v for v in answers))
         try:
             e.call(fn, eax=arg)
             res = '-'
@@ -439,3 +514,26 @@ for region in REGIONS:
                                      digests(e, d) if res not in ('fault', 'hang') else '-'))
         k += 1
     e.close()
+
+
+for region in REGIONS:
+    region_cases(region, per)
+
+if REAL:
+    # aim 1 (its own stream, after the random cases): a builder ending the
+    # game. The shipped blocks all exist, so the cases break a name: 1EC32
+    # copies its RMB's name from 1A5B38 when [1A5C26] is set (a name not
+    # in BLOCKS.BSA), 35D6D formats its RDB's with "%c%07d.RDB" at 170ABC
+    # (".QDB"). Either way 12FCE's error box (50069) ends the game inside
+    # the builder, and 86B0B / 86794 stop there.
+    seed = int(sys.argv[3]) if len(sys.argv) > 3 else 1
+    r = random.Random(seed * 1000 + 1)
+    flip = [0]
+
+    def broken(op):
+        flip[0] ^= 1
+        if flip[0]:
+            return 'town', [['b', '1a5c26', '%x' % r.choice([1, 0x80])],
+                            ['f', '1a5b38', '%x' % r.getrandbits(32), '10'], ['b', '1a5b48', '0']]
+        return 'dungeon', [['b', '%x' % (0x170abc + 7), '51']]
+    region_cases(17, 12, aim=broken)

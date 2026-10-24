@@ -1,6 +1,9 @@
 //! Arriving in an area against the original (harness/gen_arrive.py): a
 //! town entered (86B0B) and a dungeon loaded (86794) on a pool-backed
-//! session with a real region loaded, restored before each case.
+//! session with a real region loaded, restored before each case. In
+//! arrive.txt the block builders are stubbed (by address); in
+//! arriveblocks.txt (harness/gen_arriveblocks.py) the port builds them
+//! (townblock.rs, dungeonblock.rs) with their XnGine callees answered.
 use daggerfall::archive::ArchiveHooks;
 use daggerfall::arrive::{enter_town, load_dungeon};
 use daggerfall::enter::EnterHooks;
@@ -18,11 +21,30 @@ struct Rec {
     /// 25BDD's calls so far (its answer is the base plus 7 per call and 1
     /// per 100h calls).
     lights: u32,
+    /// The blocks built by the port (arriveblocks.txt), and the calls so
+    /// far to 14B45B, CE808, 85163, 135DE4 and 135D00.
+    real: bool,
+    counts: [u32; 5],
+}
+
+const PICREC: u32 = 0x79_F100;
+const PICD: u32 = 0x7A_0000;
+
+impl Rec {
+    fn count(&mut self, i: usize) -> u32 {
+        self.counts[i] += 1;
+        self.counts[i] - 1
+    }
+
+    /// 135DE4 / 135D00: 0 for the case's first `nils` calls.
+    fn picture(&mut self, i: usize, rec: u32) -> u32 {
+        if self.count(i) < self.rets[8] { 0 } else { rec }
+    }
 }
 
 impl ArchiveHooks for Rec {
-    fn error(&mut self, _: &mut Machine, _: u32) {
-        self.calls.push("X".to_string());
+    fn error(&mut self, _: &mut Machine, msg: u32) {
+        self.calls.push(if self.real { format!("X {msg:x}") } else { "X".to_string() });
     }
 }
 
@@ -62,7 +84,22 @@ impl EnterHooks for Rec {
             0x6_0430 => ("MAG", None),
             0x6_077F => ("ART", None),
             0x5_F75B => ("BOOK", None),
+            0x14_B45B if self.real => {
+                let i = self.count(0);
+                ("Y", Some(self.rets[0].wrapping_add(0x13 * i)))
+            }
             0x14_B45B => ("Y", Some(self.rets[0])),
+            0xC_E808 if self.real => {
+                let i = self.count(1);
+                ("SZ", Some(self.rets[6].wrapping_add(0x101 * i)))
+            }
+            0x8_5163 if self.real => {
+                let i = self.count(2);
+                ("MDL", Some(self.rets[7] ^ i))
+            }
+            0x13_5DE4 if self.real => ("PIC", Some(self.picture(3, PICREC))),
+            0x13_5D00 if self.real => ("PD", Some(self.picture(4, PICD))),
+            0xC_7F07 if self.real => ("OR", None),
             0x9_A6D0 => ("FL", Some(self.rets[1])),
             0x4_083A => ("FS", Some(self.rets[2])),
             0xC_7FD9 => ("DI", Some(self.rets[3])),
@@ -83,6 +120,49 @@ impl EnterHooks for Rec {
         }
         self.calls.push(s);
         ret.unwrap_or(0)
+    }
+    // arrive.txt: gen_arrive stubs the block builders (by address)
+    fn town_blocks(&mut self, m: &mut Machine) -> Option<()> {
+        self.call(m, 0x1_EC32, &[]);
+        Some(())
+    }
+    fn dungeon_block(&mut self, m: &mut Machine, rec: u32) -> Option<()> {
+        self.call(m, 0x3_5D6D, &[rec]);
+        Some(())
+    }
+}
+
+/// arriveblocks.txt: Rec's answers with EnterHooks' own block builders
+/// (the defaults: the port's 1EC32 and 35D6D).
+struct Real(Rec);
+
+impl ArchiveHooks for Real {
+    fn error(&mut self, m: &mut Machine, msg: u32) {
+        self.0.error(m, msg);
+    }
+}
+
+impl MapHooks for Real {
+    fn save_bits(&mut self, m: &mut Machine, region: u32) {
+        self.0.save_bits(m, region);
+    }
+    fn location_id(&mut self, m: &mut Machine, x: u32, z: u32) -> u32 {
+        self.0.location_id(m, x, z)
+    }
+}
+
+impl RegionHooks for Real {
+    fn leave_area(&mut self, m: &mut Machine) {
+        self.0.leave_area(m);
+    }
+    fn load_region(&mut self, m: &mut Machine, region: u32) {
+        self.0.load_region(m, region);
+    }
+}
+
+impl EnterHooks for Real {
+    fn call(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32 {
+        self.0.call(m, addr, args)
     }
 }
 
@@ -139,10 +219,19 @@ fn build(m: &mut Machine, steps: &str) {
 
 #[test]
 fn matches_original() {
+    run("arrive.txt", false, 500);
+}
+
+#[test]
+fn with_real_blocks() {
+    run("arriveblocks.txt", true, 100);
+}
+
+fn run(file: &str, real: bool, least: u32) {
     let mut session: Option<common::RegionWorld> = None;
     let mut n = 0;
     let mut kinds = std::collections::HashMap::new();
-    for line in common::vectors("arrive.txt").lines() {
+    for line in common::vectors(file).lines() {
         let p: Vec<&str> = line.split(" | ").collect();
         if let Some(r) = p[0].strip_prefix("region ") {
             session = common::RegionWorld::new(hex(r));
@@ -158,15 +247,28 @@ fn matches_original() {
         build(&mut s.m, p[1]);
         let w: Vec<&str> = p[2].split(' ').filter(|x| !x.is_empty()).collect();
         let arg = hex(w[1]);
-        let mut h = Rec { calls: Vec::new(), rets: w[2..].iter().map(|x| hex(x)).collect(), lights: 0 };
-        let got = s
-            .m
-            .guard(|m| match w[0] {
+        let mut h =
+            Rec { calls: Vec::new(), rets: w[2..].iter().map(|x| hex(x)).collect(), lights: 0, real, counts: [0; 5] };
+        let got = if real {
+            let mut r = Real(h);
+            let got = s
+                .m
+                .guard(|m| match w[0] {
+                    "town" => enter_town(m, &mut r, arg),
+                    "dungeon" => load_dungeon(m, &mut r, arg),
+                    o => panic!("{o}"),
+                })
+                .flatten();
+            h = r.0;
+            got
+        } else {
+            s.m.guard(|m| match w[0] {
                 "town" => enter_town(m, &mut h, arg),
                 "dungeon" => load_dungeon(m, &mut h, arg),
                 o => panic!("{o}"),
             })
-            .flatten();
+            .flatten()
+        };
         let exited = s.m.exit_code == Some(10);
         let res = match got {
             Some(()) => "-",
@@ -195,6 +297,6 @@ fn matches_original() {
         assert_eq!(d, p[5], "{line:.300}");
         n += 1;
     }
-    assert!(n > 500, "{n}");
+    assert!(n > least, "{n}");
     eprintln!("{kinds:?}");
 }

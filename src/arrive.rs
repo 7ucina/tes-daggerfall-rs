@@ -6,10 +6,13 @@
 //! (engsupp.c 1478F), its tower door (461E9 with 461A3/46114), its
 //! models' lights (263D0/2631D) and the marker counts (objcode.c 9A663).
 //!
-//! What builds the 3D blocks stays a hook: a town's blocks 1EC32 and a
-//! dungeon's 35D6D (each block record at 19676C), with XnGine's 25BDD
-//! (a light's level), C7FD9 (a distance), CD33A (palette) and 135E39.
-//! Everything unported goes through `EnterHooks::call`.
+//! The blocks are built by the port: a town's by townblock.rs (1EC32) and
+//! a dungeon's one block at a time by dungeonblock.rs (35D6D, each block
+//! record at 19676C), through `EnterHooks::town_blocks` and
+//! `dungeon_block` (hooks whose callers stub the builders override them
+//! to go by address). XnGine's 25BDD (a light's level), C7FD9 (a
+//! distance), CD33A (palette), 135E39 and the builders' own XnGine
+//! callees, and everything else unported, go through `EnterHooks::call`.
 
 use crate::archive::{self, ArchiveHooks};
 use crate::area;
@@ -29,6 +32,8 @@ use crate::monster::MonsterHooks;
 use crate::object;
 use crate::qcom::QcomHooks;
 use crate::random::{rand, range, rem0, srand};
+use crate::dungeonblock::{self, DungeonHooks};
+use crate::townblock::{self, TownHooks};
 
 const MAPLOGIC_C: u32 = 0x17_6C94;
 const ENGSUPP_C: u32 = 0x17_02D4;
@@ -63,6 +68,28 @@ const TEXT_WORK: u32 = 0x19_0FE4;
 /// The ported callees' hooks, each passed on to `EnterHooks::call` by
 /// address with the registers the original passes.
 pub struct Calls<'a, H: EnterHooks>(pub &'a mut H);
+
+impl<H: EnterHooks> TownHooks for Calls<'_, H> {
+    fn call(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32 {
+        self.0.call(m, addr, args)
+    }
+}
+
+impl<H: EnterHooks> DungeonHooks for Calls<'_, H> {
+    fn call(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32 {
+        self.0.call(m, addr, args)
+    }
+}
+
+/// 1EC32 run by the port (`EnterHooks::town_blocks`' default).
+pub fn town_blocks(m: &mut Machine, h: &mut impl EnterHooks) -> Option<()> {
+    townblock::blocks(m, &mut Calls(h))
+}
+
+/// 35D6D run by the port (`EnterHooks::dungeon_block`'s default).
+pub fn dungeon_block(m: &mut Machine, h: &mut impl EnterHooks, rec: u32) -> Option<()> {
+    dungeonblock::block(m, &mut Calls(h), rec)
+}
 
 impl<H: EnterHooks> ArchiveHooks for Calls<'_, H> {
     fn error(&mut self, m: &mut Machine, msg: u32) {
@@ -296,7 +323,8 @@ pub fn guild_marks(m: &mut Machine, h: &mut impl EnterHooks) {
 /// already entered): the old area's objects of the world's class gone
 /// when outside any; the town read (1E3D3) and its object and block
 /// copied over the world's and [195BDC]; the ground height under the
-/// world's corner; the automap buffer (27947), the blocks (1EC32), the
+/// world's corner; the automap buffer (27947), the blocks (1EC32, None
+/// where they end the game or fault), the
 /// location marked seen (88213), people gridded (7E74E), the people
 /// list emptied (4105A), quest looks rolled (4CA9D), shop keepers sent
 /// home (86A71 over the world); a pending flag-8 entry (9A6D0). Unless
@@ -323,7 +351,7 @@ pub fn enter_town(m: &mut Machine, h: &mut impl EnterHooks, id: u32) -> Option<(
     let y = h.call(m, 0x14_B45B, &[m.r32(world + 7), m.r32(world + 0xF)]);
     m.w32(m.r32(WORLD) + 0xB, y);
     keep::automap_buffer(m);
-    h.call(m, 0x1_EC32, &[]);
+    h.town_blocks(m)?;
     keep::mark_location(m, id, 1);
     keep::grid_people(m);
     h.call(m, 0x7_6CF7, &[]);
@@ -502,7 +530,8 @@ pub fn lights(m: &mut Machine, h: &mut impl EnterHooks) {
 /// objects deleted; unless 876AD is re-entering, the player entity's +27h
 /// set to its parent's id and the entity saved at 195FB1; the area left
 /// (86D37); the dungeon read (1E1F1 / 1E0C6), its object and block over
-/// the world's and [195BDC]; BLOCKS.BSA opened, each block built (35D6D;
+/// the world's and [195BDC]; BLOCKS.BSA opened, each block built (35D6D,
+/// None where one ends the game or faults;
 /// 1967A1 set FEh for class C35Fh), the tower door (461E9), the archive
 /// closed; links set up (64228), flats gridded (7E5C2), the sky colours
 /// (1478F); in a dungeon now (1789FA 3); quest looks (4CA9D); the player
@@ -540,7 +569,7 @@ pub fn load_dungeon(m: &mut Machine, h: &mut impl EnterHooks, n: u32) -> Option<
     }
     let mut i = 0u32;
     while i < m.r8(BLOCK_COUNT) as u32 {
-        h.call(m, 0x3_5D6D, &[DUNGEON_BLOCKS + i * 4]);
+        h.dungeon_block(m, DUNGEON_BLOCKS + i * 4)?;
         i += 1;
     }
     tower_door(m, h)?;
