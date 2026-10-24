@@ -69,6 +69,7 @@ pub mod rest;
 pub mod rumour;
 pub mod save;
 pub mod spell;
+pub mod sound;
 pub mod spellbook;
 pub mod spellmaker;
 pub mod stdio;

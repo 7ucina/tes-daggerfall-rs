@@ -52,6 +52,50 @@ const FOE_SETS: u32 = 0x17_A144;
 const QKEY_C: u32 = 0x17_08F0;
 const ITEM_LIST: u32 = 0x19_5A14;
 
+/// 342E3: the person keeping building record `building` among the quests
+/// (the kind-0Eh objects in the quest list under [195A00]): each quest is
+/// made current ([195D00] the object, [199780] its block); its people
+/// (section 4, 18h-byte records, [+18h] of them) are matched on their
+/// person object's +5Bh against the building's +14h, then its places
+/// (section 3, 14h bytes, [+16h] of them) on their object's block +14h.
+/// [1962A3] is left as the last record looked at's flag (people +2 bit
+/// 40h, places +2 bit 4000h). The match's object, or 0.
+pub fn building_keeper(m: &mut Machine, building: u32) -> u32 {
+    let mut q = m.r32(m.r32(0x19_5A00).wrapping_add(0x3F));
+    while q != 0 {
+        let next = m.r32(q.wrapping_add(0x37));
+        if m.r8(q) == 0xE {
+            m.w32(0x19_5D00, q);
+            let block = q.wrapping_add(0x47);
+            m.w32(0x19_9780, block);
+            let mut rec = section(m, m.r32(0x19_9780), 4);
+            let mut i = 0i32;
+            while i < m.r16(m.r32(0x19_9780).wrapping_add(0x18)) as i16 as i32 {
+                let who = m.r32(rec.wrapping_add(0x10));
+                m.w8(0x19_62A3, (m.r8(rec.wrapping_add(2)) & 0x40 != 0) as u8);
+                if who != 0 && m.r32(building.wrapping_add(0x14)) == m.r32(who.wrapping_add(0x5B)) {
+                    return who;
+                }
+                rec = rec.wrapping_add(0x18);
+                i += 1;
+            }
+            let mut rec = section(m, m.r32(0x19_9780), 3);
+            let mut i = 0i32;
+            while i < m.r16(m.r32(0x19_9780).wrapping_add(0x16)) as i16 as i32 {
+                let at = m.r32(rec.wrapping_add(0xC));
+                m.w8(0x19_62A3, (m.r16(rec.wrapping_add(2)) & 0x4000 != 0) as u8);
+                if m.r32(building.wrapping_add(0x14)) == m.r32(at.wrapping_add(0x47 + 0x14)) {
+                    return at;
+                }
+                rec = rec.wrapping_add(0x14);
+                i += 1;
+            }
+        }
+        q = next;
+    }
+    0
+}
+
 /// 309E8: the start of section `kind` of the quest block `q`.
 pub fn section(m: &Machine, q: u32, kind: u32) -> u32 {
     let off = m.r16(q.wrapping_add(0x24).wrapping_add(2 * (kind as i16 as i32 as u32))) as i16 as i32;
