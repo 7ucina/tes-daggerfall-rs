@@ -4,8 +4,13 @@
 //! quarter for a name marked '$', nothing for the werebeast's change,
 //! three quarters under an item's favourable sky - 42380), and the ready
 //! spell (5AE5F): cast at once on the caster, or held for a target
-//! ([195B48] touch, [195B40] at range or area). The screen, the input and
-//! the casting itself are hooks (`BookHooks`).
+//! ([195B48] touch, [195B40] at range or area); runspell.c's key for
+//! casting the last spell again (5B24C with its search 5B206) and the
+//! active spells' icons once a frame (5CB47, which also ends the player's
+//! own effect-23h spells and drops the attributes back to their maximums
+//! when no spell is on them). The screen, the input and the casting
+//! itself are hooks (`BookHooks`, `IconHooks`). 5B6AE (a resistance sum)
+//! has no caller anywhere in the program: dead code, not ported.
 
 use crate::cstring::{memcpy_at, strcpy_at, strlen};
 use crate::disease::{ScheduleHooks, shapechange};

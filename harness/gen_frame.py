@@ -216,7 +216,7 @@ def frame_writes(player, weapon):
     FLEN = r.choice([16, 33, 33, 70, 100, 1, 500])
     w = [(0x46c, 4, (e.u32(0x46c) + r.choice([0, 1, 5, 30, 89, 90, 91, 180, 1000])) & 0xFFFFFFFF),
          (0x195ab0, 4, FLEN)]
-    for a, s, vals in [(0x1940d6, 1, [0, 0x40, 0x40, 0x41]), (0x1940d9, 1, [0, 0, 0x10]),
+    for a, s, vals in [(0x1940d6, 1, [0, 0x40, 0x58, 0x41]), (0x1940d9, 1, [0, 0, 0x10]),
                        (0x1940da, 1, [0, 0, 0x20, 0x40]), (0x1940db, 1, [0, 0, 4, 0x10, 0x20]),
                        (0x1940d8, 1, [0, 0, 0, 0x40]), (0x196274, 1, [0, 0, 0, 0, 2, 4, 8, 0x15, 0x10, 0x10]),
                        (0x19626f, 1, [0, 4, 0x10]), (0x196270, 1, [0, 0, 0, 1]), (0x196272, 1, [0, 0, 0, 1]),
@@ -337,6 +337,9 @@ for n in range(count):
                                             0x190904, 0x190908, 0x19090c, 0x190910)]
     # one shared picture header there, 3 x 5 (the drawings' arguments differ)
     hud += [(HUDZ + 0x104, 2, 3), (HUDZ + 0x106, 2, 5)]
+    # the compass's pointing needle (on with [1940D6] bit 4, 58h above)
+    # aims at the first creature through C808D
+    hud += [(0x195a7c, 4, crs[0])]
     for a, s, v in hud:
         e.write(a, v.to_bytes(s, 'little'))
     w += hud
