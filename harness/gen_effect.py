@@ -436,6 +436,12 @@ def case(n, r, aim=None):
                 s.put('b', BOOK + 0x2F, 1)
                 used.append(ids[0])
             sid = r.choice(used)
+            k = [e.u8(BOOK + 0x59 * i + 0x49) for i in range(BOOK_N)].index(sid)
+            if k > 0 and r.random() < 0.3:
+                # an entry not in use with the same id ahead of it
+                j = r.randrange(k)
+                s.put('b', BOOK + 0x59 * j + 0x2F, 0)
+                s.put('b', BOOK + 0x59 * j + 0x49, sid)
             args = 'o%d %x %x' % (t, sid, stale[0])
             v = e.call(0x5a9f8, eax=sid, edx=objs[t], budget=50_000_000)
         elif op == 'add' and used:
@@ -562,5 +568,5 @@ for n in range(count):
     case(n, r)
 # aimed: the player's weapon casting (5A9F8), on its own stream
 r_aim = random.Random((int(sys.argv[3]) if len(sys.argv) > 3 else 1) * 1000 + 1)
-for n in range(count, count + (int(sys.argv[5]) if len(sys.argv) > 5 else 300)):
+for n in range(count, count + (int(sys.argv[5]) if len(sys.argv) > 5 else 600)):
     case(n, r_aim, 'strike')

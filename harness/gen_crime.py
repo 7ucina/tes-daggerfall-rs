@@ -46,7 +46,7 @@ GLOBALS = [(0x187ca8, 1), (0x190500, 0x20), (0x190c80, 0x180), (0x1940d0, 8), (0
 # the deletion queue, the view word, the people, the camera, the aim area
 MORE = [(0x18dc00, 0x40), (0x1903a0, 0x40), (0x195d00, 0x50), (0x199780, 4), (0x195f68, 0x20),
         (0x1a3f30, 0x30), (0x1a51e8, 0x40), (0x14294c, 2), (WORLD, 0x1000), (PEOPLE, 0x1000), (CAM, 0x20),
-        (AIM, AIM_SIZE)]
+        (AIM, AIM_SIZE), (0x188a90, 0x40)]
 
 e = emu.Emu(sys.argv[1])
 r = random.Random(int(sys.argv[2]) if len(sys.argv) > 2 else 1)
@@ -97,8 +97,13 @@ def screen(addr, regs=(), nstack=0, pop=0, ret=None, cond=None, extra=None):
 
 
 def clock():
-    v = answers['clk'][0]
-    answers['clk'][0] = (v + answers['clk'][1]) & 0xFFFFFFFF
+    """C9F08: from the start, each call on by the next step (the last
+    step repeats)."""
+    c = answers['clk']
+    v = c[0]
+    c[0] = (v + c[1]) & 0xFFFFFFFF
+    if len(c) > 2:
+        del c[1]
     return v
 
 
@@ -150,10 +155,14 @@ KINDS = ['open'] * 5 + ['step'] * 6 + ['persona', 'restore', 'convict', 'offence
 # the aimed block: damage.c's leftovers, the keeper, and the crime.c
 # routines called on their own over aimed state
 AIMS = ['guards', 'yield', 'yield', 'flash', 'black', 'keeper', 'keeper', 'putout', 'putout', 'song', 'serve',
-        'walk', 'walk']
+        'walk', 'walk', 'opensong', 'openesc']
 AIM_CALLS = {'guards': (0x40afd, None), 'yield': (0x40fc1, None), 'flash': (0x2f3fa, None),
              'black': (0x2f369, None), 'keeper': (0x342e3, None), 'putout': (0x9a744, 'edx'),
-             'song': (0x6974e, None), 'serve': (0x217e7, None), 'walk': (0x8e3f7, 'edx')}
+             'song': (0x6974e, None), 'serve': (0x217e7, None), 'walk': (0x8e3f7, 'edx'),
+             'opensong': (0x20c87, None), 'openesc': (0x20c87, None)}
+# where the player block's reads run off the address space (time passing
+# faults)
+BAD_PLAYER = 0x1FFFFF80
 VIEW, BUILDING, NAME, QROOT = AIM, AIM + 0x40, AIM + 0x60, AIM + 0x100
 QUESTS, WHO, GUARDS, OBJS = AIM + 0x200, AIM + 0x2000, AIM + 0x1000, AIM + 0x3000
 
@@ -180,7 +189,7 @@ def aim_setup(kind, n, r, put, seed, rec_at):
             put(o + 0x1b, 2, r.choice([0xC780, 0xC7FF, 0xC77F, 0xC800, 0xC7AB, r.getrandbits(16)]))
             put(o + 0x270, 1, r.choice([1, 1, 0, 2, 0x81]))
     elif kind == 'yield':
-        arg = r.choice([0, 1])
+        arg = r.choice([0, 1, 1, 2, 0xFFFFFFFF])
         put(rec_at + 2, 2, r.choice([-21, -20, -19, -1, 0, 1, 2, -100, 50]))
         put(0x19627e, 1, r.randrange(0, 13))
         put(0x196274, 1, r.choice([0, 0, 0, 0x15]))
@@ -190,9 +199,14 @@ def aim_setup(kind, n, r, put, seed, rec_at):
     elif kind == 'black':
         arg = P
         answers['clk'] = [r.getrandbits(32), r.choice([1, 3, 0xB, 0x15, 0x16, 0x17, 0x40])]
+        if r.random() < 0.2:
+            # a jump past 2^31 first (negative signed), then back to 20h
+            answers['clk'] = [r.getrandbits(32), 0x80000000, 0x80000020]
+        if r.random() < 0.15:
+            put(0x195be0, 4, BAD_PLAYER)
     elif kind == 'keeper':
         put(0x195a00, 4, QROOT)
-        want = r.getrandbits(32)
+        want = r.choice([r.getrandbits(32), r.getrandbits(32), 0])  # 0: what a null person's +5Bh reads
         put(BUILDING + 0x14, 4, want)
         ids = [want, want ^ 1, want, r.getrandbits(32)]
         q_prev = QROOT + 0x3f
@@ -231,6 +245,8 @@ def aim_setup(kind, n, r, put, seed, rec_at):
             put(o + 0x1b, 2, (0xC7 << 7) | r.choice([(arg + 2) & 0x1f, (arg + 2) & 0x1f, (arg + 3) & 0x1f]))
             for off in (7, 0xb, 0xf):
                 put(o + off, 4, r.getrandbits(32))
+        if r.random() < 0.2:
+            put(prev, 4, 0x1FFFFFF0)  # a link off the address space: the walk faults
     elif kind == 'song':
         put(0x1a3f5d, 1, r.choice([0, 1, 1, 1]))
         song = r.choice([b'TOWN1.HMI', b'dung2.hmi', b'A'])
@@ -239,6 +255,38 @@ def aim_setup(kind, n, r, put, seed, rec_at):
         put(0x18dc34, 4, r.choice([0, 0, 0x7123]))
     elif kind == 'serve':
         arg = r.choice([0, 1, 2, 3])
+        answers['img'] = [r.choice([PRIS, PRIS, 0, 0x97979797])]
+        if r.random() < 0.15:
+            put(0x195be0, 4, BAD_PLAYER)
+    elif kind in ('opensong', 'openesc'):
+        put(0x196274, 1, 0)
+        put(0x19626f, 1, 0)
+        put(0x1789fa, 1, r.choice([0, 1]))
+        if kind == 'opensong':
+            arg = r.randrange(1, 13)
+            put(0x1a3f5d, 1, r.choice([1, 1, 0]))
+            text(0x1a3f50, r.choice([b'COURT.HMI', b'X']))
+            text(NAME, r.choice([b'COURT.HMI', b'court.hmi', b'TOWN1.HMI']))
+            put(SND + 4, 4, NAME)
+        else:
+            # crime 4 (3) with a guild-0 membership of rank 13h: the roll
+            # 0..13h never beats it, so the court is escaped (20FE1)
+            arg = 4
+            put(0x305000 + 0x3f, 4, MEMB)
+            put(0x195aa0, 4, 0x305000)
+            put(MEMB, 1, 0xa)
+            put(MEMB + 0x37, 4, 0)
+            put(MEMB + 0x3f, 4, 0)
+            put(MEMB + 0x47, 1, 0x13)
+            put(MEMB + 0x49, 1, 0)
+            put(MEMB + 0x4a, 2, 0)
+            put(WORLD, 1, r.choice([0, 0x12]))
+            prev = WORLD + 0x3f
+            for k in range(r.choice([0, 1, 3])):
+                o = OBJS + 0x60 * k
+                put(prev, 4, o)
+                prev = o + 0x37
+                put(o, 1, r.choice([0x12, 0x12, 2]))
     elif kind == 'walk':
         arg = 0x20c55
         put(WORLD, 1, r.choice([0, 0x12, 2]))
@@ -342,7 +390,8 @@ def case(n, r, aim=None):
             seed = r.getrandbits(32)
     if aim is not None:
         kind, arg, seed = aim_setup(kind, n, r, put, seed, rec_at)
-        anstxt += ' clk:%x:%x' % tuple(answers['clk'])
+        anstxt += ' clk:' + ':'.join('%x' % v for v in answers['clk'])
+        anstxt += ' img:' + ':'.join('%x' % v for v in answers['img'])
     e.w32(emu.RAND_SEED, seed)
     calls.clear()
     tlog.clear()
@@ -365,7 +414,7 @@ def case(n, r, aim=None):
             if reg:
                 regs[reg] = arg
             res = e.call(addr, budget=200_000_000, **regs)
-            if kind not in ('guards', 'putout', 'keeper'):
+            if kind not in ('guards', 'putout', 'keeper', 'opensong', 'openesc'):
                 res = 0
         else:
             res = e.call({'restore': 0x21775, 'convict': 0x21603, 'offence': 0x21597, 'end': 0x21680,

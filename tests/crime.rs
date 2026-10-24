@@ -17,7 +17,7 @@ const AIM: u32 = 0x36_0000;
 const PSIZE: usize = 0x400;
 const PRIS_SIZE: usize = 0xFD00;
 /// Zeroed every case, digested after GLOBALS (harness/gen_crime.py MORE).
-const MORE: [(u32, usize); 12] = [
+const MORE: [(u32, usize); 13] = [
     (0x18_DC00, 0x40),
     (0x19_03A0, 0x40),
     (0x19_5D00, 0x50),
@@ -30,6 +30,7 @@ const MORE: [(u32, usize); 12] = [
     (0x30_5000, 0x1000),
     (0x30_6000, 0x20),
     (AIM, 0x4000),
+    (0x18_8A90, 0x40),
 ];
 const GLOBALS: [(u32, usize); 11] = [
     (0x18_7CA8, 1),
@@ -50,8 +51,9 @@ struct Rec {
     calls: Vec<String>,
     img: VecDeque<u32>,
     tlog: Vec<String>,
-    /// The clock C9F08 answers: the next value and the step.
-    clk: (u32, u32),
+    /// The clock C9F08 answers: the next value, then the steps (the last
+    /// repeats).
+    clk: Vec<u32>,
 }
 
 impl Rec {
@@ -83,8 +85,11 @@ impl ScreenHooks for Rec {
             0x1_1870 => Some(0x5150),
             0xA_277F => Some(0x277F),
             0xC_9F08 => {
-                let v = self.clk.0;
-                self.clk.0 = v.wrapping_add(self.clk.1);
+                let v = self.clk[0];
+                self.clk[0] = v.wrapping_add(self.clk[1]);
+                if self.clk.len() > 2 {
+                    self.clk.remove(1);
+                }
                 Some(v)
             }
             _ => None,
@@ -175,11 +180,13 @@ fn matches_original() {
             }
         }
         common::faction_tree(&mut m, p[5]);
-        let img = if kind == "step" || kind == "serve" { vec![PRIS] } else { vec![IMG, PRIS] };
-        let mut clk = (0, 1);
+        let mut img = if kind == "step" || kind == "serve" { vec![PRIS] } else { vec![IMG, PRIS] };
+        if let Some(c) = p[2].split(' ').find_map(|t| t.strip_prefix("img:")) {
+            img = c.split(':').map(hex).collect();
+        }
+        let mut clk = vec![0, 1];
         if let Some(c) = p[2].split(' ').find_map(|t| t.strip_prefix("clk:")) {
-            let v: Vec<u32> = c.split(':').map(hex).collect();
-            clk = (v[0], v[1]);
+            clk = c.split(':').map(hex).collect();
         }
         let mut h = Rec {
             img: VecDeque::from(img),
@@ -188,7 +195,7 @@ fn matches_original() {
         };
         m.w32(SEED, seed);
         let res = match kind {
-            "open" => open_case(&mut m, &mut h, arg),
+            "open" | "opensong" | "openesc" => open_case(&mut m, &mut h, arg),
             "step" => court_step(&mut m, &mut h).map(|_| 0),
             "persona" => {
                 persona(&mut m, arg);

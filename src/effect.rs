@@ -704,7 +704,8 @@ fn paralyze(m: &mut Machine, h: &mut impl EffectHooks, rec: u32, n: u32, target:
     Some(())
 }
 
-/// CurseHooks for cure_diseases, which takes only the equipment off and on.
+/// CurseHooks for cure_diseases, which takes only the equipment off and on
+/// (whose numbered messages go to DamageHooks::message_id).
 struct Cure<'a, H>(&'a mut H);
 
 impl<H: EffectHooks> crate::time::TimeHooks for Cure<'_, H> {
@@ -717,8 +718,10 @@ impl<H: EffectHooks> CurseHooks for Cure<'_, H> {
     fn redraw(&mut self, _: &mut Machine) {
         unreachable!("the cure redraws nothing")
     }
-    fn message(&mut self, _: &mut Machine, _: u32, _: u32) {
-        unreachable!("the cure says nothing")
+    fn message(&mut self, m: &mut Machine, id: u32, flag: u32) {
+        // the equipment taken off and put back on around a cure of the
+        // player can speak (3F09F)
+        DamageHooks::message_id(self.0, m, id, flag);
     }
     fn load_location(&mut self, _: &mut Machine, _: u32) -> u32 {
         unreachable!("the cure goes nowhere")

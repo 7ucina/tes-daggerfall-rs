@@ -206,8 +206,13 @@ pub fn clear_guards(m: &mut Machine, world: u32) -> Option<()> {
 /// 1903A4h for the text box; at the end both screens are cleared, the
 /// picture freed, the play flags restored, the shake stopped (10FF4) and
 /// the vitals restored (21775). A negative count runs on as the
-/// original's does. None where time passing faults.
+/// original's does. None where time passing or the picture (a freed or
+/// wild buffer) faults.
 pub fn serve(m: &mut Machine, h: &mut impl CrimeHooks, days: u32) -> Option<()> {
+    m.guard(|m| serve_(m, h, days))?
+}
+
+fn serve_(m: &mut Machine, h: &mut impl CrimeHooks, days: u32) -> Option<()> {
     m.w8(0x19_62B0, 1);
     m.w8(0x19_62A4, 1);
     m.w8(0x19_62A5, 0);
