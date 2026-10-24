@@ -1711,3 +1711,43 @@ the harness (the same need as 1EC32's in §8). 845F1's non-person
 branches (ECX 1) are still not reached by real data: 36233 calls it
 with ECX 0 (people only); its flats/lights/markers come from other
 callers (20723..).
+
+## 12. Audit 5 round 1b status: Wiring 4b (partial)
+
+qinit on real areas: QinitHooks' area hooks default to the real 86397,
+1E3D3 and 87F76 (area.rs) and return Option (a fault or the fatal box
+stops the set-up). 87F76's arguments are the person record's +04, +06,
++03 as mode, kind and retry (the hook had them named region and
+location). gen_qinit / tests/qinit now run on regionworld's session
+(region 17, Daggerfall) with MONSTER.BSA and the class files added; the
+scripted two-location maps, the synthetic map table and the area stubs
+are gone (87E68 keeps only its 300-draw counter). The region byte must
+be the session's: 1E3D3 names MAPPITEM by it, and a random one read
+another region's tables with region 17's count - garbage offsets that
+overran the stack. Hangs (places fitting no location): 57 -> 26 (the
+real quests' 7 gone); compared results 577 -> 604. Aim block 1 (80
+one-person quests: a town of kind -1, and a dungeon of a kind region 17
+has two of with retry 2 and the world's +1Bh on one of them) and aim
+block 2 (12 one-place quests after 1DD39 changed the region to 31 or 61,
+maps with locations but none of a type under 3) follow the random cases.
+Mutations: 51, all caught but 31B8A's `tries >= 32h` (49 collisions
+then a draw with no fit; reachable in principle, no case does).
+
+talk.c 17DE3 ported (talk::place_known; TalkHooks::place_known defaults
+to it). Its area is a stack local in the original; the port keeps it at
+talk::PLACE_AREA (disk::SCRATCH + 6800h). Checked by an aim block in
+gen_area (140 lines over regions 17, 23, 44, 5); tests/talk keeps a
+scripted answer (its booted session has no map). 9 of 13 mutants
+caught, 4 unobservable (reasons in the commit and the module).
+
+Left:
+- qcom's Loader still passes 87F76/1E3D3/86397 on by address (gen_qcom
+  stubs them): qcom's quest loads (action 08) don't reach real areas.
+- 876AD (enter::relocate) for real in crime, disease, save, qcom, qmisc
+  and guildsvc: each generator needs a RegionWorld session plus
+  gen_enter's stub set for 876AD's callees (C2FF5, 69D36, C2D81, 9A6D0,
+  1FF3F, 14B45B, 4A6B5, C3FCB, C3A60, the arrival stubs), and each hook
+  trait an EnterHooks adapter forwarding `call`. qmisc's 319B6 is the
+  smallest start (1DD39, 876AD, 86794 in a row; an aim block on a
+  RegionWorld would do).
+- A region-backed newgame block (section 9).
