@@ -440,7 +440,7 @@ def curse_case(n, r, aim):
         pass
     elif op in ('curew', 'werecure') and were and 'c' not in kids:
         kids.append('c')
-    if op in ('curev', 'vampcure') and state == 8:
+    if op in ('curev', 'vampcure') and state == 8 and not aim:
         if 'c' not in kids:
             kids.append('c')
         if 'd64' not in kids and ('b' in kids or not any(c[0] == 'd' for c in kids)):
