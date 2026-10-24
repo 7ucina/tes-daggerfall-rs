@@ -433,6 +433,11 @@ pub fn random_item(m: &mut Machine, h: &mut impl ItemHooks, group: u32, item: u3
             let mut count = 0u32;
             while listed(m, group, count) as u16 as i16 != -1 {
                 count += 1;
+                // inside a guard a list past memory reads as zeros: the
+                // original has faulted there
+                if m.faulted() {
+                    return None;
+                }
             }
             let n = range(m, 0, count as i32 - 1)? as u32;
             let t = listed(m, group, n);
