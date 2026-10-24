@@ -20,6 +20,9 @@ const NAMEBUF: u32 = 0x61_0000;
 struct Rec {
     calls: Vec<String>,
     rets: Vec<u32>,
+    /// 25BDD's calls so far (its answer is the base plus 7 per call and 1
+    /// per 100h calls).
+    lights: u32,
 }
 
 impl ArchiveHooks for Rec {
@@ -68,7 +71,11 @@ impl EnterHooks for Rec {
             0x9_A6D0 => ("FL", Some(self.rets[1])),
             0x4_083A => ("FS", Some(self.rets[2])),
             0xC_7FD9 => ("DI", Some(self.rets[3])),
-            0x2_5BDD => ("LT", Some(self.rets[4])),
+            0x2_5BDD => {
+                let v = self.rets[4].wrapping_add(7 * self.lights + (self.lights >> 8)) & 0xFF;
+                self.lights += 1;
+                ("LT", Some(v))
+            }
             0xC_2D81 => ("C", Some(self.rets[5])),
             a => panic!("unexpected call {a:x}"),
         };
@@ -224,7 +231,7 @@ fn matches_original() {
         build(&mut s.m, p[1]);
         let w: Vec<&str> = p[2].split(' ').filter(|x| !x.is_empty()).collect();
         let arg = hex(w[1]);
-        let mut h = Rec { calls: Vec::new(), rets: w[2..].iter().map(|x| hex(x)).collect() };
+        let mut h = Rec { calls: Vec::new(), rets: w[2..].iter().map(|x| hex(x)).collect(), lights: 0 };
         let got = s
             .m
             .guard(|m| match w[0] {
@@ -250,12 +257,13 @@ fn matches_original() {
         assert_eq!(res, p[4], "{line:.300}");
         let m = &s.m;
         let d = format!(
-            "{:08x} {:08x} {:x} {:08x} {:08x}",
+            "{:08x} {:08x} {:x} {:08x} {:08x} {:x}",
             fnv(&m.mem[0x17_0000..0x1B_4000]),
             fnv(&m.mem[0x100_0000..m.dpmi_top as usize]),
             m.dpmi_top,
             fnv(&m.mem[SCRATCH as usize..SCRATCH as usize + 0x4_0000]),
-            fnv(&m.mem[0..0x100])
+            fnv(&m.mem[0..0x100]),
+            m.r8(0x13_6911)
         );
         assert_eq!(d, p[5], "{line:.300}");
         n += 1;
