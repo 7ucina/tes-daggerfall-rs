@@ -207,6 +207,37 @@ for k in range(count):
         alive = run('load %x %x %x %x %x' % (a, mode, kind & 0xFFFFFFFF, retry, w), 0x87f76,
                     budget=20_000_000, eax=a, edx=mode, ebx=kind, ecx=retry)
 
+# aim block 1 (its own stream, so every line above is unchanged): talk.c's
+# 17DE3, whether a town offering topic place P is known - 87D71 into its
+# stack-local area (kind [179CC8 + 2P], sub [179C8E + 2P]); found, the
+# town's name into 19572C (strcpy, 20h noted) and the area let go (86397).
+# Lines: known P SEED | calls | result, the name's digest, digests
+# (19572C filled from SEED first)
+r1 = random.Random((int(sys.argv[3]) if len(sys.argv) > 3 else 1) * 1000 + 1)
+for reg in (17, 23, 44, 5):
+    if not alive:
+        break
+    e.w32(PLAYER + 7, r1.getrandbits(25))
+    e.w32(PLAYER + 0xF, r1.getrandbits(24))
+    answer[0] = 0
+    e.write(WORK, bytes(0x2000))
+    e.w8(0x196268, reg)
+    alive = run('region %x %x %x %x' % (reg, e.u32(PLAYER + 7), e.u32(PLAYER + 0xF), 0), 0x1dd39, eax=reg)
+    for place in list(range(0x1D)) + [r1.randrange(0x1D) for _ in range(6)]:
+        if not alive:
+            break
+        seed = r1.getrandbits(32)
+        e.write(0x19572c, bytes(fill(seed, 0x20)))
+        calls.clear()
+        try:
+            res = e.call(0x17de3, eax=place)
+        except emu.GameExit:
+            print('known %x %x | %s | exit' % (place, seed, ' ; '.join(calls) or '-'))
+            alive = False
+            break
+        print('known %x %x | %s | %x %08x %s' % (place, seed, ' ; '.join(calls) or '-', res,
+                                             fnv(e.read(0x19572c, 0x20)), digests()))
+
 # last: a dungeon id not in the list, with an error already being
 # reported (the box returns: the entry past the list is read), then not
 if alive and e.u32(0x196a84):

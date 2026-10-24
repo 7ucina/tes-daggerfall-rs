@@ -74,8 +74,16 @@ pub trait TalkHooks: TextHooks + TimeHooks {
     fn notice(&mut self, m: &mut Machine, text: u32);
     /// 59973: a person object's creature block.
     fn person_block(&mut self, m: &mut Machine, obj: u32) -> u32;
-    /// 17DE3: is the topic's place `place` known (nonzero)?
-    fn place_known(&mut self, m: &mut Machine, place: u32) -> u32;
+    /// 17DE3: is the topic's place `place` known (nonzero)? By default the
+    /// real routine (`place_known`, its error box through TextHooks'
+    /// `error`; a fault or the box gives 0 here, the machine's latch and
+    /// exit code set); tests without the map override it.
+    fn place_known(&mut self, m: &mut Machine, place: u32) -> u32
+    where
+        Self: Sized,
+    {
+        place_known(m, &mut ErrorBox(self), place, PLACE_AREA).unwrap_or(0)
+    }
     /// 287BD: mark `obj`'s place `record` on the map.
     fn reveal(&mut self, m: &mut Machine, obj: u32, record: u32);
     /// 4A748: running quest `quest`'s message `msg` (its QRC, 3E7D7)
@@ -101,6 +109,41 @@ pub trait TalkHooks: TextHooks + TimeHooks {
     fn drain(&mut self, m: &mut Machine);
     /// 7D068: whether key `code` was pressed.
     fn pressed(&mut self, m: &mut Machine, code: u32) -> u32;
+}
+
+/// TextHooks' error box as the area code's (both are 50069).
+struct ErrorBox<'a, H: TextHooks>(&'a mut H);
+
+impl<H: TextHooks> crate::archive::ArchiveHooks for ErrorBox<'_, H> {
+    fn error(&mut self, m: &mut Machine, msg: u32) {
+        self.0.error(m, msg);
+    }
+}
+
+/// Where 17DE3's area lives: its stack local [ebp-30h] in the original,
+/// here a fixed place among the stack locals (disk::SCRATCH; not part of
+/// any compared state).
+pub const PLACE_AREA: u32 = crate::disk::SCRATCH + 0x6800;
+/// Topic places: 87D71's kind and sub per place (signed words).
+const PLACE_KINDS: u32 = 0x17_9CC8;
+const PLACE_SUBS: u32 = 0x17_9C8E;
+/// The name of the town a "where is" answer names.
+const PLACE_NAME: u32 = 0x19_572C;
+
+/// 17DE3: is topic place `place` known in the region: a town offering
+/// its kind and sub (87D71) read into `area`; found (+0Ch an object),
+/// its name is copied to 19572C (checked strcpy, 20h noted, talk.c
+/// 64Ah) and the area let go (86397). 1 when found, else 0.
+pub fn place_known(m: &mut Machine, h: &mut impl crate::archive::ArchiveHooks, place: u32, area: u32) -> Option<u32> {
+    let kind = m.r16(PLACE_KINDS.wrapping_add(place.wrapping_mul(2))) as i16 as i32 as u32;
+    let sub = m.r16(PLACE_SUBS.wrapping_add(place.wrapping_mul(2))) as i16 as i32;
+    crate::area::town_offering(m, h, area, kind, sub)?;
+    if m.r32(area + 0xC) == 0 {
+        return Some(0);
+    }
+    crate::cstring::strcpy_at(m, PLACE_NAME, m.r32(area + 0x10), 0x20, TALK_C, 0x64A);
+    crate::area::free(m, area);
+    Some(1)
 }
 
 /// 713B3: the player's knightly rank when the order (membership 80h)

@@ -168,6 +168,24 @@ fn matches_original() {
                 m.w16(WORLD_OBJ + 0x1B, a(5) as u16);
                 load(&mut m, &mut h, a(1), a(2), a(3) as i32, a(4))
             }
+            "known" => {
+                // talk.c's 17DE3: the answer, then the name copied to 19572C
+                let b = common::fill(a(2) as u64, 0x20);
+                m.mem[0x19_572C..0x19_574C].copy_from_slice(&b);
+                let got = daggerfall::talk::place_known(&mut m, &mut h, a(1), daggerfall::talk::PLACE_AREA);
+                let calls = if h.calls.is_empty() { "-".to_string() } else { h.calls.join(" ; ") };
+                assert_eq!(calls, p[1], "calls: {line:.200}");
+                if p[2] == "exit" {
+                    assert_eq!((got, m.exit_code), (None, Some(10)), "{line:.200}");
+                    lines += 1;
+                    break;
+                }
+                let name = common::fnv(&m.mem[0x19_572C..0x19_574C]);
+                let res = got.unwrap_or_else(|| panic!("None: {line:.200}"));
+                assert_eq!(format!("{res:x} {name:08x} {}", digests(&m)), p[2], "{line:.200}");
+                lines += 1;
+                continue;
+            }
             o => panic!("{o}"),
         };
         let calls = if h.calls.is_empty() { "-".to_string() } else { h.calls.join(" ; ") };
