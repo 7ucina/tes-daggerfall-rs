@@ -235,7 +235,7 @@ pub fn standing(m: &mut Machine, h: &mut impl ServiceHooks, guild: u32, join: u3
         {
             return Some(());
         }
-        match m.guard(|m| join_check(m, g))?? {
+        match m.guard(|m| join_check(m, g))? {
             2 => message_at(m, h, texts),
             1 => message_at(m, h, texts + 2),
             _ => {
@@ -261,7 +261,7 @@ pub fn standing(m: &mut Machine, h: &mut impl ServiceHooks, guild: u32, join: u3
             }
         }
     } else if mb != 0 && m.r32(CLOCK).wrapping_sub(m.r32(mb + 5)) > 0x9D80 {
-        let mut step = m.guard(|m| rank_for(m, g))?? - m.r8(mb) as i32;
+        let mut step = m.guard(|m| rank_for(m, g))? - m.r8(mb) as i32;
         let fallen = (m.r16(m.r32(FACTION).wrapping_add(0x1D)) as i16) < 0;
         if fallen {
             step = -(m.r8(mb) as i32 + 1);

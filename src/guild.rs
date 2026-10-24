@@ -121,9 +121,12 @@ pub fn service_odds(m: &mut Machine, kind: u32) -> u32 {
 
 /// 700EE: the best of the player's skills in the FFh-terminated list at
 /// `list`, skipping skill `except`: (value, skill). The first entry is
-/// looked at even when it is FFh. None when no skill beats -1: the
-/// original then hands back a stale stack word for the skill.
-pub fn best_skill(m: &Machine, list: u32, except: u32) -> Option<(i32, u32)> {
+/// looked at even when it is FFh. When no skill beats -1 the value is -1
+/// and the skill (None here) a stale stack word [ebp-18h] - which no
+/// caller can see: the only callers (6FF7E, 7000C) pass it on as the
+/// skill a second call skips, and with no skill above -1 that call finds
+/// none either, whatever it skips.
+pub fn best_skill(m: &Machine, list: u32, except: u32) -> (i32, Option<u32>) {
     let player = m.r32(PLAYER);
     let mut best = -1;
     let mut skill = None;
@@ -142,7 +145,13 @@ pub fn best_skill(m: &Machine, list: u32, except: u32) -> Option<(i32, u32)> {
             break;
         }
     }
-    skill.map(|s| (best, s))
+    (best, skill)
+}
+
+/// The skill a second 700EE call skips: the first call's (stale when it
+/// found none - see best_skill - and then any value gives the same).
+fn skipping(skill: Option<u32>) -> u32 {
+    skill.unwrap_or(0xFFFF_FFFF)
 }
 
 fn reputation(m: &Machine) -> i32 {
@@ -151,17 +160,17 @@ fn reputation(m: &Machine) -> i32 {
 
 /// 6FF7E: may the player join `guild`? 0 yes, 1 reputation below 0, 2
 /// best guild skill under 22 or second best under 4.
-pub fn join_check(m: &mut Machine, guild: u32) -> Option<u32> {
+pub fn join_check(m: &mut Machine, guild: u32) -> u32 {
     if reputation(m) < 0 {
-        return Some(1);
+        return 1;
     }
     let list = m.r32(GUILD_SKILLS.wrapping_add(guild.wrapping_mul(4)));
-    let (first, skill) = best_skill(m, list, 0xFFFF_FFFF)?;
+    let (first, skill) = best_skill(m, list, 0xFFFF_FFFF);
     if first < 0x16 {
-        return Some(2);
+        return 2;
     }
-    let (second, _) = best_skill(m, list, skill)?;
-    Some(if second < 4 { 2 } else { 0 })
+    let (second, _) = best_skill(m, list, skipping(skill));
+    if second < 4 { 2 } else { 0 }
 }
 
 /// Index of the first threshold not below `v`.
@@ -176,15 +185,14 @@ fn threshold(m: &Machine, table: u32, v: i32) -> i32 {
 /// 7000C: the rank the player stands to hold in `guild`: the least of
 /// reputation / 10 and the steps reached by the best and second-best
 /// guild skills, at most 9 (negative reputation gives a negative rank).
-pub fn rank_for(m: &mut Machine, guild: u32) -> Option<i32> {
-    let mut rank = reputation(m) / 10;
+pub fn rank_for(m: &mut Machine, guild: u32) -> i32 {
+    let rank = reputation(m) / 10;
     let list = m.r32(GUILD_SKILLS.wrapping_add(guild.wrapping_mul(4)));
-    let (first, skill) = best_skill(m, list, 0xFFFF_FFFF)?;
-    let (second, _) = best_skill(m, list, skill)?;
+    let (first, skill) = best_skill(m, list, 0xFFFF_FFFF);
+    let (second, _) = best_skill(m, list, skipping(skill));
     let i = threshold(m, BEST_THRESHOLDS, first);
     let j = threshold(m, SECOND_THRESHOLDS, second);
-    rank = rank.min(i).min(j).min(9);
-    Some(rank)
+    rank.min(i).min(j).min(9)
 }
 
 /// 70370: count `n` towards an invitation. Kind 5 counts at player +222h

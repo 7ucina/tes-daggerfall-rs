@@ -99,8 +99,8 @@ fn plain_case(m: &mut Machine, line: &str) {
         "f" => membership_of_faction(m, arg),
         "b" => membership_bits(m, arg),
         "s" => service_odds(m, arg),
-        "j" => join_check(m, arg).expect("skills set to qualify"),
-        "r" => rank_for(m, arg).expect("skills set to qualify") as u32,
+        "j" => join_check(m, arg),
+        "r" => rank_for(m, arg) as u32,
         "c" => {
             count_toward(m, &mut hk, arg >> 8, arg & 0xFF);
             0
@@ -153,5 +153,5 @@ fn matches_original() {
         }
         cases += 1;
     }
-    assert_eq!(cases, 6200);
+    assert_eq!(cases, 6500);
 }
