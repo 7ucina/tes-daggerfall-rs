@@ -280,6 +280,10 @@ for n in range(count):
         o.w(BLD + 0x1B, 2, i)
         arch = (0x38, 0x47, 0x48, 0x4A, 0x51, 0x5F, 0x14B, 0x4A + 100, 0x4B)[k % 9]
         o.w(DOOR + 2, 2, arch << 7 | pick(3, 3, 0, 1, 4, 5))
+        if arch == 0x5F:
+            # leaving the dungeon (86D37) from an area the world is in: its
+            # index +1Bh by the case number (no draw), FFFFh none
+            o.w(e.u32(0x195ac4) + 0x1B, 2, (0, 1, 2, 0xFFFF)[n % 4])
         o.w(pl + 0x40, 2, pick(0, 0, 0x200))
         o.w(CAM + 0x80, 1, pick(1, 1, 0))
         o.w(0x120290, 4, pick(0, 0x80))
@@ -313,6 +317,10 @@ for n in range(count):
         o.w(0x195b40, 4, 0)
         o.w(0x120290, 4, 0x81)
         o.w(DOOR, 1, (2, 6, 8, 0x12, 0x20, 0x21, 0x22, 0x23, 0x2B, 0x2C, 0x35, 0x38, 0x37)[k % 13])
+    if op in ('shop', 'house') and n % 5 == 0:
+        # a bad weapon pointer: the shelf's window (922F6) faults in 98F7A
+        # (by the case number, no draw)
+        o.w(pl + 0x1BB, 4, 0xF1000000)
     state['yes'] = pick(1, 0, 2)
     queues.clear()
     for a in ANSWERED:

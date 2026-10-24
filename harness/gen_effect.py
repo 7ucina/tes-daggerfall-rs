@@ -358,6 +358,10 @@ for n in range(count):
                 s.put('b', (sp, 0x47 + 0x56 + k), r.choice([20, 40, 60]))
             s.put('b', (sp, 0x47 + 2 * k), ty)
             s.put('b', (sp, 0x48 + 2 * k), sub)
+            if ty == 0x28:
+                # the item window type 28h opens refuses above 8 (its box
+                # 3EC2A): the player's +43h by the case number, no draw
+                s.put('b', (P, 0x47 + 0x43), (0, 9, 4, 0x20)[n % 4])
             t = r.choice([P, M, X])
             tb = objs[t] + 0x47
             # magnitudes that meet the target's values exactly (drain to 0

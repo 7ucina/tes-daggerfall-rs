@@ -133,6 +133,9 @@ def main():
         w['book'] = 1
         w['st'][1] = ra.choice([0x80, 0x80, 0x82, 0x81, 0xa0])
         w['st'][4] = ra.choice([0, 0, 0, 0, 1, 0xffffffff])
+        # [195D38] the window's shop kind: 0 makes how 2 differ from how 1
+        # (no ground pile)
+        w['st'][10] = ra.choice([0, 0, w['st'][10]])
         args = [ra.choice([0, 0, 3, 8, 8, 9]), ra.choice([0, 0, 1]), ra.choice([0, 0, 1])]
         case(n, 'close2', seed, w, args)
 
