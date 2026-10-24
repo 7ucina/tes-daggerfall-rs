@@ -23,6 +23,9 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
+from unicorn import UC_HOOK_CODE  # noqa: E402
+from unicorn.x86_const import UC_X86_REG_EBP  # noqa: E402
+
 import dmgstubs  # noqa: E402
 import dos  # noqa: E402
 import emu  # noqa: E402
@@ -91,6 +94,8 @@ def stubs(e, calls):
     e.record(0x69938, 'qY', calls, regs=('eax', 'edx', 'ebx'), unless=outside(0x95f82, 1973))
     e.record(0x96f95, 'B', calls, regs=('eax',))
     e.stub(0xc7fd9, lambda m: distance(m, calls))
+    # the object pool's bad-pointer box (a stale object handed to 8DA91)
+    e.fatal_box('E', calls)
 
 
 def sp_edge(r):
@@ -294,10 +299,34 @@ def session():
     return s, d
 
 
-e, d = session()
+# the cures' locals they fill only when the walk finds the object, read
+# at entry (after the frame is made): 67309's record [ebp-1Ch], saved
+# class [ebp-28h], disease [ebp-2Ch]; 6691F's record [ebp-18h], saved
+# class [ebp-24h], disease [ebp-28h] - (record, saved class, disease)
+STALE = []
+CURE_SLOTS = {0x67317: (0x1c, 0x28, 0x2c), 0x6692d: (0x18, 0x24, 0x28)}
+
+
+def _cure_stale(uc, addr, size, ud):
+    ebp = uc.reg_read(UC_X86_REG_EBP)
+    STALE.append(tuple(int.from_bytes(uc.mem_read(ebp - k, 4), 'little') for k in CURE_SLOTS[addr]))
+
+
+def session_hooked():
+    s, dd = session()
+    for a in CURE_SLOTS:
+        s.uc.hook_add(UC_HOOK_CODE, _cure_stale, begin=a, end=a)
+    s.uc.ctl_flush_tb()  # the boot translated blocks before the hooks
+    return s, dd
+
+
+e, d = session_hooked()
 calls = []
 stubs(e, calls)
-for n in range(800 * COUNT):
+
+
+def curse_case(n, r, aim):
+    global e, d
     world = e.u32(0x195ac4)
     po = e.call(0x8dce3, eax=world, edx=0, ebx=0x300)
     blk = po + 0x47
@@ -355,18 +384,33 @@ for n in range(800 * COUNT):
     # name objects deleted since)
     e.write(0x1aa460, bytes(0xd8))
     kids = []
-    for _ in range(r.randrange(0, 6)):
-        c = r.choice('ddcbsaz')
-        if c == 'd':
-            kids.append('d%x' % r.choice([0x64, 0x65, 0x66, 0x80, 0x64]))
-        elif c == 's':
-            kids.append('s%x.%d.%d' % (r.choice([0x5c, 0x5c, 0x10]), r.randrange(0, 20), r.choice([0, 1])))
-        else:
+    if aim:
+        # the cures on trees the game wouldn't build: a werebeast's disease
+        # without its saved class, a vampire without its saved class, its
+        # vampirism or any disease record (the locals stay stale)
+        op = r.choice(['curew', 'curew', 'werecure', 'curev', 'curev', 'vampcure'])
+        if op == 'curew':
+            kids.append('d%x' % r.choice([0x65, 0x66]))
+        for c in r.sample(['c', 'd64', 'd80', 'd65', 'b', 'z', 'a'], r.randrange(0, 4)):
             kids.append(c)
-    if state == 8 and r.random() < 0.8:  # a vampire as the game makes one
-        kids += ['c', 'd64', 'b'] + ['s10.%d.1' % r.randrange(20)]
-    op = r.choice(['were', 'were', 'curew', 'curev', 'curev', 'hold', 'werecure',
-                   'vamp', 'vamp', 'vamp', 'vampcure', 'skoff', 'skon', 'cured', 'curedo'])
+        if 'b' in kids and r.random() < 0.7:
+            kids.append('s%x.%d.%d' % (r.choice([0x5c, 0x10]), r.randrange(0, 20), r.choice([0, 1])))
+        if op in ('curev', 'vampcure'):
+            state = 8
+            e.w8(blk + 0x43, state)
+    else:
+        for _ in range(r.randrange(0, 6)):
+            c = r.choice('ddcbsaz')
+            if c == 'd':
+                kids.append('d%x' % r.choice([0x64, 0x65, 0x66, 0x80, 0x64]))
+            elif c == 's':
+                kids.append('s%x.%d.%d' % (r.choice([0x5c, 0x5c, 0x10]), r.randrange(0, 20), r.choice([0, 1])))
+            else:
+                kids.append(c)
+        if state == 8 and r.random() < 0.8:  # a vampire as the game makes one
+            kids += ['c', 'd64', 'b'] + ['s10.%d.1' % r.randrange(20)]
+        op = r.choice(['were', 'were', 'curew', 'curev', 'curev', 'hold', 'werecure',
+                       'vamp', 'vamp', 'vamp', 'vampcure', 'skoff', 'skon', 'cured', 'curedo'])
     if op in ('skoff', 'skon', 'cured'):
         # equipped items, where the player's equipment comes off and back on
         # (from their own stream, so the other cases stay as they were); no
@@ -377,7 +421,7 @@ for n in range(800 * COUNT):
                               (0x19, q.randrange(8)), (6, q.randrange(0x20))])
             t = q.choice([0xffff, 0xffff, 3, 5, 9, 10, 0x1a, q.randrange(2, 0x20)])
             kids.append('e%x.%x.%x.%x.%x' % (q.randrange(0x1b), g, k2, t, q.choice([0, 1, 5, q.randrange(0x40)])))
-    if op in ('vamp', 'vampcure', 'hold') and r.random() < 0.6:
+    if op in ('vamp', 'vampcure', 'hold') and not aim and r.random() < 0.6:
         state = r.choice([0, 3, 7])  # mostly a player who can turn
         e.w8(blk + 0x43, state)
     if op == 'hold' and r.random() < 0.5:
@@ -388,10 +432,13 @@ for n in range(800 * COUNT):
         e.w32(blk + 0x1f3, due)
         e.w32(0x195bf4, clock)
     # the cures read the saved class and disease records into locals they
-    # never clear: without them the original uses stale stack (not
-    # reproducible), so the cases keep to trees the game builds
+    # never clear, and without them use those stale stack words (captured
+    # at entry): this block keeps to trees the game builds, the aimed
+    # block doesn't
     were = any(c in ('d65', 'd66') for c in kids)
-    if op in ('curew', 'werecure') and were and 'c' not in kids:
+    if aim:
+        pass
+    elif op in ('curew', 'werecure') and were and 'c' not in kids:
         kids.append('c')
     if op in ('curev', 'vampcure') and state == 8:
         if 'c' not in kids:
@@ -446,6 +493,7 @@ for n in range(800 * COUNT):
     e.w32(emu.RAND_SEED, seed)
     calls.clear()
     tlog.clear()
+    STALE.clear()
     head = 'curse %d %x %s %x | %x %x %x %x %x %x %x %x %x %x %x %x | %s | %s | %s' % (
         n, seed, op, arg, level, state, due, pending, clock, k, world,
         locs, region, ANS['word'], ANS['flag'], ANS['clan'],
@@ -472,10 +520,17 @@ for n in range(800 * COUNT):
         if op == 'curedo':
             e.call(0x8af3e, eax=po, edx=OTHER)
     except (emu.Fault, emu.Hang):
-        print(head + ' | fault')
-        e, d = session()
+        print(head + ' | fault' + stale_field(aim))
+        e, d = session_hooked()
         stubs(e, calls)
-        continue
+        return
+    except emu.GameExit:
+        # a stale saved class or disease handed to 8DA91: its bad-pointer
+        # box ends the game
+        print(head + ' | exit | %s' % (' ; '.join(calls) or '-') + stale_field(aim))
+        e, d = session_hooked()
+        stubs(e, calls)
+        return
     shape = ' '.join(subtree(e, po)) or '-'
     # the block, 94E25's record and the equipped items (their conditions)
     block = fnv(e.read(blk, 0x300) + e.read(0x1aa460, 0xd8) + b''.join(e.read(o, 0xb2) for o in worn))
@@ -484,4 +539,22 @@ for n in range(800 * COUNT):
     print(head + ' | %s | %s | %08x %08x %08x %08x %x %x %08x %x %x' % (
         ' ; '.join(calls) or '-', shape, block, fnv(e.read(CLS, 0x60)), fnv(e.read(*MC)),
         fnv(e.read(0x1000000, top - 0x1000000)), top, e.u8(0x1940d8), fnv(e.read(OTHER, 0x60)),
-        e.u8(0x196294), e.u32(emu.RAND_SEED)) + ' | ' + timestubs.time_digest(tlog))
+        e.u8(0x196294), e.u32(emu.RAND_SEED)) + ' | ' + timestubs.time_digest(tlog) + stale_field(aim))
+
+
+def stale_field(aim):
+    """The aimed lines' last field: each cure call's stale (record, saved
+    class, disease) words, in call order."""
+    if not aim:
+        return ''
+    return ' | stale ' + (' '.join('.'.join('%x' % v for v in t) for t in STALE) or '-')
+
+
+for n in range(800 * COUNT):
+    curse_case(n, r, False)
+
+# aimed block (own stream, seed * 1000 + 1): the cures on trees without
+# their saved class or disease objects (the stale locals)
+r = random.Random((int(sys.argv[3]) if len(sys.argv) > 3 else 1) * 1000 + 1)
+for n in range(800 * COUNT, 800 * COUNT + 200 * COUNT):
+    curse_case(n, r, True)
