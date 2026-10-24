@@ -54,7 +54,7 @@ for addr, tag, regs, ret in [
         # the item-taken event 4BBD8 runs; its quest messages are logged
         (0x3edf4, 'E3edf4', ('eax', 'edx', 'ebx'), None),
         (0x7de23, 'E7de23', ('eax',), None),
-        (0x922f6, 'W', ('eax', 'edx', 'ebx'), None), (0x59973, 'D', ('eax',), ans('npc')),
+        (0x59973, 'D', ('eax',), ans('npc')),
         (0x8b48b, 'P', ('eax',), ans('name')),
         (0x5abe6, 'K', ('eax', 'edx', 'ebx'), None),
         # stealing 1374D and the door or switch 7425E run for real (attack.rs);
@@ -84,9 +84,10 @@ def plain(addr, n):
     return fn
 
 
-# talking (751DB, 756C6) and entering (74C81, 74ECA) run for real
-# (building.rs); what they reach beyond the stubs above
-for addr, n in [(0x7d24f, 1), (0x5f75b, 2), (0x60430, 2), (0x6077f, 2), (0x5ee0c, 3), (0x12b136, 0),
+# talking (751DB, 756C6), entering (74C81, 74ECA) and the item window
+# (922F6, invwin.rs) run for real; what they reach beyond the stubs above
+# (92349 the window's drawing)
+for addr, n in [(0x7d24f, 1), (0x5f75b, 2), (0x60430, 2), (0x6077f, 2), (0x5ee0c, 3), (0x12b136, 0), (0x92349, 0),
                 (0x6cb53, 2), (0x4bdb7, 1), (0x31843, 3), (0x2c406, 1), (0x4cb5d, 1), (0x15674, 1),
                 (0x6dc35, 1), (0x1ee84, 1)]:
     e.stub(addr, plain(addr, n))
@@ -147,6 +148,9 @@ for n in range(count):
     o.w(PL + 0xEB, 2, r.choice([5, 30, 60, 95, 100, r.randrange(0x10000)]))
     o.w(PL + 0xF7, 2, r.choice([0, 20, 50, 100, r.randrange(0x10000)]))
     o.w(PL + 0x74, 4, r.choice([0x1234, r.getrandbits(32)]))
+    # the item window (922F6) refuses above 8 and then deletes the pile's
+    # contents: mostly let it open (by the case number - no draw from r)
+    o.w(PL + 0x43, 1, (0, 0, 3, 8, 0, 9)[n % 6])
     nm = r.choice([0, 0, 1, 2])
     o.w(PO + 0x3F, 4, PM if nm else 0)
     o.w(PO + 0x43, 4, 0)
@@ -270,7 +274,9 @@ for n in range(count):
         else:
             res = e.call(ENTRY[op], eax=a1, edx=OBJ)
         res = '%x' % res
-    except (emu.Fault, emu.Hang):
+    except (emu.Fault, emu.Hang) as x:
+        if os.environ.get('WHY'):
+            sys.stderr.write('%d %s %s\n' % (n, op, x))
         res = 'fault'
     ds = ' '.join('%08x' % fnv(e.read(a, s)) for a, s in BUFS) + ' %s %x' % (
         pw.digests(), e.u32(emu.RAND_SEED))

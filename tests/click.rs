@@ -53,7 +53,6 @@ impl daggerfall::building::BuildingHooks for Rec {
             0x7_CBA1 => self.message(m, args[0]),
             0x3_EC2A => self.notice(m, args[0], args[1]),
             0x6_9938 => self.sound(m, args[0], args[1], args[2]),
-            0x9_22F6 => self.open_window(m, args[0], args[1], args[2]),
             0x6_4589 => self.lock_sound(m, args[0], args[1]),
             0x5_9973 => return self.npc_id(m, args[0]),
             0x3_F09F => return self.quest_call(m, addr, args),
@@ -97,9 +96,6 @@ impl ClickHooks for Rec {
             m.w8(0x19_6271, self.yes as u8);
         }
         0
-    }
-    fn open_window(&mut self, _: &mut Machine, o: u32, a: u32, k: u32) {
-        self.log("W", &[o, a, k]);
     }
     fn npc_id(&mut self, _: &mut Machine, n: u32) -> u32 {
         let v = self.npc;
@@ -218,12 +214,20 @@ fn matches_original() {
         let res: Option<u32> = match op {
             "lock" => Some(pick_lock(m, &mut r, OBJ)),
             "pickup" => {
-                pick_up(m, &mut r, OBJ).unwrap();
+                if pick_up(m, &mut r, OBJ).is_none() {
+                    assert_eq!(p[3], "fault", "{line:.200}");
+                    cases += 1;
+                    continue;
+                }
                 None
             }
             "treasure" => Some(treasure_count(m, OBJ)),
             "item" => {
-                click_item(m, &mut r, OBJ).unwrap();
+                if click_item(m, &mut r, OBJ).is_none() {
+                    assert_eq!(p[3], "fault", "{line:.200}");
+                    cases += 1;
+                    continue;
+                }
                 None
             }
             "npc" => {
@@ -251,11 +255,19 @@ fn matches_original() {
                 None
             }
             "door" => {
-                click_door(m, &mut r, a1, OBJ, stale);
+                if click_door(m, &mut r, a1, OBJ, stale).is_none() {
+                    assert_eq!(p[3], "fault", "{line:.200}");
+                    cases += 1;
+                    continue;
+                }
                 None
             }
             "corpse" => {
-                click_corpse(m, &mut r, OBJ).unwrap();
+                if click_corpse(m, &mut r, OBJ).is_none() {
+                    assert_eq!(p[3], "fault", "{line:.200}");
+                    cases += 1;
+                    continue;
+                }
                 None
             }
             "person" => {
@@ -267,7 +279,11 @@ fn matches_original() {
                 None
             }
             "chest" => {
-                click_chest(m, &mut r, OBJ);
+                if click_chest(m, &mut r, OBJ).is_none() {
+                    assert_eq!(p[3], "fault", "{line:.200}");
+                    cases += 1;
+                    continue;
+                }
                 None
             }
             "enter" => {

@@ -172,6 +172,10 @@ pub fn first_tab(m: &mut Machine) {
 /// when it doesn't open, the pile's contents are deleted. None where the
 /// object library fails.
 pub fn open_over(m: &mut Machine, h: &mut impl ActionHooks, pile: u32, kind: u32, pic: u32) -> Option<()> {
+    m.guard(|m| open_over_body(m, h, pile, kind, pic)).flatten()
+}
+
+fn open_over_body(m: &mut Machine, h: &mut impl ActionHooks, pile: u32, kind: u32, pic: u32) -> Option<()> {
     m.w32(PILE, pile);
     m.w32(PILE_ROOT, pile);
     m.w32(PILE_FIRST, pile);
