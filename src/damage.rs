@@ -116,6 +116,115 @@ pub fn monster_hit(m: &mut Machine, h: &mut impl HitHooks, attacker: u32, target
     }
 }
 
+/// Presentation and engine routines reached by address (the screen, the
+/// palette, the clock, text boxes): `addr` with the arguments as pushed
+/// (registers first).
+pub trait ScreenHooks {
+    fn screen(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32;
+}
+
+/// The VGA page: its clears are calls (it lies inside the code object in
+/// the flat layout).
+pub const VGA: u32 = 0xA_0000;
+const DAMAGE_C: u32 = 0x17_09E4;
+/// The view's mode word (bit 0: full screen) and the view record (+2 its
+/// height).
+const VIEW_MODE: u32 = 0x19_5BF8;
+const VIEW: u32 = 0x19_5B68;
+
+/// 2F369: fatigue ran out: the view (or the whole screen) cleared, two
+/// weeks pass (4AB2F(4EC0h)), then the clock (C9F08) is waited on until
+/// 16h ticks have gone by since the start.
+pub fn black_out(m: &mut Machine, h: &mut (impl crate::time::TimeHooks + ScreenHooks)) -> Option<()> {
+    let start = h.screen(m, 0xC_9F08, &[]);
+    let size = if m.r16(m.r32(VIEW_MODE)) & 1 != 0 {
+        0xFA00
+    } else {
+        (m.r16(m.r32(VIEW) + 2) as u32).wrapping_mul(0x140)
+    };
+    h.screen(m, 0xA_0040, &[VGA, 0, size, DAMAGE_C, 0x2BD, 4]);
+    crate::time::pass_minutes(m, h, 0x4EC0)?;
+    while (h.screen(m, 0xC_9F08, &[]).wrapping_sub(start) as i32) < 0x16 {}
+    Some(())
+}
+
+/// 10F9A: start the screen shake: [18DC00] half of `amount` (rounded
+/// toward zero) made even upward, a random phase, the step 0 of 3Ch.
+pub fn shake(m: &mut Machine, amount: i32) {
+    let mut v = amount / 2;
+    if v & 1 != 0 {
+        v = v.wrapping_add(1);
+    }
+    m.w32(0x18_DC00, v as u32);
+    let r = rand(m);
+    m.w32(0x18_DC28, r);
+    m.w32(0x18_DC14, 0);
+    m.w32(0x18_DC18, 0x3C);
+}
+
+/// 2F3FA: the player's hurt flash: the view's bottom row ([14294C], the
+/// view's height - 2, or 199 full screen) set for XnGine's CD53C and put
+/// back, then the shake by the amount clamped to 4..20h, times 8.
+pub fn hurt_flash(m: &mut Machine, h: &mut impl ScreenHooks, amount: i32) {
+    let saved = m.r16(0x14_294C);
+    let row = if m.r16(m.r32(VIEW_MODE)) & 1 != 0 {
+        0xC7
+    } else {
+        (m.r16(m.r32(VIEW) + 2) as u32).wrapping_sub(2)
+    };
+    m.w16(0x14_294C, row as u16);
+    h.screen(m, 0xC_D53C, &[]);
+    m.w16(0x14_294C, saved);
+    shake(m, amount.clamp(4, 0x20).wrapping_shl(3));
+}
+
+/// The court's people (the list at 190504, [195B14] of them).
+const PEOPLE: u32 = 0x19_0504;
+const PEOPLE_N: u32 = 0x19_5B14;
+
+/// 40AFD: 1 if one of the people about is a guard (picture word +1Bh
+/// in C780h..C7FFh, i.e. 18Fh by its high bits) and awake (+270h = 1).
+pub fn guards_near(m: &mut Machine) -> u32 {
+    let mut i = 0i32;
+    while i < m.r32(PEOPLE_N) as i32 {
+        let o = m.r32(PEOPLE.wrapping_add((i as u32).wrapping_mul(4)));
+        if (m.r16(o.wrapping_add(0x1B)) as u32) >> 7 == 0x18F && m.r8(o.wrapping_add(0x270)) == 1 {
+            return 1;
+        }
+        i += 1;
+    }
+    0
+}
+
+/// What the player's yielding to the guards (40FC1) leads to.
+pub trait YieldHooks {
+    /// 2ECBE: `obj` dies.
+    fn die(&mut self, m: &mut Machine, obj: u32) -> Option<()>;
+    /// 20C87: open a case for crime `crime`.
+    fn open_case(&mut self, m: &mut Machine, crime: u32) -> Option<()>;
+}
+
+/// 40FC1: the player at 1 health before the guards: `flag` 1 yields, 0
+/// fights on. With a legal reputation below -20 a fighter dies and one
+/// who yields goes to court; above 0 the court always; in between a coin
+/// flip sends a fighter to death (odd) or court.
+pub fn surrender(m: &mut Machine, h: &mut impl YieldHooks, flag: u32) -> Option<()> {
+    let region = m.r8(0x19_6268) as u32;
+    let rep = m.r16(0x18_F08E + region * 0x50) as i16 as i32;
+    let p = m.r32(PLAYER);
+    m.w16(p + 0x7C, 1);
+    let crime = m.r8(0x19_627E) as u32;
+    // the coin is flipped only between -20 and 0
+    let court = if rep < -0x14 {
+        flag != 0
+    } else if rep > 0 {
+        true
+    } else {
+        rand(m) & 1 == 0 || flag != 0
+    };
+    if court { h.open_case(m, crime) } else { h.die(m, m.r32(PLAYER_OBJ)) }
+}
+
 // ---- 2E914 damage, 2ECBE death, 2E2CF/2FC03 strike effects ----------
 //
 // More entity fields (block = object + 47h):

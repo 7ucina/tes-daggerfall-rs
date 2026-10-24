@@ -24,6 +24,11 @@
 //! fatigue, +A3/+A9 the values of skills 1 and 2.
 
 use crate::character::add_skill_uses;
+use crate::cstring::memset_at;
+use crate::damage::ScreenHooks;
+use crate::heap::mc_site;
+use crate::object::post_order;
+use crate::printf::sprintf_args;
 use crate::cstring::memcpy_at;
 use crate::guild::membership;
 use crate::machine::Machine;
@@ -55,9 +60,10 @@ const FREED: u32 = 0x9797_9797;
 /// Routines outside crime.c the court reaches.
 /// Time passing (time.rs) runs for real; its own unported callees go to
 /// TimeHooks::call.
-pub trait CrimeHooks: TimeHooks {
-    /// 6974E: a sound.
-    fn sound(&mut self, m: &mut Machine, s: u32);
+/// The presentation crime.c and its callees reach (the VGA page's clears,
+/// the palette, the prison's text box, the music's loader) goes to
+/// ScreenHooks::screen by address.
+pub trait CrimeHooks: TimeHooks + ScreenHooks {
     /// 876AD (region, 1, the world's word +1B, 0) indoors-to-court.
     fn leave_building(&mut self, m: &mut Machine, region: u32, a: u32, b: u32, c: u32);
     /// 6CB53: load a picture; returns its buffer.
@@ -66,17 +72,10 @@ pub trait CrimeHooks: TimeHooks {
     fn show(&mut self, m: &mut Machine, a: u32);
     /// 3F09F: a message.
     fn message(&mut self, m: &mut Machine, id: u32, a: u32);
-    /// 8E3F7: walk the world's objects with the callback 20C55.
-    fn walk(&mut self, m: &mut Machine, root: u32, callback: u32);
     /// 7D723: after the walk.
     fn after_walk(&mut self, m: &mut Machine);
     /// 7D62B: a question box (7 arguments, 3 of them on the stack).
     fn ask(&mut self, m: &mut Machine, args: [u32; 7]);
-    /// 9A744: put the player out of the court (where = 4, 8, 0Ch).
-    fn put_out(&mut self, m: &mut Machine, world: u32, where_: u32);
-    /// 217E7: serve `days` in prison (draws on the VGA page at A0000h,
-    /// which the port's flat layout cannot host).
-    fn serve(&mut self, m: &mut Machine, days: u32);
     /// 1B470: the reputation event of the region's faction (kind 0Fh).
     fn faction_event(&mut self, m: &mut Machine, faction: u32, delta: u32);
     /// A0024: free a heap block (file, line).
@@ -168,6 +167,93 @@ pub fn clear_people(m: &mut Machine, h: &mut impl CrimeHooks) {
     }
 }
 
+/// 9A744(root, kind): the player put out of the court at a random marker
+/// of `kind` under `root` (9A139): the camera ([195AA4] +7/+0Bh/+0Fh)
+/// takes the marker's position and the view is marked moved ([1940D5]
+/// bit 2). 0 with no such marker. None where the marker walk faults.
+pub fn put_out(m: &mut Machine, root: u32, kind: u32) -> Option<u32> {
+    let found = m.guard(|m| crate::objcode::random(m, root, kind))?;
+    if found == 0 {
+        return Some(0);
+    }
+    for k in [7u32, 0xB, 0xF] {
+        let v = m.r32(0x19_5F6A + k);
+        let cam = m.r32(0x19_5AA4);
+        m.w32(cam.wrapping_add(k), v);
+    }
+    m.w8(0x19_40D5, m.r8(0x19_40D5) | 2);
+    Some(1)
+}
+
+/// The walk of the world's objects (8E3F7, post-order from the world
+/// itself) with the callback 20C55: every kind-12h object (a creature) is
+/// queued for deletion (7D6EA). None where the walk faults.
+pub fn clear_guards(m: &mut Machine, world: u32) -> Option<()> {
+    m.guard(|m| {
+        post_order(m, world, &mut |m, o| {
+            if m.r8(o) == 0x12 {
+                money::queue_delete(m, o);
+            }
+            0
+        })
+    })
+}
+
+/// 217E7: `days` in prison. The prison picture (PRIS00I0.IMG) is loaded,
+/// its palette brightened (each of 300h bytes after the 64000-byte image
+/// times 4) and set; then a day passes at a time (4AB2F(5A0h)), the
+/// picture copied to the back buffer and the days left printed into
+/// 1903A4h for the text box; at the end both screens are cleared, the
+/// picture freed, the play flags restored, the shake stopped (10FF4) and
+/// the vitals restored (21775). A negative count runs on as the
+/// original's does. None where time passing or the picture (a freed or
+/// wild buffer) faults.
+pub fn serve(m: &mut Machine, h: &mut impl CrimeHooks, days: u32) -> Option<()> {
+    m.guard(|m| serve_(m, h, days))?
+}
+
+fn serve_(m: &mut Machine, h: &mut impl CrimeHooks, days: u32) -> Option<()> {
+    m.w8(0x19_62B0, 1);
+    m.w8(0x19_62A4, 1);
+    m.w8(0x19_62A5, 0);
+    m.w8(0x19_6294, 1);
+    let img = h.load_image(m, 0x17_06E9, 0);
+    h.screen(m, 0xA_0040, &[crate::damage::VGA, 0, 0xFA00, FILE, 0x180, 4]);
+    for i in 0..0x300u32 {
+        let a = img.wrapping_add(i).wrapping_add(0xFA00);
+        m.w8(a, m.r8(a).wrapping_shl(2));
+    }
+    h.screen(m, 0xC_D33A, &[img.wrapping_add(0xFA00), 0, 0x100]);
+    let mut left = days;
+    while left != 0 {
+        pass_minutes(m, h, 0x5A0)?;
+        let screen = m.r32(SCREEN);
+        memcpy_at(m, screen, img, 0xFA00, FILE, 0x187, 4);
+        mc_site(m, FILE, 0x188);
+        sprintf_args(m, 0x19_03A4, 0x17_06F6, &[left])?;
+        h.screen(m, 0x7_CA85, &[0x19_03A4, 0x9C, 0xA5, 0xBE, 0xDB]);
+        h.show(m, 0);
+        left = left.wrapping_sub(1);
+    }
+    h.screen(m, 0xA_0040, &[crate::damage::VGA, 0, 0xFA00, FILE, 0x18D, 4]);
+    let screen = m.r32(SCREEN);
+    memset_at(m, screen, 0, 0xFA00, FILE, 0x18E, 4);
+    h.screen(m, 0x4_FF2E, &[]);
+    if img != 0 && img != FREED {
+        h.release(m, img, FILE, 0x190);
+    }
+    m.w8(0x19_6294, 0);
+    m.w8(0x19_62A5, 1);
+    m.w8(0x19_62B0, 0);
+    m.w32(0x19_5D48, 10000);
+    m.w8(0x19_629B, 0);
+    m.w8(0x19_62A4, 0);
+    // 10FF4: the shake stopped
+    m.w32(0x18_DC00, 0);
+    restore(m);
+    Some(())
+}
+
 /// 21680: the court ends: four hours pass (fatigue kept), the picture is
 /// freed, the people cleared.
 pub fn end_court(m: &mut Machine, h: &mut impl CrimeHooks) -> Option<()> {
@@ -197,7 +283,7 @@ fn escape(m: &mut Machine, h: &mut impl CrimeHooks, msg: u32) -> Option<()> {
     convict(m, h)?;
     m.w32(0x19_5D68, 0);
     let w = m.r32(WORLD);
-    h.walk(m, w, 0x2_0C55);
+    clear_guards(m, w)?;
     h.after_walk(m);
     m.w32(0x19_5B14, 0);
     end_court(m, h)
@@ -212,7 +298,7 @@ pub fn open_case(m: &mut Machine, h: &mut impl CrimeHooks, crime: u32) -> Option
     if crime != 0 {
         let c = crime.wrapping_sub(1);
         let snd = m.r32(m.r32(0x1A_4FA0) + 4);
-        h.sound(m, snd);
+        crate::sound::play_music(m, h, snd);
         m.w8(0x19_629C, 1);
         m.w8(CRIME, c as u8);
         let sev = (m.r32(SEVERITIES.wrapping_add(c.wrapping_mul(4))) as i32) >> 1;
@@ -332,7 +418,7 @@ pub fn court_step(m: &mut Machine, h: &mut impl CrimeHooks) -> Option<()> {
                         if m.r16(DAYS) != 0 {
                             m.w8(STEP, 3);
                         } else {
-                            h.put_out(m, m.r32(WORLD), 8);
+                            put_out(m, m.r32(WORLD), 8)?;
                             end_court(m, h)?;
                         }
                     } else {
@@ -360,9 +446,9 @@ pub fn court_step(m: &mut Machine, h: &mut impl CrimeHooks) -> Option<()> {
             m.w8(STEP, 3);
         }
         3 => {
-            h.put_out(m, m.r32(WORLD), 8);
+            put_out(m, m.r32(WORLD), 8)?;
             let days = m.r16(DAYS) as i16 as i32 as u32;
-            h.serve(m, days);
+            serve(m, h, days)?;
             restore(m);
             convict(m, h)?;
             m.w8(STEP, 100);
@@ -371,7 +457,7 @@ pub fn court_step(m: &mut Machine, h: &mut impl CrimeHooks) -> Option<()> {
             h.message(m, 0x1F7F, 1);
             let at = rep_at(m) - 1;
             m.w8(at, m.r8(at) | 1);
-            h.put_out(m, m.r32(WORLD), 8);
+            put_out(m, m.r32(WORLD), 8)?;
             m.w8(STEP, 100);
         }
         6 => {
@@ -381,7 +467,7 @@ pub fn court_step(m: &mut Machine, h: &mut impl CrimeHooks) -> Option<()> {
             m.w8(STEP, 7);
         }
         7 => {
-            h.put_out(m, m.r32(WORLD), 4);
+            put_out(m, m.r32(WORLD), 4)?;
             m.w8(STEP, 100);
         }
         8 => {
@@ -413,7 +499,7 @@ pub fn court_step(m: &mut Machine, h: &mut impl CrimeHooks) -> Option<()> {
             }
         }
         9 => {
-            h.put_out(m, m.r32(WORLD), 0xC);
+            put_out(m, m.r32(WORLD), 0xC)?;
             m.w8(STEP, 100);
         }
         100 => end_court(m, h)?,

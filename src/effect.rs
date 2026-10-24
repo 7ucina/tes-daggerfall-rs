@@ -704,7 +704,8 @@ fn paralyze(m: &mut Machine, h: &mut impl EffectHooks, rec: u32, n: u32, target:
     Some(())
 }
 
-/// CurseHooks for cure_diseases, which takes only the equipment off and on.
+/// CurseHooks for cure_diseases, which takes only the equipment off and on
+/// (whose numbered messages go to DamageHooks::message_id).
 struct Cure<'a, H>(&'a mut H);
 
 impl<H: EffectHooks> crate::time::TimeHooks for Cure<'_, H> {
@@ -717,8 +718,10 @@ impl<H: EffectHooks> CurseHooks for Cure<'_, H> {
     fn redraw(&mut self, _: &mut Machine) {
         unreachable!("the cure redraws nothing")
     }
-    fn message(&mut self, _: &mut Machine, _: u32, _: u32) {
-        unreachable!("the cure says nothing")
+    fn message(&mut self, m: &mut Machine, id: u32, flag: u32) {
+        // the equipment taken off and put back on around a cure of the
+        // player can speak (3F09F)
+        DamageHooks::message_id(self.0, m, id, flag);
     }
     fn load_location(&mut self, _: &mut Machine, _: u32) -> u32 {
         unreachable!("the cure goes nowhere")
@@ -1102,6 +1105,42 @@ fn add_effect_(m: &mut Machine, h: &mut impl EffectHooks, caster: u32, target: u
     }
     let cost = spell_cost(m, obj + 0x59, caster + 0x47)?;
     if dispatch(m, h, obj, caster, target, stale)? != 0 {
+        delete_tree(m, obj)?;
+    }
+    Some(cost)
+}
+
+/// 5A9F8: the player's weapon casts spell `id` (the first spellbook entry
+/// in use with that id) at `target`: a spell object (kind 9, a fresh
+/// id) under the parent of the listener object [195AA4] (+43h), the entry
+/// copied in, its caster byte FAh, priced against the player (3A0C0 on
+/// the copied record, as the player's own casts are), started (5AFD5)
+/// and, as the start always answers 1, deleted. Returns the price. None
+/// where the spellbook search runs off the address space or the original
+/// faults.
+pub fn strike_cast(m: &mut Machine, h: &mut impl EffectHooks, id: u32, target: u32, stale: u32) -> Option<i32> {
+    m.guard(|m| strike_cast_(m, h, id, target, stale))?
+}
+
+fn strike_cast_(m: &mut Machine, h: &mut impl EffectHooks, id: u32, target: u32, stale: u32) -> Option<i32> {
+    let parent = m.r32(m.r32(0x19_5AA4).wrapping_add(0x43));
+    let obj = create_child(m, parent, 0, 0x59)?;
+    let mut entry = m.r32(SPELLBOOK);
+    // unbounded in the original: None once it runs off the address space
+    while m.r8(entry.wrapping_add(0x2F)) == 0 || m.r8(entry.wrapping_add(0x49)) as u32 != id {
+        entry = entry.wrapping_add(0x59);
+        if entry as u64 + 0x4A > crate::machine::MEM_TOP as u64 {
+            return None;
+        }
+    }
+    m.w8(obj, 9);
+    let wid = m.r32(m.r32(WORLD).wrapping_add(0x1F)) >> 16;
+    let nid = new_id(m, wid);
+    m.w32(obj.wrapping_add(0x1F), nid);
+    memcpy_at(m, obj.wrapping_add(0x47), entry, 0x59, 0x17_57F4, 0x79, 4);
+    m.w8(obj.wrapping_add(0x8F), 0xFA);
+    let cost = spell_cost(m, obj.wrapping_add(0x47), m.r32(PLAYER))?;
+    if start(m, h, obj, target, stale)? != 0 {
         delete_tree(m, obj)?;
     }
     Some(cost)

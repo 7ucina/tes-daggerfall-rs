@@ -2123,3 +2123,80 @@ Left:
 - Click leftovers 76A8F/9A7B8/5FE55/612A1/744FD/74589 and talk 17A61/
   3E7D7/411BF; the 5 open click.rs misses of §10 (item-taken event,
   break-in window ?, person's ?): not attempted.
+
+## 17. Audit 5 round 7 status: damage and crime leftovers
+
+Ported:
+- crime.rs: 217E7 `serve` (prison: PRIS00I0.IMG loaded, its palette's
+  300h bytes times 4 and set (CD33A), then per day 4AB2F(5A0h) for real,
+  the picture copied to the back buffer, "%d days until freedom" into
+  1903A4h (A0ED9 + sprintf) for the text box 7CA85; both screens cleared,
+  4FF2E, the picture freed, the play flags restored, the shake stopped
+  (10FF4, inline) and the vitals restored (21775)); 9A744 `put_out`
+  (objcode's 9A139 for real, the camera to the marker, [1940D5] bit 2);
+  the clearing walk `clear_guards` (8E3F7 post-order from the world with
+  the callback 20C55: kind-12h objects queued for deletion, 7D6EA).
+- sound.rs (new): 6974E `play_music` (the song by name; the driver by
+  address).
+- damage.rs: 40AFD `guards_near`, 40FC1 `surrender` (YieldHooks: 2ECBE,
+  20C87), 2F3FA `hurt_flash` with 10F9A `shake`, 2F369 `black_out` (the
+  view cleared, 4AB2F(4EC0h) - two weeks - for real, the clock waited on);
+  `ScreenHooks`, the presentation by address.
+- quest.rs: 342E3 `building_keeper`.
+- effect.rs: 5A9F8 `strike_cast` (the player's weapon casting).
+
+Wired: crime.rs's court calls serve, put_out, the walk and the music for
+real; CrimeHooks lost sound, walk, put_out and serve (presentation through
+ScreenHooks). The others are ported and tested directly but their
+callers still reach them by hook:
+- damage.rs's 40AFD, 40FC1, 2F3FA, 2F369 and 5A9F8 (effect.rs) are still
+  DamageHooks/HitHooks methods (guards_near, surrender, player_hurt,
+  black_out, strike_cast) answered by dmgstubs in eight generators
+  (blow, death, effect, attack, click, frame, diseaseday, ...): making
+  them real needs those generators to drop the stubs and their worlds'
+  people lists, view records and spellbooks to be valid; surrender also
+  needs crime's 20C87 behind DamageHooks.
+- 342E3 is TextHooks::building_npc and a call by address in time.rs,
+  rumour.rs, invwin.rs and enter.rs; eleven generators stub it
+  (timestubs among them).
+
+Cases: gen_crime's main stream changed (the four stubs replaced by their
+callees' stubs; crime.c's own-stub range now 20B00..219B8; more state
+zeroed and digested; step cases 1e9 instructions); a 600-case aimed block
+(seed * 1000 + 1) calls each routine directly (guards, yield, flash,
+black, keeper, putout, song, serve, walk). gen_effect: 2000 lines
+byte-identical, then 300 strike cases on their own stream.
+
+Mutations: (tools/mutate.py, final vectors)
+- damage.rs 34 of 36: the two misses are 10F9A's halving (`/ 2` vs `>> 1`)
+  and its odd fix-up (+1 vs -1): its only caller passes the clamped
+  amount times 8, positive and a multiple of 8, so the half is even.
+- crime.rs 40 of 47, and 2 of 3 sharper ones for three flag mutants (1 to
+  2) that the readers (tests for zero) cannot tell apart: 217E7's opening flags 1962B0
+  and 1962A4 are caught when cleared (time passing reads both as
+  nonzero); 196294 is read by nothing between its two writes and ends 0;
+  the `?` after a day's time passing: serve is guarded, and the only None
+  time passing gives here is a fault, latched, so the guard answers None
+  either way; the screen copy's size and checker line and the A0ED9 line:
+  the final checked memset (line 18Eh) overwrites the checker's record
+  and clears the whole screen before anything reads either.
+- sound.rs 11 of 12: strcpy's size is only noted with the checker on.
+- quest.rs 22 of 22.
+- effect.rs 13 of 15: the spell object's id (freed blocks are filled
+  with 96h, and cast's copy takes a new id) and the copy's checker line
+  (the deletion's checked fill overwrites it).
+Earlier sweeps found gen_crime never digested the checker's record
+(188A90h, now digested) and the aims lacking: a yield flag of 2, a
+clock jump past 2^31, faulting time passing and marker walks, a null or
+freed prison picture, a building id of 0 against null people, music on
+in a court opening, an escape over a world of creatures, an unused
+spellbook entry with the same id, and effect 2 none.
+
+Kept bugs: none new. Surprise: a strike case cured the player and the
+equipment coming off and on gave a numbered message; effect.rs's Cure
+adapter had it unreachable (now DamageHooks::message_id).
+
+Not ported: 797E2 (a 1Ah/6 weapon turns what it strikes: creature.rs's
+78566 needs CreatureHooks/MONSTER.BSA, gen_creature's session) and 20057
+(a wrapper of map.rs's 2010F `terrain_at`, already ported: its hook sites
+in save/qcom/travel only need wiring).
