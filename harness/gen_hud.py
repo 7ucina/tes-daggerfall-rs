@@ -61,7 +61,13 @@ def main():
     e.stub(0x144f68, draw(0x144f68, 1))
     e.stub(0x144fb4, draw(0x144fb4, 1))
     e.stub(0xc808d, heading)
-    for n in range(count):
+    for n in range(count + 200):
+        aim = n >= count
+        if n == count:
+            # the aim block (its own stream, after the random cases):
+            # compass headers whose widths and heights are not masked -
+            # from 8000h on they are signed
+            r = random.Random(int(sys.argv[3]) * 1000 + 1 if len(sys.argv) > 3 else 1001)
         snap.restore()
         seed = r.getrandbits(32)
         ui = [r.choice([0, 0, 0, 1, 0x100]), r.choice([0, 1, r.randrange(200), 199]),
@@ -89,7 +95,7 @@ def main():
             st[0] = (st[1] // 10 + r.choice([-1, 0, 1])) & 0xffff
         answer['heading'] = r.choice([0, 0x3f, 0x40, 0x7ff, r.getrandbits(32)])
         e.w32(emu.RAND_SEED, seed)
-        build(e, seed, ui, st)
+        build(e, seed, ui, st, aim)
         calls.clear()
         try:
             e.call(0x5ce17, budget=5_000_000)
@@ -99,12 +105,12 @@ def main():
         except (emu.Fault, emu.Hang):
             out = 'fault'
         digs = '%08x %08x %08x' % (fnv(e.read(*DG)), fnv(e.read(*SCREEN)), fnv(e.read(*SCRATCH)))
-        print('%d %x | %s | %s | %x | %s | %s | %s' % (
-            n, seed, ' '.join('%x' % v for v in ui), ' '.join('%x' % v for v in st), answer['heading'],
+        print('%d %x%s | %s | %s | %x | %s | %s | %s' % (
+            n, seed, ' a' if aim else '', ' '.join('%x' % v for v in ui), ' '.join('%x' % v for v in st), answer['heading'],
             out, ' ; '.join(calls) or '-', digs))
 
 
-def build(e, seed, ui, st):
+def build(e, seed, ui, st, aim=False):
     """The case's world (tests/hud.rs builds the same)."""
     wide, row, size, hand, state, up, needles, heading, spin, spin_at, ticks, target = ui
     e.write(SCRATCH[0], bytes(fill(seed, SCRATCH[1])))
@@ -129,8 +135,9 @@ def build(e, seed, ui, st):
         e.w32(0x195c7c + 4 * i, b)
     for i, c in enumerate(COMPASS):
         e.w32(0x190904 + 4 * i, c)
-        e.w16(c + 4, e.u16(c + 4) & 0x1f)
-        e.w16(c + 6, e.u16(c + 6) & 0x1f)
+        if not aim:
+            e.w16(c + 4, e.u16(c + 4) & 0x1f)
+            e.w16(c + 6, e.u16(c + 6) & 0x1f)
     e.w32(0x195a98, HEADING)
     e.w16(HEADING + 3, heading)
     e.w8(0x196290, state)

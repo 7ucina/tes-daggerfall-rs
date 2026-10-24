@@ -57,7 +57,7 @@ fn digest(m: &Machine, (a, n): (u32, usize)) -> String {
 }
 
 /// gen_hud.build.
-fn build(m: &mut Machine, seed: u32, ui: &[u32], st: &[u32]) {
+fn build(m: &mut Machine, seed: u32, ui: &[u32], st: &[u32], aim: bool) {
     put(m, SCRATCH.0, &fill(seed as u64, SCRATCH.1));
     put(m, SCREEN.0, &vec![0; SCREEN.1]);
     for i in 0..200 {
@@ -83,8 +83,10 @@ fn build(m: &mut Machine, seed: u32, ui: &[u32], st: &[u32]) {
     }
     for (i, c) in COMPASS.iter().enumerate() {
         m.w32(0x19_0904 + 4 * i as u32, *c);
-        m.w16(c + 4, m.r16(c + 4) & 0x1F);
-        m.w16(c + 6, m.r16(c + 6) & 0x1F);
+        if !aim {
+            m.w16(c + 4, m.r16(c + 4) & 0x1F);
+            m.w16(c + 6, m.r16(c + 6) & 0x1F);
+        }
     }
     m.w32(0x19_5A98, HEADING);
     m.w16(HEADING + 3, ui[7] as u16);
@@ -119,7 +121,7 @@ fn matches_original() {
         m.w32(SEED, seed);
         let ui: Vec<u32> = p[1].split(' ').map(hex).collect();
         let st: Vec<u32> = p[2].split(' ').map(hex).collect();
-        build(&mut m, seed, &ui, &st);
+        build(&mut m, seed, &ui, &st, head.len() > 2);
         let spin = m.r32(0x19_0C74);
         let mut h = Rec { calls: Vec::new(), heading: hex(p[3]) };
         let res = draw(&mut m, &mut h);
@@ -138,7 +140,7 @@ fn matches_original() {
         icons += got.matches("144f68").count().saturating_sub(got.matches("144f68 31 ").count() + got.matches("144f68 39 ").count() + got.matches("144f68 41 ").count()).min(1);
         cases += 1;
     }
-    assert_eq!(cases, 2000);
+    assert_eq!(cases, 2200);
     assert!(
         bars > 1000 && needles > 200 && spun > 200 && icons > 500,
         "{bars} bars, {needles} pointed, {spun} spun, {icons} hand icons"
