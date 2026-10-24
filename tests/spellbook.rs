@@ -1,5 +1,5 @@
-//! Casting from the spellbook (pickbook.c 4193C, 42380, runspell.c 5AE5F)
-//! against the original (harness/gen_spellbook.py).
+//! Casting from the spellbook (pickbook.c 4193C, 42380, runspell.c 5AE5F,
+//! 5B24C, 5CB47) against the original (harness/gen_spellbook.py).
 use daggerfall::heap::alloc;
 use daggerfall::machine::Machine;
 use daggerfall::object::{create_child, init};
@@ -72,6 +72,12 @@ impl BookHooks for Rec {
     }
     fn cast(&mut self, _: &mut Machine, spell: u32, target: u32, forced: u32) {
         self.log(format!("K {spell:x} {target:x} {forced:x}"));
+    }
+}
+
+impl IconHooks for Rec {
+    fn icon(&mut self, _: &mut Machine, x: u32, y: u32, frame: u32) {
+        self.log(format!("I {x:x} {y:x} {frame:x}"));
     }
 }
 
@@ -200,6 +206,65 @@ fn build(m: &mut Machine, seed: u32, ui: &[u32], st: &[u32], slots: &str, enchan
     }
 }
 
+const VIEW_FLAGS: u32 = 0x3A_8000;
+const VIEW: u32 = 0x3A_8100;
+
+/// gen_spellbook.extra: the runspell block's own set-up.
+fn extra(m: &mut Machine, x: &str) {
+    let (head, list) = x.split_once(" / ").unwrap();
+    let f = nums(&head[2..]);
+    let player = m.r32(0x19_5AA0);
+    if head.starts_with('R') {
+        m.w32(HELD_AIMED, f[0]);
+        m.w32(HELD_TOUCH, f[1]);
+        m.w16(LAST_SPELL, f[2] as u16);
+        m.w16(OWED, f[3] as u16);
+        if f[4] != 0 {
+            let b = create_child(m, player, 0, 0x80).unwrap();
+            m.w8(b, if f[4] != 3 { 2 } else { 3 });
+            m.w16(b + 0x67, 0x1B);
+            m.w16(b + 0x69, (f[4] == 2) as u16);
+            let mut prev = b;
+            if list != "-" {
+                for o in list.split(" ; ") {
+                    let g = nums(o);
+                    let o = create_child(m, if g[3] != 0 { prev } else { b }, 0, 0x59).unwrap();
+                    put(m, o + 0x47, &fill(g[2] as u64, 0x59));
+                    m.w8(o, g[0] as u8);
+                    m.w8(o + 0x90, g[1] as u8);
+                    prev = o;
+                }
+            }
+        }
+    } else {
+        m.w8(0x46C, f[0] as u8);
+        m.w32(0x19_5BF8, VIEW_FLAGS);
+        m.w16(VIEW_FLAGS, f[1] as u16);
+        m.w32(0x19_5B68, VIEW);
+        m.w16(VIEW + 2, f[2] as u16);
+        let block = m.r32(0x19_5BE0);
+        m.w32(block + 0x219, f[3]);
+        let mut o = m.r32(player + 0x3F);
+        for sp in list.split(" ; ") {
+            let g: Vec<&str> = sp.split(' ').collect();
+            m.w8(o, hex(g[0]) as u8);
+            let caster = match g[1] {
+                "p" => player,
+                "o" => player + 0x47,
+                _ => 0,
+            };
+            m.w32(o + 0x2F, caster);
+            m.w8(o + 0x47, hex(g[2]) as u8);
+            m.w8(o + 0x49, hex(g[3]) as u8);
+            m.w8(o + 0x47 + 0x48, hex(g[4]) as u8);
+            for (i, d) in g[5].split(',').enumerate() {
+                m.w16(o + 0x47 + 2 * i as u32 + 0x4A, hex(d) as u16);
+            }
+            o = m.r32(o + 0x37);
+        }
+    }
+}
+
 #[test]
 fn matches_original() {
     let Some(img) = common::image() else { return };
@@ -207,6 +272,7 @@ fn matches_original() {
     init(&mut base).unwrap();
     let mut m = Machine::new(&img);
     let (mut cases, mut cast, mut held, mut refused) = (0, 0, 0, 0);
+    let (mut recast_cast, mut drawn, mut ended, mut clamped) = (0, 0, 0, 0);
     for line in common::vectors("spellbook.txt").lines() {
         let p: Vec<&str> = line.split(" | ").collect();
         m.mem.copy_from_slice(&base.mem);
@@ -218,10 +284,26 @@ fn matches_original() {
         m.w32(SEED, seed);
         let ui = nums(p[1]);
         build(&mut m, seed, &ui, &nums(p[2]), p[3], p[4], p[5]);
+        if p.len() > 9 {
+            extra(&mut m, p[9]);
+        }
+        let attrs: Vec<u16> = (0..8).map(|i| m.r16(m.r32(0x19_5BE0) + 0x20 + 2 * i)).collect();
+        let effects = |m: &Machine| {
+            let mut n = 0;
+            let mut o = m.r32(m.r32(0x19_5AA0) + 0x3F);
+            while o != 0 {
+                n += 1;
+                o = m.r32(o + 0x37);
+            }
+            n
+        };
+        let before = effects(&m);
         let mut h = Rec { calls: Vec::new(), open: ui[0], choice: ui[1] };
         let res = match op {
             "frame" => frame(&mut m, &mut h).map(|_| None),
             "percent" => cost_percent(&m).map(Some),
+            "recast" => recast(&mut m, &mut h).map(Some),
+            "icons" => effect_icons(&mut m, &mut h).map(|_| None),
             _ => {
                 let spell = m.r32(LISTED + 4 * ui[2]);
                 ready(&mut m, &mut h, spell).map(Some)
@@ -255,11 +337,24 @@ fn matches_original() {
                 refused += 1;
             }
         }
+        if op == "recast" && eax == "1" {
+            recast_cast += 1;
+        }
+        if op == "icons" && out == "ok" {
+            drawn += p[7].contains("I ") as u32;
+            ended += (effects(&m) < before) as u32;
+            let block = m.r32(0x19_5BE0);
+            clamped += (0..8).any(|i| m.r16(block + 0x20 + 2 * i) != attrs[i as usize]) as u32;
+        }
         if m.r32(HELD_TOUCH) != 0 || m.r32(HELD_AIMED) != 0 {
             held += 1;
         }
         cases += 1;
     }
-    assert_eq!(cases, 1500);
+    assert_eq!(cases, 2100);
     assert!(cast > 75 && held > 75 && refused > 35, "{cast} cast, {held} held, {refused} refused");
+    assert!(
+        recast_cast > 30 && drawn > 150 && ended > 10 && clamped > 10,
+        "{recast_cast} recast, {drawn} drawn, {ended} ended, {clamped} clamped"
+    );
 }

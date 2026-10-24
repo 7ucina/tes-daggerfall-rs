@@ -646,3 +646,188 @@ pub fn cast_listed(m: &mut Machine, h: &mut impl BookHooks, id: u32) -> Option<u
     }
     Some(cost as u32)
 }
+
+/// The id of the spell last readied (5AE5F sets it), FFFFh for none.
+pub const LAST_SPELL: u32 = 0x18_5C14;
+/// The spell 5B24C's search found (5B206 notes it).
+pub const FOUND: u32 = 0x19_5B50;
+const RUNSPELL_C: u32 = 0x17_57F4;
+const ALREADY_LOADED: u32 = 0x17_57FF;
+const NO_SPELLBOOK: u32 = 0x17_5820;
+const NO_POINTS_AGAIN: u32 = 0x17_5837;
+
+/// 5B24C: cast the last spell again (the key 1Dh, from 425F2): refused
+/// while a spell is held ("You already have a spell loaded") or none was
+/// readied yet ([185C14] = FFFFh, silently) or the player carries no
+/// spellbook (item 1Bh/0); else the spellbook's spells are walked (8E3F7,
+/// 5B206 noting each kind-9 object whose id byte matches [185C14] - the
+/// last one met wins) and the price is what the last cast still owes
+/// ([195F62]): refused when the spell points and the free pool together
+/// fall short; else the spell is practised (3A2AD), the free pool pays
+/// first - but the points pay the whole price all the same, as in the
+/// book's cast - and a kind-9 copy with a fresh id under the sound
+/// source's parent is readied (5AE5F; deleted when done with). 1 when cast,
+/// 0 when refused. The search's result is not checked: with no match the
+/// copy is made from address 47h (kept). None where it faults.
+pub fn recast(m: &mut Machine, h: &mut impl BookHooks) -> Option<u32> {
+    m.guard(|m| recast_(m, h))?
+}
+
+fn recast_(m: &mut Machine, h: &mut impl BookHooks) -> Option<u32> {
+    if m.r32(HELD_AIMED) != 0 || m.r32(HELD_TOUCH) != 0 {
+        h.say(m, ALREADY_LOADED);
+        return Some(0);
+    }
+    if m.r16(LAST_SPELL) == 0xFFFF {
+        return Some(0);
+    }
+    let first = m.r32(m.r32(PLAYER_OBJ).wrapping_add(0x3F));
+    let book = find_item(m, first, 0x1B, 0);
+    if book == 0 {
+        h.say(m, NO_SPELLBOOK);
+        return Some(0);
+    }
+    m.w32(FOUND, 0);
+    let spells = m.r32(book + 0x3F);
+    // 5B206
+    post_order(m, spells, &mut |m, o| {
+        if m.r8(o) == 9 && m.r8(o.wrapping_add(0x90)) as u16 == m.r16(LAST_SPELL) {
+            m.w32(FOUND, o);
+        }
+        0
+    });
+    if m.faulted() {
+        return None;
+    }
+    let rec = m.r32(FOUND).wrapping_add(0x47);
+    let mut price = m.r16(OWED) as i16 as i32;
+    let block = m.r32(PLAYER);
+    let points = (m.r16(block.wrapping_add(0x8D)) as i16 as i32).wrapping_add(m.r32(FREE_POINTS) as i32);
+    if points < price {
+        h.say(m, NO_POINTS_AGAIN);
+        return Some(0);
+    }
+    practice(m, rec, 1);
+    let free = m.r32(FREE_POINTS) as i32;
+    if free != 0 {
+        if price > free {
+            price = price.wrapping_sub(free);
+            m.w32(FREE_POINTS, 0);
+        } else {
+            m.w32(FREE_POINTS, free.wrapping_sub(price) as u32);
+            m.w16(OWED, 0);
+        }
+    }
+    let points = m.r32(PLAYER).wrapping_add(0x8D);
+    m.w16(points, m.r16(points).wrapping_sub(price as u16));
+    let parent = m.r32(m.r32(SOUND_SOURCE).wrapping_add(0x43));
+    let copy = create_child(m, parent, 0, 0x59)?;
+    m.w8(copy, 9);
+    let id = new_id(m, m.r32(m.r32(0x19_5AC4).wrapping_add(0x1F)) >> 16);
+    m.w32(copy + 0x1F, id);
+    memcpy_at(m, copy + 0x47, rec, 0x59, RUNSPELL_C, 0x1BB, 4);
+    if ready(m, h, copy)? != 0 {
+        delete_tree(m, copy)?;
+    }
+    Some(1)
+}
+
+/// 5CB47's picture (XnGine CD20E).
+pub trait IconHooks {
+    /// CD20E: draw the active-effect icon `frame` at (x, y).
+    fn icon(&mut self, m: &mut Machine, x: u32, y: u32, frame: u32);
+}
+
+/// The icons counted this frame (5CB47).
+pub const ICONS: u32 = 0x19_9D6C;
+/// Set while the player has spells on them.
+const ICONS_UP: u32 = 0x19_9D71;
+/// The icons' x positions, twelve words.
+const ICON_X: u32 = 0x18_5CEC;
+/// The address of the view's flags word (bit 0: the wide view).
+const VIEW_FLAGS: u32 = 0x19_5BF8;
+/// The view's picture header (+2: its height).
+const VIEW: u32 = 0x19_5B68;
+/// The BIOS clock's low byte.
+const TICKS: u32 = 0x46C;
+
+/// 5CB47: the active spells' icons, once a frame: each kind-9 object
+/// among the player object's children counts as one icon, twelve to a
+/// row 18h apart (x from the table at 185CEC, 23h further in the wide
+/// view); a spell cast by someone else goes on the bottom row instead
+/// (its x taken modulo eleven in the wide view), its picture byte +48h
+/// (from C8h on, picture Ah). A spell whose every effect has at most one
+/// round left blinks with the BIOS clock (bit 3 of 46Ch: off, it counts
+/// but nothing is drawn). The player's own spell of effect 23h with no
+/// second effect ends there (8A4E4), uncounted, unless the block's +219h
+/// is set. With no icon counted, the eight attributes +20h.. drop back to
+/// their maximums +30h.. where above them. None where it faults.
+pub fn effect_icons(m: &mut Machine, h: &mut impl IconHooks) -> Option<()> {
+    m.guard(|m| effect_icons_(m, h))?
+}
+
+fn effect_icons_(m: &mut Machine, h: &mut impl IconHooks) -> Option<()> {
+    m.w32(ICONS, 0);
+    if m.r32(m.r32(PLAYER_OBJ).wrapping_add(0x3F)) == 0 {
+        return Some(());
+    }
+    let mut o = m.r32(m.r32(PLAYER_OBJ).wrapping_add(0x3F));
+    m.w8(ICONS_UP, 1);
+    while o != 0 {
+        if m.faulted() {
+            return None;
+        }
+        if m.r8(o) != 9 {
+            o = m.r32(o.wrapping_add(0x37));
+            continue;
+        }
+        let other = m.r32(o.wrapping_add(0x2F)) != m.r32(PLAYER_OBJ);
+        if other {
+            m.w8(ICONS_UP, 1);
+        }
+        let rec = o.wrapping_add(0x47);
+        let mut ending = true;
+        for i in 0..3 {
+            if m.r8(rec.wrapping_add(2 * i)) != 0xFF && m.r16(rec.wrapping_add(2 * i + 0x4A)) > 1 {
+                ending = false;
+                break;
+            }
+        }
+        let wide = m.r16(m.r32(VIEW_FLAGS)) & 1 != 0;
+        let per_row = if wide && other { 0xB } else { 0xC };
+        let n = m.r32(ICONS) as i32;
+        let slot = n.wrapping_rem(per_row) as u32;
+        let mut x = m.r16(ICON_X.wrapping_add(slot.wrapping_mul(2))) as u32;
+        if wide {
+            x += 0x23;
+        }
+        let mut y = n.wrapping_div(0xC).wrapping_mul(0x18).wrapping_add(0x10) as u32;
+        if ending && m.r8(TICKS) & 8 == 0 {
+            m.w32(ICONS, m.r32(ICONS).wrapping_add(1));
+            o = m.r32(o.wrapping_add(0x37));
+            continue;
+        }
+        if other {
+            y = if wide { 0xB1 } else { (m.r16(m.r32(VIEW).wrapping_add(2)) as u32).wrapping_sub(0x16) };
+        } else if m.r8(rec) == 0x23 && m.r8(rec.wrapping_add(2)) == 0xFF && m.r32(m.r32(PLAYER).wrapping_add(0x219)) == 0
+        {
+            let next = m.r32(o.wrapping_add(0x37));
+            crate::effect::end_effect(m, o)?;
+            o = next;
+            continue;
+        }
+        let pic = m.r8(rec.wrapping_add(0x48));
+        h.icon(m, x, y, if pic >= 0xC8 { 0xA } else { pic as u32 });
+        m.w32(ICONS, m.r32(ICONS).wrapping_add(1));
+        o = m.r32(o.wrapping_add(0x37));
+    }
+    if m.r32(ICONS) == 0 {
+        for i in 0..8 {
+            let at = m.r32(PLAYER).wrapping_add(2 * i);
+            if m.r16(at.wrapping_add(0x20)) as i16 > m.r16(at.wrapping_add(0x30)) as i16 {
+                m.w16(at.wrapping_add(0x20), m.r16(at.wrapping_add(0x30)));
+            }
+        }
+    }
+    Some(())
+}

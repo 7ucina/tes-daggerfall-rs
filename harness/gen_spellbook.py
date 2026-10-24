@@ -140,6 +140,115 @@ def main():
             ''.join(map(str, slots)), ' '.join('%x,%x' % k for k in enchant) or '-',
             ' ; '.join('%x %x %x %x %s' % (i, t, mk, ns, bytes(ty).hex()) for i, t, mk, ns, ty in spells),
             out, eax & 0xffffffff, ' ; '.join(calls) or '-', digs))
+    runspell(e, d, snap, calls, answer, types, int(sys.argv[3]) if len(sys.argv) > 3 else 1, count)
+
+
+def runspell(e, d, snap, calls, answer, types, seed0, n0):
+    """The block after the random cases (its own stream, so the lines
+    above stay as they were): casting the last spell again (5B24C, with
+    5B206) and the active spells' icons (5CB47; CD20E stubbed, 8A4E4 run).
+    Each line adds a last field: the block's own set-up (see extra)."""
+    r = random.Random(seed0 * 1000 + 1)
+    e.record(0xcd20e, 'I', calls, regs=('eax', 'edx', 'ebx'))
+    for n in range(n0, n0 + 600):
+        snap.restore()
+        op = 'recast' if n < n0 + 300 else 'icons'
+        seed = r.getrandbits(32)
+        nsp = r.randrange(1, 7)
+        ui = [0, 0, r.randrange(nsp), r.choice([0, 2, 2, 1]), 0, 0, 0, 0, 0]
+        st = [r.choice([0, 0x80]), r.choice([0, 0, 0, 1]), r.choice([0, 5, 30, 200, 2000, 0x8000, 0xffff]),
+              r.randrange(0x10000), r.choice([0, 0, 3, 100, 0xffffffff]), r.getrandbits(32), 0,
+              r.choice([0, 1]), r.randrange(30), 0xff, 0xffffffff]
+        slots = [0] * 27
+        spells = []
+        for _ in range(nsp):
+            spells.append((r.choice([r.randrange(4), r.randrange(256)]), r.choice([0, 0, 1, 2, 3, 4, 5]),
+                           0, r.getrandbits(32), [r.choice(types) if r.random() < 0.7 else 0xff for _ in range(3)]))
+        ids = [s[0] for s in spells]
+        if op == 'recast':
+            book = r.choice([1, 1, 1, 1, 0, 2, 3])
+            inner = [(r.choice([9, 9, 9, 2]), r.choice(ids + [r.randrange(4), r.randrange(256)]), r.getrandbits(32),
+                      r.choice([0, 0, 0, 1])) for _ in range(r.choice([0, 1, 2, 4, 6]))]
+            last = r.choice(ids + [i[1] for i in inner] * 2 + [0xffff, 0xffff, r.randrange(4) | 0x100])
+            x = [r.choice([0] * 6 + [1]), r.choice([0] * 6 + [1]), last,
+                 r.choice([0, 0, 5, 30, 200, 2000, 0x7fff, 0x8000, 0xfff0]), book, inner]
+        else:
+            x = [r.getrandbits(8), r.choice([0, 0, 1, 0x101]), r.choice([0x50, 0xa0, 0xc8, 0, 0x16]),
+                 r.choice([0, 0, 0, 1]),
+                 [(r.choice([9, 9, 9, 9, 2]), r.choice(['p', 'p', 'o', 'z']), r.choice([0x23, 0x23, r.randrange(256)]),
+                   r.choice([0xff, 0xff, r.randrange(256)]), r.choice([0, 1, r.randrange(0xc8), 0xc8, 0xff]),
+                   [r.choice([0, 1, 1, 2, 0xffff]) for _ in range(3)]) for _ in range(nsp)]]
+        e.w32(emu.RAND_SEED, seed)
+        build(e, seed, ui, st, slots, [], spells)
+        extra(e, op, x)
+        calls.clear()
+        try:
+            eax = e.call(0x5b24c if op == 'recast' else 0x5cb47, budget=20_000_000)
+            out = 'ok'
+        except emu.GameExit:
+            out, eax = 'exit', 0
+        except (emu.Fault, emu.Hang):
+            out, eax = 'fault', 0
+        digs = '%08x %08x %x %08x %08x' % (fnv(e.read(*DG)), fnv(e.read(0x1000000, d.arena - 0x1000000)), d.arena,
+                                           fnv(e.read(*SCREEN)), fnv(e.read(*ITEMS)))
+        print('%d %s %x | %s | %s | %s | %s | %s | %s %x | %s | %s | %s' % (
+            n, op, seed, ' '.join('%x' % v for v in ui), ' '.join('%x' % v for v in st),
+            ''.join(map(str, slots)), '-',
+            ' ; '.join('%x %x %x %x %s' % (i, t, mk, ns, bytes(ty).hex()) for i, t, mk, ns, ty in spells),
+            out, (eax & 0xffffffff) if op == 'recast' else 0, ' ; '.join(calls) or '-', digs, show(op, x)))
+
+
+def show(op, x):
+    if op == 'recast':
+        inner = ' ; '.join('%x %x %x %x' % i for i in x[5]) or '-'
+        return 'R %x %x %x %x %x / %s' % (x[0], x[1], x[2], x[3], x[4], inner)
+    sp = ' ; '.join('%x %s %x %x %x %s' % (k, c, t, s, p, ','.join('%x' % v for v in d)) for k, c, t, s, p, d in x[4])
+    return 'I %x %x %x %x / %s' % (x[0], x[1], x[2], x[3], sp)
+
+
+VIEW_FLAGS = 0x3a8000
+VIEW = 0x3a8100
+
+
+def extra(e, op, x):
+    """The block's own set-up (tests/spellbook.rs's extra does the same)."""
+    player = e.u32(0x195aa0)
+    if op == 'recast':
+        aimed, touch, last, owed, book, inner = x
+        e.w32(0x195b40, aimed)
+        e.w32(0x195b48, touch)
+        e.w16(0x185c14, last)
+        e.w16(0x195f62, owed)
+        if book:
+            b = e.call(0x8dce3, eax=player, edx=0, ebx=0x80)
+            e.w8(b, 2 if book != 3 else 3)
+            e.w16(b + 0x67, 0x1b)
+            e.w16(b + 0x69, 1 if book == 2 else 0)
+            prev = b
+            for kind, sid, s, nest in inner:
+                o = e.call(0x8dce3, eax=prev if nest else b, edx=0, ebx=0x59)
+                e.write(o + 0x47, bytes(fill(s, 0x59)))
+                e.w8(o, kind)
+                e.w8(o + 0x90, sid)
+                prev = o
+    else:
+        ticks, wide, height, keep, spells = x
+        e.w8(0x46c, ticks)
+        e.w32(0x195bf8, VIEW_FLAGS)
+        e.w16(VIEW_FLAGS, wide)
+        e.w32(0x195b68, VIEW)
+        e.w16(VIEW + 2, height)
+        e.w32(e.u32(0x195be0) + 0x219, keep)
+        o = e.u32(player + 0x3f)
+        for kind, caster, ty, second, pic, durations in spells:
+            e.w8(o, kind)
+            e.w32(o + 0x2f, {'p': player, 'o': player + 0x47, 'z': 0}[caster])
+            e.w8(o + 0x47, ty)
+            e.w8(o + 0x49, second)
+            e.w8(o + 0x47 + 0x48, pic)
+            for i, v in enumerate(durations):
+                e.w16(o + 0x47 + 2 * i + 0x4a, v)
+            o = e.u32(o + 0x37)
 
 
 def build(e, seed, ui, st, slots, enchant, spells):
