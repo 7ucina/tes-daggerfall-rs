@@ -335,6 +335,8 @@ for n in range(count):
     hud = [(0x195b68, 4, HUDZ), (HUDZ + 6, 2, e.u16(e.u32(0x195b68) + 6))]
     hud += [(a, 4, HUDZ + 0x100) for a in (0x195d74, 0x195b78, 0x195c7c, 0x195c80, 0x195c84,
                                             0x190904, 0x190908, 0x19090c, 0x190910)]
+    # one shared picture header there, 3 x 5 (the drawings' arguments differ)
+    hud += [(HUDZ + 0x104, 2, 3), (HUDZ + 0x106, 2, 5)]
     for a, s, v in hud:
         e.write(a, v.to_bytes(s, 'little'))
     w += hud
