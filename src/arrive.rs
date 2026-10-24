@@ -431,6 +431,10 @@ pub fn tower_door(m: &mut Machine, h: &mut impl EnterHooks) -> Option<()> {
         if m.r8(b) == 0 && m.r8(b + 1) == 0 && w & 0x3800 == 0x800 && w & 0x3FF == 9 {
             let world = m.r32(WORLD);
             let mk = crate::objcode::nth(m, world, 8, 0);
+            // the grid read under the marker (9A915) faults off the grid
+            if m.faulted() {
+                return None;
+            }
             m.w32(TOWER, mk);
             let world = m.r32(WORLD);
             let o = object::find_by_id(m, world, m.r32(m.r32(TOWER) + 0x1F));

@@ -1067,3 +1067,80 @@ qcom's 7212B call (gen_qcom stubs it); potions 8F11D/8F246/8F31F (the
 potion maker screen)/8F9E1/8FBE8/8FC79/90426/9046D/90572 and loadsave
 7A191/7A3D0/7A42B/7B222/7B5AF/7B624/7B72D/7B75C/7C908.. (screens and the
 save list mostly) - not looked at in depth.
+
+## 14. Round 7b status: arriving in an area
+
+Ported (src/enter.rs): 88732, the terrain quarters about the camera
+(each whose location changed is noted and looked up, greets the player
+for kinds 4/7/0Ah/0Ch, and has its rectangle flattened by 88281 in
+XnGine's two terrain maps), now run by 866B4 for real. (src/arrive.rs):
+86B0B, a town's area entered (1E3D3, the automap buffer, people
+gridded, 4105A, quest looks 4CA9D/4C8EB, shop keepers home 86A71,
+wandering people 3FC4B/4037E/405EB/8661C through guards.rs's 401F1,
+quest relink 4C759, kept state back 7F8AE - so keep::restore now runs
+from a real caller - guild halls 28D1A, the welcome); 86794, a dungeon
+loaded (1E0C6/1E1F1, BLOCKS.BSA open/close, the tower door
+461E9/461A3/46114, links 64228, flats 7E5C2, sky colours 1478F, the
+start marker's fatal box, the automap 28EAA/28E24/28F56, lights
+263D0/2631D, HAZE.000, marker counts 9A663 = objcode::count). 1311 of
+3056 functions (1311 counted by tools/coverage.py).
+
+Hooks kept: the 3D builders 1EC32 (a town's blocks: 1E576..1E928,
+84F8F/84A7C/847BC/848CA/849E4/843E0/845F1/84E5E, 88551/888C2, about
+6.4 KB - the objects by building kind live here) and 35D6D (a dungeon
+block: 36233.., about 5.4 KB); XnGine's 25BDD, C7FD9, CD33A, 135E39,
+C3FCB, C3A60; TEXT.RSC's 4A6B5 (the expander's own tests cover it).
+objlib's 85407 (the 3D model cache, BNODEs from ARCH3D.BSA, bank.rs's
+`load_model` callee) and 86149 (a light/effect placed at the camera,
+XnGine 136AD8/154D00) are 3D presentation, not game state.
+
+Not wired: enter.rs still reaches 86B0B (866B4) and 86794 (876AD) by
+address. gen_enter's world is synthetic (no MAPS.BSA, no region), so
+running them for real there needs gen_arrive's region-backed session;
+newgame's and frame's generators stub them likewise. qinit 87F76 on the
+real area is still open (same session would serve it).
+
+Tests: gen_enter regenerated (terrain maps, aimed quarters: each clamp
+at exactly 7Ch, an edge of 0 - the division by zero - kinds 10h and
+up, a low z byte of 0, flat high ground for the 7Fh cap); gen_newgame
+and gen_frame regenerated (88732's callees stubbed instead of 88732).
+gen_arrive: 1200 cases on four regions (pool-backed session, region
+loaded by 1DD39, dungeon ids from MAPDITEM).
+
+Mutations: quarters/flatten 39 of 40 caught after aiming; the miss is
+equivalent (`0x7C - xi < wide` vs `<=`: at equality the clamp assigns
+the same value). Two earlier misses proven unobservable and left out of
+the final list: 88281's first memset's line 4E2h (the second memset of
+the same row records 4E3h over it before anything reads it), and
+88732's quarter index read back from [1A94C0] vs the loop's i (written
+just before; only stubbed hooks run between).
+
+arrive.rs: ONLY 18 of 52 caught - the round ran out of turns before
+aiming gen_arrive. The 34 misses are unreached branches, not proven
+equivalents: 8661C's edge, 4037E's kind/size/terrain tests and 405EB's
+range (people are made in 5 cases), all of 4C8EB's tests and the flag
+(no case has a kind-8 person in a building or dungeon with a faction of
+type 2/4/0Ch whose roll passes, and 4CA9D's class list), 1478F's copy,
+base and sky-kind test (its terrain kind is the booted climate), 461E9's
+tower door and 461A3's distance tests (no dungeon block of record 9 in
+the four regions' first dungeons), 2631D's record mask and floor test,
+the C35Fh flag, 28E24's mark, 9A663's kind 9 and [136911]. NEXT: an
+aiming round for gen_arrive - set the climate, put people/lights in
+blocks with factions, pick dungeons with a tower block, place the
+player from the area object's corner, give the player guild membership
+- then re-sweep with /tmp/.../r7b/a.lst's 52 mutants (listed in the
+round's report).
+
+Weak spots (reached by few cases): wandering people (3FC4B's loop, 5 of
+800 town cases: the player must stand inside the town's rectangle as
+copied from MAPS.BSA, a town kind under 9, no creatures); guild halls
+(28D1A's 287BD never: the booted session's player is in no guild). The
+4037E/28D1A mutants were still caught (the zero/no-people paths), but
+an aimed round should set guild membership and place the player from
+the area object's corner.
+
+Kept bugs: 3FC4B makes each wandering person a 3-byte object (401F1
+writes its +47h word inside it); 2631D walks up a light's parents for a
+block forever when there is none (the port stops at 0; the vectors keep
+lights inside blocks); 28D1A's "no guild" value -5 is compared as a
+dword, so it never matches a word.
