@@ -1,17 +1,19 @@
 """qinit.c's quest set-up 332F7 with its item 32EC8, foe 3323C and
 record-object 336EE initialisers and the membership count 1CBBD
-(tests/qinit.rs), on one booted object session like gen_creature.py's
-(disk tables listing MONSTER.BSA and CLASS00..18.CFG, MONSTER.BSA open),
-a snapshot restored before each case.
+(tests/qinit.rs), on a region-backed object session (regionworld.py,
+region 17: MAPS.BSA open, the region's location tables read) with
+MONSTER.BSA and CLASS00..18.CFG added to the disk tables and MONSTER.BSA
+open, a snapshot restored before each case.
 
 Each case builds a synthetic quest block (its bytes are in the line: no
 game text), a faction tree, the player's memberships, the quest-item
 table and the action-text digits, the building kinds (504D8's table,
-the factions' +2F/+31, the building the player is in), then calls 332F7
-on it. Places 31B8A and people 32A05 run for real on scripted locations
-(87F76 and 87E68's 1E3D3 load the next of two, 86397 releases; 87E68
-draws from a map table of the case's; a place drawing locations past 300
-is stopped as a hang - in the game it never ends - and not replayed);
+the factions' +2F/+31, the building the player is in), the current
+location's buildings (synthetic), then calls 332F7 on it. Places 31B8A
+and people 32A05 run for real on the region's real locations: 87F76,
+1E3D3, 87E68 and 86397 all run (the map table is the region's; a place
+drawing locations past 300 times is stopped as a hang - in the game it
+never ends - and not replayed);
 creature
 creation's own hooks are stubbed as in gen_creature.py, and 78566's stale
 class word is logged on entry. Everything else runs for real.
@@ -40,6 +42,7 @@ import dos  # noqa: E402
 import emu  # noqa: E402
 import factree  # noqa: E402
 from fill import fill, fnv  # noqa: E402
+from regionworld import RegionWorld  # noqa: E402
 
 NAME, FILES_AREA, DIRS_AREA = 0x3F0000, 0x360000, 0x368000
 BOOK, TEX, MSG = 0x330000, 0x370000, 0x372000
@@ -58,21 +61,16 @@ ARENA2 = os.path.join(sys.argv[2], 'ARENA2')
 REAL = sorted(f for f in os.listdir(ARENA2) if f.upper().endswith('.QBN'))[::4]
 EDGE = ['', 'n0c00y01.qbn', 'NOSUCH00.QBN', 'running', REAL[1].lower(), 'running']
 # the logbook (32 quest numbers at +47, entries at +87), the loader's
-# region source (+12 of [195A9C]), the current map's location table
-LOG, MAPL = 0x3B0000, 0x3B1000
+# region source (+12 of [195A9C])
+LOG = 0x3B0000
 
-e, d, _, _ = dos.boot(sys.argv[1], sys.argv[2], ['Z.CFG'])
-e.call(0x8d8cc)
-e.write(0x1917E4, b'c:\\dagger\\arena2\\\0')
-e.write(0x191834, b'd:\\dagger\\arena2\\\0')
-for a, v in ((0x1A49FC, DIRS_AREA), (0x1A49F8, DIRS_AREA), (0x1A49F4, FILES_AREA), (0x1A4A00, FILES_AREA),
-             (0x1A4A08, 0)):
-    e.w32(a, v)
+# the real locations of region 17 (Daggerfall), 87F76 / 1E3D3's map
+REGION = 17
+rw = RegionWorld(sys.argv[1], sys.argv[2], REGION)
+e, d = rw.e, rw.d
 for f in ['MONSTER.BSA'] + ['CLASS%02d.CFG' % i for i in range(19)]:
     e.write(NAME, f.encode() + b'\0')
     e.call(0x6D491, eax=NAME)
-e.write(NAME, b'dummy\0')
-e.call(0x6D430, eax=NAME)
 e.write(NAME, b'MONSTER.BSA\0')
 bsa = e.call(0x12e04, eax=NAME, edx=0, ebx=0)
 e.w32(0x195AC8, bsa)
@@ -108,26 +106,6 @@ e.record(0x6077f, 'R', calls, regs=('eax', 'edx'))
 e.record(0x5f75b, 'B', calls, regs=('eax', 'edx'))
 e.fatal_box('Err', calls)
 e.record(0x77960, 'P', calls, regs=('eax', 'edx', 'ebx'), ret=lambda: 1)
-areas = []
-
-
-def area_load(m):
-    # 87F76: the next scripted location into the area at EAX
-    a = m.reg('eax')
-    i = areas.pop(0) if areas else 0
-    calls.append('G %x %x %x %x %x' % (a, m.reg('edx'), m.reg('ebx'), m.reg('ecx'), i))
-    fill_area(m, a, i)
-    m.set_reg('eax', 0)
-
-
-def area_index(m):
-    # 1E3D3: location EDX of the map, as the next scripted one
-    a = m.reg('eax')
-    i = areas.pop(0) if areas else 0
-    calls.append('H %x %x %x' % (a, m.reg('edx'), i))
-    fill_area(m, a, i)
-
-
 def count_draw(m):
     # 87E68 runs; a place that fits nowhere draws forever (as in the
     # game): stopped after 300 draws
@@ -137,18 +115,7 @@ def count_draw(m):
     return emu.PASS
 
 
-def fill_area(m, a, i):
-    base = LOCS + 0x800 * (i + 1)
-    m.w16(a, 0x40 + i)
-    m.w32(a + 4, m.u32(base + 0x7FC))
-    m.w32(a + 8, base)
-    m.w32(a + 0xC, base + 0x300)
-    m.w32(a + 0x10, base + 0x400)
-
-
 draws = [0]
-e.stub(0x87f76, area_load)
-e.stub(0x1e3d3, area_index)
 e.stub(0x87e68, count_draw)
 # the clocks 2C589 starts and the offer 4C075 run for real: a clock's
 # travel time asks the terrain at every step (20057 answers
@@ -195,7 +162,6 @@ e.stub(0x4a748, quest_message)
 e.record(0x3f09f, 'S', calls, regs=('eax', 'edx'))
 e.record(0x45e45, 'V', calls, regs=('eax',), ret=lambda: 0)
 answer = [1]
-e.record(0x86397, 'F', calls, regs=('eax',))
 stales = []
 
 
@@ -370,11 +336,71 @@ def swizzle(qa, qsize, res, seed):
     return ' '.join(out)
 
 
-for n in range(count + len(REAL) + len(EDGE)):
-    real = (REAL + EDGE)[n - count] if n >= count else None
+# aim block 1, after every other case (the lines before it are unchanged;
+# its draws come from r after theirs): a quest of one person whose
+# location 87F76 loads - even j a town of kind -1 (+04 0, the kind rolled;
+# +03 2, retry 1), odd j a dungeon of a kind region 17 has two of (+04 1,
+# kind 2 or 0Ah; +03 3, retry 2) with the world's +1Bh set to one of
+# them (probed by loading it first), so retry 1's "not the player's"
+# would draw again where retry 2 takes it
+AIM = 80
+# aim block 2, after block 1: one place (+04 already -6, +02 low byte 1:
+# another location) set up after the region was changed to 31 or 61 by the
+# real 1DD39 - maps with locations but none of a type under 3, so 87E68
+# reads nothing and only lets the area go (86397), and the place answers 0
+AIM2 = 12
+MAIN = count + len(REAL) + len(EDGE)
+PROBE = 0x3A0000
+
+
+def aim_block(b, j):
+    b = bytearray(b)
+    w16 = lambda a, v: b.__setitem__(slice(a, a + 2), (v & 0xFFFF).to_bytes(2, 'little'))
+    for off in (0x10, 0x12, 0x14, 0x16, 0x18, 0x1A, 0x1C, 0x1E, 0x20):
+        w16(off, 1 if off == 0x18 else 0)
+    for k in range(9):
+        w16(0x24 + 2 * k, 0x40 + (SIZES[4] if k > 4 else 0))
+    b[0x38:0x3C] = bytes(4)
+    rec = 0x40
+    if j % 2 == 0:
+        b[rec + 3] = 2
+        w16(rec + 4, 0)
+        w16(rec + 6, -1)
+    else:
+        b[rec + 3] = 3
+        w16(rec + 4, 1)
+        w16(rec + 6, 2 if j % 4 == 1 else 0xA)
+    w16(rec + 8, r.choice([-1, 0, 1]))
+    return bytes(b)
+
+
+def aim2_block(b):
+    b = bytearray(b)
+    w16 = lambda a, v: b.__setitem__(slice(a, a + 2), (v & 0xFFFF).to_bytes(2, 'little'))
+    for off in (0x10, 0x12, 0x14, 0x16, 0x18, 0x1A, 0x1C, 0x1E, 0x20):
+        w16(off, 1 if off == 0x16 else 0)
+    for k in range(9):
+        w16(0x24 + 2 * k, 0x40 + (SIZES[3] if k > 3 else 0))
+    b[0x38:0x3C] = bytes(4)
+    w16(0x40 + 2, 1 | r.choice([0, 1, 2, 4]) << 8)
+    w16(0x40 + 4, -6)
+    return bytes(b)
+
+
+for n in range(MAIN + AIM + AIM2):
+    real = (REAL + EDGE)[n - count] if count <= n < MAIN else None
+    aim = n - MAIN if MAIN <= n < MAIN + AIM else None
+    aim2 = n - MAIN - AIM if n >= MAIN + AIM else None
     snap.restore()
+    here = None
+    if aim is not None and aim % 2:
+        # the id word (+1Bh) of a dungeon of the case's kind, then back
+        e.w32(emu.RAND_SEED, r.getrandbits(32))
+        e.call(0x87f76, eax=PROBE, edx=1, ebx=2 if aim % 4 == 1 else 0xA, ecx=2)
+        here = e.u16(e.u32(PROBE + 0xC) + 0x1B)
+        snap.restore()
     for a, s in ((TEX, 0x100), (MSG, 0x100), (QB, QBSIZE), (LOCS, 0x2000), (QITEMS, 0x200), (TEXT, 0x100),
-                 (LOG, 0x300), (MAPL, 0x400),
+                 (LOG, 0x300),
                  (factree.BASE, factree.SIZE * factree.MAX)):
         e.write(a, bytes(s))
     seed = r.getrandbits(32)
@@ -382,7 +408,8 @@ for n in range(count + len(REAL) + len(EDGE)):
     player = e.call(0x8dce3, eax=world, edx=0, ebx=PSIZE)
     pb = player + 0x47
     e.write(pb, fill(n * 3, PSIZE - 0x47))
-    region = r.randrange(62)
+    # the region byte names the map 1E3D3 / 87F76 read: the session's
+    region = REGION
     # the region's type-0Fh faction names people without one
     spec = factree.random_spec(r, r.randrange(1, 12), focus=region, want=0xF)
     factree.build(e, spec)
@@ -429,6 +456,10 @@ for n in range(count + len(REAL) + len(EDGE)):
         e.w32(link[0], link[2])
         setup.append(link)
     b = block(n)
+    if aim is not None:
+        b = aim_block(b, aim)
+    if aim2 is not None:
+        b = aim2_block(b)
     qa, qsize = QB, QBSIZE
     if real is not None:
         b = b''
@@ -506,14 +537,8 @@ for n in range(count + len(REAL) + len(EDGE)):
         bo = LOCS + 0x1D00
         toks += [(0x195aa4, 4, bo), (bo, 1, 0x2B), (bo + 0x15, 2, r.choice([1, 1, 0])),
                  (bo + 0x1B, 2, r.choice([r.randrange(16), 0xFFFF])), (bo + 0x43, 4, world)]
-    # the map's locations (type in +04 bits 25..29: under 3 the ones 87E68
-    # draws from), the logbook and the loader's region
-    e.write(MAPL, fill(n * 3 + 9, 0x400))
-    nmap = r.choice([0] + [1, 3, 12, 40] * 8)
-    toks += [(0x196a9c, 4, MAPL), (0x196a28, 4, nmap)]
-    for j in range(nmap):
-        kind = r.choice([0, 1, 2]) if j == 0 and r.random() < 0.9 else r.choice([0, 1, 2, 2, 3, 7, 31])
-        toks.append((MAPL + 0x11 * j + 4, 4, kind << 25 | r.getrandbits(25) | r.choice([0, 0xC0000000])))
+    # the logbook and the loader's region (the map's locations are the
+    # region's own)
     e.write(LOG, fill(n * 3 + 10, 0x300))
     for j in range(0x20):
         toks.append((LOG + 0x47 + 2 * j, 2, r.choice([0, 0, 0, 1, 7, 0x80, 0xFF, 0x100])))
@@ -524,11 +549,19 @@ for n in range(count + len(REAL) + len(EDGE)):
         name = (real[:4].lower() + real[4:8]).encode()
         toks += [(0x195a00, 4, root), (root + 0x3F, 4, qo), (qb + 6, 4, int.from_bytes(name[:4], 'little')),
                  (qb + 10, 4, int.from_bytes(name[4:8], 'little'))]
+    if here is not None:
+        toks.append((world + 0x1B, 2, here))
     for a, w, v in toks:
         e.write(a, v.to_bytes(w, 'little'))
     setup += toks
-    areas[:] = [r.randrange(2) for _ in range(24)]
-    aseq = ','.join('%x' % i for i in areas) or '-'
+    aseq = '-'
+    if aim2 is not None:
+        # the region changed by the real 1DD39 (its 1DC12 / C2D81 stubbed
+        # by regionworld), after the set-up
+        reg = 31 if aim2 % 2 == 0 else 61
+        e.w8(0x196268, reg)
+        e.call(0x1dd39, eax=reg)
+        aseq = 'region:%x' % reg
     draws[0] = 0
     answer[0] = int((seed >> 5) & 3 != 0)
     e.w32(emu.RAND_SEED, seed)
@@ -547,7 +580,9 @@ for n in range(count + len(REAL) + len(EDGE)):
             else:
                 qa = e.call(0x4bdb7, eax=NAME)
             res = '%x' % qa
-            qsize = os.path.getsize(os.path.join(ARENA2, real)) if qa else 0
+            # the name as the case gives it (DOS names ignore case)
+            on_disk = [f for f in os.listdir(ARENA2) if f.upper() == real.upper()]
+            qsize = os.path.getsize(os.path.join(ARENA2, on_disk[0])) if qa else 0
     except emu.GameExit:
         res = 'exit'  # the fatal error box 50069 ended the game
         if real is not None:
