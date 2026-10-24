@@ -77,6 +77,25 @@ e, snap = session()
 GROUPS = [0, 1, 2, 3, 6, 7, 8, 9, 0xA, 0xC, 0xD, 0xE, 0x10, 0x11, 0x14, 0x15, 0x1A, 0x1B]
 
 
+_PLANTS = []
+GROUP_LISTS = 0x185f88
+
+
+def plants():
+    """Stale group words for aim block 2 (from the session's own group
+    list table, so the list pointers are the game's)."""
+    if not _PLANTS:
+        past, near = [], []
+        for g in range(0x10000):
+            ptr = e.u32(GROUP_LISTS + 4 * g)
+            if ptr >= 0x2000000:
+                past.append(g)
+            elif ptr >= 0x1ff0000:
+                near.append(g)
+        _PLANTS.extend(past[:6] + near[:6] + [4, 5, 0xb, 6, 0xc, 0x10006, 0x1000c, 0xffff0006, 3, 0x10003])
+    return _PLANTS
+
+
 def case(n, r, aim):
     global e, snap
     e.write(DGROUP[0], snap)
@@ -163,6 +182,11 @@ def case(n, r, aim):
     # zero (the divide-error handler makes it 0) and 60430 takes the record
     # just past the table, whose category byte is whatever follows it: one
     # above 2 leaves the group as stale stack (captured at 60540)
+    if aim == 2:
+        # a chosen word in 60430's group slot [ebp-1Ch] (ebp = STACK_TOP -
+        # 8 for a call with no stack arguments), which a record of category
+        # above 2 takes as its group
+        e.w32(emu.STACK_TOP - 8 - 0x1c, r.choice(plants()))
     STALE.clear()
     try:
         e.call(addr, eax=ITEM, edx=which, budget=5_000_000)
@@ -189,4 +213,13 @@ for n in range(count):
 AIM = 300
 r = random.Random((int(sys.argv[3]) if len(sys.argv) > 3 else 1) * 1000 + 1)
 for n in range(count, count + AIM):
-    case(n, r, True)
+    case(n, r, 1)
+
+# aimed block 2: chosen stale groups planted in the slot - groups whose
+# item list 5E450 walks from a pointer past memory or just below its end
+# (the walk faults), groups 4/5/0Bh (magic item, artifact, the 11Fh item),
+# 6/0Ch and the same with high bits (60430 compares the dword)
+AIM2 = 200
+r = random.Random((int(sys.argv[3]) if len(sys.argv) > 3 else 1) * 1000 + 2)
+for n in range(count + AIM, count + AIM + AIM2):
+    case(n, r, 2)

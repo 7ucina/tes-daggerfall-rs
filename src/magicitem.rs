@@ -126,13 +126,11 @@ pub fn magic_item<H: ItemHooks + item::ItemHooks>(m: &mut Machine, h: &mut H, it
         group = if m.r16(m.r32(PLAYER) + 0x40) & 1 != 0 { 0xC } else { 6 };
     }
     loop {
-        random_item(m, h, group & 0xFFFF, item)?;
         // a stale group can send the item's list (or a nested magic item,
-        // whose result the hook drops) past memory: the original stops
-        // at that fault, so inside a guard this does too
-        if m.faulted() {
-            return None;
-        }
+        // whose result the hook drops) past memory: the caller's guard
+        // gives None then (after it the item reads as zeros, not arrows,
+        // so this loop ends)
+        random_item(m, h, group & 0xFFFF, item)?;
         if !(m.r16(item + 0x20) == 3 && m.r16(item + 0x22) == 0x12) {
             break;
         }

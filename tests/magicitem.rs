@@ -132,5 +132,5 @@ fn matches_original() {
         }
         cases += 1;
     }
-    assert_eq!(cases, 3300);
+    assert_eq!(cases, 3500);
 }
