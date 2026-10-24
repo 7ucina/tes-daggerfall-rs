@@ -456,3 +456,125 @@ pub fn item_of_kind(m: &mut Machine, h: &mut impl ItemHooks, group: u32, kind: u
     }
     Some(())
 }
+
+/// The shelves' stock lists: per shelf kind (a building's kind + 20h) a
+/// list of byte pairs (item group, chance) ending in FFh.
+const SHELF_LISTS: u32 = 0x18_6483;
+const SHELF_PLAYER: u32 = 0x19_5BE0;
+const SHELF_SHOP_FLAGS: u32 = 0x19_40D7;
+const SHELF_CAMERA: u32 = 0x19_5AA4;
+const SHELF_WORLD: u32 = 0x19_5AC4;
+
+/// A new item object under `shelf` as 5EE0C and 5F0E8 make one: kind 2
+/// at the camera's place (5EE0C's +1Dh 3E6h when `mark`, before the id)
+/// and a fresh id of the world's kind (8EB88).
+fn shelf_object(m: &mut Machine, shelf: u32, mark: bool) -> Option<u32> {
+    let o = crate::object::create_child(m, shelf, 0, 0x6B)?;
+    m.w8(o, 2);
+    let cam = m.r32(SHELF_CAMERA);
+    for k in [7, 0xB, 0xF] {
+        let v = m.r32(cam.wrapping_add(k));
+        m.w32(o + k, v);
+    }
+    if mark {
+        m.w16(o + 0x1D, 0x3E6);
+    }
+    let id = crate::object::new_id(m, m.r32(m.r32(SHELF_WORLD).wrapping_add(0x1F)) >> 16);
+    m.w32(o + 0x1F, id);
+    Some(o)
+}
+
+/// 5EE0C (equip.c): shelf `shelf` stocked for shelf kind `kind` (a
+/// building's kind + 20h) and quality `q` from the kind's list at 186483
+/// (none: nothing). Each pair's group 6 becomes 0Ch for a female player
+/// and 0Ch becomes 6 for a male one - in the list itself, which stays so
+/// (kept). Groups without an item list, 8 and 1, and with [1940D7] bit 1
+/// the magic groups 4 and 5, are passed over; group 7 is books (5F0E8).
+/// Otherwise each item of the group's list (to FFFFh) whose rarity (its
+/// template's +28h) is not over `q` comes on a d100 (7D6AE) not over
+/// (21 - rarity) * 5 * chance / 100: a new item object (+1Dh 3E6h, kept
+/// only for a 3/12h item; +15h bit 5 unless `kind` is negative) made by
+/// 5E540 from the group and its place in the list. None where the
+/// original faults or an allocation ends the game.
+pub fn stock_shelf(m: &mut Machine, h: &mut impl ItemHooks, shelf: u32, kind: u32, q: u32) -> Option<()> {
+    let mut p = m.r32(SHELF_LISTS.wrapping_add(kind.wrapping_mul(4)));
+    if p == 0 {
+        return Some(());
+    }
+    loop {
+        // a list past memory faults on its first read in the original
+        let g = m.r8(p);
+        if m.faulted() {
+            return None;
+        }
+        if g == 0xFF {
+            break;
+        }
+        if m.r8(p) == 6 && m.r16(m.r32(SHELF_PLAYER).wrapping_add(0x40)) & 1 != 0 {
+            m.w8(p, 0xC);
+        }
+        if m.r8(p) == 0xC && m.r16(m.r32(SHELF_PLAYER).wrapping_add(0x40)) & 1 == 0 {
+            m.w8(p, 6);
+        }
+        let g = m.r8(p) as u32;
+        let mut items = m.r32(GROUP_LISTS + g * 4);
+        let pass = items == 0 || g == 8 || g == 1 || (m.r8(SHELF_SHOP_FLAGS) & 2 != 0 && (g == 4 || g == 5));
+        if !pass {
+            let chance = m.r8(p.wrapping_add(1)) as i32;
+            if g == 7 {
+                stock_books(m, h, shelf, q)?;
+            } else {
+                let mut i = 0u32;
+                loop {
+                    let w = m.r16(items) as i16;
+                    if m.faulted() {
+                        return None;
+                    }
+                    if w == -1 {
+                        break;
+                    }
+                    let t = TEMPLATES.wrapping_add((m.r16(items) as i16 as i32 as u32).wrapping_mul(0x30));
+                    let rarity = m.r8(t.wrapping_add(0x28)) as i32;
+                    if m.faulted() {
+                        // an index from 8000h on puts the template past memory
+                        return None;
+                    }
+                    let odds = (0x15 - rarity) * 5 * chance / 100;
+                    if rarity <= q as i32 && range(m, 1, 100)? <= odds {
+                        let o = shelf_object(m, shelf, true)?;
+                        if kind as i32 >= 0 {
+                            m.w8(o + 0x15, m.r8(o + 0x15) | 0x20);
+                        }
+                        item_of_kind(m, h, g, i, o + 0x47)?;
+                        if m.r16(o + 0x47 + 0x20) != 3 || m.r16(o + 0x47 + 0x22) != 0x12 {
+                            m.w16(o + 0x1D, 0);
+                        }
+                    }
+                    items = items.wrapping_add(2);
+                    i = i.wrapping_add(1);
+                }
+            }
+        }
+        p = p.wrapping_add(2);
+    }
+    Some(())
+}
+
+/// 5F0E8: books for a shelf of quality `q`: n = (q + 3) / 5, one less
+/// from 4 on, then n + 2 books of kind n + 1 (5E540 group 7), each +15h
+/// bit 5, made as 5EE0C's items but without +1Dh.
+pub fn stock_books(m: &mut Machine, h: &mut impl ItemHooks, shelf: u32, q: u32) -> Option<()> {
+    let mut n = (q as i32).wrapping_add(3) / 5;
+    if n >= 4 {
+        n -= 1;
+    }
+    n += 1;
+    let mut j = 0i32;
+    while j <= n {
+        let o = shelf_object(m, shelf, false)?;
+        m.w8(o + 0x15, m.r8(o + 0x15) | 0x20);
+        item_of_kind(m, h, 7, n as u32, o + 0x47)?;
+        j += 1;
+    }
+    Some(())
+}
