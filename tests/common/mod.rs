@@ -438,6 +438,16 @@ impl RegionWorld {
     pub const NAMEBUF: u32 = 0x61_0000;
 
     pub fn new(region: u32) -> Option<RegionWorld> {
+        Self::with(region, false)
+    }
+
+    /// The same with POLITIC, CLIMATE and REGFLAT loaded (1FE74;
+    /// regionworld's tables=True).
+    pub fn with_tables(region: u32) -> Option<RegionWorld> {
+        Self::with(region, true)
+    }
+
+    fn with(region: u32, tables: bool) -> Option<RegionWorld> {
         const FILES_AREA: u32 = 0x36_0000;
         const DIRS_AREA: u32 = 0x36_8000;
         let img = image()?;
@@ -467,6 +477,13 @@ impl RegionWorld {
         daggerfall::area::dungeon(&mut m, &mut LoadHooks, 0x3A_0000, 0).unwrap();
         let n = m.r32(0x19_6A84).min(0x200);
         let dungeon_ids = (0..n).map(|i| m.r32(Self::WORK + 8 * i + 4)).collect();
+        if tables {
+            for name in ["POLITIC.PAK", "CLIMATE.PAK", "REGFLAT.BIN"] {
+                put_str(&mut m, Self::NAME, name);
+                daggerfall::disk::add_file(&mut m, Self::NAME);
+            }
+            daggerfall::map::load_tables(&mut m, &mut LoadHooks).unwrap();
+        }
         Some(RegionWorld { pw: PoolWorld::snapshot(m), region, dungeon_ids })
     }
 }

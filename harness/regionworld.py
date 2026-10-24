@@ -11,6 +11,8 @@ same order, so object and heap addresses match).
         rw.restore()
         ... rw.child / rw.player (PoolWorld's) ... e.call(routine) ...
 
+With tables=True the session also has POLITIC, CLIMATE and REGFLAT loaded
+(1FE74), so 866B4's region and climate checks see the real map.
 rw.dungeon_ids holds the region's dungeon ids (MAPDITEM's list, left in
 the work buffer by a read into a spare area); rw.locations and
 rw.dungeons the counts ([196A28], [196A84])."""
@@ -24,7 +26,7 @@ SPARE = 0x3A0000            # an area read once per session
 
 
 class RegionWorld(PoolWorld):
-    def __init__(self, exe, game, region, args=('Z.CFG',)):
+    def __init__(self, exe, game, region, args=('Z.CFG',), tables=False):
         self.e, self.d, _, _ = dos.boot(exe, game, list(args))
         e = self.e
         e.write(0x1917E4, b'c:\\dagger\\arena2\\\0')
@@ -52,4 +54,11 @@ class RegionWorld(PoolWorld):
         self.region = region
         self.locations, self.dungeons = e.u32(0x196a28), e.u32(0x196a84)
         self.dungeon_ids = [e.u32(WORK + 8 * i + 4) for i in range(min(self.dungeons, 0x200))]
+        if tables:
+            # POLITIC.PAK, CLIMATE.PAK and REGFLAT.BIN by 1FE74 (the region
+            # and climate under a position; zero in the booted session)
+            for name in ('POLITIC.PAK', 'CLIMATE.PAK', 'REGFLAT.BIN'):
+                e.write(NAME, name.encode() + b'\0')
+                e.call(0x6D491, eax=NAME)
+            e.call(0x1fe74)
         self.snap = dos.Snapshot(e, self.d)

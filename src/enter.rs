@@ -53,8 +53,8 @@ const LOCK_OPENS: u32 = 0x18_3298;
 /// What entering and leaving reach that is not ported.
 pub trait EnterHooks: RegionHooks {
     /// An unported callee `addr` with its arguments: C2FF5 (XnGine
-    /// camera), 69D36 (sounds off), 86794 (load a dungeon), C2D81
-    /// (XnGine: the location id at x, z), 86B0B, 7CBA1 (a message),
+    /// camera), 69D36 (sounds off), C2D81 (XnGine: the location id at
+    /// x, z), 7CBA1 (a message),
     /// 3F09F (a message), 69938 (a sound), 70370, 41347 (seen), 40C87
     /// (guards), 342E3 (a quest's building); and keep.rs's 76CF7, 9A6D0
     /// (XnGine: a flat of a kind) and the item makers 60430, 6077F, 5F75B;
@@ -233,7 +233,9 @@ pub fn greets(kind: u32) -> bool {
 /// high; 1 block in from each side, 2 for a walled one, +7 bits 1..5),
 /// clamped to 7Ch, takes in map `a` the average height (low 7 bits) of
 /// its edge plus 1 (an unsigned division; at most 7Fh), and map `b` 0.
-pub fn flatten(m: &mut Machine, a: u32, b: u32) {
+/// None where a negative width runs the memset past the end of memory
+/// (the original faults there).
+pub fn flatten(m: &mut Machine, a: u32, b: u32) -> Option<()> {
     let loc = m.r32(map::CURRENT_LOCATION);
     let (inset, x, z) = if m.r8(loc + 7) & 0x3E == 0 {
         let x = (m.r32(loc + 4) & 0x1FF_FFFF).wrapping_add(0x600);
@@ -282,13 +284,13 @@ pub fn flatten(m: &mut Machine, a: u32, b: u32) {
     let mut row = p;
     while row < end {
         if m.faulted() {
-            return;
+            return None;
         }
         // a negative width runs the memset past the end of memory
         for at in [row, q] {
             if at as u64 + wide as u32 as u64 > crate::machine::MEM_TOP as u64 {
                 m.r8(crate::machine::MEM_TOP);
-                return;
+                return None;
             }
         }
         memset_at(m, row, level & 0xFF, wide as u32, MAPLOGIC_C, 0x4E2, 4);
@@ -296,6 +298,7 @@ pub fn flatten(m: &mut Machine, a: u32, b: u32) {
         row = row.wrapping_add(0x100);
         q = q.wrapping_add(0x100);
     }
+    Some(())
 }
 
 /// 88732: the terrain quarters about the camera (XnGine's ids at
@@ -305,8 +308,8 @@ pub fn flatten(m: &mut Machine, a: u32, b: u32) {
 /// record 1F4h + its +0Ch byte, said by 7CBA1) unless 876AD is
 /// re-entering, then has its terrain flattened (88281 on the quarter's
 /// part of the two maps; C3FCB); C3A60 redraws the quarter. [196A80] is
-/// put back after.
-pub fn quarters(m: &mut Machine, h: &mut impl EnterHooks) {
+/// put back after. None where 88281 faults.
+pub fn quarters(m: &mut Machine, h: &mut impl EnterHooks) -> Option<()> {
     let pe = m.r32(PLAYER_ENTITY);
     let (x, z) = (m.r32(pe + 7), m.r32(pe + 0xF));
     let here = h.call(m, 0xC_2D81, &[x, z]);
@@ -333,12 +336,13 @@ pub fn quarters(m: &mut Machine, h: &mut impl EnterHooks) {
             let at = m.r32(QUARTER_AT + (m.r32(QUARTER) << 2));
             let a = at.wrapping_add(m.r32(TERRAIN_A));
             let b = m.r32(TERRAIN_B).wrapping_add(at);
-            flatten(m, a, b);
+            flatten(m, a, b)?;
             h.call(m, 0xC_3FCB, &[]);
         }
         h.call(m, 0xC_3A60, &[i]);
     }
     m.w32(map::CURRENT_LOCATION, saved);
+    Some(())
 }
 
 /// 866B4: outdoors (a town or the wilderness), find the location under
@@ -350,7 +354,7 @@ pub fn reposition(m: &mut Machine, h: &mut impl EnterHooks) -> Option<()> {
     if m.r8(OUTDOORS) > 2 {
         return Some(());
     }
-    quarters(m, h);
+    quarters(m, h)?;
     let pe = m.r32(PLAYER_ENTITY);
     let (x, z) = (m.r32(pe + 7), m.r32(pe + 0xF));
     let id = h.call(m, 0xC_2D81, &[x, z]);
@@ -372,7 +376,7 @@ pub fn reposition(m: &mut Machine, h: &mut impl EnterHooks) -> Option<()> {
             leave(m, h, here)?;
         } else {
             let at = m.r32(m.r32(map::CURRENT_LOCATION)) >> 0x14;
-            h.call(m, 0x8_6B0B, &[at]);
+            crate::arrive::enter_town(m, h, at)?;
         }
     }
     Some(())
@@ -443,7 +447,7 @@ pub fn relocate(m: &mut Machine, h: &mut impl EnterHooks, region: u32, outdoors:
             m.w8(NESTED, m.r8(NESTED).wrapping_sub(1));
         }
         3 => {
-            h.call(m, 0x8_6794, &[loc]);
+            crate::arrive::load_dungeon(m, h, loc)?;
             crate::keep::load_automap(m)?;
         }
         _ => {}
