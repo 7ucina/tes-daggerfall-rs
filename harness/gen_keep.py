@@ -28,7 +28,12 @@ After the random cases comes an aimed block on its own stream (seed *
 1000 + 1): 287BD noting a building's name on the town map ('note', and
 'note2' running it twice so the second finds the name), with the hard-disk
 root set and notes files made for it; those lines add the written files'
-digest as a last field.
+digest as a last field. A second aimed block (seed * 1000 + 2) takes the
+case the first keeps out: a TEXT.RSC-named record (8000h) over old buffer
+contents. 8BD50 then reads TEXT.RSC's directory from [195D6C] (0 here,
+which reads nothing), so 3D412's size is its stack slot's stale word;
+those lines add each 3D412 call's stale word (at 3D43Ah) as one more
+field, which the test hands to the port (TextHooks::dir_stale).
 
 Line: case K | steps | op args rets | calls | result | digests [| files]"""
 import os
@@ -36,6 +41,9 @@ import random
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+from unicorn import UC_HOOK_CODE  # noqa: E402
+from unicorn.x86_const import UC_X86_REG_EBP  # noqa: E402
 
 import emu  # noqa: E402
 from fill import fill, fnv  # noqa: E402
@@ -479,9 +487,22 @@ def notes_file(clock):
     return bytes(out)
 
 
-AIM_NOTES = 300
-r = random.Random((int(sys.argv[3]) if len(sys.argv) > 3 else 1) * 1000 + 1)
-for k in range(count, count + AIM_NOTES):
+# 3D412's directory-size slot [ebp-18h] before its 2-byte read: where the
+# read gives less (no TEXT.RSC open here) the original keeps this stale
+# stack word; the aim-2 lines hand them to the port (TextHooks::dir_stale)
+STALE = []
+
+
+def _dir_stale(uc, addr, size, ud):
+    ebp = uc.reg_read(UC_X86_REG_EBP)
+    STALE.append(int.from_bytes(uc.mem_read(ebp - 0x18, 2), 'little'))
+
+
+e.uc.hook_add(UC_HOOK_CODE, _dir_stale, begin=0x3d43a, end=0x3d43a)
+e.uc.ctl_flush_tb()  # blocks translated by the random cases would miss it
+
+
+def note_case(k, r, aim):
     pw.restore()
     e.write(0, bytes(0x100))
     e.write(SCRATCH, bytes(0x2000))
@@ -492,18 +513,28 @@ for k in range(count, count + AIM_NOTES):
     w = setup(op)
     f = w.facts
     w.st('w', 0x195c44, COPY)
-    text_rec = r.random() < 0.05
-    if r.random() < 0.6 and not text_rec:
-        # old contents in the buffer (287BD clears all 50000 bytes). Not
-        # with a TEXT.RSC-named record: 8BD50 reads TEXT.RSC's directory
-        # into this buffer first, and the session has no TEXT.RSC open, so
-        # the old bytes would be taken for the directory
+    text_rec = r.random() < 0.05 or aim
+    filled = r.random() < 0.6 and (aim or not text_rec)
+    if filled:
+        # old contents in the buffer (287BD clears all 50000 bytes). With
+        # a TEXT.RSC-named record 8BD50 first reads TEXT.RSC's directory
+        # into this buffer from [195D6C] - 0 here, which reads nothing -
+        # so the old bytes are taken for the directory, and its size is
+        # 3D412's stale stack slot: kept out of this block, which predates
+        # capturing it; aim block 2 has them
         w.st('f', COPY, r.getrandbits(32), 50000)
     hd = r.choice([b'', b'', b'c:\\dagger\\', b'c:\\nowhere\\'])
     w.st('S', 0x1917e4, hd.hex())
     i = r.randrange(12)
     rec = RECS + 0x1a * i
-    w.st('h', rec, r.getrandbits(15) | (0x8000 if text_rec else 0))
+    word = r.getrandbits(15) | (0x8000 if text_rec else 0)
+    w.st('h', rec, word)
+    if aim and filled and r.random() < 0.5:
+        # the record's id (8BD50: the word's low 15 bits) in the old
+        # contents taken for TEXT.RSC's directory, at an entry the stale
+        # size's count reaches (6E44h / 6 = 4704 entries)
+        ent = r.choice([r.randrange(4448, 4704), r.randrange(4448, 4704), r.randrange(0, 4448), 4703])
+        w.st('h', COPY + 6 * ent, word & 0x7fff)
     w.st('h', rec + 0x12, r.choice([0, 0x2a, 0x6c, 0xffff, r.getrandbits(16)]))
     w.st('b', rec + 0x18, r.choice([0, 1, 2, 3, 5, 9, 0xa, 0xb, 0xc, 0xd, 0xe, 0xf, 0x14]))
     if r.random() < 0.15:
@@ -533,6 +564,7 @@ for k in range(count, count + AIM_NOTES):
     head = 'case %x | %s | %s %s %s' % (k, ' '.join(':'.join(s) for s in w.steps), op,
                                         ','.join('%x' % a for a in args),
                                         ' '.join('%x' % rets[a] for a in (0x9a6d0, 0x342e3, 0x41347)))
+    STALE.clear()
     try:
         for _ in range(2 if op == 'note2' else 1):
             e.call(0x287bd, eax=objs[o], edx=rec)
@@ -543,5 +575,21 @@ for k in range(count, count + AIM_NOTES):
         res = 'hang'
     except emu.GameExit:
         res = 'exit'
-    print('%s | %s | %s | %s | %s' % (head, ' ; '.join(calls) or '-', res,
-                                      digests() if res not in ('fault', 'hang') else '-', files_digest()))
+    line = '%s | %s | %s | %s | %s' % (head, ' ; '.join(calls) or '-', res,
+                                        digests() if res not in ('fault', 'hang') else '-', files_digest())
+    if aim:
+        line += ' | ' + (','.join('%x' % v for v in STALE) or '-')
+    print(line)
+
+
+AIM_NOTES = 300
+r = random.Random((int(sys.argv[3]) if len(sys.argv) > 3 else 1) * 1000 + 1)
+for k in range(count, count + AIM_NOTES):
+    note_case(k, r, False)
+
+# aim block 2: TEXT.RSC-named records over old buffer contents (the
+# combination block 1 keeps out), with 3D412's stale size words
+AIM_TEXT = 120
+r = random.Random((int(sys.argv[3]) if len(sys.argv) > 3 else 1) * 1000 + 2)
+for k in range(count + AIM_NOTES, count + AIM_NOTES + AIM_TEXT):
+    note_case(k, r, True)

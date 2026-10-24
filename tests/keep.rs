@@ -15,6 +15,9 @@ const COPY: u32 = 0x3D_0000;
 struct Rec {
     calls: Vec<String>,
     rets: [u32; 3],
+    /// 3D412's stale size words, in call order (gen_keep's aim block 2);
+    /// None: the port's own slot, as the earlier lines were made
+    stale: Option<std::collections::VecDeque<u16>>,
 }
 
 impl ArchiveHooks for Rec {
@@ -29,6 +32,12 @@ impl daggerfall::text::TextHooks for Rec {
     }
     fn building_npc(&mut self, _: &mut Machine, building: u32) -> u32 {
         self.call_q(building)
+    }
+    fn dir_stale(&mut self, m: &mut Machine) -> u16 {
+        match &mut self.stale {
+            Some(q) => q.pop_front().expect("more 3D412 calls than the line's stale words"),
+            None => m.r16(0x3E_8C00),
+        }
     }
 }
 
@@ -172,7 +181,11 @@ fn matches_original() {
         let op: Vec<&str> = p[2].split(' ').collect();
         let args: Vec<u32> = if op[1] == "-" { vec![] } else { op[1].split(',').map(hex).collect() };
         let rets = [hex(op[2]), hex(op[3]), hex(op[4])];
-        let mut h = Rec { calls: Vec::new(), rets };
+        // aim block 2's lines end in 3D412's stale size words
+        let stale = p.get(7).map(|f| {
+            if *f == "-" { std::collections::VecDeque::new() } else { f.split(',').map(|v| hex(v) as u16).collect() }
+        });
+        let mut h = Rec { calls: Vec::new(), rets, stale };
         let m = &mut pw.m;
         let r = match op[0] {
             "keep" => m.guard(keep::keep),
@@ -246,6 +259,9 @@ fn matches_original() {
             fnv(&m.mem[0..0x100])
         );
         assert_eq!(d, p[5], "digests: {line:.300}");
+        if let Some(q) = &h.stale {
+            assert!(q.is_empty(), "fewer 3D412 calls than the line's stale words: {line:.300}");
+        }
         if let Some(want) = p.get(6) {
             let files: Vec<String> =
                 m.dos.written_files().iter().map(|(k, v)| format!("{k}:{:x}:{:08x}", v.len(), fnv(v))).collect();
