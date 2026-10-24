@@ -17,6 +17,7 @@ use crate::random::{div0, rand, rem0, udiv0};
 /// XnGine's drawing and its heading.
 pub trait HudHooks {
     /// 144ED8: copy the `w` x `h` block at `src` to (x, y) (`flag`).
+    #[allow(clippy::too_many_arguments)]
     fn blit(&mut self, m: &mut Machine, x: u32, y: u32, w: u32, h: u32, src: u32, flag: u32);
     /// 144F68: draw the `w` x `h` picture at `src` at (x, y).
     fn bar(&mut self, m: &mut Machine, x: u32, y: u32, w: u32, h: u32, src: u32);
