@@ -425,7 +425,8 @@ def case(n, r, aim=None):
             args = '%x' % k
             e.call(0x88c0e, eax=k)
             v = 0
-        elif op == 'strike':
+        elif op in ('strike', 'strike2'):
+            op = 'strike'
             # 5A9F8: the player's weapon casts; the new spell goes under the
             # listener's parent (+43h)
             s.put('d', LISTEN + 0x43, (r.choice([P, M, X]), 0))
@@ -437,6 +438,11 @@ def case(n, r, aim=None):
                 used.append(ids[0])
             sid = r.choice(used)
             k = [e.u8(BOOK + 0x59 * i + 0x49) for i in range(BOOK_N)].index(sid)
+            if aim == 'strike2' and r.random() < 0.4:
+                # effect 2 none and a nonzero last byte (its chance, which
+                # scale then leaves as copied)
+                s.put('b', BOOK + 0x59 * k + 4, 0xFF)
+                s.put('b', BOOK + 0x59 * k + 0x58, r.choice([0x5A, 1, 0xFF]))
             if k > 0 and r.random() < 0.3:
                 # an entry not in use with the same id ahead of it
                 j = r.randrange(k)
@@ -568,5 +574,10 @@ for n in range(count):
     case(n, r)
 # aimed: the player's weapon casting (5A9F8), on its own stream
 r_aim = random.Random((int(sys.argv[3]) if len(sys.argv) > 3 else 1) * 1000 + 1)
-for n in range(count, count + (int(sys.argv[5]) if len(sys.argv) > 5 else 600)):
+aims = int(sys.argv[5]) if len(sys.argv) > 5 else 600
+for n in range(count, count + aims):
     case(n, r_aim, 'strike')
+# aimed 2: effect 2 none and a nonzero last record byte (its own stream)
+r_aim = random.Random((int(sys.argv[3]) if len(sys.argv) > 3 else 1) * 1000 + 2)
+for n in range(count + aims, count + aims + 300):
+    case(n, r_aim, 'strike2')
