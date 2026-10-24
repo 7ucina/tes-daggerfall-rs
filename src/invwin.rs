@@ -1122,7 +1122,7 @@ fn own_click_body(m: &mut Machine, h: &mut impl ActionHooks, o: u32) -> Option<(
         _ => return Some(()),
     }
     let letter = m.r16(o.wrapping_add(0x67)) == 0x17;
-    if !((!letter || kind == 2) && (!letter || m.r32(PILE) != m.r32(WAGON))) {
+    if letter && (kind != 2 || m.r32(PILE) == m.r32(WAGON)) {
         return Some(());
     }
     if m.r32(PILE) == m.r32(WAGON) {
@@ -1428,9 +1428,7 @@ fn settle_lent(m: &mut Machine, h: &mut impl ActionHooks) -> Option<()> {
     let (mut failed, mut n) = (false, 0u32);
     pre_order(m, root, &mut |m: &mut Machine, o| {
         n += 1;
-        if n > VISITS {
-            failed = true;
-        } else if !failed && lend_back(m, h, o).is_none() {
+        if n > VISITS || (!failed && lend_back(m, h, o).is_none()) {
             failed = true;
         }
         0
@@ -1484,9 +1482,7 @@ fn price_taken(m: &mut Machine, o: u32) -> u32 {
         let half = v >> 1;
         let shop = m.r8(m.r32(SHOP).wrapping_add(0x18));
         let holiday = |m: &Machine| crate::calendar::holiday_today(m, m.r32(CLOCK), m.r8(REGION) as u32);
-        let add = if shop == 0xD && holiday(m) == 0x31 && m.r16(o + 0x67) == 3 {
-            half
-        } else if shop == 9 && holiday(m) == 0x1D {
+        let add = if (shop == 0xD && holiday(m) == 0x31 && m.r16(o + 0x67) == 3) || (shop == 9 && holiday(m) == 0x1D) {
             half
         } else if m.r8(FLAGS6) & 0x80 == 0 {
             v
