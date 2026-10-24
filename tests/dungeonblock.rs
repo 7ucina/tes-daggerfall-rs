@@ -129,6 +129,13 @@ fn matches_original() {
             .m
             .guard(|m| match w[0] {
                 "block" => dungeonblock::block(m, &mut h, 0x19_676C + 4 * args[1]),
+                "list" => {
+                    let world = m.r32(0x19_5AC4);
+                    let parent = daggerfall::object::create_child(m, world, 0, 0)?;
+                    let list = WORK.0 as u32 + args[1];
+                    dungeonblock::records(m, &mut h, parent, list, args[2])?;
+                    dungeonblock::actions(m, list)
+                }
                 "blocks" => {
                     for i in args[1]..args[1] + args[2] {
                         dungeonblock::block(m, &mut h, 0x19_676C + 4 * i)?;

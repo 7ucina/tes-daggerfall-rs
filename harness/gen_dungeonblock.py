@@ -123,12 +123,19 @@ def run(rw, k, op, args, steps):
     try:
         if op == 'block':
             e.call(0x35d6d, eax=0x19676c + 4 * args[1], budget=1_000_000_000)
+        elif op == 'list':
+            # 36233 then 367E5 on a synthetic record list (aim block 2)
+            parent = e.call(0x8dce3, eax=e.u32(0x195ac4), edx=0, ebx=0)
+            e.call(0x36233, eax=parent, edx=WORK[0] + args[1], ebx=args[2], budget=1_000_000)
+            e.call(0x367e5, eax=parent, edx=WORK[0] + args[1], ebx=args[2], budget=1_000_000)
         else:
             for i in range(args[1], args[1] + args[2]):
                 e.call(0x35d6d, eax=0x19676c + 4 * i, budget=1_000_000_000)
         res = '-'
-    except emu.Fault:
+    except emu.Fault as x:
         res = 'fault'
+        if os.environ.get('LOG'):
+            sys.stderr.write('fault %s\n' % x)
     except emu.GameExit:
         res = 'exit'
     except emu.Hang as x:
@@ -170,6 +177,180 @@ for region in REGIONS:
         else:
             i = r.randrange(nb)
             op, args = 'blocks', [dn, i, min(nb - i, r.choice([2, 2, 3]))]
+        run(rw, k, op, args, steps)
+        k += 1
+    rw.e.close()
+
+
+def w_(steps, k, at, v):
+    steps.append([k, '%x' % at, '%x' % (v & 0xFFFFFFFF)])
+
+
+# RDBs holding what the region's dungeons rarely reach (scanned from
+# BLOCKS.BSA): people (S...), the 6392h 'F' 416Bh flat (S161), start
+# markers and empty quarters (M...), 2BFh/2C0h models and every marker
+# kind (N...), doors 226h (B...), the one number of 200h or more (S999)
+NAMED = [('S', n) for n in (20, 40, 41, 70, 80, 81, 160, 180, 205)] + [('S', 161)] * 3 + \
+    [('M', n) for n in range(9)] + [('N', n) for n in (0, 1, 2, 3, 14, 15, 21, 37, 63)] + \
+    [('B', n) for n in (0, 1, 2)] + [('S', 999)] * 3
+LETTERS = 'NWLSBM'
+
+
+def actions_area(steps):
+    """The action records filled (so a short clear shows) and their count
+    not 0."""
+    steps.append(['f', '199d78', '%x' % r.getrandbits(32), '1000'])
+    w_(steps, 'w', 0x1a3a78, r.choice([0, 0, 1, 5, 0x20]))
+
+
+def aim1(rw):
+    """Aim block 1: 35D6D on chosen RDBs (the block record's letter and
+    number rewritten), the record's place at the corner or not, its flag
+    4 set or not; a letter past NWLSBM or a number not in BLOCKS.BSA (the
+    fatal box, sometimes with an error already reported)."""
+    e = rw.e
+    dn = r.randrange(rw.dungeons)
+    nb = read_dungeon(e, dn)
+    steps = []
+    common_steps(steps)
+    actions_area(steps)
+    i = r.randrange(max(nb, 1))
+    at = 0x19676c + 4 * i
+    x = r.random()
+    if x < 0.08:
+        word = r.choice([6, 7]) << 11 | r.randrange(0x400)
+    elif x < 0.14:
+        word = r.randrange(6) << 11 | r.choice([998, 0x3ff, 0x1ff])
+    else:
+        letter, num = r.choice(NAMED)
+        word = LETTERS.index(letter) << 11 | num
+    # bit 10 (the byte at +3's bit 2) makes the start marker; 14 and 15
+    # are not read
+    w_(steps, 'h', at + 2, word | r.choice([0, 0x400, 0x400, 0xc000, 0xc400]))
+    if r.random() < 0.5:
+        w_(steps, 'b', at, r.choice([0, 0, 1, 0xff, 0x80]))
+        w_(steps, 'b', at + 1, r.choice([0, 0, 1, 0xff, 0x7f]))
+    w_(steps, 'b', 0x1962aa, r.choice([0, 0, 0, 0, 1]))
+    return 'block', [dn, i], steps
+
+
+def aim2(rw):
+    """Aim block 2: 36233 and 367E5 directly on a synthetic record list in
+    the work buffer (the RDB's model list at +14h, an action-data list at
+    +233Ch, records at +3000h, their resources at +5000h, action records
+    at +7000h): what the shipped RDBs never hold - type bytes with high
+    bits, action offsets of 0, a list ending in a link of 0, flags and
+    colours with the sign bit, marker frames over 1Fh, picture frames of
+    40h on, lights and unknown types in chains, more than 200h objects
+    made."""
+    e = rw.e
+    dn = r.randrange(rw.dungeons)
+    read_dungeon(e, dn)
+    steps = []
+    common_steps(steps)
+    actions_area(steps)
+    B = WORK[0]
+    w_(steps, 'w', B + 4, r.choice([2, 4, 8]))
+    for i in range(8):
+        mid = r.choice([b'703', b'704', b'550', b'123', b'000', b'999', b'7a3'])
+        look = r.choice([b'01', b'99', b'0x', b'  '])
+        for j, ch in enumerate(mid + look + b'XYZ'):
+            w_(steps, 'b', B + 0x14 + 8 * i + j, ch)
+    # the action-data list 361B7 walks
+    w_(steps, 'w', B + 0x233c, 0x2400)
+    ne = r.randrange(1, 5)
+    for i in range(ne):
+        p = B + 0x2400 + 0x10 * i
+        w_(steps, 'w', p, 0x2400 + 0x10 * (i + 1))
+        w_(steps, 'h', p + 4, 0 if i == ne - 1 else r.choice([1, 0x100, 0x8000, 0xffff]))
+        # an action of its own, ending (shared actions would make cycles:
+        # the original then writes action records forever)
+        w_(steps, 'w', p + 6, r.choice([0x7800 + 0x10 * i, 0xffffffff]))
+        q = B + 0x7800 + 0x10 * i
+        steps.append(['f', '%x' % q, '%x' % r.getrandbits(32), '10'])
+        w_(steps, 'w', q + 5, r.choice([0xffffffff, 0]))
+        w_(steps, 'b', q + 9, r.choice([0, 1, 2, 3, 7, 8, 9]))
+        w_(steps, 'h', p + 0xa, r.choice([0, 0x10, 0x100, 0x8010, r.getrandbits(16)]))
+        w_(steps, 'b', p + 0xc, r.getrandbits(8))
+    n = r.randrange(1, 12)
+
+    def rec(j):
+        return 0x3000 + 0x20 * j
+
+    def res(j):
+        return 0x5000 + 0x20 * j
+
+    def link(i):
+        # forward only (no cycles): a later record, or an end
+        return r.choice([rec(j) for j in range(i + 1, n)] + [0xffffffff, 0xffffffff, 0])
+    for i in range(n):
+        p = B + rec(i)
+        w_(steps, 'w', p, rec(i + 1) if i < n - 1 else r.choice([0xffffffff, 0, 0xfffffff0]))
+        for o in (8, 0xc, 0x10):
+            w_(steps, 'w', p + o, r.choice([r.getrandbits(16), -r.getrandbits(16)]))
+        # types 1..3 (0x43, 0x83: high bits, read as 3); 0x21, 0 and 4
+        # are no type - not first: the original's object there is a stack
+        # slot earlier calls left (later ones repeat the record before)
+        ty = r.choice([1, 1, 2, 2, 3, 3, 3, 3, 0x43, 0x83] * 3 + ([0x21, 0, 4] if i else []))
+        w_(steps, 'b', p + 0x14, ty)
+        w_(steps, 'w', p + 0x15, res(i))
+        q = B + res(i)
+        steps.append(['f', '%x' % q, '%x' % r.getrandbits(32), '20'])
+        if ty & 0x3f == 1:
+            w_(steps, 'h', q + 0xc, r.choice([0, 1, 2, 7, 0xffff]))
+            w_(steps, 'h', q + 0xe, r.choice([0, 0, 0x10, 0x8010, 0x100, 0x7ff0, 0xfff0]))
+            w_(steps, 'w', q + 0x13, r.choice([0x7000 + 0x10 * i, 0x7000 + 0x10 * i, 0, 0xffffffff]))
+            # its action: linking forward only
+            a = B + 0x7000 + 0x10 * i
+            steps.append(['f', '%x' % a, '%x' % r.getrandbits(32), '10'])
+            w_(steps, 'w', a + 5, link(i))
+            w_(steps, 'b', a + 9, r.choice([0, 1, 2, 3, 7, 8, 9]))
+        elif ty & 0x3f == 2:
+            w_(steps, 'w', q + 4, link(i))
+        elif ty & 0x3f == 3:
+            t = r.choice([0x6380 | r.choice([0xa, 0xa, 0xf, 0xf, 0x10, 0x10, 0x2a, 0x2f, 0x30, 0x12, 0x5a]),
+                          0x6392, 0x6390, 0x638a, r.getrandbits(16), 0x6340 | r.randrange(0x40)])
+            w_(steps, 'h', q, t)
+            w_(steps, 'h', q + 2, r.choice([0, 0, 0x10, 0x20, 0x30, 0x8000, 0xffe0, r.getrandbits(16)]))
+            if t == 0x6392 and r.random() < 0.7:
+                w_(steps, 'b', q + 4, 0x46)
+                w_(steps, 'w', q + 6, 0x416b)
+                w_(steps, 'b', q + 0xa, r.choice([5, 5, 4]))
+            else:
+                w_(steps, 'w', q + 6, link(i))
+                w_(steps, 'b', q + 0xa, r.choice([0x1d, 0x1d, 5, r.getrandbits(8)]))
+    # the 6392h flat's link 416Bh: a light ending the chain
+    w_(steps, 'b', B + 0x416b + 0x14, 2)
+    w_(steps, 'w', B + 0x416b + 0x15, 0x5800)
+    steps.append(['f', '%x' % (B + 0x5800), '%x' % r.getrandbits(32), '10'])
+    w_(steps, 'w', B + 0x5804, 0xffffffff)
+    # the block record (not the corner: 2BFh/2C0h deleted) and the
+    # objects made so far
+    p = 0x19676c
+    w_(steps, 'w', 0x199608, p)
+    w_(steps, 'b', p, r.choice([0, 0, 1]))
+    w_(steps, 'b', p + 1, r.choice([0, 0, 1]))
+    w_(steps, 'b', p + 3, r.choice([0, 4]))
+    w_(steps, 'w', 0x1995e8, B)
+    w_(steps, 'w', 0x199604, B)
+    w_(steps, 'w', 0x199614, r.choice([0] * 14 + [3, 0x1fe, 0x1ff, 0x200, 0x201]))
+    w_(steps, 'b', 0x1962aa, r.choice([0, 0, 1]))
+    return 'list', [dn, rec(0), r.randrange(10)], steps
+
+
+# aimed blocks: after every random case, each from its own stream, so the
+# lines above stay as they were
+for blk, (fn, n_) in enumerate([(aim1, 120), (aim2, 160)], 1):
+    r = random.Random(int(sys.argv[3]) * 1000 + blk if len(sys.argv) > 3 else 1000 + blk)
+    region = REGIONS[blk % len(REGIONS)]
+    rw = session(region)
+    print('region %x | -' % region)
+    for _ in range(n_):
+        rw.restore()
+        e = rw.e
+        e.write(0, bytes(0x100))
+        e.write(WORK[0], bytes(WORK[1]))
+        op, args, steps = fn(rw)
         run(rw, k, op, args, steps)
         k += 1
     rw.e.close()

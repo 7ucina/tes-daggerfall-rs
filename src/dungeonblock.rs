@@ -249,10 +249,14 @@ pub fn model_name(m: &mut Machine, o: u32, src: u32) {
 pub fn records(m: &mut Machine, h: &mut impl DungeonHooks, parent: u32, rec: u32, n: u32) -> Option<()> {
     let mut rec = rec;
     let mut walked = 0;
+    // the object made (a local of the whole walk: a record of another
+    // type lists and places the previous record's object again; as the
+    // first record, the original reads a stack slot earlier calls left -
+    // the shipped RDBs only hold types 1..3)
+    let mut o = 0u32;
     loop {
         let off = rec.wrapping_sub(base(m));
         let kind = m.r8(rec + 0x14) & 0x3F;
-        let mut o = 0u32;
         match kind {
             1 => {
                 let g = m.r32(rec + 0x15).wrapping_add(base(m));
@@ -302,9 +306,7 @@ pub fn records(m: &mut Machine, h: &mut impl DungeonHooks, parent: u32, rec: u32
                                 m.w32(RANGE, ((m.r8(f + 5) as u32) << 3).wrapping_neg());
                             }
                             m.w8(LEVEL, m.r8(f + 4));
-                            if m.r8(m.r32(RECORD) + 3) & 4 != 0 {
-                                o = marker_object(m, parent, t)?;
-                            }
+                            o = if m.r8(m.r32(RECORD) + 3) & 4 != 0 { marker_object(m, parent, t)? } else { 0 };
                         }
                         0xD => {
                             o = marker_object(m, parent, t)?;
