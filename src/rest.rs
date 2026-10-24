@@ -524,6 +524,25 @@ pub fn rest_frame(m: &mut Machine, h: &mut impl RestHooks) -> Option<()> {
     m.guard(|m| rest_frame_body(m, h)).flatten()
 }
 
+/// The view's pictures (hud.rs 5CE17, run for real): XnGine's drawing
+/// through TimeHooks::call.
+struct Hud<'a, H>(&'a mut H);
+
+impl<H: RestHooks> crate::hud::HudHooks for Hud<'_, H> {
+    fn blit(&mut self, m: &mut Machine, x: u32, y: u32, w: u32, h: u32, src: u32, flag: u32) {
+        self.0.call(m, 0x14_4ED8, &[x, y, w, h, src, flag]);
+    }
+    fn bar(&mut self, m: &mut Machine, x: u32, y: u32, w: u32, h: u32, src: u32) {
+        self.0.call(m, 0x14_4F68, &[x, y, w, h, src]);
+    }
+    fn picture(&mut self, m: &mut Machine, x: u32, y: u32, w: u32, h: u32, src: u32) {
+        self.0.call(m, 0x14_4FB4, &[x, y, w, h, src]);
+    }
+    fn heading(&mut self, m: &mut Machine, x0: u32, z0: u32, x1: u32, z1: u32) -> u32 {
+        self.0.call(m, 0xC_808D, &[x0, z0, x1, z1])
+    }
+}
+
 fn rest_frame_body(m: &mut Machine, h: &mut impl RestHooks) -> Option<()> {
     m.w8(0x19_629E, 0);
     let mode = m.r8(MODE);
@@ -531,7 +550,7 @@ fn rest_frame_body(m: &mut Machine, h: &mut impl RestHooks) -> Option<()> {
         return Some(());
     }
     h.call(m, 0x14_3914, &[0]);
-    h.call(m, 0x5_CE17, &[]);
+    crate::hud::draw(m, &mut Hud(h))?;
     m.w8(0x19_629E, 1);
     m.w8(COLOUR, 0x92);
     if room_expired(m, h) != 0 {

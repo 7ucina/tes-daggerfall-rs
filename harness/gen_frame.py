@@ -45,6 +45,7 @@ count = int(sys.argv[4]) if len(sys.argv) > 4 else 300
 BUDGET = 40_000_000
 LOW = e.read(0, 0x10000)
 KINDS = 0x18487E
+HUDZ = 0x1F00000
 
 # the stubbed callees and their argument counts (as the port passes them)
 ARGS = {
@@ -52,7 +53,7 @@ ARGS = {
     0x2f369: 1, 0x2f3fa: 1, 0x2f490: 3, 0x2f72f: 4, 0x2fa97: 0, 0x310e1: 2, 0x3478d: 0, 0x3ec2a: 1,
     0x3f09f: 1, 0x3f557: 0, 0x3fc4b: 0, 0x3fcbd: 0, 0x401f1: 1, 0x4083a: 3, 0x40afd: 0, 0x40fc1: 1, 0x410d7: 1,
     0x41347: 0, 0x4259c: 1, 0x42f0f: 1, 0x45e45: 1, 0x4d195: 1, 0x50c23: 0, 0x5a9f8: 2,
-    0x5aae4: 3, 0x5b107: 3, 0x5b772: 2, 0x5cb47: 0, 0x5ce17: 0, 0x5f75b: 2, 0x601ed: 2, 0x60430: 2, 0x6077f: 2,
+    0x5aae4: 3, 0x5b107: 3, 0x5b772: 2, 0xcd20e: 3, 0x5f75b: 2, 0x601ed: 2, 0x60430: 2, 0x6077f: 2,
     0x614fb: 1, 0x64589: 2, 0x64708: 0, 0x65937: 2, 0x67d4f: 0, 0x68c06: 0, 0x6987b: 0,
     0x698ec: 0, 0x69938: 3, 0x69b7f: 0, 0x69d36: 0, 0x6a54b: 1, 0x6cb53: 1, 0x70370: 2, 0x7242f: 1,
     0x76b50: 0, 0x77960: 3, 0x77a23: 0, 0x77b9e: 0, 0x797e2: 2, 0x7cb4f: 1, 0x7cba1: 1, 0x7cc66: 0,
@@ -131,13 +132,14 @@ def clock(m):
     m.set_reg('edx', answer(0x7e351))
 
 
-def with_stack(addr):
-    """144F68 and 7CA85: four registers and a stack argument (ret 4)."""
+def with_stack(addr, k=1):
+    """144F68, 144FB4 and 7CA85: four registers and a stack argument (ret
+    4); 144ED8 two (ret 8)."""
     def fn(m):
-        args = [m.reg(x) for x in REGS] + [m.stack_arg(0)]
+        args = [m.reg(x) for x in REGS] + [m.stack_arg(i) for i in range(k)]
         calls.append(' '.join('%x' % v for v in [addr] + args))
         m.set_reg('eax', answer(addr))
-        m.pop_args = 4
+        m.pop_args = 4 * k
     return fn
 
 
@@ -167,6 +169,10 @@ e.stub(0x13f4b, filler(0x13f4b, 2, 'ebx', 2))
 e.stub(0xce70d, filler(0xce70d, 3, 'ecx', 3))
 e.stub(0x7e350, clock)
 e.stub(0x144f68, with_stack(0x144f68))
+# the active spells' icons 5CB47 and the view's pictures 5CE17 run (the
+# port's spellbook::effect_icons and hud::draw); XnGine draws them
+e.stub(0x144fb4, with_stack(0x144fb4))
+e.stub(0x144ed8, with_stack(0x144ed8, 2))
 e.stub(0x7ca85, with_stack(0x7ca85))
 e.stub(0xa0040, vga)
 e.stub(0x63512, staler(0x63512, 0x10))
@@ -210,7 +216,7 @@ def frame_writes(player, weapon):
     FLEN = r.choice([16, 33, 33, 70, 100, 1, 500])
     w = [(0x46c, 4, (e.u32(0x46c) + r.choice([0, 1, 5, 30, 89, 90, 91, 180, 1000])) & 0xFFFFFFFF),
          (0x195ab0, 4, FLEN)]
-    for a, s, vals in [(0x1940d6, 1, [0, 0x40, 0x40, 0x41]), (0x1940d9, 1, [0, 0, 0x10]),
+    for a, s, vals in [(0x1940d6, 1, [0, 0x40, 0x58, 0x41]), (0x1940d9, 1, [0, 0, 0x10]),
                        (0x1940da, 1, [0, 0, 0x20, 0x40]), (0x1940db, 1, [0, 0, 4, 0x10, 0x20]),
                        (0x1940d8, 1, [0, 0, 0, 0x40]), (0x196274, 1, [0, 0, 0, 0, 2, 4, 8, 0x15, 0x10, 0x10]),
                        (0x19626f, 1, [0, 4, 0x10]), (0x196270, 1, [0, 0, 0, 1]), (0x196272, 1, [0, 0, 0, 1]),
@@ -321,6 +327,22 @@ for n in range(count):
     w = [(a, s, v & ((1 << (8 * s)) - 1)) for a, s, v in w]
     for a, s, v in w:
         e.write(a, v.to_bytes(s, 'little'))
+    # the view's pictures (5CE17, run for real) read their headers through
+    # these globals: they point at zeros at 1F00000h (the same on both
+    # sides, never allocated, not compared). The view picture's +6 - the
+    # pitch attack, missile and the frame read - is copied from the object
+    # chosen above, so those paths see what they saw before.
+    hud = [(0x195b68, 4, HUDZ), (HUDZ + 6, 2, e.u16(e.u32(0x195b68) + 6))]
+    hud += [(a, 4, HUDZ + 0x100) for a in (0x195d74, 0x195b78, 0x195c7c, 0x195c80, 0x195c84,
+                                            0x190904, 0x190908, 0x19090c, 0x190910)]
+    # one shared picture header there, 3 x 5 (the drawings' arguments differ)
+    hud += [(HUDZ + 0x104, 2, 3), (HUDZ + 0x106, 2, 5)]
+    # the compass's pointing needle (on with [1940D6] bit 4, 58h above)
+    # aims at the first creature through C808D
+    hud += [(0x195a7c, 4, crs[0])]
+    for a, s, v in hud:
+        e.write(a, v.to_bytes(s, 'little'))
+    w += hud
     q.clear()
     q.update({0x23c72: [r.choice([0, 1, 1]) for _ in range(30)],
               0x40afd: [r.choice([0, 0, 1]) for _ in range(10)],

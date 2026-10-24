@@ -1883,3 +1883,69 @@ Left:
 - 845F1's non-person branches are still reached only by gen_townblock's
   direct op (dungeon data never asks for them).
 
+
+## 14. Audit 5 round 8 status: the rest of runspell.c, and icons.c's view pictures
+
+Ported (src/spellbook.rs): 5B24C, casting the last spell again (the key
+1Dh from 425F2, still unported, so nothing calls it yet), with its search
+5B206; 5CB47, the active spells' icons once a frame (it also ends the
+player's own effect-23h spells with no second effect, 8A4E4 run for real,
+and with no icon counted drops the eight attributes back to their
+maximums). 5B6AE has no caller anywhere in the program (no call, jump or
+address): dead code, not ported. Ported (new src/hud.rs, icons.c): 5CE17
+the view's pictures (the view copied through the checked copy, the weapon
+hand, the hand icon 5DB02, the compass 5D151 with 7ED48, the spinning
+needle 7EDD3 and the pointing one 7ED6C, the three bars with Watcom's
+truncating /256 and zero maximums through the divide-error handler).
+XnGine's CD20E, 144ED8, 144F68, 144FB4 and C808D are hooks. Coverage 1407
+of 3056 functions.
+
+Wired: frame.rs runs 5CB47 and 5CE17 for real (ByCall implements
+IconHooks and HudHooks); rest.rs's rest screen runs 5CE17. gen_frame:
+the frame worlds had [195B68] = the camera or the player object, so
+5CE17's row word indexed the row table far into XnGine's data (which the
+port does not boot) and nearly every frame faulted in the original's
+copy; the HUD's pointers now aim at zeros at 1F00000h with one 3 x 5
+header, the chosen object's +6 (the pitch attack/missile/frame read)
+copied there, one of [1940D6]'s choices also sets the needle bits, and
+[195A7C] is the first creature - no new random draws, every frame line
+changed (the call logs).
+
+Cases: gen_spellbook gains a block after its 1500 random cases (stream
+seed*1000+1: 300 recast, 300 icons), aim 2 (seed*1000+2: last ids with
+a low byte FFh, stale search results and icon counts, the free pool and
+points around the price, view flags with bit 0 clear, tall views,
++219h's high bytes, a dozen icons and more, broken links) and aim 3
+(faults with no icon counted). gen_hud: 2000 cases plus 200 with
+unmasked compass headers. gen_restloop: its body is case(n, hud); 200
+lines after its 3000 point the view's globals somewhere sane (and now
+and then past memory), both needles on, C808D answered from the line.
+
+Mutations (tools/mutate.py):
+- spellbook.rs (5B24C/5CB47): 85 + 1, all caught but five, each
+  unobservable: the ICONS_UP store inside the loop (set to 1 just before
+  it), the `break` after `ending = false` (the flag only ever falls), the
+  clamp's `>` vs `>=` (equal stores the same), the in-loop fault check (a
+  faulted read gives 0 and ends the walk), and the row from n / per_row
+  (per_row is 11 only for other casters, whose y is overwritten).
+- hud.rs: 66 + 2, all caught but seven, each unobservable: bar's
+  `v > 0` (v is unsigned), the view flags read as a byte (bit 0 only),
+  `k >= 0` (5DB02 gives -1..3), health and points `>= 0` (a zero gives a
+  zero bar, drawn as nothing), fatigue `> 1` (d is a multiple of 64, so
+  fatigue 1 gives height 0), fatigue's arithmetic shift (the quotient is
+  under 2^18) and [199D71] `& 1` (the game only ever stores 1 there).
+- Wiring: rest.rs 6 of 6; frame.rs 7 of 9 - the two misses drop the `?`
+  after effect_icons and hud::draw, which cannot fault in the frame
+  worlds (no broken links under the player; the HUD's headers are the
+  zeros at 1F00000h); each routine's fault path is caught in its own test
+  and the rest screen's.
+
+Found: the port's first 5CB47 ran its attribute clamp after a link past
+memory, where the original has stopped at the read (now None there). Kept
+bug: 5B24C never checks its search: with no match the copy is made from
+address 47h. [199D71] is never cleared once set, so the hand icon's
+spell state stays on.
+
+Left: the caller of 5B24C (425F2, per-frame input); building.rs's held
+spell 74024 (gen_building would need the missile stubs and
+MissileAnswers; not attempted this round).
