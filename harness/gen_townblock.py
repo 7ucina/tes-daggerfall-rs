@@ -13,6 +13,8 @@ copied over the world and [195BDC] as 86B0B does):
   flat T X F C   845F1(world, X, F, C) (C 1: flat, light or marker)
   door T A B C   843E0(world, A, B, C)
   ground T X Z   88551(X, Z) on a synthetic RMB
+  misc T         1E928(block) on a synthetic RMB (the block a new child
+                 of the world)
 Steps (after the op's set-up, before the call): w/h/b AT V and f AT SEED N
 (fill bytes) as gen_arrive.
 
@@ -268,6 +270,9 @@ def run(e, d, k, op, args, steps):
             e.call(0x843e0, eax=world, edx=args[1], ebx=args[2], ecx=args[3])
         elif op == 'ground':
             e.call(0x88551, eax=args[1], edx=args[2])
+        elif op == 'misc':
+            blk = e.call(0x8dce3, eax=world, edx=0, ebx=0x1ad)
+            e.call(0x1e928, eax=blk)
         res = '-'
     except emu.Fault:
         res = 'fault'
@@ -340,5 +345,106 @@ for region in REGIONS:
                 args = [r.getrandbits(17), r.choice([r.getrandbits(17), r.getrandbits(17) & ~0x7fff | 1,
                                                      r.getrandbits(32)])]
         run(e, d, k, op, [t] + args, steps)
+        k += 1
+    e.close()
+
+
+def aim1(e, nloc):
+    """Aim block 1: the building counter not 0 on entry, towns of 64
+    squares (the 42h odds; the block sizes stepped over the real list, so
+    the first mismatch usually ends the run), a fixed name whose 9th
+    character is not the record's, terrain maps filled (the scenery's FFh
+    keeps the low 2 bits) and, with no quarter at the camera, map
+    pointers that put a wrong quarter's writes into the digested area."""
+    op = r.choice(['blocks', 'blocks', 'blocks', 'ground'])
+    t = r.randrange(nloc)
+    info = read_town(e, t)
+    if op == 'blocks' and info['w'] * info['h'] > 16:
+        for _ in range(20):
+            t = r.randrange(nloc)
+            snap.restore()
+            info = read_town(e, t)
+            if info['w'] * info['h'] <= 16:
+                break
+    steps = []
+    common_steps(steps, e)
+    args = []
+    if op == 'blocks':
+        town_steps(steps, e, info)
+        steps.append(['w', '196808', '%x' % r.choice([1, 5, 0x100, 0xffff])])
+        x = r.random()
+        if x < 0.3:
+            wd, ht = r.choice([(8, 8), (4, 16), (16, 4), (8, 8), (7, 9)])
+            steps.append(['b', '%x' % (BLOCK + 0x20), '%x' % wd])
+            steps.append(['b', '%x' % (BLOCK + 0x21), '%x' % ht])
+            steps.append(['b', '%x' % (BLOCK + 0x22), '%x' % r.choice([0, 0, 1])])
+        elif x < 0.45:
+            name = r.choice(['TVRNAL01XRMB', 'TVRNAL01.RMB', 'GENRAL03ZRMB']).encode() + b'\0'
+            steps.append(['b', '1a5c26', '1'])
+            for i, c in enumerate(name):
+                steps.append(['b', '%x' % (0x1a5b38 + i), '%x' % c])
+    else:
+        steps.append(['f', '%x' % (RMB + 0x6cb), '%x' % r.getrandbits(32), '200'])
+        for i in range(r.randrange(40)):
+            steps.append(['b', '%x' % (RMB + 0x7cb + r.randrange(0x100)), 'ff'])
+        steps.append(['w', '196a2c', '%x' % RMB])
+        args = [r.getrandbits(17), r.choice([r.getrandbits(17), r.getrandbits(17) & ~0x7fff | 1])]
+    # the terrain maps not empty
+    steps.append(['f', '%x' % TB, '%x' % r.getrandbits(32), '12000'])
+    steps.append(['f', '%x' % TC, '%x' % r.getrandbits(32), '12000'])
+    if r.random() < 0.4:
+        # no quarter at the camera; a wrong quarter (4: C2879h from
+        # 187F40) would write at 740000h on
+        steps.append(['w', '1a94c4', '%x' % r.getrandbits(32)])
+        for i in range(4):
+            steps.append(['w', '%x' % (0xc2893 + 4 * i), '%x' % r.getrandbits(32)])
+        steps.append(['w', 'c28c0', '%x' % (0x740000 - 0xc2879)])
+        steps.append(['w', 'c28c4', '%x' % (0x760000 - 0xc2879)])
+    return op, [t] + args, steps
+
+
+def aim2(e, nloc):
+    """Aim block 2: 1E928 (the block's own models and flats) directly on a
+    synthetic RMB: flat textures of the archives it tells apart (1F5h..
+    1F9h, 1FEh, D2h, others), +0Eh words 0 with +0Fh/+10h bytes not."""
+    t = r.randrange(nloc)
+    read_town(e, t)
+    steps = []
+    common_steps(steps, e)
+    nm, nf = r.randrange(4), r.randrange(1, 10)
+    steps.append(['f', '%x' % RMB, '%x' % r.getrandbits(32), '%x' % 0x1a78])
+    steps.append(['b', '%x' % (RMB + 1), '%x' % nm])
+    steps.append(['b', '%x' % (RMB + 2), '%x' % nf])
+    models, flats = RMB + 0x10000, RMB + 0x11000
+    steps.append(['w', '%x' % (RMB + 0x6c3), '%x' % models])
+    steps.append(['w', '%x' % (RMB + 0x6c7), '%x' % flats])
+    steps.append(['f', '%x' % models, '%x' % r.getrandbits(32), '%x' % (nm * 0x42 + 1)])
+    steps.append(['f', '%x' % flats, '%x' % r.getrandbits(32), '%x' % (nf * 0x11 + 1)])
+    for i in range(nf):
+        f = flats + 0x11 * i
+        c = r.choice([0x1f5, 0x1f6, 0x1f7, 0x1f8, 0x1f9, 0x1fd, 0x1fe, 0x1ff, 0xd2, 0xd2, 0xd1, 0xd3, 0xc7])
+        steps.append(['h', '%x' % (f + 0xc), '%x' % (c << 7 | r.randrange(0x80))])
+        if r.random() < 0.7:
+            steps.append(['h', '%x' % (f + 0xe), '0'])
+            steps.append(['b', '%x' % (f + 0x10), '%x' % r.choice([0, 1, 0x80, 0xff])])
+    for at, v in ((0x196aa4, r.getrandbits(24)), (0x196aa8, r.getrandbits(24)), (0x196a2c, RMB)):
+        steps.append(['w', '%x' % at, '%x' % v])
+    return 'misc', [t], steps
+
+
+# aimed blocks: after every random case, each from its own stream, so the
+# lines above stay as they were
+for blk, (fn, n) in enumerate([(aim1, 80), (aim2, 60)], 1):
+    r = random.Random(int(sys.argv[3]) * 1000 + blk if len(sys.argv) > 3 else 1000 + blk)
+    region = REGIONS[blk % len(REGIONS)]
+    e, d, snap = session(region)
+    print('region %x | -' % region)
+    nloc = e.u32(0x196a28)
+    for _ in range(n):
+        snap.restore()
+        e.write(0, bytes(0x100))
+        e.write(SCRATCH[0], bytes(SCRATCH[1]))
+        op, args, steps = fn(e, nloc)
+        run(e, d, k, op, args, steps)
         k += 1
     e.close()

@@ -1,6 +1,6 @@
 //! A town's blocks against the original (harness/gen_townblock.py): 1EC32
-//! on a real town of a loaded region, and 84F8F, 845F1, 843E0 and 88551
-//! directly, on a pool-backed session restored before each case.
+//! on a real town of a loaded region, and 84F8F, 845F1, 843E0, 88551 and
+//! 1E928 directly, on a pool-backed session restored before each case.
 use daggerfall::archive::{self, ArchiveHooks};
 use daggerfall::machine::Machine;
 use daggerfall::map::{MapHooks, RegionHooks};
@@ -222,6 +222,10 @@ fn matches_original() {
                 }
                 "flat" => townblock::flat_object(m, world, args[1], args[2], args[3] == 0).map(|_| ()),
                 "door" => townblock::door(m, world, args[1], args[2], args[3] != 0).map(|_| ()),
+                "misc" => {
+                    let blk = daggerfall::object::create_child(m, world, 0, 0x1AD)?;
+                    townblock::misc(m, &mut h, blk)
+                }
                 "ground" => {
                     townblock::ground(m, args[1], args[2]);
                     Some(())
