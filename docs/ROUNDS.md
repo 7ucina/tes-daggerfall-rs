@@ -2065,13 +2065,50 @@ quest.rs's RealSymbols forwarding of dir_stale 0/1 - no RealSymbols user
 supplies stale words yet, so the inner default answers either way.
 
 Same class elsewhere (stale stack the port doesn't model; the generator
-keeps out of it or the port gives None), not changed: gen_magicitem
-(60430's record past the table with a category above 2), gen_diseaseday
-(the cures' saved class/disease locals - cases keep to game-built trees),
-gen_guild (no best and distinct second best above -1), gen_loadvars and
-factiontxt (1CA8C's count read failing on a missing save). gen_click and
-gen_effect already capture or plant their stale words - the pattern the
-fix above follows.
+kept out of it or the port gave None) - all four now removed, each
+avoided case back as an aimed block on its own stream (earlier lines
+byte-identical), the stale words captured (or planted) at the read and
+fed back by the test in order, failing on a count mismatch:
+- gen_magicitem: 60430 sets its group [ebp-1Ch] only for categories 0-2.
+  item::ItemHooks::group_stale (default None); captured at 60540 when the
+  category [ebp-30h] is above 2; the 35 old 'stale' lines now compare.
+  Aim 1 (300): ordinary records of category 3+, indices past the
+  ordinary records, tables with none; aim 2 (200): groups planted in the
+  slot - lists pointing past memory (5E450's walk faults: random_item's
+  list walk now stops at the fault latch; the test guards each case),
+  4/5/0Bh, 6/0Ch with high bits (the dword compare). 8/8 caught.
+- gen_diseaseday: the cures 67309/6691F fill (record, saved class,
+  disease) - 67309 [ebp-1Ch]/[ebp-28h]/[ebp-2Ch], 6691F [ebp-18h]/
+  [ebp-24h]/[ebp-28h] - only when the walk finds them.
+  CurseHooks::cure_stale (default None; Via/Cure/Ports don't forward it -
+  no test of theirs supplies stale words); captured at 67317/6692D;
+  50069 stubbed (fatal_box). Aim 1 (200): the cures without the saved
+  class/vampirism/disease records; aim 2 (100): the werebeast cure with
+  one of the player's objects planted as its saved class (the stale
+  words this session leaves - code address 8DD09h, the stack, freed pool
+  blocks - fault in the tree delete). 10/11 caught; the miss, the
+  werebeast's record taken as disease + 47h, is equivalent: 67270 needs
+  a werebeast disease, so the walk always finds it and its record.
+- gen_guild: not observable after all. 700EE's skill [ebp-18h] is stale
+  only when no skill beats -1, and its only callers (6FF7E, 7000C) pass
+  it as the skill a second call skips, which then finds none either:
+  both go on with -1. best_skill returns (-1, None); join_check/rank_for
+  no longer fail. Aim (300): skills mostly -1 or below, or one above.
+  5/10 caught; the 5 misses are equivalent: the skipped skill's
+  placeholder (0, 13h for FFFFFFFFh - the proof above), and best's start
+  (0, -2) and `>=` for `>`, which change only values at or below 0 or
+  which of two tied skills wins - every caller collapses those
+  (threshold gives index 0 for any value <= 0, its table bytes being
+  unsigned; 6FF7E only asks < 16h and < 4; a tie's second call finds the
+  other at the same value).
+- gen_loadvars and gen_factxt: 1CA8C's count [ebp-1Ch] and record
+  [ebp-80h] (5Ch bytes). FactionLoadHooks::saved_stale (default None).
+  This session's stale count with the save gone is 190FE4h (the original
+  repeats the same failed read and copy past any budget), so the aimed
+  blocks plant a count (0..6 or negative) and record at 1CAA7: loadvars
+  60 lines with the save gone (1CA8C for real), factxt 150 short saves
+  (count cut, records missing or cut). 7/7 caught.
+gen_click and gen_effect already capture or plant their stale words.
 
 Left:
 - support.c 7D819 with its sweep 7DC28 (the frame's walk of the objects
