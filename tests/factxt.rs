@@ -11,11 +11,15 @@ const WORKBUF: u32 = 0x60_0000;
 const WORKLEN: usize = 90001;
 const SAVENAME: u32 = 0x3F_0000;
 
-struct Rec(Vec<String>);
+/// The calls, and the aimed lines' stale count and record (1CA8C's slots)
+struct Rec(Vec<String>, Option<(u32, [u8; 0x5C])>);
 
 impl FactionLoadHooks for Rec {
     fn error(&mut self, _: &mut Machine, text: u32) {
         self.0.push(format!("E {text:x}"));
+    }
+    fn saved_stale(&mut self, _: &mut Machine) -> Option<(u32, [u8; 0x5C])> {
+        self.1.take()
     }
 }
 
@@ -61,7 +65,13 @@ fn matches_original() {
         } else {
             put_file(&mut m, "\\DAGGER\\ARENA2\\FACTION.TXT", &unhex(p[1]));
         }
-        let mut h = Rec(Vec::new());
+        // the aimed lines end with the planted stale count and record ('-':
+        // FACTION.TXT's own error box ended the game before the count)
+        let stale = p.get(5).and_then(|f| {
+            let (c, rec) = f.strip_prefix("stale ").unwrap().split_once('.')?;
+            Some((hex(c), <[u8; 0x5C]>::try_from(unhex(rec)).unwrap()))
+        });
+        let mut h = Rec(Vec::new(), stale);
         if a[2] == "nofile" {
             m.mem[0x19_1834..0x19_1834 + 12].copy_from_slice(b"d:\\nowhere\\\0");
             m.mem[0x19_17E4..0x19_17E4 + 12].copy_from_slice(b"c:\\nowhere\\\0");
@@ -76,6 +86,7 @@ fn matches_original() {
             let fd = daggerfall::clib::open(&mut m, SAVENAME, 0x200, 0);
             load_saved(&mut m, &mut h, fd)
         };
+        assert!(h.1.is_none(), "the port didn't ask for 1CA8C's stale count: case {}", a[0]);
         let r: Vec<&str> = p[3].splitn(2, ' ').collect();
         if r[0] == "fault" {
             assert_eq!(res, None, "{}", &line[..80.min(line.len())]);
@@ -102,5 +113,5 @@ fn matches_original() {
         cases += 1;
     }
     assert!(real > 0 && saved > 0);
-    assert_eq!(cases, 600);
+    assert_eq!(cases, 750);
 }

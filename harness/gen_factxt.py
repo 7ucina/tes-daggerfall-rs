@@ -7,13 +7,27 @@ real FACTION.TXT case keeps only digests.
 
 Line: case seed kind | file (hex, or 'real') | saved (hex, or '-') |
 errors | errno, seed after, digests of DGROUP, the heap arena, the work
-buffer and low memory 0..100h"""
+buffer and low memory 0..100h [| stale count.record]
+
+1CA8C reads its count into a stack local [ebp-1Ch] and each record into
+another [ebp-80h] (5Ch bytes): a read that gives less (a short save)
+leaves the stack's stale bytes there. After the random cases (whose
+saves are always whole) comes an aimed block on its own stream (seed *
+1000 + 1) of short saves - the count cut short, fewer or partial records
+than it claims - with a chosen count and record planted in those slots
+at 1CAA7 (before the count's read; this session's own stale count is
+huge, and the original would repeat the same failed read past any step
+budget); those lines end with the planted words, which the test hands
+to the port (FactionLoadHooks::saved_stale)."""
 import os
 import random
 import struct
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+from unicorn import UC_HOOK_CODE  # noqa: E402
+from unicorn.x86_const import UC_X86_REG_EBP  # noqa: E402
 
 import dos  # noqa: E402
 import emu  # noqa: E402
@@ -123,7 +137,24 @@ def saved(ids):
     return struct.pack('<I', n) + b''.join(recs)
 
 
-for n in range(count):
+PLANT = []
+STALE = []
+
+
+def _saved_stale(uc, addr, size, ud):
+    ebp = uc.reg_read(UC_X86_REG_EBP)
+    if PLANT:
+        count, rec = PLANT
+        uc.mem_write(ebp - 0x1c, count.to_bytes(4, 'little'))
+        uc.mem_write(ebp - 0x80, rec)
+        STALE.append((count, rec))
+
+
+e.uc.hook_add(UC_HOOK_CODE, _saved_stale, begin=0x1caa7, end=0x1caa7)
+e.uc.ctl_flush_tb()  # the boot translated blocks before the hook
+
+
+def case(n, aim):
     snap.restore()
     errors.clear()
     e.write(WORKBUF, bytes(WORKLEN))
@@ -136,7 +167,7 @@ for n in range(count):
     else:
         text, ids = synthetic()
         d.files[FACFILE] = bytearray(text)
-    kind = r.choice(['text', 'saved'])
+    kind = 'saved' if aim else r.choice(['text', 'saved'])
     if kind == 'text' and r.random() < 0.08:
         # neither data root holds the file: the failed open's error box
         kind = 'nofile'
@@ -149,6 +180,16 @@ for n in range(count):
             e.call(0x1b69d)
         else:
             blob = saved(ids)
+            if aim:
+                # short: the count cut, or records missing or cut
+                cut = r.choice([0, 1, 2, 3, 4, 4 + r.randrange(0, 0x5c), r.randrange(4, len(blob) + 1)])
+                blob = blob[:cut]
+                rec = bytearray(fill(r.getrandbits(32), 0x5c))
+                rec[0x21:0x23] = struct.pack('<H', r.choice(ids + [0xffff]) & 0xffff if ids else 0)
+                rec[0x1D:0x1F] = struct.pack('<h', r.choice([0, 100, 101, -101, 0x7fff]))
+                # the count's bytes past what the read gives: a small or
+                # negative count (a huge one repeats past any budget)
+                PLANT.extend([r.choice([0, 1, 2, 3, 6, 0xffffffff, 0x80000000, 0xff000000]), bytes(rec)])
             d.files[SAVEFILE] = bytearray(blob)
             e.write(SAVENAME, b'SAVE0\\FACVARS.DAT\0')
             fd = e.call(0x9dc59, stack=[SAVENAME, 0x200, 0])
@@ -158,8 +199,22 @@ for n in range(count):
     except (emu.Fault, emu.Hang):
         res = 'fault'
     top = d.arena
-    print('%d %x %s | %s | %s | %s %s | %x %x %08x %08x %08x %08x' % (
-        n, seed, kind, 'real' if real else text.hex(), blob.hex() if blob else '-',
+    line = '%d %x %s | %s | %s | %s %s | %x %x %08x %08x %08x %08x' % (
+        n, seed, kind, 'real' if real else text.hex(), blob.hex() if blob is not None else '-',
         res, ' ; '.join(errors) or '-', e.u32(0x1ad404), e.u32(emu.RAND_SEED),
         fnv(e.read(*DG)), fnv(e.read(0x1000000, top - 0x1000000)), fnv(e.read(WORKBUF, WORKLEN)),
-        fnv(e.read(0, 0x100))))
+        fnv(e.read(0, 0x100)))
+    if aim:
+        line += ' | stale ' + (' '.join('%x.%s' % (c, rec.hex()) for c, rec in STALE) or '-')
+    print(line)
+    PLANT.clear()
+    STALE.clear()
+
+
+for n in range(count):
+    case(n, False)
+
+# aimed block: short saves over planted stale counts and records
+r = random.Random((int(sys.argv[3]) if len(sys.argv) > 3 else 1) * 1000 + 1)
+for n in range(count, count + 150):
+    case(n, True)
