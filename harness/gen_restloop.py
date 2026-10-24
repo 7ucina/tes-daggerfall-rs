@@ -131,7 +131,10 @@ def mouse(aim):
     return pick(1, 1, 0) if aim else pick(0, 0, 1), x, y
 
 
-for n in range(count):
+HUDZ = 0x1F00000
+
+
+def case(n, hud=False):
     pw.restore()
     player = pw.player(0x300)
     pl = player + 0x47
@@ -238,12 +241,32 @@ for n in range(count):
         for _ in range(pick(2, 3, 4, 6)):
             b, x, y = mouse(r.random() < 0.3)
             frames.append((pick(0, 1, 9, 10, 0x21, r.randrange(40)), b, x & 0xFFFF, y & 0xFFFF))
+    if hud:
+        # the aim block: the view's pictures (5CE17, run for real) pointed
+        # at zeros at 1F00000h with a 3 x 5 header at +100h, both needles
+        # on, the pointing one at the player, and now and then a view
+        # header past memory (5CE17 faults there)
+        o.w(0x195b68, 4, pick(HUDZ, HUDZ, HUDZ, 0xFFFFFF00))
+        for a in (0x195d74, 0x195b78, 0x195c7c, 0x195c80, 0x195c84, 0x190904, 0x190908, 0x19090c, 0x190910):
+            o.w(a, 4, HUDZ + 0x100)
+        o.w(HUDZ + 0x104, 2, 3)
+        o.w(HUDZ + 0x106, 2, 5)
+        o.w(0x1940d6, 1, pick(0x18, 0x10, 0x18))
+        o.w(0x195a7c, 4, pick(player, player, 0))
+        o.w(0x195a98, 4, player)
+        o.w(0x195aa4, 4, player)
+        o.w(0x46c, 4, r.getrandbits(32))
+        queues[0xc808d] = [r.randrange(0x800) for _ in range(4)]
     # the answers: images (heap blocks made now), the building, a path
+    keep = queues.get(0xc808d)
     queues.clear()
+    if keep:
+        queues[0xc808d] = keep
     queues[0x6cb53] = [o.a(SLOT + 4 * i, 0x40, n * 8 + 6 + i) for i in range(2)]
     queues[0x7df35] = [pick(0, REC, REC)]
     queues[0x6d13e] = [r.getrandbits(32)]
-    ansline = ' '.join('%x=%s' % (a, ','.join('%x' % v for v in queues[a])) for a in ANSWERED)
+    ansline = ' '.join('%x=%s' % (a, ','.join('%x' % v for v in queues[a]))
+                       for a in ANSWERED + ((0xc808d,) if 0xc808d in queues else ()))
     seed = r.getrandbits(32)
     e.w32(emu.RAND_SEED, seed)
     calls.clear()
@@ -271,3 +294,10 @@ for n in range(count):
         n, op, seed, ' '.join(o.ops), ansline, ' '.join('%x.%x.%x.%x' % f for f in frames) or '-', res,
         ' ; '.join(calls) or '-', ' '.join('%08x' % fnv(e.read(a, s)) for a, s in BUFS),
         fnv(e.read(*PROMPT)), low, pw.digests(), e.u32(emu.RAND_SEED), timestubs.time_digest(tlog)))
+
+for n in range(count):
+    case(n)
+# the aim block (its own stream, after the random cases)
+r = random.Random(int(sys.argv[3]) * 1000 + 1 if len(sys.argv) > 3 else 1001)
+for n in range(count, count + 200):
+    case(n, True)
