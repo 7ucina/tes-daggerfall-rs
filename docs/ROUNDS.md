@@ -1531,3 +1531,65 @@ Left (next wiring round):
   their generators the arrival stubs); talk 17DE3 (location tables).
 - More of arrive.rs from the enter side: aim gen_enter's region block
   (own stream, an aim block after it) at arrive's mutants.
+
+## 10. Audit 5 round 2 status: Wiring 5 (partial)
+
+Now real:
+- **The item window's entries** (invwin.rs): building.rs's shelf (74C81,
+  74ECA: 922F6) and its dungeon exit door's ground window (926AD(1, 0,
+  2)); click.rs's containers, corpses, chests and house doors (922F6;
+  ClickHooks loses open_window); effect type 28h (926AD(1, 4, 8);
+  EffectHooks loses inventory); the spellbook's close back to the
+  inventory (41D27: 926AD(2, [195D38], [196288])). save.rs's 922CA copy
+  is invwin::first_tab (the first category tab, not "dungeon marks").
+  922F6 is one guarded routine now (its deletion of a refused pile's
+  contents ran outside any guard).
+- **building.rs's doors**: a dungeon's door on foot loads it
+  (arrive::load_dungeon(-1), keep::load_automap), a house's door runs
+  keep::front_door, the exit door's "no" leaves (enter::leave, 86D37).
+  gen_building's synthetic world has no MAPS.BSA, so its 22 dungeon loads
+  end in the fatal box ('exit' lines); real loads are gen_enter's aim 2
+  (own stream, seed*1000+2, after the region block): 90 door cases on the
+  three regions' sessions, 33 load a real dungeon. tests/enter's Rec
+  serves BuildingHooks.
+
+Fault path: 98F7A (weapons_held) now stops at a bad weapon pointer's
++69h read (98FDA) as the original does; the port's guarded reads had run
+on and written the held kind, tallies and values (shelf compares state on
+fault lines).
+
+Coverage the real window needed: gen_click's players had a filler +43h
+(above 8: the window refuses, then deletes filler contents and faults -
+254 lines fault-only); now set by the case number (544 open, 49 fault).
+gen_shelf's random closes never opened a window (filler +43h and weapon
+slots): aim block close2 (63 of 120 open). gen_effect's +43h was drawn
+from 0..4 (the refusal never met): set by the case number on 28h.
+
+Mutations (tools/mutate.py; 48 wiring mutants plus rewrites): the
+building/click/effect/spellbook/invwin call sites are caught except:
+- building's and spellbook's InvHooks/EquipHooks forwards (3F09F, 69938,
+  96F95, 8A4E4, 5AFD5, the sound's volume): unobservable - 922F6/926AD
+  reach their hooks only through `call` (42F0F, 3EC2A, 92349, 12B136);
+  weapons_held, refresh_values and delete_children take none.
+- effect's how 1 vs 2: equivalent at kind 4 (how matters only at 0, the
+  key, or at 1 with kind 0, the ground pile).
+- spellbook's 12B136 routing: unreachable - 41D27 drains [12AC00]
+  through `mouse` before 926AD, nothing between sets it.
+- NOT settled: dropping `?` after keep::front_door and enter::leave in
+  building.rs (neither guards itself, so their faults stay on the outer
+  latch and the door gives None either way; a None from a guarded callee
+  inside them would differ - not ruled out, no case reaches one).
+The building and click vectors changed throughout (stubs became real
+code), and their earlier rounds' mutant lists are gone: a full re-sweep
+of building.rs/click.rs with fresh lists is owed.
+
+Left:
+- (b) the held spell 74024 on a real missile object (5C6A2, 7D7BA,
+  5BCDE through missile.rs): gen_building needs harness/missilestubs.py
+  and the test's MissileAnswers on building's ByCall.
+- (d) frame.rs/attack.rs's stubs of 7FA4B/87281/28C72 and
+  attack/damage's 2F490 (gen_frame is already 56 s).
+- frame.rs's 92903 (gen_frame's worlds lack the window's pictures,
+  screen buffer and hit map); guildsvc's and qcom's 922F6.
+- tools/mutate.py run from tools/ shadows the stdlib `dis` with
+  tools/dis.py when an exception's traceback is printed (only on a crash).
