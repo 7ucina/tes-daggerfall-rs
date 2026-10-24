@@ -41,13 +41,19 @@ OPS = ['shop', 'shop', 'house', 'house', 'enter', 'restock', 'putback', 'visited
 # stubbed callees: the registers they take
 STUBS = {0x7d24f: 1, 0x92349: 0, 0x5f75b: 2, 0x60430: 2, 0x6077f: 2, 0x5ee0c: 3, 0x59b7b: 1,
          0x12b136: 0, 0x6cb53: 2, 0x4bdb7: 1, 0x59973: 1, 0x31843: 3, 0x2c406: 1, 0x4cb5d: 1,
-         0x15674: 1, 0x6dc35: 1, 0x86794: 1, 0x28c72: 0, 0x7cba1: 1, 0x287bd: 2,
-         0x87281: 1, 0x873de: 0, 0x3f09f: 2, 0x28bcd: 0, 0x86d37: 1, 0x64589: 2,
+         0x15674: 1, 0x6dc35: 1, 0x7cba1: 1, 0x287bd: 2,
+         0x873de: 0, 0x3f09f: 2, 0x28bcd: 0, 0x64589: 2,
          0x5c6a2: 1, 0x7d7ba: 0, 0x5bcde: 1, 0x75e08: 2, 0x75e7b: 2, 0x75ea2: 2, 0x75f48: 2,
          0x75fff: 2, 0x76460: 2, 0x7606c: 2, 0x76088: 2, 0x762b6: 2, 0x763c6: 2, 0x76503: 2,
-         0x3ec2a: 2, 0x69938: 3, 0x70370: 2, 0x614fb: 1, 0x4d195: 1}
+         0x3ec2a: 2, 0x69938: 3, 0x70370: 2, 0x614fb: 1, 0x4d195: 1,
+         # a dungeon's door loads it for real (86794, src/arrive.rs) with its
+         # automap (28C72), a house's front door runs (87281, src/keep.rs):
+         # their unported callees (gen_enter's list)
+         0x69d36: 0, 0x76cf7: 0, 0x9a6d0: 2, 0x35d6d: 1, 0x410d7: 1, 0xce6e2: 4, 0xcd33a: 3,
+         0x135e39: 0, 0x1ec32: 0, 0x40c87: 1, 0x4083a: 3, 0xc7fd9: 4, 0x25bdd: 1, 0x14b45b: 2,
+         0x342e3: 1, 0x41347: 0, 0xc2d81: 2, 0x1df7f: 1, 0x138e4: 1, 0xc2ff5: 0}
 REGS = ('eax', 'edx', 'ebx', 'ecx')
-ANSWERED = (0x59973, 0x31843, 0x2c406, 0x6cb53)
+ANSWERED = (0x59973, 0x31843, 0x2c406, 0x6cb53, 0x9a6d0)
 # the books there are (books\bokNNNNN.txt)
 BOOKS = sorted(int(f[3:8]) for f in os.listdir(os.path.join(sys.argv[2], 'ARENA2', 'BOOKS'))
                if f.upper().startswith('BOK'))
@@ -64,8 +70,6 @@ def stub(addr, n):
         calls.append(' '.join(['%x' % addr] + ['%x' % m.reg(x) for x in REGS[:n]]))
         if addr == 0x12b136:  # the wait: the flag clears
             m.w8(0x12ac00, 0)
-        if addr in (0x86794, 0x86d37, 0x87281):  # a new area: the world's count moves
-            m.w32(0x196a88, m.u32(0x196a88) + 1)
         if addr == 0x3f09f and m.reg('edx') == 5:  # the question's box answers
             m.w8(0x196271, state['yes'])
         q = queues.get(addr)
@@ -75,6 +79,7 @@ def stub(addr, n):
 
 for a, n in STUBS.items():
     e.stub(a, stub(a, n))
+e.fatal_box('50069', calls)
 
 
 class Over:
@@ -361,6 +366,8 @@ for n in range(count):
         if os.environ.get('WHY'):
             sys.stderr.write('%d %s %s\n' % (n, op, x))
         res = 'fault'
+    except emu.GameExit:
+        res = 'exit'
     ds = ' '.join('%08x' % fnv(e.read(a, s)) for a, s in BUFS) + ' %s %x' % (
         pw.digests(), e.u32(emu.RAND_SEED))
     print('%d %s %x | %s | %s | %s | %s | %s | %s' % (

@@ -16,8 +16,9 @@
 //! picture. The shelf's item window (922F6) and the ground's (926AD) open
 //! through invwin.rs. Everything unported - and the ported services with
 //! worlds of their own (guild halls 6DC35, talk 15674, the quest file
-//! loader 4BDB7, loading a dungeon) - goes to `BuildingHooks::call` by
-//! address.
+//! loader 4BDB7) - goes to `BuildingHooks::call` by address; a dungeon's
+//! door loads it (arrive 86794, keep 28C72) and a house's front door
+//! (keep 87281) runs, their callees by address through `EnterHooks`.
 
 use crate::calendar::building_open;
 use crate::click;
@@ -495,14 +496,17 @@ fn talk_body(m: &mut Machine, h: &mut impl BuildingHooks, npc: u32) -> Option<()
 /// building's or a dungeon's door (kinds 6, 2Bh, 38h); 1 when it led into
 /// a building. The door's picture archive (+2 word of [195DC0] >> 7; one
 /// ending in 74 counts as 74) and record decide: 38h and 14Bh (a dungeon:
-/// not on foot a message, else 86794 and 28C72); with a building record,
-/// 4Ah (a house's door: on foot and outdoors 287BD and 87281, else 873DE)
+/// not on foot a message, else the dungeon loaded, arrive 86794, and its
+/// automap, keep 28C72); with a building record, 4Ah (a house's door: on
+/// foot and outdoors 287BD and the front door, keep 87281, else 873DE)
 /// and 47h, 48h and 51h (shops: 48h record 3 a closed house picked open,
 /// 135E6 at level 13h, gets treasure 5FA0E 0Eh and its stock; others below
 /// record 4 7499C); with none, 4Ah says it has nothing of value, 5Fh asks
 /// to leave the dungeon (7DDC9 26h, answered yes: the window over the
 /// ground, invwin 926AD; else the
-/// automap saved, 28BCD, and 86D37). None where the original faults.
+/// automap saved, 28BCD, and the area left, enter 86D37). None where the
+/// original faults or
+/// the game ends (`m.exit_code`).
 pub fn door(m: &mut Machine, h: &mut impl BuildingHooks, pick: u32) -> Option<u32> {
     m.guard(|m| door_body(m, h, pick))?
 }
@@ -511,13 +515,17 @@ fn on_foot(m: &Machine) -> bool {
     m.r16(m.r32(PLAYER) + 0x40) & 0x600 == 0
 }
 
-fn dungeon(m: &mut Machine, h: &mut impl BuildingHooks, msg: u32) {
+/// A dungeon's door: on foot the dungeon whose id is the world's is
+/// loaded (86794(-1), arrive.rs) and its automap (28C72, keep.rs); else
+/// the message `msg`. None where the load faults or ends the game.
+fn dungeon(m: &mut Machine, h: &mut impl BuildingHooks, msg: u32) -> Option<()> {
     if on_foot(m) {
-        h.call(m, 0x8_6794, &[0xFFFF_FFFF]);
-        h.call(m, 0x2_8C72, &[]);
+        crate::arrive::load_dungeon(m, &mut ByCall(h), 0xFFFF_FFFF)?;
+        crate::keep::load_automap(m)?;
     } else {
         h.call(m, 0x7_CBA1, &[msg]);
     }
+    Some(())
 }
 
 fn door_body(m: &mut Machine, h: &mut impl BuildingHooks, pick: u32) -> Option<u32> {
@@ -534,7 +542,7 @@ fn door_body(m: &mut Machine, h: &mut impl BuildingHooks, pick: u32) -> Option<u
     }
     if rec != 0 {
         match arch {
-            0x38 | 0x14B => dungeon(m, h, 0x17_61A0),
+            0x38 | 0x14B => dungeon(m, h, 0x17_61A0)?,
             0x4A => {
                 if !on_foot(m) {
                     h.call(m, 0x7_CBA1, &[0x17_61C4]);
@@ -543,7 +551,7 @@ fn door_body(m: &mut Machine, h: &mut impl BuildingHooks, pick: u32) -> Option<u
                     let found = (0..0x15).any(|i| m.r16(0x18_7644 + 2 * i) == key);
                     m.w8(0x19_6263, found as u8);
                     h.call(m, 0x2_87BD, &[obj, rec]);
-                    h.call(m, 0x8_7281, &[rec]);
+                    crate::keep::front_door(m, &mut ByCall(h), rec)?;
                 } else {
                     h.call(m, 0x8_73DE, &[]);
                     m.w8(0x19_6263, 0);
@@ -573,7 +581,7 @@ fn door_body(m: &mut Machine, h: &mut impl BuildingHooks, pick: u32) -> Option<u
         }
     } else {
         match arch {
-            0x38 | 0x14B => dungeon(m, h, 0x17_61E8),
+            0x38 | 0x14B => dungeon(m, h, 0x17_61E8)?,
             0x4A => {
                 h.call(m, 0x7_CBA1, &[0x17_620C]);
             }
@@ -590,7 +598,7 @@ fn door_body(m: &mut Machine, h: &mut impl BuildingHooks, pick: u32) -> Option<u
                 } else {
                     h.call(m, 0x2_8BCD, &[]);
                     let here = m.r16(m.r32(0x19_5AC4) + 0x1B) as u32;
-                    h.call(m, 0x8_6D37, &[here]);
+                    crate::enter::leave(m, &mut ByCall(h), here)?;
                 }
             }
             _ => {}
