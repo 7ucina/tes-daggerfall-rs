@@ -2905,3 +2905,9 @@ automap's 274B7) still answer it as a hook - wiring needs XnGine's record
 and the objects it matches planted in their worlds; 41347 in enter
 (876AD's door, gen_enter at ~57 s), converse (14AE8) and talk's
 crime_seen; 2F72F in missile.rs (missilestubs) and frame.rs (by address).
+
+Leak check: gen_seen and tests/seen first left the scratch (3A0000h, outside
+the pool restore) as earlier cases wrote it, which LEAKCHECK=1 caught;
+both now put back the session's scratch before each case (1893 digest
+fields changed, no result or call), and the vectors equal their
+LEAKCHECK=1 run byte for byte.

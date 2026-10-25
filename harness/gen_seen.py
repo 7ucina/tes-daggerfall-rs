@@ -67,12 +67,18 @@ def main():
 
     e.stub(0x23c72, sight)
     e.stub(0x12a608, screen_pick)
+    # the scratch lies outside the pool world's restore: put back the
+    # session's own bytes before each case (else a case's digest holds an
+    # earlier case's writes; the test does the same)
+    pw.restore()
+    scratch0 = e.read(*SCRATCH)
     for n in range(count + AIMS):
         aim = 0 if n < count else 1
         if n == count:
             # the aim block, its own stream after the random cases
             r = random.Random(int(sys.argv[3]) * 1000 + 1 if len(sys.argv) > 3 else 1001)
         pw.restore()
+        e.write(SCRATCH[0], scratch0)
         seed = r.getrandbits(32)
         op, args, objs, w, ans = case(r, aim)
         pw.player(size=0x300)

@@ -46,12 +46,17 @@ fn queues(s: &str) -> HashMap<u32, Vec<u32>> {
 fn matches_original() {
     let Some(mut pw) = PoolWorld::new() else { return };
     let mut outs: HashMap<String, u32> = HashMap::new();
+    // the scratch lies outside the pool world's restore: the session's own
+    // bytes before each case (gen_seen does the same)
+    pw.restore();
+    let scratch0 = pw.m.mem[SCRATCH.0..SCRATCH.0 + SCRATCH.1].to_vec();
     for line in common::vectors("seen.txt").lines() {
         let p: Vec<&str> = line.split(" | ").collect();
         let head: Vec<&str> = p[0].split(' ').collect();
         let (op, seed) = (head[1], hex(head[2]) as u64);
         let args: Vec<u32> = head[3..].iter().filter(|a| **a != "-").map(|a| hex(a)).collect();
         pw.restore();
+        pw.m.mem[SCRATCH.0..SCRATCH.0 + SCRATCH.1].copy_from_slice(&scratch0);
         let world = pw.m.r32(common::WORLD);
         pw.player_sized(0x300);
         let mut made: Vec<u32> = Vec::new();
