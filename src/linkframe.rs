@@ -155,6 +155,7 @@ fn frame_body(m: &mut Machine, h: &mut impl LinkHooks) -> Option<()> {
 ///   1Fh: [1952EC + +04] = 1; 63h: in a dungeon ([196276] 1) text 1E14h
 ///   + sound shown, elsewhere [19628C] = +04;
 /// - 0Ah, 0Dh, 1Dh and the rest: nothing more.
+///
 /// Lastly a group in +04's high nibble locks the others: [1A3A81] its
 /// complement, [1A3A80] the group (0 going back). None where the
 /// original faults or the game ends.
