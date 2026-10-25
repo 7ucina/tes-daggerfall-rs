@@ -892,22 +892,35 @@ def stale_field(aim):
     return ' | stale ' + (' '.join('.'.join('%x' % v for v in t) for t in STALE) or '-')
 
 
-# no leakcheck.case in the curse loops: restored to the first case's
-# memory and DOS model, the second case's free (8DA91) faulted in the pool
-# - state the full restore doesn't reach (not yet found); open in HARNESS.md
+# every curse case starts from the session as set up (leakcheck.fresh:
+# the image, DGROUP, low memory, the case buffers and the pool's arena
+# below its top) - before, each case ran on the pool the previous case's
+# tree had been built and deleted in, so every line depended on the ones
+# before it (and LEAKCHECK, restoring only from DGROUP up, left a
+# previous case's page-0 bytes for a later 8DA91 to read back)
+def curse_fresh():
+    # one call site for all three loops: leakcheck.fresh keys its picture
+    # by caller, and every block must start from the session as set up
+    # (tests/diseaseday's one fresh_case)
+    leakcheck.fresh(e, d)
+
+
 for n in range(800 * COUNT if DAY else 0):
+    curse_fresh()
     curse_case(n, r, False)
 
 # aimed block (own stream, seed * 1000 + 1): the cures on trees without
 # their saved class or disease objects (the stale locals)
 r = random.Random((int(sys.argv[3]) if len(sys.argv) > 3 else 1) * 1000 + 1)
 for n in range(800 * COUNT, 800 * COUNT + 200 * COUNT if DAY else 800 * COUNT):
+    curse_fresh()
     curse_case(n, r, 1)
 
 # aimed block 2 (seed * 1000 + 2): the werebeast's cure with a planted
 # saved class (one of the player's objects)
 r = random.Random((int(sys.argv[3]) if len(sys.argv) > 3 else 1) * 1000 + 2)
 for n in range(1000 * COUNT, 1000 * COUNT + 100 * COUNT if DAY else 1000 * COUNT):
+    curse_fresh()
     curse_case(n, r, 2)
 
 # aimed block 3 (seed * 1000 + 3), gen_diseasespell.py's part

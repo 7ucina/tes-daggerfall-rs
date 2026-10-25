@@ -532,7 +532,11 @@ def guild_byte(fid):
     return g
 
 
-BUDGET = 5_000_000
+# a guild skill of 100h and up meets no byte in 7000C's threshold scans
+# (186F08/186F12): the scan walks to the top of memory and faults there,
+# ~30M bytes (about 200M instructions) on - a finite run, compared as a
+# fault line. Every other case ends far below this.
+BUDGET = 250_000_000
 OPS = 'ddddddgggggggsssoooommmmmmmmmmmmmmccbbhnnxxkpprr'
 SCRIPT = ('choice', 'img', 'ans', 'amt', 'cnt', 'cre')
 def case(n, op, b43=None):
@@ -593,8 +597,9 @@ def case(n, op, b43=None):
         print("fault", op, n, x, file=sys.stderr)
         res, out = 'F', '-'
     except emu.Hang:
+        # recorded, never dropped (HARNESS.md: classify it with HANGPROBE=1)
         print("hang", op, n, file=sys.stderr)
-        return
+        res, out = 'hang', '-'
     print('%s %d %x %x | %s | %s | %s %s' % (op, n, arg, join, tok(s), ' ; '.join(calls) or '-', res, out))
 
 

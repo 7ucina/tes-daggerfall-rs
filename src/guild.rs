@@ -175,8 +175,11 @@ pub fn join_check(m: &mut Machine, guild: u32) -> u32 {
 
 /// Index of the first threshold not below `v`.
 fn threshold(m: &Machine, table: u32, v: i32) -> i32 {
+    // a skill of 100h and up meets no byte: the original walks on to the
+    // top of memory and faults there (a guarded read past it gives 0 and
+    // latches - stop at the latch, or the port would spin forever)
     let mut i = 0u32;
-    while (m.r8(table + i) as i32) < v {
+    while (m.r8(table.wrapping_add(i)) as i32) < v && !m.faulted() {
         i += 1;
     }
     i as i32
