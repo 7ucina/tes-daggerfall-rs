@@ -74,11 +74,25 @@ impl Default for Character {
     }
 }
 
+/// A character made through creation's ported pieces instead of the fixed
+/// `Character`: a standard class (CLASSnn.CFG, 0..17) and the background
+/// questionnaire (245EF) answered by the script or, with no answers, at
+/// random as the original answers it when not shown.
+#[derive(Clone, Debug, Default)]
+pub struct Creation {
+    pub class: u8,
+    /// The answers' indices, one per question; None: answered at random.
+    pub answers: Option<Vec<u16>>,
+}
+
 /// Where and how to start. Unset fields come from Z.CFG (region,
 /// startMap, mapfile).
 #[derive(Clone, Debug, Default)]
 pub struct Options {
     pub character: Character,
+    /// Make the character through creation (`Creation`); None: the fixed
+    /// `character`.
+    pub creation: Option<Creation>,
     pub region: Option<u8>,
     pub location: Option<u32>,
     pub dungeon: Option<bool>,
@@ -359,13 +373,18 @@ impl Engine {
         }
         // the world, the player's objects, the character
         m.guard(newgame::new_world).flatten().ok_or("new world")?;
-        let p = m.r32(PLAYER);
-        for (i, a) in opts.character.attributes.iter().enumerate() {
-            m.w16(p + 0x20 + 2 * i as u32, *a);
+        if let Some(c) = &opts.creation {
+            self.create_character(c)?;
+        } else {
+            let p = m.r32(PLAYER);
+            for (i, a) in opts.character.attributes.iter().enumerate() {
+                m.w16(p + 0x20 + 2 * i as u32, *a);
+            }
+            m.w8(p + 0x81, opts.character.level);
+            let class = m.r32(newgame::CLASS);
+            m.w8(class + 0x34, opts.character.hit_die);
         }
-        m.w8(p + 0x81, opts.character.level);
-        let class = m.r32(newgame::CLASS);
-        m.w8(class + 0x34, opts.character.hit_die);
+        let (m, h) = (&mut self.m, &mut self.h);
         m.guard(|m| newgame::finish_character(m, h)).flatten().ok_or("character")?;
         self.boot_world()?;
         let (m, h) = (&mut self.m, &mut self.h);
@@ -468,6 +487,107 @@ impl crate::save::TreeLoadHooks for Defaults {
     /// C2FF5 (XnGine's camera): by default.
     fn reset_camera(&mut self, m: &mut Machine) {
         self.answer(m, 0xC_2FF5, &[]);
+    }
+}
+
+// ---- character creation's ported pieces ----
+
+/// The questionnaire's hooks for a scripted creation: the answers in
+/// order, everything else to `Defaults` (draws and messages by default).
+struct Creating<'a> {
+    h: &'a mut Defaults,
+    answers: std::collections::VecDeque<u16>,
+}
+
+impl crate::archive::ArchiveHooks for Creating<'_> {
+    fn error(&mut self, m: &mut Machine, msg: u32) {
+        crate::archive::ArchiveHooks::error(self.h, m, msg);
+    }
+}
+
+impl crate::text::TextHooks for Creating<'_> {
+    fn quest_symbol(&mut self, m: &mut Machine, name: u32, kind: u32, other: u32) -> Option<u32> {
+        crate::text::TextHooks::quest_symbol(self.h, m, name, kind, other)
+    }
+    fn building_npc(&mut self, m: &mut Machine, building: u32) -> u32 {
+        crate::text::TextHooks::building_npc(self.h, m, building)
+    }
+}
+
+impl crate::itemgen::ItemHooks for Creating<'_> {
+    /// 60430: a magic item, by default (magicitem.rs isn't wired here).
+    fn magic_item(&mut self, m: &mut Machine, item: u32, arg: u32) {
+        self.h.answer(m, 0x6_0430, &[item, arg]);
+    }
+    /// 6077F: an artifact, by default.
+    fn artifact(&mut self, m: &mut Machine, item: u32, arg: u32) {
+        self.h.answer(m, 0x6_077F, &[item, arg]);
+    }
+    /// 5F75B: a book's id and value, by default.
+    fn book(&mut self, m: &mut Machine, item: u32, kind: u32) {
+        self.h.answer(m, 0x5_F75B, &[item, kind]);
+    }
+}
+
+impl crate::character::CareerHooks for Creating<'_> {
+    /// 6CB53: the file loaded for real (BIOGnnTx.TXT, CLASSnn.CFG).
+    fn load_file(&mut self, m: &mut Machine, name: u32, dest: u32) {
+        let _ = disk::load_file(m, self, name, dest);
+    }
+    /// 192EE: the faction, for real.
+    fn faction(&mut self, m: &mut Machine, id: i32) -> u32 {
+        crate::faction::find(m, id as u32)
+    }
+    /// 4633F: the text expander, for real.
+    fn expand(&mut self, m: &mut Machine, fmt: u32, dest: u32) {
+        crate::text::expand(m, self, fmt, dest);
+    }
+}
+
+impl crate::character::StoryHooks for Creating<'_> {
+    fn draw(&mut self, m: &mut Machine, text: u32, x: i32, y: i32) {
+        self.h.answer(m, 0x7_CA1F, &[text, x as u32, y as u32]);
+    }
+    /// 24AB1: the next scripted answer (0 when the script runs out).
+    fn choose(&mut self, _m: &mut Machine) -> u16 {
+        self.answers.pop_front().unwrap_or(0)
+    }
+    fn message(&mut self, m: &mut Machine, id: u32, flag: u32) {
+        self.h.answer(m, 0x3_F09F, &[id, flag]);
+    }
+}
+
+impl Engine {
+    /// Creation's ported pieces in the order the intro's screens take them
+    /// (the screens and the routine that sequences them are not ported, so
+    /// that order is not differentially checked; each piece is): the
+    /// standard class's CLASSnn.CFG loaded into the class record [195BEC]
+    /// (6CB53), the player's eight attributes from the class record's +3Ah
+    /// (the attribute roll that follows on the original's screen is not
+    /// ported), level 1, then the background questionnaire (245EF:
+    /// biography, BIO.DAT, its effects on reputations, skills and items).
+    fn create_character(&mut self, c: &Creation) -> Result<(), String> {
+        if c.class > 17 {
+            return Err(format!("class {} (standard classes are 0..17)", c.class));
+        }
+        let m = &mut self.m;
+        let class = m.r32(newgame::CLASS);
+        put_str(m, NAME, &format!("class{:02}.cfg", c.class));
+        let mut k = Creating { h: &mut self.h, answers: c.answers.clone().unwrap_or_default().into() };
+        m.guard(|m| disk::load_file(m, &mut k, NAME, class)).flatten().ok_or("class file")?;
+        let p = m.r32(PLAYER);
+        for i in 0..8 {
+            m.w16(p + 0x20 + 2 * i, m.r16(class + 0x3A + 2 * i));
+        }
+        m.w8(p + 0x81, 1);
+        let shown = c.answers.is_some();
+        m.guard(|m| crate::character::questionnaire(m, &mut k, c.class as i32, shown))
+            .flatten()
+            .ok_or_else(|| format!("questionnaire {:?}", k.h.errors))?;
+        if m.exit_code.is_some() {
+            return Err(format!("creation: game ended {:?}", k.h.errors));
+        }
+        Ok(())
     }
 }
 
