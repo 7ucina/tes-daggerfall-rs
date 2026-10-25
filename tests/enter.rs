@@ -23,12 +23,35 @@ struct Rec {
     /// 25BDD's calls so far (its answer is the base plus 7 per call and 1
     /// per 100h calls).
     lights: u32,
+    /// Aim 3 ('realregion'): the port builds the blocks (townblock.rs,
+    /// dungeonblock.rs) and answers their XnGine callees as gen_enter's
+    /// real_answer does - rets[8..11] the SZ and MDL bases and `nils`;
+    /// the calls so far to 14B45B, CE808, 85163, 135DE4 and 135D00.
+    real: bool,
+    counts: [u32; 5],
+}
+
+/// 135DE4's and 135D00's records (gen_enter.PICREC, PICD).
+const PICREC: u32 = 0x79_F100;
+const PICD: u32 = 0x7A_0000;
+
+impl Rec {
+    fn count(&mut self, i: usize) -> u32 {
+        self.counts[i] += 1;
+        self.counts[i] - 1
+    }
+
+    /// 135DE4 / 135D00: 0 for the case's first `nils` calls.
+    fn picture(&mut self, i: usize, rec: u32) -> u32 {
+        if self.count(i) < self.rets[10] { 0 } else { rec }
+    }
 }
 
 impl ArchiveHooks for Rec {
-    fn error(&mut self, _: &mut Machine, _: u32) {
-        // the fatal box, stubbed "X" in the generator
-        self.calls.push("X".to_string());
+    fn error(&mut self, _: &mut Machine, msg: u32) {
+        // the fatal box, stubbed "X" in the generator (with its message
+        // in aim 3, where the builders' boxes differ only in it)
+        self.calls.push(if self.real { format!("X {msg:x}") } else { "X".to_string() });
     }
 }
 
@@ -70,7 +93,22 @@ impl EnterHooks for Rec {
             0xC_2D81 => ("ID", Some(self.rets[0])),
             0x4_1347 => ("SEEN", Some(self.rets[1])),
             0x3_42E3 => ("Q", Some(self.rets[2])),
+            0x14_B45B if self.real => {
+                let i = self.count(0);
+                ("Y", Some(self.rets[3].wrapping_add(0x13 * i)))
+            }
             0x14_B45B => ("Y", Some(self.rets[3])),
+            0xC_E808 if self.real => {
+                let i = self.count(1);
+                ("SZ", Some(self.rets[8].wrapping_add(0x101 * i)))
+            }
+            0x8_5163 if self.real => {
+                let i = self.count(2);
+                ("MDL", Some(self.rets[9] ^ i))
+            }
+            0x13_5DE4 if self.real => ("PIC", Some(self.picture(3, PICREC))),
+            0x13_5D00 if self.real => ("PD", Some(self.picture(4, PICD))),
+            0xC_7F07 if self.real => ("OR", None),
             0x9_A6D0 => ("FL", Some(self.rets[4])),
             0x4_083A => ("FS", Some(self.rets[5])),
             0xC_7FD9 => ("DI", Some(self.rets[6])),
@@ -91,12 +129,19 @@ impl EnterHooks for Rec {
         self.calls.push(s);
         ret.unwrap_or(0)
     }
-    // gen_enter stubs the block builders: by address
+    // gen_enter stubs the block builders (by address), except in aim 3,
+    // where the port's run (the defaults')
     fn town_blocks(&mut self, m: &mut Machine) -> Option<()> {
+        if self.real {
+            return daggerfall::arrive::town_blocks(m, self);
+        }
         self.call(m, 0x1_EC32, &[]);
         Some(())
     }
     fn dungeon_block(&mut self, m: &mut Machine, rec: u32) -> Option<()> {
+        if self.real {
+            return daggerfall::arrive::dungeon_block(m, self, rec);
+        }
         self.call(m, 0x3_5D6D, &[rec]);
         Some(())
     }
@@ -134,12 +179,19 @@ fn matches_original() {
     let Some(mut synthetic) = PoolWorld::new() else { return };
     // the region-backed cases' session (a 'region R' line), once reached
     let mut region: Option<common::RegionWorld> = None;
+    // aim 3's blocks built for real ('realregion R' lines)
+    let mut real_blocks = false;
     let mut n = 0;
     let mut ops = std::collections::HashMap::new();
     for line in common::vectors("enter.txt").lines() {
         let p: Vec<&str> = line.split(" | ").collect();
         if let Some(r) = p[0].strip_prefix("region ") {
             region = common::RegionWorld::with_tables(hex(r));
+            continue;
+        }
+        if let Some(r) = p[0].strip_prefix("realregion ") {
+            region = common::RegionWorld::with_tables(hex(r));
+            real_blocks = true;
             continue;
         }
         let real = region.is_some();
@@ -162,13 +214,13 @@ fn matches_original() {
         // the op, its arguments and the hooks' answers (4 and gen_enter's
         // FIXED; all 8 in the region-backed cases)
         let w: Vec<&str> = p[2].split(' ').filter(|s| !s.is_empty()).collect();
-        let nrets = if real { 8 } else { 4 };
+        let nrets = if real_blocks { 11 } else if real { 8 } else { 4 };
         let a: Vec<u32> = w[1..w.len() - nrets].iter().map(|x| hex(x)).collect();
         let mut rets: Vec<u32> = w[w.len() - nrets..].iter().map(|x| hex(x)).collect();
         if !real {
             rets.extend_from_slice(&FIXED);
         }
-        let mut h = Rec { calls: Vec::new(), rets, lights: 0 };
+        let mut h = Rec { calls: Vec::new(), rets, lights: 0, real: real_blocks, counts: [0; 5] };
         let m = &mut pw.m;
         let got = m
             .guard(|m| match w[0] {
