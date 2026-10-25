@@ -56,8 +56,9 @@ impl CurseHooks for Replay {
 }
 
 impl FactionLoadHooks for Replay {
-    fn error(&mut self, _: &mut Machine, text: u32) {
-        unreachable!("the header part shows no error ({text:x})")
+    // the tree part's box ("Invalid object data."): the logged 50069
+    fn error(&mut self, m: &mut Machine, text: u32) {
+        self.call(m, 0x5_0069, &[text]);
     }
 }
 
@@ -244,6 +245,63 @@ fn court_case(rw: &mut common::RegionWorld, line: &str, seen: &mut std::collecti
     let got = common::run(m, |m| daggerfall::crime::to_court(m, &mut h));
     *seen.entry(format!("court {}", p[3])).or_insert(0) += 1;
     check(rw, &p, got, &h, head[1]);
+}
+
+/// The save side's error box: silent (gen_burial's PART 'tree' doesn't
+/// compare the save).
+struct Save;
+
+impl daggerfall::save::SaveHooks for Save {
+    fn error(&mut self, _: &mut Machine, _: u32) {}
+}
+
+/// gen_burial.py's PART 'tree': the area records' array, cleared before
+/// the load.
+const RARRAY: u32 = 0x5F_1000;
+
+fn tree_case(rw: &mut common::RegionWorld, line: &str, seen: &mut std::collections::BTreeMap<String, i32>) {
+    let p: Vec<&str> = line.split(" | ").collect();
+    let head: Vec<&str> = p[0].split(' ').collect();
+    rw.restore();
+    let m = &mut rw.m;
+    m.mem[0..0x100].fill(0);
+    m.mem[R_WORK as usize..R_WORK as usize + 0x4_0000].fill(0);
+    m.mem[R_TERRAIN as usize..R_TERRAIN as usize + 0x4_0000].fill(0);
+    let world = m.r32(0x19_5AC4);
+    let mut objs = vec![world];
+    common::build_steps(rw, p[1], &mut objs);
+    let m = &mut rw.m;
+    // the world saved by the port's tree saver (as the original's 7A71E..)
+    let _ = daggerfall::save::save_trees(m, &mut Save);
+    m.w8(0x19_6268, hex(p[2]) as u8);
+    m.mem[RARRAY as usize..RARRAY as usize + 0x1A * 4].fill(0);
+    for (i, b) in b"save2\\\0".iter().enumerate() {
+        m.w8(DIR + i as u32, *b);
+    }
+    m.w32(SEED, hex(head[2]));
+    let mut h = Replay { log: parse_log(p[4]), at: 0 };
+    let got = common::run(m, |m| daggerfall::save::load_trees(m, &mut h, DIR));
+    *seen.entry(format!("tree {}", p[3])).or_insert(0) += 1;
+    check(rw, &p, got, &h, head[1]);
+}
+
+/// The save loader's whole tree section with 876AD for real (load_area's
+/// default), on a world the port's tree saver wrote (gen_loadtreearea.py).
+#[test]
+fn load_tree_area_matches_original() {
+    if common::image().is_none() {
+        return;
+    }
+    let mut seen = std::collections::BTreeMap::new();
+    let mut region: Option<common::RegionWorld> = None;
+    for line in common::vectors("loadtreearea.txt").lines() {
+        if let Some(r) = line.strip_prefix("region ") {
+            region = common::RegionWorld::with_tables(hex(r.split(' ').next().unwrap()));
+            continue;
+        }
+        tree_case(region.as_mut().unwrap(), line, &mut seen);
+    }
+    eprintln!("{seen:?}");
 }
 
 #[test]
