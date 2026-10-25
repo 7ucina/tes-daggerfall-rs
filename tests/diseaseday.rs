@@ -470,7 +470,7 @@ fn curse(m: &mut Machine, p: &[&str]) -> bool {
         ok = cure_diseases(m, &mut r, po, OTHER);
     }
     if p[5] == "fault" {
-        assert_eq!(ok, None, "{}", p.join(" | "));
+        assert_eq!((ok, m.exit_code), (None, None), "{}", p.join(" | "));
         return false;
     }
     if p[5] == "exit" {

@@ -210,7 +210,7 @@ fn matches_original() {
         };
         *ops.entry(format!("{} {}", w[0], p[4])).or_insert(0) += 1;
         if p[4] == "fault" {
-            assert_eq!(got, None, "{line:.300}");
+            assert_eq!((got, pw.m.exit_code), (None, None), "{line:.300}");
             n += 1;
             continue;
         }
