@@ -37,6 +37,13 @@ impl BuildingHooks for Rec {
         if addr == 0x12_B136 {
             m.w8(0x12_AC00, 0);
         }
+        // the keyboard interrupt letting the key go (gen_tavern's hooks)
+        if addr == tavern::KEY_LEAVE {
+            m.w8(0x14_2309, 0);
+        }
+        if addr == tavern::KEY_ROOM {
+            m.w8(0x14_2324, 0);
+        }
         if addr == 0x3_F09F && args[1] == 5 {
             m.w8(0x19_6271, self.yes);
         }

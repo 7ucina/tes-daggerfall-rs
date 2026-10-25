@@ -344,6 +344,13 @@ class Emu:
         if status:
             raise UcError(status, regid)
 
+    def flush_logs(self):
+        """Put native logging stubs' buffered lines on their logs: a raw
+        code hook that appends to a log itself must call this first, or its
+        line lands before calls that came earlier."""
+        if self._stubhook is not None:
+            self._stubhook.flush()
+
     def begin_bound(self):
         """A run starts: no bound reached, no bounded loop active."""
         self.bounded = None

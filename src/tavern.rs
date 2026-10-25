@@ -59,6 +59,21 @@ const FREED: u32 = 0x9797_9797;
 /// The original waits on the mouse or a key for ever; the port gives up.
 const WAIT: u32 = 10_000;
 
+/// The original spins at 1F107 until the key byte [142309] clears, and at
+/// 1F1AA until [142324] does - the keyboard interrupt's work. With the key
+/// still down a hook call at the spinning address stands for the interrupt
+/// letting it go (harness: a code hook there clears the byte and logs the
+/// address); if the hook leaves it down the original spins for ever.
+pub const KEY_LEAVE: u32 = 0x1_F107;
+pub const KEY_ROOM: u32 = 0x1_F1AA;
+
+fn key_released(m: &mut Machine, h: &mut impl BuildingHooks, at: u32, key: u32) -> bool {
+    if m.r8(key) != 0 {
+        h.call(m, at, &[]);
+    }
+    m.r8(key) == 0
+}
+
 struct Msg<'a, H: BuildingHooks>(&'a mut H);
 
 impl<H: BuildingHooks> TradeHooks for Msg<'_, H> {
@@ -115,7 +130,7 @@ pub fn close(m: &mut Machine, h: &mut impl BuildingHooks) -> Option<()> {
             return None;
         }
     }
-    if m.r8(0x14_2309) != 0 {
+    if !key_released(m, h, KEY_LEAVE, 0x14_2309) {
         return None;
     }
     m.w8(SCREEN, 0);
@@ -196,14 +211,14 @@ fn grant(m: &mut Machine) {
 
 /// 1F15D: the room button: the number entry for the days (8C4E4) and
 /// message 13ECh (rented: how many more) or 13EEh; the original then waits
-/// for [142324] to clear.
+/// for [142324] to clear (KEY_ROOM).
 pub fn room_button(m: &mut Machine, h: &mut impl BuildingHooks) -> Option<()> {
     h.call(m, 0x14_2790, &[]);
     h.call(m, 0x8_C4E4, &[1]);
     m.w8(STATE, 1);
     let id = if rented(m) != 0 { 0x13EC } else { 0x13EE };
     h.call(m, 0x3_F09F, &[id, 2]);
-    if m.r8(0x14_2324) != 0 {
+    if !key_released(m, h, KEY_ROOM, 0x14_2324) {
         return None;
     }
     h.call(m, 0x14_2790, &[]);

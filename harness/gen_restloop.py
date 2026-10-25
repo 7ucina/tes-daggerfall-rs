@@ -27,6 +27,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
+from unicorn import UC_HOOK_CODE  # noqa: E402
 import emu  # noqa: E402
 import timestubs  # noqa: E402
 import bound  # noqa: E402
@@ -55,6 +56,21 @@ pw = PoolWorld(sys.argv[1], sys.argv[2])
 PROMPT0 = pw.e.read(*PROMPT)  # the prompt buffer as the session has it
 e = pw.e
 bound.install(e, 0x724dc, 64)  # the pass-out recursion (gen_rest.py)
+
+
+# The rest screen spins at 71B62 (after the prompt) and 71D59 (after
+# loitering's) until [142324] clears - the keyboard interrupt's work,
+# absent here: a code hook at the spin is that interrupt letting the key
+# go (logged as the spinning address; the port calls TimeHooks::call).
+def key_release(uc, addr, size, data):
+    if e.u8(0x142324) != 0:
+        e.flush_logs()
+        calls.append('%x' % addr)
+        e.w8(0x142324, 0)
+
+
+for _a in (0x71b62, 0x71d59):
+    e.uc.hook_add(UC_HOOK_CODE, key_release, begin=_a, end=_a)
 r = random.Random(int(sys.argv[3]) if len(sys.argv) > 3 else 1)
 count = int(sys.argv[4]) if len(sys.argv) > 4 else 2000
 calls, queues = [], {}

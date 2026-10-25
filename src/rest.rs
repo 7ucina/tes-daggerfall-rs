@@ -501,9 +501,19 @@ fn prompt(m: &mut Machine, h: &mut impl RestHooks, line: u32, arg: u32, fmt: u32
     Some(())
 }
 
-/// The original then waits for [142324] (a key's flag) to clear, which
-/// nothing in the loop does: a hang (None) unless it is clear already.
-fn key_wait(m: &Machine) -> Option<()> {
+/// The original then spins at `at` (71B62 after the prompt, 71D59 after
+/// loitering's) until [142324] (a key's flag) clears - the keyboard
+/// interrupt's work. With it still down, a call at the spinning address
+/// stands for the interrupt letting the key go (the harness's code hook
+/// there clears it and logs the address); left down, the original spins
+/// for ever: None.
+pub const KEY_PROMPT: u32 = 0x7_1B62;
+pub const KEY_LOITER: u32 = 0x7_1D59;
+
+fn key_wait(m: &mut Machine, h: &mut impl RestHooks, at: u32) -> Option<()> {
+    if m.r8(0x14_2324) != 0 {
+        h.call(m, at, &[]);
+    }
     (m.r8(0x14_2324) == 0).then_some(())
 }
 
@@ -605,7 +615,7 @@ fn rest_frame_body(m: &mut Machine, h: &mut impl RestHooks) -> Option<()> {
                 let img = h.load_image(m, 0x17_60DD);
                 m.w32(IMAGE, img);
                 prompt(m, h, 0xA8, 0x17_D1FA, 0x17_60EA)?;
-                key_wait(m)?;
+                key_wait(m, h, KEY_PROMPT)?;
             } else if clicked(m, 0x88, 0x3F, 0xB7, 0x56) {
                 wait_release(m, h);
                 if may_rest(m, h)? == 0 {
@@ -628,7 +638,7 @@ fn rest_frame_body(m: &mut Machine, h: &mut impl RestHooks) -> Option<()> {
                 prompt(m, h, 0xC4, 0x17_D1FE, 0x17_611C)?;
                 m.w8(LOITER, 1);
                 m.w8(0x19_6294, 1);
-                key_wait(m)?;
+                key_wait(m, h, KEY_LOITER)?;
             }
         }
         1 => {

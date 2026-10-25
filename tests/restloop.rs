@@ -56,6 +56,12 @@ impl TimeHooks for Rec {
             let _ = rest::tick_fatigue(m, self);
             return 0;
         }
+        // the keyboard interrupt letting the key go (gen_restloop's hooks)
+        if addr == rest::KEY_PROMPT || addr == rest::KEY_LOITER {
+            self.log(m, addr, args);
+            m.w8(0x14_2324, 0);
+            return 0;
+        }
         if TIME.contains(&addr) {
             return common::time_call(&mut self.tlog, addr, args);
         }
