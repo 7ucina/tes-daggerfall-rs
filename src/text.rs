@@ -210,7 +210,7 @@ fn building_of_kind(m: &mut Machine, h: &mut impl TextHooks, kind: u32) -> Optio
 /// 14BC00 (XnGine): the integer square root by bisection over the bits
 /// below the highest set one (at most 15); bsr of 0 leaves `prev`, the
 /// register's old value (kept).
-fn isqrt(v: u32, prev: u32) -> u32 {
+pub(crate) fn isqrt(v: u32, prev: u32) -> u32 {
     let top = if v == 0 { prev } else { 31 - v.leading_zeros() };
     let mut sh = top.wrapping_sub(1);
     if sh as i32 > 15 {

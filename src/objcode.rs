@@ -162,3 +162,91 @@ pub fn random(m: &mut Machine, root: u32, kind: u32) -> u32 {
     m.w16(FOUND + 0x17, k as u16);
     FOUND
 }
+
+/// The best distance so far ([1AA644], which 9A5EF starts at 500000).
+const BEST: u32 = STEP;
+/// 9A1F7 notes the nearest flat object itself here.
+const NEAREST_FLAT: u32 = 0x19_5AF4;
+const CAMERA: u32 = 0x19_5AA4;
+
+/// The distance 9A1F7 measures from the camera: dx² + 2·dy² + dz²
+/// (wrapping 32-bit), then 14BC00's integer root unless it is 0.
+fn camera_distance(m: &Machine, x: u32, y: u32, z: u32) -> i32 {
+    let cam = m.r32(CAMERA);
+    let dx = x.wrapping_sub(m.r32(cam + 7));
+    let dy = y.wrapping_sub(m.r32(cam + 0xB));
+    let dz = z.wrapping_sub(m.r32(cam + 0xF));
+    let d = dx
+        .wrapping_mul(dx)
+        .wrapping_add(dy.wrapping_mul(dy).wrapping_mul(2))
+        .wrapping_add(dz.wrapping_mul(dz));
+    if d == 0 { 0 } else { crate::text::isqrt(d, 0) as i32 }
+}
+
+fn nearer(m: &mut Machine, d: i32) -> bool {
+    if d < m.r32(BEST) as i32 {
+        m.w32(BEST, d as u32);
+        true
+    } else {
+        false
+    }
+}
+
+fn nearest_list(m: &mut Machine, o: u32, mut e: u32, count: u32) {
+    for _ in 0..count {
+        if m.faulted() {
+            return;
+        }
+        if is_marker(m, m.r16(e + 0xC) as u32) {
+            let d = camera_distance(m, m.r32(e), m.r32(e + 4), m.r32(e + 8));
+            if nearer(m, d) {
+                take(m, e, o);
+            }
+        }
+        e = e.wrapping_add(0x11);
+    }
+}
+
+/// 9A1F7: the nearest-marker walk's visit. A flat (kind 22h) counts when
+/// it is a marker of the kind - or no marker at all: the test only skips
+/// markers of another kind (kept); the nearest flat is noted in [195AF4]
+/// and copied whole (37h bytes). Block (2Bh) and dungeon (38h) list
+/// entries count when they are markers of the kind.
+pub fn nearest_visit(m: &mut Machine, o: u32) -> u32 {
+    match m.r8(o) {
+        0x22 => {
+            let w = m.r16(o + 0x1B) as u32;
+            if w >> 7 == 0xC7 && (w & 0x1F).wrapping_sub(2) != m.r32(KIND) {
+                return 0;
+            }
+            let d = camera_distance(m, m.r32(o + 7), m.r32(o + 0xB), m.r32(o + 0xF));
+            if nearer(m, d) {
+                m.w32(NEAREST_FLAT, o);
+                memcpy_at(m, FOUND, o, 0x37, OBJCODE_C, 0x16B, 4);
+            }
+        }
+        0x2B => {
+            let b = o + 0x47;
+            let e = m.r32(b + 9);
+            let n = m.r8(b + 1) as u32;
+            nearest_list(m, o, e, n);
+        }
+        0x38 => {
+            let e = (o + 0x47).wrapping_add((m.r16(o + 0x1B) as u32).wrapping_mul(0x42));
+            let n = m.r16(o + 0x17) as u32;
+            nearest_list(m, o, e, n);
+        }
+        _ => {}
+    }
+    0
+}
+
+/// 9A5EF: the marker of `kind` under `root` nearest the camera (nearer
+/// than 500000), or 0. The walk (8E4A8) visits every object.
+pub fn nearest(m: &mut Machine, root: u32, kind: u32) -> u32 {
+    m.w32(KIND, kind);
+    m.w32(BEST, 500_000);
+    clear(m, 0x1B0);
+    pre_order_open(m, root, &mut nearest_visit);
+    if m.r8(FOUND) == 0 { 0 } else { FOUND }
+}

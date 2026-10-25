@@ -100,11 +100,21 @@ pub trait TalkHooks: TextHooks + TimeHooks {
     fn mode(&mut self, m: &mut Machine, n: u32);
     /// 6CB53 with no destination: picture file `name` loaded onto the heap.
     fn load_image(&mut self, m: &mut Machine, name: u32) -> u32;
-    /// 411BF: person `obj`'s face picture into `face`.
-    fn person_face(&mut self, m: &mut Machine, obj: u32, face: u32);
-    /// 17A61: draw list line `text` at (`x`, `y`), colour `colour` (None:
-    /// the stale stack word 174C3 passes), `width` wide.
-    fn list_item(&mut self, m: &mut Machine, text: u32, x: u32, y: u32, colour: Option<u32>, width: u32);
+    /// 411BF: person `obj`'s face picture into `face` (`person_face`).
+    fn person_face(&mut self, m: &mut Machine, obj: u32, face: u32) -> Option<()> {
+        person_face(m, obj, face)
+    }
+    /// 17A61: list line `text` at (`x`, `y`), colour `colour` (None: the
+    /// stale stack word 174C3 passes), `width` wide (`list_line`).
+    fn list_item(&mut self, m: &mut Machine, text: u32, x: u32, y: u32, colour: Option<u32>, width: u32)
+    where
+        Self: Sized,
+    {
+        list_line(m, self, text, x, y, colour, width);
+    }
+    /// 7CA1F: draw `text` at (`x`, `y`) in `colour`, `width` wide (the
+    /// values sign-extended words; None: 174C3's stale colour).
+    fn draw_text(&mut self, m: &mut Machine, text: u32, x: u32, y: u32, colour: Option<u32>, width: u32);
     /// 12B136: take the next input event (while [12AC00] is set).
     fn drain(&mut self, m: &mut Machine);
     /// 7D068: whether key `code` was pressed.
@@ -547,4 +557,107 @@ pub fn load_face(m: &mut Machine, face: u32) -> Option<()> {
     crate::clib::read(m, fd, buf, 0x1000);
     crate::clib::close(m, fd);
     Some(())
+}
+
+fn sx16(v: u32) -> u32 {
+    v as u16 as i16 as i32 as u32
+}
+
+/// 5A4A9: the width of `s` in the current font: each character's font word
+/// (at 6 + 4 * (c - 21h), the index a signed word; a space [12DA40])
+/// summed in 16 bits, plus the spacing [12DA48] for each character but
+/// spaces.
+pub fn text_width(m: &Machine, s: u32) -> u32 {
+    let (mut sum, mut n, mut p) = (0u32, 0u32, s);
+    loop {
+        let c = m.r8(p) as u32;
+        if c == 0 || m.faulted() {
+            break;
+        }
+        if c == 0x20 {
+            sum = sum.wrapping_add(m.r16(0x12_DA40) as u32);
+        } else {
+            n = n.wrapping_add(1);
+            let at = m.r32(0x12_DA74).wrapping_add(6).wrapping_add(sx16(c.wrapping_sub(0x21)) << 2);
+            sum = sum.wrapping_add(m.r16(at) as u32);
+        }
+        p = p.wrapping_add(1);
+    }
+    sx16(sum).wrapping_add(sx16(m.r16(0x12_DA48) as u32).wrapping_mul(n))
+}
+
+/// 17A61: a list line: drawn (7CA1F at `x` + [196580] in 16 bits, the
+/// font words [142940] = 6 and [142948] = 64h meanwhile, put back after)
+/// and its width (5A4A9) noted in [196578] when wider (signed) than any
+/// so far.
+pub fn list_line(m: &mut Machine, h: &mut impl TalkHooks, text: u32, x: u32, y: u32, colour: Option<u32>, width: u32) -> Option<()> {
+    let f1 = m.r16(0x14_2940);
+    m.w16(0x14_2940, 6);
+    let f2 = m.r16(0x14_2948);
+    m.w16(0x14_2948, 0x64);
+    let at = sx16(x.wrapping_add(m.r16(0x19_6580) as u32));
+    h.draw_text(m, text, at, sx16(y), colour.map(sx16), sx16(width));
+    let w = text_width(m, text);
+    if w as i32 > m.r32(0x19_6578) as i32 {
+        m.w32(0x19_6578, w);
+    }
+    m.w16(0x14_2940, f1);
+    m.w16(0x14_2948, f2);
+    if m.faulted() { None } else { Some(()) }
+}
+
+/// The faces file (TFAC00I0.RCI: 1000h-byte pictures).
+const FACES: u32 = 0x17_0DC9;
+/// The 24 pictures (+1Bh >> 7) with faces of their own, then each one's
+/// first face (words).
+const FACE_PICTURES: u32 = 0x17_B66D;
+const FACE_FIRST: u32 = 0x17_B69D;
+/// Each terrain kind's group of face sets.
+const FACE_GROUPS: u32 = 0x17_B667;
+
+/// 411BF: person `obj`'s face picture (1000h bytes) into `face`, read from
+/// TFAC00I0.RCI. One rand() is drawn and kept; the generator is seeded with
+/// the person's id (+1Fh, its halves or'ed) for the choice and put back to
+/// the kept draw after. A person whose picture (+1Bh >> 7) is one of the 24
+/// at 17B66D takes that one's first face plus rand() % 24; otherwise a
+/// building kind (504D8 of +1Bh) naming a face (+4) gives it, and failing
+/// that the climate's terrain kind (1FFF1) picks a group of sets (17B667,
+/// eight a group), rand() & 3 one of its first four (the next four for a
+/// woman: [195A84] +40h bit 0) and rand() % 10 a face from that set's
+/// first. None where the original faults.
+pub fn person_face(m: &mut Machine, obj: u32, face: u32) -> Option<()> {
+    m.guard(|m| person_face_at(m, obj, face)).flatten()
+}
+
+fn person_face_at(m: &mut Machine, obj: u32, face: u32) -> Option<()> {
+    let kept = crate::random::rand(m);
+    let id = m.r32(obj + 0x1F);
+    crate::random::srand(m, id | id >> 16);
+    let pic = (m.r16(obj + 0x1B) as u32) >> 7;
+    let found = (0..0x18).map(|k| FACE_PICTURES + 2 * k).find(|&a| m.r16(a) as u32 == pic);
+    let index = match found {
+        Some(at) => {
+            let base = sx16(m.r16(FACE_FIRST + (at - FACE_PICTURES)) as u32) as i32;
+            (crate::random::rand(m) as i32 % 0x18).wrapping_add(base)
+        }
+        None => {
+            let rec = crate::qinit::building_kind(m, m.r16(obj + 0x1B) as u32);
+            if rec != 0 && m.r16(rec + 4) != 0 {
+                m.r16(rec + 4) as i32
+            } else {
+                let t = crate::map::climate_kind(m);
+                let set = ((m.r8(FACE_GROUPS + t) as i32) << 3).wrapping_add(crate::random::rand(m) as i32 & 3);
+                let woman = if m.r16(m.r32(0x19_5A84) + 0x40) & 1 != 0 { 4 } else { 0 };
+                let at = (set.wrapping_add(woman) as u32).wrapping_mul(2);
+                let base = sx16(m.r16(FACE_FIRST.wrapping_add(at)) as u32) as i32;
+                (crate::random::rand(m) as i32 % 10).wrapping_add(base)
+            }
+        }
+    };
+    let fd = crate::disk::open(m, FACES)?;
+    crate::clib::lseek(m, fd, (index as u32) << 12, 0);
+    crate::clib::read(m, fd, face, 0x1000);
+    crate::clib::close(m, fd);
+    crate::random::srand(m, sx16(kept));
+    if m.faulted() { None } else { Some(()) }
 }
