@@ -4122,3 +4122,55 @@ move with the seed).
   budget 5M -> 250M (32 s alone) makes it a compared fault line (one line
   added; all others byte-identical); a spent budget now prints a
   result-only `hang` line instead of dropping the case.
+
+## 11. Audit 8 round 1 status: the result-only hang lines
+
+Of the 87 result-only hang lines, 81 are now 'bound' lines (compared
+like fault lines: calls and state at the stop), 5 are compared fault
+lines, and 1 stays result-only. In each bound line the port and the
+generator stop at the same point; the port's limit is a bound stop
+(Machine::bound_stop, which now takes &self), so a test can tell it
+from a latched fault.
+
+| file | lines | class | handling | lines changed |
+|---|---|---|---|---|
+| qinit | 26 | (a) a place fitting no location draws (87E68) for ever | bound at the run's 301st draw: area::DRAW_LIMIT, the new Machine::count_bound (visits per run, cleared at the outermost guard's end), gen_qinit's draw stub setting Emu.bounded | 26 |
+| world | 17 | (a) self-enemy cycles: 10 child cycles (19323 recursing until the stack ran down - layout-dependent), 2 sibling cycles in 19323, 5 parent cycles in 1B06F | faction.rs's runaway (WALK_DEPTH/WALK_STEPS) and politics::search's limits are bound stops; gen_world stops 19323 at loop head 19336 with WALK_DEPTH+1 active (bound.install; 4097 frames of 40 bytes end at 3C8000h, above everything compared), and the read-only cycles at the first node met again in the same activation (per frame) | 17 |
+| textrsc | 3 | 2 (a) the expander's name copy past its 400h-byte frame buffer (16-bit index onto the source pointer); 1 (a) nested expansion recursing until a smashed return jumps to 21F40004 | the 2: bound at the store paths 4641D/46480 with the index at 400h - a 401st byte that is no terminator (text.rs FRAME, both copies), now shared as bound.text(e); case 978: result-only - the port stops earlier with a modelled None (neither bounded nor latched) at a point not identified | 2 |
+| story | 26 | (a) a missing question: memchr gives 0, the walk restarts at 1 and repeats itself | character.rs's restart and WALK_LIMIT stops are bound stops; gen_story stops 2487C at 248BA and 248FE at 2495F/249A2/249BD, counted per call where the port counts | 26 |
+| death | 6 | (a) the drain bug's enchantment list round for ever (2E2CF) | bound at the 100001st round's body entry 2E322 (per frame); budget 400M | 6 |
+| talk | 8 | 3 (a) 3D412's FEh scan going round; 5 (b) an unterminated word's strcat running to memory's end (~155M instructions) | the 3: bound.text(e) in gen_talk; the 5: garble's budget 200M - compared fault lines | 8 |
+| invwin | 1 | (a) 96AB4's settling walks meeting moved items again | bound at the 20001st walker callback (92013/9219A entered from 8E37F), counted across both walks per 96AB4 call; the port's VISITS lowered 100000 -> 20000 (real inventories are tens of items; 100000 would cost ~140M instructions); budget 40M | 1 |
+
+The read-only cycles (world's sibling/parent cycles, story's 2487C
+loop) write nothing and call nothing inside the loop, so the stop point
+inside them leaves the same compared state and calls on both sides even
+where the counts differ (the generator stops at the first repeat, the
+port after WALK_STEPS/WALK_LIMIT steps). Loops that write or call
+(death's rounds, 248FE's outer loop, invwin's walk, qinit's draws) stop
+at the exact same visit.
+
+Port bugs: none found - every limit already sat where it should; they
+were modelled stops, now bound stops.
+
+Mutations (tools/mutate.py), 26 written, 16 caught:
+- caught: DRAW_LIMIT 299/301; count_bound's `>=`, its count kept one
+  short, its count not cleared; faction's runaway without the bound
+  stop; text's frame bound stop removed (both forms); story's
+  find_question second-restart stop removed; death's rounds 99999/100001
+  and its stop removed; invwin's VISITS 19999/20001 and its stop removed.
+- unobservable: area's `return None` after count_bound (the stop is
+  already set: what follows only writes, rolled back, and its loops
+  return at faulted()); WALK_DEPTH 4095/4097 (the recursion only reads:
+  the same state at any depth); story's restarts 3 (two forms: one more
+  read-only lap).
+- not reached: story's WALK_LIMIT stops (two) and 248FE's second-restart
+  stop (every story bound line stops in 2487C); text's FRAME 3FFh/401h
+  (needs a name of exactly 400h bytes followed by a terminator - the
+  case where the original finishes normally; the bound now sits at a
+  401st byte that is no terminator, on both sides, where before both
+  stopped at 400h regardless).
+
+Budget: gen_talk now takes ~83 s alone (load ~3; under 38 s before):
+the five runaway copies cost ~45 s. A native strcat fast path (fastobj-
+style, with the original's exact fault point) would bring it back.

@@ -58,12 +58,19 @@ fn rd(m: &Machine, a: u32) -> u32 {
 pub const WALK_DEPTH: u32 = 4096;
 pub const WALK_STEPS: u32 = 0x10000;
 
-/// The fault a runaway walk stands for (an access past MEM_TOP: None
-/// inside a guard, where the walks then see zero links and stop); true
-/// once the machine has faulted.
+/// A walk past WALK_DEPTH or WALK_STEPS: the original's endless loop or
+/// recursion through a cycle - a bound stop (`Machine::bound_stop`: None
+/// from the guard, compared as a 'bound' line); true once the machine has
+/// stopped.
 fn runaway(m: &Machine, over: bool) -> bool {
     if over {
-        m.r8(crate::machine::MEM_TOP);
+        // an endless walk of the original's: a bound stop, where the
+        // generators stop it too (gen_world: the recursion's depth, a
+        // node met again); outside a guard, the access past memory panics
+        m.bound_stop();
+        if !m.faulted() {
+            m.r8(crate::machine::MEM_TOP);
+        }
     }
     m.faulted()
 }

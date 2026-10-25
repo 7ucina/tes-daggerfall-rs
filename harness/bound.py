@@ -12,7 +12,10 @@ visits still active on the stack (nesting by ESP: a visit at the same or
 a shallower ESP has returned from the earlier ones), i.e. at the port's
 depth `limit`. revisit(e, addr, key) stops at `addr` the first time
 key(e) gives a value it gave before in this run (a walk round a cycle,
-which the port detects the same way). Emu.call then raises emu.Bound."""
+which the port detects the same way). count(e, addr, limit) stops at
+`addr`'s limit+1-th visit in the run (a loop that draws for ever without
+an exact repeat: Machine::count_bound). Emu.call then raises
+emu.Bound."""
 from unicorn import UC_HOOK_CODE
 from unicorn.x86_const import UC_X86_REG_ESP
 
@@ -54,3 +57,42 @@ def revisit(e, addr, key, reset_at=None):
 
     e.uc.hook_add(UC_HOOK_CODE, hit, begin=addr, end=addr)
     e.bound_resets.append(seen.clear)
+
+
+def count(e, addr, limit):
+    n = [0]
+
+    def hit(uc, a, size, _):
+        n[0] += 1
+        if n[0] > limit:
+            e.bounded = '%x' % addr
+            uc.emu_stop()
+
+    e.uc.hook_add(UC_HOOK_CODE, hit, begin=addr, end=addr)
+    e.bound_resets.append(lambda: n.__setitem__(0, 0))
+
+
+def text(e):
+    """The text routines' bounds, for every generator that runs them
+    (the port's text.rs stops there):
+    - 3D412's first scan (its variants, to FEh) runs a 16-bit index over
+      the record: with no FEh in the 64K bytes around it, it goes round
+      for ever. The port gives up when the index comes round to 0 again:
+      3D5F9 with the index word [EBP-10h] repeating, a fresh set per scan.
+    - The expander (4633F) copies a symbol's name (and after a backquote
+      its second part) into a 400h-byte frame buffer at EBP-440h until
+      '_' or '`'; its index is 16 bits wide, so past 400h bytes the copy
+      writes over the source pointer at EBP-40h and runs wild. The port
+      gives up at a 401st byte that is no terminator (text.rs FRAME):
+      the store paths 4641D/46480 with the index at 400h - all the
+      original wrote is that stack buffer, which no generator compares.
+      (A terminator right after 400h bytes ends the copy normally.)"""
+    revisit(e, 0x3d5f9, lambda e: e.u16(e.reg('ebp') - 0x10), reset_at=0x3d5eb)
+
+    def frame_full(uc, a, size, _):
+        if e.u32(e.reg('ebp') - 0x20) >= 0x400:
+            e.bounded = '%x' % a
+            uc.emu_stop()
+
+    for head in (0x4641d, 0x46480):
+        e.uc.hook_add(UC_HOOK_CODE, frame_full, begin=head, end=head)

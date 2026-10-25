@@ -37,11 +37,8 @@ QCODES = ['q1', 'q2', 'q3', 'q4', 'q5', 'q6', 'q7', 'q8', 'q9', 'q10', 'q11', 'q
 RCODES = ['sub', 'adj', 'pp1', 'pp2', 'jok', 'oth', 'prn', 'hod', '1am', '2am', '1bm', '2bm', '1com', 'mpw']
 
 e, d, _, _ = dos.boot(sys.argv[1], sys.argv[2], ['Z.CFG'])
-# 3D412's first scan (its variants, to FEh) runs a 16-bit index over the
-# record: with no FEh in the 64K bytes around it, it goes round for ever.
-# The port gives up when the index comes round to 0 again - here too
-# (3D5F9 with the index word [EBP-10h] repeating; a fresh set per scan).
-bound.revisit(e, 0x3d5f9, lambda e: e.u16(e.reg('ebp') - 0x10), reset_at=0x3d5eb)
+# the text routines' bounds (3D412's scan, the expander's frame buffer)
+bound.text(e)
 snap = dos.Snapshot(e, d)
 r = random.Random(int(sys.argv[3]) if len(sys.argv) > 3 else 1)
 count = int(sys.argv[4]) if len(sys.argv) > 4 else 1000
@@ -248,7 +245,11 @@ for n in range(count):
         if os.environ.get('TEXTRSC_FAULTAT') == str(n):  # debugging aid: where it faulted
             sys.stderr.write('fault %s eip %x\n' % (why, e.uc.reg_read(emu.UC_X86_REG_EIP)))
     except emu.Hang:
-        res = 'hang'  # a record scan going round forever (16-bit indexes)
+        # one case (978) is left: nested expansion recursing until the
+        # stack runs down and a smashed return jumps to garbage (about
+        # 62M instructions in); the port stops earlier with a modelled
+        # None - result only, see ROUNDS.md
+        res = 'hang'
     except emu.Bound:
         res = 'bound'  # where the port gives up on that scan: compared
     top = d.arena

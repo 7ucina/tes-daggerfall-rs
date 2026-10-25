@@ -44,6 +44,31 @@ e = pw.e
 # started from; from one not above it the walk goes round for ever. The
 # port stops at the first pile met twice - here too (92D42, the step).
 bound.revisit(e, 0x92d42, lambda e: e.u32(0x195b20))
+# 96AB4's settling walks (8E357 with 92013, then 9219A): items moved
+# during them can be met again and again, for ever. The port counts the
+# visits of one 96AB4 across both walks and gives up at the 20001st,
+# before acting (invwin.rs settle_lent): the original is stopped at that
+# callback entry (only entries from the walker, 8E37C, count).
+SETTLE_VISITS = 20_000
+_settle = [0]
+
+
+def _settle_enter(uc, a, size, _):
+    _settle[0] = 0
+
+
+def _settle_visit(uc, a, size, _):
+    if e.u32(e.reg('esp')) != 0x8e37f:
+        return
+    _settle[0] += 1
+    if _settle[0] > SETTLE_VISITS:
+        e.bounded = '%x' % a
+        uc.emu_stop()
+
+
+e.uc.hook_add(emu.UC_HOOK_CODE, _settle_enter, begin=0x96ab4, end=0x96ab4)
+for _cb in (0x92013, 0x9219a):
+    e.uc.hook_add(emu.UC_HOOK_CODE, _settle_visit, begin=_cb, end=_cb)
 r = random.Random(int(sys.argv[3]) if len(sys.argv) > 3 else 1)
 count = int(sys.argv[4]) if len(sys.argv) > 4 else 3000
 
@@ -584,7 +609,9 @@ def case(n):
     calls.clear()
     regs = args + [0] * (4 - len(args))
     try:
-        out = '%x' % e.call(addr, eax=regs[0], edx=regs[1], ebx=regs[2], ecx=regs[3], budget=5_000_000)
+        # (the settling walk round for ever needs about 30M to reach its
+        # 20001st visit, where both sides stop)
+        out = "%x" % e.call(addr, eax=regs[0], edx=regs[1], ebx=regs[2], ecx=regs[3], budget=40_000_000)
     except emu.Hang:
         out = 'hang'  # out of budget anywhere: result only
     except emu.Bound:

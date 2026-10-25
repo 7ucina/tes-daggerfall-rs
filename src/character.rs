@@ -664,6 +664,7 @@ fn question(m: &mut Machine, h: &mut impl StoryHooks, p: u32) -> Option<()> {
     while ctype(m, m.r8(p)) & 0x20 == 0 && m.r8(p) != 0 {
         steps += 1;
         if steps > WALK_LIMIT {
+            m.bound_stop();
             return None;
         }
         if m.faulted() {
@@ -675,6 +676,7 @@ fn question(m: &mut Machine, h: &mut impl StoryHooks, p: u32) -> Option<()> {
         while ctype(m, m.r8(p)) & 0xE0 == 0 && m.r8(p) != 0 {
             steps += 1;
             if steps > WALK_LIMIT {
+                m.bound_stop();
                 return None;
             }
             if m.faulted() {
@@ -685,6 +687,7 @@ fn question(m: &mut Machine, h: &mut impl StoryHooks, p: u32) -> Option<()> {
             if p == 1 {
                 restarts += 1;
                 if restarts == 2 {
+                    m.bound_stop();
                     return None;
                 }
             }
@@ -695,7 +698,8 @@ fn question(m: &mut Machine, h: &mut impl StoryHooks, p: u32) -> Option<()> {
 
 /// How many lines a walk may pass before the port takes it as the
 /// original's endless one (a backstop; the restart below catches the
-/// usual case).
+/// usual case). Both are bound stops, where gen_story stops the original
+/// too (2487C at 248BA, 248FE at 2495F/249A2/249BD).
 const WALK_LIMIT: u32 = 0x4_0000;
 
 /// 2487C: find question `n` (a line led by a digit whose number is `n`)
@@ -715,6 +719,7 @@ fn find_question(m: &mut Machine, h: &mut impl StoryHooks, n: i32) -> Option<()>
         if p == 1 {
             restarts += 1;
             if restarts == 2 {
+                m.bound_stop();
                 return None;
             }
         }
@@ -722,6 +727,7 @@ fn find_question(m: &mut Machine, h: &mut impl StoryHooks, n: i32) -> Option<()>
             return question(m, h, p);
         }
     }
+    m.bound_stop();
     None
 }
 

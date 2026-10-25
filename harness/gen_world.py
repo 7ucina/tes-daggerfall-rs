@@ -27,6 +27,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import emu  # noqa: E402
 import leakcheck  # noqa: E402
 import factree  # noqa: E402
+import bound  # noqa: E402
 from fill import fnv  # noqa: E402
 
 EVENTS = 0x18F044
@@ -55,6 +56,38 @@ def rumour(m):
 e.stub(0x1cf3e, rumour)
 for addr, tag in ((0x1d113, 'O'), (0x1d176, 'C'), (0x1d8ad, 'P')):
     e.record(addr, tag, log, regs=())
+# A faction made its own enemy closes a cycle; the port bounds its walks
+# (faction::WALK_DEPTH, WALK_STEPS, now bound stops) and the original is
+# stopped at the same place, a 'bound' line:
+# - 19323 (find_in) recursing down a child cycle: at its loop head with
+#   WALK_DEPTH+1 activations still active (the port's depth WALK_DEPTH+1);
+# - a sibling cycle in 19323, or 1B06F's parent walk round a parent cycle:
+#   at the first node met again in the same activation. These loops only
+#   read the tree and call nothing, so any point in them leaves the same
+#   compared state and calls as the port's bound after WALK_STEPS steps.
+WALK_DEPTH = 4096
+bound.install(e, 0x19336, WALK_DEPTH + 1)
+_sib = {}
+
+
+def _sib_enter(uc, a, size, _):
+    _sib[e.reg('ebp')] = set()
+
+
+def _sib_head(uc, a, size, _):
+    seen = _sib.setdefault(e.reg('ebp'), set())
+    f = e.u32(e.reg('ebp') - 0x20)
+    if f in seen:
+        e.bounded = '19336'
+        uc.emu_stop()
+        return
+    seen.add(f)
+
+
+e.uc.hook_add(emu.UC_HOOK_CODE, _sib_enter, begin=0x1932a, end=0x1932a)
+e.uc.hook_add(emu.UC_HOOK_CODE, _sib_head, begin=0x19336, end=0x19336)
+e.bound_resets.append(_sib.clear)
+bound.revisit(e, 0x1b10f, lambda e: e.u32(e.reg('ebp') - 0x20), reset_at=0x1b06f)
 image = e.read(0x170000, 0x46000)
 pristine = e.read(0, emu.STACK_TOP)
 hung = 0
@@ -170,10 +203,13 @@ def boot_run():
     e.uc.reg_write(UC_X86_REG_EFLAGS, 0x202)
     e.fault = None
     e.exited = None
+    e.begin_bound()
     try:
         e.uc.emu_start(0x10133, 0x10178, count=BOOT_BUDGET)
     except UcError as x:
         raise emu.Fault(e.fault or str(x))
+    if e.bounded is not None:
+        raise emu.Bound(e.bounded)
     if e.uc.reg_read(UC_X86_REG_EIP) != 0x10178:
         raise emu.Hang('budget')
 
@@ -227,12 +263,18 @@ def case(n, part=None, aim=None, boot=False):
     try:
         boot_run() if boot else e.call(0x19676, eax=kind)
         res = '%x %08x' % (len(log), fnv('\n'.join(log).encode()))
+    except emu.Bound:
+        # stopped where the port bounds the walk: compared like a fault
+        # line, the calls and state at the stop
+        res = 'bound %x %08x' % (len(log), fnv('\n'.join(log).encode()))
     except (emu.Fault, emu.Hang) as x:
         deep = isinstance(x, emu.Hang) or e.reg('esp') < emu.STACK_TOP - 0x10000
         res = 'fault'
     # the canary is read before any restore: restoring first wrote the
     # pristine bytes over it, so every fault used to read as 'hang'
-    touched = e.read(CANARY, len(CANARY_FILL)) != CANARY_FILL
+    # (a bound stops before anything below the stack is reached: its
+    # frames may pass the canary band, but nothing compared lies there)
+    touched = not res.startswith('bound') and e.read(CANARY, len(CANARY_FILL)) != CANARY_FILL
     if res == 'fault':
         e.write(0, pristine)
     if deep or touched:
@@ -249,6 +291,8 @@ def case(n, part=None, aim=None, boot=False):
         ' '.join('%x' % g for g in glob), res,
         fnv(e.read(0x170000, 0x46000)), fnv(e.read(factree.BASE, factree.SIZE * factree.MAX)),
         fnv(e.read(PLAYER, 0x80 * 12)), fnv(e.read(0, LOW)), e.u32(emu.RAND_SEED)))
+    if res.startswith('bound'):
+        e.write(0, pristine)   # the deep frames
 
 
 count = int(sys.argv[3]) if len(sys.argv) > 3 else 2500

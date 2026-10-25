@@ -1132,7 +1132,8 @@ pub fn expand(m: &mut Machine, h: &mut impl TextHooks, src: u32, dst: u32) -> Op
                 }
             }
             // the name goes into a 400h-byte frame buffer; byte 400h would
-            // land on the source pointer next to it (the original runs wild)
+            // land on the source pointer next to it (the original runs
+            // wild): a bound stop at a 401st byte that is no terminator
             const FRAME: usize = 0x400;
             buf = Vec::new();
             loop {
@@ -1141,10 +1142,13 @@ pub fn expand(m: &mut Machine, h: &mut impl TextHooks, src: u32, dst: u32) -> Op
                 if b == b'_' || b == b'`' {
                     break;
                 }
-                buf.push(b);
                 if buf.len() >= FRAME {
+                    // a 401st byte would land on the source pointer: where
+                    // the generators stop the original too
+                    m.bound_stop();
                     return None;
                 }
+                buf.push(b);
                 p += 1;
             }
             // 998C8 over the collected name: it stops at a NUL, which the
@@ -1162,10 +1166,11 @@ pub fn expand(m: &mut Machine, h: &mut impl TextHooks, src: u32, dst: u32) -> Op
                     if b == b'_' {
                         break;
                     }
-                    buf.push(b);
                     if buf.len() >= FRAME {
+                        m.bound_stop();
                         return None;
                     }
+                    buf.push(b);
                     p += 1;
                 }
                 let b = hash_of(&buf);

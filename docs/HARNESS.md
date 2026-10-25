@@ -200,7 +200,10 @@ How a routine gets ported and checked. Read this before starting a round.
     compare: harness/bound.py stops the run where the port gives up
     (`install(e, addr, limit)`: `addr` reached with `limit` nested visits
     active, by ESP; `revisit(e, addr, key, reset_at)`: `addr` reached with
-    a key value met before in this run), Emu.call raises emu.Bound and
+    a key value met before in this run; `count(e, addr, limit)`: `addr`'s
+    limit+1-th visit in the run, the port's `Machine::count_bound`;
+    `text(e)`: the text routines' bounds, for every generator running
+    them), Emu.call raises emu.Bound and
     the line is `bound`; the port calls `Machine::bound_stop()` there,
     which stops the run as a fault does (guard None, later writes undone,
     recorders drop calls) but reports `bounded()`, not `latched()`. A
@@ -209,6 +212,11 @@ How a routine gets ported and checked. Read this before starting a round.
     nests across chains: `Machine::nest_enter`/`nest_exit`), and no
     adapter may swallow its None and carry on (the original never got
     past it).
+    A loop that only reads and calls nothing may be stopped anywhere in
+    it (the first repeated node, per activation) against the port's
+    step limit: the compared state and calls are the same. A loop that
+    writes or calls must stop at the port's exact visit, counted where
+    the port counts it (per call: key the counter by frame).
     (b) a finite run longer than the budget: raise the budget for it. But
     check the run is game state, not the emulator's: a recursion that
     ran 29,000 deep and returned only after its stack had run down

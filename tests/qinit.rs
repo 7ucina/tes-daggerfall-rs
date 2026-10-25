@@ -205,7 +205,7 @@ fn matches_original() {
     let base = m.mem[0x1_0000..0x40_0000].to_vec();
     let arena = m.mem[0x100_0000..top as usize].to_vec();
     let dos = m.dos.clone();
-    let (mut cases, mut hangs) = (0, 0);
+    let (mut cases, mut hangs, mut bounds) = (0, 0, 0);
     for line in common::vectors("qinit.txt").lines() {
         let p: Vec<&str> = line.split(" | ").collect();
         m.mem[0x1_0000..0x40_0000].copy_from_slice(&base);
@@ -265,8 +265,7 @@ fn matches_original() {
         }
         let r: Vec<&str> = p[4].splitn(2, ' ').collect();
         if r[0] == "hang" {
-            // a place fitting no location: the original draws locations
-            // forever, and so would the port
+            // a spent budget that is no counted draw loop: result only
             hangs += 1;
             continue;
         }
@@ -320,6 +319,13 @@ fn matches_original() {
         if r[0] == "fault" {
             // the calls and state up to the fault are compared below
             assert_eq!((res, m.exit_code), (None, None), "case {n}");
+        } else if r[0] == "bound" {
+            // a place fitting no location: the original draws for ever; both
+            // stop at the run's 301st draw (area::DRAW_LIMIT), compared
+            // like a fault line
+            assert_eq!((res, m.exit_code), (None, None), "case {n}");
+            assert!(m.bounded(), "case {n}: not stopped at the draw bound");
+            bounds += 1;
         } else if r[0] == "exit" {
             // the fatal error box ended the game: the state is where it stopped
             assert_eq!((res, m.exit_code.take()), (None, Some(10)), "case {n}");
@@ -358,8 +364,9 @@ fn matches_original() {
     }
     assert_eq!(cases + hangs, 820);
     // places fitting no real location of region 17 (57 on the old scripted
-    // two-location maps)
-    assert!(hangs <= 26, "{hangs} hangs");
+    // two-location maps; now 'bound' lines, compared)
+    eprintln!("qinit: {bounds} bound, {hangs} hang");
+    assert!(hangs == 0, "{hangs} hangs");
 }
 
 /// The save's quest data swizzle (2BC80 to ids, 2BCCF back) on the quest

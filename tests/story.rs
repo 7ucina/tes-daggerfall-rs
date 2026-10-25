@@ -174,9 +174,15 @@ fn matches_original() {
             assert_eq!((got, m.exit_code), (None, None), "{:.300}", p[0]);
             faults += 1;
         }
+        // a question not there: the walk stopped where the port gives up,
+        // compared like a fault line
+        if p[4] == "bound" {
+            assert!(got.is_none() && m.bounded(), "not stopped at the walk's bound: {:.300}", p[0]);
+        }
         let res = match got {
             Some(()) => "-",
             None if pw.m.exit_code == Some(10) => "exit",
+            None if pw.m.bounded() => "bound",
             None => "fault",
         };
         let calls = if h.calls.is_empty() { "-".to_string() } else { h.calls.join(" ; ") };

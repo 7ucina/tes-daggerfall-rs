@@ -190,7 +190,15 @@ fn put(m: &mut Machine, at: u32, b: &[u8]) {
 /// None as the generator writes it: the game ended at the fatal box, or a
 /// fault.
 fn ended(m: &Machine) -> String {
-    if m.exit_code == Some(10) { "exit" } else { "fault" }.to_string()
+    if m.exit_code == Some(10) {
+        "exit"
+    } else if m.bounded() {
+        // stopped where the port gives up an endless scan (bound.text)
+        "bound"
+    } else {
+        "fault"
+    }
+    .to_string()
 }
 
 fn hx(m: &Machine, r: Option<u32>) -> String {
@@ -272,7 +280,7 @@ fn matches_original() {
             put(&mut m, hex(a), &unhex(b));
         }
         let (res, log) = p[4].split_once(' ').unwrap();
-        wild = res.contains("fault") || res.contains("hang") || res.contains("exit");
+        wild = res.contains("fault") || res.contains("hang") || res.contains("exit") || res.contains("bound");
         let mut h = Replay {
             want: vec![],
             tags: vec![],

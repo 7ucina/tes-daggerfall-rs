@@ -12,8 +12,9 @@ the factions' +2F/+31, the building the player is in), the current
 location's buildings (synthetic), then calls 332F7 on it. Places 31B8A
 and people 32A05 run for real on the region's real locations: 87F76,
 1E3D3, 87E68 and 86397 all run (the map table is the region's; a place
-drawing locations past 300 times is stopped as a hang - in the game it
-never ends - and not replayed);
+drawing locations past 300 times in a run is stopped at the 301st draw -
+in the game it never ends - where the port gives up too: a 'bound' line,
+compared like a fault line);
 creature
 creation's own hooks are stubbed as in gen_creature.py, and 78566's stale
 class word is logged on entry. Everything else runs for real.
@@ -108,9 +109,11 @@ e.fatal_box('Err', calls)
 e.record(0x77960, 'P', calls, regs=('eax', 'edx', 'ebx'), ret=lambda: 1)
 def count_draw(m):
     # 87E68 runs; a place that fits nowhere draws forever (as in the
-    # game): stopped after 300 draws
+    # game): stopped at the 301st draw of the run, where the port gives up
+    # too (area::DRAW_LIMIT, Machine::count_bound) - a 'bound' line
     draws[0] += 1
     if draws[0] > 300:
+        m.bounded = '87e68'
         m.uc.emu_stop()
     return emu.PASS
 
@@ -319,7 +322,7 @@ def swizzle(qa, qsize, res, seed):
     block, the bytes before QB), then 2BC80 (to ids) and 2BCCF (back);
     'id' changes the block's number first (each check's error box),
     'del' deletes a child of the quest maps (8DA91) in between."""
-    if res in ('exit', 'fault', 'hang') or int(res, 16) == 0:
+    if res in ('exit', 'fault', 'hang', 'bound') or int(res, 16) == 0:
         return '-'
     sr = random.Random(seed)  # its own draws: the cases after are unchanged
     obj, root = qa - 0x47, e.u32(0x195a00)
@@ -679,10 +682,12 @@ for n in range(MAIN + AIM + AIM2 + AIM3 + AIM4):
         res = 'exit'  # the fatal error box 50069 ended the game
         if real is not None:
             qa, qsize = 0, 0
+    except emu.Bound:
+        # a place that fits nowhere: stopped at the 301st draw
+        res = 'bound'
     except (emu.Fault, emu.Hang) as x:
         if os.environ.get('QINIT_DEBUG'):
             sys.stderr.write('%d: %s\n' % (n, x))
-        # a hang (a place that fits nowhere) is not replayed
         res = 'hang' if isinstance(x, emu.Hang) else 'fault'
     top = d.arena
     ds = ' '.join('%08x' % fnv(e.read(a, s)) for a, s in (

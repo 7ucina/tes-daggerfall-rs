@@ -1431,13 +1431,19 @@ fn settle_lent(m: &mut Machine, h: &mut impl ActionHooks) -> Option<()> {
     m.w32(0x19_5D68, 0);
     let root = m.r32(m.r32(PLAYER_ENTITY).wrapping_add(0x3F));
     // items moved during these walks can be met again and again: the
-    // original then goes round for ever. Past VISITS visits the walk is
-    // taken for that hang, the visits stop acting and the result is None.
-    const VISITS: u32 = 100_000;
+    // original then goes round for ever. At visit VISITS+1 (counted across
+    // both walks) the port gives up - a bound stop, where gen_invwin stops
+    // the original at the callback's entry.
+    const VISITS: u32 = 20_000;
     let (mut failed, mut n) = (false, 0u32);
     pre_order(m, root, &mut |m: &mut Machine, o| {
         n += 1;
-        if n > VISITS || (!failed && lend_back(m, h, o).is_none()) {
+        if n > VISITS {
+            // where gen_invwin stops the original too (the callback's
+            // entry): a bound stop, and the walk ends
+            m.bound_stop();
+            failed = true;
+        } else if !failed && lend_back(m, h, o).is_none() {
             failed = true;
         }
         0
@@ -1450,6 +1456,7 @@ fn settle_lent(m: &mut Machine, h: &mut impl ActionHooks) -> Option<()> {
         pre_order(m, root, &mut |m: &mut Machine, o| {
             n += 1;
             if n > VISITS {
+                m.bound_stop();
                 failed = true;
             } else if m.r8(o) == 2 {
                 give_item(m, o);
