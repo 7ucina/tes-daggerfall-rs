@@ -2700,3 +2700,13 @@ seed*1000+5): block 2's 'ask' with a flagged answer and a running quest
 named after a real QRC, 30% of them a message that ends the game (13 exit
 lines). Blocks 1-3's lines are byte-identical.
 
+Mutations (tools/mutate.py, final vectors): text.rs 13 of 22 caught (+1
+rewritten from a BUILD), talk.rs 2 of 3, the test's wipe 2 of 2. Every miss
+is unobservable: the five checker lines (the next checked call overwrites
+each - for a missing file, the path builder's sprintf), fd <= 1 and < 0
+(open never returns stdin or stdout), the width in load_record and in the
+hook (3E7D7 passes flags 0, so 3D9B1 returns its text before reading the
+width), 4A748's ninth name byte (3E7D7 copies exactly 8 and ends its own
+copy). Block 4's aims caught the number's low-byte read and 1910ECh's
+terminator; block 5's ending messages caught 1664A's dropped ?.
+
