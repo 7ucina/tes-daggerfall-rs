@@ -31,7 +31,9 @@ impl BuildingHooks for Rec {
         for a in args {
             s.push_str(&format!(" {a:x}"));
         }
-        self.calls.push(s);
+        if !m.stopped() {
+            self.calls.push(s); // none past the fault (Machine::stopped)
+        }
         if addr == 0x12_B136 {
             m.w8(0x12_AC00, 0);
         }
@@ -121,11 +123,16 @@ fn matches_original() {
         if !ok {
             assert!(got.is_none(), "{n} {op}: the original gives {res}, the port {got:?}");
             assert_eq!(pw.m.exit_code, None, "the port ended the game where the original faulted");
-            cases += 1;
-            continue;
+            // a hang ran out the generator's budget anywhere: result only; a
+            // fault's calls and state up to it are compared below
+            if res == "hang" {
+                cases += 1;
+                continue;
+            }
+        } else {
+            assert!(got.is_some(), "{n} {op}: the port faults, the original gives {res}");
         }
-        assert!(got.is_some(), "{n} {op}: the port faults, the original gives {res}");
-        if matches!(op, "open" | "rented" | "left" | "first" | "nth" | "random" | "grid") {
+        if ok && matches!(op, "open" | "rented" | "left" | "first" | "nth" | "random" | "grid") {
             assert_eq!(format!("{:x}", got.unwrap()), res, "{n} {op}: result");
         }
         let calls = if h.calls.is_empty() { "-".to_string() } else { h.calls.join(" ; ") };

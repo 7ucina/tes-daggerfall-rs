@@ -462,7 +462,7 @@ for k in range(count):
     except emu.GameExit:
         res = 'exit'
     print('%s | %s | %s | %s' % (head, ' ; '.join(calls) or '-', res,
-                                 digests() if res not in ('fault', 'hang') else '-'))
+                                 digests() if res != 'hang' else '-'))
 
 
 def files_digest():
@@ -576,7 +576,7 @@ def note_case(k, r, aim):
     except emu.GameExit:
         res = 'exit'
     line = '%s | %s | %s | %s | %s' % (head, ' ; '.join(calls) or '-', res,
-                                        digests() if res not in ('fault', 'hang') else '-', files_digest())
+                                        digests() if res != 'hang' else '-', files_digest())
     if aim:
         line += ' | ' + (','.join('%x' % v for v in STALE) or '-')
     print(line)

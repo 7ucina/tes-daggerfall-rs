@@ -209,11 +209,9 @@ fn matches_original() {
         };
         let r: Vec<&str> = p[3].splitn(2, ' ').collect();
         if r[0] == "fault" {
+            // the calls and state up to the fault are compared below
             assert_eq!((res, m.exit_code), (None, None), "case {n}: {}", p[2]);
-            cases += 1;
-            continue;
-        }
-        if r[0] == "exit" {
+        } else if r[0] == "exit" {
             // the fatal error box ended the game: the state is where it stopped
             assert_eq!((res, m.exit_code.take()), (None, Some(10)), "case {n}: {}", p[2]);
         } else {

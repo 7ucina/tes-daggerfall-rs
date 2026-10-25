@@ -192,14 +192,14 @@ fn matches_original() {
         m.w32(SEED, hex(h[2]));
         let a1 = hex(h[3]);
         let left = m.r32(daggerfall::object::POOL_LEFT);
+        let mut faulted = false;
         let res: Option<u32> = match op {
             "lock" => Some(pick_lock(m, &mut r, OBJ)),
             "pickup" => {
                 if pick_up(m, &mut r, OBJ).is_none() {
                     assert_eq!(p[3], "fault", "{line:.200}");
-                    assert_eq!(pw.m.exit_code, None, "the port ended the game where the original faulted");
-                    cases += 1;
-                    continue;
+                    assert_eq!(m.exit_code, None, "the port ended the game where the original faulted");
+                    faulted = true;
                 }
                 None
             }
@@ -207,27 +207,24 @@ fn matches_original() {
             "item" => {
                 if click_item(m, &mut r, OBJ).is_none() {
                     assert_eq!(p[3], "fault", "{line:.200}");
-                    assert_eq!(pw.m.exit_code, None, "the port ended the game where the original faulted");
-                    cases += 1;
-                    continue;
+                    assert_eq!(m.exit_code, None, "the port ended the game where the original faulted");
+                    faulted = true;
                 }
                 None
             }
             "npc" => {
                 if click_npc(m, &mut r, OBJ).is_none() {
                     assert_eq!(p[3], "fault", "{line:.200}");
-                    assert_eq!(pw.m.exit_code, None, "the port ended the game where the original faulted");
-                    cases += 1;
-                    continue;
+                    assert_eq!(m.exit_code, None, "the port ended the game where the original faulted");
+                    faulted = true;
                 }
                 None
             }
             "creature" => {
                 if click_creature(m, &mut r, OBJ).is_none() {
                     assert_eq!(p[3], "fault", "{line:.200}");
-                    assert_eq!(pw.m.exit_code, None, "the port ended the game where the original faulted");
-                    cases += 1;
-                    continue;
+                    assert_eq!(m.exit_code, None, "the port ended the game where the original faulted");
+                    faulted = true;
                 }
                 None
             }
@@ -235,8 +232,7 @@ fn matches_original() {
                 if click_switch(m, &mut r, OBJ).is_none() {
                     assert_eq!(p[3], "fault", "{line:.200}");
                     assert_eq!(m.exit_code, None, "the port ended the game where the original faulted");
-                    cases += 1;
-                    continue;
+                    faulted = true;
                 }
                 None
             }
@@ -244,8 +240,7 @@ fn matches_original() {
                 if click_door(m, &mut r, a1, OBJ, stale).is_none() {
                     assert_eq!(p[3], "fault", "{line:.200}");
                     assert_eq!(m.exit_code, None, "the port ended the game where the original faulted");
-                    cases += 1;
-                    continue;
+                    faulted = true;
                 }
                 None
             }
@@ -253,8 +248,7 @@ fn matches_original() {
                 if click_corpse(m, &mut r, OBJ).is_none() {
                     assert_eq!(p[3], "fault", "{line:.200}");
                     assert_eq!(m.exit_code, None, "the port ended the game where the original faulted");
-                    cases += 1;
-                    continue;
+                    faulted = true;
                 }
                 None
             }
@@ -262,8 +256,7 @@ fn matches_original() {
                 if click_person(m, &mut r, OBJ).is_none() {
                     assert_eq!(p[3], "fault", "{line:.200}");
                     assert_eq!(m.exit_code, None, "the port ended the game where the original faulted");
-                    cases += 1;
-                    continue;
+                    faulted = true;
                 }
                 None
             }
@@ -271,8 +264,7 @@ fn matches_original() {
                 if click_chest(m, &mut r, OBJ).is_none() {
                     assert_eq!(p[3], "fault", "{line:.200}");
                     assert_eq!(m.exit_code, None, "the port ended the game where the original faulted");
-                    cases += 1;
-                    continue;
+                    faulted = true;
                 }
                 None
             }
@@ -280,8 +272,7 @@ fn matches_original() {
                 if enter_building(m, &mut r, OBJ, REC, a1 ^ 0x5555).is_none() {
                     assert_eq!(p[3], "fault", "{line:.200}");
                     assert_eq!(m.exit_code, None, "the port ended the game where the original faulted");
-                    cases += 1;
-                    continue;
+                    faulted = true;
                 }
                 None
             }
@@ -291,7 +282,9 @@ fn matches_original() {
         };
         // the port carried on: the original must not have faulted (the ops
         // without a result value would otherwise pass on calls and digests)
-        assert_ne!(p[3], "fault", "the port carried on where the original faulted: {line:.200}");
+        if !faulted {
+            assert_ne!(p[3], "fault", "the port carried on where the original faulted: {line:.200}");
+        }
         if let Some(v) = res {
             assert_eq!(format!("{v:x}"), p[3], "result: {line:.200}");
         }

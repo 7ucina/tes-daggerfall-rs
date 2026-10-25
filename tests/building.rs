@@ -33,7 +33,9 @@ impl BuildingHooks for Rec {
         for a in args {
             s.push_str(&format!(" {a:x}"));
         }
-        self.calls.push(s);
+        if !m.stopped() {
+            self.calls.push(s); // none past the fault (Machine::stopped)
+        }
         if addr == 0x12_B136 {
             m.w8(0x12_AC00, 0);
         }
@@ -121,10 +123,8 @@ fn matches_original() {
         if !ok {
             assert!(got.is_none(), "{n} {op}: the original faults, the port gives {got:?}");
             assert_eq!(pw.m.exit_code, None, "{n} {op}: the port ended the game where the original faulted");
-            cases += 1;
-            continue;
-        }
-        if res == "exit" {
+            // the calls and state up to the fault are compared below
+        } else if res == "exit" {
             // the fatal box ended the game (a dungeon's load on a world
             // with no MAPS.BSA open, the pool's bad pointer): its message
             // logged, nothing after; the state where it stopped is

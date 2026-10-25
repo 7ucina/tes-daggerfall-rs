@@ -73,9 +73,8 @@ fn matches_original() {
         let calls = if h.0.is_empty() { "-".to_string() } else { h.0.join(" ; ") };
         assert_eq!(res, p[2], "result: {line:.300}");
         assert_eq!(calls, p[3], "calls: {line:.300}");
-        if res != "fault" {
-            assert_eq!(pw.digests(), p[4], "digests: {line:.300}");
-        }
+        // the state, up to the fault on a fault line
+        assert_eq!(pw.digests(), p[4], "digests: {line:.300}");
     }
     eprintln!("{seen:?}");
     assert!(seen.values().sum::<i32>() >= 1800);

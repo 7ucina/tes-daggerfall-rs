@@ -176,7 +176,7 @@ def run(kind, n, seed, sp, cn, args, addr, regs, script=((), ())):
             raise
         ret = 0
     except emu.Fault:
-        print(head, '| fault |', ' ; '.join(calls))
+        print(head, '| fault |', digests(), '|', ' ; '.join(calls))  # the state at the fault
         return
     print(head, '| %x |' % ret, digests(), '|', ' ; '.join(calls))
 

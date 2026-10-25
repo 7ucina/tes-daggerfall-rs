@@ -55,6 +55,7 @@ pub fn memcpy(m: &mut Machine, dst: u32, src: u32, n: u32) -> u32 {
 /// B2C24 memmove.
 pub fn memmove(m: &mut Machine, dst: u32, src: u32, n: u32) -> u32 {
     let (d, s, n) = (dst as usize, src as usize, n as usize);
+    m.note_write(dst, n);
     m.mem.copy_within(s..s + n, d);
     dst
 }
@@ -62,6 +63,7 @@ pub fn memmove(m: &mut Machine, dst: u32, src: u32, n: u32) -> u32 {
 /// AB6C0 memset (the byte of `c`).
 pub fn memset(m: &mut Machine, dst: u32, c: u32, n: u32) -> u32 {
     let d = dst as usize;
+    m.note_write(dst, n as usize);
     m.mem[d..d + n as usize].fill(c as u8);
     dst
 }

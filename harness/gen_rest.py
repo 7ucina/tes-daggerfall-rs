@@ -184,14 +184,16 @@ for n in range(int(sys.argv[3]) if len(sys.argv) > 3 else 6000):
         args = dict(eax=r.choice([-11, -44, -1000, -0x3000, 1, 300, 0x7000, r.randrange(-5000, 5000)]) & 0xFFFFFFFF)
     try:
         res = '%x' % e.call(KINDS[kind], budget=300_000, **args)
-    except (emu.Fault, emu.Hang):
-        res = 'fault'
-    if res == 'fault':  # how far it got depends on the budget: nothing else kept
+    except emu.Hang:
+        res = 'hang'
+    except emu.Fault:
+        res = 'fault'  # the calls and state at the fault are kept
+    if res == 'hang':  # how far it got depends on the budget: nothing else kept
         calls[:] = []
     ds = ' '.join('%08x' % fnv(e.read(a, SIZE)) for a in bufs)
     gl = ''.join(e.read(a, s).hex() for a, s in GLOBALS)
     print('%s %d %x %s | %s | %s %s | %s %s %s' % (
         kind, n, seed, ' '.join('%x' % v for v in args.values()) or '-',
         ' '.join('%x:%d:%x' % o for o in over), res, ' ; '.join(calls) or '-',
-        ds if res != 'fault' else '-', gl if res != 'fault' else '-',
-        ('%x %s' % (e.u32(emu.RAND_SEED), timestubs.time_digest(tlog))) if res != 'fault' else 0))
+        ds if res != 'hang' else '-', gl if res != 'hang' else '-',
+        ('%x %s' % (e.u32(emu.RAND_SEED), timestubs.time_digest(tlog))) if res != 'hang' else 0))

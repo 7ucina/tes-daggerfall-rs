@@ -117,10 +117,13 @@ fn matches_original() {
                 assert!(got.is_none() && pw.m.exit_code == Some(10), "result: {line}");
                 continue;
             }
-            _ => {
+            // a hang ran out the generator's budget anywhere: result only
+            "hang" => {
                 assert!(got.is_none() && pw.m.exit_code.is_none(), "result: {line}");
                 continue;
             }
+            // a fault: the calls and state up to it are compared below
+            _ => assert!(got.is_none() && pw.m.exit_code.is_none(), "result: {line}"),
         }
         assert_eq!(if h.calls.is_empty() { "-".to_string() } else { h.calls.join(" ; ") }, p[5], "calls: {line}");
         let d: Vec<&str> = p[6].split(' ').collect();

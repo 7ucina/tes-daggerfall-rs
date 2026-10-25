@@ -523,11 +523,9 @@ fn input_matches_original() {
             digest(&m, 0x13_3F6C, 0x13_4C02 - 0x13_3F6C),
             digest(&m, 0x3A_9000, 0x40)
         );
-        // a fault compares the outcome and the calls (the original stopped
-        // there), not the state
-        if !p[6].starts_with("fault") {
-            assert_eq!(ds, p[8], "state, case {case}");
-        }
+        // a fault compares the state too: the original stopped at its
+        // faulting instruction, and the port writes nothing past its fault
+        assert_eq!(ds, p[8], "state, case {case}");
         cases += 1;
     }
     assert_eq!(cases, 1800);

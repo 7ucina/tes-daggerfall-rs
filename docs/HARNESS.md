@@ -154,6 +154,25 @@ How a routine gets ported and checked. Read this before starting a round.
   the whole stream and needs a full re-sweep; say so in the commit.
 - Where the original faults (bad pointer, runaway walk), the port
   returns `None`; keep the original's bugs.
+- A fault line compares the state and calls up to the fault, not just the
+  result. The original stops at its faulting instruction; the port stops
+  where its guarded access past MEM_TOP latches. From the first fault in
+  any guard until the outermost guard ends, `Machine` journals every write
+  (w8/w16/w32, and `note_write` before a direct `mem` write) and the
+  outermost guard's end undoes them with the arena top - the memory left
+  is the original's at its fault, while the port's own loops still run on
+  as written (dropping the writes instead made loops that count in memory
+  spin forever). A recorder skips calls once `m.stopped()` (the original
+  made none after its fault). So a fault line compares the generator's
+  digests and call log like an ok line; the port must reach the fault
+  with the same writes and calls. Exceptions: a hang ran out the budget
+  anywhere (result only - generators label it `hang`, not `fault`); a
+  `garbage` line ran unrelated code; and a None that isn't a latched fault
+  (`!m.latched()`: a modelled stop such as text's unported code or
+  config's token overrunning the stack frame) need not be where the
+  original faults - those lines compare the result only. The fatal box
+  doesn't end the game once stopped. Not converted yet (fault lines
+  result-only): see ROUNDS.md audit 6 §17.
 - Every line's outcome is compared, whatever the op returns: ok
   (the port gave Some), fault (None, `exit_code` still None), exit (None,
   `exit_code` Some(10)) or hang. A unit op, or one whose result isn't

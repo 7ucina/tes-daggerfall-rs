@@ -2977,3 +2977,46 @@ Left: the kinds' callees are hooks - 99922 (attack.rs), 2E914, 65A8C,
 callers with those sessions; gen_frame's block stays with kinds whose
 callees it stubs with matching argument counts (3F09F and 65937 are
 logged there with fewer).
+
+## 17. Audit 6 round 11 status: fault lines compare state
+
+Machine (src/machine.rs): from the first fault inside any guard until the
+outermost guard ends, every write is journalled and the end undoes them
+with the arena top (`stopped()`, `note_write`, `latched()`); the fatal box
+doesn't end the game once stopped. Dropping the writes was tried first and
+made loops that count in memory (crime's sentence, arrive) spin forever.
+
+Converted (a fault line now compares the generator's digests and calls):
+text (75 P lines that latch; 369 U lines and modelled stops stay result
+only), monster 322, frame/frame2/mainloop (fault frames; hangs result
+only), click 210, career 206 (generator now prints the state), stock 203
+(generator), spellbook 158, qinit 138 (test's quest address on a fault
+line fixed), building 135, restloop 126, moon 100, textnames 94, creature
+89, config 74 (latched only), custom 68 (generator), tavern 64, sweep 62,
+keep 35 (generator); time and shelf already compared. rest's 40 "fault"
+lines were all hangs, now labelled so. Recorders skip calls once
+`m.stopped()`: frame, restloop, tavern, building.
+
+Vector lines changed (fault lines only, nothing else): career 206, stock
+203, custom 68, keep 35, rest 40 (relabelled hang).
+
+Divergences this exposed: the checker wrappers (mc_enter/copy/mc_leave)
+and every other write the port made past its own fault (156 text lines'
+checker record, the effect box after a nested fault) - fixed in Machine,
+not per site.
+
+Not converted (result only on fault lines): effect and story (the port
+carries on after a nested guard's None, outside any outer guard: the
+test's call needs one guard around it, or the port returning at the inner
+None); diseaseday (its ok-line state is read after a further 8DA91 call
+and the session restarts after a fault); talk, crime, enter, input,
+missile, arrive, magicitem, rumour, qcom, invwin, dungeonblock,
+diseasespell, attack, death, money, seen, enterregion, textrsc, area,
+qmisc, spellmaker, quests, invuse, linkmove (not reached for turns).
+
+Mutants: rollback removed and note_write disabled are caught by
+monster/click/career (fault-line state was never compared before); the
+arena-top restore is missed (no fault line there allocates after its
+fault). seen's dropped fault check stays unobservable under this model:
+its line-of-sight call comes after the fault, where the original made
+none, and its write is undone.

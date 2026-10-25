@@ -148,6 +148,18 @@ fn matches_original() {
         if want[0] == "fault" {
             assert_eq!(got, None, "the original faults, case {n}: {text:?}");
             assert_eq!(m.exit_code, None, "the port ended the game where the original faulted, case {n}: {text:?}");
+            // the state up to the fault: everything but the result. Only
+            // where the port's None is a latched fault (Machine::latched):
+            // on a U line it stops at the unported code, and other modelled
+            // stops need not be at the original's faulting instruction.
+            if head[1] != "U" && m.latched() {
+                let d = |a: usize, s: usize| format!("{:08x}", common::fnv(&m.mem[a..a + s]));
+                let calls = if h.0.is_empty() { "-".to_string() } else { h.0.join(";") };
+                let got_f = [d(DST as usize, 0x2000), d(WORK.0, WORK.1), d(MC.0, MC.1), calls,
+                    format!("{:x}", m.r32(SEED)), format!("{:x}", m.r32(daggerfall::text::SEED)),
+                    format!("{:x}", m.r32(Z_NUMBER)), d(POWERS.0, POWERS.1)];
+                assert_eq!(got_f.join(" "), want[1..9].join(" "), "state at the fault, case {n}: {text:?}");
+            }
         } else if want[0] == "exit" {
             // the fatal error box: a handler gave no text
             assert_eq!((got, m.exit_code), (None, Some(10)), "case {n}: {text:?}");

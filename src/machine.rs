@@ -20,6 +20,18 @@ pub struct Machine {
     /// such an access panics, so an unexpected one is never silent.
     fault: Cell<bool>,
     guards: Cell<u32>,
+    /// Set with the first fault inside any guard and kept until the
+    /// outermost guard ends (a nested guard's None doesn't let the original
+    /// carry on: it stopped at its faulting instruction). From then on
+    /// every write is journalled, and the outermost guard's end undoes them
+    /// (and the arena top), so the memory left is the original's at its
+    /// fault, while the port's own loops still run on as they were written.
+    stopped: Cell<bool>,
+    journal: Vec<(u32, u8)>,
+    /// Whether the last outermost guard stopped at a fault (see
+    /// `latched`).
+    last_latched: Cell<bool>,
+    stopped_top: Cell<u32>,
     /// Set when the game has ended (the fatal error box 50069 exits with
     /// code 10); the routine that got there returns None.
     pub exit_code: Option<u32>,
@@ -35,7 +47,7 @@ impl Machine {
             mem[o.base as usize..o.base as usize + o.data.len()].copy_from_slice(&o.data);
         }
         let root = image.path.as_deref().and_then(root_for);
-        Machine { mem, dpmi_top: 0, dos: Dos::new(root), fault: Cell::new(false), guards: Cell::new(0), exit_code: None, unhooked_fatal: None }
+        Machine { mem, dpmi_top: 0, dos: Dos::new(root), fault: Cell::new(false), guards: Cell::new(0), stopped: Cell::new(false), journal: Vec::new(), stopped_top: Cell::new(0), last_latched: Cell::new(false), exit_code: None, unhooked_fatal: None }
     }
 
     /// The bytes at `a..a+n`, or None (noting a fault) past MEM_TOP.
@@ -45,6 +57,9 @@ impl Machine {
             Some(at..at + n)
         } else if self.guards.get() > 0 {
             self.fault.set(true);
+            if !self.stopped.replace(true) {
+                self.stopped_top.set(self.dpmi_top);
+            }
             None
         } else {
             panic!("access at {a:#x} past the address space (outside Machine::guard)")
@@ -58,6 +73,33 @@ impl Machine {
         self.fault.get()
     }
 
+    /// Did the last outermost guard stop at a latched fault (an access
+    /// past MEM_TOP - the original's own faulting access)? A None without
+    /// it is a modelled stop (an overrun the port detects, an unported
+    /// code) that need not be where the original faults: tests compare a
+    /// fault line's state only when this is set.
+    pub fn latched(&self) -> bool {
+        self.last_latched.get()
+    }
+
+    /// Inside guards: has any fault happened since the outermost guard
+    /// began (one a nested guard already turned into None included)?
+    pub fn stopped(&self) -> bool {
+        self.stopped.get()
+    }
+
+    /// Before writing a..a+n directly into `mem`: past a fault, journal the
+    /// bytes so the outermost guard's end puts them back (w8/w16/w32 do
+    /// this themselves).
+    pub fn note_write(&mut self, a: u32, n: usize) {
+        if self.stopped.get() {
+            let end = (a as usize).saturating_add(n).min(self.mem.len());
+            for at in (a as usize).min(end)..end {
+                self.journal.push((at as u32, self.mem[at]));
+            }
+        }
+    }
+
     /// Run `f`; None if it touched memory past MEM_TOP, where the original
     /// faults (a fault inside a nested guard stays with that guard).
     pub fn guard<T>(&mut self, f: impl FnOnce(&mut Machine) -> T) -> Option<T> {
@@ -65,6 +107,16 @@ impl Machine {
         self.guards.set(self.guards.get() + 1);
         let r = f(self);
         self.guards.set(self.guards.get() - 1);
+        if self.guards.get() == 0 {
+            self.last_latched.set(self.stopped.get());
+        }
+        if self.guards.get() == 0 && self.stopped.replace(false) {
+            // back to the memory at the original's fault
+            while let Some((a, b)) = self.journal.pop() {
+                self.mem[a as usize] = b;
+            }
+            self.dpmi_top = self.stopped_top.get();
+        }
         let faulted = self.fault.replace(outer);
         if faulted { None } else { Some(r) }
     }
@@ -81,7 +133,7 @@ impl Machine {
     /// MEM_TOP give 0 and let the port run on to a box the original never
     /// reaches).
     pub fn fatal_box(&mut self, show: impl FnOnce(&mut Machine)) -> bool {
-        if self.fault.get() {
+        if self.fault.get() || self.stopped.get() {
             return true;
         }
         show(self);
@@ -113,18 +165,21 @@ impl Machine {
 
     pub fn w8(&mut self, a: u32, v: u8) {
         if let Some(r) = self.span(a, 1) {
+            self.note_write(a, 1);
             self.mem[r.start] = v;
         }
     }
 
     pub fn w16(&mut self, a: u32, v: u16) {
         if let Some(r) = self.span(a, 2) {
+            self.note_write(a, 2);
             self.mem[r].copy_from_slice(&v.to_le_bytes());
         }
     }
 
     pub fn w32(&mut self, a: u32, v: u32) {
         if let Some(r) = self.span(a, 4) {
+            self.note_write(a, 4);
             self.mem[r].copy_from_slice(&v.to_le_bytes());
         }
     }

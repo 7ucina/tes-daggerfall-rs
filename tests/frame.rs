@@ -30,7 +30,12 @@ fn pop(v: Option<&mut Vec<u32>>) -> u32 {
 }
 
 impl Rec {
-    fn log(&mut self, addr: u32, args: &[u32]) {
+    /// (past the fault the original made no more calls: the port's run-on
+    /// is discarded with its writes, see Machine::stopped)
+    fn log(&mut self, m: &Machine, addr: u32, args: &[u32]) {
+        if m.stopped() {
+            return;
+        }
         let mut s = format!("{addr:x}");
         for a in args {
             s += &format!(" {a:x}");
@@ -41,19 +46,19 @@ impl Rec {
 
 impl FrameHooks for Rec {
     fn call(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32 {
-        self.log(addr, args);
+        self.log(m, addr, args);
         if addr == 0x12_B136 {
             // the mouse event taken: the button let go (gen_frame's stub)
             m.w8(0x12_AC00, 0);
         }
         pop(self.answers.get_mut(&addr))
     }
-    fn call2(&mut self, _: &mut Machine, addr: u32, args: &[u32]) -> (u32, u32) {
-        self.log(addr, args);
+    fn call2(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> (u32, u32) {
+        self.log(m, addr, args);
         (pop(self.answers.get_mut(&addr)), pop(self.answers.get_mut(&(addr + 1))))
     }
-    fn call_out(&mut self, _: &mut Machine, addr: u32, args: &[u32], out: &mut [u32]) -> u32 {
-        self.log(addr, args);
+    fn call_out(&mut self, m: &mut Machine, addr: u32, args: &[u32], out: &mut [u32]) -> u32 {
+        self.log(m, addr, args);
         for o in out.iter_mut() {
             *o = pop(self.answers.get_mut(&addr));
         }
@@ -147,10 +152,13 @@ fn run(file: &str, main: bool) {
                     assert!(got.is_none() && pw.m.exit_code == Some(10), "frame {f}: {line}");
                     exits += 1;
                 }
-                _ => {
+                // a hang ran out the generator's budget anywhere: result only
+                "hang" => {
                     assert!(got.is_none() && pw.m.exit_code.is_none(), "frame {f}: {line}");
                     break;
                 }
+                // a fault: the state up to it is compared below
+                _ => assert!(got.is_none() && pw.m.exit_code.is_none(), "frame {f}: {line}"),
             }
             assert_eq!(time_digest(&h.calls), o[1], "frame {f} calls: {line}");
             assert_eq!(pw.digests(), o[2..5].join(" "), "frame {f} state: {line}");
@@ -159,7 +167,7 @@ fn run(file: &str, main: bool) {
             assert_eq!(format!("{:08x}", common::fnv(&xn)), o[5], "frame {f} view: {line}");
             assert_eq!(pw.m.r32(SEED), hex(o[6]), "frame {f} seed: {line}");
             frames += 1;
-            if o[0] == "exit" {
+            if o[0] == "exit" || o[0] == "fault" {
                 break;
             }
         }

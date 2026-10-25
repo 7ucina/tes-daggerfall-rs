@@ -68,7 +68,7 @@ for k in range(count):
         res = 'exit'
     print('case %x %s %x %x | %x %x %x %x %x %x %x | %s | %s | %s' % (
         k, op, kind, q, sex, flags, seed, wkind, place[0], place[1], place[2], res,
-        ' ; '.join(calls) or '-', pw.digests() if res not in ('fault', 'hang') else '-'))
+        ' ; '.join(calls) or '-', pw.digests() if res != 'hang' else '-'))
 
 # Aimed block (its own stream, seed * 1000 + 1): a synthetic stock list
 # put in the table for the case's shelf kind (0 among them), with chances
@@ -130,5 +130,5 @@ for k in range(count, count + AIM):
         res = 'exit'
     print('case %x shelf %x %x | %x %x %x %x %x %x %x | %s | %s | %s | %s' % (
         k, kind, q, sex, flags, seed, wkind, place[0], place[1], place[2], res,
-        ' ; '.join(calls) or '-', pw.digests() if res not in ('fault', 'hang') else '-',
+        ' ; '.join(calls) or '-', pw.digests() if res != 'hang' else '-',
         ' '.join('w %x %s' % (a, b.hex()) for a, b in writes)))

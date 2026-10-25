@@ -228,6 +228,7 @@ pub fn read(m: &mut Machine, h: u32, buf: u32, n: u32) -> u32 {
 
 fn write_bytes(m: &mut Machine, at: u32, b: &[u8]) {
     if at as u64 + b.len() as u64 <= m.mem.len() as u64 {
+        m.note_write(at, b.len());
         m.mem[at as usize..at as usize + b.len()].copy_from_slice(b);
     } else {
         // a buffer off memory: the original's DOS read faults there; byte
