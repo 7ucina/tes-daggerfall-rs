@@ -174,8 +174,21 @@ impl daggerfall::building::BuildingHooks for Rec {
 const R_WORK: u32 = 0x60_0000;
 const R_TERRAIN: u32 = 0x68_0000;
 
+// gen_enter.py prints its synthetic cases and aim block 5 (enter.txt) and
+// gen_enterregion.py its region-backed blocks and aims 2-4
+// (enterregion.txt); every case restores its session, so the two files
+// replay on their own, in parallel
 #[test]
 fn matches_original() {
+    replay("enter.txt", 2000);
+}
+
+#[test]
+fn matches_original_region() {
+    replay("enterregion.txt", 400);
+}
+
+fn replay(file: &str, min: usize) {
     let Some(mut synthetic) = PoolWorld::new() else { return };
     // the region-backed cases' session (a 'region R' line), once reached
     let mut region: Option<common::RegionWorld> = None;
@@ -183,7 +196,7 @@ fn matches_original() {
     let mut real_blocks = false;
     let mut n = 0;
     let mut ops = std::collections::HashMap::new();
-    for line in common::vectors("enter.txt").lines() {
+    for line in common::vectors(file).lines() {
         let p: Vec<&str> = line.split(" | ").collect();
         if let Some(r) = p[0].strip_prefix("region ") {
             region = common::RegionWorld::with_tables(hex(r));
@@ -285,6 +298,6 @@ fn matches_original() {
         assert_eq!(d, p[5], "{line:.300}");
         n += 1;
     }
-    assert!(n > 1000, "{n}");
-    eprintln!("{ops:?}");
+    assert!(n > min, "{file}: {n}");
+    eprintln!("{file}: {ops:?}");
 }

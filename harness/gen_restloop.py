@@ -72,8 +72,14 @@ def stub(addr, n):
     return fn
 
 
+# callees with stack arguments, queued answers or the wait's side effect
+# stay Python stubs; the rest log their registers and return 0 natively
+# (stubhook), the same lines in the same order
 for a, n in STUBS.items():
-    e.stub(a, stub(a, n))
+    if a in STACK or a in ANSWERED or a in (0x12b136, 0xc808d):
+        e.stub(a, stub(a, n))
+    else:
+        e.record(a, '%x' % a, calls, regs=REGS[:n], set_eax=0)
 
 
 def vga(m):

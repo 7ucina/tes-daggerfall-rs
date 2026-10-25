@@ -27,7 +27,9 @@ import hashlib
 import os
 import subprocess
 
-LIMIT = 0x400000   # stubs and RET_MAGIC lie below this (code ends at 1B6000h)
+from unicorn.x86_const import UC_X86_REG_EAX
+
+LIMIT =0x400000   # stubs and RET_MAGIC lie below this (code ends at 1B6000h)
 CAP = 4096         # log entries buffered before a flush
 
 SRC = r'''
@@ -38,7 +40,7 @@ typedef int (*reg_rw)(void *uc, int regid, void *value);
 typedef int (*mem_rd)(void *uc, uint64_t addr, void *bytes, uint64_t size);
 struct dlog { uint32_t h; uint32_t count; };
 struct spec { uint32_t addr; int32_t nregs; int32_t regs[4]; uint32_t pop;
-              struct dlog *dl; const char *tag; };
+              struct dlog *dl; const char *tag; int32_t seteax; uint32_t eaxval; };
 struct ent { uint32_t spec; uint32_t v[4]; };
 struct disp {
     const uint8_t *py_bits, *log_bits; uint64_t ret_magic; code_cb py, flush; stop_fn stop;
@@ -109,6 +111,10 @@ void dispatch(void *uc, uint64_t addr, uint32_t size, struct disp *d) {
             uint64_t nesp = (uint32_t)(esp + 4 + s->pop), eip = ret;
             d->rw(uc, d->esp, &nesp);
             d->rw(uc, d->eip, &eip);
+            if (s->seteax) {
+                uint64_t a = s->eaxval;
+                d->rw(uc, ''' + str(UC_X86_REG_EAX) + r''', &a);
+            }
             return;
         }
     }
@@ -121,7 +127,8 @@ void dispatch(void *uc, uint64_t addr, uint32_t size, struct disp *d) {
 
 class Spec(ctypes.Structure):
     _fields_ = [('addr', ctypes.c_uint32), ('nregs', ctypes.c_int32), ('regs', ctypes.c_int32 * 4),
-                ('pop', ctypes.c_uint32), ('dl', ctypes.c_void_p), ('tag', ctypes.c_char_p)]
+                ('pop', ctypes.c_uint32), ('dl', ctypes.c_void_p), ('tag', ctypes.c_char_p),
+                ('seteax', ctypes.c_int32), ('eaxval', ctypes.c_uint32)]
 
 
 class DLog(ctypes.Structure):
@@ -216,17 +223,17 @@ class StubHook:
         self.py_bits[addr >> 3] |= 1 << (addr & 7)
         return True
 
-    def log(self, addr, log, tag, regids, pop):
+    def log(self, addr, log, tag, regids, pop, eax=None):
         """Make addr a native logging stub: it appends "tag r1 r2 .." (the
         registers regids, hex) to `log` and returns, popping `pop` bytes
-        of arguments. False if addr is past the bitmaps or logs too many
-        registers."""
+        of arguments, with EAX set to `eax` unless it is None (not logged).
+        False if addr is past the bitmaps or logs too many registers."""
         if not 0 <= addr < LIMIT or len(regids) > 4 or (isinstance(log, DigestLog) and len(tag) > 20):
             return False
         self.flush()
         self._drop(addr)
         self.py_bits[addr >> 3] &= ~(1 << (addr & 7)) & 0xFF
-        self.logs.append((addr, log, tag, len(regids), regids, pop))
+        self.logs.append((addr, log, tag, len(regids), regids, pop, eax))
         self._rebuild()
         self.log_bits[addr >> 3] |= 1 << (addr & 7)
         return True
@@ -242,8 +249,10 @@ class StubHook:
         self.logs.sort(key=lambda x: x[0])
         specs = (Spec * len(self.logs))()
         self.tags = []
-        for k, (addr, log, tag, n, regids, pop) in enumerate(self.logs):
+        for k, (addr, log, tag, n, regids, pop, eax) in enumerate(self.logs):
             specs[k].addr, specs[k].nregs, specs[k].pop = addr, n, pop
+            if eax is not None:
+                specs[k].seteax, specs[k].eaxval = 1, eax & 0xFFFFFFFF
             for i, r in enumerate(regids):
                 specs[k].regs[i] = r
             if isinstance(log, DigestLog) and log.native is not None:
@@ -263,7 +272,7 @@ class StubHook:
         logs, ents = self.logs, self.ents
         for i in range(n):
             e = ents[i]
-            _, log, tag, k, _, _ = logs[e.spec]
+            _, log, tag, k, _, _, _ = logs[e.spec]
             if k == 0:
                 log.append(tag)
             else:
