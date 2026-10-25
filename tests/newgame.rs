@@ -22,6 +22,9 @@ struct Rec {
     rets: Vec<u32>,
     /// 25BDD's calls so far (the base plus 7 per call, 1 per 100h).
     lights: u32,
+    /// gen_newgame's aim 1 (a 'region R' session): the 1DF7F stub re-reads
+    /// the region's tables (1DD39, map::load_region) after logging
+    reload: bool,
 }
 
 /// The answers the synthetic cases give 86B0B's and 86794's callees
@@ -45,8 +48,19 @@ impl RegionHooks for Rec {
         // 86314 runs ported
         leave_region(m, self);
     }
-    fn load_region(&mut self, _: &mut Machine, region: u32) {
+    fn load_region(&mut self, m: &mut Machine, region: u32) {
         self.calls.push(format!("R {region:x}"));
+        if self.reload {
+            let _ = daggerfall::map::load_region(m, self, region);
+        }
+    }
+}
+
+impl daggerfall::map::MapHooks for Rec {
+    // regionworld's set-up stub (no effect, not in the case's log)
+    fn save_bits(&mut self, _: &mut Machine, _: u32) {}
+    fn location_id(&mut self, m: &mut Machine, x: u32, z: u32) -> u32 {
+        self.call(m, 0xC_2D81, &[x, z])
     }
 }
 
@@ -181,20 +195,31 @@ fn build(pw: &mut PoolWorld, steps: &str, objs: &mut Vec<u32>) {
 
 #[test]
 fn matches_original() {
-    let Some(mut pw) = PoolWorld::new() else { return };
+    let Some(mut synthetic) = PoolWorld::new() else { return };
+    // gen_newgame's aim 1: real regions ('region R' lines)
+    let mut region: Option<common::RegionWorld> = None;
     let mut n = 0;
     let mut ops = std::collections::BTreeMap::new();
     for line in common::vectors("newgame.txt").lines() {
         let p: Vec<&str> = line.split(" | ").collect();
+        if let Some(r) = p[0].strip_prefix("region ") {
+            region = common::RegionWorld::with_tables(hex(r));
+            continue;
+        }
+        let reload = region.is_some();
+        let pw: &mut PoolWorld = match region.as_mut() {
+            Some(rw) => &mut rw.pw,
+            None => &mut synthetic,
+        };
         pw.restore();
         pw.m.mem[0..0x100].fill(0);
         pw.m.mem[SCRATCH as usize..SCRATCH as usize + 0x18000].fill(0);
         let world = pw.m.r32(common::WORLD);
         let mut objs = vec![world];
-        build(&mut pw, p[1], &mut objs);
+        build(pw, p[1], &mut objs);
         let w: Vec<&str> = p[2].split(' ').collect();
         let r: Vec<u32> = w[1..].iter().map(|x| hex(x)).collect();
-        let mut h = Rec { calls: Vec::new(), rets: [&r[..], &FIXED].concat(), lights: 0 };
+        let mut h = Rec { calls: Vec::new(), rets: [&r[..], &FIXED].concat(), lights: 0, reload };
         let m = &mut pw.m;
         let got = match w[0] {
             "tree" => player_tree(m, world),
@@ -210,7 +235,7 @@ fn matches_original() {
         };
         *ops.entry(format!("{} {}", w[0], p[4])).or_insert(0) += 1;
         if p[4] == "fault" {
-            assert_eq!(got, None, "{line:.300}");
+            assert_eq!((got, pw.m.exit_code), (None, None), "{line:.300}");
             n += 1;
             continue;
         }

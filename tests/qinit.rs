@@ -282,7 +282,7 @@ fn matches_original() {
             }
         };
         if r[0] == "fault" {
-            assert_eq!(res, None, "case {n}");
+            assert_eq!((res, m.exit_code), (None, None), "case {n}");
             cases += 1;
             continue;
         }

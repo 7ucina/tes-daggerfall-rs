@@ -120,6 +120,7 @@ fn matches_original() {
         *seen.entry(format!("{op} {res}")).or_insert(0) += 1;
         if !ok {
             assert!(got.is_none(), "{n} {op}: the original faults, the port gives {got:?}");
+            assert_eq!(pw.m.exit_code, None, "{n} {op}: the port ended the game where the original faulted");
             cases += 1;
             continue;
         }

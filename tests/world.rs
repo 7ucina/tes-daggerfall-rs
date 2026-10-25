@@ -87,7 +87,7 @@ fn check(part: &str) -> u32 {
         // a faction made its own enemy closed a cycle in the tree: the
         // original loops or overruns its stack, the port stops (None)
         if want[0] == "fault" || want[0] == "hang" {
-            assert_eq!(res, None, "{ctx}");
+            assert_eq!((res, m.exit_code), (None, None), "{ctx}");
         } else {
             assert!(res.is_some(), "{ctx}");
             let calls = format!("{:x} {:08x}", h.log.len(), common::fnv(h.log.join("\n").as_bytes()));

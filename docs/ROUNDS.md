@@ -2441,10 +2441,10 @@ gap in the cases or the port).
 | item-taken event's ?, kind 3/4, second argument 0/1 (3 mutants) | click.rs | gap | **caught** (5b28c26): block 1's quest object at LIST+40h sat inside LIST's own +3Fh dword, so its kind byte broke the link; aim block 2 puts it at +80h, and links a non-matching entry past memory for the fault |
 | break-in window's ? | click.rs | gap | **caught** (5b28c26): pile 196120 links past memory, window refused, deleting its contents faults inside 922F6's guard |
 | person's ? | click.rs | gap | **caught** (5b28c26): the quest list faults inside 751DB's guard; the miss also needed tests/click.rs to fail a port carrying on where the original faulted (it compared only calls and digests for ops with no result value) |
-| load_automap's ? | building.rs | gap | its only None besides faults is the exhausted-pool box in the automap object; needs a pool that fits the dungeon load but not the automap |
-| 31B8A `tries >= 32h` | qinit.rs | gap | 49 collisions then no fit; reachable, no case |
-| RealSymbols' dir_stale forward | quest.rs | gap | no quest-path test supplies stale words yet |
-| newgame dungeon id -1 vs 0 | newgame.rs | gap | synthetic worlds fail both lookups into the same box (§9). OPEN (debt round 1): with MAPS.BSA open the two differ (-1 looks the world's id up, 0 reads location 0), but newgame's pool session lacks the disk layer RegionWorld sets up (data paths, file/dir registries, MAPS.BSA added, the work buffer) - a newgame-local 'M' step mirroring regionworld's open on both sides is the way |
+| load_automap's ? | building.rs | gap | its only None besides faults is the exhausted-pool box in the automap object; needs a pool that fits the dungeon load but not the automap. SETTLED (debt round 3, dfae3ab): **unobservable** - after a dungeon load that succeeded, 86794's 28EAA has found or made the automap object of the world's class, so load_automap's 28F56 always finds that object and never allocates; its other Nones are faults inside the door's guard (None either way) and a sprintf/path of the fixed name at%05d.amf (no directory: path() can't fail). gen_enter's aim 4 (45 doors, automap file planted, pool left 200h-3000h) reaches the exhausted pool's box inside the load (86794 -> 28EAA -> 27515 -> 8DB21, by a caller probe), which catches the load's own find_automap ? (newly) |
+| 31B8A `tries >= 32h` | qinit.rs | gap | 49 collisions then no fit; reachable, no case. OPEN (debt round 3, not attempted for turns): tries only rises on strict (bit 8 / no non-strict fit) picks whose id is in use, and is checked on an n = 0 draw with +04 != -6 (outdoor mode, a new random area each round). A case needs a running quest (kind 0Eh) whose place records (section 3, +0Ch) hold objects with the ids of every candidate building of one location, in a region where the record's kind matches that location and some without a fit, with bit 8 set - so collisions and empty draws alternate and tries meets 31h on an empty draw |
+| RealSymbols' dir_stale forward | quest.rs | gap | no quest-path test supplies stale words yet. SETTLED (debt round 3): **unobservable today** - RealSymbols has never been constructed (src, tests or harness) since it was added (6319860); it's a public adapter for a future caller. Whoever first uses it must supply stale words in that test |
+| newgame dungeon id -1 vs 0 | newgame.rs | gap | synthetic worlds fail both lookups into the same box (§9). OPEN (debt round 1): with MAPS.BSA open the two differ (-1 looks the world's id up, 0 reads location 0), but newgame's pool session lacks the disk layer RegionWorld sets up (data paths, file/dir registries, MAPS.BSA added, the work buffer) - a newgame-local 'M' step mirroring regionworld's open on both sides is the way. SETTLED (debt round 3, e650d1b): **caught** - gen_newgame's aim 1 runs the dungeon start on regionworld sessions (17, 23, 5); 86314 frees the location table, and the 1DF7F stub (logged 'R') re-reads the region by jumping to 1DD39 (map::load_region on the port's side). All 60 end in 'Invalid dungeon ID.' (the world's id isn't a dungeon of these locations); with 0 the port would load dungeon 0 and carry on |
 | enter's region block stubs the builders | gen_enter | gap | **done** (96230b5): aim 3 runs 1EC32/35D6D for real from 866B4/876AD (fastobj; 30% broken block names); builder wiring 7/7 caught from enter; gen_enter 57 s alone |
 | unused strike spell ids left out | gen_effect | env | the original's search runs past the book into the emulator's stack. SETTLED (debt round 1): not env in this layout - the search ends in the generator's blocks or the pool arena (held alike by the port) or runs off memory; aim block 3 (200 cases: 186 fault, 8 ok, 6 garbage). The stack it crosses held no entry in use in any case; one that did would fail its line. Also fixed: the garbage check read 5A9F8's record after its deletion (96h fill) |
 | a material walk that never ends: case dropped | gen_itemgen | gap | should be a compared hang line (result only), not dropped. SETTLED (debt round 1): a hang now prints a result-only line; none occurs - the walk always ends (218 of the 256 bytes from 186591h are nonzero, the roll is at most 256), vectors unchanged |
@@ -2460,6 +2460,16 @@ Harness note: after an overrun into the game's code, restoring memory
 leaves unicorn's translations of the smashed code in place - flush
 (uc.ctl_flush_tb) as gen_world now does; any generator that restores
 memory after a code-smashing case needs the same.
+
+Debt round 3: the eight tests the outcome sweep skipped (building,
+qinit, quest, newgame, itemgen, diseaseday, effect, world) now check
+exit_code on fault (and itemgen's and world's hang) lines - all passed
+unchanged; quest, effect and world don't stub 50069 and a passive hook
+over each full run counted 0 box entries, so none mislabels the box.
+tests/enter logs a box raised where no hook reaches (the pool's,
+fatal_box_unhooked), as tests/building does. Still missed after this
+round: Machine::fatal_box's latch guard (no vector has a fault followed
+by a box), qinit's tries, diseaseday's held spells (a wiring round).
 
 Counts at audit 6: **10 gap, 2 env, 0 stale** (the five stale avoidances were fixed
 in §16). Not counted: digests that leave out boot residue below the
