@@ -754,6 +754,45 @@ pub fn special(m: &mut Machine, h: &mut impl DamageHooks, attacker: u32, target:
     Some(0x1A)
 }
 
+/// Monsters' "can be knocked back" words (one per monster below 2Bh; the
+/// people from 2Bh always can).
+const KNOCKABLE: u32 = 0x18_42D9;
+
+/// 2F72F: `o` knocked back by a blow of `force` from heading `angle`:
+/// nothing when it weighs nothing (4A3EC), its monster can't be moved, or
+/// it is already being knocked back (+1F8h = 10h). Otherwise the speed
+/// (+6Eh, at least 0Fh) is `size` less `size` times (force - weight) /
+/// (force + weight) / 256, times force / weight; the heading (+6Ch),
+/// flag +40h bit 20h and +1F8h = 10h. A zero force + weight divides by
+/// zero (the game's handler gives 0).
+pub fn knock_back(m: &mut Machine, o: u32, force: i32, angle: u32, size: i32) {
+    let w = crate::money::carried_weight(m, o) as i32;
+    if w == 0 {
+        return;
+    }
+    let b = o.wrapping_add(0x47);
+    let mon = m.r8(b + 0x43) as u32;
+    if mon < 0x2B && m.r16(KNOCKABLE + mon * 2) == 0 {
+        return;
+    }
+    if m.r8(b + 0x1F8) == 0x10 {
+        return;
+    }
+    let q = crate::random::div0(force.wrapping_sub(w).wrapping_shl(8), force.wrapping_add(w));
+    let p = size.wrapping_mul(q);
+    // sar 8 rounding toward zero (the sbb adds FFh to a negative product)
+    let s = if p < 0 { p.wrapping_add(0xFF) } else { p } >> 8;
+    let v = size.wrapping_sub(s).wrapping_mul(crate::random::div0(force, w)) as u16;
+    m.w16(b + 0x6E, v);
+    if (v as i16) < 0xF {
+        m.w16(b + 0x6E, 0xF);
+    }
+    m.w16(b + 0x6C, angle as u16);
+    let f = m.r8(b + 0x40);
+    m.w8(b + 0x40, f | 0x20);
+    m.w8(b + 0x1F8, 0x10);
+}
+
 /// The calls an item breaking (96F95, inventory::break_item) makes that
 /// DamageHooks does not already answer.
 pub trait BreakSide {

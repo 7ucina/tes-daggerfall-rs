@@ -498,6 +498,13 @@ fn cell_at(i: u32) -> u32 {
 /// one of `o`'s, those on the map ([195BDC] +20h by +21h) and holding a
 /// block. Nothing when the world has no map (+1Bh FFFFh).
 pub fn town_cells(m: &mut Machine, h: &mut impl SweepHooks, o: u32) {
+    town_cells_by(m, o, &mut |m, at| cell(m, h, at));
+}
+
+/// 7EB0B's walk with each cell slot `at` given to `f` (the walk through
+/// [195CD0] the cell does is the caller's: the sweep's 7D819, the pick's
+/// 8E55F search).
+pub fn town_cells_by(m: &mut Machine, o: u32, f: &mut dyn FnMut(&mut Machine, u32)) {
     let w = m.r32(WORLD);
     if m.r16(w + 0x1B) == 0xFFFF {
         return;
@@ -512,7 +519,7 @@ pub fn town_cells(m: &mut Machine, h: &mut impl SweepHooks, o: u32) {
             if i >= 0 && (m.r8(area + 0x20) as i32) > i && j >= 0 && (m.r8(area + 0x21) as i32) > j {
                 let at = cell_at(((j as u32) << 5).wrapping_add(i as u32));
                 if m.r32(at) != 0 {
-                    cell(m, h, at);
+                    f(m, at);
                 }
             }
             j = j.wrapping_add(1);
@@ -525,6 +532,12 @@ pub fn town_cells(m: &mut Machine, h: &mut impl SweepHooks, o: u32) {
 /// [195CE0]/[195CE4]): the 2 x 2 square holding `o`'s, then the two
 /// beside it on the sides `o` leans to in its cell.
 pub fn dungeon_cells(m: &mut Machine, h: &mut impl SweepHooks, o: u32) {
+    dungeon_cells_by(m, o, &mut |m, at| cell(m, h, at));
+}
+
+/// 7E815's walk with each cell slot `at` given to `f` (see
+/// `town_cells_by`).
+pub fn dungeon_cells_by(m: &mut Machine, o: u32, f: &mut dyn FnMut(&mut Machine, u32)) {
     let w = m.r32(WORLD);
     let x = m.r32(o + 7).wrapping_sub(m.r32(w + 7)).wrapping_add(m.r32(DUNGEON_X)) as i32 / 0x400;
     let z = m.r32(o + 0xF).wrapping_sub(m.r32(w + 0xF)).wrapping_add(m.r32(DUNGEON_Z)) as i32 / 0x400;
@@ -534,7 +547,7 @@ pub fn dungeon_cells(m: &mut Machine, h: &mut impl SweepHooks, o: u32) {
     for k in [0, 1, 0x20, 0x21] {
         let at = cell_at(base.wrapping_add(k));
         if m.r32(at) != 0 {
-            cell(m, h, at);
+            f(m, at);
         }
     }
     let i = idx as i32;
@@ -547,7 +560,7 @@ pub fn dungeon_cells(m: &mut Machine, h: &mut impl SweepHooks, o: u32) {
     for (ok, k) in [a, b] {
         let at = cell_at(idx.wrapping_add(k as u32));
         if ok && m.r32(at) != 0 {
-            cell(m, h, at);
+            f(m, at);
         }
     }
 }

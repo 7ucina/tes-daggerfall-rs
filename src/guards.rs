@@ -260,6 +260,36 @@ pub fn is_guard(m: &Machine, o: u32) -> bool {
     m.r16(o + 0x1B) >> 7 == 399
 }
 
+/// 41347: who of the area's people sees the camera: bit 0 a person that
+/// is no guard, bit 1 a guard, each by its line of sight (`sight`, 23C72
+/// with the person and the camera; its answer is or-ed in as it comes,
+/// doubled for a guard). The low byte is kept in [19627F]. A dungeon
+/// (area 3) has nobody: 0, and [19627F] left alone. None where the
+/// original faults (a person past memory: no line of sight is asked
+/// after it).
+pub fn seen(m: &mut Machine, sight: &mut impl FnMut(&mut Machine, u32, u32) -> u32) -> Option<u32> {
+    if m.r8(AREA) == 3 {
+        return Some(0);
+    }
+    let mut r = 0u32;
+    let mut i = 0i32;
+    while i < m.r32(PEOPLE_COUNT) as i32 {
+        let p = m.r32(PEOPLE.wrapping_add((i as u32).wrapping_mul(4)));
+        if p != 0 {
+            let guard = is_guard(m, p);
+            let cam = m.r32(CAMERA);
+            if m.faulted() {
+                return None;
+            }
+            let v = sight(m, p, cam);
+            r |= if guard { v.wrapping_mul(2) } else { v };
+        }
+        i = i.wrapping_add(1);
+    }
+    m.w8(REASON, r as u8);
+    Some(r)
+}
+
 /// 40E9D: a guard (a 293h-byte kind-12h object under the camera's
 /// parent, flag +15h bit 0, a fresh id of the world's kind, creature
 /// 92h, +270h from [17B6CD]) standing where `at` stands, or (`at` 0)
