@@ -238,7 +238,7 @@ fn matches_original() {
         *ops.entry(format!("{}{} {}", if real { "R " } else { "" }, w[0], p[4])).or_insert(0) += 1;
         let calls = if h.calls.is_empty() { "-".to_string() } else { h.calls.join(" ; ") };
         if p[4] == "fault" {
-            assert_eq!(got, None, "{line:.300}");
+            assert_eq!((got, exited), (None, false), "{line:.300}");
             n += 1;
             continue;
         }

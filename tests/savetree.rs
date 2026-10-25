@@ -119,7 +119,14 @@ fn matches_original() {
         m.w32(0x19_5C44, COPYBUF);
         put(&mut m, COPYBUF, &[0; 0x400]);
         let mut h = Rec { calls: Vec::new() };
-        let res = if save_trees(&mut m, &mut h).is_some() { "ok" } else { "fault" };
+        // a fatal box in the port is not the original's fault
+        let res = if save_trees(&mut m, &mut h).is_some() {
+            "ok"
+        } else if m.exit_code.is_some() {
+            "exit"
+        } else {
+            "fault"
+        };
         let calls = if h.calls.is_empty() { "-".to_string() } else { h.calls.join(" ; ") };
         assert_eq!(format!("{res} {calls}"), p[4], "case {}", p[0]);
         let files: Vec<String> =

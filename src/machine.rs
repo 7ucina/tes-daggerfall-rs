@@ -75,7 +75,15 @@ impl Machine {
     /// set); otherwise it puts the message up, logs it and exits the game
     /// with code 10. True when the game ended - the caller then returns
     /// None, as nothing of it runs on in the original.
+    /// Inside a guard whose fault latch is already set the original has
+    /// stopped at that fault, before any box: nothing is shown and the
+    /// game is not ended, but the caller still stops (guarded reads past
+    /// MEM_TOP give 0 and let the port run on to a box the original never
+    /// reaches).
     pub fn fatal_box(&mut self, show: impl FnOnce(&mut Machine)) -> bool {
+        if self.fault.get() {
+            return true;
+        }
         show(self);
         self.w32(0x18_7CAD, 0);
         if self.r8(0x19_62AA) != 0 {

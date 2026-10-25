@@ -295,6 +295,7 @@ fn custom_class_matches_original() {
         match r {
             None => {
                 assert_eq!(p[2], "fault", "{what}: port faulted");
+                assert_eq!(m.exit_code, None, "the port ended the game where the original faulted");
                 assert_eq!(h.calls.join(" ; "), p[3], "{what}: calls");
                 faults += 1;
             }

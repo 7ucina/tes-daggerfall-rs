@@ -66,7 +66,8 @@ fn matches_original() {
                 person_name(&mut m, OBJ)
             }
         };
-        let res = got.map(|v| format!("{v:x}")).unwrap_or("fault".into());
+        // a fatal box in the port is not the original's fault
+        let res = got.map(|v| format!("{v:x}")).unwrap_or(if m.exit_code.is_some() { "exit" } else { "fault" }.into());
         let state = common::fnv(&m.mem[HEADER as usize..HEADER as usize + 0x98]);
         let mc = common::fnv(&m.mem[0x18_8A40..0x18_8AD0]);
         let line_out = format!("{res} {state:08x} {:x} {:x} {mc:08x}", m.r32(SEED), m.r32(0x1A_D404));

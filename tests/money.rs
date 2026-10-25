@@ -88,6 +88,7 @@ fn matches_original() {
         let r: Vec<&str> = p[4].split(' ').collect();
         if r[0] == "fault" {
             assert_eq!(got, None, "{line:.200}");
+            assert_eq!(m.exit_code, None, "the port ended the game where the original faulted");
         } else {
             let want = hex(r[0]);
             match op[0] {

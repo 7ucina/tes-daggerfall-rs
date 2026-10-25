@@ -68,6 +68,7 @@ fn matches_original() {
         assert_eq!(cre, hex(r[1]), "creature object: {line}");
         if r[0] == "fault" {
             assert_eq!(res, None, "{line}");
+            assert_eq!(m.exit_code, None, "the port ended the game where the original faulted");
             m = session(&img);
         } else {
             assert_eq!(res, Some(()), "{line}");

@@ -179,6 +179,7 @@ fn matches_original() {
         let res = o[0];
         if res == "fault" || res == "hang" {
             assert!(got.is_none(), "{line}");
+            assert_eq!(pw.m.exit_code, None, "the port ended the game where the original faulted");
         } else {
             assert!(got.is_some(), "{line}");
             let valued = ["foe", "step", "slide", "square", "octant", "act", "face", "hears", "takes", "aimed",

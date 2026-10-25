@@ -179,6 +179,7 @@ fn matches_original() {
         let r: Vec<&str> = p[5].splitn(2, ' ').collect();
         if r[0] == "fault" {
             assert_eq!(res, None, "case {n}");
+            assert_eq!(m.exit_code, None, "the port ended the game where the original faulted");
             faults += 1;
         } else {
             let got = res.unwrap_or_else(|| panic!("None where the original ran: case {n}"));

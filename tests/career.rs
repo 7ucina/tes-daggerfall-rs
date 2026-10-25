@@ -100,7 +100,7 @@ fn nearest_class_matches_original() {
 #[test]
 fn biography_line_matches_original() {
     let Some(mut pw) = common::PoolWorld::new() else { return };
-    let (mut cases, mut faults, mut arrows) = (0, 0, 0);
+    let (mut cases, mut faults, mut arrows, mut exits) = (0, 0, 0, 0);
     for line in common::vectors("career.txt").lines().filter(|l| l.starts_with("bio ")) {
         let p: Vec<&str> = line.split(" | ").collect();
         let i: Vec<&str> = p[0].split(' ').collect();
@@ -131,7 +131,12 @@ fn biography_line_matches_original() {
         }
         if p[1] == "fault" {
             assert_eq!(got, None, "{line}");
+            assert_eq!(pw.m.exit_code, None, "the port ended the game where the original faulted: {line:.200}");
             faults += 1;
+        } else if p[1] == "exit" {
+            // the fatal error box (5DE74's template past the table)
+            assert_eq!((got, pw.m.exit_code), (None, Some(10)), "{line:.200}");
+            exits += 1;
         } else {
             let ds: Vec<String> = [(PLAYER, PSIZE), (FACTION, 0x40), (WINDOW, WSIZE), (PERSON, PERSON_SIZE), (0x19_03A4, 16)]
                 .iter()
@@ -144,5 +149,5 @@ fn biography_line_matches_original() {
         cases += 1;
     }
     assert_eq!(cases, 6000);
-    assert!(faults > 0 && arrows > 40, "{faults} faults, {arrows} cases reached the arrows stack");
+    assert!(faults > 0 && arrows > 40 && exits > 0, "{faults} faults, {exits} exits, {arrows} cases reached the arrows stack");
 }

@@ -128,6 +128,7 @@ fn matches_original() {
     let (mut cases, mut compared) = (0, 0);
     for line in common::vectors("text.txt").lines() {
         m.mem[0x17_0000..0x1B_6000].copy_from_slice(&image);
+        m.exit_code = None;
         let p: Vec<&str> = line.split(" | ").collect();
         let head: Vec<&str> = p[0].split(' ').collect();
         let n: u64 = head[0].parse().unwrap();
@@ -145,7 +146,12 @@ fn matches_original() {
         let text = String::from_utf8_lossy(&tmpl).into_owned();
         if want[0] == "fault" {
             assert_eq!(got, None, "the original faults, case {n}: {text:?}");
+            assert_eq!(m.exit_code, None, "the port ended the game where the original faulted, case {n}: {text:?}");
+        } else if want[0] == "exit" {
+            // the fatal error box: a handler gave no text
+            assert_eq!((got, m.exit_code), (None, Some(10)), "case {n}: {text:?}");
         } else if got.is_none() {
+            assert_eq!(m.exit_code, None, "the port ended the game where the original carried on, case {n}: {text:?}");
             // only where the template names an unported code (the U flag
             // is the generator's reading: %z can swallow a code, so a U line
             // may also finish - then it is compared like any other)

@@ -322,6 +322,7 @@ fn matches_original() {
         let r: Vec<&str> = p[3].splitn(2, ' ').collect();
         if r[0] == "F" {
             assert!(res.is_none(), "the original faults: {line}");
+            assert_eq!(pw.m.exit_code, None, "the port ended the game where the original faulted");
         } else {
             let res = res.unwrap_or_else(|| panic!("the port fails: {line}"));
             let calls = if hk.log.is_empty() { "-".to_string() } else { hk.log.join(" ; ") };

@@ -154,6 +154,7 @@ fn matches_original() {
         let (out, calls) = p[4].split_once(' ').unwrap();
         if out == "fault" {
             assert_eq!(res, None, "{line}");
+            assert_eq!(m.exit_code, None, "the port ended the game where the original faulted");
         } else {
             assert_eq!(res, Some(()), "{line}");
             let got = if h.0.is_empty() { "-".to_string() } else { h.0.join(" ; ") };

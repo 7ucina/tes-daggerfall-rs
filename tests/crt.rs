@@ -109,7 +109,8 @@ fn matches_original() {
             }
         }
         let got = if res.iter().any(|r| r.is_none()) {
-            "fault".to_string()
+            // the vectors know no fatal box here: a port exit must not pass as a fault
+            if m.exit_code.is_some() { "exit" } else { "fault" }.to_string()
         } else {
             res.iter().map(|r| format!("{:x}", r.unwrap())).collect::<Vec<_>>().join(",")
         };

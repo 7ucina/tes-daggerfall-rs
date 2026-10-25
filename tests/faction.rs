@@ -159,6 +159,7 @@ fn matches_original() {
         let r: Vec<&str> = p[3].splitn(2, ' ').collect();
         assert_eq!(res, r[0], "{line}");
         if res == "fault" {
+            assert_eq!(m.exit_code, None, "the port ended the game where the original faulted");
             cases += 1;
             continue;
         }

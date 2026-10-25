@@ -132,6 +132,8 @@ fn matches_original() {
         };
         if p[3] == "fault" || p[3] == "exit" {
             assert_eq!(got, None, "case {}", p[0]);
+            // a fault and the fatal box are different endings
+            assert_eq!(m.exit_code.take().map(|_| "exit").unwrap_or("fault"), p[3], "case {}", p[0]);
         } else {
             let got = got.unwrap_or_else(|| panic!("fault, case {}", p[0]));
             if let Some(v) = got {

@@ -160,7 +160,14 @@ fn matches_original() {
                         objs.push(o);
                     }
                 }
-                let res = if expire_quest_objects(&mut m).is_some() { "ok" } else { "fault" };
+                // a fatal box in the port is not the original's fault
+                let res = if expire_quest_objects(&mut m).is_some() {
+                    "ok"
+                } else if m.exit_code.is_some() {
+                    "exit"
+                } else {
+                    "fault"
+                };
                 format!("{res} {}", digests(&m))
             }
             "free" => {

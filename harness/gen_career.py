@@ -81,6 +81,10 @@ e.record(0x4633f, 'X', calls)
 e.record(0x60430, 'I', calls, regs=('eax', 'edx'))
 e.record(0x6077f, 'A', calls, regs=('eax', 'edx'))
 e.record(0x5f75b, 'B', calls, regs=('eax', 'edx'))
+# the fatal error box (5DE74's template past the table): the run ends with
+# an "exit" line. Unstubbed, the real box faulted in the emulator and the
+# line read "fault". The port's box records no call, so neither does this.
+e.fatal_box('E', [])
 
 r = random.Random(1)
 
@@ -155,6 +159,9 @@ def bio(n):
         ret = e.call(0x24c88, eax=LINE)
     except emu.Fault:
         print('bio', n, raw.hex(), '%x %x %x' % (q, region, answer), '| fault |', ' ; '.join(calls))
+        return
+    except emu.GameExit:
+        print('bio', n, raw.hex(), '%x %x %x' % (q, region, answer), '| exit |', ' ; '.join(calls))
         return
     digests = [fnv(e.read(a, s)) for a, s in
                [(PLAYER, PSIZE), (FACTION, 0x40), (WINDOW, WSIZE), (PERSON, PERSON_SIZE), (0x1903a4, 16)]]

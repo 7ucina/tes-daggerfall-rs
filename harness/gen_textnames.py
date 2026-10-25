@@ -66,6 +66,9 @@ def session():
 
     e.stub(0x2ce9e, qstub)
     e.stub(0x342e3, kstub)
+    # the fatal error box (a handler with no text): an "exit" line. Unstubbed,
+    # the real box ended at the DOS exit and read as "fault".
+    e.fatal_box('E', [])
     # every handler the port lacks: note that the original ran one
     for ch in range(0x61, 0x7b):
         n = struct.unpack('<h', e.read(0x17c4f2 + 2 * (ch - 0x61), 2))[0]
@@ -215,6 +218,8 @@ for n in range(count):
         fresh = False
     except (emu.Fault, emu.Hang):
         res, out, fresh = 'fault', b'', True
+    except emu.GameExit:
+        res, out, fresh = 'exit', b'', True
     flag = 'U' if hit[0] else 'P'
     print('%s %d %s %x | %s | %s | %s %x %08x %s %x %x | %s | %s' % (
         kind, n, flag, seed, arg, ' '.join('%x' % v for v in over), res, len(out), fnv(out),

@@ -126,7 +126,7 @@ fn region_case(rw: &mut common::RegionWorld, line: &str, seen: &mut std::collect
     let got = m.guard(|m| qmisc::move_to_place(m, &mut h, ACT)).flatten();
     *seen.entry(format!("R {}", p[3])).or_insert(0) += 1;
     if p[3] == "fault" {
-        assert_eq!(got, None, "case {}", head[1]);
+        assert_eq!((got, rw.m.exit_code), (None, None), "case {}", head[1]);
         return;
     }
     let res = match got {
@@ -214,7 +214,7 @@ fn matches_original() {
         };
         *seen.entry(format!("{} {}", op[0], if p[3] == "fault" { "fault" } else { "ok" })).or_insert(0) += 1;
         if p[3] == "fault" {
-            assert_eq!(got, None, "case {}", head[0]);
+            assert_eq!((got, m.exit_code), (None, None), "case {}", head[0]);
             continue;
         }
         assert_eq!(got.as_deref(), Some(p[3]), "result, case {}", head[0]);

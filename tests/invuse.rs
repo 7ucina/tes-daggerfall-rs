@@ -154,6 +154,7 @@ fn matches_original() {
         *seen.entry(op.to_string()).or_default() += 1;
         if p[2] == "fault" {
             assert_eq!(res, None, "case {n}: {}", p[0]);
+            assert_eq!(pw.m.exit_code, None, "the port ended the game where the original faulted");
             continue;
         }
         let res = res.unwrap_or_else(|| panic!("case {n}: port gave None, original {}", p[2]));

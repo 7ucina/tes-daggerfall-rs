@@ -143,6 +143,7 @@ fn session(img: &daggerfall::exe::Image, line: &str) {
     let o: Vec<&str> = p[3].splitn(2, ' ').collect();
     if o[0] == "fault" {
         assert_eq!(res, None, "{line}");
+        assert_eq!(m.exit_code, None, "the port ended the game where the original faulted");
         return;
     }
     assert_eq!(res, Some(()), "{line}");

@@ -241,7 +241,7 @@ fn matches_original() {
         let r: Vec<&str> = p[3].splitn(2, ' ').collect();
         match r[0] {
             "fault" => {
-                assert_eq!(res, None, "case {n}: {}", p[2]);
+                assert_eq!((res, m.exit_code), (None, None), "case {n}: {}", p[2]);
                 cases += 1;
                 continue;
             }

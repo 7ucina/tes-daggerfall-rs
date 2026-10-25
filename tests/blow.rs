@@ -108,6 +108,7 @@ fn matches_original() {
         let got = blow(m, &mut h, hex(i[4]), hex(i[5]), hex(i[3]), hex(i[2]) as i32);
         if p[1].starts_with("hang") || p[1].starts_with("fault") {
             assert!(got.is_none(), "{line}");
+            assert_eq!(pw.m.exit_code, None, "the port ended the game where the original faulted");
             cases += 1;
             continue;
         }
