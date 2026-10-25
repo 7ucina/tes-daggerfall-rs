@@ -77,11 +77,21 @@ fn write(m: &mut Machine, ws: &str) {
 
 #[test]
 fn matches_original() {
+    run("frame.txt");
+}
+
+/// gen_frame2.py's cases (their own stream).
+#[test]
+fn matches_original_2() {
+    run("frame2.txt");
+}
+
+fn run(file: &str) {
     let Some(mut pw) = PoolWorld::new() else { return };
     let low = pw.m.mem[..0x1_0000].to_vec();
     let debug = std::env::var_os("FRAME_DEBUG").is_some();
     let (mut cases, mut frames, mut exits) = (0, 0, 0);
-    for line in common::vectors("frame.txt").lines() {
+    for line in common::vectors(file).lines() {
         let p: Vec<&str> = line.split(" | ").collect();
         let n: u64 = p[0].parse().unwrap();
         pw.restore();

@@ -114,6 +114,12 @@ pub trait SweepHooks {
     /// 2257C(obj, 0, &to, 0): move `obj` with collisions; it reports in
     /// [196D64] (bit 0: settled), [195C74] and [196277].
     fn collide(&mut self, m: &mut Machine, obj: u32, to: &Move);
+    /// 78566(obj, kind): make the creature; None stops the sweep (the
+    /// creature's fatal box or fault). By default `call`.
+    fn create(&mut self, m: &mut Machine, obj: u32, kind: u32) -> Option<()> {
+        self.call(m, 0x7_8566, &[obj, kind]);
+        Some(())
+    }
 }
 
 /// The hit queue's caster on a `SweepHooks`.
@@ -296,7 +302,7 @@ pub fn place_creature(m: &mut Machine, h: &mut impl SweepHooks, o: u32) -> Optio
     }
     m.w8(o, 0x12);
     m.w8(o + 0x15, m.r8(o + 0x15) | 1);
-    h.call(m, 0x7_8566, &[o, kind]);
+    h.create(m, o, kind)?;
     m.w32(o + 0xB, m.r32(o + 0xB).wrapping_sub(5));
     m.w8(b + 0x229, 1);
     m.w16(b + 0x225, m.r16(o + 0x19));

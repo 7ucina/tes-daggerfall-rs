@@ -246,6 +246,20 @@ impl<H: FrameHooks> crate::missile::MissileHooks for ByCall<'_, H> {
     }
 }
 
+impl<H: FrameHooks> crate::sweep::SweepHooks for ByCall<'_, H> {
+    fn call(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32 {
+        ByCall::call(self, m, addr, args)
+    }
+    /// 78566 runs, with the class word it finds on its stack (`stale`).
+    fn create(&mut self, m: &mut Machine, obj: u32, kind: u32) -> Option<()> {
+        let stale = self.h.stale(m, 0x7_8566);
+        crate::creature::create(m, self, obj, kind, stale)
+    }
+    fn collide(&mut self, m: &mut Machine, obj: u32, to: &Move) {
+        AiHooks::collide(self, m, obj, to, 0);
+    }
+}
+
 impl<H: FrameHooks> crate::spellbook::IconHooks for ByCall<'_, H> {
     fn icon(&mut self, m: &mut Machine, x: u32, y: u32, frame: u32) {
         ByCall::call(self, m, 0xC_D20E, &[x, y, frame]);
@@ -726,7 +740,7 @@ pub fn player_frame(m: &mut Machine, h: &mut impl FrameHooks) -> Option<()> {
 /// object takes the camera's place and the camera moves under its vehicle
 /// (8DD46) when riding one that is on a surface ([196277]) and it is not
 /// already there. Then 64708, 3478D, the view (10B11), the light and the
-/// people (7DC28, 3FC4B) while the creatures move, the interface
+/// people (the sweep 7DC28 for real, src/sweep.rs; 3FC4B) while the creatures move, the interface
 /// (12DB50(4); the hand cursors [195B20]/[195B34] reset to 1960D9 unless a
 /// mode is up - 4, or 8 over the map [19626F] 4), the systems in order
 /// (the guards' countdown 40F7F and real time 4AB52 among them), the
@@ -763,7 +777,9 @@ pub fn frame(m: &mut Machine, h: &mut impl FrameHooks) -> Option<()> {
     camera(m, h)?;
     m.w32(STAGE, 0x68);
     if m.r8(AWAKE) != 0 {
-        h.call(m, 0x7_DC28, &[]);
+        let mut b = ByCall::new(h);
+        let r = crate::sweep::sweep(m, &mut b);
+        done(b.failed, r)?;
         h.call(m, 0x3_FC4B, &[]);
     }
     m.w32(STAGE, 0x6B);

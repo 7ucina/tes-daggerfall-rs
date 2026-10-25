@@ -2648,3 +2648,58 @@ Not done: 287BD's other callers - talk's `reveal` (talk's session has no
 map: the at%05d.atf notes file needs a world id and the disk layer),
 arrive's `guild_marks` (EnterHooks lacks TextHooks for 8BD50) and
 attack.rs's call; the rest of the click/talk leftovers listed in item 7.
+
+## 11. Audit 6 round 6 status: the frame's sweep
+
+Ported (src/sweep.rs): support.c's sweep of the objects about the player
+7DC28 with 7D819 and its callees - the compass's nearest 7DB77/7DBDC,
+the town cells 7EB0B and a dungeon's 7E815 (walker [195CD0]: 8E357, or
+8E4A8 for the town cells), mplace.c's reach test 26081, a creature out
+of reach turned back into its marker 2586B, a marker making its creature
+2599F with the notice roll 79913 (and 8B29A, the player's effect value),
+objlib/maplogic's flat marker 85992 and picture marker 8591A with
+86041/86093; then the hit queue (7D7BA) and the deletions (7D723).
+State/3D line: 2455D (the floor under an object: a world walk with
+XnGine's collision visitor) and 2257C (moving with collisions) are
+colstuff's 3D work, hooks; 78566 (creature making, `SweepHooks::create`)
+and 5C448 (a missile's frame) by address. Coverage +18 functions.
+
+Wired: frame.rs runs the sweep for real (7DC28 was a stub); its
+`create` runs creature.rs's 78566 with the class word gen_frame captures
+when 2599F calls it (FrameHooks::stale 78566). gen_frame stubs 2455D,
+5C448 and 5ABE6 instead; 25% of its cases turn a creature into a
+creature's marker where the camera stands. All frame lines changed (the
+creature list is now the sweep's), and the generator grew about 45%
+slower (more cases end in a hang, each 40M instructions): it is split in
+two, gen_frame.py (750 cases) and gen_frame2.py (750 from their own
+stream, seed * 1000 + 7, tests/vectors/frame2.txt), 43 s and 46 s at
+load 7, run in parallel.
+
+Cases: gen_sweep 1500 random cases on a pool world, then aim block 1
+(400: stale lists, flights queueing hits, the move's surface/floor
+reports, low memory 18h/3Fh, items under the player, 0D2h flats at 800h,
+notice rolls computed from the marker's seed and landed on the chance,
+water at a fish's edge), block 2 (300: the exact reach's edges, dungeon
+cells at the map's edges) and block 3 (60: a dungeon camera just before
+the corner) - each on its own stream, earlier lines byte-identical.
+
+Mutations: sweep.rs 229, 222 caught; the 7 misses are unobservable (the
+checker line 77h overwritten by the next note; [1940DB] bit 8 only seen
+by the stubbed 2257C; every reachable picture table's maximum (+2) is
+positive; [187B44] is 0, so the frame table shifted by one holds the
+same frames; the always-open walk of an empty child list; i >= 1Fh in
+dungeon parity case 0 and i <= 3E0h in case 3 need an x of the other
+parity). Wiring: frame 3 of 5 and sweep's create `?` 2 of 2 caught.
+OPEN (debt): the frame adapter's class word (78566 stale) and its collide
+flag - in the frame worlds 78566 always ends in its fatal box (no
+monster/texture data there, as §18 of audit 5 found for the guards), so
+2599F never reaches 2257C in tests/frame; gen_sweep covers 2599F with
+78566 stubbed.
+
+Kept bugs: 2599F's early return (a fish kind out of the water) leaves the
+random seed the marker's; with [1789FA] neither 2 nor 3 a flat's marker
+reads its picture index from address 18h; 86093 draws until a range holds
+the roll (forever with none - the port gives up as a hang; the shipped
+tables always hold one).
+
+Not done: 7DC28's other caller, automap.c's 29670 (unported).
