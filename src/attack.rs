@@ -273,12 +273,6 @@ impl<H: AttackHooks> crate::click::ClickHooks for Lock<'_, H> {
     fn notice(&mut self, _: &mut Machine, _: u32, _: u32) {
         unreachable!("1345E shows no box")
     }
-    fn describe_item(&mut self, _: &mut Machine, _: u32) {
-        unreachable!()
-    }
-    fn describe_creature(&mut self, _: &mut Machine, _: u32, _: u32) {
-        unreachable!()
-    }
     fn quest_call(&mut self, _: &mut Machine, _: u32, _: &[u32]) -> u32 {
         unreachable!()
     }
@@ -300,22 +294,10 @@ impl<H: AttackHooks> crate::click::ClickHooks for Lock<'_, H> {
     fn quest_building(&mut self, _: &mut Machine, _: u32) -> u32 {
         unreachable!()
     }
-    fn closed(&mut self, _: &mut Machine) -> u32 {
-        unreachable!()
-    }
     fn guards(&mut self, _: &mut Machine, _: u32) {
         unreachable!()
     }
-    fn ship(&mut self, _: &mut Machine) {
-        unreachable!()
-    }
     fn door(&mut self, _: &mut Machine, _: u32, _: u32) {
-        unreachable!()
-    }
-    fn fill_chest(&mut self, _: &mut Machine, _: u32) {
-        unreachable!()
-    }
-    fn chest_opened(&mut self, _: &mut Machine, _: u32) {
         unreachable!()
     }
 }

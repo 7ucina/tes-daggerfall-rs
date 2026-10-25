@@ -2594,3 +2594,57 @@ Left:
 - 20057 in save, qcom, travel: their generators patch 20057 with a
   terrain formula; the real 2010F needs CLIMATE (a RegionWorld session
   with tables) in each.
+
+## 10. Audit 6 round 7 status: talk and click leftovers (partial)
+
+Ported and wired (click.rs, objcode.rs): 744FD/74589 "You see a/an %s"
+(the vowels string [183248] by the name's first byte - an empty name finds
+the NUL and takes "an", kept; the creature's name at its resistances'
++1Ch); 612A1 (`to_camera_count`: the list from [19615F] moved to the
+camera, counting +17h words equal to [195D54] - click_door's "closed");
+76A8F (`contents_to_camera`); 9A7B8 (`ship`: up the camera's parents to
+the first with +15h bit 0; a block 2Bh moves the camera to whichever door
+marker, 13h or 14h, is farther in height; [1940D5] |= 2) with 9A5EF/9A1F7
+(`objcode::nearest`: dx^2 + 2dy^2 + dz^2 through 14BC00; a flat that is
+no marker at all counts, kept; the nearest flat noted in [195AF4]); 5FE55
+(`fill_chest`: 5FA0E until the chest holds something; dungeons by the
+door's building kind via 186605, elsewhere the world block's +22h via
+1865F2; outside dungeons tables 9..0Eh add a 1Bh/8 item object that then
+stands in for the chest for the 4% 614FB and 2% 45A1D extras, kept). The
+new walks run under their own guard. ClickHooks loses describe_item,
+describe_creature, closed, ship, fill_chest, chest_opened.
+talk.rs: 411BF (`person_face`, TFAC00I0.RCI), 17A61 (`list_line`, drawing
+through the new TalkHooks::draw_text) with 5A4A9 (`text_width`);
+person_face and list_item default to them.
+
+Cases: gen_click - the six stubs dropped (612A1's list planted at
+LIST+200h/+280h by the case number from the still-drawn 'closed' answer,
+so the stream doesn't move; 217 results changed), aim blocks 3 (180:
+ships' doors, chests on tables 9..0Eh, dungeon chests) and 4 (120: no
+door marker, list-only and dungeon-list markers, one kind only, tables
+8/9/0Eh/0Fh). gen_talk block 3 (300: face and line ops). All on their own
+streams; earlier lines byte-identical.
+
+Mutations: click.rs 39/47 and objcode's search 17/18 after blocks 3/4
+(only misses re-swept). Unobservable: the count's +2 (caller tests
+nonzero), chest == 0 (its only caller passes an object), the 209h note
+(the next search's clear overwrites it), rec 0 -> kind 1 (186605's bytes
+0 and 1 are both 17), female & 2 (5FA0E ignores its sex argument), the
+artifact argument (5FA0E never reaches 6077F), the 16Bh note (overwritten
+by the next checked call). Open (reachable): 5FE55's chance roll at
+equality and its 1..100 < 4 at 4 - both need the roll's own value aimed
+(a two-pass capture). talk.rs 14/18: >= at equal widths (same store), the
+building kind's || (no record reads low memory, cleared in these
+sessions) unobservable; open: the restore of the font words
+[142940]/[142948] - below DGROUP, outside gen_talk's digests.
+
+Backed out: 4A748/3E7D7 (a running quest's QRC message) were ported, but
+on M0B00Y07's message 3EAh (width 100h) the port's expander (text.rs
+load_record -> expand) gives None with no fault where the original
+finishes - likely the 400h-byte symbol-name frame limit or a neighbour.
+Find that first, then wire TalkHooks/RumourHooks::quest_message.
+
+Not done: 287BD's other callers - talk's `reveal` (talk's session has no
+map: the at%05d.atf notes file needs a world id and the disk layer),
+arrive's `guild_marks` (EnterHooks lacks TextHooks for 8BD50) and
+attack.rs's call; the rest of the click/talk leftovers listed in item 7.

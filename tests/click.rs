@@ -28,7 +28,6 @@ struct Rec {
     name: u32,
     building: u32,
     quest: u32,
-    closed: u32,
     yes: u32,
     /// 41347's and 6328F's answers (the attack's stealing and doors)
     seen: u32,
@@ -83,12 +82,6 @@ impl ClickHooks for Rec {
     fn sound(&mut self, _: &mut Machine, id: u32, o: u32, v: u32) {
         self.log("S", &[id, o, v]);
     }
-    fn describe_item(&mut self, _: &mut Machine, b: u32) {
-        self.log("I", &[b]);
-    }
-    fn describe_creature(&mut self, _: &mut Machine, b: u32, r: u32) {
-        self.log("C", &[b, r]);
-    }
     fn quest_call(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32 {
         self.log(&format!("E{addr:x}"), args);
         // the question box answers into [196271]
@@ -141,25 +134,11 @@ impl ClickHooks for Rec {
         self.log("Q", &[c, v]);
         v
     }
-    fn closed(&mut self, _: &mut Machine) -> u32 {
-        let v = self.closed;
-        self.log("O", &[v]);
-        v
-    }
     fn guards(&mut self, _: &mut Machine, n: u32) {
         self.log("U", &[n]);
     }
-    fn ship(&mut self, _: &mut Machine) {
-        self.log("H", &[]);
-    }
     fn door(&mut self, _: &mut Machine, a: u32, o: u32) {
         self.log("Y", &[a, o]);
-    }
-    fn fill_chest(&mut self, _: &mut Machine, o: u32) {
-        self.log("J", &[o]);
-    }
-    fn chest_opened(&mut self, _: &mut Machine, o: u32) {
-        self.log("j", &[o]);
     }
 }
 
@@ -202,7 +181,7 @@ fn matches_original() {
             name: ans[1],
             building: ans[2],
             quest: ans[3],
-            closed: ans[4],
+
             yes: ans[5],
             seen: ans[7],
             hears: ans[8],
@@ -332,6 +311,6 @@ fn matches_original() {
         assert_eq!(ds.join(" "), p[5], "digests ({op} case {n})");
         cases += 1;
     }
-    assert_eq!(cases, 6520); // 6000 random, 280 + 240 aimed
+    assert_eq!(cases, 6820); // 6000 random, 280 + 240 + 180 + 120 aimed
     assert!(given > 100 && deleted > 30, "{given} items given, {deleted} held spells deleted");
 }
