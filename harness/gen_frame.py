@@ -60,7 +60,7 @@ HUDZ = 0x1F00000
 # the stubbed callees and their argument counts (as the port passes them)
 ARGS = {
     0x138e4: 1, 0x1b470: 2, 0x1df7f: 1, 0x23c72: 2, 0x23d16: 0, 0x287bd: 2, 0x28c72: 0,
-    0x2f369: 1, 0x2f3fa: 1, 0x2f490: 3, 0x2f72f: 4, 0x2fa97: 0, 0x310e1: 2, 0x3478d: 0, 0x3ec2a: 1,
+    0x2f369: 1, 0x2f3fa: 1, 0x2fa97: 0, 0x310e1: 2, 0x3478d: 0, 0x3ec2a: 1,
     0x3f09f: 1, 0x3f557: 0, 0x3fc4b: 0, 0x3fcbd: 0, 0x401f1: 1, 0x4083a: 3, 0x40afd: 0, 0x40fc1: 1, 0x410d7: 1,
     0x41347: 0, 0x4259c: 1, 0x42f0f: 1, 0x45e45: 1, 0x4d195: 1, 0x50c23: 0, 0x5a9f8: 2,
     0x5aae4: 3, 0x5b107: 3, 0x5b772: 2, 0xcd20e: 3, 0x5f75b: 2, 0x601ed: 2, 0x60430: 2, 0x6077f: 2,
@@ -75,6 +75,10 @@ ARGS = {
     # the sweep 7DC28's (src/sweep.rs): the floor, a missile's frame, a
     # queued hit (its creature making 78566 runs)
     0x2455d: 1, 0x5c448: 2, 0x5abe6: 3,
+    # the cursor pick 13F4B (run for real from the swing, src/attack.rs):
+    # XnGine's record at a screen point; the flash 2F490 (src/missile.rs):
+    # a picture's record and showing the new object
+    0x12a608: 2, 0x135de4: 2, 0x7e31c: 1,
     # 1025B's other systems
     0x26476: 0, 0x3533f: 0, 0x78235: 0, 0xcdb7a: 3, 0x4bae2: 0, 0x44e89: 0, 0x8f31f: 0, 0x37014: 0,
     0x3b59e: 0, 0x92903: 0, 0x4193c: 0, 0x56004: 0, 0x59c84: 0, 0x6a75c: 0, 0x6b6bb: 0, 0x685ec: 0,
@@ -90,7 +94,7 @@ REGS = ('eax', 'edx', 'ebx', 'ecx')
 XN = [(0xc23b8, 0x18), (0xc287d, 4), (0x12b508, 1), (0x132f58, 1)]
 calls = []
 q = {}
-stales = {0x63512: [], 0x2d62f: [], 0x78566: []}
+stales = {0x63512: [], 0x2d62f: [], 0x78566: [], 0x13f4b: []}
 
 
 def answer(a):
@@ -98,8 +102,16 @@ def answer(a):
     return v.pop(0) if v else 0
 
 
+# the flash 2F490 runs for real: the heading and the point ahead it takes
+# (C808D, CE70D) are XnGine's, run for real inside it (the port's
+# text::heading, missile::ahead)
+FLASH = (0x2f490, 0x2f62c)
+
+
 def plain(addr, n):
     def fn(m):
+        if addr == 0xc808d and FLASH[0] <= m.u32(m.reg('esp')) < FLASH[1]:
+            return emu.PASS
         if addr == 0x7242f and 0x71606 <= m.u32(m.reg('esp')) < 0x717ec:
             return emu.PASS  # an hour's rest (71606, the port's) changes fatigue for real
         args = [m.reg(x) for x in REGS[:n]]
@@ -138,6 +150,8 @@ def aim(m):
 def filler(addr, n, reg, k):
     """A routine filling k dwords at `reg` from its answers."""
     def fn(m):
+        if FLASH[0] <= m.u32(m.reg('esp')) < FLASH[1]:
+            return emu.PASS
         args = [m.reg(x) for x in REGS[:n]]
         calls.append(' '.join('%x' % v for v in [addr] + args))
         out = m.reg(reg)
@@ -186,7 +200,7 @@ timestubs.install(e, calls, skip=(0x3ec2a, 0x7cba1, 0x4bae2))
 # the callees with answers queued per case (q below), and the two plain()
 # special-cases, stay Python stubs; the rest log their arguments and
 # return 0 natively (stubhook), the same lines in the same order
-ANSWERED = {0x23c72, 0x40afd, 0x12a870, 0xc808d, 0x13f4b, 0x77960, 0x7e350, 0xce6d4, 0x7242f, 0x12b136}
+ANSWERED = {0x23c72, 0x40afd, 0x12a870, 0xc808d, 0x12a608, 0x77960, 0x7e350, 0xce6d4, 0x7242f, 0x12b136}
 # main's loop runs the input 425F2, which uses 42F0F, 135E90 and 9A915 for real
 # (src/input.rs): stubbed only outside it, below
 INPUT_REAL = {0x42f0f, 0x135e90, 0x9a915} if PART == 'main' else set()
@@ -215,7 +229,18 @@ for a, n in ARGS.items():
 e.stub(0x2257c, collide)
 e.stub(0x99922, door)
 e.stub(0xc2000, aim)
-e.stub(0x13f4b, filler(0x13f4b, 2, 'ebx', 2))
+
+
+def pick_entry(m):
+    """13F4B runs for real (the swing's cursor pick): the buffer 733AD
+    passes and the two dwords its stack held there are kept (stale), since
+    below the view 13F4B leaves them and 733AD reads them back."""
+    out = m.reg('ebx')
+    stales[0x13f4b] += [out, m.u32(out), m.u32(out + 4)]
+    return emu.PASS
+
+
+e.stub(0x13f4b, pick_entry)
 e.stub(0xce70d, filler(0xce70d, 3, 'ecx', 3))
 e.stub(0x7e350, clock)
 e.stub(0x144f68, with_stack(0x144f68))
@@ -595,6 +620,9 @@ for n in range(count + AIMS):
               0x77960: [r.choice([0, 1]) for _ in range(6)],
               0x7e350: [r.getrandbits(16) for _ in range(6)], 0x7e351: [r.getrandbits(16) for _ in range(6)],
               0xce6d4: [r.randrange(-20, 20) & 0xFFFFFFFF for _ in range(6)]})
+    # XnGine's record under the cursor (12A608): the objects the case drew
+    # for the old 13F4B stand-in (0 or the first creature), no new draws
+    q[0x12a608] = q[0x13f4b][1::2]
     if PART == 'main':
         # what 50E3F (death or a load) answers: the restart's 3A3CE gets it
         q[0x50e3f] = [r.getrandbits(32) for _ in range(6)]
