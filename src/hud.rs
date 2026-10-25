@@ -92,7 +92,10 @@ fn bar(m: &mut Machine, h: &mut impl HudHooks, x: u32, v: u32, pic: u32) {
 
 /// 5CE17: the view's pictures, once a frame. None where it faults.
 pub fn draw(m: &mut Machine, h: &mut impl HudHooks) -> Option<()> {
-    m.guard(|m| draw_(m, h))
+    let r = m.guard(|m| draw_(m, h));
+    // a fault inside a drawing hook (its own guard) stopped the original
+    // there: nothing of the caller runs on
+    if m.stopped() { None } else { r }
 }
 
 fn draw_(m: &mut Machine, h: &mut impl HudHooks) {

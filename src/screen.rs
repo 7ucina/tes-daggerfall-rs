@@ -507,3 +507,52 @@ pub fn text_in(m: &mut Machine, s: u32, x: i32, y: i32, fg: u8, shadow: u8) -> O
     m.w8(COLOUR2, c2);
     r
 }
+
+/// The video driver's offset into its routine table (0 until a driver is
+/// chosen: its routines at 143569 + this).
+pub const DRIVER: u32 = 0x14_2923;
+/// The fill colours, a dword a colour index (the colour four times over
+/// once the palette is set up).
+pub const FILLS: u32 = 0x14_9980;
+
+/// 143914 (the driver's routine at [14356D + driver]; driver 0's is
+/// 143924): fill the clip rectangle's rows - whole rows, the pitch's width,
+/// from [142944]'s row to [14294C]'s - with the dword [149980 + colour x
+/// 4], (rows[y1] - rows[y0]) / 4 of them. None for another driver (not
+/// modelled).
+pub fn clear(m: &mut Machine, colour: u32) -> Option<()> {
+    if m.r32(DRIVER) != 0 {
+        return None;
+    }
+    m.guard(|m| {
+        let v = m.r32(FILLS.wrapping_add((colour & 0xFF) * 4));
+        let top = m.r32(ROWS.wrapping_add(m.r32(CLIP + 4).wrapping_mul(4)));
+        let bottom = m.r32(ROWS.wrapping_add(m.r32(CLIP + 0xC).wrapping_mul(4)));
+        let at = top.wrapping_add(m.r32(SCREEN));
+        let n = bottom.wrapping_sub(top) >> 2;
+        for i in 0..n {
+            w32_split(m, at.wrapping_add(i.wrapping_mul(4)), v);
+            if m.faulted() {
+                return;
+            }
+        }
+    })
+}
+
+/// 7CA85: `s` centred on x with a shadow (5A60C: first one right and down
+/// in the second colour, then in the first), the colours `fg` and
+/// `shadow` meanwhile, put back after.
+pub fn text_centred_in(m: &mut Machine, s: u32, x: i32, y: i32, fg: u8, shadow: u8) -> Option<()> {
+    let (c, c2) = (m.r8(COLOUR), m.r8(COLOUR2));
+    m.w8(COLOUR2, shadow);
+    m.w8(COLOUR, fg);
+    let (x, y) = (x as i16 as i32, y as i16 as i32);
+    let first = m.r8(COLOUR);
+    m.w8(COLOUR, m.r8(COLOUR2));
+    let r = text_centred(m, x.wrapping_add(1), y.wrapping_add(1), s);
+    m.w8(COLOUR, first);
+    let r = r.and_then(|_| text_centred(m, x, y, s));
+    m.w8(COLOUR, c);
+    m.w8(COLOUR2, c2);
+    r
+}

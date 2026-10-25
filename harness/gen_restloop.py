@@ -41,6 +41,17 @@ PROMPT = (TXT + 55000, 0x80)
 # key flag, the button
 LOW = (0x12b508, 0x142309, 0x142324, 0x12ac00)
 REST_C = 0x1760d6
+# PART 'screen' (gen_restscreen.py, tests/restloop.rs's screen test): the
+# screen's drawing runs for real - the clear 143914, XnGine's copies 144F68,
+# 144FB4, 144ED8 and the hours' text 7CA85 - on a 320 x 200 screen at
+# 1D00000h (each case's random picture), the fill colours i x 01010101h,
+# the real fonts with font 4 current; the rest screen's images get the
+# game's sizes; the screen's digest ends the line
+PART = globals().get('PART', '')
+DRAWN = (0x143914, 0x144fb4, 0x144ed8, 0x144f68, 0x7ca85) if PART == 'screen' else ()
+SCR, SCRN, FONTBASE = 0x1D00000, 320 * 200, 0x1C00000
+FONT_FILES = [open(os.path.join(sys.argv[2], 'ARENA2', 'FONT%04d.FNT' % i), 'rb').read() for i in range(5)]
+
 # address -> registers logged; (stack arguments logged, popped bytes)
 STUBS = {0x143914: 1, 0x144fb4: 4, 0x144ed8: 4, 0xc808d: 4, 0x144f68: 4, 0x12b136: 0, 0x8c4e4: 1, 0x3ec2a: 2, 0x3f09f: 2,
          0x7ca85: 4, 0x6cb53: 2, 0x7df35: 1, 0x6d13e: 1, 0xc1500: 4, 0x4ff2e: 0, 0x66b7a: 0, 0x66c5b: 0,
@@ -95,6 +106,8 @@ def stub(addr, n):
 # stay Python stubs; the rest log their registers and return 0 natively
 # (stubhook), the same lines in the same order
 for a, n in STUBS.items():
+    if a in DRAWN:
+        continue
     if a in STACK or a in ANSWERED or a in (0x12b136, 0xc808d):
         e.stub(a, stub(a, n))
     else:
@@ -159,6 +172,40 @@ def mouse(aim):
 HUDZ = 0x1F00000
 
 
+def screen_setup(n):
+    """PART 'screen': the screen, its rows, pitch and clip, driver 0's
+    fill colours and the fonts, font 4 current (tests/restloop.rs
+    screen_setup does the same)."""
+    e.write(SCR - 0x800, bytes(fill(n * 8 + 7, SCRN + 0x1000)))
+    for i in range(200):
+        e.w32(0x142950 + 4 * i, 320 * i)
+    e.w32(0x142930, 320)
+    # the game's full-screen clip: its last row and column values, C7h
+    # and 13Fh (269F1, 9B667 write C7h/A0h), so the clear stops a row short
+    for i, v in enumerate((0, 0, 319, 199)):
+        e.w32(0x142940 + 4 * i, v)
+    e.w32(0x143550, SCR)
+    e.w32(0x142923, 0)
+    for i in range(256):
+        e.w32(0x149980 + 4 * i, i * 0x01010101)
+    e.call(0x12DB00)
+    for i in range(5):
+        e.write(FONTBASE + i * 0x4000, FONT_FILES[i])
+        e.w32(0x12DA54 + 4 * i, FONTBASE + i * 0x4000)
+    e.call(0x12DB50, eax=4)
+
+
+def sized(o, p):
+    """PART 'screen': an image of the game's size and place (its x, y,
+    width and height words, the pixels within the 40h-byte block)."""
+    if PART == 'screen':
+        o.w(p, 2, r.randrange(0, 320))
+        o.w(p + 2, 2, r.randrange(0, 200))
+        o.w(p + 4, 2, r.randrange(1, 9))
+        o.w(p + 6, 2, r.randrange(1, 7))
+    return p
+
+
 def case(n, hud=False):
     pw.restore()
     player = pw.player(0x300)
@@ -166,6 +213,8 @@ def case(n, hud=False):
     o = Over()
     for k, (a, size) in enumerate(BUFS):
         e.write(a, fill(n * 8 + k, size))
+    if PART == 'screen':
+        screen_setup(n)
     # the prompt's buffer is digested: back to the session's own bytes, or
     # a shorter prompt keeps an earlier case's tail (LEAKCHECK)
     e.write(PROMPT[0], PROMPT0)
@@ -254,7 +303,7 @@ def case(n, hud=False):
     # the image: a heap block, none, or freed already (drawing it faults)
     img = pick('a', 'a', 'a', 'a', 0, 0x97979797)
     if img == 'a':
-        o.a(0x1a4a28, 0x40, n * 8 + 5)
+        sized(o, o.a(0x1a4a28, 0x40, n * 8 + 5))
     else:
         o.w(0x1a4a28, 4, img)
     # the prompt's buffer [195C44] + 55000 (0 in the booted session)
@@ -290,7 +339,7 @@ def case(n, hud=False):
     queues.clear()
     if keep:
         queues[0xc808d] = keep
-    queues[0x6cb53] = [o.a(SLOT + 4 * i, 0x40, n * 8 + 6 + i) for i in range(2)]
+    queues[0x6cb53] = [sized(o, o.a(SLOT + 4 * i, 0x40, n * 8 + 6 + i)) for i in range(2)]
     queues[0x7df35] = [pick(0, REC, REC)]
     queues[0x6d13e] = [r.getrandbits(32)]
     ansline = ' '.join('%x=%s' % (a, ','.join('%x' % v for v in queues[a]))
@@ -320,10 +369,11 @@ def case(n, hud=False):
     except emu.GameExit:
         res = 'exit'
     low = ''.join('%02x' % e.u8(a) for a in LOW)
-    print('%d %s %x | %s | %s | %s | %s | %s | %s %08x %s %s %x %s' % (
+    screen = ' %08x' % fnv(e.read(SCR - 0x800, SCRN + 0x1000)) if PART == 'screen' else ''
+    print('%d %s %x | %s | %s | %s | %s | %s | %s %08x %s %s %x %s%s' % (
         n, op, seed, ' '.join(o.ops), ansline, ' '.join('%x.%x.%x.%x' % f for f in frames) or '-', res,
         ' ; '.join(calls) or '-', ' '.join('%08x' % fnv(e.read(a, s)) for a, s in BUFS),
-        fnv(e.read(*PROMPT)), low, pw.digests(), e.u32(emu.RAND_SEED), timestubs.time_digest(tlog)))
+        fnv(e.read(*PROMPT)), low, pw.digests(), e.u32(emu.RAND_SEED), timestubs.time_digest(tlog), screen))
 
 for n in range(count):
     case(n)
