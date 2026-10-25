@@ -190,10 +190,25 @@ ANSWERED = {0x23c72, 0x40afd, 0x12a870, 0xc808d, 0x13f4b, 0x77960, 0x7e350, 0xce
 # main's loop runs the input 425F2, which uses 42F0F, 135E90 and 9A915 for real
 # (src/input.rs): stubbed only outside it, below
 INPUT_REAL = {0x42f0f, 0x135e90, 0x9a915} if PART == 'main' else set()
+# the links' 6480F (src/linkframe.rs) passes 3F09F (message id, 1) and
+# 65937 (target, 0, which, 0) whole; the frame's other callers one and two
+LINK_ARGS = {0x3f09f: 2, 0x65937: 4}
+
+
+def linked(addr, n):
+    def fn(m):
+        k = LINK_ARGS[addr] if 0x6480f <= m.u32(m.reg('esp')) < 0x6530c else n
+        calls.append(' '.join('%x' % v for v in [addr] + [m.reg(x) for x in REGS[:k]]))
+        m.set_reg('eax', 0)
+    return fn
+
+
 for a, n in ARGS.items():
     if a in INPUT_REAL:
         continue
-    if a in ANSWERED:
+    if a in LINK_ARGS:
+        e.stub(a, linked(a, n))
+    elif a in ANSWERED:
         e.stub(a, plain(a, n))
     else:
         e.record(a, '%x' % a, calls, regs=REGS[:n], set_eax=0)
@@ -539,7 +554,7 @@ for n in range(count + AIMS):
             w += [(rec, 2, r.randrange(4)), (rec + 2, 1, 0), (rec + 3, 1, r.choice([0, 0, 7])),
                   (rec + 4, 1, r.choice([1, 2, 3, 4, 5, 6, 0x11, 0x22, 0, 7])), (rec + 5, 2, t),
                   (rec + 9, 1, r.choice([1, 1, 8, 8, 0x81, 0x82, 0xf, 0x10, 0x11, 0x12, 0x13, 0x14, 0x1c, 0x1e,
-                                         0x1f, 0xa])),
+                                         0x1f, 0xa, 0xb, 0xb, 0xb, 0x1b, 0x1b, 0x1b])),
                   (rec + 0xa, 1, 1 if i + 1 < nl and r.random() < 0.3 else 0), (rec + 0xb, 1, r.choice([0, 0x11, 0x21])),
                   (rec + 0xc, 1, r.choice([0, 2, 4, 6, 0x10])), (rec + 0xd, 4, r.getrandbits(32)),
                   (rec + 0x11, 4, r.choice([0x10000, 0xfff00000, 0x1234, 0])),
@@ -550,6 +565,8 @@ for n in range(count + AIMS):
         for i in range(na):
             w.append((0x1a3978 + 4 * i, 4, 0x199d78 + 0x27 * r.randrange(nl)))
         w += [(0x1a3a80, 1, r.choice([0, 1])), (0x1a3a81, 1, r.choice([0xff, 0xfe]))]
+        # the traps' countdown (kind 1Bh's disease): run out, or not yet
+        w.append((0x195798, 4, r.choice([0, 1, 1000])))
     w = [(a, s, v & ((1 << (8 * s)) - 1)) for a, s, v in w]
     for a, s, v in w:
         e.write(a, v.to_bytes(s, 'little'))
