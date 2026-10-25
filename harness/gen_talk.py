@@ -67,7 +67,7 @@ rec(0x3F09F, 'M', ('eax',))
 rec(0x7CBA1, 'N', ('eax',))
 rec(0x59973, 'P', ('eax',), 'person')
 rec(0x17DE3, 'K', ('eax',), 'known')
-rec(0x287BD, 'R', ('eax', 'edx'))
+# 287BD (the town map note) runs for real, its file load 6CB53 with it
 # 1664A's quest message 4A748 runs for real (the quest's QRC, read
 # through the data paths the cases set)
 rec(0xC7FD9, 'D', ('eax', 'edx', 'ebx', 'ecx'), 'dist')
@@ -78,10 +78,22 @@ rec(0x23C72, 'V', ('eax', 'edx'), 'sight')
 rec(0x40C87, 'S', ('eax',))
 rec(0x12DB50, 'X', ('eax',))
 # the picture loads; 1D2F0 and 1D46A load RUMOR.DAT for real
-rec(0x6CB53, 'I', ('eax', 'edx'), 'image', unless=lambda ret: 0x1D2F0 <= ret < 0x1D54B)
+rec(0x6CB53, 'I', ('eax', 'edx'), 'image',
+    unless=lambda ret: 0x1D2F0 <= ret < 0x1D54B or 0x287BD <= ret < 0x28940)
 rec(0x411BF, 'A', ('eax', 'edx'))
 rec(0x12B136, 'Z', ())
-rec(0x342E3, 'B', ('eax',), 'npc')
+
+
+def keeper(m):
+    """342E3, the building's keeper among the quests, runs for real
+    (quest.rs building_keeper), logged "B building"; the answer the stub
+    once drew is still drawn, unused, so the random stream doesn't move."""
+    answers['npc']()
+    calls.append('B %x' % m.reg('eax'))
+    return emu.PASS
+
+
+e.stub(0x342E3, keeper)
 rec(0x2CE9E, 'Q', ('eax', 'edx', 'ebx'), 'symbol')
 e.fatal_box('E', calls)
 # 4AB2F (the fee's journey) passes time for real: its callees as
@@ -113,6 +125,39 @@ PORTED = set(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..',
 PORTED |= set(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'src',
                                 'text_talk_ported.txt')).read().split())
 hit = [0]
+NOTED = [False]
+STALE = []
+NOTE = [None]
+
+
+def _noted(uc, a, size, _):
+    NOTED[0] = True
+
+
+def _dir_stale(uc, a, size, _):
+    # 3D412's directory-size slot [ebp-18h] before its 2-byte read: no
+    # TEXT.RSC handle at [195D6C] here reads nothing, so the original
+    # keeps this stale stack word
+    ebp = uc.reg_read(emu.UC_X86_REG_EBP)
+    STALE.append(int.from_bytes(uc.mem_read(ebp - 0x18, 2), 'little'))
+
+
+e.uc.hook_add(emu.UC_HOOK_CODE, _noted, begin=0x287BD, end=0x287BD)
+e.uc.hook_add(emu.UC_HOOK_CODE, _dir_stale, begin=0x3D43A, end=0x3D43A)
+
+
+def extra():
+    """The line's optional tail: ' | stale:W,W' when 3D412 read stale
+    words, ' | files:DIGEST' when 287BD ran (the DOS model's files)."""
+    out = ''
+    if NOTE[0]:
+        out += ' | note:%s:%s' % (NOTE[0][0], NOTE[0][1].hex())
+    if STALE:
+        out += ' | stale:' + ','.join('%x' % v for v in STALE)
+    if NOTED[0]:
+        out += ' | files:%08x' % fnv('\n'.join('%s:%x:%08x' % (k, len(v), fnv(bytes(v)))
+                                              for k, v in sorted(d.files.items())).encode())
+    return out
 
 
 def dispatch(uc, a, size, _):
@@ -344,6 +389,9 @@ wild = [False]
 
 
 def restore():
+    NOTED[0] = False
+    STALE.clear()
+    NOTE[0] = None
     snap.restore()
     if wild[0]:
         e.write(0x1B6000, bytes(0x3E0000 - 0x1B6000))
@@ -565,15 +613,15 @@ for n in range(count):
         if op == 'answer':
             alt = r.choice([0, 1])
             args = '%x' % alt
-            res = '%x' % e.call(0x166C5, eax=alt)
+            res = run(0x166C5, eax=alt)
         else:
             res = '%x' % e.call(0x1811D, eax=TOPIC + 0x20)
     ran(str(res))
-    print('%s %d %x %s | %s | %s | %s | %s %s | %s | %s | %s' % (
+    print(('%s %d %x %s | %s | %s | %s | %s %s | %s | %s | %s' % (
         op, n, seed, 'U' if hit[0] else 'P', ','.join('%x:%x:%d' % f for f in fills),
         ','.join('%x:%s' % (a, b.hex()) for a, b in writes if b), args or '-',
         res, ' ; '.join(calls) or '-', digests(), '-' if rumours is None else rumours.hex() or 'e',
-        timestubs.time_digest(tlog)))
+        timestubs.time_digest(tlog))) + extra())
 
 
 # The lists and the ask button (converse.rs: 1889E/1839C news, 17179 topic
@@ -775,11 +823,11 @@ def case2(n, force=False):
         if res not in ('fault', 'hang', 'exit'):
             res = 'ok:%x' % e.u32(0x1965A8)
     ran(str(res))
-    print('%s %d %x %s | %s | %s | %s | %s %s | %s | %s | %s' % (
+    print(('%s %d %x %s | %s | %s | %s | %s %s | %s | %s | %s' % (
         op, n, seed, 'U' if hit[0] else 'P', ','.join('%x:%x:%d' % f for f in fills),
         ','.join('%x:%s' % (a, b.hex()) for a, b in writes if b), args,
         res, ' ; '.join(calls) or '-', digests(), '-' if rumours is None else rumours.hex() or 'e',
-        timestubs.time_digest(tlog)))
+        timestubs.time_digest(tlog))) + extra())
 
 
 for n in range(count, count + EXTRA):
@@ -871,10 +919,10 @@ for n in range(count + EXTRA, count + EXTRA + BLOCK3):
     if res not in ('fault', 'hang', 'exit'):
         res = 'ok'  # (none of the three returns a value)
     ran(str(res))
-    print('%s %d %x %s | %s | %s | %s | %s %s | %s | %s | %s' % (
+    print(('%s %d %x %s | %s | %s | %s | %s %s | %s | %s | %s' % (
         op, n, seed, 'U' if hit[0] else 'P', ','.join('%x:%x:%d' % f for f in fills),
         ','.join('%x:%s' % (a, b.hex()) for a, b in writes if b), args,
-        res, ' ; '.join(calls) or '-', digests(), '-', timestubs.time_digest(tlog)))
+        res, ' ; '.join(calls) or '-', digests(), '-', timestubs.time_digest(tlog))) + extra())
 
 # block 4 (its own stream, after block 3): a running quest's message
 # 4A748 (3E7D7 on its QRC, the expander 4633F on the record) called
@@ -922,10 +970,10 @@ for n in range(count + EXTRA + BLOCK3, count + EXTRA + BLOCK3 + BLOCK4):
     if res not in ('fault', 'hang', 'exit'):
         res = 'ok'
     ran(str(res))
-    print('%s %d %x %s | %s | %s | %s | %s %s | %s | %s | %s' % (
+    print(('%s %d %x %s | %s | %s | %s | %s %s | %s | %s | %s' % (
         'qrc', n, seed, 'U' if hit[0] else 'P', ','.join('%x:%x:%d' % f for f in fills),
         ','.join('%x:%s' % (a, b.hex()) for a, b in writes if b), args,
-        res, ' ; '.join(calls) or '-', digests(), '-', timestubs.time_digest(tlog)))
+        res, ' ; '.join(calls) or '-', digests(), '-', timestubs.time_digest(tlog))) + extra())
 
 # messages the one-off sweep found ending the game at both widths
 EXITS = [(b'$CUREVAM', 0x3FC), (b'$CUREVAM', 0x3FE), (b'$CUREVAM', 0x401), (b'C0B00Y02', 0x3FC),
@@ -1006,10 +1054,86 @@ for n in range(start6, start6 + BLOCK6):
     REAL41[0] = False
     args = args.strip()
     ran(str(res))
-    print('%s %d %x %s | %s | %s | %s | %s %s | %s | %s | %s' % (
+    print(('%s %d %x %s | %s | %s | %s | %s %s | %s | %s | %s' % (
         op, n, seed, 'U' if hit[0] else 'P', ','.join('%x:%x:%d' % f for f in fills),
         ','.join('%x:%s' % (a, b.hex()) for a, b in writes if b), args or '-',
-        res, ' ; '.join(calls) or '-', digests(), '-', timestubs.time_digest(tlog)))
+        res, ' ; '.join(calls) or '-', digests(), '-', timestubs.time_digest(tlog))) + extra())
+
+# block 7 (its own stream, after block 6): 166C5 asked where a place is,
+# outdoors and near enough (or on the roll) that 287BD notes it on the town
+# map for real: the hard-disk root set or not, the world's kind's notes
+# file planted (a line's "note:") or another's or none, the place
+# record's name word an ordinary one or TEXT.RSC-named. Those lines carry
+# the files after 287BD and 3D412's stale words (gen_talk.extra).
+BLOCK7 = int(sys.argv[10]) if len(sys.argv) > 10 else 200
+r = random.Random((int(sys.argv[3]) if len(sys.argv) > 3 else 1) * 1000 + 7)
+NOTE_NAMES = [b'Tavern', b'The Dancing Pig', b'Mages Guild', b'TAVERN', b'tavern', b'', b'Odd']
+
+
+def notes_file(clock):
+    """gen_keep's notes file: the clock, then (x, y, name) notes, some
+    ending early, some with an x whose low byte is zero."""
+    out = bytearray(clock.to_bytes(4, 'little'))
+    for _ in range(r.choice([0, 1, 2, 5])):
+        x = r.choice([r.randrange(1, 0x100), 0x100, r.getrandbits(16) | 1])
+        out += x.to_bytes(2, 'little') + r.getrandbits(16).to_bytes(2, 'little') + r.choice(NOTE_NAMES) + b'\0'
+    out += bytes(r.choice([0, 2, 4]))
+    return bytes(out)
+
+
+start7 = start6 + BLOCK6
+for n in range(start7, start7 + BLOCK7):
+    restore()
+    session()
+    hit[0] = 0
+    tlog.clear()
+    seed = r.getrandbits(32)
+    fills = [(a, sz, n * 16 + k) for k, (a, sz) in enumerate(BUFS)]
+    writes = [(emu.RAND_SEED, w32(seed))]
+    for a, sz, s_ in fills:
+        e.write(a, fill(s_, sz))
+    ids = world(n, writes)
+    dist = r.choice([0, 0x10, 0x7FF, 0x7FF, 0x800, r.getrandbits(16)])
+    answers.update(person=lambda: PB, known=lambda: 0, dist=lambda: dist)
+    tid = r.getrandbits(32)
+    kind = r.choice([1, 2, 5, 0x10, r.randrange(0x10000)])
+    wid = (kind << 16) | r.getrandbits(16)
+    rec7 = TOPIC + 0x20
+    writes += [(0x1965DC, w32(2)), (0x195D28, w32(TOPIC)), (TOPIC + 4, w16(0)), (TOPIC + 0x12, w32(rec7)),
+               (rec7 + 0x14, w32(tid)), (0x1789FA, b'\1'),
+               (0x195AC4, w32(W)), (0x195AA4, w32(POS)), (W + 0x1F, w32(wid)), (W + 0x37, w32(0)),
+               (0x195C44, w32(DIRBUF))]
+    tgt = KIDS + 0x300
+    writes += [(W + 0x3F, w32(tgt)), (tgt + 0x1F, w32(tid)), (tgt + 0x37, w32(0)), (tgt + 0x3F, w32(0)),
+               (tgt + 0x43, w32(W))]
+    # the place about the world's corner, the town's rows (2829B)
+    wx, wz = r.getrandbits(24), r.getrandbits(24)
+    writes += [(W + 7, w32(wx)), (W + 0xF, w32(wz)),
+               (tgt + 7, w32((wx + r.choice([0, 0x3F, 0x40, -1, r.randrange(-0x40000, 0x40000)])) & 0xFFFFFFFF)),
+               (tgt + 0xF, w32((wz + r.choice([0, 0x40, -0x40, r.randrange(-0x40000, 0x40000)])) & 0xFFFFFFFF))]
+    # the record's name word: an ordinary building name or TEXT.RSC-named
+    word = r.choice([r.randrange(0x40), r.getrandbits(15), r.getrandbits(15) | 0x8000])
+    writes += [(rec7 + 0x12, w16(word)), (rec7 + 0x18, bytes([r.choice([0, 2, 5, 0xE, 0xF, 0x14])]))]
+    hd = r.choice([b'', b'c:\\dagger\\', b'c:\\dagger\\arena2\\'])
+    writes.append((0x1917E4, hd + b'\0'))
+    name = 'at%05d.atf' % kind
+    roll = r.random()
+    if roll < 0.5:
+        NOTE[0] = (name, notes_file(r.getrandbits(32)))
+    elif roll < 0.6:
+        NOTE[0] = ('at%05d.atf' % ((kind + 1) & 0xFFFF), notes_file(r.getrandbits(32)))
+    if NOTE[0]:
+        d.files['DAGGER\\' + NOTE[0][0].upper()] = bytearray(NOTE[0][1])
+    apply([], writes)
+    calls.clear()
+    alt = r.choice([0, 1])
+    args = '%x' % alt
+    res = run(0x166C5, eax=alt)
+    ran(str(res))
+    print(('%s %d %x %s | %s | %s | %s | %s %s | %s | %s | %s' % (
+        'answer', n, seed, 'U' if hit[0] else 'P', ','.join('%x:%x:%d' % f for f in fills),
+        ','.join('%x:%s' % (a, b.hex()) for a, b in writes if b), args,
+        res, ' ; '.join(calls) or '-', digests(), '-', timestubs.time_digest(tlog))) + extra())
 
 # a one-off sweep (QRC_SWEEP=1, not in the vectors): every message of every
 # QRC through 4A748 at widths 0 and 100h, and every TEXT.RSC record
@@ -1049,7 +1173,7 @@ if os.environ.get('QRC_SWEEP'):
         if res not in ('fault', 'hang', 'exit'):
             res = 'ok'
         ran(res)
-        print('%s %d %x %s | %s | %s | %s | %s %s | %s | %s | %s' % (
+        print(('%s %d %x %s | %s | %s | %s | %s %s | %s | %s | %s' % (
             op, n, seed, 'U' if hit[0] else 'P', ','.join('%x:%x:%d' % f for f in fills),
             ','.join('%x:%s' % (a, b.hex()) for a, b in writes if b), args,
-            res, ' ; '.join(calls) or '-', digests(), '-', timestubs.time_digest(tlog)))
+            res, ' ; '.join(calls) or '-', digests(), '-', timestubs.time_digest(tlog))) + extra())

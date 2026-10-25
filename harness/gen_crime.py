@@ -126,12 +126,12 @@ timestubs.install(e, tlog, skip={0x342e3})
 
 
 def keeper(m):
-    """342E3 as time passing's stub (into the time log), but run for real
-    when the aimed block calls it."""
+    """342E3 runs for real (quest.rs building_keeper); a call from time
+    passing is noted in the time log first ("342e3 building"), as before."""
     if m.u32(m.reg('esp')) == emu.RET_MAGIC:
         return emu.PASS
     tlog.append('342e3 %x' % m.reg('eax'))
-    m.set_reg('eax', 0)
+    return emu.PASS
 
 
 e.stub(0x342e3, keeper)

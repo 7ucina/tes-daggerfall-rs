@@ -869,6 +869,11 @@ impl<H: ClickHooks> BlowHooks for Attack<'_, H> {
 }
 
 impl<H: ClickHooks> AttackHooks for Attack<'_, H> {
+    /// 287BD by its address (this caller's generator stubs it)
+    fn mark_place(&mut self, m: &mut Machine, door: u32, rec: u32) -> Option<()> {
+        self.call(m, 0x2_87BD, &[door, rec]);
+        Some(())
+    }
     fn call(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32 {
         match addr {
             0x7_CB4F => self.0.far(m, args[0]),

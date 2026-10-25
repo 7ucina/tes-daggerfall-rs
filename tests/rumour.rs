@@ -22,6 +22,9 @@ const BUF: usize = 0x2_0000;
 struct Rec {
     log: Vec<String>,
     msg: Vec<u8>,
+    /// a 'Q' op: 4A748 runs for real on the quest's QRC (gen_rumour's aim
+    /// block), else the synthetic text
+    real: bool,
 }
 
 impl TextHooks for Rec {
@@ -29,8 +32,10 @@ impl TextHooks for Rec {
         common::log(m, &mut self.log, format!("S:{name:x}"));
         Some(QSTR)
     }
-    fn building_npc(&mut self, _: &mut Machine, _: u32) -> u32 {
-        unreachable!()
+    /// 342E3 for real (gen_rumour leaves it unstubbed; reached only from a
+    /// real quest message's expansion)
+    fn building_npc(&mut self, m: &mut Machine, building: u32) -> u32 {
+        daggerfall::quest::building_keeper(m, building)
     }
     fn error(&mut self, m: &mut Machine, msg: u32) {
         common::log(m, &mut self.log, format!("E:{msg:x}"));
@@ -38,9 +43,13 @@ impl TextHooks for Rec {
 }
 
 impl RumourHooks for Rec {
-    fn quest_message(&mut self, m: &mut Machine, quest: u32, msg: u32) {
+    fn quest_message(&mut self, m: &mut Machine, quest: u32, msg: u32) -> Option<()> {
         common::log(m, &mut self.log, format!("M:{quest:x}:{:x}", msg & 0xFFFF));
+        if self.real {
+            return text::quest_message(m, self, quest, msg, 0);
+        }
         put(m, 0x19_0FE4, &[self.msg.clone(), vec![0]].concat());
+        Some(())
     }
     fn notice(&mut self, m: &mut Machine, text: u32, flag: u32) {
         common::log(m, &mut self.log, format!("N:{text:x}:{flag:x}"));
@@ -103,6 +112,9 @@ fn matches_original() {
         zero(&mut m, DIRBUF, BUF);
         // past the buffer too, as gen_rumour (a runaway copy reads it)
         zero(&mut m, DIRBUF + BUF as u32, 0x1_0000);
+        // the quest symbols' record (zero at boot; gen_rumour's snapshot
+        // restores it): a real quest message's expansion reads it
+        zero(&mut m, QSTR, 0x100);
         m.w32(0x12_DA74, FONT + 0x100);
         for i in -0x21i32..0xDF {
             m.w16((FONT + 0x100 + 6) as i32 as u32 + (4 * i) as u32, ((i * 7).rem_euclid(11) + 1) as u16);
@@ -169,7 +181,7 @@ fn matches_original() {
             m.dos.write(f, &unhex(p[5])).unwrap();
             m.dos.close(f).unwrap();
         }
-        let mut h = Rec { log: Vec::new(), msg: Vec::new() };
+        let mut h = Rec { log: Vec::new(), msg: Vec::new(), real: false };
         let want: Vec<&str> = p[7].split(';').collect();
         let mut got = Vec::new();
         for op in p[6].split(';') {
@@ -185,7 +197,8 @@ fn matches_original() {
                 "n" => rumour::show_news(&mut m, &mut h).map(|_| None),
                 "r" => rumour::random_rumour(&mut m, &mut h, arg(1)).map(Some),
                 "p" => rumour::about_person(&mut m, &mut h, arg(1)).map(Some),
-                "q" => {
+                "q" | "Q" => {
+                    h.real = f[0] == "Q";
                     h.msg = unhex(f[5]);
                     let long = unhex(f[6]);
                     if !long.is_empty() {
@@ -252,6 +265,8 @@ fn matches_original() {
     }
     eprintln!("{kinds:?}, {unported} unported");
     assert!(unported * 20 < cases, "{unported} of {cases} unported");
-    assert_eq!(cases, 2000);
+    // 2000 random cases, then the aim block's 300 'Q'
+    assert_eq!(cases, 2300);
+    assert_eq!(kinds.get("Q"), Some(&300));
     eprintln!("fault lines compared: {faults}");
 }
