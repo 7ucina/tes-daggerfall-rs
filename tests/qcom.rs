@@ -30,7 +30,10 @@ struct Replay {
 }
 
 impl QcomHooks for Replay {
-    fn call(&mut self, _: &mut Machine, addr: u32, args: &[u32]) -> u32 {
+    fn call(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32 {
+        if m.stopped() {
+            return 0; // the original made no calls past its fault
+        }
         let (want, wargs, ret) = self.log.get(self.at).unwrap_or_else(|| panic!("extra call {addr:x} {args:x?}"));
         assert_eq!((addr, args), (*want, wargs.as_slice()), "call {} differs", self.at);
         self.at += 1;
@@ -87,6 +90,7 @@ fn matches_original() {
     let top = m.dpmi_top;
     let arena = m.mem[ARENA..top as usize].to_vec();
     let mut cases = 0;
+    let mut faults = 0;
     for line in common::vectors("qcom.txt").lines() {
         common::leak_case(&mut m);
         let p: Vec<&str> = line.split(" | ").collect();
@@ -123,12 +127,21 @@ fn matches_original() {
                 .collect()
         };
         let mut h = Replay { log, at: 0 };
-        let got = run(&mut m, &mut h, QB);
-        if p[2] == "fault" {
+        // one guard around the call: a nested fault is the original's stop
+        let got = common::run(&mut m, |m| run(m, &mut h, QB));
+        if p[2] == "hang" || (p[2] == "fault" && !m.latched()) {
+            // a hang, or a modelled stop: the result only
             assert_eq!(got, None, "case {}", head[0]);
             assert_eq!(m.exit_code, None, "the port ended the game where the original faulted");
         } else {
-            assert_eq!(got, Some(()), "case {}", head[0]);
+            if p[2] == "fault" {
+                // the calls and memory up to the fault
+                assert_eq!(got, None, "case {}", head[0]);
+                assert_eq!(m.exit_code, None, "the port ended the game where the original faulted");
+                faults += 1;
+            } else {
+                assert_eq!(got, Some(()), "case {}", head[0]);
+            }
             assert_eq!(h.at, h.log.len(), "calls missing, case {}", head[0]);
             let mut ds = vec![format!("{:08x}", common::fnv(&m.mem[IMAGE.0..IMAGE.0 + IMAGE.1]))];
             ds.extend(BUFS.iter().map(|&(a, s)| format!("{:08x}", common::fnv(&m.mem[a as usize..a as usize + s]))));
@@ -140,4 +153,6 @@ fn matches_original() {
         cases += 1;
     }
     assert_eq!(cases, 1500);
+    eprintln!("fault lines compared: {faults}");
+    assert!(faults > 0, "no fault line latched");
 }

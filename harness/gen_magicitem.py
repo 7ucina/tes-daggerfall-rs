@@ -192,7 +192,9 @@ def case(n, r, aim):
     try:
         e.call(addr, eax=ITEM, edx=which, budget=5_000_000)
         result = 'ok'
-    except (emu.Fault, emu.Hang):
+    except emu.Hang:
+        result = 'hang'  # the budget ran out anywhere: the result only
+    except emu.Fault:
         result = 'fault'
     g = b''.join(e.read(a, k) for a, k in GLOBALS)
     line = '%d %s %x %x | %s | %s | %s | %08x %08x %08x %x %x' % (
@@ -201,7 +203,7 @@ def case(n, r, aim):
     if STALE:
         line += ' | stale ' + ','.join('%x' % v for v in STALE)
     print(line)
-    if result == 'fault':
+    if result in ('fault', 'hang'):
         e, snap = session()
 
 

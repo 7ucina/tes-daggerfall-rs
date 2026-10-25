@@ -61,7 +61,7 @@ impl MissileHooks for Fx<'_> {
             }
             _ => {
                 let args: Vec<String> = args.iter().map(|a| format!("{a:x}")).collect();
-                self.calls.push(format!("{addr:x} {}", args.join(" ")));
+                common::log(m, self.calls, format!("{addr:x} {}", args.join(" ")));
             }
         }
         0
@@ -69,52 +69,52 @@ impl MissileHooks for Fx<'_> {
 }
 
 impl SpellHooks for Fx<'_> {
-    fn message(&mut self, _: &mut Machine, text: u32) {
-        self.calls.push(format!("msg {text:x}"));
+    fn message(&mut self, m: &mut Machine, text: u32) {
+        common::log(m, self.calls, format!("msg {text:x}"));
     }
 }
 
 impl ItemHooks for Fx<'_> {
-    fn magic_item(&mut self, _: &mut Machine, item: u32, arg: u32) {
-        self.calls.push(format!("mitem {item:x} {arg:x}"));
+    fn magic_item(&mut self, m: &mut Machine, item: u32, arg: u32) {
+        common::log(m, self.calls, format!("mitem {item:x} {arg:x}"));
     }
-    fn artifact(&mut self, _: &mut Machine, item: u32, arg: u32) {
-        self.calls.push(format!("art {item:x} {arg:x}"));
+    fn artifact(&mut self, m: &mut Machine, item: u32, arg: u32) {
+        common::log(m, self.calls, format!("art {item:x} {arg:x}"));
     }
-    fn book(&mut self, _: &mut Machine, item: u32, kind: u32) {
-        self.calls.push(format!("book {item:x} {kind:x}"));
+    fn book(&mut self, m: &mut Machine, item: u32, kind: u32) {
+        common::log(m, self.calls, format!("book {item:x} {kind:x}"));
     }
 }
 
 impl EffectHooks for Fx<'_> {
-    fn notice(&mut self, _: &mut Machine, text: u32, flag: u32) {
-        self.calls.push(format!("notice {text:x} {flag:x}"));
+    fn notice(&mut self, m: &mut Machine, text: u32, flag: u32) {
+        common::log(m, self.calls, format!("notice {text:x} {flag:x}"));
     }
-    fn paper_doll(&mut self, _: &mut Machine) {
-        self.calls.push("doll".into());
+    fn paper_doll(&mut self, m: &mut Machine) {
+        common::log(m, self.calls, "doll".into());
     }
-    fn hands(&mut self, _: &mut Machine) {
-        self.calls.push("hands".into());
+    fn hands(&mut self, m: &mut Machine) {
+        common::log(m, self.calls, "hands".into());
     }
-    fn pick_list(&mut self, _: &mut Machine, list: u32) {
-        self.calls.push(format!("pick {list:x}"));
+    fn pick_list(&mut self, m: &mut Machine, list: u32) {
+        common::log(m, self.calls, format!("pick {list:x}"));
     }
-    fn release_channel(&mut self, _: &mut Machine) {
-        self.calls.push("chan".into());
+    fn release_channel(&mut self, m: &mut Machine) {
+        common::log(m, self.calls, "chan".into());
     }
-    fn ask(&mut self, _: &mut Machine, args: [u32; 7]) {
+    fn ask(&mut self, m: &mut Machine, args: [u32; 7]) {
         let args: Vec<String> = args.iter().map(|a| format!("{a:x}")).collect();
-        self.calls.push(format!("ask {}", args.join(" ")));
+        common::log(m, self.calls, format!("ask {}", args.join(" ")));
     }
-    fn stray_text(&mut self, _: &mut Machine) {
-        self.calls.push("stray".into());
+    fn stray_text(&mut self, m: &mut Machine) {
+        common::log(m, self.calls, "stray".into());
     }
     fn equip_call(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32 {
         // the item window's drawing and input read (type 28h opens it)
         match addr {
-            0x9_2349 => self.calls.push("win".into()),
+            0x9_2349 => common::log(m, self.calls, "win".into()),
             0x12_B136 => {
-                self.calls.push("input".into());
+                common::log(m, self.calls, "input".into());
                 m.w8(0x12_AC00, 0);
             }
             _ => unreachable!("equip_call {addr:x} {args:x?}"),
@@ -146,8 +146,8 @@ struct TickRec {
 damage_hooks!(TickRec);
 
 impl TickHooks for TickRec {
-    fn fatigue(&mut self, _: &mut Machine, amount: u32) {
-        self.calls.push(format!("F {amount:x}"));
+    fn fatigue(&mut self, m: &mut Machine, amount: u32) {
+        common::log(m, &mut self.calls, format!("F {amount:x}"));
     }
 }
 
@@ -155,10 +155,12 @@ impl TickHooks for TickRec {
 /// apart as gen_diseaseday's timestubs log them, but the message line
 /// and the paper doll, which are the curse's own (M, R).
 impl daggerfall::time::TimeHooks for Rec {
-    fn call(&mut self, _: &mut Machine, addr: u32, args: &[u32]) -> u32 {
+    fn call(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32 {
         match addr {
-            0x7_CBA1 => self.0.push(format!("M {:x}", args[0])),
-            0x5_8E15 => self.0.push("R".into()),
+            0x7_CBA1 => common::log(m, &mut self.0, format!("M {:x}", args[0])),
+            0x5_8E15 => common::log(m, &mut self.0, "R".into()),
+            // no time passing logged past a fault (every stub answers 0)
+            _ if m.stopped() => return 0,
             _ => return common::time_call(&mut self.3, addr, args),
         }
         0
@@ -170,32 +172,32 @@ impl daggerfall::time::TimeHooks for Rec {
 }
 
 impl CurseHooks for Rec {
-    fn redraw(&mut self, _: &mut Machine) {
-        self.0.push("R".into());
+    fn redraw(&mut self, m: &mut Machine) {
+        common::log(m, &mut self.0, "R".into());
     }
-    fn message(&mut self, _: &mut Machine, id: u32, flag: u32) {
+    fn message(&mut self, m: &mut Machine, id: u32, flag: u32) {
         let tag = if self.5.is_some() { "msgid" } else { "G" };
-        self.0.push(format!("{tag} {id:x} {flag:x}"));
+        common::log(m, &mut self.0, format!("{tag} {id:x} {flag:x}"));
     }
     fn load_location(&mut self, m: &mut Machine, index: u32) -> u32 {
-        self.0.push(format!("L {index:x}"));
+        common::log(m, &mut self.0, format!("L {index:x}"));
         m.w16(LOC + 0x1B, self.1 as u16);
         self.1
     }
-    fn place(&mut self, _: &mut Machine, region: u32, kind: u32, word: u32, zero: u32) {
-        self.0.push(format!("P {region:x} {kind:x} {word:x} {zero:x}"));
+    fn place(&mut self, m: &mut Machine, region: u32, kind: u32, word: u32, zero: u32) {
+        common::log(m, &mut self.0, format!("P {region:x} {kind:x} {word:x} {zero:x}"));
     }
-    fn place_flag(&mut self, _: &mut Machine, obj: u32, n: u32, zero: u32) -> u32 {
-        self.0.push(format!("Q {obj:x} {n:x} {zero:x} {:x}", self.2));
+    fn place_flag(&mut self, m: &mut Machine, obj: u32, n: u32, zero: u32) -> u32 {
+        common::log(m, &mut self.0, format!("Q {obj:x} {n:x} {zero:x} {:x}", self.2));
         self.2
     }
-    fn clear_place_flag(&mut self, _: &mut Machine, obj: u32, n: u32) {
-        self.0.push(format!("C {obj:x} {n:x}"));
+    fn clear_place_flag(&mut self, m: &mut Machine, obj: u32, n: u32) {
+        common::log(m, &mut self.0, format!("C {obj:x} {n:x}"));
     }
-    fn free_location(&mut self, _: &mut Machine) {
-        self.0.push("X".into());
+    fn free_location(&mut self, m: &mut Machine) {
+        common::log(m, &mut self.0, "X".into());
     }
-    fn equip_call(&mut self, _: &mut Machine, addr: u32, args: &[u32]) -> u32 {
+    fn equip_call(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32 {
         let held = self.5.is_some();
         let tag = match addr {
             0x3_EDF4 if held => "qmsg",
@@ -209,7 +211,7 @@ impl CurseHooks for Rec {
             _ => "qY",
         };
         let args: Vec<String> = args.iter().map(|a| format!("{a:x}")).collect();
-        self.0.push(format!("{tag} {}", args.join(" ")));
+        common::log(m, &mut self.0, format!("{tag} {}", args.join(" ")));
         0
     }
     /// The held lines start the spell for real; the others record it.
@@ -234,8 +236,8 @@ impl CurseHooks for Rec {
 struct Wear(Vec<String>);
 
 impl daggerfall::inventory::InvHooks for Wear {
-    fn break_item(&mut self, _: &mut Machine, item: u32) -> Option<()> {
-        self.0.push(format!("B {item:x}"));
+    fn break_item(&mut self, m: &mut Machine, item: u32) -> Option<()> {
+        common::log(m, &mut self.0, format!("B {item:x}"));
         Some(())
     }
     fn message(&mut self, _: &mut Machine, _: u32, _: u32) {
@@ -450,6 +452,8 @@ fn size(c: &str) -> u32 {
 
 /// One curse case; false where the original faulted (a fresh session
 /// follows).
+static FAULTS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
 fn curse(m: &mut Machine, p: &[&str]) -> bool {
     let h: Vec<&str> = p[0].split(' ').collect();
     let n: u64 = h[1].parse().unwrap();
@@ -617,6 +621,9 @@ fn curse(m: &mut Machine, p: &[&str]) -> bool {
     if std::env::var_os("DD_DEBUG").is_some() {
         eprintln!("{}", p[0]);
     }
+    // one guard around the case: a fault inside any of its calls is the
+    // original's stop (Machine::stopped: later writes undone, no calls)
+    let ok = common::run(m, |m| {
     let mut ok = Some(());
     if op == "were" || op == "werecure" {
         ok = ok.and_then(|_| become_werebeast(m, arg));
@@ -649,11 +656,41 @@ fn curse(m: &mut Machine, p: &[&str]) -> bool {
     if op == "curedo" {
         ok = cure_diseases(m, &mut r, po, OTHER);
     }
-    if p[5] == "fault" || p[5] == "garbage" {
+    ok
+    });
+    if p[5] == "hang" || p[5] == "garbage" || (p[5] == "fault" && !m.latched()) {
         // garbage: a held spell's type outside the cost formulas or past
         // the appliers' table - the original runs on through unrelated
-        // code, the port gives None (as tests/effect)
+        // code, the port gives None (as tests/effect); a hang or a
+        // modelled stop: the result only
         assert_eq!((ok, m.exit_code), (None, None), "{}", p.join(" | "));
+        return false;
+    }
+    if p[5] == "fault" {
+        // the calls and state at the original's faulting instruction (no
+        // tree shape, no 8DA91 after it)
+        assert_eq!((ok, m.exit_code), (None, None), "{}", p.join(" | "));
+        assert_eq!(calls(&r), p[6], "calls: {}", p.join(" | "));
+        let mut seen = m.mem[blk as usize..blk as usize + 0x300].to_vec();
+        seen.extend_from_slice(&m.mem[0x1A_A460..0x1A_A460 + 0xD8]);
+        for &o in &worn {
+            seen.extend_from_slice(&m.mem[o as usize..o as usize + 0xB2]);
+        }
+        let top = m.dpmi_top;
+        let got = format!(
+            "{:08x} {} {} {:08x} {top:x} {:x} {} {:x} {:x}",
+            fnv(&seen),
+            digest(m, CLS, 0x60),
+            digest(m, MC.0 as u32, MC.1),
+            fnv(&m.mem[0x100_0000..top as usize]),
+            m.r8(0x19_40D8),
+            digest(m, OTHER, 0x60),
+            m.r8(0x19_6294),
+            m.r32(SEED)
+        );
+        assert_eq!(got, p[7], "state at the fault: {}", p.join(" | "));
+        assert_eq!(common::time_digest(&r.3), p[8], "time passing: {}", p.join(" | "));
+        FAULTS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         return false;
     }
     if p[5] == "exit" {
@@ -735,6 +772,9 @@ fn matches_original() {
         cases += 1;
     }
     assert_eq!(cases, 8100);
+    let f = FAULTS.load(std::sync::atomic::Ordering::Relaxed);
+    eprintln!("fault lines compared: {f}");
+    assert!(f > 0, "no fault line latched");
 }
 
 /// gen_diseasespell's lines (gen_diseaseday's block 3): the equipment off

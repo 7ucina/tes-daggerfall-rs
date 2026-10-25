@@ -57,13 +57,19 @@ struct Rec {
 }
 
 impl Rec {
-    fn log(&mut self, s: String) {
+    fn log(&mut self, m: &Machine, s: String) {
+        if m.stopped() {
+            return; // no calls past the fault (Machine::stopped)
+        }
         self.calls.push(s);
     }
 }
 
 impl TimeHooks for Rec {
-    fn call(&mut self, _: &mut Machine, addr: u32, args: &[u32]) -> u32 {
+    fn call(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32 {
+        if m.stopped() {
+            return 0; // no time passing logged past a fault (every stub answers 0)
+        }
         common::time_call(&mut self.tlog, addr, args)
     }
     // gen_crime runs without the game's files: the rumours are stubs
@@ -97,14 +103,14 @@ impl ScreenHooks for Rec {
         if let Some(v) = ret {
             line += &format!(" ={v:x}");
         }
-        self.log(line);
+        self.log(m, line);
         ret.unwrap_or(0)
     }
 }
 
 impl YieldHooks for Rec {
-    fn die(&mut self, _: &mut Machine, obj: u32) -> Option<()> {
-        self.log(format!("die {obj:x}"));
+    fn die(&mut self, m: &mut Machine, obj: u32) -> Option<()> {
+        self.log(m, format!("die {obj:x}"));
         Some(())
     }
     fn open_case(&mut self, m: &mut Machine, crime: u32) -> Option<()> {
@@ -113,35 +119,35 @@ impl YieldHooks for Rec {
 }
 
 impl CrimeHooks for Rec {
-    fn leave_building(&mut self, _: &mut Machine, a: u32, b: u32, c: u32, d: u32) {
-        self.log(format!("leave {a:x} {b:x} {c:x} {d:x}"));
+    fn leave_building(&mut self, m: &mut Machine, a: u32, b: u32, c: u32, d: u32) {
+        self.log(m, format!("leave {a:x} {b:x} {c:x} {d:x}"));
     }
-    fn load_image(&mut self, _: &mut Machine, name: u32, b: u32) -> u32 {
+    fn load_image(&mut self, m: &mut Machine, name: u32, b: u32) -> u32 {
         let v = self.img.pop_front().unwrap();
-        self.log(format!("img {name:x} {b:x} {v:x}"));
+        self.log(m, format!("img {name:x} {b:x} {v:x}"));
         v
     }
-    fn show(&mut self, _: &mut Machine, a: u32) {
-        self.log(format!("show {a:x}"));
+    fn show(&mut self, m: &mut Machine, a: u32) {
+        self.log(m, format!("show {a:x}"));
     }
-    fn message(&mut self, _: &mut Machine, id: u32, a: u32) {
-        self.log(format!("msg {id:x} {a:x}"));
+    fn message(&mut self, m: &mut Machine, id: u32, a: u32) {
+        self.log(m, format!("msg {id:x} {a:x}"));
     }
-    fn after_walk(&mut self, _: &mut Machine) {
-        self.log("after".into());
+    fn after_walk(&mut self, m: &mut Machine) {
+        self.log(m, "after".into());
     }
-    fn ask(&mut self, _: &mut Machine, a: [u32; 7]) {
+    fn ask(&mut self, m: &mut Machine, a: [u32; 7]) {
         let t: Vec<String> = a.iter().map(|v| format!("{v:x}")).collect();
-        self.log(format!("ask {}", t.join(" ")));
+        self.log(m, format!("ask {}", t.join(" ")));
     }
-    fn faction_event(&mut self, _: &mut Machine, f: u32, d: u32) {
-        self.log(format!("event {f:x} {d:x}"));
+    fn faction_event(&mut self, m: &mut Machine, f: u32, d: u32) {
+        self.log(m, format!("event {f:x} {d:x}"));
     }
-    fn release(&mut self, _: &mut Machine, p: u32, f: u32, l: u32) {
-        self.log(format!("free {p:x} {f:x} {l:x}"));
+    fn release(&mut self, m: &mut Machine, p: u32, f: u32, l: u32) {
+        self.log(m, format!("free {p:x} {f:x} {l:x}"));
     }
-    fn delete_object(&mut self, _: &mut Machine, o: u32) {
-        self.log(format!("del {o:x}"));
+    fn delete_object(&mut self, m: &mut Machine, o: u32) {
+        self.log(m, format!("del {o:x}"));
     }
 }
 
@@ -154,6 +160,7 @@ fn matches_original() {
     let Some(mut m) = common::machine() else { return };
     let dgroup = m.mem[0x17_0000..0x1B_6000].to_vec();
     let mut cases = 0;
+    let mut faults = 0;
     for line in common::vectors("crime.txt").lines() {
         common::leak_case(&mut m);
         let p: Vec<&str> = line.split(" | ").collect();
@@ -232,13 +239,27 @@ fn matches_original() {
         };
         // where the original faults (time passing over the random world)
         // nothing else is compared
+        let calls = if h.calls.is_empty() { "-".to_string() } else { h.calls.join(" ; ") };
         let Some(res) = res else {
-            assert_eq!(p[3], "fault", "{kind} case {n}");
             assert_eq!(m.exit_code, None, "the port ended the game where the original faulted");
+            if p[3] == "hang" || !m.latched() {
+                // a hang, or a modelled stop: the result only
+                assert!(p[3] == "hang" || p[3].starts_with("fault "), "{kind} case {n}");
+                cases += 1;
+                continue;
+            }
+            // the calls, time passing and state up to the fault
+            assert_eq!(format!("fault {calls} {}", common::time_digest(&h.tlog)), p[3], "{kind} case {n}");
+            faults += 1;
+            let mut ds = vec![digest(&m, P, PSIZE), digest(&m, region_rec, 0x50), digest(&m, SCR, 64000)];
+            ds.extend(GLOBALS.iter().chain(MORE.iter()).map(|&(a, k)| digest(&m, a, k)));
+            ds.push(digest(&m, PRIS, PRIS_SIZE));
+            ds.push(format!("{:x}", m.r32(SEED)));
+            assert_eq!(ds.join(" "), p[4], "state at the fault, {kind} case {n}");
             cases += 1;
             continue;
         };
-        let calls = if h.calls.is_empty() { "-".to_string() } else { h.calls.join(" ; ") };
+        assert!(!p[3].starts_with("fault") && p[3] != "hang", "{kind} case {n}: the original faulted");
         assert_eq!(format!("{res:x} {calls} {}", common::time_digest(&h.tlog)), p[3], "{kind} case {n}");
         let mut ds = vec![digest(&m, P, PSIZE), digest(&m, region_rec, 0x50), digest(&m, SCR, 64000)];
         ds.extend(GLOBALS.iter().chain(MORE.iter()).map(|&(a, k)| digest(&m, a, k)));
@@ -248,4 +269,6 @@ fn matches_original() {
         cases += 1;
     }
     assert_eq!(cases, 5600);
+    eprintln!("fault lines compared: {faults}");
+    assert!(faults > 0, "no fault line latched");
 }

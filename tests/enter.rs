@@ -48,10 +48,10 @@ impl Rec {
 }
 
 impl ArchiveHooks for Rec {
-    fn error(&mut self, _: &mut Machine, msg: u32) {
+    fn error(&mut self, m: &mut Machine, msg: u32) {
         // the fatal box, stubbed "X" in the generator (with its message
         // in aim 3, where the builders' boxes differ only in it)
-        self.calls.push(if self.real { format!("X {msg:x}") } else { "X".to_string() });
+        common::log(m, &mut self.calls, if self.real { format!("X {msg:x}") } else { "X".to_string() });
     }
 }
 
@@ -60,13 +60,13 @@ impl RegionHooks for Rec {
         // 86314 runs ported
         leave_region(m, self);
     }
-    fn load_region(&mut self, _: &mut Machine, region: u32) {
-        self.calls.push(format!("R {region:x}"));
+    fn load_region(&mut self, m: &mut Machine, region: u32) {
+        common::log(m, &mut self.calls, format!("R {region:x}"));
     }
 }
 
 impl EnterHooks for Rec {
-    fn call(&mut self, _: &mut Machine, addr: u32, args: &[u32]) -> u32 {
+    fn call(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32 {
         let (tag, ret) = match addr {
             0xC_2FF5 => ("CAM", None),
             0x6_9D36 => ("SND", None),
@@ -126,7 +126,7 @@ impl EnterHooks for Rec {
         if let Some(v) = ret {
             s += &format!(" {v:x}");
         }
-        self.calls.push(s);
+        common::log(m, &mut self.calls, s);
         ret.unwrap_or(0)
     }
     // gen_enter stubs the block builders (by address), except in aim 3,
@@ -154,7 +154,7 @@ impl daggerfall::building::BuildingHooks for Rec {
     fn call(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32 {
         match addr {
             0x5_0069 => {
-                self.calls.push("X".to_string());
+                common::log(m, &mut self.calls, "X".to_string());
                 0
             }
             0x8_6314 => {
@@ -162,7 +162,7 @@ impl daggerfall::building::BuildingHooks for Rec {
                 0
             }
             0x1_DF7F => {
-                self.calls.push(format!("R {:x}", args[0]));
+                common::log(m, &mut self.calls, format!("R {:x}", args[0]));
                 0
             }
             _ => EnterHooks::call(self, m, addr, args),
@@ -195,6 +195,7 @@ fn replay(file: &str, min: usize) {
     // aim 3's blocks built for real ('realregion R' lines)
     let mut real_blocks = false;
     let mut n = 0;
+    let mut faults = 0;
     let mut ops = std::collections::HashMap::new();
     for line in common::vectors(file).lines() {
         let p: Vec<&str> = line.split(" | ").collect();
@@ -263,10 +264,16 @@ fn replay(file: &str, min: usize) {
             h.calls.push(if real_blocks { format!("X {msg:x}") } else { "X".to_string() });
         }
         let calls = if h.calls.is_empty() { "-".to_string() } else { h.calls.join(" ; ") };
-        if p[4] == "fault" {
+        if p[4] == "garbage" || (p[4] == "fault" && !pw.m.latched()) {
+            // the original ran unrelated code (a smashed return), or a
+            // modelled stop: the result only
             assert_eq!((got, exited), (None, false), "{line:.300}");
             n += 1;
             continue;
+        }
+        if p[4] == "fault" {
+            // the calls and state up to the fault are compared below
+            faults += 1;
         }
         assert_eq!(calls, p[3], "calls: {line:.300}");
         let res = match got {
@@ -299,5 +306,6 @@ fn replay(file: &str, min: usize) {
         n += 1;
     }
     assert!(n > min, "{file}: {n}");
+    eprintln!("{file}: fault lines compared: {faults}");
     eprintln!("{file}: {ops:?}");
 }

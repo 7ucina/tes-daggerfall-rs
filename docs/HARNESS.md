@@ -173,6 +173,23 @@ How a routine gets ported and checked. Read this before starting a round.
   original faults - those lines compare the result only. The fatal box
   doesn't end the game once stopped. Not converted yet (fault lines
   result-only): see ROUNDS.md audit 6 §17.
+  - Helpers: `common::run(m, f)` puts one guard around a test's call, so
+    a fault inside a nested guard the port's caller steps past still
+    stops the machine and gives None (the original never returns from a
+    fault); `common::log(m, calls, s)` drops a call line once stopped
+    (the damage-hooks macro and MissileAnswers log through it).
+  - A latched fault must be where the original's access faults: a bound
+    the port checks before touching memory (a span compared with MEM_TOP)
+    stops in the same place but doesn't latch - and if the original
+    writes before its fault, the check stops too early. Let the access
+    itself latch (rumour's header reads, effect's spellbook searches), or
+    model the routine's order of accesses up to the top: memset past the
+    address space follows AB6C0's fill (probe, alignment, 20h blocks with
+    the look-ahead read at B722E where it faults), memcpy copies dwords
+    up to its first access there (rep movsd).
+  - Generators label a spent budget `hang` and an invalid instruction
+    (the original returning into smashed memory) `garbage`, never
+    `fault`: neither stops where the port does.
 - Every line's outcome is compared, whatever the op returns: ok
   (the port gave Some), fault (None, `exit_code` still None), exit (None,
   `exit_code` Some(10)) or hang. A unit op, or one whose result isn't

@@ -10,6 +10,7 @@ const ACTIVE: u32 = 0x1A_3978;
 fn matches_original() {
     let Some(mut pw) = PoolWorld::new() else { return };
     let mut cases = 0;
+    let mut faults = 0;
     for line in common::vectors("linkmove.txt").lines() {
         let p: Vec<&str> = line.split(" | ").collect();
         let head: Vec<&str> = p[0].split(' ').collect();
@@ -51,10 +52,14 @@ fn matches_original() {
                 }
             }
         }
-        if res != "fault" && res != "hang" {
+        // a fault line's state too, up to the fault (a hang, or a modelled
+        // stop, the result only)
+        if res != "hang" && (res != "fault" || pw.m.latched()) {
             assert_eq!(pw.digests(), p[5], "{n} {op}: digests");
+            faults += usize::from(res == "fault");
         }
         cases += 1;
     }
     assert!(cases >= 1000, "{cases} cases");
+    eprintln!("fault lines compared: {faults}");
 }

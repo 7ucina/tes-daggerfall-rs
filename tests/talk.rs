@@ -52,7 +52,11 @@ struct Replay {
 }
 
 impl Replay {
-    fn call(&mut self, tag: &str, args: &[u32], returns: bool) -> u32 {
+    fn call(&mut self, m: &Machine, tag: &str, args: &[u32], returns: bool) -> u32 {
+        if m.stopped() {
+            // the original made no calls after its faulting instruction
+            return 0;
+        }
         let i = self.at;
         assert!(i < self.want.len(), "extra call {tag} {args:x?} in {}", self.case);
         assert_eq!(self.tags[i], tag, "call {i} in {}", self.case);
@@ -64,14 +68,14 @@ impl Replay {
 }
 
 impl TextHooks for Replay {
-    fn quest_symbol(&mut self, _: &mut Machine, name: u32, kind: u32, other: u32) -> Option<u32> {
-        Some(self.call("Q", &[name, kind, other], true))
+    fn quest_symbol(&mut self, m: &mut Machine, name: u32, kind: u32, other: u32) -> Option<u32> {
+        Some(self.call(m, "Q", &[name, kind, other], true))
     }
-    fn building_npc(&mut self, _: &mut Machine, building: u32) -> u32 {
-        self.call("B", &[building], true)
+    fn building_npc(&mut self, m: &mut Machine, building: u32) -> u32 {
+        self.call(m, "B", &[building], true)
     }
-    fn error(&mut self, _: &mut Machine, msg: u32) {
-        self.call("E", &[msg], false);
+    fn error(&mut self, m: &mut Machine, msg: u32) {
+        self.call(m, "E", &[msg], false);
     }
     fn hint(&mut self, m: &mut Machine, alt: u32) -> Option<u32> {
         daggerfall::talk::hint(m, self, alt)
@@ -85,15 +89,17 @@ impl TimeHooks for Replay {
     fn call(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32 {
         match addr {
             0x7_CBA1 => {
-                Replay::call(self, "N", &args[..1], false);
+                Replay::call(self, m, "N", &args[..1], false);
                 0
             }
             0x3_42E3 => self.building_npc(m, args[0]),
             0x2_CE9E => self.quest_symbol(m, args[0], args[1], args[2]).unwrap_or(0),
             0x5_0069 => {
-                Replay::call(self, "E", &args[..1], false);
+                Replay::call(self, m, "E", &args[..1], false);
                 0
             }
+            // no time passing logged past a fault (every stub answers 0)
+            _ if m.stopped() => 0,
             _ => common::time_call(&mut self.tlog, addr, args),
         }
     }
@@ -104,54 +110,54 @@ impl TimeHooks for Replay {
 }
 
 impl TalkHooks for Replay {
-    fn draw_text(&mut self, _: &mut Machine, text: u32, x: u32, y: u32, colour: Option<u32>, width: u32) {
-        self.call("T", &[text, x, y, colour.unwrap_or(0), width], false);
+    fn draw_text(&mut self, m: &mut Machine, text: u32, x: u32, y: u32, colour: Option<u32>, width: u32) {
+        self.call(m, "T", &[text, x, y, colour.unwrap_or(0), width], false);
     }
-    fn message(&mut self, _: &mut Machine, id: u32) {
-        self.call("M", &[id], false);
+    fn message(&mut self, m: &mut Machine, id: u32) {
+        self.call(m, "M", &[id], false);
     }
-    fn notice(&mut self, _: &mut Machine, text: u32) {
-        self.call("N", &[text], false);
+    fn notice(&mut self, m: &mut Machine, text: u32) {
+        self.call(m, "N", &[text], false);
     }
-    fn person_block(&mut self, _: &mut Machine, obj: u32) -> u32 {
-        self.call("P", &[obj], true)
+    fn person_block(&mut self, m: &mut Machine, obj: u32) -> u32 {
+        self.call(m, "P", &[obj], true)
     }
-    fn place_known(&mut self, _: &mut Machine, place: u32) -> u32 {
-        self.call("K", &[place], true)
+    fn place_known(&mut self, m: &mut Machine, place: u32) -> u32 {
+        self.call(m, "K", &[place], true)
     }
-    fn reveal(&mut self, _: &mut Machine, obj: u32, record: u32) {
-        self.call("R", &[obj, record], false);
+    fn reveal(&mut self, m: &mut Machine, obj: u32, record: u32) {
+        self.call(m, "R", &[obj, record], false);
     }
-    fn distance(&mut self, _: &mut Machine, x1: u32, z1: u32, x2: u32, z2: u32) -> u32 {
-        self.call("D", &[x1, z1, x2, z2], true)
+    fn distance(&mut self, m: &mut Machine, x1: u32, z1: u32, x2: u32, z2: u32) -> u32 {
+        self.call(m, "D", &[x1, z1, x2, z2], true)
     }
-    fn crime_seen(&mut self, _: &mut Machine) -> u32 {
-        self.call("G", &[], true)
+    fn crime_seen(&mut self, m: &mut Machine) -> u32 {
+        self.call(m, "G", &[], true)
     }
-    fn send_guards(&mut self, _: &mut Machine, reason: u32) {
-        self.call("S", &[reason], false);
+    fn send_guards(&mut self, m: &mut Machine, reason: u32) {
+        self.call(m, "S", &[reason], false);
     }
-    fn mode(&mut self, _: &mut Machine, n: u32) {
-        self.call("X", &[n], false);
+    fn mode(&mut self, m: &mut Machine, n: u32) {
+        self.call(m, "X", &[n], false);
     }
-    fn load_image(&mut self, _: &mut Machine, name: u32) -> u32 {
-        self.call("I", &[name, 0], true)
+    fn load_image(&mut self, m: &mut Machine, name: u32) -> u32 {
+        self.call(m, "I", &[name, 0], true)
     }
-    fn person_face(&mut self, _: &mut Machine, obj: u32, face: u32) -> Option<()> {
-        self.call("A", &[obj, face], false);
+    fn person_face(&mut self, m: &mut Machine, obj: u32, face: u32) -> Option<()> {
+        self.call(m, "A", &[obj, face], false);
         Some(())
     }
-    fn list_item(&mut self, _: &mut Machine, text: u32, x: u32, y: u32, colour: Option<u32>, width: u32) {
+    fn list_item(&mut self, m: &mut Machine, text: u32, x: u32, y: u32, colour: Option<u32>, width: u32) {
         match colour {
-            Some(c) => self.call("L", &[text, x, y, c, width], false),
-            None => self.call("L4", &[text, x, y, width], false),
+            Some(c) => self.call(m, "L", &[text, x, y, c, width], false),
+            None => self.call(m, "L4", &[text, x, y, width], false),
         };
     }
-    fn drain(&mut self, _: &mut Machine) {
-        self.call("Z", &[], false);
+    fn drain(&mut self, m: &mut Machine) {
+        self.call(m, "Z", &[], false);
     }
-    fn pressed(&mut self, _: &mut Machine, code: u32) -> u32 {
-        self.call("J", &[code], true)
+    fn pressed(&mut self, m: &mut Machine, code: u32) -> u32 {
+        self.call(m, "J", &[code], true)
     }
 }
 
@@ -200,6 +206,7 @@ fn matches_original() {
     let mut m = daggerfall::boot::boot(&img, &["Z.CFG"], &["PATH=C:\\"]).unwrap().m;
     let root = img.path.as_deref().and_then(root_for);
     let (mut cases, mut unported) = (0, 0);
+    let mut faults = 0;
     let mut seen = std::collections::BTreeMap::new();
     let mut high = 0usize;
     let mut wild = false;
@@ -247,7 +254,7 @@ fn matches_original() {
             put(&mut m, hex(a), &unhex(b));
         }
         let (res, log) = p[4].split_once(' ').unwrap();
-        wild = res.contains("fault") || res.contains("exit");
+        wild = res.contains("fault") || res.contains("hang") || res.contains("exit");
         let mut h = Replay { want: vec![], tags: vec![], at: 0, case: format!("{} {}", head[0], head[1]), tlog: vec![] };
         if log != "-" {
             for c in log.split(" ; ") {
@@ -398,14 +405,26 @@ fn matches_original() {
             }
         };
         *seen.entry(format!("{} {}", head[0], if res == "fault" || res == "exit" { res } else { "ok" })).or_insert(0) += 1;
+        if res.contains("hang") {
+            // the original ran out the generator's budget anywhere: the
+            // result only (the port stops at its own fault)
+            assert_eq!(got, res.replace("hang", "fault"), "{}", h.case);
+            cases += 1;
+            continue;
+        }
         if head[3] == "U" && (got.ends_with("fault") || got.ends_with("exit")) && got != res {
             unported += 1;
             continue;
         }
-        if res == "fault" {
+        if res == "fault" && !m.latched() {
+            // a modelled stop: the result only
             assert_eq!(got, "fault", "{}", h.case);
             cases += 1;
             continue;
+        }
+        if res == "fault" {
+            // the calls and state up to the fault are compared below
+            faults += 1;
         }
         assert_eq!(got, res, "result: {}", h.case);
         assert_eq!(h.at, h.want.len(), "calls missing in {}", h.case);
@@ -423,6 +442,8 @@ fn matches_original() {
         cases += 1;
     }
     eprintln!("{seen:?}");
+    eprintln!("fault lines compared: {faults}");
+    assert!(faults > 0, "no fault line latched");
     assert!(cases > 0);
     assert!(unported * 10 < cases, "{unported} of {cases} unported");
 }

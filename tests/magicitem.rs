@@ -28,9 +28,9 @@ struct Rec {
 }
 
 impl daggerfall::item::ItemHooks for Rec {
-    fn spell_cost(&mut self, _: &mut Machine, spell: u32, caster: u32) -> u32 {
+    fn spell_cost(&mut self, m: &mut Machine, spell: u32, caster: u32) -> u32 {
         let v = if self.answers.is_empty() { 0 } else { self.answers.remove(0) };
-        self.calls.push(format!("S {spell:x} {caster:x} {v:x}"));
+        common::log(m, &mut self.calls, format!("S {spell:x} {caster:x} {v:x}"));
         v
     }
     fn group_stale(&mut self, _: &mut Machine) -> Option<u32> {
@@ -62,6 +62,7 @@ fn matches_original() {
     let Some(img) = common::image() else { return };
     let (mut m, mut snap) = session(&img);
     let mut cases = 0;
+    let mut faults = 0;
     for line in common::vectors("magicitem.txt").lines() {
         common::fresh_case(&mut m);
         let p: Vec<&str> = line.split(" | ").collect();
@@ -111,14 +112,23 @@ fn matches_original() {
             })
             .flatten();
         assert!(h.0.stale.is_empty(), "the port took fewer stale group words than the original: {line:.200}");
-        if p[2] == "fault" {
+        let latched = m.latched();
+        if p[2] == "hang" || (p[2] == "fault" && !latched) {
+            // a hang, or a modelled stop: the result only
             assert_eq!(res, None, "{line:.200}");
             assert_eq!(m.exit_code, None, "the port ended the game where the original faulted");
             let s = session(&img);
             m = s.0;
             snap = s.1;
         } else {
-            assert_eq!(res, Some(()), "{line:.200}");
+            if p[2] == "fault" {
+                // the calls and state up to the fault
+                assert_eq!(res, None, "{line:.200}");
+                assert_eq!(m.exit_code, None, "the port ended the game where the original faulted");
+                faults += 1;
+            } else {
+                assert_eq!(res, Some(()), "{line:.200}");
+            }
             let calls = if h.0.calls.is_empty() { "-".to_string() } else { h.0.calls.join(" ; ") };
             assert_eq!(calls, p[3], "calls: {line:.200}");
             let g: Vec<u8> = GLOBALS.iter().flat_map(|&(at, k)| m.mem[at..at + k].to_vec()).collect();
@@ -131,8 +141,16 @@ fn matches_original() {
                 m.r32(0x1A_D404)
             );
             assert_eq!(got, p[4], "{line:.200}");
+            if p[2] == "fault" {
+                // a fresh session after a fault, as the generator's
+                let s = session(&img);
+                m = s.0;
+                snap = s.1;
+            }
         }
         cases += 1;
     }
     assert_eq!(cases, 3500);
+    eprintln!("fault lines compared: {faults}");
+    assert!(faults > 0, "no fault line latched");
 }

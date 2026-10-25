@@ -22,6 +22,25 @@ pub fn machine() -> Option<Machine> {
     image().map(|i| Machine::new(&i))
 }
 
+/// Run a port routine as the original runs it: one guard around the whole
+/// call, so a fault inside any nested guard keeps the machine stopped to
+/// the end (later writes rolled back, later calls skipped - see `log`) and
+/// the result is None when a fault latched, even where the port's caller
+/// carried on past a nested guard's None. The original never returns
+/// from a fault.
+pub fn run<T>(m: &mut Machine, f: impl FnOnce(&mut Machine) -> Option<T>) -> Option<T> {
+    let r = m.guard(f).flatten();
+    if m.latched() { None } else { r }
+}
+
+/// Push a call log line unless the machine has stopped at a fault: the
+/// original made no calls after its faulting instruction.
+pub fn log(m: &Machine, calls: &mut Vec<String>, s: String) {
+    if !m.stopped() {
+        calls.push(s);
+    }
+}
+
 /// A call time passing (time.rs, run for real) routes to `call`, logged
 /// as harness/timestubs.py logs the stubs: "addr args..." (hex). Every
 /// stub answers 0 (4C274's no quest).
@@ -105,55 +124,55 @@ pub struct DmgAnswers {
 macro_rules! damage_hooks {
     ($t:ty) => {
         impl daggerfall::damage::DamageHooks for $t {
-            fn open_case(&mut self, _: &mut daggerfall::machine::Machine, crime: u32) -> Option<()> {
-                self.calls.push(format!("case {crime:x}"));
+            fn open_case(&mut self, m: &mut daggerfall::machine::Machine, crime: u32) -> Option<()> {
+                $crate::common::log(m, &mut self.calls, format!("case {crime:x}"));
                 Some(())
             }
             fn screen(&mut self, m: &mut daggerfall::machine::Machine, addr: u32, _: &[u32]) -> u32 {
                 assert_eq!(addr, 0xC_D53C, "the hurt flash's XnGine call");
-                self.calls.push(format!("cd53c {:x}", m.r16(0x14_294C)));
+                $crate::common::log(m, &mut self.calls, format!("cd53c {:x}", m.r16(0x14_294C)));
                 0
             }
-            fn faction_event(&mut self, _: &mut daggerfall::machine::Machine, faction: u32, delta: u32) {
-                self.calls.push(format!("fevent {faction:x} {delta:x}"));
+            fn faction_event(&mut self, m: &mut daggerfall::machine::Machine, faction: u32, delta: u32) {
+                $crate::common::log(m, &mut self.calls, format!("fevent {faction:x} {delta:x}"));
             }
-            fn message_id(&mut self, _: &mut daggerfall::machine::Machine, id: u32, flag: u32) {
-                self.calls.push(format!("msgid {id:x} {flag:x}"));
+            fn message_id(&mut self, m: &mut daggerfall::machine::Machine, id: u32, flag: u32) {
+                $crate::common::log(m, &mut self.calls, format!("msgid {id:x} {flag:x}"));
             }
-            fn hurt_effect(&mut self, _: &mut daggerfall::machine::Machine, obj: u32) {
-                self.calls.push(format!("hurt {obj:x} 0 2"));
+            fn hurt_effect(&mut self, m: &mut daggerfall::machine::Machine, obj: u32) {
+                $crate::common::log(m, &mut self.calls, format!("hurt {obj:x} 0 2"));
             }
-            fn transform(&mut self, _: &mut daggerfall::machine::Machine, item: u32, obj: u32) {
-                self.calls.push(format!("transform {item:x} {obj:x}"));
+            fn transform(&mut self, m: &mut daggerfall::machine::Machine, item: u32, obj: u32) {
+                $crate::common::log(m, &mut self.calls, format!("transform {item:x} {obj:x}"));
             }
-            fn quest_call(&mut self, _: &mut daggerfall::machine::Machine, addr: u32, args: &[u32]) -> u32 {
+            fn quest_call(&mut self, m: &mut daggerfall::machine::Machine, addr: u32, args: &[u32]) -> u32 {
                 let tag = if addr == 0x3_EDF4 { "qmsg" } else { "qtext" };
-                self.calls.push(format!("{tag} {}", args.iter().map(|a| format!("{a:x}")).collect::<Vec<_>>().join(" ")));
+                $crate::common::log(m, &mut self.calls, format!("{tag} {}", args.iter().map(|a| format!("{a:x}")).collect::<Vec<_>>().join(" ")));
                 0
             }
-            fn sound(&mut self, _: &mut daggerfall::machine::Machine, id: u32, obj: u32, vol: u32) {
-                self.calls.push(format!("sound {id:x} {obj:x} {vol:x}"));
+            fn sound(&mut self, m: &mut daggerfall::machine::Machine, id: u32, obj: u32, vol: u32) {
+                $crate::common::log(m, &mut self.calls, format!("sound {id:x} {obj:x} {vol:x}"));
             }
-            fn message(&mut self, _: &mut daggerfall::machine::Machine, text: u32) {
-                self.calls.push(format!("msg {text:x}"));
+            fn message(&mut self, m: &mut daggerfall::machine::Machine, text: u32) {
+                $crate::common::log(m, &mut self.calls, format!("msg {text:x}"));
             }
             fn loot(&mut self, m: &mut daggerfall::machine::Machine, obj: u32, place: u32) {
                 let d = $crate::common::fnv(&m.mem[place as usize..place as usize + 0x1C]);
-                self.calls.push(format!("loot {obj:x} 0 {d:08x} 0"));
+                $crate::common::log(m, &mut self.calls, format!("loot {obj:x} 0 {d:08x} 0"));
             }
-            fn break_item(&mut self, _: &mut daggerfall::machine::Machine, item: u32) -> Option<()> {
-                self.calls.push(format!("break {item:x}"));
+            fn break_item(&mut self, m: &mut daggerfall::machine::Machine, item: u32) -> Option<()> {
+                $crate::common::log(m, &mut self.calls, format!("break {item:x}"));
                 Some(())
             }
-            fn infected(&mut self, _: &mut daggerfall::machine::Machine) -> u32 {
-                self.calls.push(format!("infected {:x}", self.dmg.infected));
+            fn infected(&mut self, m: &mut daggerfall::machine::Machine) -> u32 {
+                $crate::common::log(m, &mut self.calls, format!("infected {:x}", self.dmg.infected));
                 self.dmg.infected
             }
-            fn strike_cast(&mut self, _: &mut daggerfall::machine::Machine, spell: u32, target: u32) {
-                self.calls.push(format!("cast {spell:x} {target:x}"));
+            fn strike_cast(&mut self, m: &mut daggerfall::machine::Machine, spell: u32, target: u32) {
+                $crate::common::log(m, &mut self.calls, format!("cast {spell:x} {target:x}"));
             }
-            fn strike_effect(&mut self, _: &mut daggerfall::machine::Machine, attacker: u32, target: u32, spell: u32) {
-                self.calls.push(format!("effect {attacker:x} {target:x} {spell:x}"));
+            fn strike_effect(&mut self, m: &mut daggerfall::machine::Machine, attacker: u32, target: u32, spell: u32) {
+                $crate::common::log(m, &mut self.calls, format!("effect {attacker:x} {target:x} {spell:x}"));
             }
         }
     };
@@ -368,12 +387,12 @@ impl MissileAnswers {
         Some(match addr {
             0x2_3C72 => {
                 let v = Self::pop(&mut self.sight);
-                calls.push(format!("23c72 {} {v:x}", hx(args)));
+                log(m, calls, format!("23c72 {} {v:x}", hx(args)));
                 v
             }
             0x2_3EC2 => {
                 let v = Self::pop(&mut self.way);
-                calls.push(format!("23ec2 {} {v:x}", hx(args)));
+                log(m, calls, format!("23ec2 {} {v:x}", hx(args)));
                 if v != 0 {
                     m.w32(0x19_5C48, self.met);
                 }
@@ -381,7 +400,7 @@ impl MissileAnswers {
             }
             0x2_19B8 => {
                 let v = Self::pop(&mut self.col);
-                calls.push(format!("219b8 {} {v:x}", hx(args)));
+                log(m, calls, format!("219b8 {} {v:x}", hx(args)));
                 for i in 0..3 {
                     m.w32(args[0] + 7 + 4 * i as u32, args[1 + i]);
                 }
@@ -391,7 +410,7 @@ impl MissileAnswers {
                 v
             }
             0x13_5DE4 => {
-                calls.push(format!("135de4 {}", hx(args)));
+                log(m, calls, format!("135de4 {}", hx(args)));
                 self.picture
             }
             0xC_2000 => {
@@ -399,12 +418,12 @@ impl MissileAnswers {
                 for (i, v) in [x ^ y, y ^ z, z ^ x].into_iter().enumerate() {
                     m.w32(out + 4 * i as u32, v);
                 }
-                calls.push(format!("c2000 {}", hx(args)));
+                log(m, calls, format!("c2000 {}", hx(args)));
                 0
             }
             0xC_2043 => {
                 let (dir, len, out) = (args[0], args[1], args[2]);
-                calls.push(format!("step {dir:x} {len:x}"));
+                log(m, calls, format!("step {dir:x} {len:x}"));
                 let d = [0, 4, 8].map(|k| m.r32(dir + k));
                 if (d[0] ^ len) & 7 == 0 {
                     return Some(0);
