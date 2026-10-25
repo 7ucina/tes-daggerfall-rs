@@ -35,12 +35,15 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import emu  # noqa: E402
+import hangprobe  # noqa: E402
 import timestubs  # noqa: E402
+import bound  # noqa: E402
 from fill import fill, fnv  # noqa: E402
 from poolworld import PoolWorld  # noqa: E402
 
 pw = PoolWorld(sys.argv[1], sys.argv[2])
 e = pw.e
+bound.install(e, 0x724dc, 64)  # the pass-out recursion (gen_rest.py)
 # PART 2 (gen_frame2.py) is a second set of cases from its own stream,
 # printed to frame2.txt, so regen_check runs the two halves in parallel
 PART = globals().get('PART', 1)
@@ -303,13 +306,18 @@ if PART == 'main':
         e.exited = None
         state['head'] = 0
         state['input'] = False
+        e.begin_bound()
         try:
             e.uc.emu_start(0x101be, emu.RET_MAGIC, count=BUDGET)
         except UcError as x:
             raise emu.Fault(e.fault or str(x))
         if e.exited is not None:
             raise emu.GameExit(e.exited)
+        if e.bounded is not None:
+            raise emu.Bound(e.bounded)
         if state['head'] < 2:
+            if hangprobe.ON:
+                hangprobe.probe(e, emu.RET_MAGIC, 'iterate')
             raise emu.Hang('budget')
 
 
@@ -624,6 +632,8 @@ for n in range(count + AIMS):
             res = 'exit'
         except emu.Hang:
             res = 'hang'
+        except emu.Bound:
+            res = 'bound'
         except emu.Fault:
             res = 'fault'
         xn = b''.join(e.read(a, k) for a, k in XN)
@@ -633,7 +643,7 @@ for n in range(count + AIMS):
             print('#', n, f, ' ; '.join(calls), file=sys.stderr)
             if res == 'fault':
                 print('fault', n, f, getattr(e, 'fault', ''), file=sys.stderr)
-        if res in ('exit', 'hang', 'fault'):
+        if res in ('exit', 'hang', 'fault', 'bound'):
             break
     print('%d | %s | %s | %s | %s | %s' % (
         n, ' '.join('%x:%d:%x' % t for t in w), ans,

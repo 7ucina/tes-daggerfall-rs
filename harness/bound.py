@@ -1,0 +1,35 @@
+"""Bounded loops: stop the original where the port gives up.
+
+Some of the original's loops never end on some inputs (kept bugs: an
+endless recursion, a walk round a cycle). The port bounds them and gives
+None at a definite point - so the generator stops the original at the
+same point, and the line compares state and calls like a fault line
+(outcome `bound`; see HARNESS.md) instead of a result-only `hang`.
+
+install(e, addr, limit) hooks the instruction `addr` the port's bound
+stands before: the run stops when `addr` is reached with `limit` earlier
+visits still active on the stack (nesting by ESP: a visit at the same or
+a shallower ESP has returned from the earlier ones), i.e. at the port's
+depth `limit`. Emu.call then raises emu.Bound."""
+from unicorn import UC_HOOK_CODE
+from unicorn.x86_const import UC_X86_REG_ESP
+
+
+def install(e, addr, limit):
+    active = []
+
+    def hit(uc, a, size, _):
+        esp = uc.reg_read(UC_X86_REG_ESP)
+        while active and active[-1] <= esp:
+            active.pop()
+        if len(active) >= limit:
+            e.bounded = '%x' % addr
+            uc.emu_stop()
+            return
+        active.append(esp)
+
+    def reset():
+        active.clear()
+
+    e.uc.hook_add(UC_HOOK_CODE, hit, begin=addr, end=addr)
+    e.bound_resets.append(reset)

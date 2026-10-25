@@ -29,6 +29,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import emu  # noqa: E402
 import timestubs  # noqa: E402
+import bound  # noqa: E402
 from fill import fill, fnv  # noqa: E402
 from poolworld import PoolWorld  # noqa: E402
 
@@ -53,6 +54,7 @@ BUTTONS = [(0x57, 0x3f, 0x86, 0x56), (0x88, 0x3f, 0xb7, 0x56), (0xb9, 0x3f, 0xe8
 pw = PoolWorld(sys.argv[1], sys.argv[2])
 PROMPT0 = pw.e.read(*PROMPT)  # the prompt buffer as the session has it
 e = pw.e
+bound.install(e, 0x724dc, 64)  # the pass-out recursion (gen_rest.py)
 r = random.Random(int(sys.argv[3]) if len(sys.argv) > 3 else 1)
 count = int(sys.argv[4]) if len(sys.argv) > 4 else 2000
 calls, queues = [], {}
@@ -297,6 +299,8 @@ def case(n, hud=False):
         res = 'fault'
     except emu.Hang:
         res = 'hang'
+    except emu.Bound:
+        res = 'bound'
     except emu.GameExit:
         res = 'exit'
     low = ''.join('%02x' % e.u8(a) for a in LOW)
