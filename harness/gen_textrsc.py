@@ -42,6 +42,21 @@ e, d, _, _ = dos.boot(sys.argv[1], sys.argv[2], ['Z.CFG'])
 # The port gives up when the index comes round to 0 again - here too
 # (3D5F9 with the index word [EBP-10h] repeating; a fresh set per scan).
 bound.revisit(e, 0x3d5f9, lambda e: e.u16(e.reg('ebp') - 0x10), reset_at=0x3d5eb)
+
+# The expander (4633F) copies a symbol's name (and after a backquote its
+# second part) into a 400h-byte frame buffer at EBP-440h until '_' or
+# '`'; its index is 16 bits wide, so past 400h bytes the copy writes over
+# the source pointer at EBP-40h and runs wild. The port gives up once
+# 400h bytes are in (text.rs FRAME): stop the original at the loop head
+# with its index at 400h - all it wrote is that stack buffer (not compared).
+def _frame_full(uc, a, size, _):
+    if e.u32(e.reg('ebp') - 0x20) >= 0x400:
+        e.bounded = '%x' % a
+        uc.emu_stop()
+
+
+for _head in (0x463fd, 0x46471):
+    e.uc.hook_add(emu.UC_HOOK_CODE, _frame_full, begin=_head, end=_head)
 snap = dos.Snapshot(e, d)
 r = random.Random(int(sys.argv[3]) if len(sys.argv) > 3 else 1)
 count = int(sys.argv[4]) if len(sys.argv) > 4 else 1000
@@ -248,7 +263,11 @@ for n in range(count):
         if os.environ.get('TEXTRSC_FAULTAT') == str(n):  # debugging aid: where it faulted
             sys.stderr.write('fault %s eip %x\n' % (why, e.uc.reg_read(emu.UC_X86_REG_EIP)))
     except emu.Hang:
-        res = 'hang'  # a record scan going round forever (16-bit indexes)
+        # one case (978) is left: nested expansion recursing until the
+        # stack runs down and a smashed return jumps to garbage (about
+        # 62M instructions in); the port stops earlier with a modelled
+        # None - result only, see ROUNDS.md
+        res = 'hang'
     except emu.Bound:
         res = 'bound'  # where the port gives up on that scan: compared
     top = d.arena

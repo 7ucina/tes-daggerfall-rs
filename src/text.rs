@@ -1132,7 +1132,8 @@ pub fn expand(m: &mut Machine, h: &mut impl TextHooks, src: u32, dst: u32) -> Op
                 }
             }
             // the name goes into a 400h-byte frame buffer; byte 400h would
-            // land on the source pointer next to it (the original runs wild)
+            // land on the source pointer next to it (the original runs
+            // wild): a bound stop once 400h bytes are in
             const FRAME: usize = 0x400;
             buf = Vec::new();
             loop {
@@ -1143,6 +1144,8 @@ pub fn expand(m: &mut Machine, h: &mut impl TextHooks, src: u32, dst: u32) -> Op
                 }
                 buf.push(b);
                 if buf.len() >= FRAME {
+                    // where the generators stop the original too
+                    m.bound_stop();
                     return None;
                 }
                 p += 1;
@@ -1164,6 +1167,8 @@ pub fn expand(m: &mut Machine, h: &mut impl TextHooks, src: u32, dst: u32) -> Op
                     }
                     buf.push(b);
                     if buf.len() >= FRAME {
+                        // where the generators stop the original too
+                        m.bound_stop();
                         return None;
                     }
                     p += 1;
