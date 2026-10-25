@@ -351,14 +351,17 @@ def restore():
 
 def ran(res):
     """Note whether the case's result was a fault or the game's end."""
-    wild[0] = 'fault' in res or 'exit' in res
+    wild[0] = 'fault' in res or 'hang' in res or 'exit' in res
 
 
 def run(addr, **regs):
-    """Call addr: its result in hex, 'fault' or 'exit' (the game ended)."""
+    """Call addr: its result in hex, 'fault', 'hang' (the budget ran out
+    anywhere: compared on the result only) or 'exit' (the game ended)."""
     try:
         return '%x' % e.call(addr, **regs)
-    except (emu.Fault, emu.Hang):
+    except emu.Hang:
+        return 'hang'
+    except emu.Fault:
         return 'fault'
     except emu.GameExit:
         return 'exit'
@@ -410,7 +413,7 @@ for n in range(count):
         apply([], writes)
         calls.clear()
         res = run(0x15674, eax=OBJ)
-        if res not in ('fault', 'exit'):
+        if res not in ('fault', 'hang', 'exit'):
             res = '-'
     elif op == 'fee':
         steps = r.randrange(1, 5)
@@ -429,7 +432,7 @@ for n in range(count):
         for a in script:
             e.w8(0x196271, a)
             out.append(run(0x15A50))
-            if out[-1] in ('fault', 'exit'):
+            if out[-1] in ('fault', 'hang', 'exit'):
                 break
         res = ','.join(out)
     elif op == 'garble':
@@ -454,7 +457,7 @@ for n in range(count):
         args = '%x %x' % (region, event)
         calls.clear()
         res = run(0x13E17 if op == 'event' else 0x13F06, eax=region, edx=event)
-        if res != 'fault':
+        if res not in ('fault', 'hang'):
             res = 'ok'
     elif op in ('rumour', 'rumclear'):
         writes += [(0x1940DA, bytes([r.choice([0, 8, 0xFF, 0xF7])])), (0x196470, w32(r.getrandbits(16)))]
@@ -516,7 +519,7 @@ for n in range(count):
             res = run(0x174C3, eax=mode)
         else:
             res = run(0x17E5B)
-        if op in ('end', 'places', 'qtopics') and res not in ('fault', 'exit'):
+        if op in ('end', 'places', 'qtopics') and res not in ('fault', 'hang', 'exit'):
             res = 'ok:%x' % e.u32(0x196574)
         args = args.strip()
     elif op == 'layout':
@@ -734,23 +737,23 @@ def case2(n, force=False):
     calls.clear()
     if op == 'news':
         res = run(0x1889E)
-        if res not in ('fault', 'exit'):
+        if res not in ('fault', 'hang', 'exit'):
             # (its first 1000h bytes: a row's text kept at 196620 can run over
             # the count, 1966A2, and the list then on past the cleared area)
             res = 'ok:%x:%08x' % (e.u16(0x1966A2), fnv(e.read(e.u32(0x19657C), min(6 * e.u16(0x1966A2), 0x1000))))
     elif op == 'lines':
         res = run(0x17179)
-        if res not in ('fault', 'exit'):
+        if res not in ('fault', 'hang', 'exit'):
             res = 'ok:%x:%x' % (e.u32(0x1965B8), e.u16(0x142948))
     elif op == 'cats':
         res = run(0x18172)
-        if res not in ('fault', 'exit'):
+        if res not in ('fault', 'hang', 'exit'):
             res = 'ok:%x' % e.u32(0x1965B8)
     elif op == 'click':
         k = r.choice([100, 0, 100])
         args = '%x' % k
         res = run(0x17348, eax=k)
-        if res not in ('fault', 'exit'):
+        if res not in ('fault', 'hang', 'exit'):
             res = 'ok:%x' % e.u32(0x1965E8)
     elif op == 'knows':
         res = run(0x18F7C)
@@ -766,7 +769,7 @@ def case2(n, force=False):
             e.call(0x16CF2, eax=RUMS)
         e.w8(0x190D0F, 0)
         res = run(0x1625D)
-        if res not in ('fault', 'exit'):
+        if res not in ('fault', 'hang', 'exit'):
             res = 'ok:%x' % e.u32(0x1965A8)
     ran(str(res))
     print('%s %d %x %s | %s | %s | %s | %s %s | %s | %s | %s' % (
@@ -862,7 +865,7 @@ for n in range(count + EXTRA, count + EXTRA + BLOCK3):
         apply([], writes)
         calls.clear()
         res = run(0x17A61, eax=RUMS, edx=x, ebx=y, ecx=c, stack=[wd])
-    if res not in ('fault', 'exit'):
+    if res not in ('fault', 'hang', 'exit'):
         res = 'ok'  # (none of the three returns a value)
     ran(str(res))
     print('%s %d %x %s | %s | %s | %s | %s %s | %s | %s | %s' % (
@@ -913,7 +916,7 @@ for n in range(count + EXTRA + BLOCK3, count + EXTRA + BLOCK3 + BLOCK4):
     apply([], writes)
     calls.clear()
     res = run(0x4A748, eax=QSTR, edx=msg, ebx=0, ecx=width)
-    if res not in ('fault', 'exit'):
+    if res not in ('fault', 'hang', 'exit'):
         res = 'ok'
     ran(str(res))
     print('%s %d %x %s | %s | %s | %s | %s %s | %s | %s | %s' % (
@@ -969,7 +972,7 @@ if os.environ.get('QRC_SWEEP'):
             apply([], writes)
             calls.clear()
             res = run(0x4A6B5, eax=msg, edx=0, ebx=0)
-        if res not in ('fault', 'exit'):
+        if res not in ('fault', 'hang', 'exit'):
             res = 'ok'
         ran(res)
         print('%s %d %x %s | %s | %s | %s | %s %s | %s | %s | %s' % (
