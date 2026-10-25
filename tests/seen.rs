@@ -29,8 +29,8 @@ impl Rec {
 }
 
 impl PickHooks for Rec {
-    fn screen_pick(&mut self, _: &mut Machine, x: u32, y: u32) -> u32 {
-        self.calls.push(format!("12a608 {x:x} {y:x}"));
+    fn screen_pick(&mut self, m: &mut Machine, x: u32, y: u32) -> u32 {
+        common::log(m, &mut self.calls, format!("12a608 {x:x} {y:x}"));
         REC
     }
 }
@@ -87,9 +87,9 @@ fn matches_original() {
             "seen" => {
                 let mut calls = Vec::new();
                 let answers = &mut h.answers;
-                let r = pw.m.guard(|m| {
-                    seen(m, &mut |_m, a, b| {
-                        calls.push(format!("23c72 {a:x} {b:x}"));
+                let r = common::run(&mut pw.m, |m| {
+                    seen(m, &mut |m, a, b| {
+                        common::log(m, &mut calls, format!("23c72 {a:x} {b:x}"));
                         match answers.get_mut(&0x2_3C72) {
                             Some(v) if !v.is_empty() => v.remove(0),
                             _ => 0,
@@ -97,13 +97,13 @@ fn matches_original() {
                     })
                 });
                 h.calls = calls;
-                r.flatten()
+                r
             }
-            "pick" => pick(&mut pw.m, &mut h, args[0], args[1], OUT),
-            _ => pw
-                .m
-                .guard(|m| knock_back(m, args[0], args[1] as i32, args[2], args[3] as i32))
-                .map(|_| 0),
+            "pick" => common::run(&mut pw.m, |m| pick(m, &mut h, args[0], args[1], OUT)),
+            _ => common::run(&mut pw.m, |m| {
+                knock_back(m, args[0], args[1] as i32, args[2], args[3] as i32);
+                Some(0)
+            }),
         };
         let _ = h.pop(0);
         let (out, res) = p[4].split_once(' ').unwrap();
@@ -114,9 +114,18 @@ fn matches_original() {
                 assert!(got.is_none() && pw.m.exit_code == Some(10), "result: {line}");
                 continue;
             }
-            _ => {
+            "hang" => {
+                // out of budget anywhere: result only
                 assert!(got.is_none() && pw.m.exit_code.is_none(), "result: {line}");
                 continue;
+            }
+            _ => {
+                // a fault line is compared like an ok one: the port must
+                // reach the original's faulting access with the same
+                // writes and calls
+                assert_eq!(out, "fault", "{line}");
+                assert!(got.is_none() && pw.m.exit_code.is_none(), "result: {line}");
+                assert!(pw.m.latched(), "a None that isn't a latched fault: {line}");
             }
         }
         assert_eq!(if h.calls.is_empty() { "-".to_string() } else { h.calls.join(" ; ") }, p[5], "calls: {line}");

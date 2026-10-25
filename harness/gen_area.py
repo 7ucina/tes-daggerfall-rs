@@ -263,6 +263,9 @@ for reg, did in ((17, 0x12345), (23, 0xFFFF0003), (44, 7)):
         res = 'ok'
     except emu.GameExit:
         res = 'exit'
-    except (emu.Hang, emu.Fault):
-        res = 'fault'
+    except emu.Hang:
+        res = 'hang'
+    except emu.Fault:
+        # the state up to the faulting access is compared too
+        res = 'fault ' + digests()
     print('wild %x %x %x | %s | %s' % (OTHER, did, reg, ' ; '.join(calls) or '-', res))

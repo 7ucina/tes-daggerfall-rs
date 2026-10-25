@@ -437,8 +437,10 @@ def inputs(e, d, snap, calls, types, seed0, count):
             out = 'ok'
         except emu.GameExit:
             out = 'exit'
-        except (emu.Fault, emu.Hang):
-            out = 'fault'
+        except emu.Hang:
+            out = 'hang'  # out of budget anywhere: result only
+        except emu.Fault:
+            out = 'fault'  # calls and state compared up to the faulting access
         # (+ XnGine's key states and latches, its page at 12AC00h - the
         # mouse, [12B508] - and the texture cache 135E90 clears)
         digs = '%08x %08x %x %08x %08x %08x %08x %08x' % (

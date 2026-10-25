@@ -182,7 +182,9 @@ How a routine gets ported and checked. Read this before starting a round.
     the port checks before touching memory (a span compared with MEM_TOP)
     stops in the same place but doesn't latch - and if the original
     writes before its fault, the check stops too early. Let the access
-    itself latch (rumour's header reads, effect's spellbook searches), or
+    itself latch (rumour's header reads, effect's spellbook searches,
+    96CCF's search in inventory::equip_effects), make a bound helper
+    touch the first byte past the top before giving None (text::ok), or
     model the routine's order of accesses up to the top: memset past the
     address space follows AB6C0's fill (probe, alignment, 20h blocks with
     the look-ahead read at B722E where it faults), memcpy copies dwords

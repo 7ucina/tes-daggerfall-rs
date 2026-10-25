@@ -237,8 +237,10 @@ for n in range(count):
         res = '%x' % e.call(call[0], **call[1], budget=10_000_000)
     except emu.GameExit:
         res = 'exit'
-    except emu.Fault:
+    except emu.Fault as why:
         res = 'fault'
+        if os.environ.get('TEXTRSC_FAULTAT') == str(n):  # debugging aid: where it faulted
+            sys.stderr.write('fault %s eip %x\n' % (why, e.uc.reg_read(emu.UC_X86_REG_EIP)))
     except emu.Hang:
         res = 'hang'  # a record scan going round forever (16-bit indexes)
     top = d.arena

@@ -14,7 +14,7 @@
 //! kinds 7..10), and weapon kinds by the mask table at 18867D.
 
 use crate::cstring::{memcpy_at, memset_at};
-use crate::machine::{MEM_TOP, Machine};
+use crate::machine::Machine;
 use crate::itemgen::{ItemHooks, item_of_kind};
 use crate::object::{create_child, delete_one};
 use crate::qcom::QcomHooks;
@@ -207,12 +207,18 @@ pub fn equip_effects(m: &mut Machine, h: &mut impl InvHooks, item: u32, slot: u3
             1 => {
                 let book = m.r32(SPELLBOOK);
                 let want = m.r16(param);
+                // the search's own read past the address space is the
+                // original's fault (96D85): let it latch
                 let mut i = 0u32;
-                while m.r8(book.wrapping_add(i * 0x59).wrapping_add(0x49)) as u16 != want {
-                    i += 1;
-                    if book.wrapping_add(i * 0x59) as u64 + 0x4A > MEM_TOP as u64 {
+                loop {
+                    let v = m.r8(book.wrapping_add(i * 0x59).wrapping_add(0x49));
+                    if m.faulted() {
                         return None;
                     }
+                    if v as u16 == want {
+                        break;
+                    }
+                    i += 1;
                 }
                 // 8DCE3: None where the pool is full
                 let obj = create_child(m, m.r32(WORLD), 0, 0x59)?;

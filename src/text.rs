@@ -84,8 +84,15 @@ pub trait TextHooks {
     }
 }
 
-fn ok(a: u32, n: u32) -> Option<()> {
-    (a as u64 + n as u64 <= MEM_TOP as u64).then_some(())
+fn ok(m: &Machine, a: u32, n: u32) -> Option<()> {
+    if a as u64 + n as u64 <= MEM_TOP as u64 {
+        return Some(());
+    }
+    // the original's access faults here: touch the first byte past the
+    // address space so the guard's fault latches (a bare None would be a
+    // stop the original doesn't make)
+    m.r8(if a >= MEM_TOP { a } else { MEM_TOP });
+    None
 }
 
 /// 494E1: a faction's title text: by its name byte (+2) from the table at
@@ -142,7 +149,7 @@ fn item_name(m: &mut Machine, o: u32, dst: u32) -> Option<()> {
     }
     let (mut i, mut out) = (0u32, dst);
     loop {
-        ok(o.wrapping_add(i), 1)?;
+        ok(m, o.wrapping_add(i), 1)?;
         let c = m.r8(o + i);
         if c == 0 {
             break;
@@ -182,7 +189,7 @@ fn building_of_kind(m: &mut Machine, h: &mut impl TextHooks, kind: u32) -> Optio
     let mut count = 0u32;
     let mut i = 0u32;
     while (i as u16 as i16 as i32) < m.r16(town + 0x29) as i32 {
-        ok(p.wrapping_add(0x18), 1)?;
+        ok(m, p.wrapping_add(0x18), 1)?;
         if m.r8(p + 0x18) as u32 == kind & 0xFFFF {
             count += 1;
         }
@@ -196,7 +203,7 @@ fn building_of_kind(m: &mut Machine, h: &mut impl TextHooks, kind: u32) -> Optio
     let mut p = m.r32(m.r32(0x19_5BDC) + 0x2B);
     while c as u16 != 0 {
         loop {
-            ok(p, 0x1A)?;
+            ok(m, p, 0x1A)?;
             if m.r8(p + 0x18) as u32 == kind & 0xFFFF {
                 break;
             }
@@ -369,8 +376,8 @@ pub fn hash(m: &Machine, s: u32) -> u32 {
 fn str_eq(m: &Machine, a: u32, b: u32) -> Option<bool> {
     let mut i = 0u32;
     loop {
-        ok(a.wrapping_add(i), 4)?;
-        ok(b.wrapping_add(i), 4)?;
+        ok(m, a.wrapping_add(i), 4)?;
+        ok(m, b.wrapping_add(i), 4)?;
         let (x, y) = (m.r8(a + i), m.r8(b + i));
         if x != y {
             return Some(false);
@@ -503,10 +510,10 @@ fn random_set_gender(m: &mut Machine) -> (u8, u8) {
 /// name; else a name seeded from the faction at [19671C] (`seed_of`).
 fn leader(m: &mut Machine, at: u32, twice: bool, seed_of: impl FnOnce(&Machine) -> u32) -> Option<u32> {
     let f = m.r32(at);
-    ok(f, 0x58)?;
+    ok(m, f, 0x58)?;
     if m.r8(f) == 7 && m.r32(f + 0x54) != 0 {
         let child = m.r32(f + 0x54);
-        ok(child, 1)?; // the original faults on a wild child
+        ok(m, child, 1)?; // the original faults on a wild child
         if m.r8(child) == 4 {
             return Some(child + 3);
         }
@@ -974,7 +981,7 @@ fn handler(m: &mut Machine, h: &mut impl TextHooks, at: u32) -> Option<u32> {
             let v = (m.r16(0x18_F08E + 0x50 * m.r8(0x19_6268) as u32) as i16 as i32).clamp(-100, 100);
             let mut i = 0u32;
             loop {
-                ok(0x17_C552u32.wrapping_add(8 * i), 4)?;
+                ok(m, 0x17_C552u32.wrapping_add(8 * i), 4)?;
                 let (lo, hi) = (m.r32(0x17_C54E + 8 * i) as i32, m.r32(0x17_C552 + 8 * i) as i32);
                 if v >= lo && v <= hi {
                     break;
@@ -1104,7 +1111,7 @@ pub fn expand(m: &mut Machine, h: &mut impl TextHooks, src: u32, dst: u32) -> Op
     // local buffer of the original's frame
     let mut buf: Vec<u8>;
     loop {
-        ok(p, 1)?;
+        ok(m, p, 1)?;
         let c = m.r8(p);
         if c == 0 {
             m.w8(out, 0);
@@ -1129,7 +1136,7 @@ pub fn expand(m: &mut Machine, h: &mut impl TextHooks, src: u32, dst: u32) -> Op
             const FRAME: usize = 0x400;
             buf = Vec::new();
             loop {
-                ok(p, 1)?;
+                ok(m, p, 1)?;
                 let b = m.r8(p);
                 if b == b'_' || b == b'`' {
                     break;
@@ -1150,7 +1157,7 @@ pub fn expand(m: &mut Machine, h: &mut impl TextHooks, src: u32, dst: u32) -> Op
                 p += 1;
                 buf.clear();
                 loop {
-                    ok(p, 1)?;
+                    ok(m, p, 1)?;
                     let b = m.r8(p);
                     if b == b'_' {
                         break;
@@ -1168,7 +1175,7 @@ pub fn expand(m: &mut Machine, h: &mut impl TextHooks, src: u32, dst: u32) -> Op
             };
             let mut t = text;
             loop {
-                ok(t, 1)?;
+                ok(m, t, 1)?;
                 let b = m.r8(t);
                 if b == 0 {
                     break;
@@ -1218,7 +1225,7 @@ pub fn expand(m: &mut Machine, h: &mut impl TextHooks, src: u32, dst: u32) -> Op
             while k < count {
                 let entry = arr.wrapping_add((k as i32 * 9) as u32);
                 if str_eq(m, entry, TOKEN)? {
-                    ok(entry.wrapping_add(5), 4)?;
+                    ok(m, entry.wrapping_add(5), 4)?;
                     // a handler's reads through wild pointers fault where
                     // the original's do
                     let at = m.r32(entry + 5);
@@ -1232,18 +1239,14 @@ pub fn expand(m: &mut Machine, h: &mut impl TextHooks, src: u32, dst: u32) -> Op
                             return None;
                         }
                     }
-                    // the copy faults where the string leaves the address
-                    // space (%gdd's table read one byte off always does)
-                    let mut e = r;
-                    loop {
-                        ok(e, 1)?;
-                        if m.r8(e) == 0 {
-                            break;
-                        }
-                        e += 1;
-                    }
-                    ok(out, e - r + 1)?;
+                    // the copy (A8CFD, a byte read then written) faults at
+                    // the first source or destination byte past the address
+                    // space, the bytes before it copied (%gdd's table read
+                    // one byte off always does)
                     strcpy_at(m, out, r, 4, PARSE_C, 0x7D);
+                    if m.faulted() {
+                        return None;
+                    }
                     out = out.wrapping_add(strlen(m, out));
                     break;
                 }

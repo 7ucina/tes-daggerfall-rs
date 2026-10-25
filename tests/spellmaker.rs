@@ -24,70 +24,70 @@ struct Rec {
 }
 
 impl ArchiveHooks for Rec {
-    fn error(&mut self, _: &mut Machine, msg: u32) {
-        self.calls.push(format!("E {msg:x}"));
+    fn error(&mut self, m: &mut Machine, msg: u32) {
+        common::log(m, &mut self.calls, format!("E {msg:x}"));
     }
 }
 
 impl SpellmakerHooks for Rec {
-    fn message(&mut self, _: &mut Machine, id: u32, arg: u32) {
-        self.calls.push(format!("M {id:x} {arg:x}"));
+    fn message(&mut self, m: &mut Machine, id: u32, arg: u32) {
+        common::log(m, &mut self.calls, format!("M {id:x} {arg:x}"));
     }
-    fn notice(&mut self, _: &mut Machine, text: u32, arg: u32) {
-        self.calls.push(format!("N {text:x} {arg:x}"));
+    fn notice(&mut self, m: &mut Machine, text: u32, arg: u32) {
+        common::log(m, &mut self.calls, format!("N {text:x} {arg:x}"));
     }
-    fn sound(&mut self, _: &mut Machine, sound: u32, source: u32, volume: u32) {
-        self.calls.push(format!("D {sound:x} {source:x} {volume:x}"));
+    fn sound(&mut self, m: &mut Machine, sound: u32, source: u32, volume: u32) {
+        common::log(m, &mut self.calls, format!("D {sound:x} {source:x} {volume:x}"));
     }
-    fn list(&mut self, _: &mut Machine, items: u32) {
-        self.calls.push(format!("L {items:x}"));
+    fn list(&mut self, m: &mut Machine, items: u32) {
+        common::log(m, &mut self.calls, format!("L {items:x}"));
     }
-    fn pick(&mut self, _: &mut Machine) -> u32 {
-        self.calls.push(format!("P {:x}", self.pick));
+    fn pick(&mut self, m: &mut Machine) -> u32 {
+        common::log(m, &mut self.calls, format!("P {:x}", self.pick));
         self.pick
     }
-    fn help_text(&mut self, _: &mut Machine, id: u32) {
-        self.calls.push(format!("H {id:x}"));
+    fn help_text(&mut self, m: &mut Machine, id: u32) {
+        common::log(m, &mut self.calls, format!("H {id:x}"));
     }
-    fn blit(&mut self, _: &mut Machine, pic: u32) {
-        self.calls.push(format!("G {pic:x}"));
+    fn blit(&mut self, m: &mut Machine, pic: u32) {
+        common::log(m, &mut self.calls, format!("G {pic:x}"));
     }
-    fn redraw(&mut self, _: &mut Machine) {
-        self.calls.push("R".into());
+    fn redraw(&mut self, m: &mut Machine) {
+        common::log(m, &mut self.calls, "R".to_string());
     }
-    fn cursor(&mut self, _: &mut Machine, x: u32, y: u32) {
-        self.calls.push(format!("C {x:x} {y:x}"));
+    fn cursor(&mut self, m: &mut Machine, x: u32, y: u32) {
+        common::log(m, &mut self.calls, format!("C {x:x} {y:x}"));
     }
-    fn text(&mut self, _: &mut Machine, text: u32, x: u32, y: u32, a: u32, _: u32) {
-        self.calls.push(format!("T {text:x} {x:x} {y:x} {a:x}"));
+    fn text(&mut self, m: &mut Machine, text: u32, x: u32, y: u32, a: u32, _: u32) {
+        common::log(m, &mut self.calls, format!("T {text:x} {x:x} {y:x} {a:x}"));
     }
-    fn number(&mut self, _: &mut Machine, r: [u32; 4], value: u32) {
-        self.calls.push(format!("U {:x} {:x} {:x} {:x} {value:x}", r[0], r[1], r[2], r[3]));
+    fn number(&mut self, m: &mut Machine, r: [u32; 4], value: u32) {
+        common::log(m, &mut self.calls, format!("U {:x} {:x} {:x} {:x} {value:x}", r[0], r[1], r[2], r[3]));
     }
-    fn font(&mut self, _: &mut Machine, n: u32) {
-        self.calls.push(format!("F {n:x}"));
+    fn font(&mut self, m: &mut Machine, n: u32) {
+        common::log(m, &mut self.calls, format!("F {n:x}"));
     }
-    fn image(&mut self, _: &mut Machine, src: u32, dst: u32, w: u32, h: u32) {
-        self.calls.push(format!("I {src:x} {dst:x} {w:x} {h:x}"));
+    fn image(&mut self, m: &mut Machine, src: u32, dst: u32, w: u32, h: u32) {
+        common::log(m, &mut self.calls, format!("I {src:x} {dst:x} {w:x} {h:x}"));
     }
-    fn icon(&mut self, _: &mut Machine, x: u32, y: u32, icon: u32) {
-        self.calls.push(format!("J {x:x} {y:x} {icon:x}"));
+    fn icon(&mut self, m: &mut Machine, x: u32, y: u32, icon: u32) {
+        common::log(m, &mut self.calls, format!("J {x:x} {y:x} {icon:x}"));
     }
-    fn label(&mut self, _: &mut Machine, text: u32, w: u32, y: u32) {
-        self.calls.push(format!("K {text:x} {w:x} {y:x}"));
+    fn label(&mut self, m: &mut Machine, text: u32, w: u32, y: u32) {
+        common::log(m, &mut self.calls, format!("K {text:x} {w:x} {y:x}"));
     }
-    fn tips(&mut self, _: &mut Machine) {
-        self.calls.push("X 5 16 12 17b23f".into());
+    fn tips(&mut self, m: &mut Machine) {
+        common::log(m, &mut self.calls, "X 5 16 12 17b23f".into());
     }
-    fn poll_list(&mut self, _: &mut Machine) -> u32 {
-        self.calls.push(format!("Z {:x}", self.list));
+    fn poll_list(&mut self, m: &mut Machine) -> u32 {
+        common::log(m, &mut self.calls, format!("Z {:x}", self.list));
         self.list
     }
-    fn menu(&mut self, _: &mut Machine, id: u32) {
-        self.calls.push(format!("Y {id:x}"));
+    fn menu(&mut self, m: &mut Machine, id: u32) {
+        common::log(m, &mut self.calls, format!("Y {id:x}"));
     }
-    fn button(&mut self, _: &mut Machine, handler: u32, arg: u32) {
-        self.calls.push(format!("B {handler:x} {arg:x}"));
+    fn button(&mut self, m: &mut Machine, handler: u32, arg: u32) {
+        common::log(m, &mut self.calls, format!("B {handler:x} {arg:x}"));
     }
 }
 
@@ -279,7 +279,7 @@ fn matches_original() {
         }
         let pk = hex(head[8]);
         let mut h = Rec { calls: Vec::new(), pick: if pk == 0 { 0 } else { WORK_AREA.0 + pk * 0x59 }, list: fs[6] };
-        let res = run(&mut m, &mut h, name, arg);
+        let res = common::run(&mut m, |m| run(m, &mut h, name, arg));
         let (out, eax) = p[5].split_once(' ').unwrap();
         match out {
             "ok" => {
@@ -292,7 +292,17 @@ fn matches_original() {
                 assert_eq!(res, None, "case {case} {name}");
                 assert_eq!(m.exit_code, Some(10), "case {case} {name}");
             }
-            _ => assert_eq!(res, None, "case {case} {name}"),
+            "hang" => {
+                // out of budget anywhere: result only
+                assert_eq!((res, m.exit_code), (None, None), "case {case} {name}");
+                cases += 1;
+                continue;
+            }
+            _ => {
+                // a fault: compared like an ok line up to the faulting access
+                assert_eq!((res, m.exit_code), (None, None), "case {case} {name}");
+                assert!(m.latched(), "a None that isn't a latched fault, case {case} {name}");
+            }
         }
         let got = if h.calls.is_empty() { "-".to_string() } else { h.calls.join(" ; ") };
         assert_eq!(got, p[6], "calls, case {case} {name}");

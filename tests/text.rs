@@ -36,8 +36,8 @@ const DWORDS: [u32; 5] = [0x19_5D30, 0x19_5D2C, 0x19_0CAC, 0x19_0BEC, 0x19_5BF4]
 struct Rec(Vec<String>);
 
 impl TextHooks for Rec {
-    fn quest_symbol(&mut self, _: &mut Machine, name: u32, kind: u32, other: u32) -> Option<u32> {
-        self.0.push(format!("{name:x},{kind:x},{other:x}"));
+    fn quest_symbol(&mut self, m: &mut Machine, name: u32, kind: u32, other: u32) -> Option<u32> {
+        common::log(m, &mut self.0, format!("{name:x},{kind:x},{other:x}"));
         Some(QSTR)
     }
     fn building_npc(&mut self, _: &mut Machine, _: u32) -> u32 {
@@ -142,7 +142,7 @@ fn matches_original() {
         m.mem[DST as usize..DST as usize + 0x2000].fill(0);
         m.w32(SEED, hex(head[2]));
         let mut h = Rec(Vec::new());
-        let got = expand(&mut m, &mut h, SRC, DST);
+        let got = common::run(&mut m, |m| expand(m, &mut h, SRC, DST));
         let want: Vec<&str> = p[3].split(' ').collect();
         let text = String::from_utf8_lossy(&tmpl).into_owned();
         if want[0] == "fault" {

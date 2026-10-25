@@ -75,25 +75,33 @@ fn matches_original() {
         m.w32(PLAYER, pb);
         let op: Vec<&str> = p[3].split(' ').collect();
         let arg = hex(op[1]);
-        let got = match op[0] {
-            "wealth" | "wealth2" => Some(wealth(&mut m)),
-            "afford" => Some(can_afford(&mut m, arg)),
-            "take" => take_gold(&mut m, arg).map(|_| 0),
-            "lose" => lose_all(&mut m).map(|_| 0),
-            "weight" => Some(carried_weight(&mut m, objs[arg as usize])),
-            "limit" => Some(carry_limit(&m) as u32),
-            "carry" => Some(can_carry(&mut m, arg)),
+        let got = common::run(&mut m, |m| match op[0] {
+            "wealth" | "wealth2" => Some(wealth(m)),
+            "afford" => Some(can_afford(m, arg)),
+            "take" => take_gold(m, arg).map(|_| 0),
+            "lose" => lose_all(m).map(|_| 0),
+            "weight" => Some(carried_weight(m, objs[arg as usize])),
+            "limit" => Some(carry_limit(m) as u32),
+            "carry" => Some(can_carry(m, arg)),
             o => panic!("{o}"),
-        };
+        });
         let r: Vec<&str> = p[4].split(' ').collect();
-        if r[0] == "fault" {
+        if r[0] == "hang" {
+            // out of budget anywhere: result only
             assert_eq!(got, None, "{line:.200}");
-            assert_eq!(m.exit_code, None, "the port ended the game where the original faulted");
+            assert_eq!(m.exit_code, None, "{line:.200}");
         } else {
-            let want = hex(r[0]);
-            match op[0] {
-                "take" | "lose" => assert!(got.is_some(), "{line:.200}"),
-                _ => assert_eq!(got, Some(want), "{line:.200}"),
+            if r[0] == "fault" {
+                // compared like an ok line up to the faulting access
+                assert_eq!(got, None, "{line:.200}");
+                assert!(m.latched(), "a None that isn't a latched fault: {line:.200}");
+                assert_eq!(m.exit_code, None, "the port ended the game where the original faulted");
+            } else {
+                let want = hex(r[0]);
+                match op[0] {
+                    "take" | "lose" => assert!(got.is_some(), "{line:.200}"),
+                    _ => assert_eq!(got, Some(want), "{line:.200}"),
+                }
             }
             let globals: Vec<u8> =
                 GLOBALS.iter().flat_map(|&(a, k)| m.mem[a as usize..a as usize + k].to_vec()).collect();

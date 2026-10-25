@@ -304,14 +304,19 @@ def case(n):
     addr = {'use': 0x94fa8, 'take': 0x949aa, 'info': 0x954dd, 'gold': 0x7f185, 'make': 0x45a1d}[op]
     regs = args + [0] * (4 - len(args))
     try:
-        v = e.call(addr, eax=regs[0], edx=regs[1], ebx=regs[2], ecx=regs[3], budget=3_000_000)
+        out = '%x' % e.call(addr, eax=regs[0], edx=regs[1], ebx=regs[2], ecx=regs[3], budget=3_000_000)
+    except emu.Hang:
+        out = 'hang'  # out of budget anywhere: result only
+    except emu.Fault:
+        out = 'fault'  # calls and digests kept: compared up to the faulting access
+    if out == 'hang':
+        res = 'hang'
+    else:
         if frame[0] is not None and e.u32(0x190eac) == frame[0]:
             e.w32(0x190eac, 0)
         ds = ' '.join('%08x' % fnv(e.read(a, s)) for a, s in BUFS)
         ds += ' %x %s' % (e.u32(emu.RAND_SEED), pw.digests())
-        res = '%x %s | %s' % (v, ' ; '.join(calls) or '-', ds)
-    except (emu.Fault, emu.Hang):
-        res = 'fault'
+        res = '%s %s | %s' % (out, ' ; '.join(calls) or '-', ds)
     return '%s %d %x %s | %s | %s' % (op, n, seed, ' '.join('%x' % a for a in args) or '-',
                                       ' '.join(writes), res)
 

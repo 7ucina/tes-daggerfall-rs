@@ -261,8 +261,10 @@ for n in range(count):
     try:
         v = e.call(addr, budget=20_000_000, **regs)
         res = 'ok %x' % v if op in 'to' else 'ok'
-    except (emu.Fault, emu.Hang):
-        res = 'fault'
+    except emu.Hang:
+        res = 'hang'  # out of budget anywhere: result only
+    except emu.Fault:
+        res = 'fault'  # calls and digests kept: compared up to the faulting access
     top = d.arena
     ds = ['%08x' % fnv(e.read(*IMAGE))] + ['%08x' % fnv(e.read(a, s)) for a, s in BUFS]
     ds.append('%08x' % fnv(e.read(0x1000000, top - 0x1000000)))
@@ -399,8 +401,10 @@ def r_case(rr, rw, region, locs, dungeons, k, to=None, place=None, pos=None):
     try:
         re.call(0x319B6, eax=ACT, budget=50_000_000)
         res = 'ok'
-    except (emu.Fault, emu.Hang):
-        res = 'fault'
+    except emu.Hang:
+        res = 'hang'  # out of budget anywhere: result only
+    except emu.Fault:
+        res = 'fault'  # calls and digests kept: compared up to the faulting access
     except emu.GameExit:
         res = 'exit'
     ds = '%s %08x' % (entercase.r_digests(rw), fnv(re.read(ACT, 0x100)))

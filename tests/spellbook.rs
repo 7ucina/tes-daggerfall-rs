@@ -20,64 +20,65 @@ struct Rec {
 }
 
 impl Rec {
-    fn log(&mut self, s: String) {
-        self.calls.push(s);
+    /// through common::log: no calls after the machine stopped at a fault
+    fn log(&mut self, m: &Machine, s: String) {
+        common::log(m, &mut self.calls, s);
     }
 }
 
 impl daggerfall::disease::ScheduleHooks for Rec {
-    fn message(&mut self, _: &mut Machine, text: u32) {
-        self.log(format!("Y {text:x}"));
+    fn message(&mut self, m: &mut Machine, text: u32) {
+        self.log(m, format!("Y {text:x}"));
     }
-    fn notice(&mut self, _: &mut Machine, text: u32, flag: u32) {
-        self.log(format!("N {text:x} {flag:x}"));
+    fn notice(&mut self, m: &mut Machine, text: u32, flag: u32) {
+        self.log(m, format!("N {text:x} {flag:x}"));
     }
-    fn paper_doll(&mut self, _: &mut Machine) {
-        self.log("P 0 0".into());
+    fn paper_doll(&mut self, m: &mut Machine) {
+        self.log(m, "P 0 0".into());
     }
-    fn hands(&mut self, _: &mut Machine) {
-        self.log("H".into());
+    fn hands(&mut self, m: &mut Machine) {
+        self.log(m, "H".into());
     }
 }
 
 impl BookHooks for Rec {
-    fn open(&mut self, _: &mut Machine, forced: u32) -> u32 {
-        self.log(format!("O {forced:x} {:x}", self.open));
+    fn open(&mut self, m: &mut Machine, forced: u32) -> u32 {
+        self.log(m, format!("O {forced:x} {:x}", self.open));
         self.open
     }
-    fn picture(&mut self, _: &mut Machine, _: u32) {
-        self.log("G".into());
+    fn picture(&mut self, m: &mut Machine, _: u32) {
+        self.log(m, "G".into());
     }
-    fn text(&mut self, _: &mut Machine, text: u32, x: u32, y: u32, a: u32, _: u32) {
-        self.log(format!("T {text:x} {x:x} {y:x} {a:x}"));
+    fn text(&mut self, m: &mut Machine, text: u32, x: u32, y: u32, a: u32, _: u32) {
+        self.log(m, format!("T {text:x} {x:x} {y:x} {a:x}"));
     }
-    fn font(&mut self, _: &mut Machine, n: u32) {
-        self.log(format!("F {n:x}"));
+    fn font(&mut self, m: &mut Machine, n: u32) {
+        self.log(m, format!("F {n:x}"));
     }
-    fn poll(&mut self, _: &mut Machine, list: u32) -> u32 {
-        self.log(format!("Q {list:x} {:x}", self.choice));
+    fn poll(&mut self, m: &mut Machine, list: u32) -> u32 {
+        self.log(m, format!("Q {list:x} {:x}", self.choice));
         self.choice
     }
-    fn show(&mut self, _: &mut Machine, record: u32) {
-        self.log(format!("S {record:x}"));
+    fn show(&mut self, m: &mut Machine, record: u32) {
+        self.log(m, format!("S {record:x}"));
     }
-    fn sound(&mut self, _: &mut Machine, sound: u32, source: u32, volume: u32) {
-        self.log(format!("D {sound:x} {source:x} {volume:x}"));
+    fn sound(&mut self, m: &mut Machine, sound: u32, source: u32, volume: u32) {
+        self.log(m, format!("D {sound:x} {source:x} {volume:x}"));
     }
-    fn say(&mut self, _: &mut Machine, text: u32) {
-        self.log(format!("Y {text:x}"));
+    fn say(&mut self, m: &mut Machine, text: u32) {
+        self.log(m, format!("Y {text:x}"));
     }
-    fn broadcast(&mut self, _: &mut Machine, kind: u32, obj: u32) {
-        self.log(format!("V {kind:x} {obj:x}"));
+    fn broadcast(&mut self, m: &mut Machine, kind: u32, obj: u32) {
+        self.log(m, format!("V {kind:x} {obj:x}"));
     }
-    fn cast(&mut self, _: &mut Machine, spell: u32, target: u32, forced: u32) {
-        self.log(format!("K {spell:x} {target:x} {forced:x}"));
+    fn cast(&mut self, m: &mut Machine, spell: u32, target: u32, forced: u32) {
+        self.log(m, format!("K {spell:x} {target:x} {forced:x}"));
     }
 }
 
 impl IconHooks for Rec {
-    fn icon(&mut self, _: &mut Machine, x: u32, y: u32, frame: u32) {
-        self.log(format!("I {x:x} {y:x} {frame:x}"));
+    fn icon(&mut self, m: &mut Machine, x: u32, y: u32, frame: u32) {
+        self.log(m, format!("I {x:x} {y:x} {frame:x}"));
     }
 }
 
@@ -88,11 +89,11 @@ impl daggerfall::picklist::PickHooks for Rec {
 }
 
 impl ShelfHooks for Rec {
-    fn button(&mut self, _: &mut Machine, handler: u32) {
-        self.log(format!("B {handler:x}"));
+    fn button(&mut self, m: &mut Machine, handler: u32) {
+        self.log(m, format!("B {handler:x}"));
     }
-    fn help(&mut self, _: &mut Machine, id: u32, flag: u32) {
-        self.log(format!("X {id:x} {flag:x}"));
+    fn help(&mut self, m: &mut Machine, id: u32, flag: u32) {
+        self.log(m, format!("X {id:x} {flag:x}"));
     }
     fn key(&mut self, _: &mut Machine, _: u32) -> u32 {
         unreachable!("the frame opens through BookHooks::open")
@@ -107,14 +108,14 @@ impl ShelfHooks for Rec {
         m.w8(0x14_2309, 0);
     }
     fn mouse(&mut self, m: &mut Machine) {
-        self.log("M".into());
+        self.log(m, "M".into());
         m.w8(0x12_AC00, 0);
     }
-    fn back(&mut self, _: &mut Machine, addr: u32, args: &[u32]) {
+    fn back(&mut self, m: &mut Machine, addr: u32, args: &[u32]) {
         // 3B1F3 back to the spellmaker; else the item window's callees
         let tag = if addr == 0x3_B1F3 { "U".to_string() } else { format!("{addr:x}") };
         let a: String = args.iter().map(|v| format!(" {v:x}")).collect();
-        self.log(format!("{tag}{a}"));
+        self.log(m, format!("{tag}{a}"));
     }
 }
 
@@ -397,10 +398,10 @@ fn matches_original() {
 }
 
 impl daggerfall::input::InputHooks for Rec {
-    fn call(&mut self, _: &mut Machine, addr: u32, args: &[u32]) -> u32 {
+    fn call(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32 {
         let tag = if addr == 0x7_CBA1 { "Y".to_string() } else { format!("{addr:x}") };
         let a: String = args.iter().map(|v| format!(" {v:x}")).collect();
-        self.log(format!("{tag}{a}"));
+        self.log(m, format!("{tag}{a}"));
         0
     }
 }
@@ -497,16 +498,23 @@ fn input_matches_original() {
         build(&mut m, seed, &ui, &nums(p[2]), p[3], p[4], p[5]);
         input_setup(&mut m, seed, p[9]);
         let mut h = Rec { calls: Vec::new(), open: 0, choice: 0 };
-        let res = daggerfall::input::frame_input(&mut m, &mut h);
+        let res = common::run(&mut m, |m| daggerfall::input::frame_input(m, &mut h));
         match p[6].split(' ').next().unwrap() {
             "ok" => assert!(res.is_some(), "case {case}: None"),
             "exit" => {
                 assert_eq!(res, None, "case {case}");
                 assert_eq!(m.exit_code, Some(10), "case {case}: exit code");
             }
+            "hang" => {
+                // out of budget anywhere: result only
+                assert_eq!((res, m.exit_code), (None, None), "case {case}");
+                cases += 1;
+                continue;
+            }
             _ => {
                 assert_eq!(res, None, "case {case}");
                 assert_eq!(m.exit_code, None, "case {case}: the original faulted, the port ended the game");
+                assert!(m.latched(), "case {case}: a None that isn't a latched fault");
             }
         }
         let got = if h.calls.is_empty() { "-".to_string() } else { h.calls.join(" ; ") };

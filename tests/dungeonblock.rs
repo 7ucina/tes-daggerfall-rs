@@ -25,13 +25,13 @@ struct Rec {
 }
 
 impl ArchiveHooks for Rec {
-    fn error(&mut self, _: &mut Machine, msg: u32) {
-        self.calls.push(format!("X {msg:x}"));
+    fn error(&mut self, m: &mut Machine, msg: u32) {
+        common::log(m, &mut self.calls, format!("X {msg:x}"));
     }
 }
 
 impl DungeonHooks for Rec {
-    fn call(&mut self, _: &mut Machine, addr: u32, args: &[u32]) -> u32 {
+    fn call(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32 {
         let (tag, ret) = match addr {
             0x13_5D00 => {
                 let i = self.n;
@@ -50,7 +50,7 @@ impl DungeonHooks for Rec {
         if let Some(v) = ret {
             s += &format!(" {v:x}");
         }
-        self.calls.push(s);
+        common::log(m, &mut self.calls, s);
         ret.unwrap_or(0)
     }
 }
@@ -125,9 +125,7 @@ fn matches_original() {
         read_dungeon(&mut s.m, args[0]);
         let mut h = Rec { nils: hex(p[3]), ..Default::default() };
         build(&mut s.m, p[2]);
-        let got = s
-            .m
-            .guard(|m| match w[0] {
+        let got = common::run(&mut s.m, |m| match w[0] {
                 "block" => dungeonblock::block(m, &mut h, 0x19_676C + 4 * args[1]),
                 "list" => {
                     let world = m.r32(0x19_5AC4);
@@ -143,8 +141,7 @@ fn matches_original() {
                     Some(())
                 }
                 o => panic!("{o}"),
-            })
-            .flatten();
+            });
         let exited = s.m.exit_code == Some(10);
         let res = match got {
             Some(()) => "-",
@@ -152,10 +149,15 @@ fn matches_original() {
             None => "fault",
         };
         *kinds.entry(format!("{} {}", w[0], p[5])).or_insert(0) += 1;
-        if p[5] == "fault" || p[5] == "hang" {
+        if p[5] == "hang" {
+            // out of budget anywhere: result only
             assert_eq!(res, "fault", "{line:.300}");
             n += 1;
             continue;
+        }
+        if p[5] == "fault" {
+            // compared like an ok line up to the faulting access
+            assert!(s.m.latched(), "a None that isn't a latched fault: {line:.300}");
         }
         let log = h.calls.join(" ; ");
         assert_eq!(format!("{:x} {:08x}", h.calls.len(), fnv(log.as_bytes())), p[4], "calls: {log:.2000}\n{line:.300}");

@@ -200,8 +200,10 @@ def main():
             out = 'exit' if any(c.startswith('E') for c in calls) else 'ok'
         except emu.GameExit:
             out, eax = 'exit', 0
-        except (emu.Fault, emu.Hang):
-            out, eax = 'fault', 0
+        except emu.Hang:
+            out, eax = 'hang', 0  # out of budget anywhere: result only
+        except emu.Fault:
+            out, eax = 'fault', 0  # calls and digests compared up to the faulting access
         digs = '%08x %08x %x %08x %08x' % (fnv(e.read(*DG)), fnv(e.read(0x1000000, d.arena - 0x1000000)),
                                            d.arena, fnv(e.read(WORK[0], WORK[1] + GAP[1])), fnv(e.read(*LIB)))
         if out == 'ok':

@@ -43,40 +43,40 @@ fn args(a: &[u32]) -> String {
 }
 
 impl InvHooks for Rec {
-    fn break_item(&mut self, _: &mut Machine, item: u32) -> Option<()> {
-        self.log.push(format!("96f95 {item:x}"));
+    fn break_item(&mut self, m: &mut Machine, item: u32) -> Option<()> {
+        common::log(m, &mut self.log, format!("96f95 {item:x}"));
         Some(())
     }
-    fn message(&mut self, _: &mut Machine, id: u32, flag: u32) {
-        self.log.push(format!("3f09f {id:x} {flag:x}"));
+    fn message(&mut self, m: &mut Machine, id: u32, flag: u32) {
+        common::log(m, &mut self.log, format!("3f09f {id:x} {flag:x}"));
     }
-    fn quest_call(&mut self, _: &mut Machine, addr: u32, a: &[u32]) -> u32 {
-        self.log.push(format!("{addr:x}{}", args(a)));
+    fn quest_call(&mut self, m: &mut Machine, addr: u32, a: &[u32]) -> u32 {
+        common::log(m, &mut self.log, format!("{addr:x}{}", args(a)));
         0
     }
-    fn remove_effect(&mut self, _: &mut Machine, effect: u32) {
-        self.log.push(format!("8a4e4 {effect:x}"));
+    fn remove_effect(&mut self, m: &mut Machine, effect: u32) {
+        common::log(m, &mut self.log, format!("8a4e4 {effect:x}"));
     }
-    fn start_spell(&mut self, _: &mut Machine, obj: u32) {
-        self.log.push(format!("5afd5 {obj:x}"));
+    fn start_spell(&mut self, m: &mut Machine, obj: u32) {
+        common::log(m, &mut self.log, format!("5afd5 {obj:x}"));
     }
 }
 
 impl EquipHooks for Rec {
-    fn sound(&mut self, _: &mut Machine, id: u32, at: u32, volume: u32) {
-        self.log.push(format!("69938 {id:x} {at:x} {volume:x}"));
+    fn sound(&mut self, m: &mut Machine, id: u32, at: u32, volume: u32) {
+        common::log(m, &mut self.log, format!("69938 {id:x} {at:x} {volume:x}"));
     }
 }
 
 impl ItemHooks for Rec {
-    fn magic_item(&mut self, _: &mut Machine, item: u32, arg: u32) {
-        self.log.push(format!("60430 {item:x} {arg:x}"));
+    fn magic_item(&mut self, m: &mut Machine, item: u32, arg: u32) {
+        common::log(m, &mut self.log, format!("60430 {item:x} {arg:x}"));
     }
-    fn artifact(&mut self, _: &mut Machine, item: u32, arg: u32) {
-        self.log.push(format!("6077f {item:x} {arg:x}"));
+    fn artifact(&mut self, m: &mut Machine, item: u32, arg: u32) {
+        common::log(m, &mut self.log, format!("6077f {item:x} {arg:x}"));
     }
-    fn book(&mut self, _: &mut Machine, item: u32, kind: u32) {
-        self.log.push(format!("5f75b {item:x} {kind:x}"));
+    fn book(&mut self, m: &mut Machine, item: u32, kind: u32) {
+        common::log(m, &mut self.log, format!("5f75b {item:x} {kind:x}"));
     }
 }
 
@@ -85,27 +85,27 @@ impl ActionHooks for Rec {
         match addr {
             0x12_B136 => {
                 m.w8(0x12_AC00, 0);
-                self.log.push("12b136".into());
+                common::log(m, &mut self.log, "12b136".to_string());
             }
             0x8_80F8 => {
                 m.w32(a[0] + 0xC, MAPREC);
-                self.log.push("880f8 F".into());
+                common::log(m, &mut self.log, "880f8 F".to_string());
             }
             0x8_6397 => {
                 let f = if a[0] == MAP_SCRATCH { "F".to_string() } else { format!("{:x}", a[0]) };
-                self.log.push(format!("86397 {f}"));
+                common::log(m, &mut self.log, format!("86397 {f}"));
             }
             0x6_3495 => {
-                self.log.push(format!("63495{} {:x}", args(a), self.spawned));
+                common::log(m, &mut self.log, format!("63495{} {:x}", args(a), self.spawned));
                 return self.spawned;
             }
             0x4_2F0F => {
-                self.log.push(format!("42f0f{} {:x}", args(a), self.key));
+                common::log(m, &mut self.log, format!("42f0f{} {:x}", args(a), self.key));
                 return self.key;
             }
             0x8_C4E4 => {
                 m.w32(0x19_5B8C, self.typed);
-                self.log.push(format!("8c4e4{}", args(a)));
+                common::log(m, &mut self.log, format!("8c4e4{}", args(a)));
             }
             0x9_830F => {
                 let (l, i) = self.stale.front().copied().unwrap_or((0, 0));
@@ -113,7 +113,7 @@ impl ActionHooks for Rec {
                     return l;
                 }
                 self.stale.pop_front();
-                self.log.push(format!("9830f {l:x} {i:x}"));
+                common::log(m, &mut self.log, format!("9830f {l:x} {i:x}"));
                 return i;
             }
             0x9_2BF7 => {
@@ -121,7 +121,7 @@ impl ActionHooks for Rec {
                     self.failed = true;
                 }
             }
-            _ => self.log.push(format!("{addr:x}{}", args(a))),
+            _ => common::log(m, &mut self.log, format!("{addr:x}{}", args(a))),
         }
         0
     }
@@ -202,7 +202,7 @@ fn matches_original() {
         }
         h.log.clear();
         let m = &mut pw.m;
-        let res: Option<Option<u32>> = match op {
+        let res: Option<Option<u32>> = common::run(m, |m| match op {
             "frame" => frame(m, &mut h).map(|_| None),
             "sdown" => {
                 scroll_down(m, LEFT_TOP, 0x1A_A58A);
@@ -257,19 +257,27 @@ fn matches_original() {
                 Some(None)
             }
             _ => panic!("{op}"),
-        };
+        });
         let res = if h.failed { None } else { res };
         *seen.entry(op.to_string()).or_default() += 1;
-        if p[2] == "fault" || p[2] == "hang" {
+        if p[2] == "hang" {
+            // out of budget anywhere: result only
             assert_eq!(res, None, "case {n}: {}", p[0]);
-            assert_eq!(pw.m.exit_code, None, "the port ended the game where the original faulted");
+            assert_eq!(m.exit_code, None, "case {n}: {}", p[0]);
             continue;
         }
-        let res = res.unwrap_or_else(|| panic!("case {n}: port gave None, original {}", &p[2][..p[2].len().min(300)]));
         let r: Vec<&str> = p[2].splitn(2, ' ').collect();
-        if let Some(v) = res {
-            let want = if op == "open" { hex(r[0]) & 0xFF } else { hex(r[0]) };
-            assert_eq!(v, want, "result, case {n}: {}", p[0]);
+        if r[0] == "fault" {
+            // compared like an ok line up to the faulting access
+            assert_eq!(res, None, "case {n}: {}", p[0]);
+            assert!(m.latched(), "a None that isn't a latched fault, case {n}: {}", p[0]);
+            assert_eq!(m.exit_code, None, "the port ended the game where the original faulted");
+        } else {
+            let res = res.unwrap_or_else(|| panic!("case {n}: port gave None, original {}", &p[2][..p[2].len().min(300)]));
+            if let Some(v) = res {
+                let want = if op == "open" { hex(r[0]) & 0xFF } else { hex(r[0]) };
+                assert_eq!(v, want, "result, case {n}: {}", p[0]);
+            }
         }
         let calls = if h.log.is_empty() { "-".to_string() } else { h.log.join(" ; ") };
         assert_eq!(calls, r[1], "calls, case {n}: {}", p[0]);
