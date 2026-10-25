@@ -71,8 +71,13 @@ impl TextHooks for Replay {
     fn quest_symbol(&mut self, m: &mut Machine, name: u32, kind: u32, other: u32) -> Option<u32> {
         Some(self.call(m, "Q", &[name, kind, other], true))
     }
+    /// 342E3 for real (gen_talk logs "B building" and lets it run).
     fn building_npc(&mut self, m: &mut Machine, building: u32) -> u32 {
-        self.call(m, "B", &[building], true)
+        self.call(m, "B", &[building], false);
+        if m.stopped() {
+            return 0;
+        }
+        daggerfall::quest::building_keeper(m, building)
     }
     fn error(&mut self, m: &mut Machine, msg: u32) {
         self.call(m, "E", &[msg], false);

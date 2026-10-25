@@ -81,7 +81,18 @@ rec(0x12DB50, 'X', ('eax',))
 rec(0x6CB53, 'I', ('eax', 'edx'), 'image', unless=lambda ret: 0x1D2F0 <= ret < 0x1D54B)
 rec(0x411BF, 'A', ('eax', 'edx'))
 rec(0x12B136, 'Z', ())
-rec(0x342E3, 'B', ('eax',), 'npc')
+
+
+def keeper(m):
+    """342E3, the building's keeper among the quests, runs for real
+    (quest.rs building_keeper), logged "B building"; the answer the stub
+    once drew is still drawn, unused, so the random stream doesn't move."""
+    answers['npc']()
+    calls.append('B %x' % m.reg('eax'))
+    return emu.PASS
+
+
+e.stub(0x342E3, keeper)
 rec(0x2CE9E, 'Q', ('eax', 'edx', 'ebx'), 'symbol')
 e.fatal_box('E', calls)
 # 4AB2F (the fee's journey) passes time for real: its callees as

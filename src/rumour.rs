@@ -31,8 +31,15 @@ use crate::world::player_ties;
 
 pub trait RumourHooks: TextHooks {
     /// 4A748: quest `quest`'s message `msg` expanded into 190FE4 (left
-    /// empty when it has none).
-    fn quest_message(&mut self, m: &mut Machine, quest: u32, msg: u32);
+    /// empty when it has none): by default the real routine
+    /// (text::quest_message; 1D766 passes width 0). None where the
+    /// original faults or the expansion ends the game.
+    fn quest_message(&mut self, m: &mut Machine, quest: u32, msg: u32) -> Option<()>
+    where
+        Self: Sized,
+    {
+        text::quest_message(m, self, quest, msg, 0)
+    }
     /// 3EC2A: the notice box with the text at `text` (`flag` as passed).
     fn notice(&mut self, m: &mut Machine, text: u32, flag: u32);
 }
@@ -83,8 +90,9 @@ impl<H: QcomHooks> TextHooks for ByCall<'_, H> {
 }
 
 impl<H: QcomHooks> RumourHooks for ByCall<'_, H> {
-    fn quest_message(&mut self, m: &mut Machine, quest: u32, msg: u32) {
+    fn quest_message(&mut self, m: &mut Machine, quest: u32, msg: u32) -> Option<()> {
         self.0.call(m, 0x4_A748, &[quest, msg]);
+        Some(())
     }
     fn notice(&mut self, m: &mut Machine, text: u32, flag: u32) {
         self.0.call(m, 0x3_EC2A, &[text, flag]);
@@ -387,7 +395,7 @@ pub fn quest_rumour(m: &mut Machine, h: &mut impl RumourHooks, quest: u32, msg: 
     }
     m.w8(QUIET, 1);
     m.w8(TEXT, 0);
-    h.quest_message(m, quest, msg);
+    h.quest_message(m, quest, msg)?;
     if m.r8(TEXT) == 0 {
         return Some(());
     }

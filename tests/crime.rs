@@ -70,7 +70,12 @@ impl TimeHooks for Rec {
         if m.stopped() {
             return 0; // no time passing logged past a fault (every stub answers 0)
         }
-        common::time_call(&mut self.tlog, addr, args)
+        let v = common::time_call(&mut self.tlog, addr, args);
+        if addr == 0x3_42E3 {
+            // the keeper runs for real (noted in the time log first)
+            return daggerfall::quest::building_keeper(m, args[0]);
+        }
+        v
     }
     // gen_crime runs without the game's files: the rumours are stubs
     fn real_rumours(&self) -> bool {

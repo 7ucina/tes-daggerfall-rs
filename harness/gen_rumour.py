@@ -58,9 +58,15 @@ def qstub(m):
     m.set_reg('eax', QSTR)
 
 
+REAL_MSG = [False]
+
+
 def message(m):
-    """4A748: the quest message into 190FE4 (the case's synthetic text)."""
+    """4A748: the quest message into 190FE4 (the case's synthetic text);
+    in the aim block ('Q') it runs for real on the quest's QRC."""
     calls.append('M %x %x' % (m.reg('eax'), m.reg('edx') & 0xFFFF))
+    if REAL_MSG[0]:
+        return emu.PASS
     e.write(0x190fe4, msg_text[0] + b'\0')
 
 
@@ -160,7 +166,19 @@ def digests():
 
 
 KINDS = ['w'] * 5 + ['n'] * 2 + ['r'] * 3 + ['p'] * 2 + ['q'] * 3 + ['c'] * 4
-for n in range(count):
+QRCS = sorted(f[:-4].encode() for f in os.listdir(os.path.join(sys.argv[2], 'ARENA2'))
+              if f.upper().endswith('.QRC') and len(f) == 12)
+
+
+def qrc_ids(name):
+    b = dos.host_bytes(os.path.join(sys.argv[2], 'ARENA2', name.decode() + '.QRC'))
+    k = struct.unpack_from('<h', b, 0)[0] // 6
+    return [struct.unpack_from('<H', b, 2 + 6 * i)[0] for i in range(max(k, 0))]
+
+
+def one(n, aim=False):
+    """One case; aim: the aim block's 'Q' (4A748 for real on a quest
+    named after a real QRC)."""
     snap.restore()
     e.write(0, bytes(0x10000))
     e.write(WORK, bytes(BUF))
@@ -172,6 +190,8 @@ for n in range(count):
     hit[0] = 0
     font()
     kind = r.choice(KINDS)
+    if aim:
+        kind = 'Q'
     seed = r.getrandbits(32)
     e.w32(emu.RAND_SEED, seed)
     e.write(NAME, b'ARENA2\\TEXT.RSC\0')
@@ -191,6 +211,11 @@ for n in range(count):
     build_player(members)
     e.w32(0x195AA0, PLAYER)
     quests = [(r.randrange(0x100), text(1, 9)) for _ in range(r.choice([0, 1, 3]))]
+    if aim:
+        # named after real QRCs (numberless: +4 is 0, so 4A748 opens the
+        # name at +6), now and then a name with no file
+        quests = [(r.randrange(0x100), r.choice(QRCS * 6 + [b'ZZZZZZZZ']))
+                  for _ in range(r.choice([1, 1, 2, 3]))]
     build_quests(quests)
     e.w32(0x195A00, QROOT)
     region = r.randrange(62)
@@ -243,12 +268,21 @@ for n in range(count):
         ops.append('q.%x.%x.%x.%x.%s.%s' % (q, r.getrandbits(16), r.getrandbits(32),
                                              r.choice([0, 2, 6, 0x22, r.getrandbits(8)]), msg_text[0].hex() or '-',
                                              long.hex() or '-'))
+    elif kind == 'Q':
+        k = r.randrange(len(quests))
+        q = QROOT + 0x80 * (k + 1) + 0x47
+        ids_ = qrc_ids(quests[k][1]) if quests[k][1] in QRCS else []
+        msg = r.choice(ids_ * 4 + [r.randrange(0x10000)]) if ids_ else r.randrange(0x10000)
+        msg_text[0] = b''
+        ops.append('Q.%x.%x.%x.%x.-.-' % (q, msg | (r.getrandbits(16) << 16 if r.random() < 0.2 else 0),
+                                         r.getrandbits(32), r.choice([0, 2, 6, 0x22, r.getrandbits(8)])))
     else:
         ops.append('c')
     results = []
     for op in ops:
         f = op.split('.')
-        a = [int(x, 16) for x in f[1:5]] if f[0] in 'wq' else [int(x, 16) for x in f[1:]]
+        a = [int(x, 16) for x in f[1:5]] if f[0] in 'wqQ' else [int(x, 16) for x in f[1:]]
+        REAL_MSG[0] = f[0] == 'Q'
         try:
             if f[0] == 'o':
                 res = e.call(0x1d113)
@@ -263,7 +297,7 @@ for n in range(count):
                 res = e.call(0x1d2f0, eax=a[0])
             elif f[0] == 'p':
                 res = e.call(0x1d46a, eax=a[0])
-            elif f[0] == 'q':
+            elif f[0] in 'qQ':
                 res = e.call(0x1d766, eax=a[0], edx=a[1], ebx=a[2], ecx=a[3])
             else:
                 res = e.call(0x1d8ad, budget=20_000_000)
@@ -284,5 +318,18 @@ for n in range(count):
         kind, n, 'U' if hit[0] else 'P', seed, spec, secret, ' '.join('%x.%x' % mb for mb in members) or '-',
         ' '.join('%x.%s' % (q[0], q[1].hex()) for q in quests) or '-', ' '.join('%x' % g for g in glob), roots,
         file, ';'.join(ops), ';'.join(results), ';'.join(c.replace(' ', ':') for c in calls) or '-', digests()))
+    REAL_MSG[0] = False
     if results and results[-1] in ('fault', 'hang'):
         e.write(MID[0], pristine_mid)
+
+
+for n in range(count):
+    one(n)
+
+# aim block (its own stream, after the random cases): 'Q' - 1D766 with
+# 4A748 for real, a running quest named after a real QRC and one of its
+# messages (now and then another number or a name with no file)
+AIM = 300
+r = random.Random((int(sys.argv[3]) if len(sys.argv) > 3 else 1) * 1000 + 1)
+for n in range(count, count + AIM):
+    one(n, aim=True)
