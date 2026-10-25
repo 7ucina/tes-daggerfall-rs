@@ -32,6 +32,7 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import emu  # noqa: E402
+import missilestubs  # noqa: E402
 from fill import fill, fnv  # noqa: E402
 from poolworld import PoolWorld  # noqa: E402
 
@@ -50,7 +51,7 @@ count = int(sys.argv[4]) if len(sys.argv) > 4 else 2000
 calls = []
 queues = {}
 e.fatal_box('50069', calls)
-for a, regs in ((0x69938, ('eax', 'edx', 'ebx')), (0x3f09f, ('eax', 'edx')), (0x5aae4, ('eax', 'edx', 'ebx')),
+for a, regs in ((0x69938, ('eax', 'edx', 'ebx')), (0x3f09f, ('eax', 'edx')),
                 (0x4a82a, ('eax', 'edx')), (0x142790, ()), (0x8c566, ('eax', 'edx')), (0x7cc66, ()),
                 (0xcdd81, ('eax',)), (0x4a6b5, ('eax', 'edx', 'ebx')),
                 # what the ported callees (door 99922, damage 2E914, the
@@ -58,13 +59,86 @@ for a, regs in ((0x69938, ('eax', 'edx', 'ebx')), (0x3f09f, ('eax', 'edx')), (0x
                 # real) call that isn't ported: linkframe.rs's Via. 40AFD,
                 # 40FC1 (death 2ECBE) and 2F3FA run for real too.
                 (0x64589, ('eax', 'edx')), (0x1b470, ('eax', 'edx')),
-                (0x2f490, ('eax', 'edx', 'ebx')), (0x797e2, ('eax', 'edx')), (0x3edf4, ('eax', 'edx', 'ebx')),
+                (0x797e2, ('eax', 'edx')), (0x3edf4, ('eax', 'edx', 'ebx')),
                 (0x7de23, ('eax',)), (0x96f95, ('eax',)), (0x67270, ()), (0x5a9f8, ('eax', 'edx')),
                 (0x601ed, ('eax', 'edx')), (0x2f369, ('eax',)), (0x5b772, ('eax', 'edx')), (0x20c87, ('eax',)),
                 (0xcd53c, ())):
     e.record(a, '%x' % a, calls, regs=regs)
 # 65937 runs from 6480F; from a hit (HitHooks, two arguments) it would be stubbed
 e.record(0x65937, '65937', calls, regs=('eax', 'edx'), unless=lambda ra: 0x6480f <= ra < 0x6530c)
+# 2F490 (the hurt picture) runs for real inside the cast (5ABE6..5B206:
+# missile.rs's flash), as gen_effect.py has it
+e.record(0x2f490, '2f490', calls, regs=('eax', 'edx', 'ebx'), unless=lambda ra: 0x5abe6 <= ra < 0x5b206)
+# 5AAE4 by address, but for real from 6480F in aim block 3
+e.record(0x5aae4, '5aae4', calls, regs=('eax', 'edx', 'ebx'), unless=lambda ra: REAL[0] and 0x6480f <= ra < 0x6530c)
+
+# aim block 3: the trap's spell 5AAE4 runs for real when 6480F calls it
+# (linkframe.rs's cast: effect::add_effect), stubbed as gen_effect.py
+# stubs the effect runtime - missiles as missilestubs (answers in the
+# queues sight/way/col/met; 135DE4 answers PICTURE), the appliers'
+# presentation recorded by address, the input read clearing its flag,
+# 7D62B's seven arguments logged; 5ABE6 (the cast) and 2F72F run for
+# real; the landing's stale word (5B408's [esp-20h]) is planted 0, the
+# port's stand-in
+REAL = [False]
+PICTURE = SCRATCH + 0x2000
+HMQ = {'sight': [], 'way': [], 'col': [], 'met': 0}
+missilestubs.install(e, calls, HMQ, PICTURE, skip={0x69938, 0x64589, 0x2f72f, 0x5abe6})
+for a, regs in ((0x3ec2a, ('eax', 'edx')), (0x58e15, ()), (0x728d2, ()), (0x7d3ca, ('eax',)), (0x82487, ()),
+                (0x92349, ()), (0x1d739, ()), (0x60430, ('eax', 'edx')), (0x6077f, ('eax', 'edx')),
+                (0x5f75b, ('eax', 'edx'))):
+    e.record(a, '%x' % a, calls, regs=regs)
+
+
+def input_read(m):
+    calls.append('12b136')
+    m.w8(0x12ac00, 0)
+
+
+e.stub(0x12b136, input_read)
+
+
+def ask(m):
+    calls.append('7d62b %x %x %x %x %x %x %x' % (m.reg('eax'), m.reg('edx'), m.reg('ebx'), m.reg('ecx'),
+                                                  m.stack_arg(0), m.stack_arg(1), m.stack_arg(2)))
+    m.pop_args = 12
+
+
+e.stub(0x7d62b, ask)
+e.uc.hook_add(emu.UC_HOOK_CODE, lambda uc, a, sz, _: e.w32(e.reg('esp') - 0x20, 0), begin=0x5b408, end=0x5b408)
+KINDS_T = e.read(0x17b202, 0x100)
+# the seven cost formulas' types below the appliers' table end (34h)
+SPELL_TYPES = [t for t in range(0x34) if 1 <= KINDS_T[t] <= 7]
+
+
+def spell_record(q, n, sid):
+    """A spellbook entry (gen_diseaseday.held_record's shape), id `sid`,
+    in use."""
+    b = bytearray(fill(n * 16 + 9, 0x59))
+    effects = q.randrange(1, 4)
+    for i in range(3):
+        b[2 * i] = q.choice(SPELL_TYPES) if i < effects else 0xff
+        b[2 * i + 1] = q.choice([0, 1, 2, 3, q.randrange(8), 8, 9, 10, q.randrange(256)])
+        b[0xe + 3 * i] = q.choice([0xff, 1, 2, 5, q.randrange(30)])
+        b[0xf + 3 * i] = q.choice([0, 1, 2, q.randrange(10)])
+        b[0x10 + 3 * i] = q.choice([1, 1, 2, 4, q.randrange(1, 20), 0xfe])
+        b[0x17 + 3 * i] = q.randrange(60)
+        b[0x18 + 3 * i] = q.randrange(6)
+        b[0x19 + 3 * i] = q.choice([1, 2, 3, 5, q.randrange(1, 10)])
+        lo1, lo2 = q.randrange(10), q.randrange(5)
+        b[0x20 + 5 * i:0x25 + 5 * i] = bytes([lo1, lo1 + q.randrange(10), lo2, lo2 + q.randrange(5),
+                                              q.choice([1, 1, 2, 3, q.randrange(1, 8)])])
+    for k in (0x12, 0x14, 0x16):
+        b[k] = q.choice(SPELL_TYPES + [0xff])
+    b[6] = q.randrange(6)
+    b[7] = q.choice([0, 0, 1, 2, 3, 4, 5])
+    b[0x2f] = 1
+    if q.random() < 0.5:
+        b[0x3f:0x43] = bytes(4)
+    b[0x48] = q.choice([0, 5, 0xfa])
+    b[0x49] = sid
+    b[0x50] = 0
+    return bytes(b)
 
 
 def loot(m):
@@ -282,7 +356,34 @@ def case(n, r, aim):
         st(sp + 0x49, 1, pick(0, 1, 5, 0x10, r.randrange(256)))
     q = {'8c5c9': [pick(0, 0, 1) for _ in range(pick(0, 1, 2, 3))],
          '99922': [pick(0, 1, 1) for _ in range(3)]}
-    if aim == 2:
+    REAL[0] = aim == 3
+    HMQ.update(sight=[], way=[], col=[], met=0)
+    if aim == 3:
+        # the trap's spell for real: record 0 a kind-9 trap whose countdown
+        # runs out, its spell a crafted entry (types the cost formulas
+        # know) at the book's first slot; the missile answers queued
+        rec = LINKS
+        st(rec + 9, 1, 9)
+        st(rec + 0xc, 1, pick(0, 2, 4, 6))
+        sid = pick(1, 5, 0x10, r.randrange(256))
+        st(rec + 3, 1, sid)
+        st(0x195798, 4, pick(0, 1, 5))
+        st(0x195ab0, 4, 5)
+        st(player + 0x47 + 0x81, 1, pick(1, 2, 10, 255))
+        b = spell_record(r, n, sid)
+        for k in range(0, 0x58, 4):
+            st(SPELLS + k, 4, int.from_bytes(b[k:k + 4], 'little'))
+        st(SPELLS + 0x58, 1, b[0x58])
+        HMQ['sight'] = [pick(0, 1, 1) for _ in range(4)]
+        HMQ['way'] = [pick(0, 0, 1) for _ in range(4)]
+        HMQ['col'] = [pick(0, 0, 2, 8) for _ in range(4)]
+        HMQ['met'] = pick(0, r.choice(objs + [player]))
+        for k in ('sight', 'way', 'col'):
+            q[k] = list(HMQ[k])
+        q['met'] = [HMQ['met']]
+        q['real'] = [1]
+        op = 'step'
+    elif aim == 2:
         aim2(r, pick, st, objs, player, q)
         op = pick('step', 'step', 'step', 'frame')
         if op == 'frame':
@@ -371,3 +472,8 @@ for n in range(count, count + 300):
 r = random.Random(seed0 * 1000 + 2)
 for n in range(count + 300, count + 600):
     case(n, r, 2)
+# aim block 3 (its own stream): the trap's spell cast for real (5AAE4,
+# effect.rs's runtime) from crafted spellbook entries
+r = random.Random(seed0 * 1000 + 3)
+for n in range(count + 600, count + 800):
+    case(n, r, 3)
