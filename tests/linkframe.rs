@@ -8,7 +8,7 @@ use std::collections::HashMap;
 const LINKS: u32 = 0x19_9D78;
 const ACTIVE: u32 = 0x1A_3978;
 const SCRATCH: u32 = 0x1C2_0000;
-const SCRATCH_SIZE: usize = 0x1000;
+const SCRATCH_SIZE: usize = 0x4_0000;
 const LINE: u32 = SCRATCH + 0x400;
 
 struct Rec {
@@ -33,6 +33,12 @@ impl LinkHooks for Rec {
         };
         let mut parts = vec![format!("{addr:x}")];
         parts.extend(args.iter().map(|a| format!("{a:x}")));
+        if addr == 0x8_9035 {
+            // the effect's block, logged as gen_linkframe's stub does
+            let o = args[0];
+            let (m, b) = (_m.r16(o + 0x47 + 0x50), (_m.r8(o + 0x48), _m.r8(o + 0x4D)));
+            parts.extend([format!("{m:x}"), format!("{:x}", b.0), format!("{:x}", b.1)]);
+        }
         if let Some(v) = ret {
             parts.push(format!("{v:x}"));
         }
@@ -104,7 +110,8 @@ fn matches_original() {
         if res != "fault" && res != "hang" {
             assert_eq!(calls, rcalls, "{n} {op}: calls");
             let scratch = common::fnv(&pw.m.mem[SCRATCH as usize..SCRATCH as usize + SCRATCH_SIZE]);
-            assert_eq!(format!("{} {scratch:08x}", pw.digests()), p[6], "{n} {op}: digests");
+            let low = common::fnv(&pw.m.mem[..0x1000]);
+            assert_eq!(format!("{} {scratch:08x} {low:08x}", pw.digests()), p[6], "{n} {op}: digests");
         }
         cases += 1;
     }

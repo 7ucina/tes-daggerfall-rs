@@ -13,7 +13,9 @@ tick count, the trap countdown, the player's level and the camera. The
 booted session leaves every global these read at 0, so each case plants
 them: the text buffer [195C44], the answers at 190FE4, the riddle's line
 (7CBA1's answer), the spell table [195B04] and the work buffer [147954]
-live in a scratch area above the arena, planted in full and digested.
+live in a scratch area above the arena, 256 KB planted in full each case
+and digested (65864's search runs on through it to a match: past it,
+whatever an earlier case left - a riddle's screen copy - would decide).
 
 Stubbed (logged with their registers): 69938, 3F09F, 5AAE4, 4A82A,
 7CBA1 (answers LINE), 142790, 8C566, 8C5C9 (answers from the case's
@@ -36,7 +38,7 @@ from poolworld import PoolWorld  # noqa: E402
 LINKS, COUNT, ACTIVE, ACOUNT, SIZE = 0x199d78, 0x1a3a78, 0x1a3978, 0x1a3a7c, 0x27
 SCRATCH = 0x1c20000
 TEXT, LINE, SPELLS, WORK = SCRATCH, SCRATCH + 0x400, SCRATCH + 0x600, SCRATCH + 0x1000
-SCRATCH_SIZE = 0x1000
+SCRATCH_SIZE = 0x40000
 ANSWERS = 0x190fe4
 KINDS = [0, 1, 1, 1, 8, 8, 8, 0x81, 0x82, 9, 0xa, 0xb, 0xc, 0xd, 0xe, 0xf, 0x10, 0x11, 0x12, 0x13, 0x14,
          0x15, 0x16, 0x17, 0x18, 0x19, 0x1a, 0x1b, 0x1c, 0x1d, 0x1e, 0x1f, 0x63, 2, 0x20, 0x80, 0xff]
@@ -51,9 +53,19 @@ e.fatal_box('50069', calls)
 for a, regs in ((0x69938, ('eax', 'edx', 'ebx')), (0x3f09f, ('eax', 'edx')), (0x5aae4, ('eax', 'edx', 'ebx')),
                 (0x4a82a, ('eax', 'edx')), (0x142790, ()), (0x8c566, ('eax', 'edx')), (0x7cc66, ()),
                 (0xcdd81, ('eax',)), (0x4a6b5, ('eax', 'edx', 'ebx')), (0x2e914, ('eax', 'edx', 'ebx')),
-                (0x65a8c, ('eax', 'edx', 'ebx')), (0x65937, ('eax', 'edx', 'ebx', 'ecx')),
-                (0x89035, ('eax', 'edx', 'ebx'))):
+                (0x65a8c, ('eax', 'edx', 'ebx')), (0x65937, ('eax', 'edx', 'ebx', 'ecx'))):
     e.record(a, '%x' % a, calls, regs=regs)
+
+
+def apply(m):
+    # 89035 the effect applied: its block (strength +50h, +1, kind +6 of
+    # the +47h block) logged too - 6546F deletes the object right after
+    o = m.reg('eax')
+    calls.append(' '.join('%x' % v for v in [0x89035, o, m.reg('edx'), m.reg('ebx'), m.u16(o + 0x47 + 0x50),
+                                             m.u8(o + 0x48), m.u8(o + 0x4d)]))
+
+
+e.stub(0x89035, apply)
 e.record(0x7cba1, '7cba1', calls, regs=('eax',), ret=lambda: LINE)
 
 
@@ -77,7 +89,7 @@ def move(m):
 e.stub(0x8deb4, move)
 
 
-def case(n, r):
+def case(n, r, aim):
     def pick(*vals):
         return r.choice(vals)
 
@@ -180,6 +192,37 @@ def case(n, r):
         st(sp + 0x49, 1, pick(0, 1, 5, 0x10, r.randrange(256)))
     q = {'8c5c9': [pick(0, 0, 1) for _ in range(pick(0, 1, 2, 3))],
          '99922': [pick(0, 1, 1) for _ in range(3)]}
+    if aim:
+        rec = LINKS
+        st(rec + 0xc, 1, pick(0, 2, 4, 6))
+        s = pick('noobj', 'noobj', 'mount0', 'dmg', 'effect')
+        if s == 'noobj':
+            st(rec + 0x23, 4, 0)
+            st(rec + 9, 1, pick(1, 1, 8, 0xf, 0x1c, 0x1f))
+            st(0, 1, pick(0, 0x20, 7))
+            st(0x33, 4, pick(mount, objs[0], 0))
+            st(inner + 0x33, 4, pick(r.choice(objs + [player]), 0))
+        elif s == 'mount0':
+            o = objs[0]
+            st(rec + 0x23, 4, o)
+            st(rec + 9, 1, 1)
+            st(o + 0x33, 4, r.choice(objs))   # a plain object: its +3Fh is 0
+            st(0x33, 4, pick(r.choice(objs + [player]), 0))
+        elif s == 'dmg':
+            st(rec + 9, 1, 0x15)
+            st(rec + 3, 1, 0)
+            st(rec + 4, 1, pick(0, 0, 1, 2))
+            st(0x195798, 4, pick(1, 5))
+            st(0x195ab0, 4, 5)
+            st(player + 0x47 + 0x81, 1, pick(1, 10, 255))
+        else:
+            st(rec + 9, 1, pick(0x16, 0x17, 0x18, 0x19))
+            st(player + 0x47 + 0x81, 1, pick(1, 10, 255))
+        op = pick('step', 'step', 'frame')
+        if op == 'frame':
+            st(ACOUNT, 4, 1)
+            st(ACTIVE, 4, rec)
+            st(rec + 0xa, 1, 0)
     queues.clear()
     queues.update({k: list(v) for k, v in q.items()})
     args = []
@@ -193,6 +236,8 @@ def case(n, r):
         args = [pick(*[e.u8(SPELLS + 0x59 * k + 0x49) for k in range(4)], r.randrange(256))]
     elif op == 'effect':
         args = [pick(0, 1, 2, 3), pick(0, 1, 5, 0x100, r.getrandbits(32))]
+    if aim and op == 'step':
+        args = [LINKS]
     addr = {'frame': 0x64708, 'step': 0x6480f, 'show': 0x6530c, 'answer': 0x65398, 'spell': 0x65864,
             'effect': 0x6546f}[op]
     calls.clear()
@@ -207,11 +252,18 @@ def case(n, r):
     except emu.Hang:
         res = 'hang'
     qs = ' '.join('%s:%s' % (k, ','.join('%x' % v for v in q[k]) or '-') for k in sorted(q))
-    print('%d %s | %s | %s | %s | %s | %s %s | %s %08x' % (
+    print('%d %s | %s | %s | %s | %s | %s %s | %s %08x %08x' % (
         n, op, ' '.join('%x' % z for z in sizes), ' '.join(w), ' '.join('%x' % a for a in args) or '-', qs, res,
-        ' ; '.join(calls) or '-', pw.digests(), fnv(e.read(SCRATCH, SCRATCH_SIZE))))
+        ' ; '.join(calls) or '-', pw.digests(), fnv(e.read(SCRATCH, SCRATCH_SIZE)), fnv(e.read(0, 0x1000))))
 
 
 r = random.Random(seed0)
 for n in range(count):
-    case(n, r)
+    case(n, r, False)
+# aim block 1 (its own stream): records with no object (their writes go to
+# low memory - a frame stamp at 2Bh, a mount read through [33h], planted),
+# a mount with no child, the damage trap with a zero low bound as the
+# countdown runs out, and the effects 16h..19h
+r = random.Random(seed0 * 1000 + 1)
+for n in range(count, count + 300):
+    case(n, r, True)
