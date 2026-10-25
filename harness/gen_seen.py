@@ -86,10 +86,20 @@ def main():
         for a, s, v in ws:
             e.write(a, (v & ((1 << (8 * s)) - 1)).to_bytes(s, 'little'))
         args = [at(a, made, pw.world()) & 0xffffffff for a in args]
-        if op == 'knock' and aim and r.random() < 0.3:
-            # the force that cancels the weight (force + weight = 0)
+        if op == 'knock' and aim:
+            # forces against the target's weight (4A3EC probed first): the
+            # one that cancels it (force + weight = 0), and those about it
+            # (force = weight gives a speed of exactly `size`; below it the
+            # product is negative and rounds toward zero)
             wt = e.call(0x4a3ec, eax=args[0])
-            args[1] = (-wt) & 0xffffffff
+            args[1] = r.choice([-wt, wt, wt, wt - 1, wt // 2, wt // 3, wt + 1, 2 * wt, 15 * wt, 0, -1]) & 0xffffffff
+            if r.random() < 0.6:
+                args[3] = r.choice([14, 15, 16, 15, 1, 3, 7, 0x101, -3]) & 0xffffffff
+            elif r.random() < 0.7:
+                # a large negative size with a force of several weights:
+                # the speed wraps past 16 bits, so its rounding shows
+                args[1] = r.choice([2, 3, 5, 15]) * wt & 0xffffffff
+                args[3] = r.choice([-0x7fff0000, -0x12345, -0x10100, -70000, -0x40000100, -0x2468ac]) & 0xffffffff
         q.clear()
         q.update(ans)
         anss = ' '.join('%x=%s' % (a, ','.join('%x' % v for v in vs)) for a, vs in sorted(q.items())) or '-'
@@ -175,17 +185,22 @@ def seen_case(r, aim, objs, w, ans, obj, wr):
 def knock_case(r, aim, objs, w, ans, obj, wr):
     t = obj(-1, 0x300)
     kind = r.choice([0x12, 0x12, 0x12, 2, 2, 0x22])
+    if aim:
+        # a creature that can be moved and isn't already: the formula runs
+        kind = r.choice([0x12, 0x12, 0x12, 2])
     wr(t, 0, 1, kind)
     mon = r.choice([r.randrange(0x2b), r.randrange(0x2b), 0x2b, 0x2c, 0x80, r.getrandbits(8)])
+    if aim:
+        mon = r.choice([k for k in range(0x2b) if k not in (0x12, 0x17)] + [0x2b, 0x2c])
     wr(t, 0x47 + 0x43, 1, mon)
-    wr(t, 0x47 + 0x1f8, 1, r.choice([0, 0, 0x10, 0x11, r.getrandbits(8)]))
+    wr(t, 0x47 + 0x1f8, 1, 0 if aim and r.random() < 0.8 else r.choice([0, 0, 0x10, 0x11, r.getrandbits(8)]))
     wr(t, 0x47 + 0x40, 1, r.getrandbits(8))
     if kind == 2:
         wr(t, 0x47 + 0x20, 2, r.choice([3, 0x17, 1, 2]))
         wr(t, 0x47 + 0x22, 2, r.choice([0x12, 0, 3]))
         wr(t, 0x47 + 0x39, 4, r.choice([0, 1, 4, 0x28, 0x100, r.getrandbits(16)]))
         wr(t, 0x47 + 0x31, 1, r.getrandbits(8))
-    for _ in range(r.choice([0, 0, 1, 3])):
+    for _ in range(r.choice([0, 0, 1, 3]) if not aim or r.random() < 0.3 else 0):
         c = obj(t, 0x80)
         wr(c, 0, 1, r.choice([2, 2, 0x12]))
         wr(c, 0x47 + 0x20, 2, r.choice([1, 2, 3, 0x17]))
@@ -269,7 +284,9 @@ def pick_case(r, aim, area, cam, objs, w, ans, obj, wr):
                 w.append((ent + 0x42 * j + 4, 4, MODELS))
         elif kind == 0x38:
             ne = r.choice([0, 1, 3])
-            wr(k, 0x1b, 2, ne)
+            # (aim: a count with a high byte, read as a word)
+            # (101h: a byte read would stop after entry 0)
+            wr(k, 0x1b, 2, 0x101 if aim and ne == 3 and r.random() < 0.5 else ne)
             for j in range(ne):
                 wr(k, 0x47 + 0x42 * j + 4, 4, MODELS)
                 wr(k, 0x47 + 0x42 * j, 2, r.getrandbits(16))
@@ -293,7 +310,37 @@ def pick_case(r, aim, area, cam, objs, w, ans, obj, wr):
         else:
             m = ('o', k, 0x47)
         w += [(REC, 4, face), (REC + 4, 4, m)]
+    if aim:
+        aim_pick(r, w, sort, face)
+        if r.random() < 0.3:
+            # a top-level 38h object counting 101h entries, the one picked
+            # its entry 1 or 2 (a byte read of the count stops after 0)
+            k = obj(-1, 0x300)
+            wr(k, 0, 1, 0x38)
+            wr(k, 0x15, 2, 0)
+            wr(k, 0x1b, 2, 0x101)
+            for j in range(3):
+                wr(k, 0x47 + 0x42 * j + 4, 4, MODELS + 0x400)
+            w += [(REC, 4, face), (REC + 4, 4, ('o', k, 0x47 + 0x42 * r.choice([1, 2]) + 4))]
     return [x, y], objs, w, ans
+
+
+def aim_pick(r, w, sort, face):
+    """Aim block: old bytes in the buffer before its memset; a view
+    taller than 7FFFh (its height read as a word); in a dungeon walked
+    from the world, the world itself the thing picked (a 22h flat or a
+    6 model), which a walk from its children would never meet."""
+    w += [(OUT + i, 1, r.getrandbits(8) | 1) for i in range(0x14)]
+    if r.random() < 0.3:
+        w += [(SCREEN, 2, 0), (VIEW + 2, 2, r.choice([0x8000, 0xffff, 0x9000]))]
+    if r.random() < 0.4:
+        w += [(0x1789fa, 1, 3), (0x19629f, 1, 1)]
+        if sort == 'flat' or r.random() < 0.5:
+            fr = r.choice([0, 5])
+            w += [(('world', 0), 1, 0x22), (('world', 0x2f), 4, REC), (('world', 1), 2, fr), (0x1959ac, 4, fr),
+                  (0x142340, 1, 0), (REC, 4, face), (REC + 4, 4, 0)]
+        else:
+            w += [(('world', 0), 1, 6), (('world', 0x47), 4, MODELS), (REC, 4, face), (REC + 4, 4, ('world', 0x47))]
 
 
 if __name__ == '__main__':

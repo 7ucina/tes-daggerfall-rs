@@ -57,6 +57,12 @@ game = [a for a in funcs if a < 0xc0000]
 print('ported %d of %d game functions (%d of %d bytes)' % (
     len([a for a in cited if a < 0xc0000]), len(game),
     sum(funcs[a] for a in cited if a < 0xc0000), sum(funcs[a] for a in game)))
+# XnGine (C0000h on) is the engine, outside the game's total; its ported
+# routines (e.g. CE7BB, the frame counter) are counted on their own.
+# A routine ported only in part (10010: main's loop from 10178 on, its
+# boot not) is cited by an address inside it and so not counted.
+engine = [a for a in cited if a >= 0xc0000]
+print('plus %d XnGine routines (%d bytes)' % (len(engine), sum(funcs[a] for a in engine)))
 per = {}
 for a in sorted(cited):
     i = bisect.bisect_right(starts, a) - 1
