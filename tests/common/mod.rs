@@ -505,6 +505,8 @@ impl std::ops::DerefMut for RegionWorld {
 /// gen_enter's synthetic tables (gen_enter.SCRATCH) and maplogic.c's name.
 pub const ENTER_SCRATCH: u32 = 0x3C_0000;
 const ENTER_MAPLOGIC_C: u32 = 0x17_6C94;
+/// entercase.py FILEBUF: what an F step writes
+const ENTER_FILEBUF: u32 = 0x6D_0000;
 
 /// POLITIC and CLIMATE with one run a row (gen_enter.tables).
 pub fn enter_tables(m: &mut Machine, region: u32, climate: u32) {
@@ -525,6 +527,12 @@ pub fn enter_tables(m: &mut Machine, region: u32, climate: u32) {
 pub fn build_steps(pw: &mut PoolWorld, steps: &str, objs: &mut Vec<u32>) {
     for s in steps.split(' ') {
         let f: Vec<&str> = s.split(':').collect();
+        if f[0] == "S" {
+            let at = hex(f[1]) as usize;
+            let b: Vec<u8> = (0..f[2].len() / 2).map(|i| u8::from_str_radix(&f[2][2 * i..2 * i + 2], 16).unwrap()).collect();
+            pw.m.mem[at..at + b.len()].copy_from_slice(&b);
+            continue;
+        }
         let a: Vec<u32> = f[1..].iter().map(|x| hex(x)).collect();
         match f[0] {
             "p" => {
@@ -565,6 +573,12 @@ pub fn build_steps(pw: &mut PoolWorld, steps: &str, objs: &mut Vec<u32>) {
             "a" => {
                 let p = daggerfall::heap::alloc(&mut pw.m, a[1], ENTER_MAPLOGIC_C, 1);
                 pw.m.w32(a[0], p);
+            }
+            "F" => {
+                // entercase.py's F: a file named by the string at a[0]
+                let b = fill(a[1] as u64, a[2] as usize);
+                pw.m.mem[ENTER_FILEBUF as usize..ENTER_FILEBUF as usize + b.len()].copy_from_slice(&b);
+                daggerfall::disk::write_file(&mut pw.m, a[0], ENTER_FILEBUF, a[2]);
             }
             o => panic!("step {o}"),
         }
