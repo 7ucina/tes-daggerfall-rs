@@ -232,6 +232,8 @@ fn matches_original() {
                 h.calls.push("X".to_string());
                 "exit"
             }
+            // 3D412's endless scan, stopped where the port gives up
+            None if m.bounded() => "bound",
             None => "fault",
         };
         *seen.entry(format!("{} {}", op[0], res)).or_insert(0) += 1;
