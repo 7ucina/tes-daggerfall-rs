@@ -30,11 +30,15 @@ count = int(sys.argv[4]) if len(sys.argv) > 4 else 3000
 e, d, _, _ = dos.boot(sys.argv[1], sys.argv[2], ['Z.CFG'])
 e.call(0x8d8cc)
 snap = dos.Snapshot(e, d)
+# the book and list area as the session has it: a case fills only its own
+# book, and a read past it must not find an earlier case's bigger one
+AREA0 = e.read(BOOK, 0x20000)
 calls = []
 e.record(0x4d195, 'O', calls, regs=('eax',))
 
 for n in range(count):
     snap.restore()
+    e.write(BOOK, AREA0)
     seed = r.getrandbits(32)
     world = e.u32(0x195ac4)
     player = e.call(0x8dce3, eax=world, edx=0, ebx=PSIZE)
