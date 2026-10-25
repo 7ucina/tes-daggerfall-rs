@@ -363,6 +363,7 @@ def held_dispatch(m):
 
 def session_held():
     s, dd = session()
+    s.uc.hook_add(emu.UC_HOOK_CODE, _roll6, begin=0x7D6AE, end=0x7D6AE)
     dmgstubs.install(s, calls, HELD, skip={0x5aae4, 0x2f490, 0x5a9f8, 0x67270})
     s.record(0x5a9f8, 'cast', calls, regs=('eax', 'edx'))
     # the werebeast check: recorded as damage reaches it, but the skill
@@ -411,6 +412,38 @@ LATE = []  # block 3: (child index, offset, byte) set once the children are made
 ABS = []  # block 5: (address, byte) set at the same point
 LANDED = []  # every 5B408 entry's (spell, [target_ptr]) - block 5's dry run
 HELD_AIM = [False]  # block 5: own-record landings, flags planted (see there)
+HELD_AIM6 = [False]  # block 6: as block 5, the stale word 50 or 30h, a landing roll aimed
+FORCE_SEED = [None]  # block 6: the case's seed, forced on a rerun
+LAST_SEED = [0]
+ROLLS6 = []  # block 6: the seed before each roll 5B408 makes itself
+A6 = 0x41C64E6D
+A6_INV = pow(A6, -1, 1 << 32)
+
+
+def roll_of(x):
+    """range(1, 100) drawn from seed x."""
+    return 1 + ((((x * A6 + 0x3039) & 0xFFFFFFFF) >> 16) & 0x7FFF) % 100
+
+
+def lcg_steps(seed0, x, limit=1 << 20):
+    k, y = 0, seed0
+    while y != x and k < limit:
+        y = (y * A6 + 0x3039) & 0xFFFFFFFF
+        k += 1
+    return k if y == x else None
+
+
+def lcg_back(x, k):
+    for _ in range(k):
+        x = ((x - 0x3039) * A6_INV) & 0xFFFFFFFF
+    return x
+
+
+def _roll6(uc, a, size, _):
+    esp = uc.reg_read(emu.UC_X86_REG_ESP)
+    ret = int.from_bytes(uc.mem_read(esp, 4), 'little')
+    if 0x5B408 <= ret < 0x5B408 + 678:
+        ROLLS6.append(int.from_bytes(uc.mem_read(emu.RAND_SEED, 4), 'little'))
 KINDS = e.read(0x17b202, 0x100)
 # the seven cost formulas' types below the appliers' table end (34h);
 # kinds 4 and 5 survive 96CCF zeroing a held spell's durations
@@ -616,6 +649,9 @@ def curse_case(n, r, aim):
                 recs[i] = bytes(b)
                 e.write(SPB + 0x59 * i, recs[i])
             held_stale[0] = r.choice([50, 100, 100, 0x30])
+            if HELD_AIM6[0]:
+                # block 6: a stale word whose ^1 differs below 101
+                held_stale[0] = r.choice([50, 0x30])
             pokes += ['@a%x:%x' % t for t in ABS]
         kids += held + items
         for c in r.sample(['d64', 'd80', 'b', 'a'], r.randrange(0, 2)):
@@ -748,6 +784,10 @@ def curse_case(n, r, aim):
         e.w16(factree.BASE + i * factree.SIZE + 0x23, ANS['clan'] & 0xffff)
     arg = r.choice([0, 1])
     seed = r.getrandbits(32)
+    if FORCE_SEED[0] is not None:
+        seed = FORCE_SEED[0]
+    LAST_SEED[0] = seed
+    ROLLS6.clear()
     e.w32(emu.RAND_SEED, seed)
     if aim == 2:
         # 67309's slots (ebp = STACK_TOP - 8 for a call with no stack
@@ -852,22 +892,35 @@ def stale_field(aim):
     return ' | stale ' + (' '.join('.'.join('%x' % v for v in t) for t in STALE) or '-')
 
 
-# no leakcheck.case in the curse loops: restored to the first case's
-# memory and DOS model, the second case's free (8DA91) faulted in the pool
-# - state the full restore doesn't reach (not yet found); open in HARNESS.md
+# every curse case starts from the session as set up (leakcheck.fresh:
+# the image, DGROUP, low memory, the case buffers and the pool's arena
+# below its top) - before, each case ran on the pool the previous case's
+# tree had been built and deleted in, so every line depended on the ones
+# before it (and LEAKCHECK, restoring only from DGROUP up, left a
+# previous case's page-0 bytes for a later 8DA91 to read back)
+def curse_fresh():
+    # one call site for all three loops: leakcheck.fresh keys its picture
+    # by caller, and every block must start from the session as set up
+    # (tests/diseaseday's one fresh_case)
+    leakcheck.fresh(e, d)
+
+
 for n in range(800 * COUNT if DAY else 0):
+    curse_fresh()
     curse_case(n, r, False)
 
 # aimed block (own stream, seed * 1000 + 1): the cures on trees without
 # their saved class or disease objects (the stale locals)
 r = random.Random((int(sys.argv[3]) if len(sys.argv) > 3 else 1) * 1000 + 1)
 for n in range(800 * COUNT, 800 * COUNT + 200 * COUNT if DAY else 800 * COUNT):
+    curse_fresh()
     curse_case(n, r, 1)
 
 # aimed block 2 (seed * 1000 + 2): the werebeast's cure with a planted
 # saved class (one of the player's objects)
 r = random.Random((int(sys.argv[3]) if len(sys.argv) > 3 else 1) * 1000 + 2)
 for n in range(1000 * COUNT, 1000 * COUNT + 100 * COUNT if DAY else 1000 * COUNT):
+    curse_fresh()
     curse_case(n, r, 2)
 
 # aimed block 3 (seed * 1000 + 3), gen_diseasespell.py's part
@@ -925,3 +978,72 @@ for n in range(1340 * COUNT, 1340 * COUNT + 60 * COUNT if not DAY else 1340 * CO
     curse_case(n, r, 3)
 HELD_AIM[0] = False
 ABS.clear()
+
+# aimed block 6 (seed * 1000 + 6): block 5's own-record landings with the
+# stale word 50 or 30h, and the first roll 5B408 makes (the reflection or
+# resistance roll, both against the stale word) landed on the stale word's
+# odd neighbour (51 or 31h), where a stale word one off (^ 1) decides it
+# the other way. Two passes as gen_click's block 6: a measuring run finds
+# the seed before that roll and the draws leading to it; the case's seed
+# comes from running the LCG back from a state whose roll is the target,
+# checked by another measuring run (up to 8 tries); then the printed run
+r = random.Random((int(sys.argv[3]) if len(sys.argv) > 3 else 1) * 1000 + 6)
+HELD_AIM[0] = HELD_AIM6[0] = True
+aimed6 = 0
+
+
+def quiet(n, r):
+    global e, d
+    out, sys.stdout = sys.stdout, io.StringIO()
+    try:
+        e.close()
+        e, d = session_held()
+        curse_case(n, r, 3)
+    finally:
+        sys.stdout = out
+
+
+for n in range(1400 * COUNT, 1400 * COUNT + 60 * COUNT if not DAY else 1400 * COUNT):
+    state = r.getstate()
+    LANDED.clear()
+    ABS.clear()
+    quiet(n, r)
+    own = [t for sp, t in LANDED if t == sp + 0x47]
+    flags = r.choice([4, 8, 0xc])
+    after = r.getstate()
+    if own:
+        ABS[:] = [(own[0] + 0x47 + 0x8a, flags), (own[0] + 0x47 + 0x239, 0)]
+    r.setstate(state)
+    quiet(n, r)
+    want = held_stale[0] | 1
+    seed = None
+    for attempt in range(8):
+        if not ROLLS6:
+            break
+        k = lcg_steps(LAST_SEED[0], ROLLS6[0])
+        if k is None:
+            break
+        while True:
+            target = r.getrandbits(32)
+            if roll_of(target) == want:
+                break
+        cand = lcg_back(target, k)
+        r.setstate(state)
+        FORCE_SEED[0] = cand
+        quiet(n, r)
+        FORCE_SEED[0] = None
+        if ROLLS6 and roll_of(ROLLS6[0]) == want:
+            seed = cand
+            break
+    aimed6 += seed is not None
+    r.setstate(state)
+    e.close()
+    e, d = session_held()
+    FORCE_SEED[0] = seed
+    curse_case(n, r, 3)
+    FORCE_SEED[0] = None
+    r.setstate(after)
+HELD_AIM[0] = HELD_AIM6[0] = False
+ABS.clear()
+if not DAY:
+    sys.stderr.write('block 6: %d landing rolls aimed\n' % aimed6)

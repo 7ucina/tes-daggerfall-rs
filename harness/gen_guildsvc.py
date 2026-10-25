@@ -379,6 +379,7 @@ GATED = [(0x6C, 0x348, 3), (0x6C, 0x349, 1), (0x6C, 0x34A, 7), (0x6C, 0x34B, 5),
          # a temple's quests (by its letter)
          (0x15, 0xF0, 1), (0x16, 0xF0, 1), (0x1D, 0xF0, 1), (0x23, 0xF0, 1)]
 AIMED = __import__('itertools').count()
+FORCE = [None]  # aim block 2's scenario (see there)
 
 
 def first_rand(seed):
@@ -397,6 +398,10 @@ def aim(n, op, s):
         s['n26'] = 0
         s['img'] = 0
         kind = r.random()
+        if FORCE[0] == '321':
+            kind = 0.81  # replaced below
+        elif FORCE[0] == 'given':
+            kind = 0.65
         hall_rep = None
         if kind < 0.6:
             # each gate in turn, just below and at its rank
@@ -428,6 +433,18 @@ def aim(n, op, s):
         else:  # the picture table's last entry
             fid, svc = r.choice(GUILD_IDS), PICTURES[0x5B]
             s['choice'] = r.choice([1, 3])
+        if FORCE[0] == '321':
+            # the Mages Guild's identify-in-the-basket service (321h), a
+            # non-member's 'other' path: the window over the basket (4, 8)
+            fid, svc = 0x28, 0x321
+            s['mb'] = []
+            s['choice'] = 2
+        if FORCE[0] == 'given':
+            # promoted in guild 3 (to rank 7 or 8: an item at 8, given into
+            # the basket), then a guild-3 service that leaves the basket
+            # alone, so the basket is offered on leaving (0, 6)
+            s['choice'] = 2
+            svc = r.choice([0x325, 0x326])
         s['fid'] = fid
         s['svc'] = svc
         if hall_rep is None:
@@ -515,7 +532,11 @@ def guild_byte(fid):
     return g
 
 
-BUDGET = 5_000_000
+# a guild skill of 100h and up meets no byte in 7000C's threshold scans
+# (186F08/186F12): the scan walks to the top of memory and faults there,
+# ~30M bytes (about 200M instructions) on - a finite run, compared as a
+# fault line. Every other case ends far below this.
+BUDGET = 250_000_000
 OPS = 'ddddddgggggggsssoooommmmmmmmmmmmmmccbbhnnxxkpprr'
 SCRIPT = ('choice', 'img', 'ans', 'amt', 'cnt', 'cre')
 def case(n, op, b43=None):
@@ -576,8 +597,9 @@ def case(n, op, b43=None):
         print("fault", op, n, x, file=sys.stderr)
         res, out = 'F', '-'
     except emu.Hang:
+        # recorded, never dropped (HARNESS.md: classify it with HANGPROBE=1)
         print("hang", op, n, file=sys.stderr)
-        return
+        res, out = 'hang', '-'
     print('%s %d %x %x | %s | %s | %s %s' % (op, n, arg, join, tok(s), ' ; '.join(calls) or '-', res, out))
 
 
@@ -589,3 +611,12 @@ for n in range(count):
 r = random.Random((int(sys.argv[3]) if len(sys.argv) > 3 else 1) * 1000 + 1)
 for n in range(count, count + 300):
     case(n, r.choice('dddgggpppppp'), r.choice(list(range(9)) * 3 + [9, 0xff]))
+# aim block 2 (its own stream): the two windows block 1 never opens - the
+# Mages Guild's service 321h (basket window 4, 8) and the basket offered
+# on leaving after a promotion gave a guild item (window 0, 6) - with the
+# player's +43h at most 8 so the window opens
+r = random.Random((int(sys.argv[3]) if len(sys.argv) > 3 else 1) * 1000 + 2)
+for n in range(count + 300, count + 300 + 160):
+    FORCE[0] = r.choice(['321', 'given'])
+    case(n, 'g', r.choice(list(range(9))))
+FORCE[0] = None

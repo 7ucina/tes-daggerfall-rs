@@ -3922,15 +3922,15 @@ the cases or the port).
 | fatal_box's 'return false' twin | machine.rs | - | SETTLED (audit 6 §17 round 3): unobservable under the fault model - after the latch every write is rolled back and calls dropped |
 | seen's fault check before a line of sight | guards.rs | - | SETTLED (same): its call and write come after the fault, which the model discards |
 | gen_frame's links block (3F09F/65937 kinds) | gen_frame | - | SETTLED (audit 7 §9) |
-| start_held's stale word ^ 1 | effect.rs | gap | reachable, not aimed: the 1-100 roll must land exactly on the value (two-pass capture) |
-| 5FE55's roll at equality and < 4 at 4 | click.rs | gap | two-pass capture (audit 6 §10) |
+| start_held's stale word ^ 1 | effect.rs | - | SETTLED (§9): **caught** - gen_diseasespell's block 6 lands 5B408's first roll on the stale word's odd neighbour (two-pass seed) |
+| 5FE55's roll at equality and < 4 at 4 | click.rs | - | SETTLED (§9): **caught** (and the < 2 roll) - gen_click's block 6, two-pass seed |
 | the font words [142940]/[142948] restored | talk.rs | gap | below DGROUP, outside gen_talk's digests |
 | the frame adapter's 78566 class word and collide flag | frame.rs | gap | 78566 ends in its fatal box in every frame world (queue 3) |
-| gen_diseaseday's curse loops under LEAKCHECK | gen_diseaseday | gap | state the restore doesn't reach, unfound (queue 4) |
-| crime's keeper (342E3) | crime.rs | gap | NEW (§16): real but unreached - crime's time passing stubs the rumours |
-| attack's map note: the `?`, AttackText's keeper and box (3 mutants) | attack.rs | gap | NEW (§16): reachable, unaimed (4 natural lines, none faulting inside 287BD) |
-| guildsvc's given basket (0/6) and service 321h (4/8) window kinds | guildsvc.rs | gap | NEW (§12): neither path reaches an opened window in the cases |
-| the arena-top restore after a fault | machine.rs | gap | NEW (audit 6 §17): no fault line allocates after its fault |
+| gen_diseaseday's curse loops under LEAKCHECK | gen_diseaseday | gap | SETTLED (§10): the state was low memory - LEAKCHECK's full restore skipped everything below 170000h, and a page-0 record an earlier case left was read back by a later 8DA91; leakcheck._case now puts back 0..10000h. The loops themselves were order-dependent (each case on the pool the last one left): they now `fresh` every case, both sides (970 lines changed); equal to their LEAKCHECK run |
+| crime's keeper (342E3) | crime.rs | - | SETTLED (§9): **unobservable** - no port code calls 342E3 by address any more; time passing reaches the keeper only through World::building_npc (the real routine, caught by gen_time's keeper block) and only with real rumours, which gen_crime (no game files) stubs - tests/crime's call(0x342E3) branch is dead |
+| attack's map note: the `?`, AttackText's keeper and box (3 mutants) | attack.rs | - | SETTLED (§9): keeper **caught** (gen_attack's note block); the `?` and the error box **unobservable** from the attack (see §9: no box is reachable inside 287BD there; its other None is a latched fault, rolled back) |
+| guildsvc's given basket (0/6) and service 321h (4/8) window kinds | guildsvc.rs | - | SETTLED (§9): **caught** (4/4) - gen_guildsvc's aim block 2 |
+| the arena-top restore after a fault | machine.rs | gap | still OPEN (§9): needs a latched fault followed, in the same outermost guard, by a heap allocation that grows the heap (heap::grow -> dpmi_alloc moves the top) - candidates load_record's buffers, build_tables' 100 KB block; none found |
 | qinit's picker, 26 hang lines | gen_qinit | gap | NEW (§15): (a) a kept-bug loop; bound it by the picker's draw count |
 | story's memchr, 26 hang lines | gen_story | gap | NEW (§15): cause not settled (one long `repne scasb`, finite or not) |
 | death's 2E2CF loop, 6 hang lines | gen_death | gap | NEW (§15): cause not settled (a counter to 10 at [EBP-14h] something resets) |
@@ -3939,6 +3939,8 @@ the cases or the port).
 | invwin's settling walk, 1 hang line | gen_invwin | gap | NEW (§15): the port's visit bound runs on without acting - no single stop point to compare |
 | world's self-enemy recursion, 17 hang lines | gen_world | env | NEW (§15): the original's end is where the recursion overruns the emulator's stack; a port-side depth bound (as the pass-out recursion's) would turn it into compared `bound` lines |
 | XnGine data interleaved with code below 170000h | all LEAKCHECK pairs | env | by construction (rewriting code pages made unicorn retranslate) |
+| a hanging case dropped instead of recorded (block 1, case 1748) | gen_guildsvc | gap | SETTLED (§10): class (b), finite - 7000C's threshold scan with a skill of 100h+ walks to the top of memory and faults (70079, ~200M instructions); budget 5M -> 250M makes it a compared fault line. A PORT bug with it: threshold() never checked the latch and would spin forever (fixed, caught). Hangs are now printed as result-only lines, never dropped |
+| guildsvc's fault lines compare the result only (F) | tests/guildsvc | gap | OPEN (found by the diseaseday/guildsvc round): the fault-state rounds never converted this test, though audit 8 §6 counted all tests as converted - convert it (common::run/common::log, state digests on fault lines) |
 
 Counts at audit 8: **15 gap, 2 env, 0 stale** (audit 7: 8 gap, 1 env, 0
 stale). Three of audit 7's rows settled (two under the fault model, one by
@@ -4025,7 +4027,103 @@ as its held-spell block already runs apart (gen_diseasespell, PART
 within 5 s of the limit (emulation-bound: monster's 3000 cases, crime's
 long sentences).
 
-## 9. Audit 8 round 1 status: the result-only hang lines
+## 9. Round 2 status: aimed debt blocks
+
+Five §5 rows settled, one still open (the arena top).
+
+- **attack's map note** (gen_attack's note block, own stream seed * 1000 +
+  2, 200 swings; the first 2300 lines byte-identical): a swing that
+  strikes nobody picks a bashed house door (kind 2Bh, +15h bit 0, record
+  +1Bh) in a town whose location word gives 74, the roll aimed under 10,
+  so 287BD runs for real (187 of 200). The record spans table-built,
+  owned, TEXT.RSC-named (TEXT.RSC opened on both sides, a line's
+  ` | rsc`) and house kinds; a running quest's person keeps the house in
+  two thirds; a notes file of the world's kind (or another's) is planted
+  (` | note:`). 2CE9E is stubbed in the generator as the test's recorder
+  answers it. **AttackText's keeper -> 0: caught.** The `?` after 287BD,
+  the adapter's error box and its quest-symbol forward: **unobservable
+  from the attack** - mark_place's None is either a latched fault (rolled
+  back) or a fatal box, and none is reachable there: load_file's
+  can't-open can't follow exists_hd (for an .atf both build HD_PATH +
+  name), no-memory needs [195C44] = 0 and a full heap, a short read a
+  short host file; the expander's no-text box is reached by no TEXT.RSC
+  record from here (a throwaway sweep of all 1409 as house names through
+  287BD: 1320 reached it, 0 boxes, 0 exits; TEXT.RSC holds no quest
+  symbols, so the quest-symbol forward is never asked).
+- **crime's keeper: unobservable** - nothing in the port calls 342E3 by
+  address; time passing reaches the keeper only through
+  World::building_npc (caught by gen_time's keeper block) and only with
+  real rumours, which gen_crime stubs. tests/crime's call(0x342E3) arm is
+  dead code.
+- **guildsvc's windows** (gen_guildsvc aim block 2, own stream seed * 1000
+  + 2, 160 'g' cases, the player's +43h at most 8; the first 1999 lines
+  byte-identical): the Mages Guild's service 321h for a non-member (82
+  open the 4, 8 window) and a guild-3 promotion that gives an item
+  followed by a guild-3 service that leaves the basket alone (the basket
+  offered on leaving, 0, 6). **4/4 caught.** (gen_guildsvc still drops a
+  case that hangs - one in block 1, case 1748: a pre-existing avoidance,
+  not looked into.)
+- **5FE55's roll edges** (gen_click block 6, own stream seed * 1000 + 6,
+  160 chests on tables 9..0Eh, chance 1..99; the first 6980 lines
+  byte-identical): **two-pass seed** - a code hook at 7D6AE notes the seed
+  before each roll whose return address lies in 5FE55; a measuring run
+  finds it and the number of draws from the case's seed; the case's seed
+  is chosen by running the LCG backwards from a state whose roll is the
+  edge (the chance for <=, 4 for < 4), checked by another measuring run
+  (up to 8 tries), then printed. 29 of 80 chance rolls and 21 of 80 < 4
+  rolls land on the edge. **<= chance, < 4 and < 2: caught.** gen_click
+  57 s alone.
+- **start_held's stale word** (gen_diseasespell block 6, gen_diseaseday's
+  stream seed * 1000 + 6, 60 cases; the first 300 lines byte-identical):
+  block 5's own-record landings with the stale word 50 or 30h (whose ^1
+  differs below 101), 5B408's first roll landed on the odd neighbour (51
+  or 31h) by the same two-pass seed; 19 of 60 land. **stale ^ 1 and -> 0:
+  caught.** gen_diseasespell 51 s alone.
+- **the arena-top restore: still open** - catching it needs a latched
+  fault followed, in the same outermost guard, by a heap allocation that
+  grows the heap (heap::grow -> dpmi_alloc is the only thing that moves
+  the top): load_record's buffers or build_tables' 100 KB block after a
+  guarded wild read. No such case found.
+
+Counts after this round: **10 gap, 2 env, 0 stale** (audit 8: 15 gap).
+
+Two-pass seed recipe (for any roll edge): hook 7D6AE, keep the seed when
+the return address is in the routine; k = draws from the case's seed to
+that seed (step the LCG); pick x with roll(x) = edge, seed = LCG^-k(x)
+(a^-1 = pow(41C64E6Dh, -1, 2^32)); rerun to check (a draw before it may
+move with the seed).
+
+
+## 10. Round 4 status: diseaseday's curse loops, its budget, guildsvc's dropped hang
+
+- **Curse loops under LEAKCHECK.** The "state the restore doesn't reach"
+  was low memory: `leakcheck._case` restored only from 170000h up, and a
+  page-0 record one curse case left was read back by case 115's final
+  8DA91 (the fault). `_case` now also puts back 0..10000h (data, as
+  `dos.Snapshot` and `fresh` already did). With that, the loops were
+  still order-dependent by design - each case ran on the pool the previous
+  case's tree had been built and deleted in - so all three loops now call
+  `leakcheck.fresh(e, d)` through one call site (`curse_fresh`; `fresh`
+  keys its picture by caller and the three blocks must share the set-up
+  picture), and tests/diseaseday's curse lines `fresh_case` their session.
+  970 curse lines change (order dependence only; 94 fault lines before and
+  after); the file equals its LEAKCHECK=1 run, the test passes with and
+  without LEAKCHECK, and dropping the test's `fresh_case` is caught.
+- **Budget.** gen_diseaseday: 64 s -> 51 s alone (load ~2): the pool no
+  longer grows and fragments over 1,100 cases. Under ~60 s; no split needed.
+  gen_diseasespell (PART 'spell') is untouched.
+- **gen_guildsvc case 1748.** HANGPROBE: `budget n=4 (fault) head=70073`,
+  class (b). 7000C's threshold scans walk 186F08/186F12 while a byte is
+  below the guild skill's value; a skill of 100h+ meets none, so the scan
+  runs to the top of memory and faults at 70079 (~200M instructions). The
+  port's `guild::threshold` never checked the latch - past the top a
+  guarded read gives 0, so it would have spun forever: fixed (stops at
+  `m.faulted()`; dropping the check hangs the test - caught). gen_guildsvc's
+  budget 5M -> 250M (32 s alone) makes it a compared fault line (one line
+  added; all others byte-identical); a spent budget now prints a
+  result-only `hang` line instead of dropping the case.
+
+## 11. Audit 8 round 1 status: the result-only hang lines
 
 Of the 87 result-only hang lines, 81 are now 'bound' lines (compared
 like fault lines: calls and state at the stop), 5 are compared fault

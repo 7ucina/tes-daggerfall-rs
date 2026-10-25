@@ -101,8 +101,88 @@ e.uc.hook_add(emu.UC_HOOK_CODE, _noted, begin=0x287BD, end=0x287BD)
 e.uc.hook_add(emu.UC_HOOK_CODE, _dir_stale, begin=0x3D43A, end=0x3D43A)
 
 
+NOTE = [None]
+RSC = [False]
+RSC_IDS = []
+RSC_NAME = SCR + 0x380
+NOTE_NAMES = [b'Tavern', b'The Dancing Pig', b'Mages Guild', b'', b'Odd']
+
+
+def notes_file(r, clock):
+    """A notes file as 281AF reads it: the clock, then (x, y, name)
+    notes, some ending early."""
+    out = bytearray(clock.to_bytes(4, 'little'))
+    for _ in range(r.choice([0, 1, 2, 5])):
+        x = r.choice([r.randrange(1, 0x100), 0x100, r.getrandbits(16) | 1])
+        out += x.to_bytes(2, 'little') + r.getrandbits(16).to_bytes(2, 'little') + r.choice(NOTE_NAMES) + b'\0'
+    out += bytes(r.choice([0, 2, 4]))
+    return bytes(out)
+
+
+QLIST = SCR + 0x400  # the aimed quest list's root ([195A00]) and quest
+
+
+def note_aim(n, r, w, player, door, ppl):
+    """The note block: a swing that strikes nobody and picks a bashed
+    house door (kind 2Bh, +15h bit 0, record +1Bh) in a town whose
+    location word gives 74, the 1..100 roll aimed under 10, so 287BD runs.
+    The record's kind and owner pick the name's path: a house kind (8BD50's
+    default arm) whose keeper (342E3) is a running quest's person, or
+    nobody; the hard-disk root and a notes file of the world's kind (or
+    another's, or none) pick the load - a root other than the data path's
+    finds the file there but can't open it by name, which ends the game
+    in load_file's box."""
+    i = r.randrange(8)
+    rec = SCR + 0x100 + 0x1A * i
+    world = pw.world()
+    kind = r.choice([1, 2, 5, 0x10, r.randrange(0x10000)])
+    w += [(0x195b14, 4, 0), (door, 1, 0x2B), (door + 0x15, 2, 1 | (r.getrandbits(15) << 1)),
+          (door + 0x1b, 2, i), (door + 0x43, 4, world), (SCR + 2, 2, (74 << 7) | r.randrange(0x80)),
+          (world + 0x1f, 4, (kind << 16) | r.getrandbits(16)), (SCR + 0x21, 1, r.randrange(0x20))]
+    bid = r.getrandbits(32)
+    if bid == e.u32(player + 0x47 + 0x74):
+        bid ^= 1
+    if r.random() < 0.1:
+        bid = e.u32(player + 0x47 + 0x74)  # the player's own house
+    # a name word of TEXT.RSC (bit 8000h) is read from TEXT.RSC, opened for it
+    RSC[0] = r.random() < 0.4
+    word = (0x8000 | r.choice(RSC_IDS)) if RSC[0] else r.choice([0x10, 0x1234, 0x7FFF])
+    w += [(rec, 2, word), (rec + 0x12, 2, r.choice([0x354, 0x100, 0])),
+          (rec + 0x14, 4, bid), (rec + 0x18, 1, r.choice([4, 0x11, 0x12, 0x14, 0x16, 0x18, 0xF, 3, 0, 2, 5, 7, 0xA, 0xC, 0xD, 0x10, 0x17]))]
+    # the quest list: a running quest (kind 0Eh) whose person, or nobody,
+    # keeps the house
+    q = QLIST + 0x80
+    blk = q + 0x47
+    npc = ppl[0]
+    who = r.choice(['person', 'person', 'none'])
+    w += [(0x195a00, 4, QLIST), (QLIST + 0x3f, 4, q), (q, 1, 0xE), (q + 0x37, 4, 0),
+          (blk + 0x18, 2, 1), (blk + 0x16, 2, 0), (blk + 0x24 + 8, 2, 0x40), (blk + 0x24 + 6, 2, 0x90),
+          (blk + 0x40 + 2, 1, r.choice([0, 0x40])), (blk + 0x40 + 0x10, 4, npc),
+          (npc + 0x5b, 4, bid if who == 'person' else bid ^ 0x400), (npc, 1, r.choice([8, 0x29, 0x35])),
+          (npc + 0x15, 1, r.getrandbits(8)), (npc + 0x2b, 4, r.getrandbits(32))]
+    hd = r.choice([0, 1, 2])
+    root = [b'\0\0\0\0', b'c:\\dagger\\\0', b'c:\\dagger\\arena2\\\0'][hd]
+    for k in range(0, len(root), 4):
+        w.append((0x1917e4 + k, 4, int.from_bytes(root[k:k + 4].ljust(4, b'\0'), 'little')))
+    roll = r.random()
+    if roll < 0.6:
+        NOTE[0] = ('at%05d.atf' % kind, notes_file(r, r.getrandbits(32)))
+    elif roll < 0.7:
+        NOTE[0] = ('at%05d.atf' % ((kind + 1) & 0xFFFF), notes_file(r, r.getrandbits(32)))
+    # the seed: the swing's first draw is the 1..100 roll
+    seed = r.getrandbits(32)
+    want = r.randrange(9)
+    while (((seed * 0x41c64e6d + 0x3039) & 0xFFFFFFFF) >> 16 & 0x7fff) % 100 != want:
+        seed = (seed + 1) & 0xFFFFFFFF
+    w.append((emu.RAND_SEED, 4, seed))
+
+
 def tail():
     out = ''
+    if RSC[0]:
+        out += ' | rsc'
+    if NOTE[0]:
+        out += ' | note:%s:%s' % (NOTE[0][0], NOTE[0][1].hex())
     if DSTALE:
         out += ' | dstale:' + ','.join('%x' % v for v in DSTALE)
     if NOTED[0]:
@@ -118,6 +198,9 @@ e.record(0x42f0f, '42f0f', calls, regs=('eax',), ret=popper('key'))
 e.record(0xcb381, 'cb381', calls, regs=('eax', 'edx', 'ebx'), ret=popper('at'))
 e.record(0x23c72, '23c72', calls, regs=('eax', 'edx'), ret=popper('sight'))
 e.record(0x6328f, '6328f', calls, regs=('eax', 'edx', 'ebx', 'ecx'), ret=popper('hear'))
+# 2CE9E (a quest symbol, TextHooks::quest_symbol) answers 0 as the test's
+# recorder does; only the note block's TEXT.RSC-named houses reach it
+e.record(0x2ce9e, '2ce9e', calls, regs=('eax', 'edx', 'ebx'), ret=lambda: 0)
 
 
 def heading(m):
@@ -210,7 +293,7 @@ def near(writes, o, base, spread):
         writes.append((o + k, 4, (v + r.randrange(-spread, spread + 1)) & 0xFFFFFFFF))
 
 
-def case(n, r, real=False):
+def case(n, r, real=False, aim=None):
     pw.restore()
     e.write(0, LOW)
     player = pw.player(size=0x300)
@@ -319,8 +402,17 @@ def case(n, r, real=False):
                        (r.randrange(-0x800, 0x800), r.randrange(-0x800, 0x800)),
                        (0x2d, 0), (0x2c, 0), (0, -0x2d), (0x1e, 0x1e), (0x1e, 0x1d), (0x600, 0), (0x5a0, 0)])
     w += [(0x195f64, 2, mx & 0xFFFF), (0x195f66, 2, my & 0xFFFF)]
+    NOTE[0] = None
+    RSC[0] = False
+    if aim == 'note':
+        note_aim(n, r, w, player, door, ppl)
     for a, s, v in w:
         e.write(a, v.to_bytes(s, 'little'))
+    if NOTE[0]:
+        pw.d.files['DAGGER\\' + NOTE[0][0].upper()] = bytearray(NOTE[0][1])
+    if RSC[0]:
+        e.write(RSC_NAME, b'ARENA2\\TEXT.RSC\0')
+        e.w32(0x195d6c, e.call(0x9dc59, stack=[RSC_NAME, 0x200, 0]))
     q.update(seen=[r.choice([0, 0, 1]) for _ in range(4)], sight=[r.choice([0, 1, 1]) for _ in range(8)],
              hear=[r.choice([0, 1]) for _ in range(8)], has=[r.choice([0, 1]) for _ in range(6)],
              pick=(r.choice([0, 1, 1, 3]), r.choice([door, door, crs[0]])),
@@ -328,6 +420,8 @@ def case(n, r, real=False):
     answers['guards'] = r.choice([0, 0, 1])
     answers['infected'] = r.choice([0, 1])
     q['real'] = real
+    if aim == 'note':
+        q['pick'] = (r.choice([1, 3]), door)
     if real:
         # the pick block: XnGine's record (face, model) planted at
         # SCR+1F0h - the door's own model (a model of kind 6/20h), a flat
@@ -359,7 +453,7 @@ def case(n, r, real=False):
     stales.clear()
     picks.clear()
     k = r.random()
-    if real:
+    if real or aim == 'note':
         args = [player]
         op, addr = 'swing', 0x733ad
     elif k < 0.22:
@@ -443,3 +537,12 @@ for n in range(count):
 ra = random.Random(SEED0 * 1000 + 1)
 for n in range(count, count + 300):
     case(n, ra, True)
+# the note block (own stream): a bashed house door noted on the town map
+# by 287BD for real - its keeper, its notes file and its load's box (see
+# note_aim)
+rn = random.Random(SEED0 * 1000 + 2)
+_rsc = open(os.path.join(sys.argv[2], 'ARENA2', 'TEXT.RSC'), 'rb').read()
+RSC_IDS[:] = sorted({int.from_bytes(_rsc[2 + 6 * k:4 + 6 * k], 'little') & 0x7FFF
+                     for k in range(int.from_bytes(_rsc[:2], 'little') // 6)})
+for n in range(count + 300, count + 300 + 200):
+    case(n, rn, aim='note')

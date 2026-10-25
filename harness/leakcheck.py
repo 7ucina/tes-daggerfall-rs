@@ -117,7 +117,10 @@ def _case(e, key, d=None):
     # from DGROUP up: code isn't case state, and a generator whose stubs
     # differ from the picture's would flip code pages every case,
     # retranslating them (gen_effect grew past its 3 GB cap)
-    for p in range(CODE_END, len(full), 0x2000):
+    # low memory (0..10000h, below the image) is data like DGROUP: writes
+    # through null pointers land there (gen_diseaseday's curse loops left
+    # page-0 bytes that a later case's pool free read back)
+    for p in list(range(0, 0x10000, 0x2000)) + list(range(CODE_END, len(full), 0x2000)):
         if _memcmp(base + p, src + p, 0x2000):
             _put(e, p, full[p:p + 0x2000])
             changed.append(p)

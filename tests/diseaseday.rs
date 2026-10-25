@@ -767,6 +767,9 @@ fn matches_original() {
             "wear" => wear_case(&mut m, &p),
             "cond" => cond_case(&mut m, &p),
             _ => {
+                // every curse case from the session as set up (the
+                // generator's leakcheck.fresh)
+                common::fresh_case(&mut s);
                 if !curse(&mut s, &p) {
                     s = session(&img);
                 }
@@ -793,5 +796,5 @@ fn held_spells() {
         curse(&mut s, &p);
         cases += 1;
     }
-    assert_eq!(cases, 300);
+    assert_eq!(cases, 360);
 }
