@@ -31,7 +31,11 @@ struct Replay {
 }
 
 impl QcomHooks for Replay {
-    fn call(&mut self, _: &mut Machine, addr: u32, args: &[u32]) -> u32 {
+    fn call(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32 {
+        // the original made no call past its faulting access
+        if m.stopped() {
+            return 0;
+        }
         let (want, wargs, ret) = self.log.get(self.at).unwrap_or_else(|| panic!("extra call {addr:x} {args:x?}"));
         assert_eq!((addr, args), (*want, wargs.as_slice()), "call {} differs", self.at);
         self.at += 1;
@@ -115,9 +119,9 @@ fn matches_original() {
         }
         let mut h = Replay { log, at: 0 };
         let op: Vec<&str> = p[2].split(' ').collect();
-        let got = match op[0] {
-            "t" => trigger(&mut m, &mut h, hex(op[1]), hex(op[2]), hex(op[3])).map(|_| None),
-            "b" => broadcast(&mut m, &mut h, hex(op[1]), hex(op[2])).map(|_| None),
+        let got = common::run(&mut m, |m| match op[0] {
+            "t" => trigger(m, &mut h, hex(op[1]), hex(op[2]), hex(op[3])).map(|_| None),
+            "b" => broadcast(m, &mut h, hex(op[1]), hex(op[2])).map(|_| None),
             "d" => {
                 m.w16(EVENT_KIND, hex(op[1]) as u16);
                 m.w32(EVENT_OBJ, hex(op[2]));
@@ -125,23 +129,30 @@ fn matches_original() {
                 let q = quests[hex(op[4]) as usize] + 0x47;
                 m.guard(|m| deliver(m, &mut h, q)).flatten().map(Some)
             }
-            "e" => end_current(&mut m, &mut h).map(|_| None),
-            "n" => new_id(&mut m, &mut h).map(Some),
+            "e" => end_current(m, &mut h).map(|_| None),
+            "n" => new_id(m, &mut h).map(Some),
             "p" => {
                 let l = |i: usize| hex(op[i]) as u8;
-                pick(&mut m, [l(1), l(2), l(3), l(4)], l(5)).map(Some)
+                pick(m, [l(1), l(2), l(3), l(4)], l(5)).map(Some)
             }
-            "r" => relink(&mut m, &mut h).map(|_| None),
-            _ => Some(Some(add_name(&mut m, NAMES, hex(op[1])))),
-        };
-        if p[3] == "fault" || p[3] == "exit" {
+            "r" => relink(m, &mut h).map(|_| None),
+            _ => Some(Some(add_name(m, NAMES, hex(op[1])))),
+        });
+        if p[3] == "exit" {
             assert_eq!(got, None, "case {}", p[0]);
             // a fault and the fatal box are different endings
             assert_eq!(m.exit_code.take().map(|_| "exit").unwrap_or("fault"), p[3], "case {}", p[0]);
         } else {
-            let got = got.unwrap_or_else(|| panic!("fault, case {}", p[0]));
-            if let Some(v) = got {
-                assert_eq!(format!("ok {v:x}"), p[3], "result, case {}", p[0]);
+            if p[3] == "fault" {
+                // compared like an ok line up to the faulting access
+                assert_eq!(got, None, "case {}", p[0]);
+                assert_eq!(m.exit_code.take(), None, "the port ended the game where the original faulted, case {}", p[0]);
+                assert!(m.latched(), "a None that isn't a latched fault, case {}", p[0]);
+            } else {
+                let got = got.unwrap_or_else(|| panic!("fault, case {}", p[0]));
+                if let Some(v) = got {
+                    assert_eq!(format!("ok {v:x}"), p[3], "result, case {}", p[0]);
+                }
             }
             assert_eq!(h.at, h.log.len(), "calls missing, case {}", p[0]);
             let mut ds = vec![format!("{:08x}", common::fnv(&m.mem[IMAGE.0..IMAGE.0 + IMAGE.1]))];
