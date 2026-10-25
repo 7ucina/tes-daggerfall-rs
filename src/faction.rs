@@ -49,19 +49,44 @@ fn rd(m: &Machine, a: u32) -> u32 {
     m.r32(a)
 }
 
+/// How far the tree walks below go before they count as the original
+/// running away. A faction made its own enemy writes itself into its first
+/// zero link past the slots (its next, child or parent link), closing a
+/// cycle: the original then loops forever or recurses until its stack has
+/// overwritten what lies below it. Real trees are a few levels deep and a
+/// few hundred factions long.
+pub const WALK_DEPTH: u32 = 4096;
+pub const WALK_STEPS: u32 = 0x10000;
+
+/// The fault a runaway walk stands for (an access past MEM_TOP: None
+/// inside a guard, where the walks then see zero links and stop); true
+/// once the machine has faulted.
+fn runaway(m: &Machine, over: bool) -> bool {
+    if over {
+        m.r8(crate::machine::MEM_TOP);
+    }
+    m.faulted()
+}
+
 /// 19323: the faction with `id` in the tree under `first` (siblings, then
 /// depth first). The record's id is taken unsigned and the wanted one
 /// sign-extended, so ids from 8000h are never found.
 pub fn find_in(m: &Machine, first: u32, id: u32) -> u32 {
+    find_at(m, first, id, 0)
+}
+
+fn find_at(m: &Machine, first: u32, id: u32, depth: u32) -> u32 {
     let want = id as u16 as i16 as i32;
     let mut f = first;
-    while f != 0 {
+    let mut steps = 0;
+    while f != 0 && !runaway(m, depth > WALK_DEPTH || steps > WALK_STEPS) {
+        steps += 1;
         if m.r16(f + ID) as i32 == want {
             return f;
         }
         let c = rd(m, f + CHILD);
         if c != 0 {
-            let r = find_in(m, c, id);
+            let r = find_at(m, c, id, depth + 1);
             if r != 0 {
                 return r;
             }
@@ -113,8 +138,14 @@ pub fn power(m: &Machine, f: u32) -> u32 {
 /// 1B554: from `first` along the siblings and down: `target` gets
 /// `delta`, every other faction half (rounded down).
 pub fn spread_rep(m: &mut Machine, first: u32, target: u32, delta: u32) {
+    spread_at(m, first, target, delta, 0)
+}
+
+fn spread_at(m: &mut Machine, first: u32, target: u32, delta: u32, depth: u32) {
     let mut f = first;
-    while f != 0 {
+    let mut steps = 0;
+    while f != 0 && !runaway(m, depth > WALK_DEPTH || steps > WALK_STEPS) {
+        steps += 1;
         if f == target {
             add_rep(m, f, delta);
         } else {
@@ -122,7 +153,7 @@ pub fn spread_rep(m: &mut Machine, first: u32, target: u32, delta: u32) {
         }
         let c = rd(m, f + CHILD);
         if c != 0 {
-            spread_rep(m, c, target, delta);
+            spread_at(m, c, target, delta, depth + 1);
         }
         f = rd(m, f + NEXT);
     }
@@ -134,7 +165,9 @@ pub fn spread_rep(m: &mut Machine, first: u32, target: u32, delta: u32) {
 /// also passes it to the faction of the player's membership 40h.
 pub fn change_rep(m: &mut Machine, f: u32, delta: u32) {
     let mut top = f;
-    while rd(m, top + PARENT) != 0 {
+    let mut steps = 0;
+    while rd(m, top + PARENT) != 0 && !runaway(m, steps > WALK_STEPS) {
+        steps += 1;
         if m.r16(top + ID) == 0x6C {
             add_rep(m, top, delta);
             break;
@@ -230,11 +263,17 @@ pub fn at_war(m: &mut Machine, a: u32, b: u32) -> u32 {
 /// 1AFD5: walk under `first` looking for [19671C] (bit 1, stop) and
 /// [19670C] (bit 2, stop going down); returns the bits gathered.
 fn seek(m: &mut Machine, first: u32) -> u32 {
+    seek_at(m, first, 0)
+}
+
+fn seek_at(m: &mut Machine, first: u32, depth: u32) -> u32 {
     if m.r32(WALK) != 0 {
         return m.r32(WALK);
     }
     let mut f = first;
-    while f != 0 {
+    let mut steps = 0;
+    while f != 0 && !runaway(m, depth > WALK_DEPTH || steps > WALK_STEPS) {
+        steps += 1;
         if f == m.r32(SEEK_A) {
             m.w8(WALK, m.r8(WALK) | 2);
         }
@@ -244,7 +283,7 @@ fn seek(m: &mut Machine, first: u32) -> u32 {
         }
         let c = rd(m, f + CHILD);
         if c != 0 && m.r8(WALK) & 2 == 0 {
-            seek(m, c);
+            seek_at(m, c, depth + 1);
         }
         f = rd(m, f + NEXT);
     }
@@ -265,7 +304,9 @@ pub fn relation(m: &mut Machine, a: u32, b: u32) -> u32 {
     let parent = rd(m, a + PARENT);
     if parent != 0 {
         let mut s = rd(m, parent + CHILD);
-        while s != 0 {
+        let mut steps = 0;
+        while s != 0 && !runaway(m, steps > WALK_STEPS) {
+            steps += 1;
             if s == b {
                 return 2;
             }
@@ -273,7 +314,9 @@ pub fn relation(m: &mut Machine, a: u32, b: u32) -> u32 {
         }
     }
     let mut p = a;
-    while rd(m, p + PARENT) != 0 {
+    let mut steps = 0;
+    while rd(m, p + PARENT) != 0 && !runaway(m, steps > WALK_STEPS) {
+        steps += 1;
         p = rd(m, p + PARENT);
         if p == b {
             return 1;
@@ -285,9 +328,15 @@ pub fn relation(m: &mut Machine, a: u32, b: u32) -> u32 {
 /// 193DD: under `first`, note [190BE4] itself or as an ally (bit 1) and as
 /// an enemy (bit 2) in [195B84]'s low byte.
 fn mentions(m: &mut Machine, first: u32) {
+    mentions_at(m, first, 0)
+}
+
+fn mentions_at(m: &mut Machine, first: u32, depth: u32) {
     let target = m.r32(TARGET);
     let mut f = first;
-    while f != 0 {
+    let mut steps = 0;
+    while f != 0 && !runaway(m, depth > WALK_DEPTH || steps > WALK_STEPS) {
+        steps += 1;
         if f == target {
             m.w8(WALK, m.r8(WALK) | 1);
         }
@@ -301,7 +350,7 @@ fn mentions(m: &mut Machine, first: u32) {
         }
         let c = rd(m, f + CHILD);
         if c != 0 {
-            mentions(m, c);
+            mentions_at(m, c, depth + 1);
         }
         f = rd(m, f + NEXT);
     }
@@ -317,15 +366,21 @@ pub fn mentioned(m: &mut Machine, target: u32, first: u32) -> u32 {
 
 /// 194C0: the [195B84]-th faction under `first`, counting down as it goes.
 fn nth(m: &mut Machine, first: u32) -> u32 {
+    nth_at(m, first, 0)
+}
+
+fn nth_at(m: &mut Machine, first: u32, depth: u32) -> u32 {
     let mut f = first;
-    while f != 0 {
+    let mut steps = 0;
+    while f != 0 && !runaway(m, depth > WALK_DEPTH || steps > WALK_STEPS) {
+        steps += 1;
         if m.r32(WALK) == 0 {
             return f;
         }
         m.w32(WALK, m.r32(WALK).wrapping_sub(1));
         let c = rd(m, f + CHILD);
         if c != 0 {
-            let r = nth(m, c);
+            let r = nth_at(m, c, depth + 1);
             if r != 0 {
                 return r;
             }
@@ -346,14 +401,20 @@ pub fn random_faction(m: &mut Machine) -> Option<u32> {
 
 /// 195C4: count the factions of `kind` under `first` into [195B84].
 fn count_kind(m: &mut Machine, first: u32, kind: u8) {
+    count_kind_at(m, first, kind, 0)
+}
+
+fn count_kind_at(m: &mut Machine, first: u32, kind: u8, depth: u32) {
     let mut f = first;
-    while f != 0 {
+    let mut steps = 0;
+    while f != 0 && !runaway(m, depth > WALK_DEPTH || steps > WALK_STEPS) {
+        steps += 1;
         if m.r8(f) == kind {
             m.w32(WALK, m.r32(WALK).wrapping_add(1));
         }
         let c = rd(m, f + CHILD);
         if c != 0 {
-            count_kind(m, c, kind);
+            count_kind_at(m, c, kind, depth + 1);
         }
         f = rd(m, f + NEXT);
     }
@@ -362,14 +423,20 @@ fn count_kind(m: &mut Machine, first: u32, kind: u8) {
 /// 19532: the [195B84]-th faction of `kind`; a faction's own count goes
 /// down only after its children were searched.
 fn nth_kind(m: &mut Machine, first: u32, kind: u8) -> u32 {
+    nth_kind_at(m, first, kind, 0)
+}
+
+fn nth_kind_at(m: &mut Machine, first: u32, kind: u8, depth: u32) -> u32 {
     let mut f = first;
-    while f != 0 {
+    let mut steps = 0;
+    while f != 0 && !runaway(m, depth > WALK_DEPTH || steps > WALK_STEPS) {
+        steps += 1;
         if m.r32(WALK) == 0 && m.r8(f) == kind {
             return f;
         }
         let c = rd(m, f + CHILD);
         if c != 0 {
-            let r = nth_kind(m, c, kind);
+            let r = nth_kind_at(m, c, kind, depth + 1);
             if r != 0 {
                 return r;
             }
@@ -395,11 +462,17 @@ pub fn random_of_kind(m: &mut Machine, kind: u32) -> Option<u32> {
 
 /// 1AE63: the highest power under `first` into [195B84] (signed).
 fn max_power(m: &mut Machine, first: u32) {
+    max_power_at(m, first, 0)
+}
+
+fn max_power_at(m: &mut Machine, first: u32, depth: u32) {
     let mut f = first;
-    while f != 0 {
+    let mut steps = 0;
+    while f != 0 && !runaway(m, depth > WALK_DEPTH || steps > WALK_STEPS) {
+        steps += 1;
         let c = rd(m, f + CHILD);
         if c != 0 {
-            max_power(m, c);
+            max_power_at(m, c, depth + 1);
         }
         let p = m.r16(f + POWER) as i16 as i32;
         if p > m.r32(WALK) as i32 {

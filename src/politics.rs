@@ -24,14 +24,21 @@ pub const EMPIRE_ID: u32 = 0x1FE;
 /// `region`. The search means to remember a region-less faction of the
 /// type ([19671C]) as a fallback, but compares the zero-extended region
 /// byte with -1, so it never does (kept). None past a depth the original
-/// would have overflowed its stack at (a cyclic tree).
+/// would have overflowed its stack at, or past faction::WALK_STEPS
+/// siblings (a cyclic tree).
 pub fn search(m: &mut Machine, first: u32, region: u32, kind: u32) -> Option<u32> {
     fn go(m: &mut Machine, first: u32, region: u16, kind: u16, depth: u32) -> Option<u32> {
         if depth > 10_000 {
             return None;
         }
         let mut f = first;
+        let mut steps = 0;
         while f != 0 {
+            // a sibling cycle: the original never leaves this loop
+            steps += 1;
+            if steps > crate::faction::WALK_STEPS {
+                return None;
+            }
             if m.r8(f) as u16 == kind && m.r8(f + 1) as u16 == region {
                 return Some(f);
             }

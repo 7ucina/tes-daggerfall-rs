@@ -84,7 +84,9 @@ fn check(part: &str) -> u32 {
         let res = update(&mut m, &mut h, hex(head[3]));
         let want: Vec<&str> = p[6].split(' ').collect();
         let ctx = format!("{} case {}", head[0], head[1]);
-        if want[0] == "fault" {
+        // a faction made its own enemy closed a cycle in the tree: the
+        // original loops or overruns its stack, the port stops (None)
+        if want[0] == "fault" || want[0] == "hang" {
             assert_eq!(res, None, "{ctx}");
         } else {
             assert!(res.is_some(), "{ctx}");
