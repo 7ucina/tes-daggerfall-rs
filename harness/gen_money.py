@@ -136,8 +136,10 @@ for n in range(count):
         else:
             res = e.call(OPS[op], eax=arg)
         out = '%x' % res
-    except (dos.emu_mod.Fault, dos.emu_mod.Hang):
-        out = 'fault'
+    except dos.emu_mod.Hang:
+        out = 'hang'  # out of budget anywhere: result only
+    except dos.emu_mod.Fault:
+        out = 'fault'  # digests kept: compared up to the faulting access
     top = d.arena
     digs = '%08x %08x %08x' % (fnv(e.read(pb, PLAYER_SIZE)), fnv(b''.join(e.read(a, k) for a, k in GLOBALS)),
                                fnv(e.read(0x1000000, top - 0x1000000)))
