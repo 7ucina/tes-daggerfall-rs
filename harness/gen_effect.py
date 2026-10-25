@@ -126,6 +126,11 @@ stale = [0]
 # to return); the port gives None there - 'garbage'
 priced = []
 e.uc.hook_add(emu.UC_HOOK_CODE, lambda uc, a, sz, _: priced.append(e.reg('eax')), begin=0x3a0c0, end=0x3a0c0)
+# the same records' type bytes as they are when priced (5A9F8 deletes its
+# spell object afterwards, filling the record with 96h)
+priced_types = []
+e.uc.hook_add(emu.UC_HOOK_CODE, lambda uc, a, sz, _: priced_types.append(e.read(e.reg('eax'), 6)),
+              begin=0x3a0c0, end=0x3a0c0)
 
 
 def plant(uc, a, s, _):
@@ -425,7 +430,7 @@ def case(n, r, aim=None):
             args = '%x' % k
             e.call(0x88c0e, eax=k)
             v = 0
-        elif op in ('strike', 'strike2'):
+        elif op in ('strike', 'strike2', 'strike3'):
             op = 'strike'
             # 5A9F8: the player's weapon casts; the new spell goes under the
             # listener's parent (+43h)
@@ -433,11 +438,22 @@ def case(n, r, aim=None):
             t = who()
             # an id not in use sends the search on past the book into
             # whatever follows (the emulator's stack): only ids in use
-            if not used:
-                s.put('b', BOOK + 0x2F, 1)
-                used.append(ids[0])
-            sid = r.choice(used)
-            k = [e.u8(BOOK + 0x59 * i + 0x49) for i in range(BOOK_N)].index(sid)
+            if aim == 'strike3':
+                # an id no entry in use has: the search runs on past the
+                # book through whatever follows - here the generator's own
+                # blocks and the pool arena, which the port holds alike, or
+                # off the end of memory (a fault). It also crosses this
+                # emulator's stack, which the port has not got; no case has
+                # stopped there (the frames live then are a few hundred
+                # bytes), and one that did would fail its line, not pass.
+                sid = r.choice([x for x in ids[:BOOK_N] if x not in used] + ids[BOOK_N:BOOK_N + 4])
+                k = 0
+            else:
+                if not used:
+                    s.put('b', BOOK + 0x2F, 1)
+                    used.append(ids[0])
+                sid = r.choice(used)
+                k = [e.u8(BOOK + 0x59 * i + 0x49) for i in range(BOOK_N)].index(sid)
             if aim == 'strike2' and r.random() < 0.4:
                 # effect 2 none and a nonzero last byte (its chance, which
                 # scale then leaves as copied)
@@ -449,7 +465,13 @@ def case(n, r, aim=None):
                 s.put('b', BOOK + 0x59 * j + 0x2F, 0)
                 s.put('b', BOOK + 0x59 * j + 0x49, sid)
             args = 'o%d %x %x' % (t, sid, stale[0])
+            priced_types.clear()
             v = e.call(0x5a9f8, eax=sid, edx=objs[t], budget=50_000_000)
+            # a record copied from past the book can hold types outside
+            # the seven cost formulas: priced through XnGine's table past
+            # its end, as the equip cases' (the port: None)
+            if any(not 1 <= kinds[ts[2 * k]] <= 7 for ts in priced_types for k in range(3) if ts[2 * k] != 0xFF):
+                res, v = 'garbage', 0
         elif op == 'add' and used:
             c, t, sid = who(), who(), r.choice(used)
             args = 'o%d o%d %x %x' % (c, t, sid, stale[0])
@@ -563,6 +585,9 @@ def case(n, r, aim=None):
             v = e.call(0x8ac9b, eax=REC)
     except (emu.Fault, emu.Hang):
         res, v = 'garbage' if stray[0] else 'fault', 0
+    if stray[0] and res == 'ok':
+        # stopped at a type from 34h without a fault: still 'garbage'
+        res, v = 'garbage', 0
     digs = [fnv(e.read(*DGROUP)), fnv(e.read(0x1000000, d.arena - 0x1000000)),
             fnv(e.read(BOOK, 0x59 * BOOK_N)), fnv(e.read(REC, 0x80)), fnv(e.read(LISTEN, 0x40)),
             fnv(e.read(NAMES, 0x400))]
@@ -581,3 +606,8 @@ for n in range(count, count + aims):
 r_aim = random.Random((int(sys.argv[3]) if len(sys.argv) > 3 else 1) * 1000 + 2)
 for n in range(count + aims, count + aims + 300):
     case(n, r_aim, 'strike2')
+# aimed 3: weapon casting of an id no spellbook entry in use has (its own
+# stream)
+r_aim = random.Random((int(sys.argv[3]) if len(sys.argv) > 3 else 1) * 1000 + 3)
+for n in range(count + aims + 300, count + aims + 500):
+    case(n, r_aim, 'strike3')
