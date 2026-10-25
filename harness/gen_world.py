@@ -214,6 +214,12 @@ def boot_run():
         raise emu.Hang('budget')
 
 
+def dig():
+    return ' %08x %08x %08x %08x %x' % (
+        fnv(e.read(0x170000, 0x46000)), fnv(e.read(factree.BASE, factree.SIZE * factree.MAX)),
+        fnv(e.read(PLAYER, 0x80 * 12)), fnv(e.read(0, LOW)), e.u32(emu.RAND_SEED))
+
+
 def case(n, part=None, aim=None, boot=False):
     global hung
     e.write(0x170000, image)
@@ -269,13 +275,16 @@ def case(n, part=None, aim=None, boot=False):
         res = 'bound %x %08x' % (len(log), fnv('\n'.join(log).encode()))
     except (emu.Fault, emu.Hang) as x:
         deep = isinstance(x, emu.Hang) or e.reg('esp') < emu.STACK_TOP - 0x10000
-        res = 'fault'
+        # a fault line compares the calls and state at the faulting
+        # instruction, like a bound line: both taken before the restore
+        res = 'fault %x %08x' % (len(log), fnv('\n'.join(log).encode()))
+    digests = dig()
     # the canary is read before any restore: restoring first wrote the
     # pristine bytes over it, so every fault used to read as 'hang'
     # (a bound stops before anything below the stack is reached: its
     # frames may pass the canary band, but nothing compared lies there)
     touched = not res.startswith('bound') and e.read(CANARY, len(CANARY_FILL)) != CANARY_FILL
-    if res == 'fault':
+    if res.startswith('fault'):
         e.write(0, pristine)
     if deep or touched:
         e.write(0, pristine)
@@ -284,13 +293,12 @@ def case(n, part=None, aim=None, boot=False):
         e.uc.ctl_flush_tb()
         hung += 1
         res = 'hang'
+        digests = dig()   # a hang line's digests are of the restored memory
     e.write(CANARY, pristine[CANARY:CANARY + len(CANARY_FILL)])
-    print('%s %d %x %x | %s | %s | %s | %s | %s | %s %08x %08x %08x %08x %x' % (
+    print('%s %d %x %x | %s | %s | %s | %s | %s | %s' % (
         'boot' if boot else part, n, seed, kind, spec, ' '.join('.'.join('%x' % v for v in x) for x in extras),
         ' '.join('%x.%x' % ev for ev in events) or '-', ' '.join('%x.%x' % mb for mb in members) or '-',
-        ' '.join('%x' % g for g in glob), res,
-        fnv(e.read(0x170000, 0x46000)), fnv(e.read(factree.BASE, factree.SIZE * factree.MAX)),
-        fnv(e.read(PLAYER, 0x80 * 12)), fnv(e.read(0, LOW)), e.u32(emu.RAND_SEED)))
+        ' '.join('%x' % g for g in glob), res) + digests)
     if res.startswith('bound'):
         e.write(0, pristine)   # the deep frames
 

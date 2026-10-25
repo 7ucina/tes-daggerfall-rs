@@ -96,23 +96,31 @@ fn check(part: &str) -> u32 {
         m.w32(SEED, hex(head[2]));
         let mut h = Rec::default();
         // 'boot': main's twelve updates before its loop (kind unused)
-        let res = if part == "boot" {
-            daggerfall::mainloop::world_updates(&mut m, &mut h)
-        } else {
-            update(&mut m, &mut h, hex(head[3]))
-        };
+        let res = common::run(&mut m, |m| {
+            if part == "boot" {
+                daggerfall::mainloop::world_updates(m, &mut h)
+            } else {
+                update(m, &mut h, hex(head[3]))
+            }
+        });
         let want: Vec<&str> = p[6].split(' ').collect();
         let ctx = format!("{} case {}", head[0], head[1]);
         // a faction made its own enemy closed a cycle in the tree: the
         // original loops or overruns its stack, the port stops (None)
-        if want[0] == "fault" || want[0] == "hang" {
+        if want[0] == "hang" {
             assert_eq!((res, m.exit_code), (None, None), "{ctx}");
         } else {
             // 'bound': stopped where the port bounds the walk round the
-            // cycle, compared at the stop like an ok line's end
+            // cycle; 'fault': stopped at the original's faulting access.
+            // Both compare the calls and state at the stop like an ok
+            // line's end (the port's later writes are rolled back).
             let want = if want[0] == "bound" {
                 assert_eq!((res, m.exit_code), (None, None), "{ctx}");
                 assert!(m.bounded(), "{ctx}: not stopped at a walk bound");
+                &want[1..]
+            } else if want[0] == "fault" {
+                assert_eq!((res, m.exit_code), (None, None), "{ctx}");
+                assert!(m.latched(), "{ctx}: not stopped at a fault");
                 &want[1..]
             } else {
                 assert!(res.is_some(), "{ctx}");
