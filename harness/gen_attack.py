@@ -77,10 +77,40 @@ def memchr(m):
 
 e.stub(0xa1079, memchr)
 for a, regs in ((0x7cb4f, ('eax',)), (0x3ec2a, ('eax', 'edx')), (0x64589, ('eax', 'edx')),
-                (0x40c87, ('eax',)), (0x401f1, ('eax',)), (0x287bd, ('eax', 'edx')), (0x87281, ('eax',)),
+                (0x40c87, ('eax',)), (0x401f1, ('eax',)), (0x87281, ('eax',)),
                 (0xc2043, ('eax', 'edx', 'ebx')), (0xcb473, ('eax', 'edx')), (0xcb39a, ('eax', 'edx', 'ebx', 'ecx')),
                 (0x7242f, ('eax',))):
     e.record(a, '%x' % a, calls, regs=regs)
+# 287BD (a broken-into house noted on the town map) runs for real: a line
+# where it ran adds the DOS model's files (' | files:D') and 3D412's stale
+# directory-size words (' | dstale:W,..', no TEXT.RSC handle at [195D6C])
+NOTED = [False]
+DSTALE = []
+
+
+def _noted(uc, a, size, _):
+    NOTED[0] = True
+
+
+def _dir_stale(uc, a, size, _):
+    ebp = uc.reg_read(emu.UC_X86_REG_EBP)
+    DSTALE.append(int.from_bytes(uc.mem_read(ebp - 0x18, 2), 'little'))
+
+
+e.uc.hook_add(emu.UC_HOOK_CODE, _noted, begin=0x287BD, end=0x287BD)
+e.uc.hook_add(emu.UC_HOOK_CODE, _dir_stale, begin=0x3D43A, end=0x3D43A)
+
+
+def tail():
+    out = ''
+    if DSTALE:
+        out += ' | dstale:' + ','.join('%x' % v for v in DSTALE)
+    if NOTED[0]:
+        out += ' | files:%08x' % fnv('\n'.join('%s:%x:%08x' % (k, len(v), fnv(bytes(v)))
+                                              for k, v in sorted(pw.d.files.items())).encode())
+    return out
+
+
 # 41347 (who sees the player) runs for real, its line of sight 23C72
 # answered below; the 'seen' answers are still drawn (unused) so the
 # random stream stays as it was
@@ -387,6 +417,8 @@ def case(n, r, real=False):
         args = [r.choice([0, 1])]
         op, addr = 'start', 0x72ac7
     regs = dict(zip(('eax', 'edx', 'ebx', 'ecx'), args))
+    NOTED[0] = False
+    DSTALE.clear()
     try:
         res = '%x' % e.call(addr, budget=BUDGET, **regs)
     except emu.GameExit:
@@ -402,7 +434,7 @@ def case(n, r, real=False):
     print('%d %s %s | %s | %s stale:%s | %s %s | %s %d' % (
         n, op, ' '.join('%x' % a for a in args), ' '.join('%x:%d:%x' % t for t in w), ans,
         ','.join('%x' % v for v in stales), res, ' ; '.join(calls) or '-',
-        pw.digests() + ' %08x' % fnv(e.read(SCR, 0x100)), e.u32(emu.RAND_SEED)))
+        pw.digests() + ' %08x' % fnv(e.read(SCR, 0x100)), e.u32(emu.RAND_SEED)) + tail())
 
 
 for n in range(count):

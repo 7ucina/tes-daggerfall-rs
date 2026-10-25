@@ -409,6 +409,11 @@ impl<H: FrameHooks> AttackHooks for ByCall<'_, H> {
     fn call(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32 {
         self.by_address(m, addr, args)
     }
+    /// 287BD by its address (this caller's generator stubs it)
+    fn mark_place(&mut self, m: &mut Machine, door: u32, rec: u32) -> Option<()> {
+        self.call(m, 0x2_87BD, &[door, rec]);
+        Some(())
+    }
     fn heading(&mut self, m: &mut Machine, x0: u32, z0: u32, x1: u32, z1: u32) -> u32 {
         self.call(m, 0xC_808D, &[x0, z0, x1, z1])
     }

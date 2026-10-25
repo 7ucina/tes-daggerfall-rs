@@ -1279,7 +1279,7 @@ pub const RSC_FLAGS: u32 = 0x19_9664;
 const TEXT_C: u32 = 0x17_0D55;
 const FMT_NO_RECORD: u32 = 0x17_0D5C;
 /// 3D412's local for the directory's size (here: scratch).
-const DIR_SIZE: u32 = 0x3E_8C00;
+pub const DIR_SIZE: u32 = 0x3E_8C00;
 
 fn sx16(v: u32) -> u32 {
     v as u16 as i16 as i32 as u32

@@ -29,6 +29,9 @@ struct Rec {
     /// there (13F4B then runs for real).
     real: Option<u32>,
     pbuf: Vec<(u32, u32, u32)>,
+    /// 3D412's stale directory-size words in 287BD's name (a line's
+    /// "dstale:"), in order
+    dstale: Vec<u32>,
 }
 
 
@@ -128,6 +131,10 @@ impl AttackHooks for Rec {
     fn stale(&mut self, _: &mut Machine) -> i32 {
         pop(&mut self.stale) as i32
     }
+    // mark_place: 287BD for real (AttackHooks' default)
+    fn dir_stale(&mut self, m: &mut Machine) -> u16 {
+        if self.dstale.is_empty() { m.r16(daggerfall::text::DIR_SIZE) } else { self.dstale.remove(0) as u16 }
+    }
 }
 
 fn list(s: &str) -> Vec<u32> {
@@ -189,6 +196,7 @@ fn matches_original() {
             pick: (hex(pf), hex(po)),
             stale: list(ans["stale"]),
             real: ans.get("real").map(|v| hex(v)),
+            dstale: p.iter().skip(5).find_map(|f| f.strip_prefix("dstale:")).map(list).unwrap_or_default(),
             pbuf: ans
                 .get("pbuf")
                 .filter(|v| **v != "-")
@@ -232,6 +240,13 @@ fn matches_original() {
         });
         let o: Vec<&str> = p[3].splitn(2, ' ').collect();
         let res = o[0];
+        // the files after 287BD ran (gen_attack.tail)
+        let files_want = p.iter().skip(5).find_map(|f| f.strip_prefix("files:"));
+        if res == "exit" {
+            // a load in 287BD ended the game: the box, then the state
+            assert!(got.is_none(), "{line}");
+            assert_eq!(pw.m.exit_code, Some(10), "{line}");
+        }
         if res == "hang" {
             // out of budget anywhere in the original: result only
             assert!(got.is_none(), "{line}");
@@ -243,7 +258,7 @@ fn matches_original() {
                 assert!(got.is_none(), "{line}");
                 assert!(pw.m.latched(), "a None that isn't a latched fault: {line}");
                 assert_eq!(pw.m.exit_code, None, "the port ended the game where the original faulted");
-            } else {
+            } else if res != "exit" {
                 assert!(got.is_some(), "{line}");
             }
             if res != "fault" && ["arrow", "near", "move", "key", "about", "shut", "turn"].contains(&op) {
@@ -254,6 +269,16 @@ fn matches_original() {
             assert_eq!(digest, want[1], "{line}");
             assert_eq!(pw.m.r32(SEED), want[0].parse::<u32>().unwrap(), "{line}");
             assert_eq!(h.calls.join(" ; "), if o[1] == "-" { "" } else { o[1] }, "{line}");
+            if let Some(want) = files_want {
+                let files: Vec<String> = pw
+                    .m
+                    .dos
+                    .written_files()
+                    .iter()
+                    .map(|(k, v)| format!("{k}:{:x}:{:08x}", v.len(), fnv(v)))
+                    .collect();
+                assert_eq!(format!("{:08x}", fnv(files.join("\n").as_bytes())), want, "files: {line}");
+            }
         }
         *kinds.entry(op.to_string()).or_insert(0) += 1;
         cases += 1;

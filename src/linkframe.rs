@@ -192,6 +192,11 @@ impl<H: LinkHooks> BlowHooks for Via<'_, H> {
 }
 
 impl<H: LinkHooks> AttackHooks for Via<'_, H> {
+    /// 287BD by its address (this caller's generator stubs it)
+    fn mark_place(&mut self, m: &mut Machine, door: u32, rec: u32) -> Option<()> {
+        self.call(m, 0x2_87BD, &[door, rec]);
+        Some(())
+    }
     fn call(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32 {
         self.by(m, addr, args)
     }

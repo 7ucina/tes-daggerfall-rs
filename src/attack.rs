@@ -78,6 +78,22 @@ pub trait AttackHooks: BlowHooks {
     fn call(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32;
     /// C808D (XnGine): the heading (0..7FFh) from (x0, z0) to (x1, z1).
     fn heading(&mut self, m: &mut Machine, x0: u32, z0: u32, x1: u32, z1: u32) -> u32;
+    /// 287BD: the broken-into house `rec` (its door `door`) noted on the
+    /// town map - by default the real routine (keep::mark_place, its texts
+    /// through `call`: 2CE9E's symbols, 50069's box; the keeper 342E3 run
+    /// for real; 3D412's stale size from `dir_stale`). None where it
+    /// faults or a load ends the game.
+    fn mark_place(&mut self, m: &mut Machine, door: u32, rec: u32) -> Option<()>
+    where
+        Self: Sized,
+    {
+        crate::keep::mark_place(m, &mut AttackText(self), door, rec)
+    }
+    /// 3D412's stale directory-size word (TextHooks::dir_stale) for the
+    /// map note's TEXT.RSC-named names: by default the port's stand-in.
+    fn dir_stale(&mut self, m: &mut Machine) -> u16 {
+        m.r16(crate::text::DIR_SIZE)
+    }
     /// 13F4B(A0h, 100, &out): what the cursor is over - the flags (bit 0:
     /// something) and the object, read back from the buffer as 733AD does
     /// (+0, +4). Run for real (pick::pick) by default: the buffer at
@@ -555,6 +571,24 @@ fn strike_person(m: &mut Machine, h: &mut impl AttackHooks, p: u32) {
 /// 287BD, 87281), else when 1..100 is over Streetwise and 40BCD finds the
 /// town's people up (bit 0 clear) the guards come (crime 0); either way
 /// sound 9. Any other door is worked (7425E).
+/// The map note's text hooks over AttackHooks.
+struct AttackText<'a, H>(&'a mut H);
+
+impl<H: AttackHooks> crate::text::TextHooks for AttackText<'_, H> {
+    fn quest_symbol(&mut self, m: &mut Machine, name: u32, kind: u32, other: u32) -> Option<u32> {
+        Some(self.0.call(m, 0x2_CE9E, &[name, kind, other]))
+    }
+    fn building_npc(&mut self, m: &mut Machine, building: u32) -> u32 {
+        crate::quest::building_keeper(m, building)
+    }
+    fn error(&mut self, m: &mut Machine, msg: u32) {
+        self.0.call(m, 0x5_0069, &[msg]);
+    }
+    fn dir_stale(&mut self, m: &mut Machine) -> u16 {
+        self.0.dir_stale(m)
+    }
+}
+
 /// Where the port puts 733AD's pick buffer when the hooks don't say
 /// (its own stand-in for the caller's stack).
 pub const PICK_AT: u32 = crate::disk::SCRATCH + 0x6C00;
@@ -708,7 +742,7 @@ fn swing_(m: &mut Machine, h: &mut impl AttackHooks, attacker: u32) -> Option<()
         if rec != 0 {
             m.w8(rec + 0xF, m.r8(rec + 0xF) | 0x10);
         }
-        h.call(m, 0x2_87BD, &[d, rec]);
+        h.mark_place(m, d, rec)?;
         h.call(m, 0x8_7281, &[rec]);
     } else {
         let streetwise = m.r16(m.r32(PLAYER) + 0xFD) as i16 as i32;
