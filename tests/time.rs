@@ -111,6 +111,36 @@ fn matches_original() {
         }
         m.w8(0x19_627F, o[22] as u8);
         common::faction_tree(m, if p[4] == "-" { "" } else { p[4] });
+        // the aimed block's extra writes (a:width:value, a:z:n zeroes)
+        if let Some(ws) = p.get(5) {
+            for w in ws.split(' ') {
+                if w == "rsc" {
+                    // TEXT.RSC opened, its directory buffer [195C44]
+                    m.mem[0x32_0000..0x33_0000].fill(0);
+                    let name = 0x30_3380u32;
+                    for (i, &b) in b"ARENA2\\TEXT.RSC\0".iter().enumerate() {
+                        m.w8(name + i as u32, b);
+                    }
+                    let fd = daggerfall::clib::open(m, name, 0x200, 0);
+                    m.w32(0x19_5D78, fd);
+                    m.w32(0x19_5C44, 0x32_0000);
+                    continue;
+                }
+                let f: Vec<&str> = w.split(':').collect();
+                let a = hex(f[0]);
+                if f[1] == "z" {
+                    let n = hex(f[2]) as usize;
+                    m.mem[a as usize..a as usize + n].fill(0);
+                } else {
+                    let v = hex(f[2]);
+                    match f[1] {
+                        "1" => m.w8(a, v as u8),
+                        "2" => m.w16(a, v as u16),
+                        _ => m.w32(a, v),
+                    }
+                }
+            }
+        }
         let mut h = Rec { log: Vec::new(), die: o[10] as i32 as i64 };
         let res = if head[0] == "pass" { pass_minutes(m, &mut h, minutes) } else { real_time(m, &mut h) };
         let r: Vec<&str> = p[2].split(' ').collect();
@@ -143,6 +173,6 @@ fn matches_original() {
         assert_eq!(format!("{} {:x} {} {files}", ds.join(" "), seed, pw.digests()), p[3], "{line}");
         cases += 1;
     }
-    assert_eq!(cases + skipped, 1200);
+    assert_eq!(cases + skipped, 1280);
     assert!(skipped < 60, "{skipped} cases met unported %codes");
 }

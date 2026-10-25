@@ -149,7 +149,7 @@ def case(n, r, aim=None):
             op = 'door' if aim != 'pool' else pick('shop', 'house')
             if aim == 'misc':
                 op = ('door', 'door', 'shop', 'door')[n % 4]  # by the case number: no draw
-            if aim == 'look':
+            if aim in ('look', 'keeper'):
                 op = 'activate'
         # the shelf, blank, maybe with old contents (pool objects)
         o.z(SHELF, 0x47)
@@ -464,7 +464,7 @@ def case(n, r, aim=None):
             o.w(0x195b40, 4, 0)
             if pick(0, 1, 1):
                 exhaust(o)
-        if aim == 'look':
+        if aim in ('look', 'keeper'):
             # a block's object looked at from outside (75E7B/76503 -> 7653C):
             # its parent a block (kind 26h) under a building with a record
             # (7DF35), the record's kind (17h passed over; 1 and 0Eh on not
@@ -487,6 +487,49 @@ def case(n, r, aim=None):
             o.w(PICK + 0x10, 2, pick(0x27, 0x27, 0x28))
             o.w(0x195b40, 4, 0)
             o.w(0x120290, 4, 0x81)
+        if aim == 'keeper':
+            # the look's building named through 8BD50's default arm (kinds 4,
+            # 11h on, not 17h): its keeper (342E3) a running quest's person
+            # (+5Bh) or place (block +14h, the same offset) - or nobody
+            i = e.u16(BLD + 0x1B) if e.u16(BLD + 0x1B) < 6 else 0
+            o.w(BLD + 0x1B, 2, i)
+            o.w(BLD + 0x15, 2, 1)
+            o.w(DOOR, 1, 6)
+            o.w(DOOR + 0x43, 4, DOOR + 0x90)
+            rec = RECS + 0x1A * i
+            o.w(rec, 2, pick(0x10, 0x1234, 0x7FFF))
+            o.w(rec + 0x12, 2, pick(0x354, 0x100, 0x6C, 0x2A, 0))
+            bid = r.getrandbits(32)
+            if bid == e.u32(player + 0x74):
+                bid ^= 1
+            o.w(rec + 0x14, 4, bid)
+            o.w(rec + 0x18, 1, pick(4, 0x11, 0x12, 0x13, 0x14, 0x16, 0x18, 0x1A))
+            q = LIST + 0x80  # not +40h: its kind byte would land in LIST's +3Fh dword
+            blk = q + 0x47
+            o.w(LIST + 0x3F, 4, q)
+            o.w(q, 1, pick(0xE, 0xE, 0xE, 0xD))
+            o.w(q + 0x37, 4, 0)
+            npeople, nplaces = pick(1, 2, 3), pick(0, 1, 2)
+            o.w(blk + 0x18, 2, npeople)
+            o.w(blk + 0x16, 2, nplaces)
+            o.w(blk + 0x24 + 2 * 4, 2, 0x40)
+            o.w(blk + 0x24 + 2 * 3, 2, 0x90)
+            who = pick('person', 'person', 'place', 'none')
+            hit = r.randrange(npeople)
+            for j in range(npeople):
+                at = blk + 0x40 + 0x18 * j
+                o.w(at + 2, 1, pick(0, 0x40, r.randrange(256)))
+                o.w(at + 0x10, 4, NPC if who == 'person' and j == hit else pick(0, A))
+            for j in range(nplaces):
+                at = blk + 0x90 + 0x14 * j
+                o.w(at + 2, 2, pick(0, 0x4000, r.randrange(0x10000)))
+                o.w(at + 0xC, 4, A if who == 'place' and j == nplaces - 1 else CAM)
+            o.w(A + 0x5B, 4, bid if who == 'place' else bid ^ 0x100)
+            o.w(CAM + 0x5B, 4, bid ^ 0x200)
+            o.w(NPC + 0x5B, 4, bid if who == 'person' else bid ^ 0x400)
+            o.w(NPC, 1, pick(8, 0x29, 0x35))
+            o.w(NPC + 0x15, 1, pick(0, 4, r.randrange(256)))
+            o.w(NPC + 0x2B, 4, r.getrandbits(32))
         if aim == 'frontdoor':
             # a house's front door (87281) on foot, outdoors, its record of a
             # kind under 11h (86F50 asks 4B28C whether it is open): the
@@ -601,3 +644,9 @@ for n in range(count + 160, count + 280):
 re_ = random.Random((int(sys.argv[3]) if len(sys.argv) > 3 else 1) * 1000 + 5)
 for n in range(count + 280, count + 400):
     case(n, re_, aim='look')
+
+# aim 6 (its own stream, after aim 5): the look's building named by its
+# keeper (342E3 through 8BD50's default arm) - see case()
+rf = random.Random((int(sys.argv[3]) if len(sys.argv) > 3 else 1) * 1000 + 6)
+for n in range(count + 400, count + 520):
+    case(n, rf, aim='keeper')
