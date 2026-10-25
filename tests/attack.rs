@@ -33,41 +33,42 @@ fn pop(v: &mut Vec<u32>) -> u32 {
 }
 
 impl Rec {
-    fn log(&mut self, tag: &str, v: &[u32]) {
+    /// through common::log: no calls after the machine stopped at a fault
+    fn log(&mut self, m: &Machine, tag: &str, v: &[u32]) {
         let mut s = tag.to_string();
         for x in v {
             s += &format!(" {x:x}");
         }
-        self.calls.push(s);
+        common::log(m, &mut self.calls, s);
     }
 }
 
 impl HitHooks for Rec {
-    fn disease(&mut self, _: &mut Machine, target: u32, table: u32) {
-        self.log("Z", &[target, table]);
+    fn disease(&mut self, m: &mut Machine, target: u32, table: u32) {
+        self.log(m, "Z", &[target, table]);
     }
-    fn has_effect(&mut self, _: &mut Machine, target: u32, effect: u32) -> u32 {
+    fn has_effect(&mut self, m: &mut Machine, target: u32, effect: u32) -> u32 {
         let v = pop(&mut self.has);
-        self.log("H", &[target, effect, v]);
+        self.log(m, "H", &[target, effect, v]);
         v
     }
-    fn add_effect(&mut self, _: &mut Machine, attacker: u32, target: u32, effect: u32) {
-        self.log("effect", &[attacker, target, effect]);
+    fn add_effect(&mut self, m: &mut Machine, attacker: u32, target: u32, effect: u32) {
+        self.log(m, "effect", &[attacker, target, effect]);
     }
-    fn black_out(&mut self, _: &mut Machine, target: u32) {
-        self.log("B", &[target]);
+    fn black_out(&mut self, m: &mut Machine, target: u32) {
+        self.log(m, "B", &[target]);
     }
 }
 
 impl BlowHooks for Rec {
     // 2F72F, knock-back, runs for real
-    fn wear(&mut self, _: &mut Machine, item: u32, dealt: i32) {
-        self.log("W", &[item, dealt as u32]);
+    fn wear(&mut self, m: &mut Machine, item: u32, dealt: i32) {
+        self.log(m, "W", &[item, dealt as u32]);
     }
 }
 
 impl AttackHooks for Rec {
-    fn call(&mut self, _: &mut Machine, addr: u32, args: &[u32]) -> u32 {
+    fn call(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32 {
         let v = match addr {
             0x4_1347 => pop(&mut self.seen),
             0x2_3C72 => pop(&mut self.sight),
@@ -76,35 +77,35 @@ impl AttackHooks for Rec {
             0xC_B381 => pop(&mut self.at),
             _ => {
                 let tag = if addr == 0x2_F490 { "hurt".to_string() } else { format!("{addr:x}") };
-                self.log(&tag, args);
+                self.log(m, &tag, args);
                 return 0;
             }
         };
         let mut a = args.to_vec();
         a.push(v);
-        self.log(&format!("{addr:x}"), &a);
+        self.log(m, &format!("{addr:x}"), &a);
         v
     }
-    fn heading(&mut self, _: &mut Machine, x0: u32, z0: u32, x1: u32, z1: u32) -> u32 {
+    fn heading(&mut self, m: &mut Machine, x0: u32, z0: u32, x1: u32, z1: u32) -> u32 {
         let v = (x0 ^ z0 ^ x1 ^ z1) & 0x7FF;
-        self.log("H", &[x0, z0, x1, z1, v]);
+        self.log(m, "H", &[x0, z0, x1, z1, v]);
         v
     }
-    fn pick(&mut self, _: &mut Machine) -> (u32, u32) {
-        self.log("pick", &[self.pick.0, self.pick.1]);
+    fn pick(&mut self, m: &mut Machine) -> (u32, u32) {
+        self.log(m, "pick", &[self.pick.0, self.pick.1]);
         self.pick
     }
-    fn ahead(&mut self, _: &mut Machine, h1: u32, h3: u32, len: u32) -> [u32; 3] {
-        self.log("A", &[h1, h3, len]);
+    fn ahead(&mut self, m: &mut Machine, h1: u32, h3: u32, len: u32) -> [u32; 3] {
+        self.log(m, "A", &[h1, h3, len]);
         [h1.wrapping_mul(7).wrapping_add(len), h3.wrapping_sub(len), h1 ^ h3]
     }
     fn aim(&mut self, m: &mut Machine, from: u32, to: [u32; 3], out: u32) {
-        self.log("aim", &[from, to[0], to[1], to[2], out]);
+        self.log(m, "aim", &[from, to[0], to[1], to[2], out]);
         for (i, v) in [to[0] ^ to[1], to[1] ^ to[2], to[2] ^ to[0]].into_iter().enumerate() {
             m.w32(out + 4 * i as u32, v);
         }
     }
-    fn stale(&mut self, _: &mut Machine) -> i32 {
+    fn stale(&mut self, m: &mut Machine) -> i32 {
         pop(&mut self.stale) as i32
     }
 }
@@ -169,7 +170,7 @@ fn matches_original() {
             stale: list(ans["stale"]),
             ..Default::default()
         };
-        let got: Option<u32> = match op {
+        let got: Option<u32> = common::run(m, |m| match op {
             "swing" => swing(m, &mut h, args[0]).map(|_| 0),
             "door" => use_door(m, &mut h, args[0], args[1]).map(|_| 0),
             "steal" => steal(m, &mut h, args[0]).map(|_| 0),
@@ -195,15 +196,24 @@ fn matches_original() {
             "start" => m.guard(|m| start_swing(m, &mut h, args[0])),
             "alert" => m.guard(|m| alert(m, &mut h, args[0])).map(|_| 0),
             _ => panic!("{op}"),
-        };
+        });
         let o: Vec<&str> = p[3].splitn(2, ' ').collect();
         let res = o[0];
-        if res == "fault" || res == "hang" {
+        if res == "hang" {
+            // out of budget anywhere in the original: result only
             assert!(got.is_none(), "{line}");
-            assert_eq!(pw.m.exit_code, None, "the port ended the game where the original faulted");
+            assert_eq!(pw.m.exit_code, None, "{line}");
         } else {
-            assert!(got.is_some(), "{line}");
-            if ["arrow", "near", "move", "key", "about", "shut", "turn"].contains(&op) {
+            if res == "fault" {
+                // compared like an ok line: the port must reach the
+                // original's faulting access with the same writes and calls
+                assert!(got.is_none(), "{line}");
+                assert!(pw.m.latched(), "a None that isn't a latched fault: {line}");
+                assert_eq!(pw.m.exit_code, None, "the port ended the game where the original faulted");
+            } else {
+                assert!(got.is_some(), "{line}");
+            }
+            if res != "fault" && ["arrow", "near", "move", "key", "about", "shut", "turn"].contains(&op) {
                 assert_eq!(got, Some(hex(res)), "{line}");
             }
             let want = p[4].rsplitn(2, ' ').collect::<Vec<_>>();
