@@ -17,6 +17,7 @@
 
 Every case's memory is rebuilt by the test from the line (fill seeds and
 the overrides written there)."""
+import io
 import os
 import random
 import sys
@@ -383,6 +384,9 @@ def session_held():
                   begin=0x3a0c0, end=0x3a0c0)
     s.uc.hook_add(emu.UC_HOOK_CODE, lambda uc, a, sz, _: s.w32(s.reg('esp') - 0x20, held_stale[0]),
                   begin=0x5b408, end=0x5b408)
+    # block 5's dry run: each landing's (spell, target object)
+    s.uc.hook_add(emu.UC_HOOK_CODE, lambda uc, a, sz, _: LANDED.append((s.reg('eax'), s.u32(s.reg('edx')))),
+                  begin=0x5b408, end=0x5b408)
     s.fatal_box('E', calls)
     s.uc.ctl_flush_tb()  # the boot translated blocks before the hooks
     return s, dd
@@ -396,6 +400,9 @@ def session_curse():
 
 FRESH = [session_curse]
 LATE = []  # block 3: (child index, offset, byte) set once the children are made
+ABS = []  # block 5: (address, byte) set at the same point
+LANDED = []  # every 5B408 entry's (spell, [target_ptr]) - block 5's dry run
+HELD_AIM = [False]  # block 5: own-record landings, flags planted (see there)
 KINDS = e.read(0x17b202, 0x100)
 # the seven cost formulas' types below the appliers' table end (34h);
 # kinds 4 and 5 survive 96CCF zeroing a held spell's durations
@@ -433,9 +440,8 @@ def held_record(q, n, sid):
         b[0x3f:0x43] = bytes(4)
     b[0x48] = q.choice([0, 5, 0xfa])
     b[0x49] = sid
-    # the name (+2Fh) ends inside the record, as the game's do and as the
-    # curse cases' entries do (a name running on into the next entries
-    # makes 5CA87's copy diverge: ROUNDS.md audit 6 §5)
+    # the name (+2Fh) ends inside the record, as the game's do; block 4
+    # runs names on past it (UNTERM)
     b[0x50] = 0
     return bytes(b)
 
@@ -533,6 +539,15 @@ def curse_case(n, r, aim):
         recs = []
         for i, sid in enumerate(ids):
             b = held_record(r, n * 3 + i, sid)
+            if UNTERM[0] and r.random() < 0.7:
+                # no NUL left in the name's record (+2Fh..+58h; the id at
+                # +49h kept): 5CA87's checked strcpy runs on into the next
+                # entry, over the spell object past its +59h
+                b = bytearray(b)
+                for off in range(0x2f, 0x59):
+                    if off != 0x49 and b[off] == 0:
+                        b[off] = r.randrange(1, 256)
+                b = bytes(b)
             e.write(SPB + 0x59 * i, b)
             recs.append(b)
         e.write(LISTEN, fill(n * 8 + 6, 0x40))
@@ -555,7 +570,7 @@ def curse_case(n, r, aim):
             else:
                 t, a = r.choice([3, 5, 9, 10, 0xffff]), r.choice([0, 1, 5, r.randrange(0x40)])
             items.append('e%x.%x.%x.%x.%x' % (sl, g, k2, t, a))
-            if t == 1 and r.random() < 0.6:
+            if t == 1 and not HELD_AIM[0] and r.random() < 0.6:
                 # the spell the item already holds (kind 9 under the player,
                 # +48h = C8h + slot, its id): taking the item off ends it,
                 # and the freed block (filled 96h) is where putting it back
@@ -582,6 +597,18 @@ def curse_case(n, r, aim):
                 recs[i] = bytes(b)
                 e.write(SPB + 0x59 * i, recs[i])
                 held_stale[0] = r.choice([50, 100, 100])
+        if HELD_AIM[0]:
+            # every record cast at itself (kind 1 or 2), no child list: the
+            # landing's flags are ABS's planted bytes, its chances the
+            # stale word (one that can win the roll)
+            for i in range(3):
+                b = bytearray(recs[i])
+                b[7] = r.choice([1, 2])
+                b[0x3f:0x43] = bytes(4)
+                recs[i] = bytes(b)
+                e.write(SPB + 0x59 * i, recs[i])
+            held_stale[0] = r.choice([50, 100, 100, 0x30])
+            pokes += ['@a%x:%x' % t for t in ABS]
         kids += held + items
         for c in r.sample(['d64', 'd80', 'b', 'a'], r.randrange(0, 2)):
             kids.append(c)
@@ -702,6 +729,9 @@ def curse_case(n, r, aim):
         assert made[j] + off < d.arena, 'a planted byte past the arena top'
         e.w8(made[j] + off, v)
     LATE.clear()
+    for at, v in ABS:
+        assert at < d.arena, 'a planted byte past the arena top'
+        e.w8(at, v)
     # 191DA runs for real on a faction tree: with a clan, half its nodes in
     # the player's region; every node carries the clan (+23h)
     spec = factree.random_spec(r, focus=region if ANS['clan'] else None)
@@ -748,13 +778,22 @@ def curse_case(n, r, aim):
         if op == 'curedo':
             e.call(0x8af3e, eax=po, edx=OTHER)
     except (emu.Fault, emu.Hang):
-        print(head + ' | fault' + stale_field(aim))
+        print(head + (' | garbage' if held_garbage(aim) else ' | fault') + stale_field(aim))
         e, d = FRESH[0]()
         return
     except emu.GameExit:
         # a stale saved class or disease handed to 8DA91: its bad-pointer
         # box ends the game
         print(head + ' | exit | %s' % (' ; '.join(calls) or '-') + stale_field(aim))
+        e, d = FRESH[0]()
+        return
+    if held_garbage(aim):
+        # a held spell's type outside the seven cost formulas, or past the
+        # appliers' table (CAE0E stopped): the original runs on through
+        # unrelated code - 'garbage', the port gives None (gen_effect's
+        # convention). A name with no NUL in its record copies on over the
+        # spell object's own types (5CA87), which is how these arise.
+        print(head + ' | garbage' + stale_field(aim))
         e, d = FRESH[0]()
         return
     shape = ' '.join(subtree(e, po)) or '-'
@@ -769,6 +808,14 @@ def curse_case(n, r, aim):
 
 
 HELD_FIELD = ['']
+UNTERM = [False]
+
+
+def held_garbage(aim):
+    """Block 3: did a held spell price a type outside the seven cost
+    formulas, or dispatch one past the appliers' table?"""
+    return aim == 3 and (held_stray[0] or any(not 1 <= KINDS[t[2 * k]] <= 7 for t in held_priced
+                                               for k in range(3) if t[2 * k] != 0xff))
 
 
 def stale_field(aim):
@@ -776,9 +823,6 @@ def stale_field(aim):
     class, disease) words, in call order; block 3's: the held spells'
     state (stale word, damage answers, missile answers, the records)."""
     if aim == 3:
-        if held_stray[0] or any(not 1 <= KINDS[t[2 * k]] <= 7 for t in held_priced for k in range(3)
-                                if t[2 * k] != 0xff):
-            raise RuntimeError('a held spell priced or dispatched a type outside REAL')
         return HELD_FIELD[0]
     if not aim:
         return ''
@@ -811,3 +855,47 @@ for n in range(1100 * COUNT, 1100 * COUNT + 120 * COUNT if not DAY else 1100 * C
     e.close()
     e, d = session_held()
     curse_case(n, r, 3)
+
+# aimed block 4 (seed * 1000 + 4), also gen_diseasespell.py's: block 3's
+# cases with spellbook names that have no NUL inside their record, so
+# 5CA87's copy runs on into the next entries (once thought to diverge;
+# it was an earlier version's reused session - ROUNDS.md audit 6 §5)
+r = random.Random((int(sys.argv[3]) if len(sys.argv) > 3 else 1) * 1000 + 4)
+UNTERM[0] = True
+for n in range(1220 * COUNT, 1220 * COUNT + 120 * COUNT if not DAY else 1220 * COUNT):
+    e.close()
+    e, d = session_held()
+    curse_case(n, r, 3)
+UNTERM[0] = False
+
+# aimed block 5 (seed * 1000 + 5): a held spell cast at its own record,
+# its landing (5B408) reading the target's flags at the spell's +118h and
+# resistance bits at +2C7h - in block 3 those lie in an old held spell's
+# freed block (96h fill: bit 2, absorption, which overwrites the chance),
+# so the stale word never decided anything. A dry run finds the object
+# the first own-record landing reads; the case then runs again with the
+# same draws and reflection or resistance planted there (no absorption,
+# no resistance bits): the chances are the stale word's
+r = random.Random((int(sys.argv[3]) if len(sys.argv) > 3 else 1) * 1000 + 5)
+HELD_AIM[0] = True
+for n in range(1340 * COUNT, 1340 * COUNT + 60 * COUNT if not DAY else 1340 * COUNT):
+    state = r.getstate()
+    e.close()
+    e, d = session_held()
+    LANDED.clear()
+    ABS.clear()
+    out, sys.stdout = sys.stdout, io.StringIO()
+    try:
+        curse_case(n, r, 3)
+    finally:
+        sys.stdout = out
+    own = [t for sp, t in LANDED if t == sp + 0x47]
+    flags = r.choice([4, 8, 0xc])
+    r.setstate(state)
+    e.close()
+    e, d = session_held()
+    if own:
+        ABS[:] = [(own[0] + 0x47 + 0x8a, flags), (own[0] + 0x47 + 0x239, 0)]
+    curse_case(n, r, 3)
+HELD_AIM[0] = False
+ABS.clear()
