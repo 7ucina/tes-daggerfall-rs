@@ -3940,6 +3940,7 @@ the cases or the port).
 | world's self-enemy recursion, 17 hang lines | gen_world | env | NEW (§15): the original's end is where the recursion overruns the emulator's stack; a port-side depth bound (as the pass-out recursion's) would turn it into compared `bound` lines |
 | XnGine data interleaved with code below 170000h | all LEAKCHECK pairs | env | by construction (rewriting code pages made unicorn retranslate) |
 | a hanging case dropped instead of recorded (block 1, case 1748) | gen_guildsvc | gap | SETTLED (§10): class (b), finite - 7000C's threshold scan with a skill of 100h+ walks to the top of memory and faults (70079, ~200M instructions); budget 5M -> 250M makes it a compared fault line. A PORT bug with it: threshold() never checked the latch and would spin forever (fixed, caught). Hangs are now printed as result-only lines, never dropped |
+| guildsvc's fault lines compare the result only (F) | tests/guildsvc | gap | OPEN (found by the diseaseday/guildsvc round): the fault-state rounds never converted this test, though audit 8 §6 counted all tests as converted - convert it (common::run/common::log, state digests on fault lines) |
 
 Counts at audit 8: **15 gap, 2 env, 0 stale** (audit 7: 8 gap, 1 env, 0
 stale). Three of audit 7's rows settled (two under the fault model, one by
