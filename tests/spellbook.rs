@@ -395,3 +395,124 @@ fn matches_original() {
         "{recast_cast} recast, {drawn} drawn, {ended} ended, {clamped} clamped"
     );
 }
+
+impl daggerfall::input::InputHooks for Rec {
+    fn call(&mut self, _: &mut Machine, addr: u32, args: &[u32]) -> u32 {
+        let tag = if addr == 0x7_CBA1 { "Y".to_string() } else { format!("{addr:x}") };
+        let a: String = args.iter().map(|v| format!(" {v:x}")).collect();
+        self.log(format!("{tag}{a}"));
+        0
+    }
+}
+
+/// gen_spellbook.apply_input: the input case's held spells, pokes,
+/// dungeon markers, paralysis, gold and hands.
+fn input_setup(m: &mut Machine, seed: u32, x: &str) {
+    let f: Vec<&str> = x.split(" / ").collect();
+    let head: Vec<&str> = f[0].split(' ').collect();
+    let held = head[1];
+    extra(m, &format!("R 0 0 {} {} {} / {}", head[2], head[3], head[4], f[1]));
+    let player = m.r32(0x19_5AA0);
+    let block = m.r32(0x19_5BE0);
+    for (i, kind) in ["aimed", "touch"].iter().enumerate() {
+        if held == *kind || held == "both" {
+            let o = create_child(m, player, 0, 0x59).unwrap();
+            m.w8(o, 9);
+            put(m, o + 0x47, &fill((seed ^ (i as u32 + 1)) as u64, 0x59));
+            m.w32(if i == 0 { HELD_AIMED } else { HELD_TOUCH }, o);
+        }
+    }
+    for p in f[2].split(' ') {
+        let v: Vec<&str> = p.split(':').collect();
+        let (a, val) = (hex(v[1]), hex(v[2]));
+        match v[0] {
+            "1" => m.w8(a, val as u8),
+            "2" => m.w16(a, val as u16),
+            _ => m.w32(a, val),
+        }
+    }
+    let world = m.r32(0x19_5AC4);
+    if f[3] != "-" {
+        for k in f[3].split(" ; ") {
+            let k = nums(k);
+            let o = create_child(m, world, 0, 0).unwrap();
+            m.w8(o, 0x22);
+            m.w16(o + 0x1B, ((0xC7 << 7) | k[0]) as u16);
+            m.w32(o + 7, k[1]);
+            m.w32(o + 0xB, k[2]);
+            m.w32(o + 0xF, k[3]);
+            m.w16(o + 1, k[4] as u16);
+            m.w16(o + 3, k[5] as u16);
+            m.w16(o + 5, k[6] as u16);
+        }
+    }
+    let pl: Vec<&str> = f[4].split(' ').collect();
+    m.w16(block + 0x40, (m.r16(block + 0x40) & !0x600) | hex(pl[0]) as u16);
+    m.w32(block + 0x85, hex(pl[1]));
+    for (slot, how) in [(0x13u32, pl[2]), (0x15, pl[3])] {
+        if how == "0" {
+            m.w32(block + 0x16F + 4 * slot, 0);
+        } else {
+            let it = create_child(m, player, 0, 0x30).unwrap();
+            m.w16(it + 0x67, if how == "t" { 3 } else { 1 });
+            m.w32(block + 0x16F + 4 * slot, it);
+        }
+    }
+    m.w32(0x19_5A98, 0x3A_9000);
+    put(m, 0x3A_9000, &fill((seed ^ 0x98) as u64, 0x40));
+}
+
+// gen_input.py (gen_spellbook.py with PART = 'input'): per-frame input
+// 425F2 on the book's world
+#[test]
+fn input_matches_original() {
+    let Some(img) = common::image() else { return };
+    let mut base = daggerfall::boot::boot(&img, &["Z.CFG"], &["PATH=C:\\"]).unwrap().m;
+    init(&mut base).unwrap();
+    let mut m = Machine::new(&img);
+    let mut cases = 0;
+    for line in common::vectors("input.txt").lines() {
+        let p: Vec<&str> = line.split(" | ").collect();
+        m.mem.copy_from_slice(&base.mem);
+        m.dpmi_top = base.dpmi_top;
+        m.dos = base.dos.clone();
+        m.exit_code = None;
+        let head: Vec<&str> = p[0].split(' ').collect();
+        let (case, seed) = (head[0], hex(head[2]));
+        m.w32(SEED, seed);
+        let ui = nums(p[1]);
+        build(&mut m, seed, &ui, &nums(p[2]), p[3], p[4], p[5]);
+        input_setup(&mut m, seed, p[9]);
+        let mut h = Rec { calls: Vec::new(), open: 0, choice: 0 };
+        let res = daggerfall::input::frame_input(&mut m, &mut h);
+        match p[6].split(' ').next().unwrap() {
+            "ok" => assert!(res.is_some(), "case {case}: None"),
+            "exit" => {
+                assert_eq!(res, None, "case {case}");
+                assert_eq!(m.exit_code, Some(10), "case {case}: exit code");
+            }
+            _ => {
+                assert_eq!(res, None, "case {case}");
+                assert_eq!(m.exit_code, None, "case {case}: the original faulted, the port ended the game");
+            }
+        }
+        let got = if h.calls.is_empty() { "-".to_string() } else { h.calls.join(" ; ") };
+        assert_eq!(got, p[7], "calls, case {case}");
+        let ds = format!(
+            "{} {} {:x} {} {} {}",
+            digest(&m, DG.0, DG.1),
+            digest(&m, 0x100_0000, (m.dpmi_top - 0x100_0000) as usize),
+            m.dpmi_top,
+            digest(&m, SCREEN.0, SCREEN.1),
+            digest(&m, ITEMS.0, ITEMS.1),
+            digest(&m, 0x14_2308, 0x300)
+        );
+        // a fault compares the outcome and the calls (the original stopped
+        // there), not the state
+        if !p[6].starts_with("fault") {
+            assert_eq!(ds, p[8], "state, case {case}");
+        }
+        cases += 1;
+    }
+    assert_eq!(cases, 1500);
+}

@@ -42,6 +42,9 @@ NAMES = 0x182686
 TABLE = 0x17b6d0
 
 
+PART = globals().get('PART', 'book')
+
+
 def main():
     r = random.Random(int(sys.argv[3]) if len(sys.argv) > 3 else 1)
     count = int(sys.argv[4]) if len(sys.argv) > 4 else 1500
@@ -86,6 +89,9 @@ def main():
     e.record(0x4bc43, 'V', calls, regs=('eax', 'edx'))
     e.record(0x5abe6, 'K', calls, regs=('eax', 'edx', 'ebx'))
     e.fatal_box('E', calls)
+    if PART == 'input':
+        inputs(e, d, snap, calls, types, int(sys.argv[3]) if len(sys.argv) > 3 else 1, count)
+        return
     for n in range(count):
         snap.restore()
         op = r.choice(['frame'] * 6 + ['percent', 'ready', 'ready'])
@@ -262,6 +268,183 @@ def runspell2(e, d, snap, calls, types, seed0, n0):
             n, op, seed, ' '.join('%x' % v for v in ui), ' '.join('%x' % v for v in st), '0' * 27, '-',
             ' ; '.join('%x %x %x %x %s' % (i, t, mk, ns, bytes(ty).hex()) for i, t, mk, ns, ty in spells),
             out, (eax & 0xffffffff) if op == 'recast' else 0, ' ; '.join(calls) or '-', digs, show(op + '2', x)))
+
+
+# 425F2's actions, and the scan codes it reads directly
+ACTIONS = [0x1d, 0x1b, 0x1a, 0x1e, 0x20, 0xc, 0x22, 0xe, 0xf, 0x10, 0x11, 0xb, 0x1f, 0x13, 0xd, 0x16, 0x17,
+           0x14, 0x15, 9]
+SCANS = [0x57, 0x44, 2, 0x3b, 0x3e, 0x43, 0x1a, 0x1b]
+FLAGS = [0x142325, 0x142335, 0x142332, 0x142338, 0x142340, 0x142314, 0x142315, 0x1a5c27, 0x196272, 0x196274,
+         0x195e7a, 0x19627d, 0x1962a0]
+HEADING = 0x3a9000
+
+
+def inputs(e, d, snap, calls, types, seed0, count):
+    """PART 'input' (gen_input.py, tests/vectors/input.txt): one frame's
+    keys, 425F2, on the book's world (casting again, 5B24C, runs for real;
+    3A2AD and 8DA91 too). Its screens, the message line, XnGine's mouse
+    12B49E and the camera move 8DEB4 are stubbed and recorded; 42E24's
+    sprintf and the checker note run. The bindings, key states, latches,
+    mouse and flags are planted as pokes (the booted session's bindings
+    are all 0 and its key states garbage), plus dungeon markers (flats of
+    archive C7h) under the world. Line: the book's fields, then
+    N held last owed book / inner / pokes (size:addr:value) / markers /
+    player (paralysis bits, gold, right and left hand)."""
+    for a in (0x4ff57, 0x7b222, 0x9a993):
+        e.record(a, '%x' % a, calls, regs=('eax',))
+    for a in (0x784ee, 0x26904, 0x5d486, 0x717ec, 0x438df, 0x5d74a, 0x98651, 0x45f25, 0x45f8f):
+        e.record(a, '%x' % a, calls, regs=())
+    e.record(0x7cb4f, '7cb4f', calls, regs=('eax',))
+    e.record(0x12b49e, '12b49e', calls, regs=('eax', 'edx'))
+
+    def move(m):
+        args = [m.reg(x) for x in ('eax', 'edx', 'ebx', 'ecx')] + [m.stack_arg(i) for i in range(3)]
+        calls.append(' '.join('%x' % v for v in [0x8deb4] + args))
+        m.pop_args = 12
+    e.stub(0x8deb4, move)
+    r = random.Random(seed0 * 1000 + 5)
+    for n in range(count):
+        snap.restore()
+        seed = r.getrandbits(32)
+        nsp = r.randrange(1, 4)
+        ui = [0, 0, r.randrange(nsp), 0, 0, 0, 0, 0, 0]
+        st = [0x80, 0, r.choice([0, 5, 30, 200, 0x7ff0]), r.choice([0, 10, 100, 0x7fff, 0x8000]), 0,
+              r.getrandbits(32), 0, 0, r.randrange(30), 0xff, 0xffffffff]
+        spells = [(r.randrange(4), 0, 0, r.getrandbits(32), [r.choice(types) for _ in range(3)])
+                  for _ in range(nsp)]
+        ids = [s_[0] for s_ in spells]
+        inner = [(9, r.choice(ids + [r.randrange(4)]), r.getrandbits(32), 0) for _ in range(r.choice([0, 1, 2]))]
+        held = r.choice(['none'] * 3 + ['aimed', 'touch', 'both'])
+        last, owed, book = r.choice(ids + [0xffff]), r.choice([0, 5, 200, 0x7fff, 0x8000, 0xfff0]), r.choice([1, 1, 1, 0])
+        pokes = []
+
+        def poke(sz, a, v):
+            pokes.append((sz, a, v & {1: 0xff, 2: 0xffff, 4: 0xffffffff}[sz]))
+        # the bindings: distinct scan codes, the mouse's codes, junk
+        codes = r.sample(range(1, 0x58), 0x30)
+        for a in range(0x30):
+            c = r.choice([codes[a]] * 6 + [0xc8, 0xc9, 0xca, 0xcb, 0xcc, 0xcd, 0xce, 0xcf, 0xd4, 0xd0, 0xff, 0])
+            poke(1, 0x195eb0 + a, c)
+        # key states and latches: all clear, then some keys down (1 or
+        # another nonzero), some latched
+        for k in range(0, 0x100, 4):
+            poke(4, 0x142308 + k, 0)
+            poke(4, 0x190484 + k, 0)
+        wanted = [codes[a] for a in ACTIONS if r.random() < 0.25] + [k for k in SCANS if r.random() < 0.25]
+        for k in wanted + [r.randrange(0x58) for _ in range(r.choice([0, 2, 6]))]:
+            poke(1, 0x142308 + k, r.choice([1, 1, 1, 0x80]))
+            if r.random() < 0.3:
+                poke(1, 0x190484 + k, 1)
+        for _ in range(r.choice([0, 0, 3])):
+            poke(1, 0x190484 + r.randrange(0x58), 1)
+        poke(1, 0x152a30, r.choice([0, 0, 1]))
+        poke(1, 0x152a31, r.choice([0, 0, 1]))
+        poke(1, 0x199704, r.choice([0, 0, 1]))
+        poke(1, 0x199705, r.choice([0, 0, 1]))
+        poke(1, 0x12ac00, r.choice([0, 0, 1, 2, 4, 7, r.randrange(256)]))
+        poke(1, 0x196279, r.choice([0, 0, 0, 1, 2, 4, 7]))
+        poke(4, 0x152a20, r.choice([0, 0, 1, 0xffffffff, 0x10, 0xfffffff0, 0x7fffff, 0x800000, r.getrandbits(32)]))
+        poke(4, 0x152a24, r.choice([0, 0, 1, 0xffffffff, 0x10, 0xfffffff0, r.getrandbits(32)]))
+        poke(2, 0x12ac04, r.randrange(320))
+        poke(2, 0x12ac06, r.randrange(200))
+        for f in FLAGS:
+            poke(1, f, r.choice([0] * (8 if f in (0x196272, 0x196274) else 3) + [1]))
+        poke(4, 0x195d60, r.choice([0, 0, 0, 5]))
+        poke(1, 0x1940d6, r.choice([0, 0x40, 0x40, r.randrange(256)]))
+        poke(1, 0x1940d9, r.randrange(256))
+        poke(1, 0x1940da, r.choice([0, 0x40, r.randrange(256)]))
+        poke(1, 0x1940db, r.randrange(256))
+        poke(1, 0x1940d5, r.randrange(256))
+        poke(4, 0x1a4a70, r.choice([0, 0, 0, 1]))
+        poke(4, 0x1a4a74, r.choice([0, 0, 0, 0x100]))
+        poke(1, 0x19626a, r.choice([0, 1, 1, 2]))
+        poke(1, 0x196276, r.choice([0, 1, 2, 3, 4, 0xff]))
+        poke(1, 0x195e7f, r.randrange(256))
+        poke(4, 0x195ae8, r.getrandbits(32))
+        poke(2, 0x187ca9, r.getrandbits(16))
+        poke(4, 0x1959b8, r.choice([0, 0x20, 0xe0, 0x100, 0x101, 0xffffff00, 0xfffffeff, 0xffffff20,
+                                    r.getrandbits(32)]))
+        poke(4, 0x1959bc, r.getrandbits(32))
+        poke(4, 0x1959c0, r.getrandbits(32))
+        poke(2, 0x195f52, r.getrandbits(16))
+        poke(2, 0x195f54, r.getrandbits(16))
+        poke(1, 0x1789fa, r.choice([3, 3, 1, 2]))
+        markers = []
+        for _ in range(r.choice([0, 1, 2, 4])):
+            markers.append((r.choice([0xb, 0xb, 0x12, 0x12, 5]), r.getrandbits(32), r.getrandbits(32),
+                            r.getrandbits(32), r.getrandbits(16), r.getrandbits(16), r.getrandbits(16)))
+        starts = sum(1 for k in markers if k[0] == 0xb)
+        poke(4, 0x1950e4, r.choice([starts, starts, starts + 1, 0, 0xffffffff]))
+        poke(4, 0x1950e8, r.choice([len(markers) - starts, 0, 1, 0xffffffff]))
+        poke(4, 0x199700, r.choice([0, 1, 2, 3, 0xffffffff, r.randrange(8), 0x80000000]))
+        pl = [r.choice([0, 0, 0x200, 0x400, 0x600]), r.getrandbits(32),
+              r.choice(['0', '0', 'w', 't']), r.choice(['0', '0', 'w', 't'])]
+        x = [held, last, owed, book, inner, pokes, markers, pl]
+        e.w32(emu.RAND_SEED, seed)
+        build(e, seed, ui, st, [0] * 27, [], spells)
+        apply_input(e, seed, x)
+        calls.clear()
+        try:
+            e.call(0x425f2, budget=20_000_000)
+            out = 'ok'
+        except emu.GameExit:
+            out = 'exit'
+        except (emu.Fault, emu.Hang):
+            out = 'fault'
+        digs = '%08x %08x %x %08x %08x %08x' % (
+            fnv(e.read(*DG)), fnv(e.read(0x1000000, d.arena - 0x1000000)), d.arena, fnv(e.read(*SCREEN)),
+            fnv(e.read(*ITEMS)), fnv(e.read(0x142308, 0x300)))
+        print('%d input %x | %s | %s | %s | %s | %s | %s 0 | %s | %s | %s' % (
+            n, seed, ' '.join('%x' % v for v in ui), ' '.join('%x' % v for v in st), '0' * 27, '-',
+            ' ; '.join('%x %x %x %x %s' % (i, t, mk, ns, bytes(ty).hex()) for i, t, mk, ns, ty in spells),
+            out, ' ; '.join(calls) or '-', digs, show_input(x)))
+
+
+def show_input(x):
+    held, last, owed, book, inner, pokes, markers, pl = x
+    return 'N %s %x %x %x / %s / %s / %s / %s' % (
+        held, last, owed, book, ' ; '.join('%x %x %x %x' % i for i in inner) or '-',
+        ' '.join('%d:%x:%x' % p for p in pokes), ' ; '.join(' '.join('%x' % v for v in k) for k in markers) or '-',
+        ' '.join('%x' % v if isinstance(v, int) else v for v in pl))
+
+
+def apply_input(e, seed, x):
+    """The input case's set-up (tests/spellbook.rs's input does the same)."""
+    held, last, owed, book, inner, pokes, markers, pl = x
+    extra(e, 'recast', [0, 0, last, owed, book, inner])
+    player = e.u32(0x195aa0)
+    block = e.u32(0x195be0)
+    for i, kind in enumerate(('aimed', 'touch')):
+        if held in (kind, 'both'):
+            o = e.call(0x8dce3, eax=player, edx=0, ebx=0x59)
+            e.w8(o, 9)
+            e.write(o + 0x47, bytes(fill(seed ^ (i + 1), 0x59)))
+            e.w32(0x195b40 if kind == 'aimed' else 0x195b48, o)
+    for sz, a, v in pokes:
+        {1: e.w8, 2: e.w16, 4: e.w32}[sz](a, v)
+    world = e.u32(0x195ac4)
+    for rec, px, py, pz, w1, w3, w5 in markers:
+        o = e.call(0x8dce3, eax=world, edx=0, ebx=0)
+        e.w8(o, 0x22)
+        e.w16(o + 0x1b, (0xc7 << 7) | rec)
+        e.w32(o + 7, px)
+        e.w32(o + 0xb, py)
+        e.w32(o + 0xf, pz)
+        e.w16(o + 1, w1)
+        e.w16(o + 3, w3)
+        e.w16(o + 5, w5)
+    para, gold, right, left = pl
+    e.w16(block + 0x40, (e.u16(block + 0x40) & ~0x600 & 0xffff) | para)
+    e.w32(block + 0x85, gold)
+    for slot, how in ((0x13, right), (0x15, left)):
+        if how == '0':
+            e.w32(block + 0x16f + 4 * slot, 0)
+        else:
+            it = e.call(0x8dce3, eax=player, edx=0, ebx=0x30)
+            e.w16(it + 0x67, 3 if how == 't' else 1)
+            e.w32(block + 0x16f + 4 * slot, it)
+    e.w32(0x195a98, HEADING)
+    e.write(HEADING, bytes(fill(seed ^ 0x98, 0x40)))
 
 
 def show(op, x):
