@@ -85,7 +85,7 @@ def enter_create(m):
 e.stub(0x78566, enter_create)
 
 MONSTERS = list(range(0x2B)) + [0x62, 0x63]
-for n in range(count):
+def case(n, r, aim=False):
     snap.restore()
     # the case's own buffers lie outside the snapshot: the texture record
     # and the message buffer (find's "not found" text)
@@ -136,8 +136,38 @@ for n in range(count):
     places[0] = r.choice([1, 1, 1, 0])
     stale[0] = 0
     k = r.random()
+    if aim:
+        # 797E2's cases: the struck creature's +40h word (bit 1000h: not
+        # turned) and health, the weapon (the player object) worn back
+        flags = r.choice([0, 0x1000, 0x1001, 0xEFFF, r.randrange(0x10000)])
+        health = r.choice([0, 1, 5, 0x50, 0x7FFF, 0x8000, r.randrange(0x10000)])
+        cond = r.choice([0, 1, 0x50, 0x7FFF, 0xFFFF])
+        for a, w, v in ((cb + 0x40, 2, flags), (cb + 0x7E, 2, health), (pb + 0x2C, 2, cond)):
+            e.write(a, v.to_bytes(w, 'little'))
+            setup.append((a, w, v))
+        if flags & 0x1000 == 0 and r.random() < 0.4:
+            # a probe run learns the health 78566 will give, then the case
+            # starts with that health (no change: 60270 isn't called) and
+            # the weapon at condition 0 (where a wear of 0 would break it)
+            probe = dos.Snapshot(e, d)
+            keep = (waits[0], places[0], e.u32(emu.RAND_SEED))
+            try:
+                e.call(0x797e2, eax=player, edx=cre)
+                new = e.u16(cb + 0x7E)
+            except (emu.GameExit, emu.Fault, emu.Hang):
+                new = health
+            probe.restore()
+            waits[0], places[0] = keep[0], keep[1]
+            e.w32(emu.RAND_SEED, keep[2])
+            calls.clear()
+            for a, w, v in ((cb + 0x7E, 2, new), (pb + 0x2C, 2, 0)):
+                e.write(a, v.to_bytes(w, 'little'))
+                setup.append((a, w, v))
     try:
-        if k < 0.12:
+        if aim:
+            op = 'turn %x' % waits[0]
+            res = e.call(0x797e2, eax=player, edx=cre)
+        elif k < 0.12:
             kind = r.choice(MONSTERS + list(range(0x2B, 0x3E)) + [0x80, 0x85, 0x92, 0x93])
             op = 'spawn %x %x %x' % (kind, waits[0], places[0])
             res = e.call(0x63495, eax=kind)
@@ -172,3 +202,12 @@ for n in range(count):
     print('%d %x | %s | %s | %s %s | %s %x' % (
         n, seed, ' '.join(pre + ['%x:%d:%x' % (a, w, v) for a, w, v in setup]) + ' book:' + bytes(ids).hex(),
         op, res, ' ; '.join(calls) or '-', ds, e.u32(emu.RAND_SEED)))
+
+
+for n in range(count):
+    case(n, r)
+# Aim block 1 (its own stream): 797E2, a 1Ah/6 weapon turning what it
+# strikes, called directly (the weapon is the player object)
+rr = random.Random((int(sys.argv[3]) if len(sys.argv) > 3 else 1) * 1000 + 1)
+for n in range(count, count + (int(sys.argv[5]) if len(sys.argv) > 5 else 300)):
+    case(n, rr, aim=True)

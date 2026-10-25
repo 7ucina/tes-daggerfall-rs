@@ -81,8 +81,10 @@ e.record(0x6077f, 'R', calls, regs=('eax', 'edx'))
 e.record(0x5f75b, 'B', calls, regs=('eax', 'edx'))
 e.fatal_box('Err', calls)
 e.record(0x77960, 'P', calls, regs=('eax', 'edx', 'ebx'), ret=lambda: script['place'])
-e.record(0x410d7, 'D', calls, regs=('eax',))
-e.record(0x4083a, 'S', calls, regs=('eax', 'edx', 'ebx'), ret=lambda: popped('free', 0))
+# the aimed blocks run 410D7 and 4083A for real (`real:1`)
+real = [False]
+e.record(0x410d7, 'D', calls, regs=('eax',), unless=lambda _: real[0])
+e.record(0x4083a, 'S', calls, regs=('eax', 'edx', 'ebx'), ret=lambda: popped('free', 0), unless=lambda _: real[0])
 
 
 def heading(m):
@@ -186,3 +188,285 @@ for n in range(count):
     print('%d | %s %s | %s | %s %s | %s %x' % (
         n, ' '.join('%x:%d:%x' % (a, w, v) for a, w, v in setup), scr, op, res, ' ; '.join(calls) or '-', ds,
         e.u32(emu.RAND_SEED)))
+
+# Aim block 1 (its own stream, after the random cases): 410D7 and 4083A
+# run for real - a person's look, and the free spot with its ground kind
+# 2021B (XnGine C2D81's location id), the empty cells 404D9 on a town cell
+# map, the people 406DC and creatures 23DE0 in the way, and the camera's
+# sight 40983 - called directly and through 401F1 and 40C87(1). The cell
+# map ([196DA4] -> CELLS, a byte a cell, the map's width x height blocks
+# of 40h x 40h cells inside a zeroed margin) is fill(cseed) with bytes from
+# lo up to hi cleared (`cells:SEED:LO:HI`); XnGine's terrain map at KMAP
+# (the quarters at 0, 80h, 8000h, 8080h) is fill(kseed) & mask
+# (`kinds:SEED:MASK`).
+CELLS, CMARGIN, KMAP = 0x3A0400, 0x400, 0x3C0000
+AIM = int(sys.argv[5]) if len(sys.argv) > 5 else 400
+
+
+def cellmap(seed, n, lo, hi):
+    t = bytes(v if (v < lo or v >= hi) else 0 for v in range(256))
+    return bytes(fill(seed, n)).translate(t)
+
+
+def kindmap(seed, mask):
+    return bytes(fill(seed, 0x10000)).translate(bytes(v & mask for v in range(256)))
+
+
+def location(c23d4, c27ed, x, z):
+    return ((((c23d4 - z) & 0xFFFFFFFF) >> 15) * c27ed + (x >> 15)) & 0xFFFFFFFF
+
+
+rr = random.Random((int(sys.argv[3]) if len(sys.argv) > 3 else 1) * 1000 + 1)
+real[0] = True
+for n in range(count, count + AIM):
+    snap.restore()
+    for a, s in ((TEX, 0x100), (MSG, 0x100), (REGREC, 0x40)):
+        e.write(a, bytes(s))
+    e.write(BOOK, fill(n + 900000, 256 * 0x59))
+    seed = rr.getrandbits(32)
+    pb = PLAYER + 0x47
+    w, h = rr.choice([1, 2, 3, 4]), rr.choice([1, 1, 2, 3, 4])
+    wx, wz = rr.getrandbits(32), rr.getrandbits(32)
+    span_x, span_z = w << 12, h << 12
+
+    def inside(span):
+        return rr.choice([rr.randrange(span), rr.randrange(span), 0, span - 1, rr.randrange(0x40, span)])
+    cx, cz = inside(span_x), inside(span_z)
+    cam_x, cam_z = (wx + cx) & 0xFFFFFFFF, (wz + cz) & 0xFFFFFFFF
+    npeople = rr.choice([0, 1, 3, 6, 12])
+    people = [rr.choice(POOL + [0]) for _ in range(npeople)]
+    c23d4, c27ed = rr.getrandbits(32), rr.choice([1, 3, 0x1F4, rr.randrange(0x10000)])
+    ids = sorted({location(c23d4, c27ed, (wx + x) & 0xFFFFFFFF, (wz + z) & 0xFFFFFFFF)
+                  for x in (0, span_x - 1) for z in (0, span_z - 1)})
+    quarters = [rr.getrandbits(32) for _ in range(4)]
+    if rr.random() < 0.85:
+        for i, v in zip(rr.sample(range(4), len(ids)), ids):
+            quarters[i] = v
+    setup = [(pb + 0x81, 1, rr.choice([1, 2, 5, 9, 15, 30])), (pb + 0x40, 2, rr.choice([0, 1])),
+             (0x195be0, 4, pb), (0x195aa4, 4, CAM), (0x195b04, 4, BOOK), (0x196293, 1, rr.choice([0, 0, 1, 2])),
+             (TEX + 0xC, 4, TEX + 0x20), (TEX + 0x36, 2, rr.randrange(0x10000)),
+             (CAM + 3, 2, rr.randrange(0x10000)), (CAM + 7, 4, cam_x), (CAM + 0xB, 4, rr.randrange(0x400)),
+             (CAM + 0xF, 4, cam_z), (world + 7, 4, wx), (world + 0xF, 4, wz),
+             (0x1789fa, 1, rr.choice([0, 0, 1])), (0x19627f, 1, rr.choice([0, 1, 2, 3])),
+             (0x12aa04, 4, rr.choice([1, 18])), (0x195bdc, 4, REGREC), (REGREC + 0x20, 1, w), (REGREC + 0x21, 1, h),
+             (REGREC + 0x29, 2, rr.choice([1, 5, 30])), (0x196268, 1, rr.randrange(62)),
+             (0xcea24, 4, rr.choice([0x60000, 0x60100, 0x40000])), (0x17b6cd, 1, rr.randrange(256)),
+             (0x178a14, 4, rr.choice([0xFFFFFFFF, 0, 1])), (0x196da4, 4, CELLS),
+             (0x19627b, 1, rr.choice(list(range(0xDF, 0xEA)) + [0, rr.randrange(256)])),
+             (0xc23d4, 4, c23d4), (0xc27ed, 4, c27ed), (0xc28c4, 4, KMAP),
+             (0x1996f4, 4, npeople), (emu.RAND_SEED, 4, seed)]
+    setup += [(0xc2893 + 4 * i, 4, v) for i, v in enumerate(quarters)]
+    setup += [(0x187f30 + 4 * i, 4, v) for i, v in enumerate((0, 0x80, 0x8000, 0x8080))]
+    for i, p in enumerate(people):
+        setup.append((0x199670 + 4 * i, 4, p))
+    for p in POOL:
+        # near the camera (a cell or two off) or anywhere on the map
+        near = rr.random() < 0.5
+        px = (cam_x + rr.randrange(-0x80, 0x80)) if near else (wx + inside(span_x))
+        pz = (cam_z + rr.randrange(-0x80, 0x80)) if near else (wz + inside(span_z))
+        setup += [(p + 0x1B, 2, rr.choice([GUARD, GUARD | 0x45, 0x1234])),
+                  (p + 0x15, 2, rr.randrange(0x10000)), (p + 0x49, 1, rr.randrange(256)),
+                  (p + 0x19, 2, rr.randrange(0x10000)), (p + 0x1D, 2, rr.randrange(0x10000)),
+                  (p + 7, 4, px & 0xFFFFFFFF), (p + 0xB, 4, rr.randrange(0x400)), (p + 0xF, 4, pz & 0xFFFFFFFF)]
+    # creatures about: people of the pool, some standing on a person
+    ncre = rr.choice([0, 0, 1, 3])
+    cre = rr.sample(POOL, ncre)
+    setup.append((0x195b14, 4, ncre))
+    setup += [(0x190504 + 4 * i, 4, c) for i, c in enumerate(cre)]
+    for a, wd, v in setup:
+        e.write(a, (v & ((1 << (8 * wd)) - 1)).to_bytes(wd, 'little'))
+    if cre and rr.random() < 0.6:
+        c, on = rr.choice(cre), rr.choice(POOL)
+        for k, dd in ((7, rr.choice([0, 0x31, 0x32, -0x31])), (0xB, rr.choice([0, 0x64, 0x65, -1])),
+                     (0xF, rr.choice([0, 0x10, -0x31]))):
+            v = (e.u32(on + k) + dd) & 0xFFFFFFFF
+            setup.append((c + k, 4, v))
+            e.w32(c + k, v)
+    cseed, kseed = rr.getrandbits(32), rr.getrandbits(32)
+    lo, hi = rr.choice([(0, 256), (4, 256), (8, 0xF0), (40, 256), (0, 0x64), (256, 256)])
+    mask = rr.choice([0x3F, 0x3F, 0x01, 0xC0, 0xFF])
+    e.write(CELLS - CMARGIN, bytes(0x10000 + 2 * CMARGIN))
+    e.write(CELLS, cellmap(cseed, span_x * span_z >> 12, lo, hi))
+    e.write(KMAP, kindmap(kseed, mask))
+    region = e.u8(0x196268)
+    spec = factree.random_spec(rr, focus=region, want=0xF) if rr.random() < 0.7 else ''
+    factree.build(e, spec)
+    script['place'] = rr.choice([1, 1, 0])
+    scr = 'tree:%s cells:%x:%x:%x kinds:%x:%x real:1 place:%x' % (spec or '-', cseed, lo, hi, kseed, mask,
+                                                                 script['place'])
+    calls.clear()
+    k = rr.random()
+    try:
+        if k < 0.45:
+            at = rr.choice(POOL)
+            x = rr.choice([e.u32(at + 7) - wx, inside(span_x), -1, span_x, span_x - 1, 0, rr.getrandbits(32)])
+            z = rr.choice([e.u32(at + 0xF) - wz, inside(span_z), -1, span_z, span_z - 1, 0])
+            x, z = x & 0xFFFFFFFF, z & 0xFFFFFFFF
+            op = 'free %x %x %x' % (at, x, z)
+            res = e.call(0x4083a, eax=at, edx=x, ebx=z, budget=50_000_000)
+        elif k < 0.6:
+            at = rr.choice(POOL)
+            op = 'dress %x' % at
+            res = e.call(0x410d7, eax=at, budget=100_000)
+        elif k < 0.85:
+            at = rr.choice(POOL)
+            op = 'aside %x' % at
+            res = e.call(0x401f1, eax=at, budget=200_000_000)
+        else:
+            op = 'send 1'
+            res = e.call(0x40c87, eax=1, budget=400_000_000)
+        res = '%x' % res
+    except emu.GameExit:
+        res = 'exit'
+    except (emu.Fault, emu.Hang):
+        res = 'fault'
+    top = d.arena
+    ds = ' '.join('%08x' % fnv(e.read(a, s)) for a, s in (
+        IMAGE, (PLAYER, 0x200), (CAM, 0x80), (MSG, 0x80), (REGREC, 0x40), (0x1000000, top - 0x1000000)))
+    print('%d | %s %s | %s | %s %s | %s %x' % (
+        n, ' '.join('%x:%d:%x' % (a, wd, v & ((1 << (8 * wd)) - 1)) for a, wd, v in setup), scr, op, res,
+        ' ; '.join(calls) or '-', ds, e.u32(emu.RAND_SEED)))
+
+# Aim block 2 (its own stream): 4083A's edges, called directly on an
+# empty cell map with the quarters right, so each stage is reached: the
+# camera a cell or two off the map's near edges (negative cells, chopped
+# toward 0), another person at C7FD9 distance 3Fh/40h/41h, a creature (or
+# the camera, which 23DE0 adds to the list) at height 0/64h/-1/65h above
+# and distance 31h/32h, the camera turned 18Fh/190h/191h, and a planted
+# cell of 63h/64h/65h/0 on 40983's line (`set:ADDR:V`, written after the
+# maps).
+import struct  # noqa: E402
+
+
+def f32(v):
+    return struct.unpack('<f', struct.pack('<f', v))[0]
+
+
+def chop(v):
+    if v != v or not -2147483648.0 <= v < 2147483648.0:
+        return -0x80000000
+    return int(v)
+
+
+def sight_line(cx, cz, tx, tz):
+    dx, dz = tx - cx, tz - cz
+    ln = max(abs(dx), abs(dz))
+    if ln == 0:
+        return [(cx, cz)]
+    sx, sz = f32(dx / ln), f32(dz / ln)
+    out = []
+    for _ in range(ln + 1):
+        out.append((cx, cz))
+        cx, cz = chop(f32(f32(cx) + sx)), chop(f32(f32(cz) + sz))
+    return out
+
+
+rr = random.Random((int(sys.argv[3]) if len(sys.argv) > 3 else 1) * 1000 + 2)
+AIM2 = int(sys.argv[6]) if len(sys.argv) > 6 else 300
+for n in range(count + AIM, count + AIM + AIM2):
+    snap.restore()
+    for a, s in ((TEX, 0x100), (MSG, 0x100), (REGREC, 0x40)):
+        e.write(a, bytes(s))
+    e.write(BOOK, fill(n + 900000, 256 * 0x59))
+    seed = rr.getrandbits(32)
+    pb = PLAYER + 0x47
+    w, h = rr.choice([1, 2, 3]), rr.choice([1, 2, 3])
+    wx, wz = rr.getrandbits(31), rr.getrandbits(31)
+    span_x, span_z = w << 12, h << 12
+    # the camera: inside, or a cell or two off the near edges
+    cx = rr.choice([rr.randrange(span_x), -0x40, -0x41, -0x80, -1, 0x20])
+    cz = rr.choice([rr.randrange(span_z), -0x40, -0x41, -1, span_z, span_z + 0x40])
+    cam_x, cam_z = (wx + cx) & 0xFFFFFFFF, (wz + cz) & 0xFFFFFFFF
+    cam_y = rr.randrange(0x400)
+    c23d4, c27ed = rr.getrandbits(32), rr.choice([1, 3, 0x1F4])
+    ids = sorted({location(c23d4, c27ed, (wx + x) & 0xFFFFFFFF, (wz + z) & 0xFFFFFFFF)
+                  for x in (0, span_x - 1) for z in (0, span_z - 1)})
+    quarters = [rr.getrandbits(32) for _ in range(4)]
+    for i, v in zip(rr.sample(range(4), len(ids)), ids):
+        quarters[i] = v
+    # the person moved, at a spot inside the map well away from the others
+    at = rr.choice(POOL)
+    others = [p for p in POOL if p != at]
+    tx, tz = rr.randrange(0x40, span_x - 0x40), rr.randrange(0x40, span_z - 0x40)
+    px, pz, py = wx + tx, wz + tz, rr.randrange(0x400)
+    npeople = rr.choice([1, 3, 12])
+    people = [at] + rr.sample(others, npeople - 1)
+    setup = [(pb + 0x81, 1, 5), (0x195be0, 4, pb), (0x195aa4, 4, CAM), (0x195b04, 4, BOOK),
+             (TEX + 0xC, 4, TEX + 0x20), (CAM + 3, 2, rr.randrange(0x10000)), (CAM + 7, 4, cam_x),
+             (CAM + 0xB, 4, cam_y), (CAM + 0xF, 4, cam_z), (world + 7, 4, wx), (world + 0xF, 4, wz),
+             (0x195bdc, 4, REGREC), (REGREC + 0x20, 1, w), (REGREC + 0x21, 1, h), (0x196da4, 4, CELLS),
+             (0xc23d4, 4, c23d4), (0xc27ed, 4, c27ed), (0xc28c4, 4, KMAP),
+             (0x1996f4, 4, npeople), (emu.RAND_SEED, 4, seed)]
+    setup += [(0xc2893 + 4 * i, 4, v) for i, v in enumerate(quarters)]
+    setup += [(0x187f30 + 4 * i, 4, v) for i, v in enumerate((0, 0x80, 0x8000, 0x8080))]
+    setup += [(0x199670 + 4 * i, 4, p) for i, p in enumerate(people)]
+    # everyone else far off (another corner of the map, or off it)
+    for i, p in enumerate(others):
+        setup += [(p + 7, 4, (wx - 0x1000 - 0x100 * i) & 0xFFFFFFFF), (p + 0xB, 4, 0),
+                  (p + 0xF, 4, (wz - 0x1000) & 0xFFFFFFFF)]
+    setup += [(at + 7, 4, px), (at + 0xB, 4, py), (at + 0xF, 4, pz)]
+    stage = rr.choice(['people', 'creature', 'camera', 'turn', 'wall', 'wall', 'none'])
+    if stage == 'people' and npeople > 1:
+        q = people[1]
+        dist = rr.choice([0x3F, 0x40, 0x41])
+        setup += [(q + 7, 4, px + dist), (q + 0xF, 4, pz)]
+    ncre = 0
+    if stage in ('creature', 'camera'):
+        ncre = rr.choice([0, 1, 2])
+        cre = rr.sample(others, ncre)
+        setup.append((0x195b14, 4, ncre))
+        setup += [(0x190504 + 4 * i, 4, c) for i, c in enumerate(cre)]
+        who = CAM if stage == 'camera' or not cre else cre[-1]
+        dy, dist = rr.choice([0, 0x64, -1, 0x65]), rr.choice([0x31, 0x32])
+        if who == CAM:
+            setup = [s for s in setup if s[0] not in (CAM + 7, CAM + 0xB, CAM + 0xF)]
+            cam_x, cam_z = px + dist, pz
+        setup += [(who + 7, 4, px + dist), (who + 0xB, 4, py + dy), (who + 0xF, 4, pz)]
+    else:
+        setup.append((0x195b14, 4, 0))
+    for a, wd, v in setup:
+        e.write(a, (v & ((1 << (8 * wd)) - 1)).to_bytes(wd, 'little'))
+    # the camera's heading: turned exactly 18Fh/190h/191h from the stub's
+    # heading to the person, or well inside (so 40983 decides)
+    v = (cam_x ^ cam_z ^ px ^ pz) & 0x7FF
+    t = rr.choice([0x18F, 0x190, 0x191]) if stage == 'turn' else rr.choice([0, 0x10, 0x100, 0x18F])
+    face = ((v - t) if rr.random() < 0.5 else (v + t)) & 0x7FF
+    face |= rr.choice([0, 0x800, 0xF800])
+    e.write(CAM + 3, face.to_bytes(2, 'little'))
+    setup.append((CAM + 3, 2, face))
+    cseed, kseed = rr.getrandbits(32), rr.getrandbits(32)
+    mask = rr.choice([0x3F, 0x3F, 0x3F, 0x01, 0xC0])
+    e.write(CELLS - CMARGIN, bytes(0x10000 + 2 * CMARGIN))
+    e.write(KMAP, kindmap(kseed, mask))
+    sets = []
+    if stage == 'wall':
+        hw, hh = w << 6, h << 6
+        cam_cell = ((cam_x - wx) & 0xFFFFFFFF, (cam_z - wz) & 0xFFFFFFFF)
+        ccx = (cam_cell[0] if cam_cell[0] < 0x80000000 else cam_cell[0] - (1 << 32)) >> 6
+        ccz_raw = (cam_cell[1] if cam_cell[1] < 0x80000000 else cam_cell[1] - (1 << 32)) >> 6
+        line = sight_line(ccx, hh - ccz_raw - 1, tx >> 6, hh - (tz >> 6) - 1)
+        inner = [c for c in line[1:-1] if 0 <= c[0] < hw and 0 <= c[1] < hh] or line
+        cx_, cz_ = rr.choice(inner)
+        addr = CELLS + hw * cz_ + cx_
+        if CELLS - CMARGIN <= addr < CELLS + 0x10000 + CMARGIN:
+            sets.append((addr, rr.choice([0x63, 0x64, 0x65, 0, 1])))
+    for a, v in sets:
+        e.w8(a, v)
+    calls.clear()
+    try:
+        x, z = (px - wx) & 0xFFFFFFFF, (pz - wz) & 0xFFFFFFFF
+        op = 'free %x %x %x' % (at, x, z)
+        res = e.call(0x4083a, eax=at, edx=x, ebx=z, budget=50_000_000)
+        res = '%x' % res
+    except emu.GameExit:
+        res = 'exit'
+    except (emu.Fault, emu.Hang):
+        res = 'fault'
+    scr = 'cells:%x:0:100 kinds:%x:%x real:1 place:1 %s' % (cseed, kseed, mask,
+                                                            ' '.join('set:%x:%x' % s for s in sets))
+    top = d.arena
+    ds = ' '.join('%08x' % fnv(e.read(a, s)) for a, s in (
+        IMAGE, (PLAYER, 0x200), (CAM, 0x80), (MSG, 0x80), (REGREC, 0x40), (0x1000000, top - 0x1000000)))
+    print('%d | %s %s | %s | %s %s | %s %x' % (
+        n, ' '.join('%x:%d:%x' % (a, wd, v & ((1 << (8 * wd)) - 1)) for a, wd, v in setup), scr.rstrip(), op, res,
+        ' ; '.join(calls) or '-', ds, e.u32(emu.RAND_SEED)))

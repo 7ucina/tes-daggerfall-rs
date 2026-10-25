@@ -2201,6 +2201,68 @@ Not ported: 797E2 (a 1Ah/6 weapon turns what it strikes: creature.rs's
 (a wrapper of map.rs's 2010F `terrain_at`, already ported: its hook sites
 in save/qcom/travel only need wiring).
 
+## 18. Audit 5 round 5 status: guards in the worlds (partial)
+
+Ported (src/guards.rs): 410D7 `dress` (a person's look: one in 32 the
+picture 18Fh with +16h bit 6 cleared, else the climate's terrain kind's
+look row at 17B667 for a random sex, +15h bit 14 / +49h bit 4) and 4083A
+`free_spot` with its callees - 2021B `ground_kind` (XnGine C2D81's
+location id, `location_at`, matched to the four quarters at C2893, the
+terrain map byte & 3Fh, FFh when no quarter holds it), 404D9 (the cell
+and its eight neighbours empty on the town cell map [196DA4]), 406DC (no
+other person within 40h by C7FD9), 23DE0 (no creature within 32h and
+0..64h above; the camera is written into the list's slot past the last
+creature first, and the one found goes to [195C48]), and 40983 (a wall
+of 1..63h on the line from the camera's cell, f32 steps at the runtime's
+53-bit precision, chopped by A167C). GuardHooks' `dress` and `free_spot`
+now default to these. Also 797E2 `creature::transform` (a 1Ah/6 weapon
+turns what it strikes into one of 17 monsters at 187A12 unless its +40h
+word has bit 1000h; flag +41h bit 4; a health drop comes back to the
+weapon as condition through 60270 with a negative wear).
+
+14B45B (XnGine's ground height) stays a hook: it builds a triangle at
+14A100 from the terrain map and interpolates (14C021) - 3D, no game
+state.
+
+Cases: gen_guards' 1500 random lines unchanged (410D7/4083A's stubs pass
+through in the aimed blocks); aim 1 (seed*1000+1, 400 lines) runs them
+for real on a synthetic town cell map and XnGine terrain map, directly
+and through 401F1 and 40C87(1); aim 2 (seed*1000+2, 300 lines) reaches
+each stage of 4083A on an empty map: the camera off the near edges,
+people at 3Fh/40h/41h, a creature or the camera at height 0/64h/-1/65h
+and distance 31h/32h, turns of 18Fh/190h/191h, planted cells of
+63h/64h/65h on 40983's line. gen_creature: case(n, r, aim); its 1000
+lines unchanged; aim 1 (300 lines) calls 797E2, 40% of the turnable
+cases first probing the new health (snapshot, restored) so the health is
+unchanged and the weapon at condition 0.
+
+Mutations: guards.rs 56 of 62 caught after the aims; the 6 misses are
+unobservable: 2021B's FFh vs FEh (its only caller tests for 0);
+`c == obj` vs `&& c != 0` (no caller passes person 0); the line length's
+`>` vs `>=` (equal lengths); the facing's sign extension (62EF7 masks
+with 7FFh). Two more f32 ones count as unobservable for cell-sized
+coordinates: f32 vs f64 division (for denominators under 2^9 the
+quotient's binary expansion has no run of 28 equal bits, so no double
+rounding) and c vs (c as f32) in a step (exact below 2^24; above, the
+walk is 2^24 steps long, past any budget). creature.rs 797E2: 16 of 18
+caught; the misses are the new health's sign (monster health is at most
+255*8+255) and the `?` after 60270 (a negative wear never breaks).
+
+Kept bugs: 404D9 steps neighbouring rows by the map's height though the
+rows are a width apart.
+
+Left: the guard callers' generators (click, rest, enter, talk, attack,
+invwin, building, keep, restloop, newgame) still stub 40C87; in the game
+the frame's adapter already sends rest's warning, click's and the
+attack's guard calls to the real guards::send, so what remains is test
+coverage: each needs a pool + MONSTER.BSA session (an aim block, as
+gen_guards'), and 135D00 answered with a texture record (common::
+time_call answers 0, which would leave 78566 waiting). The frame, time
+and arrive adapters still answer 410D7/4083A by address (their
+generators stub them); the real defaults need a region record, cell map
+and XnGine quarters in those worlds. 797E2's callers still reach it
+through DamageHooks::transform (frame by address).
+
 # Coverage audit 6 (master 7e716e3)
 
 tools/coverage.py: **1424 of 3056 game functions, 344992 of 673012 bytes

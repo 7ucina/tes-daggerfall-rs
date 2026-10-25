@@ -115,6 +115,36 @@ pub fn free_anim_slot(m: &mut Machine) -> u32 {
     i
 }
 
+/// 797E2(item, obj): a 1Ah/6 weapon turns what it strikes into a random
+/// creature (one of 17 at 187A12, all monsters, so 78566's stale class
+/// word is never read) - unless its +40h word has bit 1000h - flag +41h
+/// bit 4 set; when its health (+7Eh) went down the item gets the
+/// difference back as condition (60270 with a negative wear, kept).
+pub fn transform(
+    m: &mut Machine,
+    h: &mut (impl CreatureHooks + crate::inventory::InvHooks),
+    item: u32,
+    obj: u32,
+) -> Option<()> {
+    let b = obj + 0x47;
+    if m.r16(b + 0x40) & 0x1000 != 0 {
+        return Some(());
+    }
+    let before = m.r16(b + 0x7E) as i16 as i32;
+    let k = range(m, 0, 0x10)?;
+    let kind = m.r8(TURN_INTO.wrapping_add(k as u32)) as u32;
+    create(m, h, obj, kind, 0)?;
+    m.w8(b + 0x41, m.r8(b + 0x41) | 0x10);
+    let d = (m.r16(b + 0x7E) as i16 as i32).wrapping_sub(before);
+    if d < 0 {
+        crate::inventory::wear(m, h, item, d as u32)?;
+    }
+    Some(())
+}
+
+/// The creatures a 1Ah/6 weapon turns its target into.
+const TURN_INTO: u32 = 0x18_7A12;
+
 /// 79867: by its own id's chance (percent), a creature carries a scroll
 /// (item 1Bh/8).
 pub fn maybe_scroll(m: &mut Machine, h: &mut impl ItemHooks, creature: u32, own: u32) -> Option<()> {

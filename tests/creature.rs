@@ -50,6 +50,25 @@ impl ArchiveHooks for Rec {
     }
 }
 
+/// 797E2's wear goes back on (a negative amount): nothing breaks.
+impl daggerfall::inventory::InvHooks for Rec {
+    fn break_item(&mut self, _: &mut Machine, item: u32) -> Option<()> {
+        panic!("96F95 {item:x}: 797E2's wear never breaks")
+    }
+    fn message(&mut self, _: &mut Machine, id: u32, _: u32) {
+        panic!("3F09F {id:x}")
+    }
+    fn quest_call(&mut self, _: &mut Machine, addr: u32, _: &[u32]) -> u32 {
+        panic!("{addr:x}")
+    }
+    fn remove_effect(&mut self, _: &mut Machine, effect: u32) {
+        panic!("8A4E4 {effect:x}")
+    }
+    fn start_spell(&mut self, _: &mut Machine, obj: u32) {
+        panic!("5AFD5 {obj:x}")
+    }
+}
+
 impl CreatureHooks for Rec {
     fn texture(&mut self, _: &mut Machine, id: u32) -> u32 {
         let t = if self.waits > 0 {
@@ -181,6 +200,10 @@ fn matches_original() {
             }
             "treasure" => treasure(&mut m, &mut h, hex(op[1]), cre, hex(op[2]), hex(op[3])).map(|_| 0),
             "slot" => Some(free_anim_slot(&mut m)),
+            "turn" => {
+                h.waits = hex(op[1]);
+                transform(&mut m, &mut h, player, cre).map(|_| 0)
+            }
             _ => maybe_scroll(&mut m, &mut h, cre, hex(op[1])).map(|_| 0),
         };
         let r: Vec<&str> = p[3].splitn(2, ' ').collect();
@@ -216,5 +239,5 @@ fn matches_original() {
         assert_eq!(format!("{ds} {:x}", m.r32(SEED)), p[4], "case {n}: {}", p[2]);
         cases += 1;
     }
-    assert_eq!(cases, 1000);
+    assert_eq!(cases, 1300);
 }
