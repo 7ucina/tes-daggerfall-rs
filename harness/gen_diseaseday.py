@@ -30,6 +30,7 @@ import dmgstubs  # noqa: E402
 import dos  # noqa: E402
 import emu  # noqa: E402
 import factree  # noqa: E402
+import missilestubs  # noqa: E402
 import timestubs  # noqa: E402
 from fill import fill, fnv  # noqa: E402
 
@@ -42,6 +43,9 @@ OTHER = 0x370000  # a block that is not the player's (8AF3E's other case)
 MC = (0x188a40, 0x90)
 r = random.Random(int(sys.argv[3]) if len(sys.argv) > 3 else 1)
 COUNT = int(sys.argv[4]) if len(sys.argv) > 4 else 1
+# PART 'spell' (gen_diseasespell.py) prints only the held spells' block 3;
+# the default prints everything else (each block has its own stream)
+DAY = globals().get('PART', 'day') != 'spell'
 
 
 # becoming a vampire's callees answer from here, set per case
@@ -122,7 +126,7 @@ calls = []
 dmg = {'guards': 0, 'infected': 0}
 dmgstubs.install(et, calls, dmg)
 et.record(0x7242f, 'F', calls, regs=('eax',))
-for n in range(3000 * COUNT):
+for n in range(3000 * COUNT if DAY else 0):
     rec = fill(n * 4, 0x30)
     pb = fill(n * 4 + 1, 0x240)
     vo = fill(n * 4 + 2, 0x100)
@@ -172,7 +176,7 @@ stubs(e, calls)
 # --- tree ---------------------------------------------------------------
 # objects TREE + 0x100*i (player = object 0); each line spells out the
 # tree: per object 'parent:kind:number' and an item's enchantment pairs.
-for n in range(1500 * COUNT):
+for n in range(1500 * COUNT if DAY else 0):
     count = r.randrange(1, 12)
     objs = []
     for i in range(count):
@@ -224,7 +228,7 @@ for n in range(1500 * COUNT):
 # items ITEMS + 100h*i in equipment slots of the player block PB; each
 # line spells out 'slot:type:arg:condition' per item (first enchantment)
 ITEMS = 0x350000
-for n in range(1000 * COUNT):
+for n in range(1000 * COUNT if DAY else 0):
     pb = fill(n * 32, 0x240)
     pb[0x16f:0x16f + 4 * 0x1b] = bytes(4 * 0x1b)
     arg = r.choice([0, 1, 2, 3, r.randrange(0x10), 0xffff])
@@ -255,7 +259,7 @@ for n in range(1000 * COUNT):
 # --- cond: 67A47 --------------------------------------------------------
 # creatures CRE + 100h*i listed at 190504, the player object PO2
 CRE, PO2 = 0x360000, 0x368000
-for n in range(1500 * COUNT):
+for n in range(1500 * COUNT if DAY else 0):
     kind = r.choice(list(range(12)) + [0xffffffff, r.randrange(0x20)])
     month = r.choice(list(range(12)) + [r.randrange(0x100)])
     a = r.choice([0, 8, 0x10, 0x18, r.randrange(22)])
@@ -290,7 +294,7 @@ for n in range(1500 * COUNT):
 # (e<slot>.<group>.<kind>.<enchantment>.<parameter>, FFFF: none; the
 # slots are otherwise empty); the player is made first, the children in
 # order (a spell goes under the last book).
-SIZES = {'d': 0x2f, 'c': 0x4a, 'b': 0x80, 's': 0x59, 'a': 0x20, 'z': 0x20, 'e': 0x6b}
+SIZES = {'d': 0x2f, 'c': 0x4a, 'b': 0x80, 's': 0x59, 'a': 0x20, 'z': 0x20, 'e': 0x6b, 'h': 0x59}
 
 
 def session():
@@ -323,6 +327,117 @@ def session_hooked():
 e, d = session_hooked()
 calls = []
 stubs(e, calls)
+
+# --- held spells (aimed block 3) -----------------------------------------
+# an item with a cast-when-held spell (enchantment type 1) going back on
+# starts the spell for real (96CCF -> 5AFD5, effect.rs): its own session,
+# stubbed as gen_effect.py stubs the effect runtime's callees (damage and
+# death run, their callees as dmgstubs records them; missiles as
+# missilestubs; the appliers' presentation recorded), so the equipment's
+# own messages and quest calls take dmgstubs' tags here (msgid, qmsg,
+# qtext, sound). The spells are crafted records at spellbook entries
+# 0..2 (in the line).
+LISTEN, NAMES = 0x390000, 0x3a0000
+HELD = {'guards': 0, 'infected': 0}
+HMQ = {'sight': [], 'way': [], 'col': [], 'met': 0}
+held_stale = [0]
+held_stray = [False]
+held_priced = []
+
+
+def held_dispatch(m):
+    if m.reg('eax') < 0x34:
+        return emu.PASS
+    held_stray[0] = True
+    m.uc.emu_stop()
+
+
+def session_held():
+    s, dd = session()
+    dmgstubs.install(s, calls, HELD, skip={0x5aae4, 0x2f490, 0x5a9f8, 0x67270})
+    s.record(0x5a9f8, 'cast', calls, regs=('eax', 'edx'))
+    # the werebeast check: recorded as damage reaches it, but the skill
+    # bonuses' own calls (66B7A, 66C5B) run it (disease.rs)
+    s.record(0x67270, 'infected', calls, regs=(), ret=lambda: HELD['infected'],
+             unless=lambda ra: 0x66b7a <= ra < 0x66d3c)
+    s.record(0x2f490, 'hurt', calls, regs=('eax', 'edx', 'ebx'), unless=lambda ra: 0x5abe6 <= ra < 0x5b206)
+    missilestubs.install(s, calls, HMQ, NAMES, skip={0x69938, 0x5abe6})
+    for addr, tag, regs in [(0x3ec2a, 'notice', ('eax', 'edx')), (0x58e15, 'doll', ()), (0x728d2, 'hands', ()),
+                            (0x7d3ca, 'pick', ('eax',)), (0x82487, 'chan', ()), (0x92349, 'win', ()),
+                            (0x1d739, 'stray', ()), (0x60430, 'mitem', ('eax', 'edx')),
+                            (0x6077f, 'art', ('eax', 'edx')), (0x5f75b, 'book', ('eax', 'edx'))]:
+        s.record(addr, tag, calls, regs=regs)
+
+    def input_read(m):
+        calls.append('input')
+        m.w8(0x12ac00, 0)
+    s.stub(0x12b136, input_read)
+
+    def ask(m):
+        calls.append('ask %x %x %x %x %x %x %x' % (m.reg('eax'), m.reg('edx'), m.reg('ebx'), m.reg('ecx'),
+                                                    m.stack_arg(0), m.stack_arg(1), m.stack_arg(2)))
+        m.pop_args = 12
+    s.stub(0x7d62b, ask)
+    s.stub(0xcae0e, held_dispatch)
+    s.uc.hook_add(emu.UC_HOOK_CODE, lambda uc, a, sz, _: held_priced.append(s.read(s.reg('eax'), 6)),
+                  begin=0x3a0c0, end=0x3a0c0)
+    s.uc.hook_add(emu.UC_HOOK_CODE, lambda uc, a, sz, _: s.w32(s.reg('esp') - 0x20, held_stale[0]),
+                  begin=0x5b408, end=0x5b408)
+    s.fatal_box('E', calls)
+    s.uc.ctl_flush_tb()  # the boot translated blocks before the hooks
+    return s, dd
+
+
+def session_curse():
+    s, dd = session_hooked()
+    stubs(s, calls)
+    return s, dd
+
+
+FRESH = [session_curse]
+LATE = []  # block 3: (child index, offset, byte) set once the children are made
+KINDS = e.read(0x17b202, 0x100)
+# the seven cost formulas' types below the appliers' table end (34h);
+# kinds 4 and 5 survive 96CCF zeroing a held spell's durations
+REAL = [t for t in range(0x34) if 1 <= KINDS[t] <= 7]
+SAFE = [t for t in REAL if KINDS[t] in (4, 5)]
+
+
+def held_record(q, n, sid):
+    """A spellbook entry for a held spell (gen_effect.spell_record's
+    shape, types from REAL), id `sid`, in use."""
+    b = bytearray(fill(n * 16 + 9, 0x59))
+    pool = SAFE if q.random() < 0.5 else REAL
+    effects = q.randrange(1, 4)
+    for i in range(3):
+        b[2 * i] = q.choice(pool) if i < effects else 0xff
+        b[2 * i + 1] = q.choice([0, 1, 2, 3, q.randrange(8), 8, 9, 10, q.randrange(256)])
+        b[0xe + 3 * i] = q.choice([0xff, 1, 2, 5, q.randrange(30)])
+        b[0xf + 3 * i] = q.choice([0, 1, 2, q.randrange(10)])
+        b[0x10 + 3 * i] = q.choice([1, 1, 2, 4, q.randrange(1, 20), 0xfe])
+        b[0x17 + 3 * i] = q.randrange(60)
+        b[0x18 + 3 * i] = q.randrange(6)
+        b[0x19 + 3 * i] = q.choice([1, 2, 3, 5, q.randrange(1, 10)])
+        lo1, lo2 = q.randrange(10), q.randrange(5)
+        b[0x20 + 5 * i:0x25 + 5 * i] = bytes([lo1, lo1 + q.randrange(10), lo2, lo2 + q.randrange(5),
+                                              q.choice([1, 1, 2, 3, q.randrange(1, 8)])])
+    for k in (0x12, 0x14, 0x16):
+        b[k] = q.choice(REAL + [0xff])
+    b[6] = q.randrange(6)
+    b[7] = q.choice([0, 1, 1, 2, 3, 3, 4, 5])  # target kinds; 3 goes off at the listener
+    b[0x2f] = 1
+    if q.random() < 0.5:
+        # no child list (+3Fh, read when the spell lands on its own record
+        # as the target): the reflection and resistance chances then are
+        # 5B408's stale word
+        b[0x3f:0x43] = bytes(4)
+    b[0x48] = q.choice([0, 5, 0xfa])
+    b[0x49] = sid
+    # the name (+2Fh) ends inside the record, as the game's do and as the
+    # curse cases' entries do (a name running on into the next entries
+    # makes 5CA87's copy diverge: ROUNDS.md audit 6 §5)
+    b[0x50] = 0
+    return bytes(b)
 
 
 def curse_case(n, r, aim):
@@ -394,6 +509,88 @@ def curse_case(n, r, aim):
         kids.append('d%x' % r.choice([0x65, 0x66]))
         for c in r.sample(['d64', 'd80', 'b', 'z', 'a', 'a'], r.randrange(1, 4)):
             kids.append(c)
+    elif aim == 3:
+        # the equipment off and back on with items holding cast-when-held
+        # spells (type 1): crafted spells at spellbook entries 0..2, the
+        # effect runtime's state (listener, dispel names, no creatures
+        # about), its callees' answers and 5B408's stale word in the line
+        # only the cure takes the equipment off and puts it back on (94F31
+        # puts back what 94E25 took off; skon alone finds nothing)
+        op = r.choice(['cured', 'cured', 'cured', 'cured', 'skon', 'skoff'])
+        ids = r.sample(range(1, 0x5c), 3)
+        pokes = []
+        if r.random() < 0.3:
+            # the special spell 5Ch, held: the werebeast's change of shape
+            # (67027), its once-a-day clock (+201h) near the case's clock
+            ids[0] = 0x5c
+            state = r.choice([0, 7, 9, 10])
+            e.w8(blk + 0x43, state)
+            last = (clock - r.choice([0, 0x4af, 0x4b0, 5000])) & 0xffffffff
+            e.w32(blk + 0x201, last)
+            pokes.append('@d201:%x' % last)
+            if r.random() < 0.7:
+                kids.append('d%x' % r.choice([0x65, 0x66]))
+        recs = []
+        for i, sid in enumerate(ids):
+            b = held_record(r, n * 3 + i, sid)
+            e.write(SPB + 0x59 * i, b)
+            recs.append(b)
+        e.write(LISTEN, fill(n * 8 + 6, 0x40))
+        e.write(NAMES, bytes(0x400))
+        e.w32(0x195aa4, LISTEN)
+        e.w32(0x195c44, NAMES)
+        e.w32(0x195b14, 0)
+        HELD['guards'], HELD['infected'] = r.choice([0, 0, 1]), r.choice([0, 1])
+        HMQ.update(sight=[r.choice([0, 1, 1]) for _ in range(4)], way=[r.choice([0, 0, 1])],
+                   col=[r.choice([0, 0, 2, 8, 0xa]) for _ in range(3)], met=r.choice([0, LISTEN]))
+        held_stale[0] = r.choice([0, 50, 100, r.randrange(256)])
+        slots = r.sample(range(0x1b), r.choice([1, 1, 2, 3]))
+        items, held = [], []
+        for j, sl in enumerate(slots):
+            g, k2 = r.choice([(2, r.randrange(11)), (3, r.randrange(0x12)), (0x19, r.randrange(8))])
+            if j == 0 and pokes:
+                t, a = 1, 0x5c
+            elif r.random() < 0.85:
+                t, a = 1, r.choice(ids)
+            else:
+                t, a = r.choice([3, 5, 9, 10, 0xffff]), r.choice([0, 1, 5, r.randrange(0x40)])
+            items.append('e%x.%x.%x.%x.%x' % (sl, g, k2, t, a))
+            if t == 1 and r.random() < 0.6:
+                # the spell the item already holds (kind 9 under the player,
+                # +48h = C8h + slot, its id): taking the item off ends it,
+                # and the freed block (filled 96h) is where putting it back
+                # on makes the new one
+                held.append('h%x.%x' % (sl, a))
+        if len(held) == 1 and r.random() < 0.6:
+            # the new spell lands on its own record as the target, whose
+            # flags (+8Ah of the block at +8Eh: the spell's +118h, past it)
+            # and resistance bits (+239h: +2C7h) lie in whatever follows: a
+            # reflection or resistance flag without absorption (bit 2) and
+            # no resistance bits, so the chances are 5B408's stale word
+            j = len(kids)
+            for off, v in ((0x118, r.choice([4, 8, 0xc])), (0x2c7, 0)):
+                LATE.append((j, off, v))
+                pokes.append('@k%d+%x:%x' % (j, off, v))
+            # and that spell cast at its record (kind 1 or 2), with no child
+            # list, against a stale word that can win the roll
+            sid = int(held[0].split('.')[1], 16)
+            if sid in ids:
+                i = ids.index(sid)
+                b = bytearray(recs[i])
+                b[7] = r.choice([1, 2])
+                b[0x3f:0x43] = bytes(4)
+                recs[i] = bytes(b)
+                e.write(SPB + 0x59 * i, recs[i])
+                held_stale[0] = r.choice([50, 100, 100])
+        kids += held + items
+        for c in r.sample(['d64', 'd80', 'b', 'a'], r.randrange(0, 2)):
+            kids.append(c)
+        HELD_FIELD[0] = ' | held %x %x.%x sight:%s way:%s col:%s met:%x %s' % (
+            held_stale[0], HELD['guards'], HELD['infected'],
+            *[','.join('%x' % v for v in HMQ[k]) for k in ('sight', 'way', 'col')], HMQ['met'],
+            ' '.join(pokes + ['%d=%s' % (i, b.hex()) for i, b in enumerate(recs)]))
+        held_stray[0] = False
+        held_priced.clear()
     elif aim:
         # the cures on trees the game wouldn't build: a werebeast's disease
         # without its saved class, a vampire without its saved class, its
@@ -421,7 +618,7 @@ def curse_case(n, r, aim):
             kids += ['c', 'd64', 'b'] + ['s10.%d.1' % r.randrange(20)]
         op = r.choice(['were', 'were', 'curew', 'curev', 'curev', 'hold', 'werecure',
                        'vamp', 'vamp', 'vamp', 'vampcure', 'skoff', 'skon', 'cured', 'curedo'])
-    if op in ('skoff', 'skon', 'cured'):
+    if op in ('skoff', 'skon', 'cured') and aim != 3:
         # equipped items, where the player's equipment comes off and back on
         # (from their own stream, so the other cases stay as they were); no
         # held spells (type 1): starting one (5AFD5) is not modelled
@@ -490,10 +687,21 @@ def curse_case(n, r, aim):
             e.w16(o + 0x8e, 0xffff)
             e.w32(blk + 0x16f + 4 * sl, o)
             worn.append(o)
+        elif c[0] == 'h':
+            sl, sid = (int(x, 16) for x in c[1:].split('.'))
+            e.w8(o, 9)
+            e.w8(o + 0x8f, 0xc8 + sl)
+            e.w8(o + 0x90, sid)
         elif c == 'a':
             e.w8(o, 0xa)
         else:
             e.w8(o, 0x1d)
+    # block 3's bytes relative to a child, once all are made (inside the
+    # DPMI memory handed out so far: the game holds nothing past its top)
+    for j, off, v in LATE:
+        assert made[j] + off < d.arena, 'a planted byte past the arena top'
+        e.w8(made[j] + off, v)
+    LATE.clear()
     # 191DA runs for real on a faction tree: with a clan, half its nodes in
     # the player's region; every node carries the clan (+23h)
     spec = factree.random_spec(r, focus=region if ANS['clan'] else None)
@@ -541,15 +749,13 @@ def curse_case(n, r, aim):
             e.call(0x8af3e, eax=po, edx=OTHER)
     except (emu.Fault, emu.Hang):
         print(head + ' | fault' + stale_field(aim))
-        e, d = session_hooked()
-        stubs(e, calls)
+        e, d = FRESH[0]()
         return
     except emu.GameExit:
         # a stale saved class or disease handed to 8DA91: its bad-pointer
         # box ends the game
         print(head + ' | exit | %s' % (' ; '.join(calls) or '-') + stale_field(aim))
-        e, d = session_hooked()
-        stubs(e, calls)
+        e, d = FRESH[0]()
         return
     shape = ' '.join(subtree(e, po)) or '-'
     # the block, 94E25's record and the equipped items (their conditions)
@@ -562,25 +768,46 @@ def curse_case(n, r, aim):
         e.u8(0x196294), e.u32(emu.RAND_SEED)) + ' | ' + timestubs.time_digest(tlog) + stale_field(aim))
 
 
+HELD_FIELD = ['']
+
+
 def stale_field(aim):
     """The aimed lines' last field: each cure call's stale (record, saved
-    class, disease) words, in call order."""
+    class, disease) words, in call order; block 3's: the held spells'
+    state (stale word, damage answers, missile answers, the records)."""
+    if aim == 3:
+        if held_stray[0] or any(not 1 <= KINDS[t[2 * k]] <= 7 for t in held_priced for k in range(3)
+                                if t[2 * k] != 0xff):
+            raise RuntimeError('a held spell priced or dispatched a type outside REAL')
+        return HELD_FIELD[0]
     if not aim:
         return ''
     return ' | stale ' + (' '.join('.'.join('%x' % v for v in t) for t in STALE) or '-')
 
 
-for n in range(800 * COUNT):
+for n in range(800 * COUNT if DAY else 0):
     curse_case(n, r, False)
 
 # aimed block (own stream, seed * 1000 + 1): the cures on trees without
 # their saved class or disease objects (the stale locals)
 r = random.Random((int(sys.argv[3]) if len(sys.argv) > 3 else 1) * 1000 + 1)
-for n in range(800 * COUNT, 800 * COUNT + 200 * COUNT):
+for n in range(800 * COUNT, 800 * COUNT + 200 * COUNT if DAY else 800 * COUNT):
     curse_case(n, r, 1)
 
 # aimed block 2 (seed * 1000 + 2): the werebeast's cure with a planted
 # saved class (one of the player's objects)
 r = random.Random((int(sys.argv[3]) if len(sys.argv) > 3 else 1) * 1000 + 2)
-for n in range(1000 * COUNT, 1000 * COUNT + 100 * COUNT):
+for n in range(1000 * COUNT, 1000 * COUNT + 100 * COUNT if DAY else 1000 * COUNT):
     curse_case(n, r, 2)
+
+# aimed block 3 (seed * 1000 + 3), gen_diseasespell.py's part
+# (tests/vectors/diseasespell.txt): the equipment back on with held
+# spells, started for real, each case on a fresh session of its own
+# (session_held): a kind 1 or 2 spell is cast at its own record as the
+# target (kept), which can leave the pool unusable for the next case
+r = random.Random((int(sys.argv[3]) if len(sys.argv) > 3 else 1) * 1000 + 3)
+FRESH[0] = session_held
+for n in range(1100 * COUNT, 1100 * COUNT + 120 * COUNT if not DAY else 1100 * COUNT):
+    e.close()
+    e, d = session_held()
+    curse_case(n, r, 3)

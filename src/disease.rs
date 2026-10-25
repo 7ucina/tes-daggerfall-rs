@@ -180,9 +180,18 @@ pub trait CurseHooks: crate::time::TimeHooks {
     /// What taking the equipment off and putting it back on (94E25,
     /// 94F31: inventory::equipment_off/on, ported) reaches that is not
     /// ported: the sound 69938(id, at, volume), the quest messages
-    /// 3EDF4/7DE23 of the equipped event, and 5AFD5(spell), starting a
-    /// held spell. 3F09F goes to `message`.
+    /// 3EDF4/7DE23 of the equipped event, and 96F95(item), an item worn
+    /// out by its held spell's cost. 3F09F goes to `message`, the held
+    /// spell's start to `start_spell`.
     fn equip_call(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32;
+    /// 5AFD5(spell) as 96CCF calls it when an item with a cast-when-held
+    /// spell goes back on: the ported start, effect::start_held, for a
+    /// caller holding the effect hooks. The default sends it by address
+    /// through `equip_call` (Some). None where the start faults.
+    fn start_spell(&mut self, m: &mut Machine, spell: u32) -> Option<()> {
+        self.equip_call(m, 0x5_AFD5, &[spell]);
+        Some(())
+    }
     /// The cures 67309/6691F fill three locals only when their walk finds
     /// the object - the disease's record, the saved class, the disease
     /// (67309: [ebp-1Ch], [ebp-28h], [ebp-2Ch]; 6691F: [ebp-18h],
@@ -196,16 +205,19 @@ pub trait CurseHooks: crate::time::TimeHooks {
 }
 
 /// The equipment's routines' callees, from the curse hooks; the effects
-/// ended (8A4E4), objects made (8DCE3) and deleted (8DA4D) for real. A
-/// fault inside one of those sets `faulted`.
+/// ended (8A4E4), objects made (8DCE3) and deleted (8DA4D) for real, a
+/// held spell started through `CurseHooks::start_spell`. A fault inside
+/// one of those sets `faulted`.
 struct Equipping<'a, H> {
     h: &'a mut H,
     faulted: bool,
 }
 
 impl<H: CurseHooks> InvHooks for Equipping<'_, H> {
-    fn break_item(&mut self, _: &mut Machine, _: u32) -> Option<()> {
-        unreachable!("taking off and putting on breaks nothing")
+    fn break_item(&mut self, m: &mut Machine, item: u32) -> Option<()> {
+        // a held spell's cost wearing its item out (96CCF)
+        self.h.equip_call(m, 0x9_6F95, &[item]);
+        Some(())
     }
     fn message(&mut self, m: &mut Machine, id: u32, flag: u32) {
         self.h.message(m, id, flag);
@@ -219,7 +231,9 @@ impl<H: CurseHooks> InvHooks for Equipping<'_, H> {
         }
     }
     fn start_spell(&mut self, m: &mut Machine, obj: u32) {
-        self.h.equip_call(m, 0x5_AFD5, &[obj]);
+        if self.h.start_spell(m, obj).is_none() {
+            self.faulted = true;
+        }
     }
 }
 
