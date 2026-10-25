@@ -3941,7 +3941,7 @@ the cases or the port).
 | XnGine data interleaved with code below 170000h | all LEAKCHECK pairs | env | by construction (rewriting code pages made unicorn retranslate) |
 | a hanging case dropped instead of recorded (block 1, case 1748) | gen_guildsvc | gap | SETTLED (§10): class (b), finite - 7000C's threshold scan with a skill of 100h+ walks to the top of memory and faults (70079, ~200M instructions); budget 5M -> 250M makes it a compared fault line. A PORT bug with it: threshold() never checked the latch and would spin forever (fixed, caught). Hangs are now printed as result-only lines, never dropped |
 | guildsvc's fault lines compare the result only (F) | tests/guildsvc | gap | SETTLED (fault-branch check, §11): gen_guildsvc writes `fault` with the calls and digests at the fault; tests/guildsvc runs the call under common::run, logs through common::log and compares both on fault lines (2 lines changed) |
-| world's fault lines compare the result only | tests/world | gap | OPEN (fault-branch check, §12): its 15 fault lines pass with every digest changed - convert with the hang round, which owns world |
+| world's fault lines compare the result only | tests/world | gap | OPEN (fault-branch check, §12): its 15 fault lines pass with every digest changed - convert with the hang round, which owns world. SETTLED (§13): gen_world took a fault line's digests after restoring memory; it now takes them and the calls before, and tests/world compares them (tools/faultcheck.py: world fails as it should) |
 
 Counts at audit 8: **15 gap, 2 env, 0 stale** (audit 7: 8 gap, 1 env, 0
 stale). Three of audit 7's rows settled (two under the fault model, one by
@@ -4230,3 +4230,44 @@ missed: in both fault cases the port faults on a read and returns - no
 write or call follows the fault, so there is nothing to roll back or
 drop. faultcheck on guildsvc now fails (state compared).
 
+## 13. world's fault lines, gen_talk's budget, textrsc case 978
+
+**world** (078d190): gen_world restored memory from its pristine copy
+before printing a fault line's digests, so its 15 fault lines (the boot
+block's 1CBF9 faults, the player past memory) carried the pristine
+image's digests and no calls. The digests and the call log are now taken
+before the restore (hang lines keep the restored memory's digests), and
+tests/world compares them like a bound line, the call under common::run
+and the stop required to be latched. Only those 15 lines changed; no
+port divergence. tools/faultcheck.py now reports world compared. Two
+mutants (dropping 1CB3C's writes before the faulting read) are caught,
+but also by ok lines: no mutant only a fault line can see was found.
+
+**gen_talk** (ed48e4a): 83 s -> 45 s alone (load 2-4), talk.txt
+byte-identical. The five garble cases copy a word onto itself 32h bytes
+on through all memory (B2F57 strcat's pair loop, ~45 s emulated).
+harness/fastcopy.py, opt-in (gen_talk only), hooks B2F69 once per call
+and copies whole pairs without a zero byte at host speed - in chunks no
+longer than the gap when dst > src, then as the first gap bytes repeated
+once every read is of a byte the copy wrote; a memmove when dst <= src -
+stopping 40h below MEM_TOP; the pair with the zero, and the last pairs to
+the faulting access, are emulated, so the stop and the fault are the
+original's. It stands aside for a destination below 170000h (the copy
+would run over the code) and a gap of 1.
+
+**textrsc case 978** (7f02cc0): `%n` with [195F5C] naming a record that
+holds `%n` nests 4633F without end. The port had no limit: it nested 2046
+deep until the arena ran out, a load gave 0 and expanding address 0 gave
+an unlatched, unbounded None. The original recursed (~580h bytes of
+stack a level) until it smashed its return address. Now the port gives up
+entering the 33rd level (text.rs EXPAND_DEPTH, Machine::text_enter /
+text_exit - its own counter, not the pass-out recursion's), and
+bound.text stops the original at 4633F with 32 levels active, its stack
+still its own (3EF99C at depth 3). The line is a bound line and matched
+as it stood. Every generator running bound.text gets the bound; no other
+vector changed (no other text nests past 4). gen_textrsc's loop is now
+case(n, aim) (first 1000 lines unchanged but 978) plus aim block 1 (own
+stream seed*1000+1, 40 texts of 33..40 %n on a real record, budget 300M):
+many sequential expansions in one run. Mutants 5/5 (31, 33, `>` for
+`>=`, the stop dropped, the exit dropped - the last only by the aim
+block). Result-only hang lines left: none.
