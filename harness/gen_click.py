@@ -144,6 +144,8 @@ def case(n, r, aim=None):
         op = ('pickup', 'pickup', 'pickup', 'person', 'door', 'person')[n % 6]
     elif aim == 3:
         op = ('door', 'door', 'door', 'chest', 'chest', 'chest')[n % 6]
+    elif aim == 4:
+        op = ('door', 'door', 'door', 'door', 'chest')[n % 5]
     # the player: record, object, memberships
     o.w(0x195be0, 4, PL)
     o.w(0x195aa0, 4, PO)
@@ -465,6 +467,83 @@ def case(n, r, aim=None):
         ansline = '%x %x %x %x %x %x %x %x %x' % (answers['npc'], answers['name'], answers['building'],
                                                   answers['quest'], answers['closed'], answers['yes'], stale,
                                                   answers['seen'], answers['hears'])
+    if aim == 4:
+        # aim block 4, by the case number (n % 5): ships' doors whose block
+        # holds 0 no door marker at all (markers of another kind, and a
+        # child that is neither flat nor list) - both searches find
+        # nothing; 1 door markers only in a child block's list (2Bh); 2
+        # only in a dungeon block's list (38h: entries from +47h + the +1Bh
+        # word * 42h, the count the +17h word); 3 markers 13h only (the
+        # second search finds nothing); 4 an empty chest outdoors on a
+        # world block whose +22h byte gives table 8, 9, 0Eh or 0Fh
+        k = n % 5
+        o.w(0x120290, 4, 0)
+        if k < 4:
+            o.w(0x196276, 1, 1)
+            o.w(0x195d3c, 4, CODE)
+            o.w(CODE, 2, 0x19E)
+            o.w(CODE + 2, 1, 9)
+            stale = REC
+            e.w32(STALE_SLOT, stale)
+            cam, blk, kid = CH, CH + 0x100, CH + 0x180
+            o.w(0x195aa4, 4, cam)
+            cy = r.choice([0, 0x100, -0x80])
+            for off, v in ((7, r.randrange(-0x400, 0x400)), (0xB, cy), (0xF, r.randrange(-0x400, 0x400))):
+                o.w(cam + off, 4, v)
+            o.w(cam + 0x43, 4, blk)
+            o.w(blk, 1, 0x2B)
+            o.w(blk + 0x15, 2, 1)
+            o.w(blk + 0x43, 4, 0)
+            o.w(blk + 0x3F, 4, kid)
+            o.w(kid + 0x37, 4, 0)
+            o.w(kid + 0x3F, 4, 0)
+            o.w(kid + 0x15, 2, 0)
+            o.w(kid + 0x1F, 4, r.getrandbits(32))
+            kinds = {0: [0x17, 4], 1: [0x15, 0x16, 0x17], 2: [0x15, 0x16, 0x17], 3: [0x15, 0x17]}[k]
+            nent = r.choice([1, 2, 3, 4])
+            if k == 0:
+                o.w(kid, 1, r.choice([0x22, 0x10]))
+                o.w(kid + 0x1B, 2, 0xC7 << 7 | 0x17)
+                o.w(kid + 7, 4, r.randrange(-0x300, 0x300))
+                o.w(kid + 0xB, 4, cy & 0xFFFFFFFF)
+                o.w(kid + 0xF, 4, r.randrange(-0x300, 0x300))
+                ents = None
+            elif k in (1, 3):
+                o.w(kid, 1, 0x2B)
+                o.w(kid + 0x47 + 1, 1, nent)
+                o.w(kid + 0x47 + 2, 1, r.choice([0, 9, 0x20]))
+                o.w(kid + 0x47 + 9, 4, LIST + 0x100)
+                ents = LIST + 0x100
+            else:
+                word = r.choice([0, 1, 2])
+                o.w(kid, 1, 0x38)
+                o.w(kid + 0x1B, 2, word)
+                o.w(kid + 0x17, 2, nent)
+                o.w(kid + 0x19, 2, r.choice([0, 9, 0x20]))
+                ents = kid + 0x47 + 0x42 * word
+            if ents is not None:
+                for j in range(nent):
+                    ent = ents + 0x11 * j
+                    o.w(ent, 4, r.randrange(-0x300, 0x300))
+                    o.w(ent + 4, 4, (cy + r.choice([-0x40, 0x40, 0, -0x200, 0x200])) & 0xFFFFFFFF)
+                    o.w(ent + 8, 4, r.randrange(-0x300, 0x300))
+                    o.w(ent + 0xC, 2, 0xC7 << 7 | r.choice(kinds))
+        else:
+            o.w(0x196276, 1, r.choice([0, 2, 3]))
+            o.w(OBJ + 0x1B, 2, 0x6600)
+            o.w(OBJ + 0x3F, 4, 0)
+            o.w(PL + 0x81, 1, r.choice([1, 5, 20]))
+            o.w(0x1789fa, 1, r.choice([0, 2, 3]))
+            wb = CH + 0x300
+            o.w(0x195bdc, 4, wb)
+            b = r.choice([58, 59, 183, 36, 38, 45, 53, 135, 1, 11])
+            o.w(wb + 0x22, 1, b)
+            t = e.u8(0x1865f2 + b) - 1
+            if 0 <= t < 0x100:
+                o.w(0x186610 + t, 1, r.choice([100, 100, 50]))
+        ansline = '%x %x %x %x %x %x %x %x %x' % (answers['npc'], answers['name'], answers['building'],
+                                                  answers['quest'], answers['closed'], answers['yes'], stale,
+                                                  answers['seen'], answers['hears'])
     if op == 'door':
         # 612A1 runs for real: the list from [19615F] (two objects at
         # LIST+200h/+280h) answers 'closed' - the first object's +17h word
@@ -527,3 +606,8 @@ for n in range(count + 280, count + 280 + 240):
 rc = random.Random((int(sys.argv[3]) if len(sys.argv) > 3 else 1) * 1000 + 3)
 for n in range(count + 520, count + 520 + 180):
     case(n, rc, aim=3)
+
+# aim block 4 (its own stream, after block 3) - see case()
+rd = random.Random((int(sys.argv[3]) if len(sys.argv) > 3 else 1) * 1000 + 4)
+for n in range(count + 700, count + 700 + 120):
+    case(n, rd, aim=4)
