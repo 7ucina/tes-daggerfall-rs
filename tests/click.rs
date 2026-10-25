@@ -306,6 +306,6 @@ fn matches_original() {
         assert_eq!(ds.join(" "), p[5], "digests ({op} case {n})");
         cases += 1;
     }
-    assert_eq!(cases, 6980); // 6000 random, 280 + 240 + 180 + 120 + 160 aimed
+    assert_eq!(cases, 7140); // 6000 random, 280 + 240 + 180 + 120 + 160 + 160 aimed
     assert!(given > 100 && deleted > 30, "{given} items given, {deleted} held spells deleted");
 }

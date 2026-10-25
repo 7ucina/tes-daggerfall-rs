@@ -127,6 +127,47 @@ def link(o, a, kind, parent, nxt):
     o.w(a + 0x43, 4, parent)
 
 
+# aim block 6's two-pass roll capture: the seed before each 1..100 roll
+# 5FE55 makes itself (7D6AE called from inside 5FE55: the chance, the < 4,
+# the < 2), the case's own seed forced on a rerun, printing off for the
+# passes that only measure
+FORCE_SEED = [None]
+LAST_SEED = [0]
+PRINT = [True]
+ROLLS = []
+A = 0x41C64E6D
+A_INV = pow(A, -1, 1 << 32)
+
+
+def _roll(uc, a, size, _):
+    esp = uc.reg_read(emu.UC_X86_REG_ESP)
+    ret = int.from_bytes(uc.mem_read(esp, 4), 'little')
+    if 0x5FE55 <= ret < 0x5FE55 + 400:
+        ROLLS.append(int.from_bytes(uc.mem_read(emu.RAND_SEED, 4), 'little'))
+
+
+e.uc.hook_add(emu.UC_HOOK_CODE, _roll, begin=0x7D6AE, end=0x7D6AE)
+
+
+def roll_of(s):
+    """range(1, 100) drawn from seed s."""
+    return 1 + ((((s * A + 0x3039) & 0xFFFFFFFF) >> 16) & 0x7FFF) % 100
+
+
+def steps(seed0, s, limit=1 << 20):
+    k, x = 0, seed0
+    while x != s and k < limit:
+        x = (x * A + 0x3039) & 0xFFFFFFFF
+        k += 1
+    return k if x == s else None
+
+
+def back(s, k):
+    for _ in range(k):
+        s = ((s - 0x3039) * A_INV) & 0xFFFFFFFF
+    return s
+
+
 def case(n, r, aim=None):
     """One case from stream r (aim: the aimed block's variant, by n)."""
     pw.restore()
@@ -147,6 +188,8 @@ def case(n, r, aim=None):
         op = ('door', 'door', 'door', 'chest', 'chest', 'chest')[n % 6]
     elif aim == 4:
         op = ('door', 'door', 'door', 'door', 'chest')[n % 5]
+    elif aim == 6:
+        op = 'chest'
     elif aim == 5:
         op = ('person', 'switch', 'switch', 'person')[n % 4]
     # the player: record, object, memberships
@@ -403,8 +446,8 @@ def case(n, r, aim=None):
         ansline = '%x %x %x %x %x %x %x %x %x' % (answers['npc'], answers['name'], answers['building'],
                                                   answers['quest'], answers['closed'], answers['yes'], stale,
                                                   answers['seen'], answers['hears'])
-    if aim == 3:
-        # aim block 3, by the case number (n % 6):
+    if aim in (3, 6):
+        # aim block 3, by the case number (n % 6) (aim block 6: always 3):
         # 0..2 a ship's door (mode 1, the stale word a record, code 19Eh/9):
         #   9A7B8 with the camera at CH, its parents up to a block (2Bh,
         #   +15h bit 0) at CH+100h - directly (0), one parent between (1),
@@ -416,7 +459,7 @@ def case(n, r, aim=None):
         # 3 / 4 an empty chest outdoors on a world block whose +22h byte
         #   gives tables 9..0Eh (5FE55's extras; the chance at 186610 set);
         # 5 an empty chest in a dungeon, by the door's building record kind
-        k = n % 6
+        k = n % 6 if aim == 3 else 3
         o.w(0x120290, 4, 0)
         if k < 3:
             o.w(0x196276, 1, 1)
@@ -475,10 +518,12 @@ def case(n, r, aim=None):
                 wb = CH + 0x300
                 o.w(0x195bdc, 4, wb)
                 b = r.choice([0, 4, 5, 8, 0xC, 0xD, 0x10, 0x11, 1, 7, 9, 0xA])
+                if aim == 6:
+                    b = r.choice([b_ for b_ in range(0x100) if 9 <= e.u8(0x1865f2 + b_) - 1 <= 0xE])
                 o.w(wb + 0x22, 1, b)
                 t = e.u8(0x1865f2 + b) - 1
                 if 9 <= t <= 0xE:
-                    o.w(0x186610 + t, 1, r.choice([0, 1, 50, 100, 100]))
+                    o.w(0x186610 + t, 1, r.choice([0, 1, 50, 100, 100]) if aim != 6 else r.randrange(1, 100))
             else:
                 o.w(0x1789fa, 1, 1)
                 answers.update(building=r.choice([REC, REC, 0]))
@@ -577,6 +622,10 @@ def case(n, r, aim=None):
             o.w(lst + 0x80 + 0x17, 2, want ^ (n & 1))
             o.w(lst + 0x80 + 0x37, 4, 0)
     seed = r.getrandbits(32)
+    if FORCE_SEED[0] is not None:
+        seed = FORCE_SEED[0]
+    LAST_SEED[0] = seed
+    ROLLS.clear()
     if op == 'door' and r.random() < 0.3:
         # land the guards' roll (the call's first rand) exactly on 108 - Stealth
         first = (((seed * 0x41C64E6D + 0x3039) & 0xFFFFFFFF) >> 16) & 0x7FFF
@@ -604,8 +653,9 @@ def case(n, r, aim=None):
         res = 'fault'
     ds = ' '.join('%08x' % fnv(e.read(a, s)) for a, s in BUFS) + ' %s %x' % (
         pw.digests(), e.u32(emu.RAND_SEED))
-    print('%d %s %x %x | %s | %s | %s | %s | %s' % (n, op, seed, a1, ' '.join(o.ops), ansline, res,
-                                                   ' ; '.join(calls) or '-', ds))
+    if PRINT[0]:
+        print('%d %s %x %x | %s | %s | %s | %s | %s' % (n, op, seed, a1, ' '.join(o.ops), ansline, res,
+                                                       ' ; '.join(calls) or '-', ds))
 
 
 for n in range(count):
@@ -636,3 +686,48 @@ for n in range(count + 700, count + 700 + 120):
 re5 = random.Random((int(sys.argv[3]) if len(sys.argv) > 3 else 1) * 1000 + 5)
 for n in range(count + 820, count + 820 + 160):
     case(n, re5, aim=5)
+
+# aim block 6 (its own stream, after block 5): 5FE55's own rolls landed on
+# their edges - the chance roll exactly at the table's chance (<= vs <) or
+# the < 4 roll exactly at 4 - by two passes: a measuring run finds the
+# seed before the roll and how many draws lead to it; the case's seed is
+# set so those draws arrive at a state whose roll is the edge (the LCG
+# run backwards), checked by another measuring run (a few tries: an
+# earlier draw may change the count); then the printed run
+rf = random.Random((int(sys.argv[3]) if len(sys.argv) > 3 else 1) * 1000 + 6)
+aimed6 = [0, 0]
+for n in range(count + 980, count + 980 + 160):
+    st = rf.getstate()
+    PRINT[0], FORCE_SEED[0] = False, None
+    case(n, rf, aim=6)
+    which = n % 2  # 0: the chance roll, 1: the < 4 roll
+    chance = None
+    t = e.u8(0x1865f2 + e.u8(e.u32(0x195bdc) + 0x22)) - 1
+    if 0 <= t < 0x100:
+        chance = e.u8(0x186610 + t)
+    want = chance if which == 0 else 4
+    seed = None
+    for attempt in range(8):
+        if len(ROLLS) <= which:
+            break
+        seed0 = LAST_SEED[0]
+        k = steps(seed0, ROLLS[which])
+        if k is None:
+            break
+        while True:
+            target = rf.getrandbits(32)
+            if roll_of(target) == want:
+                break
+        cand = back(target, k)
+        rf.setstate(st)
+        FORCE_SEED[0] = cand
+        case(n, rf, aim=6)
+        if len(ROLLS) > which and roll_of(ROLLS[which]) == want:
+            seed = cand
+            break
+    aimed6[which] += seed is not None
+    rf.setstate(st)
+    PRINT[0], FORCE_SEED[0] = True, seed
+    case(n, rf, aim=6)
+    FORCE_SEED[0] = None
+sys.stderr.write('block 6: chance roll aimed %d of 80, < 4 roll aimed %d of 80\n' % tuple(aimed6))
