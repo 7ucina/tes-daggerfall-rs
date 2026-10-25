@@ -29,6 +29,7 @@ pub const EMPIRE_ID: u32 = 0x1FE;
 pub fn search(m: &mut Machine, first: u32, region: u32, kind: u32) -> Option<u32> {
     fn go(m: &mut Machine, first: u32, region: u16, kind: u16, depth: u32) -> Option<u32> {
         if depth > 10_000 {
+            m.bound_stop();
             return None;
         }
         let mut f = first;
@@ -37,6 +38,7 @@ pub fn search(m: &mut Machine, first: u32, region: u32, kind: u32) -> Option<u32
             // a sibling cycle: the original never leaves this loop
             steps += 1;
             if steps > crate::faction::WALK_STEPS {
+                m.bound_stop();
                 return None;
             }
             if m.r8(f) as u16 == kind && m.r8(f + 1) as u16 == region {

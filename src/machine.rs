@@ -105,7 +105,7 @@ impl Machine {
     /// past this point) - but it is no latched fault (`latched` is false,
     /// `bounded` true). Outside a guard it only marks nothing; the caller
     /// returns None either way.
-    pub fn bound_stop(&mut self) {
+    pub fn bound_stop(&self) {
         if self.guards.get() > 0 && !self.stopped.get() {
             self.fault.set(true);
             self.stopped.set(true);
@@ -126,7 +126,7 @@ impl Machine {
     /// draws for ever: qinit's place picker, harness/bound.py `count`):
     /// past `limit` visits in this run it stops the run (`bound_stop`)
     /// and returns true - the caller returns None.
-    pub fn count_bound(&mut self, limit: u32) -> bool {
+    pub fn count_bound(&self, limit: u32) -> bool {
         let v = self.visits.get() + 1;
         self.visits.set(v);
         if v > limit {

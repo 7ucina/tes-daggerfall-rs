@@ -16,20 +16,33 @@ struct Rec {
 }
 
 impl FactionHooks for Rec {
-    fn rumour(&mut self, _: &mut Machine, a: u32, b: u32, amount: u32, kind: u32, text: u32) -> Option<()> {
+    fn rumour(&mut self, m: &mut Machine, a: u32, b: u32, amount: u32, kind: u32, text: u32) -> Option<()> {
+        // nothing past the stop: the original never got there
+        if m.stopped() {
+            return Some(());
+        }
         self.log.push(format!("R {a:x} {b:x} {amount:x} {kind:x} {text:x}"));
         Some(())
     }
 }
 
 impl WorldHooks for Rec {
-    fn rumours_compact(&mut self, _: &mut Machine) {
+    fn rumours_compact(&mut self, m: &mut Machine) {
+        if m.stopped() {
+            return;
+        }
         self.log.push("P".into());
     }
-    fn rumours_open(&mut self, _: &mut Machine) {
+    fn rumours_open(&mut self, m: &mut Machine) {
+        if m.stopped() {
+            return;
+        }
         self.log.push("O".into());
     }
-    fn rumours_close(&mut self, _: &mut Machine) {
+    fn rumours_close(&mut self, m: &mut Machine) {
+        if m.stopped() {
+            return;
+        }
         self.log.push("C".into());
     }
 }
@@ -95,7 +108,16 @@ fn check(part: &str) -> u32 {
         if want[0] == "fault" || want[0] == "hang" {
             assert_eq!((res, m.exit_code), (None, None), "{ctx}");
         } else {
-            assert!(res.is_some(), "{ctx}");
+            // 'bound': stopped where the port bounds the walk round the
+            // cycle, compared at the stop like an ok line's end
+            let want = if want[0] == "bound" {
+                assert_eq!((res, m.exit_code), (None, None), "{ctx}");
+                assert!(m.bounded(), "{ctx}: not stopped at a walk bound");
+                &want[1..]
+            } else {
+                assert!(res.is_some(), "{ctx}");
+                &want[..]
+            };
             let calls = format!("{:x} {:08x}", h.log.len(), common::fnv(h.log.join("\n").as_bytes()));
             assert_eq!(calls, want[..2].join(" "), "{ctx}: {:?}", h.log);
             let tree = &m.mem[FACTREE_BASE as usize..(FACTREE_BASE + FACTREE_SIZE * FACTREE_MAX) as usize];
