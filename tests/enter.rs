@@ -191,6 +191,12 @@ fn matches_original() {
             real_blocks = false;
             continue;
         }
+        if p[0] == "synthetic" {
+            // aim block 4: back to the synthetic world
+            region = None;
+            real_blocks = false;
+            continue;
+        }
         if let Some(r) = p[0].strip_prefix("realregion ") {
             region = common::RegionWorld::with_tables(hex(r));
             real_blocks = true;

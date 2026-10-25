@@ -30,22 +30,15 @@ impl daggerfall::text::TextHooks for Rec {
     fn quest_symbol(&mut self, _: &mut Machine, name: u32, kind: u32, other: u32) -> Option<u32> {
         unreachable!("2CE9E {name:x} {kind:x} {other:x}")
     }
-    fn building_npc(&mut self, _: &mut Machine, building: u32) -> u32 {
-        self.call_q(building)
+    fn building_npc(&mut self, m: &mut Machine, building: u32) -> u32 {
+        // 342E3 runs for real (gen_keep no longer stubs it)
+        daggerfall::quest::building_keeper(m, building)
     }
     fn dir_stale(&mut self, m: &mut Machine) -> u16 {
         match &mut self.stale {
             Some(q) => q.pop_front().expect("more 3D412 calls than the line's stale words"),
             None => m.r16(0x3E_8C00),
         }
-    }
-}
-
-impl Rec {
-    /// 342E3 as the line answers it (logged as gen_keep's 'Q').
-    fn call_q(&mut self, building: u32) -> u32 {
-        self.calls.push(format!("Q {building:x} {:x}", self.rets[1]));
-        self.rets[1]
     }
 }
 
@@ -73,7 +66,6 @@ impl EnterHooks for Rec {
             0x6_9938 => ("S", None),
             0x7_0370 => ("REP", None),
             0x9_A6D0 => ("FL", Some(self.rets[0])),
-            0x3_42E3 => ("Q", Some(self.rets[1])),
             0x4_1347 => ("SEEN", Some(self.rets[2])),
             a => panic!("unexpected call {a:x}"),
         };

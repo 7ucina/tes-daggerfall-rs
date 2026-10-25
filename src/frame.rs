@@ -316,8 +316,16 @@ impl<H: FrameHooks> DamageHooks for ByCall<'_, H> {
     fn guards_near(&mut self, m: &mut Machine) -> u32 {
         self.call(m, 0x4_0AFD, &[])
     }
-    fn surrender(&mut self, m: &mut Machine, flag: u32) {
+    fn surrender(&mut self, m: &mut Machine, flag: u32) -> Option<()> {
         self.call(m, 0x4_0FC1, &[flag]);
+        Some(())
+    }
+    fn open_case(&mut self, m: &mut Machine, crime: u32) -> Option<()> {
+        self.call(m, 0x2_0C87, &[crime]);
+        Some(())
+    }
+    fn screen(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32 {
+        self.call(m, addr, args)
     }
     fn faction_event(&mut self, m: &mut Machine, faction: u32, delta: u32) {
         self.call(m, 0x1_B470, &[faction, delta]);

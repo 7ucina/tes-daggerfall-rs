@@ -158,7 +158,7 @@ impl<H: ActionHooks> crate::text::TextHooks for Text<'_, H> {
         Some(self.0.call(m, 0x2_CE9E, &[name, kind, other]))
     }
     fn building_npc(&mut self, m: &mut Machine, building: u32) -> u32 {
-        self.0.call(m, 0x3_42E3, &[building])
+        crate::quest::building_keeper(m, building)
     }
 }
 

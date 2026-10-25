@@ -26,7 +26,7 @@ from fill import fill, fnv  # noqa: E402
 SIZE = 0x280
 CMP = [(0x195a00, 0x100), (0x195be0, 0x20), (0x196260, 0x60), (0x1940d0, 8), (0x1970c0, 8),
        (0x195d70, 0x10), (0x195c70, 8), (0x195da0, 4), (0x196d60, 8), (0x12b508, 1), (0x196030, 8),
-       (0x196088, 0x10), (0x188a40, 0x90)]
+       (0x196088, 0x10), (0x188a40, 0x90), (0x18dc00, 0x2c), (0x14294c, 2)]
 REGIONS = (0x18F08C, 0x50 * 64)
 MSG = (0x1903a4, 0x100)
 AREA = 0x3E_A000  # [195BF8] points here: the area flags word
@@ -51,12 +51,18 @@ def rec(addr, tag, regs, key=None):
     e.record(addr, tag, calls, regs=regs, ret=ans(key) if key else None)
 
 
-rec(0x40afd, 'guards', (), 'guards')
-rec(0x40fc1, 'yield', ('eax',))
 rec(0x1b470, 'fevent', ('eax', 'edx'))
-rec(0x3f09f, 'msgid', ('eax', 'edx'))
+
+
+def msgid(m):
+    # the yes/no box (flag 5) answers into [196271] when the case says yes
+    calls.append('msgid %x %x' % (m.reg('eax'), m.reg('edx')))
+    if m.reg('edx') == 5 and answers.get('yes'):
+        m.w8(0x196271, 1)
+
+
+e.stub(0x3f09f, msgid)
 rec(0x2f490, 'hurt', ('eax', 'edx', 'ebx'))
-rec(0x2f3fa, 'phurt', ('eax',))
 rec(0x797e2, 'transform', ('eax', 'edx'))
 # the quest events 4BBD8 run; their quest messages:
 rec(0x3edf4, 'qmsg', ('eax', 'edx', 'ebx'))
@@ -79,13 +85,23 @@ def loot(m):
 
 
 e.stub(0x2257c, loot)
+# 40AFD, 40FC1 and 2F3FA run for real; the court 40FC1 opens and the
+# hurt flash's XnGine call (logged with the view row it set):
+e.record(0x20c87, 'case', calls, regs=('eax',))
+
+
+def flash(m):
+    calls.append('cd53c %x' % m.u16(0x14294c))
+
+
+e.stub(0xcd53c, flash)
 
 
 def small():
     return r.choice([0, 1, 2, 5, 10, 11, 12, 20, 50, 100, 0xFFFF, r.randrange(0x10000), r.randrange(200)])
 
 
-for n in range(count):
+def case(n, r, aim=False):
     for a, b in SNAP:
         e.write(a, b)
     if d.arena > SNAP_TOP:
@@ -159,6 +175,12 @@ for n in range(count):
             else:
                 e.w32(o + off, v)
     player = objs[0]
+    if aim:
+        # the player near death, no absorbing pool
+        for off, sz, v in ((0x47 + 0x7C, 2, r.choice([1, 1, 2, 3, 0x50])), (0x47 + 0x8B, 1, r.choice([0, 0x80]))):
+            ov = lines[0][1]
+            ov[:] = [x for x in ov if x[0] != off] + [(off, sz, v)]
+            (e.w8 if sz == 1 else e.w16)(player + off, v)
     creatures = [i for i, (_, k) in enumerate(plan) if k == 0x12]
     weapon = objs[r.choice(items)] if items and r.random() < 0.8 else 0
     glob = [(0x195aa0, 4, player), (0x195be0, 4, player + 0x47), (0x195ae8, 1, r.choice([0, 0, 0x40])),
@@ -172,6 +194,40 @@ for n in range(count):
             (0x12b508, 1, 0),  # in XnGine's object: outside the snapshot
             # the inventory containers a broken item goes back into
             (0x1959d8, 4, world), (0x1959dc, 4, world), (0x1959e0, 4, world), (0x1959e4, 4, world)]
+    # the people about (40AFD's list): creatures, a guard by its picture
+    # word (C780h..C7FFh) and awake (+270h = 1) or not
+    want = (1 if r.random() < 0.85 else 0) if aim else r.choice([0, 0, 0, 1])
+    if aim:
+        region = [v for a, _, v in glob if a == 0x196268][0]
+        fix = {0x195ae8: 0, 0x19628d: r.choice([0, 0, 1]), 0x196274: r.choice([0, 0, 0, 0x15]), 0x1962b2: 0}
+        glob[:] = [(a, sz, fix.get(a, v)) for a, sz, v in glob]
+        glob.append((0x18f08e + 0x50 * region, 2, r.choice([-0x15, -0x14, -1, 0, 1, 0x7fff, -0x8000]) & 0xFFFF))
+    people = [r.choice(creatures) for _ in range(r.choice([0, 0, 1, 2, 3]))]
+    if want and not people:
+        people = [r.choice(creatures)]
+    for k, i in enumerate(people):
+        if want and k == len(people) - 1:
+            pic, awake = r.choice([0xc780, 0xc7ff, 0xc780 + r.randrange(0x80)]), 1
+        elif r.random() < 0.5:
+            pic, awake = r.choice([0xc780, 0xc7ff, r.randrange(0xc780, 0xc800)]), r.choice([0, 2, 0xff])
+        else:
+            pic, awake = r.choice([0xc77f, 0xc800, r.randrange(0x10000)]), r.choice([0, 1])
+        ov = lines[i][1]
+        ov[:] = [x for x in ov if x[0] not in (0x1b, 0x270)] + [(0x1b, 2, pic), (0x270, 1, awake)]
+        e.w16(objs[i] + 0x1b, pic)
+        e.w8(objs[i] + 0x270, awake)
+    glob += [(0x195b14, 4, len(people))] + [(0x190504 + 4 * k, 4, objs[i]) for k, i in enumerate(people)]
+    others = [i for i in creatures if i not in people]
+    if aim and not want and others and r.random() < 0.5:
+        # a guard just past the counted list (40AFD must stop at the count)
+        i = r.choice(others)
+        ov = lines[i][1]
+        ov[:] = [x for x in ov if x[0] not in (0x1b, 0x270)] + [(0x1b, 2, 0xc780), (0x270, 1, 1)]
+        e.w16(objs[i] + 0x1b, 0xc780)
+        e.w8(objs[i] + 0x270, 1)
+        glob.append((0x190504 + 4 * len(people), 4, objs[i]))
+    # the view record the hurt flash takes its bottom row from (+2 height)
+    glob += [(0x195b68, 4, AREA + 0x10), (AREA + 0x12, 2, r.choice([0, 1, 2, 0x50, 0xc8, r.randrange(0x10000)]))]
     for a, sz, v in glob:
         if sz == 1:
             e.w8(a, v)
@@ -179,17 +235,21 @@ for n in range(count):
             e.w16(a, v)
         else:
             e.w32(a, v)
-    answers.update(guards=r.choice([0, 0, 0, 1]), infected=r.choice([0, 1]), soul=player)
+    answers.update(guards=want, infected=r.choice([0, 1]), soul=player, yes=r.choice([0, 1]) if aim else 0)
     spec = factree.random_spec(r, focus=e.u8(0x196268), want=0xf)
     factree.build(e, spec)
     seed = r.getrandbits(32)
     e.w32(dos.emu_mod.RAND_SEED, seed)
-    op = r.choice(['dmg', 'dmg', 'die', 'strike', 'strike', 'special'])
+    op = 'dmg' if aim else r.choice(['dmg', 'dmg', 'die', 'strike', 'strike', 'special'])
     ci = lambda: r.choice(creatures)  # noqa: E731
     dealt = r.choice([0, 1, 2, 5, 9, 20, 100, r.randrange(1, 300), -3 & 0xFFFFFFFF])
     if op == 'dmg':
         src = r.choice(items) + 1 if items and r.random() < 0.5 else 0
         args = [ci(), dealt, src]
+        if aim:
+            src = r.choice(items) + 1 if items and r.random() < 0.2 else 0
+            args = [0, r.choice([1, 2, 5, 0x50, 0x200]), src]
+            dealt = args[1]
         regs = dict(eax=objs[args[0]], edx=dealt, ebx=objs[src - 1] if src else 0)
         addr = 0x2e914
     elif op == 'die':
@@ -256,6 +316,19 @@ for n in range(count):
                                        fnv(e.read(*REGIONS)), fnv(e.read(*MSG)), e.u32(dos.emu_mod.RAND_SEED))
     nodes = ' ; '.join('%s %x %x %s' % ('-' if p is None else p, SIZE, plan[i][1],
                                         ','.join('%x.%x.%x' % x for x in ov)) for i, (p, ov) in enumerate(lines))
-    print('%d %x | %s | %s | %x %x | %s %s | %s %s | %s | %s' % (
-        n, seed, nodes, ','.join('%x.%x.%x' % g for g in glob), answers['guards'], answers['infected'],
+    print('%d %x | %s | %s | %x %s | %s %s | %s %s | %s | %s' % (
+        n, seed, nodes, ','.join('%x.%x.%x' % g for g in glob),
+        answers['guards'], '%x %x' % (answers['infected'], answers['yes']) if aim else '%x' % answers['infected'],
         op, ' '.join('%x' % a for a in args), res, ' ; '.join(calls) or '-', digs, spec))
+
+
+for n in range(count):
+    case(n, r)
+# Aim block 1 (own stream, after the random cases): the player hit with
+# guards about - surrender 40FC1 by the challenge answered yes (flag 1)
+# or by health running out (0), at the reputation edges its coin turns on
+AIM = 300
+seed0 = int(sys.argv[3]) if len(sys.argv) > 3 else 1
+ar = random.Random(seed0 * 1000 + 1)
+for k in range(AIM):
+    case(count + k, ar, aim=True)

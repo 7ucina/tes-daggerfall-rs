@@ -73,7 +73,7 @@ impl<H: TimeHooks> TextHooks for World<'_, H> {
         Some(self.0.call(m, 0x2_CE9E, &[name, kind, other]))
     }
     fn building_npc(&mut self, m: &mut Machine, building: u32) -> u32 {
-        self.0.call(m, 0x3_42E3, &[building])
+        crate::quest::building_keeper(m, building)
     }
     fn error(&mut self, m: &mut Machine, msg: u32) {
         self.0.call(m, 0x5_0069, &[msg]);

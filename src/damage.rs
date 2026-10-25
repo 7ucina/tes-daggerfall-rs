@@ -267,19 +267,38 @@ fn event(m: &mut Machine, h: &mut impl DamageHooks, kind: u32, obj: u32) -> Opti
 }
 
 pub trait DamageHooks {
-    /// 40AFD: guards are about (nonzero).
-    fn guards_near(&mut self, m: &mut Machine) -> u32;
+    /// 40AFD: guards are about (nonzero). The port by default.
+    fn guards_near(&mut self, m: &mut Machine) -> u32 {
+        guards_near(m)
+    }
     /// 40FC1: the player yields to the guards (`flag` 1) or goes down
-    /// before them (0).
-    fn surrender(&mut self, m: &mut Machine, flag: u32);
+    /// before them (0). The port by default: death 2ECBE for real, the
+    /// court through `open_case`.
+    fn surrender(&mut self, m: &mut Machine, flag: u32) -> Option<()>
+    where
+        Self: Sized,
+    {
+        surrender(m, &mut Yield(self), flag)
+    }
+    /// 20C87: surrender's court opens a case for crime `crime`.
+    fn open_case(&mut self, m: &mut Machine, crime: u32) -> Option<()>;
+    /// Presentation reached by address (XnGine's CD53C for the hurt
+    /// flash), as ScreenHooks.
+    fn screen(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32;
     /// The faction event 21597 raises (1B470).
     fn faction_event(&mut self, m: &mut Machine, faction: u32, delta: u32);
     /// 3F09F: a message by number.
     fn message_id(&mut self, m: &mut Machine, id: u32, flag: u32);
     /// 2F490(obj, 0, 2): a creature's hurt effect.
     fn hurt_effect(&mut self, m: &mut Machine, obj: u32);
-    /// 2F3FA: the player's hurt flash.
-    fn player_hurt(&mut self, m: &mut Machine, amount: i32);
+    /// 2F3FA: the player's hurt flash. The port by default, XnGine's
+    /// CD53C through `screen`.
+    fn player_hurt(&mut self, m: &mut Machine, amount: i32)
+    where
+        Self: Sized,
+    {
+        hurt_flash(m, &mut Screen(self), amount)
+    }
     /// 797E2(item, obj): a 1Ah/6 weapon changes what it strikes.
     fn transform(&mut self, m: &mut Machine, item: u32, obj: u32);
     /// The quest events' (quests::trigger's) unported callees other than
@@ -302,6 +321,27 @@ pub trait DamageHooks {
     fn strike_cast(&mut self, m: &mut Machine, spell: u32, target: u32);
     /// 5AAE4(attacker, target, spell): a creature's weapon casts.
     fn strike_effect(&mut self, m: &mut Machine, attacker: u32, target: u32, spell: u32);
+}
+
+/// surrender's death and court through DamageHooks.
+struct Yield<'a, H: DamageHooks>(&'a mut H);
+
+impl<H: DamageHooks> YieldHooks for Yield<'_, H> {
+    fn die(&mut self, m: &mut Machine, obj: u32) -> Option<()> {
+        die(m, self.0, obj)
+    }
+    fn open_case(&mut self, m: &mut Machine, crime: u32) -> Option<()> {
+        self.0.open_case(m, crime)
+    }
+}
+
+/// The hurt flash's XnGine call through DamageHooks.
+struct Screen<'a, H: DamageHooks>(&'a mut H);
+
+impl<H: DamageHooks> ScreenHooks for Screen<'_, H> {
+    fn screen(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32 {
+        self.0.screen(m, addr, args)
+    }
 }
 
 /// Lets the ported inventory and guild rules call back into DamageHooks
@@ -407,7 +447,7 @@ pub fn apply_damage(m: &mut Machine, h: &mut impl DamageHooks, obj: u32, amount:
         challenge(m, h, 0xF);
         m.w8(0x19_628D, 1);
         if m.r8(0x19_6271) == 1 {
-            h.surrender(m, 1);
+            h.surrender(m, 1)?;
             return Some(0);
         }
     }
@@ -465,7 +505,7 @@ pub fn apply_damage(m: &mut Machine, h: &mut impl DamageHooks, obj: u32, amount:
     m.w16(block + 0x7C, health);
     if (health as i16) < 1 {
         if h.guards_near(m) != 0 && obj == player {
-            h.surrender(m, 0);
+            h.surrender(m, 0)?;
         } else {
             die(m, h, obj)?;
         }
@@ -780,11 +820,11 @@ impl<H: DamageHooks + BreakSide> crate::inventory::BreakHooks for BreakVia<'_, H
 }
 
 impl<H: DamageHooks + BreakSide> DamageHooks for RealBreak<'_, H> {
-    fn guards_near(&mut self, m: &mut Machine) -> u32 {
-        self.0.guards_near(m)
+    fn open_case(&mut self, m: &mut Machine, crime: u32) -> Option<()> {
+        self.0.open_case(m, crime)
     }
-    fn surrender(&mut self, m: &mut Machine, flag: u32) {
-        self.0.surrender(m, flag)
+    fn screen(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32 {
+        self.0.screen(m, addr, args)
     }
     fn faction_event(&mut self, m: &mut Machine, faction: u32, delta: u32) {
         self.0.faction_event(m, faction, delta)
@@ -794,9 +834,6 @@ impl<H: DamageHooks + BreakSide> DamageHooks for RealBreak<'_, H> {
     }
     fn hurt_effect(&mut self, m: &mut Machine, obj: u32) {
         self.0.hurt_effect(m, obj)
-    }
-    fn player_hurt(&mut self, m: &mut Machine, amount: i32) {
-        self.0.player_hurt(m, amount)
     }
     fn transform(&mut self, m: &mut Machine, item: u32, obj: u32) {
         self.0.transform(m, item, obj)

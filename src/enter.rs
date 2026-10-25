@@ -551,7 +551,7 @@ pub fn may_enter(m: &mut Machine, h: &mut impl EnterHooks, rec: u32) -> Option<u
     if m.r8(rec + 0xF) & 0x10 != 0 {
         return Some(1);
     }
-    if h.call(m, 0x3_42E3, &[rec]) != 0 && m.r8(0x19_62A3) != 0 {
+    if crate::quest::building_keeper(m, rec) != 0 && m.r8(0x19_62A3) != 0 {
         return Some(1);
     }
     let p = m.r32(PLAYER);

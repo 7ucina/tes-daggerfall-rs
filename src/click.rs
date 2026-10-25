@@ -556,7 +556,13 @@ impl<H: ClickHooks> DamageHooks for Attack<'_, H> {
     fn guards_near(&mut self, _: &mut Machine) -> u32 {
         unreachable!("no damage")
     }
-    fn surrender(&mut self, _: &mut Machine, _: u32) {
+    fn surrender(&mut self, _: &mut Machine, _: u32) -> Option<()> {
+        unreachable!("no damage")
+    }
+    fn open_case(&mut self, _: &mut Machine, _: u32) -> Option<()> {
+        unreachable!("no damage")
+    }
+    fn screen(&mut self, _: &mut Machine, _: u32, _: &[u32]) -> u32 {
         unreachable!("no damage")
     }
     fn faction_event(&mut self, _: &mut Machine, _: u32, _: u32) {
