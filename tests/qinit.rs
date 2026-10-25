@@ -37,12 +37,31 @@ struct Rec {
     /// aim blocks 3 and 4: gen_qinit's scripted 1E3D3 / 86397, B for an
     /// index of K - 1 modulo K (0: the real routines)
     script: u32,
+    /// qcomload.txt: the terrain 20057 is QcomHooks' real default (the
+    /// session has CLIMATE); qinit.txt answers gen_qinit's formula
+    real_terrain: bool,
 }
 
 impl QcomHooks for Rec {
     fn call(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32 {
+        if addr == 0x7_8566 {
+            // qcom's Loader asks 78566's stale class word as a call
+            return self.foe_stale(m);
+        }
         let a: Vec<String> = args.iter().map(|v| format!("{v:x}")).collect();
         let (tag, ret) = match addr {
+            // qcom's Loader passes the set-up's creature/item hooks on by
+            // address (the same lines gen_qinit's stubs log)
+            0x13_5D00 => ("T", Some(TEX)),
+            0x13_5E39 => ("W", None),
+            0xC_DC99 => ("X", None),
+            0x6_2700 => ("A", None),
+            0x6_14FB => ("E", None),
+            0x4_D195 => ("O", None),
+            0x6_0430 => ("M", None),
+            0x6_077F => ("R", None),
+            0x5_F75B => ("B", None),
+            0x7_7960 => ("P", Some(1)),
             0x2_001F => ("H2", None),
             0x5_1DCF => ("Y", Some(self.answer)),
             0xA_0040 => ("Z", None),
@@ -79,7 +98,10 @@ impl QcomHooks for Rec {
         self.calls.push(parts.join(" "));
         ret.unwrap_or(0)
     }
-    fn terrain(&mut self, _: &mut Machine, x: u32, z: u32) -> u32 {
+    fn terrain(&mut self, m: &mut Machine, x: u32, z: u32) -> u32 {
+        if self.real_terrain {
+            return daggerfall::map::terrain_at(m, x, z);
+        }
         // gen_qinit.py writes this answer as code over 20057
         ((x >> 12) ^ (z >> 11)) % 9
     }
@@ -185,12 +207,33 @@ fn digest(m: &Machine, a: u32, n: u32) -> String {
 
 #[test]
 fn matches_original() {
+    run("qinit.txt", 820);
+}
+
+/// qcom's quest loader: the interpreter 29958 on a quest of one type-8
+/// action loading a real S quest, the set-up's area loads 87F76 / 1E3D3 /
+/// 86397 real through qcom's Loader (gen_qcomload.py).
+#[test]
+fn qcom_loader() {
+    run("qcomload.txt", 60);
+}
+
+fn run(file_name: &str, expect: usize) {
     if common::image().is_none() {
         return;
     }
     // gen_qinit's session: regionworld's (region 17's real locations),
     // then MONSTER.BSA and the class files
-    let mut m = common::RegionWorld::new(REGION).unwrap().pw.m;
+    let real_terrain = file_name == "qcomload.txt";
+    let mut m = if real_terrain {
+        // gen_qcomload's session also has the region tables (CLIMATE)
+        common::RegionWorld::with_tables(REGION)
+    } else {
+        common::RegionWorld::new(REGION)
+    }
+    .unwrap()
+    .pw
+    .m;
     let files: Vec<String> =
         std::iter::once("MONSTER.BSA".to_string()).chain((0..19).map(|i| format!("CLASS{i:02}.CFG"))).collect();
     for f in &files {
@@ -206,7 +249,7 @@ fn matches_original() {
     let arena = m.mem[0x100_0000..top as usize].to_vec();
     let dos = m.dos.clone();
     let (mut cases, mut hangs, mut bounds) = (0, 0, 0);
-    for line in common::vectors("qinit.txt").lines() {
+    for line in common::vectors(file_name).lines() {
         let p: Vec<&str> = line.split(" | ").collect();
         m.mem[0x1_0000..0x40_0000].copy_from_slice(&base);
         let grown = m.dpmi_top as usize;
@@ -259,9 +302,14 @@ fn matches_original() {
             m.w8(o + 0x47, rank as u8);
         }
         // a real quest by name (through the loader), or a synthetic block
-        let file = p[2].split_once(':');
+        let mut file = p[2].split_once(':');
         if file.is_none() {
             put(&mut m, QB, &unhex(p[2]));
+        }
+        let qcom = file.and_then(|(via, b)| (via == "qcom").then_some(b));
+        if let Some(b) = qcom {
+            put(&mut m, QB, &unhex(b));
+            file = None;
         }
         let r: Vec<&str> = p[4].splitn(2, ' ').collect();
         if r[0] == "hang" {
@@ -273,7 +321,7 @@ fn matches_original() {
         let mut h = Rec { calls: Vec::new(), stales, answer: 0, script: match p[3] {
             "script" => 2,
             t => t.strip_prefix("script:").map_or(0, |k| k.parse().unwrap()),
-        } };
+        }, real_terrain };
         if let Some(reg) = p[3].strip_prefix("region:") {
             // aim block 2: the region changed by the real 1DD39 after the set-up
             m.w8(0x19_6268, hex(reg) as u8);
@@ -283,6 +331,10 @@ fn matches_original() {
         let answer = ((hex(head[1]) >> 5) & 3 != 0) as u32;
         h.answer = answer;
         let (res, qa, qsize) = match file {
+            None if qcom.is_some() => {
+                // the interpreter returns nothing: 'ok' (0 here) or a stop
+                (daggerfall::qcom::run(&mut m, &mut h, QB).map(|()| 0), QB, QBSIZE)
+            }
             None => (qinit::init(&mut m, &mut h, QB), QB, QBSIZE),
             Some((via, name)) => {
                 put(&mut m, NAME, &[name.as_bytes(), &[0]].concat());
@@ -329,6 +381,9 @@ fn matches_original() {
         } else if r[0] == "exit" {
             // the fatal error box ended the game: the state is where it stopped
             assert_eq!((res, m.exit_code.take()), (None, Some(10)), "case {n}");
+        } else if qcom.is_some() {
+            assert_eq!(r[0], "ok", "case {n}");
+            assert!(res.is_some(), "case {n}: None; calls {:?}", h.calls);
         } else {
             let res = res.unwrap_or_else(|| panic!("case {n}: None; calls {:?}", h.calls));
             assert_eq!(format!("{res:x}"), r[0], "case {n}");
@@ -362,7 +417,7 @@ fn matches_original() {
         }
         cases += 1;
     }
-    assert_eq!(cases + hangs, 820);
+    assert_eq!(cases + hangs, expect);
     // places fitting no real location of region 17 (57 on the old scripted
     // two-location maps; now 'bound' lines, compared)
     eprintln!("qinit: {bounds} bound, {hangs} hang");

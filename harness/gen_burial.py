@@ -69,8 +69,8 @@ def session(region):
     r_stub(re, 0x25bdd, ('eax',), r_light)
     re.stub(0x50069, r_box)
     re.stub(0x1dc12, lambda m: emu.PASS)
-    if LOAD:
-        r_stub(re, 0x20057, ('eax', 'edx'))
+    # (the load/tree parts' 20057, the position settled, runs for real:
+    # the terrain lookup on the session's CLIMATE)
     print('region %x | -' % region)
     return rw
 
@@ -100,12 +100,91 @@ def run_slice(e, start=START, end=END, ebp=AREA + 0x58, esp=AREA - 0x200):
 # directory string at ebp-440h): the region byte noted and set to FFh,
 # SAVETREE.DAT's version, position, location word and outdoors byte read
 # (a header written into the DOS model each case), the position settled
-# (20057, stubbed and logged), then 876AD(the noted region, outdoors,
+# (20057, the terrain lookup, for real), then 876AD(the noted region, outdoors,
 # location, 0) for real - always a change of region from FFh, so 86314
 # runs and 1DF7F (stubbed) is asked - or, for location FFFFh, the camera
 # (C2FF5, stubbed) and two tables cleared. Line: 'L n seed | steps | hdr |
 # result | calls | digests seed', hdr = 'region out loc x y z version'.
 LOAD = globals().get('PART') == 'load'
+# PART 'tree' (gen_loadtreearea.py): the whole of 7A983's tree section
+# (7AB25..7ACC1) on the session's own world, saved first by 7A638's tree
+# part (7A71E..7A87B, as gen_loadtree.py): the header part above, 876AD for
+# real, then the area object deleted, the area records, both trees and the
+# links read back over the same world. The save's own steps: its path
+# (S at 1903A4), no running quest (the quests' parent cleared), the area
+# records (a count and an array under [195BDC]'s block), no links, the
+# work buffer [147954] cleared. Line: 'T n seed | steps | region | result
+# | calls (the load's) | digests seed'.
+TREE = globals().get('PART') == 'tree'
+QPARENT, RARRAY, RWORK = 0x5F0000, 0x5F1000, 0x5F8000
+
+
+def tree_case(rr, rw, k, aim=None):
+    re = rw.e
+    seed = rr.getrandbits(32)
+    rw.restore()
+    entercase.r_clear(re)
+    log.clear()
+    light[0] = 0
+    real = re.u32(0x196a28)
+    locs = re.u32(0x196a9c)
+    li = rr.randrange(real) if real else 0
+    loc_rec = locs + 0x11 * li if real else 0
+    steps = entercase.r_setup(rr, re, 'relocate', loc_rec)
+
+    def st(*xs):
+        steps.append([xs[0]] + ['%x' % (x & 0xFFFFFFFF) for x in xs[1:]])
+    steps.append(['S', '1903a4', b'save2\\\0'.hex()])
+    # the world's location word as a saved location (mostly the case's)
+    st('h', re.u32(0x195ac4) + 0x1b, 0 if aim == 'zero' else
+       rr.choice([li] * 5 + [0xffff, 0xffff, rr.randrange(real or 1)]))
+    st('w', 0x195a00, QPARENT)
+    st('v', QPARENT, 0x100, 0)
+    cnt = rr.choice([0, 1, 2, 3, 5])
+    st('h', entercase.R_BLOCK + 0x29, cnt)
+    st('w', entercase.R_BLOCK + 0x2b, RARRAY)
+    st('f', RARRAY, rr.getrandbits(32), 0x1a * 8)
+    st('w', 0x1a3a78, 0)
+    st('w', 0x1a3a7c, 0)
+    st('w', 0x147954, RWORK)
+    st('v', RWORK, 0x8000, 0)
+    region = rr.choice([rw.region] * 4 + [rr.randrange(62), 0xff])
+    entercase.build(rw, steps)
+    rets.clear()
+    rets[0xc2d81] = rr.choice([re.u32(loc_rec) & 0xFFFFF if loc_rec else 0x12345, 0x12345])
+    rets[0x41347] = rr.choice([0, 1])
+    rets[0x342e3] = rr.choice([0, 1])
+    rets[0x14b45b] = rr.getrandbits(16)
+    rets[0x9a6d0] = rr.choice([0] + [1] * 6)
+    rets[0x4083a] = rr.choice([0, 1, 1])
+    rets[0xc7fd9] = rr.randrange(60000)
+    rets[0x25bdd] = rr.randrange(256)
+    # the save (its calls aren't compared: the port's save_trees is tested
+    # by gen_savetree/gen_loadtree)
+    re.w32(0x3e0000 - 0x18, 0)
+    try:
+        run_slice(re, 0x7A71E, 0x7A87B, 0x3e0000, 0x3dff00)
+    except (emu.Hang, emu.Fault, emu.GameExit):
+        pass
+    log.clear()
+    # the region the load notes (and sets to FFh), the area records cleared
+    re.w8(0x196268, region)
+    re.write(RARRAY, bytes(0x1a * 4))
+    re.write(DIR, b'save2\\\0')
+    re.w32(emu.RAND_SEED, seed)
+    try:
+        run_slice(re, 0x7AB25, 0x7ACC1, FRAME, FRAME - 0x500)
+        res = 'ok'
+    except emu.Hang:
+        res = 'hang'
+    except emu.Fault:
+        res = 'fault'
+    except emu.GameExit:
+        res = 'exit'
+    ds = '%s %08x' % (entercase.r_digests(rw), fnv(re.read(AREA, 0x34)))
+    print('T %d %x | %s | %x | %s | %s | %s %x' % (
+        k, seed, ' '.join(':'.join(s) for s in steps), region, res,
+        ' ; '.join(log) or '-', ds, re.u32(emu.RAND_SEED)))
 FRAME = 0x3D0000
 DIR = FRAME - 0x440
 SAVETREE = 'save2\\SAVETREE.DAT'
@@ -287,6 +366,30 @@ if COURT:
         rw = session(region)
         for _ in range(count // len(REGIONS)):
             court_case(rr, rw, k)
+            k += 1
+    rw.e.close()
+    sys.exit(0)
+
+if TREE:
+    rr = random.Random(seed0)
+    rw = None
+    k = 0
+    for region in REGIONS:
+        if rw is not None:
+            rw.e.close()
+        rw = session(region)
+        for _ in range(count // len(REGIONS)):
+            tree_case(rr, rw, k)
+            k += 1
+    # aim 1 (its own stream, after the cases above): location word 0 - a
+    # real location, loaded through 876AD like any other (not the camera's
+    # FFFFh path)
+    ra = random.Random(seed0 * 1000 + 1)
+    for region in REGIONS:
+        rw.e.close()
+        rw = session(region)
+        for _ in range(10):
+            tree_case(ra, rw, k, aim='zero')
             k += 1
     rw.e.close()
     sys.exit(0)

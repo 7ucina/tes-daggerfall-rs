@@ -76,9 +76,10 @@ pub trait QcomHooks {
     /// (EAX, EDX, EBX, ECX in order); its EAX.
     fn call(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32;
     /// 20057: the terrain at world (x, z) (travel time's per-step
-    /// question; a test may answer it without logging).
+    /// question): map.rs's lookup by default (it needs the region tables:
+    /// CLIMATE); a test may answer it without logging.
     fn terrain(&mut self, m: &mut Machine, x: u32, z: u32) -> u32 {
-        self.call(m, 0x2_0057, &[x, z])
+        crate::map::terrain_at(m, x, z)
     }
     /// 1DD39: load region `region`'s location table (map.rs), through
     /// `Enter`. Tests whose generator stubs it pass it to `call`.
@@ -210,14 +211,18 @@ impl<H: QcomHooks> CurseHooks for Ports<'_, H> {
 /// `call` by address with the registers the original passes (texture
 /// 135D00 and its wait 135E39, pictures CDC99, animation 62700, treasure
 /// 614FB/45A1D, outfitting 4D195, magic items 60430/6077F, books 5F75B,
-/// placing 77960, the area loaders 87F76/1E3D3/86397, the error box
-/// 50069); the stack word 78566 reads as its class index is asked for as
-/// a call of 78566 with no arguments.
+/// placing 77960, the error box 50069); the area loaders 87F76/1E3D3/
+/// 86397 run for real (area.rs); the stack word 78566 reads as its class
+/// index is asked for as a call of 78566 with no arguments.
 struct Loader<'a, H: QcomHooks>(&'a mut H);
 
 impl<H: QcomHooks> QcomHooks for Loader<'_, H> {
     fn call(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32 {
         self.0.call(m, addr, args)
+    }
+    // a set-up's clocks ask the terrain (travel time): the caller's answer
+    fn terrain(&mut self, m: &mut Machine, x: u32, z: u32) -> u32 {
+        self.0.terrain(m, x, z)
     }
 }
 
@@ -266,20 +271,9 @@ impl<H: QcomHooks> crate::creature::CreatureHooks for Loader<'_, H> {
     }
 }
 
+// the area hooks (86397, 1E3D3, 87F76) run the real routines (their
+// defaults, area.rs), the error box through ArchiveHooks above
 impl<H: QcomHooks> crate::qinit::QinitHooks for Loader<'_, H> {
-    fn area_free(&mut self, m: &mut Machine, _area: u32) -> Option<()> {
-        // 86397 takes no argument (the area is its global 1970C8)
-        self.0.call(m, 0x8_6397, &[]);
-        Some(())
-    }
-    fn area_index(&mut self, m: &mut Machine, area: u32, index: u32) -> Option<()> {
-        self.0.call(m, 0x1_E3D3, &[area, index]);
-        Some(())
-    }
-    fn area_load(&mut self, m: &mut Machine, area: u32, mode: u32, kind: u32, retry: u32) -> Option<()> {
-        self.0.call(m, 0x8_7F76, &[area, mode, kind, retry]);
-        Some(())
-    }
     fn foe_stale(&mut self, m: &mut Machine) -> u32 {
         self.0.call(m, 0x7_8566, &[])
     }

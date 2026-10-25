@@ -89,6 +89,17 @@ pub trait AttackHooks: BlowHooks {
     {
         crate::keep::mark_place(m, &mut AttackText(self), door, rec)
     }
+    /// 87281: in at the broken-into house's front door (`rec`, 0 none) -
+    /// by default the real routine (keep::front_door), its unported
+    /// callees through `call` (7CBA1, 3F09F and 69938 through the damage
+    /// hooks' `message`, `message_id` and `sound`, as the damage routines
+    /// reach them). None where the original faults.
+    fn front_door(&mut self, m: &mut Machine, rec: u32) -> Option<()>
+    where
+        Self: Sized,
+    {
+        crate::keep::front_door(m, &mut AttackEnter(self), rec)
+    }
     /// 3D412's stale directory-size word (TextHooks::dir_stale) for the
     /// map note's TEXT.RSC-named names: by default the port's stand-in.
     fn dir_stale(&mut self, m: &mut Machine) -> u16 {
@@ -571,6 +582,41 @@ fn strike_person(m: &mut Machine, h: &mut impl AttackHooks, p: u32) {
 /// 287BD, 87281), else when 1..100 is over Streetwise and 40BCD finds the
 /// town's people up (bit 0 clear) the guards come (crime 0); either way
 /// sound 9. Any other door is worked (7425E).
+/// The front door's (87281's) hooks over AttackHooks: the messages and
+/// the sound through the damage hooks, the rest by address.
+struct AttackEnter<'a, H>(&'a mut H);
+
+impl<H: AttackHooks> crate::archive::ArchiveHooks for AttackEnter<'_, H> {
+    fn error(&mut self, m: &mut Machine, msg: u32) {
+        self.0.call(m, 0x5_0069, &[msg]);
+    }
+}
+
+impl<H: AttackHooks> crate::map::RegionHooks for AttackEnter<'_, H> {
+    fn leave_area(&mut self, _: &mut Machine) {
+        unreachable!("the front door leaves no area")
+    }
+    fn load_region(&mut self, _: &mut Machine, _: u32) {
+        unreachable!("the front door loads no region")
+    }
+}
+
+impl<H: AttackHooks> crate::enter::EnterHooks for AttackEnter<'_, H> {
+    fn call(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32 {
+        match addr {
+            0x7_CBA1 => self.0.message(m, args[0]),
+            0x3_F09F => self.0.message_id(m, args[0], args[1]),
+            0x6_9938 => self.0.sound(m, args[0], args[1], args[2]),
+            // 70370 (the lock picked: the thieves' invitation) is ported
+            0x7_0370 => count_toward(m, &mut Invite(self.0), args[0], args[1]),
+            // 138E4 (the lock judged) is ported
+            0x1_38E4 => judge_lock(m, self.0, args[0]),
+            _ => return self.0.call(m, addr, args),
+        }
+        0
+    }
+}
+
 /// The map note's text hooks over AttackHooks.
 struct AttackText<'a, H>(&'a mut H);
 
@@ -743,7 +789,7 @@ fn swing_(m: &mut Machine, h: &mut impl AttackHooks, attacker: u32) -> Option<()
             m.w8(rec + 0xF, m.r8(rec + 0xF) | 0x10);
         }
         h.mark_place(m, d, rec)?;
-        h.call(m, 0x8_7281, &[rec]);
+        h.front_door(m, rec)?;
     } else {
         let streetwise = m.r16(m.r32(PLAYER) + 0xFD) as i16 as i32;
         if range(m, 1, 100)? > streetwise && creatures_about(m) & 1 == 0 {

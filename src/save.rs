@@ -383,8 +383,12 @@ pub fn relink(m: &mut Machine, mut f: u32) {
 
 /// The tree loader's callees outside loadsave.c.
 pub trait TreeLoadHooks: crate::factiontxt::FactionLoadHooks {
-    /// 20057: settle the position read from the file (x, z).
-    fn place_player(&mut self, m: &mut Machine, x: u32, z: u32);
+    /// 20057: settle the position read from the file (x, z) - the terrain
+    /// lookup (map.rs 2010F), which notes the climate there; real by
+    /// default (it needs the region tables: CLIMATE).
+    fn place_player(&mut self, m: &mut Machine, x: u32, z: u32) {
+        crate::map::terrain_at(m, x, z);
+    }
     /// 876AD(region, outdoors byte, location word, 0): load the area the
     /// save was made in - enter.rs's relocate by default, through
     /// `TreeEnter`. None where it faults or ends the game.
