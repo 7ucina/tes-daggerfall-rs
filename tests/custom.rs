@@ -20,6 +20,9 @@ struct Rec {
     calls: Vec<String>,
     polls: VecDeque<i32>,
     buttons: VecDeque<u8>,
+    /// 425F2 runs for real (custominput.txt); otherwise it is the
+    /// generator's stub, logged 'F'
+    real: bool,
 }
 
 impl Rec {
@@ -40,8 +43,22 @@ impl CustomHooks for Rec {
         self.log(format!("P {v:x}"));
         v
     }
-    fn frame(&mut self, _: &mut Machine) {
+    fn frame(&mut self, m: &mut Machine) -> Option<()> {
+        if self.real {
+            return frame_input(m, self);
+        }
         self.log("F".into());
+        Some(())
+    }
+    fn input(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32 {
+        // the input's callees: logged as the address and its arguments,
+        // answered 0 (harness/gen_custom.py's input stubs)
+        let mut s = format!("{addr:x}");
+        for a in args {
+            s += &format!(" {a:x}");
+        }
+        common::log(m, &mut self.calls, s);
+        0
     }
     fn mouse(&mut self, m: &mut Machine) {
         let v = self.buttons.pop_front().unwrap_or(0);
@@ -213,8 +230,7 @@ fn dispatch(m: &mut Machine, h: &mut Rec, addr: u32, eax: u32, edx: u32, ebx: u3
             void
         }
         a if (0x53B51..=0x53D77).contains(&a) && (a - 0x53B51) % 0x32 == 0 => {
-            pick_skill(m, h, (a - 0x53B51) / 0x32);
-            void
+            pick_skill(m, h, (a - 0x53B51) / 0x32).map(|_| None)
         }
         _ => panic!("no port for {addr:x}"),
     }
@@ -232,7 +248,10 @@ struct Case<'a> {
 }
 
 fn setup(m: &mut Machine, dgroup: &[u8], c: &Case) {
-    put(m, DG.0, dgroup);
+    // (custominput.txt: the pool world's restore put DGROUP back)
+    if !dgroup.is_empty() {
+        put(m, DG.0, dgroup);
+    }
     let s = c.seed as u64 * 16;
     put(m, CLASS_REC, &fill(s + 1, 0x4A));
     put(m, PLAYER_REC, &fill(s + 2, 0x400));
@@ -314,5 +333,101 @@ fn custom_class_matches_original() {
         cases += 1;
     }
     assert!(cases > 3000, "{cases} cases");
+    eprintln!("{cases} cases, {faults} faults");
+}
+
+fn parse_case<'a>(f: &[&'a str]) -> Case<'a> {
+    Case {
+        kind: f[0],
+        seed: hex(f[2]),
+        specials: (0..0x1C).map(|i| u8::from_str_radix(&f[3][2 * i..2 * i + 2], 16).unwrap()).collect(),
+        counts: [hex(f[4]) as u8, hex(f[5]) as u8],
+        args: if f[6] == "-" {
+            vec![]
+        } else {
+            f[6].split(',')
+                .map(|a| {
+                    let v: Vec<&str> = a.split(':').collect();
+                    (hex(v[0]), v[1].parse().unwrap(), hex(v[2]))
+                })
+                .collect()
+        },
+    }
+}
+
+/// The custom screens' menus with the real per-frame input 425F2 on a
+/// pool world (harness/gen_custominput.py): the player, a spellbook with
+/// one spell, maybe a held spell, then the case's class state and the
+/// input's state.
+#[test]
+fn custom_input_matches_original() {
+    let Some(mut pw) = common::PoolWorld::new() else { return };
+    let (mut cases, mut faults) = (0, 0);
+    for line in common::vectors("custominput.txt").lines() {
+        let p: Vec<&str> = line.split(" | ").collect();
+        let f: Vec<&str> = p[0].split(' ').collect();
+        let c = parse_case(&f);
+        let addr = hex(f[7]);
+        let objs: Vec<u32> = p[6].split(' ').map(hex).collect();
+        pw.restore();
+        let player = pw.player();
+        let book = pw.child(player, 0x70);
+        let bspell = pw.child(book, 0x59);
+        assert_eq!([player, book, bspell], objs[..3], "objects");
+        if objs[3] != 0 {
+            let held = pw.child(player, 0x59);
+            assert_eq!(held, objs[3], "held spell");
+            pw.m.w8(held, 9);
+        }
+        let m = &mut pw.m;
+        setup(m, &[], &c);
+        for w in p[5].split(' ') {
+            let v: Vec<&str> = w.split(':').collect();
+            let (a, size, val) = (hex(v[0]), v[1].parse::<u32>().unwrap(), hex(v[2]));
+            match size {
+                1 => m.w8(a, val as u8),
+                2 => m.w16(a, val as u16),
+                _ => m.w32(a, val),
+            }
+        }
+        let (sp, bt) = p[1].split_once(" ; ").unwrap();
+        let mut h = Rec { polls: ints(sp), buttons: ints(bt), real: true, ..Default::default() };
+        let r = common::run(m, |m| dispatch(m, &mut h, addr, 0, 0, 0));
+        let what = format!("{} case {} ({line})", c.kind, f[1]);
+        let digs = format!(
+            "{} {:08x} {:x} {:08x} {:08x}",
+            digests(m),
+            fnv(&m.mem[0x100_0000..m.dpmi_top as usize]),
+            m.dpmi_top,
+            fnv(&m.mem[0x14_2308..0x14_2308 + 0x300]),
+            fnv(&m.mem[0x12_AC00..0x12_AC00 + 0x1000])
+        );
+        let (out, ret) = p[2].split_once(' ').unwrap();
+        match out {
+            "hang" => {
+                assert_eq!(r, None, "{what}: the original ran out of steps");
+                continue;
+            }
+            "exit" => {
+                assert_eq!(r, None, "{what}: the original ended the game");
+                assert_eq!(m.exit_code, Some(10), "{what}: exit code");
+            }
+            "fault" => {
+                assert_eq!(r, None, "{what}: the original faulted");
+                assert_eq!(m.exit_code, None, "{what}: the port ended the game where the original faulted");
+                faults += 1;
+            }
+            _ => {
+                let v = r.unwrap_or_else(|| panic!("{what}: the port stopped"));
+                if let Some(v) = v {
+                    assert_eq!(format!("{v:x}"), ret, "{what}: return");
+                }
+            }
+        }
+        assert_eq!(h.calls.join(" ; "), if p[4] == "-" { "" } else { p[4] }, "{what}: calls");
+        assert_eq!(digs, p[3], "{what}: memory");
+        cases += 1;
+    }
+    assert!(cases > 250, "{cases} cases");
     eprintln!("{cases} cases, {faults} faults");
 }
