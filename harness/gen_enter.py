@@ -247,7 +247,7 @@ def digests():
                                   fnv(e.read(TERRAIN[0], 0x40000)))
 
 
-for k in range(count):
+def case(k, r, quest=False):
     pw.restore()
     e.write(0, bytes(0x100))
     e.write(TERRAIN[0], bytes(0x40000))
@@ -282,6 +282,8 @@ for k in range(count):
     rets[0x14b45b] = r.getrandbits(16)
     op = r.choice(['leave', 'leave', 'region', 'repos', 'relocate', 'relocate', 'enter', 'enter', 'enter',
                    'pick'])
+    if quest:
+        op = 'enter'
     args = []
     if op == 'leave':
         args = [r.choice([here, 0xFFFF, r.randrange(12)])]
@@ -319,7 +321,7 @@ for k in range(count):
             extra.append(['w', '%x' % (b + 0x14), '%x' % e.u32(pl + 0x74)])
         elif area_objs and r.random() < 0.6:
             extra.append(['w', '%x' % (b + 0x14), '%x' % e.u32(objs[r.choice(area_objs)] + 0x1f)])
-        if op == 'enter' and r.random() < 0.5:
+        if op == 'enter' and (quest or r.random() < 0.5):
             # breaking in: none of the ways in that come first
             extra.append(['b', '%x' % (b + 0x18), '%x' % r.choice([0x15, 0x16, 0x13])])
             extra.append(['b', '%x' % (b + 0xf), '0'])
@@ -332,6 +334,28 @@ for k in range(count):
             extra.append(['h', '%x' % (pl + 0xeb), '%x' % r.choice([r.randrange(30, 100), 0x60])])
             rets[0x342e3] = 0
             rets[0x41347] = r.choice([0, 1])
+        if quest:
+            # the building's id, and a quest keeping it (or not)
+            bid = r.getrandbits(32)
+            extra.append(['w', '%x' % (b + 0x14), '%x' % bid])
+            blk = QUEST + 0x47
+            npeople, nplaces = r.choice([0, 1, 2]), r.choice([0, 1, 2])
+            extra += [['w', '195a00', '%x' % QROOT], ['w', '%x' % (QROOT + 0x3f), '%x' % QUEST],
+                      ['b', '%x' % QUEST, '%x' % r.choice([0xe, 0xe, 0xe, 0xd])],
+                      ['h', '%x' % (blk + 0x24 + 8), '200'], ['h', '%x' % (blk + 0x18), '%x' % npeople],
+                      ['h', '%x' % (blk + 0x24 + 6), '300'], ['h', '%x' % (blk + 0x16), '%x' % nplaces]]
+            for j in range(npeople):
+                rec = blk + 0x200 + 0x18 * j
+                who = QPERSON + 0x80 * j
+                extra += [['b', '%x' % (rec + 2), '%x' % r.choice([0, 0x40, 0x41])],
+                          ['w', '%x' % (rec + 0x10), '%x' % r.choice([who, who, 0])],
+                          ['w', '%x' % (who + 0x5b), '%x' % r.choice([bid, bid, bid ^ 1])]]
+            for j in range(nplaces):
+                rec = blk + 0x300 + 0x14 * j
+                at = QPLACE + 0x100 * j
+                extra += [['h', '%x' % (rec + 2), '%x' % r.choice([0, 0x4000, 0x4001])],
+                          ['w', '%x' % (rec + 0xc), '%x' % at],
+                          ['w', '%x' % (at + 0x47 + 0x14), '%x' % r.choice([bid, bid, bid ^ 1])]]
         if op == 'pick':
             args[2] = r.choice([pe, e.u32(0x195ac4)])
             extra.append(['h', '%x' % (args[2] + 0x19), '%x' % r.choice([0, e.u16(pl + 0xeb), 0x30])])
@@ -357,6 +381,11 @@ for k in range(count):
         res = 'hang'
     print('%s %s | %s | %s | %s' % (head, rets_s, ' ; '.join(calls) or '-', res,
                                     digests() if res not in ('fault', 'hang') else '-'))
+
+
+
+for k in range(count):
+    case(k, r)
 
 
 # ---------------------------------------------------------------------
@@ -658,3 +687,22 @@ for region in R_REGIONS:
         print('%s %s | %s | %s | %s' % (head, rets_s, ' ; '.join(calls) or '-', res,
                                         r_digests(pw) if res not in ('fault', 'hang') else '-'))
         k += 1
+
+
+# ---------------------------------------------------------------------
+# Aim block 4 (own stream, after everything else; a 'synthetic' line
+# goes back to the synthetic world): doors broken into with a quest in
+# the world (the kind-0Eh objects under [195A00]) whose people or places
+# do or don't keep the building, so 86F50's 342E3 finds its keeper and
+# the flag [1962A3] it leaves decides.
+QROOT, QUEST, QPERSON, QPLACE = 0x3D0000, 0x3D0100, 0x3D1000, 0x3D1100
+print('synthetic')
+# a fresh synthetic session, set up as the first one (the region blocks
+# closed it and rebound pw and e)
+pw.e.close()
+pw = PoolWorld(sys.argv[1], sys.argv[2])
+e = pw.e
+stubs(e)
+rq = random.Random((int(sys.argv[3]) if len(sys.argv) > 3 else 1) * 1000 + 4)
+for k in range(200):
+    case(count + k, rq, quest=True)
