@@ -394,6 +394,39 @@ AIM3 = 40
 AIM4 = 24
 MAIN = count + len(REAL) + len(EDGE)
 PROBE = 0x3A0000
+# PART 'qcom' (gen_qcomload.py, tests/vectors/qcomload.txt): the quest
+# interpreter 29958 on a quest of one type-8 action (load the quest
+# s%07d.qbn of a number in [+1Ch, +2Bh]: qcom's Loader), its numbers among
+# the real S quests (some missing), so the set-up's area loads 87F76 /
+# 1E3D3 / 86397 run for real from qcom; its own stream (seed * 1000 + 5),
+# each case the main block's set-up with no aim
+PART = globals().get('PART', 'main')
+QCOM = 60
+S_NUMS = sorted(int(f[1:8]) for f in os.listdir(ARENA2)
+                if f.upper().startswith('S') and f.upper().endswith('.QBN') and f[1:8].isdigit())
+
+
+def qcom_block(b):
+    """One type-8 action (section 8 at +40h), its first slot's condition
+    always true (+0Dh = -1), the numbers +1Ch..+2Bh, no message (FFFFh)
+    or one shown through 3F09F (8000h | n)."""
+    b = bytearray(b)
+    w16 = lambda a, v: b.__setitem__(slice(a, a + 2), (v & 0xFFFF).to_bytes(2, 'little'))
+    w32 = lambda a, v: b.__setitem__(slice(a, a + 4), (v & 0xFFFFFFFF).to_bytes(4, 'little'))
+    for off in (0x10, 0x12, 0x14, 0x16, 0x18, 0x1A, 0x1C, 0x1E):
+        w16(off, 0)
+    w16(0x20, 1)
+    for k in range(9):
+        w16(0x24 + 2 * k, 0x40)
+    act = 0x40
+    w16(act, 8)
+    w16(act + 2, r.choice([0, 0, 0, 2]))
+    w32(act + 0xD, 0xFFFFFFFF)
+    lo = r.choice(S_NUMS + [14, 19, 23])
+    w32(act + 0x1C, lo)
+    w32(act + 0x2B, lo + r.choice([0, 0, 0, 1, 2]))
+    w16(act + 0x51, r.choice([0xFFFF, 0xFFFF, 0x8000 | r.randrange(0x400)]))
+    return bytes(b)
 
 
 def aim_block(b, j):
@@ -444,8 +477,11 @@ def aim3_block(b):
     return bytes(b)
 
 
-for n in range(MAIN + AIM + AIM2 + AIM3 + AIM4):
-    real = (REAL + EDGE)[n - count] if count <= n < MAIN else None
+for n in (range(MAIN + AIM + AIM2 + AIM3 + AIM4) if PART == 'main' else range(QCOM)):
+    qc = n if PART == 'qcom' else None
+    if qc == 0:
+        r = random.Random((int(sys.argv[3]) if len(sys.argv) > 3 else 1) * 1000 + 5)
+    real = (REAL + EDGE)[n - count] if count <= n < MAIN and qc is None else None
     aim = n - MAIN if MAIN <= n < MAIN + AIM else None
     aim2 = n - MAIN - AIM if MAIN + AIM <= n < MAIN + AIM + AIM2 else None
     aim3 = n - MAIN - AIM - AIM2 if MAIN + AIM + AIM2 <= n < MAIN + AIM + AIM2 + AIM3 else None
@@ -529,6 +565,8 @@ for n in range(MAIN + AIM + AIM2 + AIM3 + AIM4):
         b = aim2_block(b)
     if aim3 is not None:
         b = aim3_block(b)
+    if qc is not None:
+        b = qcom_block(b)
     qa, qsize = QB, QBSIZE
     if real is not None:
         b = b''
@@ -664,7 +702,10 @@ for n in range(MAIN + AIM + AIM2 + AIM3 + AIM4):
     stales.clear()
     via = 'pick' if real is not None and n % 3 == 0 else 'load'
     try:
-        if real is None:
+        if qc is not None:
+            e.call(0x29958, eax=qa)
+            res = 'ok'
+        elif real is None:
             res = '%x' % e.call(0x332f7, eax=qa)
         else:
             e.write(NAME, real.encode() + b'\0')
@@ -695,9 +736,9 @@ for n in range(MAIN + AIM + AIM2 + AIM3 + AIM4):
         (0x1970c8, 0x20), (LOCS, 0x1800), (0x178a10, 4), (0x1a4a14, 4), (0x195b84, 4), (0x19671c, 4), (0x199764, 4),
         (LOG, 0x300), (0x1961f5, 13), (0x195d00, 4), (0x19976c, 4), (0x195f68, 2),
         (0x1000000, top - 0x1000000)))
-    swz = swizzle(qa, qsize if real is not None else QBSIZE, res, seed)
+    swz = '-' if qc is not None else swizzle(qa, qsize if real is not None else QBSIZE, res, seed)
     print('%d %x | %s | %s | %s | %s %s | %s | %s %x | %s' % (
         n, seed, ' '.join(mems + ['%x:%d:%x' % (a, w, v) for a, w, v in setup]) + ' book:%x text:' % nbook + text.hex() +
         ' tree:' + spec,
-        '%s:%s' % (via, real) if real is not None else b.hex(), aseq, res, ' ; '.join(calls) or '-',
+        '%s:%s' % (via, real) if real is not None else ('qcom:' + b.hex() if qc is not None else b.hex()), aseq, res, ' ; '.join(calls) or '-',
         ' '.join('%x' % s for s in stales) or '-', ds, e.u32(emu.RAND_SEED), swz))
