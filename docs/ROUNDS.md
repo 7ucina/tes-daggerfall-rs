@@ -2382,14 +2382,24 @@ gap in the cases or the port).
 | load_automap's ? | building.rs | gap | its only None besides faults is the exhausted-pool box in the automap object; needs a pool that fits the dungeon load but not the automap |
 | 31B8A `tries >= 32h` | qinit.rs | gap | 49 collisions then no fit; reachable, no case |
 | RealSymbols' dir_stale forward | quest.rs | gap | no quest-path test supplies stale words yet |
-| newgame dungeon id -1 vs 0 | newgame.rs | gap | synthetic worlds fail both lookups into the same box (§9) |
+| newgame dungeon id -1 vs 0 | newgame.rs | gap | synthetic worlds fail both lookups into the same box (§9). OPEN (debt round 1): with MAPS.BSA open the two differ (-1 looks the world's id up, 0 reads location 0), but newgame's pool session lacks the disk layer RegionWorld sets up (data paths, file/dir registries, MAPS.BSA added, the work buffer) - a newgame-local 'M' step mirroring regionworld's open on both sides is the way |
 | enter's region block stubs the builders | gen_enter | gap | the builders are checked through arrive/arriveblocks instead |
-| unused strike spell ids left out | gen_effect | env | the original's search runs past the book into the emulator's stack |
-| a material walk that never ends: case dropped | gen_itemgen | gap | should be a compared hang line (result only), not dropped |
-| a faction made its own enemy: case dropped when it hangs or overflows the stack | gen_world | env | deep recursion runs into the emulator's stack; 0 dropped at 7e716e3 |
-| type-1 held spells left out of equipped items | gen_diseaseday | gap | "5AFD5 not modelled" - it is ported now |
+| unused strike spell ids left out | gen_effect | env | the original's search runs past the book into the emulator's stack. SETTLED (debt round 1): not env in this layout - the search ends in the generator's blocks or the pool arena (held alike by the port) or runs off memory; aim block 3 (200 cases: 186 fault, 8 ok, 6 garbage). The stack it crosses held no entry in use in any case; one that did would fail its line. Also fixed: the garbage check read 5A9F8's record after its deletion (96h fill) |
+| a material walk that never ends: case dropped | gen_itemgen | gap | should be a compared hang line (result only), not dropped. SETTLED (debt round 1): a hang now prints a result-only line; none occurs - the walk always ends (218 of the 256 bytes from 186591h are nonzero, the roll is at most 256), vectors unchanged |
+| a faction made its own enemy: case dropped when it hangs or overflows the stack | gen_world | env | deep recursion runs into the emulator's stack; 0 dropped at 7e716e3. SETTLED (debt round 1): a real PORT bug - on such a case the port overflowed the Rust stack (seed 3 has six). Faction walks now bounded (faction::WALK_DEPTH/WALK_STEPS, a latched fault), politics::search's sibling loop too, world::update guarded, pick stops at the fault: None. Generator: hang lines, a canary band 64 KB down the stack catching overruns that unwind 'normally' (the tree lies below the emulated stack here), TB flush after an overrun. Aim block 1: 300 constructed self-enemy cases, 17 hang lines; 6/6 mutants |
+| type-1 held spells left out of equipped items | gen_diseaseday | gap | "5AFD5 not modelled" - it is ported now. OPEN (debt round 1): with 5AFD5 stubbed (as called from 96CCF) a held spell's object is left unstarted and the run then jumps to 10000h (Hang, after burning the 50M budget and 3 GB of call log). Covering it needs 5AFD5 run for real in gen_diseaseday and disease's Equipping::start_spell calling effect::start - CurseHooks has none of the effect/damage/missile/item hooks that needs: a wiring round |
 
-Counts: **10 gap, 2 env, 0 stale** (the five stale avoidances were fixed
+Debt round 1 (after audit 6): settled itemgen's hang lines, gen_world's
+self-enemy (a real port crash, fixed) and gen_effect's unused strike
+ids (not env); open with a plan: newgame -1 vs 0, diseaseday's held
+spells; not reached: building's load_automap, qinit's tries, quest's
+RealSymbols (and the click/gen_enter items, left to the guards round).
+Harness note: after an overrun into the game's code, restoring memory
+leaves unicorn's translations of the smashed code in place - flush
+(uc.ctl_flush_tb) as gen_world now does; any generator that restores
+memory after a code-smashing case needs the same.
+
+Counts at audit 6: **10 gap, 2 env, 0 stale** (the five stale avoidances were fixed
 in §16). Not counted: digests that leave out boot residue below the
 start-up stack (gen_talk, gen_travel - a scope choice, nothing steered)
 and gen_text leaving session handlers to gen_textnames/gen_textrsc
