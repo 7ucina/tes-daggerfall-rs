@@ -2911,3 +2911,68 @@ the pool restore) as earlier cases wrote it, which LEAKCHECK=1 caught;
 both now put back the session's scratch before each case (1893 digest
 fields changed, no result or call), and the vectors equal their
 LEAKCHECK=1 run byte for byte.
+
+## 16. Audit 6 round 10 status: the links' per-frame motion
+
+Ported (src/linkframe.rs): 64708, the moving links run once a frame (a
+link none of whose records moved, or one stopped by +0Ch bit 10h, leaves
+the moving list, the later pointers copied down by A1023); 6480F, one
+record moved by its kind - the function table cuts it at 424 bytes, but
+it runs to 6530B: a 28-way Watcom repne-scasb switch on +09 (case bytes
+at 6498D, targets at 649A9) and two six-way axis tables (64A7D, 64CA1).
+Kinds: 1/81h slide (x, y or z by the axis, the change into +1Dh.., a
+mount's position copied), 8/82h turn (11-bit angles), 81h/82h waiting on
+the lock nibbles of +0Bh; 9 a trap's spell (the trap record 1957CD..),
+0Bh a message, 0Ch a riddle (screen kept, question, typed answer, a wrong
+one stops the link), 0Eh the camera to the next record's object, 0Fh,
+10h..14h doors (99922), 15h damage, 16h..19h effects (6546F), 1Ah/1Bh
+curses and diseases, 1Ch the player's +8Dh, 1Eh sound, 1Fh flags, 63h
+dungeon text; groups in +04's high nibble lock the others. Helpers:
+6530C (text shown by lines at FCh/FDh), 65398 (riddle answers split at
+commas and quotes, compared without case), 6546F, 65864. 1480 functions.
+
+State/3D: all of it is game state; no collision happens here (the
+movement words +1Dh.. are left for the collision code). Presentation and
+the systems the kinds trigger go through LinkHooks::call (sound, messages,
+the riddle's screen and typing loop, the camera move, doors started,
+damage, diseases, spells cast or applied, text loading).
+
+Wired: frame.rs runs 64708 for real (a Links adapter over FrameHooks;
+the frame stops at a fault inside the links).
+
+Cases: gen_linkframe (new, 16 s): 2000 random cases on a pool world plus
+aim block 1 (seed*1000+1, 300: records with no object - writes to low
+memory -, a mount whose object has no child, the damage trap with a zero
+low bound as the countdown runs out, effects 16h..19h). The booted
+session leaves every global these read at 0, so each case plants a 256 KB
+scratch area (text, answers, typed line, spells, work buffer) and digests
+it with low memory 0..1000h; 89035's log carries the effect block (6546F
+deletes the object right after). gen_frame PART 1 aim block (seed*1000+11,
+40 cases after its 750, earlier lines byte-identical): moving links on the
+frame world's objects, a few pointing past memory.
+
+Mutations: linkframe.rs 127/129 on the final vectors (only misses were
+re-swept after the aims, then all 129 again after the scratch grew). The
+two misses are equivalent: set_direction's index sign-extended vs not
+(65748 takes it as u16 as i16 first); clearing the effect block's +1
+(8DCE3 with template 0 zero-fills the new object, and an exhausted pool
+carrying on with object 0 memsets low memory from 0 first). Frame wiring
+3/3 (the call, its `?`, the adapter's answer); reach from the frame test
+7/8 linkframe mutants (the 1Ch default is caught by tests/linkframe).
+Both generators and tests pass LEAKCHECK=1 (gen_linkframe byte for byte).
+
+Kept bugs: 6530C looks for a next line past its last zero (whatever
+follows in the buffer is shown, up to an empty line); 65864 with no match
+runs on through memory to a fault.
+
+Surprises: first LEAKCHECK run caught 65864's search reading past the
+planted spells into memory an earlier case's riddle had written (the
+scratch grew to 256 KB); mounts written by hand (+3Fh) tie the object tree
+in loops and 8DCE3's walk never ends - gen_linkframe makes them as real
+parent/child objects.
+
+Left: the kinds' callees are hooks - 99922 (attack.rs), 2E914, 65A8C,
+65937, 5AAE4, 89035 are ported elsewhere and could run for real from
+callers with those sessions; gen_frame's block stays with kinds whose
+callees it stubs with matching argument counts (3F09F and 65937 are
+logged there with fewer).

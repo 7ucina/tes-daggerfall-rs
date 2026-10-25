@@ -46,6 +46,7 @@ pub mod item;
 pub mod keep;
 pub mod itemgen;
 pub mod links;
+pub mod linkframe;
 pub mod machine;
 pub mod mainloop;
 pub mod map;
