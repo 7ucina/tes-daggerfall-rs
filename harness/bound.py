@@ -37,8 +37,12 @@ def install(e, addr, limit):
     e.bound_resets.append(reset)
 
 
-def revisit(e, addr, key):
+def revisit(e, addr, key, reset_at=None):
+    """reset_at: an address (the routine's entry) that starts a fresh set,
+    when the port's set belongs to one call of the routine."""
     seen = set()
+    if reset_at is not None:
+        e.uc.hook_add(UC_HOOK_CODE, lambda uc, a, s, _: seen.clear(), begin=reset_at, end=reset_at)
 
     def hit(uc, a, size, _):
         k = key(e)

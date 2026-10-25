@@ -146,12 +146,14 @@ fn matches_original() {
         let res = match got {
             Some(()) => "-",
             None if exited => "exit",
+            // the port gave up on an endless action chain (a link met twice)
+            None if s.m.bounded() => "bound",
             None => "fault",
         };
         *kinds.entry(format!("{} {}", w[0], p[5])).or_insert(0) += 1;
         if p[5] == "hang" {
             // out of budget anywhere: result only
-            assert_eq!(res, "fault", "{line:.300}");
+            assert!(res == "fault" || res == "bound", "{line:.300}");
             n += 1;
             continue;
         }
