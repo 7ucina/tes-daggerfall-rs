@@ -2453,7 +2453,7 @@ gap in the cases or the port).
 | text adapters' building_npc -> 342E3 (4 mutants) | time.rs, rumour.rs, invwin.rs, building.rs | gap | OPEN (damage-callers round, audit 6 §9): the four adapters now call the real keeper, but no vector reaches 342E3 through them (a passive hook counted 0 entries in time, rumour, invwin, qcom, qmisc, guildsvc, click, tavern, textrsc, story); a case needs a text code naming a building's keeper (%-code via 8BD50) in each of those sessions. SETTLED (keeper/latch round): only %cpn, %loc, %dbl and %pqp reach 8BD50's default arm (kinds 4, 11h on) and so 342E3, directly or through %n ([195F5C]'s record), %prn (1FA4h) and %pen. **building: caught** (2db9570) - gen_building aim 6, a house-kind record looked at (7653C) with a quest person or place keeping it (84 person, 32 place); the quest object at LIST+80h, since at +40h its kind byte lands in LIST's +3Fh child dword. **time: caught** (5217c33) - gen_time's keeper block: TEXT.RSC opened on both sides (the session had none: no rumour ever expanded a code), ten regional factions of power 0 and the royals (2Ah, 6Ch) at 30000 so each region's turn says crime rumour 582h (%n), [195F5C] = 105h (record 261, %cpn), and 342E3 no longer stubbed in gen_time. **invwin: unobservable** - its only text is the fixed 'Equipping %it' (177099h), and %it's result is copied, not expanded. **rumour: unobservable** - rumour::ByCall is only handed to 1D766 (quest_rumour: its text comes from the 4A748 hook) and 1D8AD (compact: copies stored rumours, errors only); neither expands text, so its TextHooks exists only because RumourHooks requires it |
 | unterminated spellbook name: 5CA87's checked copy diverges | missile.rs | gap | OPEN (held-spells round): with a spellbook entry whose name (+2Fh) has no NUL inside the record, 5CA87's checked strcpy (A0B30 -> A8D01/A8D0E) in the original writes other bytes past the spell record than the port's strcpy_at (seen: 2 bytes differ 59h/73h past +2Fh; the original's copy loop's ECX points into DGROUP 1757xxh, not at the next entry). The game's own entries end their names inside the record; gen_diseaseday keeps +50h = 0 as its curse entries do. Needs its own look at A0B30 with the checker off. SETTLED (copy round): **not a divergence** - A0AD9's copy A8CFD is a plain byte-pair strcpy (`mov cl,[edx]; mov [eax],cl; ...` until a NUL; ECX's high bytes are just the call site's file name 1757F4h), the same bytes in the same order as cstring::strcpy even for overlapping runs. gen_missile's committed vectors already compare 402 of 5CA87's copies, 328 of them of names with no NUL in the record (a probe at 5CB38), all matching. The held-spells round's watch saw entry 3's bytes (+2Fh, +49h) differ: its generator then reused a session between cases, and the curse code writes past names (66853's '$' one past the NUL), so entry 3 carried an earlier case's bytes the test's fresh rebuild didn't - gone since each held case got a fresh session. gen_diseasespell's names may now run on: aimed block 4 (seed*1000+4, 120 lines) leaves no NUL in 70% of the crafted names; a held spell whose type then falls outside the cost formulas or past the appliers' table (5CA87 copying over the spell object's types) prints a 'garbage' line, port None (gen_effect's convention), instead of the generator raising |
 | Machine::fatal_box's latch guard | machine.rs | gap | OPEN (outcome sweep): no vector has a guarded fault followed by a box the original never reaches. SETTLED in part (57c82f4): **guard removed - caught** by gen_area's 'wild' lines (1E1F1 with [195C44] off memory: the original faults at the list's read, the port reads zeros to the 'not in the list' box with the fault latched). Port bug found there: clib::read into an off-memory buffer panicked (slice copy); it now latches. **'return false' twin - open**: on a fault line no hook may be called after the latch (the original's calls stop at its fault), so it only shows where the box's caller makes a hook call afterwards; 1E1F1's continuation has none. Candidates: townblock's INVALID box (the next building's XnGine calls) with [[LOCATION]+2Bh] off memory, the frame's refused-door box (135E39 next) |
-| link kinds calling 3F09F / 65937 left out of gen_frame's links block | gen_frame | gap | OPEN (links round, §16): gen_frame logs those two callees with fewer arguments than 6480F passes, so the block avoids those kinds; log the full argument lists in gen_frame (and the frame test) and add them back |
+| link kinds calling 3F09F / 65937 left out of gen_frame's links block | gen_frame | gap | SETTLED in audit 7 §9. Was OPEN (links round, §16): gen_frame logs those two callees with fewer arguments than 6480F passes, so the block avoids those kinds; log the full argument lists in gen_frame (and the frame test) and add them back |
 
 Debt round 1 (after audit 6): settled itemgen's hang lines, gen_world's
 self-enemy (a real port crash, fixed) and gen_effect's unused strike
@@ -3232,7 +3232,7 @@ differently before its fault point passes.
 | item | where | class | note |
 |---|---|---|---|
 | Machine::fatal_box's 'return false' twin | machine.rs | gap | open since audit 6 §5: shows only where the box's caller makes a hook call after it; candidates townblock's INVALID box ([[LOCATION]+2Bh] off memory), the frame's refused-door box (135E39 next). **Fault round** may settle (calls after the latch become visible on fault lines) |
-| gen_frame's links block leaves out the kinds calling 3F09F / 65937 | gen_frame | gap | gen_frame logs those callees with fewer arguments than 6480F passes (§16) |
+| gen_frame's links block leaves out the kinds calling 3F09F / 65937 | gen_frame | gap | gen_frame logs those callees with fewer arguments than 6480F passes (§16). SETTLED (audit 7 round 3, §9): gen_frame logs 3F09F (id, 1) and 65937 (target, 0, which, 0) whole when 6480F calls them, its links block plants kinds 0Bh/1Bh and the trap countdown (5 messages, 4 diseases reached); tests/frame unchanged |
 | start_held's stale word ^ 1 | effect.rs | gap | reachable, not aimed: shows only when the 1-100 roll lands exactly on the value (two-pass capture) |
 | 5FE55's chance roll at equality, and 1..100 < 4 at 4 | click.rs | gap | reachable, not aimed: needs the roll's own value (two-pass capture) (audit 6 §10) |
 | the restore of the font words [142940]/[142948] | talk.rs | gap | below DGROUP, outside gen_talk's digests (audit 6 §10) |
@@ -3334,3 +3334,67 @@ byte-identical: disease 13.4 -> 11.9, magicitem 17.6 -> 10.9, save 3.0
 -> 2.6, region 9.2 -> 5.3, printf 15.1 -> 9.0, custom 19.2 -> 9.4, quest
 12.7 -> 6.7, spell 26.2 -> 7.9, text 26.2 -> 18.7 (s). tests/progress
 takes 8 s (common::fresh_case already restores natively); unchanged.
+
+## 9. Audit 7 round 3 status: the links' callees for real
+
+Wired (src/linkframe.rs): LinkHooks gains door (99922,
+attack::set_moving), damage (2E914, damage::apply_damage), special and
+disease (65A8C/65937, disease::catch_special/catch_disease) and apply
+(89035, effect.rs's damage applier, now pub(crate) over DamageHooks),
+each defaulting to the port. Their unported callees go back to `call`
+by address through `Via` (HitHooks, DamageHooks, BlowHooks,
+AttackHooks), with the original's argument lists and nothing called
+once the original has stopped; 40AFD, 40FC1 (the player's death 2ECBE)
+and 2F3FA run for real as DamageHooks' defaults. frame.rs's Links
+adapter answers the five by address (gen_frame stubs them), so the
+frame's vectors don't move for this. 5AAE4 (a spell cast) stays by
+address: it is the whole effect runtime (cast, appliers, missiles,
+area spells), gen_effect's harness in full.
+
+Cases: gen_linkframe runs the five for real and stubs what Via passes
+by address (6328F answered from a queue). Its first 2300 lines are
+byte-identical. Aim block 2 (own stream, seed*1000+2, 300 lines): guards
+about (40AFD's people list, also the creatures 99922's alert walks), the
+class's immunity bits, the diseases' saving-throw modifiers
+[18DDD4]/[18DDE0] and the player's resistances (the session's +230h.. =
+00 00 13 27: +233h's bit 4 resisted every special disease outright - 37
+of 39 before), the absorbing pool (+8Bh bit 40h, +219h) at its edge for
+an effect's known magnitude, a damage of 0 (the trap at level 0), the
+cheat and [1962B2] bytes, the door's flags (+2Eh, +15h), the area kind
+and [196297], creatures hearing (6328F's answers), and the player object
+past memory (a fault inside the damage). Entries reached in the 2000
+random cases: 2E914 455, 2ECBE 311, 2F3FA 332, 89035 377, 99922 69,
+63DDC 42, 65937 16, 65A8C 11. tests/linkframe now compares state and
+calls on latched fault lines. Both pass LEAKCHECK=1 (gen_linkframe byte
+for byte).
+
+gen_frame (the §5 debt row): 3F09F and 65937 logged with the arguments
+6480F passes (2 and 4) when it calls them, the frame's other callers'
+1 and 2 otherwise; the links block plants kinds 0Bh and 1Bh again, and
+the traps' countdown (5 messages, 4 diseases reached). Lines 1-750
+byte-identical.
+
+Mutations (tools/mutate.py, final vectors): linkframe.rs 15/22 against
+tests/linkframe; the reached paths attack.rs (set_moving, alert) 6/6,
+disease.rs 2/2, damage.rs (apply_damage) 4/4, effect.rs 2/3; from
+tests/frame: the frame adapter's disease argument and two linkframe
+mutants (the message's flag, the disease roll) caught. Misses, none
+reachable as a difference here:
+- ported()'s fault check before and after the callee, and the
+  callees' None swallowed (`.or(Some)`, `.unwrap_or` at damage and
+  apply): their None is a latched fault (no fatal box is reachable from
+  the player's damage), and after one every write is rolled back and
+  Via calls nothing - the line compares the same state and calls;
+- Via's sound volume forced to 100 and `infected` answering 1: every
+  sound reachable here passes 100 (set_moving, the player's death), and
+  `infected` is asked only when someone other than the player dies
+  (die's guild count), while every link targets the player;
+- effect.rs's fatigue branch (subtype 1): 6546F always writes +1 = 0;
+- frame.rs's door override with `closing` 0: no frame-world door has
+  +15h bit 100h, so 99922(door, 1) isn't reached from tests/frame
+  (tests/linkframe catches the same argument).
+
+Left: 5AAE4 from the links (gen_effect's stubs, the spellbook and the
+stale word 5B408 reads, planted as gen_effect does); the frame keeps the
+five by address (its worlds would need the people list, the class and
+the player's resistances to run them).
