@@ -37,6 +37,9 @@ impl QcomHooks for Replay {
         let (want, wargs, ret) = self.log.get(self.at).unwrap_or_else(|| panic!("extra call {addr:x} {args:x?}"));
         assert_eq!((addr, args), (*want, wargs.as_slice()), "call {} differs", self.at);
         self.at += 1;
+        if addr == 0x12_B136 {
+            m.w8(0x12_AC00, 0); // the input event taken (gen_qcom's stub)
+        }
         *ret
     }
     fn terrain(&mut self, _: &mut Machine, x: u32, z: u32) -> u32 {

@@ -55,6 +55,22 @@ const PLAYER: u32 = 0x19_5BE0;
 const WHERE: u32 = 0x19_5AA4;
 const ACTION: usize = 0x57;
 
+/// The item window's view of qcom's hooks (its unported callees by
+/// address).
+struct Calls<'a, H>(&'a mut H);
+
+impl<H: QcomHooks> crate::building::BuildingHooks for Calls<'_, H> {
+    fn call(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32 {
+        self.0.call(m, addr, args)
+    }
+}
+
+/// 922F6: the item window over `pile` (shop kind `kind`, picture `pic`),
+/// run for real (invwin.rs); None where it faults.
+fn open_window<H: QcomHooks>(m: &mut Machine, h: &mut H, pile: u32, kind: u32, pic: u32) -> Option<()> {
+    crate::invwin::open_over(m, &mut crate::building::ByCall(&mut Calls(h)), pile, kind, pic)
+}
+
 pub trait QcomHooks {
     /// An unported routine at `addr` with the given register arguments
     /// (EAX, EDX, EBX, ECX in order); its EAX.
@@ -1067,7 +1083,7 @@ pub fn run(m: &mut Machine, h: &mut impl QcomHooks, q: u32) -> Option<()> {
     }
     let last = m.r32(LAST_STARTED);
     if last != 0 && m.r32(last + 0x3F) != 0 && m.r8(MODE) != 4 {
-        h.call(m, 0x9_22F6, &[last, 0, 6]);
+        open_window(m, h, last, 0, 6)?;
     }
     Some(())
 }

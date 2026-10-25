@@ -47,7 +47,9 @@ STUBS = {
     0x290DD: 2, 0x4C874: 2, 0x4C835: 2, 0x4C8CF: 2, 0x4C890: 2,
     0x12B136: 0, 0x6D13E: 1, 0xC1500: 4, 0xA0040: 3, 0x4FF2E: 0,
     0x69938: 3, 0x30F63: 2, 0x30FEF: 2, 0x297BA: 2,
-    0x8661C: 2, 0x9B2E2: 1, 0x3F09F: 2, 0x7DE23: 1, 0x922F6: 3,
+    0x8661C: 2, 0x9B2E2: 1, 0x3F09F: 2, 0x7DE23: 1,
+    # the item window 922F6 runs for real (invwin.rs): its drawing
+    0x92349: 0,
     0x2001F: 0,
     # qmisc's callees (3053E, 31658, 319B6 run for real): the guild notes,
     # the area view and region loads, the place entered, the message box
@@ -108,6 +110,8 @@ def stub(addr, n):
             ret = 0
         m.set_reg('eax', ret)
         m.pop_args = POPS.get(addr, 0)
+        if addr == 0x12B136:
+            m.w8(0x12ac00, 0)  # the input event taken: the button let go
         log.append('%x %s=%x' % (addr, ','.join('%x' % v for v in args), ret))
     e.stub(addr, fn)
 
