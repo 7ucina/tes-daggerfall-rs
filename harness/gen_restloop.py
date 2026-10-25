@@ -51,6 +51,7 @@ BUTTONS = [(0x57, 0x3f, 0x86, 0x56), (0x88, 0x3f, 0xb7, 0x56), (0xb9, 0x3f, 0xe8
            (0x8c, 0x4c, 0xb3, 0x55)]
 
 pw = PoolWorld(sys.argv[1], sys.argv[2])
+PROMPT0 = pw.e.read(*PROMPT)  # the prompt buffer as the session has it
 e = pw.e
 r = random.Random(int(sys.argv[3]) if len(sys.argv) > 3 else 1)
 count = int(sys.argv[4]) if len(sys.argv) > 4 else 2000
@@ -147,6 +148,9 @@ def case(n, hud=False):
     o = Over()
     for k, (a, size) in enumerate(BUFS):
         e.write(a, fill(n * 8 + k, size))
+    # the prompt's buffer is digested: back to the session's own bytes, or
+    # a shorter prompt keeps an earlier case's tail (LEAKCHECK)
+    e.write(PROMPT[0], PROMPT0)
     op = pick('frame', 'frame', 'frame', 'seq', 'seq', 'end')
     aim = r.random() < 0.7
     # the screen's modes and state

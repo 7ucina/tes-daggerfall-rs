@@ -167,13 +167,33 @@ How a routine gets ported and checked. Read this before starting a round.
   when the guard's fault latch is already set.)
 - A fault line's memory isn't compared, so the port's runaway and the
   original's may leave different bytes where the per-case restore doesn't
-  reach (outside 10000h..1B6000h, 3E0000h..400000h and the arena below its
+  reach (outside 0..1B6000h, 3E0000h..400000h and the arena below its
   snapshot top). A later case that reads such memory - typically heap
   blocks allocated above the old top - then diverges for no fault of its
   own. After a fault or exit line, wipe what the restore leaves on both
   sides (gen_talk.restore / tests/talk.rs: 1B6000h..3E0000h,
   400000h..1000000h, arena top..2000000h). A case that passes alone but
   fails in the file is this, until proven otherwise: bisect the prefix.
+- The restore contract. `dos.Snapshot.restore` (harness) and
+  `common::PoolWorld::restore` (tests) put back low memory 0..10000h
+  (null-pointer writes land there: tavern's unset record at 0 was read
+  back by later cases as a stay's end), the image 10000h..1B6000h, the
+  stack page 3E0000h..400000h and the arena below the snapshot's top
+  (zeroing what grew above it), plus the DOS model. Everything else -
+  the case buffers at 300000h.., 600000h.., 1F00000h.. and so on - is
+  the case's: every buffer a case writes, reads or digests must be set
+  by that case on both sides, to the session's own bytes where it isn't
+  filled (restloop's prompt buffer at 31D6D8h, digested but never reset,
+  carried one case's prompt through the next 3000 lines). Tests that
+  reset by hand (boot + copy_from_slice of the image and arena) must
+  restore the same ranges as their generator's `Snapshot`, low memory
+  included (qcom, quests do). Check a test with `LEAKCHECK=1`: the
+  harness `Snapshot` and the tests' `PoolWorld` then put back ALL of
+  memory before every case; `LEAKCHECK=1 tools/regen_check.sh` (FULL=1)
+  changes no vector and `LEAKCHECK=1 tools/test_all.sh` fails no test
+  when no case depends on an earlier one. `LEAKCHECK_LOG=file` (tests)
+  appends, per case, the pages outside the restored ranges it changed.
+  Both checks pass at the time of writing.
 - Division by zero never faults: the game installs a divide-error handler
   (XnGine 149FC8) that skips the div/idiv and leaves EAX = EDX = 0.
   harness/emu.py applies it to every div/idiv before it executes (native
