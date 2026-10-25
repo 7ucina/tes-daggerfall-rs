@@ -36,6 +36,31 @@ r = random.Random(int(sys.argv[3]) if len(sys.argv) > 3 else 1)
 count = int(sys.argv[4]) if len(sys.argv) > 4 else 2000
 
 e, d, _, _ = dos.boot(sys.argv[1], sys.argv[2], ['Z.CFG'])
+
+# 2E2CF's drain bug can send its enchantment list round for ever (the
+# roll lands in the loop counter): the port gives up at the 100001st
+# round, before its work (damage.rs strike_effects) - a bound stop; the
+# original is stopped at the same body entry (2E322), rounds counted per
+# call (by frame).
+ROUNDS = 100_000
+_rounds = {}
+
+
+def _strike_enter(uc, a, size, _):
+    _rounds[e.reg('esp') - 4] = 0   # the frame's EBP after 2E2D0
+
+
+def _strike_round(uc, a, size, _):
+    k = e.reg('ebp')
+    _rounds[k] = _rounds.get(k, 0) + 1
+    if _rounds[k] > ROUNDS:
+        e.bounded = '2e322'
+        uc.emu_stop()
+
+
+e.uc.hook_add(dos.emu_mod.UC_HOOK_CODE, _strike_enter, begin=0x2e2cf, end=0x2e2cf)
+e.uc.hook_add(dos.emu_mod.UC_HOOK_CODE, _strike_round, begin=0x2e322, end=0x2e322)
+e.bound_resets.append(_rounds.clear)
 e.call(0x8d8cc)
 SNAP_TOP = d.arena
 SNAP = [(0x170000, e.read(0x170000, 0x46000)), (0x1000000, e.read(0x1000000, SNAP_TOP - 0x1000000))]
@@ -301,8 +326,11 @@ def case(n, r, aim=False):
         e.uc.hook_add(dos.emu_mod.UC_HOOK_CODE, lambda uc, a, s, _: sys.stderr.write(
             'i=%d\n' % e.u32(e.reg('ebp') - 0x14)), begin=0x2e322, end=0x2e322)
     try:
-        # the drain bug can loop for ever (port: None past 100000 rounds)
-        res = "%x" % e.call(addr, budget=20_000_000, **regs)
+        # the drain bug can loop for ever (both sides stop at the
+        # 100001st round: a bound line); the budget lets it get there
+        res = "%x" % e.call(addr, budget=400_000_000, **regs)
+    except dos.emu_mod.Bound:
+        res = 'bound'   # compared like a fault line
     except dos.emu_mod.Hang:
         # out of budget anywhere: result only
         res = 'hang'

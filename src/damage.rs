@@ -638,8 +638,8 @@ pub fn die(m: &mut Machine, h: &mut impl DamageHooks, obj: u32) -> Option<()> {
 /// drains spell points so does the sum (drained so far + the player's
 /// spell points) its cap check makes - so the list goes on from there,
 /// usually ending it. Draining strength (the roll alone) can come back to
-/// the drain for ever: None after 100000 rounds (a terminating run of
-/// the original takes far fewer).
+/// the drain for ever: a bound stop at the 100001st round, before its
+/// work (a terminating run of the original takes far fewer).
 pub fn strike_effects(m: &mut Machine, h: &mut impl DamageHooks, item: u32, attacker: u32, target: u32, dealt: i32) -> Option<()> {
     if m.r16(item + 0x43) as i16 == -1 {
         return Some(());
@@ -650,6 +650,8 @@ pub fn strike_effects(m: &mut Machine, h: &mut impl DamageHooks, item: u32, atta
     while i < 10 {
         rounds += 1;
         if rounds > 100_000 {
+            // where gen_death stops the original too (2E322)
+            m.bound_stop();
             return None;
         }
         let at = item.wrapping_add((i as u32).wrapping_mul(4));

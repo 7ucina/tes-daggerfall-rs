@@ -188,7 +188,12 @@ fn matches_original() {
             assert_eq!(m.exit_code, None, "case {n}");
             faults += 1;
         } else {
-            if r[0] == "fault" {
+            if r[0] == "bound" {
+                // the drain round for ever, stopped at the 100001st round
+                // on both sides: compared like a fault line
+                assert_eq!(res, None, "case {n}");
+                assert!(m.bounded(), "not stopped at the round bound, case {n}");
+            } else if r[0] == "fault" {
                 // the port must reach the original's faulting access with
                 // the same writes and calls: compared like an ok line
                 assert_eq!(res, None, "case {n}");
