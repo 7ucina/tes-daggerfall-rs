@@ -34,6 +34,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
+import dos  # noqa: E402
 import emu  # noqa: E402
 import hangprobe  # noqa: E402
 import inputcase  # noqa: E402
@@ -60,6 +61,32 @@ BUDGET = 40_000_000
 LOW = e.read(0, 0x10000)
 KINDS = 0x18487E
 HUDZ = 0x1F00000
+
+# PART 2's creature block (after its random cases, its own stream): the
+# sweep's 2599F makes its creature with 78566 run whole, so the monster
+# data must be there - MONSTER.BSA and CLASS00..18.CFG in the disk tables,
+# MONSTER.BSA open at [195AC8] (as gen_creature.py's session). Made once
+# here, before any stub (6D13E, the path builder, is one), and kept as a
+# second snapshot; tests/frame.rs makes the same with the port's
+# disk::add_file / archive::open after its restore. 135D00 answers a
+# texture record at TEX (zeros, written each case).
+MON_NAME, MON_FILES, MON_DIRS, TEX = 0x3F0000, 0x360000, 0x368000, 0x370000
+mon_snap = None
+if PART == 2:
+    e.write(0x1917E4, b'c:\\dagger\\arena2\\\0')
+    e.write(0x191834, b'd:\\dagger\\arena2\\\0')
+    for a_, v_ in ((0x1A49FC, MON_DIRS), (0x1A49F8, MON_DIRS), (0x1A49F4, MON_FILES), (0x1A4A00, MON_FILES),
+                   (0x1A4A08, 0)):
+        e.w32(a_, v_)
+    for f_ in ['MONSTER.BSA'] + ['CLASS%02d.CFG' % i for i in range(19)]:
+        e.write(MON_NAME, f_.encode() + b'\0')
+        e.call(0x6D491, eax=MON_NAME)
+    e.write(MON_NAME, b'dummy\0')
+    e.call(0x6D430, eax=MON_NAME)
+    e.write(MON_NAME, b'MONSTER.BSA\0')
+    e.w32(0x195AC8, e.call(0x12e04, eax=MON_NAME, edx=0, ebx=0))
+    mon_snap = dos.Snapshot(e, pw.d)
+    pw.restore()
 
 # the stubbed callees and their argument counts (as the port passes them)
 ARGS = {
@@ -204,13 +231,22 @@ timestubs.install(e, calls, skip=(0x3ec2a, 0x7cba1, 0x4bae2))
 # the callees with answers queued per case (q below), and the two plain()
 # special-cases, stay Python stubs; the rest log their arguments and
 # return 0 natively (stubhook), the same lines in the same order
-ANSWERED = {0x23c72, 0x40afd, 0x12a870, 0xc808d, 0x12a608, 0x77960, 0x7e350, 0xce6d4, 0x7242f, 0x12b136}
+ANSWERED = {0x23c72, 0x40afd, 0x12a870, 0xc808d, 0x12a608, 0x77960, 0x7e350, 0xce6d4, 0x7242f, 0x12b136,
+            0x135d00}
 # main's loop runs the input 425F2, which uses 42F0F, 135E90 and 9A915 for real
 # (src/input.rs): stubbed only outside it, below
 INPUT_REAL = {0x42f0f, 0x135e90, 0x9a915} if PART == 'main' else set()
 # the links' 6480F (src/linkframe.rs) passes 3F09F (message id, 1) and
 # 65937 (target, 0, which, 0) whole; the frame's other callers one and two
 LINK_ARGS = {0x3f09f: 2, 0x65937: 4}
+
+
+# stubs that run for real from one caller: 6CB53 loads 78566's CLASSnn.CFG
+# (the port's creature::create loads it with disk::load_file); every other
+# caller's load stays a stub. Only PART 2's creature block reaches it.
+REAL_FROM = {0x6cb53: lambda ret: 0x78566 <= ret < 0x78b8a,
+             # ... and the path its finder 6CD6E builds (reached only from there)
+             0x6d13e: lambda ret: 0x6cd6e <= ret < 0x6cdab}
 
 
 def linked(addr, n):
@@ -229,7 +265,7 @@ for a, n in ARGS.items():
     elif a in ANSWERED:
         e.stub(a, plain(a, n))
     else:
-        e.record(a, '%x' % a, calls, regs=REGS[:n], set_eax=0)
+        e.record(a, '%x' % a, calls, regs=REGS[:n], set_eax=0, unless=REAL_FROM.get(a))
 e.stub(0x2257c, collide)
 e.stub(0x99922, door)
 e.stub(0xc2000, aim)
@@ -257,10 +293,17 @@ e.stub(0xa0040, vga)
 e.stub(0x63512, staler(0x63512, 0x10))
 
 
+# PART 2's creature block plants the class word (every one found in these
+# worlds is 0): a class index 0..12h (CLASSnn.CFG) or 13h (no such file)
+plant = []
+
+
 def creature_stale(m):
     # 78566's class word [ebp-1Ch] when the sweep's 2599F makes a creature
     # (the guards' calls pass their own)
     if m.u32(m.reg('esp')) == 0x25af9:
+        if plant:
+            m.w32(m.reg('esp') - 0x20, plant.pop(0))
         stales[0x78566].append(m.u32(m.reg('esp') - 0x20))
     return emu.PASS
 
@@ -453,13 +496,23 @@ def frame_writes(player, weapon):
 # 64708 (src/linkframe.rs) at the frame's start - slides, turns, locked
 # ones, doors, the player's +8Dh and the flags kinds, on the frame
 # world's objects (the other kinds are gen_linkframe's)
-AIMS = {'main': 100, 1: 40}.get(PART, 0)
+#
+# PART 2's aim block (its own stream): creature making with the monster
+# data there (mon_snap above) - a creature's marker where the camera
+# stands every case, monsters and classed people, so 2599F's 78566 runs
+# through and the creature reaches 2257C (the frame adapter's class word
+# and collide flag); such lines' writes start with 'monster'
+AIMS = {'main': 100, 1: 40, 2: 120}.get(PART, 0)
 for n in range(count + AIMS):
     aimed = n >= count and PART == 'main'
     links_aim = n >= count and PART == 1
+    mon_aim = n >= count and PART == 2
     if n == count:
-        r = random.Random(SEED * 1000 + (10 if PART == 'main' else 11))
-    pw.restore()
+        r = random.Random(SEED * 1000 + {'main': 10, 1: 11, 2: 12}[PART])
+    if mon_aim:
+        mon_snap.restore()
+    else:
+        pw.restore()
     e.write(0, LOW)
     player = pw.player(size=0x300)
     world = pw.world()
@@ -538,7 +591,7 @@ for n in range(count + AIMS):
           (0x195bf8, 4, r.choice([cam, player])), (0x195b68, 4, r.choice([cam, player])),
           (0x18dbfc, 4, 0), (0x195c44, 4, text + 0x47), (emu.RAND_SEED, 4, r.getrandbits(32))]
     fx = dict((a, v) for a, _, v in w)
-    if r.random() < 0.25:
+    if mon_aim or r.random() < 0.25:
         # a creature's marker where the camera stands: the sweep makes its
         # creature (2599F, 78566 with its class word)
         c = crs[r.randrange(4)]
@@ -547,6 +600,11 @@ for n in range(count + AIMS):
               (c + 0x13, 2, r.choice([r.randrange(0x2b), r.randrange(0x2b, 0x80), 0x80 | r.randrange(0x12)])),
               (c + 7, 4, fx[cam + 7]), (c + 0xb, 4, fx[cam + 0xb]), (c + 0xf, 4, fx[cam + 0xf]),
               (0x1959ac, 4, r.choice([5, 6, 100]))]
+    if mon_aim:
+        # the guards' countdown 40F7F at 0 (or 1): this frame or the next
+        # sends them (40C87(1)); none out of sight, so 2..5 new guards,
+        # each made by 78566 (kind 92h, CLASS18.CFG)
+        w.append((0x178a14, 4, r.choice([0, 0, 1, -1])))
     if r.random() < 0.3:
         eye = fx[cam + 0xb] - 0x48 - fx[0x195d70]
         w.append((0x12de00, 4, eye + r.choice([-6, -5, -4, 0, 4, 5, 6, 0x32 - 5, -0x32 + 5])))
@@ -612,6 +670,11 @@ for n in range(count + AIMS):
         q[0x50e3f] = [r.getrandbits(32) for _ in range(6)]
     if links_aim:
         q[0x99922] = [r.choice([0, 1]) for _ in range(8)]
+    if mon_aim:
+        # the creature's texture record: loaded (TEX) at once, or after waits
+        e.write(TEX, bytes(0x100))
+        plant[:] = [r.choice([0, 1, 5, 0xc, 0x11, 0x12, 0x12, 0x13]) for _ in range(6)]
+        q[0x135d00] = [0] * r.choice([0, 0, 1, 2]) + [TEX] * 40
     ans = ' '.join('%x=%s' % (a, ','.join('%x' % v for v in vs)) for a, vs in sorted(q.items()))
     for s in stales.values():
         s.clear()
@@ -649,8 +712,8 @@ for n in range(count + AIMS):
                 print('fault', n, f, getattr(e, 'fault', ''), file=sys.stderr)
         if res in ('exit', 'hang', 'fault', 'bound'):
             break
-    print('%d | %s | %s | %s | %s | %s' % (
-        n, ' '.join('%x:%d:%x' % t for t in w), ans,
+    print('%d | %s%s | %s | %s | %s | %s' % (
+        n, 'monster ' if mon_aim else '', ' '.join('%x:%d:%x' % t for t in w), ans,
         ' ; '.join(' '.join('%x:%d:%x' % t for t in fw) or '-' for fw in fws),
         ' '.join('%x=%s' % (a, ','.join('%x' % v for v in vs)) for a, vs in sorted(stales.items())),
         ' ; '.join(outs)))
