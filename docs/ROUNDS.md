@@ -3270,7 +3270,7 @@ differently before its fault point passes.
 | 5FE55's chance roll at equality, and 1..100 < 4 at 4 | click.rs | gap | reachable, not aimed: needs the roll's own value (two-pass capture) (audit 6 §10) |
 | the restore of the font words [142940]/[142948] | talk.rs | gap | below DGROUP, outside gen_talk's digests (audit 6 §10) |
 | seen's fault check before a line of sight | guards.rs | gap | missed because fault lines compare the result only (§15). **Fault round** should settle |
-| the frame adapter's 78566 class word and collide flag | frame.rs | gap | 78566 ends in its fatal box in every frame world (no monster/texture data), so 2599F never reaches 2257C there (§12) |
+| the frame adapter's 78566 class word and collide flag | frame.rs | gap | 78566 ends in its fatal box in every frame world (no monster/texture data), so 2599F never reaches 2257C there (§12). SETTLED in audit 8 §13 |
 | gen_diseaseday's curse loops not under LEAKCHECK | gen_diseaseday | gap | restored to the first case, the next case's free faults in the pool: state the restore doesn't reach, unfound (HARNESS.md restore contract) |
 | XnGine data interleaved with code below 170000h | all LEAKCHECK pairs | env | the full restore skips code pages (rewriting them made unicorn retranslate; gen_effect passed its 3 GB cap) - XnGine's data there is outside the check by construction |
 
@@ -3925,7 +3925,7 @@ the cases or the port).
 | start_held's stale word ^ 1 | effect.rs | - | SETTLED (§9): **caught** - gen_diseasespell's block 6 lands 5B408's first roll on the stale word's odd neighbour (two-pass seed) |
 | 5FE55's roll at equality and < 4 at 4 | click.rs | - | SETTLED (§9): **caught** (and the < 2 roll) - gen_click's block 6, two-pass seed |
 | the font words [142940]/[142948] restored | talk.rs | gap | below DGROUP, outside gen_talk's digests |
-| the frame adapter's 78566 class word and collide flag | frame.rs | gap | 78566 ends in its fatal box in every frame world (queue 3) |
+| the frame adapter's 78566 class word and collide flag | frame.rs | gap | SETTLED (§13): gen_frame2's creature block runs 78566 through with the monster data; class word (-> 0, ^ 1) and collide flag (0 -> 1) caught by tests/frame |
 | gen_diseaseday's curse loops under LEAKCHECK | gen_diseaseday | gap | SETTLED (§10): the state was low memory - LEAKCHECK's full restore skipped everything below 170000h, and a page-0 record an earlier case left was read back by a later 8DA91; leakcheck._case now puts back 0..10000h. The loops themselves were order-dependent (each case on the pool the last one left): they now `fresh` every case, both sides (970 lines changed); equal to their LEAKCHECK run |
 | crime's keeper (342E3) | crime.rs | - | SETTLED (§9): **unobservable** - no port code calls 342E3 by address any more; time passing reaches the keeper only through World::building_npc (the real routine, caught by gen_time's keeper block) and only with real rumours, which gen_crime (no game files) stubs - tests/crime's call(0x342E3) branch is dead |
 | attack's map note: the `?`, AttackText's keeper and box (3 mutants) | attack.rs | - | SETTLED (§9): keeper **caught** (gen_attack's note block); the `?` and the error box **unobservable** from the attack (see §9: no box is reachable inside 287BD there; its other None is a latched fault, rolled back) |
@@ -4271,3 +4271,47 @@ stream seed*1000+1, 40 texts of 33..40 %n on a real record, budget 300M):
 many sequential expansions in one run. Mutants 5/5 (31, 33, `>` for
 `>=`, the stop dropped, the exit dropped - the last only by the aim
 block). Result-only hang lines left: none.
+
+## 14. Audit 8 round 3 status: creature making in the frame worlds
+
+78566 (creature making) ran whole in the frame worlds but always ended in
+its fatal box: no MONSTER.BSA, no texture record. So the sweep's 2599F
+never reached 2257C, and the frame adapter's class word and collide flag
+were untested (audit 6 §12).
+
+gen_frame.py, PART 2 only (gen_frame2.py, frame2.txt): the monster
+session - MONSTER.BSA and CLASS00..18.CFG in the disk tables, MONSTER.BSA
+open at [195AC8], as gen_creature.py's - is made once before any stub
+(the path builder 6D13E is one) and kept as a second snapshot. A new aim
+block (its own stream, seed * 1000 + 12, 120 cases after the 750 random
+ones) restores it and, every case: a creature's marker where the camera
+stands (monsters, kinds 2Bh..7Fh, classed people); 135D00 answering a
+zeroed texture record at 370000h after 0-2 waits; 78566's class word
+planted at its entry (every word found in these worlds was 0, so
+`stale = 0` was equivalent until planted) - a class index 0..12h, or 13h
+(no such file); the guards' countdown [178A14] at 0/1/-1, so 40F7F sends
+them (none out of sight: 2..5 new guards, kind 92h, CLASS18.CFG). 135D00
+is a Python stub answering its queue now (the same line and 0 default as
+the native stub it replaces). 6CB53 runs for real when 78566 calls it
+(CLASSnn.CFG; the port's disk::load_file), and so does 6D13E when that
+load's finder 6CD6E calls it; every other caller's load stays a stub.
+Such lines' writes start with `monster`; tests/frame.rs makes the same
+session with the port's disk::add_file / archive::open after its restore.
+
+Lines: frame2.txt's first 750 byte-identical (frame.txt, mainloop.txt
+unchanged); the block 57 ok, 36 faults (garbage pointers in the AI and
+damage, as elsewhere in the frame), 27 game exits (a class word naming
+no file; a texture still 0 after its one wait - the original's
+"Insufficient texture memory"). 55 cases complete a creation (4D195),
+39 place guards (149 calls to 77960), about 500 2257C calls. gen_frame2
+19 s alone (load 8.6); byte-identical under LEAKCHECK=1; faultcheck:
+frame, frame2 and mainloop compare state.
+
+Mutations against tests/frame alone, final vectors: 17 of 17 caught -
+frame.rs: the class word (-> 0, ^ 1), the collide flag (0 -> 1),
+create's result dropped; creature.rs: the class index (stale ^ 1),
+idx == 12h, the class file's index, the texture wait, extra pictures,
+the guard's level roll (kind 92h, range(3, 6)); guards.rs: sent == 0,
+range(2, 5), kind 92h, +270h, place_guard's 0, the countdown's t > 0.
+Settles the frame adapter's row (§5).
+
