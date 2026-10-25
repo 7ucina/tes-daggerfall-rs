@@ -107,6 +107,9 @@ impl TalkHooks for Replay {
     fn quest_message(&mut self, _: &mut Machine, quest: u32, msg: u32) {
         self.call("H", &[quest, msg], false);
     }
+    fn draw_text(&mut self, _: &mut Machine, text: u32, x: u32, y: u32, colour: Option<u32>, width: u32) {
+        self.call("T", &[text, x, y, colour.unwrap_or(0), width], false);
+    }
     fn message(&mut self, _: &mut Machine, id: u32) {
         self.call("M", &[id], false);
     }
@@ -137,8 +140,9 @@ impl TalkHooks for Replay {
     fn load_image(&mut self, _: &mut Machine, name: u32) -> u32 {
         self.call("I", &[name, 0], true)
     }
-    fn person_face(&mut self, _: &mut Machine, obj: u32, face: u32) {
+    fn person_face(&mut self, _: &mut Machine, obj: u32, face: u32) -> Option<()> {
         self.call("A", &[obj, face], false);
+        Some(())
     }
     fn list_item(&mut self, _: &mut Machine, text: u32, x: u32, y: u32, colour: Option<u32>, width: u32) {
         match colour {
@@ -303,6 +307,17 @@ fn matches_original() {
                     converse::layout(&mut m, RUMS, hex(f[1]), hex(f[2]));
                 }
                 format!("{:x}:{:x}", m.r32(converse::LINES), m.r32(converse::HEAD_LINES))
+            }
+            "face" | "line" => {
+                let a: Vec<u32> = args.iter().map(|s| hex(s)).collect();
+                let r = match head[0] {
+                    "face" => person_face(&mut m, a[0], a[1]),
+                    _ => list_line(&mut m, &mut h, a[0], a[1], a[2], Some(a[3]), a[4]),
+                };
+                match r {
+                    Some(()) => "ok".to_string(),
+                    None => ended(&m),
+                }
             }
             "news" => match m.guard(|m| converse::any_news(m, &mut h)).flatten() {
                 Some(()) => {

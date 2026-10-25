@@ -691,7 +691,7 @@ fn opened(m: &mut Machine, h: &mut impl TalkHooks, obj: u32) -> Option<u32> {
         let seed = rand(m);
         m.w32(0x19_65C8, seed);
         if m.r8(FACE_LOADED) == 0 {
-            h.person_face(m, m.r32(TALKED_TO), m.r32(FACE));
+            h.person_face(m, m.r32(TALKED_TO), m.r32(FACE))?;
         }
         let rumour = crate::rumour::about_person(m, h, m.r32(m.r32(TALKED_TO).wrapping_add(0x1F)))?;
         let own = m.r32(OWN_FACTION);

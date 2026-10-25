@@ -723,3 +723,93 @@ for n in range(count, count + EXTRA):
         ','.join('%x:%s' % (a, b.hex()) for a, b in writes if b), args,
         res, ' ; '.join(calls) or '-', digests(), '-' if rumours is None else rumours.hex() or 'e',
         timestubs.time_digest(tlog)))
+
+# block 3 (its own stream, after block 2): the face picture 411BF and a
+# list line 17A61 (its drawing 7CA1F stubbed) called directly; the rest
+# as block 1. (A 'qrc' op, 4A748 on a quest's QRC, is left out until the
+# expander's divergence on M0B00Y07's message 3EAh is found - ROUNDS.md.)
+r = random.Random((int(sys.argv[3]) if len(sys.argv) > 3 else 1) * 1000 + 3)
+rec(0x411BF, 'A', ('eax', 'edx'), unless=lambda ret: ret == emu.RET_MAGIC)
+
+
+def list_item3(m):
+    if m.u32(m.reg('esp')) == emu.RET_MAGIC:
+        return emu.PASS
+    list_item(m)
+
+
+e.stub(0x17A61, list_item3)
+
+
+def draw(m):
+    """7CA1F (5 arguments, the width on the stack)."""
+    calls.append('T %x %x %x %x %x' % (m.reg('eax'), m.reg('edx'), m.reg('ebx'), m.reg('ecx'), m.stack_arg(0)))
+    m.pop_args = 4
+
+
+e.stub(0x7CA1F, draw)
+QRCS = sorted(f[:-4].encode() for f in os.listdir(os.path.join(sys.argv[2], 'ARENA2'))
+              if f.upper().endswith('.QRC') and len(f) == 12)
+
+
+def qrc_ids(name):
+    b = dos.host_bytes(os.path.join(sys.argv[2], 'ARENA2', name.decode() + '.QRC'))
+    n = struct.unpack_from('<h', b, 0)[0] // 6
+    return [struct.unpack_from('<H', b, 2 + 6 * k)[0] for k in range(max(n, 0))]
+
+
+BLOCK3 = int(sys.argv[6]) if len(sys.argv) > 6 else 300
+for n in range(count + EXTRA, count + EXTRA + BLOCK3):
+    snap.restore()
+    session()
+    hit[0] = 0
+    tlog.clear()
+    op = r.choice(['face', 'face', 'line'])
+    seed = r.getrandbits(32)
+    fills = [(a, sz, n * 16 + k) for k, (a, sz) in enumerate(BUFS)]
+    writes = [(emu.RAND_SEED, w32(seed))]
+    for a, sz, s in fills:
+        e.write(a, fill(s, sz))
+    ids = world(n, writes)
+    if op == 'qrc':
+        name = r.choice(QRCS + [b'ZZZZZZZZ', b'00b00y00'])
+        num = r.choice([0, 0, 0, 0, 1, 0x80, 0xFFFB, 0x3039])
+        ids_ = qrc_ids(name) if name in QRCS else []
+        msg = r.choice(ids_ * 3 + [r.randrange(0x10000), 0x3E8, 0x3EB]) if ids_ else r.randrange(0x10000)
+        width = r.choice([0, 0, 0, 0x40, 0x100])
+        writes += [(QSTR, bytes([0xE])), (QSTR + 4, w16(num)), (QSTR + 6, (name + b'\0' * 8)[:8]),
+                   (QSTR + 0xE, bytes([r.choice([0, 0x41])])), (0x196295, bytes([r.choice([0, 0, 1])]))]
+        args = '%x %x %x' % (QSTR, msg, width)
+        apply([], writes)
+        calls.clear()
+        res = run(0x4A748, eax=QSTR, edx=msg, ebx=0, ecx=width)
+    elif op == 'face':
+        table = [e.u16(0x17B66D + 2 * k) for k in range(0x18)]
+        pic = r.choice([r.choice(table) << 7 | r.randrange(128), r.randrange(0x10000), r.randrange(0x40) << 7,
+                        r.randrange(0x30)])
+        writes += [(OBJ + 0x1B, w16(pic)), (OBJ + 0x1F, w32(r.getrandbits(32))),
+                   (0x195A84, w32(r.choice([OBJ, REC, PB]))),
+                   (0x19627B, bytes([r.randrange(256)]))]
+        args = '%x %x' % (OBJ, FACS)
+        apply([], writes)
+        calls.clear()
+        res = run(0x411BF, eax=OBJ, edx=FACS)
+    else:
+        text = bytes(r.choice(b' abcdefghijklmnopqrstuvwxyzABC.\x7f\x01') for _ in range(r.randrange(0, 40)))
+        writes += [(RUMS, text + b'\0'), (0x196580, w16(r.choice([0, 5, -3, r.randrange(0x10000)]))),
+                   (0x196578, w32(r.choice([0, 0x40, 0xFFFF, 0x80000000, r.randrange(0x200)]))),
+                   (0x12DA40, w16(r.choice([3, 0, -2, r.randrange(0x10000)]))),
+                   (0x12DA48, w16(r.choice([1, 0, -1, r.randrange(0x10000)]))),
+                   (0x142940, w16(r.randrange(0x10000))), (0x142948, w16(r.randrange(0x10000)))]
+        x, y, c, wd = (r.randrange(0x10000), r.randrange(0x10000), r.randrange(0x10000),
+                       r.choice([0x9C, 0, r.randrange(0x10000)]))
+        args = '%x %x %x %x %x' % (RUMS, x, y, c, wd)
+        apply([], writes)
+        calls.clear()
+        res = run(0x17A61, eax=RUMS, edx=x, ebx=y, ecx=c, stack=[wd])
+    if res not in ('fault', 'exit'):
+        res = 'ok'  # (none of the three returns a value)
+    print('%s %d %x %s | %s | %s | %s | %s %s | %s | %s | %s' % (
+        op, n, seed, 'U' if hit[0] else 'P', ','.join('%x:%x:%d' % f for f in fills),
+        ','.join('%x:%s' % (a, b.hex()) for a, b in writes if b), args,
+        res, ' ; '.join(calls) or '-', digests(), '-', timestubs.time_digest(tlog)))
