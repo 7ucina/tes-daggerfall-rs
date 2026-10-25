@@ -36,7 +36,8 @@ struct Replay {
 
 impl QcomHooks for Replay {
     fn call(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32 {
-        if self.lenient && self.at >= self.log.len() {
+        // the original made no call after its faulting access
+        if m.stopped() || (self.lenient && self.at >= self.log.len()) {
             return 0;
         }
         let (want, wargs, ret) = self.log.get(self.at).unwrap_or_else(|| panic!("extra call {addr:x} {args:x?}"));
@@ -122,12 +123,17 @@ fn region_case(rw: &mut common::RegionWorld, line: &str, seen: &mut std::collect
     common::build_steps(rw, p[1], &mut objs);
     let m = &mut rw.m;
     m.w32(SEED, hex(head[2]));
-    let mut h = Replay { log: parse_log(p[4]), at: 0, answer: 0, lenient: p[3] == "fault", real: true };
-    let got = m.guard(|m| qmisc::move_to_place(m, &mut h, ACT)).flatten();
+    let mut h = Replay { log: parse_log(p[4]), at: 0, answer: 0, lenient: p[3] == "hang", real: true };
+    let got = common::run(m, |m| qmisc::move_to_place(m, &mut h, ACT));
     *seen.entry(format!("R {}", p[3])).or_insert(0) += 1;
-    if p[3] == "fault" {
+    if p[3] == "hang" {
+        // out of budget anywhere: result only
         assert_eq!((got, rw.m.exit_code), (None, None), "case {}", head[1]);
         return;
+    }
+    if p[3] == "fault" {
+        // compared like an ok line up to the faulting access
+        assert!(m.latched(), "a None that isn't a latched fault, case {}", head[1]);
     }
     let res = match got {
         Some(()) => "ok",
@@ -203,21 +209,28 @@ fn matches_original() {
         let log = parse_log(p[4]);
         let op: Vec<&str> = p[2].split(' ').collect();
         let a: Vec<u32> = op[1..].iter().map(|s| hex(s)).collect();
-        let mut h = Replay { log, at: 0, answer: if op[0] == "o" { a[1] } else { 0 }, lenient: p[3] == "fault", real: false };
+        let mut h = Replay { log, at: 0, answer: if op[0] == "o" { a[1] } else { 0 }, lenient: p[3] == "hang", real: false };
         let got = match op[0] {
-            "t" => m.guard(|m| qmisc::twin(m, a[0], a[1])).flatten().map(|v| format!("ok {v:x}")),
-            "h" => m.guard(|m| qmisc::hand_over(m, &mut h, a[0], a[1])).flatten().map(|_| "ok".into()),
-            "i" => m.guard(|m| qmisc::item_icon(m, a[0], a[1], a[2], a[3])).flatten().map(|_| "ok".into()),
-            "p" => m.guard(|m| qmisc::pickpocket(m, &mut h, a[0], a[1], a[2])).flatten().map(|_| "ok".into()),
-            "m" => m.guard(|m| qmisc::move_to_place(m, &mut h, a[0])).flatten().map(|_| "ok".into()),
-            _ => m.guard(|m| quests::offer(m, &mut h, a[0])).map(|v| format!("ok {v:x}")),
+            "t" => common::run(&mut m, |m| qmisc::twin(m, a[0], a[1])).map(|v| format!("ok {v:x}")),
+            "h" => common::run(&mut m, |m| qmisc::hand_over(m, &mut h, a[0], a[1])).map(|_| "ok".into()),
+            "i" => common::run(&mut m, |m| qmisc::item_icon(m, a[0], a[1], a[2], a[3])).map(|_| "ok".into()),
+            "p" => common::run(&mut m, |m| qmisc::pickpocket(m, &mut h, a[0], a[1], a[2])).map(|_| "ok".into()),
+            "m" => common::run(&mut m, |m| qmisc::move_to_place(m, &mut h, a[0])).map(|_| "ok".into()),
+            _ => common::run(&mut m, |m| Some(quests::offer(m, &mut h, a[0]))).map(|v| format!("ok {v:x}")),
         };
         *seen.entry(format!("{} {}", op[0], if p[3] == "fault" { "fault" } else { "ok" })).or_insert(0) += 1;
-        if p[3] == "fault" {
+        if p[3] == "hang" {
+            // out of budget anywhere: result only
             assert_eq!((got, m.exit_code), (None, None), "case {}", head[0]);
             continue;
         }
-        assert_eq!(got.as_deref(), Some(p[3]), "result, case {}", head[0]);
+        if p[3] == "fault" {
+            // compared like an ok line up to the faulting access
+            assert_eq!((got.as_deref(), m.exit_code), (None, None), "case {}", head[0]);
+            assert!(m.latched(), "a None that isn't a latched fault, case {}", head[0]);
+        } else {
+            assert_eq!(got.as_deref(), Some(p[3]), "result, case {}", head[0]);
+        }
         assert_eq!(h.at, h.log.len(), "calls missing, case {}", head[0]);
         let mut ds = vec![format!("{:08x}", common::fnv(&m.mem[IMAGE.0..IMAGE.0 + IMAGE.1]))];
         ds.extend(BUFS.iter().map(|&(a, s)| format!("{:08x}", common::fnv(&m.mem[a as usize..a as usize + s]))));
