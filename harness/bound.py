@@ -70,3 +70,28 @@ def count(e, addr, limit):
 
     e.uc.hook_add(UC_HOOK_CODE, hit, begin=addr, end=addr)
     e.bound_resets.append(lambda: n.__setitem__(0, 0))
+
+
+def text(e):
+    """The text routines' bounds, for every generator that runs them
+    (the port's text.rs stops there):
+    - 3D412's first scan (its variants, to FEh) runs a 16-bit index over
+      the record: with no FEh in the 64K bytes around it, it goes round
+      for ever. The port gives up when the index comes round to 0 again:
+      3D5F9 with the index word [EBP-10h] repeating, a fresh set per scan.
+    - The expander (4633F) copies a symbol's name (and after a backquote
+      its second part) into a 400h-byte frame buffer at EBP-440h until
+      '_' or '`'; its index is 16 bits wide, so past 400h bytes the copy
+      writes over the source pointer at EBP-40h and runs wild. The port
+      gives up once 400h bytes are in (text.rs FRAME): the loop heads
+      463FD/46471 with the index at 400h - all the original wrote is that
+      stack buffer, which no generator compares."""
+    revisit(e, 0x3d5f9, lambda e: e.u16(e.reg('ebp') - 0x10), reset_at=0x3d5eb)
+
+    def frame_full(uc, a, size, _):
+        if e.u32(e.reg('ebp') - 0x20) >= 0x400:
+            e.bounded = '%x' % a
+            uc.emu_stop()
+
+    for head in (0x463fd, 0x46471):
+        e.uc.hook_add(UC_HOOK_CODE, frame_full, begin=head, end=head)
