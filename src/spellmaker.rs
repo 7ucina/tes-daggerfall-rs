@@ -43,6 +43,9 @@ use crate::spell::{COST_RECORD, FACTORS, FOUND_OBJECT, FOUND_SLOT, cost_formula,
 use crate::text::itoa;
 
 pub trait SpellmakerHooks: ArchiveHooks {
+    /// The keyboard interrupt letting go of the key [142309] that 37732
+    /// spins on at 37740 (the hook clears it; harness: a code hook there).
+    fn release_key(&mut self, m: &mut Machine);
     /// 3F09F: a message box from TEXT.RSC record `id`.
     fn message(&mut self, m: &mut Machine, id: u32, arg: u32);
     /// 3EC2A: a notice with the text at `text`.
@@ -357,11 +360,14 @@ pub fn open(m: &mut Machine, h: &mut impl SpellmakerHooks, opening: u32) -> Opti
 
 /// 37732: close the spellmaker: its pictures freed; 1. A right-click on
 /// Exit deletes a library spell instead (or explains the button); 0. The
-/// original first waits for a key byte at [142309] to clear: never here
-/// (None).
+/// original first spins at 37740 until the key byte [142309] clears (the
+/// keyboard interrupt: `release_key`); left down, for ever (None).
 pub fn close(m: &mut Machine, h: &mut impl SpellmakerHooks) -> Option<u32> {
     if m.r8(0x14_2309) != 0 {
-        return None;
+        h.release_key(m);
+        if m.r8(0x14_2309) != 0 {
+            return None;
+        }
     }
     if right_click(m) {
         if m.r8(LIBRARY_ALLOWED) & 1 != 0 {

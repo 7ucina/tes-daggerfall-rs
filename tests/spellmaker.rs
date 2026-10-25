@@ -30,6 +30,10 @@ impl ArchiveHooks for Rec {
 }
 
 impl SpellmakerHooks for Rec {
+    fn release_key(&mut self, m: &mut Machine) {
+        common::log(m, &mut self.calls, "K".into());
+        m.w8(0x14_2309, 0);
+    }
     fn message(&mut self, m: &mut Machine, id: u32, arg: u32) {
         common::log(m, &mut self.calls, format!("M {id:x} {arg:x}"));
     }

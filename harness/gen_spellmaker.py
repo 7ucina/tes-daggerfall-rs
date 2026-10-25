@@ -33,6 +33,7 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import dos  # noqa: E402
+from unicorn import UC_HOOK_CODE  # noqa: E402
 import emu  # noqa: E402
 from fill import fill, fnv  # noqa: E402
 
@@ -80,6 +81,16 @@ def main():
     snap = dos.Snapshot(e, d)
     calls = []
     pick = [0]
+
+    # 37732 spins at 37740 until the key byte [142309] clears - the
+    # keyboard interrupt's work, absent here: a code hook at the spin is
+    # that interrupt letting the key go (logged 'K'; the port's release_key)
+    def key_release(uc, addr, size, data):
+        if e.u8(0x142309) != 0:
+            e.flush_logs()
+            calls.append('K')
+            e.w8(0x142309, 0)
+    e.uc.hook_add(UC_HOOK_CODE, key_release, begin=0x37740, end=0x37740)
     e.record(0x3f09f, 'M', calls, regs=('eax', 'edx'))
     e.record(0x3ec2a, 'N', calls, regs=('eax', 'edx'))
     e.record(0x69938, 'D', calls, regs=('eax', 'edx', 'ebx'))
