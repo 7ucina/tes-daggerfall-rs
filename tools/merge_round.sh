@@ -53,6 +53,16 @@ fi
 fi
 
 if [ -d "$wt" ]; then
+    # a fork's hung test or sweep can outlive it (two ran for over a day
+    # from removed worktrees); stop anything still running from this one
+    abs=$(cd "$wt" && pwd -P)
+    # the path goes in through the environment so awk's own command line
+    # doesn't contain it (and so doesn't match itself)
+    pids=$(ps -eo pid=,args= | W="$abs/" awk 'index($0, ENVIRON["W"]) {print $1}')
+    if [ -n "$pids" ]; then
+        echo "stopping processes still running from $wt: $pids" >&2
+        kill $pids 2>/dev/null || true
+    fi
     for link in re .venv; do
         [ -L "$wt/$link" ] && rm "$wt/$link"
     done
