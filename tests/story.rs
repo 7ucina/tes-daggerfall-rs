@@ -164,7 +164,7 @@ fn matches_original() {
             continue;
         }
         if p[4] == "fault" || p[4] == "hang" {
-            assert_eq!(got, None, "{:.300}", p[0]);
+            assert_eq!((got, m.exit_code), (None, None), "{:.300}", p[0]);
             continue;
         }
         let res = match got {

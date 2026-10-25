@@ -32,7 +32,8 @@ fn matches_original() {
                 let got = match spell_cost(&mut m, REC, CASTER) {
                     None => {
                         faults += 1;
-                        "fault".to_string()
+                        // a fatal box in the port is not the original's fault
+                        if m.exit_code.is_some() { "exit" } else { "fault" }.to_string()
                     }
                     Some(v) => {
                         let mc: Vec<u8> =

@@ -177,6 +177,7 @@ fn matches_original() {
                     Some(t) => t,
                     None => {
                         assert_eq!(p[2], "fault", "result: {line:.200}");
+                        assert_eq!(m.exit_code, None, "the port ended the game where the original faulted");
                         cases += 1;
                         continue;
                     }
@@ -202,6 +203,9 @@ fn matches_original() {
             }
         };
         let r: Vec<&str> = p[2].split(' ').collect();
+        // the port carried on: the original must have too (transport and
+        // plan have no result to compare)
+        assert_ne!(r[0], "fault", "the port carried on where the original faulted: {line:.200}");
         if !matches!(a[0], "transport" | "plan") {
             assert_eq!(res, hex(r[0]), "result: {line:.200}");
         }

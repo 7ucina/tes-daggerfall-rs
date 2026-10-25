@@ -148,6 +148,17 @@ How a routine gets ported and checked. Read this before starting a round.
   the whole stream and needs a full re-sweep; say so in the commit.
 - Where the original faults (bad pointer, runaway walk), the port
   returns `None`; keep the original's bugs.
+- Every line's outcome is compared, whatever the op returns: ok
+  (the port gave Some), fault (None, `exit_code` still None), exit (None,
+  `exit_code` Some(10)) or hang. A unit op, or one whose result isn't
+  compared, must still fail when the port carries on where the original
+  faulted (`assert_ne!(outcome, "fault")` on the Some path), and a fault
+  line must fail when the port showed the fatal box instead. Branch on the
+  vector's outcome first, or map the port's into the same words and
+  compare strings. (tests/click.rs once passed lines where the port ran on
+  past the original's fault, and career passed a port fatal box after a
+  latched fault; `Machine::fatal_box` now stops without ending the game
+  when the guard's fault latch is already set.)
 - Division by zero never faults: the game installs a divide-error handler
   (XnGine 149FC8) that skips the div/idiv and leaves EAX = EDX = 0.
   harness/emu.py applies it to every div/idiv before it executes (native

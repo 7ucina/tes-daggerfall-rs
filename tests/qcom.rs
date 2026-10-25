@@ -122,6 +122,7 @@ fn matches_original() {
         let got = run(&mut m, &mut h, QB);
         if p[2] == "fault" {
             assert_eq!(got, None, "case {}", head[0]);
+            assert_eq!(m.exit_code, None, "the port ended the game where the original faulted");
         } else {
             assert_eq!(got, Some(()), "case {}", head[0]);
             assert_eq!(h.at, h.log.len(), "calls missing, case {}", head[0]);

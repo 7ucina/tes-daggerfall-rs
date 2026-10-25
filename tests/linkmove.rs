@@ -41,7 +41,7 @@ fn matches_original() {
         let calls = if calls.is_empty() { "-".to_string() } else { calls.join(" ; ") };
         assert_eq!(calls, rcalls, "{n} {op}: calls");
         match res {
-            "fault" | "hang" => assert!(got.is_none(), "{n} {op}: the original gives {res}"),
+            "fault" | "hang" => assert!(got.is_none() && pw.m.exit_code.is_none(), "{n} {op}: the original gives {res}"),
             "exit" => assert!(got.is_none() && pw.m.exit_code == Some(10), "{n} {op}: exit"),
             _ => {
                 assert!(got.is_some(), "{n} {op}: the port stops");

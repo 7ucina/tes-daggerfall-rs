@@ -164,8 +164,14 @@ fn matches_original() {
         let want: Vec<&str> = p[3].split(' ').collect();
         if want[0] == "fault" {
             assert_eq!(got, None, "the original faults: {line}");
+            assert_eq!(m.exit_code, None, "the port ended the game where the original faulted: {line:.200}");
+            (m, snap) = session(&img);
+        } else if want[0] == "exit" {
+            // the fatal error box: a handler gave no text (a fresh session, as the generator)
+            assert_eq!((got, m.exit_code), (None, Some(10)), "{line:.200}");
             (m, snap) = session(&img);
         } else if got.is_none() {
+            assert_eq!(m.exit_code, None, "the port ended the game where the original carried on: {line:.200}");
             assert_eq!(head[2], "U", "None where the original ran only ported handlers: {line}");
         } else {
             let mut ds: Vec<String> = vec![format!("{:x}", got.unwrap()), format!("{:x}", out.len()),

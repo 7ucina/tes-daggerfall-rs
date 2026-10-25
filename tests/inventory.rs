@@ -88,6 +88,7 @@ fn matches_original() {
         .map(|v: Option<u32>| v.unwrap_or(u32::MAX));
         if p[3] == "fault" {
             assert_eq!(res, None, "case {n}: {}", p[0]);
+            assert_eq!(pw.m.exit_code, None, "the port ended the game where the original faulted");
             cases += 1;
             continue;
         }

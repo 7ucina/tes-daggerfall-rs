@@ -89,7 +89,7 @@ fn matches_original() {
         assert!(h.1.is_none(), "the port didn't ask for 1CA8C's stale count: case {}", a[0]);
         let r: Vec<&str> = p[3].splitn(2, ' ').collect();
         if r[0] == "fault" {
-            assert_eq!(res, None, "{}", &line[..80.min(line.len())]);
+            assert_eq!((res, m.exit_code), (None, None), "{}", &line[..80.min(line.len())]);
         } else {
             if r[0] == "exit" {
                 // the fatal error box ended the game: the state is where it stopped

@@ -171,7 +171,7 @@ fn matches_original() {
         let r: Vec<&str> = p[3].splitn(2, ' ').collect();
         if r[0] == "fault" {
             faults += 1;
-            assert_eq!(res, None, "case {}", a[0]);
+            assert_eq!((res, m.exit_code), (None, None), "case {}", a[0]);
         } else {
             if r[0] == "exit" {
                 // the fatal error box ended the game: the state is where it stopped

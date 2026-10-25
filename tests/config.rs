@@ -59,10 +59,11 @@ fn matches_original() {
         let r: Vec<&str> = p[3].split(' ').collect();
         match r[0] {
             "fault" => {
-                assert_eq!(got, None, "{line:.120}");
+                assert_eq!((got, m.exit_code), (None, None), "{line:.120}");
                 cases += 1;
                 continue;
             }
+            // the program's own exit (9DB11, a hook: its "X" call is compared below)
             "exit" => assert_eq!(got, None, "{line:.120}"),
             _ => assert_eq!(got, Some(()), "{line:.120}"),
         }

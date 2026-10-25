@@ -271,7 +271,7 @@ fn matches_original() {
                 if head[0] == "event" {
                     match start_event(&mut m, a[0], a[1]) {
                         Some(()) => "ok".to_string(),
-                        None => "fault".to_string(),
+                        None => ended(&m),
                     }
                 } else {
                     end_event(&mut m, a[0], a[1]);

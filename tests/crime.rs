@@ -233,6 +233,7 @@ fn matches_original() {
         // nothing else is compared
         let Some(res) = res else {
             assert_eq!(p[3], "fault", "{kind} case {n}");
+            assert_eq!(m.exit_code, None, "the port ended the game where the original faulted");
             cases += 1;
             continue;
         };

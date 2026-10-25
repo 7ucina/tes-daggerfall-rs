@@ -150,7 +150,7 @@ fn matches_original() {
         match r[0] {
             // a fault, or a scan that goes round forever
             "fault" | "hang" => {
-                assert_eq!(res, None, "case {}", a[1]);
+                assert_eq!((res, m.exit_code), (None, None), "case {}", a[1]);
                 continue;
             }
             // the fatal error box ended the game: the state is where it stopped

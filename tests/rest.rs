@@ -128,6 +128,7 @@ fn matches_original() {
         let r: Vec<&str> = p[2].splitn(2, ' ').collect();
         if r[0] == "fault" {
             assert_eq!(res, None, "{line:.200}");
+            assert_eq!(m.exit_code, None, "the port ended the game where the original faulted");
         } else {
             // routines without a result return whatever EAX held: only
             // the ones with a result are compared

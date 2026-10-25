@@ -112,6 +112,7 @@ fn matches_original() {
         assert!(h.0.stale.is_empty(), "the port took fewer stale group words than the original: {line:.200}");
         if p[2] == "fault" {
             assert_eq!(res, None, "{line:.200}");
+            assert_eq!(m.exit_code, None, "the port ended the game where the original faulted");
             let s = session(&img);
             m = s.0;
             snap = s.1;

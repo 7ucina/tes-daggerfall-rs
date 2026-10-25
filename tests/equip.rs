@@ -90,6 +90,7 @@ fn matches_original() {
         let res: Option<u32> = equip(m, &mut h, args[0]).map(|_| u32::MAX);
         if p[3] == "fault" {
             assert_eq!(res, None, "case {n}: {}", p[0]);
+            assert_eq!(pw.m.exit_code, None, "the port ended the game where the original faulted");
             cases += 1;
             continue;
         }

@@ -98,6 +98,7 @@ fn matches_original() {
         };
         if p[3] == "fault" {
             assert_eq!(got, None, "case {}", p[0]);
+            assert_eq!(m.exit_code, None, "the port ended the game where the original faulted");
             faults += 1;
         } else {
             assert!(got.is_some(), "fault, case {}", p[0]);

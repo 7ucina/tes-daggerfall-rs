@@ -58,6 +58,9 @@ def qstub(m):
 
 
 e.stub(0x2ce9e, qstub)
+# the fatal error box (a handler with no text, 4633F's 1231 path): an "exit"
+# line. Unstubbed, the real box ended at the DOS exit and read as "fault".
+e.fatal_box('E', [])
 
 # (address, size): pointer globals aimed at fill buffers
 PTRS = [0x195be0, 0x195a80, 0x195aa8, 0x195ac4, 0x195bdc, 0x196728, 0x196720, 0x19671c,
@@ -334,6 +337,8 @@ for n in range(int(sys.argv[3]) if len(sys.argv) > 3 else 3000):
         res = '%x' % e.call(0x4633f, eax=SRC, edx=DST)
     except (emu.Fault, emu.Hang):
         res = 'fault'
+    except emu.GameExit:
+        res = 'exit'
     print('%d %s %x | %s | %s | %s %08x %08x %08x %s %x %x %x %08x | %s' % (
         n, flag, seed, tmpl.encode().hex(), ' '.join('%x' % v for v in over), res,
         fnv(e.read(DST, 0x2000)), fnv(e.read(*WORK)), fnv(e.read(*MC)), ';'.join(quest) or '-',
