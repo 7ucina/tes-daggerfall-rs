@@ -84,6 +84,9 @@ impl AttackHooks for Rec {
             0x6_328F => pop(&mut self.hear),
             0x4_2F0F => pop(&mut self.key),
             0xC_B381 => pop(&mut self.at),
+            // 9A6D0 (the world's flag, for the front door): bit 3 of its
+            // first argument, as the generator answers
+            0x9_A6D0 => (args[0] >> 3) & 1,
             _ => {
                 let tag = if addr == 0x2_F490 { "hurt".to_string() } else { format!("{addr:x}") };
                 self.log(m, &tag, args);
