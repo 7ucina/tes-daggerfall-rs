@@ -201,21 +201,6 @@ impl<H: QcomHooks> CurseHooks for Ports<'_, H> {
     fn message(&mut self, m: &mut Machine, id: u32, flag: u32) {
         self.0.call(m, 0x3_F09F, &[id, flag]);
     }
-    fn load_location(&mut self, m: &mut Machine, index: u32) -> u32 {
-        self.0.call(m, 0x1_E34D, &[index])
-    }
-    fn place(&mut self, m: &mut Machine, region: u32, kind: u32, word: u32, zero: u32) {
-        self.0.call(m, 0x8_76AD, &[region, kind, word, zero]);
-    }
-    fn place_flag(&mut self, m: &mut Machine, obj: u32, n: u32, zero: u32) -> u32 {
-        self.0.call(m, 0x9_A0A0, &[obj, n, zero])
-    }
-    fn clear_place_flag(&mut self, m: &mut Machine, obj: u32, n: u32) {
-        self.0.call(m, 0x9_A6D0, &[obj, n]);
-    }
-    fn free_location(&mut self, m: &mut Machine) {
-        self.0.call(m, 0x8_6397, &[]);
-    }
     fn equip_call(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32 {
         self.0.call(m, addr, args)
     }
