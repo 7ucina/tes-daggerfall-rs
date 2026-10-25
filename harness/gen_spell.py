@@ -10,6 +10,7 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import emu  # noqa: E402
+import leakcheck  # noqa: E402
 from fill import Bufs, fnv  # noqa: E402
 
 REC, CASTER, TARGET, RESIST, ARENA, OUT = 0x300000, 0x301000, 0x302000, 0x303000, 0x310000, 0x320000
@@ -117,5 +118,6 @@ def lists(n, find):
 
 
 for n in range(int(sys.argv[3]) if len(sys.argv) > 3 else 8000):
+    leakcheck.fresh(e)
     k = n % 4
     print(cost(n) if k == 0 else save(n) if k == 1 else lists(n, k == 3))

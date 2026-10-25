@@ -12,12 +12,14 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import emu  # noqa: E402
+import leakcheck  # noqa: E402
 from fill import fill, fnv  # noqa: E402
 
 Q, LIST, SIZES = 0x300000, 0x195a14, 0x199788
 e = emu.Emu(sys.argv[1])
 r = random.Random(int(sys.argv[2]) if len(sys.argv) > 2 else 1)
 for n in range(4000):
+    leakcheck.case(e)
     e.write(Q, fill(n * 2, 0x40))
     e.write(SIZES, fill(n * 2 + 1, 0x20))
     e.write(LIST, fill(n * 3, 100))

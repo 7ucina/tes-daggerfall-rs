@@ -21,6 +21,7 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import dos  # noqa: E402
+import leakcheck  # noqa: E402
 import emu  # noqa: E402
 from fill import fnv  # noqa: E402
 
@@ -79,6 +80,7 @@ print('load |', digests(), ' ; '.join(calls) or '-')
 calls.clear()
 
 for n in range(count):
+    leakcheck.fresh(e, d)
     k = r.random()
     col = r.choice([r.randrange(-2, 1002), r.randrange(0, 1000), 0, 999, 1000, -1])
     row = r.choice([r.randrange(-3, 504), r.randrange(0, 500), 0, 499, 500, 1])

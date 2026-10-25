@@ -296,6 +296,7 @@ fn matches_original() {
     let mut seen = std::collections::HashMap::new();
     let mut cases = 0;
     for line in common::vectors("shelf.txt").lines() {
+        common::leak_case(&mut m);
         let p: Vec<&str> = line.split(" | ").collect();
         m.mem.copy_from_slice(&base.mem);
         m.dpmi_top = base.dpmi_top;

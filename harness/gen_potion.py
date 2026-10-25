@@ -16,6 +16,7 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import emu  # noqa: E402
+import leakcheck  # noqa: E402
 from fill import fill, fnv  # noqa: E402
 
 PLAYER, DUNGEON = 0x302000, 0x303000
@@ -99,6 +100,7 @@ def tree(n, kinds):
 
 
 for n in range(count):
+    leakcheck.case(e)
     op = r.choice(['match', 'match', 'custom', 'custom', 'sort', 'chosen', 'choose', 'scroll',
                    'has', 'recipes'])
     loc = setup(n)

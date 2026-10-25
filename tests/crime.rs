@@ -155,6 +155,7 @@ fn matches_original() {
     let dgroup = m.mem[0x17_0000..0x1B_6000].to_vec();
     let mut cases = 0;
     for line in common::vectors("crime.txt").lines() {
+        common::leak_case(&mut m);
         let p: Vec<&str> = line.split(" | ").collect();
         let head: Vec<&str> = p[0].split(' ').collect();
         let (kind, n, seed, arg) = (head[0], head[1].parse::<u64>().unwrap(), hex(head[2]), hex(head[3]));

@@ -15,6 +15,7 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import dos  # noqa: E402
+import leakcheck  # noqa: E402
 import emu  # noqa: E402
 from fill import fill, fnv  # noqa: E402
 
@@ -89,6 +90,7 @@ def digests(m):
 
 VALUES = [0, 1, 7, 99, 100, 1000, 12345, 250000, 0x7FFFFFFF, 0xFFFFFFFF, 0x80000000]
 for n in range(int(sys.argv[4]) if len(sys.argv) > 4 else 6000):
+    leakcheck.case(e)
     s = state(n)
     apply(e, s)
     s += [e.u32(0x195d2c), e.u32(0x195d30)]

@@ -12,6 +12,7 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import emu  # noqa: E402
+import leakcheck  # noqa: E402
 from fill import fill, fnv  # noqa: E402
 
 SHOP, ITEMS, SIZE = 0x300000, 0x301000, 0x100
@@ -25,6 +26,7 @@ def word():
 
 
 for n in range(int(sys.argv[3]) if len(sys.argv) > 3 else 3000):
+    leakcheck.case(e)
     e.write(SHOP, fill(n * 20, SIZE))
     count = r.choice([0, 1, 1, 2, 3, 5, 8])
     items = [ITEMS + SIZE * k for k in range(count)]

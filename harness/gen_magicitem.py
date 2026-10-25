@@ -29,6 +29,7 @@ from unicorn import UC_HOOK_CODE  # noqa: E402
 from unicorn.x86_const import UC_X86_REG_EBP  # noqa: E402
 
 import dos  # noqa: E402
+import leakcheck  # noqa: E402
 import emu  # noqa: E402
 from fill import fill, fnv  # noqa: E402
 
@@ -207,12 +208,14 @@ def case(n, r, aim):
 r = random.Random(int(sys.argv[3]) if len(sys.argv) > 3 else 1)
 count = int(sys.argv[4]) if len(sys.argv) > 4 else 3000
 for n in range(count):
+    leakcheck.fresh(e)
     case(n, r, False)
 
 # aimed block: the stale group path (categories above 2)
 AIM = 300
 r = random.Random((int(sys.argv[3]) if len(sys.argv) > 3 else 1) * 1000 + 1)
 for n in range(count, count + AIM):
+    leakcheck.fresh(e)
     case(n, r, 1)
 
 # aimed block 2: chosen stale groups planted in the slot - groups whose
@@ -222,4 +225,5 @@ for n in range(count, count + AIM):
 AIM2 = 200
 r = random.Random((int(sys.argv[3]) if len(sys.argv) > 3 else 1) * 1000 + 2)
 for n in range(count + AIM, count + AIM + AIM2):
+    leakcheck.fresh(e)
     case(n, r, 2)

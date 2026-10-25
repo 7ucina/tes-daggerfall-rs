@@ -16,6 +16,7 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import dos  # noqa: E402
+import leakcheck  # noqa: E402
 import emu  # noqa: E402
 from fill import fnv  # noqa: E402
 
@@ -124,6 +125,9 @@ def spec(strings, args):
 
 
 def run(n, fmt, strings, args):
+    # the format and string areas start clear: a %s past this case's
+    # strings read an earlier case's longer ones
+    e.write(FMT, bytes(0x20000))
     e.write(FMT, fmt.encode() + b'\0')
     addrs, at = [], STRS
     for s in strings:
@@ -145,6 +149,7 @@ def run(n, fmt, strings, args):
 
 
 for n in range(int(sys.argv[4]) if len(sys.argv) > 4 else 3000):
+    leakcheck.fresh(e)
     strings, args, fmt = [], [], ''
     for _ in range(r.randrange(1, 6)):
         if r.random() < 0.5:

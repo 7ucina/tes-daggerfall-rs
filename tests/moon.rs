@@ -62,6 +62,7 @@ fn matches_original() {
     let mut cases = 0;
     let mut faults = 0;
     for line in common::vectors("moon.txt").lines() {
+        common::leak_case(&mut m);
         let p: Vec<&str> = line.split(" | ").collect();
         m.mem[IMAGE.0..IMAGE.0 + IMAGE.1].copy_from_slice(&image);
         m.mem[ARENA..top as usize].copy_from_slice(&arena);

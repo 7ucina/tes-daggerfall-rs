@@ -203,6 +203,7 @@ fn matches_original() {
     let mut seen = std::collections::BTreeMap::new();
     let mut cases = 0;
     for line in common::vectors("saveload.txt").lines() {
+        common::leak_case(&mut m);
         let p: Vec<&str> = line.split(" | ").collect();
         let a: Vec<&str> = p[0].split(' ').collect();
         let (seed, mode, slot) = (hex(a[1]) as u64, a[2], a[3].parse::<u32>().unwrap());

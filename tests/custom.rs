@@ -267,6 +267,7 @@ fn custom_class_matches_original() {
     let dgroup = m.mem[DG.0 as usize..DG.0 as usize + DG.1].to_vec();
     let (mut cases, mut faults) = (0, 0);
     for line in common::vectors("custom.txt").lines() {
+        common::fresh_case(&mut m);
         let p: Vec<&str> = line.split(" | ").collect();
         let f: Vec<&str> = p[0].split(' ').collect();
         let c = Case {

@@ -20,6 +20,7 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import emu  # noqa: E402
+import leakcheck  # noqa: E402
 import timestubs  # noqa: E402
 from fill import fill, fnv  # noqa: E402
 
@@ -61,6 +62,7 @@ def w(over, a, size, v):
 
 
 for n in range(int(sys.argv[3]) if len(sys.argv) > 3 else 6000):
+    leakcheck.case(e)
     kind = r.choice(list(KINDS) + ['recover', 'fatigue', 'tick', 'breath'])
     bufs = (PREC, OBJ, CRE, BLD)
     e.write(0x170000, image)

@@ -12,6 +12,7 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import emu  # noqa: E402
+import leakcheck  # noqa: E402
 from fill import fnv  # noqa: E402
 
 CLOCK, BUF, MC = 0x195bf4, 0x300000, (0x188a40, 0x90)
@@ -35,6 +36,7 @@ def clock():
 
 
 for _ in range(2000):
+    leakcheck.case(e)
     t = clock()
     e.w32(CLOCK, t)
     e.call(0x4b0c3)
@@ -42,6 +44,7 @@ for _ in range(2000):
     e.call(0x44f3a)
     print('split %x |' % t, ' '.join('%x' % x for x in f), e.u32(CLOCK))
 for _ in range(2000):
+    leakcheck.case(e)
     t = clock()
     e.write(BUF, bytes(64))
     e.write(MC[0], bytes(MC[1]))
@@ -49,6 +52,7 @@ for _ in range(2000):
     text = e.read(BUF, 64).split(b'\0')[0]
     print('date %x | %x %s %08x' % (t, got, text.hex(), fnv(e.read(*MC))))
 for _ in range(4000):
+    leakcheck.case(e)
     t = clock()
     reg = r.choice([r.randrange(0, 70), r.randrange(0, 5), 0xFFFFFFFF, 0xFE])
     if r.random() < 0.5:  # a holiday's own day and region, give or take
@@ -61,6 +65,7 @@ for _ in range(4000):
     for name, addr in (('hindex', 0x4a8db), ('htoday', 0x4a98c)):
         print('%s %x %x | %x' % (name, t, reg, e.call(addr, eax=t, edx=reg)))
 for _ in range(3000):
+    leakcheck.case(e)
     t, seed = clock(), r.getrandbits(32)
     region[0] = r.randrange(0, 8)
     e.w32(CLOCK, t)

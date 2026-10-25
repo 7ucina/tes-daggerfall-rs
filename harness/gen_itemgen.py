@@ -12,6 +12,7 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import emu  # noqa: E402
+import leakcheck  # noqa: E402
 from fill import fill, fnv  # noqa: E402
 
 PLAYER, DUNGEON, ITEM = 0x302000, 0x303000, 0x304000
@@ -31,6 +32,7 @@ GROUPS = list(range(29))
 n = 0
 count = int(sys.argv[3]) if len(sys.argv) > 3 else 6000
 while n < count:
+    leakcheck.case(e)
     seed = r.getrandbits(32)
     loc = r.choice([0, 1, 2, 2])
     forced = r.choice([0] * 6 + [r.randrange(1, 11)])

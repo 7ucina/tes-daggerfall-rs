@@ -22,6 +22,7 @@ fn matches_original() {
     let t0 = m.mem[T as usize..T as usize + 0x200].to_vec();
     let mut seen = std::collections::BTreeMap::new();
     for line in common::vectors("crt.txt").lines() {
+        common::leak_case(&mut m);
         let p: Vec<&str> = line.split(" | ").collect();
         let head: Vec<&str> = p[0].split(' ').collect();
         // dos.Snapshot's restore, and low memory cleared

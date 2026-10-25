@@ -63,6 +63,7 @@ fn matches_original() {
     let (mut m, mut snap) = session(&img);
     let mut cases = 0;
     for line in common::vectors("magicitem.txt").lines() {
+        common::fresh_case(&mut m);
         let p: Vec<&str> = line.split(" | ").collect();
         let a: Vec<&str> = p[0].split(' ').collect();
         let n: u64 = a[0].parse().unwrap();

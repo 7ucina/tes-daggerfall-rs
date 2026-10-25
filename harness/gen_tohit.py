@@ -11,6 +11,7 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import emu  # noqa: E402
+import leakcheck  # noqa: E402
 from fill import Bufs, fnv  # noqa: E402
 
 A, T, OTHER = 0x300000, 0x301000, 0x302000
@@ -36,6 +37,7 @@ def main():
     e = emu.Emu(sys.argv[1])
     r = random.Random(2)
     for n in range(12000):
+        leakcheck.case(e)
         b = Bufs(n * 2, (SIZE, SIZE))
         realistic = r.random() < 0.8
         if realistic:

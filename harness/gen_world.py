@@ -25,6 +25,7 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import emu  # noqa: E402
+import leakcheck  # noqa: E402
 import factree  # noqa: E402
 from fill import fnv  # noqa: E402
 
@@ -222,6 +223,7 @@ def case(n, part=None, aim=None):
 
 count = int(sys.argv[3]) if len(sys.argv) > 3 else 2500
 for n in range(count):
+    leakcheck.case(e)
     case(n)
 # Aim block 1 (its own stream, after the random cases): a faction made
 # its own enemy. Three region factions in bordering regions, the first
@@ -259,5 +261,6 @@ def self_enemy():
 
 r = random.Random((int(sys.argv[2]) if len(sys.argv) > 2 else 1) * 1000 + 1)
 for k in range(AIM_SELF):
+    leakcheck.case(e)
     case(count + k, 'war', self_enemy)
 print('%d cases hung or overflowed the stack' % hung, file=sys.stderr)

@@ -204,6 +204,7 @@ fn matches_original() {
     let mut high = 0usize;
     let mut wild = false;
     for line in common::vectors("talk.txt").lines() {
+        common::leak_case(&mut m);
         high = high.max(m.dpmi_top as usize);
         let p: Vec<&str> = line.split(" | ").collect();
         let head: Vec<&str> = p[0].split(' ').collect();

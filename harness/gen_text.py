@@ -15,6 +15,7 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import emu  # noqa: E402
+import leakcheck  # noqa: E402
 import factree  # noqa: E402
 from fill import fill, fnv  # noqa: E402
 
@@ -102,6 +103,7 @@ def word(text):
 DGROUP = (0x170000, 0x46000)
 image = e.read(*DGROUP)
 for n in range(int(sys.argv[3]) if len(sys.argv) > 3 else 3000):
+    leakcheck.fresh(e)
     e.write(DGROUP[0], image)
     for k in range(16):
         e.write(BUFS + 0x400 * k, fill(n * 16 + k, 0x400))

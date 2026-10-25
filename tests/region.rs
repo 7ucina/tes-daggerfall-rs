@@ -82,6 +82,11 @@ fn matches_original() {
     let mut h = Rec(Vec::new());
     let mut lines = 0;
     for line in common::vectors("region.txt").lines() {
+        if !["load ", "free ", "missing "].iter().any(|h| line.starts_with(h)) {
+            // the cases between the tables' load (the first line) and the
+            // free and missing-file lines run after the generator's loop
+            common::fresh_case(&mut m);
+        }
         let (head, want) = line.split_once(" | ").unwrap();
         let w: Vec<&str> = head.split(' ').collect();
         h.0.clear();

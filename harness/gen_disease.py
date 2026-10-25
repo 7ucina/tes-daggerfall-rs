@@ -15,6 +15,7 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import dos  # noqa: E402
+import leakcheck  # noqa: E402
 import emu  # noqa: E402
 from fill import fill, fnv  # noqa: E402
 
@@ -26,6 +27,7 @@ e.call(0x8d8cc)
 r = random.Random(int(sys.argv[3]) if len(sys.argv) > 3 else 1)
 
 for n in range(int(sys.argv[4]) if len(sys.argv) > 4 else 3000):
+    leakcheck.fresh(e, d)
     kind = r.choice(['catch', 'catch', 'special', 'init'])
     cre = e.call(0x8dce3, eax=e.u32(0x195ac4), edx=0, ebx=BLOCK)
     block = cre + 0x47

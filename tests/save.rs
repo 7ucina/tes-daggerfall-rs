@@ -68,6 +68,7 @@ fn matches_original() {
     let root = img.path.as_deref().and_then(root_for);
     let mut cases = 0;
     for line in common::vectors("save.txt").lines() {
+        common::fresh_case(&mut m);
         let p: Vec<&str> = line.split(" | ").collect();
         let a: Vec<&str> = p[0].split(' ').collect();
         m.mem[0x17_0000..0x1B_4000].copy_from_slice(&dgroup);

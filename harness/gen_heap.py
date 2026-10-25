@@ -12,6 +12,7 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import dos  # noqa: E402
+import leakcheck  # noqa: E402
 from fill import fnv  # noqa: E402
 
 ARENA, ARENA_ZERO = 0x1000000, 0x400000
@@ -22,6 +23,7 @@ r = random.Random(int(sys.argv[3]) if len(sys.argv) > 3 else 1)
 count = int(sys.argv[4]) if len(sys.argv) > 4 else 400
 zero = bytes(ARENA_ZERO)
 for n in range(count):
+    leakcheck.case(e)
     e.write(ARENA, zero)
     for a, k in VARS:
         e.write(a, bytes(k))

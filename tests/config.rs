@@ -31,6 +31,7 @@ fn matches_original() {
     let root = img.path.as_deref().and_then(daggerfall::dos::root_for);
     let mut cases = 0;
     for line in common::vectors("config.txt").lines() {
+        common::leak_case(&mut m);
         let p: Vec<&str> = line.split(" | ").collect();
         // a case touches the image's objects, the heap arena (a FILE link
         // and buffer) and the scratch frame: restore those

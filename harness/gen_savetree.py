@@ -20,6 +20,7 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import dos  # noqa: E402
+import leakcheck  # noqa: E402
 from fill import fill, fnv  # noqa: E402
 
 COPYBUF, HEADBUF, RECBUF, ARRAY = 0x320000, 0x328000, 0x329000, 0x32A000
@@ -37,6 +38,7 @@ calls = []
 e.fatal_box('E', calls)
 
 for n in range(int(sys.argv[4]) if len(sys.argv) > 4 else 300):
+    leakcheck.case(e)
     for a, b in SNAP:
         e.write(a, b)
     if d.arena > SNAP_TOP:

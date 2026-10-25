@@ -81,6 +81,7 @@ fn matches_original() {
     let root = img.path.as_deref().and_then(daggerfall::dos::root_for);
     let (mut cases, mut fresh, mut faults) = (0, 0, 0);
     for line in common::vectors("loadtree.txt").lines() {
+        common::leak_case(&mut m);
         let p: Vec<&str> = line.split(" | ").collect();
         let a: Vec<&str> = p[0].split(' ').collect();
         let seed = hex(a[1]) as u64;

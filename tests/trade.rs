@@ -160,6 +160,7 @@ fn matches_original() {
     let mut m = Machine::new(&img);
     let mut cases = 0;
     for line in common::vectors("trade.txt").lines() {
+        common::leak_case(&mut m);
         if line.starts_with("S ") {
             session(&img, line);
         } else {

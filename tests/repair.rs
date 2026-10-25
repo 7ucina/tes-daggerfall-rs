@@ -12,6 +12,7 @@ fn matches_original() {
     let Some(mut m) = common::machine() else { return };
     let mut cases = 0;
     for line in common::vectors("repair.txt").lines() {
+        common::leak_case(&mut m);
         let p: Vec<&str> = line.split(" | ").collect();
         let n: u64 = p[0].parse().unwrap();
         let s: Vec<u32> = p[1].split(' ').map(hex).collect();
