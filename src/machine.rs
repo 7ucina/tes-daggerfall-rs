@@ -252,16 +252,29 @@ impl Machine {
     }
 
     pub fn w16(&mut self, a: u32, v: u16) {
-        if let Some(r) = self.span(a, 2) {
-            self.note_write(a, 2);
-            self.mem[r].copy_from_slice(&v.to_le_bytes());
-        }
+        self.store(a, &v.to_le_bytes());
     }
 
     pub fn w32(&mut self, a: u32, v: u32) {
-        if let Some(r) = self.span(a, 4) {
-            self.note_write(a, 4);
-            self.mem[r].copy_from_slice(&v.to_le_bytes());
+        self.store(a, &v.to_le_bytes());
+    }
+
+    /// A multi-byte store as the reference emulator does it: one that
+    /// straddles MEM_TOP writes its bytes below the top, then faults on the
+    /// rest (unicorn, like QEMU, splits a store crossing into an unmapped
+    /// page; real hardware would write neither part - the vectors come
+    /// from unicorn). A store wholly in memory is one write.
+    fn store(&mut self, a: u32, bytes: &[u8]) {
+        let at = a as usize;
+        let n = bytes.len();
+        if at.checked_add(n).is_none_or(|end| end > self.mem.len()) && at < self.mem.len() && self.guards.get() > 0 {
+            let k = self.mem.len() - at;
+            self.note_write(a, k);
+            self.mem[at..].copy_from_slice(&bytes[..k]);
+        }
+        if let Some(r) = self.span(a, n) {
+            self.note_write(a, n);
+            self.mem[r].copy_from_slice(bytes);
         }
     }
 }

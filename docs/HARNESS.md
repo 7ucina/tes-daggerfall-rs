@@ -320,6 +320,11 @@ How a routine gets ported and checked. Read this before starting a round.
   The frame pairs (frame, frame2, mainloop - all gen_frame.py - and
   sweep) restore through PoolWorld on both sides and pass both checks
   (vectors byte-identical, tests pass).
+- A word or dword store that straddles the top of memory writes its
+  bytes below the top, then faults: that's what unicorn (the reference
+  the vectors come from) does - it splits such a store - though real
+  hardware would write neither part. `Machine::w16`/`w32` do the same
+  inside a guard, so every module matches without its own byte stores.
 - Division by zero never faults: the game installs a divide-error handler
   (XnGine 149FC8) that skips the div/idiv and leaves EAX = EDX = 0.
   harness/emu.py applies it to every div/idiv before it executes (native

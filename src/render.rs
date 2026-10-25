@@ -146,25 +146,11 @@ fn stosb(m: &mut Machine, at: u32, n: u32, v: u8) -> u32 {
     a
 }
 
-/// A word or dword store as the reference emulator does it: a store that
-/// straddles the top of memory writes its bytes below the top before it
-/// faults (unicorn, like QEMU, splits a store crossing into an unmapped
-/// page into bytes; real hardware would write neither part). Byte by
-/// byte gives the same memory for every store that doesn't straddle.
-fn store(m: &mut Machine, a: u32, bytes: &[u8]) {
-    for (i, b) in bytes.iter().enumerate() {
-        m.w8(a.wrapping_add(i as u32), *b);
-        if m.faulted() {
-            return;
-        }
-    }
-}
-
 /// `n` words of `v` from `at` (rep stosw).
 fn stosw(m: &mut Machine, at: u32, n: u32, v: u16) -> u32 {
     let mut a = at;
     for _ in 0..n {
-        store(m, a, &v.to_le_bytes());
+        m.w16(a, v);
         if m.faulted() {
             return a;
         }
@@ -177,7 +163,7 @@ fn stosw(m: &mut Machine, at: u32, n: u32, v: u16) -> u32 {
 fn stosd(m: &mut Machine, at: u32, n: u32, v: u32) -> u32 {
     let mut a = at;
     for _ in 0..n {
-        store(m, a, &v.to_le_bytes());
+        m.w32(a, v);
         if m.faulted() {
             return a;
         }
