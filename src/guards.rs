@@ -38,15 +38,221 @@ pub trait GuardHooks: CreatureHooks {
     fn heading(&mut self, m: &mut Machine, x0: u32, z0: u32, x1: u32, z1: u32) -> u32;
     /// 77960(guard, 200h, 800h): place a guard; 0 when there is no room.
     fn place_guard(&mut self, m: &mut Machine, guard: u32) -> u32;
-    /// 410D7: the person's look for its new kind.
-    fn dress(&mut self, m: &mut Machine, person: u32);
+    /// 410D7: the person's look for its new kind (`dress`, run for real
+    /// unless an implementer answers it).
+    fn dress(&mut self, m: &mut Machine, person: u32) {
+        dress(m, person);
+    }
     /// CE6E2(angle, radius, x, z): the point at `angle` and `radius`,
     /// written to the dwords at `x` and `z`.
     fn polar(&mut self, m: &mut Machine, angle: u32, radius: u32, x: u32, z: u32);
     /// 14B45B(x, z): the ground's height there.
     fn ground(&mut self, m: &mut Machine, x: u32, z: u32) -> u32;
-    /// 4083A(person, x, z): the spot (relative to the world) is free.
-    fn free_spot(&mut self, m: &mut Machine, person: u32, x: u32, z: u32) -> u32;
+    /// 4083A(person, x, z): the spot (relative to the world) is free
+    /// (`free_spot`, run for real unless an implementer answers it).
+    fn free_spot(&mut self, m: &mut Machine, person: u32, x: u32, z: u32) -> u32 {
+        free_spot(m, self, person, x, z)
+    }
+}
+
+/// The region's record: +20h/+21h its map's width and height in blocks.
+const REGION: u32 = 0x19_5BDC;
+/// The town's cell map (a byte per 40h units, [REGION]+20h << 6 to a row).
+const CELLS: u32 = 0x19_6DA4;
+/// The creature in the way that 23DE0 found last.
+const IN_THE_WAY: u32 = 0x19_5C48;
+const CREATURES: u32 = 0x19_0504;
+/// XnGine's four location ids about the camera, each quarter's offset in
+/// the terrain maps, and the map 2021B reads.
+const QUARTERS: u32 = 0xC_2893;
+const QUARTER_AT: u32 = 0x18_7F30;
+const KIND_MAP: u32 = 0xC_28C4;
+/// 410D7's tables: the look row of a terrain kind, and the looks (words,
+/// 8 to a row: 4 a sex).
+const LOOK_ROW: u32 = 0x17_B667;
+const LOOKS: u32 = 0x17_B66D;
+
+/// XnGine C2D81(x, z): the location id at a point - ([C23D4] - z) >> 15
+/// rows of [C27EDh] plus x >> 15 (both halves noted at C23E4/C23E0).
+pub fn location_at(m: &mut Machine, x: u32, z: u32) -> u32 {
+    let row = m.r32(0xC_23D4).wrapping_sub(z) >> 15;
+    m.w32(0xC_23E4, row);
+    let col = x >> 15;
+    m.w32(0xC_23E0, col);
+    row.wrapping_mul(m.r32(0xC_27ED)).wrapping_add(col)
+}
+
+/// 2021B(x, z): the ground's kind (low 6 bits of the terrain map byte)
+/// under a point, FFh where no quarter about the camera holds it.
+pub fn ground_kind(m: &mut Machine, x: u32, z: u32) -> u8 {
+    let id = location_at(m, x, z);
+    let mut i = 0;
+    while i < 4 && id != m.r32(QUARTERS + 4 * i) {
+        i += 1;
+    }
+    if i == 4 {
+        return 0xFF;
+    }
+    let row = 0x7F - ((z & 0x7FFF) >> 8);
+    let at = m.r32(QUARTER_AT + 4 * i).wrapping_add(m.r32(KIND_MAP)).wrapping_add(row << 8).wrapping_add((x & 0x7FFF) >> 8);
+    m.r8(at) & 0x3F
+}
+
+/// The cell of a point relative to the world: x and z by 40h, z counted
+/// from the map's far edge.
+fn cell(m: &Machine, x: u32, z: u32) -> (i32, i32) {
+    let h = (m.r8(m.r32(REGION) + 0x21) as i32) << 6;
+    (x as i32 >> 6, h.wrapping_sub(z as i32 >> 6).wrapping_sub(1))
+}
+
+/// 404D9(x, z): the cell and its eight neighbours are empty. The
+/// neighbours' rows are a map height apart, where the map's rows are a
+/// width apart (kept: the same on square maps).
+fn open_cells(m: &Machine, x: u32, z: u32) -> bool {
+    let r = m.r32(REGION);
+    let (cx, cz) = cell(m, x, z);
+    let up = ((m.r8(r + 0x21) as u32) << 6) as i32;
+    let w = ((m.r8(r + 0x20) as u32) << 6) as i32;
+    let p = m.r32(CELLS).wrapping_add(w.wrapping_mul(cz).wrapping_add(cx) as u32);
+    let mut any = 0;
+    for row in [0, up.wrapping_neg(), up] {
+        let q = p.wrapping_add(row as u32);
+        any |= m.r8(q.wrapping_sub(1)) | m.r8(q) | m.r8(q.wrapping_add(1));
+    }
+    any == 0
+}
+
+/// 406DC(person, near): no other of the area's people is nearer the
+/// person than `near` (C7FD9).
+fn clear_of_people(m: &Machine, person: u32, near: i32) -> bool {
+    let (x, z) = (m.r32(person + 7), m.r32(person + 0xF));
+    let mut i = 0;
+    while i < m.r32(PEOPLE_COUNT) as i32 {
+        let q = m.r32(PEOPLE.wrapping_add(4 * i as u32));
+        i += 1;
+        if q == 0 || q == person {
+            continue;
+        }
+        if (crate::attack::across(x, z, m.r32(q + 7), m.r32(q + 0xF)) as i32) < near {
+            return false;
+        }
+    }
+    true
+}
+
+/// 23DE0(obj, at): a creature other than `obj` stands at the point `at`
+/// (x, y, z): its height 0..64h above and nearer than 32h (C7FD9); it is
+/// noted at [195C48]. The camera is written into the list's slot past
+/// the last creature first, so it counts too.
+fn creature_at(m: &mut Machine, obj: u32, at: u32) -> bool {
+    let count = m.r32(CREATURE_COUNT) as i32;
+    m.w32(CREATURES.wrapping_add((count as u32).wrapping_mul(4)), m.r32(CAMERA));
+    let mut i = 0;
+    while i <= m.r32(CREATURE_COUNT) as i32 {
+        if m.faulted() {
+            return false;
+        }
+        let c = m.r32(CREATURES.wrapping_add(4 * i as u32));
+        i += 1;
+        if c == obj {
+            continue;
+        }
+        let dy = m.r32(c + 0xB).wrapping_sub(m.r32(at + 4)) as i32;
+        if !(0..=0x64).contains(&dy) {
+            continue;
+        }
+        if (crate::attack::across(m.r32(c + 7), m.r32(c + 0xF), m.r32(at), m.r32(at + 8)) as i32) < 0x32 {
+            m.w32(IN_THE_WAY, c);
+            return true;
+        }
+    }
+    false
+}
+
+/// 40983(x, z): a wall (a cell of 1..63h) lies on the line from the
+/// camera's cell to the point's, stepped with f32 increments (x87, 53-bit
+/// precision) and chopped (A167C) to cells.
+fn hidden(m: &Machine, x: u32, z: u32) -> bool {
+    let (tx, tz) = cell(m, x, z);
+    let (cam, world) = (m.r32(CAMERA), m.r32(WORLD));
+    let (mut cx, mut cz) = cell(m, m.r32(cam + 7).wrapping_sub(m.r32(world + 7)), m.r32(cam + 0xF).wrapping_sub(m.r32(world + 0xF)));
+    let (dx, dz) = (tx.wrapping_sub(cx), tz.wrapping_sub(cz));
+    let len = if dx.wrapping_abs() > dz.wrapping_abs() { dx.wrapping_abs() } else { dz.wrapping_abs() };
+    let sx = (dx as f64 / len as f64) as f32;
+    let sz = (dz as f64 / len as f64) as f32;
+    let w = ((m.r8(m.r32(REGION) + 0x20) as u32) << 6) as i32;
+    let step = |c: i32, s: f32| fist(((c as f32) as f64 + s as f64) as f32 as f64);
+    let mut i = 0;
+    while len.wrapping_add(1) > i {
+        if m.faulted() {
+            return false;
+        }
+        let v = m.r8(m.r32(CELLS).wrapping_add(w.wrapping_mul(cz).wrapping_add(cx) as u32));
+        if v != 0 && v < 0x64 {
+            return true;
+        }
+        cx = step(cx, sx);
+        cz = step(cz, sz);
+        i += 1;
+    }
+    false
+}
+
+/// frndint chopped then fistp: out of range or NaN is the integer
+/// indefinite.
+fn fist(v: f64) -> i32 {
+    let t = v.trunc();
+    if (-2147483648.0..2147483648.0).contains(&t) { t as i32 } else { i32::MIN }
+}
+
+/// 4083A(person, x, z): a spot (relative to the world) a person may be
+/// moved to: on the map, on the ground about the camera (2021B not 0), its
+/// cells empty, no other person within 40h, no creature on it - and out
+/// of the camera's sight: turned more than 190h from the camera's heading
+/// (C808D, 62EF7), or hidden behind a wall (40983).
+pub fn free_spot(m: &mut Machine, h: &mut (impl GuardHooks + ?Sized), person: u32, x: u32, z: u32) -> u32 {
+    if (x as i32) < 0 || (z as i32) < 0 {
+        return 0;
+    }
+    let r = m.r32(REGION);
+    if ((m.r8(r + 0x20) as i32) << 12) <= x as i32 || ((m.r8(r + 0x21) as i32) << 12) <= z as i32 {
+        return 0;
+    }
+    let world = m.r32(WORLD);
+    let (gx, gz) = (x.wrapping_add(m.r32(world + 7)), z.wrapping_add(m.r32(world + 0xF)));
+    if ground_kind(m, gx, gz) == 0 || !open_cells(m, x, z) || !clear_of_people(m, person, 0x40) {
+        return 0;
+    }
+    if creature_at(m, person, person + 7) {
+        return 0;
+    }
+    let cam = m.r32(CAMERA);
+    let to = h.heading(m, m.r32(cam + 7), m.r32(cam + 0xF), m.r32(person + 7), m.r32(person + 0xF));
+    let facing = m.r16(m.r32(CAMERA) + 3) as i16 as i32 as u32;
+    let mut side = 0;
+    if turn(facing, to, &mut side) as i32 > 0x190 {
+        return 1;
+    }
+    hidden(m, x, z) as u32
+}
+
+/// 410D7: a person's look for its new kind. One in 32 (a roll's low five
+/// bits 0) gets picture 18Fh, flag +16h bit 6 cleared; else the look of
+/// the climate's terrain kind (1FFF1) for a random sex (flags +15h bit
+/// 14, +49h bit 4) and one of four.
+pub fn dress(m: &mut Machine, p: u32) {
+    let kind = crate::map::climate_kind(m);
+    let sex = rand(m) & 1;
+    if rand(m) & 0x1F == 0 {
+        m.w16(p + 0x1B, 0xC780);
+        m.w8(p + 0x16, m.r8(p + 0x16) & 0xBF);
+        return;
+    }
+    let row = (m.r8(LOOK_ROW.wrapping_add(kind)) as u32) << 4;
+    let at = row.wrapping_add(sex << 3).wrapping_add((rand(m) & 3) * 2);
+    m.w16(p + 0x1B, (m.r16(LOOKS.wrapping_add(at)) as u32).wrapping_shl(7) as u16);
+    m.w16(p + 0x15, m.r16(p + 0x15) | if sex != 0 { 0x4000 } else { 0 });
+    m.w8(p + 0x49, m.r8(p + 0x49) | if sex != 0 { 0x10 } else { 0 });
 }
 
 /// 40B83: `o` is a guard (picture 399).

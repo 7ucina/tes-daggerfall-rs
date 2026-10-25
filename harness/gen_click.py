@@ -139,8 +139,10 @@ def case(n, r, aim=None):
     o = Over()
     op = r.choice(OPS)
     v = n % 7
-    if aim:
+    if aim is True:
         op = ('pickup', 'pickup', 'pickup', 'person', 'door', 'chest', 'person')[v]
+    elif aim == 2:
+        op = ('pickup', 'pickup', 'pickup', 'person', 'door', 'person')[n % 6]
     # the player: record, object, memberships
     o.w(0x195be0, 4, PL)
     o.w(0x195aa0, 4, PO)
@@ -256,7 +258,7 @@ def case(n, r, aim=None):
     ansline = '%x %x %x %x %x %x %x %x %x' % (answers['npc'], answers['name'], answers['building'],
                                               answers['quest'], answers['closed'], answers['yes'], stale,
                                               answers['seen'], answers['hears'])
-    if aim:
+    if aim is True:
         # aimed cases, by the case number (no draw for the choice):
         # 0 pick-up of a childless object with byte [0] = 2 (75839's child
         #   test against its pointer, not 1);
@@ -314,6 +316,71 @@ def case(n, r, aim=None):
         ansline = '%x %x %x %x %x %x %x %x %x' % (answers['npc'], answers['name'], answers['building'],
                                                   answers['quest'], answers['closed'], answers['yes'], stale,
                                                   answers['seen'], answers['hears'])
+    if aim == 2:
+        # aim block 2, by the case number (n % 6):
+        # 0 / 1 the item taken belongs to a quest that find() reaches: the
+        #   kind 0Eh object sits at LIST+80h (block 1 put it at +40h, inside
+        #   LIST's own +3Fh dword, so its kind byte broke the link); its
+        #   record holds 1-3 actions of kinds 3 (the item's resource: +20h
+        #   = the item's +33h, 0), 4, 5, 2 - the event's kind, object and
+        #   other words land in DGROUP;
+        # 2 the quest list's first entry doesn't match and links past
+        #   memory: find() faults inside 4BBD8's guard (the pick-up's ?);
+        # 3 the same list under talking to a person (751DB's guard, ?);
+        # 4 breaking into a building whose window pile 196120 has a child
+        #   link past memory, the window refused (+43h above 8): deleting
+        #   the pile's contents faults inside 922F6's guard (the ?);
+        # 5 talking to a person of a quest find() reaches (events 1Ch,
+        #   47h, 1 delivered)
+        k = n % 6
+        o.w(0x120290, 4, 0)
+        qid = r.choice([1, 5, 0x30, 0x7F])
+        q = LIST + 0x80
+        if k in (0, 1, 2):
+            o.w(OBJ, 1, 2)
+            o.w(OBJ + 0x3F, 4, 0)
+            o.w(OBJ + 0x47 + 0x20, 2, 2)
+            o.w(OBJ + 0x47 + 0x22, 2, 0)
+            o.w(OBJ + 0x47 + 0x39, 4, 1)
+            o.w(PL + 0x20, 2, 100)
+            o.w(PO + 0x3F, 4, 0)
+            o.w(PO + 0xCC, 4, 0)
+            o.w(OBJ + 0x26, 1, qid)
+        if k in (3, 5):
+            o.w(0x196276, 1, r.choice([0, 1, 3]))
+            o.w(OBJ + 0x26, 1, qid)
+            o.w(OBJ, 1, r.choice([8, 8, 0x12]))
+        o.w(LIST + 0x3F, 4, q)
+        o.w(q, 1, 0x0E)
+        o.w(q + 0x37, 4, 0)
+        o.w(q + 0x47, 2, qid if k in (0, 1, 5) else qid ^ 0x100)
+        if k in (2, 3):
+            o.w(q + 0x37, 4, r.choice([0xF0000000, 0x7FFFFF00, 0x2000010]))
+        if k in (0, 1, 5):
+            rec = q + 0x47
+            na = r.choice([1, 2, 3, 0])
+            o.w(rec + 0x20, 2, na)
+            o.w(rec + 0x24 + 16, 2, 0x100)
+            for i in range(na):
+                act = rec + 0x100 + 0x57 * i
+                o.w(act, 2, r.choice([3, 3, 4, 5, 2, 0x1C, 0x47, 1] if k == 5 else [3, 3, 3, 4, 5, 2]))
+                o.w(act + 2, 2, r.choice([0, 0, 1]))
+                o.w(act + 0x20, 4, r.choice([0, 0, OBJ, r.getrandbits(32)]))
+                o.w(act + 0xD, 4, 0xFFFFFFFF)  # slot 0 'always': no task
+                o.w(act + 0xF + 0xD, 4, 0xFFFFFFFF)
+                o.w(act + 0x51, 2, 0xFFFF)
+        if k == 4:
+            o.w(0x196276, 1, r.choice([0, 2, 3]))
+            o.w(0x195d3c, 4, CODE)
+            o.w(CODE, 2, 0x1A2)
+            o.w(REC + 0x14, 4, e.u32(PL + 0x74) ^ 1)
+            o.w(0x1789fa, 1, r.choice([0, 1]))
+            o.w(0x196120 + 0x3F, 4, r.choice([0xF0000000, 0x7FFFFF00]))
+            o.w(PL + 0x43, 1, r.choice([9, 9, 0x20]))  # refused: 922F6 deletes the pile's contents
+            answers.update(building=REC, quest=1, closed=1, yes=1)
+        ansline = '%x %x %x %x %x %x %x %x %x' % (answers['npc'], answers['name'], answers['building'],
+                                                  answers['quest'], answers['closed'], answers['yes'], stale,
+                                                  answers['seen'], answers['hears'])
     seed = r.getrandbits(32)
     if op == 'door' and r.random() < 0.3:
         # land the guards' roll (the call's first rand) exactly on 108 - Stealth
@@ -353,3 +420,8 @@ for n in range(count):
 ra = random.Random((int(sys.argv[3]) if len(sys.argv) > 3 else 1) * 1000 + 1)
 for n in range(count, count + 280):
     case(n, ra, aim=True)
+
+# aim block 2 (its own stream, after block 1) - see case()
+rb = random.Random((int(sys.argv[3]) if len(sys.argv) > 3 else 1) * 1000 + 2)
+for n in range(count + 280, count + 280 + 240):
+    case(n, rb, aim=2)

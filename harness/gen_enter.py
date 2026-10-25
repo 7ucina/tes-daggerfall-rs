@@ -518,3 +518,143 @@ for region in R_REGIONS:
         print('%s %s | %s | %s | %s' % (head, rets_s, ' ; '.join(calls) or '-', res,
                                         r_digests(pw) if res not in ('fault', 'hang') else '-'))
         k += 1
+
+
+# ---------------------------------------------------------------------
+# Aim 3 (its own stream): block 1's region-backed cases with the block
+# builders run for real (1EC32 a town's blocks, 35D6D each dungeon
+# block - townblock.rs and dungeonblock.rs on the test's side) rather
+# than stubbed, from 866B4 and 876AD. Their XnGine callees are answered
+# as gen_arrive.py's REAL_BLOCKS answers them: 14B45B the ground (the
+# case's base plus 13h per call), CE808 SZ (base plus 101h per call),
+# 85163 MDL (base xor the call count), 135DE4 PIC / 135D00 PD (0 for the
+# first `nils` calls, then the records at PICREC / PICD, filled by the
+# steps), C7F07 OR; the fatal box logs its message. fastobj.py's native
+# allocator and id search keep the big towns in budget (this block's
+# sessions only). A 'realregion R' line starts each region's session;
+# the answers end with the SZ and MDL bases and `nils`.
+import fastobj  # noqa: E402
+
+PICREC, PICD, SUB = 0x79F100, 0x7A0000, 0x7A1000
+real = {'sz': 0, 'mdl': 0, 'nils': 0, 'n': {}}
+
+
+def counted(tag):
+    i = real['n'].get(tag, 0)
+    real['n'][tag] = i + 1
+    return i
+
+
+def real_answer(tag):
+    def f():
+        i = counted(tag)
+        if tag == 'Y':
+            return (rets.get(0x14b45b, 0) + 0x13 * i) & 0xFFFFFFFF
+        if tag == 'SZ':
+            return (real['sz'] + 0x101 * i) & 0xFFFFFFFF
+        if tag == 'MDL':
+            return (real['mdl'] ^ i) & 0xFFFFFFFF
+        if i < real['nils']:
+            return 0
+        return PICREC if tag == 'PIC' else PICD
+    return f
+
+
+def real_stubs(e):
+    for a, tag, regs in entercase.STUBS:
+        if a not in (0x1ec32, 0x35d6d):
+            e.record(a, tag, calls, regs=regs)
+    for a, tag, regs in entercase.ANSWERED:
+        e.record(a, tag, calls, regs=regs, ret=real_answer('Y') if a == 0x14b45b else ret_of(a))
+    e.record(0x25bdd, 'LT', calls, regs=('eax',), ret=light_level)
+    for a, tag, regs in ((0xce808, 'SZ', ('eax',)), (0x85163, 'MDL', ('eax',)),
+                         (0x135de4, 'PIC', ('eax', 'edx')), (0x135d00, 'PD', ('eax', 'edx', 'ebx'))):
+        e.record(a, tag, calls, regs=regs, ret=real_answer(tag))
+    e.record(0xc7f07, 'OR', calls, regs=('eax', 'edx', 'ebx', 'ecx'))
+    e.fatal_box('X', calls, regs=('eax',))
+
+
+rb = random.Random((int(sys.argv[3]) if len(sys.argv) > 3 else 1) * 1000 + 3)
+bcount = int(sys.argv[7]) if len(sys.argv) > 7 else 48
+for region in R_REGIONS:
+    pw.e.close()
+    pw = RegionWorld(sys.argv[1], sys.argv[2], region, tables=True)
+    e = pw.e
+    real_stubs(e)
+    fastobj.install(e)
+    print('realregion %x | -' % region)
+    locs = e.u32(0x196a9c)
+    for _ in range(bcount // len(R_REGIONS)):
+        # mostly a move into a town or a dungeon of the region
+        op = rb.choice(['repos', 'relocate', 'relocate', 'relocate'])
+        pw.restore()
+        e.write(0, bytes(0x100))
+        e.write(R_WORK, bytes(0x40000))
+        e.write(R_TERRAIN[0], bytes(0x40000))
+        calls.clear()
+        rets.clear()
+        lt_calls[0] = 0
+        real['n'] = {}
+        li = rb.randrange(pw.locations) if pw.locations else 0
+        loc_rec = locs + 0x11 * li if pw.locations else 0
+        steps = r_setup(rb, pw, op, loc_rec)
+        objs = build(steps)
+        args = []
+        x0, w = e.u32(loc_rec + 4) & 0x1FFFFFF, e.u32(loc_rec + 8)
+        z0 = w & 0xFFFFFF
+        wide, high = ((w << 4) & 0xFFFFFFFF) >> 28, w >> 28
+        pos = (x0 + rb.randrange(max(wide << 12, 1)), z0 + rb.randrange(max(high << 12, 1)))
+        rets[0xc2d81] = rb.choice([e.u32(loc_rec) & 0xFFFFF] * 4 + [0x12345])
+        rets[0x41347] = rb.choice([0, 1])
+        rets[0x342e3] = rb.choice([0, 1])
+        rets[0x14b45b] = rb.getrandbits(16)
+        rets[0x9a6d0] = rb.choice([0] + [1] * 6)
+        rets[0x4083a] = rb.choice([0, 1, 1])
+        rets[0xc7fd9] = rb.randrange(60000)
+        rets[0x25bdd] = rb.randrange(256)
+        if op == 'relocate':
+            out = rb.choice([1, 3, 3])
+            if out == 3:
+                loc = rb.randrange(pw.dungeons) if pw.dungeons else 0
+            else:
+                loc = li
+            args = [region, out, loc, rb.randrange(8)]
+        real['sz'], real['mdl'] = rb.getrandbits(12), rb.getrandbits(32)
+        real['nils'] = rb.choice([0, 0, 0, 1, 2])
+        extra = [['f', '%x' % PICREC, '%x' % rb.getrandbits(32), '20'],
+                 ['h', '%x' % (PICREC + 6), '%x' % rb.choice([0, 1, 0xfe, 0xff, 0x100, rb.getrandbits(16)])],
+                 ['w', '%x' % (PICD + 0xc), '%x' % SUB],
+                 ['f', '%x' % SUB, '%x' % rb.getrandbits(32), '40']]
+        if rb.random() < 0.3:
+            # a builder ends the game (gen_arrive's aim 1): a town's RMB
+            # name copied from 1A5B38 ([1A5C26] set), not in BLOCKS.BSA;
+            # a dungeon's RDB name formatted ".QDB" (170ABC+7) - 12FCE's
+            # box inside the builder, so 86B0B / 86794 stop there
+            extra += [['b', '1a5c26', '%x' % rb.choice([1, 0x80])],
+                      ['f', '1a5b38', '%x' % rb.getrandbits(32), '10'], ['b', '1a5b48', '0'],
+                      ['b', '%x' % (0x170abc + 7), '51']]
+        pe = e.u32(0x195aa4)
+        extra.append(['w', '%x' % (pe + 7), '%x' % (pos[0] & 0xFFFFFFFF)])
+        extra.append(['w', '%x' % (pe + 0xf), '%x' % (pos[1] & 0xFFFFFFFF)])
+        build(extra)
+        steps += extra
+        head = 'case %x | %s | %s %s' % (k, ' '.join(':'.join(s) for s in steps), op,
+                                         ' '.join('%x' % (a & 0xFFFFFFFF) for a in args))
+        rets_s = ' '.join('%x' % (rets[a] & 0xFFFFFFFF) for a in R_ANSWERED)
+        rets_s += ' %x %x %x' % (real['sz'], real['mdl'], real['nils'])
+        fn = {'repos': 0x866b4, 'relocate': 0x876ad}[op]
+        regs = dict(zip(('eax', 'edx', 'ebx', 'ecx'), [a & 0xFFFFFFFF for a in args]))
+        try:
+            e.call(fn, **regs)
+            res = '-'
+        except emu.Fault as x:
+            res = 'fault'
+            if os.environ.get('WHY'):
+                sys.stderr.write('%s %s\n' % (op, x))
+        except emu.GameExit:
+            res = 'exit'
+        except emu.Hang:
+            res = 'hang'
+        print('%s %s | %s | %s | %s' % (head, rets_s, ' ; '.join(calls) or '-', res,
+                                        r_digests(pw) if res not in ('fault', 'hang') else '-'))
+        k += 1

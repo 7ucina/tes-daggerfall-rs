@@ -32,8 +32,14 @@ Co-Authored-By: Claude Opus 5.5 (1M context) <noreply@anthropic.com>"; then
     git commit -q --no-edit
 fi
 
+# Also fresh when the merged tree differs from the branch's tested tree
+# only in docs/ (e.g. two rounds appending to ROUNDS.md).
+if [ "$fresh" = 0 ] && git rev-parse -q --verify "$branch" >/dev/null &&
+   [ -z "$(git diff --name-only "$branch" HEAD | grep -v '^docs/')" ]; then
+    fresh=1
+fi
 if [ "$fresh" = 1 ]; then
-    echo "master had not moved: merged tree = $branch's tree; tests not re-run"
+    echo "merged tree = $branch's tested tree (outside docs/); tests not re-run"
 else
 failed=$(timeout 900 cargo test --release 2>&1 | grep -E "test result" | grep -vc " ok\. " || true)
 if [ "$failed" != "0" ]; then
