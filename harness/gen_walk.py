@@ -1,0 +1,191 @@
+"""Walking (tests/walk.rs): the speed and steering 81EF4 with the direction
+handlers CAE00 dispatches to (80727..80A22), a step 820AF, up or down
+8227A, gravity 80CF9, the lean 80EA4 and its levelling 80F2F, the hooves
+82376, on a pool-backed world (harness/poolworld.py).
+
+Each case makes the player (a world child: [195AA0], block [195BE0]), a
+camera object ([195AA4]) and a vehicle object ([195A98]), and writes the
+case's state over them: positions near the map's edges (4000h,
+1F3C000h, F9C000h in 1/32 steps), headings, the player's +40h/+89h/+8Ah,
+the water's level, the floor, the fall, the frame's step and speed, the
+steering factors and region, the cursor, the mouse buttons, the key
+direction, the ticks, the sounds' handles.
+
+Stubbed (the answers drawn per case, listed in the line): 234EB (moving
+with collisions), 69938, 69AB8, 696A3, 696F9 (sounds), 80A72 (a click).
+
+Line: case op | objects | writes addr:width:value | args | answers |
+result calls | digests: DGROUP, the arena, its top | XnGine's lean
+[C5400]"""
+import os
+import random
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+import emu  # noqa: E402
+from poolworld import PoolWorld  # noqa: E402
+
+CAMERA, VEHICLE = 0x195aa4, 0x195a98
+
+pw = PoolWorld(sys.argv[1], sys.argv[2])
+e = pw.e
+r = random.Random(int(sys.argv[3]) if len(sys.argv) > 3 else 1)
+count = int(sys.argv[4]) if len(sys.argv) > 4 else 3000
+calls = []
+answers = []
+
+
+def answer():
+    return answers.pop(0) if answers else 0
+
+
+for addr, tag, regs, ret in [
+    (0x234eb, '234eb', ('eax', 'edx', 'ebx', 'ecx'), answer),
+    (0x69938, '69938', ('eax', 'edx', 'ebx'), None),
+    (0x69ab8, '69ab8', ('eax', 'edx', 'ebx'), answer),
+    (0x696a3, '696a3', ('eax',), None),
+    (0x696f9, '696f9', ('eax',), answer),
+    (0x80a72, '80a72', ('eax',), None),
+]:
+    e.record(addr, tag, calls, regs=regs, ret=ret)
+
+
+def pick(*vals):
+    return r.choice(vals)
+
+
+def case(n, r, aim=False):
+    pw.restore()
+    w = []
+
+    def st(a, width, v):
+        v &= (1 << (8 * width)) - 1
+        e.write(a, v.to_bytes(width, 'little'))
+        w.append('%x:%d:%x' % (a, width, v))
+
+    op = r.choice(['step', 'step', 'rise', 'gravity', 'gravity', 'lean', 'level', 'ride', 'ride',
+                   'steer', 'steer', 'speed', 'speed', 'speed'])
+    world = pw.world()
+    player = pw.player()
+    body = player + 0x47
+    cam = pw.child(world, 0x47)
+    veh = pw.child(world, 0x47)
+    e.w32(CAMERA, cam)
+    e.w32(VEHICLE, veh)
+    objs = 'p c v'
+    for off, edges in ((7, (0x4000, 0x1f3c000)), (0xf, (0x4000, 0xf9c000))):
+        lo, hi = edges
+        st(cam + off, 4, pick(lo, lo + 1, hi, hi - 1, lo - 1, hi + 1, r.randrange(lo, hi),
+                              r.randrange(lo, hi), r.getrandbits(32)))
+    st(cam + 0xb, 4, pick(0, 0x100, -0x200, 0x7d0, r.randrange(-0x1000, 0x1000), r.getrandbits(32)))
+    for off in (1, 3, 5):
+        st(cam + off, 2, pick(0, 0x200, 0x400, 0x7ff, 0x800, 0xfff8, r.randrange(0x10000)))
+    st(veh + 5, 2, pick(0, 8, 7, 0x3f8, 0x3ff, 0x400, 0x7f8, 0x7ff, 0x800, 0xfff8, r.randrange(0x10000)))
+    st(body + 0x40, 2, pick(0, 0, 0x200, 0x400, 0x600, r.randrange(0x10000)))
+    st(body + 0x89, 1, pick(0, 0, 0, 1, 8, 9, r.randrange(256)))
+    st(body + 0x8a, 1, pick(0, 0, 0x40, r.randrange(256)))
+    st(0x1940db, 1, pick(0, 0, 4, 0x20, 0x24, r.randrange(256)))
+    st(0x12de00, 4, pick(10000, 10000, 0, 0x100, r.randrange(-0x800, 0x800)))
+    st(0x195c74, 4, pick(0, 0x100, r.randrange(-0x800, 0x800)))
+    st(0x195ab8, 4, pick(0, 0, 0x3c00, -1, -0x1000, r.randrange(-0x10000, 0x10000)))
+    st(0x195ab0, 4, pick(0, 1, 55, 57, 100, r.randrange(101), 0xffffffff))
+    st(0x19627d, 1, pick(0, 0, 1))
+    st(0x195f4e, 2, pick(0, 1, 2, 3, 0x50, 0x100, 0x7fff, 0x8000, r.randrange(0x10000)))
+    st(0x178a01, 2, pick(0, 2, 3, 0x50, 0xffff, r.randrange(0x10000)))
+    for a in (0x1a5b24, 0x1a5b26, 0x1a5b2c, 0x1a5b2e):
+        st(a, 2, pick(0, 0x80, 0x100, 0xff, 0xff00, r.randrange(0x10000)))
+    st(0x1a5afc, 4, pick(0, 1, 8, 0x14, 0xffffffff, r.randrange(0x40)))
+    st(0x1788cf, 4, pick(4, 8, 0x14, 0x104, r.randrange(0x200)))
+    st(0x1a5ae8, 4, pick(0, r.getrandbits(32)))
+    st(0x46c, 4, pick(0, 0x14, r.getrandbits(32)))
+    st(0x1a5b28, 2, pick(0, 1, 0x6b, 0x40, r.randrange(0x10000)))
+    st(0x1a5b2a, 2, pick(0, 1, 0x30, 0x40, r.randrange(0x10000)))
+    st(0x12ac04, 2, pick(0, 0x6b, 0xa0, r.randrange(0x140)))
+    st(0x12ac06, 2, pick(0, 0x30, 0x64, r.randrange(0xc8)))
+    st(0x12ac00, 1, pick(0, 0, 1, 2, 3))
+    st(0x195e7a, 1, pick(0, 0, 1, 2))
+    st(0x1a5b32, 2, pick(0xffff, 0xffff, 0, 1, 4, 7, 8))
+    st(0x1a5b08, 4, pick(0, 0x200, 0x400, 0xfffffe00))
+    st(0x1a5a64, 4, pick(0, 0x1f, r.getrandbits(32)))
+    st(0x1a5a60, 4, pick(0, 0x1f, r.getrandbits(32)))
+    st(0x196d64, 2, pick(0, 4, 8, 0xc, 0x10, r.randrange(0x10000)))
+    st(0x1a5b34, 1, pick(0, 0, 1))
+    st(0x1a5ad0, 4, pick(0xffffffff, 0xffffffff, 3, 0))
+    st(0x1a5adc, 4, pick(0x16d, 0x16e, 0x174, 0))
+    st(0xc5400, 4, pick(0, 8, r.getrandbits(32)))
+    if aim:
+        # the edges the random cases miss
+        op = r.choice(['gravity', 'gravity', 'level', 'ride', 'speed', 'speed'])
+        if op == 'gravity':
+            water = r.randrange(-0x400, 0x400)
+            st(0x12de00, 4, pick(water, 10000))
+            st(cam + 0xb, 4, pick(water + 0x33, water + 0x32, water + 0x100))
+            fl = e.u32(cam + 0xb) - 0x50
+            st(0x195c74, 4, pick(fl, fl, fl - 1, fl + 1) & 0xffffffff)
+            st(0x195ab8, 4, pick(-0x100, -1, 0x7fffff, 0x40000000, r.getrandbits(32)))
+            st(0x195ab0, 4, pick(55, 100, 99, 1))
+            st(0x1940db, 1, pick(0, 0x20))
+            st(body + 0x89, 1, pick(0, 0))
+        elif op == 'level':
+            st(veh + 5, 2, pick(0x7f7, 0x7f8, 0x3f8, 8, 7))
+        elif op == 'ride':
+            fs = r.randrange(4, 0x200)
+            st(0x195f4e, 2, fs)
+            st(body + 0x40, 2, pick(0x200, 0x600))
+        else:
+            st(0x12ac04, 2, pick(0xfff0, 0x8000, 0xffff, r.randrange(0x140)))
+            st(0x12ac00, 1, pick(0, 1))
+            st(0x1a5af4, 4, pick(0x40, 0xffffffc0, r.getrandbits(32)))
+            st(0x1a5b32, 2, pick(0xffff, 1))
+    answers.clear()
+    answers.extend(pick(0, 0, 1, 2, 0xa, r.getrandbits(32)) for _ in range(3))
+    ans = ' '.join('%x' % a for a in answers)
+    args = []
+    if op == 'step':
+        args = [pick(0, 0, 1, 5, 10, 0x50, 0x100, r.randrange(0x400), 0xffffffff)]
+        addr = 0x820af
+    elif op == 'rise':
+        args = [pick(0, 1, -1 & 0xffffffff, 0x20, r.getrandbits(32))]
+        addr = 0x8227a
+    elif op == 'gravity':
+        args = [cam, pick(body, body, body, cam)]
+        addr = 0x80cf9
+    elif op == 'lean':
+        args = [pick(0, 1, -1 & 0xffffffff, 8, -8 & 0xffffffff, 0x20, -0x20 & 0xffffffff, r.getrandbits(32))]
+        addr = 0x80ea4
+    elif op == 'level':
+        addr = 0x80f2f
+    elif op == 'ride':
+        fs = e.u16(0x195f4e)
+        fs = fs - 0x10000 if fs >= 0x8000 else fs
+        edge = (fs - (fs >> 2)) & 0xffffffff
+        args = [pick(0, 0, 1, 0x3c, 0x50, 0x100, r.randrange(0x200), edge, edge + 1)]
+        addr = 0x82376
+    elif op == 'steer':
+        args = [r.randrange(9)]
+        addr = 0xcae00
+    else:
+        args = [e.u16(0x195f4e), r.randrange(9), pick(0, 0x6b, r.randrange(0x140)), pick(0, 0x30, r.randrange(0xc8))]
+        addr = 0x81ef4
+    calls.clear()
+    try:
+        res = '%x' % e.call(addr, **dict(zip(('eax', 'edx', 'ebx', 'ecx'), args)), budget=20_000_000)
+    except emu.GameExit:
+        res = 'exit'
+    except emu.Fault:
+        res = 'fault'
+    except emu.Hang:
+        res = 'hang'
+    print('%d %s | %s | %s | %s | %s | %s %s | %s | %x' % (
+        n, op, objs, ' '.join(w), ' '.join('%x' % a for a in args) or '-', ans or '-', res,
+        ' ; '.join(calls) or '-', pw.digests(), e.u32(0xc5400)))
+
+
+for n in range(count):
+    case(n, r)
+# the aimed block: its own stream, after the random cases
+seed = int(sys.argv[3]) if len(sys.argv) > 3 else 1
+ra = random.Random(seed * 1000 + 1)
+for k in range(400):
+    case(count + k, ra, aim=True)

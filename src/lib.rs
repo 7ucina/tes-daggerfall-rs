@@ -55,6 +55,7 @@ pub mod magicitem;
 pub mod missile;
 pub mod money;
 pub mod motion;
+pub mod walk;
 pub mod monster;
 pub mod names;
 pub mod newgame;
