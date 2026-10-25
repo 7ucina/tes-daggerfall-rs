@@ -46,6 +46,59 @@ DG = (0x170000, 0x44000)
 
 pw = PoolWorld(sys.argv[1], sys.argv[2])
 e, d = pw.e, pw.d
+
+# The questionnaire's walks (2487C finding question n, 248FE laying it
+# out) go on for ever where no newline comes: memchr gives 0, the walk
+# starts again at 1 and the second time round only repeats itself. The
+# port gives up at the second restart, or past WALK_LIMIT lines
+# (character.rs) - bound stops; the original is stopped at the same place
+# (the walks' visits and restarts counted per call). 2487C's loop only
+# reads; 248FE's outer loop counts answers and lays them out, so its
+# steps are counted where the port counts them.
+WALK_LIMIT = 0x4_0000
+_fq = {}
+_qu = {}
+
+
+def _stop(uc, a):
+    e.bounded = '%x' % a
+    uc.emu_stop()
+
+
+def _fq_enter(uc, a, size, _):
+    _fq.update(v=0, r=0)
+
+
+def _fq_after_memchr(uc, a, size, _):
+    _fq['v'] += 1
+    if _fq['v'] > WALK_LIMIT:
+        return _stop(uc, a)
+    if e.u32(e.reg('ebp') - 0x1c) == 1:
+        _fq['r'] += 1
+        if _fq['r'] == 2:
+            _stop(uc, a)
+
+
+def _qu_enter(uc, a, size, _):
+    _qu.update(s=0, r=0)
+
+
+def _qu_step(uc, a, size, _):
+    _qu['s'] += 1
+    if _qu['s'] > WALK_LIMIT:
+        _stop(uc, a)
+
+
+def _qu_restart(uc, a, size, _):
+    if e.u32(e.reg('ebp') - 0x18) == 1:
+        _qu['r'] += 1
+        if _qu['r'] == 2:
+            _stop(uc, a)
+
+
+for _a, _f in ((0x2487c, _fq_enter), (0x248ba, _fq_after_memchr), (0x248fe, _qu_enter),
+               (0x2495f, _qu_step), (0x249a2, _qu_step), (0x249bd, _qu_restart)):
+    e.uc.hook_add(emu.UC_HOOK_CODE, _f, begin=_a, end=_a)
 r = random.Random(int(sys.argv[3]) if len(sys.argv) > 3 else 1)
 count = int(sys.argv[4]) if len(sys.argv) > 4 else 800
 
@@ -321,8 +374,10 @@ for k in range(count):
     except emu.Fault as x:
         res = 'fault'
         why = str(x)
+    except emu.Bound:
+        res = 'bound'   # a question not there: stopped where the port gives up
     except emu.Hang:
-        res = 'hang'    # a question not there: the search walks on for ever
+        res = 'hang'
     if os.environ.get('STORY_DEBUG'):
         sys.stderr.write('%s %s %s\n' % (res, why, ' ; '.join(calls)[-200:]))
     if res == 'hang':
