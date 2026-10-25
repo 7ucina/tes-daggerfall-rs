@@ -13,7 +13,19 @@ Line: kind n seed specials counts args routine eax edx ebx | script polls ; butt
 digests (DGROUP, class, player, description area, screen) | calls
 
 The checked memcpy's copies to the VGA page A0000h (a flip to the
-display) are stubbed and recorded: in this flat layout A0000h is code."""
+display) are stubbed and recorded: in this flat layout A0000h is code.
+
+PART 'input' (gen_custominput.py, tests/vectors/custominput.txt; argv
+exe game seed count): the menus' per-frame input 425F2 runs for real, on
+a pool world (harness/poolworld.py: the player, a spellbook holding one
+spell under it, for letting go of a held spell and casting again) with
+the input's state planted (harness/inputcase.py) - the booted DGROUP
+leaves [196272]/[196274] at 0, so 425F2 runs its whole body in these
+screens. Its own callees (src/custom.rs Via's addresses) are stubbed
+inside 425F2 only, logged as the address and its arguments, answered 0;
+42F0F, 135E90 and 9A915 run. Line: the book part's fields, then
+| out ret | digests + arena, its top, XnGine's key states and mouse page
+| calls | the input's writes | player, book, spell objects."""
 import os
 import random
 import sys
@@ -21,6 +33,7 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import emu  # noqa: E402
+import inputcase  # noqa: E402
 import leakcheck  # noqa: E402
 from fill import fill, fnv  # noqa: E402
 
@@ -33,8 +46,18 @@ SPECIALS, COUNT = 0x199820, 0x190d7e
 ADV_OPTIONS, DIS_OPTIONS = 0x185370, 0x18549c
 ADV_NAMES, DIS_NAMES = 0x18084e, 0x18092e
 
-r = random.Random(int(sys.argv[2]) if len(sys.argv) > 2 else 1)
-e = emu.Emu(sys.argv[1])
+PART = globals().get('PART', 'book')
+if PART == 'input':
+    from poolworld import PoolWorld  # noqa: E402
+    SEED = int(sys.argv[3]) if len(sys.argv) > 3 else 1
+    NCASES = int(sys.argv[4]) if len(sys.argv) > 4 else 300
+    AIMS = 120
+    pw = PoolWorld(sys.argv[1], sys.argv[2])
+    e = pw.e
+    r = random.Random(SEED * 1000 + 1)
+else:
+    r = random.Random(int(sys.argv[2]) if len(sys.argv) > 2 else 1)
+    e = emu.Emu(sys.argv[1])
 dgroup = bytes(e.read(*DG))
 calls = []
 polls = []
@@ -96,6 +119,8 @@ for addr, tag, regs, pop in ((0x3f09f, 'M', ('eax', 'edx'), 0), (0x7d3ca, 'O', (
                              (0x12b2eb, 'H', (), 0), (0x12b3ed, 'S', (), 0),
                              (0x12db50, 'T', ('eax',), 0), (0x3f358, 'R', (), 0),
                              (0x5559c, 'W', (), 0), (0x6998c, 'D', ('eax',), 0)):
+    if PART == 'input' and addr in (0x425f2, 0x12db50):
+        continue                # 425F2 runs; 12DB50 is shared with it (below)
     e.record(addr, tag, calls, regs=regs, pop=pop)
 
 
@@ -109,8 +134,46 @@ def stacked(tag):
 
 
 e.stub(0x144f68, stacked('B'))
-e.stub(0x144fb4, stacked('Q'))
-e.stub(0x7ca1f, stacked('X'))
+if PART != 'input':
+    e.stub(0x144fb4, stacked('Q'))
+    e.stub(0x7ca1f, stacked('X'))
+else:
+    from unicorn import UC_HOOK_CODE
+    inside = {'input': False}
+
+    def into_input(uc, addr, size, _):
+        # 425F2 entered, or back at a menu loop's call (540F9, 54484)
+        inside['input'] = addr == 0x425f2
+
+    for a in (0x425f2, 0x541a8, 0x54497):
+        e.uc.hook_add(UC_HOOK_CODE, into_input, begin=a, end=a)
+    REGS = ('eax', 'edx', 'ebx', 'ecx')
+
+    def input_stub(addr, n, k=0, outside=None):
+        """425F2's callee `addr` (n register and k stack arguments): logged
+        and answered 0 inside the input; `outside` (or the real routine)
+        elsewhere."""
+        def fn(m):
+            if not inside['input']:
+                return outside(m) if outside else emu.PASS
+            args = [m.reg(x) for x in REGS[:n]] + [m.stack_arg(i) for i in range(k)]
+            calls.append(' '.join('%x' % v for v in [addr] + args))
+            m.set_reg('eax', 0)
+            m.pop_args = 4 * k
+        return fn
+
+    def font(m):
+        calls.append('T %x' % m.reg('eax'))
+
+    for a, n in {0x417c8: 1, 0x7d53f: 1, 0x41e7d: 1, 0x4bc43: 2, 0x58e15: 2, 0x728d2: 0, 0x4ff57: 1,
+                 0x7b222: 1, 0x9a993: 1, 0x784ee: 0, 0x26904: 0, 0x5d486: 0, 0x717ec: 0, 0x438df: 0,
+                 0x5d74a: 0, 0x98651: 0, 0x45f25: 0, 0x45f8f: 0, 0x12b49e: 2, 0x7cba1: 1, 0x7cb4f: 1,
+                 0x69938: 3, 0x5abe6: 3, 0x3ec2a: 1}.items():
+        e.stub(a, input_stub(a, n))
+    e.stub(0x8deb4, input_stub(0x8deb4, 4, 3))
+    e.stub(0x12db50, input_stub(0x12db50, 1, outside=font))
+    e.stub(0x144fb4, input_stub(0x144fb4, 1, outside=stacked('Q')))
+    e.stub(0x7ca1f, input_stub(0x7ca1f, 4, 1, outside=stacked('X')))
 
 
 def specials():
@@ -131,7 +194,8 @@ def counts():
 
 
 def setup(seed, sp, cn):
-    e.write(DG[0], dgroup)
+    if PART != 'input':         # (the pool world's restore put DGROUP back)
+        e.write(DG[0], dgroup)
     e.write(CLASS, fill(seed * 16 + 1, 0x4a))
     e.write(PLAYER, fill(seed * 16 + 2, 0x400))
     e.write(DESC[0], fill(seed * 16 + 5, DESC[1]))
@@ -189,6 +253,159 @@ def rarg():
 def mouse_y():
     return r.choice([r.randrange(0x20, 0xb0), r.randrange(0x10000)])
 
+
+def input_cases():
+    """PART 'input': NCASES cases, each a skill slot's menu (53B51.., 540F9)
+    or the specials page with a pick open (54526 -> 54484), its menu
+    loops running the real 425F2 each frame. Then an aim block (its own
+    stream, AIMS cases): the specials page's pick with a kind that has
+    options, and either
+    - "let go" (action 1Eh) bound to the mouse's bit 1 with a held spell
+      past memory, the bit set by the mouse only once the second menu's
+      first frame is past - the fault comes inside the second menu; or
+    - the recast key through spell 5Ch (the werebeast's change, 67027),
+      the player's state and last change planted and in half a
+      lycanthropy (a kind-0Bh child of the player, record 65h/66h)."""
+    global r
+    for n in range(NCASES + AIMS):
+        aim = n >= NCASES
+        if n == NCASES:
+            r = random.Random(SEED * 1000 + 2)
+        pw.restore()
+        player = pw.player()
+        # a spellbook (an item, +67h/+69h = 1Bh/0) holding one spell
+        book = pw.child(player, 0x70)
+        bspell = pw.child(book, 0x59)
+        seed = r.getrandbits(32)
+        sp, cn = specials(), [r.randrange(7), r.randrange(7)]
+        if aim:
+            cases_aimed(n, player, book, bspell, seed, sp, cn)
+            continue
+        if r.random() < 0.5:
+            slot = r.randrange(12)
+            kind, addr = 'skill', 0x53b51 + 0x32 * slot
+            args = [(CLASS + 0x10 + i, 1, r.choice([0xff, r.randrange(35), r.randrange(35)])) for i in range(12)]
+            script = [-1] * r.randrange(4) + [r.choice([r.randrange(20), r.randrange(30)])]
+        else:
+            page = r.choice([2, 3])
+            kinds = ADV_KINDS if page == 2 else DIS_KINDS
+            k = r.randrange(kinds)
+            o = r.randrange(max(OPTS[page - 2][k], 1))
+            kind, addr = 'page', 0x54526
+            args = [(0x190d76, 2, page | 0x10), (0x190d82, 2, page - 2), (0x12ac06, 2, mouse_y()),
+                    (0x12da44, 2, r.choice([7, 8, 9])), (0x190e0c, 4, ADV_NAMES if page == 2 else DIS_NAMES)]
+            script = [-1] * r.randrange(4) + [r.choice([k, k, -2])]
+            script += [-1] * r.randrange(3) + [r.choice([o, o, -2])]
+        w = inputcase.writes(r)
+        if r.random() < 0.15:   # the input's early return: a screen up
+            w.append((r.choice([0x196272, 0x196274]), 1, 1))
+        if r.random() < 0.3:
+            # the recast key (action 1Dh) pressed through the book's spell
+            sid = r.randrange(1, 0x5c)
+            code = r.randrange(1, 0x58)
+            w += [(0x195eb0 + 0x1d, 1, code), (0x142308 + code, 1, 1), (0x190484 + code, 1, 0),
+                  (0x142325, 1, 0), (0x196272, 1, 0), (0x196274, 1, 0), (0x195d60, 4, 0),
+                  (0x195b40, 4, 0), (0x195b48, 4, 0), (0x185c14, 2, r.choice([sid, sid, 0xffff])),
+                  (book, 1, 2), (book + 0x67, 2, 0x1b), (book + 0x69, 2, 0), (bspell, 1, 9),
+                  (bspell + 0x90, 1, sid), (bspell + 0x4e, 1, r.choice([0, 0, 1, 2, 5])),
+                  (0x195f62, 2, r.choice([0, 5, 30])), (0x1959fc, 4, r.choice([0, 0, 10, 100])),
+                  (PLAYER + 0x8d, 2, r.choice([0, 50, 500])), (0x19629a, 1, r.choice([1, 1, 0])),
+                  (PLAYER + 0x8a, 1, r.choice([0, 0, 1]))]
+        if r.random() < 0.25:   # a held spell (aimed or touch) to let go
+            held = pw.child(player, 0x59)
+            e.w8(held, 9)
+            # a third past memory: deleting it faults inside the input, so
+            # the menu stops there
+            obj = held if r.random() < 0.67 else 0x7fff0000
+            w += [(r.choice([0x195b40, 0x195b48]), 4, obj), (0x195eb0 + 0x1e, 1, 0x2f),
+                  (0x142308 + 0x2f, 1, 1)]
+        else:
+            held = 0
+        finish(n, kind, addr, seed, sp, cn, args, w, script, [r.choice([0, 0, 1]) for _ in range(3)],
+               (player, book, bspell, held, 0))
+
+
+def cases_aimed(n, player, book, bspell, seed, sp, cn):
+    """One case of input_cases' aim block."""
+    page = r.choice([2, 3])
+    kinds = ADV_KINDS if page == 2 else DIS_KINDS
+    k = r.choice([j for j in range(kinds) if OPTS[page - 2][j]])
+    o = r.randrange(OPTS[page - 2][k])
+    args = [(0x190d76, 2, page | 0x10), (0x190d82, 2, page - 2), (0x12ac06, 2, mouse_y()),
+            (0x12da44, 2, r.choice([7, 8, 9])), (0x190e0c, 4, ADV_NAMES if page == 2 else DIS_NAMES)]
+    a = r.randrange(3)
+    w = inputcase.writes(r)
+    held = dis = 0
+    if r.random() < 0.5:
+        # the fault inside the second menu: "let go" on the mouse's bit 1,
+        # clear until the second menu's first frame is past
+        held = pw.child(player, 0x59)
+        e.w8(held, 9)
+        w += [(0x195eb0 + 0x1e, 1, 0xca), (0x12ac00, 1, 0), (0x196279, 1, 0), (0x196272, 1, 0),
+              (0x196274, 1, 0), (r.choice([0x195b40, 0x195b48]), 4, r.choice([0x7fff0000, 0x7fff0000, held]))]
+        script = [-1] * a + [k] + [-1] + [o]
+        btns = [0] * (a + 1) + [1]
+    else:
+        # the werebeast's change through the recast key
+        code = r.randrange(1, 0x58)
+        w += [(0x195eb0 + 0x1d, 1, code), (0x142308 + code, 1, 1), (0x190484 + code, 1, 0),
+              (0x142325, 1, 0), (0x196272, 1, 0), (0x196274, 1, 0), (0x195d60, 4, 0),
+              (0x195b40, 4, 0), (0x195b48, 4, 0), (0x185c14, 2, 0x5c),
+              (book, 1, 2), (book + 0x67, 2, 0x1b), (book + 0x69, 2, 0), (bspell, 1, 9),
+              (bspell + 0x90, 1, 0x5c), (bspell + 0x4e, 1, r.choice([0, 0, 1, 2, 5])),
+              (0x195f62, 2, r.choice([0, 0, 5])), (0x1959fc, 4, 0), (PLAYER + 0x8d, 2, r.choice([50, 500])),
+              (0x19629a, 1, 1), (PLAYER + 0x8a, 1, 0),
+              (PLAYER + 0x43, 1, r.choice([0, 7, 8, 9, 0xff])),
+              (PLAYER + 0x201, 4, r.choice([0, 1, 0x4af, 0x4b0, 0x4b1, r.getrandbits(32)]))]
+        if r.random() < 0.8:
+            # nothing worn (the record's fill would be read as items), or
+            # the book worn with enchantment 1Ah(3) - or a near miss
+            w += [(PLAYER + 0x16f + 4 * i, 4, 0) for i in range(0x1b)]
+            if r.random() < 0.3:
+                w += [(PLAYER + 0x16f + 4 * r.randrange(0x1b), 4, book), (book + 0x8a, 2, r.choice([0x1a, 0x1a, 0x19])),
+                      (book + 0x8c, 2, r.choice([3, 3, 2]))]
+        if r.random() < 0.5:
+            dis = pw.child(player, 0x59)
+            e.w8(dis, 0xb)
+            w += [(dis + 0x47, 1, r.choice([0x65, 0x66]))]
+        script = [-1] * a + [r.choice([k, -2])] + [-1] * r.randrange(2) + [o]
+        btns = [0] * 6
+    finish(n, 'page', 0x54526, seed, sp, cn, args, w, script, btns, (player, book, bspell, held, dis))
+
+
+def finish(n, kind, addr, seed, sp, cn, args, w, script, btns, objs):
+    """Set the case up, run it, print its line."""
+    setup(seed, sp, cn)
+    # the werebeast's last change: drawn as minutes before the clock
+    w = [(a, s, (e.u32(0x195bf4) - v) if a == PLAYER + 0x201 else v) for a, s, v in w]
+    for a, size, v in args:
+        (e.w8 if size == 1 else e.w16 if size == 2 else e.w32)(a, v)
+    for a, size, v in w:
+        e.write(a, (v & ((1 << (8 * size)) - 1)).to_bytes(size, 'little'))
+    polls[:] = script
+    buttons[:] = btns
+    head = '%s %d %x %s %x %x %s %x 0 0 0 | %s ; %s' % (
+        kind, n, seed, bytes(sp).hex(), cn[0], cn[1], ','.join('%x:%d:%x' % a for a in args),
+        addr, ','.join('%d' % v for v in script), ','.join('%d' % v for v in btns))
+    inside['input'] = False     # (a fault inside 425F2 never got back)
+    try:
+        ret, out = e.call(addr, budget=20_000_000), 'ok'
+    except emu.GameExit:
+        ret, out = 0, 'exit'
+    except emu.Hang:
+        ret, out = 0, 'hang'
+    except emu.Fault:
+        ret, out = 0, 'fault'
+    digs = '%s %08x %x %08x %08x' % (digests(), fnv(e.read(0x1000000, pw.d.arena - 0x1000000)), pw.d.arena,
+                                   fnv(e.read(0x142308, 0x300)), fnv(e.read(0x12ac00, 0x1000)))
+    print(head, '| %s %x |' % (out, ret & 0xffffffff), digs, '|', ' ; '.join(calls) or '-', '|',
+          ' '.join('%x:%d:%x' % (a, s, v & ((1 << (8 * s)) - 1)) for a, s, v in w), '|',
+          ' '.join('%x' % o for o in objs))
+
+
+if PART == 'input':
+    input_cases()
+    sys.exit(0)
 
 n = 0
 for _ in range(400):            # 54DC5 difficulty

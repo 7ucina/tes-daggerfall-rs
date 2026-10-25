@@ -3,8 +3,11 @@
 //! dagger and advancement multiplier, the attribute and reputation
 //! trades, the check before a class is accepted, the text describing its
 //! specials) and of the attribute roll and bonus-point pool that follow.
-//! Drawing and input are hooks (`CustomHooks`); a test scripts the
-//! player's choices through them.
+//! Drawing is a hook (`CustomHooks`); a test scripts the player's choices
+//! through them. The per-frame input 425F2 the menus run each frame is
+//! the real one (input::frame_input) unless a hook set overrides
+//! `CustomHooks::frame`; its own callees go by address through
+//! `CustomHooks::input`.
 //!
 //! Class record (4Ah bytes, [195BEC]); the specials are bit fields:
 //!   0    byte  resistance to (paralysis, magic, poison, fire, frost,
@@ -43,6 +46,7 @@
 
 use crate::cstring::{memcpy_at, memset_at, strcat_at, strcpy_at, strlen};
 use crate::heap::mc_site;
+use crate::input::InputHooks;
 use crate::machine::Machine;
 use crate::printf::sprintf_args;
 use crate::random::range;
@@ -98,8 +102,17 @@ pub trait CustomHooks {
     fn open_menu(&mut self, m: &mut Machine, list: u32);
     /// 7D5D9: the open menu's choice: an index, -1 none yet, -2 cancelled.
     fn poll_menu(&mut self, m: &mut Machine) -> u32;
-    /// 425F2: per-frame input.
-    fn frame(&mut self, m: &mut Machine);
+    /// 425F2: per-frame input - the real one by default. None where it
+    /// faults (the menu's loop stops there).
+    fn frame(&mut self, m: &mut Machine) -> Option<()>
+    where
+        Self: Sized,
+    {
+        frame_input(m, self)
+    }
+    /// A callee of the per-frame input, by address (input::InputHooks'
+    /// and spellbook::BookHooks' routines, as `Via` maps them).
+    fn input(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32;
     /// 12B136: read the mouse (updates 12AC00..).
     fn mouse(&mut self, m: &mut Machine);
     /// 12B2D3: draw the mouse cursor.
@@ -126,6 +139,72 @@ pub trait CustomHooks {
     /// A0000h, from custom.c line `line`: the display flip. (Not modelled:
     /// in this flat layout A0000h is game code.)
     fn flip(&mut self, m: &mut Machine, src: u32, line: u32);
+}
+
+/// The input's hooks answered by address through `CustomHooks::input`
+/// (the addresses src/mainloop.rs's Via uses).
+pub struct Via<'a, H: CustomHooks> {
+    pub h: &'a mut H,
+}
+
+impl<H: CustomHooks> crate::disease::ScheduleHooks for Via<'_, H> {
+    fn message(&mut self, m: &mut Machine, text: u32) {
+        self.h.input(m, 0x7_CBA1, &[text]);
+    }
+    fn notice(&mut self, m: &mut Machine, text: u32, _flag: u32) {
+        self.h.input(m, 0x3_EC2A, &[text]);
+    }
+    fn paper_doll(&mut self, m: &mut Machine) {
+        self.h.input(m, 0x5_8E15, &[0, 0]);
+    }
+    fn hands(&mut self, m: &mut Machine) {
+        self.h.input(m, 0x7_28D2, &[]);
+    }
+}
+
+impl<H: CustomHooks> crate::spellbook::BookHooks for Via<'_, H> {
+    fn open(&mut self, m: &mut Machine, forced: u32) -> u32 {
+        self.h.input(m, 0x4_17C8, &[forced])
+    }
+    fn picture(&mut self, m: &mut Machine, pic: u32) {
+        self.h.input(m, 0x14_4FB4, &[pic]);
+    }
+    fn text(&mut self, m: &mut Machine, text: u32, x: u32, y: u32, a: u32, b: u32) {
+        self.h.input(m, 0x7_CA1F, &[text, x, y, a, b]);
+    }
+    fn font(&mut self, m: &mut Machine, n: u32) {
+        self.h.input(m, 0x12_DB50, &[n]);
+    }
+    fn poll(&mut self, m: &mut Machine, list: u32) -> u32 {
+        self.h.input(m, 0x7_D53F, &[list])
+    }
+    fn show(&mut self, m: &mut Machine, record: u32) {
+        self.h.input(m, 0x4_1E7D, &[record]);
+    }
+    fn sound(&mut self, m: &mut Machine, sound: u32, source: u32, volume: u32) {
+        self.h.input(m, 0x6_9938, &[sound, source, volume]);
+    }
+    fn say(&mut self, m: &mut Machine, text: u32) {
+        self.h.input(m, 0x7_CBA1, &[text]);
+    }
+    fn broadcast(&mut self, m: &mut Machine, kind: u32, obj: u32) {
+        self.h.input(m, 0x4_BC43, &[kind, obj]);
+    }
+    fn cast(&mut self, m: &mut Machine, spell: u32, target: u32, forced: u32) {
+        self.h.input(m, 0x5_ABE6, &[spell, target, forced]);
+    }
+}
+
+impl<H: CustomHooks> InputHooks for Via<'_, H> {
+    fn call(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32 {
+        self.h.input(m, addr, args)
+    }
+}
+
+/// 425F2 as the custom screens run it: the real per-frame input, its
+/// callees through `h.input`.
+pub fn frame_input(m: &mut Machine, h: &mut impl CustomHooks) -> Option<()> {
+    crate::input::frame_input(m, &mut Via { h })
 }
 
 fn r16s(m: &Machine, a: u32) -> i32 {
@@ -198,8 +277,9 @@ pub fn skill_taken(m: &Machine, skill: u32) -> bool {
 /// 540F9: run a pop-up menu over the screen backup `backdrop` until a
 /// choice. For the skill list it offers only the skills not yet taken and
 /// returns the chosen skill's id (a menu index past the list reads on in
-/// the id table); for any other list, the index.
-pub fn choose(m: &mut Machine, h: &mut impl CustomHooks, list: u32, backdrop: u32) -> i32 {
+/// the id table); for any other list, the index. None where the per-frame
+/// input faults.
+pub fn choose(m: &mut Machine, h: &mut impl CustomHooks, list: u32, backdrop: u32) -> Option<i32> {
     if list == SKILL_NAMES {
         let mut n: u32 = 0;
         let mut i: u16 = 0;
@@ -219,7 +299,7 @@ pub fn choose(m: &mut Machine, h: &mut impl CustomHooks, list: u32, backdrop: u3
     }
     m.w8(0x19_40D4, m.r8(0x19_40D4) & 0xFE);
     let sel = loop {
-        h.frame(m);
+        h.frame(m)?;
         h.mouse(m);
         memcpy_at(m, m.r32(SCREEN), backdrop, 0xFA00, CUSTOM_C, 0x22E, 4);
         let sel = h.poll_menu(m) as i16;
@@ -233,19 +313,17 @@ pub fn choose(m: &mut Machine, h: &mut impl CustomHooks, list: u32, backdrop: u3
     while m.r8(MOUSE_BUTTONS) != 0 {
         h.mouse(m);
     }
-    if list == SKILL_NAMES {
-        m.r8(MENU_IDS.wrapping_add(sel as i32 as u32)) as i8 as i32
-    } else {
-        sel as i32
-    }
+    Some(if list == SKILL_NAMES { m.r8(MENU_IDS.wrapping_add(sel as i32 as u32)) as i8 as i32 } else { sel as i32 })
 }
 
 /// 53B51..53D77 (twelve buttons): choose the skill for list slot `slot`
-/// (0-2 primary, 3-5 major, 6-11 minor).
-pub fn pick_skill(m: &mut Machine, h: &mut impl CustomHooks, slot: u32) {
+/// (0-2 primary, 3-5 major, 6-11 minor). None where the per-frame input
+/// faults.
+pub fn pick_skill(m: &mut Machine, h: &mut impl CustomHooks, slot: u32) -> Option<()> {
     let backdrop = m.r32(0x19_0DF4);
-    let id = choose(m, h, SKILL_NAMES, backdrop);
+    let id = choose(m, h, SKILL_NAMES, backdrop)?;
     m.w8(class(m) + 0x10 + slot, id as u8);
+    Some(())
 }
 
 /// 53E83: select attribute `i` (the arrows move to its row).
@@ -525,9 +603,10 @@ pub fn open_pick(m: &mut Machine, h: &mut impl CustomHooks) {
 }
 
 /// 54484: wait for the open menu's choice: index + 1, 0 if cancelled.
-pub fn menu_choice(m: &mut Machine, h: &mut impl CustomHooks) -> u32 {
+/// None where the per-frame input faults.
+pub fn menu_choice(m: &mut Machine, h: &mut impl CustomHooks) -> Option<u32> {
     loop {
-        h.frame(m);
+        h.frame(m)?;
         h.mouse(m);
         let c = h.poll_menu(m) as i32;
         if c > -1 {
@@ -535,11 +614,11 @@ pub fn menu_choice(m: &mut Machine, h: &mut impl CustomHooks) -> u32 {
                 h.mouse(m);
             }
             m.w8(0x14_7964, m.r8(0x14_7964) & 0xFE);
-            return c.wrapping_add(1) as u32;
+            return Some(c.wrapping_add(1) as u32);
         }
         if c == -2 {
             m.w8(0x14_7964, m.r8(0x14_7964) & 0xFE);
-            return 0;
+            return Some(0);
         }
         h.cursor(m, r16s(m, MOUSE_X), r16s(m, MOUSE_Y));
         h.flip(m, m.r32(SCREEN), 0x28F);
@@ -591,7 +670,7 @@ pub fn specials_page(m: &mut Machine, h: &mut impl CustomHooks) -> Option<()> {
             h.blit(m, 0, 0, m.r16(p + 4) as u32, m.r16(p + 6) as u32, p + 0xC);
         }
         if m.r16(PAGE) & 0x10 != 0 {
-            pick(m, h);
+            pick(m, h)?;
         } else {
             list_specials(m, h);
         }
@@ -608,13 +687,13 @@ pub fn specials_page(m: &mut Machine, h: &mut impl CustomHooks) -> Option<()> {
     .flatten()
 }
 
-fn pick(m: &mut Machine, h: &mut impl CustomHooks) {
-    let c = menu_choice(m, h) as u16;
+fn pick(m: &mut Machine, h: &mut impl CustomHooks) -> Option<()> {
+    let c = menu_choice(m, h)? as u16;
     let list = r16s(m, LIST);
     if c == 0 {
         uncount(m, list);
         end_pick(m);
-        return;
+        return Some(());
     }
     let kind = c.wrapping_sub(1) as i16 as i32;
     let at = count(m, list) as i32;
@@ -626,15 +705,15 @@ fn pick(m: &mut Machine, h: &mut impl CustomHooks) {
     if m.r32(MENU) == 0 {
         take(m, list, at as i16 as i32);
         end_pick(m);
-        return;
+        return Some(());
     }
     open_pick(m, h);
-    let c = menu_choice(m, h) as u16;
+    let c = menu_choice(m, h)? as u16;
     let list = r16s(m, LIST);
     if c == 0 {
         uncount(m, list);
         end_pick(m);
-        return;
+        return Some(());
     }
     let opt = c.wrapping_sub(1) as i16 as i32;
     let at = count(m, list) as i16 as i32;
@@ -648,6 +727,7 @@ fn pick(m: &mut Machine, h: &mut impl CustomHooks) {
         take(m, list, at);
     }
     end_pick(m);
+    Some(())
 }
 
 fn list_specials(m: &mut Machine, h: &mut impl CustomHooks) {
