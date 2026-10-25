@@ -29,7 +29,8 @@ struct Rec {
     building: u32,
     quest: u32,
     yes: u32,
-    /// 41347's and 6328F's answers (the attack's stealing and doors)
+    /// 23C72's (a person's line of sight, for 41347) and 6328F's answers
+    /// (the attack's stealing and doors)
     seen: u32,
     hears: u32,
 }
@@ -105,9 +106,10 @@ impl ClickHooks for Rec {
     }
     fn attack_call(&mut self, _: &mut Machine, addr: u32, args: &[u32]) -> u32 {
         match addr {
-            0x4_1347 => {
+            // 23C72, a person's line of sight for 41347 (run for real)
+            0x2_3C72 => {
                 let v = self.seen;
-                self.log("G", &[v]);
+                self.log("G", &[args[0], args[1], v]);
                 v
             }
             0x6_328F => {
@@ -311,6 +313,6 @@ fn matches_original() {
         assert_eq!(ds.join(" "), p[5], "digests ({op} case {n})");
         cases += 1;
     }
-    assert_eq!(cases, 6820); // 6000 random, 280 + 240 + 180 + 120 aimed
+    assert_eq!(cases, 6980); // 6000 random, 280 + 240 + 180 + 120 + 160 aimed
     assert!(given > 100 && deleted > 30, "{given} items given, {deleted} held spells deleted");
 }
