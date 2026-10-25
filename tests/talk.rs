@@ -49,6 +49,8 @@ struct Replay {
     case: String,
     /// time passing's callees (timestubs)
     tlog: Vec<String>,
+    /// 3D412's stale directory-size words, in order (a line's "stale:")
+    stale: std::collections::VecDeque<u16>,
 }
 
 impl Replay {
@@ -84,6 +86,11 @@ impl TextHooks for Replay {
     }
     fn hint(&mut self, m: &mut Machine, alt: u32) -> Option<u32> {
         daggerfall::talk::hint(m, self, alt)
+    }
+    /// 3D412's stale size: the original's word where the line has one,
+    /// else the port's stand-in slot (the trait's default)
+    fn dir_stale(&mut self, m: &mut Machine) -> u16 {
+        self.stale.pop_front().unwrap_or_else(|| m.r16(0x3E_8C00))
     }
 }
 
@@ -130,9 +137,7 @@ impl TalkHooks for Replay {
     fn place_known(&mut self, m: &mut Machine, place: u32) -> u32 {
         self.call(m, "K", &[place], true)
     }
-    fn reveal(&mut self, m: &mut Machine, obj: u32, record: u32) {
-        self.call(m, "R", &[obj, record], false);
-    }
+    // reveal: 287BD for real (the trait's default, keep::mark_place)
     fn distance(&mut self, m: &mut Machine, x1: u32, z1: u32, x2: u32, z2: u32) -> u32 {
         self.call(m, "D", &[x1, z1, x2, z2], true)
     }
@@ -268,7 +273,32 @@ fn matches_original() {
         }
         let (res, log) = p[4].split_once(' ').unwrap();
         wild = res.contains("fault") || res.contains("hang") || res.contains("exit");
-        let mut h = Replay { want: vec![], tags: vec![], at: 0, case: format!("{} {}", head[0], head[1]), tlog: vec![] };
+        let mut h = Replay {
+            want: vec![],
+            tags: vec![],
+            at: 0,
+            case: format!("{} {}", head[0], head[1]),
+            tlog: vec![],
+            stale: Default::default(),
+        };
+        // the line's optional tail (gen_talk.extra): a notes file planted
+        // ("note:NAME:HEX"), 3D412's stale words, the files after 287BD
+        let mut files_want = None;
+        for f in p.iter().skip(8) {
+            if let Some(v) = f.strip_prefix("note:") {
+                let (name, data) = v.split_once(':').unwrap();
+                let b = unhex(data);
+                let fd = m.dos.create(&format!("\\DAGGER\\{}", name.to_uppercase())).unwrap();
+                m.dos.write(fd, &b).unwrap();
+                m.dos.close(fd).unwrap();
+            } else if let Some(v) = f.strip_prefix("stale:") {
+                h.stale = v.split(',').map(|w| hex(w) as u16).collect();
+            } else if let Some(v) = f.strip_prefix("files:") {
+                files_want = Some(v.to_string());
+            } else {
+                panic!("tail field {f}");
+            }
+        }
         if log != "-" {
             for c in log.split(" ; ") {
                 let mut it = c.split(' ');
@@ -295,7 +325,10 @@ fn matches_original() {
                 let r = garble(&mut m, &mut h, 0x31337);
                 hx(&m, r)
             }
-            "answer" => format!("{:x}", answer(&mut m, &mut h, hex(p[3]))),
+            "answer" => {
+                let r = answer(&mut m, &mut h, hex(p[3]));
+                hx(&m, r)
+            }
             "dist" => format!("{:x}", distance_to(&mut m, &mut h, 0x30_B020)),
             "event" | "endevent" => {
                 let a: Vec<u32> = args.iter().map(|s| hex(s)).collect();
@@ -452,6 +485,11 @@ fn matches_original() {
         ds.push(format!("{:x}", m.r32(SEED)));
         assert_eq!(ds.join(" "), p[5], "digests: {}", h.case);
         assert_eq!(common::time_digest(&h.tlog), p[7], "time passing: {}", h.case);
+        if let Some(want) = files_want {
+            let files: Vec<String> =
+                m.dos.written_files().iter().map(|(k, v)| format!("{k}:{:x}:{:08x}", v.len(), common::fnv(v))).collect();
+            assert_eq!(format!("{:08x}", common::fnv(files.join("\n").as_bytes())), want, "files: {}", h.case);
+        }
         cases += 1;
     }
     eprintln!("{seen:?}");

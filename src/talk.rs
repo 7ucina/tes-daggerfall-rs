@@ -90,8 +90,15 @@ pub trait TalkHooks: TextHooks + TimeHooks {
     {
         place_known(m, &mut ErrorBox(self), place, PLACE_AREA).unwrap_or(0)
     }
-    /// 287BD: mark `obj`'s place `record` on the map.
-    fn reveal(&mut self, m: &mut Machine, obj: u32, record: u32);
+    /// 287BD: mark `obj`'s place `record` on the map - by default the
+    /// real routine (keep::mark_place, its texts through these hooks).
+    /// None where it faults or a load ends the game.
+    fn reveal(&mut self, m: &mut Machine, obj: u32, record: u32) -> Option<()>
+    where
+        Self: Sized,
+    {
+        crate::keep::mark_place(m, self, obj, record)
+    }
     /// 4A748: running quest `quest`'s message `msg` (its QRC, 3E7D7)
     /// expanded into 190FE4 (text.rs; 1664A passes width 0). None where
     /// the record's expansion gives None.
@@ -403,16 +410,17 @@ pub const OUTDOORS: u32 = 0x17_89FA;
 /// within 800h, or on a 1..100 roll of 25 or less, outdoors. Otherwise the
 /// topic's answer word from the 6-byte records at [19657C], with 8000h
 /// when it has a flag (kept in 190D11); `alt` prefers the second answer.
-pub fn answer(m: &mut Machine, h: &mut impl TalkHooks, alt: u32) -> u32 {
+/// None where the map note (287BD) faults or ends the game.
+pub fn answer(m: &mut Machine, h: &mut impl TalkHooks, alt: u32) -> Option<u32> {
     if m.r32(ASKING) == 2 {
         let topic = m.r32(TOPIC);
         if m.r16(topic + 4) != 0 {
-            return 0x64;
+            return Some(0x64);
         }
         let record = m.r32(topic + 0x12);
         if record == 0 {
             let place = m.r8(TOPIC_PLACES.wrapping_add(m.r32(TOPIC_INDEX))) as u32;
-            return if h.place_known(m, place) != 0 { 0xA } else { 0xB };
+            return Some(if h.place_known(m, place) != 0 { 0xA } else { 0xB });
         }
         let world = m.r32(WORLD);
         let obj = find_by_id(m, world, m.r32(record + 0x14));
@@ -423,11 +431,11 @@ pub fn answer(m: &mut Machine, h: &mut impl TalkHooks, alt: u32) -> u32 {
             let (x, z, px, pz) = (m.r32(obj + 7), m.r32(obj + 0xF), m.r32(me + 7), m.r32(me + 0xF));
             let d = h.distance(m, x, z, px, pz) as i32;
             if d < 0x800 || range(m, 1, 100).unwrap() <= 0x19 {
-                h.reveal(m, obj, m.r32(m.r32(TOPIC) + 0x12));
-                return 0x1CA4;
+                h.reveal(m, obj, m.r32(m.r32(TOPIC) + 0x12))?;
+                return Some(0x1CA4);
             }
         }
-        return 0x1CA5;
+        return Some(0x1CA5);
     }
     let own = m.r16(m.r32(OWN_FACTION).wrapping_add(0x21));
     if own != 0x326 && own != 0x34A {
@@ -442,12 +450,12 @@ pub fn answer(m: &mut Machine, h: &mut impl TalkHooks, alt: u32) -> u32 {
     };
     let second = m.r16(rec + 2) as i16 as i32 as u32;
     if alt != 0 && m.r16(rec + 2) != 0 {
-        return flag | second;
+        return Some(flag | second);
     }
     if m.r16(rec) != 0 {
-        return flag | m.r16(rec) as i16 as i32 as u32;
+        return Some(flag | m.r16(rec) as i16 as i32 as u32);
     }
-    flag | second
+    Some(flag | second)
 }
 
 /// 1664A: the answer to the current topic (166C5, `alt` as there) said
@@ -456,7 +464,7 @@ pub fn answer(m: &mut Machine, h: &mut impl TalkHooks, alt: u32) -> u32 {
 /// even when none runs; 4A748 the quest's QRC record), else TEXT.RSC's record `id`
 /// (4A6B5). The expander's %hnt and %hnt2 (TextHooks::hint).
 pub fn hint(m: &mut Machine, h: &mut impl TalkHooks, alt: u32) -> Option<u32> {
-    let id = answer(m, h, alt);
+    let id = answer(m, h, alt)?;
     if id & 0x8000 != 0 {
         let q = crate::quests::find(m, m.r8(0x19_0D11) as i8 as i32 as u32);
         m.w32(0x19_9780, q);
