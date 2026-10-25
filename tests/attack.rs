@@ -24,7 +24,13 @@ struct Rec {
     key: Vec<u32>,
     at: Vec<u32>,
     stale: Vec<u32>,
+    /// The pick block: XnGine's planted record, and per 13F4B call the
+    /// buffer's address and the two dwords the original's stack held
+    /// there (13F4B then runs for real).
+    real: Option<u32>,
+    pbuf: Vec<(u32, u32, u32)>,
 }
+
 
 damage_hooks!(Rec);
 
@@ -92,8 +98,22 @@ impl AttackHooks for Rec {
         v
     }
     fn pick(&mut self, m: &mut Machine) -> (u32, u32) {
-        self.log(m, "pick", &[self.pick.0, self.pick.1]);
-        self.pick
+        if self.real.is_none() {
+            self.log(m, "pick", &[self.pick.0, self.pick.1]);
+            return self.pick;
+        }
+        // AttackHooks' default, with the original's buffer and stack
+        daggerfall::attack::cursor_pick(m, self)
+    }
+    fn pick_buffer(&mut self, _: &mut Machine) -> (u32, [u32; 2]) {
+        let (out, s0, s1) = if self.pbuf.is_empty() { (0, 0, 0) } else { self.pbuf.remove(0) };
+        (out, [s0, s1])
+    }
+    /// 12A608, logged as the generator's stub
+    fn screen_pick(&mut self, m: &mut Machine, x: u32, y: u32) -> u32 {
+        let rec = self.real.unwrap_or(0);
+        self.log(m, "spick", &[x, y, rec]);
+        rec
     }
     fn ahead(&mut self, m: &mut Machine, h1: u32, h3: u32, len: u32) -> [u32; 3] {
         self.log(m, "A", &[h1, h3, len]);
@@ -168,6 +188,19 @@ fn matches_original() {
             at: list(ans["at"]),
             pick: (hex(pf), hex(po)),
             stale: list(ans["stale"]),
+            real: ans.get("real").map(|v| hex(v)),
+            pbuf: ans
+                .get("pbuf")
+                .filter(|v| **v != "-")
+                .map(|v| {
+                    v.split(',')
+                        .map(|t| {
+                            let f: Vec<u32> = t.split('.').map(hex).collect();
+                            (f[0], f[1], f[2])
+                        })
+                        .collect()
+                })
+                .unwrap_or_default(),
             ..Default::default()
         };
         let got: Option<u32> = common::run(m, |m| match op {
@@ -225,5 +258,5 @@ fn matches_original() {
         *kinds.entry(op.to_string()).or_insert(0) += 1;
         cases += 1;
     }
-    assert!(cases >= 1500, "{cases} {kinds:?}");
+    assert!(cases >= 1800, "{cases} {kinds:?}");
 }
