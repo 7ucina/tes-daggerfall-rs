@@ -3589,3 +3589,47 @@ Still hooked:
   attack's paths in any vector (enter.rs runs them for real where reached).
 - attack.rs's 2F490 by address in gen_attack: unreached (no attack
   line calls it); the frame's runs for real now.
+
+## 13. Audit 7 round 7b status: the custom screens' per-frame input
+
+Real now: custom.rs's per-frame input (§10's "not done"). `CustomHooks::
+frame` defaults to the ported 425F2 (`custom::frame_input`, through
+`custom::Via`, which answers the input's own callees by address through
+the new `CustomHooks::input` - mainloop's Via addresses) and returns
+Option; choose 540F9, pick_skill, menu_choice 54484, pick and
+specials_page stop where the input faults (the menu loops' `?`).
+
+Cases: gen_custom.py PART 'input' (gen_custominput.py, custominput.txt,
+tests/custom.rs's `custom_input_matches_original`, 6 s): a pool world
+(the player, a spellbook holding one spell) and the input's state
+(harness/inputcase.py, moved out of gen_frame.py; frame/frame2/mainloop
+unchanged), then a skill slot's menu or the specials page's pick, 425F2
+running each frame. Its callees are stubbed inside 425F2 only (a flag set
+at its entry, cleared at the two menu loops' returns 541A8/54497 and at
+each case's start). 300 random cases (recast key through the book, a
+screen-up flag for the early return, held spells to let go - a third
+past memory, faulting inside the input) plus an aim block (own stream
+seed*1000+2, 120): the second menu's fault ("let go" bound to the
+mouse's bit 1, set by the mouse only after the first menu), and the
+werebeast's change 5Ch through the recast key (state, last change
+relative to the clock, nothing or the book worn with 1Ah(3) or a near
+miss, half a lycanthropy child 65h/66h): 81 compared, 39 faults, notice
+4, paper doll/hands 36. custom.txt byte-identical; custominput.txt
+byte-identical under LEAKCHECK=1. tests/custom.rs's two recorders come
+from one macro: `Rec` (425F2 the generator's stub 'F', custom.txt) and
+`Real` (the trait's default).
+
+Mutations: 13/22. Caught: the default's call, both frame `?`s, both
+menu_choice `?`s, pick's `?` in specials_page, say/notice/paper doll/
+hands/broadcast/cast and InputHooks::call forwarding. Unobservable: the
+`?` after choose in pick_skill (after a fault the one write it skips is
+rolled back by the journal, and the guard gives None either way); and
+eight adapter methods 425F2 never reaches - ScheduleHooks::message and
+BookHooks' open, picture, text, font, poll, show and sound (the input
+reaches only say/broadcast/cast through recast and ready, and notice/
+paper doll/hands through shapechange); they exist to satisfy the traits.
+
+Surprise: my first generator rebound COUNT (the class counts' address)
+to the number of cases, so the counts went to address 1 and the port
+and original disagreed on the advancement multiplier through a junk
+cost read at BB03EEh - a harness bug, not a divergence.

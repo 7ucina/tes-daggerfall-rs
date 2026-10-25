@@ -15,94 +15,102 @@ const SCREEN_BUF: u32 = 0x32_0000;
 const BACK: u32 = 0x33_0000;
 const PICS: u32 = 0x34_0000;
 
-#[derive(Default)]
-struct Rec {
-    calls: Vec<String>,
-    polls: VecDeque<i32>,
-    buttons: VecDeque<u8>,
-    /// 425F2 runs for real (custominput.txt); otherwise it is the
-    /// generator's stub, logged 'F'
-    real: bool,
-}
-
-impl Rec {
-    fn log(&mut self, s: String) {
-        self.calls.push(s);
-    }
-}
-
-impl CustomHooks for Rec {
-    fn message(&mut self, _: &mut Machine, id: u32, kind: u32) {
-        self.log(format!("M {id:x} {kind:x}"));
-    }
-    fn open_menu(&mut self, _: &mut Machine, list: u32) {
-        self.log(format!("O {list:x}"));
-    }
-    fn poll_menu(&mut self, _: &mut Machine) -> u32 {
-        let v = self.polls.pop_front().unwrap_or(0) as u32;
-        self.log(format!("P {v:x}"));
-        v
-    }
-    fn frame(&mut self, m: &mut Machine) -> Option<()> {
-        if self.real {
-            return frame_input(m, self);
+/// A recorder of the hooks (the calls in the line's format, the scripted
+/// menu choices and mouse buttons); then the per-frame input's override,
+/// if any.
+macro_rules! recorder {
+    ($name:ident $(, { $($frame:tt)* })?) => {
+        #[derive(Default)]
+        struct $name {
+            calls: Vec<String>,
+            polls: VecDeque<i32>,
+            buttons: VecDeque<u8>,
         }
+
+        impl $name {
+            fn log(&mut self, s: String) {
+                self.calls.push(s);
+            }
+        }
+
+        impl CustomHooks for $name {
+            $($($frame)*)?
+            fn message(&mut self, _: &mut Machine, id: u32, kind: u32) {
+                self.log(format!("M {id:x} {kind:x}"));
+            }
+            fn open_menu(&mut self, _: &mut Machine, list: u32) {
+                self.log(format!("O {list:x}"));
+            }
+            fn poll_menu(&mut self, _: &mut Machine) -> u32 {
+                let v = self.polls.pop_front().unwrap_or(0) as u32;
+                self.log(format!("P {v:x}"));
+                v
+            }
+            fn input(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32 {
+                // the input's callees: logged as the address and its arguments,
+                // answered 0 (harness/gen_custom.py's input stubs)
+                let mut s = format!("{addr:x}");
+                for a in args {
+                    s += &format!(" {a:x}");
+                }
+                common::log(m, &mut self.calls, s);
+                0
+            }
+            fn mouse(&mut self, m: &mut Machine) {
+                let v = self.buttons.pop_front().unwrap_or(0);
+                self.log(format!("K {v:x}"));
+                m.w8(MOUSE_BUTTONS, v);
+            }
+            fn cursor(&mut self, _: &mut Machine, x: i32, y: i32) {
+                self.log(format!("C {:x} {:x}", x as u32, y as u32));
+            }
+            fn hide_mouse(&mut self, _: &mut Machine) {
+                self.log("H".into());
+            }
+            fn show_mouse(&mut self, _: &mut Machine) {
+                self.log("S".into());
+            }
+            fn font(&mut self, _: &mut Machine, n: u32) {
+                self.log(format!("T {n:x}"));
+            }
+            fn blit(&mut self, _: &mut Machine, x: u32, y: u32, w: u32, h: u32, src: u32) {
+                self.log(format!("B {x:x} {y:x} {w:x} {h:x} {src:x}"));
+            }
+            fn blit_keyed(&mut self, _: &mut Machine, x: u32, y: u32, w: u32, h: u32, src: u32) {
+                self.log(format!("Q {x:x} {y:x} {w:x} {h:x} {src:x}"));
+            }
+            fn text(&mut self, _: &mut Machine, s: u32, x: i32, y: i32) {
+                self.log(format!("X {s:x} {:x} {:x} 0 0", x as u32, y as u32));
+            }
+            fn present(&mut self, _: &mut Machine) {
+                self.log("R".into());
+            }
+            fn load_file(&mut self, _: &mut Machine, name: u32, dest: u32) -> u32 {
+                self.log(format!("L {name:x} {dest:x}"));
+                dest
+            }
+            fn save_class(&mut self, _: &mut Machine) {
+                self.log("W".into());
+            }
+            fn sound(&mut self, _: &mut Machine, n: u32) {
+                self.log(format!("D {n:x}"));
+            }
+            fn flip(&mut self, _: &mut Machine, src: u32, line: u32) {
+                self.log(format!("V {src:x} {line:x}"));
+            }
+        }
+    };
+}
+
+// custom.txt: 425F2 is the generator's stub, logged 'F'
+recorder!(Rec, {
+    fn frame(&mut self, _: &mut Machine) -> Option<()> {
         self.log("F".into());
         Some(())
     }
-    fn input(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32 {
-        // the input's callees: logged as the address and its arguments,
-        // answered 0 (harness/gen_custom.py's input stubs)
-        let mut s = format!("{addr:x}");
-        for a in args {
-            s += &format!(" {a:x}");
-        }
-        common::log(m, &mut self.calls, s);
-        0
-    }
-    fn mouse(&mut self, m: &mut Machine) {
-        let v = self.buttons.pop_front().unwrap_or(0);
-        self.log(format!("K {v:x}"));
-        m.w8(MOUSE_BUTTONS, v);
-    }
-    fn cursor(&mut self, _: &mut Machine, x: i32, y: i32) {
-        self.log(format!("C {:x} {:x}", x as u32, y as u32));
-    }
-    fn hide_mouse(&mut self, _: &mut Machine) {
-        self.log("H".into());
-    }
-    fn show_mouse(&mut self, _: &mut Machine) {
-        self.log("S".into());
-    }
-    fn font(&mut self, _: &mut Machine, n: u32) {
-        self.log(format!("T {n:x}"));
-    }
-    fn blit(&mut self, _: &mut Machine, x: u32, y: u32, w: u32, h: u32, src: u32) {
-        self.log(format!("B {x:x} {y:x} {w:x} {h:x} {src:x}"));
-    }
-    fn blit_keyed(&mut self, _: &mut Machine, x: u32, y: u32, w: u32, h: u32, src: u32) {
-        self.log(format!("Q {x:x} {y:x} {w:x} {h:x} {src:x}"));
-    }
-    fn text(&mut self, _: &mut Machine, s: u32, x: i32, y: i32) {
-        self.log(format!("X {s:x} {:x} {:x} 0 0", x as u32, y as u32));
-    }
-    fn present(&mut self, _: &mut Machine) {
-        self.log("R".into());
-    }
-    fn load_file(&mut self, _: &mut Machine, name: u32, dest: u32) -> u32 {
-        self.log(format!("L {name:x} {dest:x}"));
-        dest
-    }
-    fn save_class(&mut self, _: &mut Machine) {
-        self.log("W".into());
-    }
-    fn sound(&mut self, _: &mut Machine, n: u32) {
-        self.log(format!("D {n:x}"));
-    }
-    fn flip(&mut self, _: &mut Machine, src: u32, line: u32) {
-        self.log(format!("V {src:x} {line:x}"));
-    }
-}
+});
+// custominput.txt: the trait's default, the real 425F2
+recorder!(Real);
 
 fn put(m: &mut Machine, a: u32, b: &[u8]) {
     m.mem[a as usize..a as usize + b.len()].copy_from_slice(b);
@@ -125,7 +133,7 @@ where
 
 /// Run the routine at `addr` with the case's registers; Some(ret) for the
 /// routines that return a value, None for a fault.
-fn dispatch(m: &mut Machine, h: &mut Rec, addr: u32, eax: u32, edx: u32, ebx: u32) -> Option<Option<u32>> {
+fn dispatch(m: &mut Machine, h: &mut impl CustomHooks, addr: u32, eax: u32, edx: u32, ebx: u32) -> Option<Option<u32>> {
     let void = Some(None);
     match addr {
         0x54DC5 => difficulty(m).map(|v| Some(v as u32)),
@@ -379,6 +387,12 @@ fn custom_input_matches_original() {
             assert_eq!(held, objs[3], "held spell");
             pw.m.w8(held, 9);
         }
+        if objs[4] != 0 {
+            // a lycanthropy (kind 0Bh; its record's first byte is a poke)
+            let dis = pw.child(player, 0x59);
+            assert_eq!(dis, objs[4], "disease");
+            pw.m.w8(dis, 0xB);
+        }
         let m = &mut pw.m;
         setup(m, &[], &c);
         for w in p[5].split(' ') {
@@ -391,7 +405,7 @@ fn custom_input_matches_original() {
             }
         }
         let (sp, bt) = p[1].split_once(" ; ").unwrap();
-        let mut h = Rec { polls: ints(sp), buttons: ints(bt), real: true, ..Default::default() };
+        let mut h = Real { polls: ints(sp), buttons: ints(bt), ..Default::default() };
         let r = common::run(m, |m| dispatch(m, &mut h, addr, 0, 0, 0));
         let what = format!("{} case {} ({line})", c.kind, f[1]);
         let digs = format!(

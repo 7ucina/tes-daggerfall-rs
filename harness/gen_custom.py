@@ -51,6 +51,7 @@ if PART == 'input':
     from poolworld import PoolWorld  # noqa: E402
     SEED = int(sys.argv[3]) if len(sys.argv) > 3 else 1
     NCASES = int(sys.argv[4]) if len(sys.argv) > 4 else 300
+    AIMS = 120
     pw = PoolWorld(sys.argv[1], sys.argv[2])
     e = pw.e
     r = random.Random(SEED * 1000 + 1)
@@ -256,8 +257,20 @@ def mouse_y():
 def input_cases():
     """PART 'input': NCASES cases, each a skill slot's menu (53B51.., 540F9)
     or the specials page with a pick open (54526 -> 54484), its menu
-    loops running the real 425F2 each frame."""
-    for n in range(NCASES):
+    loops running the real 425F2 each frame. Then an aim block (its own
+    stream, AIMS cases): the specials page's pick with a kind that has
+    options, and either
+    - "let go" (action 1Eh) bound to the mouse's bit 1 with a held spell
+      past memory, the bit set by the mouse only once the second menu's
+      first frame is past - the fault comes inside the second menu; or
+    - the recast key through spell 5Ch (the werebeast's change, 67027),
+      the player's state and last change planted and in half a
+      lycanthropy (a kind-0Bh child of the player, record 65h/66h)."""
+    global r
+    for n in range(NCASES + AIMS):
+        aim = n >= NCASES
+        if n == NCASES:
+            r = random.Random(SEED * 1000 + 2)
         pw.restore()
         player = pw.player()
         # a spellbook (an item, +67h/+69h = 1Bh/0) holding one spell
@@ -265,6 +278,9 @@ def input_cases():
         bspell = pw.child(book, 0x59)
         seed = r.getrandbits(32)
         sp, cn = specials(), [r.randrange(7), r.randrange(7)]
+        if aim:
+            cases_aimed(n, player, book, bspell, seed, sp, cn)
+            continue
         if r.random() < 0.5:
             slot = r.randrange(12)
             kind, addr = 'skill', 0x53b51 + 0x32 * slot
@@ -305,29 +321,86 @@ def input_cases():
                   (0x142308 + 0x2f, 1, 1)]
         else:
             held = 0
-        setup(seed, sp, cn)
-        for a, size, v in args:
-            (e.w8 if size == 1 else e.w16 if size == 2 else e.w32)(a, v)
-        for a, size, v in w:
-            e.write(a, (v & ((1 << (8 * size)) - 1)).to_bytes(size, 'little'))
-        polls[:] = script
-        buttons[:] = [r.choice([0, 0, 1]) for _ in range(3)]
-        head = '%s %d %x %s %x %x %s %x 0 0 0 | %s ; %s' % (
-            kind, n, seed, bytes(sp).hex(), cn[0], cn[1], ','.join('%x:%d:%x' % a for a in args),
-            addr, ','.join('%d' % v for v in script), ','.join('%d' % v for v in buttons))
-        inside['input'] = False     # (a fault inside 425F2 never got back)
-        try:
-            ret, out = e.call(addr, budget=20_000_000), 'ok'
-        except emu.GameExit:
-            ret, out = 0, 'exit'
-        except emu.Hang:
-            ret, out = 0, 'hang'
-        except emu.Fault:
-            ret, out = 0, 'fault'
-        digs = '%s %08x %x %08x %08x' % (digests(), fnv(e.read(0x1000000, pw.d.arena - 0x1000000)), pw.d.arena,
-                                       fnv(e.read(0x142308, 0x300)), fnv(e.read(0x12ac00, 0x1000)))
-        print(head, '| %s %x |' % (out, ret & 0xffffffff), digs, '|', ' ; '.join(calls) or '-', '|',
-              ' '.join('%x:%d:%x' % t for t in w), '|', '%x %x %x %x' % (player, book, bspell, held))
+        finish(n, kind, addr, seed, sp, cn, args, w, script, [r.choice([0, 0, 1]) for _ in range(3)],
+               (player, book, bspell, held, 0))
+
+
+def cases_aimed(n, player, book, bspell, seed, sp, cn):
+    """One case of input_cases' aim block."""
+    page = r.choice([2, 3])
+    kinds = ADV_KINDS if page == 2 else DIS_KINDS
+    k = r.choice([j for j in range(kinds) if OPTS[page - 2][j]])
+    o = r.randrange(OPTS[page - 2][k])
+    args = [(0x190d76, 2, page | 0x10), (0x190d82, 2, page - 2), (0x12ac06, 2, mouse_y()),
+            (0x12da44, 2, r.choice([7, 8, 9])), (0x190e0c, 4, ADV_NAMES if page == 2 else DIS_NAMES)]
+    a = r.randrange(3)
+    w = inputcase.writes(r)
+    held = dis = 0
+    if r.random() < 0.5:
+        # the fault inside the second menu: "let go" on the mouse's bit 1,
+        # clear until the second menu's first frame is past
+        held = pw.child(player, 0x59)
+        e.w8(held, 9)
+        w += [(0x195eb0 + 0x1e, 1, 0xca), (0x12ac00, 1, 0), (0x196279, 1, 0), (0x196272, 1, 0),
+              (0x196274, 1, 0), (r.choice([0x195b40, 0x195b48]), 4, r.choice([0x7fff0000, 0x7fff0000, held]))]
+        script = [-1] * a + [k] + [-1] + [o]
+        btns = [0] * (a + 1) + [1]
+    else:
+        # the werebeast's change through the recast key
+        code = r.randrange(1, 0x58)
+        w += [(0x195eb0 + 0x1d, 1, code), (0x142308 + code, 1, 1), (0x190484 + code, 1, 0),
+              (0x142325, 1, 0), (0x196272, 1, 0), (0x196274, 1, 0), (0x195d60, 4, 0),
+              (0x195b40, 4, 0), (0x195b48, 4, 0), (0x185c14, 2, 0x5c),
+              (book, 1, 2), (book + 0x67, 2, 0x1b), (book + 0x69, 2, 0), (bspell, 1, 9),
+              (bspell + 0x90, 1, 0x5c), (bspell + 0x4e, 1, r.choice([0, 0, 1, 2, 5])),
+              (0x195f62, 2, r.choice([0, 0, 5])), (0x1959fc, 4, 0), (PLAYER + 0x8d, 2, r.choice([50, 500])),
+              (0x19629a, 1, 1), (PLAYER + 0x8a, 1, 0),
+              (PLAYER + 0x43, 1, r.choice([0, 7, 8, 9, 0xff])),
+              (PLAYER + 0x201, 4, r.choice([0, 1, 0x4af, 0x4b0, 0x4b1, r.getrandbits(32)]))]
+        if r.random() < 0.8:
+            # nothing worn (the record's fill would be read as items), or
+            # the book worn with enchantment 1Ah(3) - or a near miss
+            w += [(PLAYER + 0x16f + 4 * i, 4, 0) for i in range(0x1b)]
+            if r.random() < 0.3:
+                w += [(PLAYER + 0x16f + 4 * r.randrange(0x1b), 4, book), (book + 0x8a, 2, r.choice([0x1a, 0x1a, 0x19])),
+                      (book + 0x8c, 2, r.choice([3, 3, 2]))]
+        if r.random() < 0.5:
+            dis = pw.child(player, 0x59)
+            e.w8(dis, 0xb)
+            w += [(dis + 0x47, 1, r.choice([0x65, 0x66]))]
+        script = [-1] * a + [r.choice([k, -2])] + [-1] * r.randrange(2) + [o]
+        btns = [0] * 6
+    finish(n, 'page', 0x54526, seed, sp, cn, args, w, script, btns, (player, book, bspell, held, dis))
+
+
+def finish(n, kind, addr, seed, sp, cn, args, w, script, btns, objs):
+    """Set the case up, run it, print its line."""
+    setup(seed, sp, cn)
+    # the werebeast's last change: drawn as minutes before the clock
+    w = [(a, s, (e.u32(0x195bf4) - v) if a == PLAYER + 0x201 else v) for a, s, v in w]
+    for a, size, v in args:
+        (e.w8 if size == 1 else e.w16 if size == 2 else e.w32)(a, v)
+    for a, size, v in w:
+        e.write(a, (v & ((1 << (8 * size)) - 1)).to_bytes(size, 'little'))
+    polls[:] = script
+    buttons[:] = btns
+    head = '%s %d %x %s %x %x %s %x 0 0 0 | %s ; %s' % (
+        kind, n, seed, bytes(sp).hex(), cn[0], cn[1], ','.join('%x:%d:%x' % a for a in args),
+        addr, ','.join('%d' % v for v in script), ','.join('%d' % v for v in btns))
+    inside['input'] = False     # (a fault inside 425F2 never got back)
+    try:
+        ret, out = e.call(addr, budget=20_000_000), 'ok'
+    except emu.GameExit:
+        ret, out = 0, 'exit'
+    except emu.Hang:
+        ret, out = 0, 'hang'
+    except emu.Fault:
+        ret, out = 0, 'fault'
+    digs = '%s %08x %x %08x %08x' % (digests(), fnv(e.read(0x1000000, pw.d.arena - 0x1000000)), pw.d.arena,
+                                   fnv(e.read(0x142308, 0x300)), fnv(e.read(0x12ac00, 0x1000)))
+    print(head, '| %s %x |' % (out, ret & 0xffffffff), digs, '|', ' ; '.join(calls) or '-', '|',
+          ' '.join('%x:%d:%x' % (a, s, v & ((1 << (8 * s)) - 1)) for a, s, v in w), '|',
+          ' '.join('%x' % o for o in objs))
 
 
 if PART == 'input':
