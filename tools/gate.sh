@@ -44,4 +44,10 @@ fi
 step clippy
 warnings=$(timeout 900 cargo clippy --release --all-targets 2>&1 | grep -cE "^(warning|error)" || true)
 [ "$warnings" = 0 ] || { echo "gate: clippy reports $warnings issues" >&2; exit 1; }
+# the front end is its own crate, outside the root package's build
+if [ -f view/Cargo.toml ]; then
+    step "view build + clippy"
+    vw=$(timeout 900 cargo clippy --release --manifest-path view/Cargo.toml 2>&1 | grep -cE "^(warning|error)" || true)
+    [ "$vw" = 0 ] || { echo "gate: view crate reports $vw build/clippy issues" >&2; exit 1; }
+fi
 echo "gate: passed"
