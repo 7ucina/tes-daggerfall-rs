@@ -1364,6 +1364,9 @@ fn load_record_inner(m: &mut Machine, h: &mut impl TextHooks, id: u32, flags: u3
         }
         j = j.wrapping_add(1);
         if j == ROUND {
+            // the index is back at 0: the port gives up here, and the
+            // generators stop the original here too (3D5F9)
+            m.bound_stop();
             return None;
         }
     }

@@ -34,11 +34,16 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import emu  # noqa: E402
+import bound  # noqa: E402
 from fill import fill, fnv  # noqa: E402
 from poolworld import PoolWorld  # noqa: E402
 
 pw = PoolWorld(sys.argv[1], sys.argv[2])
 e = pw.e
+# 92BF7 walks up from the pile [195B20] (+43h) to the one the window
+# started from; from one not above it the walk goes round for ever. The
+# port stops at the first pile met twice - here too (92D42, the step).
+bound.revisit(e, 0x92d42, lambda e: e.u32(0x195b20))
 r = random.Random(int(sys.argv[3]) if len(sys.argv) > 3 else 1)
 count = int(sys.argv[4]) if len(sys.argv) > 4 else 3000
 
@@ -582,6 +587,8 @@ def case(n):
         out = '%x' % e.call(addr, eax=regs[0], edx=regs[1], ebx=regs[2], ecx=regs[3], budget=5_000_000)
     except emu.Hang:
         out = 'hang'  # out of budget anywhere: result only
+    except emu.Bound:
+        out = 'bound'  # where the port gives up (a pile met twice): compared
     except emu.Fault as why:
         out = 'fault'  # calls and digests kept: compared up to the faulting access
         if os.environ.get('INVWIN_FAULTAT') == str(n):

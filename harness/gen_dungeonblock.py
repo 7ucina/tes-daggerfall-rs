@@ -31,6 +31,7 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import emu  # noqa: E402
+import bound  # noqa: E402
 import fastobj  # noqa: E402
 from fill import fill, fnv  # noqa: E402
 from regionworld import RegionWorld  # noqa: E402
@@ -72,6 +73,11 @@ def session(region):
     e.record(0xc7f07, 'OR', calls, regs=('eax', 'edx', 'ebx', 'ecx'))
     e.fatal_box('X', calls, regs=('eax',))
     fastobj.install(e)
+    # 36AA7's chain goes round for ever on a record of another type (the
+    # link kept) or a cycle of links; the port gives up at the first link
+    # met twice at the loop's top - here too (36B43, the link [EBP-18h]),
+    # a fresh set for each chain (36AA7's entry)
+    bound.revisit(e, 0x36b43, lambda e: e.u32(e.reg('ebp') - 0x18), reset_at=0x36aa7)
     return rw
 
 
@@ -147,6 +153,8 @@ def run(rw, k, op, args, steps):
         res = 'hang'
         if os.environ.get('LOG'):
             sys.stderr.write('hang %s\n' % x)
+    except emu.Bound:
+        res = 'bound'  # where the port gives up: compared like a fault line
     log = ' ; '.join(calls)
     if os.environ.get('LOG'):
         sys.stderr.write('%x %s %s %s: %s\n' % (k, op, args, res, log[:300]))

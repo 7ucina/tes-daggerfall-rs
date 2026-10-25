@@ -192,6 +192,42 @@ How a routine gets ported and checked. Read this before starting a round.
   - Generators label a spent budget `hang` and an invalid instruction
     (the original returning into smashed memory) `garbage`, never
     `fault`: neither stops where the port does.
+  - Hang lines (ROUNDS.md audit 7 §14). A spent budget is one of three
+    things; find out which before keeping a `hang` line:
+    (a) an endless loop of the original's on that input (a kept bug: an
+    endless recursion, a walk round a cycle, a 16-bit index wrapping).
+    The port bounds it - so stop the original at the SAME point and
+    compare: harness/bound.py stops the run where the port gives up
+    (`install(e, addr, limit)`: `addr` reached with `limit` nested visits
+    active, by ESP; `revisit(e, addr, key, reset_at)`: `addr` reached with
+    a key value met before in this run), Emu.call raises emu.Bound and
+    the line is `bound`; the port calls `Machine::bound_stop()` there,
+    which stops the run as a fault does (guard None, later writes undone,
+    recorders drop calls) but reports `bounded()`, not `latched()`. A
+    `bound` line compares state and calls like a fault line. The port's
+    bound must count what the generator counts (the pass-out recursion
+    nests across chains: `Machine::nest_enter`/`nest_exit`), and no
+    adapter may swallow its None and carry on (the original never got
+    past it).
+    (b) a finite run longer than the budget: raise the budget for it. But
+    check the run is game state, not the emulator's: a recursion that
+    ran 29,000 deep and returned only after its stack had run down
+    through the game's own memory is (a), not (b).
+    (c) a harness artefact - the original spinning on a byte the
+    keyboard interrupt would clear ([142309]/[142324]; the emulator has
+    no interrupts): a code hook at the spin clears the byte and logs the
+    address (Emu.flush_logs() first, so the native stubs' buffered lines
+    stay in order) and the port makes the matching hook call - as
+    tavern (1F107, 1F1AA), rest (71B62, 71D59), spellmaker (37740) and
+    the spellbook (41D4F) do.
+    `HANGPROBE=1` (harness/hangprobe.py) classifies every spent budget of
+    a generator run on stderr - `loop` (an exact repeat: registers equal
+    at the loop's head with no byte changed between; `stubs=` names
+    stubs in the cycle), `budget n=` (it finished within n x 50M more),
+    `open` (neither) - tagged with the vector line, and restores memory
+    and registers so the run goes on (outputs need not stay identical:
+    host-side state such as stub queues and file positions isn't put
+    back).
 - Every line's outcome is compared, whatever the op returns: ok
   (the port gave Some), fault (None, `exit_code` still None), exit (None,
   `exit_code` Some(10)) or hang. A unit op, or one whose result isn't

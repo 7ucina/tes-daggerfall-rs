@@ -105,7 +105,11 @@ const PASSED_OUT: u32 = 0x19_62A4;
 const BREATH: u32 = 0x19_5CDC;
 const BREATH_TICKS: u32 = 0x1A_4A24;
 /// How deep passing out may recurse before the port gives up (the
-/// original recurses without end when STR+END is not positive).
+/// original recurses without end when STR+END is not positive). Levels
+/// count across chains (a pass-out inside an hour's time passing, through
+/// 72360, nests in the outer one), as the generators' bound counts nested
+/// visits of 724DC (harness/bound.py): the port stops there with
+/// `Machine::bound_stop`, the generator stops the original there too.
 const MAX_DEPTH: u32 = 64;
 
 /// Time passing (time.rs) runs for real; its own unported callees go to
@@ -140,10 +144,10 @@ fn starving(m: &Machine, race_of: u32) -> bool {
 /// (END - 50)/10, at least 1; an eighth of the *player's* base fatigue;
 /// an eighth of the spell points. The player's Medical skill gets a use.
 pub fn recover_hour(m: &mut Machine, h: &mut impl RestHooks, object: u32) -> Option<()> {
-    recover(m, h, object, 0)
+    recover(m, h, object)
 }
 
-fn recover(m: &mut Machine, h: &mut impl RestHooks, object: u32, depth: u32) -> Option<()> {
+fn recover(m: &mut Machine, h: &mut impl RestHooks, object: u32) -> Option<()> {
     let b = object.wrapping_add(0x47);
     if starving(m, b) {
         return Some(());
@@ -168,7 +172,7 @@ fn recover(m: &mut Machine, h: &mut impl RestHooks, object: u32, depth: u32) -> 
     }
     let p = m.r32(PLAYER);
     let base = (m.r16(p + 0x30) as i16 as i32 + m.r16(p + 0x38) as i16 as i32).wrapping_shl(6) >> 3;
-    fatigue(m, h, base, depth)?;
+    fatigue(m, h, base)?;
     if m.r16(b + 0x234) & 8 == 0 && (m.r16(b + 0x8D) as i16) < m.r16(b + 0x8F) as i16 {
         let sp = (m.r16(b + 0x8D) as i16 as i32).wrapping_add((m.r16(b + 0x8F) as i16 as i32) >> 3);
         m.w16(b + 0x8D, sp as u16);
@@ -184,10 +188,10 @@ fn recover(m: &mut Machine, h: &mut impl RestHooks, object: u32, depth: u32) -> 
 /// dungeon that kills; elsewhere an hour passes and is rested (which
 /// can pass out again - endlessly when STR+END is not positive: None).
 pub fn change_fatigue(m: &mut Machine, h: &mut impl RestHooks, delta: i32) -> Option<()> {
-    fatigue(m, h, delta, 0)
+    fatigue(m, h, delta)
 }
 
-fn fatigue(m: &mut Machine, h: &mut impl RestHooks, delta: i32, depth: u32) -> Option<()> {
+fn fatigue(m: &mut Machine, h: &mut impl RestHooks, delta: i32) -> Option<()> {
     if m.r32(NO_FATIGUE) != 0 {
         return Some(());
     }
@@ -209,13 +213,22 @@ fn fatigue(m: &mut Machine, h: &mut impl RestHooks, delta: i32, depth: u32) -> O
         player_dies(m, h, obj);
         return Some(());
     }
-    if depth >= MAX_DEPTH {
+    if m.nest_enter() >= MAX_DEPTH {
+        m.nest_exit();
+        m.bound_stop();
         return None;
     }
+    let r = pass_out(m, h, obj);
+    m.nest_exit();
+    r
+}
+
+/// 724DC..: passed out - message 42Fh, an hour passes and is rested.
+fn pass_out(m: &mut Machine, h: &mut impl RestHooks, obj: u32) -> Option<()> {
     h.message(m, 0x42F);
     m.w8(PASSED_OUT, 1);
     pass_time(m, h, 0x3C)?;
-    recover(m, h, obj, depth + 1)?;
+    recover(m, h, obj)?;
     m.w8(PASSED_OUT, 0);
     Some(())
 }
@@ -488,9 +501,19 @@ fn prompt(m: &mut Machine, h: &mut impl RestHooks, line: u32, arg: u32, fmt: u32
     Some(())
 }
 
-/// The original then waits for [142324] (a key's flag) to clear, which
-/// nothing in the loop does: a hang (None) unless it is clear already.
-fn key_wait(m: &Machine) -> Option<()> {
+/// The original then spins at `at` (71B62 after the prompt, 71D59 after
+/// loitering's) until [142324] (a key's flag) clears - the keyboard
+/// interrupt's work. With it still down, a call at the spinning address
+/// stands for the interrupt letting the key go (the harness's code hook
+/// there clears it and logs the address); left down, the original spins
+/// for ever: None.
+pub const KEY_PROMPT: u32 = 0x7_1B62;
+pub const KEY_LOITER: u32 = 0x7_1D59;
+
+fn key_wait(m: &mut Machine, h: &mut impl RestHooks, at: u32) -> Option<()> {
+    if m.r8(0x14_2324) != 0 {
+        h.call(m, at, &[]);
+    }
     (m.r8(0x14_2324) == 0).then_some(())
 }
 
@@ -592,7 +615,7 @@ fn rest_frame_body(m: &mut Machine, h: &mut impl RestHooks) -> Option<()> {
                 let img = h.load_image(m, 0x17_60DD);
                 m.w32(IMAGE, img);
                 prompt(m, h, 0xA8, 0x17_D1FA, 0x17_60EA)?;
-                key_wait(m)?;
+                key_wait(m, h, KEY_PROMPT)?;
             } else if clicked(m, 0x88, 0x3F, 0xB7, 0x56) {
                 wait_release(m, h);
                 if may_rest(m, h)? == 0 {
@@ -615,7 +638,7 @@ fn rest_frame_body(m: &mut Machine, h: &mut impl RestHooks) -> Option<()> {
                 prompt(m, h, 0xC4, 0x17_D1FE, 0x17_611C)?;
                 m.w8(LOITER, 1);
                 m.w8(0x19_6294, 1);
-                key_wait(m)?;
+                key_wait(m, h, KEY_LOITER)?;
             }
         }
         1 => {

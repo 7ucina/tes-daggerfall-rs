@@ -48,8 +48,18 @@ impl Rec {
 
 impl TimeHooks for Rec {
     fn call(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32 {
+        // past a fault or the port's bound the original made no more calls
+        if m.stopped() {
+            return 0;
+        }
         if addr == 0x7_2360 {
             let _ = rest::tick_fatigue(m, self);
+            return 0;
+        }
+        // the keyboard interrupt letting the key go (gen_restloop's hooks)
+        if addr == rest::KEY_PROMPT || addr == rest::KEY_LOITER {
+            self.log(m, addr, args);
+            m.w8(0x14_2324, 0);
             return 0;
         }
         if TIME.contains(&addr) {
@@ -133,8 +143,9 @@ fn matches_original() {
             h.queues.insert(hex(a), v.split(',').map(hex).collect());
         }
         pw.m.w32(SEED, hex(head[2]));
-        let m = &mut pw.m;
-        let got = if op == "end" {
+        // one guard around the frames: a fault or the port's bound stops the
+        // run (its later writes undone, no more calls)
+        let got = common::run(&mut pw.m, |m| if op == "end" {
             rest::end_rest(m, &mut h);
             Some(())
         } else {
@@ -151,7 +162,7 @@ fn matches_original() {
                 r = rest::rest_frame(m, &mut h);
             }
             r
-        };
+        });
         let res = p[4];
         let ok = res == "0";
         *seen.entry(format!("{op} {res}")).or_insert(0) += 1;
@@ -162,9 +173,13 @@ fn matches_original() {
             } else {
                 assert_eq!(pw.m.exit_code, None, "{n} {op}: the port ended the game where the original stopped");
             }
-            // a fault's calls and state up to it are compared below; a hang
-            // ran out the generator's budget anywhere: result only
-            if res != "fault" {
+            if res == "bound" {
+                assert!(pw.m.bounded() && !pw.m.latched(), "{n} {op}: the port must give up here");
+            }
+            // a fault's calls and state up to it are compared below, and a
+            // bound's up to where the port gives up (the pass-out recursion);
+            // a hang ran out the generator's budget anywhere: result only
+            if res != "fault" && res != "bound" {
                 cases += 1;
                 continue;
             }

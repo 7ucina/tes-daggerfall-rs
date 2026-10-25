@@ -461,8 +461,10 @@ pub fn actions(m: &mut Machine, rec: u32) -> Option<()> {
 /// action [199600], 3 the flat [1995F0]; its light head, kind 2, has no
 /// caller): its head record (36C6F), then every record the chain's links
 /// reach (36DC9 each, the target the object listed for it), until a link
-/// of 0 or less. A record of another type keeps the link: the original
-/// goes round forever (None).
+/// of 0 or less. A record of another type keeps the link, and links can
+/// close a cycle: the original goes round forever. The port gives up at
+/// the first link met twice at the loop's top (36B43; the generator stops
+/// the original there too: Machine::bound_stop, None).
 pub fn chain(m: &mut Machine, kind: u32) -> Option<()> {
     let mut next = match kind {
         1 => {
@@ -478,7 +480,12 @@ pub fn chain(m: &mut Machine, kind: u32) -> Option<()> {
         }
     };
     let mut walked = 0;
+    let mut seen = std::collections::HashSet::new();
     while (next as i32) > 0 {
+        if !seen.insert(next) {
+            m.bound_stop();
+            return None;
+        }
         let id = listed(m, next);
         m.w16(TARGET, id);
         let r = next.wrapping_add(base(m));
@@ -509,8 +516,8 @@ pub fn chain(m: &mut Machine, kind: u32) -> Option<()> {
                 action_record(m, 0, 0, f, c, false);
                 next = m.r32(m.r32(FLAT) + 6);
             }
-            // nothing changes: the original goes round forever
-            _ => return None,
+            // the link is kept: round again (met twice at the top)
+            _ => {}
         }
         walked += 1;
         if walked > WALK || m.faulted() {

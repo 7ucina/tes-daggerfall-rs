@@ -46,6 +46,7 @@ from unicorn import UC_HOOK_CODE  # noqa: E402
 from unicorn.x86_const import UC_X86_REG_EBP  # noqa: E402
 
 import emu  # noqa: E402
+import bound  # noqa: E402
 from fill import fill, fnv  # noqa: E402
 from poolworld import PoolWorld  # noqa: E402
 
@@ -59,6 +60,11 @@ CLOCK = 0x195bf4
 
 pw = PoolWorld(sys.argv[1], sys.argv[2])
 e = pw.e
+# 3D412's first scan (its variants, to FEh) runs a 16-bit index over the
+# record: with no FEh in the 64K bytes around it, it goes round for ever.
+# The port gives up when the index comes round to 0 again - here too
+# (3D5F9 with the index word [EBP-10h] repeating; a fresh set per scan).
+bound.revisit(e, 0x3d5f9, lambda e: e.u16(e.reg('ebp') - 0x10), reset_at=0x3d5eb)
 r = random.Random(int(sys.argv[3]) if len(sys.argv) > 3 else 1)
 count = int(sys.argv[4]) if len(sys.argv) > 4 else 2000
 
@@ -461,6 +467,8 @@ for k in range(count):
         res = 'fault'
     except emu.Hang:
         res = 'hang'
+    except emu.Bound:
+        res = 'bound'  # where the port gives up (3D412's scan): compared
     except emu.GameExit:
         res = 'exit'
     print('%s | %s | %s | %s' % (head, ' ; '.join(calls) or '-', res,
@@ -575,6 +583,8 @@ def note_case(k, r, aim):
         res = 'fault'
     except emu.Hang:
         res = 'hang'
+    except emu.Bound:
+        res = 'bound'  # where the port gives up (3D412's scan): compared
     except emu.GameExit:
         res = 'exit'
     line = '%s | %s | %s | %s | %s' % (head, ' ; '.join(calls) or '-', res,

@@ -157,6 +157,12 @@ fn run(file: &str, main: bool) {
                     assert!(got.is_none() && pw.m.exit_code.is_none(), "frame {f}: {line}");
                     break;
                 }
+                // stopped where the port gives up on an endless loop (the
+                // pass-out recursion): the state up to it is compared below
+                "bound" => assert!(
+                    got.is_none() && pw.m.exit_code.is_none() && pw.m.bounded() && !pw.m.latched(),
+                    "frame {f}: {line}"
+                ),
                 // a fault: the state up to it is compared below
                 _ => assert!(got.is_none() && pw.m.exit_code.is_none(), "frame {f}: {line}"),
             }
@@ -167,7 +173,7 @@ fn run(file: &str, main: bool) {
             assert_eq!(format!("{:08x}", common::fnv(&xn)), o[5], "frame {f} view: {line}");
             assert_eq!(pw.m.r32(SEED), hex(o[6]), "frame {f} seed: {line}");
             frames += 1;
-            if o[0] == "exit" || o[0] == "fault" {
+            if o[0] == "exit" || o[0] == "fault" || o[0] == "bound" {
                 break;
             }
         }
