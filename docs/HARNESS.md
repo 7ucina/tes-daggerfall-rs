@@ -172,7 +172,7 @@ How a routine gets ported and checked. Read this before starting a round.
   config's token overrunning the stack frame) need not be where the
   original faults - those lines compare the result only. The fatal box
   doesn't end the game once stopped. Not converted yet (fault lines
-  result-only): see ROUNDS.md audit 6 §16.
+  result-only): see ROUNDS.md audit 6 §17.
 - Every line's outcome is compared, whatever the op returns: ok
   (the port gave Some), fault (None, `exit_code` still None), exit (None,
   `exit_code` Some(10)) or hang. A unit op, or one whose result isn't

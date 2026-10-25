@@ -2453,6 +2453,7 @@ gap in the cases or the port).
 | text adapters' building_npc -> 342E3 (4 mutants) | time.rs, rumour.rs, invwin.rs, building.rs | gap | OPEN (damage-callers round, audit 6 §9): the four adapters now call the real keeper, but no vector reaches 342E3 through them (a passive hook counted 0 entries in time, rumour, invwin, qcom, qmisc, guildsvc, click, tavern, textrsc, story); a case needs a text code naming a building's keeper (%-code via 8BD50) in each of those sessions. SETTLED (keeper/latch round): only %cpn, %loc, %dbl and %pqp reach 8BD50's default arm (kinds 4, 11h on) and so 342E3, directly or through %n ([195F5C]'s record), %prn (1FA4h) and %pen. **building: caught** (2db9570) - gen_building aim 6, a house-kind record looked at (7653C) with a quest person or place keeping it (84 person, 32 place); the quest object at LIST+80h, since at +40h its kind byte lands in LIST's +3Fh child dword. **time: caught** (5217c33) - gen_time's keeper block: TEXT.RSC opened on both sides (the session had none: no rumour ever expanded a code), ten regional factions of power 0 and the royals (2Ah, 6Ch) at 30000 so each region's turn says crime rumour 582h (%n), [195F5C] = 105h (record 261, %cpn), and 342E3 no longer stubbed in gen_time. **invwin: unobservable** - its only text is the fixed 'Equipping %it' (177099h), and %it's result is copied, not expanded. **rumour: unobservable** - rumour::ByCall is only handed to 1D766 (quest_rumour: its text comes from the 4A748 hook) and 1D8AD (compact: copies stored rumours, errors only); neither expands text, so its TextHooks exists only because RumourHooks requires it |
 | unterminated spellbook name: 5CA87's checked copy diverges | missile.rs | gap | OPEN (held-spells round): with a spellbook entry whose name (+2Fh) has no NUL inside the record, 5CA87's checked strcpy (A0B30 -> A8D01/A8D0E) in the original writes other bytes past the spell record than the port's strcpy_at (seen: 2 bytes differ 59h/73h past +2Fh; the original's copy loop's ECX points into DGROUP 1757xxh, not at the next entry). The game's own entries end their names inside the record; gen_diseaseday keeps +50h = 0 as its curse entries do. Needs its own look at A0B30 with the checker off. SETTLED (copy round): **not a divergence** - A0AD9's copy A8CFD is a plain byte-pair strcpy (`mov cl,[edx]; mov [eax],cl; ...` until a NUL; ECX's high bytes are just the call site's file name 1757F4h), the same bytes in the same order as cstring::strcpy even for overlapping runs. gen_missile's committed vectors already compare 402 of 5CA87's copies, 328 of them of names with no NUL in the record (a probe at 5CB38), all matching. The held-spells round's watch saw entry 3's bytes (+2Fh, +49h) differ: its generator then reused a session between cases, and the curse code writes past names (66853's '$' one past the NUL), so entry 3 carried an earlier case's bytes the test's fresh rebuild didn't - gone since each held case got a fresh session. gen_diseasespell's names may now run on: aimed block 4 (seed*1000+4, 120 lines) leaves no NUL in 70% of the crafted names; a held spell whose type then falls outside the cost formulas or past the appliers' table (5CA87 copying over the spell object's types) prints a 'garbage' line, port None (gen_effect's convention), instead of the generator raising |
 | Machine::fatal_box's latch guard | machine.rs | gap | OPEN (outcome sweep): no vector has a guarded fault followed by a box the original never reaches. SETTLED in part (57c82f4): **guard removed - caught** by gen_area's 'wild' lines (1E1F1 with [195C44] off memory: the original faults at the list's read, the port reads zeros to the 'not in the list' box with the fault latched). Port bug found there: clib::read into an off-memory buffer panicked (slice copy); it now latches. **'return false' twin - open**: on a fault line no hook may be called after the latch (the original's calls stop at its fault), so it only shows where the box's caller makes a hook call afterwards; 1E1F1's continuation has none. Candidates: townblock's INVALID box (the next building's XnGine calls) with [[LOCATION]+2Bh] off memory, the frame's refused-door box (135E39 next) |
+| link kinds calling 3F09F / 65937 left out of gen_frame's links block | gen_frame | gap | OPEN (links round, §16): gen_frame logs those two callees with fewer arguments than 6480F passes, so the block avoids those kinds; log the full argument lists in gen_frame (and the frame test) and add them back |
 
 Debt round 1 (after audit 6): settled itemgen's hang lines, gen_world's
 self-enemy (a real port crash, fixed) and gen_effect's unused strike
@@ -2912,7 +2913,72 @@ both now put back the session's scratch before each case (1893 digest
 fields changed, no result or call), and the vectors equal their
 LEAKCHECK=1 run byte for byte.
 
-## 16. Audit 6 round 11 status: fault lines compare state
+## 16. Audit 6 round 10 status: the links' per-frame motion
+
+Ported (src/linkframe.rs): 64708, the moving links run once a frame (a
+link none of whose records moved, or one stopped by +0Ch bit 10h, leaves
+the moving list, the later pointers copied down by A1023); 6480F, one
+record moved by its kind - the function table cuts it at 424 bytes, but
+it runs to 6530B: a 28-way Watcom repne-scasb switch on +09 (case bytes
+at 6498D, targets at 649A9) and two six-way axis tables (64A7D, 64CA1).
+Kinds: 1/81h slide (x, y or z by the axis, the change into +1Dh.., a
+mount's position copied), 8/82h turn (11-bit angles), 81h/82h waiting on
+the lock nibbles of +0Bh; 9 a trap's spell (the trap record 1957CD..),
+0Bh a message, 0Ch a riddle (screen kept, question, typed answer, a wrong
+one stops the link), 0Eh the camera to the next record's object, 0Fh,
+10h..14h doors (99922), 15h damage, 16h..19h effects (6546F), 1Ah/1Bh
+curses and diseases, 1Ch the player's +8Dh, 1Eh sound, 1Fh flags, 63h
+dungeon text; groups in +04's high nibble lock the others. Helpers:
+6530C (text shown by lines at FCh/FDh), 65398 (riddle answers split at
+commas and quotes, compared without case), 6546F, 65864. 1480 functions.
+
+State/3D: all of it is game state; no collision happens here (the
+movement words +1Dh.. are left for the collision code). Presentation and
+the systems the kinds trigger go through LinkHooks::call (sound, messages,
+the riddle's screen and typing loop, the camera move, doors started,
+damage, diseases, spells cast or applied, text loading).
+
+Wired: frame.rs runs 64708 for real (a Links adapter over FrameHooks;
+the frame stops at a fault inside the links).
+
+Cases: gen_linkframe (new, 16 s): 2000 random cases on a pool world plus
+aim block 1 (seed*1000+1, 300: records with no object - writes to low
+memory -, a mount whose object has no child, the damage trap with a zero
+low bound as the countdown runs out, effects 16h..19h). The booted
+session leaves every global these read at 0, so each case plants a 256 KB
+scratch area (text, answers, typed line, spells, work buffer) and digests
+it with low memory 0..1000h; 89035's log carries the effect block (6546F
+deletes the object right after). gen_frame PART 1 aim block (seed*1000+11,
+40 cases after its 750, earlier lines byte-identical): moving links on the
+frame world's objects, a few pointing past memory.
+
+Mutations: linkframe.rs 127/129 on the final vectors (only misses were
+re-swept after the aims, then all 129 again after the scratch grew). The
+two misses are equivalent: set_direction's index sign-extended vs not
+(65748 takes it as u16 as i16 first); clearing the effect block's +1
+(8DCE3 with template 0 zero-fills the new object, and an exhausted pool
+carrying on with object 0 memsets low memory from 0 first). Frame wiring
+3/3 (the call, its `?`, the adapter's answer); reach from the frame test
+7/8 linkframe mutants (the 1Ch default is caught by tests/linkframe).
+Both generators and tests pass LEAKCHECK=1 (gen_linkframe byte for byte).
+
+Kept bugs: 6530C looks for a next line past its last zero (whatever
+follows in the buffer is shown, up to an empty line); 65864 with no match
+runs on through memory to a fault.
+
+Surprises: first LEAKCHECK run caught 65864's search reading past the
+planted spells into memory an earlier case's riddle had written (the
+scratch grew to 256 KB); mounts written by hand (+3Fh) tie the object tree
+in loops and 8DCE3's walk never ends - gen_linkframe makes them as real
+parent/child objects.
+
+Left: the kinds' callees are hooks - 99922 (attack.rs), 2E914, 65A8C,
+65937, 5AAE4, 89035 are ported elsewhere and could run for real from
+callers with those sessions; gen_frame's block stays with kinds whose
+callees it stubs with matching argument counts (3F09F and 65937 are
+logged there with fewer).
+
+## 17. Audit 6 round 11 status: fault lines compare state
 
 Machine (src/machine.rs): from the first fault inside any guard until the
 outermost guard ends, every write is journalled and the end undoes them
