@@ -76,6 +76,7 @@ pub mod random;
 pub mod rest;
 pub mod rumour;
 pub mod save;
+pub mod screen;
 pub mod spell;
 pub mod sound;
 pub mod spellbook;
