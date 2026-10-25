@@ -3939,6 +3939,7 @@ the cases or the port).
 | invwin's settling walk, 1 hang line | gen_invwin | gap | NEW (§15): the port's visit bound runs on without acting - no single stop point to compare |
 | world's self-enemy recursion, 17 hang lines | gen_world | env | NEW (§15): the original's end is where the recursion overruns the emulator's stack; a port-side depth bound (as the pass-out recursion's) would turn it into compared `bound` lines |
 | XnGine data interleaved with code below 170000h | all LEAKCHECK pairs | env | by construction (rewriting code pages made unicorn retranslate) |
+| a hanging case dropped instead of recorded (block 1, case 1748) | gen_guildsvc | gap | OPEN (aimed-debt round, audit 8 §9): the generator drops the case; it should print a hang line (and be classified/bounded like the others) |
 
 Counts at audit 8: **15 gap, 2 env, 0 stale** (audit 7: 8 gap, 1 env, 0
 stale). Three of audit 7's rows settled (two under the fault model, one by
