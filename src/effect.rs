@@ -1180,6 +1180,14 @@ fn start_(m: &mut Machine, h: &mut impl EffectHooks, spell: u32, target: u32, st
     Some(1)
 }
 
+/// 5AFD5 as 96CCF calls it for a cast-when-held spell: EDX still holds
+/// the spell's own record, so kinds 1 and 2 are cast at that record as
+/// their target (kept). `stale` is 5B408's stale stack word (spell.rs).
+/// None where the start faults.
+pub fn start_held(m: &mut Machine, h: &mut impl EffectHooks, spell: u32, stale: u32) -> Option<()> {
+    start(m, h, spell, spell + 0x47, stale).map(|_| ())
+}
+
 /// 8AC9B: a disease record's daily attribute drift, when its days word
 /// (+1Bh) is FEh: each attribute marked (+1 + 2n, nonzero) drains a point
 /// toward the player's floor (+30h) while above it when the mark is
@@ -1241,7 +1249,7 @@ impl<H: InvHooks + EffectHooks> InvHooks for RealInv<'_, H> {
         }
     }
     fn start_spell(&mut self, m: &mut Machine, obj: u32) {
-        if start(m, self.h, obj, obj + 0x47, self.stale).is_none() {
+        if start_held(m, self.h, obj, self.stale).is_none() {
             self.faulted = true;
         }
     }
