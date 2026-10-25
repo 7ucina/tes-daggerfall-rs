@@ -105,7 +105,7 @@ impl AttackHooks for Rec {
             m.w32(out + 4 * i as u32, v);
         }
     }
-    fn stale(&mut self, m: &mut Machine) -> i32 {
+    fn stale(&mut self, _: &mut Machine) -> i32 {
         pop(&mut self.stale) as i32
     }
 }
