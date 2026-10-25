@@ -34,76 +34,76 @@ fn pop(v: &mut Vec<u32>, default: u32) -> u32 {
 }
 
 impl ItemHooks for Rec {
-    fn magic_item(&mut self, _: &mut Machine, item: u32, arg: u32) {
-        self.calls.push(format!("M {item:x} {arg:x}"));
+    fn magic_item(&mut self, m: &mut Machine, item: u32, arg: u32) {
+        common::log(m, &mut self.calls, format!("M {item:x} {arg:x}"));
     }
-    fn artifact(&mut self, _: &mut Machine, item: u32, arg: u32) {
-        self.calls.push(format!("R {item:x} {arg:x}"));
+    fn artifact(&mut self, m: &mut Machine, item: u32, arg: u32) {
+        common::log(m, &mut self.calls, format!("R {item:x} {arg:x}"));
     }
-    fn book(&mut self, _: &mut Machine, item: u32, kind: u32) {
-        self.calls.push(format!("B {item:x} {kind:x}"));
+    fn book(&mut self, m: &mut Machine, item: u32, kind: u32) {
+        common::log(m, &mut self.calls, format!("B {item:x} {kind:x}"));
     }
 }
 
 impl MonsterHooks for Rec {
-    fn outfitted(&mut self, _: &mut Machine, creature: u32) {
-        self.calls.push(format!("O {creature:x}"));
+    fn outfitted(&mut self, m: &mut Machine, creature: u32) {
+        common::log(m, &mut self.calls, format!("O {creature:x}"));
     }
 }
 
 impl ArchiveHooks for Rec {
-    fn error(&mut self, _: &mut Machine, msg: u32) {
-        self.calls.push(format!("Err {msg:x}"));
+    fn error(&mut self, m: &mut Machine, msg: u32) {
+        common::log(m, &mut self.calls, format!("Err {msg:x}"));
     }
 }
 
 impl CreatureHooks for Rec {
-    fn texture(&mut self, _: &mut Machine, id: u32) -> u32 {
-        self.calls.push(format!("T {id:x} 5 0 {TEX:x}"));
+    fn texture(&mut self, m: &mut Machine, id: u32) -> u32 {
+        common::log(m, &mut self.calls, format!("T {id:x} 5 0 {TEX:x}"));
         TEX
     }
-    fn texture_wait(&mut self, _: &mut Machine) {
-        self.calls.push("W".into());
+    fn texture_wait(&mut self, m: &mut Machine) {
+        common::log(m, &mut self.calls, "W".into());
     }
-    fn extra_pictures(&mut self, _: &mut Machine, id: u32) {
-        self.calls.push(format!("X {id:x}"));
+    fn extra_pictures(&mut self, m: &mut Machine, id: u32) {
+        common::log(m, &mut self.calls, format!("X {id:x}"));
     }
-    fn animation(&mut self, _: &mut Machine, creature: u32) {
-        self.calls.push(format!("A {creature:x} 0 30"));
+    fn animation(&mut self, m: &mut Machine, creature: u32) {
+        common::log(m, &mut self.calls, format!("A {creature:x} 0 30"));
     }
-    fn treasure_extra(&mut self, _: &mut Machine, creature: u32) {
-        self.calls.push(format!("E {creature:x}"));
+    fn treasure_extra(&mut self, m: &mut Machine, creature: u32) {
+        common::log(m, &mut self.calls, format!("E {creature:x}"));
     }
-    fn place(&mut self, _: &mut Machine, creature: u32) -> u32 {
-        self.calls.push(format!("P {creature:x} 60 12c {:x}", self.place));
+    fn place(&mut self, m: &mut Machine, creature: u32) -> u32 {
+        common::log(m, &mut self.calls, format!("P {creature:x} 60 12c {:x}", self.place));
         self.place
     }
 }
 
 impl GuardHooks for Rec {
-    fn heading(&mut self, _: &mut Machine, x0: u32, z0: u32, x1: u32, z1: u32) -> u32 {
+    fn heading(&mut self, m: &mut Machine, x0: u32, z0: u32, x1: u32, z1: u32) -> u32 {
         let v = (x0 ^ z0 ^ x1 ^ z1) & 0x7FF;
-        self.calls.push(format!("H {x0:x} {z0:x} {x1:x} {z1:x} {v:x}"));
+        common::log(m, &mut self.calls, format!("H {x0:x} {z0:x} {x1:x} {z1:x} {v:x}"));
         v
     }
-    fn place_guard(&mut self, _: &mut Machine, guard: u32) -> u32 {
-        self.calls.push(format!("P {guard:x} 200 800 {:x}", self.place));
+    fn place_guard(&mut self, m: &mut Machine, guard: u32) -> u32 {
+        common::log(m, &mut self.calls, format!("P {guard:x} 200 800 {:x}", self.place));
         self.place
     }
     fn dress(&mut self, m: &mut Machine, person: u32) {
         if self.real {
             return dress(m, person);
         }
-        self.calls.push(format!("D {person:x}"));
+        common::log(m, &mut self.calls, format!("D {person:x}"));
     }
     fn polar(&mut self, m: &mut Machine, angle: u32, radius: u32, x: u32, z: u32) {
-        self.calls.push(format!("C {angle:x} {radius:x} {x:x} {z:x}"));
+        common::log(m, &mut self.calls, format!("C {angle:x} {radius:x} {x:x} {z:x}"));
         m.w32(x, angle.wrapping_sub(0x400));
         m.w32(z, radius.wrapping_sub(angle));
     }
-    fn ground(&mut self, _: &mut Machine, x: u32, z: u32) -> u32 {
+    fn ground(&mut self, m: &mut Machine, x: u32, z: u32) -> u32 {
         let v = x.wrapping_add(z) & 0xFFFF;
-        self.calls.push(format!("G {x:x} {z:x} {v:x}"));
+        common::log(m, &mut self.calls, format!("G {x:x} {z:x} {v:x}"));
         v
     }
     fn free_spot(&mut self, m: &mut Machine, person: u32, x: u32, z: u32) -> u32 {
@@ -111,7 +111,7 @@ impl GuardHooks for Rec {
             return free_spot(m, self, person, x, z);
         }
         let v = pop(&mut self.free, 0);
-        self.calls.push(format!("S {person:x} {x:x} {z:x} {v:x}"));
+        common::log(m, &mut self.calls, format!("S {person:x} {x:x} {z:x} {v:x}"));
         v
     }
 }
@@ -224,25 +224,36 @@ fn matches_original() {
         }
         let op: Vec<&str> = p[2].split(' ').collect();
         let mut spot = None;
-        let res = match op[0] {
+        // one guard around the call (common::run): a nested fault stops it
+        let res = common::run(&mut m, |m| match op[0] {
             "send" => {
                 sent += 1;
-                send(&mut m, &mut h, hex(op[1]))
+                send(m, &mut h, hex(op[1]))
             }
-            "count" => countdown(&mut m, &mut h),
-            "make" => make_guard(&mut m, &mut h, hex(op[1])),
-            "aside" => step_aside(&mut m, &mut h, hex(op[1])),
+            "count" => countdown(m, &mut h),
+            "make" => make_guard(m, &mut h, hex(op[1])),
+            "aside" => step_aside(m, &mut h, hex(op[1])),
             "free" => {
                 let (p, x, z) = (hex(op[1]), hex(op[2]), hex(op[3]));
-                m.guard(|m| free_spot(m, &mut h, p, x, z)).map(|v| spot = Some(v))
+                spot = Some(free_spot(m, &mut h, p, x, z));
+                Some(())
             }
-            "dress" => m.guard(|m| dress(m, hex(op[1]))),
+            "dress" => {
+                dress(m, hex(op[1]));
+                Some(())
+            }
             _ => Some(()),
-        };
+        });
         let r: Vec<&str> = p[3].splitn(2, ' ').collect();
         match r[0] {
             "fault" => {
+                // compared like an ok line up to the faulting access (HARNESS.md)
                 assert_eq!((res, m.exit_code), (None, None), "case {n}: {}", p[2]);
+                assert!(m.latched(), "case {n}: a None that isn't a latched fault: {}", p[2]);
+            }
+            "hang" => {
+                // the original ran out of its budget: the result only
+                assert_eq!(res, None, "case {n}: {}", p[2]);
                 cases += 1;
                 continue;
             }

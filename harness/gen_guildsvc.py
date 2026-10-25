@@ -595,7 +595,9 @@ def case(n, op, b43=None):
         out = digests()
     except emu.Fault as x:
         print("fault", op, n, x, file=sys.stderr)
-        res, out = 'F', '-'
+        # compared like an ok line up to the faulting access (HARNESS.md):
+        # the calls made before it and the state at it
+        res, out = 'fault', digests()
     except emu.Hang:
         # recorded, never dropped (HARNESS.md: classify it with HANGPROBE=1)
         print("hang", op, n, file=sys.stderr)
