@@ -318,6 +318,31 @@ def input_writes():
     return w
 
 
+def aim_writes(f, fw, book, bspell, player):
+    """Main's aim block, per frame (see AIMS)."""
+    w = []
+    ticks = dict((a, v) for a, _, v in fw).get(0x46c, e.u32(0x46c))
+    w += [(0xcde0a, 4, ticks - r.choice([0x11, 0x12, 0x12, 0x13])), (0xcde06, 4, r.choice([0, 5, 0x7fffffff])),
+          (0xcde0e, 4, r.choice([0, 0xf0000000, 0x7fffffff])), (0x12aa04, 4, r.getrandbits(32)),
+          (0x196283, 1, r.getrandbits(8)), (0x196284, 1, r.getrandbits(8))]
+    if r.random() < 0.3:
+        w.append((0x195d7c, 4, r.choice([0x80000000, 0x80000000, 0x80000001, 0x7fffffff])))
+    if f == 0:
+        # the recast key (action 1Dh) pressed, nothing in the way
+        sid = r.randrange(1, 0x5c)
+        bb = e.u32(0x195be0)
+        code = r.randrange(1, 0x58)
+        w += [(0x195eb0 + 0x1d, 1, code), (0x142308 + code, 1, 1), (0x190484 + code, 1, 0),
+              (0x142325, 1, 0), (0x196272, 1, 0), (0x196274, 1, 0), (0x195d60, 4, 0),
+              (0x195b40, 4, 0), (0x195b48, 4, 0), (0x185c14, 2, r.choice([sid, sid, sid, 0xffff, sid + 1])),
+              (book, 1, 2), (book + 0x67, 2, 0x1b), (book + 0x69, 2, 0), (bspell, 1, 9),
+              (bspell + 0x90, 1, sid), (bspell + 0x4e, 1, r.choice([0, 0, 1, 2, 5])),
+              (0x195f62, 2, r.choice([0, 5, 30])), (0x1959fc, 4, r.choice([0, 0, 10, 100])),
+              (bb + 0x8d, 2, r.choice([0, 50, 500])), (0x19629a, 1, r.choice([1, 1, 0])),
+              (bb + 0x8a, 1, r.choice([0, 0, 1]))]
+    return w
+
+
 KIND_FLAGS = {k: e.u16(KINDS + 0x1d * k) for k in range(0, 0x3b)}
 RANGED = [k for k, f in KIND_FLAGS.items() if f & 0x20] or [0x12]
 
@@ -384,7 +409,16 @@ def frame_writes(player, weapon):
     return w
 
 
-for n in range(count):
+# main's aim block (its own stream, after the random cases): a recast on
+# the first frame through a spellbook under the player (the input's
+# BookHooks, mainloop::Via), [195D7C] = 80000000h, [196283] apart from
+# [196284], CE7BB's roll-over tick at the 12h edge and an average whose
+# sum passes 2^31
+AIMS = 100 if PART == 'main' else 0
+for n in range(count + AIMS):
+    aimed = n >= count
+    if n == count:
+        r = random.Random(SEED * 1000 + 10)
     pw.restore()
     e.write(0, LOW)
     player = pw.player(size=0x300)
@@ -396,6 +430,11 @@ for n in range(count):
     gear = pw.child(crs[3], 0x10)
     spell = pw.child(player, 0x59)
     lyc = pw.child(player, 0x50)
+    if PART == 'main':
+        # a spellbook (an item, +67h/+69h = 1Bh/0) holding one spell, for
+        # the input's recast; plain objects unless the aim block makes them so
+        book = pw.child(player, 0x70)
+        bspell = pw.child(book, 0x59)
     for k, o in enumerate([player] + crs):
         e.write(o + 0x47, fill(n * 8 + k, 0x300))
     w = []
@@ -511,6 +550,8 @@ for n in range(count):
     fws, outs = [], []
     for f in range(nf):
         fw = frame_writes(player, weapon) + (input_writes() if PART == 'main' else [])
+        if aimed:
+            fw += aim_writes(f, fw, book, bspell, player)
         fw = [(a, s, v & ((1 << (8 * s)) - 1)) for a, s, v in fw]
         fws.append(fw)
         for a, s, v in fw:

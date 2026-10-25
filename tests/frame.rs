@@ -117,6 +117,11 @@ fn run(file: &str, main: bool) {
         let _gear = pw.child(crs[3], 0x10);
         let _spell = pw.child(player, 0x59);
         let _lyc = pw.child(player, 0x50);
+        if main {
+            // gen_frame.py's PART 'main': a spellbook and its spell
+            let book = pw.child(player, 0x70);
+            let _spell = pw.child(book, 0x59);
+        }
         for (k, &o) in [player].iter().chain(&crs).enumerate() {
             let b = fill(n * 8 + k as u64, 0x300);
             pw.m.mem[o as usize + 0x47..o as usize + 0x347].copy_from_slice(&b);
