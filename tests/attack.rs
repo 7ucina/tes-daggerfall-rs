@@ -183,6 +183,23 @@ fn matches_original() {
             let (a, s, v) = (hex(f[0]) as usize, f[1].parse::<usize>().unwrap(), hex(f[2]));
             m.mem[a..a + s].copy_from_slice(&v.to_le_bytes()[..s]);
         }
+        // a notes file planted for 287BD (gen_attack's note block: "note:NAME:HEX")
+        if let Some(v) = p.iter().skip(5).find_map(|f| f.strip_prefix("note:")) {
+            let (name, data) = v.split_once(':').unwrap();
+            let b: Vec<u8> = (0..data.len()).step_by(2).map(|i| u8::from_str_radix(&data[i..i + 2], 16).unwrap()).collect();
+            let fd = m.dos.create(&format!("\\DAGGER\\{}", name.to_uppercase())).unwrap();
+            m.dos.write(fd, &b).unwrap();
+            m.dos.close(fd).unwrap();
+        }
+        // TEXT.RSC opened for a TEXT.RSC-named house (gen_attack's " | rsc")
+        if p.iter().skip(5).any(|f| *f == "rsc") {
+            let name = SCR + 0x380;
+            for (i, &b) in b"ARENA2\\TEXT.RSC\0".iter().enumerate() {
+                m.w8(name + i as u32, b);
+            }
+            let fd = daggerfall::clib::open(m, name, 0x200, 0);
+            m.w32(daggerfall::text::RSC_HANDLE, fd);
+        }
         let (pf, po) = ans["pick"].split_once('.').unwrap();
         let (g, inf) = ans["dmg"].split_once('.').unwrap();
         let mut h = Rec {

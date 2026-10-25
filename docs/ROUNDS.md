@@ -3922,15 +3922,15 @@ the cases or the port).
 | fatal_box's 'return false' twin | machine.rs | - | SETTLED (audit 6 §17 round 3): unobservable under the fault model - after the latch every write is rolled back and calls dropped |
 | seen's fault check before a line of sight | guards.rs | - | SETTLED (same): its call and write come after the fault, which the model discards |
 | gen_frame's links block (3F09F/65937 kinds) | gen_frame | - | SETTLED (audit 7 §9) |
-| start_held's stale word ^ 1 | effect.rs | gap | reachable, not aimed: the 1-100 roll must land exactly on the value (two-pass capture) |
-| 5FE55's roll at equality and < 4 at 4 | click.rs | gap | two-pass capture (audit 6 §10) |
+| start_held's stale word ^ 1 | effect.rs | - | SETTLED (§9): **caught** - gen_diseasespell's block 6 lands 5B408's first roll on the stale word's odd neighbour (two-pass seed) |
+| 5FE55's roll at equality and < 4 at 4 | click.rs | - | SETTLED (§9): **caught** (and the < 2 roll) - gen_click's block 6, two-pass seed |
 | the font words [142940]/[142948] restored | talk.rs | gap | below DGROUP, outside gen_talk's digests |
 | the frame adapter's 78566 class word and collide flag | frame.rs | gap | 78566 ends in its fatal box in every frame world (queue 3) |
 | gen_diseaseday's curse loops under LEAKCHECK | gen_diseaseday | gap | state the restore doesn't reach, unfound (queue 4) |
-| crime's keeper (342E3) | crime.rs | gap | NEW (§16): real but unreached - crime's time passing stubs the rumours |
-| attack's map note: the `?`, AttackText's keeper and box (3 mutants) | attack.rs | gap | NEW (§16): reachable, unaimed (4 natural lines, none faulting inside 287BD) |
-| guildsvc's given basket (0/6) and service 321h (4/8) window kinds | guildsvc.rs | gap | NEW (§12): neither path reaches an opened window in the cases |
-| the arena-top restore after a fault | machine.rs | gap | NEW (audit 6 §17): no fault line allocates after its fault |
+| crime's keeper (342E3) | crime.rs | - | SETTLED (§9): **unobservable** - no port code calls 342E3 by address any more; time passing reaches the keeper only through World::building_npc (the real routine, caught by gen_time's keeper block) and only with real rumours, which gen_crime (no game files) stubs - tests/crime's call(0x342E3) branch is dead |
+| attack's map note: the `?`, AttackText's keeper and box (3 mutants) | attack.rs | - | SETTLED (§9): keeper **caught** (gen_attack's note block); the `?` and the error box **unobservable** from the attack (see §9: no box is reachable inside 287BD there; its other None is a latched fault, rolled back) |
+| guildsvc's given basket (0/6) and service 321h (4/8) window kinds | guildsvc.rs | - | SETTLED (§9): **caught** (4/4) - gen_guildsvc's aim block 2 |
+| the arena-top restore after a fault | machine.rs | gap | still OPEN (§9): needs a latched fault followed, in the same outermost guard, by a heap allocation that grows the heap (heap::grow -> dpmi_alloc moves the top) - candidates load_record's buffers, build_tables' 100 KB block; none found |
 | qinit's picker, 26 hang lines | gen_qinit | gap | NEW (§15): (a) a kept-bug loop; bound it by the picker's draw count |
 | story's memchr, 26 hang lines | gen_story | gap | NEW (§15): cause not settled (one long `repne scasb`, finite or not) |
 | death's 2E2CF loop, 6 hang lines | gen_death | gap | NEW (§15): cause not settled (a counter to 10 at [EBP-14h] something resets) |
@@ -4024,3 +4024,70 @@ as its held-spell block already runs apart (gen_diseasespell, PART
 'spell'). monster and crime stay
 within 5 s of the limit (emulation-bound: monster's 3000 cases, crime's
 long sentences).
+
+## 9. Round 2 status: aimed debt blocks
+
+Five §5 rows settled, one still open (the arena top).
+
+- **attack's map note** (gen_attack's note block, own stream seed * 1000 +
+  2, 200 swings; the first 2300 lines byte-identical): a swing that
+  strikes nobody picks a bashed house door (kind 2Bh, +15h bit 0, record
+  +1Bh) in a town whose location word gives 74, the roll aimed under 10,
+  so 287BD runs for real (187 of 200). The record spans table-built,
+  owned, TEXT.RSC-named (TEXT.RSC opened on both sides, a line's
+  ` | rsc`) and house kinds; a running quest's person keeps the house in
+  two thirds; a notes file of the world's kind (or another's) is planted
+  (` | note:`). 2CE9E is stubbed in the generator as the test's recorder
+  answers it. **AttackText's keeper -> 0: caught.** The `?` after 287BD,
+  the adapter's error box and its quest-symbol forward: **unobservable
+  from the attack** - mark_place's None is either a latched fault (rolled
+  back) or a fatal box, and none is reachable there: load_file's
+  can't-open can't follow exists_hd (for an .atf both build HD_PATH +
+  name), no-memory needs [195C44] = 0 and a full heap, a short read a
+  short host file; the expander's no-text box is reached by no TEXT.RSC
+  record from here (a throwaway sweep of all 1409 as house names through
+  287BD: 1320 reached it, 0 boxes, 0 exits; TEXT.RSC holds no quest
+  symbols, so the quest-symbol forward is never asked).
+- **crime's keeper: unobservable** - nothing in the port calls 342E3 by
+  address; time passing reaches the keeper only through
+  World::building_npc (caught by gen_time's keeper block) and only with
+  real rumours, which gen_crime stubs. tests/crime's call(0x342E3) arm is
+  dead code.
+- **guildsvc's windows** (gen_guildsvc aim block 2, own stream seed * 1000
+  + 2, 160 'g' cases, the player's +43h at most 8; the first 1999 lines
+  byte-identical): the Mages Guild's service 321h for a non-member (82
+  open the 4, 8 window) and a guild-3 promotion that gives an item
+  followed by a guild-3 service that leaves the basket alone (the basket
+  offered on leaving, 0, 6). **4/4 caught.** (gen_guildsvc still drops a
+  case that hangs - one in block 1, case 1748: a pre-existing avoidance,
+  not looked into.)
+- **5FE55's roll edges** (gen_click block 6, own stream seed * 1000 + 6,
+  160 chests on tables 9..0Eh, chance 1..99; the first 6980 lines
+  byte-identical): **two-pass seed** - a code hook at 7D6AE notes the seed
+  before each roll whose return address lies in 5FE55; a measuring run
+  finds it and the number of draws from the case's seed; the case's seed
+  is chosen by running the LCG backwards from a state whose roll is the
+  edge (the chance for <=, 4 for < 4), checked by another measuring run
+  (up to 8 tries), then printed. 29 of 80 chance rolls and 21 of 80 < 4
+  rolls land on the edge. **<= chance, < 4 and < 2: caught.** gen_click
+  57 s alone.
+- **start_held's stale word** (gen_diseasespell block 6, gen_diseaseday's
+  stream seed * 1000 + 6, 60 cases; the first 300 lines byte-identical):
+  block 5's own-record landings with the stale word 50 or 30h (whose ^1
+  differs below 101), 5B408's first roll landed on the odd neighbour (51
+  or 31h) by the same two-pass seed; 19 of 60 land. **stale ^ 1 and -> 0:
+  caught.** gen_diseasespell 51 s alone.
+- **the arena-top restore: still open** - catching it needs a latched
+  fault followed, in the same outermost guard, by a heap allocation that
+  grows the heap (heap::grow -> dpmi_alloc is the only thing that moves
+  the top): load_record's buffers or build_tables' 100 KB block after a
+  guarded wild read. No such case found.
+
+Counts after this round: **10 gap, 2 env, 0 stale** (audit 8: 15 gap).
+
+Two-pass seed recipe (for any roll edge): hook 7D6AE, keep the seed when
+the return address is in the routine; k = draws from the case's seed to
+that seed (step the LCG); pick x with roll(x) = edge, seed = LCG^-k(x)
+(a^-1 = pow(41C64E6Dh, -1, 2^32)); rerun to check (a draw before it may
+move with the seed).
+

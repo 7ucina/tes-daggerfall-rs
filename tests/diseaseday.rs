@@ -793,5 +793,5 @@ fn held_spells() {
         curse(&mut s, &p);
         cases += 1;
     }
-    assert_eq!(cases, 300);
+    assert_eq!(cases, 360);
 }
