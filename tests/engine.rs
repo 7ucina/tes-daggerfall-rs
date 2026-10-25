@@ -1,0 +1,36 @@
+//! The Engine: a new game reaches Z.CFG's start (a dungeon, Privateer's
+//! Hold in region 17 with the shipped Z.CFG) and runs turns of main's loop;
+//! the same input gives the same state, turn for turn (replay).
+mod common;
+
+use daggerfall::engine::{Engine, Input, Options};
+
+fn script(k: u32) -> Input {
+    Input { keys: if k % 3 == 0 { vec![0x48] } else { vec![] }, left: k % 5 == 0, dx: (k as i32 % 7) - 3, ..Input::default() }
+}
+
+fn run(turns: u32) -> (Vec<u32>, Engine) {
+    let img = common::image().unwrap();
+    let mut e = Engine::new_game(&img, &Options::default()).expect("new game");
+    let mut digests = vec![e.digest()];
+    for k in 0..turns {
+        e.turn(&script(k)).expect("turn");
+        digests.push(e.digest());
+    }
+    (digests, e)
+}
+
+#[test]
+fn new_game_reaches_the_start_and_replays() {
+    if common::image().is_none() {
+        return;
+    }
+    let (a, e) = run(12);
+    let s = e.state();
+    assert_eq!((s.region, s.area), (17, 3), "Z.CFG's start: region 17, a dungeon");
+    assert!(s.health > 0 && s.health == s.health_max);
+    assert_eq!(s.frame, 12);
+    assert!(e.h.errors.is_empty(), "{:?}", e.h.errors);
+    let (b, _) = run(12);
+    assert_eq!(a, b, "same input, same state each turn");
+}

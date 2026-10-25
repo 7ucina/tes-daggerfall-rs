@@ -1,0 +1,15 @@
+[package]
+name = "dagger-view"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+description = "The Daggerfall port's front end: a window over daggerfall::engine (a placeholder view until the renderer lands)"
+
+[dependencies]
+daggerfall = { path = ".." }
+winit = "0.30"
+softbuffer = "0.4"
+
+[[bin]]
+name = "dagger-view"
+path = "src/main.rs"
