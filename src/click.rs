@@ -243,7 +243,7 @@ fn to_camera(m: &mut Machine, o: u32) {
 /// (nonzero: the door's closed quest building is the one in the list).
 /// None where the list runs past memory or round forever.
 pub fn to_camera_count(m: &mut Machine) -> Option<u32> {
-    m.guard(|m| to_camera_count_at(m)).flatten()
+    m.guard(to_camera_count_at).flatten()
 }
 
 fn to_camera_count_at(m: &mut Machine) -> Option<u32> {
@@ -301,7 +301,7 @@ fn copied(m: &mut Machine, line: u32) {
 /// farther from it in height - the other side - and sets [1940D5] bit 1.
 /// Nothing without both markers. None where the parents run past memory.
 pub fn ship(m: &mut Machine) -> Option<()> {
-    m.guard(|m| ship_at(m)).flatten()
+    m.guard(ship_at).flatten()
 }
 
 fn ship_at(m: &mut Machine) -> Option<()> {
