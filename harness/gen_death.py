@@ -303,11 +303,16 @@ def case(n, r, aim=False):
     try:
         # the drain bug can loop for ever (port: None past 100000 rounds)
         res = "%x" % e.call(addr, budget=20_000_000, **regs)
-    except (dos.emu_mod.Fault, dos.emu_mod.Hang) as why:
+    except dos.emu_mod.Hang:
+        # out of budget anywhere: result only
+        res = 'hang'
+        calls.clear()
+    except dos.emu_mod.Fault as why:
+        # a fault line keeps its calls and digests: the port must reach
+        # the faulting access with the same writes and calls
         res = 'fault'
         if os.environ.get('WHY') == str(n):  # debugging aid: where it faulted
             sys.stderr.write('%s; calls %s\n' % (why, calls))
-        calls.clear()
     if os.environ.get('DUMP') == str(n):  # debugging aid: the compared globals
         for a, k in CMP:
             sys.stderr.write('%x %s\n' % (a, e.read(a, k).hex()))

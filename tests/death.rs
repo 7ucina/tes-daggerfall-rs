@@ -35,74 +35,74 @@ struct Rec {
 
 /// The item breaking runs for real (RealBreak); these are its own calls.
 impl BreakSide for Rec {
-    fn soul_creature(&mut self, _: &mut Machine, id: u32) -> u32 {
-        self.calls.push(format!("soul {id:x} {:x}", self.player));
+    fn soul_creature(&mut self, m: &mut Machine, id: u32) -> u32 {
+        common::log(m, &mut self.calls, format!("soul {id:x} {:x}", self.player));
         self.player
     }
-    fn weapons_redrawn(&mut self, _: &mut Machine) {
-        self.calls.push("wpics".into());
+    fn weapons_redrawn(&mut self, m: &mut Machine) {
+        common::log(m, &mut self.calls, "wpics".to_string());
     }
-    fn screen_refreshed(&mut self, _: &mut Machine) {
-        self.calls.push("refresh".into());
+    fn screen_refreshed(&mut self, m: &mut Machine) {
+        common::log(m, &mut self.calls, "refresh".to_string());
     }
-    fn remove_effect(&mut self, _: &mut Machine, effect: u32) {
-        self.calls.push(format!("endfx {effect:x}"));
+    fn remove_effect(&mut self, m: &mut Machine, effect: u32) {
+        common::log(m, &mut self.calls, format!("endfx {effect:x}"));
     }
 }
 
 impl DamageHooks for Rec {
-    fn open_case(&mut self, _: &mut Machine, crime: u32) -> Option<()> {
-        self.calls.push(format!("case {crime:x}"));
+    fn open_case(&mut self, m: &mut Machine, crime: u32) -> Option<()> {
+        common::log(m, &mut self.calls, format!("case {crime:x}"));
         Some(())
     }
     fn screen(&mut self, m: &mut Machine, addr: u32, _: &[u32]) -> u32 {
         assert_eq!(addr, 0xC_D53C, "the hurt flash's XnGine call");
-        self.calls.push(format!("cd53c {:x}", m.r16(0x14_294C)));
+        common::log(m, &mut self.calls, format!("cd53c {:x}", m.r16(0x14_294C)));
         0
     }
-    fn faction_event(&mut self, _: &mut Machine, faction: u32, delta: u32) {
-        self.calls.push(format!("fevent {faction:x} {delta:x}"));
+    fn faction_event(&mut self, m: &mut Machine, faction: u32, delta: u32) {
+        common::log(m, &mut self.calls, format!("fevent {faction:x} {delta:x}"));
     }
     fn message_id(&mut self, m: &mut Machine, id: u32, flag: u32) {
-        self.calls.push(format!("msgid {id:x} {flag:x}"));
+        common::log(m, &mut self.calls, format!("msgid {id:x} {flag:x}"));
         if flag == 5 && self.yes != 0 {
             m.w8(0x19_6271, 1);
         }
     }
-    fn hurt_effect(&mut self, _: &mut Machine, obj: u32) {
-        self.calls.push(format!("hurt {obj:x} 0 2"));
+    fn hurt_effect(&mut self, m: &mut Machine, obj: u32) {
+        common::log(m, &mut self.calls, format!("hurt {obj:x} 0 2"));
     }
-    fn transform(&mut self, _: &mut Machine, item: u32, obj: u32) {
-        self.calls.push(format!("transform {item:x} {obj:x}"));
+    fn transform(&mut self, m: &mut Machine, item: u32, obj: u32) {
+        common::log(m, &mut self.calls, format!("transform {item:x} {obj:x}"));
     }
-    fn quest_call(&mut self, _: &mut Machine, addr: u32, args: &[u32]) -> u32 {
+    fn quest_call(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32 {
         let tag = if addr == 0x3_EDF4 { "qmsg" } else { "qtext" };
-        self.calls.push(format!("{tag} {}", args.iter().map(|a| format!("{a:x}")).collect::<Vec<_>>().join(" ")));
+        common::log(m, &mut self.calls, format!("{tag} {}", args.iter().map(|a| format!("{a:x}")).collect::<Vec<_>>().join(" ")));
         0
     }
-    fn sound(&mut self, _: &mut Machine, id: u32, obj: u32, vol: u32) {
-        self.calls.push(format!("sound {id:x} {obj:x} {vol:x}"));
+    fn sound(&mut self, m: &mut Machine, id: u32, obj: u32, vol: u32) {
+        common::log(m, &mut self.calls, format!("sound {id:x} {obj:x} {vol:x}"));
     }
-    fn message(&mut self, _: &mut Machine, text: u32) {
-        self.calls.push(format!("msg {text:x}"));
+    fn message(&mut self, m: &mut Machine, text: u32) {
+        common::log(m, &mut self.calls, format!("msg {text:x}"));
     }
     fn loot(&mut self, m: &mut Machine, obj: u32, place: u32) {
         let d = common::fnv(&m.mem[place as usize..place as usize + 0x1C]);
-        self.calls.push(format!("loot {obj:x} 0 {d:08x} 0"));
+        common::log(m, &mut self.calls, format!("loot {obj:x} 0 {d:08x} 0"));
     }
-    fn break_item(&mut self, _: &mut Machine, item: u32) -> Option<()> {
-        self.calls.push(format!("break {item:x}"));
+    fn break_item(&mut self, m: &mut Machine, item: u32) -> Option<()> {
+        common::log(m, &mut self.calls, format!("break {item:x}"));
         Some(())
     }
-    fn infected(&mut self, _: &mut Machine) -> u32 {
-        self.calls.push(format!("infected {:x}", self.infected));
+    fn infected(&mut self, m: &mut Machine) -> u32 {
+        common::log(m, &mut self.calls, format!("infected {:x}", self.infected));
         self.infected
     }
-    fn strike_cast(&mut self, _: &mut Machine, spell: u32, target: u32) {
-        self.calls.push(format!("cast {spell:x} {target:x}"));
+    fn strike_cast(&mut self, m: &mut Machine, spell: u32, target: u32) {
+        common::log(m, &mut self.calls, format!("cast {spell:x} {target:x}"));
     }
-    fn strike_effect(&mut self, _: &mut Machine, attacker: u32, target: u32, spell: u32) {
-        self.calls.push(format!("effect {attacker:x} {target:x} {spell:x}"));
+    fn strike_effect(&mut self, m: &mut Machine, attacker: u32, target: u32, spell: u32) {
+        common::log(m, &mut self.calls, format!("effect {attacker:x} {target:x} {spell:x}"));
     }
 }
 
@@ -164,14 +164,14 @@ fn matches_original() {
         m.w32(SEED, hex(head[1]));
         let op: Vec<&str> = p[4].split(' ').collect();
         let a: Vec<u32> = op[1..].iter().map(|s| hex(s)).collect();
-        let res: Option<u32> = match op[0] {
+        let res: Option<u32> = common::run(&mut m, |m| match op[0] {
             "dmg" => {
                 let src = if a[2] == 0 { 0 } else { objs[a[2] as usize - 1] };
-                apply_damage(&mut m, &mut h, objs[a[0] as usize], a[1] as i32, src).map(|v| v as u32)
+                apply_damage(m, &mut h, objs[a[0] as usize], a[1] as i32, src).map(|v| v as u32)
             }
-            "die" => die(&mut m, &mut h, objs[a[0] as usize]).map(|_| 0),
+            "die" => die(m, &mut h, objs[a[0] as usize]).map(|_| 0),
             "strike" => strike_effects(
-                &mut m,
+                m,
                 &mut h,
                 objs[a[0] as usize] + 0x47,
                 objs[a[1] as usize],
@@ -179,18 +179,28 @@ fn matches_original() {
                 a[3] as i32,
             )
             .map(|_| 0),
-            _ => special(&mut m, &mut h, objs[a[0] as usize], objs[a[1] as usize], a[2] as i32).map(|v| v as u32),
-        };
+            _ => special(m, &mut h, objs[a[0] as usize], objs[a[1] as usize], a[2] as i32).map(|v| v as u32),
+        });
         let r: Vec<&str> = p[5].splitn(2, ' ').collect();
-        if r[0] == "fault" {
+        if r[0] == "hang" {
+            // out of budget anywhere in the original: result only
             assert_eq!(res, None, "case {n}");
-            assert_eq!(m.exit_code, None, "the port ended the game where the original faulted");
+            assert_eq!(m.exit_code, None, "case {n}");
             faults += 1;
         } else {
-            let got = res.unwrap_or_else(|| panic!("None where the original ran: case {n}"));
-            // die and strike return what EAX held: not compared
-            if op[0] == "dmg" || op[0] == "special" {
-                assert_eq!(format!("{got:x}"), r[0], "result, case {n}");
+            if r[0] == "fault" {
+                // the port must reach the original's faulting access with
+                // the same writes and calls: compared like an ok line
+                assert_eq!(res, None, "case {n}");
+                assert!(m.latched(), "a None that isn't a latched fault, case {n}");
+                assert_eq!(m.exit_code, None, "the port ended the game where the original faulted");
+                faults += 1;
+            } else {
+                let got = res.unwrap_or_else(|| panic!("None where the original ran: case {n}"));
+                // die and strike return what EAX held: not compared
+                if op[0] == "dmg" || op[0] == "special" {
+                    assert_eq!(format!("{got:x}"), r[0], "result, case {n}");
+                }
             }
             let calls = if h.0.calls.is_empty() { "-".to_string() } else { h.0.calls.join(" ; ") };
             assert_eq!(calls, r[1], "calls, case {n}");
