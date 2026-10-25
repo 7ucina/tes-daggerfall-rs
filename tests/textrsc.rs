@@ -21,19 +21,19 @@ const ITEM: u32 = 0x33_0800;
 struct Rec(Vec<String>);
 
 impl TextHooks for Rec {
-    fn quest_symbol(&mut self, _: &mut Machine, name: u32, _: u32, _: u32) -> Option<u32> {
-        self.0.push(format!("{name:x}"));
+    fn quest_symbol(&mut self, m: &mut Machine, name: u32, _: u32, _: u32) -> Option<u32> {
+        common::log(m, &mut self.0, format!("{name:x}"));
         Some(QSTR)
     }
     fn building_npc(&mut self, _: &mut Machine, _: u32) -> u32 {
         unreachable!()
     }
-    fn error(&mut self, _: &mut Machine, msg: u32) {
-        self.0.push(format!("E:{msg:x}"));
+    fn error(&mut self, m: &mut Machine, msg: u32) {
+        common::log(m, &mut self.0, format!("E:{msg:x}"));
     }
     /// 1664A, stubbed by the generator (tests/talk.rs has it): the quest text
-    fn hint(&mut self, _: &mut Machine, alt: u32) -> Option<u32> {
-        self.0.push(format!("H:{alt:x}"));
+    fn hint(&mut self, m: &mut Machine, alt: u32) -> Option<u32> {
+        common::log(m, &mut self.0, format!("H:{alt:x}"));
         Some(QSTR)
     }
 }
@@ -100,7 +100,7 @@ fn matches_original() {
                     text_fd
                 };
                 m.w32(text::RSC_HANDLE, fd);
-                text::load_record(&mut m, &mut h, hex(g[3]), hex(g[4]), hex(g[5]))
+                common::run(&mut m, |m| text::load_record(m, &mut h, hex(g[3]), hex(g[4]), hex(g[5])))
             }
             "t" => {
                 m.w32(text::RSC_HANDLE, hex(g[3]));
@@ -128,7 +128,7 @@ fn matches_original() {
                 m.w16(ITEM + 0x2A, 0x800);
                 m.w16(ITEM + 0x69, id(12).wrapping_sub(0x21FC));
                 put(&mut m, SRC, &[unhex(g[6]), vec![0]].concat());
-                text::expand(&mut m, &mut h, SRC, DST)
+                common::run(&mut m, |m| text::expand(m, &mut h, SRC, DST))
             }
             _ => {
                 m.w32(text::RSC_HANDLE, hex(g[3]));
@@ -137,7 +137,7 @@ fn matches_original() {
                 m.w32(0x19_5BE0, PLAYER);
                 put(&mut m, REC, &common::fill(n + 1, 0x1A));
                 m.w16(REC, hex(g[4]) as u16);
-                daggerfall::names::building_name(&mut m, &mut h, REC)
+                common::run(&mut m, |m| daggerfall::names::building_name(m, &mut h, REC))
             }
         };
         kinds[["syn", "real", "t", "b"].iter().position(|k| *k == a[0]).unwrap()] += 1;
@@ -149,10 +149,15 @@ fn matches_original() {
             continue;
         }
         match r[0] {
-            // a fault, or a scan that goes round forever
-            "fault" | "hang" => {
+            // a scan that goes round forever: result only
+            "hang" => {
                 assert_eq!((res, m.exit_code), (None, None), "case {}", a[1]);
                 continue;
+            }
+            // a fault: compared like an ok line up to the faulting access
+            "fault" => {
+                assert_eq!((res, m.exit_code), (None, None), "case {}", a[1]);
+                assert!(m.latched(), "a None that isn't a latched fault, case {}", a[1]);
             }
             // the fatal error box ended the game: the state is where it stopped
             "exit" => assert_eq!((res, m.exit_code), (None, Some(10)), "case {}", a[1]),
