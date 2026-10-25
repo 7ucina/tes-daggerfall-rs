@@ -77,6 +77,7 @@ pub mod talk;
 pub mod tavern;
 pub mod text;
 pub mod time;
+pub mod sweep;
 pub mod townblock;
 pub mod dungeonblock;
 pub mod trade;
