@@ -3469,3 +3469,61 @@ booted session; (3) CustomHooks::frame returning Option, since 425F2 can
 fault: that runs through choose -> pick_skill -> the class screens and
 menu_choice -> pick and its callers. A round of its own; the input is
 verified on its own (tests/spellbook's input test, gen_mainloop).
+
+## 11. Audit 7 round 4 status: damage and pick wiring (partial)
+
+Real now:
+- 2F72F knock-back from the area spell 5C6A2 (MissileHooks::knock_back,
+  default damage::knock_back; area stops where the original faults in
+  it). gen_missile, gen_effect and gen_diseaseday stop stubbing 2F72F:
+  missile's 106 and effect's 67 lines that reached it lose the stub's
+  call and carry the creatures' new speed, heading and +40h/+1F8h in
+  their digests. Mutations 4/6; the misses can't change anything (a
+  second knock_back always returns at once - the first left +1F8h 10h or
+  returned for a reason that still holds; the fault check only skips
+  work the rollback undoes).
+- 13F4B the cursor pick from the swing 733AD (AttackHooks::pick defaults
+  to attack::cursor_pick: the buffer [ebp-58h] and the two dwords the
+  caller's stack held there from pick_buffer - below the view 13F4B
+  leaves them and 733AD reads them - XnGine's 12A608 from screen_pick;
+  flags/object read back from the buffer). gen_attack's loop is
+  case(n, r, real) (2000 lines identical) plus a pick block (own stream
+  seed*1000+1, 300 swings): a planted record (the door's model as kind
+  6/20h, a flat record the door carries at frame [1959AC], nothing, a
+  model nobody holds), the stub captures the buffer and its stack dwords
+  (half planted: an odd flags word and an object), half put the view's
+  edge at y = 100 (full-screen bit off, height 0..150). 247 reach
+  12A608, 60 take the below-the-view path. 7/8 mutants; the miss is the
+  fault check after the pick (None either way).
+- 41347 who sees, from converse 14AE8 (TalkHooks::crime_seen defaults to
+  talk::crime_seen with a line_of_sight hook, Option) and from the
+  break-in at 876AD's door (EnterHooks::seen, its lines of sight through
+  call(23C72)). gen_talk block 6 (own stream, 200 conversations, the
+  faction a guard's, the area's people planted): 76 ask lines of sight;
+  the test tells a stubbed 41347 (G) from a real one by the log's next
+  call. gen_enter/gen_keep/gen_building stub 23C72 (LOS) answering what
+  each case drew for 41347 (streams and line format unchanged): enter's
+  39 and keep's 8 lines change, 18 enter lines ask lines of sight;
+  enterregion and building identical. Mutations: talk 2/2, converse 2/3,
+  enter 5/6; each miss swaps a ? for unwrap_or(0) under a guard (None
+  either way).
+
+Still hooked:
+- 13F4B from the automap 274B7: its caller (automap.c) isn't ported -
+  nothing to wire.
+- 2F369 black-out from monster_hit: HitHooks::black_out(target) has no
+  time or screen hooks (damage::black_out needs TimeHooks + ScreenHooks:
+  two weeks of 4AB2F), so a default needs HitHooks to grow those for
+  every implementor (tests monhit/blow/attack/death/enchant/effect,
+  frame, click, links); one blow line reaches it.
+- 5A9F8 strike_cast from strike_effects: effect::strike_cast needs
+  EffectHooks (spells, missiles, items, the stale word) and the damage
+  generators (blow, death, attack, enchant) run none of the effect
+  runtime; gen_effect already runs it for real with its own setup.
+- 20057 in qcom, save and travel: gen_qcom/gen_qinit patch 20057 with a
+  formula and gen_saveload stubs it; the real terrain_at needs the
+  region's CLIMATE/map tables (only gen_region's session has them, where
+  map::RealTerrain already runs travel on real terrain). Each needs a
+  RegionWorld(tables) session or an aim block on one.
+- The frame's 2F72F and 13F4B call sites (skipped: a main-loop round
+  edited gen_frame in parallel).
