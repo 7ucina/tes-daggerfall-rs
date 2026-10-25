@@ -104,9 +104,6 @@ impl TimeHooks for Replay {
 }
 
 impl TalkHooks for Replay {
-    fn quest_message(&mut self, _: &mut Machine, quest: u32, msg: u32) {
-        self.call("H", &[quest, msg], false);
-    }
     fn draw_text(&mut self, _: &mut Machine, text: u32, x: u32, y: u32, colour: Option<u32>, width: u32) {
         self.call("T", &[text, x, y, colour.unwrap_or(0), width], false);
     }
@@ -205,6 +202,7 @@ fn matches_original() {
     let (mut cases, mut unported) = (0, 0);
     let mut seen = std::collections::BTreeMap::new();
     let mut high = 0usize;
+    let mut wild = false;
     for line in common::vectors("talk.txt").lines() {
         high = high.max(m.dpmi_top as usize);
         let p: Vec<&str> = line.split(" | ").collect();
@@ -221,6 +219,13 @@ fn matches_original() {
         let hi = (high.max(top) + 0x2_0000).min(m.mem.len());
         m.mem[base.dpmi_top as usize..hi].fill(0);
         m.dpmi_top = base.dpmi_top;
+        // after a case that faulted or ended the game, memory the restore
+        // leaves is wiped (gen_talk.restore): the two runaways differ
+        if wild {
+            m.mem[0x1B_6000..0x3E_0000].fill(0);
+            m.mem[0x40_0000..0x100_0000].fill(0);
+            m.mem[base.dpmi_top as usize..].fill(0);
+        }
         m.dos = Dos::new(root.clone());
         m.exit_code = None;
         session(&mut m);
@@ -241,6 +246,7 @@ fn matches_original() {
             put(&mut m, hex(a), &unhex(b));
         }
         let (res, log) = p[4].split_once(' ').unwrap();
+        wild = res.contains("fault") || res.contains("exit");
         let mut h = Replay { want: vec![], tags: vec![], at: 0, case: format!("{} {}", head[0], head[1]), tlog: vec![] };
         if log != "-" {
             for c in log.split(" ; ") {
@@ -308,10 +314,12 @@ fn matches_original() {
                 }
                 format!("{:x}:{:x}", m.r32(converse::LINES), m.r32(converse::HEAD_LINES))
             }
-            "face" | "line" => {
+            "face" | "line" | "qrc" | "rsc" => {
                 let a: Vec<u32> = args.iter().map(|s| hex(s)).collect();
                 let r = match head[0] {
                     "face" => person_face(&mut m, a[0], a[1]),
+                    "qrc" => m.guard(|m| text::quest_message(m, &mut h, a[0], a[1], a[2])).flatten(),
+                    "rsc" => m.guard(|m| text::text_record(m, &mut h, a[0], 0, 0)).flatten(),
                     _ => list_line(&mut m, &mut h, a[0], a[1], a[2], Some(a[3]), a[4]),
                 };
                 match r {

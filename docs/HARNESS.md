@@ -165,6 +165,15 @@ How a routine gets ported and checked. Read this before starting a round.
   past the original's fault, and career passed a port fatal box after a
   latched fault; `Machine::fatal_box` now stops without ending the game
   when the guard's fault latch is already set.)
+- A fault line's memory isn't compared, so the port's runaway and the
+  original's may leave different bytes where the per-case restore doesn't
+  reach (outside 10000h..1B6000h, 3E0000h..400000h and the arena below its
+  snapshot top). A later case that reads such memory - typically heap
+  blocks allocated above the old top - then diverges for no fault of its
+  own. After a fault or exit line, wipe what the restore leaves on both
+  sides (gen_talk.restore / tests/talk.rs: 1B6000h..3E0000h,
+  400000h..1000000h, arena top..2000000h). A case that passes alone but
+  fails in the file is this, until proven otherwise: bisect the prefix.
 - Division by zero never faults: the game installs a divide-error handler
   (XnGine 149FC8) that skips the div/idiv and leaves EAX = EDX = 0.
   harness/emu.py applies it to every div/idiv before it executes (native
