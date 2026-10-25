@@ -303,7 +303,15 @@ def inputs(e, d, snap, calls, types, seed0, count):
         m.pop_args = 12
     e.stub(0x8deb4, move)
     r = random.Random(seed0 * 1000 + 5)
-    for n in range(count):
+    for n in range(count + 300):
+        aim = n >= count
+        if n == count:
+            # aim block (its own stream, after the random cases): a binding
+            # of C7h, recovery other than 0/5, [195E7A] = 2, hands whose
+            # +67h is neither 1 nor 3 (or has a high byte), the camera's
+            # +1/+3 words set, and dungeon markers inside the area grid so
+            # stepping to one runs to its end
+            r = random.Random(seed0 * 1000 + 6)
         snap.restore()
         seed = r.getrandbits(32)
         nsp = r.randrange(1, 4)
@@ -378,7 +386,47 @@ def inputs(e, d, snap, calls, types, seed0, count):
         poke(4, 0x1950e8, r.choice([len(markers) - starts, 0, 1, 0xffffffff]))
         poke(4, 0x199700, r.choice([0, 1, 2, 3, 0xffffffff, r.randrange(8), 0x80000000]))
         pl = [r.choice([0, 0, 0x200, 0x400, 0x600]), r.getrandbits(32),
-              r.choice(['0', '0', 'w', 't']), r.choice(['0', '0', 'w', 't'])]
+              r.choice(['0', '0', 'w', 't']), r.choice(['0', '0', 'w', 't']), 0, 0]
+        if aim:
+            if r.random() < 0.4:
+                a = r.choice(ACTIONS)
+                poke(1, 0x195eb0 + a, 0xc7)
+                poke(1, 0x142308 + 0xc7, r.choice([1, 1, 0]))
+                poke(1, 0x190484 + 0xc7, r.choice([0, 0, 1]))
+            if r.random() < 0.3:
+                poke(4, 0x195d60, r.choice([1, 0xffffffff, 0x80000000]))
+            if r.random() < 0.3:
+                poke(1, 0x195e7a, r.choice([2, 0x80]))
+            pl[2] = r.choice([pl[2], '0', 't', 'v0', 'v2', 'v103', 'v203', 'vffff'])
+            pl[3] = r.choice([pl[3], '0', 't', 'v0', 'v2', 'v103', 'v203', 'vffff'])
+            pl[4], pl[5] = r.getrandbits(16), r.getrandbits(16)
+            if r.random() < 0.6:
+                world = e.u32(0x195ac4)
+                wx, wz = e.u32(world + 7), e.u32(world + 0xf)
+                markers = []
+                for _ in range(r.choice([1, 2, 3, 5])):
+                    markers.append((r.choice([0xb, 0xb, 0x12, 0x12, 5]),
+                                    (wx + r.randrange(0, 32 * 1024)) & 0xffffffff, r.getrandbits(32),
+                                    (wz + r.randrange(0, 32 * 1024)) & 0xffffffff,
+                                    r.choice([r.getrandbits(16), 0x8000, 0xffff, 0x7fff]),
+                                    r.choice([r.getrandbits(16), 0x8000, 0xffff]),
+                                    r.choice([r.getrandbits(16), 0x8000, 0xffff])))
+                starts = sum(1 for k in markers if k[0] == 0xb)
+                poke(4, 0x195ce0, 0)
+                poke(4, 0x195ce4, 0)
+                poke(1, 0x1789fa, 3)
+                poke(1, 0x1a5c27, 1)
+                poke(1, 0x196272, 0)
+                poke(1, 0x196274, 0)
+                key = r.choice([0x1a, 0x1b, 0x1a, 0x1b, None])
+                for k in (0x1a, 0x1b):
+                    if key is None or k == key:
+                        poke(1, 0x142308 + k, 1)
+                        poke(1, 0x190484 + k, 0)
+                ends = len(markers) - starts
+                poke(4, 0x1950e4, r.choice([starts, starts, starts + 1, max(starts - 1, 0)]))
+                poke(4, 0x1950e8, r.choice([ends, ends, ends + 1]))
+                poke(4, 0x199700, r.choice([0, 1, 2, 3, 4, 0xffffffff]))
         x = [held, last, owed, book, inner, pokes, markers, pl]
         e.w32(emu.RAND_SEED, seed)
         build(e, seed, ui, st, [0] * 27, [], spells)
@@ -391,9 +439,12 @@ def inputs(e, d, snap, calls, types, seed0, count):
             out = 'exit'
         except (emu.Fault, emu.Hang):
             out = 'fault'
-        digs = '%08x %08x %x %08x %08x %08x' % (
+        # (+ XnGine's key states and latches, its page at 12AC00h - the
+        # mouse, [12B508] - and the texture cache 135E90 clears)
+        digs = '%08x %08x %x %08x %08x %08x %08x %08x' % (
             fnv(e.read(*DG)), fnv(e.read(0x1000000, d.arena - 0x1000000)), d.arena, fnv(e.read(*SCREEN)),
-            fnv(e.read(*ITEMS)), fnv(e.read(0x142308, 0x300)))
+            fnv(e.read(*ITEMS)), fnv(e.read(0x142308, 0x300)), fnv(e.read(0x12ac00, 0x1000)),
+            fnv(e.read(0x133f6c, 0x134c02 - 0x133f6c)))
         print('%d input %x | %s | %s | %s | %s | %s | %s 0 | %s | %s | %s' % (
             n, seed, ' '.join('%x' % v for v in ui), ' '.join('%x' % v for v in st), '0' * 27, '-',
             ' ; '.join('%x %x %x %x %s' % (i, t, mk, ns, bytes(ty).hex()) for i, t, mk, ns, ty in spells),
@@ -433,7 +484,7 @@ def apply_input(e, seed, x):
         e.w16(o + 1, w1)
         e.w16(o + 3, w3)
         e.w16(o + 5, w5)
-    para, gold, right, left = pl
+    para, gold, right, left, cam1, cam3 = pl
     e.w16(block + 0x40, (e.u16(block + 0x40) & ~0x600 & 0xffff) | para)
     e.w32(block + 0x85, gold)
     for slot, how in ((0x13, right), (0x15, left)):
@@ -441,8 +492,12 @@ def apply_input(e, seed, x):
             e.w32(block + 0x16f + 4 * slot, 0)
         else:
             it = e.call(0x8dce3, eax=player, edx=0, ebx=0x30)
-            e.w16(it + 0x67, 3 if how == 't' else 1)
+            e.w16(it + 0x67, {'t': 3, 'w': 1}.get(how) if how in 'tw' else int(how[1:], 16))
             e.w32(block + 0x16f + 4 * slot, it)
+    if cam1 or cam3:
+        cam = e.u32(0x195aa4)
+        e.w16(cam + 1, cam1)
+        e.w16(cam + 3, cam3)
     e.w32(0x195a98, HEADING)
     e.write(HEADING, bytes(fill(seed ^ 0x98, 0x40)))
 

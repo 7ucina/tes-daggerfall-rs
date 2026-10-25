@@ -454,9 +454,20 @@ fn input_setup(m: &mut Machine, seed: u32, x: &str) {
             m.w32(block + 0x16F + 4 * slot, 0);
         } else {
             let it = create_child(m, player, 0, 0x30).unwrap();
-            m.w16(it + 0x67, if how == "t" { 3 } else { 1 });
+            let v = match how {
+                "t" => 3,
+                "w" => 1,
+                _ => hex(&how[1..]) as u16,
+            };
+            m.w16(it + 0x67, v);
             m.w32(block + 0x16F + 4 * slot, it);
         }
+    }
+    let (cam1, cam3) = (hex(pl[4]) as u16, hex(pl[5]) as u16);
+    if cam1 != 0 || cam3 != 0 {
+        let cam = m.r32(0x19_5AA4);
+        m.w16(cam + 1, cam1);
+        m.w16(cam + 3, cam3);
     }
     m.w32(0x19_5A98, 0x3A_9000);
     put(m, 0x3A_9000, &fill((seed ^ 0x98) as u64, 0x40));
@@ -499,13 +510,15 @@ fn input_matches_original() {
         let got = if h.calls.is_empty() { "-".to_string() } else { h.calls.join(" ; ") };
         assert_eq!(got, p[7], "calls, case {case}");
         let ds = format!(
-            "{} {} {:x} {} {} {}",
+            "{} {} {:x} {} {} {} {} {}",
             digest(&m, DG.0, DG.1),
             digest(&m, 0x100_0000, (m.dpmi_top - 0x100_0000) as usize),
             m.dpmi_top,
             digest(&m, SCREEN.0, SCREEN.1),
             digest(&m, ITEMS.0, ITEMS.1),
-            digest(&m, 0x14_2308, 0x300)
+            digest(&m, 0x14_2308, 0x300),
+            digest(&m, 0x12_AC00, 0x1000),
+            digest(&m, 0x13_3F6C, 0x13_4C02 - 0x13_3F6C)
         );
         // a fault compares the outcome and the calls (the original stopped
         // there), not the state
@@ -514,5 +527,5 @@ fn input_matches_original() {
         }
         cases += 1;
     }
-    assert_eq!(cases, 1500);
+    assert_eq!(cases, 1800);
 }
