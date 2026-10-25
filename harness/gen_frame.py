@@ -64,7 +64,7 @@ ARGS = {
     0x3f09f: 1, 0x3f557: 0, 0x3fc4b: 0, 0x3fcbd: 0, 0x401f1: 1, 0x4083a: 3, 0x40afd: 0, 0x40fc1: 1, 0x410d7: 1,
     0x41347: 0, 0x4259c: 1, 0x42f0f: 1, 0x45e45: 1, 0x4d195: 1, 0x50c23: 0, 0x5a9f8: 2,
     0x5aae4: 3, 0x5b107: 3, 0x5b772: 2, 0xcd20e: 3, 0x5f75b: 2, 0x601ed: 2, 0x60430: 2, 0x6077f: 2,
-    0x614fb: 1, 0x64589: 2, 0x64708: 0, 0x65937: 2, 0x67d4f: 0, 0x68c06: 0, 0x6987b: 0,
+    0x614fb: 1, 0x64589: 2, 0x65937: 2, 0x67d4f: 0, 0x68c06: 0, 0x6987b: 0,
     0x698ec: 0, 0x69938: 3, 0x69b7f: 0, 0x69d36: 0, 0x6a54b: 1, 0x6cb53: 1, 0x70370: 2, 0x7242f: 1,
     0x76b50: 0, 0x77960: 3, 0x77a23: 0, 0x77b9e: 0, 0x797e2: 2, 0x7cb4f: 1, 0x7cba1: 1, 0x7cc66: 0,
     0x7e097: 0, 0x7e441: 1, 0x7fa4b: 0, 0x80051: 0, 0x82df6: 0, 0x86794: 1, 0x86b0b: 1, 0x87281: 1,
@@ -108,6 +108,15 @@ def plain(addr, n):
             m.w8(0x12ac00, 0)
         m.set_reg('eax', answer(addr))
     return fn
+
+
+def door(m):
+    # 99922 a door started, from the links' 6480F only (src/linkframe.rs):
+    # answered from the case's queue; elsewhere it runs
+    if not 0x6480f <= m.u32(m.reg('esp')) < 0x6530c:
+        return emu.PASS
+    calls.append(' '.join('%x' % v for v in [0x99922, m.reg('eax'), m.reg('edx')]))
+    m.set_reg('eax', answer(0x99922))
 
 
 def collide(m):
@@ -189,6 +198,7 @@ for a, n in ARGS.items():
     else:
         e.record(a, '%x' % a, calls, regs=REGS[:n], set_eax=0)
 e.stub(0x2257c, collide)
+e.stub(0x99922, door)
 e.stub(0xc2000, aim)
 e.stub(0x13f4b, filler(0x13f4b, 2, 'ebx', 2))
 e.stub(0xce70d, filler(0xce70d, 3, 'ecx', 3))
@@ -414,11 +424,17 @@ def frame_writes(player, weapon):
 # BookHooks, mainloop::Via), [195D7C] = 80000000h, [196283] apart from
 # [196284], CE7BB's roll-over tick at the 12h edge and an average whose
 # sum passes 2^31
-AIMS = 100 if PART == 'main' else 0
+#
+# PART 1's aim block (its own stream): moving links run by the links'
+# 64708 (src/linkframe.rs) at the frame's start - slides, turns, locked
+# ones, doors, the player's +8Dh and the flags kinds, on the frame
+# world's objects (the other kinds are gen_linkframe's)
+AIMS = {'main': 100, 1: 40}.get(PART, 0)
 for n in range(count + AIMS):
-    aimed = n >= count
+    aimed = n >= count and PART == 'main'
+    links_aim = n >= count and PART == 1
     if n == count:
-        r = random.Random(SEED * 1000 + 10)
+        r = random.Random(SEED * 1000 + (10 if PART == 'main' else 11))
     pw.restore()
     e.write(0, LOW)
     player = pw.player(size=0x300)
@@ -512,6 +528,28 @@ for n in range(count + AIMS):
         w.append((0x12de00, 4, eye + r.choice([-6, -5, -4, 0, 4, 5, 6, 0x32 - 5, -0x32 + 5])))
     if r.random() < 0.3:
         w.append((0x195c74, 4, fx[cam + 0xb] - 0x48 - fx[0x195d70] + r.choice([-6, -5, -4, 0, 4])))
+    if links_aim:
+        # one to three links moving (one record each, or a pair), some
+        # with their time about to pass at the case's tick count
+        nl = r.choice([1, 2, 3, 4])
+        w.append((0x1a3a78, 4, nl))
+        for i in range(nl):
+            rec = 0x199d78 + 0x27 * i
+            t = r.choice([1, 30, 90, 0x7fff])
+            w += [(rec, 2, r.randrange(4)), (rec + 2, 1, 0), (rec + 3, 1, r.choice([0, 0, 7])),
+                  (rec + 4, 1, r.choice([1, 2, 3, 4, 5, 6, 0x11, 0x22, 0, 7])), (rec + 5, 2, t),
+                  (rec + 9, 1, r.choice([1, 1, 8, 8, 0x81, 0x82, 0xf, 0x10, 0x11, 0x12, 0x13, 0x14, 0x1c, 0x1e,
+                                         0x1f, 0xa])),
+                  (rec + 0xa, 1, 1 if i + 1 < nl and r.random() < 0.3 else 0), (rec + 0xb, 1, r.choice([0, 0x11, 0x21])),
+                  (rec + 0xc, 1, r.choice([0, 2, 4, 6, 0x10])), (rec + 0xd, 4, r.getrandbits(32)),
+                  (rec + 0x11, 4, r.choice([0x10000, 0xfff00000, 0x1234, 0])),
+                  (rec + 0x19, 4, fx[0x46c] - t + r.choice([-50, -1, 0, 1, 50])),
+                  (rec + 0x23, 4, r.choice(crs + [cam] * 3 + [0x3000000]))]  # past memory: a fault inside the links
+        na = r.choice([1, 1, 2])
+        w.append((0x1a3a7c, 4, na))
+        for i in range(na):
+            w.append((0x1a3978 + 4 * i, 4, 0x199d78 + 0x27 * r.randrange(nl)))
+        w += [(0x1a3a80, 1, r.choice([0, 1])), (0x1a3a81, 1, r.choice([0xff, 0xfe]))]
     w = [(a, s, v & ((1 << (8 * s)) - 1)) for a, s, v in w]
     for a, s, v in w:
         e.write(a, v.to_bytes(s, 'little'))
@@ -543,6 +581,8 @@ for n in range(count + AIMS):
     if PART == 'main':
         # what 50E3F (death or a load) answers: the restart's 3A3CE gets it
         q[0x50e3f] = [r.getrandbits(32) for _ in range(6)]
+    if links_aim:
+        q[0x99922] = [r.choice([0, 1]) for _ in range(8)]
     ans = ' '.join('%x=%s' % (a, ','.join('%x' % v for v in vs)) for a, vs in sorted(q.items()))
     for s in stales.values():
         s.clear()

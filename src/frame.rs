@@ -31,6 +31,7 @@ use crate::damage::{self, DamageHooks, HitHooks};
 use crate::enter::{self, EnterHooks};
 use crate::guards::{self, GuardHooks};
 use crate::itemgen::ItemHooks;
+use crate::linkframe::{self, LinkHooks};
 use crate::machine::Machine;
 use crate::map::RegionHooks;
 use crate::monster::MonsterHooks;
@@ -735,11 +736,21 @@ pub fn player_frame(m: &mut Machine, h: &mut impl FrameHooks) -> Option<()> {
     Some(())
 }
 
+/// The links' per-frame motion (src/linkframe.rs) calls its callees
+/// through the frame's hooks.
+struct Links<'a, H: FrameHooks>(&'a mut H);
+
+impl<H: FrameHooks> LinkHooks for Links<'_, H> {
+    fn call(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32 {
+        self.0.call(m, addr, args)
+    }
+}
+
 /// 1025B: one frame of the game. The sound and input first (6A54B(62h),
 /// 77B9E, every 16th frame 698EC, 7E097, C9C70, 50C23, 77A23); the player
 /// object takes the camera's place and the camera moves under its vehicle
 /// (8DD46) when riding one that is on a surface ([196277]) and it is not
-/// already there. Then 64708, 3478D, the view (10B11), the light and the
+/// already there. Then the moving links (64708 for real, src/linkframe.rs), 3478D, the view (10B11), the light and the
 /// people (the sweep 7DC28 for real, src/sweep.rs; 3FC4B) while the creatures move, the interface
 /// (12DB50(4); the hand cursors [195B20]/[195B34] reset to 1960D9 unless a
 /// mode is up - 4, or 8 over the map [19626F] 4), the systems in order
@@ -770,7 +781,7 @@ pub fn frame(m: &mut Machine, h: &mut impl FrameHooks) -> Option<()> {
         crate::object::move_to(m, v, m.r32(CAMERA));
     }
     m.w32(STAGE, 0x65);
-    h.call(m, 0x6_4708, &[]);
+    linkframe::frame(m, &mut Links(h))?;
     m.w32(STAGE, 0x66);
     h.call(m, 0x3_478D, &[]);
     m.w32(STAGE, 0x67);
