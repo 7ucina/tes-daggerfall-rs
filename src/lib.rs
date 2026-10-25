@@ -38,6 +38,7 @@ pub mod guild;
 pub mod guildsvc;
 pub mod heap;
 pub mod hud;
+pub mod input;
 pub mod inventory;
 pub mod invuse;
 pub mod invwin;
