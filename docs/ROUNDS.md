@@ -3469,3 +3469,55 @@ booted session; (3) CustomHooks::frame returning Option, since 425F2 can
 fault: that runs through choose -> pick_skill -> the class screens and
 menu_choice -> pick and its callers. A round of its own; the input is
 verified on its own (tests/spellbook's input test, gen_mainloop).
+
+## 11. Audit 7 round 8 status: hang lines
+
+Every spent budget in the vectors was classified with HANGPROBE=1
+(harness/hangprobe.py; HARNESS.md "Hang lines") and by reading the loop.
+Classes: (a) an endless loop of the original's, a kept bug; (b) a finite
+run over the budget; (c) a harness artefact.
+
+| file | hangs | class | now |
+|---|---|---|---|
+| rest | 40 | (a) the pass-out recursion (7242F: STR+END not positive; message 42Fh, an hour, rested, out again). The probe saw 'budget' - the original 'returned' after 29,000 levels only because its stack ran down through the game's memory | 40 `bound` (depth 64 at 724DC) |
+| restloop | 28 | 25 (a) the same recursion; 3 (c) key waits at 71B62/71D59 | 25 `bound`, 3 compared (the interrupt's release) |
+| frame / frame2 / mainloop | 6 / 2 / 2 | (a) the same recursion (through 72360) | all `bound` |
+| tavern | 47 | (c) key waits at 1F107 ([142309]) and 1F1AA ([142324]) | all compared |
+| spellmaker | 1 | (c) key wait at 37740 | compared |
+| invwin | 5 | 4 (a) 92BF7's pile walk round a cycle; 1 (a) 96AB4's settling walks (items met again) | 4 `bound` (first pile met twice, 92D42); 1 `hang` (the port's 100000-visit bound runs on without acting: no single stop point) |
+| dungeonblock | 83 | (a) 36AA7's chain: a record of another type keeps the link, or links close a cycle | all `bound` (first link met twice at 36B43) |
+| textrsc | 21 | 18 (a) 3D412's FEh scan, 16-bit index wrapping; 3 (a?) the expander 4633F's own scans (4640C/463FD), not looked into | 18 `bound` (index back at 0, 3D5F9); 3 `hang` |
+| keep | 2 | (a) 3D412's scan (through 287BD) | 2 `bound` |
+| qinit | 26 | (a) a place fitting no location: the picker 87E68 draws for ever (stubbed answers in the cycle) | `hang` - bounding it needs the picker's draw count matched |
+| story | 26 | open: A1088 is memchr's `repne scasb` (A1079) with a huge count - one long scan; whether finite was not settled | `hang` |
+| world | 17 | (a) a faction made its own enemy: the tree's walks recurse until the stack overruns (deep or canary) - the end is the emulator's layout | `hang` (could be bounded like the pass-out recursion) |
+| death | 6 | open: 2E2CF's loop at 2E30F/2E550 (a counter to 10 at [EBP-14h] that something resets; some cycles pass 5AAE4) | `hang` |
+| talk | 7 | not touched (outside this round) | `hang` |
+
+Before: 319 hang lines. After: 233 compare state and calls - 51
+outright (the key waits: tavern 47, restloop 3, spellmaker 1) and 182 as
+`bound` (rest 40, restloop 25, frame 6, frame2 2, mainloop 2, invwin 4,
+dungeonblock 83, textrsc 18, keep 2) - and 86 are still `hang` (qinit
+26, story 26, world 17, talk 7, death 6, textrsc 3, invwin 1).
+
+Port changes: Machine::bound_stop / bounded / nest_enter / nest_exit;
+rest.rs's pass-out depth counts nesting across chains (a pass-out inside
+the hour's time passing, through 72360, nests in the outer one - the
+restloop test's 72360 adapter swallowed the inner chain's None and the
+port went 128 deep where the original stopped at 64); dungeonblock's
+chain goes round once more on another-type record instead of returning
+at once (as the original), its WALK bound kept for long acyclic chains;
+tavern/rest/spellmaker key waits call a hook; invwin's and text.rs's
+bounds call bound_stop. Harness: bound.py, hangprobe.py, emu.Bound,
+Emu.begin_bound/flush_logs. gen_rest's budget 300k -> 20M (depth 64
+needs a few million instructions).
+
+Mutants (tools/mutate.py): rest's bound 5/5; rest's key waits 4/4;
+tavern's key waits 4/5 (miss: 'still down after the hook' can't occur -
+the harness's interrupt always clears); spellmaker 1/1; invwin 2/2;
+dungeonblock 3/3; text.rs's scan bound 1/2 (miss: stopping one step later
+is equivalent - the scan writes nothing).
+
+Left: qinit's picker, world's self-enemy recursion and textrsc's expander
+scans can take the same `bound` design; story's memchr and death's loop
+need their cause established first.
