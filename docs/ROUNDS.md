@@ -2516,3 +2516,49 @@ Speed ideas:
   not done).
 - **enter (50)**: fastobj is allowed (enter doesn't test the object
   system); it would also make room for queue item 5's real builders.
+
+## 9. Audit 6 round 2 status: the damage callers (partial)
+
+Now for real:
+- **40AFD guards_near, 40FC1 surrender, 2F3FA hurt flash (with the shake
+  10F9A):** `DamageHooks::guards_near`, `surrender` (now `Option<()>`) and
+  `player_hurt` default to the ported routines; surrender's death is the
+  real 2ECBE, its court a new `open_case` hook (20C87), the flash's
+  XnGine call a new `screen` hook (CD53C). RealBreak no longer forwards
+  the three, so they run with the real item breaking. gen_death and
+  harness/dmgstubs.py (blow, attack, enchant, effect, diseaseday) stub
+  20C87 and CD53C (logged with the row [14294C]) instead of the three;
+  frame.rs keeps its by-address routing, click's and rest's adapters
+  never reach them.
+- **342E3 building keeper:** enter.rs's 86F50 calls it, and the TextHooks
+  adapters of time, rumour, invwin and building default to it.
+  entercase.ANSWERED and gen_building drop the stub.
+
+Cases: gen_death plants the people list 40AFD reads ([195B14], 190504;
+picture words at C780h/C7FFh, awake bytes) and the flash's view record,
+and compares 18DC00.. and [14294C]; aim block 1 (300, surrender: the
+player near death with guards about, reputations at -21/-20/-1/0/1, the
+yes/no box answered yes, a guard just past the counted list). gen_enter
+aim block 4 (200, after a 'synthetic' line): quests whose people or
+places keep the broken-into building.
+
+Mutations: damage.rs 44 of 47 (40AFD's `return 2` - both callers test
+!= 0; the `?` after surrender twice - its death is the player's, whose
+2ECBE branch returns Some, and every open_case returns Some). 86F50's
+342E3 site 5 of 5.
+
+Left:
+- the four text adapters' 342E3: unreached (a passive hook counts 0
+  entries in time, rumour, invwin, qcom, qmisc, guildsvc, click, tavern,
+  textrsc, story) - mutants missed, not equivalent; talk (1811 entries)
+  and crime (88) still stub it in their own way (time.rs's adapter is
+  not on their path: their tests pass with it real).
+- 2F369 black_out from monster_hit (HitHooks): two weeks of time passing
+  per black-out, and monhit/blow/attack have no time-passing session;
+  tested directly by gen_crime's 'black' op.
+- 5A9F8 strike_cast from strike_effects: needs EffectHooks (spells,
+  missiles, items) that the damage generators don't host; gen_effect
+  runs it from its own strike ops.
+- 20057 in save, qcom, travel: their generators patch 20057 with a
+  terrain formula; the real 2010F needs CLIMATE (a RegionWorld session
+  with tables) in each.
