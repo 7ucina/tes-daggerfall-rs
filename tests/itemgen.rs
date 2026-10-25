@@ -31,7 +31,7 @@ fn put(m: &mut Machine, a: u32, b: &[u8]) {
 #[test]
 fn matches_original() {
     let Some(mut m) = common::machine() else { return };
-    let (mut cases, mut nones) = (0, 0);
+    let (mut cases, mut nones, mut hangs) = (0, 0, 0);
     for line in common::vectors("itemgen.txt").lines() {
         let p: Vec<&str> = line.split(" | ").collect();
         let i: Vec<&str> = p[0].split(' ').collect();
@@ -64,6 +64,13 @@ fn matches_original() {
         };
         // the original's error report (a template past the table) or a
         // fault: the port stops there
+        // a walk that never ends in the original (result only; the
+        // line shares its case number with the next case)
+        if p[2] == "hang" {
+            assert_eq!(got, None, "{line}");
+            hangs += 1;
+            continue;
+        }
         if p[2] == "fault" || p[2] == "exit" {
             assert_eq!(got, None, "{line}");
             if p[2] == "exit" {
@@ -85,4 +92,7 @@ fn matches_original() {
     }
     assert_eq!(cases, 6000);
     assert!(nones > 0);
+    // none at seed 1: the material walk always ends (218 of the 256
+    // bytes from 186591h are nonzero and r is at most 256)
+    let _ = hangs;
 }

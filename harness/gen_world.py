@@ -34,6 +34,8 @@ PLAYER = 0x3A0000
 LOW = 0x400
 OVERLORDS = [0x24, 0x52, 0x54, 0x58, 0x5C, 0x5E, 0x62, 0x6A, 0x8]
 SPECIAL = [0x2A, 0x6C, 0x1FE]
+AIM_SELF = 300
+CANARY, CANARY_FILL = emu.STACK_TOP - 0x10000 - 0x40, b'\xa5' * 0x40
 PARTS = ['drift'] + ['pacts'] * 3 + ['war'] * 4 + ['battle'] * 2 + ['ruler'] * 2 + ['region'] * 4 + ['world'] * 2
 
 e = emu.Emu(sys.argv[1])
@@ -153,16 +155,17 @@ def build_player(members):
         prev = o
 
 
-for n in range(int(sys.argv[3]) if len(sys.argv) > 3 else 2500):
+def case(n, part=None, aim=None):
+    global hung
     e.write(0x170000, image)
     e.write(0, bytes(LOW))
     log.clear()
-    part = r.choice(PARTS)
+    part = part or r.choice(PARTS)
     kind = r.choice([0, 1, 3, 0x102]) if part == 'drift' else r.choice([2] * 12 + [1])
-    count, spec = spec_for(part)
+    count, spec = aim() if aim else spec_for(part)
     factree.build(e, spec)
     ids = [int(nd.split('.')[6], 16) for nd in spec.split(';')]
-    extras = extras_for(part, count)
+    extras = aim_extras if aim else extras_for(part, count)
     for i, x in enumerate(extras):
         a = factree.BASE + factree.SIZE * i
         for s in range(6):
@@ -184,24 +187,77 @@ for n in range(int(sys.argv[3]) if len(sys.argv) > 3 else 2500):
     e.w32(0x195AA0, glob[3])
     seed = r.getrandbits(32)
     e.w32(emu.RAND_SEED, seed)
+    # A faction made its own enemy writes itself into the first zero link
+    # past its slots (next, child or parent): the tree's walks then loop
+    # forever or recurse until the stack overruns. Here the tree and the
+    # player lie just below the emulated stack, so an overrun can smash
+    # their links and even unwind 'normally' - an artefact of this layout,
+    # not of the game. Any run that loops (budget), faults with the stack
+    # 64 KB deep, or touches the canary band there is a result-only 'hang'
+    # line (the port must give None).
+    e.write(CANARY, CANARY_FILL)
+    deep = False
     try:
         e.call(0x19676, eax=kind)
         res = '%x %08x' % (len(log), fnv('\n'.join(log).encode()))
     except (emu.Fault, emu.Hang) as x:
-        # A faction made its own enemy writes itself into the first zero
-        # link past its slots (often +58, its parent): the tree's walks
-        # then loop forever or recurse until the stack has overwritten
-        # everything below it. Such cases are left out, the memory put back.
         deep = isinstance(x, emu.Hang) or e.reg('esp') < emu.STACK_TOP - 0x10000
-        e.write(0, pristine)
-        if deep:
-            hung += 1
-            continue
         res = 'fault'
+        e.write(0, pristine)
+    if deep or e.read(CANARY, len(CANARY_FILL)) != CANARY_FILL:
+        e.write(0, pristine)
+        # the overrun may reach the game's code: drop the translations
+        # unicorn made of it, or the next cases run the smashed code
+        e.uc.ctl_flush_tb()
+        hung += 1
+        res = 'hang'
+    e.write(CANARY, pristine[CANARY:CANARY + len(CANARY_FILL)])
     print('%s %d %x %x | %s | %s | %s | %s | %s | %s %08x %08x %08x %08x %x' % (
         part, n, seed, kind, spec, ' '.join('.'.join('%x' % v for v in x) for x in extras),
         ' '.join('%x.%x' % ev for ev in events) or '-', ' '.join('%x.%x' % mb for mb in members) or '-',
         ' '.join('%x' % g for g in glob), res,
         fnv(e.read(0x170000, 0x46000)), fnv(e.read(factree.BASE, factree.SIZE * factree.MAX)),
         fnv(e.read(PLAYER, 0x80 * 12)), fnv(e.read(0, LOW)), e.u32(emu.RAND_SEED)))
-print('%d cases hung or overflowed the stack (left out)' % hung, file=sys.stderr)
+
+
+count = int(sys.argv[3]) if len(sys.argv) > 3 else 2500
+for n in range(count):
+    case(n)
+# Aim block 1 (its own stream, after the random cases): a faction made
+# its own enemy. Three region factions in bordering regions, the first
+# with the other two as enemies and one slot free, all of low quality and
+# power: bordering enemies are never dropped, so the free slot is the only
+# one, 'pick' draws the faction itself a third of the time, and a low
+# standing lets the pact through. The pact then writes the faction into
+# its first zero link past the slots (next, child or parent), closing a
+# cycle the original loops in or recurses down until its stack overruns
+# (hang lines; the others are ordinary cases).
+aim_extras = []
+
+
+def self_enemy():
+    homes = [x for x in range(62) if len(neighbours(x)) >= 2]
+    home = r.choice(homes)
+    regions = [home] + r.sample(neighbours(home), 2)
+    nodes, extras = [], []
+    for i in range(3):
+        parent = 0xFFFF if i == 0 or r.random() < 0.6 else r.randrange(i)
+        nodes.append((7, regions[i], r.randrange(10), parent, r.randrange(-100, 101) & 0xFFFF,
+                      r.choice([0, 1, 5, 10, r.randrange(0, 30)]), r.randrange(1, 0x400), r.getrandbits(16)))
+        if i == 0:
+            enemies = [2, 3, 0]
+            r.shuffle(enemies)
+        else:
+            # not listing the first back: fit() refuses an enemy that is
+            # already an enemy of one of its enemies
+            enemies = [0, 0, 0]
+        quality = r.choice([0, 0, 0, 5, r.randrange(0, 20)])
+        extras.append([0, 0, 0] + enemies + [quality, r.choice([0x10, 0x10, 0]), r.getrandbits(32)])
+    aim_extras[:] = extras
+    return 3, ';'.join('.'.join('%x' % v for v in nd) for nd in nodes)
+
+
+r = random.Random((int(sys.argv[2]) if len(sys.argv) > 2 else 1) * 1000 + 1)
+for k in range(AIM_SELF):
+    case(count + k, 'war', self_enemy)
+print('%d cases hung or overflowed the stack' % hung, file=sys.stderr)

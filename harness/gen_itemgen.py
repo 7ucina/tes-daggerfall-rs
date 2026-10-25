@@ -74,7 +74,12 @@ while n < count:
     except emu.GameExit:
         result = 'exit'  # the fatal error box 50069 ended the game
     except emu.Hang:
-        continue  # a material walk that never ends: left out
+        # a material walk that never ends: compared as a hang line (the
+        # port gives None). It takes the case number of the next case,
+        # as before, so every other line keeps its fill and its text.
+        print(n, op, ' '.join('%x' % a for a in args), '%x %x %x' % (seed, loc, forced),
+              '|', ' '.join('%x=%x' % kv for kv in over.items()), '| hang')
+        continue
     print(n, op, ' '.join('%x' % a for a in args), '%x %x %x' % (seed, loc, forced),
           '|', ' '.join('%x=%x' % kv for kv in over.items()),
           '|', result, '|', ' ; '.join(calls),

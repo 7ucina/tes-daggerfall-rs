@@ -136,6 +136,10 @@ pub fn player_ties(m: &mut Machine, f: u32) -> u32 {
 fn pick(m: &mut Machine) -> Option<u32> {
     loop {
         let p = random_faction(m)?;
+        // a runaway walk (a cycle in the tree) gives no faction: stop
+        if m.faulted() {
+            return None;
+        }
         if matches!(m.r8(p), 2 | 3 | 7) {
             return Some(p);
         }
@@ -152,8 +156,14 @@ fn region_rumour(m: &mut Machine, h: &mut impl WorldHooks, f: u32, other: u32, k
 }
 
 /// 19676: the world's update; `kind` 1 does nothing, 2 is the full one,
-/// anything else only moves powers. None where the original faults.
+/// anything else only moves powers. None where the original faults, and
+/// where a faction made its own enemy has closed a cycle in the tree that
+/// the original's walks never get out of (faction::WALK_DEPTH).
 pub fn update(m: &mut Machine, h: &mut impl WorldHooks, kind: u32) -> Option<()> {
+    m.guard(|m| update_body(m, h, kind)).flatten()
+}
+
+fn update_body(m: &mut Machine, h: &mut impl WorldHooks, kind: u32) -> Option<()> {
     if kind == 1 {
         return Some(());
     }
