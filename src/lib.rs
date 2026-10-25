@@ -89,4 +89,5 @@ pub mod trade;
 pub mod travel;
 pub mod world;
 pub mod render;
+pub mod spans;
 mod boot_table;
