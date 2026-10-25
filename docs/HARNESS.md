@@ -273,7 +273,8 @@ How a routine gets ported and checked. Read this before starting a round.
   `common::leak_case(&mut m)` first thing in each case's loop body: the
   same LEAKCHECK=1 full restore, keyed by call site and emulator/machine
   (a fresh session per case starts a new picture; code pages below
-  170000h are left alone). `LEAKCHECK_LOG` works on the harness side too.
+  170000h are left alone, low memory 0..10000h is put back - it is
+  data, and null-pointer writes land there)). `LEAKCHECK_LOG` works on the harness side too.
   Pairs that had no complete per-case reset use `leakcheck.fresh(e[, d])`
   / `common::fresh_case(&mut m)` instead: they put back low memory, the
   image, the case buffers 300000h..3E0000h, the stack page and (with the
@@ -288,9 +289,13 @@ How a routine gets ported and checked. Read this before starting a round.
   on - a whole range first, then 4 KB pages only where it differs) and
   rewrite only differing pages; copying each range out through
   uc_mem_read every case was most of gen_progress's time (143 s alone,
-  39 s now). Open: gen_diseaseday's curse
-  loops (restored to the first case, the next case's free faults in the
-  pool: state the restore doesn't reach - unfound), and XnGine's data
+  39 s now). gen_diseaseday's curse loops
+  use `fresh(e, d)` too, through one call site for all three blocks
+  (`fresh` keys its picture by caller), and tests/diseaseday's curse lines
+  `fresh_case` their session: they had run each case on the pool the
+  previous case's tree was built and deleted in (970 lines depended on
+  case order), and LEAKCHECK, skipping low memory then, left a page-0
+  record for a later 8DA91 to read back. Open: XnGine's data
   interleaved with its code below 170000h, which the full restore skips.
   Deliberate sequences are left out: gen_maps and
   gen_area (a region case loads what later cases use), gen_names (the
