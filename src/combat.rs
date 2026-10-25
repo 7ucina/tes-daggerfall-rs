@@ -193,8 +193,11 @@ pub const MATERIAL_TEXT: u32 = 0x17_0968;
 /// Calls a blow makes into other systems (with the monster specials of
 /// damage.c, which run ported).
 pub trait BlowHooks: crate::damage::HitHooks + DamageHooks {
-    /// 2F72F: blood splash and knock-back on the target.
-    fn splash(&mut self, m: &mut Machine, target: u32, force: i32, angle: u32, size: i32);
+    /// 2F72F: knock-back on the target (`knock_back`, run for real unless
+    /// an implementer answers it).
+    fn splash(&mut self, m: &mut Machine, target: u32, force: i32, angle: u32, size: i32) {
+        crate::damage::knock_back(m, target, force, angle, size);
+    }
     /// 601ED (equip.c): an item wears by the damage.
     fn wear(&mut self, m: &mut Machine, item: u32, dealt: i32);
 }

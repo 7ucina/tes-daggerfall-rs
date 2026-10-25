@@ -59,7 +59,7 @@ def popper(key):
 
 answers = {'guards': 0, 'infected': 0}
 dmgstubs.install(e, calls, answers)
-e.record(0x2f72f, 'K', calls, regs=('eax', 'edx', 'ebx', 'ecx'))
+# (2F72F, knock-back, runs for real)
 e.record(0x601ed, 'W', calls, regs=('eax', 'edx'))
 e.record(0x65937, 'Z', calls, regs=('eax', 'edx'))
 e.record(0x5b772, 'H', calls, regs=('eax', 'edx'), ret=popper('has'))
@@ -80,7 +80,9 @@ for a, regs in ((0x7cb4f, ('eax',)), (0x3ec2a, ('eax', 'edx')), (0x64589, ('eax'
                 (0xc2043, ('eax', 'edx', 'ebx')), (0xcb473, ('eax', 'edx')), (0xcb39a, ('eax', 'edx', 'ebx', 'ecx')),
                 (0x7242f, ('eax',))):
     e.record(a, '%x' % a, calls, regs=regs)
-e.record(0x41347, '41347', calls, regs=(), ret=popper('seen'))
+# 41347 (who sees the player) runs for real, its line of sight 23C72
+# answered below; the 'seen' answers are still drawn (unused) so the
+# random stream stays as it was
 e.record(0x42f0f, '42f0f', calls, regs=('eax',), ret=popper('key'))
 e.record(0xcb381, 'cb381', calls, regs=('eax', 'edx', 'ebx'), ret=popper('at'))
 e.record(0x23c72, '23c72', calls, regs=('eax', 'edx'), ret=popper('sight'))

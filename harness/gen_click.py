@@ -59,9 +59,10 @@ for addr, tag, regs, ret in [
         (0x8b48b, 'P', ('eax',), ans('name')),
         (0x5abe6, 'K', ('eax', 'edx', 'ebx'), None),
         # stealing 1374D and the door or switch 7425E run for real (attack.rs);
-        # what they reach beyond the stubs here: seen by the guards, a
-        # creature hears, a person steps aside
-        (0x41347, 'G', (), ans('seen')), (0x6328f, 'h', ('eax', 'edx', 'ebx', 'ecx'), ans('hears')),
+        # what they reach beyond the stubs here: a person's line of sight
+        # (23C72, for 41347, which runs for real), a creature hears, a
+        # person steps aside
+        (0x23c72, 'G', ('eax', 'edx'), ans('seen')), (0x6328f, 'h', ('eax', 'edx', 'ebx', 'ecx'), ans('hears')),
         (0x401f1, 'a', ('eax',), None),
         (0x1490d, 'Q', ('eax',), ans('quest')),
         (0x40c87, 'U', ('eax',), None), (0x7653c, 'Y', ('eax', 'edx'), None)]:
@@ -146,6 +147,8 @@ def case(n, r, aim=None):
         op = ('door', 'door', 'door', 'chest', 'chest', 'chest')[n % 6]
     elif aim == 4:
         op = ('door', 'door', 'door', 'door', 'chest')[n % 5]
+    elif aim == 5:
+        op = ('person', 'switch', 'switch', 'person')[n % 4]
     # the player: record, object, memberships
     o.w(0x195be0, 4, PL)
     o.w(0x195aa0, 4, PO)
@@ -261,6 +264,22 @@ def case(n, r, aim=None):
     ansline = '%x %x %x %x %x %x %x %x %x' % (answers['npc'], answers['name'], answers['building'],
                                               answers['quest'], answers['closed'], answers['yes'], stale,
                                               answers['seen'], answers['hears'])
+    if aim == 5:
+        # the area's people (41347 runs for real): the clicked object and
+        # the held one, either a guard (picture 399) or not, in the open
+        # (a dungeon, area 3, has nobody)
+        o.w(0x199670, 4, OBJ)
+        o.w(0x199674, 4, r.choice([held, 0]))
+        o.w(0x1996f4, 4, r.choice([1, 2, 2]))
+        o.w(held + 0x1b, 2, r.choice([399 << 7, (399 << 7) | 5, 398 << 7]))
+        o.w(0x1789fa, 1, r.choice([0, 1, 1, 3]))
+        if op == 'switch':
+            # stealing at a locked door with no key, not the player's and
+            # not an open shop (area isn't 2): 7425E picks the lock and
+            # asks 41347 who saw
+            o.w(0x196276, 1, 2)
+            o.w(OBJ + 0x15, 2, 0)
+            o.w(OBJ + 0x17, 2, r.choice([1, 5, 20]))
     if aim is True:
         # aimed cases, by the case number (no draw for the choice):
         # 0 pick-up of a childless object with byte [0] = 2 (75839's child
@@ -611,3 +630,9 @@ for n in range(count + 520, count + 520 + 180):
 rd = random.Random((int(sys.argv[3]) if len(sys.argv) > 3 else 1) * 1000 + 4)
 for n in range(count + 700, count + 700 + 120):
     case(n, rd, aim=4)
+
+# aim block 5 (its own stream, after block 4): the area's people for
+# 41347 - see case()
+re5 = random.Random((int(sys.argv[3]) if len(sys.argv) > 3 else 1) * 1000 + 5)
+for n in range(count + 820, count + 820 + 160):
+    case(n, re5, aim=5)

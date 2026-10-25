@@ -73,7 +73,7 @@ def main():
     # damage's callees (69938 sound, 7CBA1 message and 5AAE4, which 2F02C
     # calls too, among them)
     dmgstubs.install(e, calls, answers)
-    e.record(0x2f72f, 'K', calls, regs=('eax', 'edx', 'ebx', 'ecx'))
+    # (2F72F, knock-back, runs for real)
     e.record(0x601ed, 'W', calls, regs=('eax', 'edx'))
     # 2F02C's callees
     e.record(0x65937, 'Z', calls, regs=('eax', 'edx'))

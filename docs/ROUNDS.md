@@ -2864,3 +2864,50 @@ through common::PoolWorld, so LEAKCHECK covers them as it stands:
 `LEAKCHECK=1` regenerates all four vector files byte-identical, and
 `LEAKCHECK=1` tests/frame.rs (frame, frame2, main_loop) and
 tests/sweep.rs pass - no case depends on an earlier one; nothing to fix.
+
+## 15. Audit 6 round 9 status: who sees, what is picked, knock-back
+
+Ported: guards::seen (41347: each of the area's people's line of sight,
+23C72 a hook, or-ed in, doubled for a guard 40B83; [19627F] keeps the low
+byte; a dungeon has nobody); src/pick.rs (engsupp.c 13F4B: XnGine's pick
+12A608 is the hook; the walk 1497D - the cells by the 8E55F search, then
+the world's top-level objects - the flat match 14334, the model match
+1410F for 6/20h objects, 2Bh list entries and 38h inline entries, the
+face index 14438/14096); damage::knock_back (2F72F with 4A3EC's weight
+and the monsters' weight words at 1842D9, which it only tests for zero).
+sweep.rs's cell walks take a per-cell closure (town_cells_by,
+dungeon_cells_by) for the pick. State/3D line: everything but XnGine's
+pick and the line of sight is game state. Coverage 1474 of 3056;
+tools/coverage.py now prints ported XnGine routines on their own line
+(15) - main.rs's 10010 is ported only from 10178 on (its boot not), so it
+is cited inside its body and rightly not counted.
+
+Wired: BlowHooks::splash defaults to knock_back (gen_blow, gen_attack
+drop their stubs); the attack's door 7425E and a person struck 41409 run
+seen with the attack's 23C72 hook (gen_click answers 23C72 instead of
+41347; aim block 5 plants people). gen_seen (1500 + 400 aimed) tests the
+three directly.
+
+Mutations: pick.rs 66/70 (misses unobservable: 14096's `<=` (14438 only
+asks below the count); the flat/model "found" tests on bit 1 or 2 (always
+set with bit 0); the walker word written meanwhile (overwritten at the
+end, and the port's cell walks don't read it)); knock_back 15/20 (the
+weight table's `< 2Ah`, `<= 2Bh` and byte read: entries 2Ah/2Bh are
+nonzero and no entry has a zero low byte; `p <= 0` (same at 0); `<= 0Fh`
+(stores 0Fh either way)); seen 10/11 (the fault check before a line of
+sight: fault lines compare the result only); wiring 7/9 (two fault-path
+unwrap_or forms, inside a guard: None either way). The rounding of a
+negative speed only shows when the speed wraps past 16 bits (a large
+negative size) - the aim block makes it.
+
+Left: 13F4B's callers (attack's AttackHooks::pick, the frame's three, the
+automap's 274B7) still answer it as a hook - wiring needs XnGine's record
+and the objects it matches planted in their worlds; 41347 in enter
+(876AD's door, gen_enter at ~57 s), converse (14AE8) and talk's
+crime_seen; 2F72F in missile.rs (missilestubs) and frame.rs (by address).
+
+Leak check: gen_seen and tests/seen first left the scratch (3A0000h, outside
+the pool restore) as earlier cases wrote it, which LEAKCHECK=1 caught;
+both now put back the session's scratch before each case (1893 digest
+fields changed, no result or call), and the vectors equal their
+LEAKCHECK=1 run byte for byte.

@@ -386,7 +386,7 @@ fn use_door_(m: &mut Machine, h: &mut impl AttackHooks, d: u32, stealing: u32) -
     if crate::click::pick_lock(m, &mut Lock(h), d) != 0 && set_moving(m, h, d, 0) != 0 {
         m.w16(d + 0x15, m.r16(d + 0x15) | 0x140);
     }
-    let seen = h.call(m, 0x4_1347, &[]) != 0;
+    let seen = crate::guards::seen(m, &mut |m, a, b| h.call(m, 0x2_3C72, &[a, b]))? != 0;
     if seen || {
         let streetwise = m.r16(m.r32(PLAYER) + 0xFD) as i16 as i32;
         range(m, 1, 300)? < 100 - streetwise
@@ -506,7 +506,11 @@ pub fn creatures_about(m: &Machine) -> u32 {
 /// crime 5; the person steps aside (401F1), and it counts towards the
 /// Dark Brotherhood's invitation (70370(6, 5)).
 fn strike_person(m: &mut Machine, h: &mut impl AttackHooks, p: u32) {
-    if h.call(m, 0x4_1347, &[]) != 0 {
+    // a fault in 41347 ends the original here (the latch stays set)
+    let Some(seen) = crate::guards::seen(m, &mut |m, a, b| h.call(m, 0x2_3C72, &[a, b])) else {
+        return;
+    };
+    if seen != 0 {
         m.w8(CRIME, 5);
         h.call(m, 0x4_0C87, &[1]);
     }
