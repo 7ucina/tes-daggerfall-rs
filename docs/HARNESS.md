@@ -81,8 +81,14 @@ How a routine gets ported and checked. Read this before starting a round.
 - The DOS model's clock (int 21h 2Ah/2Ch) stands still at Sunday
   1 September 1996, noon, unless a case sets it: `Dos.clock` in the port,
   `d.clock` in harness/dos.py (same layout, src/dos.rs CLOCK).
-- Run `tools/regen_check.sh DIR` and the full `cargo test --release`
-  after any merge.
+- Run `tools/regen_check.sh DIR` and the full suite after any merge.
+  The full suite is `tools/test_all.sh`: it runs the test binaries in
+  parallel (JOBS, default 4) - plain `cargo test` runs them one after
+  another, 494 s against 118 s. regen_check skips a generator whose
+  inputs (tools/regen_key.py: the generator, every harness module it
+  imports, FALL.EXE, functions.tsv) and vector file both match a run that
+  reproduced it; the cache is shared by all worktrees (git's common
+  dir). FULL=1 runs every generator.
 - Memory caps: every test binary runs under tools/capped.sh (cargo
   runner, 4 GB resident) and regen_check runs each generator under it
   (3 GB). Run any generator or heavy command by hand the same way:
@@ -168,6 +174,7 @@ How a routine gets ported and checked. Read this before starting a round.
 - `.venv/bin/python -I harness/gen_x.py re/game/FALL.EXE ...` (unicorn and
   capstone live in the project venv; `-I` keeps the cwd off sys.path, so
   generators add their own directory).
-- `cargo test --release`; tests fail without FALL.EXE (set DAGGER_EXE in
+- `tools/test_all.sh` (or one test: `cargo test --release --test X`);
+  tests fail without FALL.EXE (set DAGGER_EXE in
   worktrees) unless DAGGER_SKIP is set.
 - In a worktree: `ln -s <main checkout>/re re`.

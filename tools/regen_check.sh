@@ -14,17 +14,28 @@ run_one() {
     spec=$1
     name=${spec%%:*}
     args=$(printf '%s' "$spec" | cut -s -d: -f2- | tr ':' ' ')
+    # skip a generator whose inputs (tools/regen_key.py) and vector file
+    # both match a run that reproduced it; FULL=1 runs everything
+    key=$($P -I tools/regen_key.py "$spec" $X)-$(sha256sum "tests/vectors/$name.txt" | cut -c1-24)
+    if [ -z "${FULL:-}" ] && [ -e "$CACHE/$name-$key" ]; then
+        echo "cached $name"
+        return
+    fi
     start=$(date +%s)
     # shellcheck disable=SC2086
     MEMCAP=3G timeout 3600 tools/capped.sh $P -I harness/gen_$name.py $X $args > "$OUT/$name.txt"
     took=$(( $(date +%s) - start ))
     if cmp -s "$OUT/$name.txt" "tests/vectors/$name.txt"; then
         echo "same $name (${took}s)"
+        touch "$CACHE/$name-$key"
     else
         echo "DIFF $name (${took}s): $OUT/$name.txt"
     fi
 }
+# shared by every worktree (git's common dir), never committed
+CACHE="$(git rev-parse --path-format=absolute --git-common-dir)/regen-cache"
+mkdir -p "$CACHE"
 export -f run_one
-export OUT P X
+export OUT P X CACHE
 printf '%s\n' $GENS | xargs -P "$JOBS" -I{} bash -c 'run_one "$@"' _ {} | tee "$OUT/summary"
 ! grep -q '^DIFF' "$OUT/summary"

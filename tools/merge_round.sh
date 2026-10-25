@@ -41,9 +41,8 @@ fi
 if [ "$fresh" = 1 ]; then
     echo "merged tree = $branch's tested tree (outside docs/); tests not re-run"
 else
-failed=$(timeout 900 cargo test --release 2>&1 | grep -E "test result" | grep -vc " ok\. " || true)
-if [ "$failed" != "0" ]; then
-    echo "tests failed after the merge: $failed binaries; worktree kept" >&2
+if ! timeout 1800 tools/test_all.sh; then
+    echo "tests failed after the merge; worktree kept" >&2
     exit 1
 fi
 warnings=$(timeout 600 cargo clippy --release --all-targets 2>&1 | grep -cE "^(warning|error)" || true)
