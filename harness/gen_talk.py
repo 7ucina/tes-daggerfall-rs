@@ -68,8 +68,8 @@ rec(0x7CBA1, 'N', ('eax',))
 rec(0x59973, 'P', ('eax',), 'person')
 rec(0x17DE3, 'K', ('eax',), 'known')
 rec(0x287BD, 'R', ('eax', 'edx'))
-# 1664A's quest message (4A748: the quest's QRC)
-rec(0x4A748, 'H', ('eax', 'edx'), unless=lambda ret: ret != 0x166A3)
+# 1664A's quest message 4A748 runs for real (the quest's QRC, read
+# through the data paths the cases set)
 rec(0xC7FD9, 'D', ('eax', 'edx', 'ebx', 'ecx'), 'dist')
 rec(0x41347, 'G', (), 'seen')
 rec(0x40C87, 'S', ('eax',))
@@ -333,6 +333,27 @@ def digests():
     return ' '.join('%08x' % x for x in out) + ' %x' % e.u32(emu.RAND_SEED)
 
 
+# A case that faulted or ended the game may have run wild through memory
+# the snapshot doesn't restore (fault lines compare the result only), and
+# the port's runaway differs from the original's: before the next case
+# both sides wipe what the restore leaves (tests/talk.rs mirrors it).
+wild = [False]
+
+
+def restore():
+    snap.restore()
+    if wild[0]:
+        e.write(0x1B6000, bytes(0x3E0000 - 0x1B6000))
+        e.write(0x400000, bytes(0x1000000 - 0x400000))
+        e.write(snap.top, bytes(0x2000000 - snap.top))
+        wild[0] = False
+
+
+def ran(res):
+    """Note whether the case's result was a fault or the game's end."""
+    wild[0] = 'fault' in res or 'exit' in res
+
+
 def run(addr, **regs):
     """Call addr: its result in hex, 'fault' or 'exit' (the game ended)."""
     try:
@@ -356,7 +377,7 @@ OPS = (['start'] * 4 + ['fee'] * 3 + ['garble', 'answer', 'answer', 'dist']
        + ['places'] * 2)
 
 for n in range(count):
-    snap.restore()
+    restore()
     session()
     hit[0] = 0
     tlog.clear()
@@ -541,6 +562,7 @@ for n in range(count):
             res = '%x' % e.call(0x166C5, eax=alt)
         else:
             res = '%x' % e.call(0x1811D, eax=TOPIC + 0x20)
+    ran(str(res))
     print('%s %d %x %s | %s | %s | %s | %s %s | %s | %s | %s' % (
         op, n, seed, 'U' if hit[0] else 'P', ','.join('%x:%x:%d' % f for f in fills),
         ','.join('%x:%s' % (a, b.hex()) for a, b in writes if b), args or '-',
@@ -601,13 +623,18 @@ def topics(writes):
             writes.append((RECS + 0x1A * i + 0x18, bytes([r.choice([0x29, 0xF, 0xA, 2])])))
 
 
-for n in range(count, count + EXTRA):
-    snap.restore()
+def case2(n, force=False):
+    """One block 2 case (force: block 5's aimed 'ask' with a running
+    quest named after a real QRC and answers flagged as its messages)."""
+    global r
+    restore()
     session()
     hit[0] = 0
     tlog.clear()
     rumours = None
     op = r.choice(OPS2)
+    if force:
+        op = 'ask'
     seed = r.getrandbits(32)
     fills = [(a, sz, n * 16 + k) for k, (a, sz) in enumerate(BUFS)]
     writes = [(emu.RAND_SEED, w32(seed))]
@@ -639,6 +666,8 @@ for n in range(count, count + EXTRA):
                    (0x12AC02, bytes([r.choice([0, 1])])), (0x1965B8, w32(5)), (0x1965F4, w32(0)),
                    (0x12AC06, w16(0x47 + 7 * r.randrange(5)))]
     aim = r.random() if op == 'ask' else 1
+    if force:
+        aim = 0.7
     if aim < 0.4:
         # any work: answered on the person's reaction once someone is about
         writes += [(0x1966B1, b'\3'), (0x1966B0, b'\0'), (0x1789FA, bytes([r.choice([1, 1, 3])])),
@@ -674,6 +703,27 @@ for n in range(count, count + EXTRA):
             writes += [(ANS + 6 * k, w16(r.choice([0, 0x1C52, 0x1C61, r.randrange(0x10000)]))),
                        (ANS + 6 * k + 2, w16(r.choice([0, 0x1C53, 0x4C62, r.randrange(0x10000)]))),
                        (ANS + 6 * k + 4, w16(r.choice([0, 1, 0x80, 0x80])))]
+        if force:
+            # one running quest named after a real QRC (4A748 takes its
+            # block, the object's +47h: +4 a number for "%08d", else the
+            # name at +6), every answer flagged as one of its messages
+            name = r.choice(QRCS)
+            ids_ = qrc_ids(name)
+            if r.random() < 0.3:
+                # a message whose expansion ends the game (a code with no
+                # text here: 4633F's fatal box) - 4A748's None reaches 1664A
+                name, m0 = r.choice(EXITS)
+                ids_ = [m0]
+            q = QUESTS + 0x100
+            num = r.choice([1, 0xFF80])
+            writes += [(q, b'\x0e'), (q + 0x37, w32(0)), (q + 0x47, w16(num)),
+                       (q + 0x47 + 4, w16(r.choice([0, 0, 0, 0x100]))), (q + 0x47 + 6, name),
+                       (0x195A00, w32(QUESTS)), (QUESTS + 0x3F, w32(q)),
+                       (0x1910EC, bytes([r.choice([0, 0, 0x41])]))]
+            for k in range(4):
+                writes += [(ANS + 6 * k, w16(0x8000 | r.choice(ids_ * 3 + [r.randrange(0x8000)]))),
+                           (ANS + 6 * k + 2, w16(0x8000 | r.choice(ids_))),
+                           (ANS + 6 * k + 4, w16(1 if num == 1 else 0x80))]
     answers.update(pressed=lambda: pressed.pop(0) if pressed else 0)
     if op in ('news', 'ask') and r.random() < 0.6:
         pid = struct.unpack('<I', [b for a, b in writes if a == OBJ + 0x1F][0])[0]
@@ -718,11 +768,16 @@ for n in range(count, count + EXTRA):
         res = run(0x1625D)
         if res not in ('fault', 'exit'):
             res = 'ok:%x' % e.u32(0x1965A8)
+    ran(str(res))
     print('%s %d %x %s | %s | %s | %s | %s %s | %s | %s | %s' % (
         op, n, seed, 'U' if hit[0] else 'P', ','.join('%x:%x:%d' % f for f in fills),
         ','.join('%x:%s' % (a, b.hex()) for a, b in writes if b), args,
         res, ' ; '.join(calls) or '-', digests(), '-' if rumours is None else rumours.hex() or 'e',
         timestubs.time_digest(tlog)))
+
+
+for n in range(count, count + EXTRA):
+    case2(n)
 
 # block 3 (its own stream, after block 2): the face picture 411BF and a
 # list line 17A61 (its drawing 7CA1F stubbed) called directly; the rest
@@ -760,7 +815,7 @@ def qrc_ids(name):
 
 BLOCK3 = int(sys.argv[6]) if len(sys.argv) > 6 else 300
 for n in range(count + EXTRA, count + EXTRA + BLOCK3):
-    snap.restore()
+    restore()
     session()
     hit[0] = 0
     tlog.clear()
@@ -809,7 +864,115 @@ for n in range(count + EXTRA, count + EXTRA + BLOCK3):
         res = run(0x17A61, eax=RUMS, edx=x, ebx=y, ecx=c, stack=[wd])
     if res not in ('fault', 'exit'):
         res = 'ok'  # (none of the three returns a value)
+    ran(str(res))
     print('%s %d %x %s | %s | %s | %s | %s %s | %s | %s | %s' % (
         op, n, seed, 'U' if hit[0] else 'P', ','.join('%x:%x:%d' % f for f in fills),
         ','.join('%x:%s' % (a, b.hex()) for a, b in writes if b), args,
         res, ' ; '.join(calls) or '-', digests(), '-', timestubs.time_digest(tlog)))
+
+# block 4 (its own stream, after block 3): a running quest's message
+# 4A748 (3E7D7 on its QRC, the expander 4633F on the record) called
+# directly; quest symbols answered by the 2CE9E stub as in block 1
+r = random.Random((int(sys.argv[3]) if len(sys.argv) > 3 else 1) * 1000 + 4)
+BLOCK4 = int(sys.argv[7]) if len(sys.argv) > 7 else 300
+FORCE = os.environ.get('QRC_FORCE')  # name:msg:width, for debugging only
+for n in range(count + EXTRA + BLOCK3, count + EXTRA + BLOCK3 + BLOCK4):
+    restore()
+    session()
+    hit[0] = 0
+    tlog.clear()
+    seed = r.getrandbits(32)
+    fills = [(a, sz, n * 16 + k) for k, (a, sz) in enumerate(BUFS)]
+    writes = [(emu.RAND_SEED, w32(seed))]
+    for a, sz, s in fills:
+        e.write(a, fill(s, sz))
+    world(n, writes)
+    answers.update(seen=lambda: r.choice([0, 0, 1, 2, 3]), image=lambda: images.pop(0) if images else 0,
+                   npc=lambda: r.choice([0, 0, 1]), symbol=lambda: QSTR + 0x20 * r.randrange(8))
+    name = r.choice(QRCS + [b'ZZZZZZZZ', b'00b00y00'])
+    # numbers with a zero low byte name their file by "%08d" all the same
+    num = r.choice([0, 0, 0, 0, 1, 0x80, 0xFFFB, 0x3039, 0x100, 0x3000])
+    ids_ = qrc_ids(name) if name in QRCS else []
+    msg = r.choice(ids_ * 3 + [r.randrange(0x10000), 0x3E8, 0x3EB]) if ids_ else r.randrange(0x10000)
+    width = r.choice([0, 0, 0, 0x40, 0x100])
+    quiet = r.choice([0, 0, 1])
+    # 3E7D7's copy of the name ends itself at 1910ECh (left 0 by any
+    # earlier call)
+    stale = r.choice([0, 0, 0x41, 0xFF])
+    if n - (count + EXTRA + BLOCK3) < 2:
+        # the message the backed-out port once failed on after a runaway
+        # case (ROUNDS.md): at width 0 (what 1664A and 1D766 pass) and 100h
+        name, num, msg, width, quiet = b'M0B00Y07', 0, 0x3EA, 0x100 * (n - (count + EXTRA + BLOCK3)), 0
+    if FORCE:
+        f = FORCE.split(':')
+        name, num, msg, width, quiet = f[0].encode(), 0, int(f[1], 16), int(f[2], 16), 0
+    writes += [(QSTR, bytes([0xE])), (QSTR + 4, w16(num)), (QSTR + 6, (name + b'\0' * 8)[:8]),
+               (QSTR + 0xE, bytes([r.choice([0, 0x41])])), (0x196295, bytes([quiet])),
+               (0x1910EC, bytes([stale]))]
+    args = '%x %x %x' % (QSTR, msg, width)
+    apply([], writes)
+    calls.clear()
+    res = run(0x4A748, eax=QSTR, edx=msg, ebx=0, ecx=width)
+    if res not in ('fault', 'exit'):
+        res = 'ok'
+    ran(str(res))
+    print('%s %d %x %s | %s | %s | %s | %s %s | %s | %s | %s' % (
+        'qrc', n, seed, 'U' if hit[0] else 'P', ','.join('%x:%x:%d' % f for f in fills),
+        ','.join('%x:%s' % (a, b.hex()) for a, b in writes if b), args,
+        res, ' ; '.join(calls) or '-', digests(), '-', timestubs.time_digest(tlog)))
+
+# messages the one-off sweep found ending the game at both widths
+EXITS = [(b'$CUREVAM', 0x3FC), (b'$CUREVAM', 0x3FE), (b'$CUREVAM', 0x401), (b'C0B00Y02', 0x3FC),
+         (b'P0A01L00', 0x3E8), (b'P0B00L01', 0x3F7), (b'P0B00L03', 0x3E9), (b'P0B00L04', 0x3EC),
+         (b'P0B01L02', 0x3F3), (b'P0B10L08', 0x3FA), (b'P0B20L09', 0x3FD)]
+
+# block 5 (its own stream, after block 4): block 2's 'ask' aimed at a
+# flagged answer, so 1664A reads a running quest's message from a real QRC
+# (4A748 for real)
+r = random.Random((int(sys.argv[3]) if len(sys.argv) > 3 else 1) * 1000 + 5)
+BLOCK5 = int(sys.argv[8]) if len(sys.argv) > 8 else 200
+for n in range(count + EXTRA + BLOCK3 + BLOCK4, count + EXTRA + BLOCK3 + BLOCK4 + BLOCK5):
+    case2(n, force=True)
+
+# a one-off sweep (QRC_SWEEP=1, not in the vectors): every message of every
+# QRC through 4A748 at widths 0 and 100h, and every TEXT.RSC record
+# through 4A6B5, each on a fresh session
+if os.environ.get('QRC_SWEEP'):
+    rsc = dos.host_bytes(os.path.join(sys.argv[2], 'ARENA2', 'TEXT.RSC'))
+    rsc_ids = [struct.unpack_from('<H', rsc, 2 + 6 * k)[0] for k in range(struct.unpack_from('<h', rsc, 0)[0] // 6)]
+    jobs = [('qrc', nm, i, w) for nm in QRCS for i in qrc_ids(nm) for w in (0, 0x100)]
+    jobs += [('rsc', None, i, 0) for i in rsc_ids]
+    r = random.Random(4242)
+    for n, (op, name, msg, width) in enumerate(jobs, 100000):
+        restore()
+        session()
+        hit[0] = 0
+        tlog.clear()
+        seed = r.getrandbits(32)
+        fills = [(a, sz, n * 16 + k) for k, (a, sz) in enumerate(BUFS)]
+        writes = [(emu.RAND_SEED, w32(seed))]
+        for a, sz, s in fills:
+            e.write(a, fill(s, sz))
+        world(n, writes)
+        answers.update(seen=lambda: 0, image=lambda: images.pop(0) if images else 0,
+                       npc=lambda: 0, symbol=lambda: QSTR + 0x20 * r.randrange(8))
+        if op == 'qrc':
+            writes += [(QSTR, bytes([0xE])), (QSTR + 4, w16(0)), (QSTR + 6, (name + b'\0' * 8)[:8]),
+                       (QSTR + 0xE, b'\0'), (0x196295, b'\0')]
+            args = '%x %x %x' % (QSTR, msg, width)
+            apply([], writes)
+            calls.clear()
+            res = run(0x4A748, eax=QSTR, edx=msg, ebx=0, ecx=width)
+        else:
+            writes += [(0x196295, b'\0')]
+            args = '%x' % msg
+            apply([], writes)
+            calls.clear()
+            res = run(0x4A6B5, eax=msg, edx=0, ebx=0)
+        if res not in ('fault', 'exit'):
+            res = 'ok'
+        ran(res)
+        print('%s %d %x %s | %s | %s | %s | %s %s | %s | %s | %s' % (
+            op, n, seed, 'U' if hit[0] else 'P', ','.join('%x:%x:%d' % f for f in fills),
+            ','.join('%x:%s' % (a, b.hex()) for a, b in writes if b), args,
+            res, ' ; '.join(calls) or '-', digests(), '-', timestubs.time_digest(tlog)))
