@@ -60,8 +60,8 @@ SPELL_TYPES = [t for t in range(0x33) if 1 <= e.u8(0x17b202 + t) <= 7]
 
 PLAIN_STUBS = {0x3ec2a: ('eax', 'edx'), 0x3c9c1: ('eax',), 0x756c6: ('eax',), 0x7567b: ('eax', 'edx'),
                0x61398: ('eax',), 0x5f401: ('eax',), 0x5f1bd: ('eax', 'edx', 'ebx', 'ecx'),
-               0x922f6: ('eax', 'edx', 'ebx'), 0x8f246: ('eax',), 0x36f69: ('eax',), 0x55e35: ('eax',),
-               0x6f59f: (), 0x9a993: ('eax',), 0x7cba1: ('eax',), 0x12b136: (), 0x51dcf: ('eax', 'ebx', 'ecx'),
+               0x92349: (), 0x8f246: ('eax',), 0x36f69: ('eax',), 0x55e35: ('eax',),
+               0x6f59f: (), 0x9a993: ('eax',), 0x7cba1: ('eax',), 0x51dcf: ('eax', 'ebx', 'ecx'),
                0x8ca9a: ('eax',), 0x8ccc8: ('eax', 'edx', 'ebx'), 0x58e15: ('eax', 'edx')}
 
 
@@ -82,6 +82,10 @@ def stub(addr, regs, ret=None, side=None, only=None):
 
 for a, regs in PLAIN_STUBS.items():
     stub(a, regs)
+# the item window 922F6 runs for real (invwin.rs): its drawing 92349 is
+# stubbed above, and taking an input event (12B136) lets the button go,
+# so its wait for the input to drain ends
+stub(0x12b136, (), side=lambda m: m.w8(0x12ac00, 0))
 
 
 def ask(m):
@@ -119,6 +123,8 @@ def setup(n, s):
         e.write(p + 0x20 + 2 * k, (v & 0xFFFF).to_bytes(2, 'little'))
     for k, v in enumerate(s['sk']):
         e.write(p + 0x9D + 6 * k, v.to_bytes(2, 'little'))
+    if 'b43' in s:
+        e.write(p + 0x43, bytes([s['b43']]))
     for off, size, key in [(0x81, 1, 'lvl'), (0x74, 4, 'k74'), (0x1F3, 4, 'cur'), (0x7C, 2, 'f7c'), (0x7E, 2, 'f7e'),
                            (0x8D, 2, 'v8d'), (0x8F, 2, 'v8f'), (0x85, 4, 'gold'), (0x21F, 1, 'i21f'),
                            (0x222, 1, 'i222'), (0x89, 4, 'v89')]:
@@ -512,9 +518,12 @@ def guild_byte(fid):
 BUDGET = 5_000_000
 OPS = 'ddddddgggggggsssoooommmmmmmmmmmmmmccbbhnnxxkpprr'
 SCRIPT = ('choice', 'img', 'ans', 'amt', 'cnt', 'cre')
-for n in range(count):
-    op = r.choice(OPS)
+def case(n, op, b43=None):
     s = make(n, op)
+    if b43 is not None:
+        # the item window 922F6 opens only for a player whose +43h is at
+        # most 8 (the fill makes it larger nearly always)
+        s['b43'] = b43
     for k in SCRIPT:
         script[k] = s[k]
     npc, fid = setup(n, s)
@@ -568,5 +577,15 @@ for n in range(count):
         res, out = 'F', '-'
     except emu.Hang:
         print("hang", op, n, file=sys.stderr)
-        continue
+        return
     print('%s %d %x %x | %s | %s | %s %s' % (op, n, arg, join, tok(s), ' ; '.join(calls) or '-', res, out))
+
+
+for n in range(count):
+    case(n, r.choice(OPS))
+# aim block 1 (its own stream): the ops that reach the item window 922F6
+# (sell 'd', the guild's goods 'g', a service 'p'), the player's +43h at
+# most 8 so it opens (or 9 / FFh, just past)
+r = random.Random((int(sys.argv[3]) if len(sys.argv) > 3 else 1) * 1000 + 1)
+for n in range(count, count + 300):
+    case(n, r.choice('dddgggpppppp'), r.choice(list(range(9)) * 3 + [9, 0xff]))

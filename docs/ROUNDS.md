@@ -3527,3 +3527,65 @@ Still hooked:
   RegionWorld(tables) session or an aim block on one.
 - The frame's 2F72F and 13F4B call sites (skipped: a main-loop round
   edited gen_frame in parallel).
+
+## 12. Audit 7 round 6 status: wiring 5 leftovers and the frame's sites (partial)
+
+Real now:
+- The frame's swing (733AD from 72E85): the cursor pick 13F4B is
+  AttackHooks' default cursor_pick (frame.rs no longer answers it by
+  call_out): 733AD's buffer and the two dwords its stack held there come
+  back through FrameHooks::stale(13F4B) (three words a call, kept by
+  gen_frame's pass-through stub), XnGine's 12A608 through call (answered
+  from the objects each case already drew for the old stand-in - no new
+  draws). A hurt person's flash 2F490 runs missile::flash, from 2E914's
+  DamageHooks::hurt_effect and the swing's 2F490(p, 0, -1) by address
+  (C808D and CE70D run inside it in gen_frame). BlowHooks::splash is its
+  default (damage::knock_back). Every frame/frame2/mainloop line's
+  answers and stale fields gain 12a608/13f4b; writes are unchanged;
+  outcomes change where the pick or the flash is reached (frame 19,
+  frame2 15, mainloop 13). Mutations 4/9: caught the stale dwords
+  (swapped, zeroed) and the flash's frame and alt; missed - the buffer
+  moved by 4 (733AD's stack frame isn't compared, and both sides read
+  the same moved buffer back), 12A608's arguments swapped (never reached:
+  every frame world's view is lower than the cursor's y = 100, so 13F4B
+  returns before asking XnGine; gen_attack and gen_seen cover it), the
+  swing's 2F490 by address (no person is struck in the frame worlds),
+  hurt_effect's fault check (the flash never faults there). 2F72F is not
+  reached in the frame worlds (gen_blow/gen_missile cover it).
+- Guild services' 922F6 (identify, recharge, the shop, a given basket,
+  the 2/6 and 4/8 services) and qcom's 922F6(last, 0, 6) run
+  invwin::open_over through building::ByCall over their hooks (92349 and
+  12B136 by address; 12B136 lets the button go on both sides). guildsvc:
+  the 108 lines that reached it change (104 refused: the player's +43h
+  fill is over 8); aim block 1 (own stream, 300 cases: sell, goods,
+  services, +43h planted <= 8) opens it in 140. Mutations 6/9: missed -
+  the ? after the window (a fault inside is rolled back), the kind/
+  picture of the given basket (0/6) and of service 321h (4/8): neither
+  path reaches an opened window in the cases. qcom: 328 lines change -
+  316 refused, of which 303 fault deleting the session's synthetic quest
+  lists (the refusal box is the last call before the fault in every
+  one), 12 open. 922F6 is qcom's last call there. Mutations 4/5; the
+  miss drops the ? on the last statement.
+- The held spell at 74024: missile::area + cast_queued (type 3) or
+  missile::let_go, through building::ByCall's new MissileHooks. gen_building
+  stubs their XnGine callees as missilestubs.py (23EC2/219B8 answered from
+  queues only in aim 7; [195C48] = 1234h) and lets C7FD9 run inside
+  5BCDE..5CB47; tests/building answers through common::MissileAnswers.
+  Two random lines change; aim 7 (own stream, 120): a held spell (the
+  fill or a fresh pool object with type, element, record and caster
+  planted), about 44 take the held path. Mutations 7/8; the miss drops
+  the ? after cast_queued (one write after it, rolled back on a fault).
+
+Still hooked:
+- frame's 92903 (the inventory window's frame): in gen_frame's worlds
+  the window draws from pictures a booted session never loads, and a
+  click dispatches to ~20 unported button handlers gen_frame doesn't
+  stub; needs those stubs and planted pictures.
+- 87281 from the attack's door (attack.rs by address): unreached in the
+  frame worlds; gen_attack reaches it 4 times, but AttackHooks has no
+  EnterHooks to run keep::front_door with - needs a hook method whose
+  frame implementation runs it.
+- frame/attack's 7FA4B and 28C72: not reached from the frame's or the
+  attack's paths in any vector (enter.rs runs them for real where reached).
+- attack.rs's 2F490 by address in gen_attack: unreached (no attack
+  line calls it); the frame's runs for real now.
