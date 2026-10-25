@@ -8,7 +8,9 @@ into the line as 'addr:width:value' (z = zero a span), so the test
 replays them. Callees outside the rules are stubbed and recorded with
 scripted answers; the ported carried weight, carry limit, memberships,
 skill uses, dice, sprintf, strcpy, giving the picked-up item 97101 (into
-its container), deleting the held spell 8DA91, and talking and entering
+its container), deleting the held spell 8DA91, the descriptions 744FD/
+74589, the closed-building list 612A1, the ship's door 9A7B8, filling and
+opening a chest (5FE55 with its treasure 5FA0E, 76A8F), and talking and entering
 (751DB, 756C6, 74C81, 74ECA in building.rs, their own callees stubbed as
 'addr regs') run for real.
 
@@ -50,7 +52,6 @@ def ans(name):
 for addr, tag, regs, ret in [
         (0x7cba1, 'M', ('eax',), None), (0x7cb4f, 'F', ('eax',), None), (0x3ec2a, 'N', ('eax', 'edx'), None),
         (0x64589, 'L', ('eax', 'edx'), None), (0x69938, 'S', ('eax', 'edx', 'ebx'), None),
-        (0x744fd, 'I', ('eax',), None), (0x74589, 'C', ('eax', 'edx'), None),
         # the item-taken event 4BBD8 runs; its quest messages are logged
         (0x3edf4, 'E3edf4', ('eax', 'edx', 'ebx'), None),
         (0x7de23, 'E7de23', ('eax',), None),
@@ -63,9 +64,7 @@ for addr, tag, regs, ret in [
         (0x41347, 'G', (), ans('seen')), (0x6328f, 'h', ('eax', 'edx', 'ebx', 'ecx'), ans('hears')),
         (0x401f1, 'a', ('eax',), None),
         (0x1490d, 'Q', ('eax',), ans('quest')),
-        (0x612a1, 'O', (), ans('closed')), (0x40c87, 'U', ('eax',), None),
-        (0x9a7b8, 'H', (), None), (0x7653c, 'Y', ('eax', 'edx'), None),
-        (0x5fe55, 'J', ('eax',), None), (0x76a8f, 'j', ('eax',), None)]:
+        (0x40c87, 'U', ('eax',), None), (0x7653c, 'Y', ('eax', 'edx'), None)]:
     e.record(addr, tag, calls, regs=regs, ret=ret)
 
 # the door's building record (76088's 7DF35) is scripted; talking (751DB)
@@ -89,7 +88,7 @@ def plain(addr, n):
 # real; what they reach beyond the stubs above (92349 the window's drawing)
 for addr, n in [(0x7d24f, 1), (0x5f75b, 2), (0x60430, 2), (0x6077f, 2), (0x12b136, 0), (0x92349, 0),
                 (0x6cb53, 2), (0x4bdb7, 1), (0x31843, 3), (0x2c406, 1), (0x4cb5d, 1), (0x15674, 1),
-                (0x6dc35, 1), (0x1ee84, 1)]:
+                (0x6dc35, 1), (0x1ee84, 1), (0x614fb, 1)]:
     e.stub(addr, plain(addr, n))
 
 
@@ -381,6 +380,19 @@ def case(n, r, aim=None):
         ansline = '%x %x %x %x %x %x %x %x %x' % (answers['npc'], answers['name'], answers['building'],
                                                   answers['quest'], answers['closed'], answers['yes'], stale,
                                                   answers['seen'], answers['hears'])
+    if op == 'door':
+        # 612A1 runs for real: the list from [19615F] (two objects at
+        # LIST+200h/+280h) answers 'closed' - the first object's +17h word
+        # matches [195D54] when the case wants it closed; by the case
+        # number, no draw
+        lst, want = LIST + 0x200, 0x1234 + n % 3
+        o.w(0x195d54, 4, want)
+        o.w(0x19615f, 4, lst)
+        o.w(lst + 0x17, 2, want if answers['closed'] else want ^ 1)
+        o.w(lst + 0x37, 4, lst + 0x80 if n % 4 == 0 else 0)
+        if n % 4 == 0:
+            o.w(lst + 0x80 + 0x17, 2, want ^ (n & 1))
+            o.w(lst + 0x80 + 0x37, 4, 0)
     seed = r.getrandbits(32)
     if op == 'door' and r.random() < 0.3:
         # land the guards' roll (the call's first rand) exactly on 108 - Stealth

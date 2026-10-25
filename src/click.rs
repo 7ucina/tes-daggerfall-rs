@@ -68,10 +68,6 @@ pub trait ClickHooks: BuildingHooks {
     fn lock_sound(&mut self, m: &mut Machine, obj: u32, kind: u32);
     /// 69938: a sound at an object.
     fn sound(&mut self, m: &mut Machine, id: u32, obj: u32, volume: u32);
-    /// 744FD: "You see a/an <item>" for an item's block.
-    fn describe_item(&mut self, m: &mut Machine, block: u32);
-    /// 74589: the same for a creature (block, its resistances).
-    fn describe_creature(&mut self, m: &mut Machine, block: u32, resist: u32);
     /// The message boxes 3F09F, 3EDF4 and 7DE23: the item-taken event's
     /// (quests::trigger's) quest messages, and the break-in question.
     fn quest_call(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32;
@@ -90,18 +86,10 @@ pub trait ClickHooks: BuildingHooks {
     fn building(&mut self, m: &mut Machine, obj: u32) -> u32;
     /// 1490D: is the quest building with this code here.
     fn quest_building(&mut self, m: &mut Machine, code: u32) -> u32;
-    /// 612A1: is the building locked / closed (nonzero).
-    fn closed(&mut self, m: &mut Machine) -> u32;
     /// 40C87: send the guards.
     fn guards(&mut self, m: &mut Machine, n: u32);
-    /// 9A7B8: the ship's door.
-    fn ship(&mut self, m: &mut Machine);
     /// 7653C: a door's own click (the rest of the door handling).
     fn door(&mut self, m: &mut Machine, a: u32, obj: u32);
-    /// 5FE55: fill an empty treasure chest.
-    fn fill_chest(&mut self, m: &mut Machine, obj: u32);
-    /// 76A8F: a chest's opening (picture, sound).
-    fn chest_opened(&mut self, m: &mut Machine, obj: u32);
 }
 
 /// 1345E (13438 calls it): pick the lock of `obj`. Returns 1 when it
@@ -204,6 +192,255 @@ pub fn treasure_count(m: &mut Machine, corpse: u32) -> u32 {
     m.r32(COUNT)
 }
 
+const VOWELS: u32 = 0x18_3248;
+const SEE_AN: u32 = 0x18_324C;
+const SEE_A: u32 = 0x18_3250;
+const CAMERA: u32 = 0x19_5AA4;
+const OBJCODE_C: u32 = 0x17_7358;
+/// A walk of a list the original follows forever stops here (None).
+const LIST_BOUND: u32 = 1 << 20;
+
+/// "You see an %s" / "a %s" of the name at `name`: strchr in the vowels
+/// string [183248] (with the whole byte, so an empty name finds the NUL
+/// and takes "an", kept) picks the format; the call-site note gives
+/// `lines`' first (an) or second.
+fn you_see(m: &mut Machine, h: &mut impl ClickHooks, name: u32, lines: (u32, u32)) -> Option<()> {
+    let vowels = m.r32(VOWELS);
+    let first = m.r8(name) as u32;
+    let (line, fmt) = if crate::cstring::strchr(m, vowels, first) != 0 {
+        (lines.0, m.r32(SEE_AN))
+    } else {
+        (lines.1, m.r32(SEE_A))
+    };
+    mc_site(m, CLICK_C, line);
+    sprintf_args(m, MSG, fmt, &[name])?;
+    h.message(m, MSG);
+    Some(())
+}
+
+/// 744FD: "You see a/an <item>" for an item's block (its name at +0).
+pub fn describe_item(m: &mut Machine, h: &mut impl ClickHooks, block: u32) -> Option<()> {
+    you_see(m, h, block, (0xCC, 0xCE))
+}
+
+/// 74589: the same for a creature. It is given the block and the
+/// resistances (+230h); only the second is read - the name at its +1Ch.
+pub fn describe_creature(m: &mut Machine, h: &mut impl ClickHooks, resist: u32) -> Option<()> {
+    you_see(m, h, resist + 0x1C, (0xD7, 0xD9))
+}
+
+/// Move `o` to the camera's position (+7, +0Bh, +0Fh; [195AA4] read again
+/// for each).
+fn to_camera(m: &mut Machine, o: u32) {
+    for off in [7, 0xB, 0xF] {
+        let v = m.r32(m.r32(CAMERA) + off);
+        m.w32(o + off, v);
+    }
+}
+
+/// 612A1: every object of the list from [19615F] (next at +37h) is moved
+/// to the camera; the answer is how many have the +17h word [195D54]
+/// (nonzero: the door's closed quest building is the one in the list).
+/// None where the list runs past memory or round forever.
+pub fn to_camera_count(m: &mut Machine) -> Option<u32> {
+    let mut n = 0u32;
+    let mut o = m.r32(0x19_615F);
+    let mut steps = 0;
+    while o != 0 {
+        if m.r16(o + 0x17) as u32 == m.r32(0x19_5D54) {
+            n = n.wrapping_add(1);
+        }
+        to_camera(m, o);
+        o = m.r32(o + 0x37);
+        steps += 1;
+        if m.faulted() || steps > LIST_BOUND {
+            return None;
+        }
+    }
+    Some(n)
+}
+
+/// 76A8F: an opened chest's contents (its children, by +37h) are moved to
+/// the camera. None where the list runs past memory or round forever.
+pub fn contents_to_camera(m: &mut Machine, chest: u32) -> Option<()> {
+    if chest == 0 {
+        return Some(());
+    }
+    let mut o = m.r32(chest + 0x3F);
+    let mut steps = 0;
+    while o != 0 {
+        to_camera(m, o);
+        o = m.r32(o + 0x37);
+        steps += 1;
+        if m.faulted() || steps > LIST_BOUND {
+            return None;
+        }
+    }
+    Some(())
+}
+
+/// A1023 of a found marker (47h bytes) into a stack buffer: only the
+/// checker's notes remain of it.
+fn copied(m: &mut Machine, line: u32) {
+    crate::heap::mc_call(m, 4, line, OBJCODE_C);
+    crate::heap::mc_enter(m, 0x11);
+    crate::heap::mc_leave(m);
+}
+
+/// 9A7B8: a ship's door. Up the camera's parents (+43h) to the first with
+/// +15h bit 0; a block (kind 2Bh) moves the camera to whichever of its
+/// two door markers (kinds 13h and 14h, the nearest of each, 9A5EF) is
+/// farther from it in height - the other side - and sets [1940D5] bit 1.
+/// Nothing without both markers. None where the parents run past memory.
+pub fn ship(m: &mut Machine) -> Option<()> {
+    let cam = m.r32(CAMERA);
+    let mut o = m.r32(cam + 0x43);
+    let mut steps = 0;
+    while o != 0 && m.r16(o + 0x15) & 1 == 0 {
+        o = m.r32(o + 0x43);
+        steps += 1;
+        if m.faulted() || steps > LIST_BOUND {
+            return None;
+        }
+    }
+    if o == 0 || m.r8(o) != 0x2B {
+        return Some(());
+    }
+    let a = crate::objcode::nearest(m, m.r32(o + 0x3F), 0x13);
+    if a == 0 {
+        return Some(());
+    }
+    let pa = (m.r32(a + 7), m.r32(a + 0xB), m.r32(a + 0xF));
+    copied(m, 0x209);
+    let b = crate::objcode::nearest(m, m.r32(o + 0x3F), 0x14);
+    if b == 0 {
+        return Some(());
+    }
+    let pb = (m.r32(b + 7), m.r32(b + 0xB), m.r32(b + 0xF));
+    copied(m, 0x20D);
+    let y = m.r32(m.r32(CAMERA) + 0xB);
+    let da = (y.wrapping_sub(pa.1) as i32).wrapping_abs();
+    let db = (y.wrapping_sub(pb.1) as i32).wrapping_abs();
+    let p = if da > db { pa } else { pb };
+    m.w32(m.r32(CAMERA) + 7, p.0);
+    m.w32(m.r32(CAMERA) + 0xB, p.1);
+    m.w32(m.r32(CAMERA) + 0xF, p.2);
+    m.w8(0x19_40D5, m.r8(0x19_40D5) | 2);
+    Some(())
+}
+
+/// 5FE55's treasure callees (5FA0E's, creature.rs) by address through
+/// `BuildingHooks::call`: magic items 60430, artifacts 6077F, books 5F75B,
+/// the 3% extra 614FB (and what 5FA0E never reaches: 4D195, the textures,
+/// pictures, animation, placing and the error box 50069).
+struct Treasure<'a, H: ClickHooks>(&'a mut H);
+
+impl<H: ClickHooks> crate::itemgen::ItemHooks for Treasure<'_, H> {
+    fn magic_item(&mut self, m: &mut Machine, item: u32, arg: u32) {
+        self.0.call(m, 0x6_0430, &[item, arg]);
+    }
+    fn artifact(&mut self, m: &mut Machine, item: u32, arg: u32) {
+        self.0.call(m, 0x6_077F, &[item, arg]);
+    }
+    fn book(&mut self, m: &mut Machine, item: u32, kind: u32) {
+        self.0.call(m, 0x5_F75B, &[item, kind]);
+    }
+}
+
+impl<H: ClickHooks> crate::monster::MonsterHooks for Treasure<'_, H> {
+    fn outfitted(&mut self, m: &mut Machine, creature: u32) {
+        self.0.call(m, 0x4_D195, &[creature]);
+    }
+}
+
+impl<H: ClickHooks> crate::archive::ArchiveHooks for Treasure<'_, H> {
+    fn error(&mut self, m: &mut Machine, msg: u32) {
+        self.0.call(m, 0x5_0069, &[msg]);
+    }
+}
+
+impl<H: ClickHooks> crate::creature::CreatureHooks for Treasure<'_, H> {
+    fn texture(&mut self, m: &mut Machine, id: u32) -> u32 {
+        self.0.call(m, 0x13_5D00, &[id, 5, 0])
+    }
+    fn texture_wait(&mut self, m: &mut Machine) {
+        self.0.call(m, 0x13_5E39, &[]);
+    }
+    fn extra_pictures(&mut self, m: &mut Machine, id: u32) {
+        self.0.call(m, 0xC_DC99, &[id]);
+    }
+    fn animation(&mut self, m: &mut Machine, creature: u32) {
+        self.0.call(m, 0x6_2700, &[creature, 0, 0x30]);
+    }
+    fn treasure_extra(&mut self, m: &mut Machine, creature: u32) {
+        self.0.call(m, 0x6_14FB, &[creature]);
+    }
+    fn place(&mut self, m: &mut Machine, creature: u32) -> u32 {
+        self.0.call(m, 0x7_7960, &[creature, 0x60, 0x12C])
+    }
+}
+
+/// One 5FA0E of treasure table `table` into `chest`, for the player's
+/// level (+81h) and sex (+40h bit 0), read again each time.
+fn chest_treasure(m: &mut Machine, h: &mut impl ClickHooks, table: u32, chest: u32) -> Option<()> {
+    let p = m.r32(PLAYER);
+    let female = (m.r16(p + 0x40) & 1) as u32;
+    let level = m.r8(p + 0x81) as u32;
+    crate::creature::treasure(m, &mut Treasure(h), table, chest, level, female)
+}
+
+/// 5FE55: fill an empty treasure chest. In a dungeon ([1789FA] = 1) by the
+/// kind of the building record its door belongs to (7DF35; +18h, 0 with
+/// none) through the table at 186605; elsewhere by the world block's
+/// +22h through 1865F2. 5FA0E runs until the chest holds something (the
+/// original forever: None past a bound). Outside a dungeon, tables 9..0Eh
+/// add: within the chance at 186610 a new 1Bh/8 item object (8DCE3, 6Bh) -
+/// which from then on stands in for the chest (kept): the 4% extra 614FB
+/// and the 2% 1Bh/4 item (45A1D) go to it.
+pub fn fill_chest(m: &mut Machine, h: &mut impl ClickHooks, chest: u32) -> Option<()> {
+    let mut steps = 0;
+    if m.r8(0x17_89FA) == 1 {
+        let rec = h.building(m, chest);
+        let kind = if rec == 0 { 0 } else { m.r8(rec + 0x18) as u32 };
+        while m.r32(chest + 0x3F) == 0 {
+            let table = (m.r8(0x18_6605 + kind) as u32).wrapping_sub(1);
+            chest_treasure(m, h, table, chest)?;
+            steps += 1;
+            if m.faulted() || steps > LIST_BOUND {
+                return None;
+            }
+        }
+        return Some(());
+    }
+    let world = m.r32(0x19_5BDC);
+    let at = m.r8(world + 0x22) as u32;
+    let table = (m.r8(0x18_65F2 + at) as u32).wrapping_sub(1);
+    while m.r32(chest + 0x3F) == 0 {
+        chest_treasure(m, h, table, chest)?;
+        steps += 1;
+        if m.faulted() || steps > LIST_BOUND {
+            return None;
+        }
+    }
+    if !(9..=0xE).contains(&(table as i32)) {
+        return Some(());
+    }
+    let mut obj = chest;
+    let chance = m.r8(0x18_6610 + table) as i32;
+    if range(m, 1, 100)? <= chance {
+        obj = crate::object::create_child(m, obj, 0, 0x6B)?;
+        m.w8(obj, 2);
+        crate::itemgen::item_of_kind(m, &mut Treasure(h), 0x1B, 8, obj + 0x47)?;
+    }
+    if range(m, 1, 100)? < 4 {
+        h.call(m, 0x6_14FB, &[obj]);
+    }
+    if range(m, 1, 100)? < 2 {
+        crate::invuse::make_carried(m, &mut Treasure(h), obj, 0x1B, 4)?;
+    }
+    Some(())
+}
+
 /// 922F6: open `obj`'s item window (invwin.rs; its drawing and the rest
 /// it reaches unported go to `BuildingHooks::call` by address).
 fn open_window(m: &mut Machine, h: &mut impl ClickHooks, obj: u32, arg: u32, kind: u32) -> Option<()> {
@@ -222,7 +459,7 @@ fn distance(m: &Machine) -> i32 {
 /// within reach (modes 0, 2, 3). None where taking it faults.
 pub fn click_item(m: &mut Machine, h: &mut impl ClickHooks, obj: u32) -> Option<()> {
     match mode(m) {
-        1 => h.describe_item(m, obj + 0x47),
+        1 => describe_item(m, h, obj + 0x47)?,
         0 | 2 | 3 => {
             if distance(m) > 0x80 {
                 let text = m.r32(TOO_FAR);
@@ -276,7 +513,7 @@ pub fn click_creature(m: &mut Machine, h: &mut impl ClickHooks, obj: u32) -> Opt
         m.w32(HELD_SPELL, 0);
     }
     match mode(m) {
-        0 | 1 | 3 => h.describe_creature(m, block, block + 0x230),
+        0 | 1 | 3 => describe_creature(m, h, block + 0x230)?,
         2 => {
             if distance(m) > 0x80 {
                 let text = m.r32(TOO_FAR);
@@ -323,7 +560,7 @@ pub fn click_door(m: &mut Machine, h: &mut impl ClickHooks, a: u32, obj: u32, st
     match mode(m) {
         1 => {
             if ship_door(m, stale) {
-                h.ship(m);
+                ship(m)?;
             } else {
                 h.door(m, a, obj);
             }
@@ -341,10 +578,10 @@ pub fn click_door(m: &mut Machine, h: &mut impl ClickHooks, a: u32, obj: u32, st
                 && (m.r16(code) == 0x1A2
                     || (m.r16(code) == 0x19A
                         && h.quest_building(m, (m.r16(code) as u32) << 7 | m.r8(code + 2) as u32) != 0));
-            let closed = if quest { h.closed(m) } else { 0 };
+            let closed = if quest { to_camera_count(m)? } else { 0 };
             if closed == 0 {
                 if ship_door(m, rec) {
-                    h.ship(m);
+                    ship(m)?;
                 }
                 return Some(());
             }
@@ -455,9 +692,9 @@ pub fn click_chest(m: &mut Machine, h: &mut impl ClickHooks, obj: u32) -> Option
         return Some(());
     }
     if m.r32(obj + 0x3F) == 0 {
-        h.fill_chest(m, obj);
+        fill_chest(m, h, obj)?;
     }
-    h.chest_opened(m, obj);
+    contents_to_camera(m, obj)?;
     if m.r32(obj + 0x3F) != 0 {
         open_window(m, h, obj, 0, 5)?;
     }
