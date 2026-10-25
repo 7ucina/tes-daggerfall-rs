@@ -13,6 +13,9 @@ use crate::motion::{STEP, WALKING};
 /// 696F9 still playing), 80A72 (a click at the cursor).
 pub trait WalkHooks {
     fn call(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32;
+    /// 81343(x, y): the steering region under the cursor - its direction
+    /// (0..8) and its corner (x, y): screen layout, a hook.
+    fn region(&mut self, m: &mut Machine, x: u32, y: u32) -> (u32, u32, u32);
 }
 
 /// The camera (the player's moving object).
@@ -386,5 +389,431 @@ pub fn speed(m: &mut Machine, h: &mut impl WalkHooks, dir: u32, rx: u32, ry: u32
         m.w32(SIDE, 0);
     }
     m.w8(WALKING, (m.r16(SPEED) as i16 > 2) as u8);
+    Some(())
+}
+
+/// 80B58: the direction the movement keys ask (the steering factors all
+/// FFh first): back-left 6 (action 3, or 2 with 0Ah), back-right 8 (5, or
+/// 4 with 0Ah), forward-right 2 (0 and 4), forward-left 0 (0 and 2),
+/// forward 1 (0), back 7 (1), turning right 5 (4 without 0Ah), turning
+/// left 3 (2 without 0Ah); none: -1.
+pub fn key_direction(m: &mut Machine) -> u32 {
+    for f in [F_UP, F_LEFT, F_DOWN, F_RIGHT] {
+        m.w16(f, 0xFF);
+    }
+    let d = |m: &mut Machine, a: u32| crate::input::down(m, a) != 0;
+    if d(m, 3) || (d(m, 2) && d(m, 0xA)) {
+        6
+    } else if d(m, 5) || (d(m, 4) && d(m, 0xA)) {
+        8
+    } else if d(m, 0) && d(m, 4) {
+        2
+    } else if d(m, 0) && d(m, 2) {
+        0
+    } else if d(m, 0) {
+        1
+    } else if d(m, 1) {
+        7
+    } else if d(m, 4) && !d(m, 0xA) {
+        5
+    } else if d(m, 2) && !d(m, 0xA) {
+        3
+    } else {
+        0xFFFF_FFFF
+    }
+}
+
+/// The buttons as the last frame left them.
+const LAST_BUTTONS: u32 = 0x19_6279;
+
+/// 812A0: the frame's input for walking: the buttons noted ([196279]),
+/// XnGine's mouse and keyboard polled (12B136, 7EED8, 152D00, hooks), the
+/// keys' direction (80B58) into [DIRECTION]; the turn's timer starts
+/// again ([TURN_START] = the ticks) unless the direction turns (0, 2, 3,
+/// 5).
+pub fn frame_keys(m: &mut Machine, h: &mut impl WalkHooks) {
+    m.w8(LAST_BUTTONS, m.r8(BUTTONS));
+    for a in [0x12_B136, 0x7_EED8, 0x15_2D00] {
+        h.call(m, a, &[]);
+    }
+    let dir = key_direction(m);
+    m.w16(DIRECTION, dir as u16);
+    let d = m.r16(DIRECTION) as i16;
+    if !matches!(d, 0 | 2 | 3 | 5) {
+        let t = m.r32(0x46C);
+        m.w32(TURN_START, t);
+    }
+}
+
+/// The mouse's motion this frame (words).
+const MOUSE_X: u32 = 0x19_5F64;
+const MOUSE_Y: u32 = 0x19_5F66;
+/// The view's free turns (pitch, heading) in the free-look mode.
+const LOOK_PITCH: u32 = 0x19_59B8;
+const LOOK_HEADING: u32 = 0x19_59BC;
+
+/// 81096: the mouse turns. Not with a screen up ([196274]) or [1940D4]
+/// bits 24h. In the mouse-look mode ([195E7A] 1; not [195E7F], action 21h
+/// not held) XnGine's mouse is read (7EED8) and, riding, swimming,
+/// climbing or levitating, the camera's pitch (+1, by y; up-down swapped
+/// by [195E7B] bit 7) and heading (+3, by x) turn - the view leaning
+/// [C5400] -8 past x 2, 8 below -2, the pitch kept to -100h..100h - and
+/// the vehicle takes both. Else, with free-look ([1940DA] bit 40h), the
+/// view's turns move by the mouse (pitch -100h..100h, heading
+/// -200h..200h).
+pub fn mouse_turn(m: &mut Machine, h: &mut impl WalkHooks) {
+    if m.r8(0x19_6274) != 0 || m.r8(0x19_40D4) & 0x24 != 0 {
+        return;
+    }
+    if m.r8(0x19_5E7A) == 1 {
+        if m.r8(0x19_5E7F) != 0 || crate::input::down(m, 0x21) != 0 {
+            return;
+        }
+        h.call(m, 0x7_EED8, &[]);
+        if m.r8(0x19_6274) != 0 {
+            return;
+        }
+        let p = m.r32(PLAYER);
+        let moving = m.r8(0x19_6277) != 0
+            || m.r8(SWIMMING) != 0
+            || m.r8(0x19_40DB) & 0x20 != 0
+            || m.r8(p + 0x89) & 8 != 0;
+        if !moving {
+            return;
+        }
+        let x = m.r16(MOUSE_X);
+        let mut y = m.r16(MOUSE_Y);
+        if m.r8(0x19_5E7B) & 0x80 != 0 {
+            y = y.wrapping_neg();
+        }
+        let c = m.r32(CAMERA);
+        m.w16(c + 1, m.r16(c + 1).wrapping_add(y));
+        let c = m.r32(CAMERA);
+        m.w16(c + 3, m.r16(c + 3).wrapping_add(x));
+        if x as i16 > 2 {
+            m.w32(VIEW_LEAN, 0xFFFF_FFF8);
+        } else if (x as i16) < -2 {
+            m.w32(VIEW_LEAN, 8);
+        }
+        let c = m.r32(CAMERA);
+        if (m.r16(c + 1) as i16) < -0x100 {
+            m.w16(c + 1, 0xFF00);
+        } else if m.r16(c + 1) as i16 > 0x100 {
+            m.w16(c + 1, 0x100);
+        }
+        let (v, c) = (m.r32(VEHICLE), m.r32(CAMERA));
+        m.w16(v + 1, m.r16(c + 1));
+        let (v, c) = (m.r32(VEHICLE), m.r32(CAMERA));
+        m.w16(v + 3, m.r16(c + 3));
+        return;
+    }
+    if m.r8(0x19_40DA) & 0x40 == 0 {
+        return;
+    }
+    let pitch = (m.r32(LOOK_PITCH) as i32).wrapping_add(m.r16(MOUSE_Y) as i16 as i32);
+    m.w32(LOOK_PITCH, pitch.clamp(-0x100, 0x100) as u32);
+    let heading = (m.r32(LOOK_HEADING) as i32).wrapping_add(m.r16(MOUSE_X) as i16 as i32);
+    m.w32(LOOK_HEADING, heading.clamp(-0x200, 0x200) as u32);
+}
+
+/// Frames still to wait before walking again.
+const WAIT: u32 = 0x19_5DB8;
+/// The speed carried between frames.
+pub const CARRY: u32 = 0x18_7CA4;
+/// The ticks and the game minute climbing was last looked at.
+const CLIMB_TICKS: u32 = 0x1A_5AE4;
+const CLIMB_MINUTE: u32 = 0x1A_5B00;
+/// Fell off a wall while climbing.
+const SLIPPED: u32 = 0x1A_5B30;
+/// A jump this frame.
+const JUMPED: u32 = 0x19_5F44;
+/// On the ground (the last move stopped on a floor).
+const GROUNDED: u32 = 0x19_6277;
+/// The game's minutes.
+const MINUTES: u32 = 0x19_5BF4;
+/// The floor and wall objects a move met (234EB leaves them).
+const FLOOR_OBJ: u32 = 0x19_5CB8;
+const WALL_OBJ: u32 = 0x19_5C70;
+
+/// 81425: the player walks for a frame (main's loop runs it before the
+/// input). A wait ([195DB8]) counts down instead. Else: the turn's
+/// longest from [195E7B], the mouse turns (81096) and the keys (812A0),
+/// not walking ([19628E] 0); 5DA1D (a screen's own loop), a screen up
+/// ([196272]), action 16h held or free-look with the button stop it. The
+/// steering region (81343, a hook) and its cursor (804C8); the keys'
+/// direction wins. Airborne (not on the ground, swimming or climbing) the
+/// carried speed goes on, no turn; else the speed (81EF4). The camera
+/// moved by something else ([1940D5] bit 1) ends the frame. The turn (a
+/// quarter into the lean, onto the vehicle's and the camera's heading) or
+/// levelling out; the steps (10 a step, 5 crouched; halved with action
+/// 17h in mouse-look), each stopping at a collision, the met floor's (bit
+/// 0, not bit 4) or wall's (bit 1) links started (64589); a moving floor
+/// (657B2) a step of 0. Climbing (a wall met, 82609 and C7FD9 allowing:
+/// after 14 ticks the "Climbing mode" message and the skill practised,
+/// rising by a third of the speed, each game minute practised again and
+/// two rolls to slip off by the skill), else climbing ends (824C1) and
+/// its clocks restart. The jump (buttons 1+2 pressed anew or action 8, on
+/// the ground: the skill, the force by the boots, the fatigue 7242F(-11)),
+/// swimming up and down (actions 6/7) and sinking when heavy, gravity
+/// (80CF9) when airborne, in water or off the ground, and the rise
+/// (8227A); the fall's damage when it ends ((fall / 256 / 40 - 7)² / 2,
+/// 2E914, and a thud), the met objects' names kept (A1023), the clicks
+/// (80A72), the hooves (82376) and in water a splash (rand() < 100).
+pub fn frame(m: &mut Machine, h: &mut impl WalkHooks) -> Option<()> {
+    if m.r32(WAIT) != 0 {
+        m.w32(WAIT, m.r32(WAIT).wrapping_sub(1));
+        return Some(());
+    }
+    m.w8(0x19_40D7, m.r8(0x19_40D7) & 0xDF);
+    m.w32(TURN_MAX, (m.r8(0x19_5E7B) as u32 & 0x7F) * 2 + 4);
+    mouse_turn(m, h);
+    frame_keys(m, h);
+    m.w8(WALKING, 0);
+    if h.call(m, 0x5_DA1D, &[]) != 0 {
+        return Some(());
+    }
+    let (cx, cy) = (m.r16(CURSOR_X) as i16 as u32, m.r16(CURSOR_Y) as i16 as u32);
+    let (mut dir, rx, ry) = h.region(m, cx, cy);
+    h.call(m, 0x8_04C8, &[dir as u16 as i16 as u32]);
+    if m.r8(0x19_6272) != 0 {
+        return Some(());
+    }
+    if crate::input::down(m, 0x16) != 0 || (m.r8(0x19_40DA) & 0x40 != 0 && m.r8(BUTTONS) & 1 != 0) {
+        return Some(());
+    }
+    m.w32(0x19_5CD4, 0);
+    m.w32(0x19_5CD8, 0);
+    let c = m.r32(CAMERA);
+    let (x0, z0) = (m.r32(c + 7), m.r32(c + 0xF));
+    let fall0 = m.r32(FALL);
+    if m.r16(DIRECTION) as i16 != -1 {
+        dir = m.r16(DIRECTION) as i16 as u32;
+    }
+    let p = m.r32(PLAYER);
+    if m.r8(p + 0x89) & 8 != 0 {
+        m.w8(GROUNDED, 1);
+    }
+    let airborne = |m: &Machine| m.r8(GROUNDED) == 0 && m.r8(SWIMMING) == 0 && m.r8(0x19_40DB) & 0x20 == 0;
+    let up = airborne(m);
+    let mut left;
+    if up {
+        m.w32(TURN, 0);
+        left = m.r32(CARRY) as i32;
+    } else {
+        speed(m, h, dir, rx, ry)?;
+        left = m.r16(SPEED) as i16 as i32;
+        m.w32(CARRY, left as u32);
+    }
+    if m.r8(0x19_40D5) & 2 != 0 {
+        m.w8(0x19_40D5, m.r8(0x19_40D5) & 0xFD);
+        return Some(());
+    }
+    if m.r32(TURN) != 0 {
+        lean(m, sdiv(m.r32(TURN), 2));
+        let v = m.r32(VEHICLE);
+        m.w16(v + 3, m.r16(v + 3).wrapping_add(m.r16(TURN)));
+        let (v, c) = (m.r32(VEHICLE), m.r32(CAMERA));
+        m.w16(c + 3, m.r16(v + 3));
+        m.w32(TURN, 0);
+    } else {
+        level(m);
+    }
+    let each = if m.r8(0x19_40DB) & 4 != 0 { 5 } else { 10 };
+    let mut met = 0;
+    if !up && m.r8(0x19_5E7A) == 1 && crate::input::down(m, 0x17) != 0 {
+        m.w32(CARRY, ((m.r32(CARRY) as i32 >> 1) - 1) as u32);
+        left >>= 1;
+    }
+    while met == 0 && left > 0 {
+        let d = if left < each {
+            let d = left;
+            left = 0;
+            d
+        } else {
+            left -= each;
+            each
+        };
+        met = step(m, h, d as u32);
+        let st = m.r16(STATE);
+        if st & 0x10 == 0 && st & 1 != 0 {
+            let o = m.r32(FLOOR_OBJ);
+            h.call(m, 0x6_4589, &[o, 1]);
+        }
+        if m.r16(STATE) & 2 != 0 {
+            let o = m.r32(WALL_OBJ);
+            h.call(m, 0x6_4589, &[o, 3]);
+        }
+    }
+    if left == 0 && m.r32(FLOOR_OBJ) != 0 {
+        let o = m.r32(FLOOR_OBJ);
+        if h.call(m, 0x6_57B2, &[o]) != 0 {
+            step(m, h, 0);
+        }
+    }
+    let mut dy: u32 = 0;
+    let climbable = m.r16(STATE) & 2 != 0
+        && m.r16(SLIPPED) == 0
+        && {
+            let w = m.r16(0x19_5F5A) as u32;
+            h.call(m, 0x8_2609, &[w]) != 0
+        }
+        && {
+            let c = m.r32(CAMERA);
+            let (x, z) = (m.r32(c + 7), m.r32(c + 0xF));
+            (h.call(m, 0xC_7FD9, &[x, z, x0, z0]) as i32) < 5
+        }
+        && m.r8(p + 0x89) & 8 == 0
+        && m.r16(p + 0x40) & 0x600 == 0;
+    if climbable {
+        if m.r32(0x46C).wrapping_sub(m.r32(CLIMB_TICKS)) > 0xE {
+            if m.r8(0x19_40DB) & 0x20 == 0 {
+                let msg = m.r32(0x18_45C8);
+                h.call(m, 0x7_CBA1, &[msg]);
+                h.call(m, 0x3_D01C, &[0x12, 1]);
+            }
+            m.w8(0x19_40DB, m.r8(0x19_40DB) | 0x20);
+            dy = ((m.r16(SPEED) as i16 as i32).wrapping_neg() / 3) as u32;
+            if m.r32(MINUTES).wrapping_sub(m.r32(CLIMB_MINUTE)) > 1 {
+                h.call(m, 0x3_D01C, &[0x12, 1]);
+                m.w32(CLIMB_MINUTE, m.r32(MINUTES));
+                let mut skill = m.r16(p + 0x109) as i16 as i32;
+                if m.r8(p + 0x43) == 6 {
+                    skill += 0x1E;
+                }
+                if m.r8(p + 0x8B) & 2 == 0
+                    && crate::random::range(m, 1, 100)? > 0x5F
+                    && crate::random::range(m, 1, 100)? > skill
+                {
+                    m.w8(0x19_40DB, m.r8(0x19_40DB) & 0xDF);
+                    m.w16(SLIPPED, 1);
+                }
+            }
+        }
+    } else {
+        if m.r8(0x19_40DB) & 0x20 != 0
+            && m.r16(SLIPPED) == 0
+            && m.r16(STATE) & 2 == 0
+            && h.call(m, 0x8_24C1, &[]) == 0
+        {
+            m.w8(0x19_40DB, m.r8(0x19_40DB) & 0xDF);
+        }
+        m.w32(CLIMB_TICKS, m.r32(0x46C));
+        m.w32(CLIMB_MINUTE, m.r32(MINUTES));
+    }
+    if m.r8(0x19_40DB) & 0x20 != 0 || m.r8(p + 0x89) & 8 != 0 {
+        m.w32(FALL, 0);
+    }
+    let c = m.r32(CAMERA);
+    if (m.r32(c + 0xB).wrapping_sub(0x32) as i32) <= m.r32(WATER) as i32 {
+        m.w8(SWIMMING, 0);
+    }
+    m.w16(JUMPED, 0);
+    let jump_keys = (m.r8(BUTTONS) & 3 == 3 && m.r8(LAST_BUTTONS) & 3 == 1) || crate::input::down(m, 8) != 0;
+    if jump_keys && m.r8(GROUNDED) != 0 && m.r8(p + 0x89) & 1 == 0 && m.r16(p + 0x40) & 0x600 == 0 {
+        h.call(m, 0x3_D01C, &[3, 1]);
+        let base = m.r32(0x19_5A8C);
+        let mut force = if m.r8(p + 0x8B) & 1 != 0 { base.wrapping_mul(2) } else { base };
+        if m.r16(m.r32(0x19_5BEC) + 4) & 2 != 0 {
+            force = base.wrapping_add((base as i32 >> 1) as u32);
+        }
+        dy = 0xFFFF_FFFF;
+        m.w32(FALL, m.r32(FALL).wrapping_add(force));
+        m.w16(JUMPED, 1);
+        h.call(m, 0x7_242F, &[0xFFFF_FFF5]);
+        m.w8(GROUNDED, 0);
+        m.w8(0x19_6296, 1);
+    }
+    let lev_swim = |m: &Machine| m.r8(p + 0x89) & 8 != 0 || m.r8(SWIMMING) != 0;
+    let c = m.r32(CAMERA);
+    if crate::input::down(m, 6) != 0 && lev_swim(m) && (m.r32(c + 0xB).wrapping_sub(0x64) as i32) > m.r32(FLOOR) as i32 {
+        let c = m.r32(CAMERA);
+        let held = m.r8(0x17_89FA) == 1 && (m.r32(0x19_6D60).wrapping_sub(0x400) as i32) > m.r32(c + 0xB) as i32;
+        if !held {
+            let t = m.r32(STEP);
+            dy = dy.wrapping_add((t.wrapping_mul(0xFFFF_FFB0) as i32 / 1000) as u32);
+        }
+    } else if crate::input::down(m, 7) != 0 && lev_swim(m) {
+        let t = m.r32(STEP);
+        dy = dy.wrapping_add((t.wrapping_mul(0x50) as i32 / 1000) as u32);
+    }
+    if m.r8(SWIMMING) != 0 {
+        let o = m.r32(0x19_5AA0);
+        if h.call(m, 0x4_A3EC, &[o]) as i32 > 0xFA && crate::input::down(m, 7) == 0 && m.r32(p + 0x89) & 0x10_0008 == 0 {
+            let t = m.r32(STEP);
+            dy = dy.wrapping_add((t.wrapping_mul(0x50) as i32 / 1000) as u32);
+        }
+    }
+    let c = m.r32(CAMERA);
+    let mut y0 = m.r32(c + 0xB);
+    let up = airborne(m);
+    let water = m.r32(WATER);
+    let falls = m.r16(STATE) & 0x10 != 0
+        || up
+        || (water != 10000 && (m.r32(c + 0xB).wrapping_sub(0x32) as i32) > water as i32);
+    if falls {
+        let c = m.r32(CAMERA);
+        y0 = m.r32(c + 0xB);
+        let body = m.r32(PLAYER);
+        gravity(m, h, c, body);
+        let c = m.r32(CAMERA);
+        dy = dy.wrapping_add(m.r32(c + 0xB).wrapping_sub(y0));
+        m.w32(c + 0xB, y0);
+    } else {
+        m.w16(SLIPPED, 0);
+        m.w32(FALL, 0);
+    }
+    rise(m, h, dy);
+    if m.r8(GROUNDED) != 0 {
+        m.w32(FALL, 0);
+    }
+    let c = m.r32(CAMERA);
+    if (m.r32(FALL) as i32) < 0 && m.r16(JUMPED) != 0 && (m.r32(c + 0xB).wrapping_sub(0x63) as i32) < m.r32(FLOOR) as i32 {
+        let c = m.r32(CAMERA);
+        m.w32(c + 0xB, y0);
+    }
+    if m.r32(0x19_5CD8) != 0 {
+        m.w16(SLIPPED, 0);
+        if m.r8(GROUNDED) != 0 {
+            m.w32(FALL, 0);
+        }
+        let src = m.r32(0x19_5CD8);
+        crate::cstring::memcpy_at(m, 0x19_5E30, src, 0x1E, 0x17_6A7C, 0x2B7, 4);
+        m.w32(0x19_5CD8, 0x19_5E30);
+    }
+    if m.r32(0x19_5CD4) != 0 {
+        let src = m.r32(0x19_5CD4);
+        crate::cstring::memcpy_at(m, 0x19_5E4E, src, 0x1E, 0x17_6A7C, 0x2BD, 4);
+        m.w32(0x19_5CD4, 0x19_5E4E);
+    }
+    if m.r32(FALL) == 0 && fall0 != 0 {
+        let v = (sdiv(fall0, 8) as i32) / 0x28 - 7;
+        if v > 0 {
+            let v = v.wrapping_mul(v);
+            let v = (v - (v >> 31)) >> 1;
+            let o = m.r32(0x19_5AA0);
+            h.call(m, 0x2_E914, &[o, v as u32, 0]);
+            let sound = if m.r8(0x17_89FA) == 3 { 0x167 } else { 0x168 };
+            let o = m.r32(0x19_5AA0);
+            h.call(m, 0x6_9938, &[sound, o, 100]);
+        }
+    }
+    if m.r8(0x19_5E7A) == 1 && m.r8(0x19_6272) == 0 {
+        if m.r8(0x19_5E7F) != 0 && m.r8(BUTTONS) & 1 != 0 && m.r8(LAST_BUTTONS) & 1 == 0 {
+            h.call(m, 0x8_0A72, &[0]);
+        }
+        if crate::input::pressed(m, 0x12) != 0 {
+            h.call(m, 0x8_0A72, &[1]);
+        }
+    } else if m.r8(0x19_6272) == 0 && m.r8(BUTTONS) & 2 != 0 && m.r8(0x19_40D6) & 0x40 == 0 {
+        h.call(m, 0x8_0A72, &[0]);
+    }
+    let carry = m.r32(CARRY);
+    ride_sound(m, h, carry);
+    let water = m.r32(WATER);
+    let c = m.r32(CAMERA);
+    if water != 10000 && (m.r32(c + 0xB).wrapping_sub(0x4C) as i32) > water as i32 && crate::random::rand(m) < 100 {
+        let c = m.r32(CAMERA);
+        h.call(m, 0x6_9938, &[0x180, c, 100]);
+    }
     Some(())
 }

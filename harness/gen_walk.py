@@ -55,7 +55,29 @@ def pick(*vals):
     return r.choice(vals)
 
 
-def case(n, r, aim=False):
+def stub_81343(m):
+    d, rx, ry = answer(), answer(), answer()
+    m.write(m.reg('ebx'), (rx & 0xffffffff).to_bytes(4, 'little'))
+    m.write(m.reg('ecx'), (ry & 0xffffffff).to_bytes(4, 'little'))
+    calls.append('81343 %x %x %x %x %x' % (m.reg('eax'), m.reg('edx'), d, rx, ry))
+    m.set_reg('eax', d)
+
+
+e.stub(0x81343, stub_81343)
+for addr, regs, ret in [
+    (0x804c8, ('eax',), None), (0x5da1d, (), answer), (0x12b136, (), None), (0x7eed8, (), None),
+    (0x152d00, (), None), (0x64589, ('eax', 'edx'), None), (0x657b2, ('eax',), answer),
+    (0x82609, ('eax',), answer), (0xc7fd9, ('eax', 'edx', 'ebx', 'ecx'), answer), (0x7cba1, ('eax',), None),
+    (0x3d01c, ('eax', 'edx'), None), (0x824c1, (), answer), (0x7242f, ('eax',), None),
+    (0x4a3ec, ('eax',), answer), (0x2e914, ('eax', 'edx', 'ebx'), None),
+]:
+    e.record(addr, '%x' % addr, calls, regs=regs, ret=ret)
+
+# the movement actions and the scan codes bound to them (keyboard codes)
+MOVES = [0, 1, 2, 3, 4, 5, 6, 7, 8, 0xa, 0x12, 0x16, 0x17, 0x21]
+
+
+def case(n, r, aim=False, walk=False):
     pw.restore()
     w = []
 
@@ -138,6 +160,68 @@ def case(n, r, aim=False):
             st(0x12ac00, 1, pick(0, 1))
             st(0x1a5af4, 4, pick(0x40, 0xffffffc0, r.getrandbits(32)))
             st(0x1a5b32, 2, pick(0xffff, 1))
+    if walk:
+        op = 'frame'
+        codes = r.sample(range(2, 0x58), len(MOVES))
+        for a, k in zip(MOVES, codes):
+            st(0x195eb0 + a, 1, k)
+            st(0x142308 + k, 1, 0)
+            st(0x190484 + k, 1, 0)
+        for a, k in zip(MOVES, codes):
+            if r.random() < (0.5 if a in (0, 2, 4) else 0.12):
+                st(0x142308 + k, 1, 1)
+                if r.random() < 0.3:
+                    st(0x190484 + k, 1, 1)
+        st(0x195db8, 4, pick(0, 0, 0, 0, 1, 2))
+        st(0x196277, 1, pick(1, 1, 1, 0))
+        st(0x196272, 1, pick(0, 0, 0, 0, 1))
+        st(0x196274, 1, pick(0, 0, 0, 1))
+        st(0x1940d4, 1, pick(0, 0, 0, 0x24, 4))
+        st(0x1940da, 1, pick(0, 0, 0, 0x40))
+        st(0x1940d5, 1, pick(0, 0, 0, 2))
+        st(0x195e7b, 1, pick(0, 0x80, 0x10, r.randrange(256)))
+        st(0x195e7f, 1, pick(0, 0, 1))
+        st(0x196279, 1, pick(0, 1, 2, 3))
+        st(0x195f64, 2, pick(0, 1, 3, 0xfffd, 0xfffe, r.randrange(0x10000)))
+        st(0x195f66, 2, pick(0, 3, 0xfffd, r.randrange(0x10000)))
+        st(0x1959b8, 4, pick(0, 0x100, 0xffffff00, r.randrange(-0x300, 0x300)))
+        st(0x1959bc, 4, pick(0, 0x200, 0xfffffe00, r.randrange(-0x300, 0x300)))
+        st(0x187ca4, 4, pick(0, 0x14, 0x50, -0x10, r.randrange(0x100)))
+        st(0x195cb8, 4, pick(0, 0, cam))
+        st(0x195c70, 4, pick(0, 0, cam))
+        st(0x195f5a, 2, pick(0, 10000, r.randrange(0x10000)))
+        st(0x1a5ae4, 4, pick(0, e.u32(0x46c), (e.u32(0x46c) - 0xe) & 0xffffffff, (e.u32(0x46c) - 0xf) & 0xffffffff))
+        st(0x195bf4, 4, pick(0, 0x1000, r.getrandbits(32)))
+        st(0x1a5b00, 4, pick(0, e.u32(0x195bf4), (e.u32(0x195bf4) - 1) & 0xffffffff, (e.u32(0x195bf4) - 2) & 0xffffffff))
+        st(body + 0x109, 2, pick(0, 0x32, 0x64, 0xfff6))
+        st(body + 0x43, 1, pick(0, 6))
+        st(body + 0x8b, 1, pick(0, 1, 2, 3))
+        st(0x195a8c, 4, pick(0, 0x1800, 0x2000, r.randrange(0x4000)))
+        st(0x195bec, 4, pick(0x3e0100, 0x3e0100))
+        st(0x3e0104, 2, pick(0, 2))
+        st(0x1789fa, 1, pick(1, 2, 3))
+        st(0x196d60, 4, pick(0, 0x400, r.randrange(-0x800, 0x800)))
+        st(0x1a5ad0, 4, 0xffffffff)
+        answers.clear()
+        answers.extend([pick(0, 0, 0, 0, 1), r.randrange(9), pick(0, 0x6b, r.randrange(0x140)),
+                        pick(0, 0x30, r.randrange(0xc8))])
+        answers.extend(pick(0, 0, 0, 1, 2, 4, 5, 0xa, 0x10, 0xfb, 0x100, r.getrandbits(32)) for _ in range(12))
+        ans = ' '.join('%x' % a for a in answers)
+        args = []
+        addr = 0x81425
+        calls.clear()
+        try:
+            res = '%x' % e.call(addr, budget=40_000_000)
+        except emu.GameExit:
+            res = 'exit'
+        except emu.Fault:
+            res = 'fault'
+        except emu.Hang:
+            res = 'hang'
+        print('%d %s | %s | %s | %s | %s | %s %s | %s | %x' % (
+            n, op, objs, ' '.join(w), '-', ans or '-', res,
+            ' ; '.join(calls) or '-', pw.digests(), e.u32(0xc5400)))
+        return
     answers.clear()
     answers.extend(pick(0, 0, 1, 2, 0xa, r.getrandbits(32)) for _ in range(3))
     ans = ' '.join('%x' % a for a in answers)
@@ -189,3 +273,7 @@ seed = int(sys.argv[3]) if len(sys.argv) > 3 else 1
 ra = random.Random(seed * 1000 + 1)
 for k in range(400):
     case(count + k, ra, aim=True)
+# the walking frame 81425: its own stream, after the aimed block
+rw = random.Random(seed * 1000 + 2)
+for k in range(1200):
+    case(count + 400 + k, rw, walk=True)

@@ -18,7 +18,10 @@ struct Rec {
 
 impl WalkHooks for Rec {
     fn call(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32 {
-        let returns = matches!(addr, 0x2_34EB | 0x6_9AB8 | 0x6_96F9);
+        let returns = matches!(
+            addr,
+            0x2_34EB | 0x6_9AB8 | 0x6_96F9 | 0x5_DA1D | 0x6_57B2 | 0x8_2609 | 0xC_7FD9 | 0x8_24C1 | 0x4_A3EC
+        );
         let v = if returns { self.answers.pop_front().unwrap_or(0) } else { 0 };
         let mut parts = vec![format!("{addr:x}")];
         parts.extend(args.iter().map(|a| format!("{a:x}")));
@@ -27,6 +30,15 @@ impl WalkHooks for Rec {
         }
         common::log(m, &mut self.log, parts.join(" "));
         v
+    }
+    /// 81343: the region and its corner from the case's answers, logged
+    /// as gen_walk logs its stub.
+    fn region(&mut self, m: &mut Machine, x: u32, y: u32) -> (u32, u32, u32) {
+        let d = self.answers.pop_front().unwrap_or(0);
+        let rx = self.answers.pop_front().unwrap_or(0);
+        let ry = self.answers.pop_front().unwrap_or(0);
+        common::log(m, &mut self.log, format!("81343 {x:x} {y:x} {d:x} {rx:x} {ry:x}"));
+        (d, rx, ry)
     }
 }
 
@@ -75,6 +87,7 @@ fn matches_original() {
             }),
             "steer" => common::run(m, |m| walk::steer(m, &mut h, args[0]).map(|()| 0)),
             "speed" => common::run(m, |m| walk::speed(m, &mut h, args[1], args[2], args[3]).map(|()| 0)),
+            "frame" => common::run(m, |m| walk::frame(m, &mut h).map(|()| 0)),
             o => panic!("{o}"),
         };
         let (res, rcalls) = p[5].split_once(' ').unwrap();
@@ -99,5 +112,5 @@ fn matches_original() {
         }
         cases += 1;
     }
-    assert!(cases >= 3400, "{cases} cases");
+    assert!(cases >= 4600, "{cases} cases");
 }
