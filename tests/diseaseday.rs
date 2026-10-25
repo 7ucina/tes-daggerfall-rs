@@ -61,7 +61,7 @@ impl MissileHooks for Fx<'_> {
             }
             _ => {
                 let args: Vec<String> = args.iter().map(|a| format!("{a:x}")).collect();
-                common::log(m, &mut self.calls, format!("{addr:x} {}", args.join(" ")));
+                common::log(m, self.calls, format!("{addr:x} {}", args.join(" ")));
             }
         }
         0
@@ -70,51 +70,51 @@ impl MissileHooks for Fx<'_> {
 
 impl SpellHooks for Fx<'_> {
     fn message(&mut self, m: &mut Machine, text: u32) {
-        common::log(m, &mut self.calls, format!("msg {text:x}"));
+        common::log(m, self.calls, format!("msg {text:x}"));
     }
 }
 
 impl ItemHooks for Fx<'_> {
     fn magic_item(&mut self, m: &mut Machine, item: u32, arg: u32) {
-        common::log(m, &mut self.calls, format!("mitem {item:x} {arg:x}"));
+        common::log(m, self.calls, format!("mitem {item:x} {arg:x}"));
     }
     fn artifact(&mut self, m: &mut Machine, item: u32, arg: u32) {
-        common::log(m, &mut self.calls, format!("art {item:x} {arg:x}"));
+        common::log(m, self.calls, format!("art {item:x} {arg:x}"));
     }
     fn book(&mut self, m: &mut Machine, item: u32, kind: u32) {
-        common::log(m, &mut self.calls, format!("book {item:x} {kind:x}"));
+        common::log(m, self.calls, format!("book {item:x} {kind:x}"));
     }
 }
 
 impl EffectHooks for Fx<'_> {
     fn notice(&mut self, m: &mut Machine, text: u32, flag: u32) {
-        common::log(m, &mut self.calls, format!("notice {text:x} {flag:x}"));
+        common::log(m, self.calls, format!("notice {text:x} {flag:x}"));
     }
     fn paper_doll(&mut self, m: &mut Machine) {
-        common::log(m, &mut self.calls, "doll".into());
+        common::log(m, self.calls, "doll".into());
     }
     fn hands(&mut self, m: &mut Machine) {
-        common::log(m, &mut self.calls, "hands".into());
+        common::log(m, self.calls, "hands".into());
     }
     fn pick_list(&mut self, m: &mut Machine, list: u32) {
-        common::log(m, &mut self.calls, format!("pick {list:x}"));
+        common::log(m, self.calls, format!("pick {list:x}"));
     }
     fn release_channel(&mut self, m: &mut Machine) {
-        common::log(m, &mut self.calls, "chan".into());
+        common::log(m, self.calls, "chan".into());
     }
     fn ask(&mut self, m: &mut Machine, args: [u32; 7]) {
         let args: Vec<String> = args.iter().map(|a| format!("{a:x}")).collect();
-        common::log(m, &mut self.calls, format!("ask {}", args.join(" ")));
+        common::log(m, self.calls, format!("ask {}", args.join(" ")));
     }
     fn stray_text(&mut self, m: &mut Machine) {
-        common::log(m, &mut self.calls, "stray".into());
+        common::log(m, self.calls, "stray".into());
     }
     fn equip_call(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32 {
         // the item window's drawing and input read (type 28h opens it)
         match addr {
-            0x9_2349 => common::log(m, &mut self.calls, "win".into()),
+            0x9_2349 => common::log(m, self.calls, "win".into()),
             0x12_B136 => {
-                common::log(m, &mut self.calls, "input".into());
+                common::log(m, self.calls, "input".into());
                 m.w8(0x12_AC00, 0);
             }
             _ => unreachable!("equip_call {addr:x} {args:x?}"),

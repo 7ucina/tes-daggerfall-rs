@@ -142,7 +142,7 @@ fn memset_past(m: &mut Machine, dst: u32, c: u8, n: u32) {
             }
         }
         let mut blocks = dw >> 2;
-        let mut sixteen = |m: &mut Machine, a: u32| {
+        let sixteen = |m: &mut Machine, a: u32| {
             if past(m, a, 16) {
                 return false;
             }
