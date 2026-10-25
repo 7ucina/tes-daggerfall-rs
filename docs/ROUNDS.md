@@ -2529,6 +2529,25 @@ Speed ideas:
 - **enter (50)**: fastobj is allowed (enter doesn't test the object
   system); it would also make room for queue item 5's real builders.
 
+Budget round (after the damage callers; vectors byte-identical, checked
+with cmp; times alone at the load noted):
+
+| generator | before | after | how |
+|---|---|---|---|
+| enter | 64 s alone (81-93 s at load 5-6) | synthetic half 40 s, region half 26 s, run together at load ~6 | split: gen_enter.py prints its synthetic cases + aim 5 (enter.txt), gen_enterregion.py (PART 'region') the region block + aims 2-4 (enterregion.txt); each block has its own stream and sessions, so the lines are the single run's, split at its markers; tests/enter.rs replays each file in its own #[test] |
+| frame | 60.8 s (load 2.5) | 54.8 s | native stubs: stubhook specs may set a constant EAX (Emu.record(set_eax=0)); the plain() stubs without queued answers or side effects (130-odd of 140) no longer call back into Python |
+| restloop | 53.8 s (load 3) | 50.2 s | the same, for its no-stack, unanswered stubs |
+| crime, diseaseday | 57 s, 52 s | unchanged | emulation-bound (the 1e9-instruction sentences, 21 emulated days); faster means fewer instructions, i.e. different cases - left as audit 6's ideas |
+
+Profile notes (gen_frame, 150 cases, cProfile): before, 7.7 s with a
+third in Python stub dispatch (27k _stub calls, mostly plain()); after,
+5.9 s: emulation ~1.4 s, remaining Python stubs (stack-argument and
+answered ones) 0.9 s, pool-world object creation 0.8 s (the emulated
+allocator - fastobj is ruled out by the stale stack), fnv digests of
+DGROUP and the arena 0.6 s, boot 0.6 s once. gen_restloop: emulation
+6.5 of 15.5 s, Python stubs 2.6 s. gen_click and gen_guild use the same
+plain() pattern and could take the same change (not over budget).
+
 ## 9. Audit 6 round 2 status: the damage callers (partial)
 
 Now for real:
