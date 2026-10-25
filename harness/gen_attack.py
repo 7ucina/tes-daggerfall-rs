@@ -42,7 +42,8 @@ from poolworld import PoolWorld  # noqa: E402
 
 pw = PoolWorld(sys.argv[1], sys.argv[2])
 e = pw.e
-r = random.Random(int(sys.argv[3]) if len(sys.argv) > 3 else 1)
+SEED0 = int(sys.argv[3]) if len(sys.argv) > 3 else 1
+r = random.Random(SEED0)
 count = int(sys.argv[4]) if len(sys.argv) > 4 else 2000
 BUDGET = 20_000_000
 SCR = 0x3A0000  # location record, building record, foot flag, turn's out
@@ -98,10 +99,27 @@ def heading(m):
 
 def pick(m):
     out = m.reg('ebx')
+    if q.get('real'):
+        # the pick block: 13F4B runs for real; the buffer's address and
+        # the two dwords 733AD's stack held there are kept for the test
+        if q.get('plant'):
+            # what 733AD's stack holds at [ebp-58h]: planted (an odd flags
+            # word and an object, so the stale path is seen)
+            m.w32(out, q['plant'][0])
+            m.w32(out + 4, q['plant'][1])
+        picks.append((out, m.u32(out), m.u32(out + 4)))
+        return emu.PASS
     f, o = q['pick']
     m.w32(out, f)
     m.w32(out + 4, o)
     calls.append('pick %x %x' % (f, o))
+
+
+def screen_pick(m):
+    """12A608 (XnGine): the planted record (the pick block only)."""
+    x, y = m.reg('eax'), m.reg('edx')
+    calls.append('spick %x %x %x' % (x, y, q['rec']))
+    m.set_reg('eax', q['rec'])
 
 
 def ahead(m):
@@ -127,6 +145,8 @@ def stale(m):
 
 e.stub(0xc808d, heading)
 e.stub(0x13f4b, pick)
+e.stub(0x12a608, screen_pick)
+picks = []
 e.stub(0xce70d, ahead)
 e.stub(0xc2000, aim)
 e.stub(0x2d62f, stale)
@@ -160,7 +180,7 @@ def near(writes, o, base, spread):
         writes.append((o + k, 4, (v + r.randrange(-spread, spread + 1)) & 0xFFFFFFFF))
 
 
-for n in range(count):
+def case(n, r, real=False):
     pw.restore()
     e.write(0, LOW)
     player = pw.player(size=0x300)
@@ -277,13 +297,42 @@ for n in range(count):
              key=[r.choice([0, 1, 1])], at=[r.getrandbits(32)])
     answers['guards'] = r.choice([0, 0, 1])
     answers['infected'] = r.choice([0, 1])
+    q['real'] = real
+    if real:
+        # the pick block: XnGine's record (face, model) planted at
+        # SCR+1F0h - the door's own model (a model of kind 6/20h), a flat
+        # record the door carries (kinds 2, 8, 21h, 22h, 35h at the frame
+        # [1959AC]), nothing (1), or a model no object holds
+        rec = SCR + 0x1f0
+        how = r.choice(['model', 'model', 'flat', 'flat', 'none', 'other'])
+        model = {'model': door + 0x47, 'flat': 0, 'none': 1, 'other': crs[0] + 0x47}[how]
+        pw_ = [(rec, 4, r.getrandbits(32)), (rec + 4, 4, model)]
+        if how == 'model':
+            pw_.append((door, 1, r.choice([0x20, 0x20, 6])))
+        if how == 'flat':
+            pw_ += [(door, 1, r.choice([2, 8, 0x21, 0x22, 0x35])), (door + 0x2f, 4, r.choice([rec, rec, rec + 4])),
+                    (door + 1, 2, r.choice([e.u32(0x1959ac) & 0xFFFF, e.u32(0x1959ac) & 0xFFFF, 7]))]
+        pw_ += [(0x19629f, 1, r.choice([0, 1])), (0x142340, 1, r.choice([0, 0, 1]))]
+        if r.random() < 0.5:
+            # the view's edge: full-screen flag off and the view's height
+            # about the cursor's y (100), so 13F4B may leave the buffer
+            pw_ += [(SCR + 0x80, 1, r.getrandbits(8) & 0xfe), (SCR + 0x1c2, 2, r.choice([0, 50, 99, 100, 101, 150]))]
+        for a, s_, v in pw_:
+            e.write(a, v.to_bytes(s_, 'little'))
+        w += pw_
+        q['rec'] = rec
+        q['plant'] = r.choice([None, (r.getrandbits(32) | 1, r.choice([door, crs[0]]))])
     ans = ('wk:%x ' % wk) + 'seen:%s sight:%s hear:%s has:%s key:%s at:%s pick:%x.%x dmg:%x.%x' % tuple(
         [','.join('%x' % v for v in q[k]) for k in ('seen', 'sight', 'hear', 'has', 'key', 'at')] +
         list(q['pick']) + [answers['guards'], answers['infected']])
     calls.clear()
     stales.clear()
+    picks.clear()
     k = r.random()
-    if k < 0.22:
+    if real:
+        args = [player]
+        op, addr = 'swing', 0x733ad
+    elif k < 0.22:
         args = [r.choice([player, player, player, crs[0]])]
         op, addr = 'swing', 0x733ad
     elif k < 0.31:
@@ -346,7 +395,19 @@ for n in range(count):
         res = 'hang'
     except emu.Fault:
         res = 'fault'
+    if os.environ.get('ATTACK_DUMP') == str(n):
+        sys.stderr.write('SCR %s\n' % e.read(SCR, 0x100).hex())
+    if real:
+        ans += ' real:%x pbuf:%s' % (q['rec'], ','.join('%x.%x.%x' % t for t in picks) or '-')
     print('%d %s %s | %s | %s stale:%s | %s %s | %s %d' % (
         n, op, ' '.join('%x' % a for a in args), ' '.join('%x:%d:%x' % t for t in w), ans,
         ','.join('%x' % v for v in stales), res, ' ; '.join(calls) or '-',
         pw.digests() + ' %08x' % fnv(e.read(SCR, 0x100)), e.u32(emu.RAND_SEED)))
+
+
+for n in range(count):
+    case(n, r)
+# the pick block (own stream): 13F4B runs for real from the swing
+ra = random.Random(SEED0 * 1000 + 1)
+for n in range(count, count + 300):
+    case(n, ra, True)

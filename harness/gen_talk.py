@@ -71,7 +71,10 @@ rec(0x287BD, 'R', ('eax', 'edx'))
 # 1664A's quest message 4A748 runs for real (the quest's QRC, read
 # through the data paths the cases set)
 rec(0xC7FD9, 'D', ('eax', 'edx', 'ebx', 'ecx'), 'dist')
-rec(0x41347, 'G', (), 'seen')
+# 41347 runs for real in block 6 (REAL41), its lines of sight 23C72 logged "V"
+REAL41 = [False]
+rec(0x41347, 'G', (), 'seen', unless=lambda ret: REAL41[0])
+rec(0x23C72, 'V', ('eax', 'edx'), 'sight')
 rec(0x40C87, 'S', ('eax',))
 rec(0x12DB50, 'X', ('eax',))
 # the picture loads; 1D2F0 and 1D46A load RUMOR.DAT for real
@@ -936,6 +939,77 @@ r = random.Random((int(sys.argv[3]) if len(sys.argv) > 3 else 1) * 1000 + 5)
 BLOCK5 = int(sys.argv[8]) if len(sys.argv) > 8 else 200
 for n in range(count + EXTRA + BLOCK3 + BLOCK4, count + EXTRA + BLOCK3 + BLOCK4 + BLOCK5):
     case2(n, force=True)
+
+# block 6 (its own stream, after block 5): 14AE8 with the talked-to
+# person's faction a guard's (+36h = 4) and 41347 run for real - the
+# area's people planted under [199670] (guards by picture 399, others,
+# empty slots), the area kind, and each line of sight 23C72 answered from
+# a script ("V")
+BLOCK6 = int(sys.argv[9]) if len(sys.argv) > 9 else 200
+r = random.Random((int(sys.argv[3]) if len(sys.argv) > 3 else 1) * 1000 + 6)
+PPL6 = 0x318000
+start6 = count + EXTRA + BLOCK3 + BLOCK4 + BLOCK5
+for n in range(start6, start6 + BLOCK6):
+    restore()
+    session()
+    hit[0] = 0
+    tlog.clear()
+    rumours = None
+    op = 'converse'
+    seed = r.getrandbits(32)
+    fills = [(a, sz, n * 16 + k) for k, (a, sz) in enumerate(BUFS)]
+    writes = [(emu.RAND_SEED, w32(seed))]
+    for a, sz, s_ in fills:
+        e.write(a, fill(s_, sz))
+    ids = world(n, writes)
+    dist = r.choice([0, 0x7FF, 0x800, r.getrandbits(16)])
+    known = r.choice([0, 1])
+    answers.update(person=lambda: PB, known=lambda: known, dist=lambda: dist)
+    convo(writes, ids)
+    writes.append((WORDS, b''.join((bytes([0x61 + k]) * r.randrange(1, 6) + b' ').ljust(16, b'\0')
+                                   for k in range(8))))
+    factions(writes, ids)
+    writes += [(0x1965E0, w32(OBJ)), (OBJ, bytes([r.choice([8, 0x35, 0x35, 0x12])])),
+               (0x19626F, bytes([0])), (0x196274, bytes([0])),
+               (0x190D10, bytes([r.choice([0, 1])])), (0x1966BA, bytes([r.choice([0, 0, 1])])),
+               (0x1966B2, bytes([r.choice([0, 1, 2])])), (0x1966AE, bytes([r.choice([0, 1, 1])])),
+               (0x1966B1, bytes([r.choice([0, 0, 1, 2, 3])])),
+               (0x1966AC, w16(r.choice([0, 0, 10, -10])))]
+    for k in range(3):
+        writes.append((0x1965CC + 4 * k, w32(r.choice([0, 0, 5, -20, r.randrange(-10, 50)]))))
+    # the faction a guard's, the people about
+    fac = FACS + 0x5C * r.randrange(len(ids))
+    writes += [(0x196594, w32(fac)), (fac + 0x36, bytes([r.choice([4, 4, 4, 3])])),
+               (0x1789FA, bytes([r.choice([0, 1, 2, 2, 3])]))]
+    npp = r.choice([0, 1, 2, 3, 4, 5])
+    for i in range(npp):
+        o = PPL6 + 0x100 * i
+        pic = r.choice([399, 399, 398, 400, r.randrange(512)])
+        writes += [(o + 0x1B, w16((pic << 7) | r.randrange(0x80))),
+                   (0x199670 + 4 * i, w32(r.choice([o, o, o, 0])))]
+    writes.append((0x1996F4, w32(npp if r.random() < 0.9 else r.choice([0, 0xFFFFFFFF]))))
+    sights = [r.choice([0, 1, 1]) for _ in range(8)]
+    answers['sight'] = lambda: sights.pop(0) if sights else 0
+    apply([], writes)
+    args = ''
+    for at in (0x1965EC, 0x195BE8, 0x1965E4, 0x19658C, 0x1965F8):
+        k = r.choice(['none', 'freed', 'alloc'])
+        args += ' %s' % k
+        e.w32(at, {'none': 0, 'freed': 0x97979797}[k] if k != 'alloc'
+              else e.call(0xA00AF, eax=0x40, edx=0x1703F0, ebx=1))
+    e.w32(0x196598, DIRBUF + 0xFD00)
+    e.write(DIRBUF + 0xFD00, fill(n * 16 + 15, 0x800))
+    calls.clear()
+    args += ' %x' % OBJ
+    REAL41[0] = True
+    res = run(0x14AE8, eax=OBJ)
+    REAL41[0] = False
+    args = args.strip()
+    ran(str(res))
+    print('%s %d %x %s | %s | %s | %s | %s %s | %s | %s | %s' % (
+        op, n, seed, 'U' if hit[0] else 'P', ','.join('%x:%x:%d' % f for f in fills),
+        ','.join('%x:%s' % (a, b.hex()) for a, b in writes if b), args or '-',
+        res, ' ; '.join(calls) or '-', digests(), '-', timestubs.time_digest(tlog)))
 
 # a one-off sweep (QRC_SWEEP=1, not in the vectors): every message of every
 # QRC through 4A748 at widths 0 and 100h, and every TEXT.RSC record

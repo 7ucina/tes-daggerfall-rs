@@ -131,8 +131,16 @@ impl TalkHooks for Replay {
     fn distance(&mut self, m: &mut Machine, x1: u32, z1: u32, x2: u32, z2: u32) -> u32 {
         self.call(m, "D", &[x1, z1, x2, z2], true)
     }
-    fn crime_seen(&mut self, m: &mut Machine) -> u32 {
-        self.call(m, "G", &[], true)
+    /// gen_talk stubs 41347 ("G") but in block 6, where it runs for real
+    /// with each line of sight logged ("V"): the log's next call says which
+    fn crime_seen(&mut self, m: &mut Machine) -> Option<u32> {
+        if self.tags.get(self.at).is_some_and(|t| t == "G") {
+            return Some(self.call(m, "G", &[], true));
+        }
+        daggerfall::talk::crime_seen(m, self)
+    }
+    fn line_of_sight(&mut self, m: &mut Machine, a: u32, b: u32) -> u32 {
+        self.call(m, "V", &[a, b], true)
     }
     fn send_guards(&mut self, m: &mut Machine, reason: u32) {
         self.call(m, "S", &[reason], false);

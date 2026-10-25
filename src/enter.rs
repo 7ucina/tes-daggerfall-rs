@@ -62,6 +62,13 @@ pub trait EnterHooks: RegionHooks {
     /// terrain quarter redone).
     fn call(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32;
 
+    /// 41347: who of the area's people sees the player, run for real
+    /// (guards::seen) by default, each line of sight through `call`
+    /// (23C72). None where the original faults.
+    fn seen(&mut self, m: &mut Machine) -> Option<u32> {
+        crate::guards::seen(m, &mut |m, a, b| self.call(m, 0x2_3C72, &[a, b]))
+    }
+
     /// 1EC32: a town's blocks (86B0B). The port's (townblock.rs), its
     /// XnGine callees through `call`; hooks whose callers stub the
     /// builder give it to `call` by address instead.
@@ -575,7 +582,7 @@ pub fn may_enter(m: &mut Machine, h: &mut impl EnterHooks, rec: u32) -> Option<u
         let level = rem0(m.r16(rec) as i32, 10) + 3;
         let door = object::find_by_id(m, m.r32(WORLD), m.r32(rec + 0x14));
         if pick_lock(m, h, rec, level, door)? != 0 {
-            let caught = h.call(m, 0x4_1347, &[]) != 0 || {
+            let caught = h.seen(m)? != 0 || {
                 let skill = m.r16(m.r32(PLAYER) + 0xFD) as i16 as i32;
                 range(m, 1, 300)? < 100 - skill
             };
