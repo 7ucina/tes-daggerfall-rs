@@ -7,7 +7,7 @@ use daggerfall::random::SEED;
 mod common;
 use common::hex;
 
-const CMP: [(u32, usize); 13] = [
+const CMP: [(u32, usize); 14] = [
     (0x19_5A00, 0x100),
     (0x19_5BE0, 0x20),
     (0x19_6260, 0x60),
@@ -21,11 +21,11 @@ const CMP: [(u32, usize); 13] = [
     (0x19_6030, 8),
     (0x19_6088, 0x10),
     (0x18_8A40, 0x90),
+    (0x18_DC00, 0x2C),
 ];
 
 struct Rec {
     calls: Vec<String>,
-    guards: u32,
     infected: u32,
     player: u32,
 }
@@ -48,12 +48,14 @@ impl BreakSide for Rec {
 }
 
 impl DamageHooks for Rec {
-    fn guards_near(&mut self, _: &mut Machine) -> u32 {
-        self.calls.push(format!("guards {:x}", self.guards));
-        self.guards
+    fn open_case(&mut self, _: &mut Machine, crime: u32) -> Option<()> {
+        self.calls.push(format!("case {crime:x}"));
+        Some(())
     }
-    fn surrender(&mut self, _: &mut Machine, flag: u32) {
-        self.calls.push(format!("yield {flag:x}"));
+    fn screen(&mut self, m: &mut Machine, addr: u32, _: &[u32]) -> u32 {
+        assert_eq!(addr, 0xC_D53C, "the hurt flash's XnGine call");
+        self.calls.push(format!("cd53c {:x}", m.r16(0x14_294C)));
+        0
     }
     fn faction_event(&mut self, _: &mut Machine, faction: u32, delta: u32) {
         self.calls.push(format!("fevent {faction:x} {delta:x}"));
@@ -63,9 +65,6 @@ impl DamageHooks for Rec {
     }
     fn hurt_effect(&mut self, _: &mut Machine, obj: u32) {
         self.calls.push(format!("hurt {obj:x} 0 2"));
-    }
-    fn player_hurt(&mut self, _: &mut Machine, amount: i32) {
-        self.calls.push(format!("phurt {:x}", amount as u32));
     }
     fn transform(&mut self, _: &mut Machine, item: u32, obj: u32) {
         self.calls.push(format!("transform {item:x} {obj:x}"));
@@ -154,7 +153,7 @@ fn matches_original() {
         }
         let ans: Vec<u32> = p[3].split(' ').map(hex).collect();
         common::faction_tree(&mut m, p[7]);
-        let mut rec = Rec { calls: Vec::new(), guards: ans[0], infected: ans[1], player: objs[0] };
+        let mut rec = Rec { calls: Vec::new(), infected: ans[1], player: objs[0] };
         let mut h = RealBreak(&mut rec);
         m.w32(SEED, hex(head[1]));
         let op: Vec<&str> = p[4].split(' ').collect();

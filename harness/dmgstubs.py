@@ -16,12 +16,9 @@ def install(e, calls, answers, skip=()):
             return
         e.record(addr, tag, calls, regs=regs, ret=(lambda: answers[key]) if key else None)
 
-    rec(0x40afd, 'guards', (), 'guards')
-    rec(0x40fc1, 'yield', ('eax',))
     rec(0x1b470, 'fevent', ('eax', 'edx'))
     rec(0x3f09f, 'msgid', ('eax', 'edx'))
     rec(0x2f490, 'hurt', ('eax', 'edx', 'ebx'))
-    rec(0x2f3fa, 'phurt', ('eax',))
     rec(0x797e2, 'transform', ('eax', 'edx'))
     # the quest events 4BBD8 run; their quest messages:
     rec(0x3edf4, 'qmsg', ('eax', 'edx', 'ebx'))
@@ -38,3 +35,11 @@ def install(e, calls, answers, skip=()):
                                              m.reg('ecx')))
     if 0x2257c not in skip:
         e.stub(0x2257c, loot)
+    # 40AFD, 40FC1 and 2F3FA run for real; the court 40FC1 opens and the
+    # hurt flash's XnGine call (logged with the view row it set):
+    rec(0x20c87, 'case', ('eax',))
+
+    def flash(m):
+        calls.append('cd53c %x' % m.u16(0x14294c))
+    if 0xcd53c not in skip:
+        e.stub(0xcd53c, flash)

@@ -105,12 +105,14 @@ pub struct DmgAnswers {
 macro_rules! damage_hooks {
     ($t:ty) => {
         impl daggerfall::damage::DamageHooks for $t {
-            fn guards_near(&mut self, _: &mut daggerfall::machine::Machine) -> u32 {
-                self.calls.push(format!("guards {:x}", self.dmg.guards));
-                self.dmg.guards
+            fn open_case(&mut self, _: &mut daggerfall::machine::Machine, crime: u32) -> Option<()> {
+                self.calls.push(format!("case {crime:x}"));
+                Some(())
             }
-            fn surrender(&mut self, _: &mut daggerfall::machine::Machine, flag: u32) {
-                self.calls.push(format!("yield {flag:x}"));
+            fn screen(&mut self, m: &mut daggerfall::machine::Machine, addr: u32, _: &[u32]) -> u32 {
+                assert_eq!(addr, 0xC_D53C, "the hurt flash's XnGine call");
+                self.calls.push(format!("cd53c {:x}", m.r16(0x14_294C)));
+                0
             }
             fn faction_event(&mut self, _: &mut daggerfall::machine::Machine, faction: u32, delta: u32) {
                 self.calls.push(format!("fevent {faction:x} {delta:x}"));
@@ -120,9 +122,6 @@ macro_rules! damage_hooks {
             }
             fn hurt_effect(&mut self, _: &mut daggerfall::machine::Machine, obj: u32) {
                 self.calls.push(format!("hurt {obj:x} 0 2"));
-            }
-            fn player_hurt(&mut self, _: &mut daggerfall::machine::Machine, amount: i32) {
-                self.calls.push(format!("phurt {:x}", amount as u32));
             }
             fn transform(&mut self, _: &mut daggerfall::machine::Machine, item: u32, obj: u32) {
                 self.calls.push(format!("transform {item:x} {obj:x}"));
