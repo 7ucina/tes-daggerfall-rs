@@ -91,4 +91,5 @@ pub mod trade;
 pub mod travel;
 pub mod world;
 pub mod render;
+pub mod texture;
 mod boot_table;
