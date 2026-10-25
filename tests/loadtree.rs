@@ -26,8 +26,12 @@ impl TreeLoadHooks for Rec {
     fn place_player(&mut self, _: &mut Machine, x: u32, z: u32) {
         self.0.push(format!("P {x:x} {z:x}"));
     }
-    fn load_area(&mut self, _: &mut Machine, region: u32, outdoors: u32, location: u32) {
+    fn load_area(&mut self, _: &mut Machine, region: u32, outdoors: u32, location: u32) -> Option<()> {
         self.0.push(format!("R {region:x} {outdoors:x} {location:x} 0"));
+        Some(())
+    }
+    fn area_call(&mut self, _: &mut Machine, addr: u32, _: &[u32]) -> u32 {
+        unreachable!("gen_loadtree stubs 876AD whole ({addr:x})")
     }
     fn reset_camera(&mut self, _: &mut Machine) {
         self.0.push("C".into());

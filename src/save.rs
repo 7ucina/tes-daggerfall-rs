@@ -385,9 +385,32 @@ pub fn relink(m: &mut Machine, mut f: u32) {
 pub trait TreeLoadHooks: crate::factiontxt::FactionLoadHooks {
     /// 20057: settle the position read from the file (x, z).
     fn place_player(&mut self, m: &mut Machine, x: u32, z: u32);
-    /// 876AD: load the area the save was made in (region, outdoors byte,
-    /// location word).
-    fn load_area(&mut self, m: &mut Machine, region: u32, outdoors: u32, location: u32);
+    /// 876AD(region, outdoors byte, location word, 0): load the area the
+    /// save was made in - enter.rs's relocate by default, through
+    /// `TreeEnter`. None where it faults or ends the game.
+    fn load_area(&mut self, m: &mut Machine, region: u32, outdoors: u32, location: u32) -> Option<()>
+    where
+        Self: Sized,
+    {
+        crate::enter::relocate(m, &mut TreeEnter(self), region, outdoors, location, 0)
+    }
+    /// The area load's (876AD's) unported callees by address, 1DF7F (the
+    /// new region's load), C2D81 and the fatal box 50069 among them.
+    fn area_call(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32;
+    /// 1EC32 inside the area load (the port's townblock.rs by default).
+    fn area_town_blocks(&mut self, m: &mut Machine) -> Option<()>
+    where
+        Self: Sized,
+    {
+        crate::arrive::town_blocks(m, &mut TreeEnter(self))
+    }
+    /// 35D6D inside the area load (the port's dungeonblock.rs by default).
+    fn area_dungeon_block(&mut self, m: &mut Machine, rec: u32) -> Option<()>
+    where
+        Self: Sized,
+    {
+        crate::arrive::dungeon_block(m, &mut TreeEnter(self), rec)
+    }
     /// C2FF5 (XnGine): set the camera from C23C4.. (when there is no area).
     fn reset_camera(&mut self, m: &mut Machine);
 }
@@ -499,7 +522,32 @@ pub fn load_trees(m: &mut Machine, h: &mut impl TreeLoadHooks, dir: u32) -> Opti
     m.guard(|m| load_trees_inner(m, h, dir))?
 }
 
+/// 7AB25..7AC54, the tree section's header part: the region byte noted
+/// and set to FFh; SAVETREE.DAT opened under `dir`, its version, position,
+/// location word and outdoors byte read; the position settled (20057);
+/// the area loaded in the noted region (876AD) or, for location FFFFh,
+/// the camera set from the position and two 10h-byte tables cleared.
+pub fn load_header(m: &mut Machine, h: &mut impl TreeLoadHooks, dir: u32) -> Option<()> {
+    m.guard(|m| load_header_inner(m, h, dir))?
+}
+
 fn load_trees_inner(m: &mut Machine, h: &mut impl TreeLoadHooks, dir: u32) -> Option<()> {
+    load_header_inner(m, h, dir)?;
+    let read = |m: &mut Machine, at: u32, n: u32| crate::clib::read(m, m.r32(HANDLE), at, n);
+    crate::object::delete_one(m, m.r32(AREA_OBJECT))?;
+    let rec = m.r32(0x19_5BDC);
+    m.w32(AREA_BYTES, (m.r16(rec + 0x29) as u32).wrapping_mul(0x1A));
+    read(m, AREA_BYTES, 4);
+    let at = m.r32(rec + 0x2B);
+    read(m, at, m.r32(AREA_BYTES));
+    read_tree(m, h, m.r32(WORLD_ROOT))?;
+    read_tree(m, h, m.r32(QUEST_ROOT))?;
+    crate::links::load(m, m.r32(HANDLE));
+    close(m, m.r32(HANDLE));
+    Some(())
+}
+
+fn load_header_inner(m: &mut Machine, h: &mut impl TreeLoadHooks, dir: u32) -> Option<()> {
     let region = m.r8(0x19_6268) as u32;
     m.w8(0x19_6268, 0xFF);
     mc_site(m, SOURCE, 0x2A5);
@@ -514,7 +562,7 @@ fn load_trees_inner(m: &mut Machine, h: &mut impl TreeLoadHooks, dir: u32) -> Op
     h.place_player(m, m.r32(POSITION), m.r32(POSITION + 8));
     let location = m.r16(LOCATION) as u32;
     if location != 0xFFFF {
-        h.load_area(m, region, m.r8(0x17_89FA) as u32, location);
+        h.load_area(m, region, m.r8(0x17_89FA) as u32, location)?;
     } else {
         for i in 0..3 {
             m.w32(0xC_23C4 + 4 * i, m.r32(POSITION + 4 * i));
@@ -523,16 +571,6 @@ fn load_trees_inner(m: &mut Machine, h: &mut impl TreeLoadHooks, dir: u32) -> Op
         crate::cstring::memset_at(m, 0x1A_94B0, 0, 0x10, SOURCE, 0x2B8, 0x10);
         crate::cstring::memset_at(m, 0x1A_94A0, 0, 0x10, SOURCE, 0x2B9, 0x10);
     }
-    crate::object::delete_one(m, m.r32(AREA_OBJECT))?;
-    let rec = m.r32(0x19_5BDC);
-    m.w32(AREA_BYTES, (m.r16(rec + 0x29) as u32).wrapping_mul(0x1A));
-    read(m, AREA_BYTES, 4);
-    let at = m.r32(rec + 0x2B);
-    read(m, at, m.r32(AREA_BYTES));
-    read_tree(m, h, m.r32(WORLD_ROOT))?;
-    read_tree(m, h, m.r32(QUEST_ROOT))?;
-    crate::links::load(m, m.r32(HANDLE));
-    close(m, m.r32(HANDLE));
     Some(())
 }
 
@@ -1088,4 +1126,47 @@ pub fn load_game<H: TreeLoadHooks + QcomHooks>(m: &mut Machine, h: &mut H, slot:
         m.w16(player + 0x8D, 0);
     }
     Some(1)
+}
+
+/// The area load's hooks for a `TreeLoadHooks` (the save loader's 876AD):
+/// its unported callees by address (`area_call`), the fatal box as
+/// 50069, the discovery bits 1DC12 (ported, map.rs) and the new region's
+/// load 1DF7F by address; leaving the region (86314) runs ported; the
+/// block builders through `area_town_blocks` / `area_dungeon_block`.
+pub struct TreeEnter<'a, H: TreeLoadHooks>(pub &'a mut H);
+
+impl<H: TreeLoadHooks> crate::archive::ArchiveHooks for TreeEnter<'_, H> {
+    fn error(&mut self, m: &mut Machine, msg: u32) {
+        self.0.area_call(m, 0x5_0069, &[msg]);
+    }
+}
+
+impl<H: TreeLoadHooks> crate::map::RegionHooks for TreeEnter<'_, H> {
+    fn leave_area(&mut self, m: &mut Machine) {
+        crate::enter::leave_region(m, self);
+    }
+    fn load_region(&mut self, m: &mut Machine, region: u32) {
+        self.0.area_call(m, 0x1_DF7F, &[region]);
+    }
+}
+
+impl<H: TreeLoadHooks> crate::map::MapHooks for TreeEnter<'_, H> {
+    fn save_bits(&mut self, m: &mut Machine, region: u32) {
+        crate::map::save_bits(m, self, region);
+    }
+    fn location_id(&mut self, m: &mut Machine, x: u32, z: u32) -> u32 {
+        self.0.area_call(m, 0xC_2D81, &[x, z])
+    }
+}
+
+impl<H: TreeLoadHooks> crate::enter::EnterHooks for TreeEnter<'_, H> {
+    fn call(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32 {
+        self.0.area_call(m, addr, args)
+    }
+    fn town_blocks(&mut self, m: &mut Machine) -> Option<()> {
+        self.0.area_town_blocks(m)
+    }
+    fn dungeon_block(&mut self, m: &mut Machine, rec: u32) -> Option<()> {
+        self.0.area_dungeon_block(m, rec)
+    }
 }

@@ -69,28 +69,97 @@ def session(region):
     r_stub(re, 0x25bdd, ('eax',), r_light)
     re.stub(0x50069, r_box)
     re.stub(0x1dc12, lambda m: emu.PASS)
+    if LOAD:
+        r_stub(re, 0x20057, ('eax', 'edx'))
     print('region %x | -' % region)
     return rw
 
 
-def run_slice(e):
-    """663CC..6643F in 66352's frame, its work area at AREA."""
+def run_slice(e, start=START, end=END, ebp=AREA + 0x58, esp=AREA - 0x200):
+    """start..end in a caller's frame (by default 663CC..6643F in 66352's,
+    its work area at AREA)."""
     from unicorn import UcError
     from unicorn.x86_const import UC_X86_REG_EFLAGS, UC_X86_REG_EIP
-    esp = AREA - 0x200
-    for x, v in dict(eax=0, edx=0, ebx=0, ecx=0, esi=0, edi=0, ebp=AREA + 0x58, esp=esp).items():
+    for x, v in dict(eax=0, edx=0, ebx=0, ecx=0, esi=0, edi=0, ebp=ebp, esp=esp).items():
         e.set_reg(x, v)
     e.uc.reg_write(UC_X86_REG_EFLAGS, 0x202)
     e.fault = None
     e.exited = None
     try:
-        e.uc.emu_start(START, END, count=BUDGET)
+        e.uc.emu_start(start, end, count=BUDGET)
     except UcError as x:
         raise emu.Fault(e.fault or str(x))
     if e.exited is not None:
         raise emu.GameExit(e.exited)
-    if e.uc.reg_read(UC_X86_REG_EIP) != END:
+    if e.uc.reg_read(UC_X86_REG_EIP) != end:
         raise emu.Hang('budget')
+
+
+# PART 'load' (gen_loadarea.py): the save loader's area load instead -
+# 7A983's tree section header, 7AB25..7AC54 in its frame (FRAME; the save
+# directory string at ebp-440h): the region byte noted and set to FFh,
+# SAVETREE.DAT's version, position, location word and outdoors byte read
+# (a header written into the DOS model each case), the position settled
+# (20057, stubbed and logged), then 876AD(the noted region, outdoors,
+# location, 0) for real - always a change of region from FFh, so 86314
+# runs and 1DF7F (stubbed) is asked - or, for location FFFFh, the camera
+# (C2FF5, stubbed) and two tables cleared. Line: 'L n seed | steps | hdr |
+# result | calls | digests seed', hdr = 'region out loc x y z version'.
+LOAD = globals().get('PART') == 'load'
+FRAME = 0x3D0000
+DIR = FRAME - 0x440
+SAVETREE = 'save2\\SAVETREE.DAT'
+
+
+def load_case(rr, rw, k, aim=None):
+    re = rw.e
+    seed = rr.getrandbits(32)
+    rw.restore()
+    entercase.r_clear(re)
+    log.clear()
+    light[0] = 0
+    real = re.u32(0x196a28)
+    locs = re.u32(0x196a9c)
+    li = rr.randrange(real) if real else 0
+    loc_rec = locs + 0x11 * li if real else 0
+    steps = entercase.r_setup(rr, re, 'relocate', loc_rec)
+
+    def st(*xs):
+        steps.append([xs[0]] + ['%x' % (x & 0xFFFFFFFF) for x in xs[1:]])
+    region = rr.choice([rw.region] * 4 + [rr.randrange(62), 0xff])
+    st('b', 0x196268, region)
+    loc = rr.choice([li] * 5 + [0xffff, 0xffff, rr.randrange(real or 1), rr.getrandbits(16)])
+    out = rr.choice([0, 1, 1, 2, 3, 3, rr.randrange(256)])
+    pos = [rr.getrandbits(rr.choice([16, 24, 32])) for _ in range(3)]
+    version = rr.choice([0x126, 0x125, rr.getrandbits(32)])
+    entercase.build(rw, steps)
+    re.write(DIR, b'save2\\\0')
+    hdr = version.to_bytes(4, 'little') + b''.join(v.to_bytes(4, 'little') for v in pos) + \
+        loc.to_bytes(2, 'little') + bytes([out])
+    rw.d.files[rw.d.key(SAVETREE)] = bytearray(hdr)
+    rets.clear()
+    rets[0xc2d81] = rr.choice([re.u32(loc_rec) & 0xFFFFF if loc_rec else 0x12345, 0x12345])
+    rets[0x41347] = rr.choice([0, 1])
+    rets[0x342e3] = rr.choice([0, 1])
+    rets[0x14b45b] = rr.getrandbits(16)
+    rets[0x9a6d0] = rr.choice([0] + [1] * 6)
+    rets[0x4083a] = rr.choice([0, 1, 1])
+    rets[0xc7fd9] = rr.randrange(60000)
+    rets[0x25bdd] = rr.randrange(256)
+    re.w32(emu.RAND_SEED, seed)
+    try:
+        run_slice(re, 0x7AB25, 0x7AC54, FRAME, FRAME - 0x500)
+        res = 'ok'
+    except emu.Hang:
+        res = 'hang'
+    except emu.Fault:
+        res = 'fault'
+    except emu.GameExit:
+        res = 'exit'
+    ds = '%s %08x' % (entercase.r_digests(rw), fnv(re.read(AREA, 0x34)))
+    print('L %d %x | %s | %x %x %x %x %x %x %x | %s | %s | %s %x' % (
+        k, seed, ' '.join(':'.join(s) for s in steps), region, out, loc, pos[0], pos[1], pos[2], version, res,
+        ' ; '.join(log) or '-', ds, re.u32(emu.RAND_SEED)))
 
 
 def case(rr, rw, k, aim=None):
@@ -153,6 +222,20 @@ def case(rr, rw, k, aim=None):
     print('B %d %x | %s | %x | %s | %s | %s %x' % (k, seed, ' '.join(':'.join(s) for s in steps), n, res,
                                                  ' ; '.join(log) or '-', ds, re.u32(emu.RAND_SEED)))
 
+
+if LOAD:
+    rr = random.Random(seed0)
+    rw = None
+    k = 0
+    for region in REGIONS:
+        if rw is not None:
+            rw.e.close()
+        rw = session(region)
+        for _ in range(count // len(REGIONS)):
+            load_case(rr, rw, k)
+            k += 1
+    rw.e.close()
+    sys.exit(0)
 
 rr = random.Random(seed0)
 rw = None

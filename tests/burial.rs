@@ -2,6 +2,8 @@
 //! and 86397 for real) against the original's 663CC..6643F on real
 //! regions (harness/gen_burial.py).
 use daggerfall::disease::{CurseHooks, burial};
+use daggerfall::factiontxt::FactionLoadHooks;
+use daggerfall::save::{TreeLoadHooks, load_header};
 use daggerfall::machine::Machine;
 use daggerfall::random::SEED;
 use daggerfall::time::TimeHooks;
@@ -53,6 +55,34 @@ impl CurseHooks for Replay {
     }
 }
 
+impl FactionLoadHooks for Replay {
+    fn error(&mut self, _: &mut Machine, text: u32) {
+        unreachable!("the header part shows no error ({text:x})")
+    }
+}
+
+/// The save loader's header part: 20057 and C2FF5 replayed, 876AD for
+/// real (load_area's default) with its callees replayed.
+impl TreeLoadHooks for Replay {
+    fn place_player(&mut self, m: &mut Machine, x: u32, z: u32) {
+        self.call(m, 0x2_0057, &[x, z]);
+    }
+    fn reset_camera(&mut self, m: &mut Machine) {
+        self.call(m, 0xC_2FF5, &[]);
+    }
+    fn area_call(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32 {
+        self.call(m, addr, args)
+    }
+    fn area_town_blocks(&mut self, m: &mut Machine) -> Option<()> {
+        self.call(m, 0x1_EC32, &[]);
+        Some(())
+    }
+    fn area_dungeon_block(&mut self, m: &mut Machine, rec: u32) -> Option<()> {
+        self.call(m, 0x3_5D6D, &[rec]);
+        Some(())
+    }
+}
+
 fn parse_log(s: &str) -> Vec<(u32, Vec<u32>, u32)> {
     if s == "-" {
         return Vec::new();
@@ -65,6 +95,74 @@ fn parse_log(s: &str) -> Vec<(u32, Vec<u32>, u32)> {
             (hex(addr), args, hex(ret))
         })
         .collect()
+}
+
+/// gen_burial.py's PART 'load': the directory string at FRAME - 440h.
+const FRAME: u32 = 0x3D_0000;
+const DIR: u32 = FRAME - 0x440;
+
+fn load_case(rw: &mut common::RegionWorld, line: &str, seen: &mut std::collections::BTreeMap<String, i32>) {
+    let p: Vec<&str> = line.split(" | ").collect();
+    let head: Vec<&str> = p[0].split(' ').collect();
+    let hd: Vec<u32> = p[2].split(' ').map(hex).collect();
+    rw.restore();
+    let m = &mut rw.m;
+    m.mem[0..0x100].fill(0);
+    m.mem[R_WORK as usize..R_WORK as usize + 0x4_0000].fill(0);
+    m.mem[R_TERRAIN as usize..R_TERRAIN as usize + 0x4_0000].fill(0);
+    let world = m.r32(0x19_5AC4);
+    let mut objs = vec![world];
+    common::build_steps(rw, p[1], &mut objs);
+    let m = &mut rw.m;
+    for (i, b) in b"save2\\\0".iter().enumerate() {
+        m.w8(DIR + i as u32, *b);
+    }
+    // the header the generator wrote: version, x y z, location, outdoors
+    let mut hdr = hd[6].to_le_bytes().to_vec();
+    for v in &hd[3..6] {
+        hdr.extend(v.to_le_bytes());
+    }
+    hdr.extend((hd[2] as u16).to_le_bytes());
+    hdr.push(hd[1] as u8);
+    let f = m.dos.create("save2\\SAVETREE.DAT").unwrap();
+    m.dos.write(f, &hdr).unwrap();
+    m.dos.close(f).unwrap();
+    m.w32(SEED, hex(head[2]));
+    let mut h = Replay { log: parse_log(p[4]), at: 0 };
+    let got = common::run(m, |m| load_header(m, &mut h, DIR));
+    *seen.entry(format!("load {}", p[3])).or_insert(0) += 1;
+    check(rw, &p, got, &h, head[1]);
+}
+
+fn check(rw: &mut common::RegionWorld, p: &[&str], got: Option<()>, h: &Replay, n: &str) {
+    if p[3] == "hang" {
+        // out of budget: result only
+        assert_eq!((got, rw.m.exit_code), (None, None), "case {n}");
+        return;
+    }
+    let m = &mut rw.m;
+    if p[3] == "fault" {
+        // compared like an ok line up to the faulting access
+        assert!(m.latched(), "a None that isn't a latched fault, case {n}");
+    }
+    let res = match got {
+        Some(()) => "ok",
+        None if m.exit_code == Some(10) => "exit",
+        None => "fault",
+    };
+    assert_eq!(res, p[3], "result, case {n}");
+    assert_eq!(h.at, h.log.len(), "calls missing, case {n}");
+    let d = format!(
+        "{} {:08x} {:08x} {:08x} {:x} {:08x} {:x}",
+        rw.digests(),
+        common::fnv(&rw.m.mem[R_WORK as usize..R_WORK as usize + 0x4_0000]),
+        common::fnv(&rw.m.mem[0..0x100]),
+        common::fnv(&rw.m.mem[R_TERRAIN as usize..R_TERRAIN as usize + 0x4_0000]),
+        rw.m.r8(0x13_6911),
+        common::fnv(&rw.m.mem[AREA as usize..AREA as usize + 0x34]),
+        rw.m.r32(SEED)
+    );
+    assert_eq!(d, p[5], "memory, case {n}");
 }
 
 fn case(rw: &mut common::RegionWorld, line: &str, seen: &mut std::collections::BTreeMap<String, i32>) {
@@ -83,33 +181,24 @@ fn case(rw: &mut common::RegionWorld, line: &str, seen: &mut std::collections::B
     let mut h = Replay { log: parse_log(p[4]), at: 0 };
     let got = common::run(m, |m| burial(m, &mut h, AREA));
     *seen.entry(p[3].to_string()).or_insert(0) += 1;
-    if p[3] == "hang" {
-        // out of budget: result only
-        assert_eq!((got, rw.m.exit_code), (None, None), "case {}", head[1]);
+    check(rw, &p, got, &h, head[1]);
+}
+
+#[test]
+fn load_area_matches_original() {
+    if common::image().is_none() {
         return;
     }
-    if p[3] == "fault" {
-        // compared like an ok line up to the faulting access
-        assert!(m.latched(), "a None that isn't a latched fault, case {}", head[1]);
+    let mut seen = std::collections::BTreeMap::new();
+    let mut region: Option<common::RegionWorld> = None;
+    for line in common::vectors("loadarea.txt").lines() {
+        if let Some(r) = line.strip_prefix("region ") {
+            region = common::RegionWorld::with_tables(hex(r.split(' ').next().unwrap()));
+            continue;
+        }
+        load_case(region.as_mut().unwrap(), line, &mut seen);
     }
-    let res = match got {
-        Some(()) => "ok",
-        None if m.exit_code == Some(10) => "exit",
-        None => "fault",
-    };
-    assert_eq!(res, p[3], "result, case {}", head[1]);
-    assert_eq!(h.at, h.log.len(), "calls missing, case {}", head[1]);
-    let d = format!(
-        "{} {:08x} {:08x} {:08x} {:x} {:08x} {:x}",
-        rw.digests(),
-        common::fnv(&rw.m.mem[R_WORK as usize..R_WORK as usize + 0x4_0000]),
-        common::fnv(&rw.m.mem[0..0x100]),
-        common::fnv(&rw.m.mem[R_TERRAIN as usize..R_TERRAIN as usize + 0x4_0000]),
-        rw.m.r8(0x13_6911),
-        common::fnv(&rw.m.mem[AREA as usize..AREA as usize + 0x34]),
-        rw.m.r32(SEED)
-    );
-    assert_eq!(d, p[5], "memory, case {}", head[1]);
+    eprintln!("{seen:?}");
 }
 
 #[test]
