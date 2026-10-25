@@ -142,6 +142,8 @@ def case(n, r, aim=None):
         op = ('pickup', 'pickup', 'pickup', 'person', 'door', 'chest', 'person')[v]
     elif aim == 2:
         op = ('pickup', 'pickup', 'pickup', 'person', 'door', 'person')[n % 6]
+    elif aim == 3:
+        op = ('door', 'door', 'door', 'chest', 'chest', 'chest')[n % 6]
     # the player: record, object, memberships
     o.w(0x195be0, 4, PL)
     o.w(0x195aa0, 4, PO)
@@ -380,6 +382,89 @@ def case(n, r, aim=None):
         ansline = '%x %x %x %x %x %x %x %x %x' % (answers['npc'], answers['name'], answers['building'],
                                                   answers['quest'], answers['closed'], answers['yes'], stale,
                                                   answers['seen'], answers['hears'])
+    if aim == 3:
+        # aim block 3, by the case number (n % 6):
+        # 0..2 a ship's door (mode 1, the stale word a record, code 19Eh/9):
+        #   9A7B8 with the camera at CH, its parents up to a block (2Bh,
+        #   +15h bit 0) at CH+100h - directly (0), one parent between (1),
+        #   or a parent that is no block (2); the block's children at
+        #   CH+180h.. are door markers 13h/14h, flats that are no marker,
+        #   markers of another kind, and a child block whose list (at
+        #   LIST+100h) holds markers; heights around the camera's, equal
+        #   distances included;
+        # 3 / 4 an empty chest outdoors on a world block whose +22h byte
+        #   gives tables 9..0Eh (5FE55's extras; the chance at 186610 set);
+        # 5 an empty chest in a dungeon, by the door's building record kind
+        k = n % 6
+        o.w(0x120290, 4, 0)
+        if k < 3:
+            o.w(0x196276, 1, 1)
+            o.w(0x195d3c, 4, CODE)
+            o.w(CODE, 2, 0x19E)
+            o.w(CODE + 2, 1, 9)
+            stale = REC
+            e.w32(STALE_SLOT, stale)
+            cam, par, blk = CH, CH + 0x80, CH + 0x100
+            o.w(0x195aa4, 4, cam)
+            cy = r.choice([0, 0x100, -0x80, r.getrandbits(32)])
+            for off, v in ((7, r.randrange(-0x400, 0x400)), (0xB, cy), (0xF, r.randrange(-0x400, 0x400))):
+                o.w(cam + off, 4, v)
+            o.w(cam + 0x43, 4, blk if k == 0 else par)
+            o.w(par, 1, r.choice([0x2B, 0x22, 0]))
+            o.w(par + 0x15, 2, 0 if k == 1 else 1)
+            o.w(par + 0x43, 4, blk)
+            o.w(blk, 1, 0x2B if r.random() < 0.85 else 0x2C)
+            o.w(blk + 0x15, 2, r.choice([1, 3, 0x41]))
+            o.w(blk + 0x43, 4, 0)
+            kids = [CH + 0x180 + 0x80 * i for i in range(5)]
+            o.w(blk + 0x3F, 4, kids[0])
+            nlist = r.choice([0, 0, 2, 3])
+            for i, a in enumerate(kids):
+                last = i == len(kids) - 1
+                o.w(a + 0x37, 4, 0 if last else kids[i + 1])
+                o.w(a + 0x3F, 4, 0)
+                o.w(a + 0x15, 2, 0)
+                if last and nlist:
+                    # a child block with its own list of 11h-byte entries
+                    o.w(a, 1, 0x2B)
+                    o.w(a + 0x47 + 1, 1, nlist)
+                    o.w(a + 0x47 + 9, 4, LIST + 0x100)
+                    o.w(a + 0x1F, 4, r.getrandbits(32))
+                    for j in range(nlist):
+                        ent = LIST + 0x100 + 0x11 * j
+                        o.w(ent, 4, r.randrange(-0x300, 0x300))
+                        o.w(ent + 4, 4, cy + r.choice([-0x40, 0x40, 0, -0x200, 0x200]))
+                        o.w(ent + 8, 4, r.randrange(-0x300, 0x300))
+                        o.w(ent + 0xC, 2, 0xC7 << 7 | r.choice([0x15, 0x16, 0x15, 0x16, 4]))
+                    continue
+                o.w(a, 1, 0x22)
+                word = r.choice([0xC7 << 7 | 0x15, 0xC7 << 7 | 0x16, 0xC7 << 7 | 0x15, 0xC7 << 7 | 0x16,
+                                 0xC7 << 7 | 0x17, 0xC6 << 7 | 0x15, 0x1234])
+                o.w(a + 0x1B, 2, word)
+                o.w(a + 7, 4, r.choice([e.u32(cam + 7), r.randrange(-0x300, 0x300)]))
+                o.w(a + 0xB, 4, (cy + r.choice([-0x40, 0x40, 0, -0x200, 0x200, 0x7FFFFFFF])) & 0xFFFFFFFF)
+                o.w(a + 0xF, 4, r.choice([e.u32(cam + 0xF), r.randrange(-0x300, 0x300)]))
+        else:
+            o.w(0x196276, 1, r.choice([0, 2, 3]))
+            o.w(OBJ + 0x1B, 2, 0x6600)
+            o.w(OBJ + 0x3F, 4, 0)
+            o.w(PL + 0x81, 1, r.choice([1, 5, 20]))
+            if k < 5:
+                o.w(0x1789fa, 1, r.choice([0, 2, 3]))
+                wb = CH + 0x300
+                o.w(0x195bdc, 4, wb)
+                b = r.choice([0, 4, 5, 8, 0xC, 0xD, 0x10, 0x11, 1, 7, 9, 0xA])
+                o.w(wb + 0x22, 1, b)
+                t = e.u8(0x1865f2 + b) - 1
+                if 9 <= t <= 0xE:
+                    o.w(0x186610 + t, 1, r.choice([0, 1, 50, 100, 100]))
+            else:
+                o.w(0x1789fa, 1, 1)
+                answers.update(building=r.choice([REC, REC, 0]))
+                o.w(REC + 0x18, 1, r.choice(list(range(16))))
+        ansline = '%x %x %x %x %x %x %x %x %x' % (answers['npc'], answers['name'], answers['building'],
+                                                  answers['quest'], answers['closed'], answers['yes'], stale,
+                                                  answers['seen'], answers['hears'])
     if op == 'door':
         # 612A1 runs for real: the list from [19615F] (two objects at
         # LIST+200h/+280h) answers 'closed' - the first object's +17h word
@@ -437,3 +522,8 @@ for n in range(count, count + 280):
 rb = random.Random((int(sys.argv[3]) if len(sys.argv) > 3 else 1) * 1000 + 2)
 for n in range(count + 280, count + 280 + 240):
     case(n, rb, aim=2)
+
+# aim block 3 (its own stream, after block 2) - see case()
+rc = random.Random((int(sys.argv[3]) if len(sys.argv) > 3 else 1) * 1000 + 3)
+for n in range(count + 520, count + 520 + 180):
+    case(n, rc, aim=3)

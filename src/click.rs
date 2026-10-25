@@ -243,6 +243,10 @@ fn to_camera(m: &mut Machine, o: u32) {
 /// (nonzero: the door's closed quest building is the one in the list).
 /// None where the list runs past memory or round forever.
 pub fn to_camera_count(m: &mut Machine) -> Option<u32> {
+    m.guard(|m| to_camera_count_at(m)).flatten()
+}
+
+fn to_camera_count_at(m: &mut Machine) -> Option<u32> {
     let mut n = 0u32;
     let mut o = m.r32(0x19_615F);
     let mut steps = 0;
@@ -263,6 +267,10 @@ pub fn to_camera_count(m: &mut Machine) -> Option<u32> {
 /// 76A8F: an opened chest's contents (its children, by +37h) are moved to
 /// the camera. None where the list runs past memory or round forever.
 pub fn contents_to_camera(m: &mut Machine, chest: u32) -> Option<()> {
+    m.guard(|m| contents_to_camera_at(m, chest)).flatten()
+}
+
+fn contents_to_camera_at(m: &mut Machine, chest: u32) -> Option<()> {
     if chest == 0 {
         return Some(());
     }
@@ -293,6 +301,10 @@ fn copied(m: &mut Machine, line: u32) {
 /// farther from it in height - the other side - and sets [1940D5] bit 1.
 /// Nothing without both markers. None where the parents run past memory.
 pub fn ship(m: &mut Machine) -> Option<()> {
+    m.guard(|m| ship_at(m)).flatten()
+}
+
+fn ship_at(m: &mut Machine) -> Option<()> {
     let cam = m.r32(CAMERA);
     let mut o = m.r32(cam + 0x43);
     let mut steps = 0;
@@ -398,6 +410,10 @@ fn chest_treasure(m: &mut Machine, h: &mut impl ClickHooks, table: u32, chest: u
 /// which from then on stands in for the chest (kept): the 4% extra 614FB
 /// and the 2% 1Bh/4 item (45A1D) go to it.
 pub fn fill_chest(m: &mut Machine, h: &mut impl ClickHooks, chest: u32) -> Option<()> {
+    m.guard(|m| fill_chest_at(m, h, chest)).flatten()
+}
+
+fn fill_chest_at(m: &mut Machine, h: &mut impl ClickHooks, chest: u32) -> Option<()> {
     let mut steps = 0;
     if m.r8(0x17_89FA) == 1 {
         let rec = h.building(m, chest);
