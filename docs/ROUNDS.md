@@ -3320,3 +3320,17 @@ cheap per-page hash) instead of copying every range per case, keeping
 the same contract; the same would help every `fresh` pair. monster and
 crime are within 5 s of the limit (neither uses `fresh`: their time is
 emulation - crime's long sentences, monster's 3000 cases).
+
+**Done (after audit 7): progress 143 s -> 39 s alone**, vectors
+byte-identical (also under LEAKCHECK=1). Profile: `fresh` took 89 s of
+~130, nearly all in `e.read` copying ~3 MB out through uc_mem_read per
+case (29000 cases) just to compare it. `harness/leakcheck.py` now
+compares in place with libc memcmp against `e.ram` (the host mapping) -
+a whole range, then 4 KB pages only where it differs - and rewrites only
+the differing pages; the LEAKCHECK path (`_case`) does the same for its
+8 KB pages. The contract is unchanged (same ranges, same pages
+restored). Every `fresh` user, alone, at load ~1.5, all output
+byte-identical: disease 13.4 -> 11.9, magicitem 17.6 -> 10.9, save 3.0
+-> 2.6, region 9.2 -> 5.3, printf 15.1 -> 9.0, custom 19.2 -> 9.4, quest
+12.7 -> 6.7, spell 26.2 -> 7.9, text 26.2 -> 18.7 (s). tests/progress
+takes 8 s (common::fresh_case already restores natively); unchanged.

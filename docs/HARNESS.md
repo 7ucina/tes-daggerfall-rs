@@ -245,7 +245,12 @@ How a routine gets ported and checked. Read this before starting a round.
   vectors had depended on case order through stale stack, globals and
   partly filled buffers; and gen_diseaseday's wear cases, which digest six
   item blocks but filled only theirs (both sides now clear them).
-  `case(e, d)` also puts back the DOS model. Open: gen_diseaseday's curse
+  `case(e, d)` also puts back the DOS model. Both compare the guest
+  memory in place (libc memcmp on `e.ram`, the host mapping unicorn runs
+  on - a whole range first, then 4 KB pages only where it differs) and
+  rewrite only differing pages; copying each range out through
+  uc_mem_read every case was most of gen_progress's time (143 s alone,
+  39 s now). Open: gen_diseaseday's curse
   loops (restored to the first case, the next case's free faults in the
   pool: state the restore doesn't reach - unfound), and XnGine's data
   interleaved with its code below 170000h, which the full restore skips.
