@@ -85,8 +85,10 @@ pub struct Options {
 }
 
 /// One turn's input: the scan codes held down, the mouse buttons and its
-/// motion. The bindings are the game's (BETAPLYR.DAT is not read yet:
-/// `Engine::bind` sets them).
+/// motion. The bindings are the game's own, read at the start from the
+/// controls file Z.CFG names (BETAPLYR.DAT; controls.rs):
+/// `Engine::input_for` presses game actions by them, `Engine::bind`
+/// changes one.
 #[derive(Clone, Debug, Default)]
 pub struct Input {
     pub keys: Vec<u8>,
@@ -328,6 +330,8 @@ impl Engine {
         }
         put_str(m, NAME, "dummy");
         disk::add_dir(m, NAME);
+        self.load_controls()?;
+        let (m, h) = (&mut self.m, &mut self.h);
         put_str(m, 0x1A_5B88, "MAPSAVE.SAV");
         m.w32(0x19_5C44, WORK);
         m.w32(0x14_7954, NAMEBUF);
@@ -464,6 +468,56 @@ impl crate::save::TreeLoadHooks for Defaults {
     /// C2FF5 (XnGine's camera): by default.
     fn reset_camera(&mut self, m: &mut Machine) {
         self.answer(m, 0xC_2FF5, &[]);
+    }
+}
+
+// ---- the key bindings (init.c's controls, 4F07D..4F19C) ----
+
+impl crate::controls::ControlsHooks for Defaults {
+    /// CE8A0 (XnGine's mouse sensitivities into the two bytes): by
+    /// default, the bytes left as they are.
+    fn mouse_get(&mut self, m: &mut Machine, x: u32, y: u32) {
+        self.answer(m, 0xC_E8A0, &[x, y]);
+    }
+    /// CE88D (set them): by default.
+    fn mouse_set(&mut self, m: &mut Machine, x: u32, y: u32) {
+        self.answer(m, 0xC_E88D, &[x, y]);
+    }
+}
+
+/// The number of game actions with a binding.
+pub const ACTIONS: u32 = 0x26;
+
+impl Engine {
+    /// The default bindings, then the controls file (CONTROLS.DAT, or the
+    /// name Z.CFG's `controls` gives) if there is one: init.c's controls,
+    /// ported (controls.rs). Err where the original faults.
+    fn load_controls(&mut self) -> Result<(), String> {
+        let (m, h) = (&mut self.m, &mut self.h);
+        m.guard(|m| crate::controls::load(m, h)).flatten().ok_or("controls")?;
+        Ok(())
+    }
+
+    /// The scan or mouse code bound to game action `action` (0..25h):
+    /// below C8h a scan code, CAh/CBh the mouse buttons, CCh..CFh mouse
+    /// motion.
+    pub fn binding(&self, action: u32) -> u8 {
+        self.m.r8(input::BINDINGS + action)
+    }
+
+    /// An input holding game actions `actions` down by their bindings
+    /// (keys and mouse buttons; motion bindings give no input here).
+    pub fn input_for(&self, actions: &[u32]) -> Input {
+        let mut inp = Input::default();
+        for &a in actions {
+            match self.binding(a) {
+                0xCA => inp.left = true,
+                0xCB => inp.right = true,
+                c if c < 0xC8 && c != 0 => inp.keys.push(c),
+                _ => {}
+            }
+        }
+        inp
     }
 }
 
