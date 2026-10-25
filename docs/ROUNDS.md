@@ -3791,3 +3791,236 @@ need their cause established first.
 
 Left: the attack aim block above; click's two 287BD lines still by
 address.
+
+# Coverage audit 8 (master 34fcaf3)
+
+tools/coverage.py: **1480 of 3056 game functions, 362281 of 673012 bytes
+(53.8%)**, plus 15 XnGine routines (702 bytes) - unchanged since audit 7.
+Every round since was wiring or verification: the links' callees (§9),
+main's twelve world updates (§10), damage and pick wiring (§11), wiring 5
+leftovers and the frame's sites (§12), the custom screens' input (§13),
+area entry from its remaining callers (§14), hang lines (§15), small
+wiring (§16), the restore speed-up (§8 of audit 7), and the last two
+rounds of the fault-line state comparison (audit 6 §17). The port gained
+no bytes and lost no ground: what changed is how much of it runs from
+its real callers and how much of each vector line is compared.
+
+## 1. Remaining per module
+
+Unchanged from audit 7 §1 (no routine was ported since): 311 KB left -
+~55-60 KB in G/M modules (nearly all screens inside mixed modules), ~150
+KB presentation, ~63 KB C runtime, ~14 KB engine-side 3D, plus XnGine's
+81 KB. The largest: xxdef.c 52.5 K (C), travel.c 25.5 K (P, the travel
+map), xerftrc.c 10.6 K, colstuff.c 9.7 K (E), text.c 9.3 K (P), automap.c
+9.1 K (P), itemmakr.c 8.9 K, intrface.c 8.8 K, click.c 8.4 K (M/P).
+
+## 2. Hooks still standing
+
+Counted as in audit 7 (function entries cited inside a `pub trait`):
+**90 unported routines (26.7 KB)** named in hook traits - the same set as
+audit 7: no unported routine left or joined a trait, since the rounds
+wired ported code. **132 ported routines (50.5 KB)** are still named in
+some trait (127 / 49.0 KB at audit 7): each wiring round adds a default
+that calls the port and keeps the method for the generators that still
+stub it. Most named unported (traits naming it):
+
+| routine | traits | what | kind |
+|---|---|---|---|
+| 69938 | 12 | sound | P |
+| 23C72 | 5 | line of sight (ai, attack, enter, missile, talk) | E |
+| 7CA1F, 12B136, 12DB50, 7CB4F, 728D2 | 4-5 | pick lists, input, question box, weapon pictures | P |
+| 3EDF4, 7DE23 | 4 | message windows | P |
+| 58E15, 7D3CA, 7D62B | 3 | paper doll, recipe/effect screens | P |
+| 20057 | 3 | terrain at a map square (qcom, travel, tree load): wraps the ported 2010F | G, wiring only |
+| 135E39, 144FB4, C2D81 | 3 | XnGine pictures, block lookup | E/P |
+| 59973, 3F358, 14B45B, 92349, 12A608, 135D00, C2FF5, 85163, 77960 | 2 | screens, ground height, shelf, screen pick, models, creature place | M/P/E |
+
+## 3. Wireable now: ported routines still reached by a hook or by address
+
+From §9-§16's "still hooked / by address / unreached":
+
+- **5AAE4 (a spell cast) from the links (§9)**: it is the whole effect
+  runtime; gen_linkframe would need gen_effect's stubs, the spellbook and
+  the stale word 5B408 reads.
+- **The frame's links callees (§9)**: frame.rs's Links adapter answers
+  99922/2E914/65A8C/65937/89035 by address (the frame worlds would need
+  the people list, the class and the player's resistances).
+- **2F369 black-out (§11)**: HitHooks has no time or screen hooks; a
+  default needs HitHooks to grow TimeHooks + ScreenHooks for every
+  implementor; one blow line reaches it.
+- **5A9F8 strike_cast (§11)**: needs EffectHooks in the damage generators
+  (blow, death, attack, enchant); gen_effect runs it for real.
+- **20057 (§11)**: qcom, travel, tree load patch a formula or stub it; the
+  real terrain_at needs a RegionWorld with CLIMATE (gen_region's session).
+- **qcom's Loader (§14)**: quest set-up's 87F76/1E3D3/86397 by address;
+  needs gen_qcom on a region with MONSTER.BSA and the class files. Also
+  the callers' own generators (saveload, loadtree, crime, diseaseday)
+  still stub 876AD whole (gen_burial covers the routines in their frames).
+- **87281 from the attack's door (§12)**: AttackHooks has no EnterHooks;
+  gen_attack reaches it 4 times.
+- **frame's 92903 (§12)**: the inventory window's frame needs its
+  pictures and ~20 button handlers stubbed in gen_frame (presentation-heavy).
+- **frame/attack's 7FA4B, 28C72 and attack's own 2F490 (§12)**: unreached
+  in every vector from those callers (enter.rs runs them where reached).
+- **13F4B from the automap 274B7 (§11)**: its caller is unported - nothing
+  to wire.
+- **287BD from click (§16)**: click's two lines still by address.
+- **crime's keeper (§16)**: real but unreached (crime's time passing stubs
+  the rumours, the only path to 342E3).
+- **the sweep's create (audit 6 §12)**: 78566 real ends in its fatal box
+  in every frame world (no monster/texture data).
+
+## 4. Ranked queue
+
+The port is at the method's end (§7): new bytes are 3-8 KB at most, so
+value per effort is now mostly verification strength (what a vector line
+proves) and the last wiring. S (one generator, a few blocks), M, L.
+
+1. **Bound the remaining hang lines (M)**: qinit 26 (the picker 87E68
+   drawing forever: match the draw count), world 17 (the self-enemy
+   recursion: a depth bound like the pass-out recursion's), textrsc 3 (the
+   expander's own scans 4640C/463FD); classify story 26 (memchr's long
+   `repne scasb`), death 6 (2E2CF's loop) and talk 8 (untouched) first.
+   87 lines move from result-only toward compared state.
+2. **Aimed debt blocks (S/M)**: attack's map note (bashed front doors
+   with a work buffer, roots and notes files: 3 open mutants), crime's
+   keeper (an aim block with real rumours in crime's time passing),
+   guildsvc's given basket and service 321h windows (2 unreached kind/
+   picture mutants), the two-pass roll captures (5FE55's equality and <4,
+   start_held's stale ^ 1), talk's font words in the digests, the
+   arena-top restore (a fault line that allocates after its fault).
+3. **Creature making in the frame worlds (M)**: monster and texture data
+   in a frame world, or a gen_sweep block with 78566 real - settles the
+   frame adapter's class word and collide flag (audit 7 §5).
+4. **gen_diseaseday's curse loops under LEAKCHECK (S/M)**: find the state
+   the restore doesn't reach (the second case's free faults in 8DA91).
+5. **qcom's Loader on a region (L)**: the last area-entry caller; plus
+   letting saveload/loadtree/crime/diseaseday run 876AD where gen_burial's
+   slices already prove it.
+6. **5AAE4 from the links and the frame's links callees (M)**: all ported
+   code, new real callers.
+7. **2F369 and 5A9F8 in the damage generators (M)**: HitHooks grows time
+   and screen hooks; the damage generators gain EffectHooks.
+8. **20057 on RegionWorld+CLIMATE (M)**: qcom, travel, tree load.
+9. **87281 from the attack (S)**: an AttackHooks method whose default runs
+   keep::front_door; click's 287BD lines.
+10. **Generator budget (S)**: §8.
+
+Not queued (presentation, engine-side 3D, C runtime, or unreachable):
+the screens of §1, frame's 92903, colstuff's collision, mplace 25BDD,
+init 4ED36/4F5F3, args 830C7, the sound driver, xxdef/xerftrc, the
+automap's 274B7.
+
+## 5. Verification debt
+
+Classes as before: **stale** (an uninitialised local the port doesn't
+model), **env** (depends on the emulator's own layout), **gap** (a gap in
+the cases or the port).
+
+| item | where | class | note |
+|---|---|---|---|
+| fatal_box's 'return false' twin | machine.rs | - | SETTLED (audit 6 §17 round 3): unobservable under the fault model - after the latch every write is rolled back and calls dropped |
+| seen's fault check before a line of sight | guards.rs | - | SETTLED (same): its call and write come after the fault, which the model discards |
+| gen_frame's links block (3F09F/65937 kinds) | gen_frame | - | SETTLED (audit 7 §9) |
+| start_held's stale word ^ 1 | effect.rs | gap | reachable, not aimed: the 1-100 roll must land exactly on the value (two-pass capture) |
+| 5FE55's roll at equality and < 4 at 4 | click.rs | gap | two-pass capture (audit 6 §10) |
+| the font words [142940]/[142948] restored | talk.rs | gap | below DGROUP, outside gen_talk's digests |
+| the frame adapter's 78566 class word and collide flag | frame.rs | gap | 78566 ends in its fatal box in every frame world (queue 3) |
+| gen_diseaseday's curse loops under LEAKCHECK | gen_diseaseday | gap | state the restore doesn't reach, unfound (queue 4) |
+| crime's keeper (342E3) | crime.rs | gap | NEW (§16): real but unreached - crime's time passing stubs the rumours |
+| attack's map note: the `?`, AttackText's keeper and box (3 mutants) | attack.rs | gap | NEW (§16): reachable, unaimed (4 natural lines, none faulting inside 287BD) |
+| guildsvc's given basket (0/6) and service 321h (4/8) window kinds | guildsvc.rs | gap | NEW (§12): neither path reaches an opened window in the cases |
+| the arena-top restore after a fault | machine.rs | gap | NEW (audit 6 §17): no fault line allocates after its fault |
+| qinit's picker, 26 hang lines | gen_qinit | gap | NEW (§15): (a) a kept-bug loop; bound it by the picker's draw count |
+| story's memchr, 26 hang lines | gen_story | gap | NEW (§15): cause not settled (one long `repne scasb`, finite or not) |
+| death's 2E2CF loop, 6 hang lines | gen_death | gap | NEW (§15): cause not settled (a counter to 10 at [EBP-14h] something resets) |
+| talk's 8 hang lines | gen_talk | gap | NEW: not classified (outside §15) |
+| textrsc's expander scans, 3 hang lines | gen_textrsc | gap | NEW (§15): (a?) 4640C/463FD, not looked into |
+| invwin's settling walk, 1 hang line | gen_invwin | gap | NEW (§15): the port's visit bound runs on without acting - no single stop point to compare |
+| world's self-enemy recursion, 17 hang lines | gen_world | env | NEW (§15): the original's end is where the recursion overruns the emulator's stack; a port-side depth bound (as the pass-out recursion's) would turn it into compared `bound` lines |
+| XnGine data interleaved with code below 170000h | all LEAKCHECK pairs | env | by construction (rewriting code pages made unicorn retranslate) |
+
+Counts at audit 8: **15 gap, 2 env, 0 stale** (audit 7: 8 gap, 1 env, 0
+stale). Three of audit 7's rows settled (two under the fault model, one by
+the links round); the rise is new rows, mostly the 87 hang lines §15
+classified but left result-only, which audit 7 counted under §6 rather
+than as debt. Not counted (scope choices, nothing steered): digests
+leaving out boot residue below the start-up stack; LEAKCHECK's deliberate
+sequences (gen_maps, gen_area, gen_names, gen_effect's strike3 block,
+region's first and last lines).
+
+## 6. Verification strength
+
+- **Fault lines compare state** (calls and digests up to the original's
+  faulting instruction; journal/rollback in Machine) in every test since
+  audit 6 §17's third round: 4,819 fault lines across 53 vector files
+  (text 444, monster 322, qcom 316, effect 278, time 260, frame 253,
+  frame2 243, click 210, career 206, stock 203 ...). Still result-only by
+  design: modelled stops that aren't the original's fault (text's 393
+  lines naming an unported code, config's token overrun), `garbage` lines,
+  and hangs.
+- **Hang lines**: of 319 at audit 7, 233 now compare state (51 as answered
+  key waits, 182 as `bound` lines stopping the original where the port
+  bounds its loop); **87 are result-only** (qinit 26, story 26, world 17,
+  talk 8, death 6, textrsc 3, invwin 1) - queue 1.
+- **LEAKCHECK=1** passes on both sides for every Snapshot/PoolWorld pair
+  and the 39 generators / 52 tests that reset by hand; gaps: gen_diseaseday's
+  curse loops, XnGine data below 170000h, the deliberate sequences.
+- **Mutation misses** recorded in §9-§16: about 45 proven unobservable
+  (mostly a `?` or stop check whose only None is a latched fault, which
+  the rollback makes invisible; adapter methods a path never reaches;
+  constants the data never distinguishes), about 8 unreached from one
+  test but caught by another, and 8 open (§5: crime keeper 1, attack map
+  note 3, guildsvc windows 2, arena-top 1, plus start_held ^1).
+- **Fault-model blind spot** (new class of equivalence): a fault check
+  dropped where the only effect after it is rolled back is unobservable
+  by construction. That is right for the vectors (the original never runs
+  past its fault), but it means "a `?` is missing" is no longer a
+  catchable mistake on fault paths - only on paths where the None isn't
+  a latched fault (fatal boxes, modelled stops).
+
+## 7. End state
+
+Unchanged estimate: the method ends at about **365-370 KB of 673 KB
+(54-55%)**; the port is at 362 KB, with 3-8 KB of reachable state left
+(automap 29670's walk if it is state, support/objlib odds and ends). What
+the rest of a playable port would need, none of it portable by this
+method (no bit-exact state to compare):
+
+| part | where in the original | size | what |
+|---|---|---|---|
+| renderer | XnGine (C0000h object) + engine-side game code (colstuff, mplace, sky, the view copy) | ~81 KB XnGine + ~20 KB | the 3D world, models, flats, sky, palette, the view |
+| screens | travel, text, automap, itemmakr, intrface, sheet/note/options, custom/generate, inven's transport, bank, equip, potions/loadsave, profile.. | ~150 KB | menus, windows, maps, the HUD's drawing |
+| input | XnGine's keyboard/mouse (12B136, 12B49E, 12AC00 page), xxdef's BIOS/DOS calls | a few KB + C runtime | the raw devices 425F2 reads through hooks |
+| audio | sound.c + the driver (69938, the music) | ~5 KB + driver | sound effects, music |
+| collision and movement | colstuff 2294E/2455D/2257C, XnGine's step/heading | ~10 KB + XnGine | moving through the world |
+| C runtime | xxdef.c, xerftrc.c | ~63 KB | x87 float, stdio, DOS calls, error reporting (most needed only as std equivalents) |
+
+The game-logic core (everything the state vectors compare) is the part
+that can't be rebuilt from observation alone; it is essentially done.
+
+## 8. Generator budget
+
+regen_check (FULL=1, JOBS=4) at 34fcaf3: **all 110 generators reproduce**
+(about 9 minutes at a load average of 3-4). Slowest under four jobs:
+diseaseday 67, monster 59, crime 59, qinit 55, progress 52, arriveblocks
+50, click 48, enter 43, career 42, keep 41 (s).
+
+Alone (one at a time, output compared with the vectors: all the same):
+
+| generator | alone | load then |
+|---|---|---|
+| diseaseday | **64 s** | 2.0 |
+| monster | 58 s | 1.4 |
+| crime | 55 s | 1.2 |
+| qinit | 51 s | 1.1 |
+| progress | 38 s | 1.3 |
+
+Over ~60 s alone: **diseaseday** only (50 s at audit 7; the held-spell,
+fault-state and area-entry rounds each added fields or cases). Speed idea:
+its cost is emulating 21 game days per case, so split it like gen_enter
+(the random stream and the aim blocks into two files run in parallel),
+as its held-spell block already runs apart (gen_diseasespell, PART
+'spell'). monster and crime stay
+within 5 s of the limit (emulation-bound: monster's 3000 cases, crime's
+long sentences).
