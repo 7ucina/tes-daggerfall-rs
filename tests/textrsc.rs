@@ -184,5 +184,5 @@ fn matches_original() {
     }
     assert!(kinds.iter().all(|&k| k > 0), "{kinds:?}");
     assert!(unported * 10 < cases, "{unported} of {cases} unported");
-    assert_eq!(cases, 1000);
+    assert_eq!(cases, 1040);   // 1000 random, 40 aimed (gen_textrsc aim block 1)
 }
