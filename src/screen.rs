@@ -279,3 +279,231 @@ pub fn picture_record(m: &mut Machine, x: i32, y: i32, rec: u32) -> Option<()> {
     })
     .flatten()
 }
+
+/// The current font (12DB50 makes one current): the FNT file's bytes -
+/// +0 the space's width, +2 the height, then from +4 a 4-byte entry per
+/// character from 21h (+0 the glyph's offset from the file's start, +2 its
+/// width); each glyph is a 16-bit word a row, its top bit the leftmost
+/// pixel.
+pub const FONT: u32 = 0x12_DA74;
+pub const SPACE: u32 = 0x12_DA40;
+pub const HEIGHT: u32 = 0x12_DA44;
+/// The gap after each character and between lines (12DB00 makes both 1).
+pub const SPACING: u32 = 0x12_DA48;
+pub const LINE_GAP: u32 = 0x12_DA4C;
+/// The loaded fonts' addresses (12DB28 fills one a font), the current one.
+pub const FONTS: u32 = 0x12_DA54;
+pub const CURRENT: u32 = 0x12_DA50;
+/// Glyph rows a call may draw before the port gives up (only a height of 0
+/// gets there: 80 shadowed characters of a 40-row font are 6400).
+pub const ROW_LIMIT: u32 = 20_000;
+/// 12DC44's shift count and row step, kept in its own instructions.
+const SHIFT_AT: u32 = 0x12_DD02;
+const STEP_AT: u32 = 0x12_DD10;
+/// The text's start x and y (12DBCC; a carriage return goes back to x).
+const START: u32 = 0x12_DA38;
+/// The second colour (the shadows' and the text boxes').
+pub const COLOUR2: u32 = 0x12_B504;
+
+/// 12DB00: no fonts loaded, the spacing and the line gap 1.
+pub fn font_reset(m: &mut Machine) {
+    for i in 0..8 {
+        m.w32(FONTS + 4 * i, 0);
+    }
+    m.w32(SPACING, 1);
+    m.w32(LINE_GAP, 1);
+}
+
+/// 12DB50: make font `n` current. False when it isn't loaded: the original
+/// then shuts the screen down, prints a message and exits to DOS (not
+/// modelled).
+pub fn font_select(m: &mut Machine, n: u32) -> bool {
+    let f = m.r32(FONTS.wrapping_add(n.wrapping_mul(4)));
+    if f == 0 {
+        return false;
+    }
+    m.w32(CURRENT, n);
+    m.w32(FONT, f);
+    m.w32(SPACE, m.r16(f) as u32);
+    m.w32(HEIGHT, m.r16(f.wrapping_add(2)) as u32);
+    true
+}
+
+/// 12DC44: glyph `bits` (`w` wide, [12DA44] rows of a word) at (x, y),
+/// clipped, set bits in [12B508]. `eax` is the register as the caller left
+/// it (its high half reaches the pixels when the shift below is under 16).
+/// A left clip sets the shift to 16 plus the width LEFT after the clip, not
+/// the width clipped, by adding 16 to the width's low byte - which widens
+/// the glyph by 16 as well (kept bugs); the CPU masks the shift to 5 bits;
+/// the pixel count is the width's low byte.
+fn glyph(m: &mut Machine, x: i32, y: i32, bits: u32, w: i32, eax: u32) {
+    let x0 = m.r32(CLIP) as i32;
+    let y0 = m.r32(CLIP + 4) as i32;
+    let x1 = m.r32(CLIP + 8) as i32;
+    let y1 = m.r32(CLIP + 0xC) as i32;
+    if x >= x1 || y >= y1 {
+        return;
+    }
+    let (mut x, mut y, mut w, mut bits, mut eax) = (x, y, w, bits, eax);
+    let mut rows = m.r32(HEIGHT) as i32;
+    if y < y0 {
+        let a = y0.wrapping_sub(y);
+        if (rows as i64) - (a as i64) <= 0 {
+            return;
+        }
+        rows = rows.wrapping_sub(a);
+        bits = bits.wrapping_add(a.wrapping_add(a) as u32);
+        y = y0;
+    }
+    let e = y.wrapping_add(rows);
+    if (e as i64) - (y1 as i64) > 0 {
+        let c = e.wrapping_sub(y1);
+        if (rows as i64) - (c as i64) <= 0 {
+            return;
+        }
+        rows = rows.wrapping_sub(c);
+    }
+    // the shift and the row step are written into the routine's own code
+    let mut shift = 0x10u8;
+    m.w8(SHIFT_AT, shift);
+    if x < x0 {
+        let a = x0.wrapping_sub(x);
+        if (w as i64) - (a as i64) <= 0 {
+            return;
+        }
+        w = w.wrapping_sub(a);
+        // `add bl, 10h` makes the shift - and widens the glyph itself by
+        // 16 in its low byte (a kept bug: 16 more pixels of shifted bits)
+        shift = (w as u8).wrapping_add(0x10);
+        w = (w & !0xFF) | shift as i32;
+        m.w8(SHIFT_AT, shift);
+        x = x0;
+        eax = x as u32;
+    }
+    let e = x.wrapping_add(w);
+    if (e as i64) - (x1 as i64) > 0 {
+        let c = e.wrapping_sub(x1);
+        if (w as i64) - (c as i64) <= 0 {
+            return;
+        }
+        w = w.wrapping_sub(c);
+    }
+    let mut at = at(m, x, y);
+    let step = m.r32(PITCH).wrapping_sub(w as u32);
+    m.w32(STEP_AT, step);
+    let colour = m.r8(COLOUR);
+    let n = w as u8;
+    // a height of 0 counts its rows down from 0: 2^32 of them, walking down
+    // the screen and the bits on past the font until a write or a read
+    // faults; bounded at ROW_LIMIT rows a call (harness/bound.py `count`
+    // stops the original at the same row)
+    let mut left = rows as u32;
+    loop {
+        if m.count_bound(ROW_LIMIT) {
+            return;
+        }
+        eax = (eax & 0xFFFF_0000) | m.r16(bits) as u32;
+        bits = bits.wrapping_add(2);
+        eax = eax.wrapping_shl((shift & 31) as u32);
+        let mut cl = n;
+        loop {
+            let top = eax & 0x8000_0000 != 0;
+            eax = eax.wrapping_add(eax);
+            if top {
+                m.w8(at, colour);
+            }
+            at = at.wrapping_add(1);
+            cl = cl.wrapping_sub(1);
+            if cl == 0 {
+                break;
+            }
+        }
+        if m.faulted() {
+            return;
+        }
+        at = at.wrapping_add(step);
+        left = left.wrapping_sub(1);
+        if left == 0 {
+            return;
+        }
+    }
+}
+
+/// 12DBCC: `s` at (x, y) in the current font and [12B508]: 21h..7Fh drawn
+/// (a signed byte compare leaves 80h up out with the controls), a space
+/// [12DA40], a carriage return back to x, a line feed down the height and
+/// the line gap; each glyph's width plus [12DA48] apart.
+pub fn text(m: &mut Machine, x: i32, y: i32, s: u32) -> Option<()> {
+    m.guard(|m| text_body(m, x, y, s))
+}
+
+fn text_body(m: &mut Machine, x: i32, y: i32, s: u32) {
+    m.w32(START, x as u32);
+    m.w32(START + 4, y as u32);
+    let (mut eax, mut edx, mut p) = (x as u32, y as u32, s);
+    loop {
+        let c = m.r8(p);
+        if c == 0 || m.faulted() {
+            return;
+        }
+        p = p.wrapping_add(1);
+        if (c as i8) >= 0x21 {
+            let font = m.r32(FONT);
+            let entry = ((c - 0x21) as u32).wrapping_mul(4).wrapping_add(font);
+            let bits = (m.r16(entry.wrapping_add(4)) as u32).wrapping_add(font);
+            let w = m.r16(entry.wrapping_add(6)) as u32;
+            glyph(m, eax as i32, edx as i32, bits, w as i32, eax);
+            eax = eax.wrapping_add(w).wrapping_add(m.r32(SPACING));
+        } else if c == 0x20 {
+            eax = eax.wrapping_add(m.r32(SPACE));
+        } else if c == 0xD {
+            eax = m.r32(START);
+        } else if c == 0xA {
+            edx = edx.wrapping_add(m.r32(HEIGHT)).wrapping_add(m.r32(LINE_GAP));
+        }
+    }
+}
+
+/// 12DBA0: the character `c` at (x, y) (nothing below 21h).
+pub fn character(m: &mut Machine, x: i32, y: i32, c: u32) -> Option<()> {
+    m.guard(|m| {
+        let i = c.wrapping_sub(0x21);
+        if (i as i32) < 0 {
+            return;
+        }
+        let font = m.r32(FONT);
+        let entry = i.wrapping_mul(4).wrapping_add(font);
+        let bits = (m.r16(entry.wrapping_add(4)) as u32).wrapping_add(font);
+        let w = m.r16(entry.wrapping_add(6)) as i32;
+        glyph(m, x, y, bits, w, x as u32);
+    })
+}
+
+/// 5A577: `s` with a shadow: first one pixel right and down in the second
+/// colour [12B504], then in [12B508].
+pub fn text_shadowed(m: &mut Machine, x: i32, y: i32, s: u32) -> Option<()> {
+    let c = m.r8(COLOUR);
+    m.w8(COLOUR, m.r8(COLOUR2));
+    let a = text(m, (x as i16).wrapping_add(1) as i32, (y as i16).wrapping_add(1) as i32, s);
+    m.w8(COLOUR, c);
+    a?;
+    text(m, x, y, s)
+}
+
+/// 5A5D2: `s` centred on x (half its width, 5A4A9, to the left).
+pub fn text_centred(m: &mut Machine, x: i32, y: i32, s: u32) -> Option<()> {
+    let w = crate::talk::text_width(m, s) as i32;
+    text(m, (x as i16).wrapping_sub((w >> 1) as i16) as i32, y as i16 as i32, s)
+}
+
+/// 7CA1F: `s` with a shadow in the colours `fg` and `shadow`, the colours
+/// put back after.
+pub fn text_in(m: &mut Machine, s: u32, x: i32, y: i32, fg: u8, shadow: u8) -> Option<()> {
+    let (c, c2) = (m.r8(COLOUR), m.r8(COLOUR2));
+    m.w8(COLOUR2, shadow);
+    m.w8(COLOUR, fg);
+    let r = text_shadowed(m, x as i16 as i32, y as i16 as i32, s);
+    m.w8(COLOUR, c);
+    m.w8(COLOUR2, c2);
+    r
+}

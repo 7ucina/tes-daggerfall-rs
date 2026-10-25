@@ -14,16 +14,25 @@ use crate::cstring::memcpy_at;
 use crate::machine::Machine;
 use crate::random::{div0, rand, rem0, udiv0};
 
-/// XnGine's drawing and its heading.
+/// XnGine's drawing and its heading. The drawing defaults to the ported
+/// copies into the screen buffer (src/screen.rs); a fault inside one stays
+/// latched (`Machine::stopped`), as the original stops there.
 pub trait HudHooks {
-    /// 144ED8: copy the `w` x `h` block at `src` to (x, y) (`flag`).
+    /// 144ED8: copy the `w` x `h` block at `src` to (x, y), the source's
+    /// rows `flag` bytes apart past the width.
     #[allow(clippy::too_many_arguments)]
-    fn blit(&mut self, m: &mut Machine, x: u32, y: u32, w: u32, h: u32, src: u32, flag: u32);
+    fn blit(&mut self, m: &mut Machine, x: u32, y: u32, w: u32, h: u32, src: u32, flag: u32) {
+        let _ = crate::screen::blit_stride(m, x as i32, y as i32, w as i32, h as i32, src, flag as i32);
+    }
     /// 144F68: draw the `w` x `h` picture at `src` at (x, y).
-    fn bar(&mut self, m: &mut Machine, x: u32, y: u32, w: u32, h: u32, src: u32);
+    fn bar(&mut self, m: &mut Machine, x: u32, y: u32, w: u32, h: u32, src: u32) {
+        let _ = crate::screen::blit(m, x as i32, y as i32, w as i32, h as i32, src);
+    }
     /// 144FB4: draw the `w` x `h` picture at `src` at (x, y), with
     /// transparency.
-    fn picture(&mut self, m: &mut Machine, x: u32, y: u32, w: u32, h: u32, src: u32);
+    fn picture(&mut self, m: &mut Machine, x: u32, y: u32, w: u32, h: u32, src: u32) {
+        let _ = crate::screen::picture(m, x as i32, y as i32, w as i32, h as i32, src);
+    }
     /// C808D: the heading (0..7FFh) from (x0, z0) to (x1, z1).
     fn heading(&mut self, m: &mut Machine, x0: u32, z0: u32, x1: u32, z1: u32) -> u32;
 }
