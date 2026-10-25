@@ -298,6 +298,9 @@ fn matches_original() {
             "feature" => Some(region_feature(m)),
             o => panic!("{o}"),
         };
+        // the port carried on: the original must not have faulted (the ops
+        // without a result value would otherwise pass on calls and digests)
+        assert_ne!(p[3], "fault", "the port carried on where the original faulted: {line:.200}");
         if let Some(v) = res {
             assert_eq!(format!("{v:x}"), p[3], "result: {line:.200}");
         }
@@ -319,6 +322,6 @@ fn matches_original() {
         assert_eq!(ds.join(" "), p[5], "digests ({op} case {n})");
         cases += 1;
     }
-    assert_eq!(cases, 6280); // 6000 random, 280 aimed
+    assert_eq!(cases, 6520); // 6000 random, 280 + 240 aimed
     assert!(given > 100 && deleted > 30, "{given} items given, {deleted} held spells deleted");
 }
