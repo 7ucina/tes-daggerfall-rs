@@ -333,8 +333,8 @@ for k in range(count):
     except emu.GameExit:
         res = 'exit'
     except emu.Fault:
-        print(head, '| - | fault | -')
-        continue
+        # compared like an ok line up to the faulting access (HARNESS.md)
+        res = 'fault'
     print(head, '|', ' ; '.join(calls) or '-', '|', res, '|', digests())
 
 
@@ -401,8 +401,7 @@ for region in (17, 23, 5):
         except emu.GameExit:
             res = 'exit'
         except emu.Fault:
-            print(head, '| - | fault | -')
-            k += 1
-            continue
+            # compared like an ok line up to the faulting access
+            res = 'fault'
         print(head, '|', ' ; '.join(calls) or '-', '|', res, '|', digests())
         k += 1

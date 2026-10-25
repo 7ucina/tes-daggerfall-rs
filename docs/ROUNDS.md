@@ -3940,7 +3940,8 @@ the cases or the port).
 | world's self-enemy recursion, 17 hang lines | gen_world | env | NEW (§15): the original's end is where the recursion overruns the emulator's stack; a port-side depth bound (as the pass-out recursion's) would turn it into compared `bound` lines |
 | XnGine data interleaved with code below 170000h | all LEAKCHECK pairs | env | by construction (rewriting code pages made unicorn retranslate) |
 | a hanging case dropped instead of recorded (block 1, case 1748) | gen_guildsvc | gap | SETTLED (§10): class (b), finite - 7000C's threshold scan with a skill of 100h+ walks to the top of memory and faults (70079, ~200M instructions); budget 5M -> 250M makes it a compared fault line. A PORT bug with it: threshold() never checked the latch and would spin forever (fixed, caught). Hangs are now printed as result-only lines, never dropped |
-| guildsvc's fault lines compare the result only (F) | tests/guildsvc | gap | OPEN (found by the diseaseday/guildsvc round): the fault-state rounds never converted this test, though audit 8 §6 counted all tests as converted - convert it (common::run/common::log, state digests on fault lines) |
+| guildsvc's fault lines compare the result only (F) | tests/guildsvc | gap | SETTLED (fault-branch check, §11): gen_guildsvc writes `fault` with the calls and digests at the fault; tests/guildsvc runs the call under common::run, logs through common::log and compares both on fault lines (2 lines changed) |
+| world's fault lines compare the result only | tests/world | gap | OPEN (fault-branch check, §11): its 15 fault lines pass with every digest changed - convert with the hang round, which owns world |
 
 Counts at audit 8: **15 gap, 2 env, 0 stale** (audit 7: 8 gap, 1 env, 0
 stale). Three of audit 7's rows settled (two under the fault model, one by
@@ -3961,6 +3962,15 @@ region's first and last lines).
   design: modelled stops that aren't the original's fault (text's 393
   lines naming an unported code, config's token overrun), `garbage` lines,
   and hangs.
+  CORRECTED (§11, fault-branch check): not every test - tests/guildsvc
+  (2 `F` lines, no digests) and tests/world (15 fault lines that pass with
+  every digest changed) never compared state, and tests/guards and
+  tests/newgame skipped the comparison on fault lines they don't have yet
+  (gen_newgame wrote fault lines without state; gen_guards labelled a
+  spent budget `fault`). `tools/faultcheck.py` now checks this
+  mechanically: it changes every digest on every fault line of each
+  vector file and runs the test that reads it. guildsvc, guards and
+  newgame are converted; world is left to the hang round (queue 1).
 - **Hang lines**: of 319 at audit 7, 233 now compare state (51 as answered
   key waits, 182 as `bound` lines stopping the original where the port
   bounds its loop); **87 are result-only** (qinit 26, story 26, world 17,
@@ -4174,3 +4184,49 @@ Mutations (tools/mutate.py), 26 written, 16 caught:
 Budget: gen_talk now takes ~83 s alone (load ~3; under 38 s before):
 the five runaway copies cost ~45 s. A native strcat fast path (fastobj-
 style, with the original's exact fault point) would bring it back.
+
+## 12. Fault-branch check: every test's fault lines compare state
+
+`tools/faultcheck.py` checks mechanically what audit 8 §6 claimed: for
+each vector file with fault lines (a field whose first word is `fault` or
+`F`) it changes the last digit of every 8-hex-digit token (a digest) in
+that field and after, runs the test that reads the file, and puts the
+file back. A test that still passes doesn't compare state on its fault
+lines; a file whose fault lines carry no digest is reported `no-digests`.
+It respects target/mutate.lock. Limits: one changed digest per line
+suffices to fail a test, so a test that compares state on some fault
+lines but not others (one op converted, another not) can pass the check
+for the file; and files with no fault lines today are not exercised (so
+the generators were also read for fault/hang labels and dropped cases).
+
+Result at the start of this round: 55 files with fault lines; 53 fail
+when their fault digests change (state compared); **guildsvc**
+(no-digests: gen_guildsvc wrote `F -`) and **world** (passes with all 60
+digests changed) don't. Reading the generators found two more latent
+gaps with no fault lines today: gen_newgame wrote `| - | fault | -` (no
+calls, no state) and tests/newgame skipped its fault lines; gen_guards
+labelled a spent budget `fault` and tests/guards skipped its fault lines.
+
+Converted:
+- **guildsvc**: gen_guildsvc writes `fault` with the calls made before
+  the fault and the digests at it; tests/guildsvc runs the call under
+  `common::run`, logs through `common::log`, asserts a latched fault and
+  compares calls and digests. 2 vector lines changed (d 1086, g 1748); no
+  divergence.
+- **newgame**: gen_newgame writes its fault lines like ok lines (calls,
+  `fault`, digests); tests/newgame runs under `common::run`, logs through
+  `common::log`, asserts a latched fault and compares. No vector line
+  changed (no fault lines).
+- **guards**: gen_guards labels a spent budget `hang` (result only), not
+  `fault`; tests/guards runs every op under one `common::run` (free_spot
+  and dress lose their own guards), logs through `common::log`, and
+  compares calls and digests on fault lines. No vector line changed.
+- **world**: not touched (the hang round owns it) - §5 row.
+
+Mutants on guildsvc: the threshold scan stopping at 100h instead of the
+fault latch is caught. Disabling the journal (note_write), `stopped()`
+answering false, and logging calls after the stop in the test are
+missed: in both fault cases the port faults on a read and returns - no
+write or call follows the fault, so there is nothing to roll back or
+drop. faultcheck on guildsvc now fails (state compared).
+

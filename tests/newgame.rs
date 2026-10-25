@@ -32,14 +32,14 @@ struct Rec {
 const FIXED: [u32; 4] = [1, 1, 0x1234, 0];
 
 impl ArchiveHooks for Rec {
-    fn error(&mut self, _: &mut Machine, msg: u32) {
-        self.calls.push(format!("E {msg:x}"));
+    fn error(&mut self, m: &mut Machine, msg: u32) {
+        common::log(m, &mut self.calls, format!("E {msg:x}"));
     }
 }
 
 impl FactionLoadHooks for Rec {
-    fn error(&mut self, _: &mut Machine, text: u32) {
-        self.calls.push(format!("E {text:x}"));
+    fn error(&mut self, m: &mut Machine, text: u32) {
+        common::log(m, &mut self.calls, format!("E {text:x}"));
     }
 }
 
@@ -49,7 +49,7 @@ impl RegionHooks for Rec {
         leave_region(m, self);
     }
     fn load_region(&mut self, m: &mut Machine, region: u32) {
-        self.calls.push(format!("R {region:x}"));
+        common::log(m, &mut self.calls, format!("R {region:x}"));
         if self.reload {
             let _ = daggerfall::map::load_region(m, self, region);
         }
@@ -65,7 +65,7 @@ impl daggerfall::map::MapHooks for Rec {
 }
 
 impl EnterHooks for Rec {
-    fn call(&mut self, _: &mut Machine, addr: u32, args: &[u32]) -> u32 {
+    fn call(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32 {
         let (tag, ret) = match addr {
             0xC_2FF5 => ("CAM", None),
             0x6_9D36 => ("SND", None),
@@ -113,7 +113,8 @@ impl EnterHooks for Rec {
         if let Some(v) = ret {
             s += &format!(" {v:x}");
         }
-        self.calls.push(s);
+        // no calls after the original's faulting instruction
+        common::log(m, &mut self.calls, s);
         ret.unwrap_or(0)
     }
     // gen_newgame stubs the block builders: by address
@@ -221,7 +222,8 @@ fn matches_original() {
         let r: Vec<u32> = w[1..].iter().map(|x| hex(x)).collect();
         let mut h = Rec { calls: Vec::new(), rets: [&r[..], &FIXED].concat(), lights: 0, reload };
         let m = &mut pw.m;
-        let got = match w[0] {
+        // one guard around the call (common::run): a nested fault stops it
+        let got = common::run(m, |m| match w[0] {
             "tree" => player_tree(m, world),
             "world" => new_world(m),
             "speed" => {
@@ -232,12 +234,12 @@ fn matches_original() {
             "start" => start_position(m, &mut h),
             "reset" => reset_world(m, &mut h),
             o => panic!("{o}"),
-        };
+        });
         *ops.entry(format!("{} {}", w[0], p[4])).or_insert(0) += 1;
         if p[4] == "fault" {
+            // compared like an ok line up to the faulting access (HARNESS.md)
             assert_eq!((got, pw.m.exit_code), (None, None), "{line:.300}");
-            n += 1;
-            continue;
+            assert!(pw.m.latched(), "a None that isn't a latched fault: {line:.300}");
         }
         let calls = if h.calls.is_empty() { "-".to_string() } else { h.calls.join(" ; ") };
         assert_eq!(calls, p[3], "calls: {line:.300}");

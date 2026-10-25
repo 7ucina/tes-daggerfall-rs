@@ -59,7 +59,8 @@ impl ServiceHooks for Rec {
         if let Some(v) = ret {
             s += &format!(" {v:x}");
         }
-        self.log.push(s);
+        // no calls after the original's faulting instruction
+        common::log(m, &mut self.log, s);
         ret.unwrap_or(0)
     }
 }
@@ -313,7 +314,9 @@ fn matches_original() {
         };
         let m = &mut pw.m;
         let (arg, join) = (hex(h[2]), hex(h[3]));
-        let res = m.guard(|m| match h[0] {
+        // one guard around the call (common::run): a fault inside any
+        // nested guard stops the run, as the original stops at its fault
+        let res = common::run(m, |m| match h[0] {
             "d" | "g" => services(m, &mut hk, npc).map(|_| None),
             "p" => shop(m, &mut hk).map(|_| None),
             "r" => Some(Some(raise(m, CRE + 0x200, arg))),
@@ -328,14 +331,20 @@ fn matches_original() {
             "k" => Some(Some(brotherhood_here(m))),
             o => panic!("{o}"),
         });
-        let res: Option<Option<u32>> = res.flatten();
+        let res: Option<Option<u32>> = res;
         let r: Vec<&str> = p[3].splitn(2, ' ').collect();
         if r[0] == "hang" {
             // the original ran out of its budget: the result only
             assert!(res.is_none(), "the original hangs: {line}");
-        } else if r[0] == "F" {
+        } else if r[0] == "fault" {
+            // compared like an ok line up to the faulting access: the calls
+            // made before it and the state at it (HARNESS.md)
             assert!(res.is_none(), "the original faults: {line}");
+            assert!(pw.m.latched(), "a None that isn't a latched fault: {line:.200}");
             assert_eq!(pw.m.exit_code, None, "the port ended the game where the original faulted");
+            let calls = if hk.log.is_empty() { "-".to_string() } else { hk.log.join(" ; ") };
+            assert_eq!(calls, p[2], "{line}");
+            assert_eq!(digests(&pw), r[1], "{line}");
         } else {
             let res = res.unwrap_or_else(|| panic!("the port fails: {line}"));
             let calls = if hk.log.is_empty() { "-".to_string() } else { hk.log.join(" ; ") };
