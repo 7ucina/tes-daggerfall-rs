@@ -40,6 +40,9 @@ pub struct Machine {
     /// Active levels of a bounded recursion (`nest_enter`), across its
     /// chains; cleared when the outermost guard ends.
     nest: Cell<u32>,
+    /// Active levels of the text expander (text.rs `expand`), bounded at
+    /// text::EXPAND_DEPTH; cleared when the outermost guard ends.
+    text_nest: Cell<u32>,
     /// Visits of a counted endless loop (`count_bound`) in this run;
     /// cleared when the outermost guard ends.
     visits: Cell<u32>,
@@ -58,7 +61,7 @@ impl Machine {
             mem[o.base as usize..o.base as usize + o.data.len()].copy_from_slice(&o.data);
         }
         let root = image.path.as_deref().and_then(root_for);
-        Machine { mem, dpmi_top: 0, dos: Dos::new(root), fault: Cell::new(false), guards: Cell::new(0), stopped: Cell::new(false), journal: Vec::new(), stopped_top: Cell::new(0), last_latched: Cell::new(false), bounding: Cell::new(false), last_bounded: Cell::new(false), nest: Cell::new(0), visits: Cell::new(0), exit_code: None, unhooked_fatal: None }
+        Machine { mem, dpmi_top: 0, dos: Dos::new(root), fault: Cell::new(false), guards: Cell::new(0), stopped: Cell::new(false), journal: Vec::new(), stopped_top: Cell::new(0), last_latched: Cell::new(false), bounding: Cell::new(false), last_bounded: Cell::new(false), nest: Cell::new(0), text_nest: Cell::new(0), visits: Cell::new(0), exit_code: None, unhooked_fatal: None }
     }
 
     /// The bytes at `a..a+n`, or None (noting a fault) past MEM_TOP.
@@ -142,6 +145,19 @@ impl Machine {
         self.nest.set(self.nest.get().saturating_sub(1));
     }
 
+    /// One more level of the text expander; returns the levels active
+    /// before it.
+    pub fn text_enter(&self) -> u32 {
+        let d = self.text_nest.get();
+        self.text_nest.set(d + 1);
+        d
+    }
+
+    /// A level of the text expander returned.
+    pub fn text_exit(&self) {
+        self.text_nest.set(self.text_nest.get().saturating_sub(1));
+    }
+
     /// Inside guards: has any fault happened since the outermost guard
     /// began (one a nested guard already turned into None included)?
     pub fn stopped(&self) -> bool {
@@ -172,6 +188,7 @@ impl Machine {
             self.last_bounded.set(bounded);
             self.last_latched.set(self.stopped.get() && !bounded);
             self.nest.set(0);
+            self.text_nest.set(0);
             self.visits.set(0);
         }
         if self.guards.get() == 0 && self.stopped.replace(false) {

@@ -149,7 +149,9 @@ def syn_file():
     return data, want
 
 
-for n in range(count):
+def case(n, aim=None):
+    """One case; `aim` (the aim block): a text of that many %n codes, [195F5C]
+    naming a real record."""
     snap.restore()
     e.write(0, bytes(0x10000))
     e.write(DIRBUF, bytes(0x10000))
@@ -170,6 +172,8 @@ for n in range(count):
     e.w8(0x196295, quiet)
     common = '%x %x %x' % (space, spacing, quiet)
     k = r.random()
+    if aim:
+        k = 0.7   # a text
     file = '-'
     if k < 0.65:
         flags = r.choice([0, 8, 1, 9, 2, 0x10, 0x8000, r.getrandbits(16)])
@@ -220,6 +224,13 @@ for n in range(count):
             parts.append(r.choice(['%' + r.choice(QCODES)] * 3 + ['%' + r.choice(RCODES)] * 2 +
                                   ['%n', 'Hi ', ', ']))
         tmpl = ''.join(parts)
+        if aim:
+            # many sequential %n expansions in one run, none nested deeper
+            # than 2: the expander's nesting count must come back down
+            # after each (text.rs EXPAND_DEPTH)
+            named = r.choice(real_ids)
+            e.w16(0x195f5c, named)
+            tmpl = '%n' * aim
         e.write(SRC, tmpl.encode() + b'\0')
         args = '%s %x %x %s %s' % (common, old, named, ''.join('%04x' % v for v in ids), tmpl.encode().hex())
         call = (0x4633f, dict(eax=SRC, edx=DST))
@@ -237,7 +248,8 @@ for n in range(count):
     if os.environ.get('TEXTRSC_DEBUG'):
         sys.stderr.write('case %d %s\n' % (n, kind))
     try:
-        res = '%x' % e.call(call[0], **call[1], budget=10_000_000)
+        # an aimed text's 33..40 expansions can run past 10M instructions
+        res = '%x' % e.call(call[0], **call[1], budget=300_000_000 if aim else 10_000_000)
     except emu.GameExit:
         res = 'exit'
     except emu.Fault as why:
@@ -245,11 +257,7 @@ for n in range(count):
         if os.environ.get('TEXTRSC_FAULTAT') == str(n):  # debugging aid: where it faulted
             sys.stderr.write('fault %s eip %x\n' % (why, e.uc.reg_read(emu.UC_X86_REG_EIP)))
     except emu.Hang:
-        # one case (978) is left: nested expansion recursing until the
-        # stack runs down and a smashed return jumps to garbage (about
-        # 62M instructions in); the port stops earlier with a modelled
-        # None - result only, see ROUNDS.md
-        res = 'hang'
+        res = 'hang'   # none left: case 978's endless nesting is now a bound
     except emu.Bound:
         res = 'bound'  # where the port gives up on that scan: compared
     top = d.arena
@@ -257,3 +265,14 @@ for n in range(count):
         kind, n, 'U' if hit[0] else 'P', seed, file, args, res, ';'.join(c.replace(' ', ':') for c in quest) or '-',
         fnv(e.read(*DG)), fnv(e.read(0x1000000, top - 0x1000000)), fnv(e.read(0x190fe4, 0x800)),
         fnv(e.read(DIRBUF, 0x10000)), fnv(e.read(0, 0x10000)), e.u32(emu.RAND_SEED)))
+
+
+for n in range(count):
+    case(n)
+# Aim block 1 (its own stream, after the random cases): texts of 33..40
+# %n codes, [195F5C] naming a real record - each expands it once (nested
+# one or two deep), so a run passes the expander's depth bound in total
+# but never in nesting
+r = random.Random((int(sys.argv[3]) if len(sys.argv) > 3 else 1) * 1000 + 1)
+for n in range(40):
+    case(count + n, aim=r.randrange(33, 41))

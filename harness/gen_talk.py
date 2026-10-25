@@ -44,6 +44,11 @@ ROSTER = 0x179D0C
 
 e, d, _, _ = dos.boot(sys.argv[1], sys.argv[2], ['Z.CFG'])
 bound.text(e)   # 3D412's scan and the expander's frame buffer (text.rs)
+import fastcopy  # noqa: E402
+# 169D4's runaway strcat (a word copied onto itself, 32h bytes on) runs
+# through all memory to its fault: copied at host speed, the last pairs
+# and the fault emulated (fastcopy.py)
+fastcopy.install(e)
 snap = dos.Snapshot(e, d)
 # the creature careers' tongues (talk.rs TONGUES)
 import struct  # noqa: E402

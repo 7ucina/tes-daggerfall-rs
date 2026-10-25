@@ -1102,7 +1102,30 @@ pub fn weight_text(m: &mut Machine) -> Option<u32> {
 /// 4633F: expand `src` into `dst`; returns the end of the output (its
 /// NUL). None where a handler is not ported, the original reports an
 /// error, or reads leave the address space.
+/// The expander's nesting the port bounds: a record whose codes name
+/// records that name it again (`%n` with [195F5C] naming a record holding
+/// `%n`, case 978 of gen_textrsc) nests 4633F without end. The original
+/// recurses (about 580h bytes of stack a level) until its stack runs into
+/// the data below and a smashed return address sends it astray; the port
+/// gives up on entering the 33rd level (32 active), where the original's
+/// stack is still its own, and harness/bound.py `text` stops the original
+/// at 4633F there too. No text the game ships nests deeper than 4.
+pub const EXPAND_DEPTH: u32 = 32;
+
+/// 4633F: expand the text at `src` into `dst` (see `expand_body`); the
+/// port's bound on its nesting (EXPAND_DEPTH) stops the run there.
 pub fn expand(m: &mut Machine, h: &mut impl TextHooks, src: u32, dst: u32) -> Option<u32> {
+    if m.text_enter() >= EXPAND_DEPTH {
+        m.text_exit();
+        m.bound_stop();
+        return None;
+    }
+    let r = expand_body(m, h, src, dst);
+    m.text_exit();
+    r
+}
+
+fn expand_body(m: &mut Machine, h: &mut impl TextHooks, src: u32, dst: u32) -> Option<u32> {
     let mut out = dst;
     m.w32(OUT_START, dst);
     let r = rand(m);

@@ -86,8 +86,15 @@ def text(e):
       gives up at a 401st byte that is no terminator (text.rs FRAME):
       the store paths 4641D/46480 with the index at 400h - all the
       original wrote is that stack buffer, which no generator compares.
-      (A terminator right after 400h bytes ends the copy normally.)"""
+      (A terminator right after 400h bytes ends the copy normally.)
+    - The expander's own nesting: a record naming itself again (%n with
+      [195F5C] naming a record holding %n) nests 4633F without end; the
+      port gives up entering the 33rd level (text.rs EXPAND_DEPTH)."""
     revisit(e, 0x3d5f9, lambda e: e.u16(e.reg('ebp') - 0x10), reset_at=0x3d5eb)
+    # the expander's nesting (text.rs EXPAND_DEPTH): a record that names
+    # itself again nests 4633F without end; stop at the entry with 32
+    # levels active, before the original's stack leaves its own region
+    install(e, 0x4633f, 32)
 
     def frame_full(uc, a, size, _):
         if e.u32(e.reg('ebp') - 0x20) >= 0x400:
