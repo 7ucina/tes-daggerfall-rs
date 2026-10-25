@@ -337,7 +337,8 @@ for n in range(count):
     except (emu.Fault, emu.Hang) as x:
         if os.environ.get("QCOM_DEBUG"):
             sys.stderr.write("%d: %s %s\n" % (n, x, log[-3:]))
-        res = 'fault'
+        # a spent budget stopped anywhere: 'hang', the result only
+        res = 'hang' if isinstance(x, emu.Hang) else 'fault'
     top = d.arena
     ds = ['%08x' % fnv(e.read(*IMAGE))] + ['%08x' % fnv(e.read(a, s)) for a, s in BUFS]
     ds.append('%08x' % fnv(e.read(0x1000000, top - 0x1000000)))
