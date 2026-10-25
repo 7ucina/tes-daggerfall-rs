@@ -88,4 +88,5 @@ pub mod dungeonblock;
 pub mod trade;
 pub mod travel;
 pub mod world;
+pub mod render;
 mod boot_table;
