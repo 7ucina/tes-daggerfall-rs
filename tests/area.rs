@@ -41,17 +41,17 @@ struct Rec {
 }
 
 impl ArchiveHooks for Rec {
-    fn error(&mut self, _: &mut Machine, msg: u32) {
-        self.calls.push(format!("E {msg:x}"));
+    fn error(&mut self, m: &mut Machine, msg: u32) {
+        common::log(m, &mut self.calls, format!("E {msg:x}"));
     }
 }
 
 impl MapHooks for Rec {
-    fn save_bits(&mut self, _: &mut Machine, region: u32) {
-        self.calls.push(format!("S {region:x}"));
+    fn save_bits(&mut self, m: &mut Machine, region: u32) {
+        common::log(m, &mut self.calls, format!("S {region:x}"));
     }
-    fn location_id(&mut self, _: &mut Machine, x: u32, z: u32) -> u32 {
-        self.calls.push(format!("C {x:x} {z:x} {:x}", self.answer));
+    fn location_id(&mut self, m: &mut Machine, x: u32, z: u32) -> u32 {
+        common::log(m, &mut self.calls, format!("C {x:x} {z:x} {:x}", self.answer));
         self.answer
     }
 }
@@ -169,11 +169,15 @@ fn matches_original() {
                 m.exit_code = None;
                 m.w8(REGION, a(3) as u8);
                 m.w32(0x19_5C44, 0x7FFF_F000);
-                let got = m.guard(|m| dungeon_by_id(m, &mut h, a(1), a(2))).flatten();
+                let got = common::run(&mut m, |m| dungeon_by_id(m, &mut h, a(1), a(2)));
                 let calls = if h.calls.is_empty() { "-".to_string() } else { h.calls.join(" ; ") };
                 assert_eq!(calls, p[1], "calls: {line:.200}");
-                assert_eq!(p[2], "fault", "{line:.200}");
+                // compared like an ok line up to the faulting access
+                let (out, state) = p[2].split_once(' ').unwrap_or((p[2], ""));
+                assert_eq!(out, "fault", "{line:.200}");
                 assert_eq!((got, m.exit_code), (None, None), "{line:.200}");
+                assert!(m.latched(), "a None that isn't a latched fault: {line:.200}");
+                assert_eq!(digests(&m), state, "state at the fault: {line:.200}");
                 wild += 1;
                 lines += 1;
                 continue;
