@@ -26,7 +26,12 @@ struct Rec {
 }
 
 impl Rec {
-    fn log(&mut self, addr: u32, args: &[u32]) {
+    fn log(&mut self, m: &Machine, addr: u32, args: &[u32]) {
+        // past the fault the original made no more calls (the port's
+        // run-on is discarded with its writes: Machine::stopped)
+        if m.stopped() {
+            return;
+        }
         let mut s = format!("{addr:x}");
         for a in args {
             s.push_str(&format!(" {a:x}"));
@@ -50,7 +55,7 @@ impl TimeHooks for Rec {
         if TIME.contains(&addr) {
             return common::time_call(&mut self.tlog, addr, args);
         }
-        self.log(addr, args);
+        self.log(m, addr, args);
         if addr == 0x12_B136 {
             m.w8(0x12_AC00, 0);
         }
@@ -62,27 +67,27 @@ impl TimeHooks for Rec {
 }
 
 impl RestHooks for Rec {
-    fn message(&mut self, _: &mut Machine, id: u32) {
-        self.log(0x3_F09F, &[id, 1]);
+    fn message(&mut self, m: &mut Machine, id: u32) {
+        self.log(m, 0x3_F09F, &[id, 1]);
     }
-    fn notice(&mut self, _: &mut Machine, text: u32, kind: u32) {
-        self.log(0x3_EC2A, &[text, kind]);
+    fn notice(&mut self, m: &mut Machine, text: u32, kind: u32) {
+        self.log(m, 0x3_EC2A, &[text, kind]);
     }
-    fn sound(&mut self, _: &mut Machine, id: u32, obj: u32, vol: u32) {
-        self.log(0x6_9938, &[id, obj, vol]);
+    fn sound(&mut self, m: &mut Machine, id: u32, obj: u32, vol: u32) {
+        self.log(m, 0x6_9938, &[id, obj, vol]);
     }
-    fn draw_breath(&mut self, _: &mut Machine, x: u32, y: u32, w: u32, h: u32) {
-        self.log(0x14_4D00, &[x, y, w, h]);
+    fn draw_breath(&mut self, m: &mut Machine, x: u32, y: u32, w: u32, h: u32) {
+        self.log(m, 0x14_4D00, &[x, y, w, h]);
     }
-    fn building(&mut self, _: &mut Machine, object: u32) -> u32 {
-        self.log(0x7_DF35, &[object]);
+    fn building(&mut self, m: &mut Machine, object: u32) -> u32 {
+        self.log(m, 0x7_DF35, &[object]);
         self.answer(0x7_DF35)
     }
-    fn warn(&mut self, _: &mut Machine, n: u32) {
-        self.log(0x4_0C87, &[n]);
+    fn warn(&mut self, m: &mut Machine, n: u32) {
+        self.log(m, 0x4_0C87, &[n]);
     }
-    fn load_image(&mut self, _: &mut Machine, name: u32) -> u32 {
-        self.log(0x6_CB53, &[name, 0]);
+    fn load_image(&mut self, m: &mut Machine, name: u32) -> u32 {
+        self.log(m, 0x6_CB53, &[name, 0]);
         self.answer(0x6_CB53)
     }
 }
@@ -154,11 +159,18 @@ fn matches_original() {
             assert!(got.is_none(), "{n} {op}: the original gives {res}, the port {got:?}");
             if res == "exit" {
                 assert_eq!(pw.m.exit_code, Some(10), "{n} {op}: exit");
+            } else {
+                assert_eq!(pw.m.exit_code, None, "{n} {op}: the port ended the game where the original stopped");
             }
-            cases += 1;
-            continue;
+            // a fault's calls and state up to it are compared below; a hang
+            // ran out the generator's budget anywhere: result only
+            if res != "fault" {
+                cases += 1;
+                continue;
+            }
+        } else {
+            assert!(got.is_some(), "{n} {op}: the port stops, the original carries on");
         }
-        assert!(got.is_some(), "{n} {op}: the port stops, the original carries on");
         let calls = if h.calls.is_empty() { "-".to_string() } else { h.calls.join(" ; ") };
         assert_eq!(calls, p[5], "{n} {op}: calls");
         let mut ds: Vec<String> =

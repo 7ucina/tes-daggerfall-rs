@@ -155,10 +155,16 @@ def bio(n):
     answer = r.choice([FACTION, 0])
     answers[:] = [answer]
     calls.clear()
+    def state():
+        return ' '.join('%08x' % fnv(e.read(a, s)) for a, s in
+                        [(PLAYER, PSIZE), (FACTION, 0x40), (WINDOW, WSIZE), (PERSON, PERSON_SIZE),
+                         (0x1903a4, 16)]) + ' ' + pw.digests(skip=poolworld.CHECKER)
     try:
         ret = e.call(0x24c88, eax=LINE)
     except emu.Fault:
-        print('bio', n, raw.hex(), '%x %x %x' % (q, region, answer), '| fault |', ' ; '.join(calls))
+        # the state at the fault (the port writes nothing past its own)
+        print('bio', n, raw.hex(), '%x %x %x' % (q, region, answer),
+              '| fault %02x %s |' % (e.u8(0x1962ab), state()), ' ; '.join(calls))
         return
     except emu.GameExit:
         print('bio', n, raw.hex(), '%x %x %x' % (q, region, answer), '| exit |', ' ; '.join(calls))

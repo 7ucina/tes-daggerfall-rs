@@ -127,17 +127,19 @@ fn matches_original() {
             o => panic!("{o}"),
         };
         let r: Vec<&str> = p[2].splitn(2, ' ').collect();
-        if r[0] == "fault" {
+        if r[0] == "fault" || r[0] == "hang" {
             assert_eq!(res, None, "{line:.200}");
             assert_eq!(m.exit_code, None, "the port ended the game where the original faulted");
-        } else {
+        } else if matches!(a[0], "canrest" | "expired") {
             // routines without a result return whatever EAX held: only
             // the ones with a result are compared
-            if matches!(a[0], "canrest" | "expired") {
-                assert_eq!(res, Some(hex(r[0])), "{line:.200}");
-            } else {
-                assert!(res.is_some(), "{line:.200}");
-            }
+            assert_eq!(res, Some(hex(r[0])), "{line:.200}");
+        } else {
+            assert!(res.is_some(), "{line:.200}");
+        }
+        // the calls and state - up to the fault on a fault line (a hang ran
+        // out the budget anywhere: result only)
+        if r[0] != "hang" {
             let calls = if h.calls.is_empty() { "-".to_string() } else { h.calls.join(" ; ") };
             assert_eq!(calls, r[1], "{line:.300}");
             let mut ds: Vec<String> = BUFS

@@ -119,13 +119,16 @@ fn matches_original() {
             } else {
                 assert!(res.is_some(), "{line:.200}");
             }
+        }
+        // the calls and state, up to the fault on a fault line
+        {
             let calls = if h.0.is_empty() { "-".to_string() } else { h.0.join(" ; ") };
             assert_eq!(calls, r[1], "{line:.200}");
             let top_now = m.dpmi_top;
             let ds = [
                 digest(&m, cb, CSIZE - 0x47),
                 digest(&m, pb, PSIZE - 0x47),
-                digest(&m, BOOK, nbook as u32 * 0x59),
+                digest(&m, BOOK, nbook.max(1) as u32 * 0x59),
                 digest(&m, 0x100_0000, top_now - 0x100_0000),
                 format!("{:x}", m.r32(SEED)),
             ];

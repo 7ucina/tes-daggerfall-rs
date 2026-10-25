@@ -109,6 +109,9 @@ fn matches_original() {
             faults += 1;
         } else {
             assert!(got.is_some(), "fault, case {}", p[0]);
+        }
+        // the calls and memory - up to the fault on a fault line
+        {
             assert_eq!(h.at, h.log.len(), "calls missing, case {}", p[0]);
             let mut ds = vec![format!("{:08x}", common::fnv(&m.mem[IMAGE.0..IMAGE.0 + IMAGE.1]))];
             ds.extend(BUFS.iter().map(|&(a, s)| format!("{:08x}", common::fnv(&m.mem[a as usize..a as usize + s]))));

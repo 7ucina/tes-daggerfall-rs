@@ -166,6 +166,17 @@ fn matches_original() {
         if want[0] == "fault" {
             assert_eq!(got, None, "the original faults: {line}");
             assert_eq!(m.exit_code, None, "the port ended the game where the original faulted: {line:.200}");
+            // the state and calls at the fault (no text came out)
+            let mut ds: Vec<String> = vec!["fault".into(), "0".into(), format!("{:08x}", common::fnv(&[]))];
+            for (a, k) in REGIONS {
+                ds.push(format!("{:08x}", common::fnv(&m.mem[a as usize..a as usize + k])));
+            }
+            ds.push(format!("{:x}", m.r32(SEED)));
+            ds.push(format!("{:x}", m.r32(0x19_972C)));
+            assert_eq!(ds.join(" "), want.join(" "), "state at the fault: {line}");
+            let calls: Vec<String> = h.keeper.iter().chain(h.quest.iter()).cloned().collect();
+            let calls = if calls.is_empty() { "-".to_string() } else { calls.join(";") };
+            assert_eq!(calls, p[4], "calls up to the fault: {line}");
             (m, snap) = session(&img);
         } else if want[0] == "exit" {
             // the fatal error box: a handler gave no text (a fresh session, as the generator)

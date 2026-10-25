@@ -129,9 +129,16 @@ fn biography_line_matches_original() {
         if m.r32(daggerfall::inventory::ARROWS) != 0 {
             arrows += 1;
         }
-        if p[1] == "fault" {
+        if p[1].starts_with("fault") {
             assert_eq!(got, None, "{line}");
-            assert_eq!(pw.m.exit_code, None, "the port ended the game where the original faulted: {line:.200}");
+            assert_eq!(m.exit_code, None, "the port ended the game where the original faulted: {line:.200}");
+            // the state at the fault
+            let ds: Vec<String> = [(PLAYER, PSIZE), (FACTION, 0x40), (WINDOW, WSIZE), (PERSON, PERSON_SIZE), (0x19_03A4, 16)]
+                .iter()
+                .map(|&(a, s)| digest(m, a, s))
+                .collect();
+            let want = format!("fault {:02x} {} {}", m.r8(0x19_62AB), ds.join(" "), pw.digests_skipping(&common::CHECKER));
+            assert_eq!(want, p[1], "state at the fault: {line}");
             faults += 1;
         } else if p[1] == "exit" {
             // the fatal error box (5DE74's template past the table)

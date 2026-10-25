@@ -297,7 +297,9 @@ fn custom_class_matches_original() {
             None => {
                 assert_eq!(p[2], "fault", "{what}: port faulted");
                 assert_eq!(m.exit_code, None, "the port ended the game where the original faulted");
-                assert_eq!(h.calls.join(" ; "), p[3], "{what}: calls");
+                // the calls and memory up to the fault
+                assert_eq!(h.calls.join(" ; "), p[4], "{what}: calls");
+                assert_eq!(digests(&m), p[3], "{what}: memory at the fault");
                 faults += 1;
             }
             Some(ret) => {

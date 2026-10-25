@@ -238,9 +238,7 @@ fn matches_original() {
         let calls = if h.calls.is_empty() { "-".to_string() } else { h.calls.join(" ; ") };
         assert_eq!(calls, p[3], "calls: {line:.300}");
         assert_eq!(res, p[4], "result: {line:.300}");
-        if res == "fault" {
-            continue;
-        }
+        // the state - up to the fault on a fault line
         let m = &pw.m;
         let d = format!(
             "{} {:08x} {:08x} {:08x} {:08x}",

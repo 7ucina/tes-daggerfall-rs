@@ -308,15 +308,19 @@ fn matches_original() {
                     }
                     _ => 0,
                 };
-                (qa, qa.unwrap_or(0), size)
+                // (a fault leaves the generator's quest at its default; the
+                // fatal box clears it)
+                match qa {
+                    Some(q) => (qa, q, size),
+                    None if m.exit_code.is_none() => (None, QB, QBSIZE),
+                    None => (None, 0, 0),
+                }
             }
         };
         if r[0] == "fault" {
+            // the calls and state up to the fault are compared below
             assert_eq!((res, m.exit_code), (None, None), "case {n}");
-            cases += 1;
-            continue;
-        }
-        if r[0] == "exit" {
+        } else if r[0] == "exit" {
             // the fatal error box ended the game: the state is where it stopped
             assert_eq!((res, m.exit_code.take()), (None, Some(10)), "case {n}");
         } else {

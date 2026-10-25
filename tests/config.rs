@@ -59,17 +59,21 @@ fn matches_original() {
         let got = load(&mut m, &mut h, NAME);
         let r: Vec<&str> = p[3].split(' ').collect();
         match r[0] {
-            "fault" => {
-                assert_eq!((got, m.exit_code), (None, None), "{line:.120}");
-                cases += 1;
-                continue;
-            }
+            // the calls and state up to the fault are compared below
+            "fault" => assert_eq!((got, m.exit_code), (None, None), "{line:.120}"),
             // the program's own exit (9DB11, a hook: its "X" call is compared below)
             "exit" => assert_eq!(got, None, "{line:.120}"),
             _ => assert_eq!(got, Some(()), "{line:.120}"),
         }
         let calls = if h.0.is_empty() { "-".to_string() } else { h.0.join(" ; ") };
         assert_eq!(calls, p[3][r[0].len() + 1..], "calls: case {}", p[0]);
+        // a fault line's state is compared only where the port's None is a
+        // latched fault (Machine::latched); a token overrunning the stack
+        // frame is a modelled stop before the original's later crash
+        if r[0] == "fault" && !m.latched() {
+            cases += 1;
+            continue;
+        }
         let d: Vec<&str> = p[4].split(' ').collect();
         let top = m.dpmi_top as usize;
         let digests = [
