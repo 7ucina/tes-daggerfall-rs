@@ -9,6 +9,12 @@
 set -u
 cd "$(dirname "$0")/.."
 JOBS=${JOBS:-4}
+# a mutation sweep edits sources in place: a build now could compile a
+# mutant (tools/mutate.py holds this lock while it sweeps)
+if [ -e target/mutate.lock ] && ! flock -n target/mutate.lock true; then
+    echo "a mutate.py sweep is running in this checkout; run the suite after it" >&2
+    exit 1
+fi
 LOG=$(mktemp -d "${TMPDIR:-/tmp}/test_all.XXXXXX") || exit 1
 bins=$(cargo test --release --no-run --message-format=json "$@" 2>"$LOG/build.err" |
     python3 -c '
