@@ -370,7 +370,7 @@ def session_held():
     s.record(0x67270, 'infected', calls, regs=(), ret=lambda: HELD['infected'],
              unless=lambda ra: 0x66b7a <= ra < 0x66d3c)
     s.record(0x2f490, 'hurt', calls, regs=('eax', 'edx', 'ebx'), unless=lambda ra: 0x5abe6 <= ra < 0x5b206)
-    missilestubs.install(s, calls, HMQ, NAMES, skip={0x69938, 0x5abe6})
+    missilestubs.install(s, calls, HMQ, NAMES, skip={0x69938, 0x5abe6, 0x2f72f})
     for addr, tag, regs in [(0x3ec2a, 'notice', ('eax', 'edx')), (0x58e15, 'doll', ()), (0x728d2, 'hands', ()),
                             (0x7d3ca, 'pick', ('eax',)), (0x82487, 'chan', ()), (0x92349, 'win', ()),
                             (0x1d739, 'stray', ()), (0x60430, 'mitem', ('eax', 'edx')),

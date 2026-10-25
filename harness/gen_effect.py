@@ -76,7 +76,7 @@ e.record(0x2f490, 'hurt', calls, regs=('eax', 'edx', 'ebx'), unless=lambda ra: 0
 # own callees as harness/missilestubs.py stubs them (135DE4 answering
 # NAMES), sound 69938 as dmgstubs records it
 MQ = {'sight': [], 'way': [], 'col': [], 'met': 0}
-missilestubs.install(e, calls, MQ, NAMES, skip={0x69938, 0x5abe6})
+missilestubs.install(e, calls, MQ, NAMES, skip={0x69938, 0x5abe6, 0x2f72f})
 for addr, tag, regs in [(0x3ec2a, 'notice', ('eax', 'edx')), (0x58e15, 'doll', ()), (0x728d2, 'hands', ()),
                         # the appliers' presentation
                         (0x7d3ca, 'pick', ('eax',)), (0x82487, 'chan', ()),
