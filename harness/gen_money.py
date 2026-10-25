@@ -17,6 +17,7 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import dos  # noqa: E402
+import leakcheck  # noqa: E402
 from fill import fnv  # noqa: E402
 
 PLAYER_SIZE = 0x200
@@ -41,6 +42,7 @@ SNAP_TOP = d.arena
 SNAP = [(0x170000, e.read(0x170000, 0x46000)), (0x1000000, e.read(0x1000000, SNAP_TOP - 0x1000000))]
 
 for n in range(count):
+    leakcheck.case(e)
     for a, b in SNAP:
         e.write(a, b)
     if d.arena > SNAP_TOP:  # a case that grew the heap leaves nothing behind

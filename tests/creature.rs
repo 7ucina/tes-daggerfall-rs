@@ -137,6 +137,7 @@ fn matches_original() {
     let dos = m.dos.clone();
     let mut cases = 0;
     for line in common::vectors("creature.txt").lines() {
+        common::leak_case(&mut m);
         let p: Vec<&str> = line.split(" | ").collect();
         m.mem[0x1_0000..0x40_0000].copy_from_slice(&base);
         let grown = m.dpmi_top as usize;

@@ -14,6 +14,7 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import dos  # noqa: E402
+import leakcheck  # noqa: E402
 import emu  # noqa: E402
 from fill import fill, fnv  # noqa: E402
 
@@ -150,6 +151,7 @@ def plain_case(n, r, aim):
 
 
 for n in range(count):
+    leakcheck.case(e)
     plain_case(n, r, False)
 
 # joining, on a booted object session: each case a fresh session with a
@@ -175,4 +177,5 @@ for n in range(int(sys.argv[5]) if len(sys.argv) > 5 else 200):
 AIM = 300
 r = random.Random((int(sys.argv[3]) if len(sys.argv) > 3 else 1) * 1000 + 1)
 for n in range(count, count + AIM):
+    leakcheck.case(e)
     plain_case(n, r, True)

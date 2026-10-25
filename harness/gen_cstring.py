@@ -12,6 +12,7 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import dos  # noqa: E402
+import leakcheck  # noqa: E402
 from fill import fill, fnv  # noqa: E402
 
 R, N = 0x300000, 0x800
@@ -38,6 +39,7 @@ def region(n):
 
 
 for n in range(int(sys.argv[4]) if len(sys.argv) > 4 else 2000):
+    leakcheck.case(e)
     e.write(R, region(n))
     e.write(MC[0], bytes(MC[1]))
     ops = []

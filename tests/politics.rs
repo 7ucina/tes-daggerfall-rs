@@ -10,6 +10,7 @@ fn matches_original() {
     let image = m.mem[0x17_0000..0x1B_6000].to_vec();
     let mut cases = 0;
     for line in common::vectors("politics.txt").lines() {
+        common::leak_case(&mut m);
         let p: Vec<&str> = line.split(" | ").collect();
         let head: Vec<&str> = p[0].split(' ').collect();
         m.mem[0x17_0000..0x1B_6000].copy_from_slice(&image);

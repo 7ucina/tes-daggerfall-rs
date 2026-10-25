@@ -33,6 +33,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import dmgstubs  # noqa: E402
 import dos  # noqa: E402
+import leakcheck  # noqa: E402
 import emu  # noqa: E402
 import missilestubs  # noqa: E402
 from fill import fill, fnv  # noqa: E402
@@ -596,18 +597,24 @@ def case(n, r, aim=None):
 
 
 for n in range(count):
+    leakcheck.case(e)
     case(n, r)
 # aimed: the player's weapon casting (5A9F8), on its own stream
 r_aim = random.Random((int(sys.argv[3]) if len(sys.argv) > 3 else 1) * 1000 + 1)
 aims = int(sys.argv[5]) if len(sys.argv) > 5 else 600
 for n in range(count, count + aims):
+    leakcheck.case(e)
     case(n, r_aim, 'strike')
 # aimed 2: effect 2 none and a nonzero last record byte (its own stream)
 r_aim = random.Random((int(sys.argv[3]) if len(sys.argv) > 3 else 1) * 1000 + 2)
 for n in range(count + aims, count + aims + 300):
+    leakcheck.case(e)
     case(n, r_aim, 'strike2')
 # aimed 3: weapon casting of an id no spellbook entry in use has (its own
 # stream)
 r_aim = random.Random((int(sys.argv[3]) if len(sys.argv) > 3 else 1) * 1000 + 3)
 for n in range(count + aims + 300, count + aims + 500):
+    # no leakcheck.case here: the search past the book reads whatever
+    # earlier cases left after it, by construction - alone, each case's
+    # search ran to its step budget through the picture's memory
     case(n, r_aim, 'strike3')

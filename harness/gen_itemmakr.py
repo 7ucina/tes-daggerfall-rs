@@ -14,6 +14,7 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import emu  # noqa: E402
+import leakcheck  # noqa: E402
 from fill import fill, fnv  # noqa: E402
 
 BOOK, ITEM = 0x310000, 0x300000
@@ -61,6 +62,7 @@ def main():
     e.stub(0x3a0c0, spell_cost)
     r = random.Random(1)
     for n in range(int(sys.argv[2]) if len(sys.argv) > 2 else 4000):
+        leakcheck.case(e)
         book, item, side, preset, pairs = case_memory(n)
         e.write(BOOK, book)
         e.write(ITEM, item)

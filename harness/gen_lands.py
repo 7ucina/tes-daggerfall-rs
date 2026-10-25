@@ -15,6 +15,7 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import emu  # noqa: E402
+import leakcheck  # noqa: E402
 from fill import Bufs, fnv  # noqa: E402
 
 SPELL, TARGET, CASTER, PTR, LIST_T, LIST_C = 0x330000, 0x331000, 0x332000, 0x333000, 0x334000, 0x336000
@@ -44,6 +45,7 @@ def spell_list(b, k, base):
 
 
 for n in range(int(sys.argv[3]) if len(sys.argv) > 3 else 5000):
+    leakcheck.case(e)
     b = Bufs(n * 8, SIZES)
     rec = 0x47
     for i in range(3):

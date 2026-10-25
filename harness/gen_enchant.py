@@ -12,6 +12,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import dmgstubs  # noqa: E402
 import emu  # noqa: E402
+import leakcheck  # noqa: E402
 from fill import Bufs, fnv  # noqa: E402
 
 I, A, T = 0x300000, 0x301000, 0x302000
@@ -25,6 +26,7 @@ def main():
     dmgstubs.install(e, calls, answers)
     r = random.Random(3)
     for n in range(6000):
+        leakcheck.case(e)
         b = Bufs(n * 3, (SIZE, SIZE, SIZE))
         b.set(1, 0x23a, 1, r.choice([0, r.getrandbits(8), 1 << r.randrange(8)]))
         b.set(1, 0x81, 1, r.choice([r.randrange(1, 31), r.getrandbits(8)]))
@@ -48,6 +50,7 @@ def main():
         print('E', n, '%x.%x' % (answers['guards'], answers['infected']), b, '|', '%x' % got,
               ' '.join('%08x' % fnv(e.read(a, SIZE)) for a in (I, A, T)), '|', ' ; '.join(calls))
     for n in range(3000):
+        leakcheck.case(e)
         b = Bufs(100000 + n, (SIZE,))
         if r.random() < 0.8:
             mx = r.choice([r.randrange(1, 300), r.randrange(-0x8000, 0x8000)])

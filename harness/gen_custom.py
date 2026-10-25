@@ -21,6 +21,7 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import emu  # noqa: E402
+import leakcheck  # noqa: E402
 from fill import fill, fnv  # noqa: E402
 
 DG = (0x170000, 0x44000)
@@ -157,6 +158,7 @@ def digests():
 
 
 def run(kind, n, seed, sp, cn, args, addr, regs, script=((), ())):
+    leakcheck.fresh(e)
     setup(seed, sp, cn)
     for a, size, v in args:
         (e.w8 if size == 1 else e.w16 if size == 2 else e.w32)(a, v)

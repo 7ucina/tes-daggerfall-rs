@@ -31,6 +31,7 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import emu  # noqa: E402
+import leakcheck  # noqa: E402
 import factree  # noqa: E402
 import timestubs  # noqa: E402
 from fill import fill, fnv  # noqa: E402
@@ -432,7 +433,9 @@ def case(n, r, aim=None):
 
 count = int(sys.argv[3]) if len(sys.argv) > 3 else 5000
 for n in range(count):
+    leakcheck.case(e)
     case(n, r)
 r2 = random.Random((int(sys.argv[2]) if len(sys.argv) > 2 else 1) * 1000 + 1)
 for n in range(count, count + (int(sys.argv[4]) if len(sys.argv) > 4 else 600)):
+    leakcheck.case(e)
     case(n, r2, aim=True)

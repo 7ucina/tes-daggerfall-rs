@@ -29,6 +29,7 @@ from unicorn.x86_const import UC_X86_REG_EBP  # noqa: E402
 
 import dmgstubs  # noqa: E402
 import dos  # noqa: E402
+import leakcheck  # noqa: E402
 import emu  # noqa: E402
 import factree  # noqa: E402
 import missilestubs  # noqa: E402
@@ -128,6 +129,7 @@ dmg = {'guards': 0, 'infected': 0}
 dmgstubs.install(et, calls, dmg)
 et.record(0x7242f, 'F', calls, regs=('eax',))
 for n in range(3000 * COUNT if DAY else 0):
+    leakcheck.case(et)
     rec = fill(n * 4, 0x30)
     pb = fill(n * 4 + 1, 0x240)
     vo = fill(n * 4 + 2, 0x100)
@@ -178,6 +180,7 @@ stubs(e, calls)
 # objects TREE + 0x100*i (player = object 0); each line spells out the
 # tree: per object 'parent:kind:number' and an item's enchantment pairs.
 for n in range(1500 * COUNT if DAY else 0):
+    leakcheck.case(e)
     count = r.randrange(1, 12)
     objs = []
     for i in range(count):
@@ -230,6 +233,7 @@ for n in range(1500 * COUNT if DAY else 0):
 # line spells out 'slot:type:arg:condition' per item (first enchantment)
 ITEMS = 0x350000
 for n in range(1000 * COUNT if DAY else 0):
+    leakcheck.case(e)
     pb = fill(n * 32, 0x240)
     pb[0x16f:0x16f + 4 * 0x1b] = bytes(4 * 0x1b)
     arg = r.choice([0, 1, 2, 3, r.randrange(0x10), 0xffff])
@@ -240,6 +244,9 @@ for n in range(1000 * COUNT if DAY else 0):
         a = r.choice([arg, arg, r.randrange(0x10), 0xffff])
         cond = r.choice([0, 1, 5, 100, r.randrange(0x10000)])
         items.append((slot, ty, a, cond))
+    # the six item blocks start clear: the digest covers all of them, and
+    # the blocks a case doesn't fill held an earlier case's items
+    e.write(ITEMS, bytes(0x600))
     for i, (slot, ty, a, cond) in enumerate(items):
         o = ITEMS + 0x100 * i
         b = fill(n * 32 + 1 + i, 0x100)
@@ -261,6 +268,7 @@ for n in range(1000 * COUNT if DAY else 0):
 # creatures CRE + 100h*i listed at 190504, the player object PO2
 CRE, PO2 = 0x360000, 0x368000
 for n in range(1500 * COUNT if DAY else 0):
+    leakcheck.case(e)
     kind = r.choice(list(range(12)) + [0xffffffff, r.randrange(0x20)])
     month = r.choice(list(range(12)) + [r.randrange(0x100)])
     a = r.choice([0, 8, 0x10, 0x18, r.randrange(22)])
@@ -829,6 +837,9 @@ def stale_field(aim):
     return ' | stale ' + (' '.join('.'.join('%x' % v for v in t) for t in STALE) or '-')
 
 
+# no leakcheck.case in the curse loops: restored to the first case's
+# memory and DOS model, the second case's free (8DA91) faulted in the pool
+# - state the full restore doesn't reach (not yet found); open in HARNESS.md
 for n in range(800 * COUNT if DAY else 0):
     curse_case(n, r, False)
 

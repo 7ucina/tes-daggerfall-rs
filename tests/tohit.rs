@@ -13,6 +13,7 @@ fn matches_original() {
     let Some(mut m) = common::machine() else { return };
     let mut cases = 0;
     for line in common::vectors("tohit.txt").lines() {
+        common::leak_case(&mut m);
         let p: Vec<&str> = line.split(" | ").collect();
         let i: Vec<&str> = p[0].split(' ').collect();
         let n: u64 = i[0].parse().unwrap();

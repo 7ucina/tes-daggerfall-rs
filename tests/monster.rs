@@ -51,6 +51,7 @@ fn matches_original() {
     let area = m.mem[0x33_0000..0x35_0000].to_vec();
     let mut cases = 0;
     for line in common::vectors("monster.txt").lines() {
+        common::leak_case(&mut m);
         let p: Vec<&str> = line.split(" | ").collect();
         m.mem[0x1_0000..0x1B_6000].copy_from_slice(&base);
         let grown = m.dpmi_top as usize;

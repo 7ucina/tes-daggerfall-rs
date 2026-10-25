@@ -13,6 +13,7 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import emu  # noqa: E402
+import leakcheck  # noqa: E402
 import factree  # noqa: E402
 from fill import fnv  # noqa: E402
 
@@ -21,6 +22,7 @@ e = emu.Emu(sys.argv[1])
 r = random.Random(int(sys.argv[2]) if len(sys.argv) > 2 else 1)
 image = e.read(0x170000, 0x46000)
 for n in range(int(sys.argv[3]) if len(sys.argv) > 3 else 3000):
+    leakcheck.case(e)
     e.write(0x170000, image)
     op = r.choice(['rf'] * 4 + ['pol'] * 3 + ['fade'] * 2)
     spec = factree.random_spec(r)

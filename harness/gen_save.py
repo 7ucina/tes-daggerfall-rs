@@ -16,6 +16,7 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import dos  # noqa: E402
+import leakcheck  # noqa: E402
 from fill import fill, fnv  # noqa: E402
 from savevars import vars_table  # noqa: E402
 
@@ -64,6 +65,7 @@ r = random.Random(int(sys.argv[3]) if len(sys.argv) > 3 else 1)
 errors = []
 e.fatal_box('E', errors)
 for n in range(int(sys.argv[4]) if len(sys.argv) > 4 else 600):
+    leakcheck.fresh(e)
     e.write(DG[0], dgroup)
     d.files.clear()
     d.handles.clear()

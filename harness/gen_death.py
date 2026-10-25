@@ -20,6 +20,7 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import dos  # noqa: E402
+import leakcheck  # noqa: E402
 import factree  # noqa: E402
 from fill import fill, fnv  # noqa: E402
 
@@ -323,6 +324,7 @@ def case(n, r, aim=False):
 
 
 for n in range(count):
+    leakcheck.case(e)
     case(n, r)
 # Aim block 1 (own stream, after the random cases): the player hit with
 # guards about - surrender 40FC1 by the challenge answered yes (flag 1)
@@ -331,4 +333,5 @@ AIM = 300
 seed0 = int(sys.argv[3]) if len(sys.argv) > 3 else 1
 ar = random.Random(seed0 * 1000 + 1)
 for k in range(AIM):
+    leakcheck.case(e)
     case(count + k, ar, aim=True)

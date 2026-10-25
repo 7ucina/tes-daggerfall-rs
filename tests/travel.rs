@@ -133,6 +133,7 @@ fn matches_original() {
         [DG, ARENA].iter().map(|&(a, n)| (a, m.mem[a..a + n].to_vec())).collect();
     let mut cases = 0;
     for line in common::vectors("travel.txt").lines() {
+        common::leak_case(&mut m);
         let p: Vec<&str> = line.split(" | ").collect();
         let a: Vec<&str> = p[0].split(' ').collect();
         let n: u64 = a[1].parse().unwrap();

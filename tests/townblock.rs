@@ -202,6 +202,7 @@ fn matches_original() {
             continue;
         }
         let s = session.as_mut().unwrap();
+        common::leak_case(&mut s.m);
         s.restore();
         s.m.mem[0..0x100].fill(0);
         s.m.mem[SCRATCH.0..SCRATCH.0 + SCRATCH.1].fill(0);

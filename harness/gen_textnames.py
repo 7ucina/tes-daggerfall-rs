@@ -21,6 +21,7 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import dos  # noqa: E402
+import leakcheck  # noqa: E402
 import emu  # noqa: E402
 import factree  # noqa: E402
 from fill import fill, fnv  # noqa: E402
@@ -171,6 +172,7 @@ def world(n):
 
 
 for n in range(count):
+    leakcheck.case(e)
     e.write(DGROUP[0], snap)
     over = world(n)
     # some cases put a faction tree under [19672C] for %rn (ruling family,

@@ -77,6 +77,7 @@ fn matches_original() {
     let arena = m.mem[ARENA..top as usize].to_vec();
     let (mut cases, mut hangs) = (0, 0);
     for line in common::vectors("quests.txt").lines() {
+        common::leak_case(&mut m);
         let p: Vec<&str> = line.split(" | ").collect();
         m.mem[..0x1_0000].copy_from_slice(&low);
         m.mem[IMAGE.0..IMAGE.0 + IMAGE.1].copy_from_slice(&image);

@@ -23,6 +23,7 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import dos  # noqa: E402
+import leakcheck  # noqa: E402
 import emu  # noqa: E402
 import timestubs  # noqa: E402
 from fill import fill, fnv  # noqa: E402
@@ -146,6 +147,7 @@ def locations(n):
 
 
 for n in range(4000):
+    leakcheck.case(e)
     kind = r.choice(['cost', 'transport', 'time', 'time', 'fare', 'plan', 'find'])
     over = common(n)
     calls.clear()

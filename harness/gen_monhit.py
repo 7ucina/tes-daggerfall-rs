@@ -11,6 +11,7 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import emu  # noqa: E402
+import leakcheck  # noqa: E402
 from fill import fill, fnv  # noqa: E402
 
 ATTACKER, TARGET, PLAYER = 0x300000, 0x301000, 0x302000
@@ -47,6 +48,7 @@ e.stub(0x2f369, black_out)
 
 r = random.Random(1)
 for n in range(3000):
+    leakcheck.case(e)
     # buffers from fill(n*3+k); then the overrides, all written into the line
     bufs = {a: fill(n * 3 + k, SIZE) for k, a in enumerate((ATTACKER, TARGET, PLAYER))}
     career = r.choice([r.randrange(0x30), r.randrange(256), 0, 3, 6, 9, 10, 14, 19, 20, 28, 30])

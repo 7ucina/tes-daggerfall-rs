@@ -260,6 +260,8 @@ fn wear_case(m: &mut Machine, p: &[&str]) {
     pb[0x16F..0x16F + 4 * 0x1B].fill(0);
     let items: Vec<Vec<u32>> =
         if p[1] == "-" { vec![] } else { p[1].split(' ').map(|s| s.split(':').map(hex).collect()).collect() };
+    // the six item blocks start clear: the digest covers all of them
+    put(m, ITEMS, &[0; 0x600]);
     for (i, it) in items.iter().enumerate() {
         let o = ITEMS + 0x100 * i as u32;
         let mut b = fill(n * 32 + 1 + i as u64, 0x100);
@@ -717,6 +719,7 @@ fn matches_original() {
     let mut s = session(&img);
     let mut cases = 0;
     for line in common::vectors("diseaseday.txt").lines() {
+        common::leak_case(&mut m);
         let p: Vec<&str> = line.split(" | ").collect();
         match &line[..4] {
             "tick" => tick(&mut m, &p),

@@ -25,7 +25,10 @@ fn matches_original() {
     m.mem.copy_from_slice(&base.mem);
     let mut cases = 0;
     for line in common::vectors("printf.txt").lines() {
+        common::fresh_case(&mut m);
         let p: Vec<&str> = line.split(" | ").collect();
+        // the format and string areas start clear (gen_printf.run)
+        put(&mut m, FMT, &[0; 0x2_0000]);
         put(&mut m, FMT, &[unhex(p[1]), vec![0]].concat());
         // as many strings as the arguments name (one empty string and
         // none both write an empty field)

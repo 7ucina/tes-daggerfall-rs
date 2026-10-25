@@ -85,6 +85,7 @@ fn matches_original() {
     let root = img.path.as_deref().and_then(root_for);
     let (mut cases, mut unported, mut kinds) = (0, 0, std::collections::BTreeMap::new());
     for line in common::vectors("rumour.txt").lines() {
+        common::leak_case(&mut m);
         let p: Vec<&str> = line.split(" | ").collect();
         let a: Vec<&str> = p[0].split(' ').collect();
         let ctx = format!("case {} ({})", a[1], a[0]);

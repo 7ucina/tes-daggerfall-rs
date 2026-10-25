@@ -21,6 +21,7 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import dos  # noqa: E402
+import leakcheck  # noqa: E402
 import emu  # noqa: E402
 from fill import fill, fnv  # noqa: E402
 
@@ -134,6 +135,7 @@ def objects(n, e):
 
 e, snap = session()
 for n in range(count):
+    leakcheck.fresh(e)
     e.write(DGROUP[0], snap)
     for a, sz in REGIONS:
         e.write(a, bytes(sz))

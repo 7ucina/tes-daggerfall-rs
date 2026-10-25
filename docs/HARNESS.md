@@ -194,6 +194,31 @@ How a routine gets ported and checked. Read this before starting a round.
   when no case depends on an earlier one. `LEAKCHECK_LOG=file` (tests)
   appends, per case, the pages outside the restored ranges it changed.
   Both checks pass at the time of writing.
+- Generators and tests that reset by hand (no `dos.Snapshot`/`PoolWorld`)
+  call `leakcheck.case(e)` (harness/leakcheck.py) and
+  `common::leak_case(&mut m)` first thing in each case's loop body: the
+  same LEAKCHECK=1 full restore, keyed by call site and emulator/machine
+  (a fresh session per case starts a new picture; code pages below
+  170000h are left alone). `LEAKCHECK_LOG` works on the harness side too.
+  Pairs that had no complete per-case reset use `leakcheck.fresh(e[, d])`
+  / `common::fresh_case(&mut m)` instead: they put back low memory, the
+  image, the case buffers 300000h..3E0000h, the stack page and (with the
+  DOS model) the arena below its top every case. That fixed printf (its
+  format/string areas), spell, disease (objects piled up in the pool),
+  progress, text, save, magicitem, quest, custom and region, whose
+  vectors had depended on case order through stale stack, globals and
+  partly filled buffers; and gen_diseaseday's wear cases, which digest six
+  item blocks but filled only theirs (both sides now clear them).
+  `case(e, d)` also puts back the DOS model. Open: gen_diseaseday's curse
+  loops (restored to the first case, the next case's free faults in the
+  pool: state the restore doesn't reach - unfound), and XnGine's data
+  interleaved with its code below 170000h, which the full restore skips.
+  Deliberate sequences are left out: gen_maps and
+  gen_area (a region case loads what later cases use), gen_names (the
+  name table loaded by the first case stays cached; a restore only after
+  a fault), gen_effect's strike3 block (its search past the spellbook
+  reads what earlier cases left there, by design), and region's first
+  (load) and last (free, missing) lines.
   The frame pairs (frame, frame2, mainloop - all gen_frame.py - and
   sweep) restore through PoolWorld on both sides and pass both checks
   (vectors byte-identical, tests pass).

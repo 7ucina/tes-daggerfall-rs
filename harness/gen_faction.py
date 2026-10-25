@@ -17,6 +17,7 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import emu  # noqa: E402
+import leakcheck  # noqa: E402
 from fill import fill, fnv  # noqa: E402
 
 FACS, REC, MEMB, PO = 0x300000, 0x5C, 0x310000, 0x311000
@@ -88,6 +89,7 @@ OPS = ['find', 'add_rep', 'add_power', 'power', 'spread', 'change', 'event', 'ev
        'regional', 'borders', 'war', 'relation', 'mentioned', 'random', 'random_kind', 'strongest', 'counts',
        'make_ally', 'make_enemy', 'break_ally', 'break_enemy']
 for n in range(int(sys.argv[3]) if len(sys.argv) > 3 else 8000):
+    leakcheck.case(e)
     facs = build(n)
     addr = place(n, facs)
     k = len(facs)

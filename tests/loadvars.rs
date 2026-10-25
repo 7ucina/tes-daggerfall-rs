@@ -48,6 +48,7 @@ fn matches_original() {
     let root = img.path.as_deref().and_then(root_for);
     let mut cases = 0;
     for line in common::vectors("loadvars.txt").lines() {
+        common::leak_case(&mut m);
         let p: Vec<&str> = line.split(" | ").collect();
         let a: Vec<u32> = p[0].split(' ').map(hex).collect();
         m.mem[0x1_0000..0x1B_6000].copy_from_slice(&image);

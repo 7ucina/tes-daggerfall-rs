@@ -146,6 +146,7 @@ fn matches_original() {
     let mut m = Machine::new(&img);
     let mut cases = 0;
     for line in common::vectors("guild.txt").lines() {
+        common::leak_case(&mut m);
         if line.starts_with("J ") {
             join_case(&img, line);
         } else {

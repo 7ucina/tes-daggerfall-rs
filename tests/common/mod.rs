@@ -605,6 +605,87 @@ pub fn build_steps(pw: &mut PoolWorld, steps: &str, objs: &mut Vec<u32>) {
     }
 }
 
+/// LEAKCHECK=1 for tests that reset by hand (harness/leakcheck.py's
+/// twin): call first thing in each case's loop body. The first call at a
+/// call site keeps all of `m`'s memory as it stands; every later call there
+/// puts it back, so no case sees what an earlier case left. Does nothing
+/// with LEAKCHECK unset. A new machine at the site (one per case) starts a
+/// new picture.
+#[track_caller]
+#[allow(dead_code)]
+pub fn leak_case(m: &mut Machine) {
+    let at = std::panic::Location::caller();
+    leak_case_at(m, (at.file(), at.line()));
+}
+
+#[allow(dead_code)]
+fn leak_case_at(m: &mut Machine, key: (&'static str, u32)) {
+    use std::cell::RefCell;
+    use std::collections::HashMap;
+    type Pictures = HashMap<(&'static str, u32), (usize, Vec<u8>)>;
+    thread_local! {
+        static FULL: RefCell<Pictures> = RefCell::new(HashMap::new());
+        static ON: bool = std::env::var_os("LEAKCHECK").is_some();
+    }
+    if !ON.with(|on| *on) {
+        return;
+    }
+    let id = m.mem.as_ptr() as usize;
+    FULL.with(|f| {
+        let mut f = f.borrow_mut();
+        match f.get(&key) {
+            Some((held, full)) if *held == id && full.len() == m.mem.len() => m.mem.copy_from_slice(full),
+            _ => {
+                f.insert(key, (id, m.mem.clone()));
+            }
+        }
+    });
+}
+
+/// harness/leakcheck.py fresh's twin: the per-case reset for tests that
+/// kept none (or only part). The first call at a call site keeps low
+/// memory, the image, the case buffers at 300000h..3E0000h, the stack
+/// page and the arena below the DPMI top as
+/// they stand; every later call puts them back (zeroing arena growth, the
+/// top restored). Also does leak_case's LEAKCHECK.
+#[track_caller]
+#[allow(dead_code)]
+pub fn fresh_case(m: &mut Machine) {
+    use std::cell::RefCell;
+    use std::collections::HashMap;
+    type Kept = HashMap<(&'static str, u32), (usize, u32, Vec<(usize, Vec<u8>)>)>;
+    thread_local! {
+        static KEPT: RefCell<Kept> = RefCell::new(HashMap::new());
+    }
+    let at = std::panic::Location::caller();
+    let key = (at.file(), at.line());
+    let id = m.mem.as_ptr() as usize;
+    KEPT.with(|k| {
+        let mut k = k.borrow_mut();
+        match k.get(&key) {
+            Some((held, top, mem)) if *held == id => {
+                if m.dpmi_top > *top {
+                    m.mem[*top as usize..m.dpmi_top as usize].fill(0);
+                }
+                m.dpmi_top = *top;
+                for (a, b) in mem {
+                    m.mem[*a..*a + b.len()].copy_from_slice(b);
+                }
+            }
+            _ => {
+                let top = m.dpmi_top;
+                let mut ranges = vec![(0, 0x1_0000), (0x1_0000, 0x1B_6000), (0x30_0000, 0x3E_0000), (0x3E_0000, 0x40_0000)];
+                if top as usize > 0x100_0000 {
+                    ranges.push((0x100_0000, top as usize));
+                }
+                let mem = ranges.into_iter().map(|(a, b)| (a, m.mem[a..b].to_vec())).collect();
+                k.insert(key, (id, top, mem));
+            }
+        }
+    });
+    leak_case_at(m, key);
+}
+
 /// LEAKCHECK_LOG's line for one case: the runs of 4 KB pages that differ
 /// from the snapshot outside the ranges a restore puts back.
 pub fn leak_log(log: &std::ffi::OsStr, mem: &[u8], full: &[u8], top: u32) {

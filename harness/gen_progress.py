@@ -13,6 +13,7 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import emu  # noqa: E402
+import leakcheck  # noqa: E402
 from fill import fill, fnv  # noqa: E402
 
 PLAYER, CLASS = 0x302000, 0x305000
@@ -174,10 +175,14 @@ def edge(n):
 
 
 for n in range(20000):
+    leakcheck.fresh(e)
     adv(n)
 for n in range(4000):
+    leakcheck.fresh(e)
     edge(n)
 for n in range(1000):
+    leakcheck.fresh(e)
     uses(n)
 for n in range(4000):
+    leakcheck.fresh(e)
     tally(n)

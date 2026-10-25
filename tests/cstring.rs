@@ -23,6 +23,7 @@ fn matches_original() {
     let mut m = daggerfall::boot::boot(&img, &["Z.CFG"], &["PATH=C:\\"]).unwrap().m;
     let mut cases = 0;
     for line in common::vectors("cstring.txt").lines() {
+        common::leak_case(&mut m);
         let p: Vec<&str> = line.split(" | ").collect();
         let n: u64 = p[0].parse().unwrap();
         m.mem[R as usize..R as usize + N].copy_from_slice(&region(n));

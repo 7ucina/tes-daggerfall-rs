@@ -41,6 +41,7 @@ fn check(part: &str) -> u32 {
     let image = m.mem[0x17_0000..0x1B_6000].to_vec();
     let mut cases = 0;
     for line in common::vectors("world.txt").lines() {
+        common::leak_case(&mut m);
         let p: Vec<&str> = line.split(" | ").collect();
         let head: Vec<&str> = p[0].split(' ').collect();
         if head[0] != part {
