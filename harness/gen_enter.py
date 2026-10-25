@@ -78,7 +78,9 @@ rets = {}
 
 
 def ret_of(a):
-    return lambda: rets.get(a, 0)
+    # 41347 runs for real: its lines of sight 23C72 answer what was drawn
+    # for it
+    return lambda: rets.get(0x41347 if a == 0x23c72 else a, 0)
 
 
 lt_calls = [0]

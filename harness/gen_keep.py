@@ -67,7 +67,9 @@ rets = {}
 
 
 def ret_of(a):
-    return lambda: rets.get(a, 0)
+    # 41347 runs for real: its lines of sight 23C72 answer what was drawn
+    # for it
+    return lambda: rets.get(0x41347 if a == 0x23c72 else a, 0)
 
 
 for a, tag, regs in ((0x7cba1, 'MSG', ('eax',)), (0x3f09f, 'BOX', ('eax', 'edx')), (0x69d36, 'SND', ()),
@@ -75,7 +77,7 @@ for a, tag, regs in ((0x7cba1, 'MSG', ('eax',)), (0x3f09f, 'BOX', ('eax', 'edx')
                      (0x5f75b, 'BOOK', ('eax', 'edx')), (0x40c87, 'G', ('eax',)), (0x138e4, 'J', ('eax',)),
                      (0x69938, 'S', ('eax', 'edx', 'ebx')), (0x70370, 'REP', ('eax', 'edx'))):
     e.record(a, tag, calls, regs=regs)
-for a, tag, regs in ((0x9a6d0, 'FL', ('eax', 'edx')), (0x41347, 'SEEN', ())):  # 342E3 runs for real
+for a, tag, regs in ((0x9a6d0, 'FL', ('eax', 'edx')), (0x23c72, 'LOS', ('eax', 'edx'))):  # 342E3 runs for real
     e.record(a, tag, calls, regs=regs, ret=ret_of(a))
 e.fatal_box('X', calls, regs=())
 

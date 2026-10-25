@@ -39,7 +39,7 @@ STUBS = ((0xc2ff5, 'CAM', ()), (0x69d36, 'SND', ()), (0x76cf7, 'CF7', ()),
          (0x1ec32, 'BLK', ()), (0x35d6d, 'DB', ('eax',)), (0x287bd, 'MAP', ('eax', 'edx')),
          (0x410d7, 'DR', ('eax',)), (0xce6e2, 'PO', ('eax', 'edx', 'ebx', 'ecx')),
          (0xcd33a, 'PAL', ('eax', 'edx', 'ebx')), (0x135e39, 'TW', ()))
-ANSWERED = ((0xc2d81, 'ID', ('eax', 'edx')), (0x41347, 'SEEN', ()),
+ANSWERED = ((0xc2d81, 'ID', ('eax', 'edx')), (0x23c72, 'LOS', ('eax', 'edx')),
             (0x14b45b, 'Y', ('eax', 'edx')), (0x9a6d0, 'FL', ('eax', 'edx')),
             (0x4083a, 'FS', ('eax', 'edx', 'ebx')), (0xc7fd9, 'DI', ('eax', 'edx', 'ebx', 'ecx')))
 
