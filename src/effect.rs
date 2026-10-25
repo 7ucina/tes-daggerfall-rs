@@ -817,8 +817,8 @@ pub(crate) fn remove_type(m: &mut Machine, obj: u32, ty: u8) -> Option<()> {
 /// 89035: damage by the magnitude: subtype 0 health (2E914, not on the
 /// player while [195AE8h] bit 40h holds), 1 fatigue (+E2h, not below 0),
 /// 2 spell points (+D4h, signed, not below 0). The magnitude goes to
-/// [195F28h] first.
-fn damage(m: &mut Machine, h: &mut impl EffectHooks, spell: u32, n: u32, target: u32) -> Option<()> {
+/// [195F28h] first. (Links' 6546F reaches it directly: linkframe.rs.)
+pub(crate) fn damage(m: &mut Machine, h: &mut impl DamageHooks, spell: u32, n: u32, target: u32) -> Option<()> {
     let rec = spell + 0x47;
     let mag = m.r16(rec + 0x50 + 2 * n);
     match m.r8(rec + 2 * n + 1) {

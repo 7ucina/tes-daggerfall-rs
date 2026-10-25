@@ -744,6 +744,26 @@ impl<H: FrameHooks> LinkHooks for Links<'_, H> {
     fn call(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32 {
         self.0.call(m, addr, args)
     }
+    // the ported callees stay by address here: gen_frame stubs them
+    fn door(&mut self, m: &mut Machine, d: u32, closing: u32) -> Option<u32> {
+        Some(self.0.call(m, 0x9_9922, &[d, closing]))
+    }
+    fn damage(&mut self, m: &mut Machine, target: u32, amount: u32) -> Option<()> {
+        self.0.call(m, 0x2_E914, &[target, amount, 0]);
+        Some(())
+    }
+    fn special(&mut self, m: &mut Machine, target: u32, kind: u32) -> Option<()> {
+        self.0.call(m, 0x6_5A8C, &[target, kind, 0]);
+        Some(())
+    }
+    fn disease(&mut self, m: &mut Machine, target: u32, which: u32) -> Option<()> {
+        self.0.call(m, 0x6_5937, &[target, 0, which, 0]);
+        Some(())
+    }
+    fn apply(&mut self, m: &mut Machine, obj: u32, target: u32) -> Option<()> {
+        self.0.call(m, 0x8_9035, &[obj, 0, target]);
+        Some(())
+    }
 }
 
 /// 1025B: one frame of the game. The sound and input first (6A54B(62h),

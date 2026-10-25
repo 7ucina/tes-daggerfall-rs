@@ -16,7 +16,11 @@
 //! the riddle's screen and typed answer, the camera move, a door started,
 //! damage, diseases, spells cast or applied, text records loaded.
 
+use crate::attack::{AttackHooks, set_moving};
+use crate::combat::BlowHooks;
 use crate::cstring::{memcpy_at, stricmp, strlen};
+use crate::damage::{DamageHooks, HitHooks, apply_damage};
+use crate::disease::{catch_disease, catch_special};
 use crate::links::{ACTIVE, ACTIVE_COUNT, SIZE, set_direction};
 use crate::machine::Machine;
 use crate::object::{create_child, delete_tree};
@@ -58,8 +62,154 @@ const TRAP_SPELL: u32 = 0x19_621B;
 /// started (nonzero: it moves); 2E914(target, amount, 0) damage;
 /// 65A8C(target, kind, 0) and 65937(target, 0, which, 0) diseases;
 /// 89035(obj, 0, player) a spell effect applied.
+///
+/// Five of these are ported and run for real by default (the methods
+/// below; an implementer may answer them by address instead, as the
+/// frame's adapter does): 99922 (attack::set_moving), 2E914
+/// (damage::apply_damage), 65A8C and 65937 (disease::catch_special,
+/// catch_disease), 89035 (effect.rs's damage applier). What they call
+/// that isn't ported comes back to `call` by address (`Via`). 5AAE4 (a
+/// spell cast: the whole effect runtime) stays here by address.
 pub trait LinkHooks {
     fn call(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32;
+    /// 99922(door, closing): a door started; nonzero: it moves.
+    fn door(&mut self, m: &mut Machine, d: u32, closing: u32) -> Option<u32>
+    where
+        Self: Sized,
+    {
+        Some(set_moving(m, &mut Via(self), d, closing))
+    }
+    /// 2E914(target, amount, 0): damage.
+    fn damage(&mut self, m: &mut Machine, target: u32, amount: u32) -> Option<()>
+    where
+        Self: Sized,
+    {
+        apply_damage(m, &mut Via(self), target, amount as i32, 0).map(|_| ())
+    }
+    /// 65A8C(target, kind, 0): a special disease (lycanthropy, vampirism).
+    fn special(&mut self, m: &mut Machine, target: u32, kind: u32) -> Option<()> {
+        catch_special(m, target, kind, 0)
+    }
+    /// 65937(target, 0, which, 0): a disease.
+    fn disease(&mut self, m: &mut Machine, target: u32, which: u32) -> Option<()> {
+        catch_disease(m, target, 0, which, 0)
+    }
+    /// 89035(obj, 0, target): the effect's damage applied.
+    fn apply(&mut self, m: &mut Machine, obj: u32, target: u32) -> Option<()>
+    where
+        Self: Sized,
+    {
+        crate::effect::damage(m, &mut Via(self), obj, 0, target)
+    }
+}
+
+/// The ported callees' hook sets on a `LinkHooks`: what they call that
+/// isn't ported goes to `call` by address with the arguments the original
+/// passes; once the original has stopped (a fault) nothing is called.
+/// 40AFD, 40FC1 and 2F3FA run for real (DamageHooks' defaults), as does
+/// 2F72F (BlowHooks'). set_moving uses none of AttackHooks' own methods
+/// but `call`.
+struct Via<'a, H: LinkHooks>(&'a mut H);
+
+impl<H: LinkHooks> Via<'_, H> {
+    fn by(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32 {
+        if m.stopped() {
+            return 0;
+        }
+        self.0.call(m, addr, args)
+    }
+}
+
+impl<H: LinkHooks> HitHooks for Via<'_, H> {
+    fn disease(&mut self, m: &mut Machine, target: u32, table: u32) {
+        self.by(m, 0x6_5937, &[target, table]);
+    }
+    fn has_effect(&mut self, m: &mut Machine, target: u32, effect: u32) -> u32 {
+        self.by(m, 0x5_B772, &[target, effect])
+    }
+    fn add_effect(&mut self, m: &mut Machine, attacker: u32, target: u32, effect: u32) {
+        self.by(m, 0x5_AAE4, &[attacker, target, effect]);
+    }
+    fn black_out(&mut self, m: &mut Machine, target: u32) {
+        self.by(m, 0x2_F369, &[target]);
+    }
+}
+
+impl<H: LinkHooks> DamageHooks for Via<'_, H> {
+    fn open_case(&mut self, m: &mut Machine, crime: u32) -> Option<()> {
+        self.by(m, 0x2_0C87, &[crime]);
+        Some(())
+    }
+    fn screen(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32 {
+        self.by(m, addr, args)
+    }
+    fn faction_event(&mut self, m: &mut Machine, faction: u32, delta: u32) {
+        self.by(m, 0x1_B470, &[faction, delta]);
+    }
+    fn message_id(&mut self, m: &mut Machine, id: u32, flag: u32) {
+        self.by(m, 0x3_F09F, &[id, flag]);
+    }
+    fn hurt_effect(&mut self, m: &mut Machine, obj: u32) {
+        self.by(m, 0x2_F490, &[obj, 0, 2]);
+    }
+    fn transform(&mut self, m: &mut Machine, item: u32, obj: u32) {
+        self.by(m, 0x7_97E2, &[item, obj]);
+    }
+    fn quest_call(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32 {
+        self.by(m, addr, args)
+    }
+    fn sound(&mut self, m: &mut Machine, id: u32, obj: u32, vol: u32) {
+        self.by(m, 0x6_9938, &[id, obj, vol]);
+    }
+    fn message(&mut self, m: &mut Machine, text: u32) {
+        self.by(m, 0x7_CBA1, &[text]);
+    }
+    fn loot(&mut self, m: &mut Machine, obj: u32, place: u32) {
+        let mut a = vec![obj, 0];
+        a.extend((0..7).map(|i| m.r32(place.wrapping_add(4 * i))));
+        a.push(0);
+        self.by(m, 0x2_257C, &a);
+    }
+    fn break_item(&mut self, m: &mut Machine, item: u32) -> Option<()> {
+        self.by(m, 0x9_6F95, &[item]);
+        Some(())
+    }
+    fn infected(&mut self, m: &mut Machine) -> u32 {
+        self.by(m, 0x6_7270, &[])
+    }
+    fn strike_cast(&mut self, m: &mut Machine, spell: u32, target: u32) {
+        self.by(m, 0x5_A9F8, &[spell, target]);
+    }
+    fn strike_effect(&mut self, m: &mut Machine, attacker: u32, target: u32, spell: u32) {
+        self.by(m, 0x5_AAE4, &[attacker, target, spell]);
+    }
+}
+
+impl<H: LinkHooks> BlowHooks for Via<'_, H> {
+    fn wear(&mut self, m: &mut Machine, item: u32, dealt: i32) {
+        self.by(m, 0x6_01ED, &[item, dealt as u32]);
+    }
+}
+
+impl<H: LinkHooks> AttackHooks for Via<'_, H> {
+    fn call(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32 {
+        self.by(m, addr, args)
+    }
+    fn heading(&mut self, _: &mut Machine, _: u32, _: u32, _: u32, _: u32) -> u32 {
+        unreachable!("set_moving takes no heading")
+    }
+    fn pick(&mut self, _: &mut Machine) -> (u32, u32) {
+        unreachable!("set_moving picks nothing")
+    }
+    fn ahead(&mut self, _: &mut Machine, _: u32, _: u32, _: u32) -> [u32; 3] {
+        unreachable!("set_moving steps nowhere")
+    }
+    fn aim(&mut self, _: &mut Machine, _: u32, _: [u32; 3], _: u32) {
+        unreachable!("set_moving aims nothing")
+    }
+    fn stale(&mut self, _: &mut Machine) -> i32 {
+        unreachable!("set_moving reads no stale word")
+    }
 }
 
 /// A hook call unless the original has already faulted (it stops there).
@@ -68,6 +218,24 @@ fn call(m: &mut Machine, h: &mut impl LinkHooks, addr: u32, args: &[u32]) -> Opt
         return None;
     }
     Some(h.call(m, addr, args))
+}
+
+/// A ported callee run unless the original has already faulted; None
+/// where it faults (or ends the game).
+fn ported<T>(m: &mut Machine, f: impl FnOnce(&mut Machine) -> Option<T>) -> Option<T> {
+    if m.faulted() {
+        return None;
+    }
+    let r = f(m)?;
+    if m.faulted() {
+        return None;
+    }
+    Some(r)
+}
+
+/// 99922 through `LinkHooks::door`.
+fn door(m: &mut Machine, h: &mut impl LinkHooks, d: u32, closing: u32) -> Option<u32> {
+    ported(m, |m| h.door(m, d, closing))
 }
 
 fn sx16(v: u16) -> u32 {
@@ -244,7 +412,7 @@ fn step_body(m: &mut Machine, h: &mut impl LinkHooks, rec: u32) -> Option<u32> {
         }
         0x10 => {
             let o = obj(m);
-            if m.r16(o.wrapping_add(0x15)) & 0x40 != 0 && call(m, h, 0x9_9922, &[o, 0])? != 0 {
+            if m.r16(o.wrapping_add(0x15)) & 0x40 != 0 && door(m, h, o, 0)? != 0 {
                 let o = obj(m);
                 m.w8(o.wrapping_add(0x16), m.r8(o.wrapping_add(0x16)) | 1);
             }
@@ -255,14 +423,14 @@ fn step_body(m: &mut Machine, h: &mut impl LinkHooks, rec: u32) -> Option<u32> {
         }
         0x12 => {
             let o = obj(m);
-            if call(m, h, 0x9_9922, &[o, 0])? != 0 {
+            if door(m, h, o, 0)? != 0 {
                 let o = obj(m);
                 m.w16(o.wrapping_add(0x15), m.r16(o.wrapping_add(0x15)) | 0x140);
             }
         }
         k @ (0x13 | 0x14) => {
             let o = obj(m);
-            if m.r16(o.wrapping_add(0x15)) & 0x100 != 0 && call(m, h, 0x9_9922, &[o, 1])? != 0 {
+            if m.r16(o.wrapping_add(0x15)) & 0x100 != 0 && door(m, h, o, 1)? != 0 {
                 let o = obj(m);
                 m.w8(o.wrapping_add(0x16), m.r8(o.wrapping_add(0x16)) & 0xFE);
             }
@@ -279,7 +447,7 @@ fn step_body(m: &mut Machine, h: &mut impl LinkHooks, rec: u32) -> Option<u32> {
                     d = m.r8(m.r32(PLAYER_REC).wrapping_add(0x81)) as u32;
                 }
                 let player = m.r32(PLAYER);
-                call(m, h, 0x2_E914, &[player, d, 0])?;
+                ported(m, |m| h.damage(m, player, d))?;
             }
         }
         0x16 => effect(m, h, 3, arg(m))?,
@@ -290,14 +458,14 @@ fn step_body(m: &mut Machine, h: &mut impl LinkHooks, rec: u32) -> Option<u32> {
             if trap_ready(m) {
                 let k = range(m, 0, 0xB)? as u32;
                 let player = m.r32(PLAYER);
-                call(m, h, 0x6_5A8C, &[player, k.wrapping_add(0x80), 0])?;
+                ported(m, |m| h.special(m, player, k.wrapping_add(0x80)))?;
             }
         }
         0x1B => {
             if trap_ready(m) {
                 let k = range(m, 0, 0x10)? as u32;
                 let player = m.r32(PLAYER);
-                call(m, h, 0x6_5937, &[player, 0, k, 0])?;
+                ported(m, |m| h.disease(m, player, k))?;
             }
         }
         0x1C => {
@@ -508,7 +676,7 @@ pub fn effect(m: &mut Machine, h: &mut impl LinkHooks, kind: u32, strength: u32)
     m.w8(e.wrapping_add(1), 0);
     m.w8(e.wrapping_add(6), kind as u8);
     let player = m.r32(PLAYER);
-    call(m, h, 0x8_9035, &[o, 0, player])?;
+    ported(m, |m| h.apply(m, o, player))?;
     delete_tree(m, o)?;
     Some(())
 }
