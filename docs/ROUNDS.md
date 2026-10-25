@@ -2438,14 +2438,14 @@ gap in the cases or the port).
 
 | item | where | class | note |
 |---|---|---|---|
-| item-taken event's ?, kind 3/4, second argument 0/1 (3 mutants) | click.rs | gap | the aimed quest object doesn't change the outcome; why find() misses it is not established |
-| break-in window's ? | click.rs | gap | 922F6 over 196120 needs a fault or box inside its own guard |
-| person's ? | click.rs | gap | needs a fault inside 751DB's own guard |
+| item-taken event's ?, kind 3/4, second argument 0/1 (3 mutants) | click.rs | gap | **caught** (5b28c26): block 1's quest object at LIST+40h sat inside LIST's own +3Fh dword, so its kind byte broke the link; aim block 2 puts it at +80h, and links a non-matching entry past memory for the fault |
+| break-in window's ? | click.rs | gap | **caught** (5b28c26): pile 196120 links past memory, window refused, deleting its contents faults inside 922F6's guard |
+| person's ? | click.rs | gap | **caught** (5b28c26): the quest list faults inside 751DB's guard; the miss also needed tests/click.rs to fail a port carrying on where the original faulted (it compared only calls and digests for ops with no result value) |
 | load_automap's ? | building.rs | gap | its only None besides faults is the exhausted-pool box in the automap object; needs a pool that fits the dungeon load but not the automap |
 | 31B8A `tries >= 32h` | qinit.rs | gap | 49 collisions then no fit; reachable, no case |
 | RealSymbols' dir_stale forward | quest.rs | gap | no quest-path test supplies stale words yet |
 | newgame dungeon id -1 vs 0 | newgame.rs | gap | synthetic worlds fail both lookups into the same box (§9) |
-| enter's region block stubs the builders | gen_enter | gap | the builders are checked through arrive/arriveblocks instead |
+| enter's region block stubs the builders | gen_enter | gap | **done** (96230b5): aim 3 runs 1EC32/35D6D for real from 866B4/876AD (fastobj; 30% broken block names); builder wiring 7/7 caught from enter; gen_enter 57 s alone |
 | unused strike spell ids left out | gen_effect | env | the original's search runs past the book into the emulator's stack |
 | a material walk that never ends: case dropped | gen_itemgen | gap | should be a compared hang line (result only), not dropped |
 | a faction made its own enemy: case dropped when it hangs or overflows the stack | gen_world | env | deep recursion runs into the emulator's stack; 0 dropped at 7e716e3 |
