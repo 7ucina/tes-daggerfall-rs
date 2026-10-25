@@ -55,6 +55,10 @@ fn matches_original() {
     let image = m.mem[IMAGE.0..IMAGE.0 + IMAGE.1].to_vec();
     let top = m.dpmi_top;
     let arena = m.mem[ARENA..top as usize].to_vec();
+    // low memory (dos.Snapshot restores it) and the digested mark buffer,
+    // which no case fills: back to the session's bytes each case
+    let low = m.mem[..0x1_0000].to_vec();
+    let mark = m.mem[BUFS[4].0 as usize..BUFS[4].0 as usize + BUFS[4].1].to_vec();
     let mut cases = 0;
     let mut faults = 0;
     for line in common::vectors("moon.txt").lines() {
@@ -62,6 +66,8 @@ fn matches_original() {
         m.mem[IMAGE.0..IMAGE.0 + IMAGE.1].copy_from_slice(&image);
         m.mem[ARENA..top as usize].copy_from_slice(&arena);
         m.dpmi_top = top;
+        m.mem[..0x1_0000].copy_from_slice(&low);
+        m.mem[BUFS[4].0 as usize..BUFS[4].0 as usize + BUFS[4].1].copy_from_slice(&mark);
         for op in p[1].split(" ; ") {
             let w: Vec<&str> = op.split(' ').collect();
             let at = hex(w[1]) as usize;

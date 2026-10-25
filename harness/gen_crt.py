@@ -39,6 +39,7 @@ count = int(sys.argv[4]) if len(sys.argv) > 4 else 2000
 
 e, d, _, _ = dos.boot(exe, game, ['Z.CFG'])
 snap = dos.Snapshot(e, d)
+T0 = e.read(T, 0x200)  # the digested buffer as the session has it
 
 
 def w32(v):
@@ -167,7 +168,10 @@ def in_month(rule):
 
 for n in range(count):
     snap.restore()
-    e.write(0, bytes(0x10000))  # low memory: dos.Snapshot keeps 10000h up
+    e.write(0, bytes(0x10000))  # low memory cleared (dos.Snapshot puts back the booted bytes)
+    # T is digested: back to the session's bytes, or an earlier case's
+    # time stays there (LEAKCHECK)
+    e.write(T, T0)
     free[0] = STRS
     clk = clock()
     d.clock = list(clk)

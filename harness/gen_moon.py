@@ -34,6 +34,7 @@ r = random.Random(int(sys.argv[3]) if len(sys.argv) > 3 else 1)
 count = int(sys.argv[4]) if len(sys.argv) > 4 else 2000
 log = []
 snap = dos.Snapshot(e, d)
+MARK0 = e.read(MARK, 0x10)  # digested, not filled each case: the session's bytes
 
 
 def stub(addr, n):
@@ -122,6 +123,7 @@ for n in range(count):
         w(ops, 0x1A3AA4, '<I', r.getrandbits(32))
         op = 'cond %x' % r.randrange(0, 12)
     snap.restore()
+    e.write(MARK, MARK0)  # or an earlier case's mark stays (LEAKCHECK)
     apply(ops)
     log.clear()
     p = op.split(' ')

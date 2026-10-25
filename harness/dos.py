@@ -452,10 +452,14 @@ class Snapshot:
     """A booted machine's state, to restore before each case instead of
     booting again: the image's objects (C runtime and game data live in
     them), the used DPMI arena, the stack/GDT/PSP/environment page, the
-    CPU context and the DOS model (handles, written files, DTA, arena top).
+    CPU context and the DOS model (handles, written files, DTA, arena top),
+    and low memory (0..10000h).
     Memory a case writes outside these (its own buffers) is the case's to
     reset."""
-    RANGES = [(0x10000, 0x1B6000 - 0x10000), (0x3E0000, 0x20000)]
+    # low memory too: writes through a null pointer land there, and a case
+    # must not read what an earlier case's null pointer left (tavern's
+    # unset record at 0, read back as a stay's end by a later case)
+    RANGES = [(0, 0x10000), (0x10000, 0x1B6000 - 0x10000), (0x3E0000, 0x20000)]
 
     def __init__(self, e, d):
         import copy
@@ -465,10 +469,16 @@ class Snapshot:
         if self.top:
             ranges.append((0x1000000, self.top - 0x1000000))
         self.mem = [(a, e.read(a, n)) for a, n in ranges]
+        # LEAKCHECK=1 (a diagnostic): also put back every byte outside the
+        # ranges above, so no case can see what an earlier case left there
+        self.leak = bool(os.environ.get('LEAKCHECK'))
+        self.full = None  # taken at the first restore: setup after the snapshot stays
         self.ctx = e.uc.context_save()
         self.dos = copy.deepcopy({k: v for k, v in vars(d).items() if k != 'e'})
 
-    def restore(self):
+    def restore(self, case=True):
+        """`case=False`: a restore inside a case (a save, then the load from a
+        fresh session) - LEAKCHECK then leaves the gaps alone, the case's own."""
         import copy
         e, d = self.e, self.d
         top = getattr(d, 'arena', None)
@@ -487,6 +497,18 @@ class Snapshot:
             for p in range(0, len(b), 0x1000):
                 if cur[p:p + 0x1000] != b[p:p + 0x1000]:
                     e.write(a + p, b[p:p + 0x1000])
+        if self.leak and self.full is None:
+            self.full = bytes(e.ram)
+        elif self.full is not None and case:
+            # the gaps between the ranges restored above, as they stood
+            # before the first case
+            ram, full = e.ram, self.full
+            kept = [(a, a + len(b)) for a, b in self.mem]
+            for p in range(0, len(full), 0x2000):
+                if any(lo <= p < hi for lo, hi in kept):
+                    continue
+                if ram[p:p + 0x2000] != full[p:p + 0x2000]:
+                    ram[p:p + 0x2000] = full[p:p + 0x2000]
         e.uc.context_restore(self.ctx)
         for k, v in copy.deepcopy(self.dos).items():
             setattr(d, k, v)

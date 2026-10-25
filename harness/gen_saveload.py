@@ -354,7 +354,7 @@ for n in range(int(sys.argv[4]) if len(sys.argv) > 4 else 200):
     if save_res == '0':
         if mode == 'fresh':
             files, deleted = dict(d.files), set(d.deleted)
-            snap.restore()
+            snap.restore(case=False)
             d.files.update(files)
             d.deleted |= deleted
             area = e.call(0x8dce3, eax=e.u32(0x195ac4), edx=0, ebx=0x20)

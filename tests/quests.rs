@@ -71,11 +71,14 @@ fn matches_original() {
         create_child(&mut m, s, 0, 0x80).unwrap();
     }
     let image = m.mem[IMAGE.0..IMAGE.0 + IMAGE.1].to_vec();
+    // low memory too, as dos.Snapshot restores it (null-pointer writes)
+    let low = m.mem[..0x1_0000].to_vec();
     let top = m.dpmi_top;
     let arena = m.mem[ARENA..top as usize].to_vec();
     let (mut cases, mut hangs) = (0, 0);
     for line in common::vectors("quests.txt").lines() {
         let p: Vec<&str> = line.split(" | ").collect();
+        m.mem[..0x1_0000].copy_from_slice(&low);
         m.mem[IMAGE.0..IMAGE.0 + IMAGE.1].copy_from_slice(&image);
         m.mem[ARENA..top as usize].copy_from_slice(&arena);
         m.dpmi_top = top;

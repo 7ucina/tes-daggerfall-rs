@@ -17,6 +17,9 @@ fn matches_original() {
     let (image, stack, top) = (m.mem[0x1_0000..0x1B_6000].to_vec(), m.mem[0x3E_0000..0x40_0000].to_vec(), m.dpmi_top);
     let arena = m.mem[0x100_0000..top as usize].to_vec();
     let dos = m.dos.clone();
+    // the digested buffer T (the tm struct at +100h): back to the session's
+    // bytes each case, or an earlier case's time stays there (gen_crt)
+    let t0 = m.mem[T as usize..T as usize + 0x200].to_vec();
     let mut seen = std::collections::BTreeMap::new();
     for line in common::vectors("crt.txt").lines() {
         let p: Vec<&str> = line.split(" | ").collect();
@@ -30,6 +33,7 @@ fn matches_original() {
         m.mem[0x3E_0000..0x40_0000].copy_from_slice(&stack);
         m.mem[0x100_0000..top as usize].copy_from_slice(&arena);
         m.mem[0..0x1_0000].fill(0);
+        m.mem[T as usize..T as usize + 0x200].copy_from_slice(&t0);
         m.dos = dos.clone();
         m.exit_code = None;
         let clk: Vec<u16> = p[1].split(' ').map(|s| hex(s) as u16).collect();

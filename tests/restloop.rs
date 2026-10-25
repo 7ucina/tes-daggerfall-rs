@@ -109,6 +109,7 @@ fn matches_original() {
     let Some(mut pw) = PoolWorld::new() else { return };
     let mut cases = 0;
     let mut seen: HashMap<String, u32> = HashMap::new();
+    let prompt0 = pw.m.mem[PROMPT.0 as usize..PROMPT.0 as usize + PROMPT.1].to_vec();
     for line in common::vectors("restloop.txt").lines() {
         let p: Vec<&str> = line.split(" | ").collect();
         let head: Vec<&str> = p[0].split(' ').collect();
@@ -118,6 +119,8 @@ fn matches_original() {
         for (k, &(a, size)) in BUFS.iter().enumerate() {
             pw.m.mem[a as usize..a as usize + size].copy_from_slice(&common::fill(n * 8 + k as u64, size));
         }
+        // the digested prompt buffer back to the session's bytes (gen_restloop)
+        pw.m.mem[PROMPT.0 as usize..PROMPT.0 as usize + PROMPT.1].copy_from_slice(&prompt0);
         over(&mut pw, p[1]);
         let mut h = Rec { calls: vec![], tlog: vec![], queues: HashMap::new() };
         for kv in p[2].split(' ') {

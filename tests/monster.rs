@@ -45,6 +45,10 @@ fn matches_original() {
     let top = m.dpmi_top;
     let base = m.mem[0x1_0000..0x1B_6000].to_vec();
     let arena = m.mem[0x100_0000..top as usize].to_vec();
+    // low memory (dos.Snapshot restores it) and the book and list area
+    // 330000h..350000h (gen_monster's AREA0): a case fills only its own book
+    let low = m.mem[..0x1_0000].to_vec();
+    let area = m.mem[0x33_0000..0x35_0000].to_vec();
     let mut cases = 0;
     for line in common::vectors("monster.txt").lines() {
         let p: Vec<&str> = line.split(" | ").collect();
@@ -53,6 +57,8 @@ fn matches_original() {
         m.mem[top as usize..grown].fill(0);
         m.mem[0x100_0000..top as usize].copy_from_slice(&arena);
         m.dpmi_top = top;
+        m.mem[..0x1_0000].copy_from_slice(&low);
+        m.mem[0x33_0000..0x35_0000].copy_from_slice(&area);
         let head: Vec<&str> = p[0].split(' ').collect();
         let n: u64 = head[0].parse().unwrap();
         let world = m.r32(0x19_5AC4);
