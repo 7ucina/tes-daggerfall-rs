@@ -20,6 +20,7 @@ from unicorn.x86_const import (UC_X86_REG_GDTR, UC_X86_REG_CS, UC_X86_REG_DS, UC
 sys.path.insert(0, os.path.dirname(__file__))
 import le  # noqa: E402
 import stubhook  # noqa: E402
+import hangprobe  # noqa: E402
 
 MEM_TOP = 0x2000000         # mapped below: image, stack, DPMI arena (= Machine's MEM_TOP)
 STACK_TOP = 0x3F0000
@@ -136,6 +137,10 @@ class Hang(Exception):
     pass
 
 
+class Bound(Exception):
+    """The run stopped where the port bounds an endless loop (bound.py)."""
+
+
 class Fault(Exception):
     pass
 
@@ -195,6 +200,8 @@ class Emu:
         self.uc.hook_add(UC_HOOK_MEM_INVALID, self._invalid)
         self.fault = None
         self.exited = None
+        self.bounded = None
+        self.bound_resets = []
         self._divide_errors = 0
         division_sites(self.le)
         import divhook
@@ -337,6 +344,19 @@ class Emu:
         if status:
             raise UcError(status, regid)
 
+    def flush_logs(self):
+        """Put native logging stubs' buffered lines on their logs: a raw
+        code hook that appends to a log itself must call this first, or its
+        line lands before calls that came earlier."""
+        if self._stubhook is not None:
+            self._stubhook.flush()
+
+    def begin_bound(self):
+        """A run starts: no bound reached, no bounded loop active."""
+        self.bounded = None
+        for r in self.bound_resets:
+            r()
+
     # hooks: replace a routine by Python (stubs for I/O, video, etc.)
     def stub(self, addr, fn):
         """fn(emu) runs instead of the routine at addr, then the routine returns
@@ -431,14 +451,19 @@ class Emu:
         self.uc.reg_write(UC_X86_REG_EFLAGS, 0x202)
         self.fault = None
         self.exited = None
+        self.begin_bound()
         try:
             self.uc.emu_start(addr, RET_MAGIC, count=budget)
         except UcError as e:
             raise Fault(self.fault or str(e))
         if self.exited is not None:
             raise GameExit(self.exited)
+        if self.bounded is not None:
+            raise Bound(self.bounded)
         eip = self.uc.reg_read(UC_X86_REG_EIP)
         if eip != RET_MAGIC:
+            if hangprobe.ON:
+                hangprobe.probe(self, RET_MAGIC, 'call %x' % addr)
             raise Hang('stopped at %x' % eip)
         self.out = {r: self.reg(r) for r in REGS}
         return self.out['eax']

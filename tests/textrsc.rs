@@ -154,6 +154,12 @@ fn matches_original() {
                 assert_eq!((res, m.exit_code), (None, None), "case {}", a[1]);
                 continue;
             }
+            // the scan that goes round forever, stopped where the port
+            // gives up (its index back at 0): compared like a fault line
+            "bound" => {
+                assert_eq!((res, m.exit_code), (None, None), "case {}", a[1]);
+                assert!(m.bounded() && !m.latched(), "the port must give up here, case {}", a[1]);
+            }
             // a fault: compared like an ok line up to the faulting access
             "fault" => {
                 assert_eq!((res, m.exit_code), (None, None), "case {}", a[1]);

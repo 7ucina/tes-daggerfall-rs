@@ -27,6 +27,10 @@ struct Rec {
 
 impl TimeHooks for Rec {
     fn call(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32 {
+        // past a fault or the port's bound the original made no more calls
+        if m.stopped() {
+            return 0;
+        }
         // 72360 is rest.c's own (run for real); gen_rest's own stub of
         // 3EC2A takes the time code's call too
         if addr == 0x7_2360 {
@@ -46,27 +50,27 @@ impl TimeHooks for Rec {
 }
 
 impl RestHooks for Rec {
-    fn message(&mut self, _: &mut Machine, id: u32) {
-        self.calls.push(format!("M {id:x} 1"));
+    fn message(&mut self, m: &mut Machine, id: u32) {
+        common::log(m, &mut self.calls, format!("M {id:x} 1"));
     }
-    fn notice(&mut self, _: &mut Machine, text: u32, kind: u32) {
-        self.calls.push(format!("N {text:x} {kind:x}"));
+    fn notice(&mut self, m: &mut Machine, text: u32, kind: u32) {
+        common::log(m, &mut self.calls, format!("N {text:x} {kind:x}"));
     }
-    fn sound(&mut self, _: &mut Machine, id: u32, obj: u32, vol: u32) {
-        self.calls.push(format!("S {id:x} {obj:x} {vol:x}"));
+    fn sound(&mut self, m: &mut Machine, id: u32, obj: u32, vol: u32) {
+        common::log(m, &mut self.calls, format!("S {id:x} {obj:x} {vol:x}"));
     }
-    fn draw_breath(&mut self, _: &mut Machine, x: u32, y: u32, w: u32, h: u32) {
-        self.calls.push(format!("B {x:x} {y:x} {w:x} {h:x}"));
+    fn draw_breath(&mut self, m: &mut Machine, x: u32, y: u32, w: u32, h: u32) {
+        common::log(m, &mut self.calls, format!("B {x:x} {y:x} {w:x} {h:x}"));
     }
-    fn building(&mut self, _: &mut Machine, object: u32) -> u32 {
-        self.calls.push(format!("G {object:x} {:x}", self.building));
+    fn building(&mut self, m: &mut Machine, object: u32) -> u32 {
+        common::log(m, &mut self.calls, format!("G {object:x} {:x}", self.building));
         self.building
     }
-    fn warn(&mut self, _: &mut Machine, n: u32) {
-        self.calls.push(format!("W {n:x}"));
+    fn warn(&mut self, m: &mut Machine, n: u32) {
+        common::log(m, &mut self.calls, format!("W {n:x}"));
     }
-    fn load_image(&mut self, _: &mut Machine, name: u32) -> u32 {
-        self.calls.push(format!("I {name:x} 0 {:x}", self.image));
+    fn load_image(&mut self, m: &mut Machine, name: u32) -> u32 {
+        common::log(m, &mut self.calls, format!("I {name:x} 0 {:x}", self.image));
         self.image
     }
 }
@@ -110,26 +114,33 @@ fn matches_original() {
             building: answer("G ").unwrap_or(0),
             image: answer("I ").unwrap_or(0),
         };
-        let res = match a[0] {
-            "recover" => recover_hour(&mut m, &mut h, hex(a[3])).map(|_| 0),
-            "fatigue" => change_fatigue(&mut m, &mut h, hex(a[3]) as i32).map(|_| 0),
-            "tick" => tick_fatigue(&mut m, &mut h).map(|_| 0),
+        // one guard around the call: a fault or the port's bound stops the
+        // run (its later writes undone, no more calls)
+        let res = common::run(&mut m, |m| match a[0] {
+            "recover" => recover_hour(m, &mut h, hex(a[3])).map(|_| 0),
+            "fatigue" => change_fatigue(m, &mut h, hex(a[3]) as i32).map(|_| 0),
+            "tick" => tick_fatigue(m, &mut h).map(|_| 0),
             "breath" => {
-                breath(&mut m, &mut h);
+                breath(m, &mut h);
                 Some(0)
             }
-            "canrest" => can_rest(&mut m, &mut h),
-            "expired" => Some(room_expired(&mut m, &mut h)),
+            "canrest" => can_rest(m, &mut h),
+            "expired" => Some(room_expired(m, &mut h)),
             "start" => {
-                start_rest(&mut m, &mut h);
+                start_rest(m, &mut h);
                 Some(0)
             }
             o => panic!("{o}"),
-        };
+        });
         let r: Vec<&str> = p[2].splitn(2, ' ').collect();
-        if r[0] == "fault" || r[0] == "hang" {
+        if r[0] == "fault" || r[0] == "hang" || r[0] == "bound" {
             assert_eq!(res, None, "{line:.200}");
             assert_eq!(m.exit_code, None, "the port ended the game where the original faulted");
+            // bound: the generator stopped the original where the port
+            // gives up on the endless pass-out recursion (not a fault)
+            if r[0] == "bound" {
+                assert!(m.bounded() && !m.latched(), "the port must give up here: {line:.200}");
+            }
         } else if matches!(a[0], "canrest" | "expired") {
             // routines without a result return whatever EAX held: only
             // the ones with a result are compared
@@ -137,8 +148,9 @@ fn matches_original() {
         } else {
             assert!(res.is_some(), "{line:.200}");
         }
-        // the calls and state - up to the fault on a fault line (a hang ran
-        // out the budget anywhere: result only)
+        // the calls and state - up to the fault on a fault line, up to the
+        // port's bound on a bound line (a hang ran out the budget anywhere:
+        // result only)
         if r[0] != "hang" {
             let calls = if h.calls.is_empty() { "-".to_string() } else { h.calls.join(" ; ") };
             assert_eq!(calls, r[1], "{line:.300}");

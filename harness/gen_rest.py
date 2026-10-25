@@ -22,6 +22,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import emu  # noqa: E402
 import leakcheck  # noqa: E402
 import timestubs  # noqa: E402
+import bound  # noqa: E402
 from fill import fill, fnv  # noqa: E402
 
 PREC, OBJ, CRE, BLD, ITEM, WORLD, HERE, AREA = (0x300000, 0x301000, 0x302000, 0x303000, 0x304000, 0x305000,
@@ -35,6 +36,9 @@ KINDS = {'recover': 0x71606, 'fatigue': 0x7242f, 'tick': 0x72360, 'breath': 0x72
          'canrest': 0x7269f, 'expired': 0x72851, 'start': 0x717ec}
 
 e = emu.Emu(sys.argv[1])
+# passing out while out of fatigue recurses for ever when STR+END isn't
+# positive; the port gives up before the 65th nested message 42Fh (724DC)
+bound.install(e, 0x724dc, 64)
 r = random.Random(int(sys.argv[2]) if len(sys.argv) > 2 else 1)
 calls = []
 tlog = timestubs.TimeLog()
@@ -183,9 +187,11 @@ for n in range(int(sys.argv[3]) if len(sys.argv) > 3 else 6000):
     elif kind == 'fatigue':
         args = dict(eax=r.choice([-11, -44, -1000, -0x3000, 1, 300, 0x7000, r.randrange(-5000, 5000)]) & 0xFFFFFFFF)
     try:
-        res = '%x' % e.call(KINDS[kind], budget=300_000, **args)
+        res = '%x' % e.call(KINDS[kind], budget=20_000_000, **args)
     except emu.Hang:
         res = 'hang'
+    except emu.Bound:
+        res = 'bound'  # stopped where the port gives up: calls and state kept
     except emu.Fault:
         res = 'fault'  # the calls and state at the fault are kept
     if res == 'hang':  # how far it got depends on the budget: nothing else kept

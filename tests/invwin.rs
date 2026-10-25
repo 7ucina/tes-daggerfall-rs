@@ -272,6 +272,12 @@ fn matches_original() {
             assert_eq!(res, None, "case {n}: {}", p[0]);
             assert!(m.latched(), "a None that isn't a latched fault, case {n}: {}", p[0]);
             assert_eq!(m.exit_code, None, "the port ended the game where the original faulted");
+        } else if r[0] == "bound" {
+            // stopped where the port gives up (a pile met twice in 92BF7's
+            // walk): compared like a fault line up to there
+            assert_eq!(res, None, "case {n}: {}", p[0]);
+            assert!(m.bounded() && !m.latched(), "the port must give up here, case {n}: {}", p[0]);
+            assert_eq!(m.exit_code, None, "case {n}: {}", p[0]);
         } else {
             let res = res.unwrap_or_else(|| panic!("case {n}: port gave None, original {}", &p[2][..p[2].len().min(300)]));
             if let Some(v) = res {

@@ -32,6 +32,14 @@ pub struct Machine {
     /// `latched`).
     last_latched: Cell<bool>,
     stopped_top: Cell<u32>,
+    /// Set by `bound_stop` (the port giving up on an endless loop of the
+    /// original's) until the outermost guard ends; `bounded` reports the
+    /// last outermost guard's.
+    bounding: Cell<bool>,
+    last_bounded: Cell<bool>,
+    /// Active levels of a bounded recursion (`nest_enter`), across its
+    /// chains; cleared when the outermost guard ends.
+    nest: Cell<u32>,
     /// Set when the game has ended (the fatal error box 50069 exits with
     /// code 10); the routine that got there returns None.
     pub exit_code: Option<u32>,
@@ -47,7 +55,7 @@ impl Machine {
             mem[o.base as usize..o.base as usize + o.data.len()].copy_from_slice(&o.data);
         }
         let root = image.path.as_deref().and_then(root_for);
-        Machine { mem, dpmi_top: 0, dos: Dos::new(root), fault: Cell::new(false), guards: Cell::new(0), stopped: Cell::new(false), journal: Vec::new(), stopped_top: Cell::new(0), last_latched: Cell::new(false), exit_code: None, unhooked_fatal: None }
+        Machine { mem, dpmi_top: 0, dos: Dos::new(root), fault: Cell::new(false), guards: Cell::new(0), stopped: Cell::new(false), journal: Vec::new(), stopped_top: Cell::new(0), last_latched: Cell::new(false), bounding: Cell::new(false), last_bounded: Cell::new(false), nest: Cell::new(0), exit_code: None, unhooked_fatal: None }
     }
 
     /// The bytes at `a..a+n`, or None (noting a fault) past MEM_TOP.
@@ -82,6 +90,40 @@ impl Machine {
         self.last_latched.get()
     }
 
+    /// Did the last outermost guard stop at a `bound_stop`?
+    pub fn bounded(&self) -> bool {
+        self.last_bounded.get()
+    }
+
+    /// The port gives up on an endless loop of the original's, at the point
+    /// the generator stops the original too (harness/bound.py): from here
+    /// on the run is stopped as at a fault - the guard gives None, later
+    /// writes are undone and recorders drop calls (the original never gets
+    /// past this point) - but it is no latched fault (`latched` is false,
+    /// `bounded` true). Outside a guard it only marks nothing; the caller
+    /// returns None either way.
+    pub fn bound_stop(&mut self) {
+        if self.guards.get() > 0 && !self.stopped.get() {
+            self.fault.set(true);
+            self.stopped.set(true);
+            self.stopped_top.set(self.dpmi_top);
+            self.bounding.set(true);
+        }
+    }
+
+    /// One more level of a bounded recursion; returns the levels active
+    /// before it (the depth the port's bound compares).
+    pub fn nest_enter(&self) -> u32 {
+        let d = self.nest.get();
+        self.nest.set(d + 1);
+        d
+    }
+
+    /// A level of a bounded recursion returned.
+    pub fn nest_exit(&self) {
+        self.nest.set(self.nest.get().saturating_sub(1));
+    }
+
     /// Inside guards: has any fault happened since the outermost guard
     /// began (one a nested guard already turned into None included)?
     pub fn stopped(&self) -> bool {
@@ -108,7 +150,10 @@ impl Machine {
         let r = f(self);
         self.guards.set(self.guards.get() - 1);
         if self.guards.get() == 0 {
-            self.last_latched.set(self.stopped.get());
+            let bounded = self.bounding.replace(false);
+            self.last_bounded.set(bounded);
+            self.last_latched.set(self.stopped.get() && !bounded);
+            self.nest.set(0);
         }
         if self.guards.get() == 0 && self.stopped.replace(false) {
             // back to the memory at the original's fault

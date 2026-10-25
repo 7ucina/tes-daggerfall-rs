@@ -23,6 +23,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
+from unicorn import UC_HOOK_CODE  # noqa: E402
 import emu  # noqa: E402
 from fill import fill  # noqa: E402
 from fill import fnv  # noqa: E402
@@ -68,6 +69,23 @@ def stub(addr, n):
 
 for a, n in STUBS.items():
     e.stub(a, stub(a, n))
+
+
+# The original spins at 1F107 until the key byte [142309] clears and at
+# 1F1AA until [142324] does - the keyboard interrupt's work, absent here:
+# a code hook at the spin is that interrupt letting the key go (logged as
+# the spinning address; the port calls BuildingHooks::call there).
+def key_release(key):
+    def fn(uc, addr, size, data):
+        if e.u8(key) != 0:
+            e.flush_logs()
+            calls.append('%x' % addr)
+            e.w8(key, 0)
+    return fn
+
+
+e.uc.hook_add(UC_HOOK_CODE, key_release(0x142309), begin=0x1f107, end=0x1f107)
+e.uc.hook_add(UC_HOOK_CODE, key_release(0x142324), begin=0x1f1aa, end=0x1f1aa)
 
 # clocks falling on holidays 1 (free) and 25h (half price), for regions 0..3
 pw.restore()

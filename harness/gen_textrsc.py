@@ -23,6 +23,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import dos  # noqa: E402
 import emu  # noqa: E402
+import bound  # noqa: E402
 from fill import fill, fnv  # noqa: E402
 
 NAME, DIRBUF, FONT, SRC, DST, QSTR = 0x3F0000, 0x340000, 0x350000, 0x300000, 0x310000, 0x320000
@@ -36,6 +37,11 @@ QCODES = ['q1', 'q2', 'q3', 'q4', 'q5', 'q6', 'q7', 'q8', 'q9', 'q10', 'q11', 'q
 RCODES = ['sub', 'adj', 'pp1', 'pp2', 'jok', 'oth', 'prn', 'hod', '1am', '2am', '1bm', '2bm', '1com', 'mpw']
 
 e, d, _, _ = dos.boot(sys.argv[1], sys.argv[2], ['Z.CFG'])
+# 3D412's first scan (its variants, to FEh) runs a 16-bit index over the
+# record: with no FEh in the 64K bytes around it, it goes round for ever.
+# The port gives up when the index comes round to 0 again - here too
+# (3D5F9 with the index word [EBP-10h] repeating; a fresh set per scan).
+bound.revisit(e, 0x3d5f9, lambda e: e.u16(e.reg('ebp') - 0x10), reset_at=0x3d5eb)
 snap = dos.Snapshot(e, d)
 r = random.Random(int(sys.argv[3]) if len(sys.argv) > 3 else 1)
 count = int(sys.argv[4]) if len(sys.argv) > 4 else 1000
@@ -243,6 +249,8 @@ for n in range(count):
             sys.stderr.write('fault %s eip %x\n' % (why, e.uc.reg_read(emu.UC_X86_REG_EIP)))
     except emu.Hang:
         res = 'hang'  # a record scan going round forever (16-bit indexes)
+    except emu.Bound:
+        res = 'bound'  # where the port gives up on that scan: compared
     top = d.arena
     print('%s %d %s %x | %s | %s | %s %s %08x %08x %08x %08x %08x %x' % (
         kind, n, 'U' if hit[0] else 'P', seed, file, args, res, ';'.join(c.replace(' ', ':') for c in quest) or '-',
