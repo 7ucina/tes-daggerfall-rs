@@ -3736,3 +3736,58 @@ is equivalent - the scan writes nothing).
 Left: qinit's picker, world's self-enemy recursion and textrsc's expander
 scans can take the same `bound` design; story's memchr and death's loop
 need their cause established first.
+
+## 16. Audit 7 round 9 status: small wiring
+
+- **talk's keeper (342E3): real.** gen_talk lets it run (logged "B
+  building", the old answer still drawn so the stream holds as far as it
+  can); tests/talk calls quest::building_keeper. Block 2 moves from line
+  2989 (the real answers change later draws). Mutations: the keeper's
+  answer -> 0 caught; dropping the stopped check missed (after a latched
+  fault its writes are rolled back and later calls dropped).
+- **crime's keeper: real, unreached.** tests/crime's time adapter runs
+  building_keeper; crime.txt is unchanged - its time passing stubs the
+  rumours (real_rumours false), the only path to 342E3 (a probe counted 0
+  calls in 5600 lines). The mutant (-> 0) is missed for that reason.
+- **RumourHooks::quest_message (1D766's 4A748): real.** Defaults to
+  text::quest_message at width 0 (1D766's xor ecx,ecx) and returns
+  Option; qcom's ByCall keeps the address. gen_rumour's aim block (seed *
+  1000 + 1, 300 'Q' lines; the 2000 earlier lines byte-identical): quests
+  named after real QRCs, 286 reach 4A748 (267 ok, 17 exits, 14 faults).
+  Found: tests/rumour never cleared the quest symbols' record at 3F0200h
+  (gen_rumour's snapshot does) - an earlier case's bytes leaked into a
+  real expansion; cleared now. Mutations: 1D766's `?` caught, the real
+  call caught; the width (0 -> 40h) missed - 3E7D7 passes flags 0, so
+  the width is never read; Rec's keeper -> 0 missed - rumour's synthetic
+  quests have no people or places sections, so the keeper answers 0.
+- **talk's map note (287BD from 166C5): real.** TalkHooks::reveal
+  defaults to keep::mark_place; 166C5 (talk::answer) returns Option<u32>
+  and 1664A's hint passes the None on. gen_talk runs 287BD and its 6CB53
+  load for real; lines may carry ' | note:', ' | stale:' (3D412's stale
+  words, captured at 3D43Ah, fed through dir_stale) and ' | files:' (the
+  DOS model after 287BD). Block 1 moves from its first reveal (case 20:
+  the real 8BD50 reaches the keeper stub, which draws). Block 7 (seed *
+  1000 + 7, 200 lines): asked where, outdoors, near or on the roll,
+  roots and notes files varied; 151 run 287BD, 76 stale words, 2 exits.
+  Mutations 5/5 on the call site, the default, the record and the answer
+  word but the hint's `?` (never reached with a failing reveal);
+  mark_place's body from talk 4/7 - its memset size, the location's +21h
+  byte and the loaded notes' clock are missed there (talk's session
+  clears the buffer and has no location record or clock; keep's test
+  covers each); the stale-word feed is missed (talk's directory buffer
+  holds the real directory, so both sizes find the record; keep's aim 2
+  catches the feed).
+- **attack's map note (287BD from 7425E): real.** AttackHooks::mark_place
+  defaults to keep::mark_place through AttackText (2CE9E and 50069 by
+  address, the keeper real, dir_stale from AttackHooks); frame's, click's
+  and linkframe's adapters keep the address (their generators stub it).
+  gen_attack's tail adds files and stale words where 287BD ran; 'exit'
+  lines compare the game's end with its state. 4 lines reach it (cases
+  59, 525, 1212, 1834). Mutations 2/5: the call and its record caught;
+  OPEN (reachable, unaimed): the `?` after it (none of the four faults or
+  exits inside 287BD), AttackText's keeper and box (no name reaching
+  342E3, no load error) - an aim block of bashed front doors with a work
+  buffer, roots and notes files would take them.
+
+Left: the attack aim block above; click's two 287BD lines still by
+address.
