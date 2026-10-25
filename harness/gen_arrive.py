@@ -502,7 +502,8 @@ def region_cases(region, n, aim=None):
             e.call(fn, eax=arg)
             res = '-'
         except emu.Fault as x:
-            res = 'fault'
+            # an invalid instruction: the original ran unrelated code - 'garbage'
+            res = 'garbage' if 'Invalid instruction' in str(x) else 'fault'
             if os.environ.get('WHY'):
                 low = e.read(0, 0x100)
                 sys.stderr.write('%s %s %s\n' % (op, x, [(i, low[i]) for i in range(0x100) if low[i]][:12]))
@@ -511,7 +512,7 @@ def region_cases(region, n, aim=None):
         except emu.Hang:
             res = 'hang'
         print('%s | %s | %s | %s' % (head, ' ; '.join(calls) or '-', res,
-                                     digests(e, d) if res not in ('fault', 'hang') else '-'))
+                                     digests(e, d) if res not in ('hang', 'garbage') else '-'))
         k += 1
     e.close()
 
