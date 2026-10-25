@@ -579,20 +579,25 @@ def case(n):
     calls.clear()
     regs = args + [0] * (4 - len(args))
     try:
-        v = e.call(addr, eax=regs[0], edx=regs[1], ebx=regs[2], ecx=regs[3], budget=5_000_000)
+        out = '%x' % e.call(addr, eax=regs[0], edx=regs[1], ebx=regs[2], ecx=regs[3], budget=5_000_000)
+    except emu.Hang:
+        out = 'hang'  # out of budget anywhere: result only
+    except emu.Fault as why:
+        out = 'fault'  # calls and digests kept: compared up to the faulting access
+        if os.environ.get('INVWIN_FAULTAT') == str(n):
+            sys.stderr.write('fault %s eip %x\n' % (why, e.uc.reg_read(emu.UC_X86_REG_EIP)))
+    if out == 'hang':
+        res = 'hang'
+        if os.environ.get('INVWIN_DEBUG'):
+            res += ' eip %x' % e.uc.reg_read(emu.UC_X86_REG_EIP)
+    else:
         if frame[0] is not None and e.u32(0x190eac) == frame[0]:
             e.w32(0x190eac, 0)
         if os.environ.get('INVWIN_DUMP') == str(n):
             open(os.environ['INVWIN_DUMP_TO'], 'wb').write(e.read(0x170000, 0x1800000 - 0x170000))
         ds = ' '.join('%08x' % fnv(e.read(a, s)) for a, s in BUFS)
         ds += ' %x %s' % (e.u32(emu.RAND_SEED), pw.digests())
-        res = '%x %s | %s' % (v, ' ; '.join(calls) or '-', ds)
-    except emu.Hang:
-        res = 'hang'
-        if os.environ.get('INVWIN_DEBUG'):
-            res += ' eip %x' % e.uc.reg_read(emu.UC_X86_REG_EIP)
-    except emu.Fault:
-        res = 'fault'
+        res = '%s %s | %s' % (out, ' ; '.join(calls) or '-', ds)
     return '%s %d %x %s | %s | %s' % (op, n, seed, ' '.join('%x' % a for a in args) or '-',
                                       ' '.join(writes), res)
 
