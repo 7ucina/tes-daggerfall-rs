@@ -26,6 +26,16 @@ for line in sys.stdin:
         continue
     if m.get("reason") == "compiler-artifact" and m.get("profile", {}).get("test") and m.get("executable"):
         print(m["executable"])')
+# TESTS="name name ...": only those test binaries (the gate's leak check)
+if [ -n "${TESTS:-}" ]; then
+    sel=""
+    while IFS= read -r b; do
+        n=$(basename "$b" | sed 's/-[0-9a-f]*$//')
+        for t in $TESTS; do [ "$n" = "$t" ] && sel="$sel$b"$'\n'; done
+    done <<< "$bins"
+    bins=$(printf '%s' "$sel" | sed '/^$/d')
+    [ -n "$bins" ] || { echo "0 binaries selected"; exit 0; }
+fi
 if [ -z "$bins" ]; then
     tail -20 "$LOG/build.err" >&2
     echo "build failed" >&2

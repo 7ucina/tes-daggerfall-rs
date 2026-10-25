@@ -104,10 +104,17 @@ def main():
             open(path, 'w').write('\n'.join(new))
             verdict = []
             for t in tests:
-                verdict.append('%s:%s' % (t, 'PASSES (state not compared)' if run(t) else 'fails (compared)'))
+                passed = run(t)
+                BAD.extend([t] if passed else [])
+                verdict.append('%s:%s' % (t, 'PASSES (state not compared)' if passed else 'fails (compared)'))
         finally:
             os.replace(backup, path)
         print('%-18s %5d fault lines %6d digests  %s' % (v, faults, digests, '  '.join(verdict)), flush=True)
 
 
+
+BAD = []
 main()
+# exit 1 when any test still passes with its fault lines' digests changed
+# (tools/gate.sh relies on it)
+sys.exit(1 if BAD else 0)

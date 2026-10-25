@@ -344,3 +344,27 @@ How a routine gets ported and checked. Read this before starting a round.
   tests fail without FALL.EXE (set DAGGER_EXE in
   worktrees) unless DAGGER_SKIP is set.
 - In a worktree: `ln -s <main checkout>/re re`.
+
+
+## Workflow: fast loop in forks, full gate at merge
+
+Up to ~8 rounds run at once, each in its own worktree. Inside a round,
+check only what the change touches:
+
+- `tools/quick.sh [NAME ...]` regenerates those generators (regen_check's
+  cache skips unchanged ones, `ONLY=` restricts it) and runs those tests
+  with the incremental `mutate` profile and 2 build jobs. With no names it
+  takes them from the files changed since master; changes to src/ or a
+  shared harness module need the names passed.
+- Mutation checks as before (`python3 -I tools/mutate.py`).
+- Builds: `export CARGO_BUILD_JOBS=2` (8 rounds share 8 cores).
+- Don't run the full suite, the full regen, the leak check or clippy in a
+  round: `tools/gate.sh` runs all of them once, on the merged tree, inside
+  tools/merge_round.sh (regen_check, test_all, LEAKCHECK=1 on the tests
+  the merge touched (TESTS= filter; a generator tested from a differently
+  named file, e.g. enterregion in tests/enter.rs, isn't matched), faultcheck
+  on the vector files the merge changed, clippy). The full LEAKCHECK=1
+  suite takes ~25 min (full restores before every case): run it at each
+  audit. A gate
+  failure leaves the merge commit and the worktree for a fix.
+- Status goes to `docs/rounds/<short-name>.md`, not docs/ROUNDS.md.

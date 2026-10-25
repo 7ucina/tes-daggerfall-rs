@@ -12,12 +12,6 @@ branch="worktree-agent-$id"
 wt=".claude/worktrees/agent-$id"
 cd "$(dirname "$0")/.."
 
-# When master hasn't moved since the fork branched (or last merged master
-# in), the merged tree is exactly the branch's tree, which the fork has
-# already run the full suite and clippy on: skip the re-run.
-fresh=0
-git merge-base --is-ancestor master "$branch" && fresh=1
-
 if ! git merge --no-ff -q "$branch" -m "$msg
 
 Co-Authored-By: Claude Opus 5.5 (1M context) <noreply@anthropic.com>"; then
@@ -32,24 +26,14 @@ Co-Authored-By: Claude Opus 5.5 (1M context) <noreply@anthropic.com>"; then
     git commit -q --no-edit
 fi
 
-# Also fresh when the merged tree differs from the branch's tested tree
-# only in docs/ (e.g. two rounds appending to ROUNDS.md).
-if [ "$fresh" = 0 ] && git rev-parse -q --verify "$branch" >/dev/null &&
-   [ -z "$(git diff --name-only "$branch" HEAD | grep -v '^docs/')" ]; then
-    fresh=1
-fi
-if [ "$fresh" = 1 ]; then
-    echo "merged tree = $branch's tested tree (outside docs/); tests not re-run"
-else
-if ! timeout 1800 tools/test_all.sh; then
-    echo "tests failed after the merge; worktree kept" >&2
+# Forks run only the fast loop (tools/quick.sh); the full gate runs here,
+# on the merged tree, before the worktree goes. HEAD^1 is master before
+# the merge (faultcheck's base). A failure leaves the merge commit and the
+# worktree in place for a fix.
+pre=$(git rev-parse HEAD^1)
+if ! tools/gate.sh "$pre"; then
+    echo "gate failed after the merge; worktree kept" >&2
     exit 1
-fi
-warnings=$(timeout 600 cargo clippy --release --all-targets 2>&1 | grep -cE "^(warning|error)" || true)
-if [ "$warnings" != "0" ]; then
-    echo "clippy reports $warnings issues after the merge; worktree kept" >&2
-    exit 1
-fi
 fi
 
 if [ -d "$wt" ]; then
