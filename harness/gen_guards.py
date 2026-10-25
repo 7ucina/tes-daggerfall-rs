@@ -180,8 +180,11 @@ for n in range(count):
         res = '%x' % res
     except emu.GameExit:
         res = 'exit'
-    except (emu.Fault, emu.Hang):
+    except emu.Fault:
         res = 'fault'
+    except emu.Hang:
+        # a spent budget is a hang, not a fault (HARNESS.md "Hang lines")
+        res = 'hang'
     top = d.arena
     ds = ' '.join('%08x' % fnv(e.read(a, s)) for a, s in (
         IMAGE, (PLAYER, 0x200), (CAM, 0x80), (MSG, 0x80), (REGREC, 0x40), (0x1000000, top - 0x1000000)))
@@ -318,8 +321,11 @@ for n in range(count, count + AIM):
         res = '%x' % res
     except emu.GameExit:
         res = 'exit'
-    except (emu.Fault, emu.Hang):
+    except emu.Fault:
         res = 'fault'
+    except emu.Hang:
+        # a spent budget is a hang, not a fault (HARNESS.md "Hang lines")
+        res = 'hang'
     top = d.arena
     ds = ' '.join('%08x' % fnv(e.read(a, s)) for a, s in (
         IMAGE, (PLAYER, 0x200), (CAM, 0x80), (MSG, 0x80), (REGREC, 0x40), (0x1000000, top - 0x1000000)))
@@ -460,8 +466,11 @@ for n in range(count + AIM, count + AIM + AIM2):
         res = '%x' % res
     except emu.GameExit:
         res = 'exit'
-    except (emu.Fault, emu.Hang):
+    except emu.Fault:
         res = 'fault'
+    except emu.Hang:
+        # a spent budget is a hang, not a fault (HARNESS.md "Hang lines")
+        res = 'hang'
     scr = 'cells:%x:0:100 kinds:%x:%x real:1 place:1 %s' % (cseed, kseed, mask,
                                                             ' '.join('set:%x:%x' % s for s in sets))
     top = d.arena

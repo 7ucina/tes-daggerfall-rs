@@ -154,6 +154,12 @@ How a routine gets ported and checked. Read this before starting a round.
   the whole stream and needs a full re-sweep; say so in the commit.
 - Where the original faults (bad pointer, runaway walk), the port
   returns `None`; keep the original's bugs.
+- Check that a test compares state on its fault lines with
+  `python3 -I tools/faultcheck.py [name ...]`: it changes every digest on
+  every fault line of the vector file and runs the test; a test that
+  still passes doesn't compare state there. A generator writes a fault
+  line like an ok line (the calls before the fault, `fault`, the digests
+  at it) and a spent budget as `hang`, never `fault`.
 - A fault line compares the state and calls up to the fault, not just the
   result. The original stops at its faulting instruction; the port stops
   where its guarded access past MEM_TOP latches. From the first fault in
