@@ -49,6 +49,11 @@ impl ServiceHooks for Rec {
                 None
             }
             0x6_3495 => Some(self.cre),
+            0x12_B136 => {
+                // the input event taken (gen_guildsvc's stub)
+                m.w8(0x12_AC00, 0);
+                None
+            }
             _ => None,
         };
         if let Some(v) = ret {
@@ -113,6 +118,11 @@ fn setup(pw: &mut PoolWorld, n: u64, s: &Setup) -> u32 {
     m.w32(PLAYER, p);
     put(m, p, &common::fill(n * 16 + 1, 0x300));
     put(m, p + 0x16F, &[0; 27 * 4]);
+    if let Some(&v) = s.one.get("b43") {
+        // gen_guildsvc's aim block: the player's +43h (the item window
+        // opens at most 8)
+        m.w8(p + 0x43, v as u8);
+    }
     for (k, v) in s.list("at").iter().enumerate() {
         m.w16(p + 0x20 + 2 * k as u32, *v as u16);
     }
