@@ -2764,3 +2764,44 @@ the roll (forever with none - the port gives up as a hang; the shipped
 tables always hold one).
 
 Not done: 7DC28's other caller, automap.c's 29670 (unported).
+
+## 13. Audit 6 round 8 status: per-frame input 425F2
+
+Ported (src/input.rs): 425F2, one frame's keys, with the binding tests
+42F0F (down: a scan code's state byte, the buttons, the [12AC00] bits,
+the mouse's motion codes CCh..CFh which note it for the view, 42E8C)
+and 430CD (pressed: the edge latches at 190484 and 199704, the [12AC00]
+bits masked by [196279]), 7D068 (a scan code's edge) and 42E24 (the
+interaction mode stepped and named). 425F2 runs from main's loop (10010,
+after the frame 1025B) and from a few screens' loops - not from 1025B, so
+frame.rs has nothing to wire; casting the last spell again (5B24C) now
+runs for real from its only caller. Screens, the message line, XnGine's
+mouse and the camera move 8DEB4 are InputHooks::call. Coverage 1466 of
+3056 functions.
+
+Cases: gen_input.py = gen_spellbook.py with PART = 'input' (the book's
+pool world, so recast, 3A2AD and 8DA91 run for real), tests/spellbook.rs's
+second test: 1500 random cases (stream seed*1000+5) and an aim block of
+300 (seed*1000+6). The booted session's bindings are all 0 and its key
+states garbage: every case plants bindings (distinct scan codes, the mouse
+codes, junk), key states and latches as pokes, and dungeon markers.
+Digests add XnGine's key states, its page at 12AC00h ([12B508]), the
+texture cache (filled first, so 135E90's clear shows) and the view's
+heading block. Hook calls stop at a guarded fault (the original's grid
+read in 9A0A0 faults before 8DEB4). Fault lines compare outcome and calls.
+gen_input 18 s; spellbook.txt unchanged.
+
+Mutations: 146 written; after the aim block 139 caught. The 7 misses are
+equivalent: down()'s value as 0/1 for scan codes and the CAh/CBh bits
+(every caller tests != 0); 42E24's & 3 (step is always 0 and the keys
+only set 0..3); the spell-point clamp's >= and the turn clamp's <= / >=
+(equal values store the same); the cheat test on [195AE8]'s low byte
+(only that byte ever changes).
+
+Kept bugs: letting go of a touch spell with no aimed spell practises the
+record at 47h; the marker stepping reads the found marker at 0 when none
+is found (+1, +7.. of low memory).
+
+Left: CustomHooks::frame (custom.rs) still hooks 425F2 - running it real
+there needs BookHooks and the screens' stubs in gen_custom; main's loop
+10010 is unported.

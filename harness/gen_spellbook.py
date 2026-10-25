@@ -444,7 +444,7 @@ def inputs(e, d, snap, calls, types, seed0, count):
         digs = '%08x %08x %x %08x %08x %08x %08x %08x' % (
             fnv(e.read(*DG)), fnv(e.read(0x1000000, d.arena - 0x1000000)), d.arena, fnv(e.read(*SCREEN)),
             fnv(e.read(*ITEMS)), fnv(e.read(0x142308, 0x300)), fnv(e.read(0x12ac00, 0x1000)),
-            fnv(e.read(0x133f6c, 0x134c02 - 0x133f6c)))
+            fnv(e.read(0x133f6c, 0x134c02 - 0x133f6c))) + ' %08x' % fnv(e.read(HEADING, 0x40))
         print('%d input %x | %s | %s | %s | %s | %s | %s 0 | %s | %s | %s' % (
             n, seed, ' '.join('%x' % v for v in ui), ' '.join('%x' % v for v in st), '0' * 27, '-',
             ' ; '.join('%x %x %x %x %s' % (i, t, mk, ns, bytes(ty).hex()) for i, t, mk, ns, ty in spells),
@@ -500,6 +500,9 @@ def apply_input(e, seed, x):
         e.w16(cam + 3, cam3)
     e.w32(0x195a98, HEADING)
     e.write(HEADING, bytes(fill(seed ^ 0x98, 0x40)))
+    # the texture cache and its two words filled, so 135E90's clear shows
+    e.write(0x133f6c, bytes(fill(seed ^ 0x135, 0x400)))
+    e.write(0x134bfa, bytes(fill(seed ^ 0x136, 8)))
 
 
 def show(op, x):

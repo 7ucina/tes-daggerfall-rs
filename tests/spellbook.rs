@@ -471,6 +471,8 @@ fn input_setup(m: &mut Machine, seed: u32, x: &str) {
     }
     m.w32(0x19_5A98, 0x3A_9000);
     put(m, 0x3A_9000, &fill((seed ^ 0x98) as u64, 0x40));
+    put(m, 0x13_3F6C, &fill((seed ^ 0x135) as u64, 0x400));
+    put(m, 0x13_4BFA, &fill((seed ^ 0x136) as u64, 8));
 }
 
 // gen_input.py (gen_spellbook.py with PART = 'input'): per-frame input
@@ -510,7 +512,7 @@ fn input_matches_original() {
         let got = if h.calls.is_empty() { "-".to_string() } else { h.calls.join(" ; ") };
         assert_eq!(got, p[7], "calls, case {case}");
         let ds = format!(
-            "{} {} {:x} {} {} {} {} {}",
+            "{} {} {:x} {} {} {} {} {} {}",
             digest(&m, DG.0, DG.1),
             digest(&m, 0x100_0000, (m.dpmi_top - 0x100_0000) as usize),
             m.dpmi_top,
@@ -518,7 +520,8 @@ fn input_matches_original() {
             digest(&m, ITEMS.0, ITEMS.1),
             digest(&m, 0x14_2308, 0x300),
             digest(&m, 0x12_AC00, 0x1000),
-            digest(&m, 0x13_3F6C, 0x13_4C02 - 0x13_3F6C)
+            digest(&m, 0x13_3F6C, 0x13_4C02 - 0x13_3F6C),
+            digest(&m, 0x3A_9000, 0x40)
         );
         // a fault compares the outcome and the calls (the original stopped
         // there), not the state
