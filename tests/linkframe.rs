@@ -18,27 +18,23 @@ struct Rec {
 
 impl Rec {
     fn next(&mut self, q: &str, default: u32) -> u32 {
-        let v = self.queues.get_mut(q).unwrap();
-        if v.is_empty() { default } else { v.remove(0) }
+        match self.queues.get_mut(q) {
+            Some(v) if !v.is_empty() => v.remove(0),
+            _ => default,
+        }
     }
 }
 
 impl LinkHooks for Rec {
-    fn call(&mut self, _m: &mut Machine, addr: u32, args: &[u32]) -> u32 {
+    fn call(&mut self, _: &mut Machine, addr: u32, args: &[u32]) -> u32 {
         let ret = match addr {
             0x7_CBA1 => Some(LINE),
             0x8_C5C9 => Some(self.next("8c5c9", 1)),
-            0x9_9922 => Some(self.next("99922", 0)),
+            0x6_328F => Some(self.next("6328f", 0)),
             _ => None,
         };
         let mut parts = vec![format!("{addr:x}")];
         parts.extend(args.iter().map(|a| format!("{a:x}")));
-        if addr == 0x8_9035 {
-            // the effect's block, logged as gen_linkframe's stub does
-            let o = args[0];
-            let (m, b) = (_m.r16(o + 0x47 + 0x50), (_m.r8(o + 0x48), _m.r8(o + 0x4D)));
-            parts.extend([format!("{m:x}"), format!("{:x}", b.0), format!("{:x}", b.1)]);
-        }
         if let Some(v) = ret {
             parts.push(format!("{v:x}"));
         }
@@ -90,9 +86,14 @@ fn matches_original() {
             o => panic!("{o}"),
         };
         let (res, rcalls) = p[5].split_once(' ').unwrap();
+        // a hang ran out the budget anywhere, and a None the port gives
+        // for its own reason isn't at the original's fault: result only.
+        // A latched fault compares the calls and state up to it.
+        let mut compare = true;
         match res {
             "fault" | "hang" => {
-                assert!(got.is_none() && pw.m.exit_code.is_none(), "{n} {op}: the original gives {res}, the port {got:?}")
+                assert!(got.is_none() && pw.m.exit_code.is_none(), "{n} {op}: the original gives {res}, the port {got:?}");
+                compare = res == "fault" && pw.m.latched();
             }
             "exit" => {
                 assert!(got.is_none() && pw.m.exit_code == Some(10), "{n} {op}: exit");
@@ -107,7 +108,7 @@ fn matches_original() {
             }
         }
         let calls = if h.calls.is_empty() { "-".to_string() } else { h.calls.join(" ; ") };
-        if res != "fault" && res != "hang" {
+        if compare {
             assert_eq!(calls, rcalls, "{n} {op}: calls");
             let scratch = common::fnv(&pw.m.mem[SCRATCH as usize..SCRATCH as usize + SCRATCH_SIZE]);
             let low = common::fnv(&pw.m.mem[..0x1000]);

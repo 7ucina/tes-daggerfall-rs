@@ -52,20 +52,29 @@ queues = {}
 e.fatal_box('50069', calls)
 for a, regs in ((0x69938, ('eax', 'edx', 'ebx')), (0x3f09f, ('eax', 'edx')), (0x5aae4, ('eax', 'edx', 'ebx')),
                 (0x4a82a, ('eax', 'edx')), (0x142790, ()), (0x8c566, ('eax', 'edx')), (0x7cc66, ()),
-                (0xcdd81, ('eax',)), (0x4a6b5, ('eax', 'edx', 'ebx')), (0x2e914, ('eax', 'edx', 'ebx')),
-                (0x65a8c, ('eax', 'edx', 'ebx')), (0x65937, ('eax', 'edx', 'ebx', 'ecx'))):
+                (0xcdd81, ('eax',)), (0x4a6b5, ('eax', 'edx', 'ebx')),
+                # what the ported callees (door 99922, damage 2E914, the
+                # diseases 65A8C/65937, the applier 89035 - all run for
+                # real) call that isn't ported: linkframe.rs's Via. 40AFD,
+                # 40FC1 (death 2ECBE) and 2F3FA run for real too.
+                (0x64589, ('eax', 'edx')), (0x1b470, ('eax', 'edx')),
+                (0x2f490, ('eax', 'edx', 'ebx')), (0x797e2, ('eax', 'edx')), (0x3edf4, ('eax', 'edx', 'ebx')),
+                (0x7de23, ('eax',)), (0x96f95, ('eax',)), (0x67270, ()), (0x5a9f8, ('eax', 'edx')),
+                (0x601ed, ('eax', 'edx')), (0x2f369, ('eax',)), (0x5b772, ('eax', 'edx')), (0x20c87, ('eax',)),
+                (0xcd53c, ())):
     e.record(a, '%x' % a, calls, regs=regs)
+# 65937 runs from 6480F; from a hit (HitHooks, two arguments) it would be stubbed
+e.record(0x65937, '65937', calls, regs=('eax', 'edx'), unless=lambda ra: 0x6480f <= ra < 0x6530c)
 
 
-def apply(m):
-    # 89035 the effect applied: its block (strength +50h, +1, kind +6 of
-    # the +47h block) logged too - 6546F deletes the object right after
-    o = m.reg('eax')
-    calls.append(' '.join('%x' % v for v in [0x89035, o, m.reg('edx'), m.reg('ebx'), m.u16(o + 0x47 + 0x50),
-                                             m.u8(o + 0x48), m.u8(o + 0x4d)]))
+def loot(m):
+    # 2257C(obj, 0, &place, 0): the 7 dwords at EBX
+    to = m.reg('ebx')
+    calls.append(' '.join('%x' % v for v in [0x2257c, m.reg('eax'), m.reg('edx')] +
+                          [m.u32(to + 4 * i) for i in range(7)] + [m.reg('ecx')]))
 
 
-e.stub(0x89035, apply)
+e.stub(0x2257c, loot)
 e.record(0x7cba1, '7cba1', calls, regs=('eax',), ret=lambda: LINE)
 
 
@@ -77,7 +86,7 @@ def queued(name, default):
 
 
 e.record(0x8c5c9, '8c5c9', calls, regs=(), ret=queued('8c5c9', 1))
-e.record(0x99922, '99922', calls, regs=('eax', 'edx'), ret=queued('99922', 0))
+e.record(0x6328f, '6328f', calls, regs=('eax', 'edx', 'ebx', 'ecx'), ret=queued('6328f', 0))
 
 
 def move(m):
@@ -89,6 +98,85 @@ def move(m):
 e.stub(0x8deb4, move)
 
 
+def aim2(r, pick, st, objs, player, q):
+    """Aim block 2: the ported callees' branches (door 99922, damage
+    2E914 with death 2ECBE and the guards 40AFD/40FC1, the diseases
+    65A8C/65937, the applier 89035), on record 0 of a kind that calls one."""
+    rec = LINKS
+    kind = pick(0x10, 0x12, 0x13, 0x14, 0x15, 0x15, 0x16, 0x17, 0x18, 0x19, 0x1a, 0x1a, 0x1b, 0x1b)
+    st(rec + 9, 1, kind)
+    st(rec + 0xc, 1, pick(0, 2, 4, 6))
+    st(0x195798, 4, pick(0, 1, 5))
+    st(0x195ab0, 4, 5)
+    lvl = pick(0, 1, 1, 2, 3, 10)
+    st(player + 0x47 + 0x81, 1, lvl)
+    st(rec + 4, 1, pick(0, 1, 2, 7, r.randrange(256)))
+    if kind == 0x15 and r.random() < 0.3:
+        st(rec + 3, 1, 0)   # with level 0: damage of 0
+        st(rec + 4, 1, 0)
+    # the class's immunity bits (disease 40h, special 4)
+    st(0x195bec, 4, SCRATCH + 0x3f000)
+    st(SCRATCH + 0x3f001, 1, pick(0, 0, 0, 0x40, 4, 0xff))
+    st(0x195ae8, 1, pick(0, 0, 0x20, 0x40, 0x60))
+    st(0x1962b2, 1, pick(0, 0, 0, 1, 2))
+    st(0x19628d, 1, pick(0, 0, 1))
+    st(0x196274, 1, pick(0, 0, 0x15))
+    # the player's absorbing pool (+8Bh bit 40h, +219h), at its edge for an
+    # effect's known magnitude
+    blk = player + 0x47
+    st(blk + 0x8b, 1, pick(0, 0, 0x40, 0x20))
+    mag = (e.u8(rec + 4) * lvl) & 0xFFFF
+    st(blk + 0x219, 4, pick(mag + 0x2dc6c0, mag + 0x2dc6c0, mag + 0x2dc6c0 + pick(-1, 1), r.getrandbits(32), 0))
+    # the diseases' saving-throw modifiers (booted, they make the player
+    # resist nearly always): the throw failing, half-failing or holding
+    st(0x18ddd4, 4, pick(0, 0x64, 0x20, -0x40))
+    st(0x18dde0, 4, pick(0, 0x64, 0x20, -0x40))
+    # the player's resistances (+230h..: the session's 00 00 13 27 has the
+    # special diseases' bit 4 in +233h, resisting every one outright)
+    st(blk + 0x231, 1, pick(0, 0, 0, 4, 0x40))
+    st(blk + 0x233, 1, pick(0x27, 0x23, 0x23, 0))
+    # a guard about (40AFD) or a person who is not; the same list is the
+    # creatures 99922's alert walks
+    person = objs[-1]
+    if r.random() < 0.6:
+        st(person + 0x1b, 2, pick(0xc780, 0xc7ff, 0xc77f, 0xc800))
+        st(person + 0x270, 1, pick(1, 1, 0, 2))
+        st(0x195b14, 4, 1)
+        st(0x190504, 4, person)
+    else:
+        st(0x195b14, 4, 0)
+    # the door: its object, flags, the area kind, the thing's sound flag
+    door = objs[0]
+    st(rec + 0x23, 4, door)
+    st(door + 0x2e, 1, pick(0, 0x40, 0x80, 0xc0))
+    st(door + 0x15, 2, pick(0x40, 0x100, 0x140, 0))
+    st(0x1789fa, 1, pick(1, 2, 3))
+    st(0x196297, 1, pick(0, 1))
+    q['6328f'] = [pick(0, 1, 1) for _ in range(3)]
+    focus = pick('pool', 'zero', None, None, None, None)
+    if focus == 'pool':
+        # an effect whose magnitude meets the absorbing pool at its edge
+        lvl = pick(1, 2, 3)
+        st(rec + 9, 1, pick(0x16, 0x17, 0x18, 0x19))
+        st(rec + 4, 1, pick(1, 2, 7))
+        st(player + 0x47 + 0x81, 1, lvl)
+        st(0x195ae8, 1, 0)
+        st(0x1962b2, 1, 0)
+        st(blk + 0x8b, 1, 0x40)
+        mag = (e.u8(rec + 4) * lvl) & 0xFFFF
+        st(blk + 0x219, 4, mag + 0x2dc6c0 + pick(0, 0, -1, 1))
+    elif focus == 'zero':
+        # the damage trap at level 0: a damage of 0
+        st(rec + 9, 1, 0x15)
+        st(rec + 3, 1, 0)
+        st(rec + 4, 1, 0)
+        st(player + 0x47 + 0x81, 1, 0)
+        st(0x1962b2, 1, 0)
+    if r.random() < 0.15:
+        # the player object past memory: damage faults inside 2E914
+        st(0x195aa0, 4, pick(0x1fffff0, 0x1fffffe))
+
+
 def case(n, r, aim):
     def pick(*vals):
         return r.choice(vals)
@@ -97,6 +185,8 @@ def case(n, r, aim):
     world = pw.world()
     player = pw.player()
     sizes = [pick(0x40, 0x60) for _ in range(pick(1, 2, 3, 4))]
+    if aim == 2:
+        sizes.append(0x280)  # a person (40AFD's list reads its +270h)
     objs = [pw.child(world, z) for z in sizes]
     # a mount (made as the original's own tree: a world child and its
     # child; writing +3Fh by hand would tie the tree in loops)
@@ -192,7 +282,14 @@ def case(n, r, aim):
         st(sp + 0x49, 1, pick(0, 1, 5, 0x10, r.randrange(256)))
     q = {'8c5c9': [pick(0, 0, 1) for _ in range(pick(0, 1, 2, 3))],
          '99922': [pick(0, 1, 1) for _ in range(3)]}
-    if aim:
+    if aim == 2:
+        aim2(r, pick, st, objs, player, q)
+        op = pick('step', 'step', 'step', 'frame')
+        if op == 'frame':
+            st(ACOUNT, 4, 1)
+            st(ACTIVE, 4, LINKS)
+            st(LINKS + 0xa, 1, 0)
+    elif aim:
         rec = LINKS
         st(rec + 0xc, 1, pick(0, 2, 4, 6))
         s = pick('noobj', 'noobj', 'mount0', 'dmg', 'effect')
@@ -267,3 +364,10 @@ for n in range(count):
 r = random.Random(seed0 * 1000 + 1)
 for n in range(count, count + 300):
     case(n, r, True)
+# aim block 2 (its own stream): the ported callees' branches - the guards
+# about, the class's immunities, the absorbing pool's edge, a damage of 0,
+# the door's flags and the area kind, creatures hearing, and the player
+# object past memory (a fault inside the damage)
+r = random.Random(seed0 * 1000 + 2)
+for n in range(count + 300, count + 600):
+    case(n, r, 2)
