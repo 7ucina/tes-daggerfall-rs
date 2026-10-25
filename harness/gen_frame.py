@@ -161,8 +161,15 @@ def staler(addr, off):
 
 
 timestubs.install(e, calls, skip=(0x3ec2a, 0x7cba1, 0x4bae2))
+# the callees with answers queued per case (q below), and the two plain()
+# special-cases, stay Python stubs; the rest log their arguments and
+# return 0 natively (stubhook), the same lines in the same order
+ANSWERED = {0x23c72, 0x40afd, 0x12a870, 0xc808d, 0x13f4b, 0x77960, 0x7e350, 0xce6d4, 0x7242f, 0x12b136}
 for a, n in ARGS.items():
-    e.stub(a, plain(a, n))
+    if a in ANSWERED:
+        e.stub(a, plain(a, n))
+    else:
+        e.record(a, '%x' % a, calls, regs=REGS[:n], set_eax=0)
 e.stub(0x2257c, collide)
 e.stub(0xc2000, aim)
 e.stub(0x13f4b, filler(0x13f4b, 2, 'ebx', 2))

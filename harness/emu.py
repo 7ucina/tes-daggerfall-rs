@@ -350,9 +350,10 @@ class Emu:
         if self._stubhook is None or not self._stubhook.python(addr):
             self.uc.hook_add(UC_HOOK_CODE, self._stub, begin=addr, end=addr)
 
-    def record(self, addr, tag, log, regs=('eax', 'edx'), ret=None, pop=0, unless=None):
+    def record(self, addr, tag, log, regs=('eax', 'edx'), ret=None, pop=0, unless=None, set_eax=None):
         """Stub addr: append "tag r1 r2 ..." (hex) to log; ret() gives EAX
         (and is logged after the registers) when the routine returns a value.
+        set_eax: a constant EAX on return, not logged (native as well).
         unless(return address) true lets the real routine run instead (for
         calls from ported code that runs the routine itself)."""
         def fn(m):
@@ -363,10 +364,12 @@ class Emu:
                 v = ret()
                 parts.append('%x' % (v & 0xFFFFFFFF))
                 m.set_reg('eax', v)
+            elif set_eax is not None:
+                m.set_reg('eax', set_eax)
             m.pop_args = pop
             log.append(' '.join(parts))
         if ret is None and unless is None and self._stubhook is not None and \
-                self._stubhook.log(addr, log, tag, [REGS[r] for r in regs], pop):
+                self._stubhook.log(addr, log, tag, [REGS[r] for r in regs], pop, eax=set_eax):
             self.hooks[addr] = fn      # (looked up by some generators; runs natively)
             return
         self.stub(addr, fn)
