@@ -409,11 +409,13 @@ fn close_body(m: &mut Machine, h: &mut impl ActionHooks) -> Option<()> {
     }
     // up from the pile to the one the window started from; one that is
     // not above it walks on (to 0, then through low memory) and goes
-    // round forever in the original: a pile met twice is that hang
+    // round forever in the original: a pile met twice is that hang, and
+    // the port gives up there (92D42; the generator stops there too)
     let mut seen = std::collections::HashSet::new();
     while m.r32(PILE) != m.r32(PILE_ROOT) {
         let p = m.r32(PILE);
         if !seen.insert(p) {
+            m.bound_stop();
             return None;
         }
         let up = m.guard(|m| m.r32(p.wrapping_add(0x43)))?;

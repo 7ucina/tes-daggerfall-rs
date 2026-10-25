@@ -10,7 +10,9 @@ install(e, addr, limit) hooks the instruction `addr` the port's bound
 stands before: the run stops when `addr` is reached with `limit` earlier
 visits still active on the stack (nesting by ESP: a visit at the same or
 a shallower ESP has returned from the earlier ones), i.e. at the port's
-depth `limit`. Emu.call then raises emu.Bound."""
+depth `limit`. revisit(e, addr, key) stops at `addr` the first time
+key(e) gives a value it gave before in this run (a walk round a cycle,
+which the port detects the same way). Emu.call then raises emu.Bound."""
 from unicorn import UC_HOOK_CODE
 from unicorn.x86_const import UC_X86_REG_ESP
 
@@ -33,3 +35,18 @@ def install(e, addr, limit):
 
     e.uc.hook_add(UC_HOOK_CODE, hit, begin=addr, end=addr)
     e.bound_resets.append(reset)
+
+
+def revisit(e, addr, key):
+    seen = set()
+
+    def hit(uc, a, size, _):
+        k = key(e)
+        if k in seen:
+            e.bounded = '%x' % addr
+            uc.emu_stop()
+            return
+        seen.add(k)
+
+    e.uc.hook_add(UC_HOOK_CODE, hit, begin=addr, end=addr)
+    e.bound_resets.append(seen.clear)
