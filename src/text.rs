@@ -1515,6 +1515,61 @@ pub fn text_record(m: &mut Machine, h: &mut impl TextHooks, id: u32, flags: u32,
     Some(())
 }
 
+/// 3E7D7's file name (8 characters and a NUL).
+const QRC_NAME: u32 = 0x19_10E4;
+const FMT_QRC: u32 = 0x17_0DA7;
+const QRC_PATH: u32 = 0x19_03A4;
+/// The quest whose message is read (4A748 notes it).
+const MESSAGE_QUEST: u32 = 0x19_9764;
+const FMT_QUEST_NUMBER: u32 = 0x17_11A4;
+/// 4A748's 9-byte local for the quest's file name (here: scratch).
+const QUEST_NAME: u32 = crate::disk::SCRATCH + 0x7F80;
+
+/// 3E7D7: record `id` of the file "<name>.qrc" (the first 8 characters of
+/// `name`, copied to 1910E4): opened (6CD6E) into [195D6C] for 3D412
+/// (flags 0, `width`), closed, and [195D6C] put back as a sign-extended
+/// word; 0 when the file doesn't open. None where 3D412 gives None.
+pub fn file_record(m: &mut Machine, h: &mut impl TextHooks, name: u32, id: u32, width: u32) -> Option<u32> {
+    let saved = m.r16(RSC_HANDLE) as u32;
+    memcpy_at(m, QRC_NAME, name, 8, TEXT_C, 0x238, 0x800);
+    m.w8(QRC_NAME + 8, 0);
+    mc_site(m, TEXT_C, 0x23A);
+    sprintf_args(m, QRC_PATH, FMT_QRC, &[QRC_NAME])?;
+    let fd = crate::disk::open(m, QRC_PATH)?;
+    m.w32(RSC_HANDLE, fd);
+    if fd as i32 <= 0 {
+        m.w32(RSC_HANDLE, sx16(saved));
+        return Some(0);
+    }
+    let r = load_record(m, h, sx16(id), 0, sx16(width))?;
+    let fd = m.r32(RSC_HANDLE);
+    crate::clib::close(m, fd);
+    m.w32(RSC_HANDLE, sx16(saved));
+    Some(r)
+}
+
+/// 4A748: running quest `quest`'s message `msg` into 190FE4: the quest's
+/// file is "%08d" of its number (+4, signed) or, numberless, the 8
+/// characters at +6; its record (3E7D7, `width`) is copied and freed.
+/// Nothing is written when the file or the record is missing. [199764]
+/// notes the quest. None where 3D412 gives None.
+pub fn quest_message(m: &mut Machine, h: &mut impl TextHooks, quest: u32, msg: u32, width: u32) -> Option<()> {
+    m.w32(MESSAGE_QUEST, quest);
+    if m.r16(quest + 4) != 0 {
+        mc_site(m, PARSE_C, 0x7E0);
+        sprintf_args(m, QUEST_NAME, FMT_QUEST_NUMBER, &[sx16(m.r16(quest + 4) as u32)])?;
+    } else {
+        memcpy_at(m, QUEST_NAME, quest + 6, 8, PARSE_C, 0x7E2, 0xD);
+    }
+    m.w8(QUEST_NAME + 8, 0);
+    let p = file_record(m, h, QUEST_NAME, msg, width)?;
+    if p != 0 {
+        strcpy_at(m, WORK, p, 0x800, PARSE_C, 0x7E6);
+        freed(m, p, PARSE_C, 0x7E7);
+    }
+    Some(())
+}
+
 /// 4A044: quest list `k`'s text: the record named by the word at
 /// 190BE4 + 4k, in 190FE4 (the q1..q12b codes, k = 0..23h).
 pub fn quest_list(m: &mut Machine, h: &mut impl TextHooks, k: u32) -> Option<u32> {

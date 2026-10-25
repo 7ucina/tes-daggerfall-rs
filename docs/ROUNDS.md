@@ -2643,13 +2643,74 @@ on M0B00Y07's message 3EAh (width 100h) the port's expander (text.rs
 load_record -> expand) gives None with no fault where the original
 finishes - likely the 400h-byte symbol-name frame limit or a neighbour.
 Find that first, then wire TalkHooks/RumourHooks::quest_message.
+SETTLED (§11): not the expander - a runaway case earlier in the file
+left memory the per-case restore doesn't cover; 4A748/3E7D7 ported again
+and TalkHooks::quest_message runs them.
 
 Not done: 287BD's other callers - talk's `reveal` (talk's session has no
 map: the at%05d.atf notes file needs a world id and the disk layer),
 arrive's `guild_marks` (EnterHooks lacks TextHooks for 8BD50) and
 attack.rs's call; the rest of the click/talk leftovers listed in item 7.
 
-## 11. Audit 6 round 6 status: the frame's sweep
+## 11. The quest-message "divergence" (4A748/3E7D7)
+
+Root cause: not the expander. In gen_talk's vectors a 'garble' case
+(134) faults in both, but the port's runaway copy writes 30 MB of text
+from 1B6000h to MEM_TOP while the original's stops near 1008000h (239
+pages). Fault lines compare the result only, and the per-case restore
+(dos.Snapshot / the test's copy of the booted machine) covers
+10000h..1B6000h, 3E0000h..400000h and the arena only up to its top - so
+the port's leftovers stayed, and a later case's heap blocks (allocated
+above the old top) carried them into its digests. Reproduced in isolation
+(the qrc case alone passes; 'garble 134' then it fails), bisected to that
+line, confirmed by dumping both sides' memory.
+
+Fix (gen_talk + tests/talk.rs, mirrored): after a line whose result is a
+fault or the game's end, both wipe what the restore leaves -
+1B6000h..3E0000h, 400000h..1000000h and from the snapshot's arena top to
+2000000h. The original's vectors don't change (no later original case
+read its leftovers); without the wipe the test fails (both wipe mutants
+caught). The same leak can hit any generator/test pair restoring part of
+memory after a runaway fault line (HARNESS.md now says so); talk is the
+only one fixed. Left open: the port's garble runaway runs further than
+the original's (to MEM_TOP vs ~1008000h) - a fault-point difference the
+result-only convention hides (talk.rs garble, not this round's).
+
+Sweep (one-off, gen_talk QRC_SWEEP=1, not in the vectors): every message
+of every QRC (229 files, 3588 messages) through 4A748 at widths 0 and
+100h, and every TEXT.RSC record (1409) through 4A6B5, each on a fresh
+session, both sides: 8585 lines (7878 ok, 526 fault, 181 exit),
+**0 disagreements** once the wipe is in. 37 QRC messages end the game at
+both widths (a code with no text in that context: 4633F's fatal box), as
+in the original.
+
+Ported and wired: text.rs 3E7D7 (`file_record`) and 4A748
+(`quest_message`); TalkHooks::quest_message defaults to it (returns
+Option; 1664A's hint takes ?). gen_talk no longer stubs 4A748 from 1664A
+(19 'ask' lines changed: their running quests have no file name, so 3E7D7
+finds no QRC). RumourHooks::quest_message (1D766) still a hook: gen_rumour
+writes a synthetic message.
+
+Cases: gen_talk block 2 became `case2(n, force)` (lines byte-identical);
+block 4 (300, own stream seed*1000+4): 4A748 called directly - M0B00Y07's
+3EAh at widths 0 and 100h first, then random QRCs/messages, quest numbers
+with a zero low byte (0100h, 3000h: "%08d" all the same), a stale byte at
+1910ECh (3E7D7 ends its copy itself), quiet; block 5 (200, own stream
+seed*1000+5): block 2's 'ask' with a flagged answer and a running quest
+named after a real QRC, 30% of them a message that ends the game (13 exit
+lines). Blocks 1-3's lines are byte-identical.
+
+Mutations (tools/mutate.py, final vectors): text.rs 13 of 22 caught (+1
+rewritten from a BUILD), talk.rs 2 of 3, the test's wipe 2 of 2. Every miss
+is unobservable: the five checker lines (the next checked call overwrites
+each - for a missing file, the path builder's sprintf), fd <= 1 and < 0
+(open never returns stdin or stdout), the width in load_record and in the
+hook (3E7D7 passes flags 0, so 3D9B1 returns its text before reading the
+width), 4A748's ninth name byte (3E7D7 copies exactly 8 and ends its own
+copy). Block 4's aims caught the number's low-byte read and 1910ECh's
+terminator; block 5's ending messages caught 1664A's dropped ?.
+
+## 12. Audit 6 round 6 status: the frame's sweep
 
 Ported (src/sweep.rs): support.c's sweep of the objects about the player
 7DC28 with 7D819 and its callees - the compass's nearest 7DB77/7DBDC,
