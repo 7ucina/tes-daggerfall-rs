@@ -76,6 +76,33 @@ fn queues(s: &str) -> HashMap<u32, Vec<u32>> {
         .collect()
 }
 
+/// gen_frame.py's mon_snap (PART 2's creature block): MONSTER.BSA and
+/// CLASS00..18.CFG in the disk tables, MONSTER.BSA open at [195AC8], as
+/// gen_creature.py's session - here with the port's disk and archive.
+fn monster_session(m: &mut Machine) {
+    use daggerfall::disk;
+    const NAME: u32 = 0x3F_0000;
+    const FILES_AREA: u32 = 0x36_0000;
+    const DIRS_AREA: u32 = 0x36_8000;
+    let put = |m: &mut Machine, b: &[u8]| m.mem[NAME as usize..NAME as usize + b.len()].copy_from_slice(b);
+    m.mem[disk::HD_PATH as usize..disk::HD_PATH as usize + 18].copy_from_slice(b"c:\\dagger\\arena2\\\0");
+    m.mem[disk::CD_PATH as usize..disk::CD_PATH as usize + 18].copy_from_slice(b"d:\\dagger\\arena2\\\0");
+    m.w32(disk::DIRS_END, DIRS_AREA);
+    m.w32(disk::DIRS, DIRS_AREA);
+    m.w32(disk::FILES_END, FILES_AREA);
+    m.w32(disk::FILES, FILES_AREA);
+    m.w32(disk::FILE_COUNT, 0);
+    for f in std::iter::once("MONSTER.BSA".to_string()).chain((0..19).map(|i| format!("CLASS{i:02}.CFG"))) {
+        put(m, &[f.as_bytes(), &[0]].concat());
+        disk::add_file(m, NAME);
+    }
+    put(m, b"dummy\0");
+    disk::add_dir(m, NAME);
+    put(m, b"MONSTER.BSA\0");
+    let bsa = daggerfall::archive::open(m, NAME, 0, false).unwrap();
+    m.w32(0x19_5AC8, bsa);
+}
+
 fn write(m: &mut Machine, ws: &str) {
     for t in ws.split(' ').filter(|t| !t.is_empty() && *t != "-") {
         let f: Vec<&str> = t.split(':').collect();
@@ -112,6 +139,10 @@ fn run(file: &str, main: bool) {
         let p: Vec<&str> = line.split(" | ").collect();
         let n: u64 = p[0].parse().unwrap();
         pw.restore();
+        let monster = p[1].starts_with("monster ");
+        if monster {
+            monster_session(&mut pw.m);
+        }
         pw.m.mem[..0x1_0000].copy_from_slice(&low);
         let player = pw.player_sized(0x300);
         let world = pw.m.r32(common::WORLD);
@@ -131,7 +162,11 @@ fn run(file: &str, main: bool) {
             let b = fill(n * 8 + k as u64, 0x300);
             pw.m.mem[o as usize + 0x47..o as usize + 0x347].copy_from_slice(&b);
         }
-        write(&mut pw.m, p[1]);
+        write(&mut pw.m, p[1].trim_start_matches("monster "));
+        if monster {
+            // the creature's texture record (gen_frame.py's TEX)
+            pw.m.mem[0x37_0000..0x37_0100].fill(0);
+        }
         let mut h = Rec { answers: queues(p[2]), stales: queues(p[4]), ..Default::default() };
         let outs: Vec<&str> = p[5].split(" ; ").collect();
         for (f, fw) in p[3].split(" ; ").enumerate() {
