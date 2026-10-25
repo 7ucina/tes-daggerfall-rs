@@ -587,6 +587,13 @@ fn curse(m: &mut Machine, p: &[&str]) -> bool {
                 m.w8(made[j.parse::<usize>().unwrap()] + hex(off), hex(v) as u8);
                 continue;
             }
+            // '@aADDR:V': a byte at an address, set at the same point
+            // (block 5: where the own-record landing reads its flags)
+            if let Some(pk) = rec.strip_prefix("@a") {
+                let (at, v) = pk.split_once(':').unwrap();
+                m.w8(hex(at), hex(v) as u8);
+                continue;
+            }
             let (i, b) = rec.split_once('=').unwrap();
             let at = SPB as usize + 0x59 * i.parse::<usize>().unwrap();
             for k in 0..b.len() / 2 {
@@ -640,7 +647,10 @@ fn curse(m: &mut Machine, p: &[&str]) -> bool {
     if op == "curedo" {
         ok = cure_diseases(m, &mut r, po, OTHER);
     }
-    if p[5] == "fault" {
+    if p[5] == "fault" || p[5] == "garbage" {
+        // garbage: a held spell's type outside the cost formulas or past
+        // the appliers' table - the original runs on through unrelated
+        // code, the port gives None (as tests/effect)
         assert_eq!((ok, m.exit_code), (None, None), "{}", p.join(" | "));
         return false;
     }
@@ -737,5 +747,5 @@ fn held_spells() {
         curse(&mut s, &p);
         cases += 1;
     }
-    assert_eq!(cases, 120);
+    assert_eq!(cases, 300);
 }
