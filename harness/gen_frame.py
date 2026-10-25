@@ -45,7 +45,12 @@ e = pw.e
 # printed to frame2.txt, so regen_check runs the two halves in parallel
 PART = globals().get('PART', 1)
 SEED = int(sys.argv[3]) if len(sys.argv) > 3 else 1
-r = random.Random(SEED if PART == 1 else SEED * 1000 + 7)
+# PART 'main' (gen_mainloop.py, mainloop.txt): main's loop 10010 run one
+# turn per frame (101BE back to 101BE) instead of 1025B alone - the frame,
+# then (unless [195D7C] < 0 sends it through 50E3F and the restart) the
+# frame counter CE7BB and the input 425F2 (src/mainloop.rs); its own
+# stream
+r = random.Random({1: SEED, 2: SEED * 1000 + 7, 'main': SEED * 1000 + 9}[PART])
 count = int(sys.argv[4]) if len(sys.argv) > 4 else 300
 BUDGET = 40_000_000
 LOW = e.read(0, 0x10000)
@@ -173,7 +178,12 @@ timestubs.install(e, calls, skip=(0x3ec2a, 0x7cba1, 0x4bae2))
 # special-cases, stay Python stubs; the rest log their arguments and
 # return 0 natively (stubhook), the same lines in the same order
 ANSWERED = {0x23c72, 0x40afd, 0x12a870, 0xc808d, 0x13f4b, 0x77960, 0x7e350, 0xce6d4, 0x7242f, 0x12b136}
+# main's loop runs the input 425F2, which uses 42F0F, 135E90 and 9A915 for real
+# (src/input.rs): stubbed only outside it, below
+INPUT_REAL = {0x42f0f, 0x135e90, 0x9a915} if PART == 'main' else set()
 for a, n in ARGS.items():
+    if a in INPUT_REAL:
+        continue
     if a in ANSWERED:
         e.stub(a, plain(a, n))
     else:
@@ -203,6 +213,110 @@ def creature_stale(m):
 
 e.stub(0x78566, creature_stale)
 e.stub(0x2d62f, staler(0x2d62f, 0x30))
+
+if PART == 'main':
+    from unicorn import UC_HOOK_CODE, UcError
+    from unicorn.x86_const import UC_X86_REG_EFLAGS
+    state = {'input': False, 'head': 0}
+
+    def into_input(uc, addr, size, _):
+        state['input'] = addr == 0x1021e
+
+    e.uc.hook_add(UC_HOOK_CODE, into_input, begin=0x1021e, end=0x1021e)
+    e.uc.hook_add(UC_HOOK_CODE, into_input, begin=0x10223, end=0x10223)
+
+    def at_head(uc, addr, size, _):
+        state['head'] += 1
+        if state['head'] >= 2:
+            uc.emu_stop()
+
+    e.uc.hook_add(UC_HOOK_CODE, at_head, begin=0x101be, end=0x101be)
+
+    def main_only(addr, n):
+        """Main's own callees, stubbed where 10010 calls them."""
+        def fn(m):
+            if not 0x10010 <= m.u32(m.reg('esp')) < 0x1025b:
+                return emu.PASS
+            calls.append(' '.join('%x' % v for v in [addr] + [m.reg(x) for x in REGS[:n]]))
+            m.set_reg('eax', answer(addr))
+        return fn
+
+    def input_only(addr, n, k=0):
+        """The input's hooks (src/mainloop.rs Via): stubbed inside 425F2,
+        real elsewhere; 42F0F, 135E90 and 9A915 the other way round."""
+        def fn(m):
+            if state['input'] == (addr in INPUT_REAL):
+                return emu.PASS
+            args = [m.reg(x) for x in REGS[:n]] + [m.stack_arg(i) for i in range(k)]
+            calls.append(' '.join('%x' % v for v in [addr] + args))
+            m.set_reg('eax', answer(addr))
+            m.pop_args = 4 * k
+        return fn
+
+    for a, n in {0x5db95: 1, 0x12b47e: 2, 0x81425: 0, 0x2b5ef: 0, 0xcdd81: 1, 0x13a52: 0, 0xc7f00: 0,
+                 0x50e3f: 0, 0x3a3ce: 1, 0x4ab2f: 1, 0x12a254: 1, 0xce8c4: 0}.items():
+        e.stub(a, main_only(a, n))
+    for a, n in {0x417c8: 1, 0x7d53f: 1, 0x41e7d: 1, 0x4bc43: 2, 0x58e15: 2, 0x728d2: 0, 0x4ff57: 1,
+                 0x7b222: 1, 0x9a993: 1, 0x784ee: 0, 0x26904: 0, 0x5d486: 0, 0x717ec: 0, 0x438df: 0,
+                 0x5d74a: 0, 0x98651: 0, 0x45f25: 0, 0x45f8f: 0, 0x12b49e: 2, 0x42f0f: 1, 0x135e90: 0,
+                 0x9a915: 2}.items():
+        e.stub(a, input_only(a, n))
+    e.stub(0x7ca1f, input_only(0x7ca1f, 4, 1))
+    e.stub(0x8deb4, input_only(0x8deb4, 4, 3))
+    e.uc.ctl_flush_tb()
+    # what the loop writes outside DGROUP besides the frame's: CE7BB's
+    # count, tick and average, the frames per second, [12B504]
+    XN += [(0xcde06, 12), (0x12aa04, 4), (0x12b504, 1)]
+
+    def iterate():
+        """101BE back to 101BE in 10010's frame (its locals at EBP-48h..)."""
+        esp = emu.STACK_TOP - 0x400
+        for x, v in dict(eax=0, edx=0, ebx=0, ecx=0, esi=0, edi=0, ebp=esp + 0x58, esp=esp).items():
+            e.set_reg(x, v)
+        e.uc.reg_write(UC_X86_REG_EFLAGS, 0x202)
+        e.fault = None
+        e.exited = None
+        state['head'] = 0
+        state['input'] = False
+        try:
+            e.uc.emu_start(0x101be, emu.RET_MAGIC, count=BUDGET)
+        except UcError as x:
+            raise emu.Fault(e.fault or str(x))
+        if e.exited is not None:
+            raise emu.GameExit(e.exited)
+        if state['head'] < 2:
+            raise emu.Hang('budget')
+
+
+# 425F2's actions, and the scan codes it reads directly (gen_spellbook.py's)
+ACTIONS = [0x1d, 0x1b, 0x1a, 0x1e, 0x20, 0xc, 0x22, 0xe, 0xf, 0x10, 0x11, 0xb, 0x1f, 0x13, 0xd, 0x16, 0x17,
+           0x14, 0x15, 9]
+SCANS = [0x57, 0x44, 2, 0x3b, 0x3e, 0x43, 0x1a, 0x1b]
+
+
+def input_writes():
+    """The input's state for a frame of main's loop: the bindings, key
+    states and latches (all cleared, then some down, some latched), the
+    buttons, the mouse's bits and motion, the interaction mode."""
+    w = []
+    codes = r.sample(range(1, 0x58), 0x30)
+    for a in range(0x30):
+        w.append((0x195eb0 + a, 1, r.choice([codes[a]] * 6 + [0xc8, 0xc9, 0xca, 0xcb, 0xcc, 0xcd, 0xce, 0xcf,
+                                                               0xd4, 0])))
+    for k in list(range(0, 0x60, 4)) + list(range(0xc4, 0xd8, 4)):
+        w += [(0x142308 + k, 4, 0), (0x190484 + k, 4, 0)]
+    for k in [codes[a] for a in ACTIONS if r.random() < 0.2] + [k for k in SCANS if r.random() < 0.15]:
+        w.append((0x142308 + k, 1, r.choice([1, 1, 0x80])))
+        if r.random() < 0.3:
+            w.append((0x190484 + k, 1, 1))
+    w += [(0x152a30, 1, r.choice([0, 0, 1])), (0x152a31, 1, r.choice([0, 0, 1])),
+          (0x199704, 1, r.choice([0, 0, 1])), (0x199705, 1, r.choice([0, 0, 1])),
+          (0x12ac00, 1, r.choice([0, 0, 1, 2, 4, 7])), (0x196279, 1, r.choice([0, 0, 1, 2, 4])),
+          (0x152a20, 4, r.choice([0, 0, 1, 0xffffffff, 0x10, 0xfffffff0])),
+          (0x152a24, 4, r.choice([0, 0, 1, 0xffffffff, 0x10])), (0x196276, 1, r.choice([0, 1, 2, 3, 4])),
+          (0x1a5c27, 1, r.choice([0, 0, 0, 1]))]
+    return w
+
 
 KIND_FLAGS = {k: e.u16(KINDS + 0x1d * k) for k in range(0, 0x3b)}
 RANGED = [k for k, f in KIND_FLAGS.items() if f & 0x20] or [0x12]
@@ -387,19 +501,26 @@ for n in range(count):
               0x77960: [r.choice([0, 1]) for _ in range(6)],
               0x7e350: [r.getrandbits(16) for _ in range(6)], 0x7e351: [r.getrandbits(16) for _ in range(6)],
               0xce6d4: [r.randrange(-20, 20) & 0xFFFFFFFF for _ in range(6)]})
+    if PART == 'main':
+        # what 50E3F (death or a load) answers: the restart's 3A3CE gets it
+        q[0x50e3f] = [r.getrandbits(32) for _ in range(6)]
     ans = ' '.join('%x=%s' % (a, ','.join('%x' % v for v in vs)) for a, vs in sorted(q.items()))
     for s in stales.values():
         s.clear()
     nf = r.choice([1, 2, 3, 4, 6])
     fws, outs = [], []
     for f in range(nf):
-        fw = [(a, s, v & ((1 << (8 * s)) - 1)) for a, s, v in frame_writes(player, weapon)]
+        fw = frame_writes(player, weapon) + (input_writes() if PART == 'main' else [])
+        fw = [(a, s, v & ((1 << (8 * s)) - 1)) for a, s, v in fw]
         fws.append(fw)
         for a, s, v in fw:
             e.write(a, v.to_bytes(s, 'little'))
         calls.clear()
         try:
-            e.call(0x1025b, budget=BUDGET)
+            if PART == 'main':
+                iterate()
+            else:
+                e.call(0x1025b, budget=BUDGET)
             res = 'ok'
         except emu.GameExit:
             res = 'exit'

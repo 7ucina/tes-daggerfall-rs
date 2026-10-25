@@ -47,6 +47,7 @@ pub mod keep;
 pub mod itemgen;
 pub mod links;
 pub mod machine;
+pub mod mainloop;
 pub mod map;
 pub mod magicitem;
 pub mod missile;

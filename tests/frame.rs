@@ -2,6 +2,7 @@
 //! systems it runs) for several frames in a row against the original
 //! (harness/gen_frame.py).
 use daggerfall::frame::{FrameHooks, frame};
+use daggerfall::mainloop;
 use daggerfall::machine::Machine;
 use daggerfall::random::SEED;
 use std::collections::HashMap;
@@ -10,6 +11,9 @@ use common::{PoolWorld, fill, hex, time_digest};
 
 /// What the frame writes outside DGROUP (gen_frame.XN).
 const XN: [(usize, usize); 4] = [(0xC_23B8, 0x18), (0xC_287D, 4), (0x12_B508, 1), (0x13_2F58, 1)];
+/// Main's loop writes these besides (gen_frame.py's PART 'main'): CE7BB's
+/// count, tick and average, the frames per second, [12B504].
+const XN_MAIN: [(usize, usize); 3] = [(0xC_DE06, 12), (0x12_AA04, 4), (0x12_B504, 1)];
 
 #[derive(Default)]
 struct Rec {
@@ -77,16 +81,24 @@ fn write(m: &mut Machine, ws: &str) {
 
 #[test]
 fn matches_original() {
-    run("frame.txt");
+    run("frame.txt", false);
 }
 
 /// gen_frame2.py's cases (their own stream).
 #[test]
 fn matches_original_2() {
-    run("frame2.txt");
+    run("frame2.txt", false);
 }
 
-fn run(file: &str) {
+/// gen_mainloop.py's cases: each frame one turn of main's loop 10010
+/// (src/mainloop.rs) - the frame, then CE7BB and the input 425F2, or 50E3F
+/// and the restart.
+#[test]
+fn main_loop() {
+    run("mainloop.txt", true);
+}
+
+fn run(file: &str, main: bool) {
     let Some(mut pw) = PoolWorld::new() else { return };
     let low = pw.m.mem[..0x1_0000].to_vec();
     let debug = std::env::var_os("FRAME_DEBUG").is_some();
@@ -115,7 +127,11 @@ fn run(file: &str) {
         for (f, fw) in p[3].split(" ; ").enumerate() {
             write(&mut pw.m, fw);
             h.calls.clear();
-            let got = pw.m.guard(|m| frame(m, &mut h)).flatten();
+            let got = if main {
+                pw.m.guard(|m| mainloop::iteration(m, &mut h)).flatten()
+            } else {
+                pw.m.guard(|m| frame(m, &mut h)).flatten()
+            };
             if debug {
                 eprintln!("# {n} {f} {}", h.calls.join(" ; "));
             }
@@ -133,7 +149,8 @@ fn run(file: &str) {
             }
             assert_eq!(time_digest(&h.calls), o[1], "frame {f} calls: {line}");
             assert_eq!(pw.digests(), o[2..5].join(" "), "frame {f} state: {line}");
-            let xn: Vec<u8> = XN.iter().flat_map(|&(a, k)| pw.m.mem[a..a + k].to_vec()).collect();
+            let extra: &[(usize, usize)] = if main { &XN_MAIN } else { &[] };
+            let xn: Vec<u8> = XN.iter().chain(extra).flat_map(|&(a, k)| pw.m.mem[a..a + k].to_vec()).collect();
             assert_eq!(format!("{:08x}", common::fnv(&xn)), o[5], "frame {f} view: {line}");
             assert_eq!(pw.m.r32(SEED), hex(o[6]), "frame {f} seed: {line}");
             frames += 1;
@@ -143,5 +160,6 @@ fn run(file: &str) {
         }
         cases += 1;
     }
-    assert!(cases >= 200 && frames >= 500 && exits >= 1, "{cases} {frames} {exits}");
+    let least = if main { 100 } else { 500 };
+    assert!(cases >= 200 && frames >= least && exits >= 1, "{cases} {frames} {exits}");
 }
