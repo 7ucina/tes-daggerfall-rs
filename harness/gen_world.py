@@ -36,6 +36,8 @@ LOW = 0x400
 OVERLORDS = [0x24, 0x52, 0x54, 0x58, 0x5C, 0x5E, 0x62, 0x6A, 0x8]
 SPECIAL = [0x2A, 0x6C, 0x1FE]
 AIM_SELF = 300
+AIM_BOOT = 150
+BOOT_BUDGET = 400_000_000
 CANARY, CANARY_FILL = emu.STACK_TOP - 0x10000 - 0x40, b'\xa5' * 0x40
 PARTS = ['drift'] + ['pacts'] * 3 + ['war'] * 4 + ['battle'] * 2 + ['ruler'] * 2 + ['region'] * 4 + ['world'] * 2
 
@@ -156,7 +158,27 @@ def build_player(members):
         prev = o
 
 
-def case(n, part=None, aim=None):
+def boot_run():
+    """10133..10178 in 10010's frame (its locals at EBP-44h/-48h): the
+    twelve world updates main runs before its loop - [1962A5] = (i == 11),
+    19676(1), 19676(2) - all real."""
+    from unicorn import UcError
+    from unicorn.x86_const import UC_X86_REG_EFLAGS, UC_X86_REG_EIP
+    esp = emu.STACK_TOP - 0x400
+    for x, v in dict(eax=0, edx=0, ebx=0, ecx=0, esi=0, edi=0, ebp=esp + 0x58, esp=esp).items():
+        e.set_reg(x, v)
+    e.uc.reg_write(UC_X86_REG_EFLAGS, 0x202)
+    e.fault = None
+    e.exited = None
+    try:
+        e.uc.emu_start(0x10133, 0x10178, count=BOOT_BUDGET)
+    except UcError as x:
+        raise emu.Fault(e.fault or str(x))
+    if e.uc.reg_read(UC_X86_REG_EIP) != 0x10178:
+        raise emu.Hang('budget')
+
+
+def case(n, part=None, aim=None, boot=False):
     global hung
     e.write(0x170000, image)
     e.write(0, bytes(LOW))
@@ -182,6 +204,10 @@ def case(n, part=None, aim=None):
     build_player(members)
     player = r.choice([PLAYER, PLAYER, PLAYER, 0])
     glob = [r.choice([0, 1]), r.randrange(62), r.choice([0, 0, 1, 2, 3, r.randrange(1, 40)]), player]
+    if boot and r.random() < 0.3:
+        # the player past memory: an update faults reading its ties, and
+        # main's sequence must stop there (not run the remaining updates)
+        glob[3] = 0x7FFF0000
     e.w8(0x1962A5, glob[0])
     e.w8(0x196268, glob[1])
     e.w32(0x195B84, glob[2])
@@ -199,13 +225,17 @@ def case(n, part=None, aim=None):
     e.write(CANARY, CANARY_FILL)
     deep = False
     try:
-        e.call(0x19676, eax=kind)
+        boot_run() if boot else e.call(0x19676, eax=kind)
         res = '%x %08x' % (len(log), fnv('\n'.join(log).encode()))
     except (emu.Fault, emu.Hang) as x:
         deep = isinstance(x, emu.Hang) or e.reg('esp') < emu.STACK_TOP - 0x10000
         res = 'fault'
+    # the canary is read before any restore: restoring first wrote the
+    # pristine bytes over it, so every fault used to read as 'hang'
+    touched = e.read(CANARY, len(CANARY_FILL)) != CANARY_FILL
+    if res == 'fault':
         e.write(0, pristine)
-    if deep or e.read(CANARY, len(CANARY_FILL)) != CANARY_FILL:
+    if deep or touched:
         e.write(0, pristine)
         # the overrun may reach the game's code: drop the translations
         # unicorn made of it, or the next cases run the smashed code
@@ -214,7 +244,7 @@ def case(n, part=None, aim=None):
         res = 'hang'
     e.write(CANARY, pristine[CANARY:CANARY + len(CANARY_FILL)])
     print('%s %d %x %x | %s | %s | %s | %s | %s | %s %08x %08x %08x %08x %x' % (
-        part, n, seed, kind, spec, ' '.join('.'.join('%x' % v for v in x) for x in extras),
+        'boot' if boot else part, n, seed, kind, spec, ' '.join('.'.join('%x' % v for v in x) for x in extras),
         ' '.join('%x.%x' % ev for ev in events) or '-', ' '.join('%x.%x' % mb for mb in members) or '-',
         ' '.join('%x' % g for g in glob), res,
         fnv(e.read(0x170000, 0x46000)), fnv(e.read(factree.BASE, factree.SIZE * factree.MAX)),
@@ -264,3 +294,11 @@ for k in range(AIM_SELF):
     leakcheck.case(e)
     case(count + k, 'war', self_enemy)
 print('%d cases hung or overflowed the stack' % hung, file=sys.stderr)
+# Aim block 2 (its own stream): the twelve world updates main runs before
+# its loop (10133..10178), on the same random worlds; 'boot' lines (the
+# kind field is unused). src/mainloop.rs world_updates.
+r = random.Random((int(sys.argv[2]) if len(sys.argv) > 2 else 1) * 1000 + 2)
+for k in range(AIM_BOOT):
+    leakcheck.case(e)
+    case(count + AIM_SELF + k, boot=True)
+print('%d cases hung or overflowed the stack (all blocks)' % hung, file=sys.stderr)

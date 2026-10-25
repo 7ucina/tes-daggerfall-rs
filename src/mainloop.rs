@@ -4,7 +4,8 @@
 //!
 //! 10010 boots (the C runtime, XnGine, the screen, the configuration,
 //! the files - all hooks, not ported), lets twelve world updates run
-//! (19676 with 1 and 2, [1962A5] set on the last), then loops for good:
+//! (`world_updates`: 19676 with 1 and 2, [1962A5] set on the last, all
+//! real), then loops for good:
 //!
 //! - the restart (10178): 3A3CE (the intro screens, a hook) with what the
 //!   step before left in EAX, [18DC0C] = ticks + 12h, 4AB2F(1) (a
@@ -27,6 +28,7 @@ use crate::frame::{self, FrameHooks};
 use crate::input::{self, InputHooks};
 use crate::machine::Machine;
 use crate::spellbook::BookHooks;
+use crate::world::{self, WorldHooks};
 
 /// The debug stage word the loop and the frame set as they go.
 pub const STAGE: u32 = 0x18_DBFC;
@@ -35,6 +37,8 @@ pub const LEAVE: u32 = 0x19_5D7C;
 /// The frame number.
 pub const FRAMES: u32 = 0x19_59AC;
 const TICKS: u32 = 0x46C;
+/// 1962A5: rumours are being kept (world.rs).
+const KEEP_RUMOURS: u32 = 0x19_62A5;
 /// CE7BB's count of frames since its last second, the tick it last
 /// rolled over at, and the running average.
 const FPS_COUNT: u32 = 0xC_DE06;
@@ -121,6 +125,19 @@ pub fn fps(m: &mut Machine) -> u32 {
         m.w32(FPS_COUNT, 0);
     }
     v & 0xFFFF
+}
+
+/// 10133..10178: the twelve world updates main runs before its loop,
+/// each 19676(1) (which does nothing) then 19676(2) (the full one), with
+/// rumours kept ([1962A5] = 1) only on the last. None where an update
+/// stops (a fault, or a faction made its own enemy).
+pub fn world_updates(m: &mut Machine, h: &mut impl WorldHooks) -> Option<()> {
+    for i in 0..12 {
+        m.w8(KEEP_RUMOURS, (i == 11) as u8);
+        world::update(m, h, 1)?;
+        world::update(m, h, 2)?;
+    }
+    Some(())
 }
 
 /// 10178..101B4: the restart, `eax` what the step before left in EAX (the

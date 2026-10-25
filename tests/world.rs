@@ -82,7 +82,12 @@ fn check(part: &str) -> u32 {
         m.w32(0x19_5AA0, g[3]);
         m.w32(SEED, hex(head[2]));
         let mut h = Rec::default();
-        let res = update(&mut m, &mut h, hex(head[3]));
+        // 'boot': main's twelve updates before its loop (kind unused)
+        let res = if part == "boot" {
+            daggerfall::mainloop::world_updates(&mut m, &mut h)
+        } else {
+            update(&mut m, &mut h, hex(head[3]))
+        };
         let want: Vec<&str> = p[6].split(' ').collect();
         let ctx = format!("{} case {}", head[0], head[1]);
         // a faction made its own enemy closed a cycle in the tree: the
@@ -142,4 +147,9 @@ fn region_events() {
 #[test]
 fn world_tallies() {
     assert!(check("world") >= 150);
+}
+
+#[test]
+fn boot() {
+    assert!(check("boot") >= 150);
 }

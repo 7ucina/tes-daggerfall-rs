@@ -3431,3 +3431,41 @@ Left: 5AAE4 from the links (gen_effect's stubs, the spellbook and the
 stale word 5B408 reads, planted as gen_effect does); the frame keeps the
 five by address (its worlds would need the people list, the class and
 the player's resistances to run them).
+
+## 10. Audit 7 round 7 status: the main loop's surroundings (partial)
+
+Ported (src/mainloop.rs): `world_updates`, 10133..10178 - the twelve
+world updates main runs before its loop: [1962A5] = (i == 11), 19676(1)
+(returns at once), 19676(2) (the full update), all through the real
+world::update, stopping where an update stops (a fault, or a faction made
+its own enemy). Nothing in the port calls it yet: the boot before it
+(the C runtime, XnGine, the configuration, the files, 5A661, 4FDB8,
+44D03, 4ED36, 4FF11, 4BA70, 3A325) is not ported.
+
+Cases: gen_world's aim block 2 (own stream seed*1000+2, 150 'boot'
+lines, after the 4300 earlier lines, byte-identical) runs the original's
+10133..10178 in 10010's frame on gen_world's random worlds; 30% put the
+player past memory (0x7FFF0000), and 15 of those fault reading its ties
+in 1CBBD, so the sequence must stop there; 135 compare state.
+tests/world's `boot` test replays them (about 1 s more for the generator).
+
+Generator bug fixed: after a fault gen_world restored memory from its
+pristine copy before reading the stack canary, which the restore had
+just overwritten, so every fault was labelled 'hang'. The canary is now
+read first. None of the 4300 earlier lines was a fault, so none changed;
+the 17 hang lines are genuine.
+
+Mutations: 8/9. The miss swaps 19676(1) and 19676(2) - kind 1 returns
+at once, so the order is unobservable.
+
+Not done: custom.rs's hook of 425F2. In the custom-class screens the
+booted DGROUP leaves [196272]/[196274] at 0, so the original's 425F2 runs
+its whole body there: running it for real needs (1) gen_custom's input
+callees (the 22 of gen_frame's input_only list) stubbed only inside
+425F2, with planted bindings, key states and latches per case; (2) a
+pool session and a spellbook in gen_custom, for the held spell's let-go
+(delete_tree) and the recast (5B206's search) - gen_custom is a bare
+booted session; (3) CustomHooks::frame returning Option, since 425F2 can
+fault: that runs through choose -> pick_skill -> the class screens and
+menu_choice -> pick and its callers. A round of its own; the input is
+verified on its own (tests/spellbook's input test, gen_mainloop).
