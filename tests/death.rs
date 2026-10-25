@@ -7,7 +7,7 @@ use daggerfall::random::SEED;
 mod common;
 use common::hex;
 
-const CMP: [(u32, usize); 14] = [
+const CMP: [(u32, usize); 15] = [
     (0x19_5A00, 0x100),
     (0x19_5BE0, 0x20),
     (0x19_6260, 0x60),
@@ -22,11 +22,14 @@ const CMP: [(u32, usize); 14] = [
     (0x19_6088, 0x10),
     (0x18_8A40, 0x90),
     (0x18_DC00, 0x2C),
+    (0x14_294C, 2),
 ];
 
 struct Rec {
     calls: Vec<String>,
     infected: u32,
+    /// the yes/no box's answer (aim lines' third answer)
+    yes: u32,
     player: u32,
 }
 
@@ -60,8 +63,11 @@ impl DamageHooks for Rec {
     fn faction_event(&mut self, _: &mut Machine, faction: u32, delta: u32) {
         self.calls.push(format!("fevent {faction:x} {delta:x}"));
     }
-    fn message_id(&mut self, _: &mut Machine, id: u32, flag: u32) {
+    fn message_id(&mut self, m: &mut Machine, id: u32, flag: u32) {
         self.calls.push(format!("msgid {id:x} {flag:x}"));
+        if flag == 5 && self.yes != 0 {
+            m.w8(0x19_6271, 1);
+        }
     }
     fn hurt_effect(&mut self, _: &mut Machine, obj: u32) {
         self.calls.push(format!("hurt {obj:x} 0 2"));
@@ -153,7 +159,7 @@ fn matches_original() {
         }
         let ans: Vec<u32> = p[3].split(' ').map(hex).collect();
         common::faction_tree(&mut m, p[7]);
-        let mut rec = Rec { calls: Vec::new(), infected: ans[1], player: objs[0] };
+        let mut rec = Rec { calls: Vec::new(), infected: ans[1], yes: ans.get(2).copied().unwrap_or(0), player: objs[0] };
         let mut h = RealBreak(&mut rec);
         m.w32(SEED, hex(head[1]));
         let op: Vec<&str> = p[4].split(' ').collect();
@@ -207,6 +213,6 @@ fn matches_original() {
         }
         cases += 1;
     }
-    assert_eq!(cases, 2000);
+    assert_eq!(cases, 2300); // 2000 random cases, 300 aimed at surrender
     assert!(faults < 200);
 }
