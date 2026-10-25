@@ -151,7 +151,7 @@ def run(rw, k, op, args, steps):
     if os.environ.get('LOG'):
         sys.stderr.write('%x %s %s %s: %s\n' % (k, op, args, res, log[:300]))
     print('%s | %x %08x | %s | %s' % (head, len(calls), fnv(log.encode()), res,
-                                       digests(rw) if res not in ('fault', 'hang') else '-'))
+                                       digests(rw) if res != 'hang' else '-'))
 
 
 def pick_dungeon(rw, region):
