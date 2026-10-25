@@ -192,7 +192,7 @@ How a routine gets ported and checked. Read this before starting a round.
   - Generators label a spent budget `hang` and an invalid instruction
     (the original returning into smashed memory) `garbage`, never
     `fault`: neither stops where the port does.
-  - Hang lines (ROUNDS.md audit 7 §11). A spent budget is one of three
+  - Hang lines (ROUNDS.md audit 7 §14). A spent budget is one of three
     things; find out which before keeping a `hang` line:
     (a) an endless loop of the original's on that input (a kept bug: an
     endless recursion, a walk round a cycle, a 16-bit index wrapping).

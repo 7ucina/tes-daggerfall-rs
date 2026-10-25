@@ -67,6 +67,12 @@ const NO_RESPONSE: u32 = 0x17_03F7;
 /// Routines outside talk.c a conversation reaches (TextHooks: those of
 /// TEXT.RSC's records and the quests' symbols; TimeHooks: time passing's,
 /// the fee's journey running time.rs's 4AB2F for real).
+/// TalkHooks::crime_seen's default: 41347 (guards::seen) with each line
+/// of sight through `line_of_sight`.
+pub fn crime_seen<H: TalkHooks + ?Sized>(m: &mut Machine, h: &mut H) -> Option<u32> {
+    crate::guards::seen(m, &mut |m, a, b| h.line_of_sight(m, a, b))
+}
+
 pub trait TalkHooks: TextHooks + TimeHooks {
     /// 3F09F: message box `id`.
     fn message(&mut self, m: &mut Machine, id: u32);
@@ -98,8 +104,13 @@ pub trait TalkHooks: TextHooks + TimeHooks {
     /// C7FD9 (XnGine): distance between two points.
     fn distance(&mut self, m: &mut Machine, x1: u32, z1: u32, x2: u32, z2: u32) -> u32;
     /// 41347: which of the guards about see the player (bit 0 a person,
-    /// bit 1 a guard).
-    fn crime_seen(&mut self, m: &mut Machine) -> u32;
+    /// bit 1 a guard): run for real (guards::seen) by default, each line
+    /// of sight through `line_of_sight`. None where the original faults.
+    fn crime_seen(&mut self, m: &mut Machine) -> Option<u32> {
+        crime_seen(m, self)
+    }
+    /// 23C72 (XnGine): whether `a` sees `b`.
+    fn line_of_sight(&mut self, m: &mut Machine, a: u32, b: u32) -> u32;
     /// 40C87: send the guards (`reason`).
     fn send_guards(&mut self, m: &mut Machine, reason: u32);
     /// 12DB50 (XnGine): the screen's mode `n`.

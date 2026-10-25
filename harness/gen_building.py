@@ -29,6 +29,7 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import emu  # noqa: E402
+import missilestubs  # noqa: E402
 from fill import fill, fnv  # noqa: E402
 from poolworld import PoolWorld  # noqa: E402
 
@@ -45,7 +46,7 @@ STUBS = {0x7d24f: 1, 0x92349: 0, 0x5f75b: 2, 0x60430: 2, 0x6077f: 2, 0x59b7b: 1,
          0x12b136: 0, 0x6cb53: 2, 0x4bdb7: 1, 0x59973: 1, 0x31843: 3, 0x2c406: 1, 0x4cb5d: 1,
          0x15674: 1, 0x6dc35: 1, 0x7cba1: 1,
          0x873de: 0, 0x3f09f: 2, 0x64589: 2,
-         0x5c6a2: 1, 0x7d7ba: 0, 0x5bcde: 1, 0x75e08: 2, 0x75ea2: 2, 0x75f48: 2,
+         0x75e08: 2, 0x75ea2: 2, 0x75f48: 2,
          0x75fff: 2, 0x76460: 2, 0x76088: 2, 0x762b6: 2, 0x763c6: 2,
          # 5EE0C (the shelf's stock), 287BD (the town map's note) and the look
          # 7653C (75E7B, 76503) run for real: 7653C's 1D739, 8BD50's 2CE9E
@@ -56,7 +57,7 @@ STUBS = {0x7d24f: 1, 0x92349: 0, 0x5f75b: 2, 0x60430: 2, 0x6077f: 2, 0x59b7b: 1,
          # their unported callees (gen_enter's list)
          0x69d36: 0, 0x76cf7: 0, 0x9a6d0: 2, 0x35d6d: 1, 0x410d7: 1, 0xce6e2: 4, 0xcd33a: 3,
          0x135e39: 0, 0x1ec32: 0, 0x40c87: 1, 0x4083a: 3, 0xc7fd9: 4, 0x25bdd: 1, 0x14b45b: 2,
-         0x41347: 0, 0xc2d81: 2, 0x1df7f: 1, 0x138e4: 1, 0xc2ff5: 0}
+         0x23c72: 2, 0xc2d81: 2, 0x1df7f: 1, 0x138e4: 1, 0xc2ff5: 0}
 REGS = ('eax', 'edx', 'ebx', 'ecx')
 ANSWERED = (0x59973, 0x31843, 0x2c406, 0x6cb53, 0x9a6d0)
 # the books there are (books\bokNNNNN.txt)
@@ -70,8 +71,15 @@ count = int(sys.argv[4]) if len(sys.argv) > 4 else 3000
 calls, queues, state = [], {}, {'yes': 0}
 
 
+# the held spell's routines (5BCDE..5CB47, src/missile.rs) take XnGine's
+# distance C7FD9 for real (the port's attack::across)
+MISSILES = (0x5bcde, 0x5cb47)
+
+
 def stub(addr, n):
     def fn(m):
+        if addr == 0xc7fd9 and MISSILES[0] <= m.u32(m.reg('esp')) < MISSILES[1]:
+            return emu.PASS
         calls.append(' '.join(['%x' % addr] + ['%x' % m.reg(x) for x in REGS[:n]]))
         if addr == 0x12b136:  # the wait: the flag clears
             m.w8(0x12ac00, 0)
@@ -84,6 +92,14 @@ def stub(addr, n):
 
 for a, n in STUBS.items():
     e.stub(a, stub(a, n))
+# the held spell (74024: 5C6A2 and 7D7BA, or 5BCDE) runs for real
+# (src/missile.rs): its XnGine callees as harness/missilestubs.py stubs
+# them - 23EC2 and 219B8 answered from the case's queues (aim 7 only), what
+# met [195C48] = MET_VAL; 23C72, 69938 and 64589 stay the stubs above;
+# knock-back 2F72F runs
+MET_VAL = 0x1234
+mq = {'sight': [], 'way': [], 'col': [], 'met': MET_VAL}
+missilestubs.install(e, calls, mq, 0, skip=(0x23c72, 0x69938, 0x64589, 0x2f72f))
 e.fatal_box('50069', calls)
 
 
@@ -147,6 +163,8 @@ def case(n, r, aim=None):
         op = r.choice(OPS)
         if aim:
             op = 'door' if aim != 'pool' else pick('shop', 'house')
+            if aim == 'held':
+                op = 'activate'
             if aim == 'misc':
                 op = ('door', 'door', 'shop', 'door')[n % 4]  # by the case number: no draw
             if aim in ('look', 'keeper'):
@@ -270,6 +288,22 @@ def case(n, r, aim=None):
         o.w(0x1959e8, 4, pick(0, 1))
         o.w(0x195b40, 4, pick(0, 0, 0, DOOR + 0x80))
         o.w(DOOR + 0x80 + 0x4E, 1, pick(3, 1))
+        if aim == 'held':
+            # a spell held for release: the fill under the door, or a fresh
+            # pool object (zeroed) with its type, element, spell record
+            # words and caster planted
+            held = DOOR + 0x80
+            if pick(0, 1):
+                held = o.c(SHELF, 0x90)
+                for off, width, v in [(0x4E, 1, pick(3, 3, 1, 2, 0)), (0x4F, 1, pick(0, 1, 2, 3, 4, 5)),
+                                      (0x47, 4, r.getrandbits(32)), (0x50, 4, pick(0, CAM, DOOR)),
+                                      (0x54, 2, r.randrange(0x40)), (0x56, 2, pick(0, 0x800, r.randrange(0x10000))),
+                                      (0x7, 4, r.getrandbits(32)), (0xB, 4, r.getrandbits(32)),
+                                      (0xF, 4, r.getrandbits(32))]:
+                    o.w(held + off, width, v)
+            else:
+                o.w(held + 0x4E, 1, pick(3, 1, 2))
+            o.w(0x195b40, 4, held)
         o.w(0x120290, 4, pick(0, 0x80, 0x81, r.randrange(0x200)))
         o.w(0x196a88, 4, r.getrandbits(32))
         for k in range(0x15):
@@ -555,6 +589,13 @@ def case(n, r, aim=None):
             queues[a] = [pick(0, 0, 1, r.getrandbits(16)) for _ in range(3)]
         ansline = '%x ' % state['yes'] + ' '.join('%x=%s' % (a, ','.join('%x' % v for v in queues[a]))
                                                  for a in ANSWERED)
+        mq['way'], mq['col'] = [], []
+        if aim == 'held':
+            # the missile's way blocked (23EC2) and its moves (219B8)
+            mq['way'] = [pick(0, 0, 1, 2) for _ in range(4)]
+            mq['col'] = [pick(0, 0, 2, 8, 1) for _ in range(4)]
+            ansline += ' 23ec2=%s 219b8=%s' % (','.join('%x' % v for v in mq['way']),
+                                                ','.join('%x' % v for v in mq['col']))
         seed = r.getrandbits(32)
         while want is not None and ((seed * 0x41C64E6D + 0x3039) >> 16 & 0x7FFF) % 100 + 1 != want:
             seed = r.getrandbits(32)
@@ -650,3 +691,11 @@ for n in range(count + 280, count + 400):
 rf = random.Random((int(sys.argv[3]) if len(sys.argv) > 3 else 1) * 1000 + 6)
 for n in range(count + 400, count + 520):
     case(n, rf, aim='keeper')
+
+# aim 7 (its own stream, after aim 6): activating with a spell held for
+# release ([195B40]): an area spell (type 3) going off at the camera with
+# its hits cast, or a missile let go at the cursor - run for real
+# (src/missile.rs); see case()
+rg = random.Random((int(sys.argv[3]) if len(sys.argv) > 3 else 1) * 1000 + 7)
+for n in range(count + 520, count + 640):
+    case(n, rg, aim='held')

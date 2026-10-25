@@ -626,13 +626,16 @@ fn activate_body(m: &mut Machine, h: &mut impl BuildingHooks, pick: u32, obj: u3
     m.w32(0x19_5AE0, pick);
     let held = m.r32(0x19_5B40);
     if held != 0 {
+        // the held spell runs for real (missile.rs): an area spell goes off
+        // at the camera (5C6A2) and its queued hits are cast (7D7BA), any
+        // other is let go at the cursor (5BCDE)
         if m.r8(held + 0x4E) == 3 {
             m.w32(0x19_5D5C, 0);
             at_camera(m, held);
-            h.call(m, 0x5_C6A2, &[held]);
-            h.call(m, 0x7_D7BA, &[]);
+            crate::missile::area(m, &mut ByCall(h), held)?;
+            crate::missile::cast_queued(m, &mut ByCall(h))?;
         } else {
-            h.call(m, 0x5_BCDE, &[held]);
+            crate::missile::let_go(m, &mut ByCall(h), held)?;
         }
         m.w32(0x19_5B40, 0);
         return Some(());
@@ -770,6 +773,14 @@ impl<H: BuildingHooks> crate::inventory::InvHooks for ByCall<'_, H> {
 impl<H: BuildingHooks> crate::inventory::EquipHooks for ByCall<'_, H> {
     fn sound(&mut self, m: &mut Machine, id: u32, at: u32, volume: u32) {
         self.0.call(m, 0x6_9938, &[id, at, volume]);
+    }
+}
+
+// The held spell's missile routines (missile.rs): their unported callees
+// by address (buffers given as their values, MissileHooks::call).
+impl<H: BuildingHooks> crate::missile::MissileHooks for ByCall<'_, H> {
+    fn call(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32 {
+        self.0.call(m, addr, args)
     }
 }
 

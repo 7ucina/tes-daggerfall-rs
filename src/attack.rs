@@ -79,8 +79,25 @@ pub trait AttackHooks: BlowHooks {
     /// C808D (XnGine): the heading (0..7FFh) from (x0, z0) to (x1, z1).
     fn heading(&mut self, m: &mut Machine, x0: u32, z0: u32, x1: u32, z1: u32) -> u32;
     /// 13F4B(A0h, 100, &out): what the cursor is over - the flags (bit 0:
-    /// something) and the object.
-    fn pick(&mut self, m: &mut Machine) -> (u32, u32);
+    /// something) and the object, read back from the buffer as 733AD does
+    /// (+0, +4). Run for real (pick::pick) by default: the buffer at
+    /// `pick_buffer` (733AD's [ebp-58h]), XnGine's record through
+    /// `screen_pick`. Below the view 13F4B leaves the buffer as it was, so
+    /// the caller reads what its stack held there (`pick_buffer` answers
+    /// the address and those two dwords).
+    fn pick(&mut self, m: &mut Machine) -> (u32, u32) {
+        cursor_pick(m, self)
+    }
+    /// 733AD's pick buffer ([ebp-58h]) and the two dwords its stack held
+    /// there; by default the port's stand-in [`PICK_AT`] and zeros.
+    fn pick_buffer(&mut self, _: &mut Machine) -> (u32, [u32; 2]) {
+        (PICK_AT, [0, 0])
+    }
+    /// 12A608 (XnGine): the record drawn at the screen point (x, y); by
+    /// default `call`.
+    fn screen_pick(&mut self, m: &mut Machine, x: u32, y: u32) -> u32 {
+        self.call(m, 0x12_A608, &[x, y])
+    }
     /// CE70D(h1, h3, len, &out): the point `len` ahead along the headings.
     fn ahead(&mut self, m: &mut Machine, h1: u32, h3: u32, len: u32) -> [u32; 3];
     /// C2000(from, &to, out): the direction from the point at `from` to
@@ -538,6 +555,31 @@ fn strike_person(m: &mut Machine, h: &mut impl AttackHooks, p: u32) {
 /// 287BD, 87281), else when 1..100 is over Streetwise and 40BCD finds the
 /// town's people up (bit 0 clear) the guards come (crime 0); either way
 /// sound 9. Any other door is worked (7425E).
+/// Where the port puts 733AD's pick buffer when the hooks don't say
+/// (its own stand-in for the caller's stack).
+pub const PICK_AT: u32 = crate::disk::SCRATCH + 0x6C00;
+
+/// AttackHooks::pick's default: 733AD's 13F4B(A0h, 100, &buf) run for
+/// real, the buffer (and what its stack held there) from `pick_buffer`,
+/// XnGine's record from `screen_pick`; the flags and the object read
+/// back from the buffer.
+pub fn cursor_pick<H: AttackHooks + ?Sized>(m: &mut Machine, h: &mut H) -> (u32, u32) {
+    let (out, stale) = h.pick_buffer(m);
+    m.w32(out, stale[0]);
+    m.w32(out.wrapping_add(4), stale[1]);
+    let _ = crate::pick::pick(m, &mut PickVia(h), 0xA0, 100, out);
+    (m.r32(out), m.r32(out.wrapping_add(4)))
+}
+
+/// The pick's view of AttackHooks.
+struct PickVia<'a, H: ?Sized>(&'a mut H);
+
+impl<H: AttackHooks + ?Sized> crate::pick::PickHooks for PickVia<'_, H> {
+    fn screen_pick(&mut self, m: &mut Machine, x: u32, y: u32) -> u32 {
+        self.0.screen_pick(m, x, y)
+    }
+}
+
 pub fn swing(m: &mut Machine, h: &mut impl AttackHooks, attacker: u32) -> Option<()> {
     m.guard(|m| swing_(m, h, attacker))?
 }
@@ -627,6 +669,9 @@ fn swing_(m: &mut Machine, h: &mut impl AttackHooks, attacker: u32) -> Option<()
         return Some(());
     }
     let (flags, d) = h.pick(m);
+    if m.faulted() {
+        return None; // the original stopped inside 13F4B
+    }
     if flags & 1 == 0 {
         return Some(());
     }

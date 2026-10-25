@@ -91,7 +91,7 @@ impl EnterHooks for Rec {
             0x4_0C87 => ("G", None),
             0x1_38E4 => ("J", None),
             0xC_2D81 => ("ID", Some(self.rets[0])),
-            0x4_1347 => ("SEEN", Some(self.rets[1])),
+            0x2_3C72 => ("LOS", Some(self.rets[1])),
             0x3_42E3 => ("Q", Some(self.rets[2])),
             0x14_B45B if self.real => {
                 let i = self.count(0);

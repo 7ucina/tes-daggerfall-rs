@@ -66,7 +66,7 @@ impl EnterHooks for Rec {
             0x6_9938 => ("S", None),
             0x7_0370 => ("REP", None),
             0x9_A6D0 => ("FL", Some(self.rets[0])),
-            0x4_1347 => ("SEEN", Some(self.rets[2])),
+            0x2_3C72 => ("LOS", Some(self.rets[2])),
             a => panic!("unexpected call {a:x}"),
         };
         let mut s = tag.to_string();

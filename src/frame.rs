@@ -19,8 +19,9 @@
 //! `ByCall` is the adapter that gives the ported routines their hook
 //! sets: each hook is the call it stands for, `FrameHooks::call(addr,
 //! args)` with the routine's register arguments in order; a callee that
-//! fills a buffer on the stack (13F4B, CE70D) answers through
-//! `call_out`.
+//! fills a buffer on the stack (CE70D) answers through `call_out`. The
+//! swing's cursor pick 13F4B, a hurt person's flash 2F490 and knock-back
+//! 2F72F run for real (attack.rs, missile.rs, damage.rs).
 
 use crate::ai::{self, AiHooks, Move};
 use crate::archive::ArchiveHooks;
@@ -47,10 +48,12 @@ pub trait FrameHooks {
     /// The same for a routine that answers in EDX:EAX (7E350): (EAX, EDX).
     fn call2(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> (u32, u32);
     /// The same for a routine that fills the dwords of a buffer on the
-    /// caller's stack (13F4B, CE70D): the buffer's contents in `out`.
+    /// caller's stack (CE70D): the buffer's contents in `out`.
     fn call_out(&mut self, m: &mut Machine, addr: u32, args: &[u32], out: &mut [u32]) -> u32;
     /// The dword a routine finds uninitialised in its frame, left by what
-    /// ran there before: 63512's ebp-0Ch, 2D62F's ebp-2Ch.
+    /// ran there before: 63512's ebp-0Ch, 2D62F's ebp-2Ch; for 13F4B, at
+    /// each cursor pick, 733AD's buffer address then the two dwords its
+    /// stack held there.
     fn stale(&mut self, m: &mut Machine, addr: u32) -> u32;
 }
 
@@ -129,6 +132,12 @@ impl<'a, H: FrameHooks> ByCall<'a, H> {
             0x6_328F => {
                 let r = ai::hears(m, a(0), a(1), a(2), a(3));
                 self.real(r)
+            }
+            0x2_F490 => {
+                // the swing's hurt person (2F490(p, 0, -1)): the flash, run for real
+                let r = crate::missile::flash(m, self, a(0), a(1), a(2));
+                self.real(r);
+                0
             }
             _ => self.call(m, addr, args),
         }
@@ -348,8 +357,10 @@ impl<H: FrameHooks> DamageHooks for ByCall<'_, H> {
     fn message_id(&mut self, m: &mut Machine, id: u32, _flag: u32) {
         self.call(m, 0x3_F09F, &[id]);
     }
+    /// 2F490(obj, 0, 2): the flash, run for real.
     fn hurt_effect(&mut self, m: &mut Machine, obj: u32) {
-        self.call(m, 0x2_F490, &[obj, 0, 2]);
+        let r = crate::missile::flash(m, self, obj, 0, 2);
+        self.real(r);
     }
     fn player_hurt(&mut self, m: &mut Machine, amount: i32) {
         self.call(m, 0x2_F3FA, &[amount as u32]);
@@ -387,10 +398,8 @@ impl<H: FrameHooks> DamageHooks for ByCall<'_, H> {
     }
 }
 
+// knock-back (2F72F) is BlowHooks' default: damage::knock_back for real
 impl<H: FrameHooks> BlowHooks for ByCall<'_, H> {
-    fn splash(&mut self, m: &mut Machine, target: u32, force: i32, angle: u32, size: i32) {
-        self.call(m, 0x2_F72F, &[target, force as u32, angle, size as u32]);
-    }
     fn wear(&mut self, m: &mut Machine, item: u32, dealt: i32) {
         self.call(m, 0x6_01ED, &[item, dealt as u32]);
     }
@@ -403,10 +412,17 @@ impl<H: FrameHooks> AttackHooks for ByCall<'_, H> {
     fn heading(&mut self, m: &mut Machine, x0: u32, z0: u32, x1: u32, z1: u32) -> u32 {
         self.call(m, 0xC_808D, &[x0, z0, x1, z1])
     }
-    fn pick(&mut self, m: &mut Machine) -> (u32, u32) {
-        let mut out = [0; 2];
-        self.h.call_out(m, 0x1_3F4B, &[0xA0, 100], &mut out);
-        (out[0], out[1])
+    // the cursor pick (13F4B) is AttackHooks' default, run for real:
+    // 733AD's buffer and the two dwords its stack held there are the
+    // original's, as `stale` gives them (13F4B's three words a call)
+    fn pick_buffer(&mut self, m: &mut Machine) -> (u32, [u32; 2]) {
+        let out = self.h.stale(m, 0x1_3F4B);
+        let s0 = self.h.stale(m, 0x1_3F4B);
+        let s1 = self.h.stale(m, 0x1_3F4B);
+        (out, [s0, s1])
+    }
+    fn screen_pick(&mut self, m: &mut Machine, x: u32, y: u32) -> u32 {
+        self.call(m, 0x12_A608, &[x, y])
     }
     fn ahead(&mut self, m: &mut Machine, h1: u32, h3: u32, len: u32) -> [u32; 3] {
         let mut out = [0; 3];

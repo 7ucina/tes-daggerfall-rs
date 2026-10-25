@@ -645,7 +645,7 @@ fn opened(m: &mut Machine, h: &mut impl TalkHooks, obj: u32) -> Option<u32> {
         return Some(1);
     }
     if obj != 0 {
-        if m.r8(m.r32(FACTION).wrapping_add(0x36)) == 4 && h.crime_seen(m) & 2 != 0 {
+        if m.r8(m.r32(FACTION).wrapping_add(0x36)) == 4 && h.crime_seen(m)? & 2 != 0 {
             m.w8(0x19_627F, m.r8(0x19_627F) & 2);
             m.w8(0x19_627E, 7);
             h.send_guards(m, 0);

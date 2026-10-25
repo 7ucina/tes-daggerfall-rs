@@ -66,7 +66,7 @@ pub trait MissileHooks {
     /// the way to the point blocked (what met in [195C48]), 219B8(obj, x,
     /// y, z, h1, h3, h5) moving with collisions (flags: 2 and 8 a hit;
     /// [195C48]), C2000(from, x, y, z, out) the direction, 2F72F(obj,
-    /// force, heading, reach), 135DE4(file, frame) a picture's record,
+    /// force, heading, reach) when `knock_back` is overridden, 135DE4(file, frame) a picture's record,
     /// 7E31C(obj), CDB7A(picture, frame, y), 5ABE6(spell, target, 0);
     /// C2043 for the default `step`.
     fn call(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32;
@@ -82,6 +82,11 @@ pub trait MissileHooks {
             return None;
         }
         Some([0, 4, 8].map(|k| m.r32(STEP_AT + k)))
+    }
+    /// 2F72F(obj, force, heading, size): the knock-back, run for real
+    /// (damage::knock_back) by default.
+    fn knock_back(&mut self, m: &mut Machine, obj: u32, force: u32, heading: u32, size: u32) {
+        crate::damage::knock_back(m, obj, force as i32, heading, size as i32);
     }
 }
 
@@ -390,7 +395,10 @@ fn area_(m: &mut Machine, h: &mut impl MissileHooks, spell: u32) -> Option<()> {
             let c = m.r32(CREATURES.wrapping_add(4 * i as u32));
             let hd = heading(m, m.r32(spell + 7), m.r32(spell + 0xF), m.r32(c + 7), m.r32(c + 0xF))?;
             let c = m.r32(CREATURES.wrapping_add(4 * i as u32));
-            h.call(m, 0x2_F72F, &[c, (reach as u32).wrapping_mul(0x1E), hd, reach as u32]);
+            h.knock_back(m, c, (reach as u32).wrapping_mul(0x1E), hd, reach as u32);
+            if m.faulted() {
+                return None; // the original stopped inside 2F72F
+            }
             let c = m.r32(CREATURES.wrapping_add(4 * i as u32));
             hit(m, h, spell, c)?;
         }

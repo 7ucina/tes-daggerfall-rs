@@ -25,10 +25,15 @@ struct Rec {
     calls: Vec<String>,
     queues: HashMap<u32, Vec<u32>>,
     yes: u8,
+    /// The held spell's XnGine callees (gen_building's missilestubs).
+    mis: common::MissileAnswers,
 }
 
 impl BuildingHooks for Rec {
     fn call(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32 {
+        if matches!(addr, 0x2_3EC2 | 0x2_19B8 | 0x13_5DE4 | 0xC_2000 | 0xC_2043) {
+            return self.mis.call(m, addr, args, &mut self.calls).unwrap_or(0);
+        }
         let mut s = format!("{addr:x}");
         for a in args {
             s.push_str(&format!(" {a:x}"));
@@ -86,11 +91,15 @@ fn matches_original() {
         }
         over(&mut pw, p[1]);
         let ans: Vec<&str> = p[2].split(' ').collect();
-        let mut h = Rec { calls: vec![], queues: HashMap::new(), yes: hex(ans[0]) as u8 };
+        let mut h = Rec { calls: vec![], queues: HashMap::new(), yes: hex(ans[0]) as u8, mis: Default::default() };
         for kv in &ans[1..] {
             let (a, v) = kv.split_once('=').unwrap();
             h.queues.insert(hex(a), v.split(',').map(hex).collect());
         }
+        // aim 7's held spell: what 23EC2 and 219B8 answer, what met
+        h.mis.way = h.queues.remove(&0x2_3EC2).unwrap_or_default();
+        h.mis.col = h.queues.remove(&0x2_19B8).unwrap_or_default();
+        h.mis.met = 0x1234;
         pw.m.w32(SEED, hex(head[2]));
         let args: Vec<u32> = if p[3] == "-" { vec![] } else { p[3].split(' ').map(hex).collect() };
         let m = &mut pw.m;

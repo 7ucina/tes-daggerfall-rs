@@ -48,7 +48,7 @@ AIMED = 120
 
 calls = []
 q = {}
-missilestubs.install(e, calls, q, SCR)
+missilestubs.install(e, calls, q, SCR, skip={0x2f72f})
 
 
 def near(writes, o, base, spread):

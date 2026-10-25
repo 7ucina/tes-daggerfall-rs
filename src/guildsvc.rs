@@ -74,6 +74,22 @@ pub trait ServiceHooks {
 /// The hooks of the ported callees, through `call`.
 struct Via<'a, H>(&'a mut H);
 
+/// The item window's view of the services' hooks (its unported callees
+/// by address).
+struct Calls<'a, H>(&'a mut H);
+
+impl<H: ServiceHooks> crate::building::BuildingHooks for Calls<'_, H> {
+    fn call(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32 {
+        self.0.call(m, addr, args)
+    }
+}
+
+/// 922F6: the item window over `pile` (shop kind `kind`, picture `pic`),
+/// run for real (invwin.rs); None where it faults.
+fn open_window<H: ServiceHooks>(m: &mut Machine, h: &mut H, pile: u32, kind: u32, pic: u32) -> Option<()> {
+    crate::invwin::open_over(m, &mut crate::building::ByCall(&mut Calls(h)), pile, kind, pic)
+}
+
 /// Becoming a vampire passes time for real (time.rs); its callees go to
 /// `call` by address.
 impl<H: ServiceHooks> crate::time::TimeHooks for Via<'_, H> {
@@ -321,7 +337,7 @@ pub fn give_item(m: &mut Machine, h: &mut impl ServiceHooks) -> Option<()> {
 pub fn identify(m: &mut Machine, h: &mut impl ServiceHooks) -> Option<()> {
     delete_children(m, BASKET)?;
     h.call(m, 0x6_1398, &[BASKET]);
-    h.call(m, 0x9_22F6, &[BASKET, 1, 4]);
+    open_window(m, h, BASKET, 1, 4)?;
     Some(())
 }
 
@@ -329,7 +345,7 @@ pub fn identify(m: &mut Machine, h: &mut impl ServiceHooks) -> Option<()> {
 pub fn recharge(m: &mut Machine, h: &mut impl ServiceHooks) -> Option<()> {
     delete_children(m, BASKET)?;
     h.call(m, 0x5_F401, &[BASKET]);
-    h.call(m, 0x9_22F6, &[BASKET, 1, 4]);
+    open_window(m, h, BASKET, 1, 4)?;
     Some(())
 }
 
@@ -348,7 +364,7 @@ pub fn shop(m: &mut Machine, h: &mut impl ServiceHooks) -> Option<()> {
     if holiday_today(m, m.r32(CLOCK), m.r8(REGION) as u32) == 0x26 {
         m.w32(SPELL_FACTOR, 0x80);
     }
-    h.call(m, 0x9_22F6, &[BASKET, 1, 4]);
+    open_window(m, h, BASKET, 1, 4)?;
     m.w8(0x19_62AF, 1);
     Some(())
 }
@@ -856,7 +872,7 @@ pub fn services(m: &mut Machine, h: &mut impl ServiceHooks, npc: u32) -> Option<
     }
     if m.r8(GIVEN) != 0 && m.r32(0x19_6118) != 0 {
         m.w8(GIVEN, 0);
-        h.call(m, 0x9_22F6, &[BASKET, 0, 6]);
+        open_window(m, h, BASKET, 0, 6)?;
     }
     Some(())
 }
@@ -970,7 +986,7 @@ fn serve(m: &mut Machine, h: &mut impl ServiceHooks, guild: u32, npc: u32) -> Op
                         h.call(m, 0x7_CBA1, &[text]);
                         delete_children(m, BASKET)?;
                         m.w32(SPELL_FACTOR, discount(rank(m)));
-                        h.call(m, 0x9_22F6, &[BASKET, 4, 8]);
+                        open_window(m, h, BASKET, 4, 8)?;
                     }
                     _ => notice(m, h, 0x17_5EC1),
                 }
@@ -1009,7 +1025,7 @@ fn serve(m: &mut Machine, h: &mut impl ServiceHooks, guild: u32, npc: u32) -> Op
                     2 => gated(m, 2, &mut need, |m| {
                         m.w32(SPELL_FACTOR, 0x80);
                         delete_children(m, BASKET)?;
-                        h.call(m, 0x9_22F6, &[BASKET, 2, 6]);
+                        open_window(m, h, BASKET, 2, 6)?;
                         Some(())
                     })?,
                     3 => gated(m, 4, &mut need, |m| {

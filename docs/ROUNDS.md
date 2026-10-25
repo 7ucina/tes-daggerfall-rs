@@ -3470,7 +3470,171 @@ fault: that runs through choose -> pick_skill -> the class screens and
 menu_choice -> pick and its callers. A round of its own; the input is
 verified on its own (tests/spellbook's input test, gen_mainloop).
 
-## 11. Audit 7 round 8 status: hang lines
+## 11. Audit 7 round 4 status: damage and pick wiring (partial)
+
+Real now:
+- 2F72F knock-back from the area spell 5C6A2 (MissileHooks::knock_back,
+  default damage::knock_back; area stops where the original faults in
+  it). gen_missile, gen_effect and gen_diseaseday stop stubbing 2F72F:
+  missile's 106 and effect's 67 lines that reached it lose the stub's
+  call and carry the creatures' new speed, heading and +40h/+1F8h in
+  their digests. Mutations 4/6; the misses can't change anything (a
+  second knock_back always returns at once - the first left +1F8h 10h or
+  returned for a reason that still holds; the fault check only skips
+  work the rollback undoes).
+- 13F4B the cursor pick from the swing 733AD (AttackHooks::pick defaults
+  to attack::cursor_pick: the buffer [ebp-58h] and the two dwords the
+  caller's stack held there from pick_buffer - below the view 13F4B
+  leaves them and 733AD reads them - XnGine's 12A608 from screen_pick;
+  flags/object read back from the buffer). gen_attack's loop is
+  case(n, r, real) (2000 lines identical) plus a pick block (own stream
+  seed*1000+1, 300 swings): a planted record (the door's model as kind
+  6/20h, a flat record the door carries at frame [1959AC], nothing, a
+  model nobody holds), the stub captures the buffer and its stack dwords
+  (half planted: an odd flags word and an object), half put the view's
+  edge at y = 100 (full-screen bit off, height 0..150). 247 reach
+  12A608, 60 take the below-the-view path. 7/8 mutants; the miss is the
+  fault check after the pick (None either way).
+- 41347 who sees, from converse 14AE8 (TalkHooks::crime_seen defaults to
+  talk::crime_seen with a line_of_sight hook, Option) and from the
+  break-in at 876AD's door (EnterHooks::seen, its lines of sight through
+  call(23C72)). gen_talk block 6 (own stream, 200 conversations, the
+  faction a guard's, the area's people planted): 76 ask lines of sight;
+  the test tells a stubbed 41347 (G) from a real one by the log's next
+  call. gen_enter/gen_keep/gen_building stub 23C72 (LOS) answering what
+  each case drew for 41347 (streams and line format unchanged): enter's
+  39 and keep's 8 lines change, 18 enter lines ask lines of sight;
+  enterregion and building identical. Mutations: talk 2/2, converse 2/3,
+  enter 5/6; each miss swaps a ? for unwrap_or(0) under a guard (None
+  either way).
+
+Still hooked:
+- 13F4B from the automap 274B7: its caller (automap.c) isn't ported -
+  nothing to wire.
+- 2F369 black-out from monster_hit: HitHooks::black_out(target) has no
+  time or screen hooks (damage::black_out needs TimeHooks + ScreenHooks:
+  two weeks of 4AB2F), so a default needs HitHooks to grow those for
+  every implementor (tests monhit/blow/attack/death/enchant/effect,
+  frame, click, links); one blow line reaches it.
+- 5A9F8 strike_cast from strike_effects: effect::strike_cast needs
+  EffectHooks (spells, missiles, items, the stale word) and the damage
+  generators (blow, death, attack, enchant) run none of the effect
+  runtime; gen_effect already runs it for real with its own setup.
+- 20057 in qcom, save and travel: gen_qcom/gen_qinit patch 20057 with a
+  formula and gen_saveload stubs it; the real terrain_at needs the
+  region's CLIMATE/map tables (only gen_region's session has them, where
+  map::RealTerrain already runs travel on real terrain). Each needs a
+  RegionWorld(tables) session or an aim block on one.
+- The frame's 2F72F and 13F4B call sites (skipped: a main-loop round
+  edited gen_frame in parallel).
+
+## 12. Audit 7 round 6 status: wiring 5 leftovers and the frame's sites (partial)
+
+Real now:
+- The frame's swing (733AD from 72E85): the cursor pick 13F4B is
+  AttackHooks' default cursor_pick (frame.rs no longer answers it by
+  call_out): 733AD's buffer and the two dwords its stack held there come
+  back through FrameHooks::stale(13F4B) (three words a call, kept by
+  gen_frame's pass-through stub), XnGine's 12A608 through call (answered
+  from the objects each case already drew for the old stand-in - no new
+  draws). A hurt person's flash 2F490 runs missile::flash, from 2E914's
+  DamageHooks::hurt_effect and the swing's 2F490(p, 0, -1) by address
+  (C808D and CE70D run inside it in gen_frame). BlowHooks::splash is its
+  default (damage::knock_back). Every frame/frame2/mainloop line's
+  answers and stale fields gain 12a608/13f4b; writes are unchanged;
+  outcomes change where the pick or the flash is reached (frame 19,
+  frame2 15, mainloop 13). Mutations 4/9: caught the stale dwords
+  (swapped, zeroed) and the flash's frame and alt; missed - the buffer
+  moved by 4 (733AD's stack frame isn't compared, and both sides read
+  the same moved buffer back), 12A608's arguments swapped (never reached:
+  every frame world's view is lower than the cursor's y = 100, so 13F4B
+  returns before asking XnGine; gen_attack and gen_seen cover it), the
+  swing's 2F490 by address (no person is struck in the frame worlds),
+  hurt_effect's fault check (the flash never faults there). 2F72F is not
+  reached in the frame worlds (gen_blow/gen_missile cover it).
+- Guild services' 922F6 (identify, recharge, the shop, a given basket,
+  the 2/6 and 4/8 services) and qcom's 922F6(last, 0, 6) run
+  invwin::open_over through building::ByCall over their hooks (92349 and
+  12B136 by address; 12B136 lets the button go on both sides). guildsvc:
+  the 108 lines that reached it change (104 refused: the player's +43h
+  fill is over 8); aim block 1 (own stream, 300 cases: sell, goods,
+  services, +43h planted <= 8) opens it in 140. Mutations 6/9: missed -
+  the ? after the window (a fault inside is rolled back), the kind/
+  picture of the given basket (0/6) and of service 321h (4/8): neither
+  path reaches an opened window in the cases. qcom: 328 lines change -
+  316 refused, of which 303 fault deleting the session's synthetic quest
+  lists (the refusal box is the last call before the fault in every
+  one), 12 open. 922F6 is qcom's last call there. Mutations 4/5; the
+  miss drops the ? on the last statement.
+- The held spell at 74024: missile::area + cast_queued (type 3) or
+  missile::let_go, through building::ByCall's new MissileHooks. gen_building
+  stubs their XnGine callees as missilestubs.py (23EC2/219B8 answered from
+  queues only in aim 7; [195C48] = 1234h) and lets C7FD9 run inside
+  5BCDE..5CB47; tests/building answers through common::MissileAnswers.
+  Two random lines change; aim 7 (own stream, 120): a held spell (the
+  fill or a fresh pool object with type, element, record and caster
+  planted), about 44 take the held path. Mutations 7/8; the miss drops
+  the ? after cast_queued (one write after it, rolled back on a fault).
+
+Still hooked:
+- frame's 92903 (the inventory window's frame): in gen_frame's worlds
+  the window draws from pictures a booted session never loads, and a
+  click dispatches to ~20 unported button handlers gen_frame doesn't
+  stub; needs those stubs and planted pictures.
+- 87281 from the attack's door (attack.rs by address): unreached in the
+  frame worlds; gen_attack reaches it 4 times, but AttackHooks has no
+  EnterHooks to run keep::front_door with - needs a hook method whose
+  frame implementation runs it.
+- frame/attack's 7FA4B and 28C72: not reached from the frame's or the
+  attack's paths in any vector (enter.rs runs them for real where reached).
+- attack.rs's 2F490 by address in gen_attack: unreached (no attack
+  line calls it); the frame's runs for real now.
+
+## 13. Audit 7 round 7b status: the custom screens' per-frame input
+
+Real now: custom.rs's per-frame input (§10's "not done"). `CustomHooks::
+frame` defaults to the ported 425F2 (`custom::frame_input`, through
+`custom::Via`, which answers the input's own callees by address through
+the new `CustomHooks::input` - mainloop's Via addresses) and returns
+Option; choose 540F9, pick_skill, menu_choice 54484, pick and
+specials_page stop where the input faults (the menu loops' `?`).
+
+Cases: gen_custom.py PART 'input' (gen_custominput.py, custominput.txt,
+tests/custom.rs's `custom_input_matches_original`, 6 s): a pool world
+(the player, a spellbook holding one spell) and the input's state
+(harness/inputcase.py, moved out of gen_frame.py; frame/frame2/mainloop
+unchanged), then a skill slot's menu or the specials page's pick, 425F2
+running each frame. Its callees are stubbed inside 425F2 only (a flag set
+at its entry, cleared at the two menu loops' returns 541A8/54497 and at
+each case's start). 300 random cases (recast key through the book, a
+screen-up flag for the early return, held spells to let go - a third
+past memory, faulting inside the input) plus an aim block (own stream
+seed*1000+2, 120): the second menu's fault ("let go" bound to the
+mouse's bit 1, set by the mouse only after the first menu), and the
+werebeast's change 5Ch through the recast key (state, last change
+relative to the clock, nothing or the book worn with 1Ah(3) or a near
+miss, half a lycanthropy child 65h/66h): 81 compared, 39 faults, notice
+4, paper doll/hands 36. custom.txt byte-identical; custominput.txt
+byte-identical under LEAKCHECK=1. tests/custom.rs's two recorders come
+from one macro: `Rec` (425F2 the generator's stub 'F', custom.txt) and
+`Real` (the trait's default).
+
+Mutations: 13/22. Caught: the default's call, both frame `?`s, both
+menu_choice `?`s, pick's `?` in specials_page, say/notice/paper doll/
+hands/broadcast/cast and InputHooks::call forwarding. Unobservable: the
+`?` after choose in pick_skill (after a fault the one write it skips is
+rolled back by the journal, and the guard gives None either way); and
+eight adapter methods 425F2 never reaches - ScheduleHooks::message and
+BookHooks' open, picture, text, font, poll, show and sound (the input
+reaches only say/broadcast/cast through recast and ready, and notice/
+paper doll/hands through shapechange); they exist to satisfy the traits.
+
+Surprise: my first generator rebound COUNT (the class counts' address)
+to the number of cases, so the counts went to address 1 and the port
+and original disagreed on the advancement multiplier through a junk
+cost read at BB03EEh - a harness bug, not a divergence.
+
+## 14. Audit 7 round 8 status: hang lines
 
 Every spent budget in the vectors was classified with HANGPROBE=1
 (harness/hangprobe.py; HARNESS.md "Hang lines") and by reading the loop.
