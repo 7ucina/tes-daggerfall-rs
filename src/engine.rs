@@ -165,6 +165,20 @@ impl Defaults {
     /// XnGine and answer 0 (nothing drawn, no sound, no collision); the
     /// exceptions are listed here.
     pub fn answer(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32 {
+        // routines the core reaches by address that are ported: run, not
+        // counted as defaulted (tests/motion.rs checks them)
+        match addr {
+            0x7_E097 => {
+                crate::motion::frame_time(m);
+                return 0;
+            }
+            0x7_7A23 => {
+                crate::motion::step_bob(m);
+                return 0;
+            }
+            0x9_A6D0 => return crate::objcode::place_player(m, args[0], args[1]),
+            _ => {}
+        }
         *self.answered.entry(addr).or_insert(0) += 1;
         match addr {
             // 50069, the fatal box (the caller has set the exit): its text
@@ -196,22 +210,6 @@ impl Defaults {
                     eprintln!("C2D81({:x}, {:x}) = {id:x}", args[0], args[1]);
                 }
                 id
-            }
-            // 9A6D0: put the player at the marker of a kind nearest the
-            // camera (9A5EF, ported as objcode::nearest), flag 2 in
-            // [1940D5]; whether one was found. Composed here from the
-            // decompile (9A6D0 is five lines), not differentially checked
-            0x9_A6D0 => {
-                let found = crate::objcode::nearest(m, args[0], args[1]);
-                if found != 0 {
-                    let pe = m.r32(PLAYER_ENTITY);
-                    let f = crate::objcode::FOUND;
-                    for off in [7, 0xB, 0xF] {
-                        m.w32(pe + off, m.r32(f + off));
-                    }
-                    m.w8(0x19_40D5, m.r8(0x19_40D5) | 2);
-                }
-                (found != 0) as u32
             }
             // a model's size (CE808): nonzero, so models are kept
             0xC_E808 => 0x100,
@@ -366,6 +364,7 @@ impl Engine {
         m.w32(0x19_5998, 0x7_EC2A);
         // the restart main runs before its loop
         mainloop::restart(m, h, 0);
+        // the first frame's step until 7E097 counts the timer
         m.w32(FRAME_MS, 55);
         Ok(())
     }
@@ -388,6 +387,9 @@ impl Engine {
         m.w32(input::MOTION, inp.dx as u32);
         m.w32(input::MOTION + 4, inp.dy as u32);
         m.w32(TICKS, m.r32(TICKS).wrapping_add(1));
+        // XnGine's timer counts at about 140 Hz (7E097 takes a count as
+        // 724h/256 ms); a BIOS tick (54.9 ms) is about 7.7 of them
+        m.w32(crate::motion::TICKS, m.r32(crate::motion::TICKS).wrapping_add(8));
         let h = &mut self.h;
         let r = m.guard(|m| mainloop::iteration(m, h)).flatten();
         if let Some(msg) = m.unhooked_fatal.take() {
