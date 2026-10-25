@@ -296,10 +296,20 @@ fn small_location(m: &Machine, e: u32) -> bool {
     (m.r32(e + 4) & 0x3FFF_FFFF) >> 25 < 3
 }
 
+/// Draws of 87E68 in one run before the port gives up (an endless
+/// place pick in the original).
+pub const DRAW_LIMIT: u32 = 300;
+
 /// 87E68: read into `area` (cleared first) a random location whose type
 /// is under 3 (`pick(Some(i))`: 1E3D3); with none, only `pick(None)`
 /// (86397). qinit passes its hooks; `town_random` the real routines.
 pub fn random_with(m: &mut Machine, area: u32, mut pick: impl FnMut(&mut Machine, Option<u32>) -> Option<()>) -> Option<()> {
+    // a place fitting no location draws for ever in the original; the
+    // port gives up at the run's DRAW_LIMIT+1-th draw, where the
+    // generators stop the original too (harness/bound.py count)
+    if m.count_bound(DRAW_LIMIT) {
+        return None;
+    }
     memset_at(m, area, 0, 0x14, MAPLOGIC_C, 0x3DF, 4);
     let list = m.r32(LOCATIONS);
     let count = m.r32(LOCATION_COUNT) as i32;

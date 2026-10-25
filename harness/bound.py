@@ -12,7 +12,10 @@ visits still active on the stack (nesting by ESP: a visit at the same or
 a shallower ESP has returned from the earlier ones), i.e. at the port's
 depth `limit`. revisit(e, addr, key) stops at `addr` the first time
 key(e) gives a value it gave before in this run (a walk round a cycle,
-which the port detects the same way). Emu.call then raises emu.Bound."""
+which the port detects the same way). count(e, addr, limit) stops at
+`addr`'s limit+1-th visit in the run (a loop that draws for ever without
+an exact repeat: Machine::count_bound). Emu.call then raises
+emu.Bound."""
 from unicorn import UC_HOOK_CODE
 from unicorn.x86_const import UC_X86_REG_ESP
 
@@ -54,3 +57,16 @@ def revisit(e, addr, key, reset_at=None):
 
     e.uc.hook_add(UC_HOOK_CODE, hit, begin=addr, end=addr)
     e.bound_resets.append(seen.clear)
+
+
+def count(e, addr, limit):
+    n = [0]
+
+    def hit(uc, a, size, _):
+        n[0] += 1
+        if n[0] > limit:
+            e.bounded = '%x' % addr
+            uc.emu_stop()
+
+    e.uc.hook_add(UC_HOOK_CODE, hit, begin=addr, end=addr)
+    e.bound_resets.append(lambda: n.__setitem__(0, 0))
