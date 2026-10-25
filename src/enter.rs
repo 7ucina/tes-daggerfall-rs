@@ -305,15 +305,16 @@ pub fn flatten(m: &mut Machine, a: u32, b: u32) -> Option<()> {
         if m.faulted() {
             return None;
         }
-        // a negative width runs the memset past the end of memory
-        for at in [row, q] {
-            if at as u64 + wide as u32 as u64 > crate::machine::MEM_TOP as u64 {
-                m.r8(crate::machine::MEM_TOP);
-                return None;
-            }
-        }
+        // a negative width runs the memset past the end of memory: it
+        // fills up to its fault there (cstring::memset)
         memset_at(m, row, level & 0xFF, wide as u32, MAPLOGIC_C, 0x4E2, 4);
+        if m.faulted() {
+            return None;
+        }
         memset_at(m, q, 0, wide as u32, MAPLOGIC_C, 0x4E3, 4);
+        if m.faulted() {
+            return None;
+        }
         row = row.wrapping_add(0x100);
         q = q.wrapping_add(0x100);
     }

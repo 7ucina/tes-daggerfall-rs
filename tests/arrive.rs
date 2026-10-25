@@ -43,14 +43,14 @@ impl Rec {
 }
 
 impl ArchiveHooks for Rec {
-    fn error(&mut self, _: &mut Machine, msg: u32) {
-        self.calls.push(if self.real { format!("X {msg:x}") } else { "X".to_string() });
+    fn error(&mut self, m: &mut Machine, msg: u32) {
+        common::log(m, &mut self.calls, if self.real { format!("X {msg:x}") } else { "X".to_string() });
     }
 }
 
 impl MapHooks for Rec {
-    fn save_bits(&mut self, _: &mut Machine, region: u32) {
-        self.calls.push(format!("S {region:x}"));
+    fn save_bits(&mut self, m: &mut Machine, region: u32) {
+        common::log(m, &mut self.calls, format!("S {region:x}"));
     }
     fn location_id(&mut self, _: &mut Machine, _: u32, _: u32) -> u32 {
         0
@@ -67,7 +67,7 @@ impl RegionHooks for Rec {
 }
 
 impl EnterHooks for Rec {
-    fn call(&mut self, _: &mut Machine, addr: u32, args: &[u32]) -> u32 {
+    fn call(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32 {
         let (tag, ret) = match addr {
             0x6_9D36 => ("SND", None),
             0xC_2FF5 => ("CAM", None),
@@ -118,7 +118,7 @@ impl EnterHooks for Rec {
         if let Some(v) = ret {
             s += &format!(" {v:x}");
         }
-        self.calls.push(s);
+        common::log(m, &mut self.calls, s);
         ret.unwrap_or(0)
     }
     // arrive.txt: gen_arrive stubs the block builders (by address)
@@ -230,6 +230,7 @@ fn with_real_blocks() {
 fn run(file: &str, real: bool, least: u32) {
     let mut session: Option<common::RegionWorld> = None;
     let mut n = 0;
+    let mut faults = 0;
     let mut kinds = std::collections::HashMap::new();
     for line in common::vectors(file).lines() {
         let p: Vec<&str> = line.split(" | ").collect();
@@ -276,10 +277,15 @@ fn run(file: &str, real: bool, least: u32) {
             None => "fault",
         };
         *kinds.entry(format!("{} {}", w[0], p[4])).or_insert(0) += 1;
-        if p[4] == "fault" {
+        if p[4] == "hang" || p[4] == "garbage" || (p[4] == "fault" && !s.m.latched()) {
+            // a hang, unrelated code run, or a modelled stop: the result only
             assert_eq!(res, "fault", "{line:.300}");
             n += 1;
             continue;
+        }
+        if p[4] == "fault" {
+            // the calls and state up to the fault are compared below
+            faults += 1;
         }
         let calls = if h.calls.is_empty() { "-".to_string() } else { h.calls.join(" ; ") };
         assert_eq!(calls, p[3], "calls: {line:.300}");
@@ -298,5 +304,6 @@ fn run(file: &str, real: bool, least: u32) {
         n += 1;
     }
     assert!(n > least, "{n}");
+    eprintln!("fault lines compared: {faults}");
     eprintln!("{kinds:?}");
 }

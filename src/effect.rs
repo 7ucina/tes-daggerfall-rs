@@ -1086,13 +1086,24 @@ fn add_effect_(m: &mut Machine, h: &mut impl EffectHooks, caster: u32, target: u
     let world = m.r32(WORLD);
     let obj = create_child(m, world, 0, 0x59)?;
     let book = m.r32(SPELLBOOK);
-    // unbounded in the original: None once it runs off the address space
+    // unbounded in the original: it faults at the first read past the
+    // address space (latched here: the state is the original's there)
     let mut entry = book;
-    while m.r8(entry.wrapping_add(0x2F)) == 0 || m.r8(entry.wrapping_add(0x49)) as u32 != id {
-        entry = entry.wrapping_add(0x59);
-        if entry as u64 + 0x4A > crate::machine::MEM_TOP as u64 {
+    loop {
+        let used = m.r8(entry.wrapping_add(0x2F));
+        if m.faulted() {
             return None;
         }
+        if used != 0 {
+            let eid = m.r8(entry.wrapping_add(0x49)) as u32;
+            if m.faulted() {
+                return None;
+            }
+            if eid == id {
+                break;
+            }
+        }
+        entry = entry.wrapping_add(0x59);
     }
     m.w8(obj, 9);
     let wid = m.r32(m.r32(WORLD) + 0x1F) >> 16;
@@ -1126,12 +1137,23 @@ fn strike_cast_(m: &mut Machine, h: &mut impl EffectHooks, id: u32, target: u32,
     let parent = m.r32(m.r32(0x19_5AA4).wrapping_add(0x43));
     let obj = create_child(m, parent, 0, 0x59)?;
     let mut entry = m.r32(SPELLBOOK);
-    // unbounded in the original: None once it runs off the address space
-    while m.r8(entry.wrapping_add(0x2F)) == 0 || m.r8(entry.wrapping_add(0x49)) as u32 != id {
-        entry = entry.wrapping_add(0x59);
-        if entry as u64 + 0x4A > crate::machine::MEM_TOP as u64 {
+    // unbounded in the original: it faults at the first read past the
+    // address space (latched here: the state is the original's there)
+    loop {
+        let used = m.r8(entry.wrapping_add(0x2F));
+        if m.faulted() {
             return None;
         }
+        if used != 0 {
+            let eid = m.r8(entry.wrapping_add(0x49)) as u32;
+            if m.faulted() {
+                return None;
+            }
+            if eid == id {
+                break;
+            }
+        }
+        entry = entry.wrapping_add(0x59);
     }
     m.w8(obj, 9);
     let wid = m.r32(m.r32(WORLD).wrapping_add(0x1F)) >> 16;

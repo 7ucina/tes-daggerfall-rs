@@ -3021,6 +3021,41 @@ fault). seen's dropped fault check stays unobservable under this model:
 its line-of-sight call comes after the fault, where the original made
 none, and its write is undone.
 
+Round 2 (audit 7 #1): `common::run` (one guard around a test's call; a
+nested fault gives None) and `common::log` (no call lines past a stop).
+Converted: effect 256 (its two spellbook searches stopped at an explicit
+bound short of the address space, the original's stop but unlatched -
+186 strike lines were result only; they now stop at the read that
+faults), story 31 (gen_story prints fault state: 51 lines), diseaseday
+94 + diseasespell 12 (generator prints the state at the fault, no tree
+shape or 8DA91 after it: 94 + 12 lines), talk 34 (gen_talk labelled a
+spent budget 'fault' - garble 134 among them: 7 lines now 'hang'), crime
+31 (generator prints the calls and time passing: 31 lines), enter 24 +
+enterregion 5 (generator prints digests; 4 invalid-instruction lines
+labelled 'garbage': 28 + 5 lines), missile 19, arrive 19 (19 lines),
+magicitem 15, qcom 13, rumour 11, linkmove 13 (test only where no
+generator line changed).
+
+Divergences found and fixed: 88281's memset with a negative width - the
+original fills every block below the top before its look-ahead read
+faults at B722E, the port wrote nothing (cstring::memset now follows
+AB6C0's fill past the address space; flatten just stops at the fault);
+rumour's copies checked both spans first and copied nothing, where the
+original's rep movsd (AD33A) copies every dword below the top
+(cstring::memcpy stops at its first access past it; the walks' header
+checks became the reads' own latches); rumour's test cleared only the
+20000h buffer a runaway copy reads past (both sides clear 10000h more,
+vectors unchanged).
+
+Still result only on fault lines: death - case 1282, a strike whose
+weapon breaks with the player pointer garbage: the port's 96F95 shows
+"is broken" (msg, wpics, refresh) before stopping where the original
+faults first - a real divergence, not chased; attack - a 'W' call
+logged past the stop through a hook not yet routed through common::log;
+input, invwin, dungeonblock, money, seen, textrsc, area, qmisc,
+spellmaker, quests, invuse (not reached for turns); progress (left to
+the budget round).
+
 # Coverage audit 7 (master cea6122)
 
 tools/coverage.py: **1480 of 3056 game functions, 362281 of 673012 bytes

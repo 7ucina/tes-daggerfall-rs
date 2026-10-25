@@ -785,8 +785,23 @@ def curse_case(n, r, aim):
             e.call(0x8af3e, eax=po, edx=blk)
         if op == 'curedo':
             e.call(0x8af3e, eax=po, edx=OTHER)
-    except (emu.Fault, emu.Hang):
-        print(head + (' | garbage' if held_garbage(aim) else ' | fault') + stale_field(aim))
+    except emu.Hang:
+        # ran out the budget anywhere: the result only
+        print(head + (' | garbage' if held_garbage(aim) else ' | hang') + stale_field(aim))
+        e, d = FRESH[0]()
+        return
+    except emu.Fault:
+        if held_garbage(aim):
+            print(head + ' | garbage' + stale_field(aim))
+        else:
+            # the calls and state at the faulting instruction (no tree
+            # shape and no 8DA91 after it: the original stopped here)
+            block = fnv(e.read(blk, 0x300) + e.read(0x1aa460, 0xd8) + b''.join(e.read(o, 0xb2) for o in worn))
+            top = d.arena
+            print(head + ' | fault | %s | %08x %08x %08x %08x %x %x %08x %x %x' % (
+                ' ; '.join(calls) or '-', block, fnv(e.read(CLS, 0x60)), fnv(e.read(*MC)),
+                fnv(e.read(0x1000000, top - 0x1000000)), top, e.u8(0x1940d8), fnv(e.read(OTHER, 0x60)),
+                e.u8(0x196294), e.u32(emu.RAND_SEED)) + ' | ' + timestubs.time_digest(tlog) + stale_field(aim))
         e, d = FRESH[0]()
         return
     except emu.GameExit:

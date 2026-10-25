@@ -35,18 +35,32 @@ pub fn strcat(m: &mut Machine, dst: u32, src: u32) -> u32 {
     dst
 }
 
-/// AD326 memcpy: whole dwords forward, then the odd bytes (overlapping
-/// copies follow that order).
+/// AD326 memcpy: whole dwords forward (rep movsd), then the odd bytes
+/// (overlapping copies follow that order). Past the address space (in a
+/// guard) it stops at the first access there, the dwords before it
+/// copied, as the original's rep movsd faults.
 pub fn memcpy(m: &mut Machine, dst: u32, src: u32, n: u32) -> u32 {
     let mut i = 0u32;
-    while i + 4 <= n {
+    while n - i >= 4 {
         let v = m.r32(src.wrapping_add(i));
+        if m.faulted() {
+            return dst;
+        }
         m.w32(dst.wrapping_add(i), v);
+        if m.faulted() {
+            return dst;
+        }
         i += 4;
     }
     while i < n {
         let b = m.r8(src.wrapping_add(i));
+        if m.faulted() {
+            return dst;
+        }
         m.w8(dst.wrapping_add(i), b);
+        if m.faulted() {
+            return dst;
+        }
         i += 1;
     }
     dst
@@ -62,10 +76,124 @@ pub fn memmove(m: &mut Machine, dst: u32, src: u32, n: u32) -> u32 {
 
 /// AB6C0 memset (the byte of `c`).
 pub fn memset(m: &mut Machine, dst: u32, c: u32, n: u32) -> u32 {
+    if dst as u64 + n as u64 > crate::machine::MEM_TOP as u64 {
+        memset_past(m, dst, c as u8, n);
+        return dst;
+    }
     let d = dst as usize;
     m.note_write(dst, n as usize);
     m.mem[d..d + n as usize].fill(c as u8);
     dst
+}
+
+/// AB6C0's fill (B71D0, B7207) where it runs past the address space: its
+/// reads and writes in order until the first access past MEM_TOP, where
+/// the original faults (latched: the memory left is the original's). It
+/// probes [dst] first, writes bytes to a dword boundary and dwords to a
+/// 20h one, then 10h-byte halves of 20h-byte blocks with a read of the
+/// next block's first byte between them - so it faults on that read with
+/// the block below MEM_TOP-10h written.
+fn memset_past(m: &mut Machine, dst: u32, c: u8, n: u32) {
+    let top = crate::machine::MEM_TOP as u64;
+    // an access of `k` bytes at `a` past the address space faults (and
+    // writes nothing); true when it did
+    let past = |m: &mut Machine, a: u32, k: u64| {
+        if a as u64 + k > top {
+            m.r8(crate::machine::MEM_TOP);
+            true
+        } else {
+            false
+        }
+    };
+    let fill = |m: &mut Machine, a: u32, k: u32| {
+        for i in 0..k {
+            m.w8(a + i, c);
+        }
+    };
+    if n == 0 {
+        return;
+    }
+    let (mut a, mut n) = (dst, n);
+    if past(m, a, 1) {
+        return;
+    }
+    while a & 3 != 0 {
+        if past(m, a, 1) {
+            return;
+        }
+        fill(m, a, 1);
+        a = a.wrapping_add(1);
+        n -= 1;
+        if n == 0 {
+            return;
+        }
+    }
+    let (mut dw, rem) = (n >> 2, n & 3);
+    if dw != 0 {
+        while a & 0x1F != 0 {
+            if past(m, a, 4) {
+                return;
+            }
+            fill(m, a, 4);
+            a = a.wrapping_add(4);
+            dw -= 1;
+            if dw == 0 {
+                break;
+            }
+        }
+        let mut blocks = dw >> 2;
+        let sixteen = |m: &mut Machine, a: u32| {
+            if past(m, a, 16) {
+                return false;
+            }
+            fill(m, a, 16);
+            true
+        };
+        if blocks != 0 {
+            blocks -= 1;
+            if blocks != 0 {
+                loop {
+                    if !sixteen(m, a) {
+                        return;
+                    }
+                    blocks -= 1;
+                    if blocks == 0 {
+                        a = a.wrapping_add(0x10);
+                        break;
+                    }
+                    // the look-ahead read of the next block
+                    if past(m, a.wrapping_add(0x20), 1) {
+                        return;
+                    }
+                    if !sixteen(m, a.wrapping_add(0x10)) {
+                        return;
+                    }
+                    blocks -= 1;
+                    a = a.wrapping_add(0x20);
+                    if blocks == 0 {
+                        break;
+                    }
+                }
+            }
+            if !sixteen(m, a) {
+                return;
+            }
+            a = a.wrapping_add(0x10);
+        }
+        for _ in 0..(dw & 3) {
+            if past(m, a, 4) {
+                return;
+            }
+            fill(m, a, 4);
+            a = a.wrapping_add(4);
+        }
+    }
+    for i in 0..rem {
+        if past(m, a.wrapping_add(i), 1) {
+            return;
+        }
+        fill(m, a.wrapping_add(i), 1);
+    }
 }
 
 fn lower(c: u8) -> u8 {

@@ -26,7 +26,7 @@ impl MissileHooks for Rec {
         for x in args {
             s += &format!(" {x:x}");
         }
-        self.calls.push(s);
+        common::log(m, &mut self.calls, s);
         0
     }
 }
@@ -36,6 +36,7 @@ fn matches_original() {
     let Some(mut pw) = PoolWorld::new() else { return };
     let low = pw.m.mem[..0x1_0000].to_vec();
     let mut cases = 0;
+    let mut faults = 0;
     let mut kinds = std::collections::HashMap::new();
     for line in common::vectors("missile.txt").lines() {
         let p: Vec<&str> = line.split(" | ").collect();
@@ -75,7 +76,8 @@ fn matches_original() {
             m.mem[a..a + s].copy_from_slice(&v.to_le_bytes()[..s]);
         }
         let mut h = Rec { ans: MissileAnswers::new(&ans, SCR), ..Default::default() };
-        let got: Option<u32> = match op {
+        // one guard around the call: a nested fault is the original's stop
+        let got: Option<u32> = common::run(m, |m| match op {
             "launch" => launch(m, &mut h, args[0], args[1], args[2]).map(|_| 0),
             "letgo" => let_go(m, &mut h, args[0]).map(|_| 0),
             "fly" => fly(m, &mut h, args[0]),
@@ -88,15 +90,23 @@ fn matches_original() {
             "drain" => cast_queued(m, &mut h).map(|_| 0),
             "flash" => flash(m, &mut h, args[0], args[1], args[2]).map(|_| 0),
             _ => panic!("{op}"),
-        };
+        });
         let o: Vec<&str> = p[3].splitn(2, ' ').collect();
         let res = o[0];
-        if res == "fault" || res == "hang" {
+        if res == "hang" || (res == "fault" && !pw.m.latched()) {
+            // a hang, or a modelled stop: the result only
             assert!(got.is_none(), "{line}");
             assert_eq!(pw.m.exit_code, None, "the port ended the game where the original faulted");
         } else {
-            assert!(got.is_some(), "{line}");
-            if op == "fly" {
+            if res == "fault" {
+                // the calls and state up to the fault
+                assert!(got.is_none(), "{line}");
+                assert_eq!(pw.m.exit_code, None, "the port ended the game where the original faulted");
+                faults += 1;
+            } else {
+                assert!(got.is_some(), "{line}");
+            }
+            if op == "fly" && res != "fault" {
                 assert_eq!(got, Some(hex(res)), "{line}");
             }
             let want = p[4].rsplitn(2, ' ').collect::<Vec<_>>();
@@ -110,4 +120,6 @@ fn matches_original() {
     }
     eprintln!("{kinds:?}");
     assert!(cases >= 1500, "{cases} {kinds:?}");
+    eprintln!("fault lines compared: {faults}");
+    assert!(faults > 0, "no fault line latched");
 }

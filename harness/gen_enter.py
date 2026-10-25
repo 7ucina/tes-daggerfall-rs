@@ -378,7 +378,9 @@ def case(k, r, quest=False):
         if op not in ('enter', 'pick'):
             res = '-'
     except emu.Fault as x:
-        res = 'fault'
+        # an invalid instruction: the original ran on through unrelated code
+        # (a smashed return) - 'garbage', compared on the result only
+        res = 'garbage' if 'Invalid instruction' in str(x) else 'fault'
         if os.environ.get('WHY'):
             sys.stderr.write('%s %s\n' % (op, x))
     except emu.GameExit:
@@ -386,7 +388,7 @@ def case(k, r, quest=False):
     except emu.Hang:
         res = 'hang'
     print('%s %s | %s | %s | %s' % (head, rets_s, ' ; '.join(calls) or '-', res,
-                                    digests() if res not in ('fault', 'hang') else '-'))
+                                    digests() if res not in ('hang', 'garbage') else '-'))
 
 
 
@@ -475,7 +477,9 @@ if PART == 'region':
                 e.call(fn, **regs)
                 res = '-'
             except emu.Fault as x:
-                res = 'fault'
+                # an invalid instruction: the original ran on through unrelated code
+                # (a smashed return) - 'garbage', compared on the result only
+                res = 'garbage' if 'Invalid instruction' in str(x) else 'fault'
                 if os.environ.get('WHY'):
                     sys.stderr.write('%s %s\n' % (op, x))
             except emu.GameExit:
@@ -483,7 +487,7 @@ if PART == 'region':
             except emu.Hang:
                 res = 'hang'
             print('%s %s | %s | %s | %s' % (head, rets_s, ' ; '.join(calls) or '-', res,
-                                            r_digests(pw) if res not in ('fault', 'hang') else '-'))
+                                            r_digests(pw) if res not in ('hang', 'garbage') else '-'))
             k += 1
 
 
@@ -545,7 +549,9 @@ if PART == 'region':
             try:
                 res = '%x' % e.call(0x7461d, eax=D_PICK)
             except emu.Fault as x:
-                res = 'fault'
+                # an invalid instruction: the original ran on through unrelated code
+                # (a smashed return) - 'garbage', compared on the result only
+                res = 'garbage' if 'Invalid instruction' in str(x) else 'fault'
                 if os.environ.get('WHY'):
                     sys.stderr.write('door %s\n' % x)
             except emu.GameExit:
@@ -553,7 +559,7 @@ if PART == 'region':
             except emu.Hang:
                 res = 'hang'
             print('%s %s | %s | %s | %s' % (head, rets_s, ' ; '.join(calls) or '-', res,
-                                            r_digests(pw) if res not in ('fault', 'hang') else '-'))
+                                            r_digests(pw) if res not in ('hang', 'garbage') else '-'))
             k += 1
 
 
@@ -685,7 +691,9 @@ if PART == 'region':
                 e.call(fn, **regs)
                 res = '-'
             except emu.Fault as x:
-                res = 'fault'
+                # an invalid instruction: the original ran on through unrelated code
+                # (a smashed return) - 'garbage', compared on the result only
+                res = 'garbage' if 'Invalid instruction' in str(x) else 'fault'
                 if os.environ.get('WHY'):
                     sys.stderr.write('%s %s\n' % (op, x))
             except emu.GameExit:
@@ -693,7 +701,7 @@ if PART == 'region':
             except emu.Hang:
                 res = 'hang'
             print('%s %s | %s | %s | %s' % (head, rets_s, ' ; '.join(calls) or '-', res,
-                                            r_digests(pw) if res not in ('fault', 'hang') else '-'))
+                                            r_digests(pw) if res not in ('hang', 'garbage') else '-'))
             k += 1
 
 
@@ -767,7 +775,9 @@ if PART == 'region':
             try:
                 res = '%x' % e.call(0x7461d, eax=D_PICK)
             except emu.Fault as x:
-                res = 'fault'
+                # an invalid instruction: the original ran on through unrelated code
+                # (a smashed return) - 'garbage', compared on the result only
+                res = 'garbage' if 'Invalid instruction' in str(x) else 'fault'
                 if os.environ.get('WHY'):
                     sys.stderr.write('door4 %s\n' % x)
             except emu.GameExit:
@@ -775,7 +785,7 @@ if PART == 'region':
             except emu.Hang:
                 res = 'hang'
             print('%s %s | %s | %s | %s' % (head, rets_s, ' ; '.join(calls) or '-', res,
-                                            r_digests(pw) if res not in ('fault', 'hang') else '-'))
+                                            r_digests(pw) if res not in ('hang', 'garbage') else '-'))
             k += 1
 
 

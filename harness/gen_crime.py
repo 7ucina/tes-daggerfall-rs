@@ -423,8 +423,11 @@ def case(n, r, aim=None):
         if kind != 'open' and kind not in AIM_CALLS:
             res = 0
         result = '%x %s %s' % (res, ' ; '.join(calls) or '-', timestubs.time_digest(tlog))
-    except (emu.Fault, emu.Hang):
-        result = 'fault'
+    except emu.Hang:
+        result = 'hang'  # the budget ran out anywhere: the result only
+    except emu.Fault:
+        # the calls and time passing up to the faulting instruction
+        result = 'fault %s %s' % (' ; '.join(calls) or '-', timestubs.time_digest(tlog))
     ds = ' '.join('%08x' % fnv(e.read(a, k)) for a, k in [(P, PSIZE), (rec_at, 0x50), (SCR, 64000)] + GLOBALS
                   + MORE + [(PRIS, PRIS_SIZE)])
     print('%s %d %x %x | %s | %s | %s | %s %x | %s' % (kind, n, seed, arg, ' '.join(sets), anstxt, result,
