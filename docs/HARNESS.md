@@ -194,6 +194,9 @@ How a routine gets ported and checked. Read this before starting a round.
   when no case depends on an earlier one. `LEAKCHECK_LOG=file` (tests)
   appends, per case, the pages outside the restored ranges it changed.
   Both checks pass at the time of writing.
+  The frame pairs (frame, frame2, mainloop - all gen_frame.py - and
+  sweep) restore through PoolWorld on both sides and pass both checks
+  (vectors byte-identical, tests pass).
 - Division by zero never faults: the game installs a divide-error handler
   (XnGine 149FC8) that skips the div/idiv and leaves EAX = EDX = 0.
   harness/emu.py applies it to every div/idiv before it executes (native

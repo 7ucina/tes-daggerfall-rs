@@ -2805,3 +2805,62 @@ is found (+1, +7.. of low memory).
 Left: CustomHooks::frame (custom.rs) still hooks 425F2 - running it real
 there needs BookHooks and the screens' stubs in gen_custom; main's loop
 10010 is unported.
+
+## 14. Main's loop 10010 and the frame tests' leak check
+
+Ported (src/mainloop.rs): 10010's loop from the restart (10178) on.
+Each turn (101BE back to 101BE): [18DBFC] 0, the frame 1025B, [18DBFC]
+1; with [195D7C] negative 50E3F, [195D7C] = 0 and the restart (3A3CE
+with 50E3F's EAX, [18DC0C] = ticks + 12h, 4AB2F(1), [12AA04] = 17h,
+12A254(8), CE8C4, [18DC24] = 1); otherwise 5DB95(0), XnGine's frame
+counter CE7BB (ported: the count, the roll-over after 12h ticks into
+[12AA04], the running average [CDE0E]), [18DBFC] 2, 12B47E(195F64h,
+195F66h), 81425, the input 425F2, 2B5EF, [18DBFC] 3, [12B504] =
+[196283], CDD81(1), 13A52, [1959AC] + 1, C7F00. The frame and the input
+now run in their real order from their real caller; the input's hook
+sets (InputHooks, BookHooks, ScheduleHooks) are answered by address on
+the frame's FrameHooks (mainloop::Via). Boot (10010..1012E) and the
+twelve world updates before the loop are not ported (the boot is all
+hooks; the updates run 19676, ported, on a world the frame worlds don't
+hold).
+
+Cases: harness/gen_mainloop.py runs gen_frame.py with PART 'main' (its
+own stream, seed * 1000 + 9; tests/frame.rs's main_loop): each frame of
+a case is one turn of the original's loop in 10010's own frame, with
+the input's state (bindings, key states and latches, buttons, mouse
+bits and motion, the interaction mode) planted per frame. Main's own
+callees are stubbed only where 10010 calls them (return address in
+10010..1025B), the input's hooks only inside 425F2 (a flag set at the
+call 1021E, cleared at 10223), and 42F0F, 135E90 and 9A915 the other
+way round - real inside the input, as src/input.rs runs them, stubbed
+in the frame as gen_frame does. Every case also makes a spellbook and
+its spell under the player. 300 random cases, then an aim block (100,
+seed * 1000 + 10): the recast key on the first frame with the book
+holding the last spell (14 recasts reach Via's broadcast and cast),
+[195D7C] at 80000000h and its neighbours, [196283] apart from
+[196284], CE7BB's last tick 11h..13h before now, an average whose sum
+passes 2^31. 634 frames in the random part: 390 past the frame, 381
+through the input, 70 through the restart. 33 s. frame.txt and
+frame2.txt are byte-identical.
+
+Mutations (tools/mutate.py, src/mainloop.rs against the frame tests):
+38, 33 caught. The five misses are unobservable: [18DBFC] = 0 before
+the frame (1025B stores 63h before anything reads it - its first
+callees are hooks); [18DBFC] = 2 (nothing in the input reads it, and 3
+is stored after; only fault lines, compared on the result, keep it);
+the frame number bumped after C7F00 (the time slice reads nothing);
+Via's open and sound (BookHooks::open/sound are called only by
+spellbook::frame and spellbook::open, which need ShelfHooks - Via is
+only BookHooks, so no input path reaches them).
+
+Not wired: custom.rs's hook of 425F2 - gen_custom runs on a bare booted
+session (no pool world: the player, camera and world are 0), and 425F2
+reads the player block, the camera and the world's markers; it would
+need a pool session plus every input stub there.
+
+Leak check (the restore contract): gen_frame/gen_frame2/gen_sweep and
+gen_mainloop restore through PoolWorld (dos.Snapshot) and their tests
+through common::PoolWorld, so LEAKCHECK covers them as it stands:
+`LEAKCHECK=1` regenerates all four vector files byte-identical, and
+`LEAKCHECK=1` tests/frame.rs (frame, frame2, main_loop) and
+tests/sweep.rs pass - no case depends on an earlier one; nothing to fix.
