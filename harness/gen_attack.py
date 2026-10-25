@@ -18,7 +18,7 @@ gen_blow.py's (harness/dmgstubs.py, 2F72F, 601ED, 65937, 5B772,
 for real. Low memory is put back as booted every case.
 
 Stubbed and recorded (tag = the address): 7CB4F, 3EC2A, 64589, 40C87,
-41347 (answers), 401F1, 23C72 (answers), 6328F (answers), 287BD, 87281,
+41347 (answers), 401F1, 23C72 (answers), 6328F (answers), 287BD,
 C2043; and C808D "H" (answers the heading (a^b^c^d) & 7FFh), 13F4B
 "pick" (writes the case's flags and object), CE70D "A" (writes h1*7 +
 len, h3 - len, h1 ^ h3), C2000 "aim" (logs the point it is given, then
@@ -65,8 +65,23 @@ e.record(0x601ed, 'W', calls, regs=('eax', 'edx'))
 e.record(0x65937, 'Z', calls, regs=('eax', 'edx'))
 e.record(0x5b772, 'H', calls, regs=('eax', 'edx'), ret=popper('has'))
 e.record(0x2f369, 'B', calls, regs=('eax',))
-for a, t in ((0x60430, 'M'), (0x6077f, 'R'), (0x5f75b, 'Bk')):
-    e.record(a, t, calls, regs=('eax', 'edx'))
+# the house's front door 87281 runs for real after a break-in (keep.rs):
+# its unported callees (70370 and 138E4 run ported; 7CBA1, 3F09F and 69938 are dmgstubs' 'msg',
+# 'msgid' and 'sound'); 9A6D0 (world flag) answers bit 3 of its first
+# argument, as the test does
+for a, regs in ((0x60430, ('eax', 'edx')), (0x6077f, ('eax', 'edx')), (0x5f75b, ('eax', 'edx')),
+                (0x69d36, ()), (0x76cf7, ())):
+    e.record(a, '%x' % a, calls, regs=regs)
+
+
+def _flag(m):
+    a, b = m.reg('eax'), m.reg('edx')
+    v = (a >> 3) & 1
+    calls.append('9a6d0 %x %x %x' % (a, b, v))
+    m.set_reg('eax', v)
+
+
+e.stub(0x9a6d0, _flag)
 
 
 def memchr(m):
@@ -77,7 +92,7 @@ def memchr(m):
 
 e.stub(0xa1079, memchr)
 for a, regs in ((0x7cb4f, ('eax',)), (0x3ec2a, ('eax', 'edx')), (0x64589, ('eax', 'edx')),
-                (0x40c87, ('eax',)), (0x401f1, ('eax',)), (0x87281, ('eax',)),
+                (0x40c87, ('eax',)), (0x401f1, ('eax',)),
                 (0xc2043, ('eax', 'edx', 'ebx')), (0xcb473, ('eax', 'edx')), (0xcb39a, ('eax', 'edx', 'ebx', 'ecx')),
                 (0x7242f, ('eax',))):
     e.record(a, '%x' % a, calls, regs=regs)
