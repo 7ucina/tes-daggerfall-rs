@@ -127,7 +127,7 @@ for n in range(int(sys.argv[4]) if len(sys.argv) > 4 else 300):
     saved = dict(d.files)
     calls.clear()
     if mode == 'fresh':
-        snap.restore()
+        snap.restore(case=False)
         d.files.update(saved)
         e.w32(0x195bdc, RECBUF)
         e.w32(0x195c44, COPYBUF)

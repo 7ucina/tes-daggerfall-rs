@@ -218,11 +218,16 @@ pub fn vectors(name: &str) -> &'static str {
 /// order (so the pool, and every object address, matches).
 pub struct PoolWorld {
     pub m: Machine,
+    low: Vec<u8>,
     image: Vec<u8>,
     stack: Vec<u8>,
     top: u32,
     arena: Vec<u8>,
     dos: daggerfall::dos::Dos,
+    /// LEAKCHECK=1 (a diagnostic, as harness dos.Snapshot): all of memory
+    /// at the snapshot, put back before every case
+    full: Option<Vec<u8>>,
+    leak: bool,
 }
 
 pub const WORLD: u32 = 0x19_5AC4;
@@ -244,25 +249,41 @@ impl PoolWorld {
     pub fn snapshot(m: Machine) -> PoolWorld {
         let top = m.dpmi_top;
         PoolWorld {
+            low: m.mem[..0x1_0000].to_vec(),
             image: m.mem[0x1_0000..0x1B_6000].to_vec(),
             stack: m.mem[0x3E_0000..0x40_0000].to_vec(),
             arena: m.mem[0x100_0000..top as usize].to_vec(),
             dos: m.dos.clone(),
+            full: None,
+            leak: std::env::var_os("LEAKCHECK").is_some(),
             top,
             m,
         }
     }
 
-    /// Back to the session as booted (the ranges dos.Snapshot keeps).
+    /// Back to the session as booted (the ranges dos.Snapshot keeps, low
+    /// memory included).
     pub fn restore(&mut self) {
         let m = &mut self.m;
         if m.dpmi_top > self.top {
             m.mem[self.top as usize..m.dpmi_top as usize].fill(0);
         }
         m.dpmi_top = self.top;
+        m.mem[..0x1_0000].copy_from_slice(&self.low);
         m.mem[0x1_0000..0x1B_6000].copy_from_slice(&self.image);
         m.mem[0x3E_0000..0x40_0000].copy_from_slice(&self.stack);
         m.mem[0x100_0000..self.top as usize].copy_from_slice(&self.arena);
+        if self.leak && self.full.is_none() {
+            // taken at the first restore: setup after the snapshot stays
+            self.full = Some(m.mem.clone());
+        } else if let Some(full) = &self.full {
+            // LEAKCHECK_LOG: note the pages a case changed outside the
+            // restored ranges - what an earlier case can leave behind
+            if let Some(log) = std::env::var_os("LEAKCHECK_LOG") {
+                leak_log(&log, &m.mem, full, self.top);
+            }
+            m.mem.copy_from_slice(full);
+        }
         m.dos = self.dos.clone();
         m.exit_code = None;
         m.unhooked_fatal = None;
@@ -582,4 +603,29 @@ pub fn build_steps(pw: &mut PoolWorld, steps: &str, objs: &mut Vec<u32>) {
             o => panic!("step {o}"),
         }
     }
+}
+
+/// LEAKCHECK_LOG's line for one case: the runs of 4 KB pages that differ
+/// from the snapshot outside the ranges a restore puts back.
+pub fn leak_log(log: &std::ffi::OsStr, mem: &[u8], full: &[u8], top: u32) {
+    use std::io::Write;
+    let mut runs: Vec<(usize, usize)> = Vec::new();
+    for p in (0..full.len()).step_by(0x1000) {
+        let kept = (0..0x1B_6000).contains(&p) || (0x3E_0000..0x40_0000).contains(&p)
+            || (0x100_0000..top as usize).contains(&p);
+        if !kept && mem[p..p + 0x1000] != full[p..p + 0x1000] {
+            match runs.last_mut() {
+                Some(r) if r.1 == p => r.1 = p + 0x1000,
+                _ => runs.push((p, p + 0x1000)),
+            }
+        }
+    }
+    if runs.is_empty() {
+        return;
+    }
+    let name = std::env::args().next().unwrap_or_default();
+    let name = name.rsplit('/').next().unwrap_or("").split('-').next().unwrap_or("").to_string();
+    let runs: Vec<String> = runs.iter().map(|(a, b)| format!("{a:x}-{b:x}")).collect();
+    let mut f = std::fs::OpenOptions::new().create(true).append(true).open(log).unwrap();
+    writeln!(f, "{name} {}", runs.join(" ")).unwrap();
 }
