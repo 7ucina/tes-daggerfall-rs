@@ -165,6 +165,9 @@ for n in range(count):
     e.write(0, bytes(0x10000))
     e.write(WORK, bytes(BUF))
     e.write(DIRBUF, bytes(BUF))
+    # past the buffer too: a runaway copy into it (a length near 2^32)
+    # reads on through here before its fault, and the boot leaves residue
+    e.write(DIRBUF + BUF, bytes(0x10000))
     calls.clear()
     hit[0] = 0
     font()

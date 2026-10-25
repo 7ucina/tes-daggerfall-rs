@@ -25,25 +25,25 @@ struct Rec {
 }
 
 impl TextHooks for Rec {
-    fn quest_symbol(&mut self, _: &mut Machine, name: u32, _: u32, _: u32) -> Option<u32> {
-        self.log.push(format!("S:{name:x}"));
+    fn quest_symbol(&mut self, m: &mut Machine, name: u32, _: u32, _: u32) -> Option<u32> {
+        common::log(m, &mut self.log, format!("S:{name:x}"));
         Some(QSTR)
     }
     fn building_npc(&mut self, _: &mut Machine, _: u32) -> u32 {
         unreachable!()
     }
-    fn error(&mut self, _: &mut Machine, msg: u32) {
-        self.log.push(format!("E:{msg:x}"));
+    fn error(&mut self, m: &mut Machine, msg: u32) {
+        common::log(m, &mut self.log, format!("E:{msg:x}"));
     }
 }
 
 impl RumourHooks for Rec {
     fn quest_message(&mut self, m: &mut Machine, quest: u32, msg: u32) {
-        self.log.push(format!("M:{quest:x}:{:x}", msg & 0xFFFF));
+        common::log(m, &mut self.log, format!("M:{quest:x}:{:x}", msg & 0xFFFF));
         put(m, 0x19_0FE4, &[self.msg.clone(), vec![0]].concat());
     }
-    fn notice(&mut self, _: &mut Machine, text: u32, flag: u32) {
-        self.log.push(format!("N:{text:x}:{flag:x}"));
+    fn notice(&mut self, m: &mut Machine, text: u32, flag: u32) {
+        common::log(m, &mut self.log, format!("N:{text:x}:{flag:x}"));
     }
 }
 
@@ -84,6 +84,7 @@ fn matches_original() {
     let arena = m.mem[0x100_0000..top as usize].to_vec();
     let root = img.path.as_deref().and_then(root_for);
     let (mut cases, mut unported, mut kinds) = (0, 0, std::collections::BTreeMap::new());
+    let mut faults = 0;
     for line in common::vectors("rumour.txt").lines() {
         common::leak_case(&mut m);
         let p: Vec<&str> = line.split(" | ").collect();
@@ -100,6 +101,8 @@ fn matches_original() {
         zero(&mut m, 0, 0x1_0000);
         zero(&mut m, WORK, BUF);
         zero(&mut m, DIRBUF, BUF);
+        // past the buffer too, as gen_rumour (a runaway copy reads it)
+        zero(&mut m, DIRBUF + BUF as u32, 0x1_0000);
         m.w32(0x12_DA74, FONT + 0x100);
         for i in -0x21i32..0xDF {
             m.w16((FONT + 0x100 + 6) as i32 as u32 + (4 * i) as u32, ((i * 7).rem_euclid(11) + 1) as u16);
@@ -224,8 +227,13 @@ fn matches_original() {
             continue;
         }
         assert_eq!(got.join(";"), p[7], "{ctx}");
-        if last == "fault" {
+        if last == "fault" && !m.latched() {
+            // a modelled stop: the result only
             continue;
+        }
+        if last == "fault" {
+            // the calls and state up to the fault are compared below
+            faults += 1;
         }
         let calls = if h.log.is_empty() { "-".to_string() } else { h.log.join(";") };
         assert_eq!(calls, p[8], "{ctx}");
@@ -245,4 +253,5 @@ fn matches_original() {
     eprintln!("{kinds:?}, {unported} unported");
     assert!(unported * 20 < cases, "{unported} of {cases} unported");
     assert_eq!(cases, 2000);
+    eprintln!("fault lines compared: {faults}");
 }

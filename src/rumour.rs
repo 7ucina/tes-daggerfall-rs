@@ -120,14 +120,20 @@ fn load(m: &mut Machine, h: &mut impl TextHooks, dest: u32) -> Option<u32> {
 /// the walks run under a guard, and a rumour's length can run them (or a
 /// copy) off the address space, where the original faults.
 fn fits(m: &Machine, a: u32, n: u32) -> Option<()> {
-    (!m.faulted() && a as u64 + n as u64 <= MEM_TOP as u64).then_some(())
+    if !m.faulted() && a as u64 + n as u64 > MEM_TOP as u64 {
+        // the original's access there faults: latched (the memory left is
+        // the original's at its fault)
+        m.r8(MEM_TOP);
+    }
+    (!m.faulted()).then_some(())
 }
 
-/// A copy of rumour text, both ends checked.
+/// A copy of rumour text: past the address space it copies up to its
+/// fault there, as the original's rep movsd (cstring::memcpy).
 fn copy(m: &mut Machine, to: u32, from: u32, n: u32, line: u32) -> Option<()> {
-    fits(m, from, n)?;
-    fits(m, to, n)?;
+    fits(m, 0, 0)?;
     memcpy_at(m, to, from, n, FACTION_C, line, 4);
+    fits(m, 0, 0)?;
     Some(())
 }
 
@@ -285,7 +291,7 @@ fn region_news_in(m: &mut Machine, h: &mut impl TextHooks) -> Option<u32> {
     }
     let mut r = base;
     while r < end {
-        fits(m, r, HEAD)?;
+        fits(m, 0, 0)?; // (its header reads latch where the original's fault)
         if tellable(m, r, true, 0) {
             let n = m.r32(r + LEN);
             copy(m, p, r + HEAD, n, 0x67A)?;
@@ -327,7 +333,7 @@ fn random_rumour_in(m: &mut Machine, h: &mut impl TextHooks) -> Option<u32> {
     let mut k = 0u32;
     let mut r = base;
     while r < end {
-        fits(m, r, HEAD)?;
+        fits(m, 0, 0)?; // (its header reads latch where the original's fault)
         if tellable(m, r, false, rolls[(k & 3) as usize]) {
             m.w32(list.wrapping_add(found.wrapping_mul(4)), r);
             found = found.wrapping_add(1);
@@ -356,7 +362,7 @@ fn about_person_in(m: &mut Machine, h: &mut impl TextHooks, id: u32) -> Option<u
     }
     let mut r = base;
     while r < end {
-        fits(m, r, HEAD)?;
+        fits(m, 0, 0)?; // (its header reads latch where the original's fault)
         if m.r8(r + FLAGS) & 2 != 0 && m.r32(r + 0x16) == id {
             let dest = m.r32(DIRBUF);
             let n = m.r32(r + LEN);
@@ -435,7 +441,7 @@ fn keep(m: &mut Machine, to: u32, r: u32) -> Option<u32> {
 fn mark_oldest(m: &mut Machine, from: u32, to: u32) -> Option<()> {
     let mut r = from;
     while r < to {
-        fits(m, r, HEAD)?;
+        fits(m, 0, 0)?; // (its header reads latch where the original's fault)
         if m.r8(r + FLAGS) & 2 != 0 {
             m.w8(r + FLAGS, m.r8(r + FLAGS) | 0x20);
             return Some(());
@@ -460,7 +466,7 @@ fn compact_in(m: &mut Machine, h: &mut impl TextHooks) -> Option<()> {
     let mut to = m.r32(DIRBUF);
     let mut r = base;
     while r < end {
-        fits(m, r, HEAD)?;
+        fits(m, 0, 0)?; // (its header reads latch where the original's fault)
         let f = m.r8(r + FLAGS);
         if f & 4 != 0 {
             let q = quests::find(m, m.r8(r + 0xA) as u32);

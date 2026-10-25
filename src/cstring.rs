@@ -35,18 +35,32 @@ pub fn strcat(m: &mut Machine, dst: u32, src: u32) -> u32 {
     dst
 }
 
-/// AD326 memcpy: whole dwords forward, then the odd bytes (overlapping
-/// copies follow that order).
+/// AD326 memcpy: whole dwords forward (rep movsd), then the odd bytes
+/// (overlapping copies follow that order). Past the address space (in a
+/// guard) it stops at the first access there, the dwords before it
+/// copied, as the original's rep movsd faults.
 pub fn memcpy(m: &mut Machine, dst: u32, src: u32, n: u32) -> u32 {
     let mut i = 0u32;
-    while i + 4 <= n {
+    while n - i >= 4 {
         let v = m.r32(src.wrapping_add(i));
+        if m.faulted() {
+            return dst;
+        }
         m.w32(dst.wrapping_add(i), v);
+        if m.faulted() {
+            return dst;
+        }
         i += 4;
     }
     while i < n {
         let b = m.r8(src.wrapping_add(i));
+        if m.faulted() {
+            return dst;
+        }
         m.w8(dst.wrapping_add(i), b);
+        if m.faulted() {
+            return dst;
+        }
         i += 1;
     }
     dst
