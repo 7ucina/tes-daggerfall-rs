@@ -74,7 +74,7 @@ def light_level():
     return v
 
 
-def stubs(e):
+def stubs(e, skip=()):
     for a, tag, regs in ((0xc2ff5, 'CAM', ()), (0x69d36, 'SND', ()), (0x76cf7, 'CF7', ()),
                          (0x4a6b5, 'TXT', ('eax', 'edx', 'ebx')), (0xc3fcb, 'C3F', ()), (0xc3a60, 'C3A', ('eax',)),
                          (0x60430, 'MAG', ('eax', 'edx')), (0x6077f, 'ART', ('eax', 'edx')),
@@ -87,7 +87,8 @@ def stubs(e):
                          (0x1ec32, 'BLK', ()), (0x35d6d, 'DB', ('eax',)), (0x287bd, 'MAP', ('eax', 'edx')),
                          (0x410d7, 'DR', ('eax',)), (0xce6e2, 'PO', ('eax', 'edx', 'ebx', 'ecx')),
                          (0xcd33a, 'PAL', ('eax', 'edx', 'ebx')), (0x135e39, 'TW', ())):
-        e.record(a, tag, calls, regs=regs)
+        if a not in skip:
+            e.record(a, tag, calls, regs=regs)
     for a, tag, regs in ((0xc2d81, 'ID', ('eax', 'edx')), (0x41347, 'SEEN', ()), (0x342e3, 'Q', ('eax',)),
                          (0x14b45b, 'Y', ('eax', 'edx')), (0x9a663, 'FT', ('eax', 'edx')),
                          (0x9a6d0, 'FL', ('eax', 'edx')), (0x4083a, 'FS', ('eax', 'edx', 'ebx')),
@@ -336,3 +337,72 @@ for k in range(count):
         continue
     print(head, '|', ' ; '.join(calls) or '-', '|', res, '|', digests())
 
+
+
+# ---------------------------------------------------------------------
+# Aim 1 (its own stream): the dungeon start on a real region
+# (regionworld.py, MAPS.BSA open, the region's tables read by 1DD39),
+# so 86794(-1)'s by-id lookup finds the world's location in MAPDITEM
+# rather than ending in the error box. 4F4B7 makes the region current
+# (1FF3F): 86314 runs for real and releases the location table, and
+# 1DF7F - stubbed, logged 'R region' - then re-reads the region's tables
+# by jumping to 1DD39 (the port's side: map::load_region), so 876AD and
+# 86794 see the real map. A 'region R' line starts each session.
+from regionworld import RegionWorld  # noqa: E402
+from unicorn import UC_HOOK_CODE  # noqa: E402
+from unicorn.x86_const import UC_X86_REG_EAX, UC_X86_REG_EIP  # noqa: E402
+
+
+def reload_region(uc, addr, size, ud):
+    calls.append('R %x' % uc.reg_read(UC_X86_REG_EAX))
+    uc.reg_write(UC_X86_REG_EIP, 0x1dd39)
+
+
+k = count
+r1 = random.Random((int(sys.argv[3]) if len(sys.argv) > 3 else 1) * 1000 + 1)
+rcount = int(sys.argv[5]) if len(sys.argv) > 5 else 60
+for region in (17, 23, 5):
+    pw.e.close()
+    pw = RegionWorld(sys.argv[1], sys.argv[2], region, tables=True)
+    e = pw.e
+    stubs(e, skip=(0x1df7f,))
+    e.uc.hook_add(UC_HOOK_CODE, reload_region, begin=0x1df7f, end=0x1df7f)
+    print('region %x | -' % region)
+    for _ in range(rcount // 3):
+        pw.restore()
+        e.write(0, bytes(0x100))
+        e.write(SCRATCH, bytes(0x18000))
+        calls.clear()
+        rets.clear()
+        rets.update(FIXED)
+        lt_calls[0] = 0
+        steps = Steps()
+        objs = [pw.world()]
+        steps.st('N')
+        build(steps, objs)
+        done = len(steps)
+        pe = e.u32(0x195aa4)
+        steps.st('w', pe + 7, r1.getrandbits(25))
+        steps.st('w', pe + 0xf, r1.getrandbits(24))
+        steps.st('b', 0x1a5c2b, region)
+        steps.st('w', 0x1a5bdc, r1.randrange(pw.locations) if pw.locations else 0)
+        steps.st('b', 0x195c50, ord('d'))
+        build(steps[done:], objs)
+        rets[0xc2d81] = r1.choice([0x12345, 0xFFFFFFFF, 0])
+        rets[0x41347] = r1.choice([0, 1])
+        rets[0x342e3] = r1.choice([0, 1])
+        rets[0x14b45b] = r1.getrandbits(16)
+        rets[0x9a663] = r1.choice([0, 1])
+        head = 'case %x | %s | start %s' % (k, ' '.join(':'.join(s) for s in steps),
+                                           ' '.join('%x' % (rets.get(a, 0) & 0xFFFFFFFF) for a in HOOKED))
+        try:
+            e.call(FN['start'])
+            res = '-'
+        except emu.GameExit:
+            res = 'exit'
+        except emu.Fault:
+            print(head, '| - | fault | -')
+            k += 1
+            continue
+        print(head, '|', ' ; '.join(calls) or '-', '|', res, '|', digests())
+        k += 1

@@ -187,6 +187,8 @@ fn matches_original() {
         let p: Vec<&str> = line.split(" | ").collect();
         if let Some(r) = p[0].strip_prefix("region ") {
             region = common::RegionWorld::with_tables(hex(r));
+            // aim 4 comes after aim 3: its blocks are stubbed again
+            real_blocks = false;
             continue;
         }
         if p[0] == "synthetic" {
@@ -242,6 +244,11 @@ fn matches_original() {
             .flatten();
         let exited = pw.m.exit_code == Some(10);
         *ops.entry(format!("{}{} {}", if real { "R " } else { "" }, w[0], p[4])).or_insert(0) += 1;
+        // a box raised where no hook reaches (the pool's, 8DB21) is the
+        // last call, logged as the block's stub logs it
+        if let Some(msg) = pw.m.unhooked_fatal.take() {
+            h.calls.push(if real_blocks { format!("X {msg:x}") } else { "X".to_string() });
+        }
         let calls = if h.calls.is_empty() { "-".to_string() } else { h.calls.join(" ; ") };
         if p[4] == "fault" {
             assert_eq!((got, exited), (None, false), "{line:.300}");

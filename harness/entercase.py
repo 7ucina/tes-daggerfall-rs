@@ -24,6 +24,7 @@ R_TERRAIN = (0x680000, 0x6a0000)
 R_HAZE = 0x620000            # [195CF4] (HAZE.000)
 R_BLOCK = 0x630000           # [195BDC]
 R_WORK = 0x600000            # the session's [195C44]
+FILEBUF = 0x6D0000          # what an F step writes
 R_ANSWERED = (0xc2d81, 0x41347, 0x342e3, 0x14b45b, 0x9a6d0, 0x4083a, 0xc7fd9, 0x25bdd)
 
 STUBS = ((0xc2ff5, 'CAM', ()), (0x69d36, 'SND', ()), (0x76cf7, 'CF7', ()),
@@ -48,6 +49,10 @@ def build(pw, steps, tables=None):
     objs = [pw.world()]
     for s in steps:
         k = s[0]
+        if k == 'S':
+            # raw bytes (a file name): S:at:hex
+            e.write(int(s[1], 16), bytes.fromhex(s[2]))
+            continue
         a = [int(x, 16) for x in s[1:]]
         if k == 'p':
             objs.append(pw.player(a[0]))
@@ -82,6 +87,10 @@ def build(pw, steps, tables=None):
             tables(a[0], a[1])
         elif k == 'a':
             e.w32(a[0], e.call(0xa00af, eax=a[1], edx=MAPLOGIC_C, ebx=1))
+        elif k == 'F':
+            # a file named by the string at a[0], a[2] filled bytes (6CC89)
+            e.write(FILEBUF, bytes(fill(a[1], a[2])))
+            e.call(0x6cc89, eax=a[0], edx=FILEBUF, ebx=a[2])
     return objs
 
 

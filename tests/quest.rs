@@ -95,7 +95,7 @@ fn matches_original() {
         let got = symbol(&mut m, &mut h, a[0], a[1], a[2]);
         let r: Vec<&str> = p[4].split(' ').collect();
         if r[0] == "fault" {
-            assert_eq!(got, None, "{line:.120}");
+            assert_eq!((got, m.exit_code), (None, None), "{line:.120}");
             let s = session(&img);
             let _ = &s;
             m = s.0;

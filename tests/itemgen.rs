@@ -67,15 +67,14 @@ fn matches_original() {
         // a walk that never ends in the original (result only; the
         // line shares its case number with the next case)
         if p[2] == "hang" {
-            assert_eq!(got, None, "{line}");
+            assert_eq!((got, m.exit_code), (None, None), "{line}");
             hangs += 1;
             continue;
         }
         if p[2] == "fault" || p[2] == "exit" {
             assert_eq!(got, None, "{line}");
-            if p[2] == "exit" {
-                assert_eq!(m.exit_code.take(), Some(10), "{line}");
-            }
+            let want = if p[2] == "exit" { Some(10) } else { None };
+            assert_eq!(m.exit_code.take(), want, "{line}");
             nones += 1;
             cases += 1;
             continue;

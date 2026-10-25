@@ -239,7 +239,7 @@ fn matches_original() {
         // garbage: the original prices a type outside the cost formulas and
         // runs unrelated code past XnGine's dispatch table; the port gives None
         if r[0] == "fault" || r[0] == "garbage" {
-            assert_eq!(got, None, "case {}: {}", p[0], p[2]);
+            assert_eq!((got, m.exit_code), (None, None), "case {}: {}", p[0], p[2]);
         } else {
             assert_eq!(got, Some(hex(r[1])), "case {}: {}", p[0], p[2]);
             let calls = if h.calls.is_empty() { "-".to_string() } else { h.calls.join(" ; ") };

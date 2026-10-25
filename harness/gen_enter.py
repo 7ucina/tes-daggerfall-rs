@@ -690,7 +690,89 @@ for region in R_REGIONS:
 
 
 # ---------------------------------------------------------------------
-# Aim block 4 (own stream, after everything else; a 'synthetic' line
+# Aim 4 (its own stream): aim 2's dungeon door on foot, with the
+# dungeon's automap file present (at%05d.amf of the world id's class,
+# planted by an F step) so 28C72 reads it and marks (28F56), and the
+# object pool filled by a last child of the world sized to leave `gap`
+# bytes of POOL_LEFT: spread so that in some cases the dungeon's load
+# still fits but the automap object (27515, 2800h bytes) doesn't, and
+# the exhausted pool's box (8DB21) ends the game inside load_automap.
+POOL_LEFT = 0x1a9b38
+AMF_NAME = 0x6cf000
+r4 = random.Random((int(sys.argv[3]) if len(sys.argv) > 3 else 1) * 1000 + 4)
+acount = int(sys.argv[8]) if len(sys.argv) > 8 else 45
+for region in R_REGIONS:
+    pw.e.close()
+    pw = RegionWorld(sys.argv[1], sys.argv[2], region, tables=True)
+    e = pw.e
+    stubs(e)
+    print('region %x | -' % region)
+    locs = e.u32(0x196a9c)
+    for _ in range(acount // len(R_REGIONS)):
+        if not pw.dungeons:
+            break
+        pw.restore()
+        e.write(0, bytes(0x100))
+        e.write(R_WORK, bytes(0x40000))
+        e.write(R_TERRAIN[0], bytes(0x40000))
+        e.write(D_PICK, bytes(0x10))
+        calls.clear()
+        rets.clear()
+        lt_calls[0] = 0
+        li = r4.randrange(pw.locations) if pw.locations else 0
+        loc_rec = locs + 0x11 * li if pw.locations else 0
+        steps = r_setup(r4, pw, 'relocate', loc_rec)
+        door = 1 + sum(1 for x in steps if x[0] in ('p', 'c'))
+        did = r4.choice(pw.dungeon_ids[:pw.dungeons])
+        extra = []
+
+        def dst(*xs):
+            extra.append([xs[0]] + ['%x' % (x & 0xFFFFFFFF) for x in xs[1:]])
+        dst('c', 0, 0x60, 0x38, r4.getrandbits(32))
+        dst('y', door, 2, 0x38 << 7 | r4.randrange(4))
+        dst('o', D_PICK + 4, door, 0)
+        dst('o', 0x195dc0, door, 0)
+        dst('y', 1, 0x47 + 0x40, 0)
+        dst('w', e.u32(0x195ac4) + 0x1f, did)
+        extra.append(['S', '%x' % AMF_NAME, ('at%05d.amf' % (did >> 16)).encode().hex() + '00'])
+        dst('F', AMF_NAME, r4.getrandbits(32), r4.choice([0x2804, 0x2804, 100]))
+        steps += extra
+        build(steps)
+        # the stubbed builders make the load itself cheap: the automap's
+        # 2847h-byte block is what has to fail
+        gap = r4.randrange(0x200, 0x3000)
+        left = e.u32(POOL_LEFT)
+        if left > gap + 0x100:
+            fill_step = [['c', '0', '%x' % (left - gap - 0x59), '1', '%x' % r4.getrandbits(32)]]
+            build(fill_step)
+            steps += fill_step
+        rets[0xc2d81] = 0x12345
+        rets[0x41347] = r4.choice([0, 1])
+        rets[0x342e3] = r4.choice([0, 1])
+        rets[0x14b45b] = r4.getrandbits(16)
+        rets[0x9a6d0] = r4.choice([0] + [1] * 8)
+        rets[0x4083a] = r4.choice([0, 1, 1])
+        rets[0xc7fd9] = r4.randrange(60000)
+        rets[0x25bdd] = r4.randrange(256)
+        head = 'case %x | %s | door %x' % (k, ' '.join(':'.join(s) for s in steps), D_PICK)
+        rets_s = ' '.join('%x' % (rets[a] & 0xFFFFFFFF) for a in R_ANSWERED)
+        try:
+            res = '%x' % e.call(0x7461d, eax=D_PICK)
+        except emu.Fault as x:
+            res = 'fault'
+            if os.environ.get('WHY'):
+                sys.stderr.write('door4 %s\n' % x)
+        except emu.GameExit:
+            res = 'exit'
+        except emu.Hang:
+            res = 'hang'
+        print('%s %s | %s | %s | %s' % (head, rets_s, ' ; '.join(calls) or '-', res,
+                                        r_digests(pw) if res not in ('fault', 'hang') else '-'))
+        k += 1
+
+
+# ---------------------------------------------------------------------
+# Aim block 5 (own stream, after everything else; a 'synthetic' line
 # goes back to the synthetic world): doors broken into with a quest in
 # the world (the kind-0Eh objects under [195A00]) whose people or places
 # do or don't keep the building, so 86F50's 342E3 finds its keeper and
@@ -703,6 +785,6 @@ pw.e.close()
 pw = PoolWorld(sys.argv[1], sys.argv[2])
 e = pw.e
 stubs(e)
-rq = random.Random((int(sys.argv[3]) if len(sys.argv) > 3 else 1) * 1000 + 4)
-for k in range(200):
-    case(count + k, rq, quest=True)
+rq = random.Random((int(sys.argv[3]) if len(sys.argv) > 3 else 1) * 1000 + 5)
+for j in range(200):
+    case(count + 0x10000 + j, rq, quest=True)
