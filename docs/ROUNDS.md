@@ -3056,6 +3056,39 @@ input, invwin, dungeonblock, money, seen, textrsc, area, qmisc,
 spellmaker, quests, invuse (not reached for turns); progress (left to
 the budget round).
 
+Round 3 (audit 7 #1, continued): every test listed above is converted
+but progress. Lines changed: death 11 (5 relabelled hang, 6 faults with
+their calls), invuse 1, invwin 12, dungeonblock 12, area 3, spellmaker 1
+(its one 'fault' was a spent budget: hang); attack, seen, money, qmisc,
+quests, textrsc and input compare their fault lines with no vector
+change (the generators already kept calls and state, or had no fault).
+- death's case 1282 was not a port divergence: gen_death cleared the
+  call log on every fault, so the original's own 'msg ; wpics ;
+  refresh' before its fault looked like a port-only extra. Both sides
+  break the item, show it and fault at the same access.
+- Divergences fixed (both the same kind: a stop in the right place that
+  didn't latch): 96CCF's spellbook search (inventory::equip_effects)
+  checked the span against MEM_TOP and returned None where the original
+  faults at 96D85 reading the record's +49h - the read latches now
+  (invwin 2545); the expander's bound helper text::ok() returned None
+  without touching memory where the original's access faults (textrsc
+  879: strcpy at A8CFF reading its source past the address space) - it
+  now touches the first byte past the top, and the handler result's copy
+  goes straight through strcpy_at (A8CFD copies byte by byte, the bytes
+  before the fault written) instead of a pre-scan that stopped before
+  copying anything. tests/text now guards expand (common::run): its
+  unguarded call relied on ok() never touching memory.
+- Mutants: reverting the 96CCF latch is caught (invwin). Unobservable by
+  the fault model (everything past a latched stop is undone, dropped or
+  turned into None by common::run): seen's dropped fault check, the
+  expander's fault check after the copy, fatal_box's latch twin (return
+  false). Unreached: the arena-top restore (no fault line allocates
+  after its fault) and ok()'s latching touch (no line fails an ok() now
+  that the copy latches by itself; tests/text compares only latched
+  fault lines, since its FRAME overrun is a modelled stop).
+- Still result only on fault lines: progress (budget round), and the
+  hang/garbage/modelled-stop lines everywhere by design.
+
 # Coverage audit 7 (master cea6122)
 
 tools/coverage.py: **1480 of 3056 game functions, 362281 of 673012 bytes
