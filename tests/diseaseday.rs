@@ -1,10 +1,15 @@
 //! disease.c progression against the original (harness/gen_diseaseday.py).
+use daggerfall::damage::DamageHooks;
 use daggerfall::disease::*;
+use daggerfall::effect::{self, EffectHooks};
+use daggerfall::itemgen::ItemHooks;
 use daggerfall::machine::Machine;
+use daggerfall::missile::MissileHooks;
 use daggerfall::object;
 use daggerfall::random::SEED;
+use daggerfall::spell::SpellHooks;
 mod common;
-use common::{fill, fnv, hex};
+use common::{MissileAnswers, fill, fnv, hex};
 
 const REC: u32 = 0x30_0000;
 const PB: u32 = 0x30_1000;
@@ -15,11 +20,114 @@ const SPB: u32 = 0x33_0000;
 const MC: (usize, usize) = (0x18_8A40, 0x90);
 
 /// The calls made, and becoming a vampire's scripted answers: the
-/// location's word, the world flag.
+/// location's word, the world flag; time passing's log; the aimed cures'
+/// stale words; the held spells' state (diseasespell.txt).
 #[derive(Default)]
-struct Rec(Vec<String>, u32, u32, Vec<String>, Option<std::collections::VecDeque<[u32; 3]>>);
+struct Rec(Vec<String>, u32, u32, Vec<String>, Option<std::collections::VecDeque<[u32; 3]>>, Option<Held>);
+
+/// gen_diseaseday's block 3: the held spells start for real (5AFD5) on a
+/// session stubbed as gen_effect's, so the equipment's own messages and
+/// quest calls take dmgstubs' tags; 5B408's stale word.
+struct Held {
+    dmg: common::DmgAnswers,
+    ans: MissileAnswers,
+    stale: u32,
+}
+
+/// The effect runtime's hooks for a held spell's start: logging into the
+/// curse case's calls as gen_effect's stubs do.
+struct Fx<'a> {
+    calls: &'a mut Vec<String>,
+    dmg: common::DmgAnswers,
+    ans: &'a mut MissileAnswers,
+    stale: u32,
+}
+
+damage_hooks!(Fx<'_>);
+
+impl MissileHooks for Fx<'_> {
+    fn call(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32 {
+        if let Some(v) = self.ans.call(m, addr, args, self.calls) {
+            return v;
+        }
+        match addr {
+            0x6_9938 => DamageHooks::sound(self, m, args[0], args[1], args[2]),
+            0x5_ABE6 => {
+                let stale = self.stale;
+                if effect::cast(m, self, args[0], args[1], args[2], stale).is_none() {
+                    // the original faulted inside: so does the caller
+                    let _ = m.r8(daggerfall::machine::MEM_TOP);
+                }
+            }
+            _ => {
+                let args: Vec<String> = args.iter().map(|a| format!("{a:x}")).collect();
+                self.calls.push(format!("{addr:x} {}", args.join(" ")));
+            }
+        }
+        0
+    }
+}
+
+impl SpellHooks for Fx<'_> {
+    fn message(&mut self, _: &mut Machine, text: u32) {
+        self.calls.push(format!("msg {text:x}"));
+    }
+}
+
+impl ItemHooks for Fx<'_> {
+    fn magic_item(&mut self, _: &mut Machine, item: u32, arg: u32) {
+        self.calls.push(format!("mitem {item:x} {arg:x}"));
+    }
+    fn artifact(&mut self, _: &mut Machine, item: u32, arg: u32) {
+        self.calls.push(format!("art {item:x} {arg:x}"));
+    }
+    fn book(&mut self, _: &mut Machine, item: u32, kind: u32) {
+        self.calls.push(format!("book {item:x} {kind:x}"));
+    }
+}
+
+impl EffectHooks for Fx<'_> {
+    fn notice(&mut self, _: &mut Machine, text: u32, flag: u32) {
+        self.calls.push(format!("notice {text:x} {flag:x}"));
+    }
+    fn paper_doll(&mut self, _: &mut Machine) {
+        self.calls.push("doll".into());
+    }
+    fn hands(&mut self, _: &mut Machine) {
+        self.calls.push("hands".into());
+    }
+    fn pick_list(&mut self, _: &mut Machine, list: u32) {
+        self.calls.push(format!("pick {list:x}"));
+    }
+    fn release_channel(&mut self, _: &mut Machine) {
+        self.calls.push("chan".into());
+    }
+    fn ask(&mut self, _: &mut Machine, args: [u32; 7]) {
+        let args: Vec<String> = args.iter().map(|a| format!("{a:x}")).collect();
+        self.calls.push(format!("ask {}", args.join(" ")));
+    }
+    fn stray_text(&mut self, _: &mut Machine) {
+        self.calls.push("stray".into());
+    }
+    fn equip_call(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32 {
+        // the item window's drawing and input read (type 28h opens it)
+        match addr {
+            0x9_2349 => self.calls.push("win".into()),
+            0x12_B136 => {
+                self.calls.push("input".into());
+                m.w8(0x12_AC00, 0);
+            }
+            _ => unreachable!("equip_call {addr:x} {args:x?}"),
+        }
+        0
+    }
+}
 
 const LOC: u32 = 0x34_0000;
+/// gen_diseaseday's LISTEN and NAMES (the held spells' listener and dispel
+/// name buffer).
+const HELD_LISTEN: u32 = 0x39_0000;
+const HELD_NAMES: u32 = 0x3A_0000;
 const OTHER: u32 = 0x37_0000;
 const ITEMS: u32 = 0x35_0000;
 const CRE: u32 = 0x36_0000;
@@ -66,7 +174,8 @@ impl CurseHooks for Rec {
         self.0.push("R".into());
     }
     fn message(&mut self, _: &mut Machine, id: u32, flag: u32) {
-        self.0.push(format!("G {id:x} {flag:x}"));
+        let tag = if self.5.is_some() { "msgid" } else { "G" };
+        self.0.push(format!("{tag} {id:x} {flag:x}"));
     }
     fn load_location(&mut self, m: &mut Machine, index: u32) -> u32 {
         self.0.push(format!("L {index:x}"));
@@ -87,7 +196,13 @@ impl CurseHooks for Rec {
         self.0.push("X".into());
     }
     fn equip_call(&mut self, _: &mut Machine, addr: u32, args: &[u32]) -> u32 {
+        let held = self.5.is_some();
         let tag = match addr {
+            0x3_EDF4 if held => "qmsg",
+            0x7_DE23 if held => "qtext",
+            0x6_9938 if held => "sound",
+            0x9_6F95 if held => "break",
+            0x9_6F95 => "B",
             0x3_EDF4 => "qP",
             0x7_DE23 => "qT",
             0x5_AFD5 => "qS",
@@ -96,6 +211,15 @@ impl CurseHooks for Rec {
         let args: Vec<String> = args.iter().map(|a| format!("{a:x}")).collect();
         self.0.push(format!("{tag} {}", args.join(" ")));
         0
+    }
+    /// The held lines start the spell for real; the others record it.
+    fn start_spell(&mut self, m: &mut Machine, spell: u32) -> Option<()> {
+        let Some(h) = self.5.as_mut() else {
+            self.equip_call(m, 0x5_AFD5, &[spell]);
+            return Some(());
+        };
+        let mut fx = Fx { calls: &mut self.0, dmg: h.dmg, ans: &mut h.ans, stale: h.stale };
+        effect::start_held(m, &mut fx, spell, h.stale)
     }
     /// The aimed lines' stale words, one triple per cure call; the other
     /// lines (no field) keep the default, as they were made.
@@ -316,7 +440,7 @@ fn size(c: &str) -> u32 {
         "d" => 0x2F,
         "c" => 0x4A,
         "b" => 0x80,
-        "s" => 0x59,
+        "s" | "h" => 0x59,
         "e" => 0x6B,
         _ => 0x20,
     }
@@ -375,11 +499,13 @@ fn curse(m: &mut Machine, p: &[&str]) -> bool {
     m.mem[0x1A_A460..0x1A_A460 + 0xD8].fill(0);
     let mut book = 0;
     let mut worn = Vec::new();
+    let mut made = Vec::new();
     let kids: Vec<&str> = if p[3] == "-" { vec![] } else { p[3].split(' ').collect() };
     for (j, c) in kids.iter().enumerate() {
         let sz = size(c);
         let parent = if c.starts_with('s') && book != 0 { book } else { po };
         let ob = object::create_child(m, parent, 0, sz).unwrap();
+        made.push(ob);
         put(m, ob + 0x47, &fill(n * 8 + 3 + j as u64 * 100, sz as usize));
         match &c[..1] {
             "d" => {
@@ -412,6 +538,13 @@ fn curse(m: &mut Machine, p: &[&str]) -> bool {
                 m.w32(blk + 0x16F + 4 * f[0], ob);
                 worn.push(ob);
             }
+            "h" => {
+                // a held spell already on (kind 9, C8h + slot, its id)
+                let f: Vec<u32> = c[1..].split('.').map(hex).collect();
+                m.w8(ob, 9);
+                m.w8(ob + 0x8F, 0xC8 + f[0] as u8);
+                m.w8(ob + 0x90, f[1] as u8);
+            }
             "a" => m.w8(ob, 0xA),
             _ => m.w8(ob, 0x1D),
         }
@@ -433,7 +566,45 @@ fn curse(m: &mut Machine, p: &[&str]) -> bool {
             })
             .collect::<std::collections::VecDeque<_>>()
     });
-    let mut r = Rec(Vec::new(), o[9], o[10], Vec::new(), stale);
+    // the held spells' lines end with the effect runtime's state:
+    // 'held STALE GUARDS.INFECTED sight:.. way:.. col:.. met:.. I=RECORD..'
+    let held = p.last().and_then(|f| f.strip_prefix("held ")).map(|f| {
+        let w: Vec<&str> = f.split(' ').collect();
+        let (g, i) = w[1].split_once('.').unwrap();
+        let ans: std::collections::HashMap<&str, &str> = w[2..6].iter().filter_map(|kv| kv.split_once(':')).collect();
+        for rec in &w[6..] {
+            // '@dOFF:V': a dword of the player's block set (the change of
+            // shape's clock)
+            if let Some(pk) = rec.strip_prefix("@d") {
+                let (off, v) = pk.split_once(':').unwrap();
+                m.w32(blk + hex(off), hex(v));
+                continue;
+            }
+            // '@kJ+OFF:V': a byte relative to child J, once all are made
+            if let Some(pk) = rec.strip_prefix("@k") {
+                let (at, v) = pk.split_once(':').unwrap();
+                let (j, off) = at.split_once('+').unwrap();
+                m.w8(made[j.parse::<usize>().unwrap()] + hex(off), hex(v) as u8);
+                continue;
+            }
+            let (i, b) = rec.split_once('=').unwrap();
+            let at = SPB as usize + 0x59 * i.parse::<usize>().unwrap();
+            for k in 0..b.len() / 2 {
+                m.mem[at + k] = u8::from_str_radix(&b[2 * k..2 * k + 2], 16).unwrap();
+            }
+        }
+        put(m, HELD_LISTEN, &fill(n * 8 + 6, 0x40));
+        m.mem[HELD_NAMES as usize..HELD_NAMES as usize + 0x400].fill(0);
+        m.w32(0x19_5AA4, HELD_LISTEN);
+        m.w32(0x19_5C44, HELD_NAMES);
+        m.w32(0x19_5B14, 0);
+        Held {
+            dmg: common::DmgAnswers { guards: hex(g), infected: hex(i) },
+            ans: MissileAnswers::new(&ans, HELD_NAMES),
+            stale: hex(w[0]),
+        }
+    });
+    let mut r = Rec(Vec::new(), o[9], o[10], Vec::new(), stale, held);
     if std::env::var_os("DD_DEBUG").is_some() {
         eprintln!("{}", p[0]);
     }
@@ -551,4 +722,20 @@ fn matches_original() {
         cases += 1;
     }
     assert_eq!(cases, 8100);
+}
+
+/// gen_diseasespell's lines (gen_diseaseday's block 3): the equipment off
+/// and back on with held spells started for real, each on a fresh session.
+#[test]
+fn held_spells() {
+    let Some(img) = common::image() else { return };
+    let mut cases = 0;
+    for line in common::vectors("diseasespell.txt").lines() {
+        let p: Vec<&str> = line.split(" | ").collect();
+        assert!(p.last().unwrap().starts_with("held "), "{line}");
+        let mut s = session(&img);
+        curse(&mut s, &p);
+        cases += 1;
+    }
+    assert_eq!(cases, 120);
 }
