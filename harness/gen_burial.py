@@ -223,6 +223,74 @@ def case(rr, rw, k, aim=None):
                                                  ' ; '.join(log) or '-', ds, re.u32(emu.RAND_SEED)))
 
 
+# PART 'court' (gen_court.py): the court's way out of a building (crime.rs's
+# to_court, 20D09..20D33 in 20C87): with [1789FA] = 2, 876AD(region, 1,
+# the world's word +1Bh, 0) for real. Line: 'C n seed | steps | out loc
+# region | result | calls | digests seed'.
+COURT = globals().get('PART') == 'court'
+
+
+def court_case(rr, rw, k):
+    re = rw.e
+    seed = rr.getrandbits(32)
+    rw.restore()
+    entercase.r_clear(re)
+    log.clear()
+    light[0] = 0
+    real = re.u32(0x196a28)
+    locs = re.u32(0x196a9c)
+    li = rr.randrange(real) if real else 0
+    loc_rec = locs + 0x11 * li if real else 0
+    steps = entercase.r_setup(rr, re, 'relocate', loc_rec)
+
+    def st(*xs):
+        steps.append([xs[0]] + ['%x' % (x & 0xFFFFFFFF) for x in xs[1:]])
+    out = rr.choice([2, 2, 2, 2, 0, 1, 3])
+    loc = rr.choice([li] * 5 + [0xffff, rr.randrange(real or 1), rr.getrandbits(16)])
+    region = rr.choice([rw.region] * 5 + [rr.randrange(62), 0xff])
+    st('b', 0x1789fa, out)
+    st('h', re.u32(0x195ac4) + 0x1b, loc)
+    st('b', 0x196268, region)
+    entercase.build(rw, steps)
+    rets.clear()
+    rets[0xc2d81] = rr.choice([re.u32(loc_rec) & 0xFFFFF if loc_rec else 0x12345, 0x12345])
+    rets[0x41347] = rr.choice([0, 1])
+    rets[0x342e3] = rr.choice([0, 1])
+    rets[0x14b45b] = rr.getrandbits(16)
+    rets[0x9a6d0] = rr.choice([0] + [1] * 6)
+    rets[0x4083a] = rr.choice([0, 1, 1])
+    rets[0xc7fd9] = rr.randrange(60000)
+    rets[0x25bdd] = rr.randrange(256)
+    re.w32(emu.RAND_SEED, seed)
+    try:
+        run_slice(re, 0x20D09, 0x20D33, FRAME, FRAME - 0x500)
+        res = 'ok'
+    except emu.Hang:
+        res = 'hang'
+    except emu.Fault:
+        res = 'fault'
+    except emu.GameExit:
+        res = 'exit'
+    ds = '%s %08x' % (entercase.r_digests(rw), fnv(re.read(AREA, 0x34)))
+    print('C %d %x | %s | %x %x %x | %s | %s | %s %x' % (
+        k, seed, ' '.join(':'.join(s) for s in steps), out, loc, region, res,
+        ' ; '.join(log) or '-', ds, re.u32(emu.RAND_SEED)))
+
+
+if COURT:
+    rr = random.Random(seed0)
+    rw = None
+    k = 0
+    for region in REGIONS:
+        if rw is not None:
+            rw.e.close()
+        rw = session(region)
+        for _ in range(count // len(REGIONS)):
+            court_case(rr, rw, k)
+            k += 1
+    rw.e.close()
+    sys.exit(0)
+
 if LOAD:
     rr = random.Random(seed0)
     rw = None

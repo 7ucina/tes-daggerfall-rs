@@ -83,6 +83,49 @@ impl TreeLoadHooks for Replay {
     }
 }
 
+impl daggerfall::damage::ScreenHooks for Replay {
+    fn screen(&mut self, _: &mut Machine, addr: u32, _: &[u32]) -> u32 {
+        unreachable!("the way out draws nothing ({addr:x})")
+    }
+}
+
+/// The court's way out of a building: 876AD for real (leave_building's
+/// default) with its callees replayed; nothing else of the court.
+impl daggerfall::crime::CrimeHooks for Replay {
+    fn load_image(&mut self, _: &mut Machine, _: u32, _: u32) -> u32 {
+        unreachable!()
+    }
+    fn show(&mut self, _: &mut Machine, _: u32) {
+        unreachable!()
+    }
+    fn message(&mut self, _: &mut Machine, _: u32, _: u32) {
+        unreachable!()
+    }
+    fn after_walk(&mut self, _: &mut Machine) {
+        unreachable!()
+    }
+    fn ask(&mut self, _: &mut Machine, _: [u32; 7]) {
+        unreachable!()
+    }
+    fn faction_event(&mut self, _: &mut Machine, _: u32, _: u32) {
+        unreachable!()
+    }
+    fn release(&mut self, _: &mut Machine, _: u32, _: u32, _: u32) {
+        unreachable!()
+    }
+    fn delete_object(&mut self, _: &mut Machine, _: u32) {
+        unreachable!()
+    }
+    fn court_town_blocks(&mut self, m: &mut Machine) -> Option<()> {
+        self.call(m, 0x1_EC32, &[]);
+        Some(())
+    }
+    fn court_dungeon_block(&mut self, m: &mut Machine, rec: u32) -> Option<()> {
+        self.call(m, 0x3_5D6D, &[rec]);
+        Some(())
+    }
+}
+
 fn parse_log(s: &str) -> Vec<(u32, Vec<u32>, u32)> {
     if s == "-" {
         return Vec::new();
@@ -182,6 +225,42 @@ fn case(rw: &mut common::RegionWorld, line: &str, seen: &mut std::collections::B
     let got = common::run(m, |m| burial(m, &mut h, AREA));
     *seen.entry(p[3].to_string()).or_insert(0) += 1;
     check(rw, &p, got, &h, head[1]);
+}
+
+fn court_case(rw: &mut common::RegionWorld, line: &str, seen: &mut std::collections::BTreeMap<String, i32>) {
+    let p: Vec<&str> = line.split(" | ").collect();
+    let head: Vec<&str> = p[0].split(' ').collect();
+    rw.restore();
+    let m = &mut rw.m;
+    m.mem[0..0x100].fill(0);
+    m.mem[R_WORK as usize..R_WORK as usize + 0x4_0000].fill(0);
+    m.mem[R_TERRAIN as usize..R_TERRAIN as usize + 0x4_0000].fill(0);
+    let world = m.r32(0x19_5AC4);
+    let mut objs = vec![world];
+    common::build_steps(rw, p[1], &mut objs);
+    let m = &mut rw.m;
+    m.w32(SEED, hex(head[2]));
+    let mut h = Replay { log: parse_log(p[4]), at: 0 };
+    let got = common::run(m, |m| daggerfall::crime::to_court(m, &mut h));
+    *seen.entry(format!("court {}", p[3])).or_insert(0) += 1;
+    check(rw, &p, got, &h, head[1]);
+}
+
+#[test]
+fn court_matches_original() {
+    if common::image().is_none() {
+        return;
+    }
+    let mut seen = std::collections::BTreeMap::new();
+    let mut region: Option<common::RegionWorld> = None;
+    for line in common::vectors("court.txt").lines() {
+        if let Some(r) = line.strip_prefix("region ") {
+            region = common::RegionWorld::with_tables(hex(r.split(' ').next().unwrap()));
+            continue;
+        }
+        court_case(region.as_mut().unwrap(), line, &mut seen);
+    }
+    eprintln!("{seen:?}");
 }
 
 #[test]

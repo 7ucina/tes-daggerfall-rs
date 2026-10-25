@@ -64,8 +64,30 @@ const FREED: u32 = 0x9797_9797;
 /// the palette, the prison's text box, the music's loader) goes to
 /// ScreenHooks::screen by address.
 pub trait CrimeHooks: TimeHooks + ScreenHooks {
-    /// 876AD (region, 1, the world's word +1B, 0) indoors-to-court.
-    fn leave_building(&mut self, m: &mut Machine, region: u32, a: u32, b: u32, c: u32);
+    /// 876AD(region, 1, the world's word +1Bh, 0): out of the building
+    /// before the court - enter.rs's relocate by default, through
+    /// `CrimeEnter` (its unported callees by TimeHooks::call). None where
+    /// it faults or ends the game.
+    fn leave_building(&mut self, m: &mut Machine, region: u32, a: u32, b: u32, c: u32) -> Option<()>
+    where
+        Self: Sized,
+    {
+        crate::enter::relocate(m, &mut CrimeEnter(self), region, a, b, c)
+    }
+    /// 1EC32 inside that 876AD (the port's townblock.rs by default).
+    fn court_town_blocks(&mut self, m: &mut Machine) -> Option<()>
+    where
+        Self: Sized,
+    {
+        crate::arrive::town_blocks(m, &mut CrimeEnter(self))
+    }
+    /// 35D6D inside that 876AD (the port's dungeonblock.rs by default).
+    fn court_dungeon_block(&mut self, m: &mut Machine, rec: u32) -> Option<()>
+    where
+        Self: Sized,
+    {
+        crate::arrive::dungeon_block(m, &mut CrimeEnter(self), rec)
+    }
     /// 6CB53: load a picture; returns its buffer.
     fn load_image(&mut self, m: &mut Machine, name: u32, b: u32) -> u32;
     /// CDD81: present the screen.
@@ -303,10 +325,7 @@ pub fn open_case(m: &mut Machine, h: &mut impl CrimeHooks, crime: u32) -> Option
         m.w8(CRIME, c as u8);
         let sev = (m.r32(SEVERITIES.wrapping_add(c.wrapping_mul(4))) as i32) >> 1;
         m.w32(SEVERITY, sev as u32);
-        if m.r8(0x17_89FA) == 2 {
-            let w = m.r16(m.r32(WORLD) + 0x1B) as u32;
-            h.leave_building(m, m.r8(REGION) as u32, 1, w, 0);
-        }
+        to_court(m, h)?;
         let (mut full, mut half) = (0, 0);
         let rep = legal_rep(m);
         if rep < 0 {
@@ -506,4 +525,58 @@ pub fn court_step(m: &mut Machine, h: &mut impl CrimeHooks) -> Option<()> {
         _ => {}
     }
     Some(())
+}
+
+/// 20D09..20D33 in 20C87: inside a building ([1789FA] = 2), out of it
+/// first - 876AD(region, 1, the world's word +1Bh, 0). None where that
+/// faults or ends the game.
+pub fn to_court(m: &mut Machine, h: &mut impl CrimeHooks) -> Option<()> {
+    if m.r8(0x17_89FA) == 2 {
+        let w = m.r16(m.r32(WORLD) + 0x1B) as u32;
+        h.leave_building(m, m.r8(REGION) as u32, 1, w, 0)?;
+    }
+    if m.stopped() { None } else { Some(()) }
+}
+
+/// The arrival code's hooks for a `CrimeHooks` (the court's 876AD): its
+/// unported callees by address through TimeHooks::call, the fatal box as
+/// 50069, the discovery bits 1DC12 (ported, map.rs) and the new region's
+/// load 1DF7F by address; leaving the region (86314) runs ported; the
+/// block builders through `court_town_blocks` / `court_dungeon_block`.
+pub struct CrimeEnter<'a, H: CrimeHooks>(pub &'a mut H);
+
+impl<H: CrimeHooks> crate::archive::ArchiveHooks for CrimeEnter<'_, H> {
+    fn error(&mut self, m: &mut Machine, msg: u32) {
+        self.0.call(m, 0x5_0069, &[msg]);
+    }
+}
+
+impl<H: CrimeHooks> crate::map::RegionHooks for CrimeEnter<'_, H> {
+    fn leave_area(&mut self, m: &mut Machine) {
+        crate::enter::leave_region(m, self);
+    }
+    fn load_region(&mut self, m: &mut Machine, region: u32) {
+        self.0.call(m, 0x1_DF7F, &[region]);
+    }
+}
+
+impl<H: CrimeHooks> crate::map::MapHooks for CrimeEnter<'_, H> {
+    fn save_bits(&mut self, m: &mut Machine, region: u32) {
+        crate::map::save_bits(m, self, region);
+    }
+    fn location_id(&mut self, m: &mut Machine, x: u32, z: u32) -> u32 {
+        self.0.call(m, 0xC_2D81, &[x, z])
+    }
+}
+
+impl<H: CrimeHooks> crate::enter::EnterHooks for CrimeEnter<'_, H> {
+    fn call(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32 {
+        self.0.call(m, addr, args)
+    }
+    fn town_blocks(&mut self, m: &mut Machine) -> Option<()> {
+        self.0.court_town_blocks(m)
+    }
+    fn dungeon_block(&mut self, m: &mut Machine, rec: u32) -> Option<()> {
+        self.0.court_dungeon_block(m, rec)
+    }
 }
