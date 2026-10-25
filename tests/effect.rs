@@ -44,7 +44,7 @@ impl MissileHooks for Rec {
             }
             _ => {
                 let args: Vec<String> = args.iter().map(|a| format!("{a:x}")).collect();
-                self.calls.push(format!("{addr:x} {}", args.join(" ")));
+                common::log(m, &mut self.calls, format!("{addr:x} {}", args.join(" ")));
             }
         }
         0
@@ -52,53 +52,53 @@ impl MissileHooks for Rec {
 }
 
 impl SpellHooks for Rec {
-    fn message(&mut self, _: &mut Machine, text: u32) {
-        self.calls.push(format!("msg {text:x}"));
+    fn message(&mut self, m: &mut Machine, text: u32) {
+        common::log(m, &mut self.calls, format!("msg {text:x}"));
     }
 }
 
 impl ItemHooks for Rec {
-    fn magic_item(&mut self, _: &mut Machine, item: u32, arg: u32) {
-        self.calls.push(format!("mitem {item:x} {arg:x}"));
+    fn magic_item(&mut self, m: &mut Machine, item: u32, arg: u32) {
+        common::log(m, &mut self.calls, format!("mitem {item:x} {arg:x}"));
     }
-    fn artifact(&mut self, _: &mut Machine, item: u32, arg: u32) {
-        self.calls.push(format!("art {item:x} {arg:x}"));
+    fn artifact(&mut self, m: &mut Machine, item: u32, arg: u32) {
+        common::log(m, &mut self.calls, format!("art {item:x} {arg:x}"));
     }
-    fn book(&mut self, _: &mut Machine, item: u32, kind: u32) {
-        self.calls.push(format!("book {item:x} {kind:x}"));
+    fn book(&mut self, m: &mut Machine, item: u32, kind: u32) {
+        common::log(m, &mut self.calls, format!("book {item:x} {kind:x}"));
     }
 }
 
 impl EffectHooks for Rec {
-    fn notice(&mut self, _: &mut Machine, text: u32, flag: u32) {
-        self.calls.push(format!("notice {text:x} {flag:x}"));
+    fn notice(&mut self, m: &mut Machine, text: u32, flag: u32) {
+        common::log(m, &mut self.calls, format!("notice {text:x} {flag:x}"));
     }
-    fn paper_doll(&mut self, _: &mut Machine) {
-        self.calls.push("doll".into());
+    fn paper_doll(&mut self, m: &mut Machine) {
+        common::log(m, &mut self.calls, "doll".into());
     }
-    fn hands(&mut self, _: &mut Machine) {
-        self.calls.push("hands".into());
+    fn hands(&mut self, m: &mut Machine) {
+        common::log(m, &mut self.calls, "hands".into());
     }
-    fn pick_list(&mut self, _: &mut Machine, list: u32) {
-        self.calls.push(format!("pick {list:x}"));
+    fn pick_list(&mut self, m: &mut Machine, list: u32) {
+        common::log(m, &mut self.calls, format!("pick {list:x}"));
     }
-    fn release_channel(&mut self, _: &mut Machine) {
-        self.calls.push("chan".into());
+    fn release_channel(&mut self, m: &mut Machine) {
+        common::log(m, &mut self.calls, "chan".into());
     }
-    fn ask(&mut self, _: &mut Machine, args: [u32; 7]) {
+    fn ask(&mut self, m: &mut Machine, args: [u32; 7]) {
         let args: Vec<String> = args.iter().map(|a| format!("{a:x}")).collect();
-        self.calls.push(format!("ask {}", args.join(" ")));
+        common::log(m, &mut self.calls, format!("ask {}", args.join(" ")));
     }
-    fn stray_text(&mut self, _: &mut Machine) {
-        self.calls.push("stray".into());
+    fn stray_text(&mut self, m: &mut Machine) {
+        common::log(m, &mut self.calls, "stray".into());
     }
     fn equip_call(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32 {
         // the item window's drawing and input read (type 28h opens it); the
         // cure on the player (94E25/94F31) is not among the cases
         match addr {
-            0x9_2349 => self.calls.push("win".into()),
+            0x9_2349 => common::log(m, &mut self.calls, "win".into()),
             0x12_B136 => {
-                self.calls.push("input".into());
+                common::log(m, &mut self.calls, "input".into());
                 m.w8(0x12_AC00, 0);
             }
             _ => unreachable!("equip_call {addr:x} {args:x?}"),
@@ -109,17 +109,17 @@ impl EffectHooks for Rec {
 
 // inventory's own callees as harness/dmgstubs.py logs them
 impl InvHooks for Rec {
-    fn break_item(&mut self, _: &mut Machine, item: u32) -> Option<()> {
-        self.calls.push(format!("break {item:x}"));
+    fn break_item(&mut self, m: &mut Machine, item: u32) -> Option<()> {
+        common::log(m, &mut self.calls, format!("break {item:x}"));
         Some(())
     }
-    fn message(&mut self, _: &mut Machine, id: u32, flag: u32) {
-        self.calls.push(format!("msgid {id:x} {flag:x}"));
+    fn message(&mut self, m: &mut Machine, id: u32, flag: u32) {
+        common::log(m, &mut self.calls, format!("msgid {id:x} {flag:x}"));
     }
-    fn quest_call(&mut self, _: &mut Machine, addr: u32, args: &[u32]) -> u32 {
+    fn quest_call(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32 {
         let tag = if addr == 0x3_EDF4 { "qmsg" } else { "qtext" };
         let args: Vec<String> = args.iter().map(|a| format!("{a:x}")).collect();
-        self.calls.push(format!("{tag} {}", args.join(" ")));
+        common::log(m, &mut self.calls, format!("{tag} {}", args.join(" ")));
         0
     }
     // done by RealInv, never reached
@@ -157,6 +157,7 @@ fn matches_original() {
     init(&mut base).unwrap();
     let mut m = daggerfall::machine::Machine::new(&img);
     let mut cases = 0;
+    let mut faults = 0;
     for line in common::vectors("effect.txt").lines() {
         let p: Vec<&str> = line.split(" | ").collect();
         m.mem.copy_from_slice(&base.mem);
@@ -203,19 +204,21 @@ fn matches_original() {
             _ => 0,
         };
         let mut h = Rec { calls: Vec::new(), dmg, ans, stale };
-        let got: Option<u32> = match a[0] {
-            "apply" => apply(&mut m, &mut h, obj(&objs, a[1]), hex(a[2]), obj(&objs, a[3])).map(|_| 0),
-            "dpick" => dispel_pick(&mut m, &mut h, hex(a[1])).map(|_| 0),
-            "cpick" => create_pick(&mut m, &mut h, hex(a[1])).map(|_| 0),
-            "add" => add_effect(&mut m, &mut h, obj(&objs, a[1]), obj(&objs, a[2]), hex(a[3]), hex(a[4])).map(|v| v as u32),
-            "cast" => cast(&mut m, &mut h, obj(&objs, a[1]), obj(&objs, a[2]), hex(a[3]), hex(a[4])).map(|_| 0),
-            "start" => start(&mut m, &mut h, obj(&objs, a[1]), obj(&objs, a[2]), hex(a[3])),
-            "strike" => strike_cast(&mut m, &mut h, hex(a[2]), obj(&objs, a[1]), hex(a[3])).map(|v| v as u32),
-            "tick" => tick_effects(&mut m, &mut h, obj(&objs, a[1])).map(|_| 0),
-            "end" => end_effect(&mut m, obj(&objs, a[1])).map(|_| 0),
-            "scale" => scale(&mut m, REC, hex(a[1]), hex(a[2]) as i32).map(|_| 0),
-            "stack" => Some(stack(&mut m, obj(&objs, a[1]), REC, hex(a[2]))),
-            "drain" => Some(drain_drift(&mut m, REC)),
+        // one guard around the whole call: a fault in a nested guard the
+        // port's caller steps past is still the original's stop
+        let got: Option<u32> = common::run(&mut m, |m| match a[0] {
+            "apply" => apply(m, &mut h, obj(&objs, a[1]), hex(a[2]), obj(&objs, a[3])).map(|_| 0),
+            "dpick" => dispel_pick(m, &mut h, hex(a[1])).map(|_| 0),
+            "cpick" => create_pick(m, &mut h, hex(a[1])).map(|_| 0),
+            "add" => add_effect(m, &mut h, obj(&objs, a[1]), obj(&objs, a[2]), hex(a[3]), hex(a[4])).map(|v| v as u32),
+            "cast" => cast(m, &mut h, obj(&objs, a[1]), obj(&objs, a[2]), hex(a[3]), hex(a[4])).map(|_| 0),
+            "start" => start(m, &mut h, obj(&objs, a[1]), obj(&objs, a[2]), hex(a[3])),
+            "strike" => strike_cast(m, &mut h, hex(a[2]), obj(&objs, a[1]), hex(a[3])).map(|v| v as u32),
+            "tick" => tick_effects(m, &mut h, obj(&objs, a[1])).map(|_| 0),
+            "end" => end_effect(m, obj(&objs, a[1])).map(|_| 0),
+            "scale" => scale(m, REC, hex(a[1]), hex(a[2]) as i32).map(|_| 0),
+            "stack" => Some(stack(m, obj(&objs, a[1]), REC, hex(a[2]))),
+            "drain" => Some(drain_drift(m, REC)),
             "fx" | "unfx" => {
                 let mut real = RealInv { h: &mut h, stale: hex(a[3]), faulted: false };
                 let (item, slot) = (obj(&objs, a[1]), hex(a[2]));
@@ -234,14 +237,21 @@ fn matches_original() {
             }
             "none" => Some(0),
             o => panic!("op {o}"),
-        };
+        });
         let r: Vec<&str> = p[3].splitn(3, ' ').collect();
         // garbage: the original prices a type outside the cost formulas and
         // runs unrelated code past XnGine's dispatch table; the port gives None
-        if r[0] == "fault" || r[0] == "garbage" {
+        if r[0] == "garbage" || (r[0] == "fault" && !m.latched()) {
+            // garbage, or a modelled stop: the result only
             assert_eq!((got, m.exit_code), (None, None), "case {}: {}", p[0], p[2]);
         } else {
-            assert_eq!(got, Some(hex(r[1])), "case {}: {}", p[0], p[2]);
+            if r[0] == "fault" {
+                // the calls and state up to the fault are compared below
+                faults += 1;
+                assert_eq!((got, m.exit_code), (None, None), "case {}: {}", p[0], p[2]);
+            } else {
+                assert_eq!(got, Some(hex(r[1])), "case {}: {}", p[0], p[2]);
+            }
             let calls = if h.calls.is_empty() { "-".to_string() } else { h.calls.join(" ; ") };
             assert_eq!(calls, r[2], "calls, case {}: {}", p[0], p[2]);
             let digs = [
@@ -257,4 +267,6 @@ fn matches_original() {
         cases += 1;
     }
     assert!(cases > 0);
+    eprintln!("fault lines compared: {faults}");
+    assert!(faults > 0, "no fault line latched");
 }

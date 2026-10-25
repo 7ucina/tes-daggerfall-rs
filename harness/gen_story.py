@@ -325,9 +325,11 @@ for k in range(count):
         res = 'hang'    # a question not there: the search walks on for ever
     if os.environ.get('STORY_DEBUG'):
         sys.stderr.write('%s %s %s\n' % (res, why, ' ; '.join(calls)[-200:]))
-    if res in ('fault', 'hang'):
+    if res == 'hang':
+        # ran out the budget anywhere: the result only
         print(head % ('U' if hit[0] else 'P'), '|', qtext[0].hex(), '|', rsc, '| - |', res, '| -')
         continue
+    # a fault line prints the calls and state at the faulting instruction
     # the item maker's message (sprintf into 1911E4, puts) is not
     # modelled: no digests after its box
     bio = d.files.get(d.key(hd + 'bio.dat'))

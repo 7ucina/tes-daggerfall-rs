@@ -30,29 +30,29 @@ fn cstr(m: &Machine, a: u32) -> String {
 }
 
 impl daggerfall::itemgen::ItemHooks for Rec {
-    fn magic_item(&mut self, _: &mut Machine, item: u32, arg: u32) {
-        self.calls.push(format!("I {item:x} {arg:x}"));
+    fn magic_item(&mut self, m: &mut Machine, item: u32, arg: u32) {
+        common::log(m, &mut self.calls, format!("I {item:x} {arg:x}"));
     }
-    fn artifact(&mut self, _: &mut Machine, item: u32, arg: u32) {
-        self.calls.push(format!("A {item:x} {arg:x}"));
+    fn artifact(&mut self, m: &mut Machine, item: u32, arg: u32) {
+        common::log(m, &mut self.calls, format!("A {item:x} {arg:x}"));
     }
-    fn book(&mut self, _: &mut Machine, item: u32, kind: u32) {
-        self.calls.push(format!("B {item:x} {kind:x}"));
+    fn book(&mut self, m: &mut Machine, item: u32, kind: u32) {
+        common::log(m, &mut self.calls, format!("B {item:x} {kind:x}"));
     }
 }
 
 impl CareerHooks for Rec {
     fn load_file(&mut self, m: &mut Machine, name: u32, dest: u32) {
         let n = cstr(m, name);
-        self.calls.push(format!("L {n} {dest:x}"));
+        common::log(m, &mut self.calls, format!("L {n} {dest:x}"));
         let u = n.to_uppercase();
         if u.starts_with("BIOG") && u.ends_with(".TXT") {
             m.mem[dest as usize..dest as usize + self.qtext.len()].copy_from_slice(&self.qtext);
         }
     }
-    fn faction(&mut self, _: &mut Machine, id: i32) -> u32 {
+    fn faction(&mut self, m: &mut Machine, id: i32) -> u32 {
         let v = if self.factions.is_empty() { 0 } else { self.factions.remove(0) };
-        self.calls.push(format!("F {:x} {v:x}", id as u32));
+        common::log(m, &mut self.calls, format!("F {:x} {v:x}", id as u32));
         v
     }
     fn expand(&mut self, m: &mut Machine, fmt: u32, dest: u32) {
@@ -62,29 +62,29 @@ impl CareerHooks for Rec {
 }
 
 impl TextHooks for Rec {
-    fn quest_symbol(&mut self, _: &mut Machine, name: u32, _: u32, _: u32) -> Option<u32> {
-        self.calls.push(format!("Q {name:x}"));
+    fn quest_symbol(&mut self, m: &mut Machine, name: u32, _: u32, _: u32) -> Option<u32> {
+        common::log(m, &mut self.calls, format!("Q {name:x}"));
         Some(QSTR)
     }
     fn building_npc(&mut self, _: &mut Machine, _: u32) -> u32 {
         unreachable!()
     }
-    fn error(&mut self, _: &mut Machine, msg: u32) {
-        self.calls.push(format!("E {msg:x}"));
+    fn error(&mut self, m: &mut Machine, msg: u32) {
+        common::log(m, &mut self.calls, format!("E {msg:x}"));
     }
 }
 
 impl StoryHooks for Rec {
-    fn draw(&mut self, _: &mut Machine, t: u32, x: i32, y: i32) {
-        self.calls.push(format!("D {t:x} {:x} {:x}", x as u32, y as u32));
+    fn draw(&mut self, m: &mut Machine, t: u32, x: i32, y: i32) {
+        common::log(m, &mut self.calls, format!("D {t:x} {:x} {:x}", x as u32, y as u32));
     }
-    fn choose(&mut self, _: &mut Machine) -> u16 {
+    fn choose(&mut self, m: &mut Machine) -> u16 {
         let a = self.picks.remove(0);
-        self.calls.push(format!("C {a:x}"));
+        common::log(m, &mut self.calls, format!("C {a:x}"));
         a
     }
-    fn message(&mut self, _: &mut Machine, id: u32, flag: u32) {
-        self.calls.push(format!("M {id:x} {flag:x}"));
+    fn message(&mut self, m: &mut Machine, id: u32, flag: u32) {
+        common::log(m, &mut self.calls, format!("M {id:x} {flag:x}"));
     }
 }
 
@@ -106,6 +106,7 @@ fn open(m: &mut Machine, name: &[u8]) -> u32 {
 fn matches_original() {
     let Some(mut pw) = PoolWorld::new() else { return };
     let (mut n, mut unported) = (0, 0);
+    let mut faults = 0;
     let mut kinds = std::collections::BTreeMap::new();
     for line in common::vectors("story.txt").lines() {
         let p: Vec<&str> = line.split(" | ").collect();
@@ -155,7 +156,7 @@ fn matches_original() {
         m.w32(text::RSC_HANDLE, fd);
         m.w8(text::QUIET, quiet);
         let mut h = Rec { calls: Vec::new(), qtext: unhex(p[1]), picks, factions };
-        let got = questionnaire(m, &mut h, class as i32, shown != 0);
+        let got = common::run(m, |m| questionnaire(m, &mut h, class as i32, shown != 0));
         *kinds.entry(format!("{} {}", a[2], p[4])).or_insert(0) += 1;
         n += 1;
         if a[2] == "U" && got.is_none() {
@@ -163,9 +164,15 @@ fn matches_original() {
             unported += 1;
             continue;
         }
-        if p[4] == "fault" || p[4] == "hang" {
+        if p[4] == "hang" || (p[4] == "fault" && !m.latched()) {
+            // a hang, or a modelled stop: the result only
             assert_eq!((got, m.exit_code), (None, None), "{:.300}", p[0]);
             continue;
+        }
+        if p[4] == "fault" {
+            // the calls and state up to the fault are compared below
+            assert_eq!((got, m.exit_code), (None, None), "{:.300}", p[0]);
+            faults += 1;
         }
         let res = match got {
             Some(()) => "-",
@@ -199,6 +206,8 @@ fn matches_original() {
     eprintln!("{kinds:?}");
     assert!(n >= 600, "{n}");
     assert!(unported * 4 < n, "{unported} of {n} unported");
+    eprintln!("fault lines compared: {faults}");
+    assert!(faults > 0, "no fault line latched");
 }
 
 /// gen_story.plausible: a player record from fill(seed).
