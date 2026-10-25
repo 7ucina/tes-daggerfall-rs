@@ -248,3 +248,21 @@ if alive and e.u32(0x196a84):
     e.w8(0x1962aa, 0)
 if alive:
     run('byid %x %x 0' % (OTHER, 0xFFFF0002), 0x1e1f1, eax=OTHER, edx=0xFFFF0002)
+
+# last of all, after the session's end: 1E1F1 with the work buffer
+# [195C44] off memory. The original faults at the list's read (or the
+# first id it looks at); the port's guarded reads give 0 there and would
+# run on to the 'not in the list' box - Machine::fatal_box's latch
+# guard keeps that box from ending the game.
+for reg, did in ((17, 0x12345), (23, 0xFFFF0003), (44, 7)):
+    e.w8(0x196268, reg)
+    e.w32(0x195c44, 0x7FFFF000)
+    calls.clear()
+    try:
+        e.call(0x1e1f1, eax=OTHER, edx=did)
+        res = 'ok'
+    except emu.GameExit:
+        res = 'exit'
+    except (emu.Hang, emu.Fault):
+        res = 'fault'
+    print('wild %x %x %x | %s | %s' % (OTHER, did, reg, ' ; '.join(calls) or '-', res))

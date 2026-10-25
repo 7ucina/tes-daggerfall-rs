@@ -47,7 +47,10 @@ def stub(addr, regs):
 
 
 for a, regs in STUBS.items():
-    stub(a, regs)
+    # 342E3 (a building's keeper) runs for real, as time.rs's text adapter
+    # calls it: the keeper block reaches it (no random case does)
+    if a != 0x342e3:
+        stub(a, regs)
 
 
 e.fatal_box('50069', log)
@@ -77,9 +80,12 @@ def pick(m):
 
 e.stub(0x4c274, pick)
 KID = CRE + 0x300
+KEEP = 0x303000  # the keeper block's building record, quest list and person
+RSC_DIR = 0x320000  # TEXT.RSC's directory, for the keeper block
 PERIODS = [1440, 0x2760, 0xd5c0, 0x27600, 0x1d880, 43200, 518400]
 
-for n in range(int(sys.argv[4]) if len(sys.argv) > 4 else 1200):
+def case(n, r, keeper=False):
+    """One case from stream r (keeper: the aimed block's extra state)."""
     pw.restore()
     for k, a in enumerate((PLAYER_OBJ, PLAYER_REC, CRE)):
         e.write(a, fill(n * 4 + k, SIZE))
@@ -97,7 +103,7 @@ for n in range(int(sys.argv[4]) if len(sys.argv) > 4 else 1200):
     flag5 = r.choice([0, 1])
     # aimed: the clock just before a full world update (every 0xD5C0), rumours kept
     # ([1962A5]) and a faction tree, so the update writes RUMOR.DAT
-    aimed = r.random() < 0.15
+    aimed = r.random() < 0.15 or keeper
     if aimed:
         kind = 'pass'
         clock = (r.randrange(1, 2000) * 0xd5c0 - r.randrange(0, 3)) & 0xFFFFFFFF
@@ -196,7 +202,47 @@ for n in range(int(sys.argv[4]) if len(sys.argv) > 4 else 1200):
         e.write(PLAYER_REC + 0x16F, bytes(4 * 0x1B))
     e.w8(0x19627f, reason)
     spec = factree.random_spec(r) if aimed or r.random() < 0.35 else ''
+    if keeper:
+        # ten regional factions (type 7) of power 0 and the two 'royal' ones
+        # (ids 2Ah, 6Ch) at 30000: each region's turn (kind 2) says the crime
+        # rumour 582h, whose second form is %n
+        regs = r.sample(range(62), 10)
+        nodes = ['7.%x.0.ffff.0.0.%x.%x' % (g, 0x100 + i, r.getrandbits(16)) for i, g in enumerate(regs)]
+        nodes += ['1.ff.0.ffff.0.7530.%x.%x' % (fid, r.getrandbits(16)) for fid in (0x2A, 0x6C)]
+        spec = ';'.join(nodes)
     factree.build(e, spec)
+    writes = []
+    if keeper:
+        # %n with [195F5C] = 105h names record 261, whose first form says
+        # %cpn: building record [195A9C] named through 8BD50's default arm
+        # (a kind of 4 or 11h on), so 342E3 looks for its keeper among the
+        # quests under [195A00]: a person (+5Bh) or nobody
+        bid = r.getrandbits(32)
+        if bid == e.u32(PLAYER_REC + 0x74):
+            bid ^= 1
+        who = r.choice(['person', 'person', 'none'])
+        writes = [(KEEP, 0x400 // 4 * [0]), (0x195f5c, 2, 0x105), (0x195a9c, 4, KEEP),
+                  (KEEP, 2, r.choice([0x10, 0x1234, 0x7FFF])), (KEEP + 0x12, 2, r.choice([0x354, 0x100, 0])),
+                  (KEEP + 0x14, 4, bid), (KEEP + 0x18, 1, r.choice([4, 0x11, 0x12, 0x14, 0x16, 0x18])),
+                  (0x195a00, 4, KEEP + 0x100), (KEEP + 0x13F, 4, KEEP + 0x180),
+                  (KEEP + 0x180, 1, 0xE), (KEEP + 0x1C7 + 0x18, 2, 1), (KEEP + 0x1C7 + 0x2C, 2, 0x40),
+                  (KEEP + 0x1C7 + 0x40 + 2, 1, r.choice([0, 0x40])),
+                  (KEEP + 0x1C7 + 0x40 + 0x10, 4, KEEP + 0x300),
+                  (KEEP + 0x300, 1, r.choice([8, 0x29, 0x35])), (KEEP + 0x315, 1, r.choice([0, 4])),
+                  (KEEP + 0x32B, 4, r.getrandbits(32)),
+                  (KEEP + 0x35B, 4, bid if who == 'person' else bid ^ 0x100)]
+        for w in writes:
+            if len(w) == 2:
+                e.write(w[0], bytes(0x400))
+            else:
+                e.write(w[0], (w[2] & ((1 << 8 * w[1]) - 1)).to_bytes(w[1], 'little'))
+        # TEXT.RSC opened (the session has none: every rumour's record would
+        # read nothing from handle 0), its directory read into RSC_DIR
+        writes.append(('rsc',))
+        e.write(RSC_DIR, bytes(0x10000))
+        e.write(KEEP + 0x380, b'ARENA2\\TEXT.RSC\0')
+        e.w32(0x195d78, e.call(0x9dc59, stack=[KEEP + 0x380, 0x200, 0]))
+        e.w32(0x195c44, RSC_DIR)
     log.clear()
     hit[0] = 0
     res = 'ok'
@@ -218,4 +264,18 @@ for n in range(int(sys.argv[4]) if len(sys.argv) > 4 else 1200):
     files = ' '.join('%s:%x:%08x' % (k, len(v), fnv(bytes(v))) for k, v in sorted(pw.d.files.items())) or '-'
     print('%s %d | %s | %s %d %08x | %s %x %s %s | %s' % (kind, n, ' '.join('%x' % x for x in over), res, len(log),
                                                            fnv(joined), ds, e.u32(emu.RAND_SEED), pw.digests(),
-                                                           files, spec or '-'))
+                                                           files, spec or '-')
+          + (' | ' + ' '.join('rsc' if len(w) == 1 else '%x:z:400' % w[0] if len(w) == 2
+                                else '%x:%d:%x' % (w[0], w[1], w[2]) for w in writes) if keeper else ''))
+
+
+N = int(sys.argv[4]) if len(sys.argv) > 4 else 1200
+for n in range(N):
+    case(n, r)
+
+# aimed (its own stream, after the random cases): a full world update whose
+# rumours' %n names record 261, its %cpn a building kept by a quest's person
+# (342E3 through time.rs's text adapter) - see case()
+rk = random.Random((int(sys.argv[3]) if len(sys.argv) > 3 else 1) * 1000 + 1)
+for n in range(N, N + 80):
+    case(n, rk, True)

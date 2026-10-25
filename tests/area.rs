@@ -97,6 +97,7 @@ fn matches_original() {
     let mut h = Rec { calls: Vec::new(), answer: 0 };
     let mut lines = 0;
     let mut kinds = std::collections::HashMap::new();
+    let (mut ended, mut wild) = (false, 0);
     for line in common::vectors("area.txt").lines() {
         let p: Vec<&str> = line.split(" | ").collect();
         let w: Vec<&str> = p[0].split(' ').collect();
@@ -160,6 +161,23 @@ fn matches_original() {
                 m.w8(0x19_62AA, 0);
                 got
             }
+            "wild" => {
+                // after the session's end: 1E1F1 with the work buffer off
+                // memory. The original faults; the port's guarded reads give
+                // 0 and reach the 'not in the list' box with the fault
+                // already latched, which must not end the game
+                m.exit_code = None;
+                m.w8(REGION, a(3) as u8);
+                m.w32(0x19_5C44, 0x7FFF_F000);
+                let got = m.guard(|m| dungeon_by_id(m, &mut h, a(1), a(2))).flatten();
+                let calls = if h.calls.is_empty() { "-".to_string() } else { h.calls.join(" ; ") };
+                assert_eq!(calls, p[1], "calls: {line:.200}");
+                assert_eq!(p[2], "fault", "{line:.200}");
+                assert_eq!((got, m.exit_code), (None, None), "{line:.200}");
+                wild += 1;
+                lines += 1;
+                continue;
+            }
             "dkind" => dungeon_of_kind(&mut m, &mut h, a(1), a(2), a(3)),
             "lkind" => town_of_kind(&mut m, &mut h, a(1), a(2), a(3)),
             "offering" => town_offering(&mut m, &mut h, a(1), a(2), a(3) as i32),
@@ -193,8 +211,9 @@ fn matches_original() {
         match p[2] {
             "exit" => {
                 assert_eq!((got, m.exit_code), (None, Some(10)), "{line:.200}");
+                ended = true;
                 lines += 1;
-                break;
+                continue;
             }
             "fault" | "hang" => panic!("the generator ends no session so: {line:.200}"),
             _ => {
@@ -206,5 +225,6 @@ fn matches_original() {
     }
     assert!(lines > 500, "{lines}");
     assert!(kinds.len() > 30, "8795D kinds covered: {}", kinds.len());
-    assert_eq!(m.exit_code, Some(10), "the session ends at the fatal error box");
+    assert!(ended, "the session ends at the fatal error box");
+    assert_eq!(wild, 3, "the work buffer off memory, after the session");
 }
