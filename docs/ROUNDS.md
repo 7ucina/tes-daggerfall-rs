@@ -3941,7 +3941,7 @@ the cases or the port).
 | XnGine data interleaved with code below 170000h | all LEAKCHECK pairs | env | by construction (rewriting code pages made unicorn retranslate) |
 | a hanging case dropped instead of recorded (block 1, case 1748) | gen_guildsvc | gap | SETTLED (§10): class (b), finite - 7000C's threshold scan with a skill of 100h+ walks to the top of memory and faults (70079, ~200M instructions); budget 5M -> 250M makes it a compared fault line. A PORT bug with it: threshold() never checked the latch and would spin forever (fixed, caught). Hangs are now printed as result-only lines, never dropped |
 | guildsvc's fault lines compare the result only (F) | tests/guildsvc | gap | SETTLED (fault-branch check, §11): gen_guildsvc writes `fault` with the calls and digests at the fault; tests/guildsvc runs the call under common::run, logs through common::log and compares both on fault lines (2 lines changed) |
-| world's fault lines compare the result only | tests/world | gap | OPEN (fault-branch check, §11): its 15 fault lines pass with every digest changed - convert with the hang round, which owns world |
+| world's fault lines compare the result only | tests/world | gap | OPEN (fault-branch check, §12): its 15 fault lines pass with every digest changed - convert with the hang round, which owns world |
 
 Counts at audit 8: **15 gap, 2 env, 0 stale** (audit 7: 8 gap, 1 env, 0
 stale). Three of audit 7's rows settled (two under the fault model, one by
