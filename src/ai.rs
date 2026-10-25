@@ -105,7 +105,7 @@ fn heads(m: &Machine, obj: u32) -> [u32; 3] {
 
 /// A1023 or A0040 on a local: the checker's note and nesting only (the
 /// copy lands on the stack). Reads `src` as the copy would.
-fn note(m: &mut Machine, file: u32, line: u32, op: u8, src: Option<u32>) {
+pub(crate) fn note(m: &mut Machine, file: u32, line: u32, op: u8, src: Option<u32>) {
     mc_call(m, 4, line, file);
     mc_enter(m, op);
     if let Some(s) = src {

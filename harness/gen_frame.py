@@ -15,7 +15,8 @@ the keys and modes) and runs 1025B.
 
 What runs for real is what the port runs (src/frame.rs): 1025B, 10585,
 10B11, 10EA6, the guards 40F7F/40C87, real time 4AB52 (time passing,
-its callees stubbed as harness/timestubs.py does), the creatures 61E9B,
+its callees stubbed as harness/timestubs.py does), the sweep of the
+objects about the player 7DC28 (src/sweep.rs), the creatures 61E9B,
 303F1, 70496, 8DD46, the weapon 72E85 with the swing 733AD and what it
 reaches, breath 72517. Every other routine they call is stubbed here
 ("addr args", hex, into one log): registers in order, the 7 dwords at
@@ -40,7 +41,11 @@ from poolworld import PoolWorld  # noqa: E402
 
 pw = PoolWorld(sys.argv[1], sys.argv[2])
 e = pw.e
-r = random.Random(int(sys.argv[3]) if len(sys.argv) > 3 else 1)
+# PART 2 (gen_frame2.py) is a second set of cases from its own stream,
+# printed to frame2.txt, so regen_check runs the two halves in parallel
+PART = globals().get('PART', 1)
+SEED = int(sys.argv[3]) if len(sys.argv) > 3 else 1
+r = random.Random(SEED if PART == 1 else SEED * 1000 + 7)
 count = int(sys.argv[4]) if len(sys.argv) > 4 else 300
 BUDGET = 40_000_000
 LOW = e.read(0, 0x10000)
@@ -57,11 +62,14 @@ ARGS = {
     0x614fb: 1, 0x64589: 2, 0x64708: 0, 0x65937: 2, 0x67d4f: 0, 0x68c06: 0, 0x6987b: 0,
     0x698ec: 0, 0x69938: 3, 0x69b7f: 0, 0x69d36: 0, 0x6a54b: 1, 0x6cb53: 1, 0x70370: 2, 0x7242f: 1,
     0x76b50: 0, 0x77960: 3, 0x77a23: 0, 0x77b9e: 0, 0x797e2: 2, 0x7cb4f: 1, 0x7cba1: 1, 0x7cc66: 0,
-    0x7dc28: 0, 0x7e097: 0, 0x7e441: 1, 0x7fa4b: 0, 0x80051: 0, 0x82df6: 0, 0x86794: 1, 0x86b0b: 1, 0x87281: 1,
+    0x7e097: 0, 0x7e441: 1, 0x7fa4b: 0, 0x80051: 0, 0x82df6: 0, 0x86794: 1, 0x86b0b: 1, 0x87281: 1,
     0x88a68: 0, 0x4a6b5: 3, 0xc3fcb: 0, 0xc3a60: 1, 0x96f95: 1, 0x99a37: 0, 0x9a6d0: 2, 0x9a915: 2, 0xc2043: 3, 0xc2d81: 2,
     0xc2e05: 0, 0xc2ff5: 0, 0xc808d: 4, 0xc9c70: 0, 0xcb381: 3, 0xcb39a: 4, 0xcb473: 2, 0xcdc99: 1, 0xce6d4: 2,
     0x12a4f0: 0, 0x12a870: 1, 0x12b136: 0, 0x12db50: 1, 0x12f79c: 0, 0x135d00: 3, 0x135e39: 0, 0x135e90: 0,
     0x136ab4: 0, 0x137000: 4, 0x137725: 2, 0x13e600: 0, 0x144d00: 4, 0x14b45b: 2,
+    # the sweep 7DC28's (src/sweep.rs): the floor, a missile's frame, a
+    # queued hit (its creature making 78566 runs)
+    0x2455d: 1, 0x5c448: 2, 0x5abe6: 3,
     # 1025B's other systems
     0x26476: 0, 0x3533f: 0, 0x78235: 0, 0xcdb7a: 3, 0x4bae2: 0, 0x44e89: 0, 0x8f31f: 0, 0x37014: 0,
     0x3b59e: 0, 0x92903: 0, 0x4193c: 0, 0x56004: 0, 0x59c84: 0, 0x6a75c: 0, 0x6b6bb: 0, 0x685ec: 0,
@@ -77,7 +85,7 @@ REGS = ('eax', 'edx', 'ebx', 'ecx')
 XN = [(0xc23b8, 0x18), (0xc287d, 4), (0x12b508, 1), (0x132f58, 1)]
 calls = []
 q = {}
-stales = {0x63512: [], 0x2d62f: []}
+stales = {0x63512: [], 0x2d62f: [], 0x78566: []}
 
 
 def answer(a):
@@ -183,6 +191,17 @@ e.stub(0x144ed8, with_stack(0x144ed8, 2))
 e.stub(0x7ca85, with_stack(0x7ca85))
 e.stub(0xa0040, vga)
 e.stub(0x63512, staler(0x63512, 0x10))
+
+
+def creature_stale(m):
+    # 78566's class word [ebp-1Ch] when the sweep's 2599F makes a creature
+    # (the guards' calls pass their own)
+    if m.u32(m.reg('esp')) == 0x25af9:
+        stales[0x78566].append(m.u32(m.reg('esp') - 0x20))
+    return emu.PASS
+
+
+e.stub(0x78566, creature_stale)
 e.stub(0x2d62f, staler(0x2d62f, 0x30))
 
 KIND_FLAGS = {k: e.u16(KINDS + 0x1d * k) for k in range(0, 0x3b)}
@@ -326,6 +345,15 @@ for n in range(count):
           (0x195bf8, 4, r.choice([cam, player])), (0x195b68, 4, r.choice([cam, player])),
           (0x18dbfc, 4, 0), (0x195c44, 4, text + 0x47), (emu.RAND_SEED, 4, r.getrandbits(32))]
     fx = dict((a, v) for a, _, v in w)
+    if r.random() < 0.25:
+        # a creature's marker where the camera stands: the sweep makes its
+        # creature (2599F, 78566 with its class word)
+        c = crs[r.randrange(4)]
+        w += [(c, 1, 0x22), (c + 0x1b, 2, (r.getrandbits(11) << 5) | r.choice([0xf, 0x10])), (c + 0x17, 2, 0),
+              (c + 0x15, 2, 0), (c + 0x19, 2, r.randrange(1, 0x10000)),
+              (c + 0x13, 2, r.choice([r.randrange(0x2b), r.randrange(0x2b, 0x80), 0x80 | r.randrange(0x12)])),
+              (c + 7, 4, fx[cam + 7]), (c + 0xb, 4, fx[cam + 0xb]), (c + 0xf, 4, fx[cam + 0xf]),
+              (0x1959ac, 4, r.choice([5, 6, 100]))]
     if r.random() < 0.3:
         eye = fx[cam + 0xb] - 0x48 - fx[0x195d70]
         w.append((0x12de00, 4, eye + r.choice([-6, -5, -4, 0, 4, 5, 6, 0x32 - 5, -0x32 + 5])))
