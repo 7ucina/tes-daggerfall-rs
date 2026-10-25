@@ -119,8 +119,10 @@ impl YieldHooks for Rec {
 }
 
 impl CrimeHooks for Rec {
-    fn leave_building(&mut self, m: &mut Machine, a: u32, b: u32, c: u32, d: u32) {
+    fn leave_building(&mut self, m: &mut Machine, a: u32, b: u32, c: u32, d: u32) -> Option<()> {
+        // gen_crime stubs 876AD whole
         self.log(m, format!("leave {a:x} {b:x} {c:x} {d:x}"));
+        Some(())
     }
     fn load_image(&mut self, m: &mut Machine, name: u32, b: u32) -> u32 {
         let v = self.img.pop_front().unwrap();

@@ -723,10 +723,10 @@ impl<H: EffectHooks> CurseHooks for Cure<'_, H> {
         // player can speak (3F09F)
         DamageHooks::message_id(self.0, m, id, flag);
     }
-    fn load_location(&mut self, _: &mut Machine, _: u32) -> u32 {
+    fn load_location(&mut self, _: &mut Machine, _: u32, _: u32) -> Option<()> {
         unreachable!("the cure goes nowhere")
     }
-    fn place(&mut self, _: &mut Machine, _: u32, _: u32, _: u32, _: u32) {
+    fn place(&mut self, _: &mut Machine, _: u32, _: u32, _: u32, _: u32) -> Option<()> {
         unreachable!("the cure goes nowhere")
     }
     fn place_flag(&mut self, _: &mut Machine, _: u32, _: u32, _: u32) -> u32 {
@@ -735,7 +735,7 @@ impl<H: EffectHooks> CurseHooks for Cure<'_, H> {
     fn clear_place_flag(&mut self, _: &mut Machine, _: u32, _: u32) {
         unreachable!("the cure goes nowhere")
     }
-    fn free_location(&mut self, _: &mut Machine) {
+    fn free_location(&mut self, _: &mut Machine, _: u32) {
         unreachable!("the cure goes nowhere")
     }
     fn equip_call(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32 {

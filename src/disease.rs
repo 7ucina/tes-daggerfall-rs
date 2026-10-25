@@ -166,17 +166,53 @@ pub trait CurseHooks: crate::time::TimeHooks {
     fn redraw(&mut self, m: &mut Machine);
     /// 3F09F: a message from the text table.
     fn message(&mut self, m: &mut Machine, id: u32, flag: u32);
-    /// 1E34D: load location `index` of the region into a work record and
-    /// give its word +1Bh.
-    fn load_location(&mut self, m: &mut Machine, index: u32) -> u32;
-    /// 876AD(region, 3, word, 0): put the player at the location.
-    fn place(&mut self, m: &mut Machine, region: u32, kind: u32, word: u32, zero: u32);
-    /// 9A0A0(obj, 9, 0): a flag of the world object.
-    fn place_flag(&mut self, m: &mut Machine, obj: u32, n: u32, zero: u32) -> u32;
-    /// 9A6D0(obj, 9): clear it.
-    fn clear_place_flag(&mut self, m: &mut Machine, obj: u32, n: u32);
-    /// 86397: free the location's work record.
-    fn free_location(&mut self, m: &mut Machine);
+    /// 1E34D(area, 0, index): read the region's dungeon `index` (kind 0,
+    /// by rank) into the work area `area` - area.rs's dungeon_of_kind by
+    /// default, through `CurseEnter`.
+    fn load_location(&mut self, m: &mut Machine, area: u32, index: u32) -> Option<()>
+    where
+        Self: Sized,
+    {
+        crate::area::dungeon_of_kind(m, &mut CurseEnter(self), area, 0, index)
+    }
+    /// 876AD(region, 3, word, 0): put the player at the location -
+    /// enter.rs's relocate by default, through `CurseEnter`.
+    fn place(&mut self, m: &mut Machine, region: u32, kind: u32, word: u32, zero: u32) -> Option<()>
+    where
+        Self: Sized,
+    {
+        crate::enter::relocate(m, &mut CurseEnter(self), region, kind, word, zero)
+    }
+    /// 9A0A0(obj, 9, 0): marker 0 of kind 9 under the world object
+    /// (objcode.rs's nth by default), or 0.
+    fn place_flag(&mut self, m: &mut Machine, obj: u32, n: u32, zero: u32) -> u32 {
+        crate::objcode::nth(m, obj, n, zero)
+    }
+    /// 9A6D0(obj, 9) (XnGine, not ported): by address through
+    /// TimeHooks::call.
+    fn clear_place_flag(&mut self, m: &mut Machine, obj: u32, n: u32) {
+        self.call(m, 0x9_A6D0, &[obj, n]);
+    }
+    /// 86397(area): let go of the work area (area.rs's free by default).
+    fn free_location(&mut self, m: &mut Machine, area: u32) {
+        crate::area::free(m, area);
+    }
+    /// 1EC32 inside the burial's 876AD: a town's blocks (the port's
+    /// townblock.rs by default; generators that stub it answer by address).
+    fn burial_town_blocks(&mut self, m: &mut Machine) -> Option<()>
+    where
+        Self: Sized,
+    {
+        crate::arrive::town_blocks(m, &mut CurseEnter(self))
+    }
+    /// 35D6D inside the burial's 876AD: one dungeon block (the port's
+    /// dungeonblock.rs by default).
+    fn burial_dungeon_block(&mut self, m: &mut Machine, rec: u32) -> Option<()>
+    where
+        Self: Sized,
+    {
+        crate::arrive::dungeon_block(m, &mut CurseEnter(self), rec)
+    }
     /// What taking the equipment off and putting it back on (94E25,
     /// 94F31: inventory::equipment_off/on, ported) reaches that is not
     /// ported: the sound 69938(id, at, volume), the quest messages
@@ -814,6 +850,40 @@ fn vampire_raise(m: &mut Machine, rec: u32, i: u32, cap_of: u32) {
     }
 }
 
+/// The work area 66352 reads the burial's location into: a stack local
+/// there ([ebp-58h], 34h bytes); the port's, in the disk scratch, which
+/// no test compares.
+pub const BURIAL_AREA: u32 = crate::disk::SCRATCH + 0x6900;
+
+/// 663CC..6643F, the burial in becoming a vampire: with locations in the
+/// region, a random one (rand() mod [196A30]) - the region's dungeon of
+/// that rank, read into `area` (1E34D) - and the player put there
+/// (876AD(region, 3, its word +1Bh of +0Ch, 0)); the world's kind-9
+/// marker 0 (9A0A0), if any, cleared (9A6D0); the area let go (86397).
+/// None where one of them faults or ends the game.
+pub fn burial(m: &mut Machine, h: &mut impl CurseHooks, area: u32) -> Option<()> {
+    let count = m.r32(LOCATIONS);
+    if count == 0 {
+        return Some(());
+    }
+    let r = crate::random::rand(m) as i32;
+    let index = crate::random::rem0(r, count as i32) as u32;
+    h.load_location(m, area, index)?;
+    let word = m.r16(m.r32(area + 0xC).wrapping_add(0x1B)) as u32;
+    if m.stopped() {
+        return None;
+    }
+    let region = m.r8(REGION) as u32;
+    h.place(m, region, 3, word, 0)?;
+    let world = m.r32(WORLD_OBJECT);
+    if h.place_flag(m, world, 9, 0) != 0 {
+        let world = m.r32(WORLD_OBJECT);
+        h.clear_place_flag(m, world, 9);
+    }
+    h.free_location(m, area);
+    if m.stopped() { None } else { Some(()) }
+}
+
 /// 66352: the player becomes a vampire, unless in a state above 7 or a
 /// werebeast. The pending curse clears, a message shows and 7620h
 /// minutes (about 21 days) pass; the player wakes at a random location of
@@ -839,20 +909,7 @@ pub fn become_vampire(m: &mut Machine, h: &mut impl CurseHooks) -> Option<()> {
     m.w8(0x19_6294, 1);
     crate::time::pass_minutes(m, h, 0x7620)?;
     m.w8(0x19_6294, saved_flag);
-    let count = m.r32(LOCATIONS);
-    if count != 0 {
-        let r = crate::random::rand(m) as i32;
-        let index = crate::random::rem0(r, count as i32) as u32;
-        let word = h.load_location(m, index);
-        let region = m.r8(REGION) as u32;
-        h.place(m, region, 3, word, 0);
-        let world = m.r32(WORLD_OBJECT);
-        if h.place_flag(m, world, 9, 0) != 0 {
-            let world = m.r32(WORLD_OBJECT);
-            h.clear_place_flag(m, world, 9);
-        }
-        h.free_location(m);
-    }
+    burial(m, h, BURIAL_AREA)?;
     let region = m.r8(REGION) as u32;
     // the ruling family's vampire clan (+23h), 99h without one
     let faction = region_faction(m, region, 7)?;
@@ -1216,4 +1273,48 @@ pub fn cure_quests(m: &mut Machine, h: &mut impl ScheduleHooks, month: u32) -> O
 pub fn add_condition(m: &mut Machine, kind: u32, distance: &mut impl FnMut(&mut Machine, u32, u32, u32, u32) -> i32) {
     let v = condition(m, kind, distance);
     m.w32(0x1A_3AA4, m.r32(0x1A_3AA4).wrapping_add(v));
+}
+
+/// The arrival code's hooks for a `CurseHooks` (the burial's 1E34D and
+/// 876AD): its unported callees by address through TimeHooks::call, the
+/// fatal box as 50069, the discovery bits 1DC12 (ported, map.rs) and the
+/// new region's load 1DF7F by address; leaving the region (86314) runs
+/// ported; the block builders through `burial_town_blocks` /
+/// `burial_dungeon_block` (the ports by default).
+pub struct CurseEnter<'a, H: CurseHooks>(pub &'a mut H);
+
+impl<H: CurseHooks> crate::archive::ArchiveHooks for CurseEnter<'_, H> {
+    fn error(&mut self, m: &mut Machine, msg: u32) {
+        self.0.call(m, 0x5_0069, &[msg]);
+    }
+}
+
+impl<H: CurseHooks> crate::map::RegionHooks for CurseEnter<'_, H> {
+    fn leave_area(&mut self, m: &mut Machine) {
+        crate::enter::leave_region(m, self);
+    }
+    fn load_region(&mut self, m: &mut Machine, region: u32) {
+        self.0.call(m, 0x1_DF7F, &[region]);
+    }
+}
+
+impl<H: CurseHooks> crate::map::MapHooks for CurseEnter<'_, H> {
+    fn save_bits(&mut self, m: &mut Machine, region: u32) {
+        crate::map::save_bits(m, self, region);
+    }
+    fn location_id(&mut self, m: &mut Machine, x: u32, z: u32) -> u32 {
+        self.0.call(m, 0xC_2D81, &[x, z])
+    }
+}
+
+impl<H: CurseHooks> crate::enter::EnterHooks for CurseEnter<'_, H> {
+    fn call(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32 {
+        self.0.call(m, addr, args)
+    }
+    fn town_blocks(&mut self, m: &mut Machine) -> Option<()> {
+        self.0.burial_town_blocks(m)
+    }
+    fn dungeon_block(&mut self, m: &mut Machine, rec: u32) -> Option<()> {
+        self.0.burial_dungeon_block(m, rec)
+    }
 }

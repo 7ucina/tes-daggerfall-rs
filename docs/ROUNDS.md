@@ -3633,3 +3633,54 @@ Surprise: my first generator rebound COUNT (the class counts' address)
 to the number of cases, so the counts went to address 1 and the port
 and original disagreed on the advancement multiplier through a junk
 cost read at BB03EEh - a harness bug, not a divergence.
+
+## 14. Audit 7 round 5 status: area entry from its remaining callers (partial)
+
+Approach: each caller's own few instructions around its 876AD run as a
+slice of the original in the caller's frame on regionworld sessions
+(17, 23, 5, POLITIC/CLIMATE loaded), 876AD's unported callees and the
+block builders stubbed as gen_enter stubs them (entercase); the port
+side is the caller's code factored into a function, its hook now a
+default calling enter::relocate through a per-trait adapter (the
+unported callees by address, the fatal box as 50069, 1DF7F by address,
+86314 ported, the builders through overridable methods). One generator,
+harness/gen_burial.py, with PARTs (gen_loadarea.py, gen_court.py); one
+test file, tests/burial.rs (three tests).
+
+Now real:
+- **disease's burial** (66352's 663CC..6643F, disease::burial): 1E34D
+  = area::dungeon_of_kind(area, 0, index), 876AD, 9A0A0 =
+  objcode::nth, 86397 = area::free; 9A6D0 by address. CurseHooks'
+  load_location/place/place_flag/free_location take the work area and
+  default to those (CurseEnter). burial.txt: 300 random + aim 1 (120, own
+  stream: kind-22h markers word 638Bh and near misses - 56 cases clear
+  one): 287 ok, 74 faults, 59 exits. Mutations 18/24.
+- **guildsvc's and qcom's CurseHooks** (Via, Ports) now use those
+  defaults; their cures never reach the burial (only 66352 does), so the
+  change is unreached there.
+- **save's area load** (7A983's tree section header 7AB25..7AC54,
+  save::load_header; load_trees calls it): TreeLoadHooks::load_area
+  returns Option and defaults to relocate (TreeEnter, area_call).
+  loadarea.txt 300: the loader sets the region byte to FFh first, so
+  876AD always changes region (215 ask 1DF7F); 172 take the camera path;
+  258 ok, 18 faults, 24 exits. Mutations 11/14.
+- **crime's court** (20D09..20D33 in 20C87, crime::to_court):
+  CrimeHooks::leave_building returns Option, defaults to relocate
+  (CrimeEnter). court.txt 300, all ok (67 change region). Mutations 9/13.
+
+Misses (none observable from these callers): the ? after the hook and
+the stop checks after it where no case faults or ends the game there
+(and after a latched fault everything is rolled back); the adapters'
+MapHooks::save_bits and location_id (MapHooks is only asked by 1DD39,
+map::load_region, which 876AD never runs - it asks 1DF7F by address);
+town_blocks forwards (the burial loads dungeons only; no load or court
+case builds a town); the court adapter's 50069 (a kind-1 relocation
+never shows the box here); BURIAL_AREA's offset (scratch, not compared).
+
+Still hooked: **qcom's Loader** (quest set-up's 87F76/1E3D3/86397 by
+address): no qcom vector reaches a quest place record's area load, and
+reaching one needs gen_qcom's quest session rebuilt on a region with
+MONSTER.BSA and the class files (qinit's own tests run those routines
+for real). The callers' own generators (gen_saveload, gen_loadtree,
+gen_crime, gen_diseaseday) still stub 876AD whole; their tests keep
+stand-ins.

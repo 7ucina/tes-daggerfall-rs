@@ -179,13 +179,16 @@ impl CurseHooks for Rec {
         let tag = if self.5.is_some() { "msgid" } else { "G" };
         common::log(m, &mut self.0, format!("{tag} {id:x} {flag:x}"));
     }
-    fn load_location(&mut self, m: &mut Machine, index: u32) -> u32 {
+    fn load_location(&mut self, m: &mut Machine, area: u32, index: u32) -> Option<()> {
+        // the generator's 1E34D stub: the area's +0Ch is LOC, its +1Bh the word
         common::log(m, &mut self.0, format!("L {index:x}"));
+        m.w32(area + 0xC, LOC);
         m.w16(LOC + 0x1B, self.1 as u16);
-        self.1
+        Some(())
     }
-    fn place(&mut self, m: &mut Machine, region: u32, kind: u32, word: u32, zero: u32) {
+    fn place(&mut self, m: &mut Machine, region: u32, kind: u32, word: u32, zero: u32) -> Option<()> {
         common::log(m, &mut self.0, format!("P {region:x} {kind:x} {word:x} {zero:x}"));
+        Some(())
     }
     fn place_flag(&mut self, m: &mut Machine, obj: u32, n: u32, zero: u32) -> u32 {
         common::log(m, &mut self.0, format!("Q {obj:x} {n:x} {zero:x} {:x}", self.2));
@@ -194,7 +197,7 @@ impl CurseHooks for Rec {
     fn clear_place_flag(&mut self, m: &mut Machine, obj: u32, n: u32) {
         common::log(m, &mut self.0, format!("C {obj:x} {n:x}"));
     }
-    fn free_location(&mut self, m: &mut Machine) {
+    fn free_location(&mut self, m: &mut Machine, _: u32) {
         common::log(m, &mut self.0, "X".into());
     }
     fn equip_call(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32 {
