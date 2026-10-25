@@ -117,6 +117,33 @@ def count_draw(m):
 
 draws = [0]
 e.stub(0x87e68, count_draw)
+
+# aim block 3's scripted areas (off elsewhere: the real routines run):
+# 1E3D3 (G: EAX area, EDX the location 87E68 drew) gives location A
+# (LOCS+800, its count at +7FC, object +300, block +400) for an even
+# index, B (LOCS+1000) for an odd one (block 4: B for index % K == K - 1,
+# K in the line); 86397 only clears the area
+script = [False, 2]
+
+
+def area_index(m):
+    if not script[0]:
+        return emu.PASS
+    area, i = m.reg('eax'), m.reg('edx')
+    calls.append('G %x' % i)
+    lst = LOCS + (0x1000 if i % script[1] == script[1] - 1 else 0x800)
+    for at, v in ((4, m.u32(lst + 0x7FC)), (8, lst), (0xC, lst + 0x300), (0x10, lst + 0x400)):
+        m.w32(area + at, v)
+
+
+def area_go(m):
+    if not script[0]:
+        return emu.PASS
+    m.write(m.reg('eax'), bytes(0x14))
+
+
+e.stub(0x1e3d3, area_index)
+e.stub(0x86397, area_go)
 # the clocks 2C589 starts and the offer 4C075 run for real: a clock's
 # travel time asks the terrain at every step (20057 answers
 # ((x >> 12) ^ (z >> 11)) % 9 as code, gen_travel.py's, counting its calls
@@ -349,6 +376,19 @@ AIM = 80
 # real 1DD39 - maps with locations but none of a type under 3, so 87E68
 # reads nothing and only lets the area go (86397), and the place answers 0
 AIM2 = 12
+# aim block 3, after block 2, on its own stream (seed * 1000 + 3): one
+# place, +02 101h (bit 8, the strict search, and another location), +04
+# -1, in scripted areas (above): A's buildings all fit the strict search
+# and a running quest uses every one of their ids, B's fit nothing - so
+# 31B8A's collision count rises on A draws and is tested on B draws, and
+# meets 31h/32h on a B draw in about half the cases (the edge of its 50)
+AIM3 = 40
+# aim block 4, after block 3, on its own stream (seed * 1000 + 4): the
+# same with B rare (K 100..200) and A's building records of kinds under
+# 11h, so after +04 becomes -6 (a B draw past 50 collisions) A draws go on
+# colliding: the count restarts at 0 there, and 100 collisions take the
+# building anyway
+AIM4 = 24
 MAIN = count + len(REAL) + len(EDGE)
 PROBE = 0x3A0000
 
@@ -387,10 +427,34 @@ def aim2_block(b):
     return bytes(b)
 
 
-for n in range(MAIN + AIM + AIM2):
+def aim3_block(b):
+    b = bytearray(b)
+    w16 = lambda a, v: b.__setitem__(slice(a, a + 2), (v & 0xFFFF).to_bytes(2, 'little'))
+    for off in (0x10, 0x12, 0x14, 0x16, 0x18, 0x1A, 0x1C, 0x1E, 0x20):
+        w16(off, 1 if off == 0x16 else 0)
+    for k in range(9):
+        w16(0x24 + 2 * k, 0x40 + (SIZES[3] if k > 3 else 0))
+    b[0x38:0x3C] = bytes(4)
+    w16(0x40 + 2, 0x101)
+    w16(0x40 + 4, -1)
+    w16(0x40 + 6, r.choice(fids))
+    return bytes(b)
+
+
+for n in range(MAIN + AIM + AIM2 + AIM3 + AIM4):
     real = (REAL + EDGE)[n - count] if count <= n < MAIN else None
     aim = n - MAIN if MAIN <= n < MAIN + AIM else None
-    aim2 = n - MAIN - AIM if n >= MAIN + AIM else None
+    aim2 = n - MAIN - AIM if MAIN + AIM <= n < MAIN + AIM + AIM2 else None
+    aim3 = n - MAIN - AIM - AIM2 if MAIN + AIM + AIM2 <= n < MAIN + AIM + AIM2 + AIM3 else None
+    aim4 = n - MAIN - AIM - AIM2 - AIM3 if n >= MAIN + AIM + AIM2 + AIM3 else None
+    if aim3 == 0:
+        r = random.Random((int(sys.argv[3]) if len(sys.argv) > 3 else 1) * 1000 + 3)
+    if aim4 == 0:
+        r = random.Random((int(sys.argv[3]) if len(sys.argv) > 3 else 1) * 1000 + 4)
+    script[0] = aim3 is not None or aim4 is not None
+    script[1] = r.randrange(100, 201) if aim4 is not None else 2
+    if aim4 is not None:
+        aim3 = aim4   # block 3's set-up
     snap.restore()
     here = None
     if aim is not None and aim % 2:
@@ -460,6 +524,8 @@ for n in range(MAIN + AIM + AIM2):
         b = aim_block(b, aim)
     if aim2 is not None:
         b = aim2_block(b)
+    if aim3 is not None:
+        b = aim3_block(b)
     qa, qsize = QB, QBSIZE
     if real is not None:
         b = b''
@@ -551,6 +617,30 @@ for n in range(MAIN + AIM + AIM2):
                  (qb + 10, 4, int.from_bytes(name[4:8], 'little'))]
     if here is not None:
         toks.append((world + 0x1B, 2, here))
+    if aim3 is not None:
+        # A: 2..6 buildings the strict search takes (4000h, records 0..15),
+        # every id in use by the running quest's places; B: none it takes
+        base = (e.u32(LOCS + 0x800 + 0x31F) & 0xFFFF0000)
+        na, nb = r.randrange(2, 7), r.randrange(0, 5)
+        bids = r.sample(range(0x30), na)
+        toks += [(LOCS + 0xFFC, 4, na), (LOCS + 0x17FC, 4, nb)]
+        anums = []
+        for j, bid in enumerate(bids):
+            ent = LOCS + 0x800 + 6 * j
+            anums.append(r.randrange(16))
+            toks += [(ent, 2, anums[-1]), (ent + 2, 2, 0x4000 | r.choice([0, 0x8000, 0x2000])), (ent + 4, 2, bid)]
+        for j in range(nb):
+            ent = LOCS + 0x1000 + 6 * j
+            toks += [(ent, 2, r.randrange(16)), (ent + 2, 2, r.choice([0, 0x1000, 0x5000, 0x2000, 0xA000])),
+                     (ent + 4, 2, r.randrange(0x30))]
+        toks += [(0x195a00, 4, root), (root + 0x3F, 4, qo), (qo, 1, 0xE), (qo + 0x37, 4, 0),
+                 (qb + 0x18, 2, 0), (qb + 0x16, 2, na), (qb + 0x2C, 2, 0x60), (qb + 0x2A, 2, 0x180)]
+        if aim4 is not None:
+            for num in anums:
+                toks.append((LOCS + 0x400 + 0x1A * num + 0x18, 1, r.choice([0, 5, 0xB, 0x10])))
+        for j, bid in enumerate(bids):
+            fake = LOCS + 0x1500 + 0x30 * j
+            toks += [(qb + 0x180 + 0x14 * j + 0xC, 4, fake), (fake + 0x1F, 4, base + bid)]
     for a, w, v in toks:
         e.write(a, v.to_bytes(w, 'little'))
     setup += toks
@@ -562,6 +652,8 @@ for n in range(MAIN + AIM + AIM2):
         e.w8(0x196268, reg)
         e.call(0x1dd39, eax=reg)
         aseq = 'region:%x' % reg
+    if aim3 is not None:
+        aseq = 'script' if script[1] == 2 else 'script:%d' % script[1]
     draws[0] = 0
     answer[0] = int((seed >> 5) & 3 != 0)
     e.w32(emu.RAND_SEED, seed)

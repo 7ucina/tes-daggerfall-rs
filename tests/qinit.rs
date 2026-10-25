@@ -34,6 +34,9 @@ struct Rec {
     calls: Vec<String>,
     stales: Vec<u32>,
     answer: u32,
+    /// aim blocks 3 and 4: gen_qinit's scripted 1E3D3 / 86397, B for an
+    /// index of K - 1 modulo K (0: the real routines)
+    script: u32,
 }
 
 impl QcomHooks for Rec {
@@ -142,6 +145,30 @@ impl QinitHooks for Rec {
     fn foe_stale(&mut self, _: &mut Machine) -> u32 {
         if self.stales.is_empty() { 0 } else { self.stales.remove(0) }
     }
+    // aim blocks 3 and 4 (gen_qinit's area_index / area_go): location B
+    // (LOCS+1000) for an index of K - 1 modulo K, else A (LOCS+800); the
+    // area only cleared when let go
+    fn area_index(&mut self, m: &mut Machine, area: u32, index: u32) -> Option<()> {
+        if self.script == 0 {
+            return daggerfall::area::town(m, self, area, index);
+        }
+        self.calls.push(format!("G {index:x}"));
+        let k = self.script;
+        let lst = LOCS + if index % k == k - 1 { 0x1000 } else { 0x800 };
+        let count = m.r32(lst + 0x7FC);
+        for (at, v) in [(4, count), (8, lst), (0xC, lst + 0x300), (0x10, lst + 0x400)] {
+            m.w32(area + at, v);
+        }
+        Some(())
+    }
+    fn area_free(&mut self, m: &mut Machine, area: u32) -> Option<()> {
+        if self.script == 0 {
+            daggerfall::area::free(m, area);
+        } else {
+            put(m, area, &[0; 0x14]);
+        }
+        Some(())
+    }
 }
 
 fn put(m: &mut Machine, at: u32, b: &[u8]) {
@@ -244,7 +271,10 @@ fn matches_original() {
             continue;
         }
         let stales = if p[5] == "-" { Vec::new() } else { p[5].split(' ').map(hex).collect() };
-        let mut h = Rec { calls: Vec::new(), stales, answer: 0 };
+        let mut h = Rec { calls: Vec::new(), stales, answer: 0, script: match p[3] {
+            "script" => 2,
+            t => t.strip_prefix("script:").map_or(0, |k| k.parse().unwrap()),
+        } };
         if let Some(reg) = p[3].strip_prefix("region:") {
             // aim block 2: the region changed by the real 1DD39 after the set-up
             m.w8(0x19_6268, hex(reg) as u8);
@@ -322,7 +352,7 @@ fn matches_original() {
         }
         cases += 1;
     }
-    assert_eq!(cases + hangs, 756);
+    assert_eq!(cases + hangs, 820);
     // places fitting no real location of region 17 (57 on the old scripted
     // two-location maps)
     assert!(hangs <= 26, "{hangs} hangs");
