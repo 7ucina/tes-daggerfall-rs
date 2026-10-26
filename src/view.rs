@@ -920,7 +920,7 @@ fn objects_(m: &mut Machine, h: &mut impl ViewHooks) -> Option<()> {
         c = next;
     }
     if !dungeon && m.r8(AREA) == 1 {
-        call(h, m, 0x3_4EC1, &[]);
+        sun(m);
     }
     crate::missile::cast_queued(m, &mut Hits(h))?;
     crate::keep::deferred(m)?;
@@ -928,6 +928,22 @@ fn objects_(m: &mut Machine, h: &mut impl ViewHooks) -> Option<()> {
         return None;
     }
     Some(())
+}
+
+/// 34EC1: outdoors, the sun: while its count [19857C] is set, a kind-8
+/// light of that count along the camera's place plus the sun's offset
+/// [1985C8].. made a unit vector (14BDDD), x and z negated.
+pub fn sun(m: &mut Machine) {
+    let count = m.r32(0x19_857C);
+    if count == 0 {
+        return;
+    }
+    let c = m.r32(CAMERA_OBJ);
+    let x = m.r32(c + 7).wrapping_add(m.r32(0x19_85C8));
+    let y = m.r32(c + 0xB).wrapping_add(m.r32(0x19_85CC));
+    let z = m.r32(c + 0xF).wrapping_add(m.r32(0x19_85D0));
+    let (x, y, z) = crate::collide::unit(x, y, z);
+    light(m, x.wrapping_neg(), y, z.wrapping_neg(), count, 0, 8);
 }
 
 /// 7D7BA's caster on a `ViewHooks`.
