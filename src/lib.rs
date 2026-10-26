@@ -162,3 +162,4 @@ pub mod samples;
 pub mod sos;
 pub mod sosez;
 pub mod water;
+pub mod joystick;

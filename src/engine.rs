@@ -398,6 +398,11 @@ impl Defaults {
                     });
                     return 0;
                 }
+                // defaults-4: XnGine's joystick axes, once a frame
+                0x15_2D00 => {
+                    crate::joystick::axes(m);
+                    return 0;
+                }
                 _ => {}
             }
             // through the frame's hook sets (frame::ByCall): damage dealt

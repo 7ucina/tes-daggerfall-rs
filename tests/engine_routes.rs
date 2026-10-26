@@ -370,3 +370,19 @@ fn a_record_box_is_shown_under_a_feed() {
     answer(&mut e, 0x3_F09F, &[0x42F, 1]);
     assert!(frames.get() > 0, "the box's frames were fed");
 }
+
+/// defaults-4's routes: each address runs its port in the Engine.
+#[test]
+fn defaults4_routines_run() {
+    let Some(mut e) = new_game() else { return };
+    // 152D00: a stick present, x at 50 of a -100..100 range round 0 -
+    // a deflection of 800h; the second stick's two zeroed
+    let j = 0x15_2A00;
+    e.m.w8(j + 1, 1);
+    e.m.w8(j + 2, 0);
+    for (o, v) in [(0x04, 0), (0x08, 0), (0x0C, 0), (0x10, -100i32 as u32), (0x14, 100), (0x18, 0), (0x1C, 0), (0x28, 50), (0x2C, 0), (0x50, 7)] {
+        e.m.w32(j + o, v);
+    }
+    answer(&mut e, 0x15_2D00, &[]);
+    assert_eq!((e.m.r32(j + 0x20), e.m.r32(j + 0x24), e.m.r32(j + 0x50)), (0x800, 0, 0));
+}
