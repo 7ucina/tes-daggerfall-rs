@@ -134,7 +134,9 @@ def main():
     for start, n, pokes in STARTS:
         n = count if n is None else n
         print('start z' if start is None else 'start %d %d %s' % start, flush=True)
-        block(Scene(exe, game, start=start), n, first, pokes)
+        s = Scene(exe, game, start=start)
+        block(s, n, first, pokes)
+        s.e.close()   # each session's ~1 GB freed before the next (MEMCAP)
         first += n
 
 

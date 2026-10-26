@@ -26,6 +26,7 @@ fn matches_original() {
     for line in common::vectors("compass.txt").lines() {
         let f: Vec<&str> = line.split(" | ").collect();
         common::fresh_case(&mut m);
+        m.mem[(MEM_TOP - 0x2000) as usize..MEM_TOP as usize].fill(0);
         m.mem[SCR..SCR + scr.len()].copy_from_slice(&scr);
         m.mem[BOX + 0xC..BOX + 0xC + bx.len()].copy_from_slice(&bx);
         m.mem[STRIP..STRIP + strip.len()].copy_from_slice(&strip);

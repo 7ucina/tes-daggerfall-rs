@@ -12,7 +12,8 @@ Lines:
 - screen: FNV-1a of SCR..SCR+10000h; dgroup: of 170000..1B6000 (the
   checked memcpy's notes among it).
 
-Each case starts from leakcheck.fresh (common::fresh_case); the screen is
+Each case starts from leakcheck.fresh (common::fresh_case) with the top
+2000h bytes of memory cleared (a strip based near the top); the screen is
 written with fill(1), the box's pixels BOX+0Ch.. with fill(2) and the
 strip with fill(3)."""
 import os
@@ -88,6 +89,8 @@ def case(p):
 
 for n in range(N):
     leakcheck.fresh(e)
+    # a strip based near the top of memory reads what's there: cleared
+    e.write(TOP - 0x2000, bytes(0x2000))
     e.write(SCR, SCR_BYTES)
     e.write(BOX + 0xC, BOX_BYTES)
     e.write(STRIP, STRIP_BYTES)

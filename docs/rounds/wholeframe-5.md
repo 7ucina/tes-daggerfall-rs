@@ -203,6 +203,12 @@ CDB7A (image::cif_mirror), 657B2 / 64589 (links::movement, start),
 
 ## Checks
 
-- quick.sh on weather, compass, turns, engine_routes and every engine_*
-  test, view: vectors reproduce, all pass.
-- LEAKCHECK and clippy: see the final report.
+- quick.sh on weather, compass, turns, sky, view, engine_routes and
+  every engine_* test: vectors reproduce, all pass. gen_turns now frees
+  each block's session (Emu.close) before the next: six sessions in one
+  process passed regen's 3 GB cap.
+- LEAKCHECK: gen_weather and gen_compass byte-identical with it on (it
+  caught one leak first: a compass strip based near the top of memory
+  read what neither side had set; both sides clear the top 2000h per
+  case); weather, compass, turns and engine_routes under it: 0 failed.
+- cargo clippy --release --all-targets: clean.
