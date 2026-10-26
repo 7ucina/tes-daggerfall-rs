@@ -409,9 +409,12 @@ fn defaults4_routines_run() {
     assert_eq!(e.m.r8(thumb + 0x5DC0 + 80 + 2), 0x5A);
     // 9D986: the map copied back and "Days left: 3" printed
     e.m.w32(0x1A_A690, 0x32_0000);
+    e.m.mem[0x32_0000..0x32_0000 + 0xFA00].fill(0);
     answer(&mut e, 0x9_D986, &[3 * 0x5A0 + 7]);
     let shown: Vec<u8> = (0..13).map(|i| e.m.r8(0x19_03A4 + i)).collect();
     assert_eq!(&shown, b"Days left: 3\0");
+    let scr = e.m.r32(daggerfall::screen::SCREEN) as usize;
+    assert!(e.m.mem[scr..scr + 64000].iter().any(|&b| b == 0x91), "the days drawn");
     // 12B3ED: the pointer shown once ([147964] bit 0), its place kept
     e.m.w16(0x14_7964, 0);
     e.m.w16(0x12_AC04, 100);
@@ -429,9 +432,12 @@ fn defaults4_routines_run() {
     answer(&mut e, 0x7_8B8A, &[c]);
     let p = e.m.r32(daggerfall::moninit::PICTURES + 4 * 0x7F);
     assert!(p != 0 && p == e.m.r32(c + 0x47 + 0x27A + 4), "loaded at {p:x}");
-    // 78C79: the pictures freed and every creature reloaded
+    // 78C79: the pictures freed and every creature reloaded (the slot
+    // cleared first: only the walk fills it again)
+    e.m.w32(daggerfall::moninit::PICTURES + 4 * 0x7F, 0);
     answer(&mut e, 0x7_8C79, &[]);
-    assert_ne!(e.m.r32(daggerfall::moninit::PICTURES + 4 * 0x7F), 0x9797_9797, "reloaded");
+    let p = e.m.r32(daggerfall::moninit::PICTURES + 4 * 0x7F);
+    assert!(p != 0 && p != 0x9797_9797, "reloaded: {p:x}");
     for a in [0x15_2D00, 0x4_F3F6, 0x7_CA1F, 0x7_EE38, 0x9_D986, 0x12_B3ED, 0x7_8B8A, 0x7_8C79] {
         assert_eq!(e.defaulted().get(&a), None, "{a:x} runs for real");
     }
