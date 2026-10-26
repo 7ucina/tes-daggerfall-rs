@@ -96,6 +96,20 @@ pub struct Options {
     pub region: Option<u8>,
     pub location: Option<u32>,
     pub dungeon: Option<bool>,
+    /// The character's name (player record +0, 20h bytes; the name
+    /// screen's, not ported).
+    pub name: String,
+}
+
+/// What generate.c's 9063D does last, once the screens have set the
+/// attributes: the maxima (player +30h) become the attributes as made
+/// (+20h; A1023, line A1h), and +58h the skill sum levels count from
+/// (3D113). Without it the sheet compares each attribute with a maximum
+/// of 0 and the first level-up counts every skill point.
+fn finish_generation(m: &mut Machine) {
+    let p = m.r32(PLAYER);
+    crate::cstring::memcpy_at(m, p + 0x30, p + 0x20, 0x10, 0x17_6F41, 0xA1, 0x10);
+    m.w32(p + 0x58, crate::character::level_skill_sum(m) as u32);
 }
 
 /// One turn's input: the scan codes held down, the mouse buttons and its
@@ -110,7 +124,42 @@ pub struct Input {
     pub right: bool,
     pub dx: i32,
     pub dy: i32,
+    /// The cursor on the 320x200 screen, where the front end has one
+    /// (the screens' buttons are hit by it); None leaves it where it was.
+    pub at: Option<(i32, i32)>,
 }
+
+/// XnGine's mouse as 12B136 leaves it: the buttons (bit 0 left, bit 1
+/// right), then x and y words at +4, +6.
+const MOUSE: u32 = 0x12_AC00;
+
+/// One frame's input into the game's memory, and about one BIOS tick of
+/// time: the scan table, the mouse, its motion and the timers.
+fn apply_input(m: &mut Machine, inp: &Input) {
+    for c in 0..0xC8u32 {
+        m.w8(input::KEYS + c, inp.keys.contains(&(c as u8)) as u8);
+    }
+    m.w8(input::BUTTONS, inp.left as u8);
+    m.w8(input::BUTTONS + 1, inp.right as u8);
+    m.w8(MOUSE, inp.left as u8 | (inp.right as u8) << 1);
+    if let Some((x, y)) = inp.at {
+        m.w16(MOUSE + 4, x as u16);
+        m.w16(MOUSE + 6, y as u16);
+    }
+    m.w32(input::MOTION, inp.dx as u32);
+    m.w32(input::MOTION + 4, inp.dy as u32);
+    m.w32(TICKS, m.r32(TICKS).wrapping_add(1));
+    // XnGine's timer counts at about 140 Hz (7E097 takes a count as
+    // 724h/256 ms); a BIOS tick (54.9 ms) is about 7.7 of them
+    m.w32(crate::motion::TICKS, m.r32(crate::motion::TICKS).wrapping_add(8));
+}
+
+/// A front end's input for the frames the game shows inside a turn: the
+/// modal message box's loop (3F25E) presents each frame (CDD81) and waits
+/// for the next input, as the original's own loop does; the waits for a
+/// key or a button let go take input until it is. Called with the frame
+/// shown; it answers the next frame's input.
+pub type Feed = Box<dyn FnMut(&Machine) -> Input>;
 
 /// What a front end shows: where the player is, health, the time, and the
 /// messages the turn produced.
@@ -137,6 +186,10 @@ pub struct Defaults {
     pub messages: Vec<String>,
     /// Error boxes (archive, faction file, configuration).
     pub errors: Vec<String>,
+    /// The front end's input inside a turn (`Feed`). None: message boxes
+    /// are not shown (their text goes to `messages`) and the waits for a
+    /// key or button let go take it as let go at once.
+    pub feed: Option<Feed>,
 }
 
 fn cstr(m: &Machine, at: u32) -> String {
@@ -211,6 +264,53 @@ impl Defaults {
                 let _ = crate::logbook::key(m, self);
                 return 0;
             }
+            // 58E15: the paper doll, for real (its file loads and frees
+            // real, the texture cache and 4D195 by default)
+            0x5_8E15 => {
+                let (x, y) = (args.first().copied().unwrap_or(0), args.get(1).copied().unwrap_or(0));
+                let _ = crate::doll::paper_doll(m, &mut Dolling(self), x, y, DOLL_FRAME);
+                return 0;
+            }
+            // the spellbook: its frame 4193C and its opening 417C8
+            0x4_193C => {
+                let _ = crate::spellbook::frame(m, &mut Screens(self));
+                return 0;
+            }
+            0x4_17C8 => {
+                let forced = args.first().copied().unwrap_or(0);
+                return crate::spellbook::open(m, &mut Screens(self), forced).unwrap_or(0);
+            }
+            // options: the frame 433DA, the opening 4330A, the closing
+            // 434F2 (also a button's handler)
+            0x4_33DA => {
+                let _ = crate::options::frame(m, &mut Screens(self));
+                return 0;
+            }
+            0x4_330A => {
+                let forced = args.first().copied().unwrap_or(0);
+                return crate::options::open(m, &mut Screens(self), forced).unwrap_or(0);
+            }
+            0x4_34F2 => return crate::options::close(m, &mut Screens(self)).unwrap_or(0),
+            // the item maker: the frame 56004, the opening 55E35 (kind),
+            // the closing 561D8
+            0x5_6004 => {
+                let _ = crate::itemmaker::frame(m, &mut Screens(self));
+                return 0;
+            }
+            0x5_5E35 => return crate::itemmaker::open(m, &mut Screens(self), args.first().copied().unwrap_or(0)),
+            0x5_61D8 => return crate::itemmaker::close(m, &mut Screens(self)).unwrap_or(0),
+            // 3EC2A, the message box: shown for real when the front end
+            // feeds the frames inside a turn (its text kept either way;
+            // a caller that gives only the text gives kind 1)
+            0x3_EC2A if self.feed.is_some() => {
+                let text = args.first().copied().unwrap_or(0);
+                if text != 0 {
+                    self.messages.push(cstr(m, text));
+                }
+                let kind = args.get(1).copied().unwrap_or(1);
+                let _ = crate::msgbox::open(m, &mut Screens(self), text, kind);
+                return 0;
+            }
             _ => {}
         }
         *self.answered.entry(addr).or_insert(0) += 1;
@@ -224,7 +324,7 @@ impl Defaults {
             }
             // messages: the message line (7CBA1), a message (3F09F), a box
             // (3EC2A), text drawn (7CA1F): kept as text
-            0x7_CBA1 | 0x3_F09F | 0x3_EC2A | 0x7_CA1F => {
+            0x7_CBA1 | 0x7_CB4F | 0x3_F09F | 0x3_EC2A | 0x7_CA1F => {
                 match args.first() {
                     Some(&p) if p != 0 => self.messages.push(cstr(m, p)),
                     _ => {}
@@ -277,6 +377,26 @@ impl Defaults {
             0x2_5BDD => 0x40,
             // everything else: 0
             _ => 0,
+        }
+    }
+}
+
+/// The paper doll's frame: its copy of a hood or cloak lives at ebp - A8h.
+const DOLL_FRAME: u32 = 0x3F_1000;
+
+/// The paper doll's calls: the pictures loaded onto the heap and freed
+/// for real (6CB53, A0024); the rest to `Defaults`.
+struct Dolling<'a>(&'a mut Defaults);
+
+impl crate::doll::DollHooks for Dolling<'_> {
+    fn call(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32 {
+        match addr {
+            0x6_CB53 => disk::load_file(m, self.0, args[0], args[1]).unwrap_or(0),
+            0xA_0024 => {
+                crate::heap::release(m, args[0], args[1], args[2]);
+                0
+            }
+            _ => self.0.answer(m, addr, args),
         }
     }
 }
@@ -428,6 +548,12 @@ impl Engine {
             let class = m.r32(newgame::CLASS);
             m.w8(class + 0x34, opts.character.hit_die);
         }
+        let m = &mut self.m;
+        let p = m.r32(PLAYER);
+        for (i, b) in opts.name.bytes().take(0x1F).chain([0]).enumerate() {
+            m.w8(p + i as u32, b);
+        }
+        finish_generation(m);
         let (m, h) = (&mut self.m, &mut self.h);
         m.guard(|m| newgame::finish_character(m, h)).flatten().ok_or("character")?;
         self.boot_world()?;
@@ -457,17 +583,7 @@ impl Engine {
     /// game ended: `Engine::m.exit_code`).
     pub fn turn(&mut self, inp: &Input) -> Option<()> {
         let m = &mut self.m;
-        for c in 0..0xC8u32 {
-            m.w8(input::KEYS + c, inp.keys.contains(&(c as u8)) as u8);
-        }
-        m.w8(input::BUTTONS, inp.left as u8);
-        m.w8(input::BUTTONS + 1, inp.right as u8);
-        m.w32(input::MOTION, inp.dx as u32);
-        m.w32(input::MOTION + 4, inp.dy as u32);
-        m.w32(TICKS, m.r32(TICKS).wrapping_add(1));
-        // XnGine's timer counts at about 140 Hz (7E097 takes a count as
-        // 724h/256 ms); a BIOS tick (54.9 ms) is about 7.7 of them
-        m.w32(crate::motion::TICKS, m.r32(crate::motion::TICKS).wrapping_add(8));
+        apply_input(m, inp);
         let h = &mut self.h;
         let r = m.guard(|m| mainloop::iteration(m, h)).flatten();
         if let Some(msg) = m.unhooked_fatal.take() {
@@ -909,5 +1025,205 @@ impl crate::logbook::LogOpenHooks for Defaults {
     /// 3B1F3(1): the sheet reopened, for real.
     fn sheet(&mut self, m: &mut Machine) {
         let _ = crate::charsheet::open(m, self, 1);
+    }
+}
+
+// ---- the screens the frame reaches by address, run as the ports ----
+
+impl Defaults {
+    /// A frame shown inside a turn (CDD81 in a modal loop): the front end
+    /// sees it and answers the next frame's input. Without a feed, nothing.
+    fn present(&mut self, m: &mut Machine) {
+        if let Some(f) = self.feed.as_mut() {
+            let inp = f(m);
+            apply_input(m, &inp);
+        }
+    }
+
+    /// A spin while scan code `code` is down (the keyboard interrupt lets
+    /// it go): frames fed until it is let go; without a feed, at once.
+    fn let_go(&mut self, m: &mut Machine, code: u32) {
+        while self.feed.is_some() && m.r8(input::KEYS + code) != 0 {
+            self.present(m);
+        }
+        m.w8(input::KEYS + code, 0);
+    }
+
+    /// 12B136, the mouse read while its buttons are down (the callers loop
+    /// on [12AC00]): the next frame's input, or let go without a feed.
+    fn mouse_read(&mut self, m: &mut Machine) {
+        if self.feed.is_some() && m.r8(MOUSE) != 0 {
+            self.present(m);
+        } else {
+            m.w8(MOUSE, 0);
+        }
+    }
+}
+
+/// The hooks of the screens the Engine runs for real: the spellbook, the
+/// options, the item maker and the modal message box. Their drawing is
+/// screen.rs's, their files load for real, the waits for a key or the
+/// mouse let go take the front end's input (`Defaults::feed`), and the
+/// rest goes to `Defaults::answer`.
+struct Screens<'a>(&'a mut Defaults);
+
+impl Screens<'_> {
+    fn load_file(&mut self, m: &mut Machine, name: u32) -> u32 {
+        disk::load_file(m, self.0, name, 0).unwrap_or(0)
+    }
+}
+
+impl crate::text::TextHooks for Screens<'_> {
+    fn quest_symbol(&mut self, m: &mut Machine, name: u32, kind: u32, other: u32) -> Option<u32> {
+        crate::text::TextHooks::quest_symbol(self.0, m, name, kind, other)
+    }
+    fn building_npc(&mut self, m: &mut Machine, building: u32) -> u32 {
+        crate::text::TextHooks::building_npc(self.0, m, building)
+    }
+}
+
+impl crate::msgbox::ModalHooks for Screens<'_> {
+    fn call(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32 {
+        match addr {
+            // CDD81 (1): the box's frame shown, the next input taken
+            0xC_DD81 => {
+                self.0.present(m);
+                0
+            }
+            0x12_B136 => {
+                self.0.mouse_read(m);
+                0
+            }
+            _ => self.0.answer(m, addr, args),
+        }
+    }
+}
+
+impl crate::options::OptionsHooks for Screens<'_> {
+    fn call(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32 {
+        match addr {
+            crate::options::SPIN_OPEN | crate::options::SPIN_CLOSE => {
+                self.0.let_go(m, 1);
+                0
+            }
+            0x6_CB53 => self.load_file(m, args[0]),
+            _ => self.0.answer(m, addr, args),
+        }
+    }
+}
+
+impl crate::item::ItemHooks for Screens<'_> {
+    /// 3A0C0: the spell's cost, for real.
+    fn spell_cost(&mut self, m: &mut Machine, spell: u32, caster: u32) -> u32 {
+        crate::spell::spell_cost(m, spell, caster).unwrap_or(0) as u32
+    }
+}
+
+impl crate::itemmaker::MakerHooks for Screens<'_> {
+    fn call(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32 {
+        match addr {
+            crate::itemmaker::SPIN_PICKED | crate::itemmaker::SPIN_CANCEL | crate::itemmaker::SPIN_CLOSE => {
+                self.0.let_go(m, 1);
+                0
+            }
+            0x6_CB53 => self.load_file(m, args[0]),
+            0x12_B136 => {
+                self.0.mouse_read(m);
+                0
+            }
+            // 392AD, the open pick list (not ported): still browsing
+            0x3_92AD => {
+                *self.0.answered.entry(addr).or_insert(0) += 1;
+                u32::MAX
+            }
+            _ => self.0.answer(m, addr, args),
+        }
+    }
+}
+
+impl crate::disease::ScheduleHooks for Screens<'_> {
+    fn message(&mut self, m: &mut Machine, text: u32) {
+        self.0.answer(m, 0x7_CBA1, &[text]);
+    }
+    fn notice(&mut self, m: &mut Machine, text: u32, flag: u32) {
+        self.0.answer(m, 0x3_EC2A, &[text, flag]);
+    }
+    fn paper_doll(&mut self, m: &mut Machine) {
+        self.0.answer(m, 0x5_8E15, &[0, 0]);
+    }
+    fn hands(&mut self, m: &mut Machine) {
+        self.0.answer(m, 0x7_28D2, &[]);
+    }
+}
+
+impl crate::spellbook::BookHooks for Screens<'_> {
+    fn open(&mut self, m: &mut Machine, forced: u32) -> u32 {
+        crate::spellbook::open(m, self, forced).unwrap_or(0)
+    }
+    /// 144FB4 of the picture record: at its own x and y.
+    fn picture(&mut self, m: &mut Machine, pic: u32) {
+        let w = |m: &Machine, at: u32| m.r16(pic.wrapping_add(at)) as i32;
+        let (x, y, ww, hh) = (w(m, 0), w(m, 2), w(m, 4), w(m, 6));
+        let _ = crate::screen::picture(m, x, y, ww, hh, pic.wrapping_add(0xC));
+    }
+    fn text(&mut self, m: &mut Machine, text: u32, x: u32, y: u32, a: u32, b: u32) {
+        let _ = crate::screen::text_in(m, text, x as i32, y as i32, a as u8, b as u8);
+    }
+    fn font(&mut self, m: &mut Machine, n: u32) {
+        crate::screen::font_select(m, n);
+    }
+    /// 7D53F, the pick list, for real (-1, still browsing, where it stops).
+    fn poll(&mut self, m: &mut Machine, list: u32) -> u32 {
+        crate::picklist::run(m, list).unwrap_or(u32::MAX)
+    }
+    fn show(&mut self, m: &mut Machine, record: u32) {
+        let _ = crate::spellbook::page(m, record);
+    }
+    fn sound(&mut self, m: &mut Machine, sound: u32, source: u32, volume: u32) {
+        self.0.answer(m, 0x6_9938, &[sound, source, volume]);
+    }
+    fn say(&mut self, m: &mut Machine, text: u32) {
+        self.0.answer(m, 0x7_CBA1, &[text]);
+    }
+    fn broadcast(&mut self, m: &mut Machine, kind: u32, obj: u32) {
+        self.0.answer(m, 0x4_BC43, &[kind, obj]);
+    }
+    fn cast(&mut self, m: &mut Machine, spell: u32, target: u32, forced: u32) {
+        self.0.answer(m, 0x5_ABE6, &[spell, target, forced]);
+    }
+}
+
+impl crate::picklist::PickHooks for Screens<'_> {
+    fn blit(&mut self, m: &mut Machine, x: u32, y: u32, w: u32, h: u32, pic: u32) {
+        self.0.answer(m, 0x14_4E84, &[x, y, w, h, pic, 0]);
+    }
+}
+
+impl crate::spellbook::ShelfHooks for Screens<'_> {
+    fn button(&mut self, m: &mut Machine, handler: u32) {
+        self.0.answer(m, handler, &[]);
+    }
+    fn help(&mut self, m: &mut Machine, id: u32, flag: u32) {
+        self.0.answer(m, 0x3_F09F, &[id, flag]);
+    }
+    /// 42F0F: the action's key, for real.
+    fn key(&mut self, m: &mut Machine, code: u32) -> u32 {
+        input::down(m, code)
+    }
+    fn not_ready(&mut self, m: &mut Machine, text: u32) {
+        self.0.answer(m, 0x7_CB4F, &[text]);
+    }
+    fn load(&mut self, m: &mut Machine, name: u32) -> u32 {
+        self.load_file(m, name)
+    }
+    /// The escape key 41D27 waits on, let go.
+    fn release_key(&mut self, m: &mut Machine) {
+        self.0.let_go(m, 1);
+    }
+    fn mouse(&mut self, m: &mut Machine) {
+        self.0.mouse_read(m);
+    }
+    fn back(&mut self, m: &mut Machine, addr: u32, args: &[u32]) {
+        self.0.answer(m, addr, args);
     }
 }
