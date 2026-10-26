@@ -26,7 +26,8 @@ code buffer, C0700's state (C0600..C0620) and its patched immediates
 
 Line: op seed a b c d e f g h | x0 y0 x1 y1 | result | digests
 (sprite: x y w h sw sh flags hi; mirror: frame dy file frames - - - -
-(file FF: synthetic); block: w h stride dst-offset - - - -; fit: w h bw bh - - - -;
+(file FF: synthetic, FE: aimed - one frame x 0 w h of literal or run
+rows, from e f g h = x w h kind); block: w h stride dst-offset - - - -; fit: w h bw bh - - - -;
 result: ok, fault, bound, garbage)."""
 import os
 import random
@@ -160,6 +161,19 @@ def mirror_cif(frames, seed):
     return bytes(out)
 
 
+def aimed_cif(x, w, h, kind):
+    """One frame at x (row 0), w wide: per row (h of them, 4 when h is 0)
+    a literal of w bytes 80h + i (kind bit 0 clear) or a run of w bytes
+    kind >> 1."""
+    data = bytearray()
+    for row in range(h or 4):
+        if kind & 1:
+            data += bytes([0x80 | (w - 1), (kind >> 1) & 0xFF])
+        else:
+            data += bytes([w - 1]) + bytes(0x80 + ((i + row) & 0x7F) for i in range(w))
+    return struct.pack('<6H', x, 0, w, h, 0, len(data)) + bytes(data)
+
+
 def wild(flags):
     """Does the compiled code hold a column whose skip doesn't fit its
     je's byte (a column longer than 89h)? Its layout: 8A 86 d32 0A C0 74 j
@@ -191,6 +205,8 @@ def case(n, r, aim):
     e.write(STATE[0], STATE0)
     e.write(PATCHES[0], PATCHES0)
     op = OPS[n % len(OPS)] if n < 70 else r.choice(OPS)
+    if aim:
+        op = (None, 'sprite', 'mirror', 'mirror', 'fit')[aim]
     seed = r.getrandbits(32)
     c = r.random()
     if c < 0.5:
@@ -235,6 +251,24 @@ def case(n, r, aim):
             coded = flags & 8 and sh > 0 and sw > 0
             hi = 1 if r.random() < 0.03 else 0
             x, y = coord(x0, x1), coord(y0, y1)
+            if aim:
+                # the scale quotients at their 16-bit ends: 7FFFh (w or h
+                # 32767 over 256) and -8000h (128 over FFFFh); a wide one
+                # left of the clip (the cut gives up before compiling)
+                k = r.randrange(4)
+                flags &= 0x8000
+                coded = False
+                if k == 0:
+                    w, sw, x = 32767, 256, x0 - 32767 - r.randrange(0, 40)
+                elif k == 1:
+                    h, sh = 32767, 256
+                    w, sw = r.randrange(3, 60), r.randrange(8, 60)
+                elif k == 2:
+                    w, sw = 128, 0xFFFF
+                else:
+                    h, sh = 128, 0xFFFF
+                    w, sw = r.randrange(3, 60), r.randrange(8, 60)
+                hi = 0
             e.write(SRC, picture_data(sw, sh, coded, seed ^ 0x5A5A))
             args = [x & m32, y & m32, w & m32, (h & 0xFFFF) | (hi << 16), sw, sh, flags, hi]
             e.call(0xC0700, stack=(sw, sh, flags, SRC), eax=x & m32, edx=y & m32, ebx=w & m32,
@@ -242,16 +276,34 @@ def case(n, r, aim):
             res = 'garbage' if e.divide_errors != divs or wild(flags) else 'ok'
         elif op == 'mirror':
             real = r.random() < 0.3
-            if real:
+            if aim:
+                # aim 2: a literal ending on the screen's first byte (x + n
+                # = 320 a row above the screen) or near it; aim 3: a
+                # height of 0 (2^32 rows: the counts' high half)
+                if aim == 2:
+                    x = r.randrange(192, 320)
+                    w = 320 - x + r.choice([0, 0, 0, -1, 1])
+                    w = max(1, min(128, w))
+                    h = r.choice([1, 1, 2, 3])
+                    dy = -r.choice([1, 1, h, r.randrange(1, 4)])
+                else:
+                    x, w, h = r.randrange(0, 200), r.randrange(1, 129), 0
+                    dy = r.randrange(-3, 150)
+                kind = r.choice([0, 1, 1, 2 * r.getrandbits(8) + 1])
+                frame, frames, fi = 0, 1, 0xFE
+                data, extra = aimed_cif(x, w, h, kind), [x, w, h, kind]
+            elif real:
                 fi = r.randrange(len(CIFS))
                 data, frames = CIFS[fi], 6
             else:
                 fi, frames = 0xFF, r.randrange(1, 5)
                 data = mirror_cif(frames, seed ^ 0x6B6B)
-            frame = r.randrange(frames)
-            dy = r.choice([0, 0, r.randrange(-40, 200), -r.randrange(0, 250)])
+            if not aim:
+                frame = r.randrange(frames)
+                dy = r.choice([0, 0, r.randrange(-40, 200), -r.randrange(0, 250)])
+                extra = [0, 0, 0, 0]
             e.write(SRC, data + bytes(fill(seed ^ 0x77, SRCN - len(data))))
-            args = [frame, dy & m32, fi, frames, 0, 0, 0, 0]
+            args = [frame, dy & m32, fi, frames] + extra
             e.call(0xCDB7A, eax=SRC, edx=frame, ebx=dy & m32)
             res = 'ok'
         elif op == 'block':
@@ -265,6 +317,14 @@ def case(n, r, aim):
         else:
             w, h = r.choice([0, 1, r.randrange(1, 300), r.randrange(-300, 0)]), r.choice([0, 1, r.randrange(1, 300)])
             bw, bh = r.choice([0, 1, r.randrange(1, 200), w]), r.choice([0, 1, r.randrange(1, 200), h])
+            if aim:
+                # negative sides: the dividends' sign (sar edx,1Fh)
+                w, h = r.randrange(-300, 300), r.randrange(-300, 300)
+                bw, bh = r.randrange(-300, 300), r.randrange(-300, 300)
+                if r.random() < 0.5:
+                    bw = -abs(bw) - 1
+                else:
+                    bh = -abs(bh) - 1
             e.w16(FITW, w & 0xFFFF)
             e.w16(FITH, h & 0xFFFF)
             args = [w & 0xFFFF, h & 0xFFFF, bw & m32, bh & m32, 0, 0, 0, 0]
@@ -292,3 +352,10 @@ def case(n, r, aim):
 
 for n in range(count):
     case(n, r, 0)
+
+# aimed, on their own stream (the lines above are unchanged): C0700's
+# quotient ends, CDB7A's literal end at the screen's first byte and its
+# height-0 frames, 7D19B's negative sides
+ar = random.Random(0x5C4)
+for n in range(160):
+    case(count + n, ar, 1 + n % 4)
