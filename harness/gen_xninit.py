@@ -20,6 +20,10 @@ Lines (OP | args | plants | outcome | log | digests):
 - drawers MODE: 12A254; the five dwords at 12A009 and [CEA48].
 - path NAME: C0ED0 (the data directory planted); the 60h bytes at C0B52.
 - normal A B C: 14BDF7; EAX EDX EBX after.
+- align V A, shrow, rng K, marks/smap/stars/joy/noise/jitter S (S the
+  fill of 300000..320000), font S N SLOT: 4ED36's XnGine pieces (CE66C,
+  C9EA7, 153990, C9EB2, CDC4B, C9BF7, 152BDC, C5200, 12F500, 12DB28 then
+  12DB50); the values or page digests they write.
 Unchecked here: the out-of-memory exits (a malloc failing).
 """
 import os
@@ -37,6 +41,7 @@ from fill import fnv  # noqa: E402
 exe, game = sys.argv[1], sys.argv[2]
 seed = int(sys.argv[3]) if len(sys.argv) > 3 else 1
 N = int(sys.argv[4]) if len(sys.argv) > 4 else 400
+N2 = 120
 r = random.Random(seed)
 
 e, d, _, _ = dos.boot(exe, game, ['Z.CFG'])
@@ -323,6 +328,78 @@ for n in range(60):
     del log[:]
     e.write(0x300000, bytes(0x40000))
     print((loadsyn_case if n < 36 else near_normal_case)(), flush=True)
+
+
+# aim block 2 (own stream): the XnGine pieces of the game's init 4ED36
+FILL = 0x300000, 0x20000
+
+
+def fill(s):
+    # the same pattern tests/xninit.rs makes: (i * 9E3779B1h + s) >> 13
+    e.write(FILL[0], bytes((((i * 0x9E3779B1 + s) & 0xFFFFFFFF) >> 13) & 0xFF for i in range(FILL[1])))
+
+
+def dw(v):
+    return (v & 0xFFFFFFFF).to_bytes(4, 'little')
+
+
+def piece_case():
+    op = r.choice(['align', 'shrow', 'rng', 'marks', 'smap', 'stars', 'stars', 'stars', 'joy', 'noise', 'jitter', 'font', 'font'])
+    seedv = word([0, 1, 0x1002, 0x1003, 0xFFFF, 0x10000, None, r.randrange(0x1003)])
+    if op == 'align':
+        v, a = word([0, 1, 0xFFFFFFFF, 0x7FFFFFFF, None]), r.choice([1, 2, 4, 0x10, 0x1000, 0, 3])
+        out = run(lambda: e.call(0xCE66C, eax=v, edx=a))
+        return 'align | %x %x | - | %s | - | %x' % (v, a, out, e.reg('eax'))
+    if op == 'shrow':
+        pl = plant([(0x136915, dw(word([0, 0x300000, None])))])
+        out = run(lambda: e.call(0xC9EA7))
+        return 'shrow | - | %s | %s | - | %x' % (pl, out, e.reg('eax'))
+    if op == 'rng':
+        k = r.randrange(1, 6)
+        pl = plant([(0x153800, dw(seedv))])
+        out = run(lambda: [e.call(0x153990) for _ in range(k)])
+        return 'rng | %x | %s | %s | - | %x %x' % (k, pl, out, e.reg('eax'), e.u32(0x153800))
+    s = r.getrandbits(32)
+    fill(s)
+    if op in ('marks', 'smap'):
+        a = r.choice([0x300000, 0x300004, 0x300100])
+        b = r.choice([0x310000, 0x300080, 0x3000FF, 0x303000, 0x302F00])
+        pl = plant([(0x136915, dw(a)), (0x195D18, dw(b))])
+        out = run(lambda: e.call(0xC9EB2) if op == 'marks' else e.call(0xCDC4B, eax=b))
+        return '%s | %x | %s | %s | - | %s' % (op, s, pl, out, pages([FILL]))
+    if op == 'stars':
+        w = [word([0, 1, 0x14, 0x15, 0x13F, 0xC7, 0xFFFF, None, r.randrange(0x200)]) for _ in range(4)]
+        if r.random() < 0.2:
+            w[3] = (w[1] + 0x14) & 0xFFFF
+        if r.random() < 0.2:
+            w[2] = w[0]
+        pl = plant([(0x153800, dw(seedv)), (0x142940, dw(w[0])), (0x142944, dw(w[1])), (0x142948, dw(w[2])),
+                    (0x14294C, dw(w[3]))])
+        out = run(lambda: e.call(0xC9BF7))
+        return 'stars | %x | %s | %s | - | %s %x' % (s, pl, out, pages([(0xC7000, 0x1000)]), e.u32(0x153800))
+    if op == 'joy':
+        pl = plant([(0x152A00, bytes(r.getrandbits(8) for _ in range(0x70)))])
+        out = run(lambda: e.call(0x152BDC))
+        return 'joy | %x | %s | %s | - | %s' % (s, pl, out, pages([(0x152000, 0x1000)]))
+    if op in ('noise', 'jitter'):
+        pl = plant([(0x153800, dw(seedv))])
+        out = run(lambda: e.call(0xC5200 if op == 'noise' else 0x12F500))
+        return '%s | %x | %s | %s | - | %s %x' % (op, s, pl, out, pages([(0xC4000, 0x2000), (0x12D000, 0x3000)]),
+                                                  e.u32(0x153800))
+    # font: 12DB28 (font N into slot), then 12DB50 selects the slot
+    n, slot = r.choice([0, 1, 2, 3, 4, 4, 5, 0x10]), r.randrange(5)
+    pl = plant([(0x153800, dw(seedv))])
+    out = run(lambda: (e.call(0x6D4DD), e.call(0x12DB28, eax=n, edx=slot), e.call(0x12DB50, eax=slot)))
+    return 'font | %x %x %x | %s | %s | %s | %s' % (s, n, slot, pl, out, logged(), blocks())
+
+
+r = random.Random(seed * 1000 + 2)
+for n in range(N2):
+    CASE[0] = N + 60 + n
+    snap.restore()
+    del log[:]
+    e.write(0x300000, bytes(0x40000))
+    print(piece_case(), flush=True)
 
 # the plain init harness/xninit.py runs (no plants, EBX = ECX = 0):
 # tests/xninit.rs checks xninit::init_default against it

@@ -1101,3 +1101,188 @@ impl XnHooks for ModelHooks {
 pub fn init_default(m: &mut Machine) -> Option<()> {
     init(&mut ModelHooks::default(), m, 0, 0)
 }
+
+// --- the XnGine pieces of the game's init 4ED36
+
+/// CE66C: `v` rounded up to a multiple of the power of two `a`.
+pub fn align(v: u32, a: u32) -> u32 {
+    let a = a.wrapping_sub(1);
+    v.wrapping_add(a) & !a
+}
+
+/// CE88D: the mouse's sensitivity (int 33h 1Ah, a double-speed of 32h).
+pub fn mouse_sensitivity(h: &mut impl XnHooks, m: &mut Machine, x: u32, y: u32) {
+    int(h, m, 0x33, Regs { eax: 0x1A, ebx: x, ecx: y, edx: 0x32, ..Regs::default() });
+}
+
+const SHADES: u32 = 0x13_6915;
+const SEED: u32 = 0x15_3800;
+
+/// C9EA7: the shade block's row 3Fh.
+pub fn shade_row(m: &Machine) -> u32 {
+    m.r32(SHADES).wrapping_add(0x3F00)
+}
+
+/// 153990: XnGine's generator, `x * 31Dh mod 1003h` on the low word.
+pub fn rng(m: &mut Machine) -> u32 {
+    let r = (m.r16(SEED) as u32 * 0x31D) % 0x1003;
+    m.w32(SEED, r);
+    r
+}
+
+/// C9EB2: the shade block's 40h rows start with 32 bytes of FFh (the
+/// first then 0) and end in FFh; [195D18]'s rows end in 77h.
+pub fn mark_shades(m: &mut Machine) {
+    let mut s = m.r32(SHADES);
+    for _ in 0..0x40 {
+        for k in 0..8 {
+            m.w32(s.wrapping_add(k * 4), u32::MAX);
+        }
+        m.w8(s.wrapping_add(0xFF), 0xFF);
+        m.w8(s, 0);
+        s = s.wrapping_add(0x100);
+    }
+    let mut s = m.r32(0x19_5D18);
+    for _ in 0..0x40 {
+        m.w8(s.wrapping_add(0xFF), 0x77);
+        s = s.wrapping_add(0x100);
+    }
+}
+
+/// CDC4B: at `to`, the identity, 0Dh shade rows from row 32h going up by
+/// three, then 200h bytes of F5h.
+pub fn shade_map(m: &mut Machine, to: u32) {
+    let mut d = to;
+    for k in 0..0x100u32 {
+        m.w8(d, k as u8);
+        d = d.wrapping_add(1);
+    }
+    let mut s = m.r32(SHADES).wrapping_add(0x3200);
+    for _ in 0..0xD {
+        for _ in 0..0x40 {
+            let v = m.r32(s);
+            m.w32(d, v);
+            d = d.wrapping_add(4);
+            s = s.wrapping_add(4);
+        }
+        s = s.wrapping_sub(0x300);
+    }
+    for _ in 0..0x80 {
+        m.w32(d, 0xF5F5_F5F5);
+        d = d.wrapping_add(4);
+    }
+}
+
+/// `div cx` of a generator value (DX = 0). None for a zero divisor: #DE,
+/// which stops the original where the vectors run it (XnGine's handler
+/// 149FC8, set by 4FDB8, is not ported: under the game the star field
+/// needs a window more than 14h rows high and one column wide).
+fn rem16(v: u32, d: u16) -> Option<u16> {
+    (d != 0).then(|| (v % d as u32) as u16)
+}
+
+/// C9BF7: 100 stars at C7B8B (x, y in 1/64ths inside the window
+/// 142940..; y keeps 14h clear of the bottom; a direction of +-1).
+pub fn stars(m: &mut Machine) -> Option<()> {
+    let mut s = 0xC_7B8Bu32;
+    for _ in 0..100 {
+        let r = rng(m);
+        let d = (m.r32(0x14_294C) as u16).wrapping_sub(m.r16(0x14_2944)).wrapping_sub(0x14);
+        let y = rem16(r, d)?.wrapping_add(m.r16(0x14_2944)) << 6;
+        m.w16(s + 2, y);
+        let d = (m.r32(0x14_2948) as u16).wrapping_sub(m.r16(0x14_2940));
+        let r = rng(m);
+        let x = rem16(r, d)?.wrapping_add(m.r16(0x14_2940)) << 6;
+        m.w16(s, x);
+        let dir = if rng(m) & 0x20 != 0 { 0xFFFF } else { 1 };
+        m.w16(s + 4, dir);
+        s += 6;
+    }
+    Some(())
+}
+
+/// 152BDC: the joystick's centres (7D00h) and sums.
+pub fn joystick_centres(m: &mut Machine) {
+    for a in [0x15_2A10, 0x15_2A18, 0x15_2A40, 0x15_2A48] {
+        m.w32(a, 0x7D00);
+    }
+    for a in [0x15_2A14, 0x15_2A1C, 0x15_2A44, 0x15_2A4C] {
+        m.w32(a, 0);
+    }
+    m.w16(0x15_2A30, 0);
+    m.w16(0x15_2A60, 0);
+}
+
+/// C524A: the smoothstep table at C4904 (b from -100h to FFh):
+/// `((300h - 2b) b^2 + 8000h) >> 16`.
+pub fn smoothstep(m: &mut Machine) {
+    for b in -0x100i32..0x100 {
+        let v = (0x300i32.wrapping_sub(b.wrapping_mul(2)))
+            .wrapping_mul(b.wrapping_mul(b))
+            .wrapping_add(0x8000)
+            >> 16;
+        m.w32((0xC_4D04i32 + b * 4) as u32, v as u32);
+    }
+}
+
+/// C5200: C524A, then the generator seeded with 1 fills the noise
+/// permutation C4100 and its copy C4500 (one more entry wrapping round).
+pub fn noise(m: &mut Machine) {
+    smoothstep(m);
+    m.w32(SEED, 1);
+    for k in 0..0x100 {
+        let v = rng(m) & 0xFF;
+        m.w32(0xC_4100 + k * 4, v);
+        m.w32(0xC_4500 + k * 4, v);
+    }
+    let v = m.r32(0xC_4100);
+    m.w32(0xC_4900, v);
+}
+
+/// 12F500: from the generator, 200h steps of -1/0/1 at 12DE18, then C8h
+/// triples: -4..3 at 12E938, 8..7Fh at 12EC58, +-1 at 12E618.
+pub fn jitter(m: &mut Machine) {
+    for k in 0..0x200 {
+        let v = ((rng(m) & 0x3F) as i32 - 0x20).clamp(-1, 1);
+        m.w32(0x12_DE18 + k * 4, v as u32);
+    }
+    for k in 0..0xC8 {
+        let a = (rng(m) & 7).wrapping_sub(4);
+        m.w32(0x12_E938 + k * 4, a);
+        let b = (rng(m) & 0x7F).max(8);
+        m.w32(0x12_EC58 + k * 4, b);
+        let c = (rng(m) & 1).wrapping_sub(1) | 1;
+        m.w32(0x12_E618 + k * 4, c);
+    }
+}
+
+/// 12DB28: font `n` (EAX, as four digits into the name at 12DA00) loaded
+/// onto the heap into slot `slot`.
+pub fn load_font(h: &mut impl XnHooks, m: &mut Machine, n: u32, slot: u32) -> Option<()> {
+    digits(m, n, 0x12_DA04, 4);
+    let p = load(h, m, 0x12_DA00, 0)?;
+    m.w32(0x12_DA54u32.wrapping_add(slot.wrapping_mul(4)), p);
+    Some(())
+}
+
+/// 12DB50: select font `slot`: its address and first two words. An empty
+/// slot exits through clean-ups (143700, 142764, 149EF8) by address after
+/// its message.
+pub fn select_font(h: &mut impl XnHooks, m: &mut Machine, slot: u32) -> Option<()> {
+    let p = m.r32(0x12_DA54u32.wrapping_add(slot.wrapping_mul(4)));
+    if p == 0 {
+        for a in [0x14_3700, 0x14_2764, 0x14_9EF8] {
+            h.call(m, a, 0);
+        }
+        int(h, m, 0x21, Regs { eax: 0x900, edx: 0x12_DA0D, ..Regs::default() });
+        m.exit_code = Some(0);
+        return None;
+    }
+    m.w32(0x12_DA50, slot);
+    m.w32(0x12_DA74, p);
+    let w = m.r16(p) as u32;
+    m.w32(0x12_DA40, w);
+    let w = m.r16(p.wrapping_add(2)) as u32;
+    m.w32(0x12_DA44, w);
+    Some(())
+}

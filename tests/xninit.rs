@@ -258,11 +258,80 @@ fn matches_original() {
                 let (a, b, c) = xninit::normalise(args[0], args[1], args[2]);
                 assert_eq!(format!("{a:x} {b:x} {c:x}"), p[5], "{ctx}");
             }
+            "align" => assert_eq!(format!("{:x}", xninit::align(args[0], args[1])), p[5], "{ctx}"),
+            "shrow" => assert_eq!(format!("{:x}", xninit::shade_row(&m)), p[5], "{ctx}"),
+            "rng" => {
+                let mut v = 0;
+                for _ in 0..args[0] {
+                    v = xninit::rng(&mut m);
+                }
+                assert_eq!(format!("{v:x} {:x}", m.r32(0x15_3800)), p[5], "{ctx}");
+            }
+            "marks" | "smap" | "stars" | "joy" | "noise" | "jitter" => {
+                // the plants go in after the fill, as the generator writes them
+                fill(&mut m, args[0]);
+                plant(&mut m, p[2]);
+                let got = match p[0] {
+                    "marks" => {
+                        xninit::mark_shades(&mut m);
+                        pages(&m, &[FILL])
+                    }
+                    "smap" => {
+                        let to = m.r32(0x19_5D18);
+                        xninit::shade_map(&mut m, to);
+                        pages(&m, &[FILL])
+                    }
+                    "stars" => {
+                        // a zero divisor's #DE: the original stops (compared as the outcome)
+                        let r = xninit::stars(&mut m);
+                        assert_eq!(r.is_some(), want_out == "ok", "{ctx}");
+                        if r.is_none() {
+                            n += 1;
+                            continue;
+                        }
+                        format!("{} {:x}", pages(&m, &[(0xC_7000, 0x1000)]), m.r32(0x15_3800))
+                    }
+                    "joy" => {
+                        xninit::joystick_centres(&mut m);
+                        pages(&m, &[(0x15_2000, 0x1000)])
+                    }
+                    _ => {
+                        if p[0] == "noise" {
+                            xninit::noise(&mut m);
+                        } else {
+                            xninit::jitter(&mut m);
+                        }
+                        format!("{} {:x}", pages(&m, &[(0xC_4000, 0x2000), (0x12_D000, 0x3000)]), m.r32(0x15_3800))
+                    }
+                };
+                assert_eq!(got, p[5], "{ctx}");
+            }
+            "font" => {
+                fill(&mut m, args[0]);
+                plant(&mut m, p[2]);
+                let r = common::run(&mut m, |m| {
+                    daggerfall::disk::build_tables(m)?;
+                    xninit::load_font(&mut h, m, args[1], args[2])?;
+                    xninit::select_font(&mut h, m, args[2])
+                });
+                assert_eq!(outcome(&m, &r), want_out, "{ctx}");
+                assert_eq!(logged(&h.log), p[4], "log, {ctx}: {:?}", h.log);
+                assert_eq!(blocks(&m), p[5], "memory, {ctx}");
+            }
             op => panic!("{op}"),
         }
         n += 1;
     }
     assert!(n > 0);
+}
+
+/// 300000..320000 as the generator fills it for the 4ED36 pieces.
+const FILL: (usize, usize) = (0x30_0000, 0x2_0000);
+
+fn fill(m: &mut Machine, s: u32) {
+    for i in 0..FILL.1 {
+        m.mem[FILL.0 + i] = ((i as u32).wrapping_mul(0x9E37_79B1).wrapping_add(s) >> 13) as u8;
+    }
 }
 
 fn hexs(b: &[u8]) -> String {
