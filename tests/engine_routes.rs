@@ -371,6 +371,70 @@ fn a_record_box_is_shown_under_a_feed() {
     assert!(frames.get() > 0, "the box's frames were fed");
 }
 
+/// STATUS.md's round 2 (enginerare.rs): a creature's armour values 4D195,
+/// the treasure extra 614FB, a climbable floor 82609, a door set moving
+/// 99922, the shake's sine CE6D4 and the point ahead CE70D, the quest
+/// events 2C406/31843, the guards 40C87, an item breaking 96F95 and a
+/// sound from an object 68F5E run their ports.
+#[test]
+fn rare_routines_run() {
+    use daggerfall::frame::FrameHooks;
+    let Some(mut e) = new_game() else { return };
+    let world = e.m.r32(0x19_5AC4);
+    let player = e.m.r32(0x19_5AA0);
+    // 82609: kinds 0 and FBh..108h climbable
+    let climb: Vec<u32> = [0, 0xFA, 0xFB, 0x108, 0x109].iter().map(|&w| answer(&mut e, 0x8_2609, &[w])).collect();
+    assert_eq!(climb, [1, 0, 1, 1, 0]);
+    // CE6D4 and CE70D: the tables' products
+    let want = daggerfall::xnvec::sine_times(&e.m, 0x40, 0x123);
+    assert_eq!(answer(&mut e, 0xC_E6D4, &[0x40, 0x123]), want);
+    let mut out = [0; 3];
+    e.h.call_out(&mut e.m, 0xC_E70D, &[0x100, 0x200, 0x400], &mut out);
+    let at = 0x3E_F100;
+    e.m.mem[at as usize..at as usize + 12].fill(0);
+    daggerfall::missile::ahead(&mut e.m, 0x100, 0x200, 0x400, at);
+    assert_eq!(out, [0, 4, 8].map(|i| e.m.r32(at + i)));
+    assert_ne!(out, [0; 3], "a step ahead");
+    // 4D195: a creature with nothing on has 100 everywhere
+    let cre = daggerfall::object::create_child(&mut e.m, world, 0, 0x300).expect("a creature");
+    for i in 0..0x1C {
+        e.m.w32(cre + 0x47 + 0x16F + 4 * i, 0);
+    }
+    answer(&mut e, 0x4_D195, &[cre]);
+    assert_eq!((0..7).map(|p| e.m.r8(cre + 0x47 + 0x44 + p)).collect::<Vec<_>>(), [100; 7]);
+    // 614FB: a kind-2 child carrying a kind-1Fh record
+    e.m.w32(cre + 0x3F, 0);
+    answer(&mut e, 0x6_14FB, &[cre]);
+    let extra = e.m.r32(cre + 0x3F);
+    assert_eq!(e.m.r8(extra), 2, "the treasure extra");
+    assert_eq!(e.m.r8(e.m.r32(extra + 0x3F)), 0x1F, "its record");
+    // 99922: a shut door opens, stamped and listed
+    let door = daggerfall::object::create_child(&mut e.m, world, 0, 0x80).expect("a door");
+    e.m.w8(door + 0x2E, 0);
+    for i in 0..4 {
+        e.m.w32(daggerfall::attack::MOVING + 4 * i, 0);
+    }
+    answer(&mut e, 0x9_9922, &[door, 0]);
+    assert_eq!(e.m.r32(door + 0x2B) & 0xC000_0000, 0xC000_0000);
+    assert_eq!(e.m.r32(daggerfall::attack::MOVING), door);
+    // 96F95: an item breaks to condition 0
+    let item = daggerfall::object::create_child(&mut e.m, player, 0, 0x90).expect("an item");
+    e.m.w8(item, 2);
+    e.m.w16(item + 0x47 + 0x2C, 30);
+    e.m.w16(item + 0x47 + 0x43, 0xFFFF);
+    answer(&mut e, 0x9_6F95, &[item]);
+    assert_eq!(e.m.r16(item + 0x47 + 0x2C), 0, "broken");
+    // 2C406 / 31843 / 40C87 / 68F5E: run (no quest takes them here)
+    assert_eq!(answer(&mut e, 0x2_C406, &[5]), 0);
+    e.m.w8(0x19_62A9, 1);
+    assert_eq!(answer(&mut e, 0x3_1843, &[1, cre, 0]), 0);
+    answer(&mut e, 0x4_0C87, &[0]);
+    answer(&mut e, 0x6_8F5E, &[0, 0, 0, 0]);
+    for a in [0x8_2609, 0xC_E6D4, 0x4_D195, 0x6_14FB, 0x9_9922, 0x9_6F95, 0x2_C406, 0x3_1843, 0x4_0C87, 0x6_8F5E] {
+        assert_eq!(e.defaulted().get(&a), None, "{a:x} runs for real");
+    }
+}
+
 /// The per-turn routines (engineturn.rs) run their ports: the night's
 /// events set the next time (26476), a pick popup's answer ends the
 /// wait (44E89), a guild hall is noted (4BAE2), the bottom click with no
@@ -603,4 +667,114 @@ fn defaults4_routines_run() {
     for a in [0x15_2D00, 0x4_F3F6, 0x7_CA1F, 0x7_EE38, 0x9_D986, 0x12_B3ED, 0x7_8B8A, 0x7_8C79] {
         assert_eq!(e.defaulted().get(&a), None, "{a:x} runs for real");
     }
+}
+
+/// defaults-7's routes: an event to every running quest (4BC43), a
+/// listed spell cast (5A91A), the left list (95D2C) and an item's cell
+/// (934F6) run their ports in the Engine.
+#[test]
+fn defaults7_routines_run() {
+    let Some(mut e) = new_game() else { return };
+    // 4BC43: the event's kind and object noted for the quests' actions
+    e.m.w16(0x19_97AC, 0xFFFF);
+    e.m.w32(0x19_9778, 0);
+    let player = e.m.r32(0x19_59B0);
+    answer(&mut e, 0x4_BC43, &[0x12, player]);
+    assert_eq!((e.m.r16(0x19_97AC), e.m.r32(0x19_9778)), (0x12, player));
+    // 5A91A: a one-record spell list, its spell (byte +49h 7) copied into
+    // a fresh kind-9 object under the sound source's parent
+    let list = 0x33_0000;
+    e.m.mem[list as usize..list as usize + 0x59].fill(0);
+    e.m.w8(list + 0x2F, b'A');
+    e.m.w8(list + 0x49, 7);
+    e.m.w32(0x19_5B04, list);
+    answer(&mut e, 0x5_A91A, &[7]);
+    // 95D2C: the left list built (its count reset, the rows cleared)
+    e.m.w16(0x1A_A586, 0xFFFF);
+    answer(&mut e, 0x9_5D2C, &[0x18_5B54]);
+    assert_ne!(e.m.r16(0x1A_A586), 0xFFFF, "the list's count written");
+    // 934F6: the item drawn in its cell is noted as the target
+    let item = e.m.r32(player + 0x3F);
+    e.m.w32(0x19_5AA8, 0);
+    answer(&mut e, 0x9_34F6, &[item, 0, 0x18_5B30]);
+    assert_eq!(e.m.r32(0x19_5AA8), item);
+    for a in [0x4_BC43, 0x5_A91A, 0x9_5D2C, 0x9_34F6] {
+        assert_eq!(e.defaulted().get(&a), None, "{a:x} runs for real");
+    }
+}
+
+/// 6ABA8 (logbook::gather) and 3C6F1 (leftbehind::left_behind) run for
+/// real: the entries' count recounted, the left-behind codes counted.
+#[test]
+fn defaults7_gather_and_left_behind() {
+    let Some(mut e) = new_game() else { return };
+    e.m.w32(0x1A_3FA4, 0);
+    e.m.w32(0x1A_3FA8, 0x55);
+    answer(&mut e, 0x6_ABA8, &[]);
+    assert_ne!(e.m.r32(0x1A_3FA8), 0x55, "the entries recounted");
+    assert_eq!(e.m.r8(0x19_6295), 0, "the gathering flag put back");
+    e.m.w32(0x19_5B84, 0xFFFF);
+    let r = answer(&mut e, 0x3_C6F1, &[]);
+    let n = e.m.r32(0x19_5B84);
+    assert_ne!(n, 0xFFFF, "the codes counted");
+    assert_eq!(r == 0, n == 0, "a text only with codes: {r:x} {n:x}");
+    for a in [0x6_ABA8, 0x3_C6F1] {
+        assert_eq!(e.defaulted().get(&a), None, "{a:x} runs for real");
+    }
+}
+
+/// uisupport-2's routes: the table entry 45E45, the item count 757C9, the
+/// view's scale 80727, the wealth 7F558 and a letter 7F4DB, the icons'
+/// press 5D2DE, a container opened 7567B and the hot boxes 7EC8F (only
+/// with its fifth argument) run their ports.
+#[test]
+fn uisupport2_routines_run() {
+    let Some(mut e) = new_game() else { return };
+    let t = 0x1FF_F000;
+    // 45E45: three entries, the second with id 1234h
+    e.m.w32(0x19_6A90, t);
+    e.m.w32(0x19_6A8C, 3);
+    for i in 0..3u32 {
+        e.m.w16(t + 6 * i + 4, 0x1230 + 4 * i as u16);
+    }
+    assert_eq!(answer(&mut e, 0x4_5E45, &[0x1234]), t + 6);
+    assert_eq!(answer(&mut e, 0x4_5E45, &[0x9999]), 0);
+    // 757C9: a kind 2 object counted, others not
+    e.m.w32(0x19_0BE4, 5);
+    e.m.w8(t + 0x100, 2);
+    answer(&mut e, 0x7_57C9, &[t + 0x100]);
+    e.m.w8(t + 0x100, 3);
+    answer(&mut e, 0x7_57C9, &[t + 0x100]);
+    assert_eq!(e.m.r32(0x19_0BE4), 6);
+    // 80727: [C5400] set to 8
+    e.m.w32(0xC_5400, 0);
+    answer(&mut e, 0x8_0727, &[]);
+    assert_eq!(e.m.r32(0xC_5400), 8);
+    // 7F558 / 7F4DB: the gold carried counts; no letter worth 1 is found
+    let block = e.m.r32(0x19_5BE0);
+    let gold = e.m.r32(block + 0x85);
+    assert!(answer(&mut e, 0x7_F558, &[]) >= gold, "the wealth");
+    e.m.w32(0x19_5AF4, 0);
+    answer(&mut e, 0x7_F4DB, &[1]);
+    assert_eq!(e.m.r32(0x19_5B84), 1, "the tally set");
+    // 5D2DE: a press inside the first icon's box remembers it
+    e.m.w8(0x19_5E7A, 0);
+    e.m.w16(0x12_AC04, 0x14);
+    e.m.w16(0x12_AC06, 0xA8);
+    e.m.w8(0x19_9D70, 0xFF);
+    answer(&mut e, 0x5_D2DE, &[0]);
+    assert_eq!(e.m.r8(0x19_9D70), 0, "the first icon pressed");
+    // 7567B: the container's first content flagged, [1940D4] bit 1 off
+    e.m.w32(t + 0x200 + 0x3F, t + 0x300);
+    e.m.w16(t + 0x300 + 0x15, 0);
+    e.m.w8(0x19_40D4, 0xFF);
+    answer(&mut e, 0x7_567B, &[0, t + 0x200]);
+    assert_eq!(e.m.r16(t + 0x300 + 0x15) & 1, 1);
+    assert_eq!(e.m.r8(0x19_40D4) & 2, 0);
+    for a in [0x4_5E45, 0x7_57C9, 0x8_0727, 0x7_F558, 0x7_F4DB, 0x5_D2DE, 0x7_567B] {
+        assert_eq!(e.defaulted().get(&a), None, "{a:x} runs for real");
+    }
+    // 7EC8F without its texts (four arguments) stays by address
+    answer(&mut e, 0x7_EC8F, &[5, 0x16, 0, t]);
+    assert!(e.defaulted().get(&0x7_EC8F).is_some(), "7EC8F without its texts is answered by default");
 }

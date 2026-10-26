@@ -84,6 +84,15 @@ pub struct Creation {
     pub class: u8,
     /// The answers' indices, one per question; None: answered at random.
     pub answers: Option<Vec<u16>>,
+    /// The class questionnaire (question.rs) answered first, one answer
+    /// a question (1 a, 2 b, 3 c): its class replaces `class`. None: the
+    /// class is chosen directly.
+    pub quiz: Option<Vec<u8>>,
+    /// generate.c's screens (9063D: name, face, roll, skills, reflexes,
+    /// summary) run on these mouse states (buttons, x, y) or the front
+    /// end's feed, after the background questionnaire; the name typed is
+    /// `Options::name`. None: the class's attributes as they are.
+    pub screens: Option<Vec<(u8, u16, u16)>>,
 }
 
 /// Where and how to start. Unset fields come from Z.CFG (region,
@@ -306,6 +315,11 @@ impl Defaults {
         if let Some(r) = crate::enginemove::answer(self, m, addr, args) {
             return r;
         }
+        // the rarely reached ones: armour, a door, quest events, a break
+        // (enginerare.rs)
+        if let Some(r) = crate::enginerare::answer(self, m, addr, args) {
+            return r;
+        }
         // sound.c, the sample cache, SOS's songs and the digital calls
         // (engineaudio.rs)
         if let Some(r) = crate::engineaudio::route(m, self, addr, args) {
@@ -317,6 +331,10 @@ impl Defaults {
         }
         // the frame's and the walk's per-turn routines (engineturn.rs)
         if let Some(r) = crate::engineturn::route(m, self, addr, args) {
+            return r;
+        }
+        // the potion maker and the small interface routines (engineui.rs)
+        if let Some(r) = crate::engineui::route(m, self, addr, args) {
             return r;
         }
         // the HUD's and the screens' pictures, the font, the message lines
@@ -357,6 +375,13 @@ impl Defaults {
                 0x12_A2D0 => {
                     crate::xninit::set_view(m, a(0), a(1), a(2), a(3));
                     return 0;
+                }
+                // 6A319: the profiling marker [18DBFC] = its code; the
+                // memory checks it runs while [187CAD] is set stay a
+                // default
+                0x6_A319 if m.r32(0x18_7CAD) == 0 => {
+                    m.w32(0x18_DBFC, a(0));
+                    return a(0);
                 }
                 0x12_A274 => {
                     crate::xninit::set_focal(m, a(0), a(1));
@@ -714,6 +739,13 @@ impl Defaults {
             }
             // the screens' opening and closing (the frame draws them for
             // real): the character sheet and the logbook
+            // 26904: the automap (automap.rs), its frames fed as the
+            // modal screens' are (without a feed nothing could close it:
+            // a default)
+            0x2_6904 if self.feed.is_some() => {
+                let _ = crate::automap::screen(m, &mut Screens(self));
+                return 0;
+            }
             0x3_B1F3 => return crate::charsheet::open(m, self, args.first().copied().unwrap_or(0)).unwrap_or(0),
             0x3_B436 => return crate::charsheet::close(m, self).unwrap_or(0),
             0x6_A683 => return crate::logbook::open(m, self, args.first().copied().unwrap_or(0)).unwrap_or(0),
@@ -810,6 +842,35 @@ impl Defaults {
                 let _ = crate::invuse::use_item(m, &mut crate::building::ByCall(&mut Screens(self)));
                 return 0;
             }
+            // defaults-7: ported routines reached by address - an event to
+            // every running quest (4BC43, quests.rs), a listed spell cast
+            // (5A91A, spellbook.rs), the item lists' left list and an
+            // item's cell (95D2C, 934F6, invwin.rs)
+            0x4_BC43 => {
+                let a = |i: usize| args.get(i).copied().unwrap_or(0);
+                let _ = crate::quests::broadcast(m, self, a(0), a(1));
+                return 0;
+            }
+            0x5_A91A => {
+                let id = args.first().copied().unwrap_or(0);
+                return crate::spellbook::cast_listed(m, &mut Screens(self), id).unwrap_or(0);
+            }
+            0x9_5D2C => {
+                let table = args.first().copied().unwrap_or(0);
+                let _ = crate::invwin::left_list(m, &mut crate::building::ByCall(&mut Screens(self)), table);
+                return 0;
+            }
+            0x9_34F6 => {
+                let a = |i: usize| args.get(i).copied().unwrap_or(0);
+                return crate::invwin::cell(m, &mut crate::building::ByCall(&mut Screens(self)), a(0), a(1), a(2)).unwrap_or(0);
+            }
+            // the logbook's entries gathered (6ABA8, logbook.rs) and what
+            // a journey would leave behind (3C6F1, leftbehind.rs)
+            0x6_ABA8 => {
+                let _ = crate::logbook::gather(m, self);
+                return 0;
+            }
+            0x3_C6F1 => return crate::leftbehind::left_behind(m, self).unwrap_or(0),
             // 4AB2F: minutes pass, for real (time.rs; main's loop's one a
             // turn, training's three hours, the court's days)
             0x4_AB2F => {
@@ -825,6 +886,11 @@ impl Defaults {
             }
             0x5_5E35 => return crate::itemmaker::open(m, &mut Screens(self), args.first().copied().unwrap_or(0)),
             0x5_61D8 => return crate::itemmaker::close(m, &mut Screens(self)).unwrap_or(0),
+            // the item maker's buttons and pick handlers (enchanting.rs)
+            a if crate::enchanting::handles(a) => {
+                use crate::itemmaker::MakerHooks;
+                return Screens(self).call(m, a, args);
+            }
             // the magic-item list (the "use magic item" action 1Fh):
             // opening 5D74A, frame 5D876, closing 5D97C
             0x5_D74A => {
@@ -1085,6 +1151,10 @@ impl FrameHooks for Defaults {
     }
     fn call_out(&mut self, m: &mut Machine, addr: u32, args: &[u32], out: &mut [u32]) -> u32 {
         out.fill(0);
+        if addr == 0xC_E70D {
+            crate::enginerare::ahead(m, args, out);
+            return 0;
+        }
         self.answer(m, addr, args)
     }
     /// No stale stack: a front end has none to model (0).
@@ -1277,7 +1347,7 @@ impl Engine {
         // the world, the player's objects, the character
         m.guard(newgame::new_world).flatten().ok_or("new world")?;
         if let Some(c) = &opts.creation {
-            self.create_character(c)?;
+            self.create_character(c, &opts.name)?;
         } else {
             let p = m.r32(PLAYER);
             for (i, a) in opts.character.attributes.iter().enumerate() {
@@ -1289,10 +1359,13 @@ impl Engine {
         }
         let m = &mut self.m;
         let p = m.r32(PLAYER);
-        for (i, b) in opts.name.bytes().take(0x1F).chain([0]).enumerate() {
-            m.w8(p + i as u32, b);
+        // generate.c's screens name the character and finish it themselves
+        if opts.creation.as_ref().is_none_or(|c| c.screens.is_none()) {
+            for (i, b) in opts.name.bytes().take(0x1F).chain([0]).enumerate() {
+                m.w8(p + i as u32, b);
+            }
+            finish_generation(m);
         }
-        finish_generation(m);
         let (m, h) = (&mut self.m, &mut self.h);
         m.guard(|m| newgame::finish_character(m, h)).flatten().ok_or("character")?;
         self.boot_world()?;
@@ -1482,10 +1555,20 @@ impl Engine {
     /// (the attribute roll that follows on the original's screen is not
     /// ported), level 1, then the background questionnaire (245EF:
     /// biography, BIO.DAT, its effects on reputations, skills and items).
-    fn create_character(&mut self, c: &Creation) -> Result<(), String> {
+    fn create_character(&mut self, c: &Creation, name: &str) -> Result<(), String> {
         if c.class > 17 {
             return Err(format!("class {} (standard classes are 0..17)", c.class));
         }
+        let mut c = c.clone();
+        if let Some(quiz) = &c.quiz {
+            let m = &mut self.m;
+            let k = crate::enginequiz::run(m, &mut self.h, quiz).ok_or("class questionnaire")?;
+            if k > 17 {
+                return Err(format!("class questionnaire: class {k:x}"));
+            }
+            c.class = k as u8;
+        }
+        let c = &c;
         let m = &mut self.m;
         let class = m.r32(newgame::CLASS);
         put_str(m, NAME, &format!("class{:02}.cfg", c.class));
@@ -1502,6 +1585,12 @@ impl Engine {
             .ok_or_else(|| format!("questionnaire {:?}", k.h.errors))?;
         if m.exit_code.is_some() {
             return Err(format!("creation: game ended {:?}", k.h.errors));
+        }
+        if let Some(script) = &c.screens {
+            crate::enginequiz::generate(m, &mut self.h, script, name).ok_or("generate.c's screens")?;
+            if m.exit_code.is_some() {
+                return Err(format!("generate: game ended {:?}", self.h.errors));
+            }
         }
         Ok(())
     }
@@ -1753,6 +1842,12 @@ impl crate::charsheet::SheetOpenHooks for Defaults {
     }
 }
 
+impl crate::logbook::GatherHooks for Defaults {
+    fn load_into(&mut self, m: &mut Machine, name: u32, dest: u32) -> Option<u32> {
+        disk::load_file(m, self, name, dest)
+    }
+}
+
 impl crate::logbook::LogOpenHooks for Defaults {
     fn key(&mut self, m: &mut Machine, a: u32) -> u32 {
         input::down(m, a)
@@ -1893,6 +1988,21 @@ impl crate::msgbox::ModalHooks for Screens<'_> {
             _ => self.0.answer(m, addr, args),
         }
     }
+}
+
+impl crate::automap::AutomapHooks for Screens<'_> {
+    type View = Defaults;
+    fn view(&mut self) -> &mut Defaults {
+        self.0
+    }
+    fn call(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32 {
+        crate::msgbox::ModalHooks::call(self, m, addr, args)
+    }
+    fn release_key(&mut self, m: &mut Machine) {
+        self.0.let_go(m, 1);
+    }
+    /// The buffer as the last pick left it.
+    fn stale_pick(&mut self, _: &mut Machine, _: u32) {}
 }
 
 impl crate::options::OptionsHooks for Screens<'_> {
@@ -2100,6 +2210,13 @@ impl crate::itemmaker::MakerHooks for Screens<'_> {
             0x3_92AD => {
                 *self.0.answered.entry(addr).or_insert(0) += 1;
                 u32::MAX
+            }
+            // 39E5F: a spell class's names, for its parameter list
+            0x3_9E5F => crate::spellmaker::library_names_by_id(m, &mut crate::frame::ByCall::new(self.0), args[0]).unwrap_or(0),
+            // itemmakr.c's buttons and pick handlers (enchanting.rs)
+            a if crate::enchanting::handles(a) => {
+                let _ = crate::enchanting::run(m, self, a, args.first().copied().unwrap_or(0));
+                0
             }
             _ => self.0.answer(m, addr, args),
         }

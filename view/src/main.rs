@@ -348,9 +348,21 @@ fn write_ppm(path: &str, frame: &[u8; W * H], pal: &[u32; 256]) -> std::io::Resu
 
 /// The new game's options: --class N makes the character through
 /// creation's ported pieces (standard class N, the questionnaire at
-/// random); --name the character's name.
+/// random); --quiz ABC... answers the class questionnaire (a, b or c a
+/// question; its class replaces --class); --name the character's name.
 fn options(opt: &dyn Fn(&str) -> Option<String>) -> Options {
-    let creation = opt("--class").and_then(|s| s.parse().ok()).map(|class| Creation { class, answers: None });
+    let quiz: Option<Vec<u8>> = opt("--quiz").map(|s| s.bytes().filter_map(|b| match b.to_ascii_lowercase() {
+        b'a' => Some(1),
+        b'b' => Some(2),
+        b'c' => Some(3),
+        _ => None,
+    }).collect());
+    let class = opt("--class").and_then(|s| s.parse().ok());
+    let creation = if class.is_some() || quiz.is_some() {
+        Some(Creation { class: class.unwrap_or(0), answers: None, quiz, screens: None })
+    } else {
+        None
+    };
     let sound = cfg!(feature = "audio") && opt("--mute").is_none() && !std::env::args().any(|a| a == "--mute");
     Options { creation, name: opt("--name").unwrap_or_default(), sound, ..Options::default() }
 }

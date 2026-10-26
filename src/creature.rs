@@ -419,3 +419,47 @@ pub fn spawn(m: &mut Machine, h: &mut impl CreatureHooks, kind: u32, stale: u32)
     m.w8(obj + 0x270, 0);
     Some(obj)
 }
+
+/// The records 614FB picks from: 6Dh bytes each from 180B3A, ended by
+/// one whose word +8 is 0.
+const MAPS: u32 = 0x18_0B3A;
+
+/// 614A9: a random record (7D6AE over 0 to one less than the records
+/// before the first ended one; the count has no bound).
+fn pick_map(m: &mut Machine) -> Option<u32> {
+    let mut n: u32 = 0;
+    while m.r16(MAPS + 8 + n.wrapping_mul(0x6D)) != 0 {
+        if m.faulted() {
+            return None;
+        }
+        n = n.wrapping_add(1);
+    }
+    range(m, 0, n as i32 - 1).map(|k| k as u32)
+}
+
+/// 614FB(creature): the 3% treasure extra: a picked record's item
+/// (5E540 group 1 kind 1, a new 6Bh-byte child of the creature, kind 2,
+/// +15h bit 0, at the camera) with +24h the record's word +8 and +31h its
+/// number; under it a 6Dh-byte child of kind 1Fh holding the record
+/// itself (A1023, creature.c line 556h).
+pub fn treasure_extra(m: &mut Machine, h: &mut impl ItemHooks, creature: u32) -> Option<()> {
+    m.guard(|m| {
+        let k = pick_map(m)?;
+        let obj = create_child(m, creature, 0, 0x6B)?;
+        let b = obj.wrapping_add(0x47);
+        m.w8(obj, 2);
+        m.w8(obj + 0x15, m.r8(obj + 0x15) | 1);
+        for off in [7, 0xB, 0xF] {
+            let v = m.r32(m.r32(CAMERA) + off);
+            m.w32(obj + off, v);
+        }
+        itemgen::item_of_kind(m, h, 1, 1, b)?;
+        let rec = MAPS.wrapping_add(k.wrapping_mul(0x6D));
+        m.w32(b + 0x24, m.r16(rec + 8) as u32);
+        m.w8(b + 0x31, k as u8);
+        let o2 = create_child(m, obj, 0, 0x6D)?;
+        m.w8(o2, 0x1F);
+        memcpy_at(m, o2 + 0x47, rec, 0x6D, 0x17_58B8, 0x556, 4);
+        Some(())
+    })?
+}

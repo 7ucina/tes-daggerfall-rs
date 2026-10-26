@@ -702,7 +702,7 @@ fn arrows(m: &mut Machine, h: &mut impl ActionHooks) {
 
 /// 95D2C: build the left list from [1AA57C] (rows from 1AA568, the
 /// container itself in row 4 at 1AA578); the wagon shows its picture.
-fn left_list(m: &mut Machine, h: &mut impl ActionHooks, table: u32) -> Option<()> {
+pub fn left_list(m: &mut Machine, h: &mut impl ActionHooks, table: u32) -> Option<()> {
     m.w16(LEFT_N, 0);
     m.w16(LEFT_TOTAL, 0);
     crate::cstring::memset_at(m, LEFT_ROWS, 0, 0x14, INVEN_C, 0x65B, 0x14);
