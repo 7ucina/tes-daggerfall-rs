@@ -211,7 +211,9 @@ impl Dos {
         let base = match whence {
             0 => 0,
             1 => f.pos as i64,
-            _ => f.data.len() as i64,
+            2 => f.data.len() as i64,
+            // as harness/dos.py: an unknown origin is DOS error 1
+            _ => return Err(ERR_FUNCTION),
         };
         f.pos = (base + off as i64).max(0) as usize;
         Ok(f.pos as u32)

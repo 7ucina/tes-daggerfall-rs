@@ -91,4 +91,5 @@ pub mod travel;
 pub mod world;
 pub mod render;
 pub mod texture;
+pub mod xninit;
 mod boot_table;

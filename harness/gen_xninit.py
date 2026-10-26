@@ -1,0 +1,240 @@
+"""XnGine's init 4FDB8 (src/xninit.rs) and its table builders, against the
+original on a booted session (tests/xninit.rs).
+
+Usage: gen_xninit.py FALL.EXE GAME_DIR [seed] [n]
+
+Lines (OP | args | plants | outcome | log | digests):
+- init: 4FDB8 run whole after the plants (ADDR:HEX bytes, written on both
+  sides first); entry EBX/ECX as args. The outcome is ok, exit N (the
+  fatal box's 10 or an exit's code), fault or hang (the budget spent:
+  compared on the outcome only); the log - each int 21h (21:AH) and int
+  31h (31:AX) the init made, the timer waits (w:TICKS) and fatal boxes
+  (box MSG) - goes in as its count and the fnv of its lines; the digests are fnv's of memory in 1 MB
+  blocks (the stack's 3E0000..400000 left out: the port keeps no stack).
+- kbd EBX ECX: 142700 (the int 9 handler) with [1893D6] planted.
+- view X Y W H FX FY: 12A2D0 then 12A274; digests of the pages they write.
+- focal FX FY: 12A274 alone.
+- digits V WIDTH: 153900 into 3F0000; the 16 bytes there.
+- drawers MODE: 12A254; the five dwords at 12A009 and [CEA48].
+- path NAME: C0ED0 (the data directory planted); the 60h bytes at C0B52.
+- normal A B C: 14BDF7; EAX EDX EBX after.
+Unchecked here: the out-of-memory exits (a malloc failing).
+"""
+import os
+import random
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+from unicorn.x86_const import UC_X86_REG_EIP  # noqa: E402
+
+import dos  # noqa: E402
+import emu  # noqa: E402
+from fill import fnv  # noqa: E402
+
+exe, game = sys.argv[1], sys.argv[2]
+seed = int(sys.argv[3]) if len(sys.argv) > 3 else 1
+N = int(sys.argv[4]) if len(sys.argv) > 4 else 400
+r = random.Random(seed)
+
+e, d, _, _ = dos.boot(exe, game, ['Z.CFG'])
+log = []
+
+orig21, orig31 = d._int21, d._int31
+
+
+def mine():
+    """An interrupt the port makes through XnHooks: from XnGine's code, or
+    from the runtime's _dos_getvect/_dos_setvect (A1272, A970F) 142700
+    calls. The runtime's own (malloc, the disk walk's find-first/next, the
+    palette load's reads) go through the port's clib model instead."""
+    eip = e.uc.reg_read(UC_X86_REG_EIP)
+    return eip >= 0xC0000 or 0xA1272 <= eip < 0xA12A6 or 0xA970F <= eip < 0xA973A
+
+
+def int21(ah, al, eax):
+    if mine():
+        log.append('21:%x' % ah)
+    orig21(ah, al, eax)
+
+
+def int31(ax):
+    if mine():
+        log.append('31:%x' % ax)
+    orig31(ax)
+
+
+d._int21, d._int31 = int21, int31
+
+
+def wait(m):
+    log.append('w:%x' % m.reg('eax'))
+    e.w32(0x46C, (e.u32(0x46C) + m.reg('eax')) & 0xFFFFFFFF)
+
+
+e.stub(0xCE918, wait)
+e.fatal_box('box', log)
+snap = dos.Snapshot(e, d)
+
+STACK = (0x3E0000, 0x400000)
+VIEW_PAGES = [(0xCE000, 0x1000), (0x120000, 0xB000), (0x13E000, 0x1000), (0x140000, 0x1000),
+              (0x155000, 0x4000), (0x15B000, 0x1000)]
+
+
+# left out of the digests: the emulator's stack, and the C start-up's
+# stack leftovers below 1B6000h (the port's boot doesn't reproduce them,
+# and the init doesn't touch them)
+SKIP = [(0x1B5000, 0x1B6000), STACK]
+
+
+def blocks():
+    out = []
+    for a in range(0, 0x2000000, 0x100000):
+        b = bytearray(e.read(a, 0x100000))
+        for lo, hi in SKIP:
+            if a <= lo < a + 0x100000:
+                b[lo - a:hi - a] = bytes(hi - lo)
+        out.append('%08x' % fnv(bytes(b)))
+    return ' '.join(out)
+
+
+def pages(rs):
+    return ' '.join('%08x' % fnv(e.read(a, n)) for a, n in rs)
+
+
+def logged():
+    """The log as 'COUNT DIGEST' (the disk tables' walk makes ~20000 DOS
+    calls)."""
+    return '%d %08x' % (len(log), fnv('\n'.join(log).encode()))
+
+
+def plant(ps):
+    for a, b in ps:
+        e.write(a, b)
+    return ' '.join('%x:%s' % (a, b.hex()) for a, b in ps) or '-'
+
+
+def run(fn):
+    """'ok', 'exit N', 'fault' or 'hang' (the budget spent) for a call."""
+    e.exited = None
+    k = len(d.log)
+    try:
+        fn()
+    except emu.GameExit as x:
+        return 'exit %s' % x
+    except emu.Fault:
+        return 'fault'
+    except emu.Hang:
+        # dos.py's int 21h 4Ch stops the run where it is
+        ex = [x for x in d.log[k:] if x.startswith('exit ')]
+        return ex[-1] if ex else 'hang'
+    if getattr(e, 'exited', None):
+        return 'exit %d' % e.exited
+    return 'ok'
+
+
+DIRS = ['', '', '', 'c:\\dagger\\arena2\\', 'c:\\dagger\\arena2', 'c:\\nope\\', 'ARENA2\\', 'x' * 0x4E + '\\',
+        'y' * 0x60]
+
+
+def word(choices):
+    v = r.choice(choices)
+    return v if v is not None else r.getrandbits(32)
+
+
+def init_case():
+    ebx, ecx = r.getrandbits(32), r.getrandbits(32)
+    ps = [(0x417, bytes([r.getrandbits(8)])), (0x46C, r.getrandbits(32).to_bytes(4, 'little'))]
+    for a in (0x142306, 0x149D86):
+        if r.random() < 0.2:
+            ps.append((a, b'\1'))
+    if r.random() < 0.3:
+        ps.append((0x14291F, r.choice([1, 3, 0x13, r.getrandbits(32)]).to_bytes(4, 'little')))
+    if r.random() < 0.5:
+        for a in (0xCEA28, 0xCEA2C, 0xCEA30, 0xCEA34):
+            v = word([0, 1, 0xA0, 0x4D, 0x140, 0xC8, 0x7FFFFFFF, 0xFFFFFFFF, None, None])
+            ps.append((a, v.to_bytes(4, 'little')))
+    if r.random() < 0.5:
+        # positive: 0 or less makes the malloc fail, an out-of-memory exit
+        # through clean-ups the port calls by address (unchecked)
+        v = r.choice([1, 0x10, 0x90, 0x1000, 0x1E8480, 0x1E8481, 0x7FFFFFFF, r.randrange(1, 0x200000)])
+        ps.append((0xC2346, v.to_bytes(4, 'little')))
+    if r.random() < 0.25:
+        # long names run disk.c's walk off its stack buffer: path_case only
+        dd = r.choice(DIRS[:7])
+        ps.append((0x1917E4, dd.encode() + b'\0'))
+    pl = plant(ps)
+    out = run(lambda: e.call(0x4FDB8, ebx=ebx, ecx=ecx, budget=100_000_000))
+    if os.environ.get('XNINIT_DUMP'):
+        open('%s.%d' % (os.environ['XNINIT_DUMP'], CASE[0]), 'wb').write(e.read(0, 0x2000000))
+    return 'init | %x %x | %s | %s | %s | %s' % (ebx, ecx, pl, out, logged(), blocks())
+
+
+def kbd_case():
+    # 142700 alone: [1893D6] (the C runtime's extender type) picks A1272's
+    # and A970F's DOS calls; planting it for a whole init would send the
+    # runtime's own allocations elsewhere
+    ps = [(0x1893D6, bytes([r.choice([0, 1, 2, 5, 8, 9])])), (0x142306, bytes([r.choice([0, 0, 1])])),
+          (0x188A42, bytes([r.getrandbits(8)])), (0x188ACB, bytes([r.choice([0, 1, 2])])),
+          (0x188AC3, bytes([r.getrandbits(8)])), (0x1AD3D0, r.getrandbits(16).to_bytes(2, 'little'))]
+    pl = plant(ps)
+    ebx, ecx = r.getrandbits(32), r.getrandbits(32)
+    out = run(lambda: e.call(0x142700, ebx=ebx, ecx=ecx))
+    return 'kbd | %x %x | %s | %s | %s | %s' % (ebx, ecx, pl, out, ' '.join(log) or '-',
+                                                pages([(0x142000, 0x1000), (0x188000, 0x1000), (0x1AD000, 0x1000)]))
+
+
+def view_case():
+    x, y, w, h = (word([0, 1, 0xA0, 0x4D, 0x140, 0xC8, 0x80000000, None, r.randrange(0x400)]) for _ in range(4))
+    fx, fy = (word([0, 1, 0x40, 0x41, 0xC8, 0xB4, 0x80000000, None, r.randrange(1, 0x400)]) for _ in range(2))
+    out = run(lambda: (e.call(0x12A2D0, eax=x, edx=y, ebx=w, ecx=h), e.call(0x12A274, eax=fx, edx=fy)))
+    return 'view | %x %x %x %x %x %x | - | %s | - | %s' % (x, y, w, h, fx, fy, out, pages(VIEW_PAGES))
+
+
+def focal_case():
+    fx, fy = (word([0, 1, 0x40, 0x41, 0xC8, 0xB4, 0x80000000, None, r.randrange(1, 0x400)]) for _ in range(2))
+    out = run(lambda: e.call(0x12A274, eax=fx, edx=fy))
+    return 'focal | %x %x | - | %s | - | %s' % (fx, fy, out, pages(VIEW_PAGES))
+
+
+def digits_case():
+    v = word([0, 1, 9, 10, 99, 100, 999, 1000, 0x80000000, 0xFFFFFFFF, None, r.randrange(100000)])
+    width = r.choice([0, 1, 2, 3, 3, 4, 5, 6])
+    e.write(0x3F0000, bytes(16))
+    out = run(lambda: e.call(0x153900, eax=v, edx=0x3F0000, ebx=width))
+    return 'digits | %x %x | - | %s | - | %s' % (v, width, out, e.read(0x3F0000, 16).hex())
+
+
+def drawers_case():
+    mode = r.choice([0, 4, 8, 0xC, 0x10, 0x14, 0x18, 0x1C, 0x20, 1, 2, 3, r.randrange(0x40)])
+    out = run(lambda: e.call(0x12A254, eax=mode))
+    v = ' '.join('%x' % e.u32(0x12A009 + 4 * i) for i in range(5))
+    return 'drawers | %x | - | %s | - | %s %x' % (mode, out, v, e.u32(0xCEA48))
+
+
+def path_case():
+    dd = r.choice(DIRS + ['a\\', 'z' * r.randrange(0x50)])
+    nm = r.choice(['light.dat', 'shade.000', 'x', '', 'n' * r.randrange(0x60)])
+    ps = [(0x1917E4, dd.encode() + b'\0'), (0x3F0000, nm.encode() + b'\0'), (0xC0B52, bytes([r.choice([0, 0x5C, 0x41])]))]
+    pl = plant(ps)
+    out = run(lambda: e.call(0xC0ED0, edx=0x3F0000))
+    return 'path | - | %s | %s | - | %s' % (pl, out, e.read(0xC0B52, 0xD0).hex())
+
+
+def normal_case():
+    a, b, c = (word([0, 1, 0xFFFFFFFF, 0x7FFFFFFF, 0x80000000, 0x10000, 0xC8, 0xA0, None, r.randrange(-0x400, 0x400) & 0xFFFFFFFF])
+               for _ in range(3))
+    out = run(lambda: e.call(0x14BDF7, eax=a, edx=b, ebx=c))
+    return 'normal | %x %x %x | - | %s | - | %x %x %x' % (a, b, c, out, e.reg('eax'), e.reg('edx'), e.reg('ebx'))
+
+
+OPS = [(init_case, 1), (kbd_case, 2), (view_case, 4), (focal_case, 2), (digits_case, 3), (drawers_case, 1), (path_case, 3),
+       (normal_case, 4)]
+weights = [w for _, w in OPS]
+CASE = [0]
+for n in range(N):
+    CASE[0] = n
+    snap.restore()
+    del log[:]
+    fn = OPS[0][0] if n < 24 else r.choices([f for f, _ in OPS], weights)[0]
+    print(fn(), flush=True)
