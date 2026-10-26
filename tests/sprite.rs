@@ -183,6 +183,8 @@ fn matches_original() {
         put(&mut m, CODE, &fill(seed ^ 0x2222, CODEN));
         put(&mut m, SHADE, &fill(seed ^ 0x3333, 0x100));
         put(&mut m, FITW, &fill(seed ^ 0x4444, 4));
+        // fit leaves the picture alone: wiped, not an earlier case's
+        put(&mut m, SRC, &vec![0; SRCN]);
         let got: Option<Sprite> = match op {
             "sprite" => {
                 let (sw, sh, flags) = (v[4], v[5], v[6]);

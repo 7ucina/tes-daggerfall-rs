@@ -216,6 +216,8 @@ def case(n, r, aim):
     e.write(CODE, bytes(fill(seed ^ 0x2222, CODEN)))
     e.write(SHADE, bytes(fill(seed ^ 0x3333, 0x100)))
     e.write(FITW, bytes(fill(seed ^ 0x4444, 4)))
+    # fit leaves the picture alone: wiped, not an earlier case's
+    e.write(SRC, bytes(SRCN))
     args = [0] * 8
     divs = e.divide_errors
     try:
