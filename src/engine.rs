@@ -345,10 +345,8 @@ impl Defaults {
             }
             // through the frame's hook sets (frame::ByCall): damage dealt
             // (damage.rs), a hit's flash (missile.rs), the sound channels
-            // and the music (sound.rs). Not 72360 (a moment's fatigue,
-            // rest::tick_fatigue): routed, the travel map's journey
-            // exhausts the player and the Engine's turn faults
-            // (wholeframe-5.md)
+            // and the music (sound.rs), a moment's fatigue 72360
+            // (rest::tick_fatigue)
             let mut by = crate::frame::ByCall::new(self);
             match addr {
                 0x2_E914 => return crate::damage::apply_damage(m, &mut by, a(0), a(1) as i32, a(2)).unwrap_or(0) as u32,
@@ -378,6 +376,16 @@ impl Defaults {
                 }
                 0x6_98EC => {
                     crate::sound::replay_music(m, &mut by);
+                    return 0;
+                }
+                0x7_2360 => {
+                    let _ = crate::rest::tick_fatigue(m, &mut by);
+                    return 0;
+                }
+                // 717EC, the rest key: the rest screen set up (its frame,
+                // 7193D, is frame.rs's)
+                0x7_17EC => {
+                    crate::rest::start_rest(m, &mut by);
                     return 0;
                 }
                 _ => {}

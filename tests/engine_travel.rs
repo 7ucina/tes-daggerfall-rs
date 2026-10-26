@@ -45,6 +45,17 @@ fn a_journey_on_the_travel_map() {
     let Some(img) = common::image() else { return };
     // outdoors (travel is allowed there, [1789FA] 1), in region 17h
     let mut e = Engine::scene_at(&img, Some((0x11, 0xB3, b't'))).expect("outdoors");
+    // the scene's character is the booted data's, all attributes 0: its
+    // full fatigue ((STR + END) * 64) is 0, so the moment after the
+    // journey (which rests it to full) exhausts it and passing out
+    // recurses without end, as the original's does. A character's
+    // attributes (50 each) and fatigue, as a new game's are
+    let p = e.m.r32(0x19_5BE0);
+    for i in 0..8 {
+        e.m.w16(p + 0x20 + 2 * i, 50);
+        e.m.w16(p + 0x30 + 2 * i, 50);
+    }
+    e.m.w16(p + 0x9B, 100 << 6);
     e.turn(&Input::default()).expect("a turn outdoors");
     let start_minutes = e.m.r32(MINUTES);
     let start_world = e.m.r32(e.m.r32(WORLD) + 0x1B) & 0xFFFF;
