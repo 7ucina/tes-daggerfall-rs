@@ -56,8 +56,9 @@ memset). damage.rs and crime.rs do the same.
   with the palette's destination), use money.rs (7F2A8, 7F1E3), travel.rs
   (9CC3F plan_journey, 9CEC4 travel_time with the real terrain and
   time.rs), enter.rs's `relocate` for 876AD, and map.rs for 1DD39, 1DF08
-  and 1DFA2. 7DDC9 answers yes. 4AB2F, 14B45B, 3CCA3, 3C6F1, CD367 and
-  the find prompt's 142790 / 8C566 / 3EC2A stay with `Defaults::answer`.
+  and 1DFA2. 7DDC9 answers yes. 4AB2F (time.rs since screens-11),
+  14B45B, 3CCA3, 3C6F1, CD367 and the find prompt's 142790 / 8C566 /
+  3EC2A go to `Defaults::answer`.
 - `tests/engine_travel.rs`: outdoors in region 11h (scene_at), the map's
   binding opens it (mode 13h), a click on region 11h's colour shows its
   map, a click on a place picks it and raises the dialog, the begin
@@ -90,8 +91,8 @@ row, the block's +22h of 2.
 - 8C566, the find prompt's input field (XnGine 142790 and the message
   box's text entry), is still by address in the Engine; the find button
   opens the box without a field.
-- 4AB2F (time passing at the inn) and 14B45B (the ground's height) are
-  Engine defaults here; screens-11 owns 4AB2F.
+- 14B45B (the ground's height on arrival), 3CCA3 and 3C6F1 are Engine
+  defaults.
 - The palette FMAP_PAL.COL isn't applied in the Engine (CD367 answers 0),
   so the view shows the map in the world's palette.
 - 9CEC4 in the Engine passes the journey's time inside travel_time; the
