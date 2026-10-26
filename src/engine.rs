@@ -11,10 +11,15 @@
 //! and each turn the frame (frame.rs) then the input (input.rs) as main's
 //! loop runs them (mainloop.rs).
 //!
+//! The screens the frame reaches by address run as their ports here too
+//! (the paper doll, the spellbook, the options, the item maker, the
+//! bank's and a book's opening and closing), and with a `Feed` the modal
+//! message box shows its frames to the front end and takes its input.
+//!
 //! Not ported here (main's boot before its loop): the C runtime's other
-//! initialisers, XnGine's start-up, the intro screens and character
-//! creation (the character is a fixed default, `Character`), the twelve
-//! world updates (they need FACTION.TXT and the region tables loaded).
+//! initialisers and the intro screens; character creation runs its
+//! ported pieces (`Creation`) or takes a fixed `Character`, finished as
+//! generate.c finishes one.
 
 use std::collections::BTreeMap;
 
@@ -299,6 +304,25 @@ impl Defaults {
             }
             0x5_5E35 => return crate::itemmaker::open(m, &mut Screens(self), args.first().copied().unwrap_or(0)),
             0x5_61D8 => return crate::itemmaker::close(m, &mut Screens(self)).unwrap_or(0),
+            // the bank's opening 6B376 and closing 6B510 (its frame is
+            // frame.rs's), and a book's 59B7B / 59E2B (the reader's frame
+            // likewise)
+            0x6_B376 => {
+                let forced = args.first().copied().unwrap_or(0);
+                return crate::bankscreen::open(m, &mut Screens(self), forced).unwrap_or(0);
+            }
+            0x6_B510 => {
+                let _ = crate::bankscreen::close(m, &mut Screens(self));
+                return 0;
+            }
+            0x5_9B7B => {
+                let _ = crate::book::open(m, &mut Screens(self), args.first().copied().unwrap_or(0));
+                return 0;
+            }
+            0x5_9E2B => {
+                let _ = crate::book::close(m, &mut Screens(self));
+                return 0;
+            }
             // 3EC2A, the message box: shown for real when the front end
             // feeds the frames inside a turn (its text kept either way;
             // a caller that gives only the text gives kind 1)
@@ -1103,6 +1127,59 @@ impl crate::options::OptionsHooks for Screens<'_> {
     fn call(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32 {
         match addr {
             crate::options::SPIN_OPEN | crate::options::SPIN_CLOSE => {
+                self.0.let_go(m, 1);
+                0
+            }
+            0x6_CB53 => self.load_file(m, args[0]),
+            _ => self.0.answer(m, addr, args),
+        }
+    }
+}
+
+impl crate::bankscreen::BankOpenHooks for Screens<'_> {
+    fn call(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32 {
+        match addr {
+            crate::bankscreen::SPIN_CLOSE => {
+                self.0.let_go(m, 1);
+                0
+            }
+            0x6_CB53 => self.load_file(m, args[0]),
+            0x12_B136 => {
+                self.0.mouse_read(m);
+                0
+            }
+            // 6B987: the ships offered, for real (bank.rs)
+            0x6_B987 => {
+                crate::bank::offer_ships(m, self);
+                0
+            }
+            _ => self.0.answer(m, addr, args),
+        }
+    }
+}
+
+impl crate::bank::BankHooks for Screens<'_> {
+    fn message(&mut self, m: &mut Machine, id: u32, wait: u32) {
+        self.0.answer(m, 0x3_F09F, &[id, wait]);
+    }
+    fn notice(&mut self, m: &mut Machine, text: u32, wait: u32) {
+        self.0.answer(m, 0x3_EC2A, &[text, wait]);
+    }
+    fn ask_amount(&mut self, m: &mut Machine) -> u32 {
+        self.0.answer(m, 0x6_CA5C, &[])
+    }
+    fn confirm(&mut self, m: &mut Machine, id: u32) -> u32 {
+        self.0.answer(m, 0x6_C9E2, &[id])
+    }
+    fn load_model(&mut self, m: &mut Machine, id: u32) -> u32 {
+        self.0.answer(m, 0x8_5163, &[id])
+    }
+}
+
+impl crate::book::BookOpenHooks for Screens<'_> {
+    fn call(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32 {
+        match addr {
+            crate::book::SPIN_CLOSE => {
                 self.0.let_go(m, 1);
                 0
             }

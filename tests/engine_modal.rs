@@ -150,6 +150,36 @@ fn the_item_maker_opens_draws_and_closes() {
     assert_eq!(e.defaulted().get(&0x5_6004), None, "the maker is the port's");
 }
 
+/// Opened as the game's banker and book use do (6B376 forced, 59B7B of
+/// book 0), the bank and the book reader are drawn and Escape closes
+/// them (6B510, 59E2B: the book's file closed again).
+#[test]
+fn the_bank_and_a_book_open_draw_and_close() {
+    let Some(mut e) = new_game() else { return };
+    let before = screen(&e);
+    let (m, h) = (&mut e.m, &mut e.h);
+    assert_eq!(h.answer(m, 0x6_B376, &[1]), 1, "the bank opens");
+    let shown = open_and_close(&mut e, Input::default(), 0xF, 0x01);
+    let changed = shown.iter().zip(&before).filter(|(a, b)| a != b).count();
+    assert!(changed > 20000, "the bank is drawn ({changed} pixels)");
+    let (same, drawn) = on_screen(&shown, &arena2("BANK00I0.IMG"));
+    assert!(same * 10 > drawn * 8, "the bank's background is on the screen ({same} of {drawn})");
+    let (m, h) = (&mut e.m, &mut e.h);
+    h.answer(m, 0x5_9B7B, &[0]);
+    let handle = e.m.r16(daggerfall::book::HANDLE) as i16;
+    assert!(handle > 4, "book 0's file is open ({handle})");
+    let shown = open_and_close(&mut e, Input::default(), 0xB, 0x01);
+    // BOOK00I0.IMG (no header) copied whole under the page's text
+    let back = arena2("BOOK00I0.IMG");
+    let same = back.iter().zip(&shown).filter(|(a, b)| a == b).count();
+    assert!(same * 10 > 64000 * 7, "the book's background is on the screen ({same} of 64000)");
+    assert_eq!(e.m.r16(daggerfall::book::HANDLE), 0, "the book is closed");
+    let d = e.defaulted();
+    for a in [0x6_B376, 0x6_B510, 0x5_9B7B, 0x5_9E2B] {
+        assert_eq!(d.get(&a), None, "{a:x} is the port's");
+    }
+}
+
 /// A message box (3EC2A) with a feed: its loop shows each frame to the
 /// front end and takes its input; Enter ends it. Without a feed the box's
 /// text is only noted.
