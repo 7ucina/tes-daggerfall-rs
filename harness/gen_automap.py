@@ -12,7 +12,9 @@ into the buffer), the town map 27A10 and its pan/click 2814E/28547.
 12B136 (the mouse read) puts the case's next mouse in place ([12AC00],
 x, y); CDD81 (a frame shown) logs a digest of the screen and sets the
 next frame's arrow keys and escape; the spin on escape (26C8D) lets it
-go ("release"). Each case runs at most LIMIT frames: on the last escape
+go ("release"); 2747E's buffer for 13F4B is logged as the stack left it
+("B hex": below the view the pick leaves it untouched, and the port is
+fed it). Each case runs at most LIMIT frames: on the last escape
 is pressed.
 
 Each case restores the session, moves the camera by small offsets and
@@ -85,6 +87,13 @@ class Run:
         e.stub(0x12b136, self.read_mouse)
         e.stub(0xcdd81, self.present)
         e.uc.hook_add(UC_HOOK_CODE, self.release, begin=0x26c8d, end=0x26c8d)
+        e.uc.hook_add(UC_HOOK_CODE, self.stale, begin=0x274b7, end=0x274b7)
+
+    def stale(self, uc, addr, size, _):
+        # 2747E's call of 13F4B: its 12h-byte local as the stack left it (the
+        # pick leaves it untouched below the view; the port is fed it)
+        self.e.flush_logs()
+        self.calls.append('B %s' % self.e.read(self.e.reg('ebx'), 0x12).hex())
 
     def note_text(self, m):
         self.calls.append('T %x %x %x %x %x' % (m.reg('eax'), m.reg('edx'), m.reg('ebx'), m.reg('ecx'),
@@ -121,6 +130,7 @@ class Run:
 
     def release(self, uc, addr, size, _):
         if self.e.u8(0x142309):
+            self.e.flush_logs()
             self.calls.append('release')
             self.e.w8(0x142309, 0)
 

@@ -28,6 +28,10 @@ pub trait AutomapHooks {
     /// The keyboard interrupt letting go of escape [142309], which the
     /// screen waits on before it closes.
     fn release_key(&mut self, m: &mut Machine);
+    /// 2747E's 12h-byte local `buf` before the pick fills it: the stack's
+    /// leftovers (the pick leaves it untouched below the view, and the
+    /// click reads it anyway).
+    fn stale_pick(&mut self, m: &mut Machine, buf: u32);
 }
 
 const AREA: u32 = 0x17_89FA;
@@ -226,6 +230,7 @@ fn click<H: AutomapHooks>(m: &mut Machine, h: &mut H) -> u32 {
         return 0;
     }
     let buf = crate::walk::CLICK_BUF;
+    h.stale_pick(m, buf);
     h.call(m, 0x1_3F4B, &[sx16(m, MOUSE_X), sx16(m, MOUSE_Y), buf]);
     if m.stopped() {
         return 0;

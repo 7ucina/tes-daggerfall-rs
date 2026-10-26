@@ -1752,6 +1752,8 @@ impl crate::automap::AutomapHooks for Screens<'_> {
     fn release_key(&mut self, m: &mut Machine) {
         self.0.let_go(m, 1);
     }
+    /// The buffer as the last pick left it.
+    fn stale_pick(&mut self, _: &mut Machine, _: u32) {}
 }
 
 impl crate::options::OptionsHooks for Screens<'_> {

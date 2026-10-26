@@ -28,6 +28,7 @@ struct Run<'a> {
     mouse: (u8, u16, u16),
     text: Vec<u8>,
     frames: u32,
+    stale: Vec<Vec<u8>>,
 }
 
 impl AutomapHooks for Run<'_> {
@@ -90,6 +91,13 @@ impl AutomapHooks for Run<'_> {
                 0
             }
             _ => self.d.answer(m, addr, args),
+        }
+    }
+    fn stale_pick(&mut self, m: &mut Machine, buf: u32) {
+        let b = if self.stale.is_empty() { vec![0; 0x12] } else { self.stale.remove(0) };
+        common::log(m, &mut self.calls, format!("B {}", b.iter().map(|x| format!("{x:02x}")).collect::<String>()));
+        for (i, x) in b.iter().enumerate() {
+            m.w8(buf + i as u32, *x);
         }
     }
     fn release_key(&mut self, m: &mut Machine) {
@@ -178,6 +186,13 @@ fn automap_matches_the_original() {
             mouse: (0, 0, 0),
             text: if text == "-" { vec![] } else { text.as_bytes().to_vec() },
             frames: 0,
+            stale: f[6]
+                .split(' ')
+                .collect::<Vec<_>>()
+                .windows(2)
+                .filter(|w| w[0] == "B")
+                .map(|w| (0..w[1].len()).step_by(2).map(|i| u8::from_str_radix(&w[1][i..i + 2], 16).unwrap()).collect())
+                .collect(),
         };
         let r = e.m.guard(|m| automap::screen(m, &mut run)).flatten();
         let m = &e.m;
