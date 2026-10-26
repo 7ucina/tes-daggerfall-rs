@@ -52,8 +52,13 @@
 
 ## Tests (harness/gen_automap.py, tests/automap.rs)
 
-26904 run whole on the scene session (Privateer's Hold), a block in a
-town (region 23) after it: 24 + 4 cases, each up to 5 frames with every
+26904 run whole on the scene session (Privateer's Hold), 20 aimed cases
+after them (the turn's wrap with the heading near 400h/7FFh, the slice
+at its +-C00h edges with the camera's y there, a decoy note whose id
+differs from the pick's above bit 11 and a nonzero last notes byte, a
+note shown from before with [190DE8] cleared, hidden objects (+15h bits
+200h/400h), the pick blinking with the clock's bit 3 clear), and a block
+in a town (region 23): 24 + 20 + 4 cases, each up to 5 frames with every
 frame's screen digest, the stubs' calls, DGROUP, XnGine's state and the
 notes compared. Each case sets the camera offset, the first view or not
 (eye, pitch, heading, bob), the cheat, the redraw flag, the automap
@@ -82,3 +87,34 @@ input (buttons, arrows, escape).
 - 28940 (the automap files pruned) is the defaults-4 round's.
 - A building's map (area 2) isn't in the vectors: the scene session can't
   start inside a building.
+
+## Mutation check (src/automap.rs)
+
+120 mutants (target list in the round's scratch): 78 caught, 41 missed,
+1 didn't build (0x38's arm, its old text holds `=>`; rewrite with @@).
+The misses, by why:
+
+- **State the test doesn't compare** (the real gap, most of them): the
+  world's objects live on the heap, outside DGROUP - the arrow's fields
+  (+1Dh 3E7h, +3, kind 6, +15h 80h, +0Bh - 28h) and its deletion, the
+  exit's clears of +15h bit 7 and +16h bit 2, 83EDF's +2Fh = 0. A draft
+  generator with an objects digest (each world object's first 47h bytes,
+  pre-order) and sharper aimed cases is parked in the round's worktree
+  (target/am/gen_automap.next.py), unverified.
+- **Not reached by the vectors**: a building's map (area 2: 83EDF's
+  kinds 2Bh/38h, `slice_models` and its 42h step, 2Bh's fall-through,
+  the walk of the camera's parent's children, the notes' grid skipped);
+  [195CB8]'s walk up to a kind-1 object; a frame XnGine refuses
+  ([132F58]); kind-22h markers of type 0Ah within reach; objects with
+  +23h != FFh or +24h != 0; the slice at exactly +-C00h with a click
+  (the aimed slice cases don't land there); the note dropped twice in one
+  case (276B8's count, the drop without [190DE8]); button 3's pan; the
+  pick blinking while drawn.
+- **Equivalent on this data**: the checked library calls' line numbers
+  (C0h, D5h, 1FAh: only noted while the memory checker runs); a note id
+  compared under FFFh (the dungeon's object serials are below 1000h);
+  values restored at the exit to what they were ([196272], [1A5C25],
+  [19629F] set then cleared, [196279] cleared then set by the first
+  frame); [C5404]/[136911] restored to the values they held; the sound's
+  newly-pressed test (the buttons are always newly pressed in the
+  vectors: the mouse comes in at 12B136, after [196279] is taken).
