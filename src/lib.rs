@@ -12,6 +12,7 @@ pub mod boot;
 pub mod building;
 pub mod calendar;
 pub mod character;
+pub mod charsheet;
 pub mod click;
 pub mod collide;
 pub mod clib;

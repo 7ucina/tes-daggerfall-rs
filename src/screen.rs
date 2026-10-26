@@ -148,6 +148,10 @@ fn fill_body(m: &mut Machine, x: i32, y: i32, w: u32, h: u32) -> Option<()> {
         }
         for i in 0..w >> 2 {
             m.w32(row.wrapping_add(b + 4 * i), c);
+            if m.faulted() {
+                // a row as wide as memory stops at its first fault
+                return None;
+            }
         }
         if m.faulted() {
             return None;
@@ -555,4 +559,99 @@ pub fn text_centred_in(m: &mut Machine, s: u32, x: i32, y: i32, fg: u8, shadow: 
     m.w8(COLOUR, c);
     m.w8(COLOUR2, c2);
     r
+}
+
+/// CE4FA's variables, in its code segment: the two steps, the loop it
+/// jumps to, the end points.
+pub const LINE_VARS: u32 = 0xC_DE33;
+
+/// CE4FA: a line from (x0, y0) to (x1, y1) in [12B508], both ends drawn,
+/// unclipped, the rows 140h apart whatever the pitch: one going straight
+/// down from its upper end, one across from its left end with `rep
+/// stosb`, others by Bresenham (the end points swapped to run left to
+/// right; a step down or up each time the error is not negative). The
+/// end points (swapped) are kept at CDE3F..CDE4B, a sloped line's
+/// steps and loop at CDE33..CDE3B.
+pub fn line(m: &mut Machine, x0: i32, y0: i32, x1: i32, y1: i32) -> Option<()> {
+    m.guard(|m| line_body(m, x0 as u32, y0 as u32, x1 as u32, y1 as u32))
+}
+
+fn line_body(m: &mut Machine, x0: u32, y0: u32, x1: u32, y1: u32) {
+    let (mut x0, mut y0, mut x1, mut y1) = (x0, y0, x1, y1);
+    let ends = |m: &mut Machine, v: [u32; 4]| {
+        for (i, v) in v.iter().enumerate() {
+            m.w32(LINE_VARS + 0xC + 4 * i as u32, *v);
+        }
+    };
+    ends(m, [x0, y0, x1, y1]);
+    let colour = m.r8(COLOUR);
+    let mut dx = x1.wrapping_sub(x0);
+    if dx == 0 {
+        let (mut y, mut n) = (y0, y1.wrapping_sub(y0));
+        if (n as i32) < 0 {
+            n = n.wrapping_neg();
+            y = y1;
+        }
+        let mut edi = at(m, x0 as i32, y as i32);
+        for _ in 0..=n {
+            m.w8(edi, colour);
+            if m.faulted() {
+                return;
+            }
+            edi = edi.wrapping_add(0x140);
+        }
+        return;
+    }
+    if (dx as i32) < 0 {
+        dx = dx.wrapping_neg();
+        (x0, x1) = (x1, x0);
+        (y0, y1) = (y1, y0);
+        ends(m, [x0, y0, x1, y1]);
+    }
+    let mut dy = y1.wrapping_sub(y0);
+    if dy == 0 {
+        let edi = at(m, x0 as i32, y0 as i32);
+        for i in 0..=dx {
+            m.w8(edi.wrapping_add(i), colour);
+            if m.faulted() {
+                return;
+            }
+        }
+        return;
+    }
+    let mut step = 0x140u32;
+    if (dy as i32) < 0 {
+        dy = dy.wrapping_neg();
+        step = step.wrapping_neg();
+    }
+    let steep = (dy as i32) > (dx as i32);
+    let (major, minor) = if steep { (dy, dx) } else { (dx, dy) };
+    m.w32(LINE_VARS + 8, if steep { 0xC_E63F } else { 0xC_E61E });
+    let up = minor.wrapping_mul(2);
+    let across = up.wrapping_sub(major).wrapping_sub(major);
+    m.w32(LINE_VARS, up);
+    m.w32(LINE_VARS + 4, across);
+    let mut err = up.wrapping_sub(major);
+    let mut edi = at(m, x0 as i32, y0 as i32);
+    for _ in 0..=major {
+        m.w8(edi, colour);
+        if m.faulted() {
+            return;
+        }
+        edi = edi.wrapping_add(1);
+        if steep {
+            edi = edi.wrapping_add(step);
+        }
+        if (err as i32) < 0 {
+            err = err.wrapping_add(up);
+            if steep {
+                edi = edi.wrapping_sub(1);
+            }
+        } else {
+            err = err.wrapping_add(across);
+            if !steep {
+                edi = edi.wrapping_add(step);
+            }
+        }
+    }
 }
