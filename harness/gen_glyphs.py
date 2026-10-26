@@ -47,7 +47,7 @@ MARGIN = 0x800
 OPS = ['text', 'char', 'shadow', 'centre', 'colours']
 # a font of height 0 draws 2^32 rows: both sides stop at the 20001st row
 # of a call (src/screen.rs ROW_LIMIT)
-bound.count(e, 0x12DCF8, 20_000)
+bound.count(e, 0x12DCF8, 20_000, reset_at=0x12DC44)
 FONT_FILES = [open(os.path.join(game, 'ARENA2', 'FONT%04d.FNT' % i), 'rb').read() for i in range(5)]
 
 
