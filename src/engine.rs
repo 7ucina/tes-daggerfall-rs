@@ -354,6 +354,31 @@ impl Defaults {
                     let _ = crate::magicitem::book(m, a(0), a(1));
                     return 0;
                 }
+                // defaults-2: an object shown (7E31C), one item repaired
+                // (96ECC), guards about (40AFD); 8E3F7's walk below
+                0x7_E31C => {
+                    crate::objwalk::show(m, a(0));
+                    return 0;
+                }
+                0x9_6ECC => {
+                    crate::objwalk::repair_one(m, a(0));
+                    return 0;
+                }
+                0x4_0AFD => return crate::damage::guards_near(m),
+                // 8E3F7: the routine on every object of the tree, the
+                // repair 96ECC run here, any other by address
+                0x8_E3F7 => {
+                    let routine = a(1);
+                    let _ = crate::objwalk::walk(m, a(0), &mut |m: &mut Machine, o| {
+                        if routine == 0x9_6ECC {
+                            crate::objwalk::repair_one(m, o);
+                        } else {
+                            self.answer(m, routine, &[o]);
+                        }
+                        Some(())
+                    });
+                    return 0;
+                }
                 _ => {}
             }
             // through the frame's hook sets (frame::ByCall): damage dealt
@@ -367,6 +392,11 @@ impl Defaults {
                 0x2_E914 => return crate::damage::apply_damage(m, &mut by, a(0), a(1) as i32, a(2)).unwrap_or(0) as u32,
                 0x2_F490 => {
                     let _ = crate::missile::flash(m, &mut by, a(0), a(1), a(2));
+                    return 0;
+                }
+                // 2F3FA: the player's hurt flash (XnGine's CD53C by address)
+                0x2_F3FA => {
+                    crate::damage::hurt_flash(m, &mut by, a(0) as i32);
                     return 0;
                 }
                 0x6_8C06 => {

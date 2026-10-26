@@ -84,6 +84,7 @@ pub mod names;
 pub mod newgame;
 pub mod object;
 pub mod objcode;
+pub mod objwalk;
 pub mod politics;
 pub mod qinit;
 pub mod qmisc;
