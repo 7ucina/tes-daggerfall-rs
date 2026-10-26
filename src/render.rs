@@ -257,6 +257,42 @@ fn run(m: &mut Machine, at: u32, count: u32, colour: u32) {
     stosd(m, at, count >> 2, colour);
 }
 
+/// One span through `drawer` (its surface's +3Ch) as the span loop calls
+/// it (EAX surface, ESI span, EDI destination, EBP count, EBX start x);
+/// false for the row's end marker. A set-up drawer (rendertex.rs
+/// `setup_drawer`) does its work, then - as its `jmp` does - the span
+/// goes to the drawer it put in +3Ch. The ported textured drawers run in
+/// rendertex.rs; any other goes to the hook.
+#[allow(clippy::too_many_arguments)]
+pub fn span(m: &mut Machine, h: &mut impl RenderHooks, mut drawer: u32, surf: u32, sp: u32, dst: u32, count: u32,
+            x: u32) -> bool {
+    loop {
+        match drawer {
+            END_ROW => return false,
+            SOLID_FIRST => solid_first(m, surf, dst, count),
+            SOLID => solid(m, surf, dst, count),
+            ENDS => {
+                let c = m.r8(OUTLINE);
+                m.w8(dst.wrapping_add(1), c);
+                m.w8(dst.wrapping_add(count).wrapping_add(1), c);
+            }
+            other => {
+                if crate::rendertex::setup_drawer(m, other, surf) {
+                    if m.faulted() {
+                        return true;
+                    }
+                    drawer = m.r32(surf.wrapping_add(0x3C));
+                    continue;
+                }
+                if !crate::rendertex::draw_span(m, other, surf, sp, dst, count, x) {
+                    h.call(m, other, &[surf, sp, dst, count, x]);
+                }
+            }
+        }
+        return true;
+    }
+}
+
 /// 12A870(mode): draw the frame from the S-buffer; EAX 0, or 1 with the
 /// frame refused ([132F58] set, or a queue's carry). None where the
 /// original faults.
@@ -308,22 +344,8 @@ pub fn draw(m: &mut Machine, h: &mut impl RenderHooks, mode: u32) -> Option<u32>
             if m.faulted() {
                 return None;
             }
-            match drawer {
-                END_ROW => break,
-                SOLID_FIRST => solid_first(m, surf, dst, count),
-                SOLID => solid(m, surf, dst, count),
-                ENDS => {
-                    let c = m.r8(OUTLINE);
-                    m.w8(dst.wrapping_add(1), c);
-                    m.w8(dst.wrapping_add(count).wrapping_add(1), c);
-                }
-                // the ported textured drawers (rendertex.rs); any other
-                // goes to the hook
-                other => {
-                    if !crate::rendertex::draw_span(m, other, surf, sp, dst, count, x) {
-                        h.call(m, other, &[surf, sp, dst, count, x]);
-                    }
-                }
+            if !span(m, h, drawer, surf, sp, dst, count, x) {
+                break;
             }
             if m.faulted() {
                 return None;
