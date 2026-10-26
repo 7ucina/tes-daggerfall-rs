@@ -1,7 +1,8 @@
 //! XnGine's second queue, the flats (12A814), which 12A870 walks after
 //! the span loop: the view set-up 155415, the lights into view space
 //! (136BD8), the queue's sort (poly.rs's 15810E) and the walk, each entry
-//! to 154E20 (the flat drawer, a hook) until one sets the carry.
+//! to 154E20 (the flat drawer: a hook here, flatpoly.rs as render.rs
+//! wires it) until one sets the carry.
 //!
 //! - **155415**: the camera's heading matrix ([C23B8], or none when the
 //!   byte [154C60] is 64h) into 154C61, its rows scaled by the view's
