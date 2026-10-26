@@ -21,11 +21,11 @@ const SCREEN: u32 = 0x14_3550;
 /// Per block (Privateer's Hold, outdoors at 17, 179, a town at 23, 0;
 /// then rain outdoors, snow in the town, the dungeon with the view the
 /// whole screen - the `poke` lines after their set-up; resting outdoors
-/// "until healed"; passing out in Privateer's Hold, fed): the leading
-/// turns whose screen and DGROUP match the original's: all of them, with
-/// the encounter roll 26565 (wholeframe-7.md) and time passing's other
-/// callees (defaults-1.md) ported.
-const MATCHING: [usize; 8] = [64, 64, 64, 32, 32, 32, 64, 32];
+/// "until healed"; passing out in Privateer's Hold, fed; a fight by a
+/// random monster's marker, the weapon readied; a fall to the death,
+/// the dying's countdown to its end): the leading turns whose screen and
+/// DGROUP match the original's.
+const MATCHING: [usize; 11] = [64, 64, 64, 32, 32, 32, 64, 32, 64, 38, 64];
 const RESIDUE: std::ops::Range<usize> = 0x1B_53D8..0x1B_5520;
 
 /// DGROUP (170000..1B6000) with the residue zeroed, its digest.
@@ -132,10 +132,19 @@ fn turns_match_the_original() {
             ),
             None => format!("stopped (fault {}, exit {:?})", m.faulted(), m.exit_code),
         };
+        // TURN_PEEK=ADDR,LEN (hex): bytes after each turn (a debugging aid)
+        if let Ok(pk) = std::env::var("TURN_PEEK") {
+            let v: Vec<usize> = pk.split(',').map(|x| common::hex(x) as usize).collect();
+            let hex: String = m.mem[v[0]..v[0] + v[1]].iter().map(|b| format!("{b:02x}")).collect();
+            eprintln!("  peek {} {hex}", lead.last().map_or(0, |l| l.0));
+        }
         if let Some(p) = &png {
             std::fs::write(format!("{p}.{n}.raw"), screen).unwrap();
             std::fs::write(format!("{p}.{n}.dg"), &m.mem[0x17_0000..0x1B_6000]).unwrap();
             std::fs::write(format!("{p}.{n}.xn"), &m.mem[0xC_0000..0x16_0000]).unwrap();
+            if std::env::var("TURN_FULL").ok() == Some(n.to_string()) {
+                std::fs::write(format!("{p}.{n}.mem"), &m.mem).unwrap();
+            }
         }
         let want = f[2..].join(" | ");
         if got != want {
