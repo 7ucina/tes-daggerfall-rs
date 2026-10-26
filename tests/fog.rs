@@ -7,7 +7,7 @@ mod common;
 use common::hex;
 
 /// Everything the four write, in the generator's order.
-const OUT: [(u32, usize); 25] = [
+const OUT: [(u32, usize); 26] = [
     (0xC_EA24, 4),
     (0xC_EA58, 4),
     (0x14_CC0C, 4),
@@ -33,6 +33,7 @@ const OUT: [(u32, usize); 25] = [
     (0xC_7DE7, 4),
     (0xC_7DEB, 4),
     (0xC_7DEF, 2),
+    (0xC_7DF1, 2),
 ];
 
 struct Asked {

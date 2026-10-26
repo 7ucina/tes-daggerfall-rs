@@ -35,7 +35,7 @@ OUT = [(FAR, 4), (POST, 4), (0x14CC0C, 4), (0x14CC10, 4), (0x14CC14, 4), (0x14CC
        (0x150056, 4), (0x150071, 4), (0x1500FA, 4), (0x15009B, 4), (0x1500BC, 4), (0x150103, 4),
        (0x1500D7, 4), (0x15010A, 4), (0x1500DF, 4), (0x15011C, 4),
        (0x196283, 1), (0x199808, 4), (0x136911, 4), (0x12DE00, 4), (0x1962A1, 1),
-       (0xC7DE3, 4), (0xC7DE7, 4), (0xC7DEB, 4), (0xC7DEF, 2)]
+       (0xC7DE3, 4), (0xC7DE7, 4), (0xC7DEB, 4), (0xC7DEF, 2), (0xC7DF1, 2)]
 MINUTES, SETTINGS, AREA, FLOOR, CAMERA = 0x195BF4, 0x195BF8, 0x1789FA, 0x12DE00, 0x195AA4
 CLIMATE, CLASSES, CLIMATES = 0x19627B, 0x179D74, 0x195E2A
 SKY_ON, RATE = 0x187CA8, 0x195AB0
@@ -71,11 +71,15 @@ def case_light(p):
     if s + 2 <= TOP:
         p.append((s, 2, r.getrandbits(16)))
     p.append((AREA, 1, r.choice([1, 1, 2, 3, 3, 0, 4, r.getrandbits(8)])))
-    p.append((FLOOR, 4, r.choice([10000, 10000, word(), r.randrange(-0x400, 0x400) & 0xFFFFFFFF])))
+    floor = r.choice([10000, 10000, word(), r.randrange(-0x400, 0x400) & 0xFFFFFFFF])
+    p.append((FLOOR, 4, floor))
     c = ptr(0xF)
     p.append((CAMERA, 4, c))
     if c + 0xF <= TOP:
-        p.append((c + 0xB, 4, r.choice([word(), r.randrange(-0x400, 0x400) & 0xFFFFFFFF])))
+        # the camera's height about 4Ch above the floor: the tie and its
+        # neighbours (a signed compare)
+        near = (floor + 0x4C + r.randrange(-1, 2)) & 0xFFFFFFFF
+        p.append((c + 0xB, 4, r.choice([word(), r.randrange(-0x400, 0x400) & 0xFFFFFFFF, near, near])))
     for t in (0x195D20, 0x195CF4, 0x195D18):
         p.append((t, 4, word()))
     # the climate's class and the classes' flags, all written each case
@@ -107,7 +111,8 @@ def case_fog(p):
 def case_inside(p):
     p.append((SKY_ON, 1, 0 if r.random() < 0.08 else r.randrange(1, 0x100)))
     p.append((AREA, 1, r.choice([2, 3, 3])))
-    p.append((MINUTES, 4, minutes()))
+    p.append((MINUTES, 4, minutes() if r.random() < 0.7 else
+              0x5A0 * r.randrange(0x100) + r.choice([0x168, 0x169, 0x437, 0x438])))
     c = ptr(0x47)
     p.append((CAMERA, 4, c))
     block = ptr(0x1B)
