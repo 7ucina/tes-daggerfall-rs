@@ -185,14 +185,8 @@ pub fn flat(m: &mut Machine, h: &mut impl FlatPolyHooks, flat: u32) -> Option<bo
     m.w32(WIDTH, eax);
     let eax = eax.wrapping_mul(ebp);
     // EBP as the corners leave it (158360 may walk from it)
-    match m.r32(KINDS.wrapping_add(kind * 4)) {
-        FACING => ebp = corners(m, flat, eax >> 1, edx >> 1, false)?,
-        UPRIGHT => ebp = corners(m, flat, eax >> 1, edx, true)?,
-        r if RETS.contains(&r) => {}
-        _ => {
-            m.bound_stop();
-            return None;
-        }
+    if let Some(e) = by_kind(m, flat, kind, eax, edx)? {
+        ebp = e;
     }
     if m.r8(FLAGS) != 0 {
         return Some(false);
@@ -206,6 +200,24 @@ pub fn flat(m: &mut Machine, h: &mut impl FlatPolyHooks, flat: u32) -> Option<bo
     m.w32(f(0x3C), flatdraw::SETUP);
     project(m, h, RING, ebp)?;
     Some(false)
+}
+
+/// The call by kind (`call [153C00 + 4 x kind]`, EAX the scaled width,
+/// EDX the scaled height): the corners into the ring for 154EDC and
+/// 154FD8 (Some(EBP as they leave it)), nothing for the bare `ret`s
+/// (Some(None)); None where the table's dword is none of the five
+/// routines (the original runs off: `bound_stop`) or a corner faults.
+/// 154E20 and the flats' pick 155508 (xnpick.rs) both call it.
+pub fn by_kind(m: &mut Machine, flat: u32, kind: u32, eax: u32, edx: u32) -> Option<Option<u32>> {
+    match m.r32(KINDS.wrapping_add(kind * 4)) {
+        FACING => corners(m, flat, eax >> 1, edx >> 1, false).map(Some),
+        UPRIGHT => corners(m, flat, eax >> 1, edx, true).map(Some),
+        r if RETS.contains(&r) => Some(None),
+        _ => {
+            m.bound_stop();
+            None
+        }
+    }
 }
 
 /// 1553D8: (x, y) times 16 through the heading's x and y columns.

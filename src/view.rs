@@ -82,6 +82,11 @@ pub fn route(m: &mut Machine, h: &mut impl ViewHooks, addr: u32, args: &[u32]) -
             texture::clear_uses(m);
             0
         }
+        // 15C2F0: the pixel routines' pool emptied (texture::reset's call)
+        0x15_C2F0 => {
+            m.w32(crate::pixcomp::COUNT, 0);
+            0
+        }
         0xC_E808 => model_bottom(m, a(0)),
         // C7F07(a, b, c, rec): a model's own headings, words at +2/+4/+6
         0xC_7F07 => {
@@ -102,6 +107,14 @@ pub fn route(m: &mut Machine, h: &mut impl ViewHooks, addr: u32, args: &[u32]) -
         }
         0xC_3A60 => {
             crate::xnworld::tile_quarter(m, a(0));
+            0
+        }
+        // 14B45B(x, z): the ground's height under a point (collide.rs)
+        0x14_B45B => crate::collide::height(m, a(0), a(1)),
+        // C3FCB: the heights' bit 7 again (enter.rs's 88732 after it
+        // levels a location's ground)
+        0xC_3FCB => {
+            crate::xnworld::diagonals(m);
             0
         }
         0x12_A4F0 => {
@@ -907,7 +920,7 @@ fn objects_(m: &mut Machine, h: &mut impl ViewHooks) -> Option<()> {
         c = next;
     }
     if !dungeon && m.r8(AREA) == 1 {
-        call(h, m, 0x3_4EC1, &[]);
+        sun(m);
     }
     crate::missile::cast_queued(m, &mut Hits(h))?;
     crate::keep::deferred(m)?;
@@ -915,6 +928,22 @@ fn objects_(m: &mut Machine, h: &mut impl ViewHooks) -> Option<()> {
         return None;
     }
     Some(())
+}
+
+/// 34EC1: outdoors, the sun: while its count [19857C] is set, a kind-8
+/// light of that count along the camera's place plus the sun's offset
+/// [1985C8].. made a unit vector (14BDDD), x and z negated.
+pub fn sun(m: &mut Machine) {
+    let count = m.r32(0x19_857C);
+    if count == 0 {
+        return;
+    }
+    let c = m.r32(CAMERA_OBJ);
+    let x = m.r32(c + 7).wrapping_add(m.r32(0x19_85C8));
+    let y = m.r32(c + 0xB).wrapping_add(m.r32(0x19_85CC));
+    let z = m.r32(c + 0xF).wrapping_add(m.r32(0x19_85D0));
+    let (x, y, z) = crate::collide::unit(x, y, z);
+    light(m, x.wrapping_neg(), y, z.wrapping_neg(), count, 0, 8);
 }
 
 /// 7D7BA's caster on a `ViewHooks`.
