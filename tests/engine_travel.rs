@@ -50,6 +50,7 @@ fn a_journey_on_the_travel_map() {
     let start_world = e.m.r32(e.m.r32(WORLD) + 0x1B) & 0xFFFF;
     let press = e.input_for(&[0x1B]);
     assert!(!press.keys.is_empty(), "the travel map's action is bound");
+    eprintln!("the travel map key: {:x?}", press.keys);
     e.turn(&press).expect("the key");
     e.turn(&Input::default()).expect("a turn with the map up");
     assert_eq!(e.m.r8(MODE), 0x13, "the travel map is open");

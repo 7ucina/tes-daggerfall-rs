@@ -41,6 +41,13 @@ impl ButtonHooks for Rec {
                 common::log(m, &mut self.calls, line(args));
                 self.journey
             }
+            // 876AD turns the player (the generator's stub writes the
+            // heading word), which 9C3E7 then sets or puts back
+            0x8_76AD => {
+                common::log(m, &mut self.calls, line(args));
+                m.w16(PLY + 0x9B, 0x5A5A);
+                0
+            }
             0x7_DDC9 => {
                 common::log(m, &mut self.calls, line(args));
                 m.w8(0x19_6271, self.yes);
@@ -56,7 +63,7 @@ impl ButtonHooks for Rec {
                 v
             }
             0x6_9938 | 0xC_D367 | 0xC_DD81 | 0x4_FF2E | 0x1_DD39 | 0x1_DF08 | 0x1_DFA2 | 0x3_EC2A | 0x3_F09F
-            | 0x7_F1E3 | 0x9_CC3F | 0x8_76AD | 0x9_A6D0 | 0x4_AB2F | 0x3_CCA3 | 0xA_0040 => {
+            | 0x7_F1E3 | 0x9_CC3F | 0x9_A6D0 | 0x4_AB2F | 0x3_CCA3 | 0xA_0040 => {
                 common::log(m, &mut self.calls, line(args));
                 0
             }
@@ -155,6 +162,7 @@ fn matches_original() {
             &m.mem[0x14_2900..0x14_3600],
             &m.mem[PLY as usize..PLY as usize + 0x1000],
             &m.mem[LOCS as usize..LOCS as usize + 0x11 * 41],
+            &m.mem[0x12_B500..0x12_B510],
         ]
         .iter()
         .map(|b| format!("{:08x}", fnv(b)))
@@ -162,5 +170,5 @@ fn matches_original() {
         assert_eq!(dig.join(" "), f[6], "digests, case {n}: {}", f[0]);
         cases += 1;
     }
-    assert_eq!(cases, 660);
+    assert_eq!(cases, 780);
 }

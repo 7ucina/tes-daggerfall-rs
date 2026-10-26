@@ -21,6 +21,9 @@ CDD81, 4FF2E, 1DD39, 1DF08, 1DFA2, 3EC2A, 3F09F, 7DDC9 (the answer
 9A6D0, 14B45B (answer), 4AB2F, 3CCA3, 3C6F1 (answer). The rest runs:
 9D61E (with 70308), C808D, A0024, A0040, A0ED9, A0F5C, A134C.
 
+Aimed streams: 'top' (faults by the top of memory) and 'edge' (the
+edges the random cases rarely reach).
+
 Line: tb n seed op arg | answers: afford journey height left yes |
 the location records (hex) | writes (addr:size:value) | calls | result | digests: DGROUP, the heap,
 the loads, the screen, XnGine's 142900..143600, the
@@ -82,13 +85,21 @@ def vga(m):
     m.pop_args = 8
 
 
+def enter(m):
+    # 876AD: the place entered; it turns the player (the heading word
+    # +9Bh of the player at PLY), which 9C3E7 then sets or puts back
+    calls.append('876ad %x %x %x %x' % (m.reg('eax'), m.reg('edx'), m.reg('ebx'), m.reg('ecx')))
+    m.w16(PLY + 0x9b, 0x5a5a)
+
+
+e.stub(0x876ad, enter)
 e.stub(0xa0040, vga)
 e.stub(0x6cb53, load)
 e.stub(0x9cec4, journey)
 e.stub(0x7ddc9, ask)
 for a, regs in ((0x69938, ('eax', 'edx', 'ebx')), (0xcd367, ('eax',)), (0xcdd81, ('eax',)), (0x4ff2e, ()),
                 (0x1dd39, ('eax',)), (0x1df08, ('eax',)), (0x1dfa2, ()), (0x3ec2a, ('eax', 'edx')),
-                (0x3f09f, ('eax', 'edx')), (0x7f1e3, ('eax',)), (0x9cc3f, ()), (0x876ad, ('eax', 'edx', 'ebx', 'ecx')),
+                (0x3f09f, ('eax', 'edx')), (0x7f1e3, ('eax',)), (0x9cc3f, ()),
                 (0x9a6d0, ('eax', 'edx')), (0x4ab2f, ('eax',)), (0x3cca3, ())):
     e.record(a, '%x' % a, calls, regs=regs)
 e.record(0x7f2a8, '7f2a8', calls, regs=('eax',), ret=lambda: ans['afford'])
@@ -127,6 +138,7 @@ def case(n, aim=None):
         b = blocks.pop()
         return r.choice([b] * 4 + [0, FREED])
 
+    sub = r.choice(['plot', 'plot', 'cast', 'fare', 'zoom', 'known', 'clock', 'eighth']) if aim == 'edge' else None
     op = r.choice(['open'] * 3 + ['exit'] * 3 + ['mapclick'] * 4 + ['region'] * 3 + ['option'] * 3 +
                          ['cancel', 'teleport', 'teleport', 'begin', 'begin', 'begin', 'submap', 'submap', 'where',
                           'known', 'known', 'place', 'place'])
@@ -152,7 +164,7 @@ def case(n, aim=None):
     w(0x196272, 1, r.getrandbits(8))
     w(0x187ca8, 1, r.getrandbits(8))
     w(0x196280, 1, r.choice([0, 0, 1]))
-    w(0x195b14, 4, r.choice([0, 0, 0, 1]))
+    w(0x195b14, 4, r.choice([0, 0, 0, 1, 0x100]))
     w(0x1962a2, 1, r.choice([0, 0, 0, 1]))
     for a in (0x1962a8, 0x1962a9, 0x196294, 0x19629b, 0x190ce7, 0x190ce5, 0x190ce8):
         w(a, 1, r.getrandbits(8))
@@ -173,7 +185,7 @@ def case(n, aim=None):
     w(PLY + 0x43, 1, r.choice([0, 0, 8, r.getrandbits(8)]))
     w(PLY + 0x200 + 4, 2, r.getrandbits(16))
     w(PLY + 0x78, 4, r.choice([0, 0, 7]))
-    w(PLY + 0x600 + 0x22, 1, r.choice([0, 0, 1]))
+    w(PLY + 0x600 + 0x22, 1, r.choice([0, 0, 1, 2]))
     w(0x195bf4, 4, r.getrandbits(32))
     w(0x195998, 4, r.choice([r.getrandbits(32), 0]))
     # the fare's membership tree (70308): the player object, sometimes a
@@ -208,6 +220,10 @@ def case(n, aim=None):
     for a in (0x195be8, 0x1aa6a0, 0x1aa66c, 0x195b5c, 0x1aa670, 0x1aa64c, 0x1aa650, 0x1aa654, 0x1aa658, 0x1aa65c,
               0x1aa660, 0x1aa668):
         w(a, 4, ptr())
+    if sub is not None:
+        op = {'plot': 'region', 'cast': 'region', 'fare': r.choice(['open', 'option']), 'zoom': 'mapclick',
+              'known': 'known', 'clock': 'begin', 'eighth': r.choice(['teleport', 'begin'])}[sub]
+    plot_arg = r.choice([x - 1 for x in REGIONS if x - 1 not in (0, 1, 0x10)])
     # the whole map for the click (TRAV0I01's pixels, in a slot)
     whole_at = LOADS + (NSLOT - 1) * SLOT
     e.write(whole_at, WHOLE[:0xfa00])
@@ -229,14 +245,20 @@ def case(n, aim=None):
     w(0x12ac04, 2, mx)
     w(0x12ac06, 2, my)
     # the locations: around the region's origin (or the sub-map's)
-    nloc = r.choice([0, 1, 5, 20, 40])
+    nloc = r.choice([0, 1, 5, 20, 40]) if sub is None else r.choice([2, 5, 20])
     rr = region - 1 & 0xff if r.random() < 0.5 else region
+    if sub in ('plot', 'cast'):
+        rr = plot_arg + 1
     ox, oy = ORIGINS[rr & 0x3f]
     recs = bytearray(fill(seed ^ 8, 0x11 * 41))
     for i in range(nloc):
         px, pz = r.randrange(-20, 340), r.randrange(-20, 180)
         if r.random() < 0.05:
             px, pz = 0x8b - 0xc, 0xa5 - 1
+        if sub in ('plot', 'cast') and i == 0:
+            px, pz = r.randrange(0, 250), r.randrange(0, 140)
+        if sub == 'cast' and i == 1:
+            pz = -1   # just above the map's top: its row 0FFFFh + 1 is 0 as a word
         x = (((ox + px) << 15) + r.randrange(0x8000)) & 0x1ffffff
         z = (((0x1f3 - oy - pz) << 15) - r.randrange(0x8000)) & 0xffffff
         kind = r.randrange(32)
@@ -244,6 +266,8 @@ def case(n, aim=None):
         recs[0x11 * i + 4:0x11 * i + 8] = x4.to_bytes(4, 'little')
         recs[0x11 * i + 8:0x11 * i + 12] = z.to_bytes(4, 'little')
         recs[0x11 * i + 7] = ((x4 >> 24) & 0x3f) | r.choice([0x40, 0x40, 0xc0, 0x80, 0])
+        if i == 0:
+            loc0 = (px, pz, x, z)
     e.write(LOCS, bytes(recs))
     w(0x196a9c, 4, LOCS)
     w(0x196a28, 4, r.choice([nloc] * 6 + [0, 0xffffffff]))
@@ -268,6 +292,75 @@ def case(n, aim=None):
         arg = r.choice(list(range(10)) + [0xffffffff])
     elif op == 'cancel':
         arg = r.choice([0x9c229, 0x9c27f])
+    if sub in ('plot', 'cast'):
+        arg = plot_arg
+        w(0x195ae8, 1, 8)
+        w(0x1788e3, 1, 0xff)
+        w(0x196a28, 4, nloc)
+        px, pz = loc0[0], loc0[1]
+        if sub == 'cast':
+            w(0x142940, 4, 0)
+            w(0x142944, 4, 0)
+            w(0x142948, 4, 320)
+        elif r.random() < 0.5:
+            w(0x142948, 4, px + 0xc)     # the place on the clip's right edge
+        else:
+            w(0x142944, 4, pz + 1)       # on its top edge
+    elif sub == 'fare':
+        w(0x1789fa, 1, 1)
+        w(0x196274, 1, 0)
+        w(0x19626f, 1, 0)
+        w(0x196280, 1, 0)
+        w(0x195b14, 4, r.choice([0, 0x100]))
+        w(PLY + 0x78, 4, r.choice([7, 1]))
+        ans['afford'] = 0
+        if op == 'open':
+            arg = 1
+            w(0x178a0e, 2, 0x18 | r.getrandbits(3))
+        else:
+            arg = r.choice([2, 3])
+            w(0x178a0e, 2, r.choice([0, 4]) | r.getrandbits(2) | r.getrandbits(2) << 4)
+            w(0x12ac00, 1, 1)
+            w(0x196279, 1, 0)
+    elif sub == 'zoom':
+        w(0x12ac00, 1, 2)
+        w(0x196279, 1, 0)
+        w(0x190ce4, 1, r.choice(REGIONS))
+        w(0x12ac04, 2, r.choice([0x117, 0x116, 0x118, 0x28, 0x27, r.randrange(320)]))
+        w(0x12ac06, 2, r.choice([0x8c, 0x8b, 0x8d, 0x20, 0x1f, r.randrange(200)]))
+    elif sub == 'known':
+        w(0x12ac00, 1, 1)
+        w(0x196279, 1, 0)
+        w(0x190ce4, 1, r.choice(REGIONS))
+        w(0x12ac04, 2, r.choice([0x94, 0x95]))
+        w(0x12ac06, 2, r.choice([0xb9, 0xba, 0xbb]))
+    elif sub in ('clock', 'eighth'):
+        w(0x12ac00, 1, 1)
+        w(0x196279, 1, 0)
+        ans['left'] = 0
+        ans['journey'] = r.randrange(1, 20000)
+        w(0x1962a2, 1, 0)
+        w(0x196280, 1, 0)
+        w(PLY + 0x43, 1, 0)
+        w(0x195be0, 4, PLY)
+        w(0x196a9c, 4, LOCS)
+        if sub == 'clock':
+            w(0x178a0e, 2, 1 | r.getrandbits(4) << 2)
+            minutes = r.randrange(1000) * 0x5a0 + r.choice([0x438, 0x437, 0x439, r.randrange(0x5a0)])
+            w(0x195bf4, 4, minutes)
+            w(0x195998, 4, minutes - r.choice([0x168, 0x169, 0x167]))
+        else:
+            # the place's compass eighth on a boundary (C808D's heading
+            # / 4 at 20h mod 40h): the player put where it is
+            _, _, x1, z1 = loc0
+            w(0x1889bd, 4, 0)
+            for _ in range(4000):
+                x0, z0 = x1 + r.randrange(-0x400000, 0x400000), z1 + r.randrange(-0x400000, 0x400000)
+                a = e.call(0xc808d, eax=x0 & 0xffffffff, edx=z0 & 0xffffffff, ebx=x1, ecx=z1)
+                if (a >> 2) & 0x3f == 0x20:
+                    break
+            w(pos + 7, 4, x0)
+            w(pos + 0xf, 4, z0)
     if aim == 'top':
         # faults: the screen, the player or the location near the top
         k = r.choice(['player', 'loc', 'block', 'map'])
@@ -296,7 +389,8 @@ def case(n, aim=None):
         result = 'exit'
     dig = [fnv(e.read(0x170000, 0x40000)), fnv(e.read(0x1000000, d.arena - 0x1000000)),
            fnv(e.read(LOADS, NSLOT * SLOT)), fnv(e.read(SCREEN, 0x10000)),
-           fnv(e.read(0x142900, 0xd00)), fnv(e.read(PLY, 0x1000)), fnv(e.read(LOCS, 0x11 * 41))]
+           fnv(e.read(0x142900, 0xd00)), fnv(e.read(PLY, 0x1000)), fnv(e.read(LOCS, 0x11 * 41)),
+           fnv(e.read(0x12b500, 0x10))]
     print('tb %d %x %s %x | %x %x %x %x %x | %s | %s | %s | %s | %s' % (
         n, seed, op, arg, ans['afford'], ans['journey'], ans['height'], ans['left'], ans['yes'], bytes(recs).hex(),
         ' '.join(writes),
@@ -308,3 +402,9 @@ for n in range(count):
 r = random.Random(SEED * 1000 + 1)
 for n in range(count, count + count // 10):
     case(n, 'top')
+# aimed at the edges the random cases rarely reach: the plotted place on
+# the clip's edges, the fare refused, the zoom's and the quarters' edges,
+# the inn's hour and the level's 168h, the compass eighth's boundary
+r = random.Random(SEED * 1000 + 2)
+for n in range(count + count // 10, count + count // 10 + count // 5):
+    case(n, 'edge')
