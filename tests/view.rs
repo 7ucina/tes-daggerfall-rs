@@ -4,7 +4,9 @@
 //! (frame.rs's `camera`) with everything the Engine routes (src/view.rs:
 //! the objects 82DF6, the models and pictures loaded for real, the frame
 //! 12A870), and the 320x200 screen compared. Blocks after a `start` line
-//! begin elsewhere (Engine::scene_at): outdoors and in a town.
+//! begin elsewhere (Engine::scene_at): outdoors and in a town. XnGine's
+//! state (C0000..160000: the queues, the lights, the surfaces) is compared
+//! too.
 mod common;
 
 use daggerfall::engine::Engine;
@@ -37,12 +39,18 @@ fn view_matches_the_original() {
         m.w32(cam + 0xF, m.r32(cam + 0xF).wrapping_add(dz as u32));
         m.w32(0x19_59B8, yaw);
         m.w32(0x19_59BC, pitch);
+        m.w8(0x1A_5C25, o[4].parse::<u8>().unwrap());
         let r = m.guard(|m| daggerfall::frame::camera(m, &mut e.h)).flatten();
         let m = &e.m;
         let scr = m.r32(SCREEN) as usize;
         let screen = &m.mem[scr..scr + 64000];
         let got = match r {
-            Some(()) if !m.faulted() => format!("ok | screen {:08x}", common::fnv(screen)),
+            Some(()) if !m.faulted() => {
+                // XnGine's state, the DOS model's last read length taken as 0
+                let mut xn = m.mem[0xC_0000..0x16_0000].to_vec();
+                xn[0xBA8..0xBAC].fill(0);
+                format!("ok | screen {:08x} xn {:08x}", common::fnv(screen), common::fnv(&xn))
+            }
             _ => format!("stopped (fault {})", m.faulted()),
         };
         let want = f[2..].join(" | ");

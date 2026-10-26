@@ -82,6 +82,11 @@ pub fn route(m: &mut Machine, h: &mut impl ViewHooks, addr: u32, args: &[u32]) -
             texture::clear_uses(m);
             0
         }
+        // 15C2F0: the pixel routines' pool emptied (texture::reset's call)
+        0x15_C2F0 => {
+            m.w32(crate::pixcomp::COUNT, 0);
+            0
+        }
         0xC_E808 => model_bottom(m, a(0)),
         // C7F07(a, b, c, rec): a model's own headings, words at +2/+4/+6
         0xC_7F07 => {

@@ -12,8 +12,14 @@ heading's turns [1959B8]/[1959BC]) by the case's offsets, then runs 10B11.
 
     gen_view.py FALL.EXE GAME_DIR [seed [count]]
 
+Odd cases show the markers ([1A5C25] = 1: file 0C7h's flats and kind
+22h's objects drawn).
+
 Lines:
-  case N | dx dz yaw pitch | ok | screen <digest>
+  case N | dx dz yaw pitch markers | ok | screen <digest> xn <digest>
+`xn`: XnGine's data and code C0000..160000 after the frame (the queues,
+the lights, the surfaces, the patched immediates), the DOS model's last
+read length [C0BA8] taken as 0 (the port's disk model keeps its own).
 (a fault or game exit: `| fault ...` / `| exit ...`). Case 0 is the
 session as it is (no offsets).
 
@@ -37,6 +43,8 @@ from scene import Scene  # noqa: E402
 BUDGET = 60_000_000
 CAMERA = 0x195AA4
 TURN_YAW, TURN_PITCH = 0x1959B8, 0x1959BC
+MARKERS = 0x1A5C25
+XN, XN_END = 0xC0000, 0x160000
 
 
 # (region, location, kind, cases) of the blocks after Z.CFG's start
@@ -70,7 +78,9 @@ def block(s, rng, count, first):
         e.w32(cam + 0xF, (e.u32(cam + 0xF) + dz) & 0xFFFFFFFF)
         e.w32(TURN_YAW, yaw)
         e.w32(TURN_PITCH, pitch)
-        head = 'case %d | %d %d %x %x' % (n, dx, dz, yaw, pitch)
+        markers = n & 1
+        e.w8(MARKERS, markers)
+        head = 'case %d | %d %d %x %x %d' % (n, dx, dz, yaw, pitch, markers)
         try:
             e.call(0x10B11, budget=BUDGET)
         except emu.GameExit:
@@ -80,7 +90,9 @@ def block(s, rng, count, first):
             print('%s | %s %s' % (head, 'fault' if isinstance(x, emu.Fault) else 'hang', x))
             continue
         scr = s.screen()
-        print('%s | ok | screen %08x' % (head, fnv(scr)), flush=True)
+        xn = bytearray(e.read(XN, XN_END - XN))
+        xn[0xC0BA8 - XN:0xC0BAC - XN] = bytes(4)
+        print('%s | ok | screen %08x xn %08x' % (head, fnv(scr), fnv(bytes(xn))), flush=True)
         if os.environ.get('VIEW_PNG'):   # a debugging aid: the screen as a picture and raw
             s.png('%s.%d.png' % (os.environ['VIEW_PNG'], n))
             with open('%s.%d.raw' % (os.environ['VIEW_PNG'], n), 'wb') as f:

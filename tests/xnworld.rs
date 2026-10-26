@@ -1,8 +1,9 @@
 //! XnGine's outdoor world maps (src/xnworld.rs) against the original's
 //! (harness/gen_xnworld.py): on the scene session started outside
 //! Privateer's Hold (Engine::scene_at), the camera put at the case's place,
-//! the camera set C2FF5, then (scroll cases) the camera moved and C2E05;
-//! the four maps, the scratch and the world variables compared.
+//! the camera set C2FF5, then (scroll cases) the camera moved and C2E05,
+//! (some) a second C2FF5 elsewhere, then the quarter tiles C3A60; the four
+//! maps, the scratch and the world variables compared.
 mod common;
 
 use daggerfall::engine::Engine;
@@ -27,6 +28,8 @@ fn world_maps_match_the_original() {
         let case = f[0].trim_start_matches("case ");
         let o: Vec<i64> = f[1].split(' ').map(|v| v.parse().unwrap()).collect();
         let (x, z, dx, dz) = (o[0] as u32, o[1] as u32, o[2] as u32, o[3] as u32);
+        let (x2, z2) = (o[4] as u32, o[5] as u32);
+        let quarter = case.parse::<u32>().unwrap() & 3;
         let mut e = Engine::scene_at(&img, Some((17, 179, b't'))).expect("scene");
         e.m.w32(0xC_23C4, x);
         e.m.w32(0xC_23CC, z);
@@ -37,6 +40,14 @@ fn world_maps_match_the_original() {
                 m.w32(0xC_23C4, x.wrapping_add(dx));
                 m.w32(0xC_23CC, z.wrapping_add(dz));
                 daggerfall::view::route(m, h, 0xC_2E05, &[]);
+            }
+            if (x2 | z2) != 0 && !m.faulted() {
+                m.w32(0xC_23C4, x2);
+                m.w32(0xC_23CC, z2);
+                daggerfall::view::route(m, h, 0xC_2FF5, &[]);
+            }
+            if !m.faulted() {
+                daggerfall::view::route(m, h, 0xC_3A60, &[quarter]);
             }
         });
         let m = &e.m;
