@@ -77,6 +77,10 @@ for a, regs in [(0x3b1f3, ('eax',)), (0x3f09f, ('eax', 'edx')), (0x4ab2f, ('eax'
                 (0x69938, ('eax', 'edx', 'ebx'))]:
     e.record(a, '%x' % a, calls, regs=regs, set_eax=0)
 e.record(0x6cb53, '6cb53', calls, regs=('eax', 'edx'), ret=lambda: PICS)
+# the pending step's (8B080) callees, and the routine a pick hands on to
+for a, regs in [(0x7e0fb, ('eax',)), (0x7e14e, ('eax',)), (0x876ad, ('eax', 'edx', 'ebx', 'ecx')),
+                (0x5abe6, ('eax',))]:
+    e.record(a, '%x' % a, calls, regs=regs, set_eax=0)
 
 
 def mouse(m):
@@ -86,18 +90,84 @@ def mouse(m):
 
 e.stub(0x12b136, mouse)
 
-OPS = {'timers': 0x2f992, 'levelup': 0x3cfb9, 'ambience': 0x76af4, 'pictures': 0x30d02, 'training': 0x3ca57}
+PENDING_N = 240
+NAMES = [b'Fireball', b'Heal', b'Light', b'Levitate', b'Shock', b'Open', b'Recall', b'Invisibility']
+
+
+def pending(w, raw, writes):
+    """8B080's state: the step [195B2C] (1 the Recall anchor, else a
+    routine's address run on the popup's pick), the mode, the area and
+    the anchor's places; a spell's popup opened first on a few names."""
+    k = r.random()
+    step = 1 if k < 0.45 else 0 if k < 0.5 else 0x5abe6
+    w(0x195b2c, 4, step)
+    w(0x196274, 1, r.choice([0, 0, 0, 8, 0x17, 2]))
+    w(0x196271, 1, r.choice([1, 1, 0, 0, 2, 0xff]))
+    w(0x1789fa, 1, r.choice([2, 2, 1, 3, 0, 0xff]))
+    w(0x196268, 1, r.getrandbits(8))
+    world = POBJ + 0x40
+    w(0x195ac4, 4, world)
+    w(world + 0x1b, 2, r.getrandbits(16))
+    cam = POBJ + 0x80
+    inner = POBJ + 0xc0
+    w(0x195aa4, 4, cam)
+    w(cam + 0x43, 4, inner if r.random() < 0.9 else 0x2000000 - r.choice([1, 0x1b, 0x1c]))
+    w(inner + 0x1b, 4, r.getrandbits(32))
+    raw(0x18de14, bytes(r.getrandbits(8) for _ in range(0x30)))
+    w(0x18de20, 4, r.choice([0, 0, 1, 0x100, 0x10000]))
+    w(0x196269, 1, r.getrandbits(8))
+    for a in (0x1a99f8, 0x1a99fc, 0x1a9a00, 0x1a9a04):
+        w(a, 4, r.getrandbits(32))
+    w(0x1940d4, 1, (r.getrandbits(8) | 4) if r.random() < 0.85 else (r.getrandbits(8) & 0xfb))
+    if step == 0x5abe6 and r.random() < 0.9:
+        names = TEXTS
+        picked = r.sample(NAMES, r.randrange(1, 6))
+        blob = b''.join(n_ + b'\0' for n_ in picked) + b'\0'
+        raw(names, blob)
+        w(0x195c44, 4, names)
+        try:
+            e.call(0x7d24f, eax=names)
+        except emu.Fault:
+            pass
+        del calls[:]
+        writes.append('popup')
+        cnt = e.u16(0x195ff8 + 0x25)
+        if cnt and r.random() < 0.5:
+            w(0x195ff8 + 0x29, 2, r.choice([0, r.randrange(cnt), cnt - 1]))
+        g = [e.u16(0x195ff8 + 5 + 2 * k_) for k_ in range(4)]
+        g = [v - 0x10000 if v & 0x8000 else v for v in g]
+        if r.random() < 0.8:
+            x = r.randrange(g[0], g[0] + max(g[2], 1))
+            y = r.randrange(g[1], g[1] + max(g[3], 1))
+        else:
+            x, y = r.randrange(320), r.randrange(200)
+        w(0x12ac04, 2, x)
+        w(0x12ac06, 2, y)
+        w(0x12ac00, 1, r.choice([0, 1, 1, 1, 2]))
+        w(0x196279, 1, r.choice([0, 0, 1]))
+        w(0x142324, 1, 1 if r.random() < 0.6 else 0)
+        w(0x142350, 1, 1 if r.random() < 0.1 else 0)
+        w(0x142358, 1, 1 if r.random() < 0.1 else 0)
+        w(KEYS + 1, 1, 1 if r.random() < 0.1 else 0)
+        w(0x46c, 4, r.getrandbits(32))
+        w(0x1a9ab4, 4, r.choice([e.u32(0x46c), e.u32(0x46c) - 4, r.getrandbits(32)]))
+        w(0x195b7c, 4, 0)
+
+
+OPS = {'pending': 0x8b080, 'timers': 0x2f992, 'levelup': 0x3cfb9, 'ambience': 0x76af4, 'pictures': 0x30d02, 'training': 0x3ca57}
 
 
 def near_top():
     return 0x2000000 - r.choice([1, 2, 4, 6, 0x10, 0x40, 0x9f, 0x100])
 
 
-def case(n, aim=False):
+def case(n, aim=False, force=None):
     del calls[:]
     leakcheck.fresh(e, d)
     seed = r.getrandbits(32)
     op = r.choice(['timers', 'levelup', 'ambience', 'pictures', 'pictures', 'training', 'training', 'training'])
+    if force is not None:
+        op = force
     e.write(SCREEN, bytes(fill(seed ^ 1, 64000)))
     e.write(PICS, POPUP_PIC + bytes(0x40000 - len(POPUP_PIC)))
     e.write(TEXTS, bytes(fill(seed ^ 3, 0x2000)))
@@ -189,6 +259,8 @@ def case(n, aim=False):
             w(0x195a16 + 10 * i, 4, 1)
             rec = e.u32(0x195a16 + 10 * i + 4)
             w(rec + r.choice([4, 6]), 2, r.choice([0x8000, 0x8001, 0xfff0, 0xffff]))
+    elif op == 'pending':
+        pending(w, raw, writes)
     else:
         state = r.choice([0x4d2, 0x4d2, 0x4d3, 0x4d4, 0x4d4, 0x4d4, 0x4d4, 0x4d4, 0x4d1, 0x4d5, r.getrandbits(32)])
         w(0x196274, 1, 0x17 if r.random() < 0.9 else r.choice([0, 0x16]))
@@ -271,3 +343,9 @@ for n in range(count):
 r = random.Random(SEED * 1000 + 1)
 for n in range(count, count + 120):
     case(n, True)
+# the pending step 8B080 (framemisc::pending), its own stream: the Recall
+# anchor taken, missing or returned to (step 1), and a spell's pick popup
+# (another step: the routine's address) answered or not
+r = random.Random(SEED * 1000 + 2)
+for n in range(count + 120, count + 120 + PENDING_N):
+    case(n, False, 'pending')

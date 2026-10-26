@@ -170,13 +170,14 @@ fn an_aimed_spell_flies_and_hits_a_creature() {
 #[test]
 fn a_held_touch_spell_is_laid_on_a_creature() {
     // whether it hurts is the spell's rolls on the game's random stream
-    // (as the original's: the music chooser 77B9E re-seeds it each turn):
-    // laid at once, the creature saves; a turn later, it takes it
+    // (as the original's: the music chooser 77B9E re-seeds it each turn,
+    // the player's hurt flash 2F3FA draws for its shake): laid at once,
+    // the creature takes it; a turn later, it saves
     if new_game().is_none() {
         return;
     }
-    assert!(!touch_spell(0), "laid at once, the creature saves");
-    assert!(touch_spell(1), "laid a turn later, the creature takes it");
+    assert!(touch_spell(0), "laid at once, the creature takes it");
+    assert!(!touch_spell(1), "laid a turn later, the creature saves");
 }
 
 /// The touch spell laid on the creature after `wait` turns with it held;
@@ -259,3 +260,4 @@ fn a_creature_at_a_point() {
     assert_eq!((near, met, far), (1, creature, 0));
     assert!(floor != 0 && floor != 100_000, "a floor met: {floor:x}");
 }
+

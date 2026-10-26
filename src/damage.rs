@@ -220,6 +220,42 @@ pub fn hurt_flash(m: &mut Machine, h: &mut impl ScreenHooks, amount: i32) {
     shake(m, amount.clamp(4, 0x20).wrapping_shl(3));
 }
 
+/// XnGine's CD53C: the hurt flash's red sieve, colour F6h on every other
+/// pixel of the clip's rows from [142944]: n = [14294C] - [142944] rows
+/// make n / 2 pairs, a row of the even columns of 140h then one of the
+/// odd; an odd n starts with an odd row. Kept: the pairs counted down to
+/// 0 after the first decrement, so no pairs (n 0 or 1) runs on until a
+/// row lies past memory (the original's fault).
+pub fn hurt_overlay(m: &mut Machine) -> Option<()> {
+    m.guard(|m| {
+        let y0 = m.r32(0x14_2944);
+        let mut at = m.r32(crate::screen::ROWS.wrapping_add(y0.wrapping_mul(4))).wrapping_add(m.r32(crate::screen::SCREEN));
+        let n = m.r32(0x14_294C).wrapping_sub(y0);
+        let mut pairs = n >> 1;
+        let mut odd = n & 1 != 0;
+        loop {
+            if !odd {
+                for x in (0..0x140).step_by(2) {
+                    m.w8(at.wrapping_add(x), 0xF6);
+                }
+                at = at.wrapping_add(0x140);
+            }
+            odd = false;
+            for x in (1..0x140).step_by(2) {
+                m.w8(at.wrapping_add(x), 0xF6);
+            }
+            at = at.wrapping_add(0x140);
+            if m.faulted() {
+                return;
+            }
+            pairs = pairs.wrapping_sub(1);
+            if pairs == 0 {
+                return;
+            }
+        }
+    })
+}
+
 /// The court's people (the list at 190504, [195B14] of them).
 const PEOPLE: u32 = 0x19_0504;
 const PEOPLE_N: u32 = 0x19_5B14;
