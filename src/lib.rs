@@ -105,6 +105,7 @@ pub mod spellbook;
 pub mod spellmaker;
 pub mod stdio;
 pub mod talk;
+pub mod talkscreen;
 pub mod tavern;
 pub mod text;
 pub mod ticker;
