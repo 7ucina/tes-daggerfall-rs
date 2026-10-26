@@ -30,6 +30,8 @@ const MAX_SITES: [u32; 6] = [0x13_6C78, 0x13_6C7F, 0x13_6D04, 0x13_6D0B, 0x13_6D
 const POOLDST: (u32, usize) = (0x1B1_0000, 0x800);
 const PIXTMPL: (u32, usize) = (0x15_C300, 0x1A2);
 const SLOT: u32 = PAGE.0 + 0xC00;
+// block 5: 157240's code past CODE
+const CODE2: (u32, usize) = (0x15_7400, 0x220);
 const TEX_ROWS: [u32; 3] = [0x15_6AC9, 0x15_6BAE, 0x15_6C59];
 const FIELDS: [u32; 16] = [0x18, 0x24, 0x28, 0x2C, 0x30, 0x34, 0x38, 0x40, 0x4C, 0x50, 0x54, 0x58, 0x5C, 0x14, 0x44, 0x10];
 
@@ -77,7 +79,7 @@ fn matches_original() {
     let mut base = daggerfall::boot::boot(&img, &["Z.CFG"], &["PATH=C:\\"]).unwrap().m;
     setup(&mut base);
     let mut m = Machine::new(&img);
-    let (mut cases, mut faults, mut long, mut short, mut lits, mut texlits) = (0, 0, 0, 0, 0, 0);
+    let (mut cases, mut faults, mut long, mut short, mut lits, mut texlits, mut tiles) = (0, 0, 0, 0, 0, 0, 0);
     for line in common::vectors("rendertex.txt").lines() {
         let p: Vec<&str> = line.split(" | ").collect();
         m.mem.copy_from_slice(&base.mem);
@@ -103,7 +105,9 @@ fn matches_original() {
         m.w32(ROW, dr[1]);
         let (dst, count, x) = (call[0], call[1], call[2]);
         // block 2: the lit drawer, its light routine made first
-        let lit: Option<Vec<u32>> = p.get(7).map(|l| l.split(' ').map(hex).collect());
+        // block 5 (the 64 x 64 drawers) carries one more digest and no lights
+        let tile = p.len() == 8;
+        let lit: Option<Vec<u32>> = if tile { None } else { p.get(7).map(|l| l.split(' ').map(hex).collect()) };
         // block 4: the texture's slot, record and the pool, then the compiler
         let tex: Option<Vec<u32>> = if p.len() == 11 { Some(p[8].split(' ').map(hex).collect()) } else { None };
         if let Some(l) = &lit {
@@ -168,6 +172,10 @@ fn matches_original() {
             let gs = format!("{} {}", digest(&m, GEN), digest(&m, TEMPLATES));
             assert_eq!(gs, p[if tex.is_some() { 9 } else { 8 }], "light routine, case {case}");
         }
+        if tile {
+            assert_eq!(digest(&m, CODE2), p[7], "157240's code, case {case}");
+            tiles += 1;
+        }
         if tex.is_some() {
             let ts = format!(
                 "{} {} {:x} {:x} {:x}",
@@ -184,6 +192,9 @@ fn matches_original() {
         short += (count & 7 != 0) as u32;
         cases += 1;
     }
-    assert!(cases >= 2900 && lits >= 590 && texlits >= 200, "{cases} cases, {lits} lit, {texlits} textured lit");
+    assert!(
+        cases >= 2900 && lits >= 590 && texlits >= 200 && tiles >= 250,
+        "{cases} cases, {lits} lit, {texlits} textured lit, {tiles} 64 x 64"
+    );
     assert!(faults > 10 && long > 500 && short > 500, "{faults} faults, {long} long, {short} with a remainder");
 }

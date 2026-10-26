@@ -282,6 +282,37 @@ def texlit_case(r):
     return drawer, f, depth, row, dst, count, x, lights, g, gen, rows, (n, pool, rec, texoff, mask)
 
 
+# block 5: 12A740's 64 x 64 drawers (156E60 unlit, 157240 shaded)
+TILES = [0x156E60, 0x157240]
+CODE2 = (0x157400, 0x220)       # 157240's code past CODE (its end immediate, remainder)
+
+
+def tile_case(r):
+    """Block 5's case: a 64 x 64 drawer. Counts at the run's edges,
+    depths at the reciprocal table's ends, spans straddling the top of
+    memory, textures and shade tables against it."""
+    drawer, f, depth, row, dst, count, x = case(r, True)
+    drawer = r.choice(TILES)
+    f[0x14] = SHADES + r.randrange(0xFF00)
+    if r.random() < 0.05:
+        f[0x14] = 0x2000000 - r.randrange(1, 0x100)
+    if r.random() < 0.05:
+        f[0x40] = 0x2000000 - r.randrange(1, 0x4000)
+    count = r.choice([r.randrange(321), r.randrange(17), 0, 1, 15, 16, 17, 31, 32, 33, 16 * r.randrange(1, 20),
+                      16 * r.randrange(1, 20) + r.randrange(16)])
+    k = r.random()
+    if k < 0.1:
+        depth = r.randrange(0x2000)
+    elif k < 0.2:
+        depth = 0x1FFFE000 + r.randrange(0x2000)
+    if r.random() < 0.2:
+        for o in (0x24, 0x28, 0x30, 0x34, 0x50, 0x54, 0x5C):
+            f[o] = r.choice([sgn(r, 30), 0x7FFFFFFF, 0x80000000, 0xFFFFFFFF, 1, 0, sgn(r, 31)])
+    if r.random() < 0.1:
+        dst = 0x2000000 - 2 - r.randrange(0, min(count, 40) + 1)
+    return drawer, f, depth, row, dst, count, x
+
+
 def call(e, entry, eax=0, ebx=0, esi=0, edi=0, ebp=0, edx=0):
     """emu.call sets EAX..ECX; a trampoline (outside every digested area)
     sets ESI, EDI, EBP and jumps to `entry`."""
@@ -315,7 +346,7 @@ def main():
     setup(e)
     divisions(e)
     snap = dos.Snapshot(e, d)
-    for n in range(count + 400 + 400 + 200 + 300):
+    for n in range(count + 400 + 400 + 200 + 300 + 300):
         aim = n >= count
         lit = n >= count + 400
         if n == count:
@@ -330,11 +361,18 @@ def main():
         if n == count + 1000:
             # block 4, the lit textured drawer: its own stream
             r = random.Random(int(sys.argv[3]) * 1000 + 4 if len(sys.argv) > 3 else 1004)
+        if n == count + 1300:
+            # block 5, the 64 x 64 drawers: its own stream
+            r = random.Random(int(sys.argv[3]) * 1000 + 5 if len(sys.argv) > 3 else 1005)
         snap.restore()
         e.uc.ctl_flush_tb()
         seed = r.getrandbits(32)
         tex = None
-        if n >= count + 1000:
+        tile = n >= count + 1300
+        if tile:
+            lit = False
+            drawer, f, depth, row, dst, cnt, x = tile_case(r)
+        elif n >= count + 1000:
             drawer, f, depth, row, dst, cnt, x, lights, g, gen, rows, tex = texlit_case(r)
         elif lit:
             drawer, f, depth, row, dst, cnt, x, lights, g, gen, rows = \
@@ -381,6 +419,8 @@ def main():
             open(os.environ['RENDERTEX_DUMP_TO'], 'wb').write(e.read(*SCREEN))
         digs = '%08x %08x %08x %08x' % (fnv(e.read(*SCREEN)), fnv(e.read(*TOP)), fnv(e.read(*CODE)),
                                         fnv(e.read(*PAGE)))
+        if tile:
+            extra += ' | %08x' % fnv(e.read(*CODE2))
         print('%d %x%s | %x | %s | %x %x | %x %x %x | %s | %s%s' % (
             n, seed, ' a' if aim else '', drawer, ' '.join('%x' % f[k] for k in FIELDS), depth, row, dst, cnt, x,
             out, digs, extra))
