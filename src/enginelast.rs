@@ -41,6 +41,10 @@ pub fn route(m: &mut Machine, d: &mut Defaults, addr: u32, args: &[u32]) -> Opti
         }
         0x9_046D => smallbits::recipe_ready(m, a(0)),
         0xC_DC99 => smallbits::mark_table(m, a(0)),
+        0x8_C4E4 => {
+            smallbits::number_field(m, a(0));
+            0
+        }
         0x6_87C5 => {
             let _ = smallbits::counter_offer(m, &mut Small(d));
             0

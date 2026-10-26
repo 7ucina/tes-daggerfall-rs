@@ -1,7 +1,8 @@
 //! Small routines the Engine still answered by default (defaults-8): the
 //! left-behind notice 3C4DE, an action's binding held 42F0F (with the
 //! joystick's axis split 42E8C), a recipe's ingredients all chosen 9046D
-//! (potions.c) and XnGine's table marks CDC99.
+//! (potions.c), haggling's counter offer 687C5, the number field 8C4E4
+//! and XnGine's table marks CDC99.
 
 use crate::cstring;
 use crate::machine::Machine;
@@ -144,6 +145,23 @@ pub fn counter_offer(m: &mut Machine, h: &mut impl SmallHooks) -> Option<()> {
     let v = chop(f64::from_bits(bits));
     h.call(m, 0x8_C4E4, &[v]);
     if m.faulted() { None } else { Some(()) }
+}
+
+/// 8C4E4(v): the number field set up: the keys flushed (142790), [1A9AB0]
+/// 1, `v` written at 1A9AA0 (A0DD9, base 10, signed) and [195B94] that
+/// buffer, copied before the edit to 190B44 (inpstr.c's checked strcpy
+/// A0AD9, A0h, line 6Eh), [1A9AAE] its length, [1A9AAC] 8 the room, and
+/// [1A9AB1] the cursor's colour [12DA50].
+pub fn number_field(m: &mut Machine, v: u32) {
+    crate::textfield::flush(m);
+    m.w8(0x1A_9AB0, 1);
+    crate::printf::itoa(m, v, 0x1A_9AA0, 10);
+    m.w32(0x19_5B94, 0x1A_9AA0);
+    cstring::strcpy_at(m, 0x19_0B44, 0x1A_9AA0, 0xA0, 0x17_6E2C, 0x6E);
+    let n = cstring::strlen(m, 0x1A_9AA0);
+    m.w16(0x1A_9AAE, n as u16);
+    m.w16(0x1A_9AAC, 8);
+    m.w8(0x1A_9AB1, m.r8(0x12_DA50));
 }
 
 /// CDC99(n): every entry of XnGine's table [132F6C + 4n] (a word count,

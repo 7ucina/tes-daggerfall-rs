@@ -1,6 +1,6 @@
 //! The Engine's last small defaults against the original
 //! (harness/gen_smallbits.py): the left-behind notice 3C4DE, an action's
-//! binding held 42F0F, the axis split 42E8C, the counter offer 687C5, a recipe ready 9046D and
+//! binding held 42F0F, the axis split 42E8C, the counter offer 687C5, the number field 8C4E4, a recipe ready 9046D and
 //! XnGine's table marks CDC99; the result, the calls by address, DGROUP
 //! and the work areas compared, faults included.
 use daggerfall::machine::Machine;
@@ -44,6 +44,7 @@ fn matches_original() {
         (0x15_2A00, 0x40),
         (0x12_AC00, 0x10),
         (0x12_B500, 0x10),
+        (0x12_DA40, 0x20),
     ]
     .iter()
     .map(|&(a, k)| (a, m.mem[a..a + k].to_vec()))
@@ -82,6 +83,10 @@ fn matches_original() {
                 }
                 "recipe" => Some(smallbits::recipe_ready(m, arg)),
                 "marks" => Some(smallbits::mark_table(m, arg)),
+                "number" => {
+                    smallbits::number_field(m, arg);
+                    None
+                }
                 "offer" => {
                     smallbits::counter_offer(m, &mut h)?;
                     None
@@ -104,6 +109,7 @@ fn matches_original() {
             fnv(&m.mem[TABLE as usize..TABLE as usize + 0x4000]),
             fnv(&m.mem[TOP as usize..TOP as usize + 0x1000]),
             fnv(&m.mem[0x12_B500..0x12_B510]),
+            fnv(&m.mem[0x14_2300..0x14_2400]),
         ];
         let want: Vec<&str> = p[5].split(' ').collect();
         for (i, (g, w)) in dig.iter().zip(want.iter()).enumerate() {

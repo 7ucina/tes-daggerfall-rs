@@ -1,7 +1,7 @@
 """Small routines the Engine answered by default (src/smallbits.rs,
 tests/smallbits.rs): the left-behind notice 3C4DE, an action's binding
 held 42F0F, the joystick's axis split 42E8C, haggling's counter offer
-687C5, a recipe's ingredients all
+687C5, the number field 8C4E4, a recipe's ingredients all
 chosen 9046D and XnGine's table marks CDC99. gen_smallbits.py FALL.EXE
 [seed] [count].
 
@@ -11,7 +11,7 @@ and the work areas back, then writes its state (logged as writes); a
 sixth of them aim a pointer near the top of memory.
 
 Line: op n seed | args | writes | result eax | calls | digests: DGROUP,
-the item area, the table area, the top page, 12B500.."""
+the item area, the table area, the top page, 12B500.., the keys 142300.."""
 import os
 import random
 import struct
@@ -33,11 +33,11 @@ planned = [0]
 e.record(0x3c6f1, '3c6f1', calls, regs=(), ret=lambda: planned[0])
 e.record(0x3f09f, '3f09f', calls, regs=('eax', 'edx'))
 e.record(0x3ec2a, '3ec2a', calls, regs=('eax', 'edx'))
-e.record(0x8c4e4, '8c4e4', calls, regs=('eax',))
+e.record(0x8c4e4, '8c4e4', calls, regs=('eax',), unless=lambda ra: ra != 0x6883b)
 DG = (0x170000, 0x40000)
-KEEP = [DG, (0x132f00, 0x100), (0x142300, 0x100), (0x152a00, 0x40), (0x12ac00, 0x10), (0x12b500, 0x10)]
+KEEP = [DG, (0x132f00, 0x100), (0x142300, 0x100), (0x152a00, 0x40), (0x12ac00, 0x10), (0x12b500, 0x10), (0x12da40, 0x20)]
 BASE = [(a, e.read(a, k)) for a, k in KEEP]
-OPS = {'left': 0x3c4de, 'binding': 0x42f0f, 'axis': 0x42e8c, 'recipe': 0x9046d, 'marks': 0xcdc99, 'offer': 0x687c5}
+OPS = {'left': 0x3c4de, 'binding': 0x42f0f, 'axis': 0x42e8c, 'recipe': 0x9046d, 'marks': 0xcdc99, 'offer': 0x687c5, 'number': 0x8c4e4}
 EDGE = [0, 1, 0xf, 0x10, 0x11, 0xfff, 0x1000, 0x7fffff, 0x800000, 0x7fffffff, 0x80000000, 0xffffffff,
         0xfffffff0, 0xffffffef, 0xff800000]
 
@@ -125,6 +125,10 @@ def case(n, aim):
             bits = r.getrandbits(64)
         w(0x1a3ab4, 4, bits & 0xffffffff)
         w(0x1a3ab8, 4, bits >> 32)
+    elif op == 'number':
+        arg = r.choice(EDGE + [r.randrange(100), r.randrange(100000), r.getrandbits(32)])
+        w(0x12da50, 1, r.getrandbits(8))
+        w(0x142307, 1, r.getrandbits(8))
     else:
         arg = r.choice([r.randrange(8), r.randrange(0x40), r.getrandbits(32)])
         slot = 0x132f6c + 4 * (arg & 0x3f)
@@ -142,10 +146,10 @@ def case(n, aim):
                 w(t, 2, r.choice([1, 2, 3, 10, 0x20, r.randrange(1, 0x40)]))
     try:
         v = e.call(OPS[op], eax=arg)
-        res = '%x' % (v & 0xffffffff) if op not in ('left', 'axis', 'offer') else 'ok'
+        res = '%x' % (v & 0xffffffff) if op not in ('left', 'axis', 'offer', 'number') else 'ok'
     except emu.Fault:
         res = 'fault'
-    dig = [fnv(e.read(*DG)), fnv(e.read(ITEMS, 0x4000)), fnv(e.read(TABLE, 0x4000)), fnv(e.read(TOP, 0x1000)), fnv(e.read(0x12b500, 0x10))]
+    dig = [fnv(e.read(*DG)), fnv(e.read(ITEMS, 0x4000)), fnv(e.read(TABLE, 0x4000)), fnv(e.read(TOP, 0x1000)), fnv(e.read(0x12b500, 0x10)), fnv(e.read(0x142300, 0x100))]
     print('%s %d %x | %x | %s | %s | %s | %s' % (
         op, n, seed, arg, ' '.join(writes) or '-', res, ' ; '.join(calls) or '-',
         ' '.join('%08x' % v for v in dig)), flush=True)
