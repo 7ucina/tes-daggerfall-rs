@@ -208,16 +208,36 @@ def fall(e):
 
 
 VEHICLE = 0x195A98
-DOOR_HEADING = 0x1C0
+DOOR_HEADING = 0x150
 
 
 def door(e):
     # a character (as `character`) in the town (23, 0), turned (the
     # camera, the player's object, the view's +3) toward a house's door
+    # (its face's texture archive 4Ah: building::door 7461D; this house
+    # has no building record, so it says it has nothing of value)
     out = character(e)
     for o in (e.u32(CAMERA), e.u32(PLAYER_OBJECT), e.u32(VEHICLE)):
         out.append((o + 3, 2, DOOR_HEADING))
+    # and moved 3D0h along that heading (x by XnGine's sine, z by its
+    # cosine: 1.0 = 1 << 28, at 150200h/150A00h; DOOR_D, hex, overrides),
+    # the door's face filling the view's left middle, within reach
+    d = int(os.environ.get('DOOR_D', '3D0'), 16)
+    sn = int.from_bytes(e.read(0x150200 + 4 * DOOR_HEADING, 4), 'little', signed=True)
+    cs = int.from_bytes(e.read(0x150A00 + 4 * DOOR_HEADING, 4), 'little', signed=True)
+    if d:
+        for o in (e.u32(CAMERA), e.u32(PLAYER_OBJECT)):
+            out.append((o + 7, 4, (e.u32(o + 7) + (d * sn >> 28)) & 0xFFFFFFFF))
+            out.append((o + 0xF, 4, (e.u32(o + 0xF) + (d * cs >> 28)) & 0xFFFFFFFF))
     return out
+
+
+def door_script(e):
+    # the door clicked (the right button: a click in the view, the weapon
+    # sheathed; the pick 6 right and down of the cursor), then waiting
+    at = (96, 94)
+    return ([((), 0, 0, 0, at), ((), 2, 0, 0, at), ((), 0, 0, 0, at)]
+            + [((), 0, 0, 0)] * 13 + [((0x50,), 0, 0, 0)] * 16)
 
 
 def walk_script(e):
@@ -237,7 +257,7 @@ STARTS = [(None, None, None), ((17, 179, 't'), None, None), ((23, 0, 't'), None,
           ((17, 179, 't'), 32, rain), ((23, 0, 't'), 32, snow), (None, 32, whole),
           ((17, 179, 't'), None, character, rest_script), (None, 32, exhausted, idle_script, True),
           (None, None, fight, fight_script), (None, 39, fall, walk_script, True, 0x3a3ce),
-          (None, None, fight7, fight_script)]
+          (None, None, fight7, fight_script), ((23, 0, 't'), 32, door, door_script)]
 # DGROUP's C runtime start-up stack: residue of the DOS start-up the
 # Engine doesn't run (nothing reads it), zeroed in the digest
 RESIDUE = (0x1B53D8, 0x1B5520)
