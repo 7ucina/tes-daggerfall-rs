@@ -287,6 +287,18 @@ for n in range(count, count + EXTRA):
         w(ops, b + 0x2A, '<h', 0xA00)
         for i in range(nres):
             w(ops, b + 0xA00 + 0x14 * i + 0xC, '<I', r.choice(RECS + [0]))
+        if r.random() < 0.3:  # one just past the count, that would match
+            w(ops, b + 0xA00 + 0x14 * nres + 0xC, '<I', r.choice(RECS))
+    for q in QUESTS:
+        b = q + 0x47
+        if r.random() < 0.4:
+            # a kind-4Eh action just past section 8's count, and +1Ch
+            # words whose high half is set
+            cnt = [int.from_bytes(bytes.fromhex(o.split(' ')[2]), 'little') for o in ops
+                   if o.startswith('w %x ' % (b + 0x20))][-1]
+            a = b + 0x100 + 0x57 * (cnt & 0x7FFF)
+            w(ops, a, '<H', 0x4E)
+            w(ops, a + 0x1C, '<I', r.choice([1, 5, 0x100, 0x10005, 0x10001]))
     for i, f in enumerate(FAC):
         w(ops, f, '<B', r.choice([4, 4, 4, 2, 0]))
         w(ops, f + 0x21, '<H', r.choice([0, 1, 1, 5, 5, 0x100, 0x100, 0x8000, r.randrange(0x10000)]))

@@ -116,6 +116,8 @@ fn matches_original() {
             digest(&m, pb, PSIZE - 0x47),
             digest(&m, PT, 0x40),
             digest(&m, MSG, 0x80),
+            // the memory checker's call-site note (A1023's file and line)
+            digest(&m, 0x18_8A40, 0x90),
             digest(&m, 0x100_0000, m.dpmi_top - 0x100_0000),
         ]
         .join(" ");

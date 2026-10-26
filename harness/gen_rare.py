@@ -50,8 +50,10 @@ def armour_setup(world, cb, setup, pre):
         items.append(e.call(0x8dce3, eax=world, edx=0, ebx=ISIZE))
         pre.append('i')
     pick = lambda: r.choice(items) if items and r.random() < 0.5 else 0  # noqa: E731
+    last = r.random() < 0.2  # only the last slot (1Ah) holds anything
     for s in range(0x1B):
-        setup.append((cb + 0x16F + 4 * s, 4, pick() if r.random() < 0.6 else 0))
+        v = pick() if r.random() < 0.6 else 0
+        setup.append((cb + 0x16F + 4 * s, 4, (items[0] if items else 0) if last and s == 0x1A else 0 if last else v))
     setup.append((cb + 0x1C3, 4, pick()))
     for it in items:
         b = it + 0x47
@@ -59,9 +61,17 @@ def armour_setup(world, cb, setup, pre):
         setup.append((b + 0x37, 1, r.choice([2, 2, 1, 3, 0, r.randrange(256)])))
         setup.append((b + 0x20, 2, r.choice([2, 2, 1, r.randrange(0x10000)])))
         setup.append((b + 0x22, 2, r.choice([7, 8, 9, 10, 6, 11, 0, 0xFFFF])))
-        n = r.choice([0, 1, 3, 10, 11])
-        for j in range(11):
-            v = r.choice([0xC, 0x18, 0, 3, 0xC, 0x18, r.randrange(0x40)]) if j < n else 0xFFFF
+        k = r.random()
+        if k < 0.6:
+            n = r.choice([0, 1, 3, 10, 11])
+            ench = [r.choice([0xC, 0x18, 0, 3, 0xC, 0x18, r.randrange(0x40)]) if j < n else 0xFFFF
+                    for j in range(11)]
+        elif k < 0.8:  # ten that don't count, then one that would
+            ench = [r.choice([0, 3, 0x17, 0x19, 0xB]) for _ in range(10)] + [r.choice([0xC, 0x18])]
+        else:  # an end (-1, or FFFFh read signed) before one that would
+            ench = [r.choice([0, 3]) for _ in range(r.randrange(0, 9))] + [0xFFFF]
+            ench += [r.choice([0xC, 0x18]) for _ in range(11 - len(ench))]
+        for j, v in enumerate(ench):
             setup.append((b + 0x43 + 4 * j, 2, v))
 
 
@@ -122,7 +132,7 @@ for n in range(count):
         res = 'fault'
     top = d.arena
     ds = ' '.join('%08x' % fnv(e.read(a, s)) for a, s in (
-        (cre, CSIZE), (pb, PSIZE - 0x47), (PT, 0x40), (MSG, 0x80), (0x1000000, top - 0x1000000)))
+        (cre, CSIZE), (pb, PSIZE - 0x47), (PT, 0x40), (MSG, 0x80), (0x188a40, 0x90), (0x1000000, top - 0x1000000)))
     tail = ' '.join('%x' % e.u32(TOP - 4 * i) for i in (1, 2, 3))
     print('%d %x | %s | %s | %s %s | %s %s %x' % (
         n, seed, ' '.join(pre + ['%x:%d:%x' % (a, w, v) for a, w, v in setup]) or '-',
