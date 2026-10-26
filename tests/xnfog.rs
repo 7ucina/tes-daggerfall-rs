@@ -23,6 +23,7 @@ fn matches_original() {
         let r: Vec<u32> = f[0].split(' ').map(hex).collect();
         let (start, esi, edi, ebp, ebx) = (r[0], r[1], r[2], r[3], r[4]);
         common::fresh_case(&mut m);
+        m.mem[(MEM_TOP - 0x2_0000) as usize..MEM_TOP as usize].fill(0);
         write(&mut m, PIX, &pix);
         write(&mut m, PAGE, &page);
         write(&mut m, 0x14_8980, &recip);

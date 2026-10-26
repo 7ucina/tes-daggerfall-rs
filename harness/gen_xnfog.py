@@ -13,7 +13,8 @@ Lines:
 - pixels: the FNV-1a of the drawing buffer PIX..PIX+1000h; code: of the
   unrolled loop 14D320..150040 (a `ret` left patched shows).
 
-Every case first puts back the unrolled loop's own bytes, writes the same
+Every case first puts back the unrolled loop's own bytes, clears the top
+20000h bytes of memory (colour pages based near the top), writes the same
 bytes (harness/fill.py, seeds 1 and 2) over the buffer and the fog's
 colour pages PAGE..PAGE+20000h, and the reciprocal table 148980 (10000h /
 i, as XnGine's own) for 0..280h."""
@@ -132,6 +133,8 @@ for n in range(N):
     # a case that faults inside the loop leaves its `ret` patched over an
     # entry: the loop put back
     e.write(0x14D320, LOOP_BYTES)
+    # the pages near the top of memory a case may read: cleared
+    e.write(TOP - 0x20000, bytes(0x20000))
     e.write(PIX, PIX_BYTES)
     e.write(PAGE, PAGE_BYTES)
     e.write(0x148980, RECIP)
