@@ -33,6 +33,8 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import dos  # noqa: E402
+from unicorn import UC_HOOK_INSN  # noqa: E402
+from unicorn.x86_const import UC_X86_INS_OUT  # noqa: E402
 
 SCREEN = 0x143550            # XnGine's screen pointer (320x200 bytes)
 
@@ -41,6 +43,13 @@ class Scene:
     def __init__(self, exe, game, args=('Z.CFG',)):
         self.e, self.d, _, argv = dos.boot(exe, game, list(args))
         e = self.e
+        # the VGA DAC: OUT 3C8h (write index), OUT 3C9h (r, g, b, 6 bits
+        # each; the index steps after each byte). Only watched: the game's
+        # own state never reads it back.
+        self.dac = bytearray(768)
+        self.dac_at = 0
+        self.dac_writes = 0
+        e.uc.hook_add(UC_HOOK_INSN, self._out, None, 1, 0, UC_X86_INS_OUT)
         self.log = []
         e.fatal_box('X', self.log)
         e.stub(0xce918, lambda m: e.w32(0x46c, (e.u32(0x46c) + m.reg('eax')) & 0xffffffff))
@@ -58,6 +67,30 @@ class Scene:
         e.call(0x50220)
         e.call(0x4f4b7, budget=1_000_000_000)
         self.snap = dos.Snapshot(e, self.d)
+
+    def _out(self, uc, port, size, value, _):
+        if port == 0x3C8:
+            self.dac_at = (value & 0xFF) * 3
+        elif port == 0x3C9:
+            self.dac[self.dac_at % 768] = value & 0x3F
+            self.dac_at += 1
+            self.dac_writes += 1
+
+    def png(self, path, pixels=None, w=320, h=200):
+        """Write the screen (or `pixels`, palette indices) as an RGB PNG in
+        the DAC's colours (6-bit values scaled to 8)."""
+        import struct
+        import zlib
+        pix = self.screen() if pixels is None else pixels
+        pal = bytes(min(255, c * 255 // 63) for c in self.dac)
+        raw = b''.join(b'\0' + b''.join(pal[3 * i:3 * i + 3] for i in pix[y * w:(y + 1) * w])
+                       for y in range(h))
+
+        def chunk(t, d):
+            return struct.pack('>I', len(d)) + t + d + struct.pack('>I', zlib.crc32(t + d))
+        with open(path, 'wb') as f:
+            f.write(b'\x89PNG\r\n\x1a\n' + chunk(b'IHDR', struct.pack('>IIBBBBB', w, h, 8, 2, 0, 0, 0))
+                    + chunk(b'IDAT', zlib.compress(raw)) + chunk(b'IEND', b''))
 
     def restore(self):
         self.snap.restore()
