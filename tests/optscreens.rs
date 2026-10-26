@@ -49,6 +49,7 @@ struct Rec {
     keys: Vec<Option<(u32, u8)>>,
     frames: u32,
     sens: (u8, u8),
+    nofile: String,
 }
 
 impl OptScreenHooks for Rec {
@@ -57,7 +58,7 @@ impl OptScreenHooks for Rec {
         let (line, ret) = match addr {
             0x6_CB53 => {
                 let name = cstr(m, a(0)).to_lowercase();
-                let v = FILES.iter().find(|f| f.0 == name).map_or(0, |f| f.1);
+                let v = if name == self.nofile { 0 } else { FILES.iter().find(|f| f.0 == name).map_or(0, |f| f.1) };
                 (format!("6cb53 {:x} {:x} {v:x}", a(0), a(1)), v)
             }
             0x12_B136 => {
@@ -153,9 +154,13 @@ fn matches_original() {
             m.w32(daggerfall::screen::FONTS + 4 * i as u32, fa);
         }
         daggerfall::screen::font_select(&mut m, 4);
-        let mut h = Rec { calls: Vec::new(), mouse: Vec::new(), keys: Vec::new(), frames: 0, sens: (0, 0) };
+        let mut h = Rec { calls: Vec::new(), mouse: Vec::new(), keys: Vec::new(), frames: 0, sens: (0, 0), nofile: String::new() };
         for wr in f[1].split(' ') {
             let p: Vec<&str> = wr.split(':').collect();
+            if p[0] == "nofile" {
+                h.nofile = p[1].to_string();
+                continue;
+            }
             if p[0] == "ce8a0" {
                 h.sens = (hex(p[1]) as u8, hex(p[2]) as u8);
                 continue;
@@ -200,12 +205,14 @@ fn matches_original() {
             fnv(&m.mem[0x100_0000..m.dpmi_top as usize]),
             fnv(&m.mem[0x12_DA00..0x12_DB00]),
             fnv(&m.mem[0x15_2A00..0x15_2A40]),
+            fnv(&m.mem[SET as usize..SET as usize + 0x10]),
         ];
         let want: Vec<&str> = f[6].split(' ').collect();
+        assert_eq!(want.len(), dig.len(), "digests, case {n}");
         for (i, (g, w)) in dig.iter().zip(want.iter()).enumerate() {
             assert_eq!(&format!("{g:08x}"), w, "digest {i}, case {n}: {}", f[0]);
         }
         cases += 1;
     }
-    assert_eq!(cases, 1200);
+    assert_eq!(cases, 1500);
 }

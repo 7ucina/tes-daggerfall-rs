@@ -82,7 +82,7 @@ def cstr(a):
 
 def load(m):
     name = cstr(m.reg('eax')).lower()
-    v = FILES.get(name, 0)
+    v = 0 if state.get('nofile') == name else FILES.get(name, 0)
     calls.append('6cb53 %x %x %x' % (m.reg('eax'), m.reg('edx'), v))
     m.set_reg('eax', v)
 
@@ -172,6 +172,29 @@ def click_on(tab, done=None):
     return out
 
 
+def edges(addr, w, mouse_script, keys):
+    """The third stream: a picture not found (0 from 6CB53), mouse and
+    joystick inputs at their bounds, bindings by the input names' first
+    entries."""
+    if r.random() < 0.2:
+        state['nofile'] = r.choice(sorted(FILES))
+        writes.append('nofile:%s' % state['nofile'])
+    if r.random() < 0.3:
+        w(0x195eb0 + r.randrange(0x26), 1, r.randrange(0xc0, 0xd6))
+    w(0x12ac04, 2, r.choice([r.randrange(0x7e, 0x88), r.randrange(0x50, 0x60), r.randrange(0x88, 0x110)]))
+    for a in (0x152a20, 0x152a24):
+        w(a, 4, r.choice([0x800, -0x800, 0x801, -0x801, 0x7ff, -0x7ff, 0, r.randrange(-0x2000, 0x2000)]))
+    w(0x152a02, 1, r.choice([1, 1, 2]))
+    w(0x152a30, 1, r.choice([0, 0, 0, 1]))
+    w(0x152a31, 1, r.choice([0, 0, 0, 1]))
+    for i, (b, x, y) in enumerate(mouse_script):
+        if b and r.random() < 0.3:
+            mouse_script[i] = (r.choice([8, 0x10, 6, 0xfe, 3, 5]), x, y)
+
+
+writes = []
+
+
 def case(n, aim=None):
     del calls[:]
     leakcheck.fresh(e, d)
@@ -195,7 +218,7 @@ def case(n, aim=None):
         e.w32(0x12DA54 + 4 * i, FONTBASE + i * 0x4000)
     # (the options screen's frame has selected font 4)
     e.call(0x12DB50, eax=4)
-    writes = []
+    del writes[:]
 
     def w(a, size, v):
         writes.append('%x:%d:%x' % (a, size, v & ((1 << (8 * size)) - 1)))
@@ -237,7 +260,10 @@ def case(n, aim=None):
     state['sens'] = (r.getrandbits(8), r.getrandbits(8))
     writes.append('ce8a0:%x:%x' % state['sens'])
 
-    addr = aim or r.choice(HANDLERS + SCREENS + SCREENS)
+    addr = aim if isinstance(aim, int) else r.choice(HANDLERS + SCREENS + SCREENS)
+    if aim == 'edges':
+        addr = r.choice([0x43990, 0x43990, 0x43990, 0x44b8a, 0x4441b, 0x4449c, 0x4384d, 0x43958, 0x43b55, 0x43cd6,
+                         0x43f9c, 0x445b5, 0x4478b, 0x449d8])
     eax = edx = 0
     tab = {0x43cd6: CTRL, 0x43990: CTRL, 0x43f9c: DET, 0x445b5: JOY, 0x449d8: JOY}.get(addr, OPTS + DET + JOY)
     done = {0x43cd6: 41, 0x43f9c: 6, 0x445b5: 5, 0x449d8: 1}.get(addr)
@@ -247,7 +273,7 @@ def case(n, aim=None):
         keys.append(None if r.random() < 0.5 else (r.choice([1, 1, 0x10, 0x1e, 0x44, 0, r.randrange(0, 0x54), r.randrange(0, 0x80)]),
                                                      r.choice([1, 1, 0])))
     if addr == 0x43990:
-        eax = r.randrange(0, 0x26)
+        eax = r.randrange(0, 0x26) if aim != 'edges' else r.choice([5, 6, 7, r.randrange(0, 0x26)])
         edx = FILES['cnfg00i0.img']
     elif addr == 0x43b55:
         eax = r.choice([0xffffffff, r.randrange(0, 0x26)])
@@ -274,7 +300,7 @@ def case(n, aim=None):
     w(0x12ac00, 1, b0)
     w(0x12ac04, 2, x0)
     w(0x12ac06, 2, y0)
-    if aim:
+    if isinstance(aim, int):
         # pointers at the top of memory, keys past the names' table, the
         # mouse far out
         top = lambda: 0x2000000 - r.choice([1, 2, 4, 8, 0xc, 0x100, 0x1000, 0xfa00])
@@ -292,6 +318,9 @@ def case(n, aim=None):
                 w(0x195eb0 + r.randrange(0x26), 1, r.randrange(0x54, 0x100))
             else:
                 w(0x12ac04, 2, r.choice([0, 0x7fff, 0x8000, 0xffff, r.getrandbits(16)]))
+    state['nofile'] = None
+    if aim == 'edges':
+        edges(addr, w, mouse_script, keys)
     state['mouse'] = list(mouse_script)
     state['keys'] = list(keys)
     state['frames'] = 0
@@ -306,7 +335,7 @@ def case(n, aim=None):
         result = 'hang'
     dig = [fnv(e.read(SCREEN, 64000)), fnv(e.read(0x170000, 0x40000)), fnv(e.read(0x12b500, 0x10)),
            fnv(e.read(KEYS, 0x100)), fnv(e.read(0x1000000, d.arena - 0x1000000)), fnv(e.read(0x12da00, 0x100)),
-           fnv(e.read(0x152a00, 0x40))]
+           fnv(e.read(0x152a00, 0x40)), fnv(e.read(SET, 0x10))]
     print('optscreens %d %x %x %x %x | %s | %s | %s | %s | %s | %s' % (
         n, seed, addr, eax, edx, ' '.join(writes),
         ' '.join('%x,%x,%x' % (b, x & 0xffff, y & 0xffff) for b, x, y in mouse_script) or '-',
@@ -320,3 +349,6 @@ r = random.Random(SEED * 1000 + 1)
 AIMED = [a for a in HANDLERS + SCREENS if a not in (0x43cd6, 0x43f9c, 0x445b5)] + [0x43cd6, 0x43f9c, 0x445b5]
 for n in range(count, count + 300):
     case(n, r.choice(AIMED))
+r = random.Random(SEED * 1000 + 2)
+for n in range(count + 300, count + 600):
+    case(n, 'edges')
