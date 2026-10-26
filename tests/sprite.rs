@@ -219,7 +219,17 @@ fn matches_original() {
             "mirror" => {
                 let mut data = match v[2] {
                     0xFF => mirror_cif(v[3], seed ^ 0x6B6B),
-                    0xFE => aimed_cif(v[4], v[5], v[6], v[7]),
+                    0xFE => {
+                        if v[6] == 0 {
+                            // the stream runs on past the picture and the copy up to
+                            // the top of memory: the gaps filled (no restore reaches)
+                            let (lo, hi) = (SRC + SRCN as u32, SCR - MARGIN);
+                            put(&mut m, lo, &fill(seed ^ 0x88, (hi - lo) as usize));
+                            let lo = SCR + SCRN as u32 + MARGIN;
+                            put(&mut m, lo, &fill(seed ^ 0x89, (0x200_0000 - lo) as usize));
+                        }
+                        aimed_cif(v[4], v[5], v[6], v[7])
+                    }
                     k => cifs[k as usize].clone(),
                 };
                 let pad = SRCN - data.len();

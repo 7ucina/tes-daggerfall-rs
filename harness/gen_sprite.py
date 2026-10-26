@@ -287,11 +287,20 @@ def case(n, r, aim):
                     h = r.choice([1, 1, 2, 3])
                     dy = -r.choice([1, 1, h, r.randrange(1, 4)])
                 else:
+                    # past the screen's first 10000h by the second row: the
+                    # high half's counts then copy forward to the top of
+                    # memory (a skipped literal would step ESI back 64K at a
+                    # time through memory no case restores)
                     x, w, h = r.randrange(0, 200), r.randrange(1, 129), 0
-                    dy = r.randrange(-3, 150)
+                    dy = r.randrange(210, 380)
                 kind = r.choice([0, 1, 1, 2 * r.getrandbits(8) + 1])
                 frame, frames, fi = 0, 1, 0xFE
                 data, extra = aimed_cif(x, w, h, kind), [x, w, h, kind]
+                if h == 0:
+                    # the stream runs on past the picture and the copy up to
+                    # the top of memory: the gaps filled (no restore reaches)
+                    e.write(SRC + SRCN, bytes(fill(seed ^ 0x88, SCR - MARGIN - SRC - SRCN)))
+                    e.write(SCR + SCRN + MARGIN, bytes(fill(seed ^ 0x89, 0x2000000 - SCR - SCRN - MARGIN)))
             elif real:
                 fi = r.randrange(len(CIFS))
                 data, frames = CIFS[fi], 6

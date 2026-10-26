@@ -69,6 +69,23 @@ literal or run rows).
 The fit's final `sar eax,8` is equivalent: only bits 8..23 of the
 product are stored, and sar and shr agree on them.
 
+## The leak check (LEAKCHECK=1)
+
+Three pairs gave different vectors under LEAKCHECK=1, so their cases
+depended on what earlier cases left in memory. All are fixed on both
+sides, and every vector set is now identical with and without it:
+- **doll** (from screens-3): 135D00's record RECBUF got only its header
+  and rows written each case. It is now cleared per case, and the faults'
+  top of memory, 1FF0000..2000000, is filled per case.
+- **msgbox:** the same top-of-memory fill.
+- **sprite** (the aimed height-0 frames): they now start at dy 210..379.
+  A skipped literal with the high half set steps ESI back 64K at a time
+  through memory no case restores. From that dy, every row after the
+  first copies forward instead, through gaps that are now filled.
+
+`TESTS="msgbox spellpage sprite invwin doll" LEAKCHECK=1
+tools/test_all.sh`: 0 failed.
+
 ## Mutations
 
 - src/msgbox.rs: 59 mutants, 57 caught, 2 equivalent (`>` vs `>= +1`;
