@@ -6,11 +6,18 @@ Measurement details: docs/rounds/audit-coverage.md.
 
 ## Done
 
-- **Routines.** Of the game's 3056 routines (673 KB), 1817 are ported
-  (483 KB, 72%); 1697 of them (468 KB, 69.5%) sit under a differential
-  test. XnGine (the engine, 358 routines, 81 KB): 253 ported, 175 under a
-  test; most of its "hooked" bytes are unrolled runs ported inline.
-  `tools/coverage.py --classes` reproduces this.
+- **Routines.** Of the game's 3056 routines (673 KB, the libraries
+  included), 1817 are ported (483 KB, 72%); 1772 of them (476 KB, 70.7%)
+  sit under a differential test. XnGine (the engine, 358 routines, 81 KB):
+  253 ported, 246 under a test; most of its "hooked" bytes are unrolled
+  runs ported inline. `tools/coverage.py --classes` reproduces this; it
+  follows data pointer tables and XnGine's calls since the reach round
+  (docs/rounds/reach.md), which raised the tested counts.
+- **Reachability.** 117 game routines (22 KB) are dead: no reached code
+  refers to them (profile.c's profiler, kludge.c's debug character,
+  note.c's notebook, small clusters). Run under tools/trace_reach.py, the
+  original's play (turns, init, new game, frames) ran 1049 routines, all
+  but one 2-byte stub inside the static reach set.
 - **Tests.** 203 generators, 203 vector files, 204 test binaries, 84K
   lines of Rust in 163 modules. Every merge runs tools/gate.sh (cached
   regen, all tests, LEAKCHECK on touched tests, faultcheck on changed
@@ -54,20 +61,26 @@ Sizes are bytes of the original. defaults-4 and wholeframe-8 are running.
 5. **Character creation's questionnaire** (question.c 51026/51490/
    51B3E/5183B, 3.3K, all unported) and generate.c's rest (9063D 1533,
    90C3A, 90FA1, 91247, 914C8; 4.4K).
-6. **Travel's remainder** (travel.c: 9F4DE 1225, 9E9C2, 9DF2C, 9F9A7,
-   9E4AF, 9F253, 9D986 "Days left"; ~6.7K).
+6. **Travel's remainder** is only 9D986 ("Days left", 150 bytes): the
+   other routines listed here before (9F4DE, 9E9C2, 9DF2C, 9F9A7, 9E4AF,
+   9F253) are HMI SOS, not travel.c (reach.md).
 7. **Inventory / equipment / loadsave remainders**: 98651, 92476, 5F1BD,
    7B222 (909), 7B75C, 4F5F3 (init.c 1989), 52DC3 (custom.c 1745),
    6243B/622EB (monster.c), 6C29B (the bank's 3D view, 704), 7110F, 41455.
-8. **The C runtime and SOS library** (xxdef.c/xerftrc.c, ~28K reached
-   but unported): mostly runtime the port replaces natively (clib.rs);
-   audit which the game's paths actually reach before porting.
+8. **The C runtime and SOS library** (758 routines, 98.5 KB): 179
+   ported, 297 reachable but unported (29.5 KB, an upper bound), 222
+   unreferenced. In traced play the original ran 155 library routines, 60
+   of them unported (5.6 KB): port those first (reach.md).
 9. **frame.rs's spellmaker/court/quest-start mutants** (defaults-2,
    routing-5): needs a frame session with a real spellbook and library.
-10. **Dead-code check:** 625 game routines (80K) are named nowhere and
-    not reached by direct calls - note.c (36), options.c (31),
-    itemmakr.c (28), custom.c (26), automap.c (16). Many are reached
-    through tables; confirm before writing them off.
+10. **Dead-code check: done** (reach.md). Of the audit's 625, 274
+    (30 KB) are reached through data tables, 11 from ported or named
+    routines, 5 (lib) only pointed at; 117 game routines are dead and 217
+    library routines unreferenced. The reachable-but-unported game code
+    (542 routines, 103 KB including hooked) is grouped in reach.md:
+    automap 8.9 KB, item maker and options 11.9 KB, character creation
+    13.7 KB, video and intro 8.1 KB, UI support 11.5 KB, items and character
+    screens ~18 KB, quests/text/talk ~12 KB, start-up and the rest ~12 KB.
 
 ## Known debts (from docs/rounds/*.md)
 

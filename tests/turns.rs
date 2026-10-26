@@ -21,11 +21,11 @@ const SCREEN: u32 = 0x14_3550;
 /// Per block (Privateer's Hold, outdoors at 17, 179, a town at 23, 0;
 /// then rain outdoors, snow in the town, the dungeon with the view the
 /// whole screen - the `poke` lines after their set-up; resting outdoors
-/// "until healed"; passing out in Privateer's Hold, fed): the leading
-/// turns whose screen and DGROUP match the original's: all of them, with
-/// the encounter roll 26565 (wholeframe-7.md) and time passing's other
-/// callees (defaults-1.md) ported.
-const MATCHING: [usize; 8] = [64, 64, 64, 32, 32, 32, 64, 32];
+/// "until healed"; passing out in Privateer's Hold, fed; a fight by a
+/// random monster's marker, the weapon readied; a fall to the death,
+/// the dying's countdown to its end): the leading turns whose screen and
+/// DGROUP match the original's.
+const MATCHING: [usize; 10] = [64, 64, 64, 32, 32, 32, 64, 32, 64, 38];
 const RESIDUE: std::ops::Range<usize> = 0x1B_53D8..0x1B_5520;
 
 /// DGROUP (170000..1B6000) with the residue zeroed, its digest.

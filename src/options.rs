@@ -170,3 +170,27 @@ fn frame_body(m: &mut Machine, h: &mut impl OptionsHooks) -> Option<()> {
     }
     Some(())
 }
+
+/// 7EE38: the save's thumbnail - every fourth pixel of every fourth row
+/// of the screen [143550], 80 x 50, into [147954] + 5DC0h on. Faults
+/// where a read or a write lies past memory.
+pub fn thumbnail(m: &mut Machine) -> Option<()> {
+    m.guard(|m| {
+        let mut at = 0x5DC0u32;
+        for y in (0..0xC8u32).step_by(4) {
+            for x in (0..0x140u32).step_by(4) {
+                let s = m.r32(screen::SCREEN).wrapping_add(y * 0x140 + x);
+                let d = at.wrapping_add(m.r32(0x14_7954));
+                at = at.wrapping_add(1);
+                let v = m.r8(s);
+                if m.faulted() {
+                    return;
+                }
+                m.w8(d, v);
+                if m.faulted() {
+                    return;
+                }
+            }
+        }
+    })
+}
