@@ -137,3 +137,98 @@ pub fn trail(m: &mut Machine) {
         }
     }
 }
+
+const TRAIL_AT: u32 = 0x1A_4FB8;
+const TRAIL_STEPS: u32 = 0x1A_4FCC;
+const TRAIL2_AT: u32 = 0x1A_4FC8;
+const TRAIL2_STEPS: u32 = 0x1A_4FD4;
+/// Where the last footstep was (x, z).
+const STEP_X: u32 = 0x1A_4FBC;
+const STEP_Z: u32 = 0x1A_4FC4;
+const WALKING: u32 = 0x19_6277;
+const FEET: u32 = 0x19_40D7;
+const SWIMMING: u32 = 0x19_627D;
+const SWIM_KIND: u32 = 0x19_627C;
+const LEVITATING: u32 = 0x19_62A0;
+const FLOOR_AT: u32 = 0x12_DE00;
+const BLOCK: u32 = 0x19_5AB4;
+const PLAYER: u32 = 0x19_5BE0;
+/// The footsteps' samples, by ground (two feet each).
+const STEP_SAMPLES: u32 = 0x18_7670;
+
+/// 76DB9: the camera's place into the trail at its index (mod 32), and
+/// into the second trail as well while walking ([196277]).
+pub fn trail_step(m: &mut Machine) {
+    for (table, at, steps, on) in [(TRAIL, TRAIL_AT, TRAIL_STEPS, true), (TRAIL2, TRAIL2_AT, TRAIL2_STEPS, false)] {
+        if !on && m.r8(WALKING) == 0 {
+            return;
+        }
+        for k in 0..3 {
+            let v = m.r32(m.r32(CAMERA) + 7 + 4 * k);
+            m.w32(table.wrapping_add(m.r32(at).wrapping_mul(0xC)).wrapping_add(4 * k), v);
+        }
+        m.w32(at, crate::random::rem0(m.r32(at).wrapping_add(1) as i32, 0x20) as u32);
+        m.w32(steps, m.r32(steps).wrapping_add(1));
+    }
+}
+
+/// 76B50: a footstep each 100 units (C7FD9) the walking camera goes: the
+/// trail step (76DB9), and unless the player is a ghost of bit 600h (the
+/// record's +40h word), the ground's sound (187670, the feet alternating
+/// on [1940D7] bit 40h) at the camera (69938): outdoors 4, or 6 in a
+/// climate of class 5; in a building 2; in a dungeon the block's floor
+/// kind (+4 of [195AB4], 0..4) doubled, 8 above the floor, 10 swimming
+/// unless in water of kind 1 (there no step at all); 10 levitating.
+/// `stale`: the kind for an area byte other than 1..3, which the
+/// original leaves its stack word.
+pub fn footstep(m: &mut Machine, h: &mut impl AmbientHooks, stale: u32) {
+    let cam = m.r32(CAMERA);
+    let d = crate::attack::across(m.r32(STEP_X), m.r32(STEP_Z), m.r32(cam + 7), m.r32(cam + 0xF)) as i32;
+    if d <= 100 || m.r8(WALKING) == 0 {
+        return;
+    }
+    m.w32(STEP_X, m.r32(m.r32(CAMERA) + 7));
+    m.w32(STEP_Z, m.r32(m.r32(CAMERA) + 0xF));
+    let mut kind = stale;
+    match m.r8(AREA) {
+        1 => {
+            let class = crate::encounter::climate_class(m);
+            kind = if m.r8(CLIMATES.wrapping_add(class)) & 0x7F == 5 { 6 } else { 4 };
+        }
+        2 => kind = 2,
+        3 => {
+            let mut k = m.r8(m.r32(BLOCK) + 4) as i8 as i32;
+            if !(0..=4).contains(&k) {
+                k = 0;
+            }
+            kind = (k << 1) as u32;
+            let floor = m.r32(FLOOR_AT);
+            if floor != 10000 && (m.r32(m.r32(CAMERA) + 0xB) as i32) > floor as i32 && m.r8(SWIMMING) == 0 {
+                kind = 8;
+            }
+            if m.r8(SWIMMING) != 0 {
+                if m.r8(SWIM_KIND) == 1 {
+                    return;
+                }
+                kind = 10;
+            }
+        }
+        _ => {}
+    }
+    if m.r8(LEVITATING) != 0 {
+        kind = 10;
+    }
+    trail_step(m);
+    if m.r16(m.r32(PLAYER) + 0x40) & 0x600 == 0 {
+        if m.r8(FEET) & 0x40 != 0 {
+            kind = kind.wrapping_add(1);
+        }
+        m.w8(FEET, m.r8(FEET) ^ 0x40);
+        if m.faulted() {
+            return;
+        }
+        let sample = m.r8(STEP_SAMPLES.wrapping_add(kind)) as u32;
+        let cam = m.r32(CAMERA);
+        h.call(m, 0x6_9938, &[sample, cam, 100]);
+    }
+}

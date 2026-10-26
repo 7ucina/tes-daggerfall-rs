@@ -3,8 +3,8 @@ the HUD and the 3D view, the compass, CE7BB, the input 425F2, the palette)
 on the scene session (harness/scene.py), as the Engine plays them
 (Engine::scene_at then Engine::turn, tests/turns.rs).
 
-Each block starts from a scene (Privateer's Hold, then outdoors) and runs
-`count` turns in a row on it, each turn's input written first exactly as
+Each block starts from a scene (Privateer's Hold for `count` turns,
+then outdoors for 8) and runs its turns in a row on it, each turn's input written first exactly as
 the Engine's apply_input writes it (the scan table, the mouse buttons and
 motion, a BIOS tick, eight of XnGine's timer counts). Only what stands for
 hardware is stubbed on both sides - Engine::turn answers the same
@@ -12,7 +12,10 @@ addresses by default: 12B47E and 12B136 (the mouse driver's motion and
 its buttons and place: the Engine's input writes those itself, as the
 turn's input here does), CDD81 (the palette to the
 DAC, waits on the retrace), 13A52 (a screenshot), C7F00 (a DOS time
-slice), 2B5EF (qcom's debug window).
+slice), 2B5EF (qcom's debug window). A screen's spin on a key of the
+scan table (`cmp byte [key], 0; jne` to itself, 31 of them) has the key
+let go at once, the keyboard interrupt's part, as the Engine's defaults
+do without a front end's feed.
 
     gen_turns.py FALL.EXE GAME_DIR [seed [count]]   (the seed is unused:
                                                      the script is fixed)
@@ -21,7 +24,8 @@ Lines:
   start REGION LOCATION d|t   (or `start z` for Z.CFG's own)
   setup | dg <digest>         (DGROUP as the scene left it)
   turn N | keys.. buttons dx dy | ok | screen <digest> dg <digest>
-`dg`: DGROUP 170000..1B6000. A fault, exit or hang ends the block:
+`dg`: DGROUP 170000..1B6000, the C runtime's start-up stack 1B53D8..1B5520
+(residue) zeroed. A fault, exit or hang ends the block:
   turn N | ... | fault ...  /  exit ...  /  hang"""
 import os
 import sys
@@ -43,8 +47,31 @@ STUBS = (0x12b47e, 0x12b136, 0xcdd81, 0x13a52, 0xc7f00, 0x2b5ef)
 
 # the scripted input, turn by turn (repeating): (scan codes, buttons, dx, dy)
 SCRIPT = [((), 0, 0, 0), ((), 0, 0, 0), ((0x48,), 0, 0, 0), ((0x48,), 0, 0, 0),
-          ((0x4b,), 0, 0, 0), ((), 0, 12, 0), ((0x4d, 0x48), 0, -8, 3), ((), 0, 0, 0)]
-STARTS = [None, (17, 179, 't')]
+          ((0x4b,), 0, 0, 0), ((), 0, 12, 0), ((0x4d, 0x48), 0, -8, 3), ((), 0, 0, 0),
+          # walking on, a turn, the character sheet (F5) up and Escape, the
+          # logbook (L) up and Escape
+          ((0x48,), 0, 0, 0), ((0x48,), 0, 0, 0), ((0x4d,), 0, 0, 0), ((0x48,), 0, 0, 0),
+          ((), 0, 0, 0), ((0x3f,), 0, 0, 0), ((), 0, 0, 0), ((0x01,), 0, 0, 0),
+          ((), 0, 0, 0), ((0x26,), 0, 0, 0), ((), 0, 0, 0), ((0x01,), 0, 0, 0),
+          # swings: the right button held, the mouse across and down
+          ((), 0, 0, 0), ((), 2, 0, 0), ((), 2, 24, 0), ((), 2, -24, 0),
+          ((), 2, 0, 18), ((), 0, 0, 0), ((), 2, 30, 4), ((), 0, 0, 0),
+          # the spellbook (Backspace), Enter on its spell, Escape
+          ((0x0e,), 0, 0, 0), ((), 0, 0, 0), ((0x1c,), 0, 0, 0), ((), 0, 0, 0),
+          ((0x01,), 0, 0, 0), ((), 0, 0, 0), ((), 0, 0, 0), ((), 0, 0, 0),
+          # walking back, running (Shift), turning with the mouse, a jump
+          ((0x50,), 0, 0, 0), ((0x50,), 0, 0, 0), ((0x2a, 0x48), 0, 0, 0), ((0x2a, 0x48), 0, 0, 0),
+          ((), 0, -16, 0), ((), 0, -16, 0), ((0x48,), 0, 0, 0), ((0x39,), 0, 0, 0),
+          ((), 0, 0, 0), ((0x48, 0x4b), 0, 0, 0), ((0x48, 0x4b), 0, 0, 0), ((0x48,), 0, 0, 0),
+          ((0x48,), 0, 0, 0), ((), 0, 0, -6), ((), 0, 0, 6), ((), 0, 0, 0),
+          ((0x50, 0x4d), 0, 0, 0), ((0x48,), 0, 0, 0), ((0x48,), 0, 0, 0), ((), 2, 10, 10),
+          ((), 0, 0, 0), ((0x48,), 0, 0, 0), ((0x48,), 0, 0, 0), ((), 0, 0, 0),
+          ((0x4b,), 0, 0, 0), ((0x4b,), 0, 0, 0), ((0x48,), 0, 0, 0), ((), 0, 0, 0)]
+# the starts and their turns (None: the count given)
+STARTS = [(None, None), ((17, 179, 't'), 8)]
+# DGROUP's C runtime start-up stack: residue of the DOS start-up the
+# Engine doesn't run (nothing reads it), zeroed in the digest
+RESIDUE = (0x1B53D8, 0x1B5520)
 
 
 # XnGine's keyboard handler (142840) as each key's change reaches it:
@@ -78,10 +105,34 @@ def apply(e, keys, buttons, dx, dy):
 
 def main():
     exe, game = sys.argv[1], sys.argv[2]
-    count = int(sys.argv[4]) if len(sys.argv) > 4 else 8
-    for i, start in enumerate(STARTS):
+    count = int(sys.argv[4]) if len(sys.argv) > 4 else 64
+    first = 0
+    for start, n in STARTS:
+        n = count if n is None else n
         print('start z' if start is None else 'start %d %d %s' % start, flush=True)
-        block(Scene(exe, game, start=start), count, i * count)
+        block(Scene(exe, game, start=start), n, first)
+        first += n
+
+
+def dgroup(e):
+    """DGROUP with the residue zeroed."""
+    dg = bytearray(e.read(DG, DG_END - DG))
+    dg[RESIDUE[0] - DG:RESIDUE[1] - DG] = bytes(RESIDUE[1] - RESIDUE[0])
+    return bytes(dg)
+
+
+def spins(e):
+    """(address, key byte) of each spin on a key of the scan table:
+    `cmp byte [KEYS + code], 0` (80 3D addr 00) then a `jne` back to it."""
+    code = e.read(0x10000, 0x150000 - 0x10000)
+    out = []
+    i = code.find(b'\x80\x3d')
+    while i >= 0:
+        key = int.from_bytes(code[i + 2:i + 6], 'little')
+        if code[i + 6:i + 9] == b'\x00\x75\xf7' and KEYS <= key < KEYS + 0xC8:
+            out.append((0x10000 + i, key))
+        i = code.find(b'\x80\x3d', i + 1)
+    return out
 
 
 def block(s, count, first):
@@ -98,8 +149,18 @@ def block(s, count, first):
             uc.emu_stop()
 
     e.uc.hook_add(UC_HOOK_CODE, at_head, begin=0x101be, end=0x101be)
+
+    # the keyboard interrupt letting go of a key a screen spins on (`cmp
+    # byte [key], 0; jne` to itself): at once, as the Engine's defaults
+    # do without a front end's feed
+    def let_go(uc, addr, size, key):
+        if e.u8(key):
+            e.w8(key, 0)
+
+    for at, key in spins(e):
+        e.uc.hook_add(UC_HOOK_CODE, let_go, key, begin=at, end=at)
     e.uc.ctl_flush_tb()
-    dg = e.read(DG, DG_END - DG)
+    dg = dgroup(e)
     print('setup | dg %08x' % fnv(dg), flush=True)
     if os.environ.get('TURN_PNG'):
         with open('%s.s%d.dg' % (os.environ['TURN_PNG'], first), 'wb') as f:
@@ -129,7 +190,7 @@ def block(s, count, first):
         if state['head'] < 2:
             print('%s | hang' % head, flush=True)
             return
-        print('%s | ok | screen %08x dg %08x' % (head, fnv(s.screen()), fnv(e.read(DG, DG_END - DG))), flush=True)
+        print('%s | ok | screen %08x dg %08x' % (head, fnv(s.screen()), fnv(dgroup(e))), flush=True)
         if os.environ.get('TURN_PNG'):   # a debugging aid: the screen and DGROUP
             p = '%s.%d' % (os.environ['TURN_PNG'], first + n)
             s.png(p + '.png')

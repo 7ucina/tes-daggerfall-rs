@@ -214,7 +214,14 @@ pub struct Defaults {
     /// are not shown (their text goes to `messages`) and the waits for a
     /// key or button let go take it as let go at once.
     pub feed: Option<Feed>,
+    /// Which of 13F4B's three stale words `stale` gives next (the swing's
+    /// pick buffer, then the two dwords held there).
+    pick_stale: u8,
 }
+
+/// 733AD's pick buffer (the original's a local on its stack): the
+/// click's buffer, walk.rs's.
+const PICK_LOCAL: u32 = crate::walk::CLICK_BUF;
 
 fn cstr(m: &Machine, at: u32) -> String {
     let mut s = String::new();
@@ -341,6 +348,31 @@ impl Defaults {
             }
             0x7_6CF7 => {
                 crate::ambient::trail(m);
+                return 0;
+            }
+            // 8059B: the arrow drawn over its save (walk.rs)
+            0x8_059B => {
+                crate::walk::arrow(m, self);
+                return 0;
+            }
+            // the footsteps 76B50 and a step of the trail 76DB9
+            // (ambient.rs; the area byte is always 1..3 here)
+            0x7_6B50 => {
+                crate::ambient::footstep(m, self, 0);
+                return 0;
+            }
+            0x7_6DB9 => {
+                crate::ambient::trail_step(m);
+                return 0;
+            }
+            // the player's ongoing effects 67D4F and the room notice 80051
+            // (ongoing.rs)
+            0x6_7D4F => {
+                let _ = crate::ongoing::minute(m, self);
+                return 0;
+            }
+            0x8_0051 => {
+                let _ = crate::ongoing::room_notice(m, self);
                 return 0;
             }
             // the hands' pictures (weapon.rs), loaded and freed for real
@@ -628,6 +660,22 @@ impl crate::music::MusicHooks for Defaults {
     }
 }
 
+impl crate::ongoing::OngoingHooks for Defaults {
+    fn call(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32 {
+        match addr {
+            // 67A1D: a condition's bonus (disease.rs), XnGine's distance
+            // C7FD9 as attack::across
+            0x6_7A1D => {
+                let kind = args.get(1).copied().unwrap_or(0);
+                crate::disease::add_condition(m, kind, &mut |_, a, b, c, d| crate::attack::across(a, b, c, d) as i32);
+                0
+            }
+            0x8_BD50 => crate::names::building_name(m, self, args[0]).unwrap_or(0),
+            _ => self.answer(m, addr, args),
+        }
+    }
+}
+
 impl crate::ambient::AmbientHooks for Defaults {
     fn call(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32 {
         self.answer(m, addr, args)
@@ -676,8 +724,18 @@ impl FrameHooks for Defaults {
         self.answer(m, addr, args)
     }
     /// No stale stack: a front end has none to model (0).
-    fn stale(&mut self, _m: &mut Machine, _addr: u32) -> u32 {
-        0
+    /// A stack word the original finds stale: 0, but for the swing's
+    /// pick (13F4B) its buffer (733AD's local) and the two dwords there.
+    fn stale(&mut self, m: &mut Machine, addr: u32) -> u32 {
+        if addr != 0x1_3F4B {
+            return 0;
+        }
+        let k = self.pick_stale;
+        self.pick_stale = (k + 1) % 3;
+        match k {
+            0 => PICK_LOCAL,
+            n => m.r32(PICK_LOCAL + 4 * (n as u32 - 1)),
+        }
     }
     /// The screens drawn and fed by `Screens` (see `answer`).
     fn screen(&mut self, m: &mut Machine, addr: u32) -> bool {
@@ -827,7 +885,6 @@ impl Engine {
         }
         put_str(m, NAME, "dummy");
         disk::add_dir(m, NAME);
-        put_str(m, 0x1A_5B88, "MAPSAVE.SAV");
         m.w32(0x19_5C44, WORK);
         m.w32(0x14_7954, NAMEBUF);
         self.init_game()
