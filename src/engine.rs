@@ -328,6 +328,20 @@ impl Defaults {
                 let _ = m.guard(|m| crate::qinit::start_picked(m, &mut crate::frame::ByCall::new(self)));
                 return 0;
             }
+            // 15674(obj): start talking (talk.rs: refusals, disposition,
+            // the language fee or the conversation 14AE8, which puts the
+            // game in mode 0Ch for the screen below); 756C6(npc): plain
+            // talk with a person (building.rs: quest events first)
+            0x1_5674 => {
+                let obj = args.first().copied().unwrap_or(0);
+                let _ = m.guard(|m| crate::talk::start(m, &mut Screens(self), obj));
+                return 0;
+            }
+            0x7_56C6 => {
+                let npc = args.first().copied().unwrap_or(0);
+                let _ = crate::building::person(m, &mut crate::frame::ByCall::new(self), npc);
+                return 0;
+            }
             // 14EA8: the conversation screen (talkscreen.rs)
             0x1_4EA8 => {
                 let _ = crate::talkscreen::frame(m, &mut Screens(self));
