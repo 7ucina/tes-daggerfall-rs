@@ -365,6 +365,11 @@ impl Defaults {
                     return 0;
                 }
                 0x4_0AFD => return crate::damage::guards_near(m),
+                // XnGine's CD53C: the hurt flash's red sieve
+                0xC_D53C => {
+                    let _ = crate::damage::hurt_overlay(m);
+                    return 0;
+                }
                 // 8E3F7: the routine on every object of the tree, by
                 // address (the repair 96ECC is the port above)
                 0x8_E3F7 => {

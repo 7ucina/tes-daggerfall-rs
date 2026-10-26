@@ -1058,6 +1058,9 @@ for n in range(count + AIMS + NMODES):
     if modes:
         # each case its own stream (so one can be rerun alone)
         r = random.Random((SEED * 1000 + 14) * 100000 + n - count - AIMS)
+    elif os.environ.get('FRAME_MODES_ONLY'):
+        # (debugging the modes block alone: the cases before it skipped)
+        continue
     if mon_aim or links2:
         mon_snap.restore()
     else:
@@ -1277,7 +1280,7 @@ for n in range(count + AIMS + NMODES):
         outs.append('%s %s %s %08x %x' % (res, timestubs.time_digest(calls), pw.digests(), fnv(xn),
                                          e.u32(emu.RAND_SEED)))
         if os.environ.get('FRAME_DEBUG'):
-            print('#', n, f, ' ; '.join(calls), file=sys.stderr)
+            print('#', n, f, MODE_KIND[0] if modes else '', res, ' ; '.join(calls), file=sys.stderr)
             if res == 'fault':
                 print('fault', n, f, getattr(e, 'fault', ''), file=sys.stderr)
         if res in ('exit', 'hang', 'fault', 'bound'):

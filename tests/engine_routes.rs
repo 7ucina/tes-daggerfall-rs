@@ -219,7 +219,8 @@ fn ported_routines_run() {
 /// The routines defaults-2 routed (src/objwalk.rs, damage.rs, image.rs)
 /// run for real: an object shown (7E31C), an item repaired (96ECC) and
 /// the tree walk over the repair (8E3F7), guards about (40AFD), the hurt
-/// flash (2F3FA: the view's shake set), a CIF frame and its mirror
+/// flash (2F3FA: the view's shake set; XnGine's red sieve CD53C under
+/// it), a CIF frame and its mirror
 /// (CDB7A, a real casting animation).
 #[test]
 fn defaults2_routines_run() {
@@ -264,10 +265,13 @@ fn defaults2_routines_run() {
     e.m.mem[at..at + cif.len()].copy_from_slice(&cif);
     let scr = e.m.r32(daggerfall::screen::SCREEN) as usize;
     e.m.mem[scr..scr + 64000].fill(0);
+    answer(&mut e, 0x2_F3FA, &[3]);
     answer(&mut e, 0xC_DB7A, &[at as u32, 0, 0]);
     let drawn = e.m.mem[scr..scr + 64000].iter().filter(|&&b| b != 0).count();
     assert!(drawn > 100, "{drawn} pixels drawn");
-    for a in [0x7_E31C, 0x9_6ECC, 0x8_E3F7, 0x4_0AFD, 0x2_F3FA, 0xC_DB7A] {
+    // CD53C (under 2F3FA): the clip's rows sieved in colour F6h
+    assert!(e.m.mem[scr..scr + 64000].iter().filter(|&&b| b == 0xF6).count() > 1000, "the red sieve");
+    for a in [0x7_E31C, 0x9_6ECC, 0x8_E3F7, 0x4_0AFD, 0x2_F3FA, 0xC_D53C, 0xC_DB7A] {
         assert_eq!(e.defaulted().get(&a), None, "{a:x} runs for real");
     }
 }
