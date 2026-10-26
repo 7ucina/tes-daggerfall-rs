@@ -32,6 +32,22 @@ to run its port (nothing by address with the heap check off).
 The turns test (384 turns) still matches on screen and DGROUP with these
 routines running for real in the Engine.
 
+## Mutants
+
+- `src/turnmisc.rs`: 63, all caught. The first sweep missed four, all
+  real gaps, now aimed: [1996EC] never set, [12B508] outside the
+  digests (12B500.. now compared), [1962A9] only 0/1, and 5DA1D's
+  answer not compared (now the result field, `ok:answer`).
+- `src/engineturn.rs` routes: 12, all caught (4259C's forcing argument
+  needed an assertion in `per_turn_routines_run`). The 6A54B arm is
+  covered by `engine_passing`; the 92903 arm was not mutated.
+
 ## Not done
+
+- The defaults inventory was not re-run: by construction these eleven
+  addresses (26476, 3FC4B, 3FCBD, 4259C, 44E89, 4BAE2, 5DA1D, 6A54B,
+  7EED8, 685EC, 92903) no longer reach the default; callees they now
+  reach (26508, 3FDD2, 401F1, 8DA91, 29958, 5D2DE, 7EF86, A0040, 42F0F,
+  392AD, CAE1C) may appear in their place.
 
 - 8F31F (potions.c, 1403 bytes): the potion maker's frame; still by address.
