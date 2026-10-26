@@ -496,3 +496,37 @@ fn defaults4_routines_run() {
         assert_eq!(e.defaulted().get(&a), None, "{a:x} runs for real");
     }
 }
+
+/// defaults-7's routes: an event to every running quest (4BC43), a
+/// listed spell cast (5A91A), the left list (95D2C) and an item's cell
+/// (934F6) run their ports in the Engine.
+#[test]
+fn defaults7_routines_run() {
+    let Some(mut e) = new_game() else { return };
+    // 4BC43: the event's kind and object noted for the quests' actions
+    e.m.w16(0x19_97AC, 0xFFFF);
+    e.m.w32(0x19_9778, 0);
+    let player = e.m.r32(0x19_59B0);
+    answer(&mut e, 0x4_BC43, &[0x12, player]);
+    assert_eq!((e.m.r16(0x19_97AC), e.m.r32(0x19_9778)), (0x12, player));
+    // 5A91A: a one-record spell list, its spell (byte +49h 7) copied into
+    // a fresh kind-9 object under the sound source's parent
+    let list = 0x33_0000;
+    e.m.mem[list as usize..list as usize + 0x59].fill(0);
+    e.m.w8(list + 0x2F, b'A');
+    e.m.w8(list + 0x49, 7);
+    e.m.w32(0x19_5B04, list);
+    answer(&mut e, 0x5_A91A, &[7]);
+    // 95D2C: the left list built (its count reset, the rows cleared)
+    e.m.w16(0x1A_A586, 0xFFFF);
+    answer(&mut e, 0x9_5D2C, &[0x18_5B54]);
+    assert_ne!(e.m.r16(0x1A_A586), 0xFFFF, "the list's count written");
+    // 934F6: the item drawn in its cell is noted as the target
+    let item = e.m.r32(player + 0x3F);
+    e.m.w32(0x19_5AA8, 0);
+    answer(&mut e, 0x9_34F6, &[item, 0, 0x18_5B30]);
+    assert_eq!(e.m.r32(0x19_5AA8), item);
+    for a in [0x4_BC43, 0x5_A91A, 0x9_5D2C, 0x9_34F6] {
+        assert_eq!(e.defaulted().get(&a), None, "{a:x} runs for real");
+    }
+}

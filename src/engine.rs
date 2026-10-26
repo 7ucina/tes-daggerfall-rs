@@ -774,6 +774,28 @@ impl Defaults {
                 let _ = crate::invuse::use_item(m, &mut crate::building::ByCall(&mut Screens(self)));
                 return 0;
             }
+            // defaults-7: ported routines reached by address - an event to
+            // every running quest (4BC43, quests.rs), a listed spell cast
+            // (5A91A, spellbook.rs), the item lists' left list and an
+            // item's cell (95D2C, 934F6, invwin.rs)
+            0x4_BC43 => {
+                let a = |i: usize| args.get(i).copied().unwrap_or(0);
+                let _ = crate::quests::broadcast(m, self, a(0), a(1));
+                return 0;
+            }
+            0x5_A91A => {
+                let id = args.first().copied().unwrap_or(0);
+                return crate::spellbook::cast_listed(m, &mut Screens(self), id).unwrap_or(0);
+            }
+            0x9_5D2C => {
+                let table = args.first().copied().unwrap_or(0);
+                let _ = crate::invwin::left_list(m, &mut crate::building::ByCall(&mut Screens(self)), table);
+                return 0;
+            }
+            0x9_34F6 => {
+                let a = |i: usize| args.get(i).copied().unwrap_or(0);
+                return crate::invwin::cell(m, &mut crate::building::ByCall(&mut Screens(self)), a(0), a(1), a(2)).unwrap_or(0);
+            }
             // 4AB2F: minutes pass, for real (time.rs; main's loop's one a
             // turn, training's three hours, the court's days)
             0x4_AB2F => {
