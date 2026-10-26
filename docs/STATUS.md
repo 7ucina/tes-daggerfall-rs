@@ -91,4 +91,13 @@ Sizes are bytes of the original. defaults-4 and wholeframe-8 are running.
 
 ## Checks at this audit
 
-(filled in below when the full runs finish)
+- **Full LEAKCHECK suite** (`LEAKCHECK=1 tools/test_all.sh`): 205
+  binaries, 0 failed (1116 s).
+- **faultcheck on all vectors:** 120 files with fault lines; 114 fail
+  when their fault-line digests are perturbed (state compared), 0 still
+  pass. 6 carry no digest tokens on their fault lines, so the check can't
+  tell - ambient, fog, sosdigi, typing, weapon, xninit: look at those
+  tests (a debt: give their fault lines digests or confirm they compare
+  state another way).
+- **Engine inventory run:** turns.rs + 18 engine_* binaries all pass;
+  54 addresses logged.

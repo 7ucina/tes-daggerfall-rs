@@ -72,4 +72,10 @@ defaults-4 (running) has 4BC43, 4F3F6, 95D2C, 5A91A, 6ABA8, 3A3CE,
 
 ## Leak and fault checks
 
-See the end of docs/STATUS.md (filled in when the runs finished).
+- `LEAKCHECK=1 tools/test_all.sh`: 205 binaries, 0 failed (1116 s).
+- `tools/faultcheck.py` (all): 120 vector files with fault lines; 114
+  fail with perturbed digests (compared), none pass. No digest tokens on
+  the fault lines of ambient, fog, sosdigi, typing, weapon and xninit -
+  unchecked by this tool.
+- Nothing fixed; the tree was clean after the runs (faultcheck put every
+  vector back).
