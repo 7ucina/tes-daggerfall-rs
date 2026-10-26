@@ -12,9 +12,9 @@
 //! the animation state 62700, the building record 7DF35 and leaving the
 //! region's area 86314. Everything else - the renderer, sound, input,
 //! the engine and the unported systems - goes to `FrameHooks::call` by
-//! address, and so do three ported frames whose callees the frame's
-//! cases do not model: the spellmaker 37014, the court 2118B and starting
-//! a picked quest 4C242 (docs/rounds/screens-11.md). The screens' frames
+//! address. The spellmaker's frame 37014, the court's step 2118B and
+//! starting a picked quest 4C242 run as their ports, their hooks by
+//! address (docs/rounds/routing-3.md). The screens' frames
 //! run as their ports (the character sheet, book reader, logbook, bank,
 //! spellbook, options, item maker, magic-item list, click.c's screens and
 //! popup, the conversation), and so do the small per-frame routines of
@@ -613,6 +613,72 @@ impl<H: FrameHooks> crate::talk::TalkHooks for ByCall<'_, H> {
 impl<H: FrameHooks> crate::talkscreen::TalkScreenHooks for ByCall<'_, H> {
     fn screen(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32 {
         self.call(m, addr, args)
+    }
+}
+
+/// The spellmaker's hooks by address (its frame 37014 runs for real), the
+/// registers in order as gen_spellmaker.py logs them: 7CA1F's colour and
+/// CE31C's stack argument, 7D62B's three, are not passed.
+impl<H: FrameHooks> crate::spellmaker::SpellmakerHooks for ByCall<'_, H> {
+    fn release_key(&mut self, m: &mut Machine) {
+        self.call(m, 0x3_7740, &[]);
+    }
+    fn message(&mut self, m: &mut Machine, id: u32, arg: u32) {
+        self.call(m, 0x3_F09F, &[id, arg]);
+    }
+    fn notice(&mut self, m: &mut Machine, text: u32, arg: u32) {
+        self.call(m, 0x3_EC2A, &[text, arg]);
+    }
+    fn sound(&mut self, m: &mut Machine, sound: u32, source: u32, volume: u32) {
+        self.call(m, 0x6_9938, &[sound, source, volume]);
+    }
+    fn list(&mut self, m: &mut Machine, items: u32) {
+        self.call(m, 0x7_D24F, &[items]);
+    }
+    fn pick(&mut self, m: &mut Machine) -> u32 {
+        self.call(m, 0x3_9C09, &[])
+    }
+    fn help_text(&mut self, m: &mut Machine, id: u32) {
+        self.call(m, 0x3_F181, &[id]);
+    }
+    fn blit(&mut self, m: &mut Machine, pic: u32) {
+        self.call(m, 0xC_B552, &[pic]);
+    }
+    fn redraw(&mut self, m: &mut Machine) {
+        self.call(m, 0x3_F358, &[]);
+    }
+    fn cursor(&mut self, m: &mut Machine, x: u32, y: u32) {
+        self.call(m, 0x12_B49E, &[x, y]);
+    }
+    fn text(&mut self, m: &mut Machine, text: u32, x: u32, y: u32, a: u32, _b: u32) {
+        self.call(m, 0x7_CA1F, &[text, x, y, a]);
+    }
+    fn number(&mut self, m: &mut Machine, rect: [u32; 4], value: u32) {
+        self.call(m, 0x7_CAEB, &[rect[0], rect[1], rect[2], rect[3], value]);
+    }
+    fn font(&mut self, m: &mut Machine, n: u32) {
+        self.call(m, 0x12_DB50, &[n]);
+    }
+    fn image(&mut self, m: &mut Machine, src: u32, dst: u32, w: u32, h: u32) {
+        self.call(m, 0xC_E31C, &[src, dst, w, h]);
+    }
+    fn icon(&mut self, m: &mut Machine, x: u32, y: u32, icon: u32) {
+        self.call(m, 0xC_D20E, &[x, y, icon]);
+    }
+    fn label(&mut self, m: &mut Machine, text: u32, w: u32, y: u32) {
+        self.call(m, 0x5_A5D2, &[text, w, y]);
+    }
+    fn tips(&mut self, m: &mut Machine) {
+        self.call(m, 0x7_EC8F, &[5, 0x16, 0x12, 0x17_B23F]);
+    }
+    fn poll_list(&mut self, m: &mut Machine) -> u32 {
+        self.call(m, 0x3_92AD, &[])
+    }
+    fn menu(&mut self, m: &mut Machine, id: u32) {
+        self.call(m, 0x7_D62B, &[id]);
+    }
+    fn button(&mut self, m: &mut Machine, handler: u32, arg: u32) {
+        self.call(m, handler, &[arg]);
     }
 }
 
@@ -1215,9 +1281,12 @@ pub fn frame(m: &mut Machine, h: &mut impl FrameHooks) -> Option<()> {
     }
     h.call(m, 0x4_BAE2, &[]);
     m.w32(STAGE, 0x71);
-    for a in [0x4_4E89, 0x8_F31F, 0x3_7014] {
+    for a in [0x4_4E89, 0x8_F31F] {
         h.call(m, a, &[]);
     }
+    let mut b = ByCall::new(h);
+    let r = m.guard(|m| crate::spellmaker::frame(m, &mut b)).flatten();
+    done(b.failed, r)?;
     let mut b = ByCall::new(h);
     let r = crate::charsheet::frame(m, &mut b);
     done(b.failed, r)?;
@@ -1236,7 +1305,9 @@ pub fn frame(m: &mut Machine, h: &mut impl FrameHooks) -> Option<()> {
     let r = crate::bankscreen::frame(m, &mut b);
     done(b.failed, r)?;
     h.call(m, 0x6_85EC, &[]);
-    h.call(m, 0x2_118B, &[]);
+    let mut b = ByCall::new(h);
+    let r = m.guard(|m| crate::crime::court_step(m, &mut b)).flatten();
+    done(b.failed, r)?;
     let mut b = ByCall::new(h);
     let r = crate::framemisc::level_up(m, &mut b);
     done(b.failed, r)?;
@@ -1265,7 +1336,9 @@ pub fn frame(m: &mut Machine, h: &mut impl FrameHooks) -> Option<()> {
     let mut b = ByCall::new(h);
     let r = crate::framemisc::pictures(m, &mut b);
     done(b.failed, r)?;
-    h.call(m, 0x4_C242, &[]);
+    let mut b = ByCall::new(h);
+    let r = m.guard(|m| qinit::start_picked(m, &mut b)).flatten();
+    done(b.failed, r)?;
     crate::qcom::answer(m);
     h.call(m, 0x6_8C06, &[]);
     crate::guild::invitations_due(m);
