@@ -168,7 +168,9 @@ def aimed_made(kind):
         subs.insert(1, chunk(0x30, bytes(0x10010)))
     else:
         subs.append(chunk(0xD, b''))
-    fr = struct.pack('<H', len(subs)) + bytes(8) + b''.join(subs)
+    # the reserved words: a 3 where a position chunk's kind would be read,
+    # and an x (5247B skips them)
+    fr = struct.pack('<H', len(subs)) + bytes([0, 0, 3, 0, 0, 0, 5, 0]) + b''.join(subs)
     frame = struct.pack('<IH', len(fr) + 6, 0xF1FA) + fr
     body = frame + frame
     hdr = bytearray(0x80)
@@ -342,6 +344,8 @@ def decoder_case(n, r):
                   0x7ff0 if kind == 'f' else 16])
     h = r.choice([r.randrange(1, 40), 200, r.randrange(-3, 3), 4])
     fbuf = r.choice([FRAME, FRAME, TOP - r.choice([1, 100, 2000, r.randrange(1, 0x4000)])])
+    # what a runaway decoder reads or writes past the buffers is clear
+    e.write(PAL, bytes(TOP - 0x4000 - PAL))
     e.write(REC, bytes(fill(seed ^ 5, 0x2c)))
     e.w16(REC + 0x12, w & 0xffff)
     e.w16(REC + 0x14, h & 0xffff)

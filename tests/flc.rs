@@ -257,6 +257,7 @@ fn flc_matches_original() {
         } else {
             let kind = a[4];
             let (w, hh, fbuf, data) = (hex(a[5]), hex(a[6]), hex(a[7]), hex(a[8]));
+            m.mem[PAL as usize..(MEM_TOP - 0x4000) as usize].fill(0);
             put(&mut m, REC, &fill(seed ^ 5, 0x2C));
             m.w16(REC + 0x12, w as u16);
             m.w16(REC + 0x14, hh as u16);
