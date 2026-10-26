@@ -268,3 +268,16 @@ fn matches_original() {
 fn hexs(b: &[u8]) -> String {
     b.iter().map(|x| format!("{x:02x}")).collect()
 }
+
+/// xninit::init_default (ModelHooks) gives the plain init's memory - the
+/// tables harness/xninit.py gives generators - for the port's own tests.
+#[test]
+fn default_init_matches_plain() {
+    let Some(img) = common::image() else { return };
+    let last = common::vectors("xninit.txt").lines().last().unwrap();
+    let p: Vec<&str> = last.split(" | ").collect();
+    assert_eq!(&p[..3], &["init", "0 0", "-"]);
+    let mut m = boot(&img);
+    assert!(xninit::init_default(&mut m).is_some());
+    assert_eq!(blocks(&m), p[5]);
+}

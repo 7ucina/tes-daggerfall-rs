@@ -1072,3 +1072,32 @@ pub fn init(h: &mut impl XnHooks, m: &mut Machine, ebx: u32, ecx: u32) -> Option
     world_block(h, m)?;
     world(h, m, WOODS_WLD)
 }
+
+/// Hooks with the harness model's answers everywhere: for building XnGine's
+/// tables in the port the way the vectors were made (renderer tests, the
+/// Engine). A fatal box is kept in `boxes`; a routine by address panics
+/// (only the out-of-memory exits reach one).
+#[derive(Default)]
+pub struct ModelHooks {
+    pub boxes: Vec<u32>,
+}
+
+impl ArchiveHooks for ModelHooks {
+    fn error(&mut self, _m: &mut Machine, msg: u32) {
+        self.boxes.push(msg);
+    }
+}
+
+impl XnHooks for ModelHooks {
+    fn call(&mut self, _m: &mut Machine, addr: u32, _eax: u32) -> u32 {
+        panic!("xninit: {addr:x} is reached only by an out-of-memory exit");
+    }
+}
+
+/// XnGine's init on a machine at main (crate::boot::boot with Z.CFG): what
+/// harness/xninit.py gives generators, built by the port. EBX/ECX on entry
+/// 0, as emu.call passes them (the mouse model leaves them as the
+/// sensitivities).
+pub fn init_default(m: &mut Machine) -> Option<()> {
+    init(&mut ModelHooks::default(), m, 0, 0)
+}

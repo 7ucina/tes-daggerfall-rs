@@ -323,3 +323,11 @@ for n in range(60):
     del log[:]
     e.write(0x300000, bytes(0x40000))
     print((loadsyn_case if n < 36 else near_normal_case)(), flush=True)
+
+# the plain init harness/xninit.py runs (no plants, EBX = ECX = 0):
+# tests/xninit.rs checks xninit::init_default against it
+snap.restore()
+del log[:]
+e.write(0x300000, bytes(0x40000))
+out = run(lambda: e.call(0x4FDB8, budget=100_000_000))
+print('init | 0 0 | - | %s | %s | %s' % (out, logged(), blocks()), flush=True)
