@@ -59,6 +59,7 @@ pub mod map;
 pub mod magicitem;
 pub mod missile;
 pub mod money;
+pub mod msgbox;
 pub mod motion;
 pub mod walk;
 pub mod monster;

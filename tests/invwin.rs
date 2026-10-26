@@ -19,6 +19,12 @@ const CIF: u32 = PICS + 9 * 0x1_0000;
 const RECBUF: u32 = 0x92_0000;
 const DOLLBUF: u32 = 0x93_0000;
 const FONTBASE: u32 = 0x94_0000;
+/// The paper doll's files (slot k), face buffer and shade table (PART
+/// 'screen': 58E15 runs for real).
+const DFILES: u32 = 0xA0_0000;
+const DSLOT: u32 = 0x2_0000;
+const DFACE: u32 = 0xB0_0000;
+const DSHADE: u32 = 0xB2_0000;
 /// The window's pictures from the game's files: [1AA41C + 4k] = PICS + k
 /// x 10000h (92349 reads them whole).
 const GAME_PICS: [(u32, &str); 7] = [
@@ -54,6 +60,61 @@ struct Rec {
     failed: bool,
     /// the screen test: the window's drawing runs for real
     screen: bool,
+    /// the screen test: the case number, ARENA2, and the caller's ESP at
+    /// the paper doll's entry (from the line)
+    n: u64,
+    dir: std::path::PathBuf,
+    doll_esp: u32,
+}
+
+/// The paper doll's hooks on the screen (gen_invwin.py doll_load): its
+/// file loads answered from ARENA2 into slot k of DFILES, A0024 and 4D195
+/// logged, the texture cache through the window's hooks.
+struct DollVia<'a> {
+    rec: &'a mut Rec,
+    loads: u32,
+}
+
+impl daggerfall::doll::DollHooks for DollVia<'_> {
+    fn call(&mut self, m: &mut Machine, addr: u32, a: &[u32]) -> u32 {
+        match addr {
+            0x6_CB53 => {
+                let mut name = Vec::new();
+                let mut p = a[0];
+                while m.r8(p) != 0 && name.len() < 0x40 {
+                    name.push(m.r8(p));
+                    p += 1;
+                }
+                let name = String::from_utf8_lossy(&name).to_uppercase();
+                let at = DFILES + self.loads * DSLOT;
+                m.mem[at as usize..(at + DSLOT) as usize].fill(0);
+                let tag = match std::fs::read(self.rec.dir.join(&name)) {
+                    Ok(d) => {
+                        let k = d.len().min(DSLOT as usize - 0x10);
+                        m.mem[at as usize..at as usize + k].copy_from_slice(&d[..k]);
+                        name
+                    }
+                    Err(_) => {
+                        let f = common::fill(self.rec.n * 32 + 50 + self.loads as u64, 0x1000);
+                        m.mem[at as usize..at as usize + f.len()].copy_from_slice(&f);
+                        "-".into()
+                    }
+                };
+                self.loads += 1;
+                common::log(m, &mut self.rec.log, format!("6cb53 {tag} {:x}", a[1]));
+                at
+            }
+            0xA_0024 => {
+                common::log(m, &mut self.rec.log, format!("a0024 {:x} {:x}", a[0], a[2]));
+                0
+            }
+            0x4_D195 => {
+                common::log(m, &mut self.rec.log, format!("4d195 {:x}", a[0]));
+                0
+            }
+            _ => ActionHooks::call(self.rec, m, addr, a),
+        }
+    }
 }
 
 fn args(a: &[u32]) -> String {
@@ -157,6 +218,14 @@ impl ActionHooks for Rec {
                     self.failed = true;
                 }
             }
+            0x5_8E15 if self.screen => {
+                let esp = self.doll_esp;
+                common::log(m, &mut self.log, format!("58e15 {:x} {:x} {esp:x}", a[0], a[1]));
+                let mut via = DollVia { rec: self, loads: 0 };
+                if daggerfall::doll::paper_doll(m, &mut via, a[0], a[1], esp.wrapping_sub(4)).is_none() && !m.stopped() {
+                    self.failed = true;
+                }
+            }
             0x9_3BD9 if self.screen => {
                 if daggerfall::invwin::gold_picture(m, a[1], a[2]).is_none() && !m.stopped() {
                     self.failed = true;
@@ -218,6 +287,8 @@ fn screen_setup(m: &mut Machine, n: u64, files: &[(u32, Vec<u8>)], cif: &[u8], f
     m.mem[CIF as usize..CIF as usize + cif.len()].copy_from_slice(cif);
     m.mem[RECBUF as usize..RECBUF as usize + 0x1_0000].copy_from_slice(&common::fill(n * 32 + 40, 0x1_0000));
     m.mem[DOLLBUF as usize..DOLLBUF as usize + 0x1_0000].copy_from_slice(&common::fill(n * 32 + 41, 0x1_0000));
+    m.mem[DFACE as usize..DFACE as usize + 0x1_1000].copy_from_slice(&common::fill(n * 32 + 42, 0x1_1000));
+    m.mem[DSHADE as usize..DSHADE as usize + 0x1_0000].copy_from_slice(&common::fill(n * 32 + 43, 0x1_0000));
 }
 
 fn replay(file: &str, screen: bool, min: u32) {
@@ -251,7 +322,26 @@ fn replay(file: &str, screen: bool, min: u32) {
         } else {
             VecDeque::new()
         };
-        let mut h = Rec { log: vec![], spawned: 0, key: 0, typed: 0, stale, failed: false, screen };
+        // the screen test: the caller's ESP at the paper doll's entry
+        let doll_esp = if screen && p.len() > 3 {
+            p[2].split(" ; ")
+                .find_map(|c| c.find("58e15 ").map(|i| hex(c[i + 6..].split(' ').nth(2).unwrap())))
+                .unwrap_or(0)
+        } else {
+            0
+        };
+        let mut h = Rec {
+            log: vec![],
+            spawned: 0,
+            key: 0,
+            typed: 0,
+            stale,
+            failed: false,
+            screen,
+            n: n.parse().unwrap(),
+            dir: dir.clone(),
+            doll_esp,
+        };
         let player = pw.player();
         let world = pw.m.r32(common::WORLD);
         let wagon = pw.child(world, 0x10);
