@@ -23,9 +23,9 @@ const SCREEN: u32 = 0x14_3550;
 /// whole screen - the `poke` lines after their set-up; resting outdoors
 /// "until healed"; passing out in Privateer's Hold, fed): the leading
 /// turns whose screen and DGROUP match the original's. Resting stops at
-/// its first hour and passing out at its first turn on the unported
-/// per-minute encounter roll 26565 (wholeframe-6.md).
-const MATCHING: [usize; 8] = [64, 64, 64, 32, 32, 32, 14, 0];
+/// its first hour (wholeframe-6.md); passing out matches throughout
+/// since time passing's callees run ported (defaults-1.md).
+const MATCHING: [usize; 8] = [64, 64, 64, 32, 32, 32, 14, 32];
 const RESIDUE: std::ops::Range<usize> = 0x1B_53D8..0x1B_5520;
 
 /// DGROUP (170000..1B6000) with the residue zeroed, its digest.

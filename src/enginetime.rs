@@ -3,8 +3,8 @@
 //! passing.rs's routines (the walk over disease and poison records
 //! 8A9A3, old letters 278E4, the famous player's guards 4B9A1, the
 //! rulers' due events 4BA0F, expired items 8B3EA, the checker's mark
-//! 6A654, the hands and a poll 72AA0), a creature's active effects
-//! (5A72F, effect.rs), a curse taking hold (676A4, disease.rs), the area
+//! 6A654, the hands and a poll 72AA0), a curse taking hold (676A4,
+//! disease.rs; a creature's effects 5A72F are engine.rs's), the area
 //! left on a load (86D37, enter.rs), the region's tables (1DF7F, map.rs),
 //! the terrain under a loaded position (20057, map.rs) and the skill
 //! tally (3CCA3, character.rs) with the skill bonuses off and on around
@@ -32,9 +32,6 @@ pub fn route(m: &mut Machine, d: &mut Defaults, addr: u32, args: &[u32]) -> Opti
         }
         0x6_A654 => crate::passing::checked(m, &mut By(d), a(0)),
         0x7_2AA0 => crate::passing::hands_and_poll(m, &mut By(d)),
-        0x5_A72F => {
-            let _ = crate::effect::tick_effects(m, &mut Casting(d), a(0));
-        }
         0x6_76A4 => {
             let _ = crate::disease::curse_takes_hold(m, &mut Cursed(d));
         }

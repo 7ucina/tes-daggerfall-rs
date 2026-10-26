@@ -41,8 +41,11 @@ arena, its top and the rand seed compared, and every stubbed call):
 
 ## Routed to existing ports (src/enginetime.rs)
 
-- 5A72F effect::tick_effects (the spell runtime's hooks, enginecast's
-  `Casting`, now `pub(crate)` and a `TickHooks` too)
+- 5A72F: wholeframe-6 routes it already (engine.rs, enginecast::tick).
+  enginecast's `Casting` is now `pub(crate)` and a `TickHooks` too, for
+  the walk's 65C38.
+- 86314 (a region's area left): Defaults' `leave_area` only counted
+  86D37; it now runs enter::leave_region.
 - 676A4 disease::curse_takes_hold, 66B7A/66C5B skill_bonuses_off/on
   (a `CurseHooks` adapter: the picture, the message and the equipment's
   calls by address)
