@@ -121,8 +121,20 @@ ARGS = {
     # outside the ports
     0x3b1f3: 1, 0x3b436: 0, 0x59e2b: 0, 0x5a1c8: 1, 0x6a683: 1, 0x6a852: 0, 0x6b376: 1, 0x6b510: 0,
     0x6c29b: 2,
-    0x2118b: 0, 0x8b080: 0, 0x75968: 0, 0x75bf2: 0, 0x76826: 0,
-    0x75101: 0, 0x14ea8: 0, 0x7cd98: 0, 0x13c56: 0, 0x4c242: 0,
+    0x8b080: 0,
+    # the spellmaker's frame 37014 and the court's step 2118B stay stubs:
+    # the cases reach their modes (2, 15h) with their set-up not theirs
+    # (the court's answered inside the links, 20C87 being one of Via's;
+    # the spellmaker's pictures and record random), and their drawing
+    # runs for real in the original while the ports call it by address
+    0x2118b: 0,
+    # starting a picked quest 4C242 too: a case's guild pick ([1961F5])
+    # loads a quest, whose callees run for real here and by address in
+    # the port
+    0x4c242: 0,
+    # the conversation screen 14EA8, click.c's screens 75968, 75BF2, 76826 and their popup 75101, the text panel
+    # 7CD98 and the rumour ticker 13C56 run for real (src/talkscreen.rs,
+    # clickscreen.rs, panel.rs, ticker.rs)
     # the spellbook 4193C, options 433DA, the item maker 56004 and the
     # magic-item list 5D876 run for real (their ports), as do 2F992,
     # 3CFB9, 3CA57, 76AF4 and 30D02 (src/framemisc.rs): the spellbook's
