@@ -20,7 +20,7 @@ at its top row and the step (12F8A7's EDX, [12F976]) so the lists' 1/z
 lie about the water's rows' (ties, either side, far off, any).
 
 Lines:
-  case N SEED | level camy heading m0..m8 top bottom cea28 cea30 cea34 focal |
+  case N SEED | level camy heading m0..m8 top bottom cea28 cea30 cea34 focal shade pitch |
     lists L/L/.. (each `!`? then nodes end,start,key,surf) | surf S0..S7 |
     ok|fault|bound w N st X r Y b Z s W
 `w`: the region's bytes changed; `st`: XnGine's state C0000..160000 (the DOS model's [C0BA8] as 0); `r`:
@@ -53,6 +53,7 @@ VIEW = 0x136E24
 TOP, BOTTOM = 0x142944, 0x14294C
 CEA28, CEA30, CEA34, FOCAL = 0xCEA28, 0xCEA30, 0xCEA34, 0xCEA2C
 SCREEN, SCRATCH, HEADS = 0x143550, 0x147954, 0xF39F0
+SHADE, PITCH = 0x13695D, 0x142930
 STEP = 0x12F976
 RUN_PIXELS = 641
 BUDGET = 20_000_000
@@ -146,6 +147,11 @@ def main():
             probe['step'] = e.u32(STEP)
     e.uc.hook_add(UC_HOOK_CODE, first_row, begin=0x12F8A7, end=0x12F8A7)
 
+    def ordered(uc, a, size, _):
+        if 'r0' not in probe:
+            probe['r0'], probe['r1'] = s32(e.reg('edx')), s32(e.reg('ecx'))
+    e.uc.hook_add(UC_HOOK_CODE, ordered, begin=0x12F82C, end=0x12F82C)
+
     def mark(name):
         def fn(uc, a, size, _):
             probe.setdefault('at', []).append(name)
@@ -173,7 +179,13 @@ def main():
         cea30 = cea28 if rng.randrange(4) else rng.randrange(0x140)
         cea34 = rng.choice((0x4D, 0x4D, 0x64, rng.randrange(200)))
         focal = rng.choice((0x4D, 0x4D, 0xA0, rng.randrange(0x200)))
-        g = [level, camy, heading] + mat + [top & U, bottom & U, cea28, cea30, cea34, focal]
+        shade0 = e.u32(SHADE)
+        shade = shade0 if rng.randrange(4) else (shade0 + rng.randrange(1, 0x100)) & U
+        pitch = 0x140 if rng.randrange(4) else rng.choice((0x13F, 0x141, 0x100, 0x280))
+        g = []
+
+        def gline():
+            g[:] = [level, camy, heading] + mat + [top & U, bottom & U, cea28, cea30, cea34, focal, shade, pitch]
 
         def prepare(lists, surfs):
             s.restore()
@@ -188,10 +200,13 @@ def main():
             put(e, CEA30, 4, cea30)
             put(e, CEA34, 4, cea34)
             put(e, FOCAL, 4, focal)
+            put(e, SHADE, 4, shade)
+            put(e, PITCH, 4, pitch)
             e.write(region, bytes(fill(seed, 0x21000)))
             lay(e, lists, surfs, seed)
 
         # the dry run: every list empty
+        gline()
         probe.clear()
         prepare([(False, [])], [0] * 8)
         try:
@@ -199,6 +214,14 @@ def main():
         except (emu.Fault, emu.Hang, emu.Bound):
             pass
         d0, step, rows = probe.get('depth'), probe.get('step', 0), probe.get('rows', 1)
+        if 'r0' in probe and rng.randrange(3) == 0:
+            # the rows' clip at the water's own rows: ties, an inverted
+            # clip, a clip below 0, two or three rows
+            r0, r1 = probe['r0'], probe['r1']
+            top, bottom = rng.choice(((top, r0), (r1, bottom), (r0, r1), (r0 - 1, r1), (r0, r0 + 2), (r0, r0 + 3),
+                                      (r1 - 2, r1), (r1 - 3, r1 + 5), (r1, r0), (r1 - 1 - rng.randrange(300), r1 - 1), (r1 - 1, r0 + 1), (r1 - 2, r0 + 3),
+                                      (rng.randint(-300, -1), bottom), (r0 + 1, r0 - 1)))
+        gline()
         spread = abs(s32(step)) * max(rows, 1) + 1
 
         def key():

@@ -89,6 +89,8 @@ fn water_matches_the_original() {
         m.w32(0xC_EA30, g[15]);
         m.w32(0xC_EA34, g[16]);
         m.w32(0xC_EA2C, g[17]);
+        m.w32(0x13_695D, g[18]);
+        m.w32(0x14_2930, g[19]);
         let fillb = common::fill(seed, 0x21000);
         m.mem[region as usize..region as usize + 0x21000].copy_from_slice(&fillb);
         lay(m, f[2].trim_start_matches("lists "), f[3].trim_start_matches("surf "), seed);
