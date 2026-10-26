@@ -38,16 +38,12 @@ use crate::map::{self, MapHooks, RegionHooks};
 use crate::newgame;
 
 /// Scratch the engine owns (above the game's own memory, below the arena):
-/// the strings it passes by address, the disk tables' areas, 135D00's
-/// picture records.
+/// the strings it passes by address, the disk tables' areas.
 const NAME: u32 = 0x3F_0000;
 const FILES_AREA: u32 = 0x36_0000;
 const DIRS_AREA: u32 = 0x36_8000;
 const WORK: u32 = 0x60_0000;
 const NAMEBUF: u32 = 0x61_0000;
-const PICREC: u32 = 0x79_F100;
-const PICD: u32 = 0x7A_0000;
-const PICSUB: u32 = 0x7A_1000;
 /// The BIOS tick counter (18.2 Hz) the clock and the frame read.
 const TICKS: u32 = 0x46C;
 /// The frame's length (ms).
@@ -240,7 +236,11 @@ impl Defaults {
     /// exceptions are listed here.
     pub fn answer(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32 {
         // routines the core reaches by address that are ported: run, not
-        // counted as defaulted (tests/motion.rs checks them)
+        // counted as defaulted (tests/motion.rs checks them); the view's
+        // and the pictures' in view.rs
+        if let Some(r) = crate::view::route(m, self, addr, args) {
+            return r;
+        }
         match addr {
             0x7_E097 => {
                 crate::motion::frame_time(m);
@@ -351,6 +351,12 @@ impl Defaults {
             }
             // 85163: a 3D model through the model cache (model.rs, with
             // XnGine's preparation xnmodel.rs): read from ARCH3D.BSA
+            // 5ABE6: a spell cast, for real (enginecast.rs)
+            0x5_ABE6 => {
+                let a = |i: usize| args.get(i).copied().unwrap_or(0);
+                crate::enginecast::cast(self, m, a(0), a(1), a(2));
+                return 0;
+            }
             0x8_5163 => return crate::model::lookup(m, self, args.first().copied().unwrap_or(0)).unwrap_or(0),
             _ => {}
         }
@@ -372,10 +378,6 @@ impl Defaults {
                 }
                 0
             }
-            // XnGine's picture records (135DE4, 135D00): zeroed records
-            // the builders read (gen_arrive's REAL_BLOCKS answers)
-            0x13_5DE4 => PICREC,
-            0x13_5D00 => PICD,
             // XnGine C2D81, the location id at x, z: not XnGine's map
             // lookup but the region's location whose rectangle (as
             // map::in_location measures it) holds the point; 0 if none
@@ -413,8 +415,6 @@ impl Defaults {
                 let _ = map::load_region(m, self, args[0]);
                 0
             }
-            // a model's size (CE808): nonzero, so models are kept
-            0xC_E808 => 0x100,
             // 25BDD: the light level a light table is built for
             0x2_5BDD => 0x40,
             // everything else: 0
@@ -484,6 +484,12 @@ impl FrameHooks for Defaults {
             }
             _ => false,
         }
+    }
+}
+
+impl crate::picture::PictureHooks for Defaults {
+    fn call(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32 {
+        self.answer(m, addr, args)
     }
 }
 
@@ -561,7 +567,37 @@ impl Engine {
         Ok(e)
     }
 
-    fn setup(&mut self, opts: &Options) -> Result<(), String> {
+    /// The session harness/scene.py builds (main's own set-up, the
+    /// original's whole-frame vectors' start): Z.CFG, main's start-up
+    /// (`init_game`), then only a new character's figures (50220) and the
+    /// start position (4F4B7), with the character the booted data holds.
+    /// No FACTION.TXT, no world updates, the clock as 4ED36 left it.
+    pub fn scene(img: &Image) -> Result<Engine, String> {
+        Engine::scene_at(img, None)
+    }
+
+    /// `scene` started elsewhere (scene.py's `start`): the region, the
+    /// index into its locations and b'd' (a dungeon) or b't' (outdoors).
+    pub fn scene_at(img: &Image, start: Option<(u8, u32, u8)>) -> Result<Engine, String> {
+        let b = boot::boot(img, &["Z.CFG"], &["PATH=C:\\"]).ok_or("boot")?;
+        let mut e = Engine { m: b.m, h: Defaults::default() };
+        e.prepare()?;
+        let (m, h) = (&mut e.m, &mut e.h);
+        m.guard(|m| newgame::finish_character(m, h)).flatten().ok_or("character")?;
+        if let Some((region, location, kind)) = start {
+            m.w8(0x1A_5C2B, region);
+            m.w32(0x1A_5BDC, location);
+            m.w8(0x19_5C50, kind);
+        }
+        m.guard(|m| newgame::start_position(m, h)).flatten().ok_or_else(|| format!("start position {:?}", h.errors))?;
+        if m.exit_code.is_some() {
+            return Err(format!("start: game ended {:?}", h.errors));
+        }
+        Ok(e)
+    }
+
+    /// Z.CFG, the disk tables and main's start-up (`init_game`).
+    fn prepare(&mut self) -> Result<(), String> {
         let (m, h) = (&mut self.m, &mut self.h);
         put_str(m, NAME, "Z.CFG");
         m.guard(|m| config::load(m, h, NAME)).flatten().ok_or("Z.CFG")?;
@@ -586,10 +622,12 @@ impl Engine {
         put_str(m, 0x1A_5B88, "MAPSAVE.SAV");
         m.w32(0x19_5C44, WORK);
         m.w32(0x14_7954, NAMEBUF);
-        self.init_game()?;
+        self.init_game()
+    }
+
+    fn setup(&mut self, opts: &Options) -> Result<(), String> {
+        self.prepare()?;
         let m = &mut self.m;
-        // 135D00's record points at its part (+0Ch)
-        m.w32(PICD + 0xC, PICSUB);
         if let Some(r) = opts.region {
             m.w8(0x1A_5C2B, r);
         }
