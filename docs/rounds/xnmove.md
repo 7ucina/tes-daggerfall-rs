@@ -45,12 +45,12 @@ faults), all exact.
   either the dungeon builder leaves +13h unset where the original sets the
   dungeon's monster, or the original takes the kind elsewhere (78566's
   stale class word). The tests use 6390h markers.
-- **No dungeon models.** All 133 kind-6 objects of the new game's
-  dungeon have +47h 0 (the builders never ask 85163), so the collision
-  walks meet nothing: sight is always clear, 2257C indoors doesn't move a
-  creature (nothing near), missiles meet only creatures, 2455D finds no
-  floor (flats keep their marker's height). The engine3d round owns model
-  loading; with models present these paths need nothing more.
+- **Dungeon models.** On this round's base all 133 kind-6 objects of the
+  new game's dungeon had +47h 0, so the collision walks met nothing.
+  Master's 3D view (view.rs) now loads them: floors are met, walls stop
+  missiles, and the tests pick a creature the camera sees (23C72) and let
+  the spell go with the right button (a left click is a step of the walk,
+  which a falling player doesn't take).
 - A missile let go point-blank (a creature within reach of its first
   step) is hit and queued during the click, before the frame's sweep,
   whose start clears the hit queue: the hit is lost. That is the frame
@@ -76,20 +76,20 @@ faults), all exact.
 - `src/xnvec.rs`: 24 mutants, all caught (read order and offsets, the
   zero vector, the rounding and shifts, signed vs unsigned, the 10000h
   limit's edge, the return values).
-- `src/enginemove.rs` routes: 11 mutants, 9 caught. Missed, equivalent
-  while the dungeon has no models (+47h 0): 23C72 answered 1 (every sight
-  is clear without models) and 2257C answered 0 (indoors with nothing
-  near, 2257C returns 0 without moving). Both bite once the engine3d
-  round loads the dungeon's models. The first sweep's 23EC2 misses were a
-  gap (no point-blank case): `a_creature_at_a_point` catches them.
+- `src/enginemove.rs` routes: 10 mutants (each route answered by a
+  constant, 23EC2's reach), all caught on master with the dungeon's
+  models loaded. Before that merge, 23C72 and 2257C were missed (without
+  models every sight is clear and 2257C indoors moves nothing), and
+  23EC2's two were a gap that `a_creature_at_a_point` closed.
 
 ## Remaining Engine defaults (by category)
 
-- **3D / renderer:** 13F4B's 12A608 (what is drawn at a screen point; so
-  clicks never hit anything), 14B45B (terrain height; needs XnGine's
-  height map set up — terrain.rs, the engine3d round), the model loading
-  for dungeon blocks (+47h), 135D00/135DE4 stand-ins, CE808, 25BDD, the
-  drawing calls (12A4F0, 12A870, 137000, 137725, 12DB50, 144xxx).
+- **3D:** the click's pick 13F4B (pick.rs is ported; it needs XnGine's
+  12A608, what the renderer drew at a screen point, still a default - so
+  clicks never hit anything and 74024 only runs from a planted pick) and
+  14B45B (the terrain's height outdoors; collide::height is ported, it
+  needs XnGine's height map set up). The rest of the 3D path is
+  view.rs's (master).
 - **Creature presentation:** 62700 (animation state; ai::act is ported,
   not routed from arrive/click/qcom's by-address calls), 6310D noises,
   69938/64589 sounds.
