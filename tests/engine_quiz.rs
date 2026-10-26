@@ -42,6 +42,16 @@ fn questionnaire_picks_the_class() {
         // ten in all
         let counts: Vec<u8> = (0..3).map(|i| e.m.r8(daggerfall::question::COUNTS + i)).collect();
         assert_eq!(counts.iter().map(|&c| c as u32).sum::<u32>(), 10, "{answers:?}: counts {counts:?}");
+        // each answer counted towards its question's kind (18520B: 3 a
+        // question, by the answer's letter)
+        let mut want = [0u8; 3];
+        for (i, &a) in answers.iter().enumerate() {
+            let q = e.m.r8(daggerfall::question::ASKED + i as u32) as u32;
+            assert!((1..=40).contains(&q), "{answers:?}: question {i} is {q}");
+            let k = e.m.r8(0x18_520B + (q - 1) * 3 + a as u32) as usize;
+            want[k] += 1;
+        }
+        assert_eq!(counts, want.to_vec(), "{answers:?}: the answers' kinds");
         let again = start(&img, answers.to_vec()).unwrap();
         assert_eq!(e.digest(), again.digest(), "{answers:?}: the same answers, the same game");
         seen.insert(k);

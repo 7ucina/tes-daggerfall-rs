@@ -199,9 +199,9 @@ pub fn gfx(m: &mut Machine, gfx: u32, x: u32, y: u32) -> Option<()> {
 /// the GFX the roll's bit 3 picks of the two at `scrolls`, at y 77h.
 pub fn roll(m: &mut Machine, scrolls: [u32; 2], dir: u32) -> Option<()> {
     let d = dir as u16;
-    if (d as i16) < 0 && m.r16(SCROLL) != 0 {
-        m.w16(SCROLL, m.r16(SCROLL).wrapping_add(d));
-    } else if (d as i16) > 0 && (m.r16(SCROLL) as i16) < (m.r16(SCROLL_MAX) as i16) {
+    let up = (d as i16) < 0 && m.r16(SCROLL) != 0;
+    let down = (d as i16) > 0 && (m.r16(SCROLL) as i16) < (m.r16(SCROLL_MAX) as i16);
+    if up || down {
         m.w16(SCROLL, m.r16(SCROLL).wrapping_add(d));
     }
     let s = m.r16(SCROLL);

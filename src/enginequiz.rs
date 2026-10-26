@@ -2,8 +2,8 @@
 //! by the port, the files loaded for real, the palette kept for the
 //! front end (`Defaults::dac`), its input from the front end's `Feed`
 //! when one is set, else from a script of answers (1 a, 2 b, 3 c: each
-//! pressed as the answer's key, then let go). The class offered is
-//! taken. What's left goes to `Defaults` by address.
+//! the answer's key held for a frame - 5183B reads the keys as held, so
+//! each frame takes the next answer). The class offered is taken. What's left goes to `Defaults` by address.
 use crate::disk;
 use crate::engine::{Defaults, Input};
 use crate::machine::Machine;
@@ -18,12 +18,11 @@ const MOUSE: u32 = 0x12_AC00;
 pub struct Quiz<'a> {
     pub h: &'a mut Defaults,
     pub answers: VecDeque<u8>,
-    held: bool,
 }
 
 impl<'a> Quiz<'a> {
     pub fn new(h: &'a mut Defaults, answers: &[u8]) -> Self {
-        Quiz { h, answers: answers.iter().copied().collect(), held: false }
+        Quiz { h, answers: answers.iter().copied().collect() }
     }
 }
 
@@ -69,14 +68,9 @@ impl QuestionHooks for Quiz<'_> {
             m.w8(KEYS + k, 0);
         }
         m.w8(MOUSE, 0);
-        if self.held {
-            self.held = false;
-            return true;
-        }
         match self.answers.pop_front() {
             Some(a @ 1..=3) => {
                 m.w8(KEYS + ANSWER_KEYS[a as usize - 1], 1);
-                self.held = true;
                 true
             }
             _ => false,

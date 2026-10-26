@@ -29,7 +29,8 @@ checked memcpy's copies to the VGA page A0000h (V src line).
 Line: question n seed font kind | pokes (addr:size:value ...) | arg (run:
 the confirm's answer, then the states b,x,y,keys) |
 calls | result ret | digests: the screen, DGROUP, the work area, the
-heap, the class record, the scrolls.
+heap, the class record, the scrolls, the text's colour (12B500..), the
+flags at 147960.
 """
 import os
 import random
@@ -158,9 +159,13 @@ def run_script():
     for q in range(r.choice([10, 10, 10, 10, 3, 7])):
         for _ in range(r.choice([0, 1, 2, 4])):
             s.append(state())
+            if r.random() < 0.3:
+                s.append(s[-1])           # held: no fresh click
             s.append((0, s[-1][1], s[-1][2], keyset()))
         if r.random() < 0.2:
             s.append((1, r.randrange(1, 320), r.randrange(0x87, 0xb7), keyset()))
+            if r.random() < 0.3:
+                s.append(s[-1])
         else:
             s.append((0, 10, 10, keyset(**{r.choice('abc'): 1})))
         s.append((0, 10, 10, keyset()))
@@ -205,6 +210,8 @@ def case(n):
         for k in range(size):
             e.w8(a + k, (v >> (8 * k)) & 0xff)
     w(0x1889f0, 4, r.getrandbits(32))      # rand's seed
+    w(0x12b508, 1, r.choice([0x92, 0x92, 0x91, r.randrange(1, 256)]))   # the text's colour
+    w(0x147964, 1, r.getrandbits(8))
     arg = 0
     if kind == 'page':
         asked = r.sample(range(1, 41), r.choice([0, 0, 1, 3, 5, 9, 10]))
@@ -235,7 +242,38 @@ def case(n):
         b = r.choice([0, 1, 1, 1, 3, 2])
         w(0x12ac00, 1, b)
         w(0x196279, 1, r.choice([0, 0, b, 1]))
-        w(0x12ac06, 2, r.choice([r.randrange(0x86, 0xb9), r.randrange(200), 0x87, 0xb7, 0xffff]))
+        y = r.choice([r.randrange(0x86, 0xb9), r.randrange(200), 0x87, 0xb7, 0xffff])
+        if r.random() < 0.5:
+            # on an answer's edge: its first or last row, one past either,
+            # the window's edges, the lines at the roll's edges
+            lh = e.u16(0x12da44)
+            sc = e.u16(0x190d64)
+            if r.random() < 0.5 and lh < 0x40:
+                k = r.randrange(3)
+                w(0x190d64, 2, (lines[k] * lh + r.choice([0, 0x30, -0x30, 1, -1, 0x2f])) & 0xffff)
+                sc = e.u16(0x190d64)
+            if r.random() < 0.3:
+                w(0x190d66, 2, (lines[2] + r.choice([0, 1, 2])) * lh - 0x30 + r.choice([0, 1, -1]))
+            if r.random() < 0.25 and lh < 0x40:
+                # the last answer's band ending at a small line count (the
+                # roll's limit far below 0): its end inside the window
+                nl = max(lines[2] + 1, (sc + r.randrange(0, 0x30)) // max(lh, 1))
+                w(0x190d66, 2, nl - 0x30)
+                bot = (nl * lh - sc) & 0xffff
+                bot = bot - 0x10000 if bot & 0x8000 else bot
+                w(0x12ac06, 2, r.choice([bot + 0x86, bot + 0x87, bot + 0x88, bot + 0x86 + lh]) & 0xffff)
+                w(0x12ac00, 1, 1)
+                w(0x196279, 1, 0)
+                for k in (0x1e, 0x30, 0x2e):
+                    w(KEYS + k, 1, 0)
+                res, ret = run(0x5183b)
+                return line(n, seed, font, kind, pokes, 0, res, ret)
+            a = r.randrange(3)
+            top = (lines[a] * lh - sc) & 0xffff
+            top = top - 0x10000 if top & 0x8000 else top
+            y = r.choice([top + 0x87, top + 0x88, top + 0x86, 0x87, 0x88, 0xb6, 0xb7, top + 0x87 + lh,
+                          top + 0x86 + lh, top + 0x88 + lh]) & 0xffff
+        w(0x12ac06, 2, y)
         for k in (0x1e, 0x30, 0x2e):
             w(KEYS + k, 1, 1 if r.random() < 0.1 else 0)
         res, ret = run(0x5183b)
@@ -255,15 +293,21 @@ def case(n):
         script.extend(run_script())
         yes = r.choice([0, 0, 1])
         answers.append(yes)
-        for k in (0x1d, 0x38):
-            w(KEYS + k, 1, 1 if r.random() < 0.1 else 0)
+        # ctrl, x and left shift (4FF57) held from the start, now and then
+        on = r.random() < 0.15
+        for k in (0x1d, 0x2d, 0x2a):
+            w(KEYS + k, 1, 1 if on and r.random() < 0.8 else 0)
         w(0x12da44, 2, r.choice([8, 9, 10]))
         res, ret = run(0x51026)
         arg = '%x %s' % (yes, ' '.join('%x,%x,%x,%s' % (b, x, y, ''.join('%x' % v for v in ks.values()))
                                         for b, x, y, ks in run_script_log))
+    return line(n, seed, font, kind, pokes, arg, res, ret)
+
+
+def line(n, seed, font, kind, pokes, arg, res, ret):
     dig = [fnv(e.read(SCREEN, 64000)), fnv(e.read(0x170000, 0x44000)), fnv(e.read(WORK, 0x10000)),
            fnv(e.read(0x1000000, d.arena - 0x1000000)), fnv(e.read(CLASSREC, 0x100)),
-           fnv(e.read(SCRL, 0x20000))]
+           fnv(e.read(SCRL, 0x20000)), fnv(e.read(0x12b500, 0x10)), fnv(e.read(0x147960, 0x10))]
     return 'question %d %x %d %s | %s | %s | %s | %s %x | %s' % (
         n, seed, font, kind, ' '.join(pokes) or '-', arg if isinstance(arg, str) else '%x' % arg,
         ' ; '.join(calls) or '-', res, ret & 0xffffffff, ' '.join('%08x' % x for x in dig))

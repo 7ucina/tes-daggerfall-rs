@@ -45,12 +45,45 @@ own directory is ARENA2). Kinds: page (51490), roll (516FD), chosen
 (5183B), class (51A5A), run (51026 with a scripted mouse and keys; the
 script running out is a 'stop', the screen waiting for ever). Compared:
 every hook call, the result and value, the whole screen, DGROUP, the work
-area, the heap, the class record and the scrolls.
+area, the heap, the class record, the scrolls, the text's colour
+(12B500..) and the flags at 147960. The generator's output is
+byte-identical under LEAKCHECK=1.
+
+Results: 282 page, 186 roll (15 faults), 182+ chosen (aimed at the
+answers' edges and the last band's end), 89 class (14 fatal boxes), 161
+run (84 through to the class, 77 stopped where the script runs out).
+
+### Mutants (src/question.rs)
+
+65 applied in three sweeps. The first pass missed 14; real gaps closed
+in the generator: the text's colour [12B508] was never set (text drawn
+in colour 0 on a cleared screen: invisible, so the text's place and its
+start went unchecked), the 4FF57 keys were the wrong scan codes, no
+click was held across two frames, the last band's end was never in the
+window. 10 survive, all equivalent or out of reach:
+
+- 51991's four edges (`top >= s+30h`, `bot <= s`, `top < s`,
+  `bot > s+30h` against their non-strict forms): at each tie the band is
+  empty (y0 = y1) or the edge value is the same either way.
+- `frames != 1` vs `> 1`: no GFX has 0 frames (the original divides by
+  zero there).
+- the checked memset's line B3h: the site note is overwritten by the next
+  checked call before anything reads it.
+- `kept != 0`: the 64000-byte block is always allocated here.
+- the counts' `< 10`: ten questions, counts cleared first - a kind can't
+  pass 10.
+- 51026's first clear of [147964] bit 0: cleared again before every page.
+
+src/enginequiz.rs: 7 mutants, the key mapping, the keys let go, the
+class taken and the file loads caught (tests/engine_quiz.rs checks each
+answer counted towards its question's kind); a key-release step that
+nothing could observe was dropped from the port (5183B reads the keys
+as held).
 
 ## The Engine
 
 `Creation::quiz` (`src/enginequiz.rs`): the questionnaire answered by a
-script (1 a, 2 b, 3 c; each pressed as the answer's key, then let go) or
+script (1 a, 2 b, 3 c; each the answer's key held for a frame) or
 the front end's `Feed` when one is set; the class it picks replaces
 `Creation::class`. Screens drawn by the port, the palette kept in
 `Defaults::dac`, the films by address. dagger-view: `--quiz abcab...`.

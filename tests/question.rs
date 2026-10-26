@@ -222,6 +222,8 @@ fn matches_original() {
             fnv(&m.mem[0x100_0000..m.dpmi_top as usize]),
             fnv(&m.mem[CLASSREC as usize..CLASSREC as usize + 0x100]),
             fnv(&m.mem[SCRL as usize..SCRL as usize + 0x2_0000]),
+            fnv(&m.mem[0x12_B500..0x12_B510]),
+            fnv(&m.mem[0x14_7960..0x14_7970]),
         ];
         let wd: Vec<&str> = f[5].split(' ').collect();
         for (i, (g, w)) in dig.iter().zip(wd.iter()).enumerate() {
