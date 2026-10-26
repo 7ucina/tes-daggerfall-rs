@@ -364,6 +364,11 @@ impl Defaults {
             // (rest::tick_fatigue)
             let mut by = crate::frame::ByCall::new(self);
             match addr {
+                // 26565: a minute's encounter roll and its spawns (spawn.rs)
+                0x2_6565 => {
+                    let _ = crate::spawn::roll(m, &mut by, a(0), a(1));
+                    return 0;
+                }
                 0x2_E914 => return crate::damage::apply_damage(m, &mut by, a(0), a(1) as i32, a(2)).unwrap_or(0) as u32,
                 0x2_F490 => {
                     let _ = crate::missile::flash(m, &mut by, a(0), a(1), a(2));
