@@ -1182,9 +1182,8 @@ fn step(m: &mut Machine, h: &mut impl CollideHooks, o: u32, mv: u32) -> u32 {
     } else {
         if o == m.r32(CAMERA) && m.r8(STATE_DB) & 0x20 != 0 {
             let turn = (m.r16(o + 3) as i16 as i32 as u32).wrapping_sub(mv_at(m, mv, 4));
-            if wy < y(m) && (m.r32(TOP) as i32) < wy.wrapping_sub(0x5A) {
-                shift(m, o, 0, (wy as u32).wrapping_sub(y(m) as u32), 0, 0, turn, 0);
-            } else if y(m) < wy && wy < fl(m) {
+            // up the climb (below the top) or down it (above the floor)
+            if (wy < y(m) && (m.r32(TOP) as i32) < wy.wrapping_sub(0x5A)) || (y(m) < wy && wy < fl(m)) {
                 shift(m, o, 0, (wy as u32).wrapping_sub(y(m) as u32), 0, 0, turn, 0);
             }
         }

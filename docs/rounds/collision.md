@@ -83,10 +83,12 @@ The remaining misses can't be told apart:
 
 ## For the Engine
 
-Replace the flat-floor stand-in for 234EB with
-`collide::walk_move(m, &mut hooks, player, mv)`. The move record is
-x, y, z, a1, a2, a3, then at +18h a pointer to a 12-byte point store
-and at +1Ch a flags word. Outdoors, `collide::height(m, x, z)` is the
+In the Engine's `0x2_34EB` arm (engine.rs, the flat-floor stand-in),
+use `collide::walk_move(m, &mut hooks, args[0], args[2]).unwrap_or(0)`.
+walk.rs calls it as (cam, 0, MOVE, 1): EAX is the object and EBX the
+move, and 234EB doesn't read EDX or ECX. The move record is walk.rs's
+MOVE: x, y, z, a1, a2, a3, then the shape pointer at +18h and the
+flags word at +1Ch. Outdoors, `collide::height(m, x, z)` is the
 ground. `hooks` must implement `CollideHooks`:
 
 - `call(0x99922, [door, 0])`: start the door opening.
