@@ -68,6 +68,7 @@ fn matches_original() {
         put(&mut m, KEYS, &[0; 0x100]);
         put(&mut m, 0x19_0484, &[0; 0x100]);
         put(&mut m, OPTN, &picture);
+        put(&mut m, OPTN + picture.len() as u32, &vec![0; 0x10000 - picture.len()]);
         put(&mut m, SET, &common::fill(seed ^ 2, 0x10));
         for i in 0..200 {
             m.w32(0x14_2950 + 4 * i, 320 * i);

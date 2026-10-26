@@ -16,7 +16,7 @@ spins on escape (4333B, 43500) are code hooks that let escape go (the
 keyboard interrupt's work) and log "spin addr".
 Aimed cases at the end (their own streams): 60 with the picture or the
 settings at the top of memory, sliders negative or wide, the picture's
-header words past 7FFFh; then 40 with a slider past 7FFFh on an open
+x, y and height past 7FFFh; then 40 with a slider past 7FFFh on an open
 screen.
 
 Line: options n seed picture | writes (open:forced where 4330A ran) |
@@ -80,7 +80,9 @@ def case(n, aim=False):
     e.write(0x1ff0000, bytes(fill(seed ^ 0x7f7f, 0x10000)))
     e.write(KEYS, bytes(0x100))
     e.write(0x190484, bytes(0x100))
-    e.write(OPTN, PICTURE)
+    # (a header made larger reads past the picture: the rest of its 64K
+    # cleared)
+    e.write(OPTN, PICTURE + bytes(0x10000 - len(PICTURE)))
     e.write(SET, bytes(fill(seed ^ 2, 0x10)))
     writes = []
 
@@ -137,8 +139,9 @@ def case(n, aim=False):
         # width runs to the top of memory)
         w(SET + r.choice([2, 4]), 2, r.randrange(0x8000, 0x10000))
     elif aim and r.random() < 0.3:
-        # the picture's header: x, y, width, height words past 7FFFh
-        for k in range(4):
+        # the picture's header: x, y and height words past 7FFFh (not the
+        # width: its rows would read megabytes past the picture)
+        for k in (0, 1, 3):
             w(OPTN + 2 * k, 2, r.choice([e.u16(OPTN + 2 * k), r.getrandbits(16) | 0x8000]))
     try:
         e.call(0x433da, budget=200_000_000)

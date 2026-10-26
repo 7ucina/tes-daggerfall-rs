@@ -133,8 +133,9 @@ by tests/options.rs.
     which opens nothing); mouse on or by the buttons; escape;
     the settings.
   - Aimed (60): the picture or the settings at the top of memory, wide
-    or negative sliders, and the picture's header words past 7FFFh.
-- **Result:** 560 cases, all exact (523 ok, 37 fault). Compared: the
+    or negative sliders, and the picture's x, y and height words past 7FFFh (not its
+    width, whose rows would read megabytes past the picture).
+- **Result:** 600 cases, all exact (532 ok, 68 fault). Compared: the
   screen, DGROUP, the colours, the scan codes, the heap and the font's
   state.
 
@@ -212,7 +213,7 @@ checked by tests/itemmaker.rs.
 | Code | Mutants | Missed | Missed mutants (all equivalent) |
 | --- | --- | --- | --- |
 | msgbox.rs (the modal box) | 69 | 6 | The lines given to `heap::release` (3B6h, 2CDh): they only name a bad free. 3F358's kind-4 test: `frame` only runs from `run`, under mode 8. Kind 1's `HELD = 0`: `close` clears it too, and the box always has a block. `<= 1000h` for the work size: 1000h characters give 2000h either way. The width unsigned: 3D9B1 compares it as a word. `HELD = MOUSE` before the mouse read: `run` sets it to 1 straight after. The scan code 0, button edge, [195F38] sign, ticks and [196271] mutants were caught once the aims were added. |
-| options.rs | 48 | 4 | `/ 128` against `>> 7`: they differ only for a negative bar, whose fill runs to the top of memory either way. A slider of 1: its bar is 0 wide. The third slider's `& FF00h`: a high byte of 0 gives a bar 0 wide. The `return` after a handler: the ten rectangles don't overlap. The forced word, the font and the header mutants were caught after their aims. |
+| options.rs | 50 | 4 | `/ 128` against `>> 7`: they differ only for a negative bar, whose fill runs to the top of memory either way. A slider of 1: its bar is 0 wide. The third slider's `& FF00h`: a high byte of 0 gives a bar 0 wide. The `return` after a handler: the ten rectangles don't overlap. The forced word, the font and the header mutants were caught after their aims. |
 | itemmaker.rs | 96 | 5 | 567CA's `[1AA560] = 0`: 55F0F clears it again straight after (its other callers are buttons, hooks here). The left rows' memset of 1Dh bytes: its last byte is the right rows', set next. The two `[12AC02] = 0` around the pick list's handler: the second writes what the first did, and the handler is a hook. The 14h buttons' loop to 13h: the 20th rectangle is all zeros, and nothing is strictly inside it. The reset's sizes, the box-mode tests, the negative types and the font mutants were caught once the opening's own state, the half-box modes and the font and mouse digests were added. |
 
 `=>` inside a `match` needs `@@` as mutate.py's separator; the three
