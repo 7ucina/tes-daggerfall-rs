@@ -73,3 +73,31 @@ failure): the port calls the original's clean-ups (142764, 152BA8,
 143700, 12A230, 149EF8) through `XnHooks::call` and ends with exit 0;
 nothing in the vectors reaches them (a malloc failing). The VESA path
 of 143600 (DPMI 0100h always fails under the model).
+
+## 4ED36, the game's init: not ported yet (plan)
+
+Out of this round's budget. Its XnGine callees, smallest first, each a
+unit op for gen_xninit.py (a new aim block on its own stream, so the
+lines above stay byte-identical):
+
+- CE66C align `(eax + edx - 1) & ~(edx - 1)`; CE88D (int 33h 1Ah,
+  EBX = EAX, ECX = EDX, EDX = 32h); C9EA7 ([136915] + 3F00h).
+- 153990 rng: [153800] = ([153800] * 31Dh, a 16-bit mul) % 1003h.
+- C9EB2 shade rows (40h rows: 8 dwords -1, byte FFh = AL, byte 0 = 0;
+  then [195D18]'s rows byte FFh = 77h); CDC4B (identity 256 bytes,
+  0Dh x 40h dwords from [136915]+3200h stepping -300h, 2 x 40h dwords
+  F5F5F5F5); C9BF7 (100 stars at C7B8B via 153990 in window 142940).
+- C5200/C524A (tables C4100/C4500/C4D04), 12F500 (12DE18/12E938/12EC58/
+  12E618 from 153990), 152BDC constants, 153500 ([edx+153419]).
+- 12DB28 (153900 digits into 12DA04, width 4; C0E24 loads 12DA00's name
+  into [edx*4+12DA54]), 12DB50 (font/table select, exit on failure).
+- Hooks: 152B00/152C40 (joystick/timer waits on [46C], vector 1Ch),
+  68A1D (sound start-up), CE918.
+
+Then the orchestrator with the game routines already ported called for
+real (6CB53, A00AF, A0ED9, A0F5C, A1004, A1023, 136026 texture::init,
+12E04 archive::open, 4F47C, 1FE74, 3522C, 1B69D, 7D6AE, 77B03, 7B0FC,
+6CD6E/6CE7E, A00CB, CE8A0) and the rest by address through a hook
+(3F5EF, 3D39D, 50A90, 503AD, 60FC3, 50F81, 5F81F, 802B2, 850EF, 8036E,
+99689, 7EEAF, 346C4, 7E066, 277FC, 50FFD), compared as whole memory the
+way the init lines are.
