@@ -2,6 +2,7 @@
 use daggerfall::machine::Machine;
 use daggerfall::random::SEED;
 use daggerfall::rest::{self, RestHooks};
+use daggerfall::screen;
 use daggerfall::time::TimeHooks;
 use std::collections::HashMap;
 mod common;
@@ -23,6 +24,51 @@ struct Rec {
     calls: Vec<String>,
     tlog: Vec<String>,
     queues: HashMap<u32, Vec<u32>>,
+    /// gen_restscreen: the screen's drawing runs (src/screen.rs), unlogged.
+    screen: bool,
+}
+
+/// gen_restscreen's drawn callees: the clear, XnGine's copies, the hours.
+fn drawn(m: &mut Machine, addr: u32, a: &[u32]) -> bool {
+    let i = |v: u32| v as i32;
+    let _ = match addr {
+        0x14_3914 => screen::clear(m, a[0]),
+        0x14_4F68 => screen::blit(m, i(a[0]), i(a[1]), i(a[2]), i(a[3]), a[4]),
+        0x14_4FB4 => screen::picture(m, i(a[0]), i(a[1]), i(a[2]), i(a[3]), a[4]),
+        0x14_4ED8 => screen::blit_stride(m, i(a[0]), i(a[1]), i(a[2]), i(a[3]), a[4], i(a[5])),
+        0x7_CA85 => screen::text_centred_in(m, a[0], i(a[1]), i(a[2]), a[3] as u8, a[4] as u8),
+        _ => return false,
+    };
+    true
+}
+
+const SCR: u32 = 0x1D0_0000;
+const SCRN: usize = 320 * 200;
+const FONTBASE: u32 = 0x1C0_0000;
+
+/// gen_restloop.screen_setup.
+fn screen_setup(m: &mut Machine, n: u64, fonts: &[Vec<u8>]) {
+    let at = (SCR - 0x800) as usize;
+    m.mem[at..at + SCRN + 0x1000].copy_from_slice(&common::fill(n * 8 + 7, SCRN + 0x1000));
+    for i in 0..200 {
+        m.w32(screen::ROWS + 4 * i, 320 * i);
+    }
+    m.w32(screen::PITCH, 320);
+    for (i, v) in [0u32, 0, 319, 199].into_iter().enumerate() {
+        m.w32(screen::CLIP + 4 * i as u32, v);
+    }
+    m.w32(screen::SCREEN, SCR);
+    m.w32(screen::DRIVER, 0);
+    for i in 0..256 {
+        m.w32(screen::FILLS + 4 * i, i * 0x0101_0101);
+    }
+    screen::font_reset(m);
+    for (i, f) in fonts.iter().enumerate() {
+        let a = (FONTBASE + i as u32 * 0x4000) as usize;
+        m.mem[a..a + f.len()].copy_from_slice(f);
+        m.w32(screen::FONTS + 4 * i as u32, a as u32);
+    }
+    assert!(screen::font_select(m, 4));
 }
 
 impl Rec {
@@ -64,6 +110,9 @@ impl TimeHooks for Rec {
         }
         if TIME.contains(&addr) {
             return common::time_call(&mut self.tlog, addr, args);
+        }
+        if self.screen && drawn(m, addr, args) {
+            return 0;
         }
         self.log(m, addr, args);
         if addr == 0x12_B136 {
@@ -121,11 +170,26 @@ fn over(pw: &mut PoolWorld, ops: &str) {
 
 #[test]
 fn matches_original() {
+    run("restloop.txt", false);
+}
+
+/// The rest screen drawn for real (harness/gen_restscreen.py): the frame's
+/// digest ends the line.
+#[test]
+fn screen_matches_original() {
+    run("restscreen.txt", true);
+}
+
+fn run(file: &str, screen: bool) {
     let Some(mut pw) = PoolWorld::new() else { return };
+    let dir = daggerfall::exe::Image::path().parent().unwrap().join("ARENA2");
+    let fonts: Vec<Vec<u8>> =
+        (0..5).map(|i| std::fs::read(dir.join(format!("FONT{i:04}.FNT"))).unwrap()).collect();
     let mut cases = 0;
+    let mut drew = 0;
     let mut seen: HashMap<String, u32> = HashMap::new();
     let prompt0 = pw.m.mem[PROMPT.0 as usize..PROMPT.0 as usize + PROMPT.1].to_vec();
-    for line in common::vectors("restloop.txt").lines() {
+    for line in common::vectors(file).lines() {
         let p: Vec<&str> = line.split(" | ").collect();
         let head: Vec<&str> = p[0].split(' ').collect();
         let (n, op): (u64, &str) = (head[0].parse().unwrap(), head[1]);
@@ -136,8 +200,11 @@ fn matches_original() {
         }
         // the digested prompt buffer back to the session's bytes (gen_restloop)
         pw.m.mem[PROMPT.0 as usize..PROMPT.0 as usize + PROMPT.1].copy_from_slice(&prompt0);
+        if screen {
+            screen_setup(&mut pw.m, n, &fonts);
+        }
         over(&mut pw, p[1]);
-        let mut h = Rec { calls: vec![], tlog: vec![], queues: HashMap::new() };
+        let mut h = Rec { calls: vec![], tlog: vec![], queues: HashMap::new(), screen };
         for kv in p[2].split(' ') {
             let (a, v) = kv.split_once('=').unwrap();
             h.queues.insert(hex(a), v.split(',').map(hex).collect());
@@ -195,9 +262,18 @@ fn matches_original() {
         ds.push(pw.digests());
         ds.push(format!("{:x}", pw.m.r32(SEED)));
         ds.push(common::time_digest(&h.tlog));
+        if screen {
+            let at = (SCR - 0x800) as usize;
+            let d = common::fnv(&pw.m.mem[at..at + SCRN + 0x1000]);
+            if d != common::fnv(&common::fill(n * 8 + 7, SCRN + 0x1000)) {
+                drew += 1;
+            }
+            ds.push(format!("{d:08x}"));
+        }
         assert_eq!(ds.join(" "), p[6], "{n} {op}: digests");
         cases += 1;
     }
-    eprintln!("{seen:?}");
+    eprintln!("{seen:?} {drew} drew");
     assert!(cases >= 300, "{cases} cases");
+    assert!(!screen || drew > 300, "{drew} frames drawn");
 }

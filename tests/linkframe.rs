@@ -14,6 +14,9 @@ const LINE: u32 = SCRATCH + 0x400;
 struct Rec {
     calls: Vec<String>,
     queues: HashMap<String, Vec<u32>>,
+    /// aim block 3: the trap's spell runs for real, missiles answered as
+    /// missilestubs.py answers them
+    ans: Option<common::MissileAnswers>,
 }
 
 impl Rec {
@@ -26,7 +29,16 @@ impl Rec {
 }
 
 impl LinkHooks for Rec {
-    fn call(&mut self, _: &mut Machine, addr: u32, args: &[u32]) -> u32 {
+    fn call(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32 {
+        if let Some(a) = self.ans.as_mut() {
+            if let Some(v) = a.call(m, addr, args, &mut self.calls) {
+                return v;
+            }
+            if addr == 0x12_B136 {
+                // the input read clears its flag
+                m.w8(0x12_AC00, 0);
+            }
+        }
         let ret = match addr {
             0x7_CBA1 => Some(LINE),
             0x8_C5C9 => Some(self.next("8c5c9", 1)),
@@ -40,6 +52,13 @@ impl LinkHooks for Rec {
         }
         self.calls.push(parts.join(" "));
         ret.unwrap_or(0)
+    }
+    fn cast(&mut self, m: &mut Machine, caster: u32, target: u32, id: u32) -> Option<()> {
+        if self.ans.is_some() {
+            return linkframe::cast_real(m, self, caster, target, id);
+        }
+        self.call(m, 0x5_AAE4, &[caster, target, id]);
+        Some(())
     }
 }
 
@@ -75,7 +94,18 @@ fn matches_original() {
             let (k, v) = q.split_once(':').unwrap();
             queues.insert(k.to_string(), if v == "-" { vec![] } else { v.split(',').map(hex).collect() });
         }
-        let mut h = Rec { calls: vec![], queues };
+        let ans = queues.contains_key("real").then(|| {
+            let list = |k: &str| queues.get(k).map(|v| v.iter().map(|x| format!("{x:x}")).collect::<Vec<_>>().join(","));
+            let (sight, way, col) = (list("sight").unwrap_or_default(), list("way").unwrap_or_default(), list("col").unwrap_or_default());
+            let met = list("met").unwrap_or_default();
+            let mut a = HashMap::new();
+            a.insert("sight", sight.as_str());
+            a.insert("way", way.as_str());
+            a.insert("col", col.as_str());
+            a.insert("met", met.as_str());
+            common::MissileAnswers::new(&a, SCRATCH + 0x2000)
+        });
+        let mut h = Rec { calls: vec![], queues, ans };
         let got: Option<u32> = match op {
             "frame" => linkframe::frame(m, &mut h).map(|()| 0),
             "step" => linkframe::step(m, &mut h, args[0]),

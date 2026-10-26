@@ -69,7 +69,9 @@ const TRAP_SPELL: u32 = 0x19_621B;
 /// (damage::apply_damage), 65A8C and 65937 (disease::catch_special,
 /// catch_disease), 89035 (effect.rs's damage applier). What they call
 /// that isn't ported comes back to `call` by address (`Via`). 5AAE4 (a
-/// spell cast: the whole effect runtime) stays here by address.
+/// spell cast: the whole effect runtime, effect::add_effect) runs for
+/// real too (`cast`), its callees the same way; 5ABE6 (the cast proper,
+/// effect::cast) for real inside it.
 pub trait LinkHooks {
     fn call(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32;
     /// 99922(door, closing): a door started; nonzero: it moves.
@@ -85,6 +87,21 @@ pub trait LinkHooks {
         Self: Sized,
     {
         apply_damage(m, &mut Via(self), target, amount as i32, 0).map(|_| ())
+    }
+    /// 5AAE4(caster, target, id): the trap's spell cast - by default the
+    /// real runtime (effect::add_effect), its unported callees by address
+    /// through `call`, the landing's stale word (5B408) from `cast_stale`.
+    /// None where it faults or ends the game.
+    fn cast(&mut self, m: &mut Machine, caster: u32, target: u32, id: u32) -> Option<()>
+    where
+        Self: Sized,
+    {
+        cast_real(m, self, caster, target, id)
+    }
+    /// The word a spell's landing (5B408) reads from its caller's stack;
+    /// by default 0 (the port's stand-in).
+    fn cast_stale(&mut self, _: &mut Machine) -> u32 {
+        0
     }
     /// 65A8C(target, kind, 0): a special disease (lycanthropy, vampirism).
     fn special(&mut self, m: &mut Machine, target: u32, kind: u32) -> Option<()> {
@@ -185,6 +202,67 @@ impl<H: LinkHooks> DamageHooks for Via<'_, H> {
     }
 }
 
+// The spell runtime's callees (5AAE4 run for real from a trap), by
+// address; 5ABE6, the cast proper, runs for real (effect::cast).
+impl<H: LinkHooks> crate::spell::SpellHooks for Via<'_, H> {
+    fn message(&mut self, m: &mut Machine, text: u32) {
+        self.by(m, 0x7_CBA1, &[text]);
+    }
+}
+
+impl<H: LinkHooks> crate::itemgen::ItemHooks for Via<'_, H> {
+    fn magic_item(&mut self, m: &mut Machine, item: u32, arg: u32) {
+        self.by(m, 0x6_0430, &[item, arg]);
+    }
+    fn artifact(&mut self, m: &mut Machine, item: u32, arg: u32) {
+        self.by(m, 0x6_077F, &[item, arg]);
+    }
+    fn book(&mut self, m: &mut Machine, item: u32, kind: u32) {
+        self.by(m, 0x5_F75B, &[item, kind]);
+    }
+}
+
+impl<H: LinkHooks> crate::missile::MissileHooks for Via<'_, H> {
+    fn call(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32 {
+        if addr == 0x5_ABE6 {
+            let stale = self.0.cast_stale(m);
+            if crate::effect::cast(m, self, args[0], args[1], args[2], stale).is_none() && !m.stopped() {
+                // the original faulted inside: so does its caller
+                let _ = m.r8(crate::machine::MEM_TOP);
+            }
+            return 0;
+        }
+        self.by(m, addr, args)
+    }
+}
+
+impl<H: LinkHooks> crate::effect::EffectHooks for Via<'_, H> {
+    fn notice(&mut self, m: &mut Machine, text: u32, flag: u32) {
+        self.by(m, 0x3_EC2A, &[text, flag]);
+    }
+    fn paper_doll(&mut self, m: &mut Machine) {
+        self.by(m, 0x5_8E15, &[]);
+    }
+    fn hands(&mut self, m: &mut Machine) {
+        self.by(m, 0x7_28D2, &[]);
+    }
+    fn pick_list(&mut self, m: &mut Machine, list: u32) {
+        self.by(m, 0x7_D3CA, &[list]);
+    }
+    fn release_channel(&mut self, m: &mut Machine) {
+        self.by(m, 0x8_2487, &[]);
+    }
+    fn ask(&mut self, m: &mut Machine, args: [u32; 7]) {
+        self.by(m, 0x7_D62B, &args);
+    }
+    fn stray_text(&mut self, m: &mut Machine) {
+        self.by(m, 0x1_D739, &[]);
+    }
+    fn equip_call(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32 {
+        self.by(m, addr, args)
+    }
+}
+
 impl<H: LinkHooks> BlowHooks for Via<'_, H> {
     fn wear(&mut self, m: &mut Machine, item: u32, dealt: i32) {
         self.by(m, 0x6_01ED, &[item, dealt as u32]);
@@ -218,6 +296,14 @@ impl<H: LinkHooks> AttackHooks for Via<'_, H> {
 }
 
 /// A hook call unless the original has already faulted (it stops there).
+/// LinkHooks::cast's default: 5AAE4 run for real (effect::add_effect),
+/// its unported callees by address through `call`, 5ABE6 for real, the
+/// landing's stale word from `cast_stale`.
+pub fn cast_real<H: LinkHooks>(m: &mut Machine, h: &mut H, caster: u32, target: u32, id: u32) -> Option<()> {
+    let stale = h.cast_stale(m);
+    crate::effect::add_effect(m, &mut Via(h), caster, target, id, stale).map(|_| ())
+}
+
 fn call(m: &mut Machine, h: &mut impl LinkHooks, addr: u32, args: &[u32]) -> Option<u32> {
     if m.faulted() {
         return None;
@@ -390,7 +476,10 @@ fn step_body(m: &mut Machine, h: &mut impl LinkHooks, rec: u32) -> Option<u32> {
                 let s = spell_of(m, id)?;
                 let player = m.r32(PLAYER);
                 let caster = if m.r8(s.wrapping_add(7)) == 0 { player } else { TRAP_SPELL };
-                call(m, h, 0x5_AAE4, &[caster, player, id])?;
+                if m.faulted() {
+                    return None;
+                }
+                h.cast(m, caster, player, id)?;
             }
         }
         0xB => {

@@ -32,8 +32,50 @@ pub trait HitHooks {
     fn has_effect(&mut self, m: &mut Machine, target: u32, effect: u32) -> u32;
     /// 5AAE4 (runspell.c): attacker puts the effect on the target.
     fn add_effect(&mut self, m: &mut Machine, attacker: u32, target: u32, effect: u32);
-    /// 2F369: fatigue ran out; clears the screen and waits 16h ticks.
-    fn black_out(&mut self, m: &mut Machine, target: u32);
+    /// 2F369: fatigue ran out: `black_out` below by default (the screen
+    /// cleared, two weeks of time passing, the clock waited on), its
+    /// callees through `hit_time` and `hit_screen`; an implementor without
+    /// those keeps its own stand-in. (2F369 takes the target but doesn't
+    /// read it.) A fault inside stays latched for the caller's guard.
+    fn black_out(&mut self, m: &mut Machine, target: u32)
+    where
+        Self: Sized,
+    {
+        let _ = target;
+        let _ = black_out(m, &mut HitCalls(self));
+    }
+    /// The real black-out's time passing callees (TimeHooks::call).
+    fn hit_time(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32 {
+        let _ = (m, args);
+        panic!("HitHooks::hit_time({addr:x}): answer it to run the black-out for real")
+    }
+    /// Time passing's rumours run for real (TimeHooks::real_rumours).
+    fn hit_real_rumours(&self) -> bool {
+        true
+    }
+    /// The real black-out's screen and clock (ScreenHooks::screen).
+    fn hit_screen(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32 {
+        let _ = (m, args);
+        panic!("HitHooks::hit_screen({addr:x}): answer it to run the black-out for real")
+    }
+}
+
+/// HitHooks' callees for the real black-out.
+struct HitCalls<'a, H: HitHooks>(&'a mut H);
+
+impl<H: HitHooks> crate::time::TimeHooks for HitCalls<'_, H> {
+    fn call(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32 {
+        self.0.hit_time(m, addr, args)
+    }
+    fn real_rumours(&self) -> bool {
+        self.0.hit_real_rumours()
+    }
+}
+
+impl<H: HitHooks> ScreenHooks for HitCalls<'_, H> {
+    fn screen(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32 {
+        self.0.hit_screen(m, addr, args)
+    }
 }
 
 /// 2F288: lycanthropy (kind 0 werewolf, 1 wereboar). Infects the player

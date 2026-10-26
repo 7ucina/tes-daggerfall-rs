@@ -67,7 +67,10 @@ LOG = 0x3B0000
 
 # the real locations of region 17 (Daggerfall), 87F76 / 1E3D3's map
 REGION = 17
-rw = RegionWorld(sys.argv[1], sys.argv[2], REGION)
+# PART 'qcom' runs the terrain lookup 20057 for real: its session also has
+# POLITIC, CLIMATE and REGFLAT (regionworld's tables=True); the other parts
+# answer the terrain with a formula written over 20057 (below)
+rw = RegionWorld(sys.argv[1], sys.argv[2], REGION, tables=globals().get('PART') == 'qcom')
 e, d = rw.e, rw.d
 for f in ['MONSTER.BSA'] + ['CLASS%02d.CFG' % i for i in range(19)]:
     e.write(NAME, f.encode() + b'\0')
@@ -78,8 +81,9 @@ e.w32(0x195AC8, bsa)
 e.w32(0x195C44, MSG)
 # (the terrain's code, below, goes in before the snapshot)
 TERMS = 0x7f0000
-e.write(0x20057, bytes.fromhex('5251' '89d1' 'c1e90b' 'c1e80c' '31c8' '31d2' 'b909000000' 'f7f1' '89d0'
-                               'ff05') + TERMS.to_bytes(4, 'little') + bytes.fromhex('595ac3'))
+if globals().get('PART') != 'qcom':
+    e.write(0x20057, bytes.fromhex('5251' '89d1' 'c1e90b' 'c1e80c' '31c8' '31d2' 'b909000000' 'f7f1' '89d0'
+                                   'ff05') + TERMS.to_bytes(4, 'little') + bytes.fromhex('595ac3'))
 snap = dos.Snapshot(e, d)
 
 

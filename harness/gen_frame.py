@@ -36,6 +36,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import dos  # noqa: E402
 import emu  # noqa: E402
+from unicorn import UC_HOOK_CODE as UC_HOOK_CODE_  # noqa: E402
 import hangprobe  # noqa: E402
 import inputcase  # noqa: E402
 import timestubs  # noqa: E402
@@ -270,6 +271,74 @@ e.stub(0x2257c, collide)
 e.stub(0x99922, door)
 e.stub(0xc2000, aim)
 
+# The links' five ported callees run for real when the links call them
+# (linkframe.rs's LinkHooks defaults; the frame's adapter no longer
+# answers them): the door 99922, damage 2E914, the diseases 65A8C and
+# 65937 from 6480F, the effect's applier 89035 from 6546F. While one of
+# them runs, the stubs follow linkframe.rs's `Via` (as gen_linkframe.py
+# does): what the port calls by address is logged with its arguments and
+# answered; anything else the original calls runs for real, as the port
+# runs it (death 2ECBE, the guards 40AFD/40FC1, the flash 2F3FA ...).
+LINK_SITES = {0x64fe6: 0x99922, 0x65017: 0x99922, 0x65054: 0x99922, 0x65091: 0x99922,
+              0x6511f: 0x2e914, 0x651b9: 0x65a8c, 0x651fb: 0x65937, 0x654d4: 0x89035}
+LINK_RETS = {s + 5 for s in LINK_SITES}
+# Via's by-address callees and the arguments it passes (gen_linkframe.py)
+VIA = {0x69938: 3, 0x3f09f: 2, 0x5aae4: 3, 0x64589: 2, 0x1b470: 2, 0x2f490: 3, 0x797e2: 2, 0x3edf4: 3,
+       0x7de23: 1, 0x96f95: 1, 0x67270: 0, 0x5a9f8: 2, 0x601ed: 2, 0x2f369: 1, 0x5b772: 2, 0x20c87: 1,
+       0xcd53c: 0, 0x65937: 2, 0x6328f: 4, 0x7cba1: 1}
+inlink = [0]
+link_stats = {}  # entries per callee (FRAME_LINKSTATS=1 prints them)
+
+
+def link_entry(addr):
+    old = e.hooks.get(addr)
+
+    def fn(m):
+        if inlink[0] == 0 and m.u32(m.reg('esp')) in LINK_RETS:
+            inlink[0] = 1
+            link_stats[addr] = link_stats.get(addr, 0) + 1
+            return emu.PASS
+        return old(m) if old else emu.PASS
+    e.stub(addr, fn)
+
+
+def link_left(uc, addr, size, _):
+    inlink[0] = 0
+
+
+def via(addr):
+    old = e.hooks.get(addr)
+
+    def fn(m):
+        if inlink[0]:
+            calls.append(' '.join('%x' % v for v in [addr] + [m.reg(x) for x in REGS[:VIA[addr]]]))
+            m.set_reg('eax', answer(addr))
+            return None
+        return old(m) if old else emu.PASS
+    e.stub(addr, fn)
+
+
+def real_inside(addr):
+    """A stub the port's ported callees run for real: it passes inside them."""
+    old = e.hooks[addr]
+
+    def fn(m):
+        if inlink[0]:
+            return emu.PASS
+        return old(m)
+    e.stub(addr, fn)
+
+
+for a in VIA:
+    via(a)
+for a in set(LINK_SITES.values()):
+    link_entry(a)
+for a in sorted(LINK_RETS):
+    e.uc.hook_add(UC_HOOK_CODE_, link_left, begin=a, end=a)
+# the frame's stubs reached inside the five that the port runs for real
+for a in (0x40afd, 0x40fc1, 0x2f3fa):
+    real_inside(a)
+
 
 def pick_entry(m):
     """13F4B runs for real (the swing's cursor pick): the buffer 733AD
@@ -486,6 +555,59 @@ def frame_writes(player, weapon):
     return w
 
 
+def links2_writes(r, fx, player, crs, cam):
+    """PART 2's second aim block: one or two moving links of a kind whose
+    callee is ported (gen_linkframe.py's aim block 2, on the frame world)."""
+    w = []
+    blk = player + 0x47
+    lvl = r.choice([0, 1, 1, 2, 3, 10])
+    w.append((blk + 0x81, 1, lvl))
+    nl = r.choice([1, 1, 2])
+    w.append((0x1a3a78, 4, nl))
+    for i in range(nl):
+        rec = 0x199d78 + 0x27 * i
+        t = r.choice([1, 30, 90, 0x7fff])
+        kind = r.choice([0x10, 0x12, 0x13, 0x14, 0x15, 0x15, 0x16, 0x17, 0x18, 0x19, 0x1a, 0x1a, 0x1b, 0x1b])
+        amount = r.choice([0, 1, 2, 7, r.randrange(256)])
+        if kind == 0x15 and r.random() < 0.3:
+            amount = 0  # with +03 0 below: a damage of 0
+        w += [(rec, 2, r.randrange(4)), (rec + 2, 1, 0), (rec + 3, 1, 0 if amount == 0 else r.choice([0, 0, 7])),
+              (rec + 4, 1, amount), (rec + 5, 2, t), (rec + 9, 1, kind), (rec + 0xa, 1, 0),
+              (rec + 0xb, 1, 0), (rec + 0xc, 1, r.choice([0, 2, 4, 6])), (rec + 0xd, 4, r.getrandbits(32)),
+              (rec + 0x11, 4, r.choice([0x10000, 0x1234, 0])),
+              (rec + 0x19, 4, fx[0x46c] - t + r.choice([-50, -1, 0, 1, 50])),
+              (rec + 0x23, 4, r.choice([crs[0], crs[0], cam, 0x3000000]))]  # past memory: a fault
+    w += [(0x1a3a7c, 4, 1), (0x1a3978, 4, 0x199d78), (0x1a3a80, 1, 0), (0x1a3a81, 1, 0xff)]
+    # the traps' countdown (every 1000 ticks): run out, or not
+    w += [(0x195798, 4, r.choice([0, 1, 5])), (0x195ab0, 4, 5)]
+    # the class's immunity bits (disease 40h, special 4): a class record
+    # in the player's block past its end (+280h, inside the 300h object)
+    cls = blk + 0x280
+    w += [(0x195bec, 4, cls), (cls + 1, 1, r.choice([0, 0, 0, 0x40, 4, 0xff])),
+          (0x195ae8, 1, r.choice([0, 0, 0x20, 0x40, 0x60])), (0x1962b2, 1, r.choice([0, 0, 0, 1, 2])),
+          (0x19628d, 1, r.choice([0, 0, 1])), (0x196274, 1, r.choice([0, 0, 0x15]))]
+    # the absorbing pool (+8Bh bit 40h, +219h) at its edge for the effect
+    amount = w[[a for a, _, _ in w].index(0x199d78 + 4)][2]
+    mag = (amount * lvl) & 0xFFFF
+    w += [(blk + 0x8b, 1, r.choice([0, 0, 0x40, 0x20])),
+          (blk + 0x219, 4, r.choice([mag + 0x2dc6c0, mag + 0x2dc6c0 + r.choice([-1, 1]), r.getrandbits(32), 0]))]
+    # the diseases' saving-throw modifiers and the player's resistances
+    w += [(0x18ddd4, 4, r.choice([0, 0x64, 0x20, -0x40])), (0x18dde0, 4, r.choice([0, 0x64, 0x20, -0x40])),
+          (blk + 0x231, 1, r.choice([0, 0, 0, 4, 0x40])), (blk + 0x233, 1, r.choice([0x27, 0x23, 0x23, 0]))]
+    # a guard about (40AFD) or not; the same list is 99922's alert's
+    person = crs[3]
+    if r.random() < 0.6:
+        w += [(person + 0x1b, 2, r.choice([0xc780, 0xc7ff, 0xc77f, 0xc800])),
+              (person + 0x270, 1, r.choice([1, 1, 0, 2])), (0x195b14, 4, 1), (0x190504, 4, person)]
+    else:
+        w.append((0x195b14, 4, 0))
+    # the door: its flags and lock word, the area kind, the sound flag
+    door = crs[0]
+    w += [(door + 0x2e, 1, r.choice([0, 0x40, 0x80, 0xc0])), (door + 0x15, 2, r.choice([0x40, 0x100, 0x140, 0])),
+          (0x1789fa, 1, r.choice([1, 2, 3])), (0x196297, 1, r.choice([0, 1]))]
+    return w
+
+
 # main's aim block (its own stream, after the random cases): a recast on
 # the first frame through a spellbook under the player (the input's
 # BookHooks, mainloop::Via), [195D7C] = 80000000h, [196283] apart from
@@ -502,14 +624,27 @@ def frame_writes(player, weapon):
 # stands every case, monsters and classed people, so 2599F's 78566 runs
 # through and the creature reaches 2257C (the frame adapter's class word
 # and collide flag); such lines' writes start with 'monster'
-AIMS = {'main': 100, 1: 40, 2: 120}.get(PART, 0)
+#
+# PART 2's second aim block (its own stream, after the creature block):
+# links of the kinds whose callees are ported - doors, damage, the effects,
+# the curses and the diseases - run by the links with those callees for
+# real (the frame adapter's door/damage/special/disease/apply), on the
+# monster session, with the people list (40AFD's guards, 99922's alert),
+# the class's immunity bits, the diseases' saving-throw modifiers and the
+# player's resistances and absorbing pool planted (gen_linkframe.py's aim
+# block 2); such lines' writes start with 'monster' too
+LINKS2 = 80 if PART == 2 else 0
+AIMS = {'main': 100, 1: 40, 2: 120}.get(PART, 0) + LINKS2
 for n in range(count + AIMS):
     aimed = n >= count and PART == 'main'
     links_aim = n >= count and PART == 1
-    mon_aim = n >= count and PART == 2
+    links2 = PART == 2 and n >= count + AIMS - LINKS2
+    mon_aim = n >= count and PART == 2 and not links2
     if n == count:
         r = random.Random(SEED * 1000 + {'main': 10, 1: 11, 2: 12}[PART])
-    if mon_aim:
+    if links2 and n == count + AIMS - LINKS2:
+        r = random.Random(SEED * 1000 + 13)
+    if mon_aim or links2:
         mon_snap.restore()
     else:
         pw.restore()
@@ -634,6 +769,8 @@ for n in range(count + AIMS):
         w += [(0x1a3a80, 1, r.choice([0, 1])), (0x1a3a81, 1, r.choice([0xff, 0xfe]))]
         # the traps' countdown (kind 1Bh's disease): run out, or not yet
         w.append((0x195798, 4, r.choice([0, 1, 1000])))
+    if links2:
+        w += links2_writes(r, fx, player, crs, cam)
     w = [(a, s, v & ((1 << (8 * s)) - 1)) for a, s, v in w]
     for a, s, v in w:
         e.write(a, v.to_bytes(s, 'little'))
@@ -670,7 +807,10 @@ for n in range(count + AIMS):
         q[0x50e3f] = [r.getrandbits(32) for _ in range(6)]
     if links_aim:
         q[0x99922] = [r.choice([0, 1]) for _ in range(8)]
-    if mon_aim:
+    if links2:
+        # creatures hearing a door (99922's alert, 6328F)
+        q[0x6328f] = [r.choice([0, 1, 1]) for _ in range(3)]
+    if mon_aim or links2:
         # the creature's texture record: loaded (TEX) at once, or after waits
         e.write(TEX, bytes(0x100))
         plant[:] = [r.choice([0, 1, 5, 0xc, 0x11, 0x12, 0x12, 0x13]) for _ in range(6)]
@@ -689,6 +829,7 @@ for n in range(count + AIMS):
         for a, s, v in fw:
             e.write(a, v.to_bytes(s, 'little'))
         calls.clear()
+        inlink[0] = 0
         try:
             if PART == 'main':
                 iterate()
@@ -713,7 +854,9 @@ for n in range(count + AIMS):
         if res in ('exit', 'hang', 'fault', 'bound'):
             break
     print('%d | %s%s | %s | %s | %s | %s' % (
-        n, 'monster ' if mon_aim else '', ' '.join('%x:%d:%x' % t for t in w), ans,
+        n, 'monster ' if mon_aim or links2 else '', ' '.join('%x:%d:%x' % t for t in w), ans,
         ' ; '.join(' '.join('%x:%d:%x' % t for t in fw) or '-' for fw in fws),
         ' '.join('%x=%s' % (a, ','.join('%x' % v for v in vs)) for a, vs in sorted(stales.items())),
         ' ; '.join(outs)))
+if os.environ.get('FRAME_LINKSTATS'):
+    print('# links callees entered:', ' '.join('%x:%d' % kv for kv in sorted(link_stats.items())), file=sys.stderr)

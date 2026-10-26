@@ -758,32 +758,15 @@ pub fn player_frame(m: &mut Machine, h: &mut impl FrameHooks) -> Option<()> {
 }
 
 /// The links' per-frame motion (src/linkframe.rs) calls its callees
-/// through the frame's hooks.
+/// through the frame's hooks. Its five ported callees - the door 99922,
+/// damage 2E914, the diseases 65A8C/65937 and the effect's applier 89035 -
+/// run for real (LinkHooks' defaults); what they call that isn't ported
+/// comes back here by address (linkframe's `Via`).
 struct Links<'a, H: FrameHooks>(&'a mut H);
 
 impl<H: FrameHooks> LinkHooks for Links<'_, H> {
     fn call(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32 {
         self.0.call(m, addr, args)
-    }
-    // the ported callees stay by address here: gen_frame stubs them
-    fn door(&mut self, m: &mut Machine, d: u32, closing: u32) -> Option<u32> {
-        Some(self.0.call(m, 0x9_9922, &[d, closing]))
-    }
-    fn damage(&mut self, m: &mut Machine, target: u32, amount: u32) -> Option<()> {
-        self.0.call(m, 0x2_E914, &[target, amount, 0]);
-        Some(())
-    }
-    fn special(&mut self, m: &mut Machine, target: u32, kind: u32) -> Option<()> {
-        self.0.call(m, 0x6_5A8C, &[target, kind, 0]);
-        Some(())
-    }
-    fn disease(&mut self, m: &mut Machine, target: u32, which: u32) -> Option<()> {
-        self.0.call(m, 0x6_5937, &[target, 0, which, 0]);
-        Some(())
-    }
-    fn apply(&mut self, m: &mut Machine, obj: u32, target: u32) -> Option<()> {
-        self.0.call(m, 0x8_9035, &[obj, 0, target]);
-        Some(())
     }
 }
 
