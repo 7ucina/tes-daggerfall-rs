@@ -112,6 +112,7 @@ pub mod pixcomp;
 pub mod rendertex;
 pub mod spans;
 pub mod texture;
+pub mod terrain;
 pub mod xninit;
 pub mod flatdraw;
 mod boot_table;
