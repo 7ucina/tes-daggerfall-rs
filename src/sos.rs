@@ -352,7 +352,7 @@ pub fn load(m: &mut Machine, h: &mut impl SosHooks, song: u32) -> Result<u32, u3
 /// 9E2BB: a timer slot calling `cb` at `rate` Hz; the PIT sped up when
 /// the rate needs it (the other slots' accumulators rescaled). The slot,
 /// or Err(0Bh) with none free.
-fn timer_add(m: &mut Machine, h: &mut impl SosHooks, rate: u32, cb: u32) -> Result<u32, u32> {
+pub fn timer_add(m: &mut Machine, h: &mut impl SosHooks, rate: u32, cb: u32) -> Result<u32, u32> {
     let Some(slot) = (0..16).find(|&i| m.r32(CALLBACKS + i * 4) == 0) else {
         return Err(0xB);
     };
@@ -1457,4 +1457,38 @@ pub fn master_volume(m: &mut Machine, h: &mut impl SosHooks, v: u32) {
             song_volume(m, h, i, sv);
         }
     }
+}
+
+/// The digital drivers' structures, by driver: [18B52C + drv*4].
+pub const DIGITAL: u32 = 0x18_B52C;
+
+/// The digital driver `drv`'s sample `hd` (F0h-byte entries from its
+/// structure's +58h), or None with no driver.
+fn sample(m: &Machine, drv: u32, hd: u32) -> Option<u32> {
+    let d = m.r32(DIGITAL.wrapping_add(drv.wrapping_mul(4)));
+    if d == 0 {
+        return None;
+    }
+    Some(m.r32(d.wrapping_add(0x58)).wrapping_add(hd.wrapping_mul(0xF0)))
+}
+
+/// A2460: has digital driver `drv`'s sample `hd` finished (1: bit 80h
+/// of its +21h clear)? 0Ah with no driver or a null sample.
+pub fn sample_done(m: &Machine, drv: u32, hd: u32) -> u32 {
+    match sample(m, drv, hd) {
+        Some(s) if s != 0 => (m.r8(s.wrapping_add(0x21)) & 0x80 == 0) as u32,
+        _ => 0xA,
+    }
+}
+
+/// A2687: stop digital driver `drv`'s sample `hd`: while it plays (bit
+/// 80h of +21h), bit 40h set for the driver to stop it. 0, or 0Ah with no
+/// driver (a null sample isn't checked: kept).
+pub fn sample_stop(m: &mut Machine, drv: u32, hd: u32) -> u32 {
+    let Some(s) = sample(m, drv, hd) else { return 0xA };
+    let f = s.wrapping_add(0x21);
+    if m.r8(f) & 0x80 != 0 {
+        m.w8(f, m.r8(f) | 0x40);
+    }
+    0
 }

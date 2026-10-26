@@ -175,8 +175,12 @@ fn apply_input(m: &mut Machine, inp: &Input) {
     m.w32(input::MOTION + 4, inp.dy as u32);
     m.w32(TICKS, m.r32(TICKS).wrapping_add(1));
     // XnGine's timer counts at about 140 Hz (7E097 takes a count as
-    // 724h/256 ms); a BIOS tick (54.9 ms) is about 7.7 of them
-    m.w32(crate::motion::TICKS, m.r32(crate::motion::TICKS).wrapping_add(8));
+    // 724h/256 ms); a BIOS tick (54.9 ms) is about 7.7 of them - unless
+    // sound's 140 Hz slot runs (CDDA8 counts them as the front end raises
+    // the timer's interrupts: engineaudio.rs)
+    if !crate::engineaudio::timer_live(m) {
+        m.w32(crate::motion::TICKS, m.r32(crate::motion::TICKS).wrapping_add(8));
+    }
 }
 
 /// A front end's input for the frames the game shows inside a turn: the
