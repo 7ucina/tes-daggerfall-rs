@@ -385,4 +385,12 @@ fn defaults4_routines_run() {
     }
     answer(&mut e, 0x15_2D00, &[]);
     assert_eq!((e.m.r32(j + 0x20), e.m.r32(j + 0x24), e.m.r32(j + 0x50)), (0x800, 0, 0));
+    // 4F3F6: INFO00I0.IMG loaded, shaded on, freed and marked (the
+    // doll consumes [1940D8]'s bit 8 the screen sets)
+    e.m.w32(daggerfall::charsheet::INFO_PIC, 0);
+    answer(&mut e, 0x4_F3F6, &[]);
+    assert_eq!(e.m.r32(daggerfall::charsheet::INFO_PIC), 0x9797_9797);
+    for a in [0x15_2D00, 0x4_F3F6] {
+        assert_eq!(e.defaulted().get(&a), None, "{a:x} runs for real");
+    }
 }

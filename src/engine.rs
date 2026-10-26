@@ -227,6 +227,9 @@ pub struct Defaults {
     pick_stale: u8,
     /// 12B136's reads this turn (`mouse_read`).
     mouse_reads: u32,
+    /// The info screen 4F3F6 left unshown (harness/scene.py stubs it: the
+    /// scene's character figures are set up without it).
+    skip_info: bool,
 }
 
 /// 733AD's pick buffer (the original's a local on its stack): the
@@ -401,6 +404,23 @@ impl Defaults {
                 // defaults-4: XnGine's joystick axes, once a frame
                 0x15_2D00 => {
                     crate::joystick::axes(m);
+                    return 0;
+                }
+                // 4F3F6: the character on the sheet's background (its
+                // picture loaded, shaded on and freed for real)
+                0x4_F3F6 if !self.skip_info => {
+                    crate::charsheet::info_screen(m, &mut |m: &mut Machine, a, args: &[u32]| match a {
+                        0x6_CB53 => disk::load_file(m, self, args[0], args[1]).unwrap_or(0),
+                        0xC_B552 => {
+                            let _ = crate::charsheet::shade_copy(m, args[0]);
+                            0
+                        }
+                        0xA_0024 => {
+                            crate::heap::release(m, args[0], args[1], args[2]);
+                            0
+                        }
+                        _ => self.answer(m, a, args),
+                    });
                     return 0;
                 }
                 _ => {}
@@ -1095,7 +1115,9 @@ impl Engine {
         let mut e = Engine { m: b.m, h: Defaults::default() };
         e.prepare()?;
         let (m, h) = (&mut e.m, &mut e.h);
+        h.skip_info = true;
         m.guard(|m| newgame::finish_character(m, h)).flatten().ok_or("character")?;
+        h.skip_info = false;
         if let Some((region, location, kind)) = start {
             m.w8(0x1A_5C2B, region);
             m.w32(0x1A_5BDC, location);
