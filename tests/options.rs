@@ -1,8 +1,8 @@
 //! The options screen's frame 433DA against the original
 //! (harness/gen_options.py): opened, drawn over the saved screen with
 //! OPTN00I0.IMG and the settings' marks, a click on a button or escape
-//! closing it; the whole screen, DGROUP, the colours, the scan codes and
-//! the heap compared.
+//! closing it; the whole screen, DGROUP, the colours, the scan codes,
+//! the heap and the font's state compared.
 use daggerfall::machine::Machine;
 use daggerfall::options::{self, OptionsHooks};
 mod common;
@@ -84,9 +84,9 @@ fn matches_original() {
         }
         let mut h = Rec { calls: Vec::new(), picture: pic };
         for wr in f[1].split(' ') {
-            if wr == "open" {
+            if let Some(forced) = wr.strip_prefix("open:") {
                 // the screen opened first (4330A forced), its calls not logged
-                let _ = common::run(&mut m, |m| options::open(m, &mut h, 1));
+                let _ = common::run(&mut m, |m| options::open(m, &mut h, hex(forced)));
                 h.calls.clear();
                 continue;
             }
@@ -111,6 +111,7 @@ fn matches_original() {
             fnv(&m.mem[0x12_B500..0x12_B510]),
             fnv(&m.mem[KEYS as usize..KEYS as usize + 0x100]),
             fnv(&m.mem[0x100_0000..m.dpmi_top as usize]),
+            fnv(&m.mem[0x12_DA00..0x12_DB00]),
         ];
         let want: Vec<&str> = f[4].split(' ').collect();
         for (i, (g, w)) in dig.iter().zip(want.iter()).enumerate() {
@@ -118,5 +119,5 @@ fn matches_original() {
         }
         cases += 1;
     }
-    assert_eq!(cases, 560);
+    assert_eq!(cases, 600);
 }

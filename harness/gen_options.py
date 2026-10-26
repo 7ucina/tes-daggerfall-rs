@@ -11,13 +11,17 @@ before ([196279]), escape's state and latch, and one of:
   the marks in F6h by 144D00), a click on a button, or escape closing it
   (434F2, frees for real).
 Stubbed and logged: 7EE38, 6B2E2, 69938, 6CB53 and the handlers at
-17B798 + 0Ch k (434F2 among them, which runs for real from 433DA). The spins on escape (4333B, 43500) are code hooks that
-let escape go (the keyboard interrupt's work) and log "spin addr".
-Aimed cases at the end: the picture or the settings at the top of memory,
-sliders negative or wide.
+17B798 + 0Ch k (434F2 among them, which runs for real from 433DA). The
+spins on escape (4333B, 43500) are code hooks that let escape go (the
+keyboard interrupt's work) and log "spin addr".
+Aimed cases at the end (their own streams): 60 with the picture or the
+settings at the top of memory, sliders negative or wide, the picture's
+header words past 7FFFh; then 40 with a slider past 7FFFh on an open
+screen.
 
-Line: options n seed open | writes | calls | result | digests: the
-screen, DGROUP, the colours, the scan codes, the heap.
+Line: options n seed picture | writes (open:forced where 4330A ran) |
+calls | result | digests: the screen, DGROUP, the colours, the scan
+codes, the heap, the font's state (12DA00..12DB00).
 """
 import os
 import random
@@ -95,22 +99,24 @@ def case(n, aim=False):
         e.w32(0x12DA54 + 4 * i, FONTBASE + i * 0x4000)
     w(0x143550, 4, SCREEN)
     picture_at[0] = OPTN
-    if aim and r.random() < 0.4:
+    if aim is True and r.random() < 0.4:
         picture_at[0] = 0x2000000 - r.choice([4, 8, 0xc, 0x100, 0x3000])
-    opened = r.random() < 0.7
+    opened = r.random() < 0.7 or aim == 'sliders'
     w(0x196274, 1, 0 if not opened and r.random() < 0.7 else r.choice([1, 7, 10, 0x15]))
     w(0x196272, 1, r.getrandbits(8))
     w(0x187ca8, 1, r.getrandbits(8))
     w(0x199710, 4, r.choice([0, 0x97979797]))
     w(0x19970c, 4, r.choice([0, 0x97979797]))
     if opened:
+        # (forced as a word: 10000h opens nothing)
+        forced = r.choice([1, 1, 1, 0x10000]) if aim != 'sliders' else 1
         try:
-            e.call(0x4330a, eax=1)
+            e.call(0x4330a, eax=forced)
         except emu.Fault:
             pass
         del calls[:]
-        writes.append('open')
-    w(0x195bf8, 4, SET if not (aim and r.random() < 0.3) else 0x1fffffe + r.randrange(0, 2))
+        writes.append('open:%x' % forced)
+    w(0x195bf8, 4, SET if not (aim is True and r.random() < 0.3) else 0x1fffffe + r.randrange(0, 2))
     lim = 0x200 if not aim else 0x10000
     w(SET, 2, r.getrandbits(2) | (r.choice([0, 0, r.randrange(0, 0x100)]) << 8) | (r.getrandbits(16) & 0xfc if aim else 0))
     w(SET + 2, 2, r.choice([0, 0, r.randrange(0, 0x80), r.randrange(0, lim)]))
@@ -126,6 +132,14 @@ def case(n, aim=False):
     w(0x12ac06, 2, y)
     w(KEYS + 1, 1, 1 if r.random() < 0.25 else 0)
     w(0x190485, 1, 1 if r.random() < 0.2 else 0)
+    if aim == 'sliders':
+        # a slider past 7FFFh on an open screen (negative: its bar's
+        # width runs to the top of memory)
+        w(SET + r.choice([2, 4]), 2, r.randrange(0x8000, 0x10000))
+    elif aim and r.random() < 0.3:
+        # the picture's header: x, y, width, height words past 7FFFh
+        for k in range(4):
+            w(OPTN + 2 * k, 2, r.choice([e.u16(OPTN + 2 * k), r.getrandbits(16) | 0x8000]))
     try:
         e.call(0x433da, budget=200_000_000)
         result = 'ok'
@@ -134,7 +148,7 @@ def case(n, aim=False):
     except emu.Hang:
         result = 'hang'
     dig = [fnv(e.read(SCREEN, 64000)), fnv(e.read(0x170000, 0x40000)), fnv(e.read(0x12b500, 0x10)),
-           fnv(e.read(KEYS, 0x100)), fnv(e.read(0x1000000, d.arena - 0x1000000))]
+           fnv(e.read(KEYS, 0x100)), fnv(e.read(0x1000000, d.arena - 0x1000000)), fnv(e.read(0x12da00, 0x100))]
     print('options %d %x %x | %s | %s | %s | %s' % (
         n, seed, picture_at[0], ' '.join(writes), ' ; '.join(calls) or '-', result,
         ' '.join('%08x' % v for v in dig)), flush=True)
@@ -145,3 +159,6 @@ for n in range(count):
 r = random.Random((int(sys.argv[3]) if len(sys.argv) > 3 else 1) * 1000 + 1)
 for n in range(count, count + 60):
     case(n, True)
+r = random.Random((int(sys.argv[3]) if len(sys.argv) > 3 else 1) * 1000 + 2)
+for n in range(count + 60, count + 100):
+    case(n, 'sliders')

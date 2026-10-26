@@ -23,8 +23,13 @@ opening), 3A0C0 (spell costs as gen_itemmakr answers them, key 0). The
 spins on escape (56073, 560F0, 561E6) are code hooks that let it go and
 log "spin addr".
 
-Line: itemmaker n seed pick | writes | calls | result | digests: the
-screen, DGROUP, the colours, the scan codes, the heap.
+A quarter of the opened cases keep what the opening set (no choices
+written after it); others put a box's mode 8 or the maker's [19626F]
+alone. What the opening resets is random before it.
+
+Line: itemmaker n seed pick | writes (open:kind where 55E35 ran) | calls |
+result | digests: the screen, DGROUP, the colours, the scan codes, the
+heap, the mouse (12AC00..12AC10), the font's state (12DA00..12DB00).
 """
 import os
 import random
@@ -151,7 +156,12 @@ def case(n, aim=False):
     w(0x195b7c, 4, PICKED)
     for k in range(4):
         w(0x1959d8 + 4 * k, 4, r.choice([LISTS + 0x100 * k, LISTS + 0x100 * k, 0]))
-    state = r.choice(['open'] * 8 + ['shut', 'box'])
+    state = r.choice(['open'] * 8 + ['shut', 'box', 'mode8', 'under'])
+    # what the opening resets, left from before
+    for a, size in ((0x190be4, 8), (0x190ce4, 0x3c), (0x199868, 0x78), (0x1998e0, 0x28), (0x199908, 0x14),
+                    (0x1aa560, 4), (0x1aa57c, 4)):
+        for k in range(0, size, 4):
+            w(a + k, 4, r.getrandbits(32))
     w(0x196274, 1, r.choice([0, 7]))
     w(0x19626f, 1, r.getrandbits(8))
     w(0x1940d8, 1, r.getrandbits(8))
@@ -167,9 +177,25 @@ def case(n, aim=False):
         w(0x196274, 1, 8)
         w(0x195be8, 4, BACK)
         w(0x195b58, 4, TABS)
-    w(0x1aa5f9, 1, r.randrange(4))
+    elif state == 'mode8':
+        # a box up over another screen, or the item maker's mode under
+        # none: not drawn
+        w(0x19626f, 1, r.choice([0, 7, 0xb]))
+        w(0x196274, 1, 8)
+    elif state == 'under':
+        w(0x19626f, 1, 0xa)
+    # a quarter of the opened cases keep the opening's state as it left it
+    fresh = state == 'open' and r.random() < 0.25
+    if fresh:
+        state = 'fresh'
+    if state == 'fresh':
+        pass
+    else:
+        w(0x1aa5f9, 1, r.randrange(4))
     w(PLAYER + 0x85, 4, r.choice([0, 5, 1000, r.getrandbits(20), r.getrandbits(32)]))
-    if r.random() < 0.7:
+    if state == 'fresh':
+        pass
+    elif r.random() < 0.7:
         name = bytes(r.randrange(0x20, 0x7f) for _ in range(r.randrange(1, 20)))
         for k, c in enumerate(name + b'\0'):
             w(ITEM + k, 1, c)
@@ -178,11 +204,11 @@ def case(n, aim=False):
         w(0x19990c, 4, ITEM + 0x80)
     else:
         w(0x199908, 4, 0)
-    for i in range(10):
+    for i in range(10 if state != 'fresh' else 0):
         side = r.choice([0xff, 0xff, 0, 0, 1, r.getrandbits(8)])
         w(0x190ce4 + i, 1, side)
         w(0x199910 + i, 1, r.choice([0, 0, 1]))
-        w(0x1998e0 + 4 * i, 2, r.randrange(0xf) if side == 0 else r.randrange(6))
+        w(0x1998e0 + 4 * i, 2, r.choice([r.randrange(0xf)] * 9 + [0xffff]) if side == 0 else r.randrange(6))
         w(0x1998e2 + 4 * i, 2, r.choice([0xffff, 0, 1, 2]))
     for k in range(0x80):
         if r.random() < 0.1:
@@ -214,7 +240,8 @@ def case(n, aim=False):
     except emu.Hang:
         result = 'hang'
     dig = [fnv(e.read(SCREEN, 64000)), fnv(e.read(0x170000, 0x40000)), fnv(e.read(0x12b500, 0x10)),
-           fnv(e.read(KEYS, 0x100)), fnv(e.read(0x1000000, d.arena - 0x1000000))]
+           fnv(e.read(KEYS, 0x100)), fnv(e.read(0x1000000, d.arena - 0x1000000)), fnv(e.read(0x12ac00, 0x10)),
+           fnv(e.read(0x12da00, 0x100))]
     print('itemmaker %d %x %x | %s | %s | %s | %s' % (
         n, seed, script['pick'], ' '.join(writes), ' ; '.join(calls) or '-', result,
         ' '.join('%08x' % v for v in dig)), flush=True)

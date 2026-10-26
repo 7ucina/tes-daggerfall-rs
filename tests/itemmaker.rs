@@ -3,7 +3,7 @@
 //! the gold, the item's name, cost and points and the chosen
 //! enchantments' lists drawn with the game's fonts; the pick list's
 //! answer, escape and the buttons; the whole screen, DGROUP, the colours,
-//! the scan codes and the heap compared.
+//! the scan codes, the heap, the mouse and the font's state compared.
 use daggerfall::item::ItemHooks;
 use daggerfall::itemmaker::{self, MakerHooks};
 use daggerfall::machine::Machine;
@@ -163,10 +163,9 @@ fn matches_original() {
             fnv(&m.mem[0x12_B500..0x12_B510]),
             fnv(&m.mem[KEYS as usize..KEYS as usize + 0x100]),
             fnv(&m.mem[0x100_0000..m.dpmi_top as usize]),
+            fnv(&m.mem[0x12_AC00..0x12_AC10]),
+            fnv(&m.mem[0x12_DA00..0x12_DB00]),
         ];
-        if std::env::var("DUMP").ok().as_deref() == Some(&n.to_string()) {
-            std::fs::write("/tmp/claude-1000/-home-lucina/219309da-c883-4c5b-b42e-29f85997e432/scratchpad/rs.bin", &m.mem[SCREEN as usize..SCREEN as usize + 64000]).unwrap();
-        }
         let want: Vec<&str> = f[4].split(' ').collect();
         for (i, (g, w)) in dig.iter().zip(want.iter()).enumerate() {
             assert_eq!(&format!("{g:08x}"), w, "digest {i}, case {n}: {}", f[0]);
