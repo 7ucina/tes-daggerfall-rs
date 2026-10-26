@@ -102,22 +102,22 @@ fn room(m: &mut daggerfall::machine::Machine, at: u32, half: i32, below: i32, ab
         }
         let n = cr(d(q[1], q[0]), d(q[2], q[0]));
         let len = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt();
-        for k in 0..3 {
-            m.w32(at + norms + 12 * f as u32 + 4 * k as u32, (n[k] * 256.0 / len).round() as i32 as u32);
+        for (k, c) in n.iter().enumerate() {
+            m.w32(at + norms + 12 * f as u32 + 4 * k as u32, (c * 256.0 / len).round() as i32 as u32);
         }
         let fo = faces + 0x28 * f as u32;
         m.w8(at + fo, 4);
         for (j, p) in q.iter().enumerate() {
             let vi = 4 * f as u32 + j as u32;
-            for k in 0..3 {
-                w(m, verts + 12 * vi + 4 * k as u32, p[k]);
+            for (k, &x) in p.iter().enumerate() {
+                w(m, verts + 12 * vi + 4 * k as u32, x);
             }
             m.w32(at + fo + 8 + 8 * j as u32, 12 * vi);
         }
         // one plane a face: its sphere, the one entry
         let po = planes + 0x18 * f as u32;
-        for k in 0..3 {
-            w(m, po + 4 * k as u32, c[k]);
+        for (k, &x) in c.iter().enumerate() {
+            w(m, po + 4 * k as u32, x);
         }
         w(m, po + 0xC, 2 * h.max(lo - hi));
         m.w16(at + po + 0x10, 1);

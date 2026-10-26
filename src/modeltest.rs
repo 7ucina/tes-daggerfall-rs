@@ -21,8 +21,8 @@
 //! position, +2Ch..+34h its headings. A model: +0Ch its radius << 8, +1Ch
 //! (from the model) its planes, +20h their count, +30h the vertices' base
 //! (faces name a vertex by its offset from there), +34h the normals' base
-//! (the faces' plane lists name a normal by its word index, times 3 bytes
-//! - so an index 4n names normal n). A plane: a sphere x, y, z, r (model
+//! (the faces' plane lists name a normal by its word index, times 3 bytes,
+//! so an index 4n names normal n). A plane: a sphere x, y, z, r (model
 //! units << 8), a word count at +10h, then that many 6-byte entries (a
 //! face's offset in the model, its normal's index) sorted by offset, high
 //! to low. A face: its vertex count byte at +0, then from +8 the vertices'
@@ -215,6 +215,7 @@ pub fn turn_back(m: &Machine, x: u32, y: u32, z: u32, mat: u32) -> (u32, u32, u3
 /// 15D170(a, b, out, rows, inner, cols, shift): the matrix product, each
 /// sum's low dword of `>> shift` (15D1B7); strides kept at 15D1E9.. as the
 /// original keeps them.
+#[allow(clippy::too_many_arguments)]
 pub fn product(m: &mut Machine, a: u32, b: u32, out: u32, rows: u32, inner: u32, cols: u32, shift: u32) {
     m.w32(0x15_D1E9, inner.wrapping_shl(2));
     m.w32(0x15_D1ED, cols.wrapping_shl(2));
