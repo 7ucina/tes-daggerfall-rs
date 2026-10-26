@@ -57,8 +57,13 @@ Notes on the originals:
 
 ## Defaults inventory
 
-ENGINE_DEFAULTS over turns.rs and every engine_* test: 54 before (this
-round's base). After: see the final report.
+ENGINE_DEFAULTS over turns.rs and every engine_* test (all passing):
+54 addresses before (this round's base), 33 after on the merged tree
+(master's rounds took others meanwhile). None of this round's addresses
+is left; still listed: 12B47E 13A52 152B00 152C40 25BDD 28940 29958
+2B5EF 2FA97 3A3CE 3C4DE 3EC2A 3EDF4 3F09F 42F0F 4F3F6 50E3F 51B3E 51DCF
+687C5 6A319 7CA1F 8DA91 9046D 93A6A 93DCB A0040 C7F00 CDC99 CDD81
+CE88D CE8B2 CE8C4.
 
 ## Round 6: not travel
 
