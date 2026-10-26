@@ -1,5 +1,6 @@
 //! XnGine's weapon-hand pictures CB473, CB381 and CB39A against the
-//! original (harness/gen_xnhand.py).
+//! original (harness/gen_xnhand.py), with 82609 (walk::climbable) and
+//! CE6D4 (xnvec::sine_times).
 use daggerfall::machine::{MEM_TOP, Machine};
 mod common;
 use common::hex;
@@ -27,6 +28,19 @@ fn matches_original() {
     let mut seen = std::collections::BTreeMap::new();
     for line in common::vectors("xnhand.txt").lines() {
         let f: Vec<&str> = line.split(" | ").collect();
+        let a: Vec<u32> = f[0].split(' ').map(hex).collect();
+        // 82609 and CE6D4: their EAX alone
+        if a[0] >= 3 {
+            common::fresh_case(&mut m);
+            let out = if a[0] == 3 {
+                daggerfall::walk::climbable(a[1]) as u32
+            } else {
+                daggerfall::xnvec::sine_times(&m, a[1], a[2])
+            };
+            assert_eq!(format!("ok {out:x} | -"), f[2..].join(" | "), "{line}");
+            *seen.entry(format!("{} ok", a[0])).or_insert(0) += 1;
+            continue;
+        }
         common::fresh_case(&mut m);
         m.mem[(MEM_TOP - 0x4000) as usize..MEM_TOP as usize].fill(0);
         m.mem[SCR..SCR + scr.len()].copy_from_slice(&scr);
@@ -34,7 +48,6 @@ fn matches_original() {
         m.mem[LIGHT..LIGHT + light.len()].copy_from_slice(&light);
         m.mem[0x14_2950..0x14_2950 + rows.len()].copy_from_slice(&rows);
         poke(&mut m, f[1]);
-        let a: Vec<u32> = f[0].split(' ').map(hex).collect();
         let r = match a[0] {
             0 => common::run(&mut m, |m| daggerfall::xnhand::rest(m, a[1], a[2]).map(|()| 0)),
             1 => common::run(&mut m, |m| daggerfall::xnhand::frame(m, a[1], a[2])),

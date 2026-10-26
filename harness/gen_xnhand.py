@@ -71,13 +71,13 @@ def place():
     return PIC + r.randrange(0, 0x400)
 
 
-def case(p):
+def case(p, aim=False):
     scr = SCR + r.choice([0, 0, r.randrange(0, 0x100)])
     if r.random() < 0.03:
         scr = TOP - r.randrange(0x8000, 0x12000)
     p.append((0x143550, 4, scr))
     p.append((0x195B80, 4, LIGHT + r.choice([0, 0, 0, r.randrange(0, 0x100)])))
-    op = r.choice([0, 1, 2, 2])
+    op = 2 if aim else r.choice([0, 1, 2, 2])
     if op:
         p.append((0x142944, 4, r.choice([0, r.getrandbits(32)])))
     at = place()
@@ -106,6 +106,8 @@ def case(p):
         return op, at, n, 0
     w, h = r.randrange(1, 0x80), r.randrange(1, 0x50)
     x, y = r.randrange(0, 0x140), r.choice([r.randrange(0, 0xC8), r.randrange(0, 0x10000)])
+    if aim:   # the frame's first row at the screen's very address
+        x = 0
     dirs = r.randrange(1, 6)
     d = r.randrange(0, dirs)
     words(p, at, (w, h, 0, x, y))
@@ -115,10 +117,12 @@ def case(p):
         if k == d:
             data += rle(p, data, w, h)
     off = r.choice([0, r.randrange(0, 0x40), r.randrange(-0x400, 0) & 0xFFFFFFFF])
+    if aim:
+        off = -y & 0xFFFFFFFF
     return op, at, d, off
 
 
-for n in range(N):
+def one(aim=False):
     leakcheck.fresh(e)
     e.write(TOP - 0x4000, bytes(0x4000))
     e.write(SCR, SCR_BYTES)
@@ -126,7 +130,7 @@ for n in range(N):
     e.write(LIGHT, LIGHT_BYTES)
     e.write(0x142950, ROWS)
     p = []
-    op, eax, edx, ebx = case(p)
+    op, eax, edx, ebx = case(p, aim)
     for a, size, v in p:
         e.write(a, (v & ((1 << 8 * size) - 1)).to_bytes(size, 'little')[:max(0, min(size, TOP - a))])
     try:
@@ -137,3 +141,25 @@ for n in range(N):
     print('%d %x %x %x | %s | %s | %08x' % (
         op, eax, edx, ebx, ','.join('%x:%x:%x' % (a, s, v & ((1 << 8 * s) - 1)) for a, s, v in p),
         res, fnv(e.read(SCR, 0x20000))), flush=True)
+
+
+def helper(op, a, b):
+    """82609(a) (a wall's texture climbable, walk.rs) or CE6D4(a, b)
+    (a times the sine, xnvec.rs): `OP EAX EDX 0 | | ok EAX | -`."""
+    leakcheck.fresh(e)
+    out = e.call(0x82609 if op == 3 else 0xCE6D4, eax=a, edx=b)
+    print('%d %x %x 0 |  | ok %x | -' % (op, a, b, out), flush=True)
+
+
+for n in range(N):
+    one()
+# aimed, on their own stream (the lines above unchanged): frames whose
+# first row starts at the screen's address (a run there drawn or not by
+# its kind's compare); 82609 about its bounds; CE6D4 over the angles
+r = random.Random(1000 + (int(sys.argv[2]) if len(sys.argv) > 2 else 1))
+for n in range(150):
+    one(aim=True)
+for w in [0, 1, 0xF9, 0xFA, 0xFB, 0x108, 0x109, 0x10A, 0xFFFFFFFF, 0x800000FB]:
+    helper(3, w, 0)
+for n in range(140):
+    helper(4, r.choice([r.randrange(0, 0x100), r.getrandbits(32)]), r.choice([r.randrange(0, 0x800), r.randrange(0, 0x1000)]))
