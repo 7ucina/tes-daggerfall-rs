@@ -420,8 +420,10 @@ impl Defaults {
                 let _ = map::load_region(m, self, args[0]);
                 0
             }
-            // 25BDD: the light level a light table is built for
-            0x2_5BDD => 0x40,
+            // 25BDD: a random encounter's creature (encounter.rs) - the
+            // dungeon's two tables of creatures for its random-monster
+            // markers (263D0); a constant 40h made them all ASCR0149
+            0x2_5BDD => crate::encounter::creature(m, args.first().copied().unwrap_or(0)).unwrap_or(0),
             // everything else: 0
             _ => 0,
         }
