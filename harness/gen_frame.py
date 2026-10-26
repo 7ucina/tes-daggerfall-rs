@@ -113,7 +113,7 @@ ARGS = {
     # a picture's record and showing the new object
     0x12a608: 2, 0x135de4: 2, 0x7e31c: 1,
     # 1025B's other systems
-    0x26476: 0, 0x3533f: 0, 0x78235: 0, 0xcdb7a: 3, 0x4bae2: 0, 0x44e89: 0, 0x8f31f: 0, 0x37014: 0,
+    0x26476: 0, 0x3533f: 0, 0x78235: 0, 0xcdb7a: 3, 0x4bae2: 0, 0x44e89: 0, 0x8f31f: 0,
     0x92903: 0, 0x685ec: 0,
     # the four screens' frames run for real (src/frame.rs: the character
     # sheet 3B59E, the book reader 59C84, the logbook 6A75C, the bank
@@ -122,16 +122,6 @@ ARGS = {
     0x3b1f3: 1, 0x3b436: 0, 0x59e2b: 0, 0x5a1c8: 1, 0x6a683: 1, 0x6a852: 0, 0x6b376: 1, 0x6b510: 0,
     0x6c29b: 2,
     0x8b080: 0,
-    # the spellmaker's frame 37014 and the court's step 2118B stay stubs:
-    # the cases reach their modes (2, 15h) with their set-up not theirs
-    # (the court's answered inside the links, 20C87 being one of Via's;
-    # the spellmaker's pictures and record random), and their drawing
-    # runs for real in the original while the ports call it by address
-    0x2118b: 0,
-    # starting a picked quest 4C242 too: a case's guild pick ([1961F5])
-    # loads a quest, whose callees run for real here and by address in
-    # the port
-    0x4c242: 0,
     # the conversation screen 14EA8, click.c's screens 75968, 75BF2, 76826 and their popup 75101, the text panel
     # 7CD98 and the rumour ticker 13C56 run for real (src/talkscreen.rs,
     # clickscreen.rs, panel.rs, ticker.rs)
@@ -335,7 +325,7 @@ def spin(uc, a, size, _):
         e.w8(0x142309, 0)
 
 
-for a_ in (0x4333b, 0x43500, 0x5d911, 0x56073, 0x560f0, 0x561e6):
+for a_ in (0x4333b, 0x43500, 0x5d911, 0x56073, 0x560f0, 0x561e6, 0x37740):
     e.uc.hook_add(UC_HOOK_CODE_, spin, begin=a_, end=a_)
 
 # The links' five ported callees run for real when the links call them
@@ -426,6 +416,20 @@ e.stub(0x144fb4, with_stack(0x144fb4))
 e.stub(0x144ed8, with_stack(0x144ed8, 2))
 e.stub(0x7ca85, with_stack(0x7ca85))
 e.stub(0xa0040, vga)
+
+
+def vga_copy(m):
+    """The checked memcpy only where the court (2118B, below) copies to the
+    VGA page (crime.c's pictures to a screen [143550] left at A0000h: in
+    this flat layout game code, the memcpy's own): as vga()."""
+    if m.reg('eax') != 0xA0000 or inside[0] != 0x2118b:
+        return emu.PASS
+    args = [m.reg(x) for x in REGS] + [m.stack_arg(0), m.stack_arg(1)]
+    calls.append(' '.join('%x' % v for v in [0xa1023] + args))
+    m.pop_args = 8
+
+
+e.stub(0xa1023, vga_copy)
 e.stub(0x63512, staler(0x63512, 0x10))
 
 
@@ -736,6 +740,64 @@ def screen_real(addr):
 for a_ in (0x12db50, 0x144f68, 0x144fb4, 0x144d00, 0x144ed8, 0x144e84, 0x7ca85, 0x7ca1f):
     if a_ in e.hooks:
         screen_real(a_)
+# The spellmaker's frame 37014, the court's step 2118B and starting a
+# picked quest 4C242 run for real (spellmaker.rs, crime.rs, qinit.rs: the
+# frame's adapter ByCall gives their hooks by address). While one runs,
+# what its port calls by address is stubbed here with the arguments the
+# port passes (registers, then logged stack dwords; ret N), answered from
+# the case's queue; anything else they call is as outside them.
+INSIDE = {
+    0x37014: {0x3f09f: (1, 0, 0), 0x3ec2a: (1, 0, 0), 0x69938: (3, 0, 0), 0x7d24f: (1, 0, 0),
+              0x39c09: (0, 0, 0), 0x3f181: (1, 0, 0), 0xcb552: (1, 0, 0), 0x3f358: (0, 0, 0),
+              0x12b49e: (2, 0, 0), 0x7ca1f: (4, 0, 4), 0x7caeb: (4, 1, 12), 0x12db50: (1, 0, 0),
+              0xce31c: (4, 0, 4), 0xcd20e: (3, 0, 0), 0x5a5d2: (3, 0, 0), 0x7ec8f: (4, 0, 4),
+              0x392ad: (0, 0, 0), 0x7d62b: (1, 0, 12), 0x37856: (1, 0, 0), 0x50069: (1, 0, 0)},
+    0x2118b: {0x6cb53: (1, 0, 0), 0xcdd81: (1, 0, 0), 0x3f09f: (1, 0, 0), 0x7d723: (0, 0, 0),
+              0x7d62b: (4, 3, 12), 0x1b470: (2, 0, 0), 0xa0024: (3, 0, 0), 0x8da91: (1, 0, 0)},
+    0x4c242: {},
+}
+# ... and what the ports run for real that the frame stubs: qinit.rs's
+# load reads the quest file with disk::load_file (6CB53 and the path
+# its finder builds, 6D13E, as REAL_FROM does for 78566)
+INSIDE_REAL = {0x4c242: {0x6cb53, 0x6d13e}}
+inside = [None]
+inside_rets = set()
+
+
+def inside_left(uc, addr, size, _):
+    inside[0] = None
+
+
+def inside_entry(uc, addr, size, _):
+    inside[0] = addr
+    ret = e.u32(e.reg('esp'))
+    if ret not in inside_rets:
+        inside_rets.add(ret)
+        e.uc.hook_add(UC_HOOK_CODE_, inside_left, begin=ret, end=ret)
+
+
+def inside_stub(addr):
+    old = e.hooks.get(addr)
+
+    def fn(m):
+        c = inside[0]
+        if c is not None and addr in INSIDE_REAL.get(c, ()):
+            return emu.PASS
+        if c is not None and addr in INSIDE[c]:
+            nr, ns, pop = INSIDE[c][addr]
+            args = [m.reg(x) for x in REGS[:nr]] + [m.stack_arg(i) for i in range(ns)]
+            calls.append(' '.join('%x' % v for v in [addr] + args))
+            m.set_reg('eax', answer(addr))
+            m.pop_args = pop
+            return None
+        return old(m) if old else emu.PASS
+    e.stub(addr, fn)
+
+
+for a_ in INSIDE:
+    e.uc.hook_add(UC_HOOK_CODE_, inside_entry, begin=a_, end=a_)
+for a_ in sorted({k for d_ in list(INSIDE.values()) + list(INSIDE_REAL.values()) for k in d_}):
+    inside_stub(a_)
 LINKS2 = 80 if PART == 2 else 0
 AIMS = {'main': 100, 1: 40, 2: 120}.get(PART, 0) + LINKS2
 for n in range(count + AIMS):
