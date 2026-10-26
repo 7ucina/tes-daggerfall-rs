@@ -686,6 +686,13 @@ const WAIT: u32 = 0x19_5DB8;
 pub const CARRY: u32 = 0x18_7CA4;
 /// The ticks and the game minute climbing was last looked at.
 const CLIMB_TICKS: u32 = 0x1A_5AE4;
+
+/// 82609: a wall of texture word `w` can be climbed - none (0) or
+/// one of FBh..108h (signed compares).
+pub fn climbable(w: u32) -> bool {
+    let w = w as i32;
+    w == 0 || (w > 0xFA && w < 0x109)
+}
 const CLIMB_MINUTE: u32 = 0x1A_5B00;
 /// Fell off a wall while climbing.
 const SLIPPED: u32 = 0x1A_5B30;

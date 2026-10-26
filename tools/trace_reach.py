@@ -1,0 +1,47 @@
+"""Which routines the original actually runs: run a generator with every
+emulator it makes hooked at basic-block starts, and append each routine
+start (re/decomp/functions.tsv) entered for the first time to OUT, one hex
+address per line (appended as found, so forked workers' finds land too).
+Usage: trace_reach.py OUT harness/gen_NAME.py ARGS...
+(e.g. trace_reach.py /tmp/r.txt harness/gen_turns.py re/game/FALL.EXE re/game 1 64)
+The generator's own output is thrown away."""
+import os
+import runpy
+import sys
+
+root = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..')
+out, gen, args = sys.argv[1], sys.argv[2], sys.argv[3:]
+funcs = set()
+for line in open(os.path.join(root, 're/decomp/functions.tsv')):
+    funcs.add(int(line.split('\t')[0], 16))
+# tools/ holds a dis.py that would shadow the standard library's
+sys.path[:] = [p for p in sys.path if os.path.abspath(p or '.') != os.path.dirname(os.path.abspath(__file__))]
+sys.path.insert(0, os.path.join(root, 'harness'))
+import emu  # noqa: E402
+from unicorn import UC_HOOK_BLOCK  # noqa: E402
+
+seen = set()
+sink = open(out, 'a', buffering=1)
+
+
+def block(uc, addr, size, user):
+    if addr in funcs and addr not in seen:
+        seen.add(addr)
+        sink.write('%X\n' % addr)
+
+
+init = emu.Emu.__init__
+
+
+def hooked(self, *a, **k):
+    init(self, *a, **k)
+    self.uc.hook_add(UC_HOOK_BLOCK, block, begin=0x10000, end=0x170000)
+
+
+emu.Emu.__init__ = hooked
+sys.argv = [gen] + args
+sys.stdout = open(os.devnull, 'w')
+try:
+    runpy.run_path(gen, run_name='__main__')
+except SystemExit:
+    pass
