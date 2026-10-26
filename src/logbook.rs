@@ -275,3 +275,97 @@ pub fn key(m: &mut Machine, h: &mut impl LogOpenHooks) -> Option<u32> {
     }
     Some(1)
 }
+
+/// What gathering the entries reaches outside the port: the quests'
+/// messages (4A748, through `TextHooks` - text::quest_message) and the
+/// copy page's file (6CB53).
+pub trait GatherHooks: crate::text::TextHooks {
+    /// 6CB53(name, dest): the file loaded into `dest`; None where the
+    /// game ends (its fatal box) or the original faults.
+    fn load_into(&mut self, m: &mut Machine, name: u32, dest: u32) -> Option<u32>;
+}
+
+/// The copy page's file name "copyfile.dat" ([186E20] points at it).
+const COPY_FILE: u32 = 0x18_6E20;
+const COPY_NAME: u32 = 0x17_5C6C;
+/// Set while 6ABA8 gathers (a message's codes read it).
+const GATHERING: u32 = 0x19_6295;
+/// The entry's place in the player's log ([195D94]) and its list word
+/// ([190BE4]) for the message's codes; the expanded message (190FE4).
+const LOG_PLACE: u32 = 0x19_5D94;
+const LIST_WORD: u32 = 0x19_0BE4;
+const MESSAGE: u32 = 0x19_0FE4;
+/// The player's object (its block +47h holds the quest slots).
+const PLAYER_OBJ: u32 = 0x19_59B0;
+
+/// 6ABA8: the logbook's entries gathered into [195C44] + 20000: with the
+/// copy page up and copyfile.dat on the hard disk, the file's strings
+/// (6AD60); else each of the player's 32 quest slots (the block +47h's
+/// words): a quest no longer running has its slot and its ten message
+/// words cleared; a running one's messages expanded (4A748, width 0, the
+/// slot's place +7C0h + 20h each and its list dword +2C0h + 28h each
+/// noted for the codes) and each non-empty one copied as an entry. The
+/// entries end with an empty string. None where the game ends or the
+/// original faults.
+pub fn gather(m: &mut Machine, h: &mut impl GatherHooks) -> Option<()> {
+    m.guard(|m| {
+        let mut buf = m.r32(WORK).wrapping_add(ENTRIES);
+        if m.r32(COPY_PAGE) != 0 && crate::disk::exists_hd(m, m.r32(COPY_FILE))? != 0 {
+            return copy_page(m, h);
+        }
+        m.w8(GATHERING, 1);
+        m.w32(COUNT, 0);
+        let base = m.r32(PLAYER_OBJ).wrapping_add(0x47);
+        for i in 0..0x20u32 {
+            let slot = base.wrapping_add(i * 2);
+            if m.r16(slot) == 0 {
+                continue;
+            }
+            let q = crate::quests::find(m, m.r16(slot) as i16 as i32 as u32);
+            if q == 0 {
+                m.w16(slot, 0);
+                let words = base.wrapping_add(0x40).wrapping_add(i * 0x14);
+                crate::cstring::memset_at(m, words, 0, 0x14, LOGBOOK_C, 0xCC, 0x14);
+                continue;
+            }
+            for j in 0..10u32 {
+                let w = base.wrapping_add(i * 0x14).wrapping_add(2 * j).wrapping_add(0x40);
+                if m.r16(w) == 0 {
+                    continue;
+                }
+                m.w32(LOG_PLACE, base.wrapping_add(0x7C0).wrapping_add(i << 5));
+                let list = base.wrapping_add(i * 0x28).wrapping_add(j << 2).wrapping_add(0x2C0);
+                m.w32(LIST_WORD, m.r32(list));
+                m.w8(MESSAGE, 0);
+                let msg = m.r16(w) as i16 as i32 as u32;
+                crate::text::quest_message(m, h, q, msg, 0)?;
+                if m.r8(MESSAGE) != 0 {
+                    crate::cstring::strcpy_at(m, buf, MESSAGE, 4, LOGBOOK_C, 0xD8);
+                    buf = buf.wrapping_add(strlen(m, buf).wrapping_add(1));
+                    m.w32(COUNT, m.r32(COUNT).wrapping_add(1));
+                }
+            }
+        }
+        m.w8(buf, 0);
+        m.w32(LOG_PLACE, 0);
+        m.w8(GATHERING, 0);
+        Some(())
+    })
+    .flatten()
+}
+
+/// 6AD60: the copy page's entries: the buffer cleared (88B8h bytes),
+/// copyfile.dat loaded into it, its strings counted onto [1A3FA8], two
+/// zeros after them.
+fn copy_page(m: &mut Machine, h: &mut impl GatherHooks) -> Option<()> {
+    let mut buf = m.r32(WORK).wrapping_add(ENTRIES);
+    crate::cstring::memset_at(m, buf, 0, 0x88B8, LOGBOOK_C, 0xE9, 4);
+    h.load_into(m, COPY_NAME, buf)?;
+    while m.r8(buf) != 0 && !m.faulted() {
+        buf = buf.wrapping_add(strlen(m, buf).wrapping_add(1));
+        m.w32(COUNT, m.r32(COUNT).wrapping_add(1));
+    }
+    m.w8(buf, 0);
+    m.w8(buf.wrapping_add(1), 0);
+    Some(())
+}
