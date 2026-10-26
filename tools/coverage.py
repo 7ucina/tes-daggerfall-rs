@@ -4,7 +4,10 @@ Ghidra's function list,
 grouped by source module (tools/modules.py ranges, re/modules.txt).
 Addresses cited inside a `pub trait` (hooks: callees) don't count;
 addresses listed in src/*_ported.txt (handler tables) do.
-Usage: coverage.py [re/decomp/functions.tsv] [re/modules.txt]"""
+With --classes (needs DAGGER_EXE), every routine is put in one class
+instead (see classify() below): tested, ported-untested, hooked,
+unreferenced; totals by routine and by byte, then per module.
+Usage: coverage.py [--classes] [re/decomp/functions.tsv] [re/modules.txt]"""
 import bisect
 import glob
 import os
@@ -12,8 +15,10 @@ import re
 import sys
 
 root = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..')
-ftsv = sys.argv[1] if len(sys.argv) > 1 else os.path.join(root, 're/decomp/functions.tsv')
-mtxt = sys.argv[2] if len(sys.argv) > 2 else os.path.join(root, 're/modules.txt')
+classes = '--classes' in sys.argv
+args = [a for a in sys.argv[1:] if not a.startswith('-')]
+ftsv = args[0] if args else os.path.join(root, 're/decomp/functions.tsv')
+mtxt = args[1] if len(args) > 1 else os.path.join(root, 're/modules.txt')
 funcs = {}
 for line in open(ftsv):
     a, n, _ = line.split('\t')
@@ -53,6 +58,137 @@ for line in open(mtxt):
     mods.append((lo, hi, name))
 mods.sort()
 starts = [m[0] for m in mods]
+
+
+def module_of(a):
+    i = bisect.bisect_right(starts, a) - 1
+    if a >= 0xc0000:
+        return 'XnGine'
+    if i < 0:
+        return '?'
+    return mods[i][2] if a <= mods[i][1] else mods[i][2] + '+'
+
+
+def literals(paths, pat):
+    """Function starts written as hex literals in these files."""
+    out = set()
+    for p in paths:
+        for h in re.findall(pat, open(p, errors='replace').read()):
+            v = int(h.replace('_', ''), 16)
+            if v in funcs:
+                out.add(v)
+    return out
+
+
+def classify():
+    """Each routine's class, from static evidence (an approximation):
+    tested   ported, and reached from a routine a generator names (a hex
+             literal in harness/*.py) through direct calls between ported
+             routines - a generator runs the original there and the port
+             is compared against it (callees left unported are stubbed);
+    ported   ported but not reached that way: no differential test is
+             known to run it (it may still run inside Engine tests);
+    hooked   not ported, but the port or a generator names it (an answer
+             arm, a hook, a stub): something stands in for it;
+    none     named nowhere in src/ or harness/; split by whether the
+             original reaches it from main 10010 through direct calls
+             (calls through tables aren't followed, so 'unreached' is an
+             upper bound on dead code)."""
+    # tools/ (this script's directory) holds a dis.py that would shadow
+    # the standard library's, which capstone imports
+    sys.path[:] = [p for p in sys.path if os.path.abspath(p or '.') != os.path.dirname(os.path.abspath(__file__))]
+    sys.path.insert(0, os.path.join(root, 'harness'))
+    import capstone
+    import le
+    exe = le.LE(os.environ['DAGGER_EXE'])
+    o = exe.obj_at(1)
+    data = bytes(o.data)
+    md = capstone.Cs(capstone.CS_ARCH_X86, capstone.CS_MODE_32)
+    calls = {}
+    for a, n in funcs.items():
+        lo = a - o.base
+        if lo < 0 or lo + n > len(data):
+            continue
+        # a direct call or jump, or any immediate that is a function start
+        # (an address taken: a callback, a handler stored in a table)
+        es = set()
+        for i in md.disasm(data[lo:lo + n], a):
+            for h in re.findall(r'0x([0-9a-f]{5,6})\b', i.op_str):
+                v = int(h, 16)
+                if v in funcs and v != a:
+                    es.add(v)
+        calls[a] = es
+    # a dispatch table's entries (data, not code): the text expander's %code
+    # handlers and the like, listed in src/*_ported.txt, hang off whatever
+    # names any of their table's ported entries
+    for p in glob.glob(os.path.join(root, 'src/*_ported.txt')):
+        tab = literals([p], r'\b([0-9A-Fa-f]{5,6})\b')
+        for a in tab:
+            calls.setdefault(a, set()).update(tab - {a})
+    gens = glob.glob(os.path.join(root, 'harness/*.py'))
+    srcs = glob.glob(os.path.join(root, 'src/**/*.rs'), recursive=True)
+    # a generator names a routine in code (0x154e20) or in its docstring
+    # and comments (`the sphere test 15CF18`)
+    named_h = literals(gens, r'0x([0-9A-Fa-f_]{5,8})\b') | literals(gens, r'\b([0-9A-F]{5,6})\b')
+    named_s = literals(srcs, r'0x([0-9A-Fa-f_]{5,8})\b') | literals(srcs, r'\b([0-9A-F]{5,6})\b')
+    tested = set()
+    todo = [a for a in named_h if a in cited]
+    while todo:
+        a = todo.pop()
+        if a in tested:
+            continue
+        tested.add(a)
+        todo.extend(c for c in calls.get(a, ()) if c in cited)
+    reach = set()
+    todo = [0x10010]
+    while todo:
+        a = todo.pop()
+        if a in reach:
+            continue
+        reach.add(a)
+        todo.extend(calls.get(a, ()))
+    cls = {}
+    for a in funcs:
+        if a in tested:
+            cls[a] = 'tested'
+        elif a in cited:
+            cls[a] = 'ported'
+        elif a in named_h or a in named_s:
+            cls[a] = 'hooked'
+        elif a in reach:
+            cls[a] = 'none-reached'
+        else:
+            cls[a] = 'none-unreached'
+    return cls
+
+
+if classes:
+    cls = classify()
+    names = ('tested', 'ported', 'hooked', 'none-reached', 'none-unreached')
+    for part, keep in (('game (below C0000h)', lambda a: a < 0xc0000),
+                       ('XnGine (C0000h on)', lambda a: a >= 0xc0000)):
+        xs = [a for a in funcs if keep(a)]
+        tot_n, tot_b = len(xs), sum(funcs[a] for a in xs)
+        print('%s: %d routines, %d bytes' % (part, tot_n, tot_b))
+        for c in names:
+            ys = [a for a in xs if cls[a] == c]
+            b = sum(funcs[a] for a in ys)
+            print('  %-15s %5d routines %5.1f%%  %7d bytes %5.1f%%' % (
+                c, len(ys), 100 * len(ys) / tot_n, b, 100 * b / tot_b))
+    print()
+    print('%-14s %s' % ('module', '  '.join('%-15s' % c for c in names)) + '  (routines/bytes)')
+    per = {}
+    for a, c in cls.items():
+        m = per.setdefault(module_of(a), {k: [0, 0] for k in names})
+        m[c][0] += 1
+        m[c][1] += funcs[a]
+    for m in sorted(per, key=lambda m: (m == 'XnGine', m)):
+        print('%-14s %s' % (m, '  '.join('%4d/%-10d' % tuple(per[m][c]) for c in names)))
+    if '-v' in sys.argv or os.environ.get('COVERAGE_LIST'):
+        for a in sorted(cls):
+            print('%X\t%d\t%s\t%s' % (a, funcs[a], cls[a], module_of(a)))
+    sys.exit(0)
+
 game = [a for a in funcs if a < 0xc0000]
 print('ported %d of %d game functions (%d of %d bytes)' % (
     len([a for a in cited if a < 0xc0000]), len(game),
