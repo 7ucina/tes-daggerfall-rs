@@ -4,7 +4,7 @@
 //! spellmaker's spin on its closing key 37740 (the key let go); a step
 //! of the trail 76DB9, the arrow 8059B / 80637, the ongoing effects 67D4F
 //! with a condition's bonus (67A1D), the room notice 80051 (8BD50) and the
-//! swing's pick buffer.
+//! swing's pick buffer; XnGine's heading C808D (text.rs).
 mod common;
 
 use daggerfall::engine::{Engine, Input, Options};
@@ -166,4 +166,18 @@ fn the_swings_pick_has_a_buffer() {
     e.m.w32(buf + 4, 0x5678);
     let got: Vec<u32> = (0..3).map(|_| e.h.stale(&mut e.m, 0x1_3F4B)).collect();
     assert_eq!(got, vec![buf, 0x1234, 0x5678]);
+}
+
+/// C808D(x0, z0, x1, z1): XnGine's heading from a point to another
+/// (text::heading), not a default 0: due east, west and south differ.
+#[test]
+fn headings_are_measured() {
+    let Some(mut e) = new_game() else { return };
+    let east = answer(&mut e, 0xC_808D, &[0, 0, 0x1000, 0]);
+    let west = answer(&mut e, 0xC_808D, &[0x1000, 0, 0, 0]);
+    let south = answer(&mut e, 0xC_808D, &[0, 0x1000, 0, 0]);
+    assert_eq!(east, daggerfall::text::heading(&e.m, 0, 0, 0x1000, 0).unwrap());
+    assert_eq!(west, daggerfall::text::heading(&e.m, 0x1000, 0, 0, 0).unwrap());
+    assert!(east != west && east != south && west != south, "{east:x} {west:x} {south:x}");
+    assert_eq!(e.defaulted().get(&0xC_808D), None, "C808D runs for real");
 }

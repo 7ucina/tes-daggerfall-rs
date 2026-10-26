@@ -291,6 +291,16 @@ impl Defaults {
         if let Some(r) = crate::sky::route(m, self, addr) {
             return r;
         }
+        // 5DB95: the compass (compass.rs); C808D: XnGine's heading from a
+        // point to another (text::heading)
+        if addr == 0x5_DB95 {
+            let _ = crate::compass::compass(m, args.first().copied().unwrap_or(0));
+            return 0;
+        }
+        if addr == 0xC_808D {
+            let a = |i: usize| args.get(i).copied().unwrap_or(0);
+            return crate::text::heading(m, a(0), a(1), a(2), a(3)).unwrap_or(0);
+        }
         // 4A6B5: TEXT.RSC's record into 190FE4, for real (text.rs; the
         // start's "You pass a stack of firewood" among others)
         if addr == 0x4_A6B5 {
@@ -575,6 +585,7 @@ impl Defaults {
             _ => {}
         }
         *self.answered.entry(addr).or_insert(0) += 1;
+        note_default(addr, self.answered[&addr]);
         match addr {
             // 50069, the fatal box (the caller has set the exit): its text
             0x5_0069 => {
@@ -636,6 +647,29 @@ impl Defaults {
             // everything else: 0
             _ => 0,
         }
+    }
+}
+
+/// With ENGINE_DEFAULTS=FILE: each address answered by default, with the
+/// port's routines that reached it (the first frames of the crate's own
+/// outside engine.rs), appended to FILE for its first few answers - the
+/// inventory of what's still defaulted (docs/rounds/wholeframe-5.md).
+fn note_default(addr: u32, count: u64) {
+    let Some(path) = std::env::var_os("ENGINE_DEFAULTS") else { return };
+    if count > 4 {
+        return;
+    }
+    let bt = std::backtrace::Backtrace::force_capture().to_string();
+    let frames: Vec<&str> = bt
+        .lines()
+        .filter_map(|l| l.trim().split_once(": ").map(|(_, f)| f))
+        .filter(|f| f.starts_with("daggerfall::") && !f.starts_with("daggerfall::engine::"))
+        .take(3)
+        .collect();
+    let test = std::thread::current().name().unwrap_or("").to_string();
+    use std::io::Write;
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
+        let _ = writeln!(f, "{addr:x}\t{test}\t{}", frames.join(" < "));
     }
 }
 
