@@ -25,15 +25,13 @@ What main does that the harness can't, and what stands in:
 - 4FF2E (the palette to the DAC) waits on the retrace: [1997F4] is
   copied to `dac` instead.
 
-XnGine patches its own code while it draws, and unicorn would run stale
-translations of it: the scene drops a translation when its code is
-written (harness/smc.py). Without that the first frame digests 6b8a2245
-(an emulator artifact); with it f5371181, as stepping the generated
-drawers one instruction at a time gives.
+XnGine patches its own code while it draws; unicorn runs that exactly
+(docs/HARNESS.md, "Self-modifying code": stepping the whole first frame
+one instruction at a time gives the same 6b8a2245).
 
     s = Scene(exe, game)          # ~5 s
     s.restore()                   # before each case (and flushes TBs)
-    s.e.call(0x1025b, budget=...) # one frame: ~23M instructions, ~17 s
+    s.e.call(0x1025b, budget=...) # one frame: ~23M instructions, ~3 s
 
 With the shipped Z.CFG the start is Privateer's Hold (region 17, a
 dungeon: [1789FA] = 3, location 0B3h)."""
@@ -43,7 +41,6 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import dos  # noqa: E402
-import smc  # noqa: E402
 from unicorn import UC_HOOK_INSN  # noqa: E402
 from unicorn.x86_const import UC_X86_INS_OUT  # noqa: E402
 
@@ -82,10 +79,6 @@ class Scene:
         # copied here for pictures (the game never reads the DAC back)
         pal = e.read(e.u32(0x1997F4), 768)
         self.dac[:] = bytes(c & 0x3F for c in pal)
-        # XnGine patches its own code while it draws: translations of
-        # written code must go, or patched instructions run with their old
-        # bytes (harness/smc.py; the frame's digest changes without it)
-        smc.install(e)
         self.snap = dos.Snapshot(e, self.d)
 
     def _out(self, uc, port, size, value, _):

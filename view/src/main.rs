@@ -4,7 +4,10 @@
 //! the game's own palette (ARENA2\PAL.PAL), on a 320x200 framebuffer scaled
 //! to the window. The game turns about 18 times a second (a BIOS tick a
 //! turn); arrows/keys are passed as scan codes to the input.
-//!   dagger-view [--turns N] [--shot OUT.ppm]
+//! While a screen the port draws is up (the game's mode [196274] set: the
+//! character sheet on F5 and the logbook on L, by the game's own
+//! bindings; Escape closes them) the game's own screen is shown instead.
+//!   dagger-view [--turns N] [--press SCAN] [--shot OUT.ppm]
 //! (DAGGER_EXE: FALL.EXE.) --shot runs N turns headless and writes the
 //! frame instead of opening a window.
 use std::num::NonZeroU32;
@@ -42,6 +45,23 @@ fn palette(exe: &std::path::Path) -> [u32; 256] {
         }
     }
     pal
+}
+
+/// The game's mode byte: 0 in the world, else a screen is up (3 the
+/// character sheet, 0Eh the logbook ...); and XnGine's screen pointer.
+const MODE: u32 = 0x19_6274;
+const SCREEN: u32 = 0x14_3550;
+
+/// The frame shown: while a screen is up (one the port draws for real,
+/// such as the character sheet), the game's own 320x200 screen; else the
+/// placeholder plot.
+fn show(m: &Machine, out: &mut [u8; W * H]) {
+    let at = m.r32(SCREEN) as usize;
+    if m.r8(MODE) != 0 && at != 0 && at + W * H <= m.mem.len() {
+        out.copy_from_slice(&m.mem[at..at + W * H]);
+    } else {
+        plot(m, out);
+    }
 }
 
 /// The placeholder frame: palette indices, the world's objects plotted
@@ -88,10 +108,21 @@ fn scan(k: KeyCode) -> Option<u8> {
         KeyCode::KeyC => 0x2E,
         KeyCode::KeyG => 0x22,
         KeyCode::KeyI => 0x17,
+        KeyCode::KeyL => 0x26,
         KeyCode::KeyM => 0x32,
         KeyCode::KeyR => 0x13,
         KeyCode::KeyT => 0x14,
         KeyCode::KeyW => 0x11,
+        KeyCode::F1 => 0x3B,
+        KeyCode::F2 => 0x3C,
+        KeyCode::F3 => 0x3D,
+        KeyCode::F4 => 0x3E,
+        KeyCode::F5 => 0x3F,
+        KeyCode::F6 => 0x40,
+        KeyCode::F7 => 0x41,
+        KeyCode::F8 => 0x42,
+        KeyCode::F9 => 0x43,
+        KeyCode::F10 => 0x44,
         _ => return None,
     })
 }
@@ -121,7 +152,7 @@ impl App {
         }
         self.input.dx = 0;
         self.input.dy = 0;
-        plot(&self.engine.m, &mut self.frame);
+        show(&self.engine.m, &mut self.frame);
     }
 
     fn draw(&mut self) {
@@ -223,10 +254,16 @@ fn main() {
     };
     if let Some(shot) = opt("--shot") {
         let turns: u32 = opt("--turns").and_then(|s| s.parse().ok()).unwrap_or(10);
-        for _ in 0..turns {
+        // --press SCAN (hex): that key held for the first turn
+        let press = opt("--press").and_then(|s| u8::from_str_radix(&s, 16).ok());
+        for t in 0..turns {
+            app.input.keys.clear();
+            if t == 0 {
+                app.input.keys.extend(press);
+            }
             app.step();
         }
-        plot(&app.engine.m, &mut app.frame);
+        show(&app.engine.m, &mut app.frame);
         write_ppm(&shot, &app.frame, &app.pal).expect("write the shot");
         println!("{:?}", app.engine.state());
         return;

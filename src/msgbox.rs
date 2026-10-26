@@ -30,7 +30,7 @@
 //! dwords whose high halves are whatever its `mov ax` left there, and only
 //! ever reads their low halves (movsx).
 use crate::machine::Machine;
-use crate::{cstring, heap, screen, text};
+use crate::{cstring, heap, input, screen, text};
 
 pub const OVER: u32 = 0x19_9650;
 pub const BOX_W: u32 = 0x19_9668;
@@ -327,4 +327,350 @@ fn layout_body(m: &mut Machine, h: &mut impl BoxHooks, rec: u32, out: u32) -> Op
         return None;
     }
     Some(())
+}
+
+// The modal box (text.c 3EC2A, 3F25E, 3F358, 3F557): the box above drawn
+// over a copy of the screen, frame after frame, until it is answered.
+
+/// [196270]: the open box's kind (0: none; 1 a notice, 2 a typed answer,
+/// 4 one closed from outside, 5 buttons).
+pub const KIND: u32 = 0x19_6270;
+/// [196271]: the button chosen (kind 5).
+pub const ANSWER: u32 = 0x19_6271;
+/// [196272] / [196274]: the screen shown and the game's mode (8 while a
+/// box is up), pushed on the mode stack (7D0DA) and popped (7D12D).
+pub const SHOWN: u32 = 0x19_6272;
+pub const MODE: u32 = 0x19_6274;
+/// [19626F]: the mode on top of the stack (FFh with none).
+pub const PREV_MODE: u32 = 0x19_626F;
+/// The mode stack: a word depth and (shown, mode) byte pairs.
+pub const DEPTH: u32 = 0x1A_5A52;
+pub const STACK: u32 = 0x1A_53E8;
+/// [196279]: the mouse buttons held from before the box (a click counts
+/// once they are let go).
+pub const HELD: u32 = 0x19_6279;
+/// [12AC00]: the mouse's buttons; [12AC04] / [12AC06] its x and y.
+pub const MOUSE: u32 = 0x12_AC00;
+/// [19965C]: the screen as it was, put back every frame.
+pub const SAVED: u32 = 0x19_965C;
+/// [199654]: the drawn box (3DCF4's block).
+pub const BLOCK: u32 = 0x19_9654;
+/// [19966C]: 8C5C9's answer (kind 2).
+pub const TYPED: u32 = 0x19_966C;
+/// [195F2E]: frames left before a notice closes itself (0: none).
+pub const COUNTDOWN: u32 = 0x19_5F2E;
+/// [195F34]: with [1940D5] bit 40h the box's bottom (else it is centred).
+pub const BOTTOM: u32 = 0x19_5F34;
+/// [195F38]: the buttons' y.
+pub const BUTTON_Y: u32 = 0x19_5F38;
+/// The buttons: their count is how many of [19608F], [196090], [196091]
+/// are set before the first clear one; each names its picture (1-based,
+/// 200h bytes of BUTTONS.RCI at [195B90]); [196033..196035] their keys.
+const BUTTON_PICS: u32 = 0x19_608F;
+const BUTTON_KEYS: u32 = 0x19_6033;
+const BUTTON_ART: u32 = 0x19_5B90;
+const FLAGS_D4: u32 = 0x19_40D4;
+const WIDTH: u32 = 0x17_8A08;
+const TICKS: u32 = 0x46C;
+const CLOSED_AT: u32 = 0x19_5C40;
+const SOUND_SOURCE: u32 = 0x19_5AA4;
+
+/// What the modal box reaches outside text.c, by address: 12B136 (the
+/// mouse read), 4FF57 (0), 81425, CDD81 (1), 6987B, 8C5C9 (its answer
+/// returned), 69938 (sound, source, volume) and 5F50B.
+pub trait ModalHooks: text::TextHooks {
+    fn call(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32;
+}
+
+/// 3DCF4's hooks while the box is opened: the buttons drawn for real.
+struct Opening<'a, H>(&'a mut H);
+
+impl<H: ModalHooks> BoxHooks for Opening<'_, H> {
+    fn call(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32 {
+        if addr == 0x3_F71B {
+            buttons(m, args[0]);
+            return 0;
+        }
+        ModalHooks::call(self.0, m, addr, args)
+    }
+}
+
+/// 7D0DA: the screen shown and the mode pushed; the mode noted in
+/// [19626F].
+pub fn push_mode(m: &mut Machine) {
+    let i = s16(m.r16(DEPTH) as u32) as u32;
+    m.w8(STACK.wrapping_add(i.wrapping_mul(2)), m.r8(SHOWN));
+    m.w16(DEPTH, m.r16(DEPTH).wrapping_add(1));
+    m.w8(STACK.wrapping_add(1).wrapping_add(i.wrapping_mul(2)), m.r8(MODE));
+    m.w8(PREV_MODE, m.r8(MODE));
+}
+
+/// 7D12D: the screen shown and the mode popped; [19626F] the mode now on
+/// top (FFh with none).
+pub fn pop_mode(m: &mut Machine) {
+    m.w16(DEPTH, m.r16(DEPTH).wrapping_sub(1));
+    let at = STACK.wrapping_add((s16(m.r16(DEPTH) as u32) as u32).wrapping_mul(2));
+    m.w8(SHOWN, m.r8(at));
+    m.w8(MODE, m.r8(at.wrapping_add(1)));
+    let top = if m.r16(DEPTH) == 0 { 0xFF } else { m.r8(at.wrapping_add(1)) };
+    m.w8(PREV_MODE, top);
+}
+
+/// How many buttons: one per picture set before the first clear one.
+fn button_count(m: &Machine) -> u32 {
+    if m.r8(BUTTON_PICS + 1) == 0 {
+        1
+    } else if m.r8(BUTTON_PICS + 2) == 0 {
+        2
+    } else {
+        3
+    }
+}
+
+/// The buttons' left edges (each 20h wide, 10h high).
+fn button_xs(n: u32) -> &'static [i32] {
+    match n {
+        1 => &[0x90],
+        2 => &[0x70, 0xB0],
+        _ => &[0x60, 0x90, 0xC0],
+    }
+}
+
+/// 3F71B: the buttons drawn at `y` (a word; with [1940D5] bit 40h the y
+/// kept is moved as the box is: by its bottom [195F34] less its height,
+/// less where a centred box would be), the y kept in [195F38].
+pub fn buttons(m: &mut Machine, y: u32) -> Option<()> {
+    let y = s16(y);
+    let mut at = y as u16;
+    if m.r8(FLAGS_D5) & 0x40 != 0 {
+        let bh = s16(m.r16(BOX_H) as u32);
+        let d = s16(m.r16(BOTTOM) as u32).wrapping_sub(bh).wrapping_sub(0x64i32.wrapping_sub(bh >> 1));
+        at = y.wrapping_add(d) as u16;
+    }
+    m.w16(BUTTON_Y, at);
+    let n = button_count(m);
+    for (k, &x) in button_xs(n).iter().enumerate() {
+        let pic = (m.r8(BUTTON_PICS + k as u32) as u32).wrapping_sub(1) << 9;
+        let src = pic.wrapping_add(m.r32(BUTTON_ART));
+        screen::blit(m, x, y, 0x20, 0x10, src)?;
+        if m.faulted() {
+            return None;
+        }
+    }
+    Some(())
+}
+
+/// 3F89F: the button (1-based) whose key is down, or else, with a button
+/// of the mouse down and none held from before, the one under (x, y)
+/// (strictly inside); 0 for none.
+pub fn hit(m: &Machine, x: u32, y: u32) -> u32 {
+    let (x, y) = (s16(x), s16(y));
+    let n = button_count(m);
+    for k in 0..n {
+        let key = m.r8(BUTTON_KEYS + k) as u32;
+        if key != 0 && m.r8(input::KEYS + key) != 0 {
+            return k + 1;
+        }
+    }
+    if m.r8(MOUSE) == 0 || m.r8(HELD) != 0 {
+        return 0;
+    }
+    let top = m.r16(BUTTON_Y) as i32;
+    for (k, &left) in button_xs(n).iter().enumerate() {
+        if x > left && y > top && x < left + 0x20 && y < top + 0x10 {
+            return k as u32 + 1;
+        }
+    }
+    0
+}
+
+/// 3F557: the box closed (if there is one): [1940D5]'s bits 1, 40h and
+/// 20h cleared, its block freed, the kind cleared and the mode popped,
+/// then the mouse read until its buttons are let go.
+pub fn close(m: &mut Machine, h: &mut impl ModalHooks) {
+    if m.r32(BLOCK) == 0 {
+        return;
+    }
+    m.w8(FLAGS_D5, m.r8(FLAGS_D5) & 0x9E);
+    let b = m.r32(BLOCK);
+    if b != 0 && b != FREED {
+        heap::release(m, b, TEXT_C, 0x3B6);
+    }
+    m.w32(BLOCK, 0);
+    m.w8(KIND, 0);
+    pop_mode(m);
+    while m.r8(MOUSE) != 0 {
+        h.call(m, 0x12_B136, &[]);
+    }
+    m.w8(HELD, 0);
+    m.w8(MOUSE, 0);
+}
+
+/// 3F358: a frame of the box (while the mode is 8, or kind 4 at any time):
+/// the block drawn transparent, centred (or on its bottom with [1940D5]
+/// bit 40h), the colour 92h; then by kind what closes it:
+/// - 1: the countdown running out, [1940D5] bit 1 with no left or right
+///   button, enter (7D068), or a click once nothing is held - in that
+///   order, each tried only while the earlier did not close it; the mouse
+///   is read until let go;
+/// - 2: 8C5C9's answer (in [19966C]) nonzero;
+/// - 4: [1940D5] bit 20h;
+/// - 5: escape with [1940D4] bit 1, or a button (3F89F): sound CBh and the
+///   button to [196271].
+pub fn frame(m: &mut Machine, h: &mut impl ModalHooks) -> Option<()> {
+    if m.r8(KIND) != 4 && m.r8(MODE) != 8 {
+        return Some(());
+    }
+    m.w8(screen::COLOUR, 0x92);
+    let (bw, bh) = (s16(m.r16(BOX_W) as u32), s16(m.r16(BOX_H) as u32));
+    let y = if m.r8(FLAGS_D5) & 0x40 != 0 {
+        s16(m.r16(BOTTOM) as u32).wrapping_sub(bh)
+    } else {
+        0x64i32.wrapping_sub(bh >> 1)
+    };
+    screen::picture(m, 0xA0i32.wrapping_sub(bw >> 1), y, bw, bh, m.r32(BLOCK))?;
+    if m.faulted() {
+        return None;
+    }
+    match m.r8(KIND) {
+        1 => {
+            let mut done = false;
+            if m.r16(COUNTDOWN) != 0 {
+                m.w16(COUNTDOWN, m.r16(COUNTDOWN).wrapping_sub(1));
+                done = m.r16(COUNTDOWN) == 0;
+            }
+            done = done || (m.r8(FLAGS_D5) & 1 != 0 && m.r8(MOUSE) & 3 == 0);
+            done = done || input::key_pressed(m, 0x1C) != 0;
+            done = done || (m.r8(MOUSE) != 0 && m.r8(HELD) == 0);
+            if done {
+                m.w8(HELD, 0);
+                close(m, h);
+                while m.r8(MOUSE) != 0 {
+                    h.call(m, 0x12_B136, &[]);
+                }
+            }
+        }
+        2 => {
+            let typed = h.call(m, 0x8_C5C9, &[]) as u8;
+            m.w8(TYPED, typed);
+            if m.r8(TYPED) != 0 {
+                close(m, h);
+            }
+        }
+        4 => {
+            if m.r8(FLAGS_D5) & 0x20 != 0 {
+                close(m, h);
+            }
+        }
+        5 => {
+            if m.r8(FLAGS_D4) & 1 != 0 && m.r8(input::KEYS + 1) != 0 {
+                close(m, h);
+            } else {
+                let k = hit(m, m.r16(MOUSE + 4) as u32, m.r16(MOUSE + 6) as u32);
+                if k as u16 != 0 {
+                    let source = m.r32(SOUND_SOURCE);
+                    h.call(m, 0x6_9938, &[0xCB, source, 0x6E]);
+                    m.w8(ANSWER, k as u8);
+                    close(m, h);
+                }
+            }
+        }
+        _ => {}
+    }
+    Some(())
+}
+
+/// 3F25E: the box's loop: with the buttons taken as held, while the mode
+/// is 8 the screen is put back from [19965C], 4FF57 (0) runs with scan
+/// codes 1Dh, 2Dh and 2Ah all down, then the box's frame (3F358), 81425, CDD81
+/// (1) and, every sixteenth frame of [1959AC], 6987B. Then the BIOS ticks
+/// go to [195C40], the saved screen is freed, and the mouse is read until
+/// let go.
+pub fn run(m: &mut Machine, h: &mut impl ModalHooks) -> Option<()> {
+    m.w8(HELD, 1);
+    m.w8(MOUSE, 1);
+    while m.r8(MODE) == 8 {
+        cstring::memcpy_at(m, m.r32(screen::SCREEN), m.r32(SAVED), 64000, TEXT_C, 0x372, 4);
+        if m.faulted() {
+            return None;
+        }
+        if m.r8(input::KEYS + 0x1D) != 0 && m.r8(input::KEYS + 0x2D) != 0 && m.r8(input::KEYS + 0x2A) != 0 {
+            h.call(m, 0x4_FF57, &[0]);
+        }
+        frame(m, h)?;
+        if m.faulted() {
+            return None;
+        }
+        h.call(m, 0x8_1425, &[]);
+        h.call(m, 0xC_DD81, &[1]);
+        if m.r8(0x19_59AC) & 0xF == 0 {
+            h.call(m, 0x6_987B, &[]);
+        }
+    }
+    m.w32(CLOSED_AT, m.r32(TICKS));
+    let s = m.r32(SAVED);
+    if s != 0 && s != FREED {
+        heap::release(m, s, TEXT_C, 0x37D);
+        m.w32(SAVED, FREED);
+    }
+    while m.r8(MOUSE) != 0 {
+        h.call(m, 0x12_B136, &[]);
+    }
+    Some(())
+}
+
+/// 3EC2A: the message box of `text`, kind `kind` (a word; see [196270]),
+/// unless one is open: the screen saved into a new block ([19965C]), font
+/// 4, the text copied and laid out by 3D9B1 (flags 8002h, or 8006h for
+/// kind 5, which also clears [196271]; the width [178A08]; work blocks of
+/// 2000h, or twice the text from 1000h on) and drawn by 3DCF4 into
+/// [199654], the layout freed; then the kind set, the mode pushed and made
+/// 8 (shown 1), the buttons held noted, the mouse read and the loop run.
+/// None where the original faults or the expander meets an unported code.
+pub fn open(m: &mut Machine, h: &mut impl ModalHooks, text: u32, kind: u32) -> Option<()> {
+    m.guard(|m| open_body(m, h, text, kind)).flatten()
+}
+
+fn open_body(m: &mut Machine, h: &mut impl ModalHooks, src: u32, kind: u32) -> Option<()> {
+    if m.r8(KIND) != 0 {
+        return Some(());
+    }
+    let saved = heap::alloc(m, 64000, TEXT_C, 0x2B9);
+    m.w32(SAVED, saved);
+    cstring::memcpy_at(m, m.r32(SAVED), m.r32(screen::SCREEN), 64000, TEXT_C, 0x2BA, 4);
+    if m.faulted() {
+        return None;
+    }
+    screen::font_select(m, 4);
+    let n = cstring::strlen(m, src);
+    if m.faulted() {
+        return None;
+    }
+    let buf = heap::alloc(m, n.wrapping_add(0x10), TEXT_C, 0x2BE);
+    let work = if (n as i32) < 0x1000 { 0x2000 } else { n.wrapping_add(n) };
+    let w1 = heap::alloc(m, work, TEXT_C, 0x2BF);
+    let w2 = heap::alloc(m, work, TEXT_C, 0x2C0);
+    cstring::strcpy_at(m, buf, src, 4, TEXT_C, 0x2C1);
+    if m.faulted() {
+        return None;
+    }
+    let flags = if s16(kind) == 5 {
+        m.w8(ANSWER, 0);
+        4
+    } else {
+        0
+    };
+    let width = s16(m.r16(WIDTH) as u32) as u32;
+    let rec = text::format_record(m, h, (flags | 0x8002) & 0xFFFF, width, buf, w1, w2)?;
+    layout_body(m, &mut Opening(h), rec, BLOCK)?;
+    if rec != 0 && rec != FREED {
+        heap::release(m, rec, TEXT_C, 0x2CD);
+    }
+    m.w8(KIND, kind as u8);
+    push_mode(m);
+    m.w8(MODE, 8);
+    m.w8(SHOWN, 1);
+    m.w8(HELD, m.r8(MOUSE));
+    h.call(m, 0x12_B136, &[]);
+    run(m, h)
 }

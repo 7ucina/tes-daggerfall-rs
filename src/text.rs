@@ -306,7 +306,7 @@ fn comment(m: &mut Machine, h: &mut impl TextHooks) -> Option<u32> {
 
 /// 57981: the name (+2F) of the first of the 80h spell records at
 /// [195B04] (59h bytes) in use (+2F set) with id `id` (+49); else 17570A.
-fn spell_name(m: &Machine, id: u8) -> u32 {
+pub fn spell_name(m: &Machine, id: u8) -> u32 {
     for j in 0..0x80u32 {
         let rec = m.r32(0x19_5B04).wrapping_add(j * 0x59);
         if m.r8(rec + 0x2F) != 0 && m.r8(rec + 0x49) == id {

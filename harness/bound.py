@@ -59,8 +59,12 @@ def revisit(e, addr, key, reset_at=None):
     e.bound_resets.append(seen.clear)
 
 
-def count(e, addr, limit):
+def count(e, addr, limit, reset_at=None):
+    """reset_at: an address (the call that starts the loop) that restarts
+    the count, when the port counts per call."""
     n = [0]
+    if reset_at is not None:
+        e.uc.hook_add(UC_HOOK_CODE, lambda uc, a, s, _: n.__setitem__(0, 0), begin=reset_at, end=reset_at)
 
     def hit(uc, a, size, _):
         n[0] += 1
