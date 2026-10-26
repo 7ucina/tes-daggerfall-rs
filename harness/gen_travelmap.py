@@ -160,7 +160,11 @@ def locations(r, region, sub, edge=False):
     for i in range(n):
         px = r.choice([r.randrange(0, 320), r.randrange(0, 80), r.randrange(-20, 400)])
         pz = r.choice([r.randrange(0, 160), r.randrange(0, 40), r.randrange(-20, 200)])
-        if edge and r.random() < 0.6:
+        if edge and region in (0x3e, 0x14):
+            # the small regions show their map at 4x: places in its top
+            # left 80 x 40 stay on screen above row ACh
+            px, pz = r.randrange(2, 80), r.randrange(2, 40)
+        elif edge and r.random() < 0.6:
             # just left of or above the map's corner
             px, pz = r.choice([(r.randrange(-3, 1), pz), (px, r.randrange(-3, 1))])
         wx = ((ox + px) << 15) + r.randrange(0x8000)
@@ -343,7 +347,8 @@ def case(n, r, aim=None):
         pz = (-(z - ((0x1f3 - oy) << 15))) >> 15
         mx, my = px + r.randrange(-1, 2), pz + 0xc + r.randrange(-1, 2)
         if region in (0x3e, 0x14):
-            j = r.randrange(-1, 2) if aim == 'pick' else 0
+            # one row off the place (a distance of 1, just within the pick)
+            j = r.choice([-1, -1, 0, 1]) if aim == 'pick' else 0
             mx, my = (px - 2) * 4 + r.randrange(4), (pz - 2 + j) * 4 + 0xc + r.randrange(4)
         elif zoomed:
             sx = zx - 0x10000 if zx & 0x8000 else zx

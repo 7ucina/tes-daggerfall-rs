@@ -46,8 +46,8 @@ message box.
 
 ## Mutants
 
-- `src/xnline.rs`: 45 mutants, 16 missed (to be confirmed by the final
-  sweep), all equivalent or out of reach:
+- `src/xnline.rs`: 45 mutants, 29 caught, 16 missed, all equivalent or
+  out of reach:
   - the clipper's `x0 > x1` / `y0 > y1` swaps as `>=`: with equal ends
     the swap only reorders the other coordinate, which the y sort and
     the row drawer's own sort undo;
@@ -64,8 +64,8 @@ message box.
   - `|dx| - |dy| >= 0` as `|dx| >= |dy|`: differs only when the
     subtraction overflows (deltas past 2^30), out of reach of the map
     and of a drawn line.
-- `src/travelmap.rs`: 131 mutants (final count in the last sweep below).
-  Equivalent:
+- `src/travelmap.rs`: 131 mutants, 125 caught, 6 missed, all
+  equivalent:
   - the pick's `sw(AC06) > ABh`: the hover returns above that row
     before calling the pick;
   - `d < best` as `<=`, `best < 2` as `d < 2`: only `best < 2` is

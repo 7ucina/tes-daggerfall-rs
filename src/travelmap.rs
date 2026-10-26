@@ -226,8 +226,8 @@ fn small(m: &Machine) -> bool {
 
 /// 9C860: the location under the mouse on a region's map: none while a
 /// journey question waits or below the map; else the first shown
-/// location in a known region within 2 of the mouse's map pixel (C7FD9)
-/// - its index noted at [1889BD] and [1889C1], or -1 there if none comes
+/// location in a known region within 2 of the mouse's map pixel (C7FD9),
+/// its index noted at [1889BD] and [1889C1], or -1 there if none comes
 /// that near. (A negative count runs no loop and finds location 0.)
 pub fn pick(m: &mut Machine) -> u32 {
     if m.r32(ASK_AT) != 0 || sw(m, 0x12_AC06) > 0xAB {
