@@ -261,6 +261,8 @@ def case(n, aim=None):
     writes.append('ce8a0:%x:%x' % state['sens'])
 
     addr = aim if isinstance(aim, int) else r.choice(HANDLERS + SCREENS + SCREENS)
+    if aim == 'axes':
+        addr = 0x43990
     if aim == 'edges':
         addr = r.choice([0x43990, 0x43990, 0x43990, 0x44b8a, 0x4441b, 0x4449c, 0x4384d, 0x43958, 0x43b55, 0x43cd6,
                          0x43f9c, 0x445b5, 0x4478b, 0x449d8])
@@ -274,6 +276,8 @@ def case(n, aim=None):
                                                      r.choice([1, 1, 0])))
     if addr == 0x43990:
         eax = r.randrange(0, 0x26) if aim != 'edges' else r.choice([5, 6, 7, r.randrange(0, 0x26)])
+        if aim == 'axes':
+            eax = r.randrange(0, 6)
         edx = FILES['cnfg00i0.img']
     elif addr == 0x43b55:
         eax = r.choice([0xffffffff, r.randrange(0, 0x26)])
@@ -319,6 +323,15 @@ def case(n, aim=None):
             else:
                 w(0x12ac04, 2, r.choice([0, 0x7fff, 0x8000, 0xffff, r.getrandbits(16)]))
     state['nofile'] = None
+    if aim == 'axes':
+        # a key assigned by the stick alone: axes by 800h
+        w(0x152a02, 1, 1)
+        w(0x152a30, 1, 0)
+        w(0x152a31, 1, 0)
+        w(0x152a20, 4, r.choice([0, 0x7ff, -0x7ff, 0x800, -0x800, 0x801, -0x801]))
+        w(0x152a24, 4, r.choice([0x800, -0x800, 0x801, -0x801, 0x7ff]))
+        del mouse_script[:]
+        del keys[:]
     if aim == 'edges':
         edges(addr, w, mouse_script, keys)
     state['mouse'] = list(mouse_script)
@@ -352,3 +365,6 @@ for n in range(count, count + 300):
 r = random.Random(SEED * 1000 + 2)
 for n in range(count + 300, count + 600):
     case(n, 'edges')
+r = random.Random(SEED * 1000 + 3)
+for n in range(count + 600, count + 660):
+    case(n, 'axes')
