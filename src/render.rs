@@ -16,7 +16,7 @@
 //! filled with [12B504] (12A98B, unless mode bit 1), then each row from
 //! [142944] to 2 x [CEA34] - [142944] has its spans drawn left to right by
 //! their surfaces' drawers, [CEA58] called after each; then the second
-//! queue, the flats (12A814, flats.rs; its drawer 154E20 a hook). The original patches its own code as it goes -
+//! queue, the flats (12A814, flats.rs; its drawer 154E20 flatpoly.rs). The original patches its own code as it goes -
 //! the row loop's bound (12A963) and step (12A950), and per row the value
 //! from 1218C0 into six drawers' immediates - and reads them back from
 //! there; the port does the same through memory, so the patched bytes are
@@ -27,9 +27,14 @@
 //! stored at +40h as a dword, and the surface switched to 155800), 155800
 //! (a solid run), 12A860 (the span's two ends in [12B508]) and the row's
 //! end 12A949; the textured drawers rendertex.rs ports run for real; any
-//! other drawer goes to `RenderHooks::call`.
+//! other drawer goes to `RenderHooks::call` - but a drawer of 0 (a span
+//! whose surface is 0, from a row head the reset never set) the original
+//! calls into low memory, whence it never returns (it runs on into the
+//! code object's `int3` loop at 10000h): the port stops there
+//! (`Machine::bound_stop`), as gen_poly's frames stop the original.
 
 use crate::machine::Machine;
+use crate::flatpoly::{self, FlatPolyHooks};
 use crate::flats::{self, FlatHooks};
 use crate::poly::{self, PolyHooks};
 
@@ -37,22 +42,23 @@ use crate::poly::{self, PolyHooks};
 pub trait RenderHooks {
     /// The routine at `addr`: the profiling marker 6A319(code), an
     /// unported drawer or post-span routine (EAX surface, then ESI span,
-    /// EDI destination, EBP count, EBX start - [12A931]), or the flat
-    /// drawer 154E20 (the entry, the flat; nonzero is the carry - the
-    /// frame refused).
+    /// EDI destination, EBP count, EBX start - [12A931]), or an unported
+    /// flat span drawer (ESI flat, EDI destination, EBP count, EBX start,
+    /// ECX depth).
     fn call(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32;
-    /// 135D00 for the queued objects' polygons: the picture record of
-    /// texture file `file`, picture `index`; None is the carry.
-    fn picture(&mut self, m: &mut Machine, file: u32, index: u32) -> Option<u32>;
+    /// 135D00 for the queued objects' polygons (`frame` FFFFFFFFh) and
+    /// flats (their +4Ch): the picture record of texture file `file`,
+    /// picture `index`; None is the carry.
+    fn picture(&mut self, m: &mut Machine, file: u32, index: u32, frame: u32) -> Option<u32>;
 }
 
 /// The two queues' hooks: 12A7D0's objects through 140284, 12A814's
-/// flats to 154E20 (the hook).
+/// flats through 154E20.
 struct Queues<'a, H>(&'a mut H);
 
 impl<H: RenderHooks> PolyHooks for Queues<'_, H> {
     fn picture(&mut self, m: &mut Machine, file: u32, index: u32) -> Option<u32> {
-        self.0.picture(m, file, index)
+        self.0.picture(m, file, index, 0xFFFF_FFFF)
     }
     fn object(&mut self, m: &mut Machine, _: u32, object: u32) -> bool {
         // a fault is seen by the walk
@@ -61,8 +67,18 @@ impl<H: RenderHooks> PolyHooks for Queues<'_, H> {
 }
 
 impl<H: RenderHooks> FlatHooks for Queues<'_, H> {
-    fn flat(&mut self, m: &mut Machine, entry: u32, flat: u32) -> bool {
-        self.0.call(m, 0x15_4E20, &[entry, flat]) != 0
+    fn flat(&mut self, m: &mut Machine, _: u32, flat: u32) -> bool {
+        // a fault is seen by the walk
+        flatpoly::flat(m, self, flat).unwrap_or(true)
+    }
+}
+
+impl<H: RenderHooks> FlatPolyHooks for Queues<'_, H> {
+    fn picture(&mut self, m: &mut Machine, file: u32, index: u32, frame: u32) -> Option<u32> {
+        self.0.picture(m, file, index, frame)
+    }
+    fn call(&mut self, m: &mut Machine, addr: u32, args: &[u32]) {
+        self.0.call(m, addr, args);
     }
 }
 
@@ -296,6 +312,8 @@ pub fn span(m: &mut Machine, h: &mut impl RenderHooks, mut drawer: u32, surf: u3
     loop {
         match drawer {
             END_ROW => return false,
+            // into low memory, never to return (see the module doc)
+            0 => m.bound_stop(),
             SOLID_FIRST => solid_first(m, surf, dst, count),
             SOLID => solid(m, surf, dst, count),
             ENDS => {

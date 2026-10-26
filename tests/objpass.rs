@@ -1,9 +1,10 @@
 //! XnGine's object pass 140284 - the S-buffer occlusion test 140910, the
 //! object's matrix, its frame and planes, its polygons (1403AF), the
 //! lights 140606 and the scaled matrix 1406D6 - against the original
-//! (harness/gen_objpass.py, gen_poly.py's PART 'obj'); and block 4's
-//! frames, 12A870 with objects queued: 12A7D0's walk through 140284 as
-//! render.rs wires it.
+//! (harness/gen_objpass.py, gen_poly.py's PART 'obj'); and blocks 4 and
+//! 5's frames, 12A870 with objects queued: 12A7D0's walk through 140284
+//! and 12A814's through 154E20 (flatpoly.rs, real flats in block 5) as
+//! render.rs wires them.
 use daggerfall::machine::Machine;
 use daggerfall::objpass;
 use daggerfall::poly::{self, PolyHooks};
@@ -84,9 +85,12 @@ fn plant_cover(m: &mut Machine, p: &[u32; 6], step: u32, lead: Option<(u32, u32)
     }
 }
 
-/// gen_poly's frame_view: block 4's screen (rows of 140h), the
-/// colour-dword table 149980, the per-row table 1218C0 and the surface
-/// pool's shade tables.
+/// Block 5's drawers' reciprocal table.
+const RECIP: u32 = 0x1C0_0000;
+
+/// gen_poly's frame_view: the frames' screen (rows of 140h), the
+/// colour-dword table 149980, the per-row table 1218C0, the surface
+/// pool's shade tables and block 5's reciprocal table.
 fn frame_view(m: &mut Machine, seed: u32) {
     for i in 0..200 {
         m.w32(0x14_2950 + 4 * i, 0x140 * i);
@@ -99,11 +103,16 @@ fn frame_view(m: &mut Machine, seed: u32) {
     for i in 0..SURF.1 as u32 / 0x64 {
         m.w32(SURF.0 + 0x64 * i + 0x14, SHADE);
     }
+    // block 5's drawers' reciprocal table (gen_flatdraw's)
+    for i in 1..0x1_0000u32 {
+        m.w32(RECIP + 4 * i, 0x100_0000 / i);
+    }
+    m.w32(RECIP, 0x105_4028);
 }
 
 /// gen_poly's 135D00 stub (the carry from the second call on when
 /// `fail`); 140284 isn't reached through the hooks here. In a frame,
-/// gen_poly's 6A319 and 12A700 stubs (the hook's log).
+/// gen_poly's 6A319 and STAND_IN (12A6F8) stubs (the hook's log).
 struct Rec {
     calls: Vec<String>,
     fail: bool,
@@ -111,11 +120,7 @@ struct Rec {
 
 impl PolyHooks for Rec {
     fn picture(&mut self, m: &mut Machine, file: u32, index: u32) -> Option<u32> {
-        common::log(m, &mut self.calls, format!("p {file:x} {index:x} ffffffff"));
-        if self.fail && self.calls.len() >= 2 {
-            return None;
-        }
-        Some(RECS + 0x20 * (index.wrapping_add(file) & 3))
+        RenderHooks::picture(self, m, file, index, 0xFFFF_FFFF)
     }
     fn object(&mut self, _: &mut Machine, _: u32, _: u32) -> bool {
         unreachable!("the object pass doesn't queue objects")
@@ -128,8 +133,12 @@ impl RenderHooks for Rec {
         common::log(m, &mut self.calls, format!("{addr:x}{a}"));
         0
     }
-    fn picture(&mut self, m: &mut Machine, file: u32, index: u32) -> Option<u32> {
-        PolyHooks::picture(self, m, file, index)
+    fn picture(&mut self, m: &mut Machine, file: u32, index: u32, frame: u32) -> Option<u32> {
+        common::log(m, &mut self.calls, format!("p {file:x} {index:x} {frame:x}"));
+        if self.fail && self.calls.len() >= 2 {
+            return None;
+        }
+        Some(RECS + 0x20 * (index.wrapping_add(file) & 3))
     }
 }
 
@@ -198,13 +207,8 @@ fn matches_original() {
                 _ => m.w32(a, v),
             }
         }
-        let frame = head[2] == "f";
-        if frame && p[3] == "hang" {
-            // the original never leaves the span loop here; the port's
-            // loop has no budget, so the line isn't run
-            *seen.entry("frame hang (not run)".into()).or_default() += 1;
-            continue;
-        }
+        // f: block 4's frames, F: block 5's (real flats)
+        let frame = head[2] == "f" || head[2] == "F";
         if frame {
             frame_view(&mut m, seed);
         }
@@ -216,7 +220,8 @@ fn matches_original() {
         let hid = m.r8(OBJ + 0x39) & 1;
         if std::env::var("OBJ_DUMP").ok().as_deref() == Some(case) {
             let mut regions = OBJ_REGIONS.to_vec();
-            regions.extend([(0x3A_A000, 0x30), (0x3A_C000, 0x60), (0x3A_E000, 0x40)]);
+            regions.extend([(0x3A_A000, 0x30), (0x3A_C000, 0x60), (0x3A_E000, 0x40), FSCREEN, (0x3A_0000, 0x10000),
+                            (0x15_4C40, 0x50), (0x15_50E0, 0x320), (0x15_8EA0, 0x400), (0x12_0288, 12)]);
             for (a, k) in regions {
                 let hex: String = m.mem[a as usize..a as usize + k].iter().map(|b| format!("{b:02x}")).collect();
                 eprintln!("D {a:x} {hex}");
@@ -225,10 +230,10 @@ fn matches_original() {
         let out = p[3];
         let ctx = format!("case {case}: {}", &line[..line.len().min(300)]);
         match out {
-            "hang" | "bound" => {
+            "hang" => panic!("{ctx}: a hang line"),
+            "bound" => {
                 assert_eq!(res, None, "{ctx}");
-                *seen.entry("hang".into()).or_default() += 1;
-                continue;
+                assert!(m.bounded(), "{ctx}: not stopped at the bound");
             }
             "fault" => {
                 assert_eq!(res, None, "{ctx}");

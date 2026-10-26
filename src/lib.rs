@@ -108,4 +108,5 @@ pub mod spans;
 pub mod texture;
 pub mod xninit;
 pub mod flatdraw;
+pub mod flatpoly;
 mod boot_table;
