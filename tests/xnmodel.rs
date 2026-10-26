@@ -11,6 +11,7 @@ use common::{fnv, hex};
 const NAME: u32 = 0x3F_0000;
 const FILES_AREA: u32 = 0x36_0000;
 const DIRS_AREA: u32 = 0x36_8000;
+const BUF: u32 = 0x70_0000;
 const AREA: u32 = 0x2_0000;
 const TOP: u32 = 0x200_0000;
 const SCRATCH: u32 = 0x12_0288;
@@ -57,9 +58,15 @@ fn matches_original() {
     put(&mut m, NAME, b"ARCH3D.BSA\0");
     let bsa = archive::open(&mut m, NAME, 0, false).unwrap();
     let dos = m.dos.clone();
+    // a misparsed model writes anywhere: every case starts from all of
+    // memory as set up (the generator puts back the pages a case wrote)
+    let base = m.mem.clone();
+    let top = m.dpmi_top;
     let mut kinds = std::collections::BTreeMap::new();
     for line in common::vectors("xnmodel.txt").lines() {
-        common::fresh_case(&mut m);
+        common::leak_case(&mut m);
+        m.mem.copy_from_slice(&base);
+        m.dpmi_top = top;
         let p: Vec<&str> = line.split(" | ").collect();
         m.dos = dos.clone();
         m.exit_code = None;
@@ -68,7 +75,10 @@ fn matches_original() {
         let (rec, buf) = (w[0], w[1]);
         let n = AREA.min(TOP - buf);
         m.mem[SCRATCH as usize..(SCRATCH + SCRATCH_LEN) as usize].fill(0);
-        m.mem[buf as usize..(buf + n) as usize].fill(0);
+        // both places a record goes (the generator clears them: the
+        // archive's reads are DOS's writes, which its snapshot misses)
+        m.mem[BUF as usize..(BUF + AREA) as usize].fill(0);
+        m.mem[(TOP - AREA) as usize..TOP as usize].fill(0);
         archive::load(&mut m, bsa, rec, buf);
         if p[2] != "-" {
             for s in p[2].split(' ') {

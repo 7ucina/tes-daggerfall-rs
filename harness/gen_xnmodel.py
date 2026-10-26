@@ -13,7 +13,8 @@ textured and not, huge coordinates (the divisions' overflow), and a few
 random bytes (faults). The buffer sits at BUF, or so the record ends just
 under the top of memory (the walks past it fault).
 
-Stubbed: the exits' shut-downs (C addr) and DOS: int 21h AH=9 (M edx),
+Every page a case writes outside dos.Snapshot's ranges is put back
+before the next (a misparsed model writes anywhere). Stubbed: the exits' shut-downs (C addr) and DOS: int 21h AH=9 (M edx),
 AH=4Ch (the run ends: "exit").
 
 A case whose original runs out of budget (a count of 0 walks round the 32
@@ -30,6 +31,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import dos  # noqa: E402
 import emu  # noqa: E402
 from fill import fnv  # noqa: E402
+from unicorn import UC_HOOK_MEM_WRITE  # noqa: E402
 
 NAME, FILES_AREA, DIRS_AREA = 0x3F0000, 0x360000, 0x368000
 BUF, AREA = 0x700000, 0x20000
@@ -57,6 +59,28 @@ nrec = e.u16(0x19632C + 2 * bsa)
 dirp = e.u32(0x1962B4 + 4 * bsa)
 SIZES = [e.u32(dirp + 8 * i + 4) for i in range(nrec)]
 snap = dos.Snapshot(e, d)
+# a misparsed model writes anywhere: the pages the snapshot doesn't keep
+# (its ranges' gaps up to the top) are put back too, those a case wrote
+GAPS = [(0x1B6000, 0x3E0000), (0x400000, 0x1000000), (getattr(d, 'arena', None) or 0x1000000, TOP)]
+KEPT = [(a, e.read(a, b - a)) for a, b in GAPS]
+dirty = set()
+
+
+def wrote(uc, access, addr, size, value, _):
+    dirty.add(addr & ~0xFFF)
+    dirty.add((addr + size - 1) & ~0xFFF)
+
+
+for a, b in GAPS:
+    e.uc.hook_add(UC_HOOK_MEM_WRITE, wrote, begin=a, end=b - 1)
+
+
+def put_back():
+    for pg in sorted(dirty):
+        for (a, b), (_, k) in zip(GAPS, KEPT):
+            if a <= pg < b:
+                e.write(pg, k[pg - a:pg - a + 0x1000])
+    dirty.clear()
 
 calls = []
 for a in (0x142764, 0x152BA8, 0x12A230, 0x143700, 0x149EF8):
@@ -157,9 +181,13 @@ def alter(buf, size):
 
 def one(n, rec, buf, muts):
     snap.restore()
+    put_back()
     e.write(SCRATCH, bytes(SCRATCH_LEN))
     lo = buf
-    e.write(lo, bytes(min(AREA, TOP - lo)))
+    # both places a record goes: the archive's reads are DOS's (host)
+    # writes, which the snapshot doesn't put back
+    e.write(BUF, bytes(AREA))
+    e.write(TOP - AREA, bytes(AREA))
     e.call(0x13260, eax=bsa, edx=rec, ebx=buf)
     if muts is None:
         muts = alter(buf, SIZES[rec])
