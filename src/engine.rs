@@ -796,6 +796,13 @@ impl Defaults {
                 let a = |i: usize| args.get(i).copied().unwrap_or(0);
                 return crate::invwin::cell(m, &mut crate::building::ByCall(&mut Screens(self)), a(0), a(1), a(2)).unwrap_or(0);
             }
+            // the logbook's entries gathered (6ABA8, logbook.rs) and what
+            // a journey would leave behind (3C6F1, leftbehind.rs)
+            0x6_ABA8 => {
+                let _ = crate::logbook::gather(m, self);
+                return 0;
+            }
+            0x3_C6F1 => return crate::leftbehind::left_behind(m, self).unwrap_or(0),
             // 4AB2F: minutes pass, for real (time.rs; main's loop's one a
             // turn, training's three hours, the court's days)
             0x4_AB2F => {
@@ -1740,6 +1747,12 @@ impl crate::charsheet::SheetOpenHooks for Defaults {
     /// The key let go: a front end's keys are read afresh each turn.
     fn release_key(&mut self, m: &mut Machine) {
         m.w8(0x14_2309, 0);
+    }
+}
+
+impl crate::logbook::GatherHooks for Defaults {
+    fn load_into(&mut self, m: &mut Machine, name: u32, dest: u32) -> Option<u32> {
+        disk::load_file(m, self, name, dest)
     }
 }
 

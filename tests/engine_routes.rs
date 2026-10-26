@@ -530,3 +530,23 @@ fn defaults7_routines_run() {
         assert_eq!(e.defaulted().get(&a), None, "{a:x} runs for real");
     }
 }
+
+/// 6ABA8 (logbook::gather) and 3C6F1 (leftbehind::left_behind) run for
+/// real: the entries' count recounted, the left-behind codes counted.
+#[test]
+fn defaults7_gather_and_left_behind() {
+    let Some(mut e) = new_game() else { return };
+    e.m.w32(0x1A_3FA4, 0);
+    e.m.w32(0x1A_3FA8, 0x55);
+    answer(&mut e, 0x6_ABA8, &[]);
+    assert_ne!(e.m.r32(0x1A_3FA8), 0x55, "the entries recounted");
+    assert_eq!(e.m.r8(0x19_6295), 0, "the gathering flag put back");
+    e.m.w32(0x19_5B84, 0xFFFF);
+    let r = answer(&mut e, 0x3_C6F1, &[]);
+    let n = e.m.r32(0x19_5B84);
+    assert_ne!(n, 0xFFFF, "the codes counted");
+    assert_eq!(r == 0, n == 0, "a text only with codes: {r:x} {n:x}");
+    for a in [0x6_ABA8, 0x3_C6F1] {
+        assert_eq!(e.defaulted().get(&a), None, "{a:x} runs for real");
+    }
+}
