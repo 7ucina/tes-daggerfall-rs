@@ -10,6 +10,8 @@
 //! - 3CA57 (sheet.c): training (mode 17h): the fee checked, the skills on
 //!   offer listed in the pick popup, the one picked trained.
 //! - 76AF4: a dungeon's ambient sounds.
+//! - 8B080 (spfx.c): a spell effect's pending step - Recall's return, or
+//!   a routine waiting on the pick popup.
 use crate::building::BuildingHooks;
 use crate::machine::Machine;
 use crate::{character, clickscreen, cstring, money, random};
@@ -228,6 +230,82 @@ fn training_body(m: &mut Machine, h: &mut impl BuildingHooks) -> Option<()> {
             }
         }
         _ => {}
+    }
+    Some(())
+}
+
+/// A spell effect's pending step (spfx.c): 0 none, 1 Recall's, else a
+/// routine to call with the pick popup's answer.
+pub const PENDING: u32 = 0x19_5B2C;
+/// Recall's anchor: the region, the area kind, the location word and the
+/// dungeon's (area 2) word.
+const ANCHOR_REGION: u32 = 0x1A_99FC;
+const ANCHOR_AREA: u32 = 0x1A_9A04;
+const ANCHOR_LOCATION: u32 = 0x1A_99F8;
+const ANCHOR_INSIDE: u32 = 0x1A_9A00;
+const ANCHORED: u32 = 0x18_DE20;
+const ANCHOR_BLOCK: u32 = 0x18_DE14;
+const SPFX_C: u32 = 0x17_6D55;
+
+/// 8B080: with a pending step ([195B2C]) the colour is 92h and:
+/// - 1, not in mode 8: with the menu's answer [196271] 1 Recall's anchor
+///   is set here (the area kind [1789FA], the world's +1Bh word, the
+///   region, in a dungeon (2) the camera's parent's +1Bh word) and
+///   7E0FB(1); else without an anchor ([18DE20] 0) the box FA1h, else the
+///   player is taken to it (876AD), 7E14E(1) and the anchor's 30h bytes
+///   cleared. The step is then dropped.
+/// - anything else, while the popup is up ([1940D4] bit 2): its answer
+///   (392AD), when not negative, is passed to the pending routine and the
+///   step dropped.
+///
+/// None where the original faults.
+pub fn pending(m: &mut Machine, h: &mut impl BuildingHooks) -> Option<()> {
+    m.guard(|m| pending_body(m, h)).flatten()
+}
+
+fn pending_body(m: &mut Machine, h: &mut impl BuildingHooks) -> Option<()> {
+    let step = m.r32(PENDING);
+    if step == 0 {
+        return Some(());
+    }
+    m.w8(0x12_B508, 0x92);
+    if step == 1 && m.r8(MODE) != 8 {
+        if m.r8(0x19_6271) == 1 {
+            let area = m.r8(0x17_89FA) as u32;
+            m.w32(ANCHOR_AREA, area);
+            m.w32(ANCHOR_LOCATION, m.r16(m.r32(0x19_5AC4).wrapping_add(0x1B)) as u32);
+            m.w32(ANCHOR_REGION, m.r8(0x19_6268) as u32);
+            let inside = if area == 2 {
+                m.r16(m.r32(m.r32(0x19_5AA4).wrapping_add(0x43)).wrapping_add(0x1B)) as u32
+            } else {
+                0
+            };
+            m.w32(ANCHOR_INSIDE, inside);
+            if m.faulted() {
+                return None;
+            }
+            h.call(m, 0x7_E0FB, &[1]);
+        } else if m.r32(ANCHORED) == 0 {
+            h.call(m, 0x3_F09F, &[0xFA1]);
+        } else {
+            let to = [m.r32(ANCHOR_REGION), m.r32(ANCHOR_AREA), m.r32(ANCHOR_LOCATION), m.r32(ANCHOR_INSIDE)];
+            h.call(m, 0x8_76AD, &to);
+            h.call(m, 0x7_E14E, &[1]);
+            cstring::memset_at(m, ANCHOR_BLOCK, 0, 0x30, SPFX_C, 0x53E, 0x30);
+        }
+        if m.faulted() {
+            return None;
+        }
+        m.w32(PENDING, 0);
+    } else if m.r8(0x19_40D4) & 4 != 0 {
+        let r = clickscreen::run(m)?;
+        if (r as i32) > -1 {
+            h.call(m, m.r32(PENDING), &[r]);
+            if m.faulted() {
+                return None;
+            }
+            m.w32(PENDING, 0);
+        }
     }
     Some(())
 }

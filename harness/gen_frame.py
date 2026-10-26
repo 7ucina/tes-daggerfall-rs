@@ -48,6 +48,10 @@ from poolworld import PoolWorld  # noqa: E402
 pw = PoolWorld(sys.argv[1], sys.argv[2])
 e = pw.e
 bound.install(e, 0x724dc, 64)  # the pass-out recursion (gen_rest.py)
+# a quest's random place that fits no location (87E68, inside 4C242's
+# load) draws for ever: stopped at the 301st draw of the run, where the
+# port gives up (area::DRAW_LIMIT, Machine::count_bound) - a bound line
+bound.count(e, 0x87e68, 300)
 # PART 2 (gen_frame2.py) is a second set of cases from its own stream,
 # printed to frame2.txt, so regen_check runs the two halves in parallel
 PART = globals().get('PART', 1)
@@ -121,7 +125,9 @@ ARGS = {
     # outside the ports
     0x3b1f3: 1, 0x3b436: 0, 0x59e2b: 0, 0x5a1c8: 1, 0x6a683: 1, 0x6a852: 0, 0x6b376: 1, 0x6b510: 0,
     0x6c29b: 2,
-    0x8b080: 0,
+    # a spell effect's pending step 8B080 runs for real (framemisc.rs):
+    # Recall's anchor set (7E0FB), the return there (876AD, 7E14E)
+    0x7e0fb: 1, 0x876ad: 4, 0x7e14e: 1,
     # the conversation screen 14EA8, click.c's screens 75968, 75BF2, 76826 and their popup 75101, the text panel
     # 7CD98 and the rumour ticker 13C56 run for real (src/talkscreen.rs,
     # clickscreen.rs, panel.rs, ticker.rs)
@@ -325,7 +331,8 @@ def spin(uc, a, size, _):
         e.w8(0x142309, 0)
 
 
-for a_ in (0x4333b, 0x43500, 0x5d911, 0x56073, 0x560f0, 0x561e6, 0x37740):
+# (and click.c's 75A83, 75D0D, 76970, the conversation's 15F5C and 14FCE)
+for a_ in (0x4333b, 0x43500, 0x5d911, 0x56073, 0x560f0, 0x561e6, 0x37740, 0x75a83, 0x75d0d, 0x76970, 0x15f5c, 0x14fce):
     e.uc.hook_add(UC_HOOK_CODE_, spin, begin=a_, end=a_)
 
 # The links' five ported callees run for real when the links call them
@@ -430,6 +437,17 @@ def vga_copy(m):
 
 
 e.stub(0xa1023, vga_copy)
+
+
+# a call of address 0 (a handler never set) runs into low memory and never
+# returns: stopped on arriving there, a bound line (the port's ByCall stops
+# the frame at a call of 0)
+def at_zero(uc, a, size, _):
+    e.bounded = '0'
+    uc.emu_stop()
+
+
+e.uc.hook_add(UC_HOOK_CODE_, at_zero, begin=0, end=0)
 e.stub(0x63512, staler(0x63512, 0x10))
 
 
@@ -715,16 +733,34 @@ def links2_writes(r, fx, player, crs, cam):
 # 417C8..41D27) draw with XnGine's primitives and the text routines for
 # real, as their ports do (screen.rs): those stubs let a call through
 # while one of the screens is on the stack.
-SCREEN_CODE = [(0x4330a, 0x4374c), (0x55e35, 0x562a1), (0x5d74a, 0x5da1d), (0x417c8, 0x41d27)]
+SCREEN_CODE = [(0x4330a, 0x4374c), (0x55e35, 0x562a1), (0x5d74a, 0x5da1d), (0x417c8, 0x41d27),
+               # click.c's three screens and the popup's frame and run (clickscreen.rs)
+               (0x75968, 0x75a75), (0x75bf2, 0x75cff), (0x76826, 0x76952), (0x75101, 0x75172),
+               (0x392ad, 0x3937b),
+               # the conversation's frame and drawing (talkscreen.rs)
+               (0x14ea8, 0x15176), (0x15176, 0x1566f)]
+TALK_CODE = SCREEN_CODE[-2:]
+
+
+def callers(m):
+    """The return addresses on the stack at a stub's entry: its own, then
+    the EBP chain's (every routine here keeps a frame pointer)."""
+    out = [m.u32(m.reg('esp'))]
+    bp = m.reg('ebp')
+    for _ in range(64):
+        if not emu.STACK_TOP - 0x100000 <= bp < emu.STACK_TOP:
+            break
+        out.append(m.u32(bp + 4))
+        bp = m.u32(bp)
+    return out
+
+
+def in_code(m, ranges):
+    return any(a <= v < b for v in callers(m) for a, b in ranges)
 
 
 def in_screen(m):
-    sp = m.reg('esp')
-    for i in range(0x80):
-        v = m.u32(sp + 4 * i)
-        if any(a <= v < b for a, b in SCREEN_CODE):
-            return True
-    return False
+    return in_code(m, SCREEN_CODE)
 
 
 def screen_real(addr):
@@ -740,6 +776,50 @@ def screen_real(addr):
 for a_ in (0x12db50, 0x144f68, 0x144fb4, 0x144d00, 0x144ed8, 0x144e84, 0x7ca85, 0x7ca1f):
     if a_ in e.hooks:
         screen_real(a_)
+
+
+def talk_name(m):
+    """8B48B, the person's name: the conversation's drawing (talkscreen.rs)
+    asks it by address; elsewhere it runs."""
+    if in_code(m, TALK_CODE):
+        calls.append('8b48b %x' % m.reg('eax'))
+        m.set_reg('eax', answer(0x8b48b))
+        return None
+    return emu.PASS
+
+
+e.stub(0x8b48b, talk_name)
+# ... and reads TEXT.RSC's records itself (text.rs text_record): 4A6B5
+# runs from the conversation's code
+_tr = e.hooks[0x4a6b5]
+
+
+def talk_text(m):
+    if in_code(m, TALK_CODE):
+        return emu.PASS
+    return _tr(m)
+
+
+e.stub(0x4a6b5, talk_text)
+
+
+def talk_button(addr):
+    """The conversation's buttons' handlers (179B78, 13h entries): its
+    frame 14EA8 (talkscreen.rs) runs them by address with the button's
+    number (its two `call [179B80+]`); called from anywhere else they run."""
+    old = e.hooks.get(addr)
+
+    def fn(m):
+        if m.u32(m.reg('esp')) in (0x150bc, 0x15167):
+            calls.append('%x %x' % (addr, m.reg('eax')))
+            m.set_reg('eax', answer(addr))
+            return None
+        return old(m) if old else emu.PASS
+    e.stub(addr, fn)
+
+
+for a_ in sorted({e.u32(0x179b78 + 0xc * i + 8) for i in range(0x13)}):
+    talk_button(a_)
 # The spellmaker's frame 37014, the court's step 2118B and starting a
 # picked quest 4C242 run for real (spellmaker.rs, crime.rs, qinit.rs: the
 # frame's adapter ByCall gives their hooks by address). While one runs,
@@ -753,7 +833,8 @@ INSIDE = {
               0xce31c: (4, 0, 4), 0xcd20e: (3, 0, 0), 0x5a5d2: (3, 0, 0), 0x7ec8f: (4, 0, 4),
               0x392ad: (0, 0, 0), 0x7d62b: (1, 0, 12), 0x37856: (1, 0, 0), 0x50069: (1, 0, 0)},
     0x2118b: {0x6cb53: (1, 0, 0), 0xcdd81: (1, 0, 0), 0x3f09f: (1, 0, 0), 0x7d723: (0, 0, 0),
-              0x7d62b: (4, 3, 12), 0x1b470: (2, 0, 0), 0xa0024: (3, 0, 0), 0x8da91: (1, 0, 0)},
+              0x7d62b: (4, 3, 12), 0x1b470: (2, 0, 0), 0xa0024: (3, 0, 0), 0x8da91: (1, 0, 0),
+              0xcd33a: (3, 0, 0)},
     0x4c242: {},
 }
 # ... and what the ports run for real that the frame stubs: qinit.rs's
@@ -798,23 +879,140 @@ for a_ in INSIDE:
     e.uc.hook_add(UC_HOOK_CODE_, inside_entry, begin=a_, end=a_)
 for a_ in sorted({k for d_ in list(INSIDE.values()) + list(INSIDE_REAL.values()) for k in d_}):
     inside_stub(a_)
+MODE_TEXT = HUDZ + 0x400
+MODE_PIC = HUDZ + 0x800
+MODE_SCREEN = HUDZ + 0x10000
+
+
+def modes_writes(r, player):
+    """PART 1's modes block: one of the modes the frame's ported screens
+    and systems run in (the conversation 14EA8, the item maker 56004, the
+    magic-item list 5D876, click.c's screens and popup, the text panel
+    7CD98, the ticker 13C56, framemisc's level-up, timers, training,
+    pictures and a spell's pending step 8B080, the spellmaker 37014, the
+    court 2118B), its globals set:
+    pictures at OPTN00I0.IMG or zeros (MODE_PIC); texts at
+    MODE_TEXT (zeros' region, not compared). Returns the case's writes and
+    the per-frame writes (a list: one value drawn each frame) that keep
+    the mode up over frame_writes' own."""
+    def pic():
+        # (not 0: low memory's words as a picture's size run blits past
+        # the budget)
+        return r.choice([OPTN_AT, OPTN_AT, OPTN_AT, MODE_PIC])
+    # (the conversation 14EA8 left out: a case with its log drawn ran the
+    # original past the budget where the port finished - routing-4.md)
+    kind = r.choice(['maker', 'icons', 'repair', 'daedra', 'menu', 'popup', 'panel', 'ticker',
+                     'levelup', 'timers', 'training', 'pictures', 'spellmaker', 'court', 'pending'])
+    text = r.choice([b'Hello', b'A line\rand another\rthird', b'', b'x' * 60, b'Wide text in the panel here'])
+    w = [(MODE_TEXT + i, 1, c) for i, c in enumerate(text + b'\0')]
+    # the screen [143550] at MODE_SCREEN (the cases leave it at A0000h,
+    # in this flat layout the game's code: a screen's copy there would
+    # run over the copy routine itself)
+    w += [(0x143550, 4, MODE_SCREEN)]
+    mouse = [(0x12ac00, 1, [0, 0, 1, 2]), (0x12ac04, 2, [r.randrange(320), 0x90, 10]),
+             (0x12ac06, 2, [r.randrange(200), 0x50, 0xa0]), (0x196279, 1, [0, 0, 1]),
+             (0x142309, 1, [0, 0, 0, 1])]
+    fw = []
+    if kind == 'talk':
+        w += [(a, 4, pic()) for a in (0x195be8, 0x19658c, 0x1965e4, 0x1965f8)]
+        w += [(0x1966b3, 1, r.choice([0, 1])), (0x1966b0, 1, r.choice([0, 1])), (0x1966b1, 1, r.randrange(4)),
+              (0x1966ae, 1, r.randrange(3)), (0x142350, 1, r.choice([0, 0, 1])), (0x142358, 1, r.choice([0, 0, 1])),
+              (0x142359, 1, r.choice([0, 0, 1]))]
+        fw += [(0x196274, 1, 0xc), (0x19626f, 1, [0, 0, 0xc])] + mouse
+    elif kind == 'maker':
+        w += [(a, 4, pic()) for a in (0x195be8, 0x195b58, 0x190ee0)]
+        w += [(0x1aa5f9, 1, r.randrange(4)), (0x199908, 4, r.choice([0, 0, player])),
+              (0x19990c, 4, r.choice([0, 0, player]))]
+        fw += [(0x196274, 1, 0xa), (0x19626f, 1, [0, 0, 0xa])] + mouse
+    elif kind == 'icons':
+        w += [(0x1940d4, 1, 0x20 | r.choice([0, 4])), (0x199d68, 4, pic())]
+        fw += mouse
+    elif kind in ('repair', 'daedra', 'menu'):
+        w += [(0x195be8, 4, pic()), (0x1a4c80, 4, MODE_TEXT)]
+        fw += [(0x196274, 1, {'repair': 0x1a, 'daedra': 0x1b, 'menu': 0x1c}[kind])] + mouse
+    elif kind == 'popup':
+        w += [(0x195ae4, 4, r.choice([0x92903, 0x92903, 0x8f31f])), (0x1940d4, 1, r.choice([0, 4, 4])),
+              (0x195ff8, 4, MODE_TEXT), (0x195afc, 4, pic()), (0x195f40, 2, r.randrange(-20, 300)),
+              (0x195f3e, 2, r.randrange(-20, 190)), (0x195f42, 2, r.choice([0, 40, 100, 400])),
+              (0x195f3c, 2, r.choice([0, 30, 80]))]
+        fw += mouse
+    elif kind == 'panel':
+        w += [(0x1a59e8, 4, MODE_TEXT), (0x196275, 1, r.randrange(3))]
+        fw += [(0x196272, 1, [0, 1, 1])] + mouse
+    elif kind == 'ticker':
+        w += [(0x196474, 4, MODE_TEXT), (0x196470, 4, r.choice([-60, -5, 0, 100, 300, 319]))]
+        fw += mouse
+    elif kind == 'levelup':
+        w += [(0x195b14, 4, 0), (player + 0x43, 1, r.choice([1, 5, 8, 9, 12]))]
+        fw += [(0x1940d9, 1, [4, 4, 0x14]), (0x196274, 1, [0, 0, 4]), (0x19626f, 1, [0x10, 0x10, 4])]
+    elif kind == 'timers':
+        mins = r.choice([7, 8, 9, 100])
+        w += [(0x195bf4, 4, mins), (0x195a0c, 4, r.choice([0, mins - 1, mins, mins + 1, 1])),
+              (0x195a78, 4, r.choice([0, mins - 1, mins, 1])), (0x1959fc, 4, r.choice([1, 0x55])),
+              (0x195a08, 4, r.choice([1, 0x66]))]
+    elif kind == 'training':
+        off = HUDZ + 0x600
+        skills = [r.randrange(35) for _ in range(r.randrange(4))] + [0xff]
+        w += [(off + i, 1, b) for i, b in enumerate(skills)]
+        w += [(0x190c34, 4, r.choice([0x4d2, 0x4d2, 0x4d3, 0x4d4, 0x4d4, 0])), (0x196271, 1, r.choice([0, 0, 2])),
+              (0x195d30, 4, r.choice([0, 10, 100000])), (0x190de4, 4, off),
+              (0x1940d4, 1, r.choice([0, 4]))]
+        fw += [(0x196274, 1, 0x17)] + mouse
+    elif kind == 'pictures':
+        for i in range(10):
+            if r.random() < 0.4:
+                w += [(0x195a16 + 10 * i, 4, r.choice([1, 0x123])), (0x195a1a + 10 * i, 4, pic())]
+            else:
+                w += [(0x195a16 + 10 * i, 4, 0)]
+        fw += [(0x196274, 1, [0, 0, 0, 4])]
+    elif kind == 'spellmaker':
+        w += [(a, 4, pic()) for a in (0x195be8, 0x195b58, 0x199624)]
+        w += [(0x196271, 1, r.randrange(3)), (0x1940d4, 1, r.choice([0, 4])), (0x19962c, 1, r.randrange(4)),
+              (0x19962e, 1, r.randrange(8)), (0x199628, 1, r.choice([0, 0, 4]))]
+        fw += [(0x196274, 1, 2), (0x19626f, 1, [0, 0, 2])] + mouse
+    elif kind == 'pending':
+        # a spell effect's step (8B080): Recall's (1), or a routine on the
+        # popup's answer
+        w += [(0x195b2c, 4, r.choice([1, 1, 0x92903])), (0x196271, 1, r.choice([0, 1, 1, 2])),
+              (0x18de20, 4, r.choice([0, 1])), (0x1940d4, 1, r.choice([0, 4, 4])),
+              (0x195ff8, 4, MODE_TEXT), (0x195afc, 4, pic()), (0x195f40, 2, r.randrange(-20, 300)),
+              (0x195f3e, 2, r.randrange(-20, 190)), (0x195f42, 2, r.choice([0, 40, 100])),
+              (0x195f3c, 2, r.choice([0, 30, 80])), (0x1789fa, 1, r.choice([0, 1, 2, 3]))]
+        fw += [(0x196274, 1, [0, 0, 8])] + mouse
+    else:
+        w += [(0x195be8, 4, pic()), (0x190d18, 1, r.randrange(9)), (0x196271, 1, r.randrange(3)),
+              (0x190d16, 1, r.choice([0, 1, 2])), (0x190d17, 1, r.randrange(15))]
+        fw += [(0x196274, 1, 0x15), (0x19626f, 1, [0, 0, 8])] + mouse
+    return w, fw
+
+
 LINKS2 = 80 if PART == 2 else 0
 AIMS = {'main': 100, 1: 40, 2: 120}.get(PART, 0) + LINKS2
-for n in range(count + AIMS):
+# PART 1's last block (its own stream): the modes the frame's ported
+# screens and systems wait for, one per case (MODES, modes_writes)
+NMODES = 240 if PART == 1 else 0
+for n in range(count + AIMS + NMODES):
     aimed = n >= count and PART == 'main'
-    links_aim = n >= count and PART == 1
+    modes = PART == 1 and n >= count + AIMS
+    links_aim = n >= count and PART == 1 and not modes
     links2 = PART == 2 and n >= count + AIMS - LINKS2
     mon_aim = n >= count and PART == 2 and not links2
     if n == count:
         r = random.Random(SEED * 1000 + {'main': 10, 1: 11, 2: 12}[PART])
     if links2 and n == count + AIMS - LINKS2:
         r = random.Random(SEED * 1000 + 13)
+    if modes:
+        # each case its own stream (so one can be rerun alone)
+        r = random.Random((SEED * 1000 + 14) * 100000 + n - count - AIMS)
     if mon_aim or links2:
         mon_snap.restore()
     else:
         pw.restore()
     e.write(0, LOW)
     e.write(OPTN_AT, OPTN)
+    # the modes block's texts, lists and screen (zeros' region): cleared
+    # every case
+    e.write(MODE_TEXT, bytes(MODE_SCREEN + 64000 - MODE_TEXT))
     player = pw.player(size=0x300)
     world = pw.world()
     cam = pw.child(world, 0x80)
@@ -937,6 +1135,10 @@ for n in range(count + AIMS):
         w.append((0x195798, 4, r.choice([0, 1, 1000])))
     if links2:
         w += links2_writes(r, fx, player, crs, cam)
+    mode_fw = []
+    if modes:
+        mw, mode_fw = modes_writes(r, player)
+        w += mw
     w = [(a, s, v & ((1 << (8 * s)) - 1)) for a, s, v in w]
     for a, s, v in w:
         e.write(a, v.to_bytes(s, 'little'))
@@ -990,12 +1192,16 @@ for n in range(count + AIMS):
         fw = frame_writes(player, weapon) + (input_writes() if PART == 'main' else [])
         if aimed:
             fw += aim_writes(f, fw, book, bspell, player)
+        if modes:
+            fw += [(a, s_, r.choice(v) if isinstance(v, list) else v) for a, s_, v in mode_fw]
         fw = [(a, s, v & ((1 << (8 * s)) - 1)) for a, s, v in fw]
         fws.append(fw)
         for a, s, v in fw:
             e.write(a, v.to_bytes(s, 'little'))
         calls.clear()
         inlink[0] = 0
+        # (a fault inside 37014, 2118B or 4C242 never reached its return)
+        inside[0] = None
         try:
             if PART == 'main':
                 iterate()
