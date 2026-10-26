@@ -289,6 +289,10 @@ impl Defaults {
         if let Some(r) = crate::engineaudio::route(m, self, addr, args) {
             return r;
         }
+        // time passing's and the save's ported callees (enginetime.rs)
+        if let Some(r) = crate::enginetime::route(m, self, addr, args) {
+            return r;
+        }
         // the HUD's and the screens' pictures, the font, the message lines
         // (enginedraw.rs); a message line's text kept for the front end too
         if addr == 0x7_CBA1 {
@@ -734,13 +738,6 @@ impl Defaults {
                 }
                 _ => 0,
             },
-            // 1DF7F (it only calls 1DD39): load the region's tables, for
-            // real (an area load after a region change: a save's load
-            // sets the region to FFh first, so it always changes region)
-            0x1_DF7F => {
-                let _ = map::load_region(m, self, args[0]);
-                0
-            }
             // 25BDD: a random encounter's creature (encounter.rs) - the
             // dungeon's two tables of creatures for its random-monster
             // markers (263D0); a constant 40h made them all ASCR0149

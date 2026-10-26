@@ -17,11 +17,19 @@ pub fn cast(d: &mut Defaults, m: &mut Machine, spell: u32, target: u32, forced: 
 }
 
 /// The spell runtime's hooks over the Engine's defaults.
-struct Casting<'a>(&'a mut Defaults);
+pub(crate) struct Casting<'a>(pub(crate) &'a mut Defaults);
 
 impl Casting<'_> {
     fn by(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32 {
         self.0.answer(m, addr, args)
+    }
+}
+
+/// A disease's day (65C38, time passing's walk): fatigue (7242F) by
+/// address.
+impl crate::disease::TickHooks for Casting<'_> {
+    fn fatigue(&mut self, m: &mut Machine, amount: u32) {
+        self.by(m, 0x7_242F, &[amount]);
     }
 }
 
