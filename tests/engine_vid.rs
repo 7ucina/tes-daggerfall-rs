@@ -15,7 +15,7 @@ const SCREEN: u32 = 0x14_3550;
 fn has_cd() -> bool {
     let exe = daggerfall::exe::Image::path();
     let Some(root) = exe.parent().and_then(|p| p.parent()) else { return false };
-    std::fs::read_dir(root).map_or(false, |d| {
+    std::fs::read_dir(root).is_ok_and(|d| {
         d.flatten().any(|e| e.file_name().to_string_lossy().eq_ignore_ascii_case("ARENA2") && e.path().is_dir())
     })
 }
