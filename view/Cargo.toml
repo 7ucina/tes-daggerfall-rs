@@ -9,6 +9,12 @@ description = "The Daggerfall port's front end: a window over daggerfall::engine
 daggerfall = { path = ".." }
 winit = "0.30"
 softbuffer = "0.4"
+# the OPL3 emulator for the "audio" feature (LGPL-2.1-or-later: optional,
+# off by default)
+nuked-opl3 = { version = "0.1", optional = true }
+
+[features]
+audio = ["dep:nuked-opl3"]
 
 [[bin]]
 name = "dagger-view"

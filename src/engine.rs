@@ -100,6 +100,10 @@ pub struct Options {
     /// The character's name (player record +0, 20h bytes; the name
     /// screen's, not ported).
     pub name: String,
+    /// Sound on: the OPL3 driver and banks read from the game's directory,
+    /// 68A1D's start-up run (engineaudio.rs). Off by default: the
+    /// original's whole-turn vectors run without sound.
+    pub sound: bool,
 }
 
 /// What generate.c's 9063D does last, once the screens have set the
@@ -214,6 +218,10 @@ pub struct Defaults {
     /// are not shown (their text goes to `messages`) and the waits for a
     /// key or button let go take it as let go at once.
     pub feed: Option<Feed>,
+    /// Sound on (Options::sound): the OPL3 driver, the OPL writes and the
+    /// voices for the front end (engineaudio.rs). None: sound off, as the
+    /// harness's sessions have it.
+    pub audio: Option<Box<crate::engineaudio::Audio>>,
     /// Which of 13F4B's three stale words `stale` gives next (the swing's
     /// pick buffer, then the two dwords held there).
     pick_stale: u8,
@@ -274,6 +282,11 @@ impl Defaults {
         // movement, line of sight, collisions, a missile's flight
         // (enginemove.rs)
         if let Some(r) = crate::enginemove::answer(self, m, addr, args) {
+            return r;
+        }
+        // sound.c, the sample cache, SOS's songs and the digital calls
+        // (engineaudio.rs)
+        if let Some(r) = crate::engineaudio::route(m, self, addr, args) {
             return r;
         }
         // the HUD's and the screens' pictures, the font, the message lines
@@ -957,6 +970,10 @@ impl Engine {
     pub fn new_game(img: &Image, opts: &Options) -> Result<Engine, String> {
         let b = boot::boot(img, &["Z.CFG"], &["PATH=C:\\"]).ok_or("boot")?;
         let mut e = Engine { m: b.m, h: Defaults::default() };
+        if opts.sound {
+            let dir = Image::path().parent().map(|p| p.to_path_buf()).unwrap_or_default();
+            e.h.audio = Some(Box::new(crate::engineaudio::Audio::load(&dir)?));
+        }
         e.setup(opts)?;
         Ok(e)
     }
@@ -1071,6 +1088,18 @@ impl Engine {
     /// Bind game action `action` to scan or mouse code `code`.
     pub fn bind(&mut self, action: u32, code: u8) {
         self.m.w8(input::BINDINGS + action, code);
+    }
+
+    /// Raise `n` of SOS's timer interrupts (sound on): the song's ticks,
+    /// the OPL writes and the voices for the front end
+    /// (`Defaults::audio`). The timer's rate is `audio_rate`.
+    pub fn audio_ticks(&mut self, n: u32) {
+        crate::engineaudio::ticks(&mut self.m, &mut self.h, n);
+    }
+
+    /// The timer interrupts a second (from SOS's PIT divisor).
+    pub fn audio_rate(&self) -> f64 {
+        crate::engineaudio::timer_rate(&self.m)
     }
 
     /// One turn of main's loop with `inp` held: about one BIOS tick passes.
@@ -1269,7 +1298,7 @@ impl crate::gameinit::GameInitHooks for Defaults {
         match addr {
             // 68A1D, the sound start-up: as with sound (harness/scene.py's
             // answer; 0 ends the game in the "no sound" box)
-            0x6_8A1D => 1,
+            0x6_8A1D => crate::engineaudio::start(m, self),
             _ => self.answer(m, addr, &[eax]),
         }
     }
