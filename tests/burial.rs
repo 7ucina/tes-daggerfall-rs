@@ -62,12 +62,10 @@ impl FactionLoadHooks for Replay {
     }
 }
 
-/// The save loader's header part: 20057 and C2FF5 replayed, 876AD for
-/// real (load_area's default) with its callees replayed.
+/// The save loader's header part: 20057 (place_player's default, the
+/// real terrain lookup on the session's CLIMATE) and 876AD (load_area's
+/// default) for real, C2FF5 and 876AD's callees replayed.
 impl TreeLoadHooks for Replay {
-    fn place_player(&mut self, m: &mut Machine, x: u32, z: u32) {
-        self.call(m, 0x2_0057, &[x, z]);
-    }
     fn reset_camera(&mut self, m: &mut Machine) {
         self.call(m, 0xC_2FF5, &[]);
     }

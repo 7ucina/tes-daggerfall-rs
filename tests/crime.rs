@@ -1,6 +1,6 @@
 //! crime.c against the original (harness/gen_crime.py).
 use daggerfall::crime::*;
-use daggerfall::damage::{ScreenHooks, YieldHooks};
+use daggerfall::damage::{HitHooks, ScreenHooks, YieldHooks};
 use daggerfall::time::TimeHooks;
 use daggerfall::machine::Machine;
 use daggerfall::random::SEED;
@@ -14,6 +14,8 @@ const SCR: u32 = 0x33_0000;
 const WORLD_BUF: u32 = 0x30_1000;
 const PRIS: u32 = 0x34_0000;
 const AIM: u32 = 0x36_0000;
+/// hitblack.txt's attacker (harness/gen_crime.py ATT, inside AIM).
+const ATT: u32 = 0x36_3C00;
 const PSIZE: usize = 0x400;
 const PRIS_SIZE: usize = 0xFD00;
 /// Zeroed every case, digested after GLOBALS (harness/gen_crime.py MORE).
@@ -54,6 +56,8 @@ struct Rec {
     /// The clock C9F08 answers: the next value, then the steps (the last
     /// repeats).
     clk: Vec<u32>,
+    /// hitblack.txt: 5B772's answer.
+    has: u32,
 }
 
 impl Rec {
@@ -123,6 +127,32 @@ impl YieldHooks for Rec {
     }
 }
 
+/// hitblack.txt: monster_hit's callees as gen_crime stubs them; the
+/// black-out 2F369 is HitHooks' real default, its time passing and screen
+/// answered as the crime cases answer them.
+impl HitHooks for Rec {
+    fn disease(&mut self, m: &mut Machine, target: u32, table: u32) {
+        self.log(m, format!("dis {target:x} {table:x}"));
+    }
+    fn has_effect(&mut self, m: &mut Machine, target: u32, effect: u32) -> u32 {
+        let v = self.has;
+        self.log(m, format!("has {target:x} {effect:x} {v:x}"));
+        v
+    }
+    fn add_effect(&mut self, m: &mut Machine, attacker: u32, target: u32, effect: u32) {
+        self.log(m, format!("add {attacker:x} {target:x} {effect:x}"));
+    }
+    fn hit_time(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32 {
+        TimeHooks::call(self, m, addr, args)
+    }
+    fn hit_real_rumours(&self) -> bool {
+        TimeHooks::real_rumours(self)
+    }
+    fn hit_screen(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32 {
+        ScreenHooks::screen(self, m, addr, args)
+    }
+}
+
 impl CrimeHooks for Rec {
     fn leave_building(&mut self, m: &mut Machine, a: u32, b: u32, c: u32, d: u32) -> Option<()> {
         // gen_crime stubs 876AD whole
@@ -164,11 +194,22 @@ fn digest(m: &Machine, a: u32, n: usize) -> String {
 
 #[test]
 fn matches_original() {
+    run("crime.txt", 5600, true);
+}
+
+/// A monster's hit 2F02C whose fatigue drain runs the black-out 2F369 for
+/// real (HitHooks' default; gen_hitblack.py).
+#[test]
+fn hit_black_out() {
+    run("hitblack.txt", 160, false);
+}
+
+fn run(file: &str, expect: usize, need_faults: bool) {
     let Some(mut m) = common::machine() else { return };
     let dgroup = m.mem[0x17_0000..0x1B_6000].to_vec();
     let mut cases = 0;
     let mut faults = 0;
-    for line in common::vectors("crime.txt").lines() {
+    for line in common::vectors(file).lines() {
         common::leak_case(&mut m);
         let p: Vec<&str> = line.split(" | ").collect();
         let head: Vec<&str> = p[0].split(' ').collect();
@@ -203,9 +244,11 @@ fn matches_original() {
         if let Some(c) = p[2].split(' ').find_map(|t| t.strip_prefix("clk:")) {
             clk = c.split(':').map(hex).collect();
         }
+        let has = p[2].split(' ').find_map(|t| t.strip_prefix("has:")).map_or(0, hex);
         let mut h = Rec {
             img: VecDeque::from(img),
             clk,
+            has,
             ..Default::default()
         };
         m.w32(SEED, seed);
@@ -234,6 +277,10 @@ fn matches_original() {
                 Some(0)
             }
             "black" => daggerfall::damage::black_out(&mut m, &mut h).map(|_| 0),
+            "hitblack" => common::run(&mut m, |m| {
+                daggerfall::damage::monster_hit(m, &mut h, ATT, P);
+                Some(0)
+            }),
             "keeper" => Some(daggerfall::quest::building_keeper(&mut m, AIM + 0x40)),
             "putout" => put_out(&mut m, WORLD_BUF, arg),
             "song" => {
@@ -275,7 +322,7 @@ fn matches_original() {
         assert_eq!(ds.join(" "), p[4], "{kind} case {n}: {}", p[3]);
         cases += 1;
     }
-    assert_eq!(cases, 5600);
+    assert_eq!(cases, expect);
     eprintln!("fault lines compared: {faults}");
-    assert!(faults > 0, "no fault line latched");
+    assert!(!need_faults || faults > 0, "no fault line latched");
 }

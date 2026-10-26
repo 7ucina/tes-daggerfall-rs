@@ -44,7 +44,13 @@ Ported bit-exact from the disassembly:
 | 1363D9 | the frame cache lookup | `cached` |
 | 13641D | decode a first frame into the scratch buffer | `decode_scratch` |
 | 15C200 / 15C260 / 15C2F0 | the drawer pool: init, free, reset | `pool_init` / `pool_free` / `pool_reset` |
-| 15C274 / 15C2DC | build a drawer (patch the template, copy 1A2h) / repoint it | `drawer` / `drawer_patch` |
+| 15C274 / 15C2DC | build a drawer (patch the template, copy 1A2h) / repoint it | `pixcomp::compile` / `drawer_patch` |
+
+15C274 was ported in this round as well as in the pixel-compiler round
+(pixcomp.rs, merged first, with fault checks in the patch and copy); at
+the merge picture.rs dropped its copy and calls `pixcomp::compile`,
+reading 15C274's carry (pool full) as the count reaching 300h. The
+picture vectors pass through it unchanged.
 
 Kept bugs are listed in the module doc (the cache keyed on the frame
 argument, the `repne scasb` last-column miss, wrapping counts, the

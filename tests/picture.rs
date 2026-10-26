@@ -3,6 +3,7 @@
 //! fetching records, animation frames and the frame atlas, the drawers.
 use daggerfall::machine::Machine;
 use daggerfall::picture::{self, PictureHooks};
+use daggerfall::pixcomp;
 use daggerfall::texture::{self, TexHooks};
 mod common;
 use common::hex;
@@ -149,7 +150,7 @@ fn matches_original() {
             if heap != 0 { digest(&m, heap, size) } else { "00000000".into() },
             if frames != 0 { digest(&m, frames, 0xC_0000) } else { "00000000".into() },
             if pool != 0 { digest(&m, pool, 0x4_E620) } else { "00000000".into() },
-            digest(&m, picture::TEMPLATE, 0x1A2),
+            digest(&m, pixcomp::TEMPLATE, pixcomp::SIZE),
             digest(&m, SCRATCH, 0x1_0000),
             digest(&m, picture::POOL_BLOCK, 0x10),
             digest(&m, 0x100_0000, m.dpmi_top - 0x100_0000),

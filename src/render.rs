@@ -25,7 +25,8 @@
 //! through the shade table at [+14h] and the colour-dword table 149980,
 //! stored at +40h as a dword, and the surface switched to 155800), 155800
 //! (a solid run), 12A860 (the span's two ends in [12B508]) and the row's
-//! end 12A949; any other drawer goes to `RenderHooks::call`.
+//! end 12A949; the textured drawers rendertex.rs ports run for real; any
+//! other drawer goes to `RenderHooks::call`.
 
 use crate::machine::Machine;
 
@@ -146,25 +147,11 @@ fn stosb(m: &mut Machine, at: u32, n: u32, v: u8) -> u32 {
     a
 }
 
-/// A word or dword store as the reference emulator does it: a store that
-/// straddles the top of memory writes its bytes below the top before it
-/// faults (unicorn, like QEMU, splits a store crossing into an unmapped
-/// page into bytes; real hardware would write neither part). Byte by
-/// byte gives the same memory for every store that doesn't straddle.
-fn store(m: &mut Machine, a: u32, bytes: &[u8]) {
-    for (i, b) in bytes.iter().enumerate() {
-        m.w8(a.wrapping_add(i as u32), *b);
-        if m.faulted() {
-            return;
-        }
-    }
-}
-
 /// `n` words of `v` from `at` (rep stosw).
 fn stosw(m: &mut Machine, at: u32, n: u32, v: u16) -> u32 {
     let mut a = at;
     for _ in 0..n {
-        store(m, a, &v.to_le_bytes());
+        m.w16(a, v);
         if m.faulted() {
             return a;
         }
@@ -177,7 +164,7 @@ fn stosw(m: &mut Machine, at: u32, n: u32, v: u16) -> u32 {
 fn stosd(m: &mut Machine, at: u32, n: u32, v: u32) -> u32 {
     let mut a = at;
     for _ in 0..n {
-        store(m, a, &v.to_le_bytes());
+        m.w32(a, v);
         if m.faulted() {
             return a;
         }
@@ -330,8 +317,12 @@ pub fn draw(m: &mut Machine, h: &mut impl RenderHooks, mode: u32) -> Option<u32>
                     m.w8(dst.wrapping_add(1), c);
                     m.w8(dst.wrapping_add(count).wrapping_add(1), c);
                 }
+                // the ported textured drawers (rendertex.rs); any other
+                // goes to the hook
                 other => {
-                    h.call(m, other, &[surf, sp, dst, count, x]);
+                    if !crate::rendertex::draw_span(m, other, surf, sp, dst, count, x) {
+                        h.call(m, other, &[surf, sp, dst, count, x]);
+                    }
                 }
             }
             if m.faulted() {

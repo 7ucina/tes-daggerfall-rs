@@ -320,6 +320,11 @@ How a routine gets ported and checked. Read this before starting a round.
   The frame pairs (frame, frame2, mainloop - all gen_frame.py - and
   sweep) restore through PoolWorld on both sides and pass both checks
   (vectors byte-identical, tests pass).
+- A word or dword store that straddles the top of memory writes its
+  bytes below the top, then faults: that's what unicorn (the reference
+  the vectors come from) does - it splits such a store - though real
+  hardware would write neither part. `Machine::w16`/`w32` do the same
+  inside a guard, so every module matches without its own byte stores.
 - Division by zero never faults: the game installs a divide-error handler
   (XnGine 149FC8) that skips the div/idiv and leaves EAX = EDX = 0.
   harness/emu.py applies it to every div/idiv before it executes (native
@@ -368,3 +373,9 @@ check only what the change touches:
   audit. A gate
   failure leaves the merge commit and the worktree for a fix.
 - Status goes to `docs/rounds/<short-name>.md`, not docs/ROUNDS.md.
+- Before finishing a round, run the leak check on the tests it touched:
+  `TESTS="name ..." LEAKCHECK=1 tools/test_all.sh` (seconds to a minute;
+  a new test that leaks fails the gate after the merge commit has landed).
+- Before finishing a round, run `cargo clippy --release --all-targets` once
+  (and on view/ if touched): a clippy warning fails the gate after the merge
+  commit has landed, which costs a fix and a second gate run.

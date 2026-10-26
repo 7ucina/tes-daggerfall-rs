@@ -250,3 +250,19 @@ pub fn nearest(m: &mut Machine, root: u32, kind: u32) -> u32 {
     pre_order_open(m, root, &mut nearest_visit);
     if m.r8(FOUND) == 0 { 0 } else { FOUND }
 }
+
+/// 9A6D0: the player put at the marker of `kind` under `root` nearest the
+/// camera (9A5EF): the camera ([195AA4]) takes the found marker's x, y, z
+/// and [1940D5] bit 1 is set (the camera moved). 1 when one was found.
+pub fn place_player(m: &mut Machine, root: u32, kind: u32) -> u32 {
+    if nearest(m, root, kind) == 0 {
+        return 0;
+    }
+    for off in [7, 0xB, 0xF] {
+        let c = m.r32(CAMERA);
+        let v = m.r32(FOUND + off);
+        m.w32(c + off, v);
+    }
+    m.w8(0x19_40D5, m.r8(0x19_40D5) | 2);
+    1
+}

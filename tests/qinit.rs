@@ -37,6 +37,9 @@ struct Rec {
     /// aim blocks 3 and 4: gen_qinit's scripted 1E3D3 / 86397, B for an
     /// index of K - 1 modulo K (0: the real routines)
     script: u32,
+    /// qcomload.txt: the terrain 20057 is QcomHooks' real default (the
+    /// session has CLIMATE); qinit.txt answers gen_qinit's formula
+    real_terrain: bool,
 }
 
 impl QcomHooks for Rec {
@@ -95,7 +98,10 @@ impl QcomHooks for Rec {
         self.calls.push(parts.join(" "));
         ret.unwrap_or(0)
     }
-    fn terrain(&mut self, _: &mut Machine, x: u32, z: u32) -> u32 {
+    fn terrain(&mut self, m: &mut Machine, x: u32, z: u32) -> u32 {
+        if self.real_terrain {
+            return daggerfall::map::terrain_at(m, x, z);
+        }
         // gen_qinit.py writes this answer as code over 20057
         ((x >> 12) ^ (z >> 11)) % 9
     }
@@ -218,7 +224,16 @@ fn run(file_name: &str, expect: usize) {
     }
     // gen_qinit's session: regionworld's (region 17's real locations),
     // then MONSTER.BSA and the class files
-    let mut m = common::RegionWorld::new(REGION).unwrap().pw.m;
+    let real_terrain = file_name == "qcomload.txt";
+    let mut m = if real_terrain {
+        // gen_qcomload's session also has the region tables (CLIMATE)
+        common::RegionWorld::with_tables(REGION)
+    } else {
+        common::RegionWorld::new(REGION)
+    }
+    .unwrap()
+    .pw
+    .m;
     let files: Vec<String> =
         std::iter::once("MONSTER.BSA".to_string()).chain((0..19).map(|i| format!("CLASS{i:02}.CFG"))).collect();
     for f in &files {
@@ -306,7 +321,7 @@ fn run(file_name: &str, expect: usize) {
         let mut h = Rec { calls: Vec::new(), stales, answer: 0, script: match p[3] {
             "script" => 2,
             t => t.strip_prefix("script:").map_or(0, |k| k.parse().unwrap()),
-        } };
+        }, real_terrain };
         if let Some(reg) = p[3].strip_prefix("region:") {
             // aim block 2: the region changed by the real 1DD39 after the set-up
             m.w8(0x19_6268, hex(reg) as u8);

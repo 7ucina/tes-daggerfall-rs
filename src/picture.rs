@@ -1,9 +1,9 @@
 //! XnGine's picture path: loading a TEXTURE.nnn file into the texture heap
 //! (src/texture.rs), handing its records out (135D00, 135DE4), decoding an
 //! animated record's frame into the frame atlas (136282, 1362CF), and the
-//! per-picture span drawer each record gets (15C274): a copy of the code
-//! template at 15C300 with the picture's pixel base and size mask patched
-//! into its immediates. Ported from the disassembly (registers carry the
+//! per-picture span drawer each record gets (15C274, src/pixcomp.rs): a
+//! copy of the code template at 15C300 with the picture's pixel base and
+//! size mask patched into its immediates. Ported from the disassembly (registers carry the
 //! arguments; the decompile hides them).
 //!
 //! A TEXTURE file as 135EAB reads it, whole, into one heap block:
@@ -45,6 +45,7 @@
 //! - 15C274 patches the template at 15C300 itself, then copies it: the
 //!   template keeps the last picture's values.
 use crate::machine::Machine;
+use crate::pixcomp;
 use crate::texture;
 
 /// 135D00's arguments as it saved them (1362CF builds its key from them).
@@ -71,13 +72,11 @@ pub const SIZE_BITS: u32 = 0x12_9EC0;
 pub const BANDS: u32 = 0x13_43FA;
 pub const CACHE: u32 = 0x13_4C02;
 /// The drawer pool: the malloc'd block, its 32-aligned base, base +
-/// 10000h, the count; the template.
+/// 10000h, the count (the drawers themselves: pixcomp.rs's 15C274).
 pub const POOL_BLOCK: u32 = 0x15_C14C;
-pub const POOL: u32 = 0x15_C150;
+pub const POOL: u32 = pixcomp::POOL;
 pub const POOL_HI: u32 = 0x15_C154;
-pub const POOL_COUNT: u32 = 0x15_C158;
-pub const TEMPLATE: u32 = 0x15_C300;
-const DRAWER: u32 = 0x1A2;
+pub const POOL_COUNT: u32 = pixcomp::COUNT;
 /// Visits of the scan's row loop and the decoders' run loops a run allows
 /// before the port gives up (Machine::count_bound; the generator stops the
 /// original at the same visit): a height or count of 0 wraps to
@@ -145,36 +144,6 @@ pub fn pool_free(m: &mut Machine) {
 /// 15C2F0: the pool empty again.
 pub fn pool_reset(m: &mut Machine) {
     m.w32(POOL_COUNT, 0);
-}
-
-/// 15C274: a drawer for the record at `rec`: the template's eight unrolled
-/// pieces get the picture's pixel base (at +0Fh and +29h) and `mask` (at
-/// +7 and +21h), then the template is copied to the pool's next slot. None
-/// (with [132F58] set) when the pool already holds 2FFh drawers.
-pub fn drawer(m: &mut Machine, rec: u32, mask: u32) -> Option<u32> {
-    let n = m.r32(POOL_COUNT);
-    let at = n.wrapping_mul(DRAWER);
-    m.w32(POOL_COUNT, n.wrapping_add(1));
-    if n.wrapping_add(1) >= 0x300 {
-        m.w8(texture::FAILED, 1);
-        return None;
-    }
-    let dst = at.wrapping_add(m.r32(POOL));
-    let hdr = m.r32(rec.wrapping_add(2));
-    let pixels = hdr.wrapping_add(m.r32(hdr.wrapping_add(0xE)));
-    let mut t = TEMPLATE;
-    for _ in 0..8 {
-        m.w32(t + 0xF, pixels);
-        m.w32(t + 7, mask);
-        m.w32(t + 0x29, pixels);
-        m.w32(t + 0x21, mask);
-        t += 0x34;
-    }
-    for i in 0..DRAWER {
-        let b = m.r8(TEMPLATE + i);
-        m.w8(dst.wrapping_add(i), b);
-    }
-    Some(dst)
 }
 
 /// 15C2DC: point a drawer at other pixels (an animation frame).
@@ -480,10 +449,11 @@ pub fn load(m: &mut Machine, h: &mut impl PictureHooks, slot: u32) -> Option<boo
                     e >>= 8;
                     e = (e & 0xFFFF_0000) | ((e << 8) & 0xFFFF);
                     e >>= 8;
-                    let code = drawer(m, rec, e);
-                    m.w32(hdr.wrapping_add(0xA), code.unwrap_or(0));
+                    let code = pixcomp::compile(m, rec, e);
+                    m.w32(hdr.wrapping_add(0xA), code);
                     m.w32(rec.wrapping_add(0x10), 4);
-                    if code.is_none() {
+                    // 15C274's carry: the pool was full
+                    if m.r32(POOL_COUNT) >= 0x300 {
                         return Some(false);
                     }
                 }

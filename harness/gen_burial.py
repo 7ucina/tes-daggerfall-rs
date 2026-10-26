@@ -69,8 +69,8 @@ def session(region):
     r_stub(re, 0x25bdd, ('eax',), r_light)
     re.stub(0x50069, r_box)
     re.stub(0x1dc12, lambda m: emu.PASS)
-    if LOAD or TREE:
-        r_stub(re, 0x20057, ('eax', 'edx'))
+    # (the load/tree parts' 20057, the position settled, runs for real:
+    # the terrain lookup on the session's CLIMATE)
     print('region %x | -' % region)
     return rw
 
@@ -100,7 +100,7 @@ def run_slice(e, start=START, end=END, ebp=AREA + 0x58, esp=AREA - 0x200):
 # directory string at ebp-440h): the region byte noted and set to FFh,
 # SAVETREE.DAT's version, position, location word and outdoors byte read
 # (a header written into the DOS model each case), the position settled
-# (20057, stubbed and logged), then 876AD(the noted region, outdoors,
+# (20057, the terrain lookup, for real), then 876AD(the noted region, outdoors,
 # location, 0) for real - always a change of region from FFh, so 86314
 # runs and 1DF7F (stubbed) is asked - or, for location FFFFh, the camera
 # (C2FF5, stubbed) and two tables cleared. Line: 'L n seed | steps | hdr |
