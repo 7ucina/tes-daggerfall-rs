@@ -13,9 +13,9 @@
 //! work buffer [195C44] (rows 100h apart) before it scales them.
 //!
 //! C0700 compiles a row: C094A writes x86 code into the buffer at
-//! [147954] - for each source column `mov al,[esi+column]; or al,al; je;
-//! cmp al,FFh; je; [xlat]; mov [edi+x],al / mov ah,al; mov [edi+x],ax...`
-//! - and the row loop calls it once for each screen row, the source row in
+//! [147954] (for each source column `mov al,[esi+column]; or al,al; je;
+//! cmp al,FFh; je; [xlat]; mov [edi+x],al / mov ah,al; mov [edi+x],ax...`)
+//! and the row loop calls it once for each screen row, the source row in
 //! ESI, the screen row in EDI and the shade table [195B80] in EBX. The
 //! code is written to memory as the original writes it and run from
 //! memory by an interpreter of exactly those instruction forms. Each
@@ -431,7 +431,7 @@ fn movs(m: &mut Machine, dst: u32, src: u32, n: u32) {
 }
 
 /// C8017: one coded row from `src` to `dst`: its length word, then counts
-/// - negative: the next byte repeated, positive: that many bytes copied -
+/// (negative: the next byte repeated, positive: that many bytes copied)
 /// until the length is used up exactly (16-bit; a row whose counts miss 0
 /// runs on: bounded, SEGMENTS).
 fn coded_row(m: &mut Machine, src: u32, dst: u32) -> Option<()> {
