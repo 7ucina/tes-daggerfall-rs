@@ -94,7 +94,9 @@ def divisions(e):
     from unicorn import UC_HOOK_CODE
     md = capstone.Cs(capstone.CS_ARCH_X86, capstone.CS_MODE_32)
     md.detail = True
-    for a in LIT_DIVS:
+    for a in LIT_DIVS + SETUP_DIVS:
+        if a in emu._SITES:
+            continue
         ins = next(md.disasm(e.read(a, 8), a))
         assert ins.mnemonic in ('div', 'idiv'), hex(a)
         emu._SITES[a] = emu.Division(ins)
@@ -315,6 +317,225 @@ def tile_case(r):
     return drawer, f, depth, row, dst, count, x
 
 
+# block 6: the set-up drawers (12A009's 12A700, 15BB8C, 12A740, and 12A7A0):
+# the surface's lights gathered (15BC42 / 15BC9C and their callbacks), the
+# real drawer picked into +3Ch and jumped to with the span loop's registers
+SETUPS = [0x12A700, 0x15BB8C, 0x12A740, 0x12A7A0]
+AREA = (0x3A4000, 0x2000)       # the face, object, lights, normal, matrices, records
+FACE, VECS, OBJ, MAT, LIST, NRM, OWN, LOBJ, PREC, REC6 = (0x3A4000, 0x3A4100, 0x3A4200, 0x3A4300, 0x3A4400,
+                                                          0x3A4500, 0x3A4600, 0x3A4C00, 0x3A4900, 0x3A4A00)
+PMAT = MAT + 0x1C20             # the point lights' matrix (the object's +8 plus 1C20h)
+SETCODE = (0x15BA00, 0x200)     # 15BAC0's patched immediates
+GLOB = (0x158C28, 0x40)         # the makers' inputs the callbacks write
+SETUP_DIVS = [0x15BC53, 0x15BCA6, 0x15BFAE, 0x15BFCC]   # (not in functions.tsv)
+
+
+def setup_case(r):
+    """Block 6's case: a set-up drawer called as the span loop calls it,
+    on a surface wired to a face, an object (matrix, position, light
+    list), a normal and a texture record. Lights of the game's kinds
+    (+18h: 0, 4, 8; 0Ch through 158C00 only), point lights placed past the
+    face's plane at distances their reach and strength accept or not, up
+    to four of them (the third makes the 3-light routine at once); the
+    shade limits on both sides of the shade; +5Ch around 2^18 (the
+    16-pixel pick) and at the divisions' edges (0, +-1, +-2)."""
+    drawer, f, depth, row, dst, count, x, lights, g, gen, rows = lit_case(r)
+    drawer = r.choice(SETUPS)
+    # the texels filled each case (build fills TEX for +40h = TEX; the
+    # record planted below then takes +40h): left over from an earlier
+    # case they would leak into this one
+    f[0x40] = TEX
+    P = []
+
+    def w(a, v):
+        P.append((a & 0xFFFFFFFF, v & 0xFFFFFFFF))
+    s = lambda bits: sgn(r, bits)
+    w(PAGE[0] + 0x0, FACE)
+    w(PAGE[0] + 0x4, OBJ)
+    w(PAGE[0] + 0x48, NRM)
+    w(PAGE[0] + 0x40, PREC)
+    w(PAGE[0] + 0x14, OWN)
+    w(PAGE[0] + 0x20, s(r.choice([8, 16, 24])))
+    w(PAGE[0] + 0x18, s(r.choice([8, 16, 24])))
+    w(PAGE[0] + 0x1C, s(r.choice([8, 16, 24])))
+    f[0x5C] = r.choice([0, 1, 0xFFFFFFFF, 2, 0xFFFFFFFE, 0x3FFFF, 0x40000, (-0x40000) & 0xFFFFFFFF,
+                        (-0x3FFFF) & 0xFFFFFFFF, s(16), s(20), s(24), s(31), 0x80000000])
+    nrm = [s(r.choice([6, 8, 10])) for _ in range(3)]
+    for i, v in enumerate(nrm):
+        w(NRM + 4 * i, v)
+    w(FACE, r.getrandbits(32) & 0xFFFF00FF | (r.choice([0, 1, 0x10, 0x7F, 0xFF, r.randrange(0x100)]) << 8))
+    w(FACE + 0xC, r.getrandbits(32))
+    w(FACE + 0x1C, VECS)
+    for i in range(6):
+        w(VECS + 4 * i, s(r.choice([12, 16, 20, 24, 31])))
+    w(OBJ + 4, LIST)
+    w(OBJ + 8, MAT)
+    for o in (0x14, 0x18, 0x1C):
+        w(OBJ + o, s(r.choice([12, 16, 20])))
+    w(OBJ + 0x38, r.getrandbits(32))
+    for i in range(9):
+        w(MAT + 4 * i, r.choice([s(31), 0x40000000, 0, s(24), 0xC0000000]))
+        w(PMAT + 4 * i, r.choice([s(31), 0x40000000, 0, s(24)]))
+    # the lights: the face's list (158C0C's kinds) and the surface's own (158C00's)
+    plane = None
+    for lst, kinds in ((LIST, [0, 0, 0, 4, 8, 8]), (OWN, [0, 4, 8, 8, 8, 0xC])):
+        n = r.choice([0, 1, 2, 3, 3, 4])
+        for k in range(n):
+            e = lst + 0x18 * k
+            lo = LOBJ + 0x20 * (k + (8 if lst == OWN else 0))
+            w(e, lo)
+            w(lo + 0x14, r.getrandbits(32))
+            w(lo + 0x18, r.choice(kinds))             # the kind (+18h: read as [inc'd pointer + 17h])
+            pos = [s(r.choice([8, 12, 16])) for _ in range(3)]
+            for i, v in enumerate(pos):
+                w(e + 4 + 4 * i, v)
+            w(e + 0x10, r.choice([r.randrange(0x400), r.getrandbits(32), r.randrange(0x10000), 1]))
+            dot = sum((a * b) & 0xFFFFFFFF for a, b in zip(nrm, (pos[0], pos[1], pos[2]))) & 0xFFFFFFFF
+            dot = dot - (1 << 32) if dot & 0x80000000 else dot
+            if lst == LIST and plane is None:
+                # past the plane by d: its square's high dword hi, the reach just over it
+                d = r.choice([r.randrange(1 << 16, 1 << 24), r.randrange(1 << 16), r.randrange(1 << 28)])
+                plane = (dot - d) & 0xFFFFFFFF
+            hi = 0
+            if plane is not None:
+                pl = plane - (1 << 32) if plane & 0x80000000 else plane
+                dd = dot - pl
+                hi = ((dd * dd) >> 32) & 0xFFFFFFFF
+            w(e + 0x14, r.choice([hi + 1 + r.randrange(0x1000), hi * r.randrange(2, 0x100) + 1, hi,
+                                  r.getrandbits(31), 0x7FFFFFFF]))
+        w(lst + 0x18 * n, 0xFFFFFFFF)
+    w(FACE + 0x14, plane if plane is not None else s(24))
+    # the texture records: +40h's +0Ch, its +0Eh to the texels
+    w(PREC, r.getrandbits(32))
+    w(PREC + 0xC, REC6)
+    w(REC6, r.getrandbits(32))
+    w(REC6 + 0xA, r.getrandbits(32))                   # +0Ah: the pixel routine (the compile's, for 15BB8C)
+    w(REC6 + 0xE, (TEX - REC6) & 0xFFFFFFFF)
+    # the shades: [13691D] the limit, [136911] + [136915] the surface list's base
+    w(0x13691D, 0x186A0 + r.choice([0, 0x100, 0x8000, 0x10000, 0x20000, r.randrange(0x10000)]))
+    w(0x136911, r.choice([0, 0x3EFF, 0x3F00, r.randrange(0x3F00), r.randrange(0x10000)]))
+    w(0x136915, r.choice([LIGHTS + 0x100 * r.randrange(0x40), 0x186A0, LIGHTS]))
+    comp = None
+    if drawer == 0x15BB8C:
+        n = r.randrange(0x2FD)
+        off = r.randrange(0x600)
+        comp = (n, (POOLDST[0] + off - n * 0x1A2) & 0xFFFFFFFF, REC6, (TEX - REC6) & 0xFFFFFFFF,
+                r.choice([0xFFFF, 0x7FFF, 0x3FFF, 0x7F7F]))
+    return drawer, f, depth, row, dst, count, x, g, gen, rows, P, comp
+
+
+def s32(v):
+    v &= 0xFFFFFFFF
+    return v - (1 << 32) if v & 0x80000000 else v
+
+
+def setup_aim(r):
+    """Block 7's case: block 6's, then aimed. The colour table 149980
+    planted (XnGine's init fills it; booted it is all zeros, so the
+    colour index didn't matter), and the lights set up for one edge: 3 or
+    4 accepted point lights (the third makes the 3-light routine at once),
+    a falloff v of exactly 100h (reach = d^2 x 2^j, strength 100h >> j),
+    40000000h / d^2 of exactly 80h (d^2 = 800000h), or a directional
+    light (the face's or the surface's own) putting the shade exactly on
+    the limit [13691D] (or one either side)."""
+    drawer, f, depth, row, dst, count, x, g, gen, rows, P, comp = setup_case(r)
+
+    def w(a, v):
+        P.append((a & 0xFFFFFFFF, v & 0xFFFFFFFF))
+    for i in range(0x100):
+        w(0x149980 + 4 * i, r.getrandbits(32))
+    mode = r.choice(['three', 'four', 'vedge', 'fedge', 'dirface', 'dirown'])
+    nrm = [sgn(r, 6) for _ in range(3)]
+    for i, v in enumerate(nrm):
+        w(NRM + 4 * i, v)
+    byte = r.randrange(0x40)
+    w(FACE, (r.getrandbits(32) & 0xFFFF00FF) | (byte << 8))
+
+    def dot(v, p):
+        return s32(sum((a * b) & 0xFFFFFFFF for a, b in zip(v, p)))
+
+    def hi(dd):
+        return ((dd * dd) >> 32) & 0xFFFFFFFF
+
+    if mode in ('three', 'four', 'vedge', 'fedge'):
+        drawer = r.choice([0x12A700, 0x15BB8C])
+        n = {'three': 3, 'four': 4, 'vedge': r.choice([1, 2]), 'fedge': 1}[mode]
+        pos = [[sgn(r, 8) for _ in range(3)] for _ in range(n)]
+        dots = [dot(nrm, p) for p in pos]
+        if mode == 'fedge':
+            sq = r.choice([0x800000, 0x800001, 0x7FFFFF, 8323568, 8323567])
+            dd = int((sq << 32) ** 0.5)
+            while hi(dd) < sq:
+                dd += 1
+            plane = dots[0] - dd
+        else:
+            plane = min(dots) - r.randrange(1 << 16, 1 << 20)
+        for k in range(n):
+            e = LIST + 0x18 * k
+            lo = LOBJ + 0x20 * k
+            w(e, lo)
+            w(lo + 0x18, 0)                            # a point light
+            for i, v in enumerate(pos[k]):
+                w(e + 4 + 4 * i, v)
+            sq = hi(dots[k] - plane)
+            reach, strength = sq * r.randrange(2, 0x100) + r.randrange(sq + 1), 0x1000
+            if mode == 'vedge' and k == n - 1:
+                j = r.randrange(1, 9)
+                reach, strength = sq << j, (0x100 >> j) + r.choice([0, 0, 1])
+            if mode == 'fedge':
+                reach = 0x7FFFFFFF
+            w(e + 0x10, strength)
+            w(e + 0x14, reach)
+        w(LIST + 0x18 * n, 0xFFFFFFFF)
+        w(FACE + 0x14, plane)
+    else:
+        # one directional light; its add worked out as the callback does
+        p = [sgn(r, 10) for _ in range(3)]
+        strength = r.randrange(1, 0x10000)
+        if mode == 'dirface':
+            drawer = r.choice([0x12A700, 0x15BB8C])
+            lst, lo, kind = LIST, LOBJ, 8
+            a, b, c = [(p[i] * nrm[i]) & 0xFFFFFFFF for i in range(3)]
+            t = (a + b) & 0xFFFFFFFF
+            if s32(t) + s32(c) >= 0:
+                p = [(-v) & 0xFFFFFFFF for v in p]
+                a, b, c = [(p[i] * nrm[i]) & 0xFFFFFFFF for i in range(3)]
+                t = (a + b) & 0xFFFFFFFF
+            sm = (t + c) & 0xFFFFFFFF
+            add = ((((-sm) & 0xFFFFFFFF) * strength & 0xFFFFFFFF) >> 15) & 0xFFFFFF00
+            shade = (byte << 8) + 0x186A0
+        else:
+            drawer = r.choice([0x12A740, 0x12A7A0])
+            lst, lo, kind = OWN, LOBJ + 0x100, 8
+            own = [f[0x50], f[0x54], f[0x58]]
+            a, b, c = [(p[i] * own[i]) & 0xFFFFFFFF for i in range(3)]
+            t = (a + b) & 0xFFFFFFFF
+            if s32(t) + s32(c) >= 0:
+                p = [(-v) & 0xFFFFFFFF for v in p]
+                a, b, c = [(p[i] * own[i]) & 0xFFFFFFFF for i in range(3)]
+                t = (a + b) & 0xFFFFFFFF
+            sm = (t + c) & 0xFFFFFFFF
+            add = (s32(sm * strength) >> 15) & 0xFFFFFF00
+            base = r.randrange(0x3F00)
+            w(0x136911, base)
+            w(0x136915, 0x186A0)
+            shade = base + 0x186A0
+        w(lst, lo)
+        w(lo + 0x18, kind)
+        for i, v in enumerate(p):
+            w(lst + 4 + 4 * i, v)
+        w(lst + 0x10, strength)
+        w(lst + 0x18, 0xFFFFFFFF)
+        w(0x13691D, (shade + add + r.choice([0, 0, 1, -1])) & 0xFFFFFFFF)
+    if drawer == 0x15BB8C and comp is None:
+        n = r.randrange(0x2FD)
+        comp = (n, (POOLDST[0] + r.randrange(0x600) - n * 0x1A2) & 0xFFFFFFFF, REC6, (TEX - REC6) & 0xFFFFFFFF,
+                0xFFFF)
+    if drawer != 0x15BB8C:
+        comp = None
+    return drawer, f, depth, row, dst, count, x, g, gen, rows, P, comp
+
+
 def call(e, entry, eax=0, ebx=0, esi=0, edi=0, ebp=0, edx=0):
     """emu.call sets EAX..ECX; a trampoline (outside every digested area)
     sets ESI, EDI, EBP and jumps to `entry`."""
@@ -348,7 +569,7 @@ def main():
     setup(e)
     divisions(e)
     snap = dos.Snapshot(e, d)
-    for n in range(count + 400 + 400 + 200 + 300 + 300):
+    for n in range(count + 400 + 400 + 200 + 300 + 300 + 300 + 200):
         aim = n >= count
         lit = n >= count + 400
         if n == count:
@@ -366,12 +587,23 @@ def main():
         if n == count + 1300:
             # block 5, the 64 x 64 drawers: its own stream
             r = random.Random(int(sys.argv[3]) * 1000 + 5 if len(sys.argv) > 3 else 1005)
+        if n == count + 1600:
+            # block 6, the set-up drawers: its own stream
+            r = random.Random(int(sys.argv[3]) * 1000 + 6 if len(sys.argv) > 3 else 1006)
+        if n == count + 1900:
+            # block 7, the set-up drawers aimed: its own stream
+            r = random.Random(int(sys.argv[3]) * 1000 + 7 if len(sys.argv) > 3 else 1007)
         snap.restore()
         e.uc.ctl_flush_tb()
         seed = r.getrandbits(32)
         tex = None
-        tile = n >= count + 1300
-        if tile:
+        six = n >= count + 1600
+        tile = n >= count + 1300 and not six
+        if six:
+            lit = False
+            drawer, f, depth, row, dst, cnt, x, g, gen, rows, P, comp = \
+                setup_aim(r) if n >= count + 1900 else setup_case(r)
+        elif tile:
             lit = False
             drawer, f, depth, row, dst, cnt, x = tile_case(r)
         elif n >= count + 1000:
@@ -384,7 +616,33 @@ def main():
         build(e, seed, f, depth, row)
         extra = ''
         try:
-            if lit:
+            if six:
+                e.write(LIGHTS, bytes(fill(seed ^ 0x2B2B2B2B, 0x10000)))
+                e.write(GEN, bytes(fill(seed ^ 0x4D4D4D4D, 0x400)))
+                e.write(AREA[0], bytes(fill(seed ^ 0x19191919, AREA[1])))
+                for a in GLOBALS:
+                    e.w32(a, g[a])
+                e.w32(0x136909, gen)
+                for a, v in zip((0x155944, 0x15599B, 0x155A4B) + tuple(TEX_ROWS), rows + rows):
+                    e.w32(a, v)
+                for a, v in P:
+                    e.w32(a, v)
+                extra = ' | %s %x %s | %s' % (' '.join('%x' % g[a] for a in GLOBALS), gen,
+                                              ' '.join('%x' % v for v in rows),
+                                              ' '.join('%x:%x' % av for av in P))
+                # every case: digested, and not restored between cases
+                e.write(POOLDST[0], bytes(fill(seed ^ 0x6E6E6E6E, POOLDST[1])))
+                if comp:
+                    pn, pool, rec, texoff, mask = comp
+                    extra += ' | %x %x %x %x %x' % comp
+                    e.w32(0x15C150, pool)
+                    e.w32(0x15C158, pn)
+                    e.w32(SLOT + 2, rec)
+                    e.w32(rec + 0xE, texoff)
+                    e.w32(REC6 + 0xA, call(e, COMPILE, eax=SLOT, edx=mask))
+                else:
+                    extra += ' | -'
+            elif lit:
                 e.write(LIGHTS, bytes(fill(seed ^ 0x2B2B2B2B, 0x10000)))
                 e.write(GEN, bytes(fill(seed ^ 0x4D4D4D4D, 0x400)))
                 for a in GLOBALS:
@@ -407,8 +665,11 @@ def main():
             if not tex or e.u32(PAGE[0] + 0x44):
                 call(e, drawer, eax=PAGE[0], ebx=x, esi=PAGE[0] + 0x800, edi=dst, ebp=cnt)
             out = 'ok'
-        except emu.Fault:
+        except emu.Fault as x_:
             out = 'fault'
+            if os.environ.get('RENDERTEX_WHY'):
+                sys.stderr.write('%d %x %s eip=%x\n' % (n, drawer, x_, e.uc.reg_read(emu.UC_X86_REG_EIP)
+                                                        if hasattr(emu, 'UC_X86_REG_EIP') else 0))
         except emu.Hang:
             out = 'hang'
         if lit:
@@ -423,8 +684,12 @@ def main():
                                         fnv(e.read(*PAGE)))
         if tile:
             extra += ' | %08x' % fnv(e.read(*CODE2))
+        if six:
+            extra += ' | %08x %08x %08x %08x %08x %08x %08x' % (
+                fnv(e.read(*AREA)), fnv(e.read(GEN, 0x400)), fnv(e.read(*TEMPLATES)), fnv(e.read(*SETCODE)),
+                fnv(e.read(*GLOB)), fnv(e.read(*POOLDST)), fnv(e.read(*CODE2)))
         print('%d %x%s | %x | %s | %x %x | %x %x %x | %s | %s%s' % (
-            n, seed, ' a' if aim else '', drawer, ' '.join('%x' % f[k] for k in FIELDS), depth, row, dst, cnt, x,
+            n, seed, ' s' if six else ' a' if aim else '', drawer, ' '.join('%x' % f[k] for k in FIELDS), depth, row, dst, cnt, x,
             out, digs, extra))
 
 
