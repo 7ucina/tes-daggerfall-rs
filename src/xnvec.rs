@@ -54,3 +54,43 @@ pub fn step(m: &mut Machine, dir: u32, len: u32, p: u32) -> Option<u32> {
         p
     })
 }
+
+/// C2088/C20B8 (C2068 stores them): the angles of the vector (x, y, z) -
+/// made a unit vector (14BDF7), each component << 12, kept at C1F00.. -
+/// as (pitch, yaw): the yaw the arcsine (1371D5) of -x, mirrored about
+/// 400h when z is negative, & 7FFh; the pitch the arcsine of -y (2.28)
+/// over the yaw's cosine - 10000000h, negative with the product's sign,
+/// when |-y| is past the cosine or the cosine is 0; a quotient past 32
+/// bits is the divide handler's 0.
+pub fn angles(m: &mut Machine, x: u32, y: u32, z: u32) -> (u32, u32) {
+    let (x, y, z) = unit(x, y, z);
+    let (x, y, z) = (x << 12, y << 12, z << 12);
+    m.w32(0xC_1F00, x);
+    m.w32(0xC_1F04, y);
+    m.w32(0xC_1F08, z);
+    let mut a = crate::view::arcsine(m, x.wrapping_neg());
+    if (z as i32) < 0 {
+        let (r, o) = (a.wrapping_neg() as i32).overflowing_add(0x400);
+        a = r as u32;
+        if (r < 0) != o {
+            a = a.wrapping_add(0x800);
+        }
+    }
+    let yaw = a & 0x7FF;
+    let c = m.r32(0x15_0A00 + yaw * 4) as i32;
+    let ny = y.wrapping_neg();
+    let lo = ny << 28;
+    let (sum, carry) = lo.overflowing_add(0x800_0000);
+    let hi = ((ny as i32) >> 4).wrapping_add(carry as i32);
+    let r = (((((hi as u32 as u64) << 32) | sum as u64) >> 28) as u32 as i32).wrapping_abs();
+    let v = if c != 0 && r <= c.wrapping_abs() {
+        let n = (((hi as u32 as u64) << 32) | lo as u64) as i64;
+        let q = n / c as i64;
+        if q < i32::MIN as i64 || q > i32::MAX as i64 { 0 } else { q as u32 }
+    } else if (hi as i64 * c as i64) >> 32 < 0 {
+        0xF000_0000
+    } else {
+        0x1000_0000
+    };
+    (crate::view::arcsine(m, v), yaw)
+}
