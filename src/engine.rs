@@ -1700,7 +1700,7 @@ const MOVIE_REC: u32 = crate::disk::SCRATCH + 0xC100;
 
 /// A movie's hooks in the Engine: the file opened where 6D13E says, the
 /// palette read back from and sent to the Engine's DAC, each mouse read a
-/// frame fed to the front end and a tick of the BIOS clock, the text read
+/// frame fed to the front end (its input a BIOS tick on), the text read
 /// for real.
 struct Movie<'a>(&'a mut Defaults);
 
@@ -1723,7 +1723,6 @@ impl crate::pflc::FlcHooks for Movie<'_> {
     fn present(&mut self, _: &mut Machine, _: u32) {}
     fn mouse(&mut self, m: &mut Machine) {
         self.0.present(m);
-        m.w32(0x46C, m.r32(0x46C).wrapping_add(1));
     }
     fn text_record(&mut self, m: &mut Machine, id: u32) {
         let _ = crate::text::text_record(m, self.0, id, 0, 0);

@@ -52,9 +52,9 @@ SCREEN, FONTBASE, REC, CHUNK, PAL, FRAME, NAME, DATA = (
     0x1E00000, 0x1E10000, 0x1E30000, 0x1E40000, 0x1E60000, 0x1E70000, 0x1E81000, 0x1E90000)
 TEXTS = 0x1EA0000
 FONTS = [open(os.path.join(ARENA2, 'FONT%04d.FNT' % i), 'rb').read() for i in range(5)]
-# the C runtime keeps 20 handles (5 on are the game's): six movies, nine
+# the C runtime keeps 20 handles (5 on are the game's): four movies, eleven
 # made-up ones
-REAL = sorted(n for n in os.listdir(ARENA2) if n.upper().endswith('.FLC'))[::3][:6]
+REAL = sorted(n for n in os.listdir(ARENA2) if n.upper().endswith('.FLC'))[::4][:4]
 
 
 def chunk(kind, body):
@@ -156,6 +156,28 @@ def made_up(r, i):
 
 rm = random.Random(seed0 * 31 + 5)
 MADE = [made_up(rm, i) for i in range(9)]
+
+
+def aimed_made(kind):
+    """'big': a frame with a skipped chunk past 64K (5247B skips by the whole
+    size); 'three': no position chunk and a first frame of three chunks
+    (5209D's re-read finds the count 3 where a position chunk's kind is)."""
+    w, h = 16, 8
+    subs = [chunk(0xD, b''), chunk(0x10, bytes(range(w * h)))]
+    if kind == 'big':
+        subs.insert(1, chunk(0x30, bytes(0x10010)))
+    else:
+        subs.append(chunk(0xD, b''))
+    fr = struct.pack('<H', len(subs)) + bytes(8) + b''.join(subs)
+    frame = struct.pack('<IH', len(fr) + 6, 0xF1FA) + fr
+    body = frame + frame
+    hdr = bytearray(0x80)
+    struct.pack_into('<IHHHHHHI', hdr, 0, 0x80 + len(body), 0xAF12, 1, w, h, 8, 3, 70)
+    struct.pack_into('<II', hdr, 0x50, 0x80, 0x80 + len(frame))
+    return bytes(hdr) + body
+
+
+MADE += [aimed_made('big'), aimed_made('three')]
 FILES = []
 for name in REAL:
     e.write(NAME, b'ARENA2\\' + name.encode() + b'\0')
@@ -315,8 +337,9 @@ def frames_case(n, r):
 def decoder_case(n, r):
     fresh()
     seed = r.getrandbits(32)
-    kind = r.choice(['c0', 'c1', 'f', 'c', '7'])
-    w = r.choice([r.randrange(1, 64), 320, r.randrange(-3, 3), 0x8001 if r.random() < .05 else 8])
+    kind = r.choice(['c0', 'c1', 'f', 'c', '7', 'x'])
+    w = r.choice([r.randrange(1, 64), 320, r.randrange(-3, 3), 0x8001 if r.random() < .05 else 8,
+                  0x7ff0 if kind == 'f' else 16])
     h = r.choice([r.randrange(1, 40), 200, r.randrange(-3, 3), 4])
     fbuf = r.choice([FRAME, FRAME, TOP - r.choice([1, 100, 2000, r.randrange(1, 0x4000)])])
     e.write(REC, bytes(fill(seed ^ 5, 0x2c)))
@@ -356,14 +379,22 @@ def decoder_case(n, r):
         e.write(data, bytes(raw[:TOP - data]))
     calls.clear()
     pal = PAL + r.choice([0, 0x10, 0x800])
-    if kind in ('c0', 'c1'):
+    if kind == 'x':
+        # 522B7 on a record whose buffers are none or already freed
+        # (the pokes printed where a chunk's words go)
+        ovr = [(2, REC, r.getrandbits(16)), (2, REC + 2, r.choice([0xc, 0xffff, 7]))]
+        ovr += [(4, REC + off, r.choice([0, 0x97979797])) for off in (0x16, 0x1a, 0x1e)]
+        for sz, a, v in ovr:
+            {2: e.w16, 4: e.w32}[sz](a, v)
+        res, _ = run(lambda: e.call(0x522b7, eax=REC))
+    elif kind in ('c0', 'c1'):
         res, _ = run(lambda: e.call(0x527d6, eax=pal, edx=data, ebx=int(kind == 'c1')))
     else:
         addr = {'f': 0x528fb, 'c': 0x529fa, '7': 0x52b50}[kind]
         res, _ = run(lambda: e.call(addr, eax=data, edx=REC, budget=50_000_000))
     e.flush_logs()
     print('flc %d %x dec %s %x %x %x %x %x | %s | %s | %s | %08x %08x %08x ; %s' % (
-        n, seed, kind, w & 0xffff, h & 0xffff, fbuf, data, pal, ' '.join('%x:%x' % o for o in ovr) or '-',
+        n, seed, kind, w & 0xffff, h & 0xffff, fbuf, data, pal, ' '.join(':'.join('%x' % v for v in o) for o in ovr) or '-',
         ' ; '.join(calls) or '-', res,
         fnv(e.read(FRAME, 0x10000)), fnv(e.read(TOP - 0x4000, 0x4000)), fnv(e.read(PAL, 0x1000)),
         tail_digests()), flush=True)

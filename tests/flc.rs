@@ -150,7 +150,7 @@ fn flc_matches_original() {
         .filter(|n| n.to_uppercase().ends_with(".FLC"))
         .collect();
     real.sort();
-    let real: Vec<String> = real.into_iter().step_by(3).take(6).collect();
+    let real: Vec<String> = real.into_iter().step_by(4).take(4).collect();
     let fonts: Vec<Vec<u8>> = (0..5).map(|i| std::fs::read(arena2.join(format!("FONT{i:04}.FNT"))).unwrap()).collect();
     let mut rest: Vec<&str> = Vec::new();
     for line in lines.by_ref() {
@@ -283,7 +283,9 @@ fn flc_matches_original() {
                 }
                 _ => {}
             }
-            if f[1] != "-" {
+            if kind == "x" {
+                pokes(&mut m, f[1]);
+            } else if f[1] != "-" {
                 for o in f[1].split(' ') {
                     let v: Vec<u32> = o.split(':').map(hex).collect();
                     raw[v[0] as usize..v[0] as usize + 2].copy_from_slice(&(v[1] as u16).to_le_bytes());
@@ -295,6 +297,9 @@ fn flc_matches_original() {
             }
             let pal_at = hex(a[9]);
             let got = common::run(&mut m, |m| {
+                if kind == "x" {
+                    return pflc::close(m, &mut h, REC);
+                }
                 m.guard(|m| match kind {
                     "c0" => pflc::colours(m, pal_at, data, false),
                     "c1" => pflc::colours(m, pal_at, data, true),
