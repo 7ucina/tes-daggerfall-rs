@@ -406,6 +406,14 @@ impl Defaults {
                     crate::joystick::axes(m);
                     return 0;
                 }
+                // 9D986: the journey's "Days left" over the map (travel.rs;
+                // its text 7CA1F and the frame CDD81 through here)
+                0x9_D986 => {
+                    let _ = crate::travel::days_left(m, a(0), &mut |m: &mut Machine, x, args: &[u32]| {
+                        self.answer(m, x, args);
+                    });
+                    return 0;
+                }
                 // 7EE38: the save's thumbnail of the screen (options.rs)
                 0x7_EE38 => {
                     let _ = crate::options::thumbnail(m);

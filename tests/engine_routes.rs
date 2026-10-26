@@ -407,7 +407,12 @@ fn defaults4_routines_run() {
     e.m.w8(scr as u32 + 4 * 0x140 + 8, 0x5A);
     answer(&mut e, 0x7_EE38, &[]);
     assert_eq!(e.m.r8(thumb + 0x5DC0 + 80 + 2), 0x5A);
-    for a in [0x15_2D00, 0x4_F3F6, 0x7_CA1F, 0x7_EE38] {
+    // 9D986: the map copied back and "Days left: 3" printed
+    e.m.w32(0x1A_A690, 0x32_0000);
+    answer(&mut e, 0x9_D986, &[3 * 0x5A0 + 7]);
+    let shown: Vec<u8> = (0..13).map(|i| e.m.r8(0x19_03A4 + i)).collect();
+    assert_eq!(&shown, b"Days left: 3\0");
+    for a in [0x15_2D00, 0x4_F3F6, 0x7_CA1F, 0x7_EE38, 0x9_D986] {
         assert_eq!(e.defaulted().get(&a), None, "{a:x} runs for real");
     }
 }
