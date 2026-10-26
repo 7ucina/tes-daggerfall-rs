@@ -8,16 +8,11 @@ use daggerfall::engine::{Engine, Input, Options};
 use daggerfall::frame::ByCall;
 use daggerfall::machine::Machine;
 
-#[allow(dead_code)]
-const MODE: u32 = 0x19_6274;
-const PLAYER: u32 = 0x19_5BE0;
 const CAMERA: u32 = 0x19_5AA4;
 const PLAYER_OBJECT: u32 = 0x19_5AA0;
 const WORLD: u32 = 0x19_5AC4;
 const CREATURES: u32 = 0x19_0504;
 const CREATURE_COUNT: u32 = 0x19_5B14;
-const HELD_MISSILE: u32 = 0x19_5B40;
-const HELD_TOUCH: u32 = 0x19_5B48;
 /// The view (the vehicle: +1 pitch, +3 heading).
 const VIEW: u32 = 0x19_5A98;
 
@@ -79,9 +74,6 @@ fn meet_creature(e: &mut Engine) -> u32 {
     panic!("no creature stays")
 }
 
-fn health(m: &Machine, creature: u32) -> u16 {
-    m.r16(creature + 0x47 + 0x7C)
-}
 
 /// The view turned on `creature`: the heading the let-go adds the view's
 /// to, the cursor where its offset is none.

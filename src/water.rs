@@ -17,8 +17,8 @@
 //! either's outcode still has a y plane (0Ch).
 //!
 //! **12F79C**: both z made 1/z (100h:0 / z, `div`: 0 under the game's
-//! handler) and projected to rows ((y [CEA2C]) x 1/z, high dword, + 80h
-//! >> 8, + [CEA34]). The same row: nothing; else the rows ordered (the
+//! handler) and projected to rows ((y [CEA2C]) x 1/z, high dword, + 80h,
+//! shifted right 8, + [CEA34]). The same row: nothing; else the rows ordered (the
 //! 1/z swapped with them), kept to the view's [142944]..[14294C], and
 //! more than two rows drawn: the 1/z stepped from the top point's
 //! (unclamped) by the difference over the rows - patched into 12F976's
