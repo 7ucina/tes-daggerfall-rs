@@ -141,10 +141,11 @@ pub fn cursor(m: &mut Machine, h: &mut impl WalkHooks, dir: u32) {
     h.call(m, 0x14_4FB4, &[x, y, w, ht, p.wrapping_add(0xC)]);
 }
 
-/// The pick's 12h-byte result (the original's is a local of 80A72; here a
-/// scratch block no digest covers). 13F4B fills it: +0 bit 0 a hit, +4
-/// what was hit.
-pub const CLICK_BUF: u32 = 0x3E_0300;
+/// The pick's 12h-byte result: 80A72's local, where the original's stack
+/// has it with main's loop entered at ESP 3EFC00 (as the harness's whole
+/// turns run it: the pick's [196484] and 74024's [195AE0] keep its
+/// address). 13F4B fills it: +0 bit 0 a hit, +4 what was hit.
+pub const CLICK_BUF: u32 = 0x3E_FB50;
 
 /// 80A72(kind): a click in the view, when clicks are on ([187CA8]). The
 /// button's (0): the pick (13F4B) at the cursor in mouse-look with

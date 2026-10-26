@@ -66,11 +66,45 @@ pub fn memcpy(m: &mut Machine, dst: u32, src: u32, n: u32) -> u32 {
     dst
 }
 
-/// B2C24 memmove.
+/// B2C24 memmove: backwards (words from the end, then the first byte)
+/// when the source starts below the destination and runs into it (the
+/// end taken in 32 bits), else forwards as memcpy. Past the address space
+/// (in a guard) it stops at the first access there, as the original's
+/// string moves fault: a length that wraps (a count gone negative) runs
+/// forwards, smearing the text up memory until it does.
 pub fn memmove(m: &mut Machine, dst: u32, src: u32, n: u32) -> u32 {
-    let (d, s, n) = (dst as usize, src as usize, n as usize);
-    m.note_write(dst, n);
-    m.mem.copy_within(s..s + n, d);
+    let top = crate::machine::MEM_TOP as u64;
+    if src as u64 + n as u64 <= top && dst as u64 + n as u64 <= top {
+        let (d, s, n) = (dst as usize, src as usize, n as usize);
+        m.note_write(dst, n);
+        m.mem.copy_within(s..s + n, d);
+        return dst;
+    }
+    if src == dst {
+        return dst;
+    }
+    if src > dst || src.wrapping_add(n) <= dst {
+        return memcpy(m, dst, src, n);
+    }
+    let (mut s, mut d) = (src.wrapping_add(n).wrapping_sub(2), dst.wrapping_add(n).wrapping_sub(2));
+    for _ in 0..n >> 1 {
+        let v = m.r16(s);
+        if m.faulted() {
+            return dst;
+        }
+        m.w16(d, v);
+        if m.faulted() {
+            return dst;
+        }
+        s = s.wrapping_sub(2);
+        d = d.wrapping_sub(2);
+    }
+    if n & 1 != 0 {
+        let b = m.r8(s.wrapping_add(1));
+        if !m.faulted() {
+            m.w8(d.wrapping_add(1), b);
+        }
+    }
     dst
 }
 

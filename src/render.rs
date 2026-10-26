@@ -396,7 +396,12 @@ pub fn draw(m: &mut Machine, h: &mut impl RenderHooks, mode: u32) -> Option<u32>
                 return None;
             }
             let post = m.r32(POST);
-            if post != POST_NONE {
+            if post == crate::xnfog::FOG_SPAN {
+                crate::xnfog::span(m, sp, dst, count, surf);
+                if m.faulted() {
+                    return None;
+                }
+            } else if post != POST_NONE {
                 h.call(m, post, &[surf]);
             }
             sp = next;

@@ -141,6 +141,26 @@ const MOUSE: u32 = 0x12_AC00;
 /// One frame's input into the game's memory, and about one BIOS tick of
 /// time: the scan table, the mouse, its motion and the timers.
 fn apply_input(m: &mut Machine, inp: &Input) {
+    // XnGine's keyboard handler (142840) as each key's change reaches it:
+    // the keys let go, then those pressed, each noting its scan code (0
+    // let go) in [142307] and its shift, control or alt bit in [142388]
+    for down in [false, true] {
+        for c in 0..0xC8u32 {
+            let now = inp.keys.contains(&(c as u8));
+            if now == down && (m.r8(input::KEYS + c) != 0) != down {
+                let bit = match c {
+                    0x1D => 8,
+                    0x2A => 1,
+                    0x36 => 2,
+                    0x38 => 4,
+                    _ => 0,
+                };
+                let sh = m.r32(0x14_2388);
+                m.w32(0x14_2388, if down { sh | bit } else { sh & !bit });
+                m.w8(0x14_2307, if down { c as u8 } else { 0 });
+            }
+        }
+    }
     for c in 0..0xC8u32 {
         m.w8(input::KEYS + c, inp.keys.contains(&(c as u8)) as u8);
     }
@@ -202,7 +222,14 @@ pub struct Defaults {
     /// voices for the front end (engineaudio.rs). None: sound off, as the
     /// harness's sessions have it.
     pub audio: Option<Box<crate::engineaudio::Audio>>,
+    /// Which of 13F4B's three stale words `stale` gives next (the swing's
+    /// pick buffer, then the two dwords held there).
+    pick_stale: u8,
 }
+
+/// 733AD's pick buffer (the original's a local on its stack): the
+/// click's buffer, walk.rs's.
+const PICK_LOCAL: u32 = crate::walk::CLICK_BUF;
 
 fn cstr(m: &Machine, at: u32) -> String {
     let mut s = String::new();
@@ -273,6 +300,10 @@ impl Defaults {
         if let Some(r) = crate::enginedraw::answer(m, &mut self.dac, addr, args) {
             return r;
         }
+        // the sky 3478D and the rain and snow 3533F (sky.rs)
+        if let Some(r) = crate::sky::route(m, self, addr) {
+            return r;
+        }
         // 4A6B5: TEXT.RSC's record into 190FE4, for real (text.rs; the
         // start's "You pass a stack of firewood" among others)
         if addr == 0x4_A6B5 {
@@ -281,7 +312,7 @@ impl Defaults {
             return crate::text::WORK;
         }
         // the text field's set-up 8C566 and XnGine's key flush 142790
-        // (textfield.rs); the field's frame 8C5C9 stays by address
+        // and the field's frame 8C5C9 (textfield.rs)
         match addr {
             0x8_C566 => {
                 let a = |i: usize| args.get(i).copied().unwrap_or(0);
@@ -292,32 +323,22 @@ impl Defaults {
                 crate::textfield::flush(m);
                 return 0;
             }
+            // the field's frame: its text and cursor drawn, a key applied
+            0x8_C5C9 => return crate::textfield::frame(m, self).unwrap_or(0),
             _ => {}
         }
         match addr {
-            // 50C23: the hour's far distance, fog and background (fog.rs);
-            // XnGine's fog set-up 14D23C
-            0x5_0C23 => {
-                crate::fog::light(m);
-                return 0;
-            }
+            // XnGine's fog set-up 14D23C (fog.rs; 50C23, 3478D and C9C70
+            // are sky.rs's routes above)
             0x14_D23C => {
                 crate::fog::fog(m, args.first().copied().unwrap_or(0));
                 return 0;
             }
-            // 3478D: the light in a dungeon or a building (fog.rs); the
-            // open air's sky isn't ported and stays a default
-            0x3_478D if crate::fog::inside_light(m, self) => return 0,
             // 77B9E: the song for where the player is (music.rs; its
             // rand() and srand() keep the game's random stream as the
             // original's); the song itself, 6974E, by address
             0x7_7B9E => {
                 crate::music::choose(m, self);
-                return 0;
-            }
-            // C9C70: the frame's turning steps (pace.rs)
-            0xC_9C70 => {
-                crate::pace::speeds(m);
                 return 0;
             }
             // the ambient loops, all sounds off, the camera's trail
@@ -340,6 +361,36 @@ impl Defaults {
             }
             0x7_6CF7 => {
                 crate::ambient::trail(m);
+                return 0;
+            }
+            // 8059B: the arrow drawn over its save (walk.rs)
+            0x8_059B => {
+                crate::walk::arrow(m, self);
+                return 0;
+            }
+            // the footsteps 76B50 and a step of the trail 76DB9
+            // (ambient.rs; the area byte is always 1..3 here)
+            0x7_6B50 => {
+                crate::ambient::footstep(m, self, 0);
+                return 0;
+            }
+            0x7_6DB9 => {
+                crate::ambient::trail_step(m);
+                return 0;
+            }
+            // the area's chance sounds 78235 (ambient.rs)
+            0x7_8235 => {
+                crate::ambient::chances(m, self);
+                return 0;
+            }
+            // the player's ongoing effects 67D4F and the room notice 80051
+            // (ongoing.rs)
+            0x6_7D4F => {
+                let _ = crate::ongoing::minute(m, self);
+                return 0;
+            }
+            0x8_0051 => {
+                let _ = crate::ongoing::room_notice(m, self);
                 return 0;
             }
             // the hands' pictures (weapon.rs), loaded and freed for real
@@ -627,6 +678,22 @@ impl crate::music::MusicHooks for Defaults {
     }
 }
 
+impl crate::ongoing::OngoingHooks for Defaults {
+    fn call(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32 {
+        match addr {
+            // 67A1D: a condition's bonus (disease.rs), XnGine's distance
+            // C7FD9 as attack::across
+            0x6_7A1D => {
+                let kind = args.get(1).copied().unwrap_or(0);
+                crate::disease::add_condition(m, kind, &mut |_, a, b, c, d| crate::attack::across(a, b, c, d) as i32);
+                0
+            }
+            0x8_BD50 => crate::names::building_name(m, self, args[0]).unwrap_or(0),
+            _ => self.answer(m, addr, args),
+        }
+    }
+}
+
 impl crate::ambient::AmbientHooks for Defaults {
     fn call(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32 {
         self.answer(m, addr, args)
@@ -641,15 +708,6 @@ impl crate::weapon::WeaponHooks for Defaults {
                 crate::heap::release(m, args[0], args[1], args[2]);
                 0
             }
-            _ => self.answer(m, addr, args),
-        }
-    }
-}
-
-impl crate::fog::LightHooks for Defaults {
-    fn call(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32 {
-        match addr {
-            0x8_DD46 => crate::object::move_to(m, args[0], args[1]),
             _ => self.answer(m, addr, args),
         }
     }
@@ -684,8 +742,18 @@ impl FrameHooks for Defaults {
         self.answer(m, addr, args)
     }
     /// No stale stack: a front end has none to model (0).
-    fn stale(&mut self, _m: &mut Machine, _addr: u32) -> u32 {
-        0
+    /// A stack word the original finds stale: 0, but for the swing's
+    /// pick (13F4B) its buffer (733AD's local) and the two dwords there.
+    fn stale(&mut self, m: &mut Machine, addr: u32) -> u32 {
+        if addr != 0x1_3F4B {
+            return 0;
+        }
+        let k = self.pick_stale;
+        self.pick_stale = (k + 1) % 3;
+        match k {
+            0 => PICK_LOCAL,
+            n => m.r32(PICK_LOCAL + 4 * (n as u32 - 1)),
+        }
     }
     /// The screens drawn and fed by `Screens` (see `answer`).
     fn screen(&mut self, m: &mut Machine, addr: u32) -> bool {
@@ -839,7 +907,6 @@ impl Engine {
         }
         put_str(m, NAME, "dummy");
         disk::add_dir(m, NAME);
-        put_str(m, 0x1A_5B88, "MAPSAVE.SAV");
         m.w32(0x19_5C44, WORK);
         m.w32(0x14_7954, NAMEBUF);
         self.init_game()

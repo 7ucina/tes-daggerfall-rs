@@ -123,6 +123,11 @@ pub fn route(m: &mut Machine, h: &mut impl ViewHooks, addr: u32, args: &[u32]) -
             player_light(m);
             0
         }
+        // 12F79C: the water's surface over the frame (water.rs)
+        0x12_F79C => {
+            crate::water::surface(m);
+            0
+        }
         0x7_E246 => {
             advance(m, h, a(0), a(2));
             0

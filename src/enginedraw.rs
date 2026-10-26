@@ -10,7 +10,8 @@
 //! 12D851 (the palette at EAX to the DAC after the retrace, its address
 //! kept at [12B500]), CD367 (an 8-bit palette shifted to 6 bits in place,
 //! then 12D851: the travel map's FMAP_PAL.COL) and 4FF2E (the game's
-//! palette [1997F4], [1940D7] bit 0 set).
+//! palette [1997F4], [1940D7] bit 0 set), and CD33A (some entries of an
+//! 8-bit palette: the sky's).
 use crate::machine::Machine;
 
 /// [12B500]: the palette 12D851 last sent.
@@ -24,6 +25,24 @@ pub fn to_dac(m: &mut Machine, dac: &mut Vec<u8>, p: u32) {
     m.w32(SENT, p);
     dac.clear();
     dac.extend((0..768).map(|i| m.r8(p.wrapping_add(i)) & 0x3F));
+}
+
+/// CD33A: `n` (a word) entries from index `at` of the palette at `p`,
+/// each value shifted right 2. (A count of 0 would `loop` round the 32
+/// bits until the reads fault; no caller passes one.)
+pub fn set_dac(m: &mut Machine, dac: &mut Vec<u8>, p: u32, at: u32, n: u32) {
+    if dac.len() < 768 {
+        dac.resize(768, 0);
+    }
+    let mut i = at & 0xFF;
+    let mut src = p;
+    for _ in 0..n & 0xFFFF {
+        for k in 0..3 {
+            dac[(i * 3 + k) as usize] = m.r8(src) >> 2;
+            src = src.wrapping_add(1);
+        }
+        i = (i + 1) & 0xFF;
+    }
 }
 
 /// The routed answer for `addr`, or None to leave it to the defaults.
@@ -40,6 +59,18 @@ pub fn answer(m: &mut Machine, dac: &mut Vec<u8>, addr: u32, args: &[u32]) -> Op
         }
         0x14_4FB4 => {
             let _ = crate::screen::picture(m, a(0), a(1), a(2), a(3), a(4) as u32);
+            Some(0)
+        }
+        // 144E84: the screen read back into a buffer (the arrow's 10x10
+        // save under it at 1A5A68, a box's background)
+        0x14_4E84 => {
+            let _ = crate::screen::read_back(m, a(0), a(1), a(2), a(3), a(4) as u32, a(5));
+            Some(0)
+        }
+        // 80637: the arrow's save put back where it was
+        0x8_0637 => {
+            let (x, y) = (m.r32(0x1A_5B14) as i32, m.r32(0x1A_5ACC) as i32);
+            let _ = crate::screen::picture(m, x, y, 0xA, 0xA, 0x1A_5A68);
             Some(0)
         }
         0x12_DB50 => {
@@ -63,6 +94,12 @@ pub fn answer(m: &mut Machine, dac: &mut Vec<u8>, addr: u32, args: &[u32]) -> Op
             }
             to_dac(m, dac, p);
             Some(p | 0xFF)
+        }
+        // CD33A: EBX entries from index EDX (low byte) of the 8-bit
+        // palette at EAX, each shifted to six bits (the sky's colours)
+        0xC_D33A => {
+            set_dac(m, dac, a(0) as u32, a(1) as u32, a(2) as u32);
+            Some(0)
         }
         0x4_FF2E => {
             let p = m.r32(GAME_PALETTE);

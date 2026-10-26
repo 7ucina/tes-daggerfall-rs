@@ -72,6 +72,12 @@ pub fn answer(d: &mut Defaults, m: &mut Machine, addr: u32, args: &[u32]) -> Opt
         // 74024(&pick, obj): activate what was picked (a held spell let
         // go, a touch spell laid on a creature, a door, ...); the pick's
         // buffer is walk.rs's
+        // 73B3E(obj): an arrow a frame in flight (attack.rs; 830C7's
+        // record 3E6h): 0 when it is gone
+        0x7_3B3E => {
+            let mut b = crate::frame::ByCall::new(d);
+            crate::attack::arrow_flight(m, &mut b, a(0))
+        }
         0x7_4024 => {
             let mut b = crate::frame::ByCall::new(d);
             crate::building::activate(m, &mut b, crate::walk::CLICK_BUF, a(0)).map(|_| 0)
@@ -97,8 +103,12 @@ pub fn answer(d: &mut Defaults, m: &mut Machine, addr: u32, args: &[u32]) -> Opt
             Some(crate::ai::act(m, &mut b, a(0), a(2)))
         }
         // 13F4B(x, y, &out): what is under the screen point (pick.rs),
-        // through XnGine's pick of the last frame's S-buffer (12A608)
-        0x1_3F4B => crate::pick::pick(m, &mut Picking(d), a(0), a(1), a(2)),
+        // through XnGine's pick of the last frame's S-buffer (12A608);
+        // the click's (walk.rs: x, y only) into its buffer
+        0x1_3F4B => {
+            let out = if args.len() > 2 { a(2) } else { crate::walk::CLICK_BUF };
+            crate::pick::pick(m, &mut Picking(d), a(0), a(1), out)
+        }
         // 12A608(x, y): the record the last frame drew at the point
         0x12_A608 => crate::xnpick::pick(m, &mut Picking(d), a(0), a(1)),
         // C2000(from, x, y, z, out): the direction
