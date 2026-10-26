@@ -1,7 +1,8 @@
 //! The Engine's drawing reached by address, routed to its ports (as
 //! enginemove.rs routes movement): XnGine's picture copies 144ED8, 144F68
 //! and 144FB4 (screen.rs), the font 12DB50, the message lines 7CBA1 and
-//! 7CC66 (msgline.rs). Before these the Engine's turns drew no HUD, no
+//! 7CC66 (msgline.rs), the weapon hand's pictures CB473, CB381 and
+//! CB39A (xnhand.rs). Before these the Engine's turns drew no HUD, no
 //! messages and none of the screens' pictures reached by address
 //! (tests/turns.rs against the original's whole turns).
 //!
@@ -71,6 +72,17 @@ pub fn answer(m: &mut Machine, dac: &mut Vec<u8>, addr: u32, args: &[u32]) -> Op
         0x8_0637 => {
             let (x, y) = (m.r32(0x1A_5B14) as i32, m.r32(0x1A_5ACC) as i32);
             let _ = crate::screen::picture(m, x, y, 0xA, 0xA, 0x1A_5A68);
+            Some(0)
+        }
+        // the weapon hand's pictures (xnhand.rs): CB473 at rest, CB381 a
+        // swing's frame, CB39A a frame drawn (the riding picture's too)
+        0xC_B473 => {
+            let _ = crate::xnhand::rest(m, a(0) as u32, a(1) as u32);
+            Some(a(0) as u32)
+        }
+        0xC_B381 => Some(crate::xnhand::frame(m, a(0) as u32, a(1) as u32).unwrap_or(0)),
+        0xC_B39A => {
+            let _ = crate::xnhand::draw(m, a(0) as u32, a(1) as u32, a(2) as u32);
             Some(0)
         }
         0x12_DB50 => {

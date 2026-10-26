@@ -10,7 +10,9 @@ dungeon with the view the whole screen; then, with a character given
 attributes (the booted one's are all 0), `count` turns outdoors resting
 (the rest key, "until healed" clicked) and 32 in Privateer's Hold tired
 out the first minute - passing out, its box shown and closed through the
-frames fed inside the turn, `feed`) and runs its turns in a row on it, each turn's input written first exactly as
+frames fed inside the turn, `feed`; then `count` turns of a fight in
+Privateer's Hold: stood by a random-monster marker, the weapon readied,
+swinging) and runs its turns in a row on it, each turn's input written first exactly as
 the Engine's apply_input writes it (the scan table, the mouse buttons and
 motion, a BIOS tick, eight of XnGine's timer counts). Only what stands for
 hardware is stubbed on both sides - Engine::turn answers the same
@@ -136,13 +138,76 @@ def exhausted(e):
     return out + [(0x195C40, 4, (e.u32(TICKS) - 90) & 0xFFFFFFFF)]
 
 
+WORLD = 0x195AC4
+CAMERA, PLAYER_OBJECT = 0x195AA4, 0x195AA0
+
+
+def objects(e, keep):
+    """The world's objects `keep(o)` holds for, in the world's own order."""
+    out = []
+
+    def walk(o):
+        c = e.u32(o + 0x3F)
+        while c and len(out) < 100000:
+            if keep(c):
+                out.append(c)
+            walk(c)
+            c = e.u32(c + 0x37)
+    walk(e.u32(WORLD))
+    return out
+
+
+def random_monsters(e):
+    """The world's random-monster markers (kind 22h, file 638Fh: +1Bh's
+    low five bits 0Fh)."""
+    return objects(e, lambda c: e.u8(c) == 0x22 and e.u16(c + 0x1B) & 0x1F == 0xF)
+
+
+def fight(e):
+    # a character (as `character`) at 10 health of 100, the camera and the
+    # player's object stood 60h before a random-monster marker (the fourth,
+    # TURN_MARKER; its +17h cleared), so the sweep makes its
+    # creature at once and in front; the weapon readied
+    p = e.u32(PLAYER)
+    out = [x for x in character(e) if x[0] != p + 0x7C] + [(p + 0x7C, 2, 10)]
+    marker = random_monsters(e)[int(os.environ.get('TURN_MARKER', 3))]
+    x, y, z = e.u32(marker + 7), e.u32(marker + 0xB), e.u32(marker + 0xF)
+    out.append((marker + 0x17, 2, 0))
+    for o in (e.u32(CAMERA), e.u32(PLAYER_OBJECT)):
+        out += [(o + 7, 4, x), (o + 0xB, 4, (y - 0x28) & 0xFFFFFFFF), (o + 0xF, 4, (z + int(os.environ.get('TURN_DZ', '-60'), 16)) & 0xFFFFFFFF)]
+    # the weapon readied ([1940D6] bit 40h: the right button swings)
+    return out + [(0x1940D6, 1, e.u8(0x1940D6) | 0x40)]
+
+
+def fall(e):
+    # a character (as `character`) at 2 health, the camera and the
+    # player's object lifted TURN_DY (hex) above where they stand: the
+    # landing's damage kills
+    p = e.u32(PLAYER)
+    out = [x for x in character(e) if x[0] != p + 0x7C] + [(p + 0x7C, 2, 2)]
+    dy = int(os.environ.get('TURN_DY', '100'), 16)
+    for o in (e.u32(CAMERA), e.u32(PLAYER_OBJECT)):
+        out.append((o + 0xB, 4, (e.u32(o + 0xB) - dy) & 0xFFFFFFFF))
+    return out
+
+
+def walk_script(e):
+    return [((0x48,), 0, 0, 0)]
+
+
+def fight_script(e):
+    # swings: the right button held, the mouse across and back
+    return [((), 2, 24, 0), ((), 2, -24, 0), ((), 0, 0, 0), ((), 2, 0, 18), ((), 0, 0, 0)]
+
+
 def idle_script(e):
     return [((), 0, 0, 0)]
 
 
 STARTS = [(None, None, None), ((17, 179, 't'), None, None), ((23, 0, 't'), None, None),
           ((17, 179, 't'), 32, rain), ((23, 0, 't'), 32, snow), (None, 32, whole),
-          ((17, 179, 't'), None, character, rest_script), (None, 32, exhausted, idle_script, True)]
+          ((17, 179, 't'), None, character, rest_script), (None, 32, exhausted, idle_script, True),
+          (None, None, fight, fight_script), (None, 38, fall, walk_script)]
 # DGROUP's C runtime start-up stack: residue of the DOS start-up the
 # Engine doesn't run (nothing reads it), zeroed in the digest
 RESIDUE = (0x1B53D8, 0x1B5520)
@@ -333,6 +398,8 @@ def block(s, count, first, pokes=None, script=None, feed=False):
             print('%s | hang' % head, flush=True)
             return
         print('%s | ok | screen %08x dg %08x' % (head, fnv(s.screen()), fnv(dgroup(e))), flush=True)
+        if os.environ.get('TURN_DEBUG'):   # a debugging aid: an expression of the emulator
+            print('  debug %s' % eval(os.environ['TURN_DEBUG'], dict(globals(), e=e)), file=sys.stderr)
         if os.environ.get('TURN_PNG'):   # a debugging aid: the screen and DGROUP
             p = '%s.%d' % (os.environ['TURN_PNG'], first + n)
             s.png(p + '.png')
