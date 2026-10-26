@@ -257,6 +257,9 @@ pub fn chances(m: &mut Machine, h: &mut impl AmbientHooks) {
             for sample in [0x10, 0x17F] {
                 if inside && m.r8(m.r32(crate::enter::LOCATION) + 0x22) == 0xC && rand(m) < 0x1E {
                     let cam = m.r32(CAMERA);
+                    if m.faulted() {
+                        return;
+                    }
                     h.call(m, 0x6_9938, &[sample, cam, 100]);
                 }
             }
@@ -266,10 +269,16 @@ pub fn chances(m: &mut Machine, h: &mut impl AmbientHooks) {
             if m.r32(DAY) != 0 && !clouded && rand(m) < 0x1E {
                 let cam = m.r32(CAMERA);
                 let sample = (rand(m) & 1) + 0x12C;
+                if m.faulted() {
+                    return;
+                }
                 h.call(m, 0x6_9938, &[sample, cam, 100]);
             }
             if m.r16(m.r32(PLAYER) + 0x40) & 0x600 != 0 && rand(m) < 0x50 {
                 let cam = m.r32(CAMERA);
+                if m.faulted() {
+                    return;
+                }
                 h.call(m, 0x6_9938, &[0x16F, cam, 100]);
             }
         }
@@ -278,12 +287,18 @@ pub fn chances(m: &mut Machine, h: &mut impl AmbientHooks) {
                 let cam = m.r32(CAMERA);
                 let (x, z) = (m.r32(cam + 7), m.r32(cam + 0xF));
                 let level = m.r32(FLOOR_AT);
+                if m.faulted() {
+                    return;
+                }
                 h.call(m, 0x6_99D8, &[0x12E, x, level, z, 100]);
             }
         }
         2 => {
             if m.r8(m.r32(BUILDING) + 0x18) == 5 && rand(m) < 0x64 {
                 let cam = m.r32(CAMERA);
+                if m.faulted() {
+                    return;
+                }
                 h.call(m, 0x6_9938, &[0x178, cam, 100]);
             }
         }
@@ -291,6 +306,9 @@ pub fn chances(m: &mut Machine, h: &mut impl AmbientHooks) {
     }
     if m.r8(m.r32(PLAYER) + 0x43) > 8 && rand(m) < 0x32 {
         let cam = m.r32(CAMERA);
+        if m.faulted() {
+            return;
+        }
         h.call(m, 0x6_9938, &[0x276A, cam, 100]);
     }
 }
