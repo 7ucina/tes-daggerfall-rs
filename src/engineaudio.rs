@@ -7,16 +7,18 @@
 //! effects' frame update), 696A3/696F9, the play-by-id wrappers 69938/
 //! 6998C/699D8/69A62/69AB8 and 85A51.
 //!
-//! With `Audio` (Options::sound), 68A1D's start-up leaves sound on:
-//! - MIDI: device A009h (OPL3) in SOS's slot 0, its channel records
-//!   (heap), sosez's resets through the ported OPL3 driver (src/opl3drv.rs)
-//!   and MELODIC.BNK/DRUM.BNK into it; SOS's timer with only the BIOS
-//!   chain's slot until a song starts, so a timer interrupt is a song tick
-//!   at the song's rate (120 Hz) - `Engine::audio_ticks` raises them.
-//!   Not modelled: HMISET.CFG (1149A), the drivers' loading (9EC82, 9F4DE,
-//!   9FEE5), the digital driver's 90 Hz timer slot and the game's 140 Hz
-//!   one (69B0E, CDDA8): the music's ticks are the same, only spread over
-//!   fewer interrupts.
+//! With `Audio` (Options::sound), 68A1D runs as ported (soundinit.rs):
+//! HMISET.CFG, sosez's init, the master volume, MIDI.BSA, the channels and
+//! the game's 140 Hz slot, with the drivers' own loading answered here
+//! (`SosHooks::call`): 9EC82 puts the ported OPL3 driver (src/opl3drv.rs)
+//! in device slot 0 with its channel records, 9FEE5 hands it MELODIC.BNK
+//! and DRUM.BNK, 9F4DE stands the front end's mixer in for the digital
+//! driver - its 90 Hz slot's callback (`DIGITAL_TICK`) plays the voices -,
+//! 9F253 lets the MIDI slot go. The timer then runs at the fastest slot's
+//! rate (140 Hz): `Engine::audio_ticks` raises its interrupts, a song
+//! ticks at its own rate among them and CDDA8 counts [1A3F40] (the turn
+//! no longer adds its 8). Not modelled: the drivers' images (their
+//! entry points stand in for HMIMDRV.386/HMIDRV.386) and OPL2 (A002h).
 //! - Digital: SOS's sample calls (A2504 start, A2460 done, A2687 stop,
 //!   A20BF pan, A1ED5 volume) become `Voice`s: the sample's bytes (8-bit
 //!   unsigned, mono), its rate, volume pair, pan and loop count. A voice is
@@ -45,7 +47,8 @@ pub struct Voice {
     pub pan: u32,
     /// -1: loops until stopped.
     pub looping: bool,
-    /// Samples played by the Engine's clock (the timer's count).
+    /// Samples played by the Engine's clock, times 90 (the digital
+    /// driver's 90 Hz slot adds the rate each call).
     pub played: u64,
 }
 
@@ -61,6 +64,8 @@ pub struct Audio {
     next: u32,
     melodic: Vec<u8>,
     drum: Vec<u8>,
+    /// Banks 9FEE5 has handed the driver so far.
+    banks_given: u32,
 }
 
 impl Audio {
@@ -77,6 +82,7 @@ impl Audio {
             next: 0,
             melodic: read("MELODIC.BNK")?,
             drum: read("DRUM.BNK")?,
+            banks_given: 0,
         })
     }
 
@@ -96,78 +102,50 @@ pub fn timer_rate(m: &Machine) -> f64 {
     0x12_34DC as f64 / pit as f64
 }
 
-const MUSIC_ON: u32 = 0x1A_3F5D;
+/// The digital driver's 90 Hz timer callback as the Engine's 9F4DE leaves
+/// it at [18DD40] (the real one is an entry of HMIDRV.386 loaded into DPMI
+/// memory): each call plays a 90th of a second of the voices.
+pub const DIGITAL_TICK: u32 = 0xF_FFF0;
 
-/// 68A1D with sound: what it, 1149A and 11016 leave for the sequencer and
-/// sound.c (see the module's notes); 1.
+/// The profile 1149A keeps on its stack: where 68A1D's call leaves it when
+/// called from the harness's stack top (gen_soundinit).
+const FRAME: u32 = 0x3F_0000 - 0xEC;
+
+/// 68A1D with sound: soundinit::start (HMISET.CFG, sosez's init with the
+/// drivers' loading answered here - see `SosHooks::call` -, the 140 Hz
+/// slot); 1 as the harness's sessions answer it without sound.
 pub fn start(m: &mut Machine, h: &mut Defaults) -> u32 {
     if h.audio.is_none() {
         return 1;
     }
-    // 1149A's configuration: MIDI A009h, a digital device
-    m.w32(0x18_DD54, 0xA009);
-    m.w32(0x18_DD5C, 0xE016);
-    // 11016: 18DC3C/18DC7C, 9E1A1(FF00h): the IRQ masked around changes,
-    // the PIT at FFFFh and slot 15 the BIOS chain
-    m.w32(0x18_DC3C, 0x2B11);
-    m.w32(0x18_DC7C, 0x1000);
-    m.w8(sos::TIMER_FLAGS, m.r8(sos::TIMER_FLAGS) | 1);
-    m.w32(sos::PIT, 0xFFFF);
-    m.w32(sos::CALLBACKS + 15 * 4, 0x9_E8BB);
-    m.w32(sos::RATES + 15 * 4, 0xFF00);
-    m.w32(sos::STEPS + 15 * 4, 0x1_0000);
-    m.w32(sos::ACCS + 15 * 4, 0xFFFF_FFFF);
-    m.w32(sos::SLOT_SONGS + 15 * 4, 0xFFFF_FFFF);
-    // 9EC82: device slot 0, its channel records, the driver's init; then
-    // sosez's resets and the banks (9FEE5)
-    let a = h.audio.as_mut().unwrap();
-    a.driver.init();
-    // the records' memory: the count byte and 24h each ([163D48 + id*4]
-    // channels, as 9EC82's tail counts them)
-    let n = m.r32(0x16_3D48u32.wrapping_add(0xA009 * 4));
-    let recs = heap::checked_malloc(m, n.wrapping_mul(0x24).wrapping_add(1));
-    m.w32(sos::DEVICES, 0xA009);
-    m.w32(sos::DEVICES + 4, recs);
-    m.w8(sos::DEVICES - 3, m.r8(sos::DEVICES - 3) | 1);
-    m.w32(0x18_DD58, 0);
-    m.w32(0x18_DD60, 1);
-    sos::channels(m, h, 0, 0xA009);
-    let a = h.audio.as_mut().unwrap();
-    let (mel, drum) = (a.melodic.clone(), a.drum.clone());
-    a.driver.set_bank(mel);
-    a.driver.set_bank(drum);
-    m.w8(0x1A_3F5E, 1);
-    // 68A1D: 18DC64, the master volume, MIDI.BSA, the channels free,
-    // sound on
-    m.w32(0x18_DC64, 0x800);
-    sos::master_volume(m, h, 0x7F);
-    let bsa = crate::archive::open(m, 0x17_5AC3, 0, false).unwrap_or(0xFFFF_FFFF);
-    m.w32(sosez::BSA, bsa);
-    for ch in 0..4 {
-        m.w32(0x1A_3BD8 + ch * 0x10C, 0x1234_5678);
-    }
-    m.w8(MUSIC_ON, 1);
+    let r = crate::soundinit::start(m, h, FRAME).unwrap_or(0);
     if let Some(a) = h.audio.as_mut() {
         a.collect();
     }
-    1
+    r
 }
 
-/// Raise `n` timer interrupts: the sequencer's ticks, the OPL writes
-/// collected, the voices advanced.
+/// Is the game's 140 Hz slot running (sound on and 69B0E's slot live)?
+/// Then the timer interrupts count [1A3F40], not the Engine's turn.
+pub fn timer_live(m: &Machine) -> bool {
+    let s = m.r32(crate::soundinit::GAME_SLOT);
+    m.r8(crate::soundinit::MUSIC_ON) != 0
+        && s < 16
+        && m.r32(sos::CALLBACKS + s * 4) == crate::soundinit::GAME_TICK
+}
+
+/// Raise `n` timer interrupts: SOS's slots run (the song's tick, the
+/// game's 140 Hz count, the digital driver's 90 Hz voices), the OPL
+/// writes collected.
 pub fn ticks(m: &mut Machine, h: &mut Defaults, n: u32) {
     if h.audio.is_none() {
         return;
     }
-    let rate = timer_rate(m);
     for _ in 0..n {
         sos::irq(m, h);
         let a = h.audio.as_mut().unwrap();
         a.ticks += 1;
         a.collect();
-        for v in &mut a.voices {
-            v.played += (v.rate as f64 / rate) as u64;
-        }
     }
 }
 
@@ -201,7 +179,7 @@ fn digital(a: &mut Audio, m: &mut Machine, addr: u32, args: &[u32]) -> u32 {
         0xA_2460 => match voice(a, arg(1)) {
             Some(i) => {
                 let v = &a.voices[i];
-                if !v.looping && v.played >= v.data.len() as u64 {
+                if !v.looping && v.played >= v.data.len() as u64 * 90 {
                     a.voices.remove(i);
                     1
                 } else {
@@ -272,6 +250,10 @@ pub fn route(m: &mut Machine, h: &mut Defaults, addr: u32, args: &[u32]) -> Opti
         0x6_9A62 => sound::play_sound_kept(m, h, arg(0), arg(1), true).unwrap_or(0),
         0x6_9AB8 => sound::play_sound_kept(m, h, arg(0), arg(1), false).unwrap_or(0),
         0x8_5A51 => samples::sample(m, h, arg(0)).unwrap_or(0),
+        // SOS's sample queries with no front end: as the original's, on
+        // its (absent) digital driver's tables
+        0xA_2460 if h.audio.is_none() => sos::sample_done(m, arg(0), arg(1)),
+        0xA_2687 if h.audio.is_none() => sos::sample_stop(m, arg(0), arg(1)),
         _ => {
             h.audio.as_ref()?;
             match addr {
@@ -322,9 +304,64 @@ impl SosHooks for Defaults {
         heap::checked_free(m, ptr);
     }
     fn call(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32 {
+        let arg = |i: usize| args.get(i).copied().unwrap_or(0);
         match addr {
-            // the PIT, the PIC's mask and the BIOS chain: the front end's
-            0xA_3C53 | 0xA_3D54 | 0xA_3D80 | 0x9_E8BB => 0,
+            // 9EC82: the MIDI driver (HMIMDRV.386's, ported: opl3drv.rs)
+            // into device slot 0: its channel records ([163D48 + id*4]
+            // channels, 24h each, as 9EC82's tail counts them), the
+            // driver's init, handle 0
+            0x9_EC82 if self.audio.is_some() => {
+                // the driver's image first: a DPMI block of 38B0h
+                let _ = heap::dpmi_alloc(m, 0x38B0);
+                let id = m.r32(arg(0));
+                let n = m.r32(0x16_3D48u32.wrapping_add(id.wrapping_mul(4)));
+                let recs = heap::checked_malloc(m, n.wrapping_mul(0x24).wrapping_add(1));
+                m.w32(sos::DEVICES, id);
+                m.w32(sos::DEVICES + 4, recs);
+                m.w8(sos::DEVICES - 3, m.r8(sos::DEVICES - 3) | 1);
+                m.w32(arg(1), 0);
+                self.audio.as_mut().unwrap().driver.init();
+                sos::channels(m, self, 0, id);
+                0
+            }
+            // 9F4DE: the digital driver - the front end's mixer: handle 0,
+            // its 90 Hz callback the Engine's
+            0x9_F4DE => {
+                m.w32(arg(1), 0);
+                m.w32(0x18_DD40, DIGITAL_TICK);
+                0
+            }
+            // 9FEE5: a bank into the MIDI driver (melodic, then drum)
+            0x9_FEE5 => {
+                if let Some(a) = self.audio.as_mut() {
+                    let b = if a.banks_given == 0 { a.melodic.clone() } else { a.drum.clone() };
+                    a.banks_given += 1;
+                    a.driver.set_bank(b);
+                }
+                0
+            }
+            // 9F253: the MIDI driver unloaded: its device slot let go
+            0x9_F253 => {
+                m.w32(sos::DEVICES.wrapping_add(arg(0).wrapping_mul(sos::DEVICE)), 0);
+                0
+            }
+            crate::soundinit::GAME_TICK => {
+                crate::soundinit::game_tick(m);
+                0
+            }
+            DIGITAL_TICK => {
+                if let Some(a) = self.audio.as_mut() {
+                    for v in &mut a.voices {
+                        v.played += v.rate as u64;
+                    }
+                }
+                0
+            }
+            // the PIT, the PIC's mask, the timer vector and the BIOS chain
+            // (the front end's), SOS's systems and the drivers' unloading,
+            // DPMI's lock and unlock
+            0xA_3C53 | 0xA_3C99 | 0xA_3DAC | 0xA_3D54 | 0xA_3D80 | 0x9_E8BB | 0x9_E8FF | 0x9_E9C2 | 0x9_F9A7
+            | 0x9_EC0A | 0x9_E95B | 0x9_94F0 | 0x9_957D => 0,
             _ => self.answer(m, addr, args),
         }
     }

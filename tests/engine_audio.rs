@@ -1,7 +1,8 @@
 //! The Engine with sound on (engineaudio.rs): a new game starts its song
 //! through the ported sound.c, sosez.c and SOS, and its OPL writes over
-//! 2000 timer interrupts are the original's for that song
-//! (tests/vectors/audioopl.txt, harness/gen_audioopl.py); a sound effect
+//! 2000 timer interrupts at the 140 Hz the start-up's slots set are the
+//! original's for that song (tests/vectors/soundinit.txt,
+//! harness/gen_soundinit.py); a sound effect
 //! by id reaches the front end as a voice with DAGGER.SND's bytes.
 use daggerfall::engine::{Engine, Input, Options};
 use daggerfall::exe::Image;
@@ -30,10 +31,14 @@ fn new_game_plays_its_song_as_the_original() {
     e.turn(&Input::default()).expect("a turn");
     let song = cstr(&e, 0x1A_3F50);
     assert!(!song.is_empty(), "no song chosen");
-    let line = common::vectors("audioopl.txt")
+    // the original's 68A1D'd timer: 140 Hz (gen_soundinit's OPL3 lines)
+    let line = common::vectors("soundinit.txt")
         .lines()
-        .find(|l| l.split(" | ").next().unwrap().eq_ignore_ascii_case(&song))
-        .unwrap_or_else(|| panic!("{song}: not among audioopl's songs"));
+        .find(|l| {
+            let h: Vec<&str> = l.split(" | ").next().unwrap().split(' ').collect();
+            h[1] == "0xa009" && h[2].eq_ignore_ascii_case(&song)
+        })
+        .unwrap_or_else(|| panic!("{song}: not among soundinit's songs"));
     let p: Vec<&str> = line.split(" | ").collect();
     let a = e.h.audio.as_ref().unwrap();
     let from_tick = a.ticks;
@@ -52,7 +57,7 @@ fn new_game_plays_its_song_as_the_original() {
             .collect();
         blocks.push(format!("{:x}:{:08x}", w.len() / 3, common::fnv(&w)));
     }
-    assert_eq!(blocks.join(" "), p[4], "{song}: the OPL writes per 500 interrupts");
+    assert_eq!(blocks.join(" "), p[3], "{song}: the OPL writes per 500 interrupts");
 }
 
 #[test]
