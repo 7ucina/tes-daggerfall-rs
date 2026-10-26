@@ -132,7 +132,7 @@ def block_end(s):
 
 
 def show():
-    calls[-1] += ' %08x' % fnv(e.read(SCREEN, 64000))
+    calls[-1] += ' %08x %s' % (fnv(e.read(SCREEN, 64000)), e.read(0x142940, 0x10).hex())
     CUR['shows'] += 1
     for _ in range(CUR['ticks']):
         tick()
@@ -253,8 +253,61 @@ def synth(r, big):
     return hdr + bytes(body)
 
 
+def header(version, frames, w, h, delay, flags):
+    return b'VID\0' + bytes([version]) + struct.pack('<HHHHH', frames, w, h, delay, flags)
+
+
+def filler(n):
+    """n bytes of sound blocks (7Dh, at most 3000h each)."""
+    out = bytearray()
+    while n > 0x3003 + 3:
+        out += b'\x7d' + struct.pack('<H', 0x3000) + bytes((i * 7) & 0xFF for i in range(0x3000))
+        n -= 0x3003
+    assert n >= 3
+    out += b'\x7d' + struct.pack('<H', n - 3) + bytes((i * 3) & 0xFF for i in range(n - 3))
+    return out
+
+
+def ones(r, w, h, version):
+    """A delta frame of one-pixel skips (one byte a packet)."""
+    return b'\x01' + struct.pack('<H', 2) + b'\x81' * (w * h) + (bytes([r.getrandbits(8)]) if version >= 2 else b'')
+
+
+def aimed(r):
+    """Made-up movies placed at the stream buffer's edges (FA00h read;
+    the refill mark at F97Fh), with the sound's lead-ins, a width past the
+    pitch, an unknown kind FEh after a frame."""
+    k1 = lambda w, h: b'\x01' + struct.pack('<H', 1) + packets(r, w, h, 1, 2)  # noqa: E731
+    out = []
+    # a block exactly the rest of the buffer (F9FDh: refilled, then 4000h
+    # at a time), a frame after
+    out.append(header(2, 1, 64, 32, 1, 0xE) + b'\x7d' + struct.pack('<H', 0xF9FD) +
+               bytes((i * 5) & 0xFF for i in range(0xF9FD)) + k1(64, 32))
+    # sound headers with lead-ins 1, 2, 0, 1 between frames; FEh at the end
+    body = bytearray()
+    for n in (1, 2, 0, 1, 3, 1):
+        body += b'\x7c' + struct.pack('<HB', n, r.getrandbits(8)) + struct.pack('<H', 0x100) + bytes(0x100)
+        body += k1(32, 8) + k1(32, 8)
+    out.append(header(2, 30, 32, 8, 1, 0xE) + bytes(body) + b'\xfe' + bytes(0x40))
+    # a delta frame of one-byte packets across the mark (one at it)
+    out.append(header(2, 2, 64, 32, 1, 0xE) + filler(0xE97F) + ones(r, 64, 32, 2) + k1(64, 32))
+    # a delta frame starting past the mark
+    out.append(header(2, 2, 64, 32, 1, 0xE) + filler(0xF97F) + ones(r, 64, 32, 2) + k1(64, 32))
+    # a whole frame crossing the buffer's end: row 10 at end - width,
+    # refilled at row 11 (the rows after copy BX = the handle's bytes)
+    out.append(header(2, 2, 64, 32, 1, 0xE) + filler(0xF73D) + b'\x00' + struct.pack('<H', 1) +
+               bytes((i * 11) & 0xFF for i in range(64 * 32)) + k1(64, 32))
+    # a palette at end - 2FFh
+    out.append(header(2, 1, 64, 32, 1, 0xE) + filler(0xF700) + b'\x02' + bytes((i * 13) & 0xFF for i in range(0x300)) +
+               k1(64, 32))
+    # wider than the pitch (400): the row skip's 16-bit wrap
+    out.append(header(1, 3, 400, 4, 1, 0xE) + b'\x00' + struct.pack('<H', 1) + bytes((i * 17) & 0xFF for i in range(1600)) +
+               k1(400, 4) + b'\x03' + struct.pack('<H', 1) + packets(r, 400, 4, 3, 1))
+    return out
+
+
 rs = random.Random(seed0 ^ 0x51D)
-SYNTH = [synth(rs, i == 0) for i in range(6)]
+SYNTH = [synth(rs, i == 0) for i in range(6)] + aimed(rs)
 FILES = ['C:\\ARENA2\\' + n for n in REAL] + ['C:\\VID\\S%d.VID' % i for i in range(len(SYNTH))]
 for i, b in enumerate(SYNTH):
     d.files[d.key('C:\\VID\\S%d.VID' % i)] = bytearray(b)
@@ -279,9 +332,9 @@ def fresh():
 
 
 def digests():
-    return '%08x %08x %08x %08x %08x' % (
+    return '%08x %08x %08x %08x %08x %s' % (
         fnv(e.read(SCREEN, 0x10000)), fnv(e.read(0xC1000, 0x4F1)), fnv(e.read(STREAM, 0xFA00)),
-        fnv(e.read(0x170000, 0x40000)), fnv(e.read(0x1000000, d.arena - 0x1000000)))
+        fnv(e.read(0x170000, 0x40000)), fnv(e.read(0x1000000, d.arena - 0x1000000)), e.read(0x142940, 0x10).hex())
 
 
 def run(f):

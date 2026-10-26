@@ -49,7 +49,7 @@ impl VidHooks for Rec {
             0x6_9B0E => (format!("t {:x} {:x} {:x}", a(0), a(1), self.timer), self.timer),
             0x6_9B53 => (format!("r {:x}", a(0)), 0),
             0x14_395C => {
-                let s = format!("v {:x} {:08x}", a(0), fnv(&m.mem[SCREEN as usize..SCREEN as usize + 64000]));
+                let s = format!("v {:x} {:08x} {}", a(0), fnv(&m.mem[SCREEN as usize..SCREEN as usize + 64000]), clip(m));
                 self.shows += 1;
                 for _ in 0..self.ticks {
                     vid::tick(m);
@@ -94,13 +94,19 @@ fn calls_field(c: &[String]) -> String {
 fn digests(m: &Machine) -> String {
     let f = |a: u32, n: u32| fnv(&m.mem[a as usize..(a + n) as usize]);
     format!(
-        "{:08x} {:08x} {:08x} {:08x} {:08x}",
+        "{:08x} {:08x} {:08x} {:08x} {:08x} {}",
         f(SCREEN, 0x1_0000),
         f(0xC_1000, 0x4F1),
         f(STREAM, 0xFA00),
         f(0x17_0000, 0x4_0000),
-        fnv(&m.mem[0x100_0000..m.dpmi_top as usize])
+        fnv(&m.mem[0x100_0000..m.dpmi_top as usize]),
+        clip(m)
     )
+}
+
+/// The clipping rectangle 14395C shows (142940..142950), hex.
+fn clip(m: &Machine) -> String {
+    m.mem[0x14_2940..0x14_2950].iter().map(|b| format!("{b:02x}")).collect()
 }
 
 fn cd_dir() -> Option<std::path::PathBuf> {
