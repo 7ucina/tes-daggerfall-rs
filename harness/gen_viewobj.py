@@ -22,11 +22,12 @@ queues, lights, headings, the creature animation C013B, 7E1A7/7E246,
 
 Lines:
   case N | KIND | redraw markers climate lights clock bios frame r73 seed
-    area camhead turn ident or | mem OFF:HEX ... | slots S*16 | ok | eax E xn X
+    area camhead turn ident or lights objects flats | mem OFF:HEX ... | slots S*16 | ok | eax E xn X
   buf B q Q | calls C;...
 `ident`: the view matrix [136E24] made the identity (diagonal 2^20), and
 then most places are in front of the camera (+z), on and about the sides;
-`or`: the headings' or [C5404] before the call. `q`: the doors' list
+`or`: the headings' or [C5404] before the call; then the counts of
+lights [13690D], objects [13F76C] and flats [154C48] (mostly 0). `q`: the doors' list
 1AA604 (40h bytes), the deletion count [195D68] and queue 1A51E8 (40h).
 Every eighth case (KIND 100) is the moving doors 99A37 instead: up to four
 doors (+2Eh's bits, +2Bh's start about [46Ch] less 0, 1, 23, 24 ticks...,
@@ -66,6 +67,9 @@ DOORS = 0x100
 PLIGHT = 0x101
 TURN = 0x1959BC
 VIEW, HEADING_OR, QUEUE = 0x136E24, 0xC5404, 0x1A51E8
+# the queues' counts (the session's are past their limits: nothing would
+# be queued)
+LIGHTS, OBJECTS, FLATS_ON = 0x13690D, 0x13F76C, 0x154C48
 CAMERA_OBJ, WORLD = 0x195AA4, 0x195AC4
 # the creature script's ops past which the run is bounded (xnanim::STEPS)
 STEPS = 10_000
@@ -333,7 +337,8 @@ def main():
              rng.randrange(2), rng.randrange(1 << 32), bios, rng.randrange(0x10000),
              rng.randrange(2), seed_for(rng), rng.choice((area, 2)),
              rng.choice((cam_head, rng.randrange(0x10000))), rng.choice((cam_turn, rng.randrange(1 << 32))),
-             front[0], rng.choice((0, 0, 3, rng.randrange(1 << 32)))]
+             front[0], rng.choice((0, 0, 3, rng.randrange(1 << 32))),
+             rng.choice((0, 0, 0, 0x1F, 0x20)), rng.choice((0, 0, 0, 0xC7, 0xC8)), rng.choice((0, 0, 0, 0x1FF, 0x200))]
         if plight and front[0]:
             # the light ahead of the camera on the identity view
             g[10], g[11] = 0, rng.randint(-0x100, 0x100) & U
@@ -369,6 +374,9 @@ def main():
             for i in range(9):
                 e.w32(VIEW + 4 * i, 1 << 20 if i in (0, 4, 8) else 0)
         e.w32(HEADING_OR, g[13])
+        e.w32(LIGHTS, g[14])
+        e.w32(OBJECTS, g[15])
+        e.w32(FLATS_ON, g[16])
         for i in range(16):
             e.w32(MOVING + 4 * i, slots[i])
         calls.clear()

@@ -138,6 +138,9 @@ fn objects_match_the_original() {
             }
         }
         m.w32(0xC_5404, g[13]);
+        m.w32(0x13_690D, g[14]);
+        m.w32(0x13_F76C, g[15]);
+        m.w32(daggerfall::flats::ON, g[16]);
         for (i, v) in f[4].trim_start_matches("slots ").split(' ').enumerate() {
             m.w32(daggerfall::attack::MOVING + 4 * i as u32, common::hex(v));
         }
