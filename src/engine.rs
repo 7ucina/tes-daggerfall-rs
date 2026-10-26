@@ -301,6 +301,57 @@ impl Defaults {
                 return crate::options::open(m, &mut Screens(self), forced).unwrap_or(0);
             }
             0x4_34F2 => return crate::options::close(m, &mut Screens(self)).unwrap_or(0),
+            // click.c's screens (repair, daedra, the generic menu; opened
+            // by the buildings' services) and their pick popup
+            0x7_5968 | 0x7_5BF2 | 0x7_6826 => {
+                let s = match addr {
+                    0x7_5968 => crate::clickscreen::Screen::Repair,
+                    0x7_5BF2 => crate::clickscreen::Screen::Daedra,
+                    _ => crate::clickscreen::Screen::Menu,
+                };
+                let _ = crate::clickscreen::frame(m, &mut Screens(self), s);
+                return 0;
+            }
+            0x7_5101 => {
+                let _ = crate::clickscreen::popup_frame(m, &mut Screens(self));
+                return 0;
+            }
+            // 2118B: a step of the court, for real (crime.rs; its hooks by
+            // address through the frame's adapter)
+            0x2_118B => {
+                let _ = m.guard(|m| crate::crime::court_step(m, &mut crate::frame::ByCall::new(self)));
+                return 0;
+            }
+            // 4C242: start the quest a guild's pick chose, for real
+            // (qinit.rs; its hooks by address through the frame's adapter)
+            0x4_C242 => {
+                let _ = m.guard(|m| crate::qinit::start_picked(m, &mut crate::frame::ByCall::new(self)));
+                return 0;
+            }
+            // 14EA8: the conversation screen (talkscreen.rs)
+            0x1_4EA8 => {
+                let _ = crate::talkscreen::frame(m, &mut Screens(self));
+                return 0;
+            }
+            // 37740: the spellmaker's spin on its closing key (37732),
+            // reached from its frame (frame.rs runs 37014 for real)
+            0x3_7740 => {
+                self.let_go(m, 1);
+                return 0;
+            }
+            // 94FA8: the item chosen (the magic-item list's) used, for
+            // real (invuse.rs; casting through 5ABE6 above)
+            0x9_4FA8 => {
+                let _ = crate::invuse::use_item(m, &mut crate::building::ByCall(&mut Screens(self)));
+                return 0;
+            }
+            // 4AB2F: minutes pass, for real (time.rs; main's loop's one a
+            // turn, training's three hours, the court's days)
+            0x4_AB2F => {
+                let minutes = args.first().copied().unwrap_or(0);
+                let _ = crate::time::pass_minutes(m, &mut crate::frame::ByCall::new(self), minutes);
+                return 0;
+            }
             // the item maker: the frame 56004, the opening 55E35 (kind),
             // the closing 561D8
             0x5_6004 => {
@@ -352,6 +403,15 @@ impl Defaults {
                 }
                 let kind = args.get(1).copied().unwrap_or(1);
                 let _ = crate::msgbox::open(m, &mut Screens(self), text, kind);
+                return 0;
+            }
+            // the travel map: its opening 9A993 (kind) and its buttons'
+            // handlers (the frame 9AC43 is FrameHooks::screen's)
+            0x9_A993 => return crate::travelbuttons::open(m, &mut Screens(self), args.first().copied().unwrap_or(0)).unwrap_or(0),
+            0x9_B2E2 | 0x9_BD31 | 0x9_BEA6 | 0x9_C229 | 0x9_C27F | 0x9_C29C | 0x9_C3E7 | 0x9_D487 | 0x9_D6F8
+            | 0x9_D8BD => {
+                let n = args.first().copied().unwrap_or(0);
+                let _ = crate::travelbuttons::button(m, &mut Screens(self), addr, n);
                 return 0;
             }
             // 85163: a 3D model through the model cache (model.rs, with
@@ -485,8 +545,12 @@ impl FrameHooks for Defaults {
     /// The screens drawn and fed by `Screens` (see `answer`).
     fn screen(&mut self, m: &mut Machine, addr: u32) -> bool {
         match addr {
-            0x4_193C | 0x4_33DA | 0x5_6004 | 0x5_D876 => {
+            0x4_193C | 0x4_33DA | 0x5_6004 | 0x5_D876 | 0x7_5968 | 0x7_5BF2 | 0x7_6826 | 0x7_5101 | 0x1_4EA8 => {
                 self.answer(m, addr, &[]);
+                true
+            }
+            0x9_AC43 => {
+                let _ = crate::travelmap::frame(m, &mut Screens(self));
                 true
             }
             _ => false,
@@ -1291,6 +1355,83 @@ impl crate::icons::IconsHooks for Screens<'_> {
     }
 }
 
+impl crate::time::TimeHooks for Screens<'_> {
+    fn call(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32 {
+        self.0.answer(m, addr, args)
+    }
+}
+
+/// The conversation screen's hooks: its drawing screen.rs's, its pictures
+/// loaded for real, the spins on escape and the mouse fed.
+impl crate::talk::TalkHooks for Screens<'_> {
+    fn message(&mut self, m: &mut Machine, id: u32) {
+        self.0.answer(m, 0x3_F09F, &[id]);
+    }
+    fn notice(&mut self, m: &mut Machine, text: u32) {
+        self.0.answer(m, 0x7_CBA1, &[text]);
+    }
+    fn person_block(&mut self, m: &mut Machine, obj: u32) -> u32 {
+        self.0.answer(m, 0x5_9973, &[obj])
+    }
+    fn distance(&mut self, m: &mut Machine, x1: u32, z1: u32, x2: u32, z2: u32) -> u32 {
+        self.0.answer(m, 0xC_7FD9, &[x1, z1, x2, z2])
+    }
+    fn line_of_sight(&mut self, m: &mut Machine, a: u32, b: u32) -> u32 {
+        self.0.answer(m, 0x2_3C72, &[a, b])
+    }
+    fn send_guards(&mut self, m: &mut Machine, reason: u32) {
+        self.0.answer(m, 0x4_0C87, &[reason]);
+    }
+    fn mode(&mut self, m: &mut Machine, n: u32) {
+        crate::screen::font_select(m, n);
+    }
+    fn load_image(&mut self, m: &mut Machine, name: u32) -> u32 {
+        self.load_file(m, name)
+    }
+    fn draw_text(&mut self, m: &mut Machine, text: u32, x: u32, y: u32, colour: Option<u32>, width: u32) {
+        let _ = crate::screen::text_in(m, text, x as i32, y as i32, colour.unwrap_or(0) as u8, width as u8);
+    }
+    fn drain(&mut self, m: &mut Machine) {
+        self.0.mouse_read(m);
+    }
+    fn pressed(&mut self, m: &mut Machine, code: u32) -> u32 {
+        self.0.answer(m, 0x7_D068, &[code])
+    }
+}
+
+impl crate::talkscreen::TalkScreenHooks for Screens<'_> {
+    fn screen(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32 {
+        match addr {
+            crate::talkscreen::SPIN_END | crate::talkscreen::SPIN_HELD => {
+                self.0.let_go(m, 1);
+                0
+            }
+            0x12_B136 => {
+                self.0.mouse_read(m);
+                0
+            }
+            _ => self.0.answer(m, addr, args),
+        }
+    }
+}
+
+impl crate::building::BuildingHooks for Screens<'_> {
+    fn call(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32 {
+        match addr {
+            crate::clickscreen::SPIN_REPAIR | crate::clickscreen::SPIN_DAEDRA | crate::clickscreen::SPIN_MENU => {
+                self.0.let_go(m, 1);
+                0
+            }
+            0x12_B136 => {
+                self.0.mouse_read(m);
+                0
+            }
+            0x6_CB53 => self.load_file(m, args[0]),
+            _ => self.0.answer(m, addr, args),
+        }
+    }
+}
+
 impl crate::item::ItemHooks for Screens<'_> {
     /// 3A0C0: the spell's cost, for real.
     fn spell_cost(&mut self, m: &mut Machine, spell: u32, caster: u32) -> u32 {
@@ -1404,5 +1545,100 @@ impl crate::spellbook::ShelfHooks for Screens<'_> {
     }
     fn back(&mut self, m: &mut Machine, addr: u32, args: &[u32]) {
         self.0.answer(m, addr, args);
+    }
+}
+
+/// The travel map's frame (travelmap.rs): opening by 9A993's port, the
+/// journey planned (9CC3F, travel.rs), the buttons' handlers as the
+/// ports (travelbuttons.rs), the rest by address.
+impl crate::travelmap::MapHooks for Screens<'_> {
+    fn open(&mut self, m: &mut Machine, forced: u32) -> u32 {
+        crate::travelbuttons::open(m, self, forced).unwrap_or(0)
+    }
+    fn message(&mut self, m: &mut Machine, id: u32, arg: u32) {
+        self.0.answer(m, 0x3_F09F, &[id, arg]);
+    }
+    fn question(&mut self, m: &mut Machine, id: u32) {
+        crate::travelbuttons::ButtonHooks::call(self, m, 0x7_DDC9, &[id]);
+    }
+    fn plan(&mut self, m: &mut Machine) {
+        crate::travel::plan_journey(m, self);
+    }
+    fn button(&mut self, m: &mut Machine, handler: u32, n: u32) {
+        if crate::travelbuttons::button(m, self, handler, n) == Some(false) {
+            self.0.answer(m, handler, &[n]);
+        }
+    }
+    fn sound(&mut self, m: &mut Machine, sound: u32, source: u32, volume: u32) {
+        self.0.answer(m, 0x6_9938, &[sound, source, volume]);
+    }
+    fn flush(&mut self, m: &mut Machine) {
+        self.0.answer(m, 0x14_2790, &[]);
+    }
+    fn field(&mut self, m: &mut Machine, buf: u32, n: u32) {
+        self.0.answer(m, 0x8_C566, &[buf, n]);
+    }
+    fn message_box(&mut self, m: &mut Machine, s: u32, kind: u32) {
+        self.0.answer(m, 0x3_EC2A, &[s, kind]);
+    }
+}
+
+/// The travel map's buttons' calls: its files loaded for real, the fare
+/// and the gold (money.rs), the journey (travel.rs) and the place entered
+/// (enter.rs 876AD) for real, the region's locations and names (map.rs),
+/// the box's yes/no (7DDC9) as the front end answers it, the rest by
+/// address.
+impl crate::travelbuttons::ButtonHooks for Screens<'_> {
+    fn call(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32 {
+        let a = |i: usize| args.get(i).copied().unwrap_or(0);
+        match addr {
+            0x6_CB53 => disk::load_file(m, self.0, a(0), a(1)).unwrap_or(0),
+            0x7_F2A8 => crate::money::can_afford(m, a(0)),
+            0x7_F1E3 => {
+                let _ = crate::money::take_gold(m, a(0));
+                0
+            }
+            0x9_CC3F => {
+                crate::travel::plan_journey(m, self);
+                0
+            }
+            0x9_CEC4 => crate::travel::travel_time(m, self, a(0), a(1), a(2), a(3), a(4)).unwrap_or(u32::MAX),
+            0x8_76AD => {
+                let _ = crate::enter::relocate(m, &mut crate::qcom::Enter(self.0), a(0), a(1), a(2), a(3));
+                0
+            }
+            0x1_DD39 => {
+                let _ = map::load_region(m, self.0, a(0));
+                0
+            }
+            0x1_DF08 => {
+                let _ = map::load_names(m, self.0, a(0));
+                0
+            }
+            0x1_DFA2 => {
+                map::drop_names(m);
+                0
+            }
+            // 7DDC9: a yes/no box; the answer [196271] yes (1) unless the
+            // front end feeds frames to answer it
+            0x7_DDC9 => {
+                m.w8(0x19_6271, 1);
+                self.0.answer(m, addr, args)
+            }
+            0xC_DD81 => {
+                self.0.present(m);
+                0
+            }
+            _ => self.0.answer(m, addr, args),
+        }
+    }
+}
+
+impl crate::travel::TravelHooks for Screens<'_> {
+    fn terrain(&mut self, m: &mut Machine, x: u32, z: u32) -> u32 {
+        map::terrain_at(m, x, z)
+    }
+    fn terrain_here(&mut self, m: &mut Machine) {
+        map::terrain_here(m);
     }
 }

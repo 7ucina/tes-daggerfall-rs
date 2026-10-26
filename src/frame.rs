@@ -12,12 +12,13 @@
 //! the animation state 62700, the building record 7DF35 and leaving the
 //! region's area 86314. Everything else - the renderer, sound, input,
 //! the engine and the unported systems - goes to `FrameHooks::call` by
-//! address, and so do three ported frames whose hook sets are large and
-//! which act only while their screen is up: the spellmaker 37014, the
-//! court 2118B and starting a picked quest 4C242. The screens' frames run
-//! as their ports (the character sheet, book reader, logbook, bank,
-//! spellbook, options, item maker and magic-item list), and so do the
-//! small per-frame routines of framemisc.rs.
+//! address, and so do three ported frames whose callees the frame's
+//! cases do not model: the spellmaker 37014, the court 2118B and starting
+//! a picked quest 4C242 (docs/rounds/screens-11.md). The screens' frames
+//! run as their ports (the character sheet, book reader, logbook, bank,
+//! spellbook, options, item maker, magic-item list, click.c's screens and
+//! popup, the conversation), and so do the small per-frame routines of
+//! framemisc.rs, the text panel and the rumour ticker.
 //!
 //! `ByCall` is the adapter that gives the ported routines their hook
 //! sets: each hook is the call it stands for, `FrameHooks::call(addr,
@@ -33,6 +34,7 @@ use crate::combat::BlowHooks;
 use crate::creature::CreatureHooks;
 use crate::damage::{self, DamageHooks, HitHooks};
 use crate::enter::{self, EnterHooks};
+use crate::clickscreen;
 use crate::guards::{self, GuardHooks};
 use crate::itemgen::ItemHooks;
 use crate::linkframe::{self, LinkHooks};
@@ -502,6 +504,131 @@ impl<H: FrameHooks> crate::icons::IconsHooks for ByCall<'_, H> {
     }
 }
 
+/// The travel map's frame: its callees by address.
+impl<H: FrameHooks> crate::travelmap::MapHooks for ByCall<'_, H> {
+    fn open(&mut self, m: &mut Machine, forced: u32) -> u32 {
+        self.call(m, 0x9_A993, &[forced])
+    }
+    fn message(&mut self, m: &mut Machine, id: u32, arg: u32) {
+        self.call(m, 0x3_F09F, &[id, arg]);
+    }
+    fn question(&mut self, m: &mut Machine, id: u32) {
+        self.call(m, 0x7_DDC9, &[id]);
+    }
+    fn plan(&mut self, m: &mut Machine) {
+        self.call(m, 0x9_CC3F, &[]);
+    }
+    fn button(&mut self, m: &mut Machine, handler: u32, n: u32) {
+        self.call(m, handler, &[n]);
+    }
+    fn sound(&mut self, m: &mut Machine, sound: u32, source: u32, volume: u32) {
+        self.call(m, 0x6_9938, &[sound, source, volume]);
+    }
+    fn flush(&mut self, m: &mut Machine) {
+        self.call(m, 0x14_2790, &[]);
+    }
+    fn field(&mut self, m: &mut Machine, buf: u32, n: u32) {
+        self.call(m, 0x8_C566, &[buf, n]);
+    }
+    fn message_box(&mut self, m: &mut Machine, s: u32, kind: u32) {
+        self.call(m, 0x3_EC2A, &[s, kind]);
+    }
+}
+
+impl<H: FrameHooks> crate::damage::ScreenHooks for ByCall<'_, H> {
+    fn screen(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32 {
+        self.call(m, addr, args)
+    }
+}
+
+/// The court's hooks by address (its step 2118B runs for real; leaving
+/// the building and the blocks it builds are the ports').
+impl<H: FrameHooks> crate::crime::CrimeHooks for ByCall<'_, H> {
+    fn load_image(&mut self, m: &mut Machine, name: u32, b: u32) -> u32 {
+        self.call(m, 0x6_CB53, &[name, b])
+    }
+    fn show(&mut self, m: &mut Machine, a: u32) {
+        self.call(m, 0xC_DD81, &[a]);
+    }
+    fn message(&mut self, m: &mut Machine, id: u32, a: u32) {
+        self.call(m, 0x3_F09F, &[id, a]);
+    }
+    fn after_walk(&mut self, m: &mut Machine) {
+        self.call(m, 0x7_D723, &[]);
+    }
+    fn ask(&mut self, m: &mut Machine, args: [u32; 7]) {
+        self.call(m, 0x7_D62B, &args);
+    }
+    fn faction_event(&mut self, m: &mut Machine, faction: u32, delta: u32) {
+        self.call(m, 0x1_B470, &[faction, delta]);
+    }
+    fn release(&mut self, m: &mut Machine, ptr: u32, file: u32, line: u32) {
+        self.call(m, 0xA_0024, &[ptr, file, line]);
+    }
+    fn delete_object(&mut self, m: &mut Machine, obj: u32) {
+        self.call(m, 0x8_DA91, &[obj]);
+    }
+}
+
+/// The conversation's hooks by address (its screen 14EA8 runs for real;
+/// the talk logic is converse.rs's). 174C3's stale colour is the stack
+/// word it would read.
+impl<H: FrameHooks> crate::talk::TalkHooks for ByCall<'_, H> {
+    fn message(&mut self, m: &mut Machine, id: u32) {
+        self.call(m, 0x3_F09F, &[id]);
+    }
+    fn notice(&mut self, m: &mut Machine, text: u32) {
+        self.call(m, 0x7_CBA1, &[text]);
+    }
+    fn person_block(&mut self, m: &mut Machine, obj: u32) -> u32 {
+        self.call(m, 0x5_9973, &[obj])
+    }
+    fn distance(&mut self, m: &mut Machine, x1: u32, z1: u32, x2: u32, z2: u32) -> u32 {
+        self.call(m, 0xC_7FD9, &[x1, z1, x2, z2])
+    }
+    fn line_of_sight(&mut self, m: &mut Machine, a: u32, b: u32) -> u32 {
+        self.call(m, 0x2_3C72, &[a, b])
+    }
+    fn send_guards(&mut self, m: &mut Machine, reason: u32) {
+        self.guards(m, reason);
+    }
+    fn mode(&mut self, m: &mut Machine, n: u32) {
+        self.call(m, 0x12_DB50, &[n]);
+    }
+    fn load_image(&mut self, m: &mut Machine, name: u32) -> u32 {
+        self.call(m, 0x6_CB53, &[name])
+    }
+    fn draw_text(&mut self, m: &mut Machine, text: u32, x: u32, y: u32, colour: Option<u32>, width: u32) {
+        let c = colour.unwrap_or_else(|| self.h.stale(m, 0x1_74C3));
+        self.call(m, 0x7_CA1F, &[text, x, y, c, width]);
+    }
+    fn drain(&mut self, m: &mut Machine) {
+        self.call(m, 0x12_B136, &[]);
+    }
+    fn pressed(&mut self, m: &mut Machine, code: u32) -> u32 {
+        self.call(m, 0x7_D068, &[code])
+    }
+}
+
+impl<H: FrameHooks> crate::talkscreen::TalkScreenHooks for ByCall<'_, H> {
+    fn screen(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32 {
+        self.call(m, addr, args)
+    }
+}
+
+impl<H: FrameHooks> crate::qcom::QcomHooks for ByCall<'_, H> {
+    fn call(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32 {
+        self.by_address(m, addr, args)
+    }
+}
+
+impl<H: FrameHooks> crate::qinit::QinitHooks for ByCall<'_, H> {
+    /// 78566's class word from 3323C's stack.
+    fn foe_stale(&mut self, m: &mut Machine) -> u32 {
+        self.h.stale(m, 0x7_8566)
+    }
+}
+
 impl<H: FrameHooks> crate::building::BuildingHooks for ByCall<'_, H> {
     fn call(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32 {
         ByCall::call(self, m, addr, args)
@@ -686,7 +813,13 @@ fn screen(m: &mut Machine, h: &mut impl FrameHooks, addr: u32) -> Option<()> {
         0x4_193C => crate::spellbook::frame(m, &mut b),
         0x4_33DA => crate::options::frame(m, &mut b),
         0x5_6004 => crate::itemmaker::frame(m, &mut b),
-        _ => crate::icons::frame(m, &mut b),
+        0x9_AC43 => crate::travelmap::frame(m, &mut b),
+        0x5_D876 => crate::icons::frame(m, &mut b),
+        0x7_5968 => clickscreen::frame(m, &mut b, clickscreen::Screen::Repair),
+        0x7_5BF2 => clickscreen::frame(m, &mut b, clickscreen::Screen::Daedra),
+        0x7_6826 => clickscreen::frame(m, &mut b, clickscreen::Screen::Menu),
+        0x1_4EA8 => crate::talkscreen::frame(m, &mut b),
+        _ => clickscreen::popup_frame(m, &mut b),
     };
     done(b.failed, r)
 }
@@ -1102,34 +1235,31 @@ pub fn frame(m: &mut Machine, h: &mut impl FrameHooks) -> Option<()> {
     let mut b = ByCall::new(h);
     let r = crate::bankscreen::frame(m, &mut b);
     done(b.failed, r)?;
-    for a in [0x6_85EC, 0x2_118B] {
-        h.call(m, a, &[]);
-    }
+    h.call(m, 0x6_85EC, &[]);
+    h.call(m, 0x2_118B, &[]);
     let mut b = ByCall::new(h);
     let r = crate::framemisc::level_up(m, &mut b);
     done(b.failed, r)?;
-    for a in [0x9_AC43, 0x8_B080] {
-        h.call(m, a, &[]);
-    }
+    screen(m, h, 0x9_AC43)?;
+    h.call(m, 0x8_B080, &[]);
     {
         let mut b = ByCall::new(h);
         let r = crate::tavern::frame(m, &mut b);
         done(b.failed, r)?;
     }
     for a in [0x7_5968, 0x7_5BF2, 0x7_6826, 0x7_5101] {
-        h.call(m, a, &[]);
+        screen(m, h, a)?;
     }
     screen(m, h, 0x5_D876)?;
     screen(m, h, 0x4_33DA)?;
     m.w32(STAGE, 0x73);
     crate::framemisc::timers(m);
-    h.call(m, 0x1_4EA8, &[]);
+    screen(m, h, 0x1_4EA8)?;
     let mut b = ByCall::new(h);
     let r = crate::framemisc::training(m, &mut b);
     done(b.failed, r)?;
-    for a in [0x7_CD98, 0x1_3C56] {
-        h.call(m, a, &[]);
-    }
+    crate::panel::frame(m)?;
+    crate::ticker::frame(m)?;
     m.w32(STAGE, 0x74);
     crate::framemisc::ambience(m, &mut ByCall::new(h));
     let mut b = ByCall::new(h);
