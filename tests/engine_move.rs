@@ -65,7 +65,13 @@ fn meet_creature(e: &mut Engine) -> u32 {
             e.turn(&Input::default()).expect("a turn");
         }
         let listed = (0..e.m.r32(CREATURE_COUNT)).any(|i| e.m.r32(CREATURES + 4 * i) == marker);
-        if e.m.r8(marker) == 0x12 && listed {
+        // and the camera sees it (23C72: no wall of the dungeon's models
+        // between them)
+        let cam = e.m.r32(CAMERA);
+        let mut h = std::mem::take(&mut e.h);
+        let seen = h.answer(&mut e.m, 0x2_3C72, &[cam, marker]);
+        e.h = h;
+        if e.m.r8(marker) == 0x12 && listed && seen != 0 {
             return marker;
         }
     }
@@ -128,8 +134,8 @@ fn face(e: &mut Engine, creature: u32) {
     m.w16(view + 3, h.wrapping_sub(extra_h) as u16 & 0x7FF);
 }
 
-/// An aimed spell chosen from the book is held; a click in the view lets
-/// it go (5BCDE) along the view; it flies a frame at a time (5C448 with
+/// An aimed spell chosen from the book is held; a right click in the
+/// view lets it go (80A72(0) with no pick: 5BCDE) along the view; it flies a frame at a time (5C448 with
 /// 219B8's collisions) and hits the creature, whose queued hit is cast.
 #[test]
 fn an_aimed_spell_flies_and_hits_a_creature() {
@@ -142,7 +148,7 @@ fn an_aimed_spell_flies_and_hits_a_creature() {
     face(&mut e, creature);
     let before = health(&e.m, creature);
     let (cx, cy) = (e.m.r16(0xC_EA30) as i32 - 6, e.m.r16(0xC_EA34) as i32 - 6);
-    let click = Input { left: true, at: Some((cx, cy)), ..Input::default() };
+    let click = Input { right: true, at: Some((cx, cy)), ..Input::default() };
     e.turn(&click).expect("the click");
     assert_eq!(e.m.r32(HELD_MISSILE), 0, "let go");
     let mut hit = false;
@@ -230,9 +236,10 @@ fn a_creature_at_a_point() {
     let near = h.answer(&mut e.m, 0x2_3EC2, &[cam, x, y.wrapping_sub(0x20), z.wrapping_add(0x30)]);
     let met = e.m.r32(0x19_5C48);
     let far = h.answer(&mut e.m, 0x2_3EC2, &[cam, x, y.wrapping_sub(0x20), z.wrapping_add(0x41)]);
-    // 2455D over the whole world: the dungeon's models are not loaded
-    // (+47h 0), so no floor is met (100000), not the default's 0
+    // 2455D over the whole world: the floor of the dungeon's models under
+    // the creature (not the default's 0, nor none: 100000)
     let floor = h.answer(&mut e.m, 0x2_455D, &[creature]);
     e.h = h;
-    assert_eq!((near, met, far, floor), (1, creature, 0, 100_000));
+    assert_eq!((near, met, far), (1, creature, 0));
+    assert!(floor != 0 && floor != 100_000, "a floor met: {floor:x}");
 }
