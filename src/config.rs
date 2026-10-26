@@ -97,7 +97,12 @@ const KEYWORDS: &[(u32, Set)] = &[
 
 /// 9DA1C: the call-site note and the checker's operation 0Bh.
 fn note(m: &mut Machine, line: u32) {
-    mc_site(m, ARGS_C, line);
+    note_at(m, ARGS_C, line);
+}
+
+/// 9DA1C with its file.
+pub(crate) fn note_at(m: &mut Machine, file: u32, line: u32) {
+    mc_site(m, file, line);
     mc_enter(m, 0xB);
     mc_leave(m);
 }

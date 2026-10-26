@@ -33,6 +33,7 @@ pub mod engine;
 pub mod enter;
 pub mod frame;
 pub mod gameinit;
+pub mod setups;
 pub mod exe;
 pub mod fcvt;
 pub mod faction;

@@ -18,6 +18,8 @@ struct Rec {
     log: Vec<String>,
     sound: u32,
     carry: bool,
+    /// XnGine's PIT count CE8B2 answers (7E066's timer start).
+    pit: u32,
 }
 
 impl ArchiveHooks for Rec {
@@ -58,13 +60,17 @@ impl ControlsHooks for Rec {
 impl GameInitHooks for Rec {
     fn game_call(&mut self, m: &mut Machine, addr: u32, eax: u32) -> u32 {
         let line = match addr {
-            0x8_50EF => format!("c {addr:x} {eax:x}"),
-            // the sound start-up's line carries its answer
+            // the sound start-up's and the PIT read's lines carry their answers
             0x6_8A1D => format!("c {addr:x} {:x}", self.sound),
+            0xC_E8B2 => format!("c {addr:x} {:x}", self.pit),
             _ => format!("c {addr:x}"),
         };
         common::log(m, &mut self.log, line);
-        if addr == 0x6_8A1D { self.sound } else { eax }
+        match addr {
+            0x6_8A1D => self.sound,
+            0xC_E8B2 => self.pit,
+            _ => eax,
+        }
     }
     fn driver(&mut self, m: &mut Machine, target: u32, eax: u32) -> bool {
         common::log(m, &mut self.log, format!("d {target:x} {eax:x}"));
@@ -150,7 +156,7 @@ fn matches_original() {
         let mut m = session(&img);
         plant(&mut m, p[1]);
         let a: Vec<&str> = p[2].split(' ').collect();
-        let mut h = Rec { sound: hex(a[0]), carry: a[1] == "1", ..Rec::default() };
+        let mut h = Rec { sound: hex(a[0]), carry: a[1] == "1", pit: hex(a[3]), ..Rec::default() };
         if a[2] == "1" {
             // dagger.grd under the hard-disk root, as the generator makes it
             let f = m.dos.create("c:\\dagger\\arena2\\dagger.grd").unwrap();

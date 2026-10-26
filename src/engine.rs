@@ -634,12 +634,6 @@ impl crate::texture::TexHooks for Defaults {
 impl crate::gameinit::GameInitHooks for Defaults {
     fn game_call(&mut self, m: &mut Machine, addr: u32, eax: u32) -> u32 {
         match addr {
-            // 1FE74: POLITIC, CLIMATE and REGFLAT, ported (map.rs);
-            // without them every place reads as region 9
-            0x1_FE74 => {
-                let _ = map::load_tables(m, self);
-                0
-            }
             // 68A1D, the sound start-up: as with sound (harness/scene.py's
             // answer; 0 ends the game in the "no sound" box)
             0x6_8A1D => 1,
@@ -654,18 +648,19 @@ impl crate::gameinit::GameInitHooks for Defaults {
 }
 
 impl Engine {
-    /// main's steps after Z.CFG that are ported (harness/scene.py's
-    /// session): the clip window 5A661, XnGine's init 4FDB8 and the
-    /// game's init 4ED36 (gameinit.rs) - the fonts, the data files, the
-    /// archives (ARCH3D, MAPS, DAGGER.SND, MONSTER), texture memory, the
-    /// key bindings and XnGine's tables, with the game's set-ups it
-    /// reaches by address answered by `Defaults`. Main's 9DC59 and 44D03
-    /// aren't run (scene.py's 9DC59 fails under dos.py; 4ED36 doesn't read
-    /// 44D03's version text).
+    /// main's steps after Z.CFG (harness/scene.py's session): its
+    /// copyfile.dat check, the clip window 5A661, XnGine's init 4FDB8, the
+    /// version read 44D03 and the game's init 4ED36 (gameinit.rs) - the
+    /// fonts, the data files, the archives (ARCH3D, MAPS, DAGGER.SND,
+    /// MONSTER), texture memory, the key bindings, XnGine's tables and the
+    /// game's set-ups, with only the hardware and driver calls answered by
+    /// `Defaults`.
     fn init_game(&mut self) -> Result<(), String> {
         let (m, h) = (&mut self.m, &mut self.h);
+        m.guard(|m| crate::gameinit::copy_check(h, m)).flatten().ok_or("main's copyfile.dat check")?;
         crate::gameinit::set_clip(m, 0, 0, 0x13F, 199);
         m.guard(crate::xninit::init_default).flatten().ok_or("XnGine init 4FDB8")?;
+        m.guard(crate::gameinit::version).flatten().ok_or("version 44D03")?;
         let r = m.guard(|m| crate::gameinit::init(h, m)).flatten();
         if r.is_none() || m.exit_code.is_some() {
             return Err(format!("init 4ED36: {:?}", h.errors));
