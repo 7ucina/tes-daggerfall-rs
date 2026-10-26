@@ -735,6 +735,16 @@ impl Defaults {
                 return crate::options::open(m, &mut Screens(self), forced).unwrap_or(0);
             }
             0x4_34F2 => return crate::options::close(m, &mut Screens(self)).unwrap_or(0),
+            // the options screen's buttons (optscreens.rs); its sub-screens
+            // (controls, details, joystick) loop until a click answers, so
+            // only under a feed
+            0x4_374C | 0x4_3783 | 0x4_37B7 | 0x4_37F1 | 0x4_3818 | 0x4_384D | 0x4_38DF | 0x4_3958 | 0x4_3978 => {
+                let (a0, a1) = (args.first().copied().unwrap_or(0), args.get(1).copied().unwrap_or(0));
+                return crate::optscreens::call(m, &mut Screens(self), addr, a0, a1).unwrap_or(0);
+            }
+            0x4_3CD6 | 0x4_3F9C | 0x4_45B5 if self.feed.is_some() => {
+                return crate::optscreens::call(m, &mut Screens(self), addr, 0, 0).unwrap_or(0);
+            }
             // click.c's screens (repair, daedra, the generic menu; opened
             // by the buildings' services) and their pick popup
             0x7_5968 | 0x7_5BF2 | 0x7_6826 => {
@@ -787,6 +797,35 @@ impl Defaults {
                 let _ = crate::invuse::use_item(m, &mut crate::building::ByCall(&mut Screens(self)));
                 return 0;
             }
+            // defaults-7: ported routines reached by address - an event to
+            // every running quest (4BC43, quests.rs), a listed spell cast
+            // (5A91A, spellbook.rs), the item lists' left list and an
+            // item's cell (95D2C, 934F6, invwin.rs)
+            0x4_BC43 => {
+                let a = |i: usize| args.get(i).copied().unwrap_or(0);
+                let _ = crate::quests::broadcast(m, self, a(0), a(1));
+                return 0;
+            }
+            0x5_A91A => {
+                let id = args.first().copied().unwrap_or(0);
+                return crate::spellbook::cast_listed(m, &mut Screens(self), id).unwrap_or(0);
+            }
+            0x9_5D2C => {
+                let table = args.first().copied().unwrap_or(0);
+                let _ = crate::invwin::left_list(m, &mut crate::building::ByCall(&mut Screens(self)), table);
+                return 0;
+            }
+            0x9_34F6 => {
+                let a = |i: usize| args.get(i).copied().unwrap_or(0);
+                return crate::invwin::cell(m, &mut crate::building::ByCall(&mut Screens(self)), a(0), a(1), a(2)).unwrap_or(0);
+            }
+            // the logbook's entries gathered (6ABA8, logbook.rs) and what
+            // a journey would leave behind (3C6F1, leftbehind.rs)
+            0x6_ABA8 => {
+                let _ = crate::logbook::gather(m, self);
+                return 0;
+            }
+            0x3_C6F1 => return crate::leftbehind::left_behind(m, self).unwrap_or(0),
             // 4AB2F: minutes pass, for real (time.rs; main's loop's one a
             // turn, training's three hours, the court's days)
             0x4_AB2F => {
@@ -886,6 +925,14 @@ impl Defaults {
                 return 0;
             }
             0x8_5163 => return crate::model::lookup(m, self, args.first().copied().unwrap_or(0)).unwrap_or(0),
+            // 234EB(o, _, mv): the object moves with collisions (collide.rs,
+            // with XnGine's model tests in modeltest.rs). A refusal (10h:
+            // nothing in reach, e.g. falling through the open) moves
+            // nothing, as the original's
+            0x2_34EB => {
+                let a = |i: usize| args.get(i).copied().unwrap_or(0);
+                return crate::collide::walk_move(m, self, a(0), a(2)).unwrap_or(0);
+            }
             _ => {}
         }
         *self.answered.entry(addr).or_insert(0) += 1;
@@ -917,26 +964,6 @@ impl Defaults {
                 }
                 id
             }
-            // 234EB: the object moves with collisions (collide.rs, with
-            // XnGine's model tests in modeltest.rs). Until the dungeon's
-            // models' references (+47h) are filled (the cache, 85163 above,
-            // answers what the builders ask of it), nothing
-            // is in reach in a dungeon, which 234EB reads as nowhere to
-            // stand and refuses the move (10h): there the old stand-in, a
-            // flat floor at the object's height, moves it in x and z
-            0x2_34EB => match (args.first(), args.get(2)) {
-                (Some(&o), Some(&mv)) => {
-                    let r = crate::collide::walk_move(m, self, o, mv).unwrap_or(0);
-                    if r == 0x10 && m.r32(0x19_6B0C) == 0 {
-                        m.w32(o + 7, m.r32(mv));
-                        m.w32(o + 0xF, m.r32(mv + 8));
-                        m.w8(0x19_6277, 1);
-                        return 0;
-                    }
-                    r
-                }
-                _ => 0,
-            },
             // 25BDD: a random encounter's creature (encounter.rs) - the
             // dungeon's two tables of creatures for its random-monster
             // markers (263D0); a constant 40h made them all ASCR0149
@@ -1760,6 +1787,12 @@ impl crate::charsheet::SheetOpenHooks for Defaults {
     }
 }
 
+impl crate::logbook::GatherHooks for Defaults {
+    fn load_into(&mut self, m: &mut Machine, name: u32, dest: u32) -> Option<u32> {
+        disk::load_file(m, self, name, dest)
+    }
+}
+
 impl crate::logbook::LogOpenHooks for Defaults {
     fn key(&mut self, m: &mut Machine, a: u32) -> u32 {
         input::down(m, a)
@@ -1906,6 +1939,28 @@ impl crate::options::OptionsHooks for Screens<'_> {
     fn call(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32 {
         match addr {
             crate::options::SPIN_OPEN | crate::options::SPIN_CLOSE => {
+                self.0.let_go(m, 1);
+                0
+            }
+            0x6_CB53 => self.load_file(m, args[0]),
+            _ => self.0.answer(m, addr, args),
+        }
+    }
+}
+
+impl crate::optscreens::OptScreenHooks for Screens<'_> {
+    fn call(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32 {
+        match addr {
+            // CDD81: the sub-screen's frame shown, the next input taken
+            0xC_DD81 => {
+                self.0.present(m);
+                0
+            }
+            0x12_B136 => {
+                self.0.mouse_read(m);
+                0
+            }
+            crate::optscreens::SPIN_CONTROLS => {
                 self.0.let_go(m, 1);
                 0
             }
