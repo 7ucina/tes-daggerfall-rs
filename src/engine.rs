@@ -365,16 +365,12 @@ impl Defaults {
                     return 0;
                 }
                 0x4_0AFD => return crate::damage::guards_near(m),
-                // 8E3F7: the routine on every object of the tree, the
-                // repair 96ECC run here, any other by address
+                // 8E3F7: the routine on every object of the tree, by
+                // address (the repair 96ECC is the port above)
                 0x8_E3F7 => {
                     let routine = a(1);
                     let _ = crate::objwalk::walk(m, a(0), &mut |m: &mut Machine, o| {
-                        if routine == 0x9_6ECC {
-                            crate::objwalk::repair_one(m, o);
-                        } else {
-                            self.answer(m, routine, &[o]);
-                        }
+                        self.answer(m, routine, &[o]);
                         Some(())
                     });
                     return 0;
