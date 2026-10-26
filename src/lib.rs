@@ -92,6 +92,7 @@ pub mod qinit;
 pub mod qmisc;
 pub mod panel;
 pub mod passing;
+pub mod pflc;
 pub mod person;
 pub mod pick;
 pub mod picture;
