@@ -52,6 +52,11 @@ bound.install(e, 0x724dc, 64)  # the pass-out recursion (gen_rest.py)
 # load) draws for ever: stopped at the 301st draw of the run, where the
 # port gives up (area::DRAW_LIMIT, Machine::count_bound) - a bound line
 bound.count(e, 0x87e68, 300)
+# a glyph of height 0 (a font the case's state leaves unloaded) draws rows
+# until a write faults - hundreds of millions of instructions in the
+# original, over the budget: both sides stop at the 20001st row of a call
+# (src/screen.rs ROW_LIMIT, as gen_glyphs.py) - a bound line
+bound.count(e, 0x12dcf8, 20_000, reset_at=0x12dc44)
 # PART 2 (gen_frame2.py) is a second set of cases from its own stream,
 # printed to frame2.txt, so regen_check runs the two halves in parallel
 PART = globals().get('PART', 1)
@@ -880,6 +885,9 @@ for a_ in INSIDE:
 for a_ in sorted({k for d_ in list(INSIDE.values()) + list(INSIDE_REAL.values()) for k in d_}):
     inside_stub(a_)
 MODE_TEXT = HUDZ + 0x400
+# the modes block's case kind (modes_writes): the conversation's name
+# (8B48B's answer) is queued for 'talk'
+MODE_KIND = [None]
 MODE_PIC = HUDZ + 0x800
 MODE_SCREEN = HUDZ + 0x10000
 
@@ -899,10 +907,10 @@ def modes_writes(r, player):
         # (not 0: low memory's words as a picture's size run blits past
         # the budget)
         return r.choice([OPTN_AT, OPTN_AT, OPTN_AT, MODE_PIC])
-    # (the conversation 14EA8 left out: a case with its log drawn ran the
-    # original past the budget where the port finished - routing-4.md)
-    kind = r.choice(['maker', 'icons', 'repair', 'daedra', 'menu', 'popup', 'panel', 'ticker',
-                     'levelup', 'timers', 'training', 'pictures', 'spellmaker', 'court', 'pending'])
+    kind = r.choice(['talk', 'maker', 'icons', 'repair', 'daedra', 'menu', 'popup', 'panel', 'ticker',
+                     'levelup', 'timers', 'training', 'pictures', 'spellmaker', 'court', 'pending',
+                     'levelup', 'spellmaker', 'spellmaker'])
+    MODE_KIND[0] = kind
     text = r.choice([b'Hello', b'A line\rand another\rthird', b'', b'x' * 60, b'Wide text in the panel here'])
     w = [(MODE_TEXT + i, 1, c) for i, c in enumerate(text + b'\0')]
     # the screen [143550] at MODE_SCREEN (the cases leave it at A0000h,
@@ -918,6 +926,18 @@ def modes_writes(r, player):
         w += [(0x1966b3, 1, r.choice([0, 1])), (0x1966b0, 1, r.choice([0, 1])), (0x1966b1, 1, r.randrange(4)),
               (0x1966ae, 1, r.randrange(3)), (0x142350, 1, r.choice([0, 0, 1])), (0x142358, 1, r.choice([0, 0, 1])),
               (0x142359, 1, r.choice([0, 0, 1]))]
+        # the log and the heading's lines: a table of the case's text (left
+        # as the pool's words they ran random memory as 800h-byte lines);
+        # the name is 8B48B's answer (queued below; 0 drew low memory's
+        # 64K as one line, some 250M instructions in the original - over
+        # the budget where the port's faster text finished)
+        table = MODE_TEXT + 0x200
+        lines = r.choice([0, 1, 3, 4])
+        w += [(table + 4 * i, 4, MODE_TEXT) for i in range(4)]
+        w += [(0x1965a8, 4, lines), (0x1965b4, 4, r.randrange(lines + 1)), (0x196588, 4, table),
+              (0x196570, 4, table), (0x1965d8, 4, r.choice([0, 1, 4])), (0x1965b8, 4, 0),
+              (0x19657c, 4, MODE_TEXT + 0x300), (0x1965e8, 4, 0),
+              (0x196590, 4, MODE_TEXT + 0x380), (MODE_TEXT + 0x380, 1, r.choice([0, 0, 4]))]
         fw += [(0x196274, 1, 0xc), (0x19626f, 1, [0, 0, 0xc])] + mouse
     elif kind == 'maker':
         w += [(a, 4, pic()) for a in (0x195be8, 0x195b58, 0x190ee0)]
@@ -943,8 +963,9 @@ def modes_writes(r, player):
         w += [(0x196474, 4, MODE_TEXT), (0x196470, 4, r.choice([-60, -5, 0, 100, 300, 319]))]
         fw += mouse
     elif kind == 'levelup':
-        w += [(0x195b14, 4, 0), (player + 0x43, 1, r.choice([1, 5, 8, 9, 12]))]
-        fw += [(0x1940d9, 1, [4, 4, 0x14]), (0x196274, 1, [0, 0, 4]), (0x19626f, 1, [0x10, 0x10, 4])]
+        # the level: the player's block (+47h) at +43h
+        w += [(0x195b14, 4, 0), (player + 0x47 + 0x43, 1, r.choice([1, 5, 8, 8, 9, 12]))]
+        fw += [(0x1940d9, 1, [4, 4, 0x14]), (0x196274, 1, [0, 0, 0, 4]), (0x19626f, 1, [0x10, 0x10, 0x10, 4])]
     elif kind == 'timers':
         mins = r.choice([7, 8, 9, 100])
         w += [(0x195bf4, 4, mins), (0x195a0c, 4, r.choice([0, mins - 1, mins, mins + 1, 1])),
@@ -969,18 +990,51 @@ def modes_writes(r, player):
         w += [(a, 4, pic()) for a in (0x195be8, 0x195b58, 0x199624)]
         w += [(0x196271, 1, r.randrange(3)), (0x1940d4, 1, r.choice([0, 4])), (0x19962c, 1, r.randrange(4)),
               (0x19962e, 1, r.randrange(8)), (0x199628, 1, r.choice([0, 0, 4]))]
+        if r.random() < 0.7:
+            # the spell's record (178A0A) with up to three effects, the
+            # settings page shut (19962E), the menu slot none or one: the
+            # slots' clicks, the buttons and the close are reached
+            rec = MODE_TEXT + 0x100
+            w += [(rec + i, 1, 0) for i in range(0x4c)]
+            for i in range(3):
+                w += [(rec + 2 * i, 1, r.choice([0xff, 0, 1, 2, 3])), (rec + 2 * i + 1, 1, r.choice([0xff, 0]))]
+            w += [(rec + 6, 1, r.randrange(5)), (rec + 7, 1, r.randrange(5)), (rec + 0x48, 1, r.randrange(10)),
+                  (0x178a0a, 4, r.choice([rec] * 9 + [0x1fffff0])), (0x19962e, 1, r.choice([0, 0, 0, 1])),
+                  (0x19962c, 2, r.choice([0xffff, 0xffff, 0, 2])), (0x1940d4, 1, r.choice([0, 0, 4]))]
+            # where the mouse is: a slot's row, a button (17B23F, 12h of
+            # 0Ch: x0 y0 x1 y1), or anywhere
+            bt = [(e.u16(0x17b23f + 12 * i), e.u16(0x17b241 + 12 * i), e.u16(0x17b243 + 12 * i),
+                   e.u16(0x17b245 + 12 * i)) for i in range(0x12)]
+            x0, y0, x1, y1 = r.choice(bt)
+            at = r.choice([((x0 + x1) // 2, (y0 + y1) // 2), (r.randrange(320), r.choice([0x22, 0x42, 0x62]))])
+            mouse += [(0x12ac04, 2, at[0]), (0x12ac06, 2, at[1]), (0x12ac00, 1, [0, 1, 2]),
+                      (0x196279, 1, [0, 0, 1]), (0x142309, 1, [0, 0, 0, 1])]
         fw += [(0x196274, 1, 2), (0x19626f, 1, [0, 0, 2])] + mouse
     elif kind == 'pending':
         # a spell effect's step (8B080): Recall's (1), or a routine on the
         # popup's answer
+        px, py = r.randrange(-20, 300), r.randrange(-20, 190)
         w += [(0x195b2c, 4, r.choice([1, 1, 0x92903])), (0x196271, 1, r.choice([0, 1, 1, 2])),
               (0x18de20, 4, r.choice([0, 1])), (0x1940d4, 1, r.choice([0, 4, 4])),
-              (0x195ff8, 4, MODE_TEXT), (0x195afc, 4, pic()), (0x195f40, 2, r.randrange(-20, 300)),
-              (0x195f3e, 2, r.randrange(-20, 190)), (0x195f42, 2, r.choice([0, 40, 100])),
+              (0x195ff8, 4, MODE_TEXT), (0x195afc, 4, pic()), (0x195f40, 2, px),
+              (0x195f3e, 2, py), (0x195f42, 2, r.choice([0, 40, 100])),
               (0x195f3c, 2, r.choice([0, 30, 80])), (0x1789fa, 1, r.choice([0, 1, 2, 3]))]
+        if r.random() < 0.6:
+            # the Recall anchor's words set apart (1A99F8.., 18DE14's 30h
+            # bytes to their end), the region's high byte, the anchored
+            # word past 1, and the mouse on the popup's rows
+            w += [(0x1a99f8, 4, r.randrange(0x10000)), (0x1a99fc, 4, r.randrange(0x3e)),
+                  (0x1a9a00, 4, r.randrange(0x10000)), (0x1a9a04, 4, r.choice([1, 2, 3])),
+                  (0x18de40, 4, 0x1020304), (0x196269, 1, r.choice([0, 7])),
+                  (0x18de20, 4, r.choice([0, 1, 2]))]
+            mouse += [(0x12ac04, 2, (px + r.randrange(4, 40)) & 0xffff), (0x12ac06, 2, (py + r.randrange(4, 40)) & 0xffff),
+                      (0x12ac00, 1, [0, 1, 1]), (0x196279, 1, 0)]
         fw += [(0x196274, 1, [0, 0, 8])] + mouse
     else:
-        w += [(0x195be8, 4, pic()), (0x190d18, 1, r.randrange(9)), (0x196271, 1, r.randrange(3)),
+        # (the court's picture at the top of memory now and then: a fault
+        # inside its step)
+        w += [(0x195be8, 4, r.choice([pic(), pic(), pic(), 0x1ffff00])), (0x190d18, 1, r.randrange(9)),
+              (0x196271, 1, r.randrange(3)),
               (0x190d16, 1, r.choice([0, 1, 2])), (0x190d17, 1, r.randrange(15))]
         fw += [(0x196274, 1, 0x15), (0x19626f, 1, [0, 0, 8])] + mouse
     return w, fw
@@ -1136,6 +1190,7 @@ for n in range(count + AIMS + NMODES):
     if links2:
         w += links2_writes(r, fx, player, crs, cam)
     mode_fw = []
+    MODE_KIND[0] = None
     if modes:
         mw, mode_fw = modes_writes(r, player)
         w += mw
@@ -1170,6 +1225,8 @@ for n in range(count + AIMS + NMODES):
     # XnGine's record under the cursor (12A608): the objects the case drew
     # for the old 13F4B stand-in (0 or the first creature), no new draws
     q[0x12a608] = q[0x13f4b][1::2]
+    if MODE_KIND[0] == 'talk':
+        q[0x8b48b] = [MODE_TEXT] * 8
     if PART == 'main':
         # what 50E3F (death or a load) answers: the restart's 3A3CE gets it
         q[0x50e3f] = [r.getrandbits(32) for _ in range(6)]
