@@ -69,6 +69,7 @@ def install(e):
                     d += room
                 break
         if s != src:
+            e.dropped(dst, d - dst)     # a host write: the arena can hold code
             uc.reg_write(UC_X86_REG_ESI, s)
             uc.reg_write(UC_X86_REG_EDI, d + 1)   # 'dec edi' runs next
 

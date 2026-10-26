@@ -39,7 +39,6 @@ import bound  # noqa: E402
 import dos  # noqa: E402
 import emu  # noqa: E402
 import gen_flatpoly  # noqa: E402
-import smc  # noqa: E402
 import xninit  # noqa: E402
 from fill import fill, fnv  # noqa: E402
 from unicorn.x86_const import UC_X86_REG_EFLAGS  # noqa: E402
@@ -531,9 +530,6 @@ def obj_main():
     count = int(sys.argv[4]) if len(sys.argv) > 4 else 300
     r = random.Random(seed0 * 1000 + 7)
     e, d, _, _ = dos.boot(sys.argv[1], sys.argv[2], ['Z.CFG'])
-    # the polygon pass and the drawers patch their own code: drop stale
-    # translations on every code write (harness/smc.py)
-    smc.install(e)
     xninit.init(e)
     proj = [e.u32(a) for a in PROJ_IMMS]
     drawers = [e.u32(0x12A009 + 4 * i) for i in range(16)]

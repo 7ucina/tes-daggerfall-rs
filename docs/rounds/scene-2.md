@@ -10,6 +10,9 @@ unrun. (The pictures round's "155508 is never called" looked at the wrong
 routine: the view is drawn through drawers 15C274 copies into the DPMI
 arena.)
 
+(Superseded: the SMC audit, docs/rounds/smc.md, showed the hook below was
+the artifact and the plain frame 6b8a2245 the original's; smc.py is gone.)
+
 What was wrong was the **emulator**. XnGine patches its own code while it
 draws (loop bounds, drawer immediates, the per-texture drawers it copies
 into the arena). Unicorn maps guest memory from a host buffer and
