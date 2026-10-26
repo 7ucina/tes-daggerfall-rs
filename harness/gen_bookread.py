@@ -21,6 +21,9 @@ Aimed cases (their own stream, after the random ones): the work buffer
 or the background at the top of memory, a page with no F6h before the
 top.
 
+Then (a stream of its own) the centring [190D66] with its high byte
+set and pages below 0.
+
 Line: bookread n seed font book work back aim | offsets (hex dwords) |
 pokes (size:addr:value) | calls | result | digests: the screen, DGROUP,
 the colours, the heap.
@@ -142,6 +145,14 @@ def case(n, r, aim=None):
     poke(2, 0x190d66, r.choice([0, 0, 1]))
     poke(1, 0x12b504, r.getrandbits(8))
     poke(4, 0x195aa4, r.getrandbits(32))
+    if aim == 'words':
+        # the centring and the page are words: a high byte set, a page
+        # below 0 (its offset read before the table)
+        poke(2, 0x190d66, r.choice([0x100, 0x8000]))
+        poke(2, 0x199d5c, r.choice([0xffff, 0xfffe]))
+        # the offsets just before the table: pages of the book
+        poke(4, OFFS - 4, r.choice(real))
+        poke(4, OFFS - 8, r.choice(real))
     for sz, a, v in pokes:
         {1: e.w8, 2: e.w16, 4: e.w32}[sz](a, v)
     calls.clear()
@@ -167,3 +178,7 @@ for n in range(count):
 ra = random.Random(seed0 * 7919 + 1)
 for n in range(count, count + count // 8):
     case(n, ra, ra.choice(['work', 'back', 'nof6']))
+# the words' high bytes, a stream of its own
+rw = random.Random(seed0 * 7919 + 2)
+for n in range(count + count // 8, count + count // 8 + count // 16):
+    case(n, rw, 'words')
