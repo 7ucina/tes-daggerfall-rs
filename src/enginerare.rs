@@ -1,10 +1,10 @@
 //! The Engine's rarely reached routines (STATUS.md's round 2): ported
 //! routines the game's paths call by address only now and then - a
-//! creature's armour values, the treasure extra, a climbable floor, a door
-//! set moving, the screen shake's sine, a person's and a faction's quest
-//! events, the guards sent, an item breaking and a sound from an object -
-//! run for real instead of answering by default. What they reach beyond
-//! their rules goes back to `Defaults::answer` (frame::ByCall).
+//! creature's armour values, the treasure extra, the point ahead along
+//! the headings (CE70D, through `call_out`), a person's and a faction's
+//! quest events, the guards sent, an item breaking and a sound from an
+//! object - run for real instead of answering by default. What they reach
+//! beyond their rules goes back to `Defaults::answer` (frame::ByCall).
 
 use crate::damage::{BreakSide, DamageHooks, RealBreak};
 use crate::engine::Defaults;
@@ -19,12 +19,6 @@ pub fn answer(d: &mut Defaults, m: &mut Machine, addr: u32, args: &[u32]) -> Opt
         0x4_D195 => crate::armour::refresh(m, a(0)).map(|_| 0),
         // 614FB(creature): the 3% treasure extra (creature.rs)
         0x6_14FB => crate::creature::treasure_extra(m, &mut ByCall::new(d), a(0)).map(|_| 0),
-        // 82609(w): a floor kind the player climbs onto (walk.rs)
-        0x8_2609 => Some(crate::walk::climbable(a(0))),
-        // 99922(door, closing): a door set moving (attack.rs)
-        0x9_9922 => Some(crate::attack::set_moving(m, &mut ByCall::new(d), a(0), a(1))),
-        // CE6D4(v, angle): v by the sine (the screen shake; xnvec.rs)
-        0xC_E6D4 => crate::xnvec::by_sine(m, a(0), a(1)),
         // 2C406(word): a person of a faction talked to (quests.rs)
         0x2_C406 => crate::quests::person_spoken(m, a(0)),
         // 31843(kind, a, b): a faction's person's quest event (quests.rs)
@@ -46,12 +40,17 @@ pub fn answer(d: &mut Defaults, m: &mut Machine, addr: u32, args: &[u32]) -> Opt
 }
 
 /// CE70D(pitch, yaw, len, &out) as the frame's `call_out` asks it: the
-/// three dwords added to the caller's zeroed buffer.
-pub fn ahead(m: &Machine, args: &[u32], out: &mut [u32]) {
+/// port (missile::ahead) run on the caller's stack copy, which the only
+/// such caller (73980, attack.rs) has just cleared there (SCRATCH_VA).
+pub fn ahead(m: &mut Machine, args: &[u32], out: &mut [u32]) {
     let a = |i: usize| args.get(i).copied().unwrap_or(0);
-    let d = crate::xnvec::ahead_by(m, a(0), a(1), a(2));
-    for (o, v) in out.iter_mut().zip(d) {
-        *o = o.wrapping_add(v);
+    let at = crate::printf::SCRATCH_VA;
+    for (i, &v) in out.iter().enumerate() {
+        m.w32(at + 4 * i as u32, v);
+    }
+    crate::missile::ahead(m, a(0), a(1), a(2), at);
+    for (i, o) in out.iter_mut().enumerate() {
+        *o = m.r32(at + 4 * i as u32);
     }
 }
 

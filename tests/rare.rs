@@ -92,9 +92,9 @@ fn matches_original() {
         let res = match op[0] {
             "armour" => daggerfall::armour::refresh(&mut m, cre).map(|_| None),
             "extra" => daggerfall::creature::treasure_extra(&mut m, &mut h, cre).map(|_| None),
-            "climb" => Some(Some(daggerfall::walk::climbable(x[0]))),
-            "sine" => daggerfall::xnvec::by_sine(&mut m, x[0], x[1]).map(Some),
-            "ahead" => daggerfall::xnvec::ahead(&mut m, x[0], x[1], x[2], x[3]).map(|_| None),
+            "climb" => Some(Some(daggerfall::walk::climbable(x[0]) as u32)),
+            "sine" => m.guard(|m| daggerfall::xnvec::sine_times(m, x[0], x[1])).map(Some),
+            "ahead" => m.guard(|m| daggerfall::missile::ahead(m, x[0], x[1], x[2], x[3])).map(|_| None),
             o => panic!("{o}"),
         };
         *kinds.entry(op[0].to_string()).or_insert(0) += 1;

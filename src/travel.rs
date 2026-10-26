@@ -296,3 +296,20 @@ pub fn find_location(m: &mut Machine, name: u32) -> u32 {
     }
     0xFFFF_FFFF
 }
+
+/// 9D986 (travel.c): the journey's "Days left: %ld" over the map - the
+/// map's picture [1AA690] copied back over the screen (A1023, line 4EBh),
+/// the days (`minutes` / 5A0h) printed into 1903A4 (line 4ECh), drawn at
+/// 240, 2 in 91h with a 9Ch shadow (7CA1F) and the frame shown (CDD81(1)),
+/// those two by `call`.
+pub fn days_left(m: &mut Machine, minutes: u32, call: &mut impl FnMut(&mut Machine, u32, &[u32])) -> Option<()> {
+    const FILE: u32 = 0x17_743D;
+    const BUF: u32 = 0x19_03A4;
+    let (scr, map) = (m.r32(crate::screen::SCREEN), m.r32(0x1A_A690));
+    m.guard(|m| memcpy_at(m, scr, map, 0xFA00, FILE, 0x4EB, 4))?;
+    crate::heap::mc_site(m, FILE, 0x4EC);
+    crate::printf::sprintf_args(m, BUF, 0x17_74A3, &[minutes / 0x5A0])?;
+    call(m, 0x7_CA1F, &[BUF, 0xF0, 2, 0x91, 0x9C]);
+    call(m, 0xC_DD81, &[1]);
+    Some(())
+}

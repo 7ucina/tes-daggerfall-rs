@@ -231,6 +231,9 @@ pub struct Defaults {
     pick_stale: u8,
     /// 12B136's reads this turn (`mouse_read`).
     mouse_reads: u32,
+    /// The info screen 4F3F6 left unshown (harness/scene.py stubs it: the
+    /// scene's character figures are set up without it).
+    skip_info: bool,
 }
 
 /// 733AD's pick buffer (the original's a local on its stack): the
@@ -302,6 +305,10 @@ impl Defaults {
         }
         // time passing's and the save's ported callees (enginetime.rs)
         if let Some(r) = crate::enginetime::route(m, self, addr, args) {
+            return r;
+        }
+        // the frame's and the walk's per-turn routines (engineturn.rs)
+        if let Some(r) = crate::engineturn::route(m, self, addr, args) {
             return r;
         }
         // the HUD's and the screens' pictures, the font, the message lines
@@ -404,6 +411,80 @@ impl Defaults {
                     let _ = crate::objwalk::walk(m, a(0), &mut |m: &mut Machine, o| {
                         self.answer(m, routine, &[o]);
                         Some(())
+                    });
+                    return 0;
+                }
+                // defaults-4: XnGine's joystick axes, once a frame
+                0x15_2D00 => {
+                    crate::joystick::axes(m);
+                    return 0;
+                }
+                // 9D986: the journey's "Days left" over the map (travel.rs;
+                // its text 7CA1F and the frame CDD81 through here)
+                0x9_D986 => {
+                    let _ = crate::travel::days_left(m, a(0), &mut |m: &mut Machine, x, args: &[u32]| {
+                        self.answer(m, x, args);
+                    });
+                    return 0;
+                }
+                // 78C79 / 78B8A: the creatures' pictures reloaded after a
+                // load (moninit.rs), read from the archive for real
+                0x7_8C79 => {
+                    struct Pics<'a>(&'a mut Defaults);
+                    impl crate::moninit::PicturesHooks for Pics<'_> {
+                        fn call(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32 {
+                            self.0.pictures_call(m, addr, args)
+                        }
+                    }
+                    crate::moninit::reload(m, &mut Pics(self));
+                    return 0;
+                }
+                0x7_8B8A => {
+                    struct Pics<'a>(&'a mut Defaults);
+                    impl crate::moninit::PicturesHooks for Pics<'_> {
+                        fn call(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32 {
+                            self.0.pictures_call(m, addr, args)
+                        }
+                    }
+                    let _ = crate::moninit::reload_one(m, &mut Pics(self), a(0));
+                    return 0;
+                }
+                // 12B3ED: the mouse pointer shown (xninit.rs; the text
+                // field shows it)
+                0x12_B3ED => {
+                    let _ = crate::xninit::show_pointer(m);
+                    return 0;
+                }
+                // 7EE38: the save's thumbnail of the screen (options.rs)
+                0x7_EE38 => {
+                    let _ = crate::options::thumbnail(m);
+                    return 0;
+                }
+                // 7CA1F with all five of its arguments: the text drawn
+                // with its shadow (screen::text_in), and kept as text; the
+                // callers that leave its colours to their stale registers
+                // stay text only (below)
+                0x7_CA1F if args.len() >= 5 => {
+                    let _ = crate::screen::text_in(m, a(0), a(1) as i32, a(2) as i32, a(3) as u8, a(4) as u8);
+                    if a(0) != 0 {
+                        self.messages.push(cstr(m, a(0)));
+                    }
+                    return 0;
+                }
+                // 4F3F6: the character on the sheet's background (its
+                // picture loaded, shaded on and freed for real)
+                0x4_F3F6 if !self.skip_info => {
+                    crate::charsheet::info_screen(m, &mut |m: &mut Machine, a, args: &[u32]| match a {
+                        0x6_CB53 => disk::load_file(m, self, args[0], args[1]).unwrap_or(0),
+                        0xC_B552 => {
+                            let _ = crate::charsheet::shade_copy(m, args[0]);
+                            0
+                        }
+                        0xA_0024 => {
+                            crate::heap::release(m, args[0], args[1], args[2]);
+                            0
+                        }
+                        _ => self.answer(m, a, args),
                     });
                     return 0;
                 }
@@ -650,6 +731,16 @@ impl Defaults {
                 return crate::options::open(m, &mut Screens(self), forced).unwrap_or(0);
             }
             0x4_34F2 => return crate::options::close(m, &mut Screens(self)).unwrap_or(0),
+            // the options screen's buttons (optscreens.rs); its sub-screens
+            // (controls, details, joystick) loop until a click answers, so
+            // only under a feed
+            0x4_374C | 0x4_3783 | 0x4_37B7 | 0x4_37F1 | 0x4_3818 | 0x4_384D | 0x4_38DF | 0x4_3958 | 0x4_3978 => {
+                let (a0, a1) = (args.first().copied().unwrap_or(0), args.get(1).copied().unwrap_or(0));
+                return crate::optscreens::call(m, &mut Screens(self), addr, a0, a1).unwrap_or(0);
+            }
+            0x4_3CD6 | 0x4_3F9C | 0x4_45B5 if self.feed.is_some() => {
+                return crate::optscreens::call(m, &mut Screens(self), addr, 0, 0).unwrap_or(0);
+            }
             // click.c's screens (repair, daedra, the generic menu; opened
             // by the buildings' services) and their pick popup
             0x7_5968 | 0x7_5BF2 | 0x7_6826 => {
@@ -765,6 +856,13 @@ impl Defaults {
             // 3F09F, TEXT.RSC's record in the box: likewise shown for real
             // under a feed (msgbox.rs; the frame's hooks log the id alone,
             // and a kind not given is 1, as 3EC2A's)
+            // 51DCF, a movie (the daedra's summonings): played for real
+            // when the front end feeds the frames inside a turn (pflc.rs;
+            // the caller's 2Ch-byte record is the Engine's scratch)
+            0x5_1DCF if self.feed.is_some() => {
+                let a = |i: usize| args.get(i).copied().unwrap_or(0);
+                return crate::pflc::play(m, &mut Movie(self), a(0), MOVIE_REC, a(1), a(2)).unwrap_or(0);
+            }
             0x3_F09F if self.feed.is_some() => {
                 let id = args.first().copied().unwrap_or(0);
                 let kind = args.get(1).copied().unwrap_or(1);
@@ -851,6 +949,22 @@ impl Defaults {
             0x2_5BDD => crate::encounter::creature(m, args.first().copied().unwrap_or(0)).unwrap_or(0),
             // everything else: 0
             _ => 0,
+        }
+    }
+}
+
+impl Defaults {
+    /// moninit.rs's calls: frees and archive reads for real, 8E3F7's
+    /// walks through `answer`.
+    fn pictures_call(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32 {
+        match addr {
+            0xA_0024 => {
+                crate::heap::release(m, args[0], args[1], args[2]);
+                0
+            }
+            0x1_2FCE => crate::archive::find(m, self, args[0], args[1], args[2]).unwrap_or(0),
+            0x1_3260 => crate::archive::load(m, args[0], args[1], args[2]),
+            _ => self.answer(m, addr, args),
         }
     }
 }
@@ -1103,7 +1217,9 @@ impl Engine {
         let mut e = Engine { m: b.m, h: Defaults::default() };
         e.prepare()?;
         let (m, h) = (&mut e.m, &mut e.h);
+        h.skip_info = true;
         m.guard(|m| newgame::finish_character(m, h)).flatten().ok_or("character")?;
+        h.skip_info = false;
         if let Some((region, location, kind)) = start {
             m.w8(0x1A_5C2B, region);
             m.w32(0x1A_5BDC, location);
@@ -1697,6 +1813,47 @@ impl Defaults {
     }
 }
 
+/// The record 51DCF's caller keeps on its stack.
+const MOVIE_REC: u32 = crate::disk::SCRATCH + 0xC100;
+
+/// A movie's hooks in the Engine: the file opened where 6D13E says, the
+/// palette read back from and sent to the Engine's DAC, each mouse read a
+/// frame fed to the front end (its input a BIOS tick on), the text read
+/// for real.
+struct Movie<'a>(&'a mut Defaults);
+
+impl crate::pflc::FlcHooks for Movie<'_> {
+    fn open(&mut self, m: &mut Machine, name: u32) -> u32 {
+        crate::disk::open(m, name).unwrap_or(u32::MAX)
+    }
+    fn close(&mut self, m: &mut Machine, h: u32) {
+        crate::clib::close(m, h as u16 as i16 as i32 as u32);
+    }
+    fn dac_read(&mut self, m: &mut Machine, buf: u32) {
+        for i in 0..0x300u32 {
+            let v = self.0.dac.get(i as usize).copied().unwrap_or(0);
+            m.w8(buf.wrapping_add(i), v);
+        }
+    }
+    fn palette(&mut self, m: &mut Machine, pal: u32, from: u32, n: u32) {
+        crate::enginedraw::set_dac(m, &mut self.0.dac, pal, from, n);
+    }
+    fn present(&mut self, _: &mut Machine, _: u32) {}
+    fn mouse(&mut self, m: &mut Machine) {
+        self.0.present(m);
+    }
+    fn text_record(&mut self, m: &mut Machine, id: u32) {
+        let _ = crate::text::text_record(m, self.0, id, 0, 0);
+    }
+    fn quest_message(&mut self, m: &mut Machine, quest: u32, msg: u32) {
+        let _ = crate::text::quest_message(m, self.0, quest, msg, 0);
+    }
+    fn fatal(&mut self, m: &mut Machine, name: u32) {
+        let s = cstr(m, name);
+        self.0.errors.push(format!("movie {s} not found"));
+    }
+}
+
 /// The hooks of the screens the Engine runs for real: the spellbook, the
 /// options, the item maker and the modal message box. Their drawing is
 /// screen.rs's, their files load for real, the waits for a key or the
@@ -1740,6 +1897,28 @@ impl crate::options::OptionsHooks for Screens<'_> {
     fn call(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32 {
         match addr {
             crate::options::SPIN_OPEN | crate::options::SPIN_CLOSE => {
+                self.0.let_go(m, 1);
+                0
+            }
+            0x6_CB53 => self.load_file(m, args[0]),
+            _ => self.0.answer(m, addr, args),
+        }
+    }
+}
+
+impl crate::optscreens::OptScreenHooks for Screens<'_> {
+    fn call(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32 {
+        match addr {
+            // CDD81: the sub-screen's frame shown, the next input taken
+            0xC_DD81 => {
+                self.0.present(m);
+                0
+            }
+            0x12_B136 => {
+                self.0.mouse_read(m);
+                0
+            }
+            crate::optscreens::SPIN_CONTROLS => {
                 self.0.let_go(m, 1);
                 0
             }
