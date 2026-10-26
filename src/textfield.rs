@@ -64,7 +64,7 @@ const ESCAPED: u32 = 0x8000;
 /// 1427A8: XnGine's last key [142307] (its scan code) through its key
 /// tables (shifted with either shift down), the key taken (0). Without
 /// its keyboard handler the BIOS is asked (int 16h): no key, 0.
-fn last_key(m: &mut Machine) -> u8 {
+pub fn last_key(m: &mut Machine) -> u8 {
     if m.r8(HANDLER) == 0 {
         return 0;
     }

@@ -93,6 +93,22 @@ pub struct Creation {
     /// end's feed, after the background questionnaire; the name typed is
     /// `Options::name`. None: the class's attributes as they are.
     pub screens: Option<Vec<(u8, u16, u16)>>,
+    /// The whole of intro.c's new game (3A3CE, enginequiz.rs `Intro`)
+    /// instead of the pieces in order: the main menu, the province, the
+    /// sex and the class on these inputs, then the background (on
+    /// `answers`), the questionnaire (on `quiz`) and generate.c's screens
+    /// (on `screens`, which then must be set) as the screens reach them.
+    pub intro: Option<IntroScript>,
+}
+
+/// The intro's own inputs: mouse states (buttons, x, y) one a frame, the
+/// menus' keys one a frame, each yes/no box's answer (1 the first button,
+/// 2 the second).
+#[derive(Clone, Debug, Default)]
+pub struct IntroScript {
+    pub mouse: Vec<(u8, u16, u16)>,
+    pub keys: Vec<u8>,
+    pub boxes: Vec<u8>,
 }
 
 /// Where and how to start. Unset fields come from Z.CFG (region,
@@ -1337,7 +1353,7 @@ impl Engine {
         let m = &mut self.m;
         let p = m.r32(PLAYER);
         // generate.c's screens name the character and finish it themselves
-        if opts.creation.as_ref().is_none_or(|c| c.screens.is_none()) {
+        if opts.creation.as_ref().is_none_or(|c| c.screens.is_none() && c.intro.is_none()) {
             for (i, b) in opts.name.bytes().take(0x1F).chain([0]).enumerate() {
                 m.w8(p + i as u32, b);
             }
@@ -1460,9 +1476,9 @@ impl crate::save::TreeLoadHooks for Defaults {
 
 /// The questionnaire's hooks for a scripted creation: the answers in
 /// order, everything else to `Defaults` (draws and messages by default).
-struct Creating<'a> {
-    h: &'a mut Defaults,
-    answers: std::collections::VecDeque<u16>,
+pub(crate) struct Creating<'a> {
+    pub(crate) h: &'a mut Defaults,
+    pub(crate) answers: std::collections::VecDeque<u16>,
 }
 
 impl crate::archive::ArchiveHooks for Creating<'_> {
@@ -1533,6 +1549,24 @@ impl Engine {
     /// ported), level 1, then the background questionnaire (245EF:
     /// biography, BIO.DAT, its effects on reputations, skills and items).
     fn create_character(&mut self, c: &Creation, name: &str) -> Result<(), String> {
+        if let Some(script) = &c.intro {
+            let mut i = crate::enginequiz::Intro {
+                h: &mut self.h,
+                mouse: script.mouse.iter().copied().collect(),
+                keys: script.keys.iter().copied().collect(),
+                boxes: script.boxes.iter().copied().collect(),
+                quiz: c.quiz.clone().unwrap_or_default(),
+                answers: c.answers.clone().unwrap_or_default(),
+                screens: c.screens.clone().unwrap_or_default(),
+                name: name.to_string(),
+            };
+            let m = &mut self.m;
+            m.guard(|m| crate::intro::new_game(m, &mut i)).flatten().ok_or_else(|| format!("intro {:?}", i.h.errors))?;
+            if m.exit_code.is_some() {
+                return Err(format!("intro: game ended {:?}", self.h.errors));
+            }
+            return Ok(());
+        }
         if c.class > 17 {
             return Err(format!("class {} (standard classes are 0..17)", c.class));
         }

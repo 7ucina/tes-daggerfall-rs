@@ -359,7 +359,7 @@ fn options(opt: &dyn Fn(&str) -> Option<String>) -> Options {
     }).collect());
     let class = opt("--class").and_then(|s| s.parse().ok());
     let creation = if class.is_some() || quiz.is_some() {
-        Some(Creation { class: class.unwrap_or(0), answers: None, quiz, screens: None })
+        Some(Creation { class: class.unwrap_or(0), answers: None, quiz, screens: None, intro: None })
     } else {
         None
     };
