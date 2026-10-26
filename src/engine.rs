@@ -241,6 +241,11 @@ impl Defaults {
     pub fn answer(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32 {
         // routines the core reaches by address that are ported: run, not
         // counted as defaulted (tests/motion.rs checks them)
+        // movement, line of sight, collisions, a missile's flight
+        // (enginemove.rs)
+        if let Some(r) = crate::enginemove::answer(self, m, addr, args) {
+            return r;
+        }
         match addr {
             0x7_E097 => {
                 crate::motion::frame_time(m);
