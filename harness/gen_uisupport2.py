@@ -241,7 +241,7 @@ def case(n, aim):
         for k in (7, 0xf):
             w(o + k, 4, r.randrange(-0x2000, 0x2000))
             w(p + k, 4, r.randrange(-0x2000, 0x2000))
-        w(0x199718, 4, r.choice([0x7fffffff, 0, 0x800, r.randrange(0x3000), r.getrandbits(32)]))
+        w(0x199718, 4, r.choice([0x7fffffff, 0, 0x800, 0x80000000, 0xffffffff, r.randrange(0x3000), r.getrandbits(32)]))
         if r.random() < 0.3:
             # the nearest so far exactly as near (C7FD9)
             pv = lambda a: int.from_bytes(e.read(a, 4), 'little', signed=True)

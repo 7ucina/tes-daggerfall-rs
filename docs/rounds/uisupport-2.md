@@ -31,6 +31,19 @@ case's listed answers in turn; 77960's unset answer slot (ebp-14h) is
 planted and passed as `stale`. 8E55F, 7D6EA, 7DF35, C7FD9 and C7FF4 run
 for real. A sixth of the cases aim a pointer at the top of memory.
 
+## Mutants
+
+52 on the new code in `src/uisupport.rs` (against `uisupport2`), 51
+caught. The first sweep missed 7; six were real gaps, now aimed in the
+generator: the camera's own building record (7E350 with 0), two markers
+at the same place and one exactly 100000 off (7E441's starting best and
+strict compare, and its across arguments), a let-go on the box already
+pressed with a press (5D2DE), near20's nearest so far exactly as near and
+past 7FFFFFFFh. The one left is equivalent: dropping 5D2DE's `return`
+after a let-go only lets the loop look at the later boxes, and the
+shipped table's boxes don't overlap, so none of them holds the pointer.
+(Mutants of 77960's dispatch arms need `@@`: the code holds `=>`.)
+
 ## Engine (src/engineui.rs)
 
 All of the above are routed, plus click.c's and kludge.c's wrappers
