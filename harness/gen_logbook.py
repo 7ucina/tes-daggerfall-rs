@@ -14,7 +14,7 @@ runs into it), the input (the mouse on the four buttons at 186DF0 or
 anywhere, a button held, [196279], a key). 6A683 (open) is stubbed to 1
 (or 0), the key 6A852, the picture loader 5A1C8 and the buttons' handlers
 are recorded; the copy A1023, the text 6ADDB / 6A907 / 5A13D, the fonts
-12DB50 and the drawers 7CA1F / 7CA85 run for real (harness/smc.py on).
+12DB50 and the drawers 7CA1F / 7CA85 run for real.
 
 Aimed cases (their own stream, after the random ones): the background or
 the entries at the top of memory, the line's length just under 9C0h and
@@ -33,11 +33,9 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import dos  # noqa: E402
 import emu  # noqa: E402
 import leakcheck  # noqa: E402
-import smc  # noqa: E402
 from fill import fill, fnv  # noqa: E402
 
 e, d, _, _ = dos.boot(sys.argv[1], sys.argv[2], ['Z.CFG'])
-smc.install(e)
 seed0 = int(sys.argv[3]) if len(sys.argv) > 3 else 1
 count = int(sys.argv[4]) if len(sys.argv) > 4 else 600
 ARENA2 = os.path.join(sys.argv[2], 'ARENA2')

@@ -164,5 +164,5 @@ fn matches_original() {
         assert_eq!(got.join(" "), f[6], "digests: {}", f[0]);
         cases += 1;
     }
-    assert_eq!(cases, 675);
+    assert_eq!(cases, 712);
 }

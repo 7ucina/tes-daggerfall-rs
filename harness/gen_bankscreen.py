@@ -14,10 +14,11 @@ anywhere, a button held, [196279], a key). 6B376 (open) is stubbed to 1
 (or 0); the close 6B510, the sound 69938, the 3D view 6C29B and the
 buttons' handlers are recorded; the copy A1023, the pictures 144F68 /
 144FB4, the numbers A0DD9 / sprintf, the texts 7CA1F, the wealth 7F349
-and the due date's expansion 4633F run for real (harness/smc.py on).
+and the due date's expansion 4633F run for real.
 
 Aimed cases (their own stream, after the random ones): the saved screen,
-the background, the account or the arrows at the top of memory.
+the background, the account or the arrows at the top of memory; then
+the houses' page with the first row shown past 7FFFFFFFh.
 
 Line: bankscreen n seed font open aim | addresses (saved back page on off
 acct) | objects (kind:value ...) | pokes (size:addr:value) | calls |
@@ -32,11 +33,9 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import dos  # noqa: E402
 import emu  # noqa: E402
 import leakcheck  # noqa: E402
-import smc  # noqa: E402
 from fill import fill, fnv  # noqa: E402
 
 e, d, _, _ = dos.boot(sys.argv[1], sys.argv[2], ['Z.CFG'])
-smc.install(e)
 seed0 = int(sys.argv[3]) if len(sys.argv) > 3 else 1
 count = int(sys.argv[4]) if len(sys.argv) > 4 else 600
 ARENA2 = os.path.join(sys.argv[2], 'ARENA2')
@@ -82,7 +81,7 @@ def case(n, r, aim=None):
     e.write(OBJS, bytes(0x2000))
     e.write(TOP - 0x10000, bytes(fill(seed ^ 3, 0x10000)))
     addrs = [SAVED, BACK, PAGEP, ON, OFF, ACC]
-    if aim is not None:
+    if aim == 'top':
         k = r.randrange(6)
         cut = r.choice([1, 2, 4, 8, 0x20, 0x300, 32000])
         addrs[k] = TOP - cut
@@ -158,6 +157,11 @@ def case(n, r, aim=None):
     poke(1, 0x142309, r.choice([0] * 5 + [1]))
     poke(4, 0x195bf4, r.getrandbits(32))
     poke(4, 0x195aa4, r.getrandbits(32))
+    if aim == 'rows':
+        # the houses' page with the first row shown past 7FFFFFFFh: the rows
+        # and the down arrow compare it signed
+        poke(1, 0x1a41f1, 1)
+        poke(4, 0x1a413c, r.choice([0xffffffff, 0xfffffff5, 0xfffffff0, 0x7ffffff8, 0x80000000]))
     for sz, a, v in pokes:
         {1: e.w8, 2: e.w16, 4: e.w32}[sz](a, v)
     calls.clear()
@@ -184,3 +188,7 @@ for n in range(count):
 ra = random.Random(seed0 * 7919 + 1)
 for n in range(count, count + count // 8):
     case(n, ra, 'top')
+# the first row past 7FFFFFFFh, a stream of its own
+rr = random.Random(seed0 * 7919 + 2)
+for n in range(count + count // 8, count + count // 8 + count // 16):
+    case(n, rr, 'rows')
