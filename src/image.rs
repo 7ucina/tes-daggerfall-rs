@@ -439,7 +439,7 @@ fn movs(m: &mut Machine, dst: u32, src: u32, n: u32) {
 /// (negative: the next byte repeated, positive: that many bytes copied)
 /// until the length is used up exactly (16-bit; a row whose counts miss 0
 /// runs on: bounded, SEGMENTS).
-fn coded_row(m: &mut Machine, src: u32, dst: u32) -> Option<()> {
+pub(crate) fn coded_row(m: &mut Machine, src: u32, dst: u32) -> Option<()> {
     let (mut s, mut d) = (src, dst);
     let mut left = m.r16(s);
     s = s.wrapping_add(2);

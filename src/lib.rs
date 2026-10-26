@@ -165,6 +165,8 @@ pub mod xnpick;
 pub mod xnhand;
 pub mod samples;
 pub mod sos;
+pub mod enginequiz;
+pub mod question;
 pub mod sosez;
 pub mod soundinit;
 pub mod water;

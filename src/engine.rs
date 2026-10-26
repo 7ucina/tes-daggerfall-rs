@@ -84,6 +84,10 @@ pub struct Creation {
     pub class: u8,
     /// The answers' indices, one per question; None: answered at random.
     pub answers: Option<Vec<u16>>,
+    /// The class questionnaire (question.rs) answered first, one answer
+    /// a question (1 a, 2 b, 3 c): its class replaces `class`. None: the
+    /// class is chosen directly.
+    pub quiz: Option<Vec<u8>>,
 }
 
 /// Where and how to start. Unset fields come from Z.CFG (region,
@@ -1465,6 +1469,16 @@ impl Engine {
         if c.class > 17 {
             return Err(format!("class {} (standard classes are 0..17)", c.class));
         }
+        let mut c = c.clone();
+        if let Some(quiz) = &c.quiz {
+            let m = &mut self.m;
+            let k = crate::enginequiz::run(m, &mut self.h, quiz).ok_or("class questionnaire")?;
+            if k > 17 {
+                return Err(format!("class questionnaire: class {k:x}"));
+            }
+            c.class = k as u8;
+        }
+        let c = &c;
         let m = &mut self.m;
         let class = m.r32(newgame::CLASS);
         put_str(m, NAME, &format!("class{:02}.cfg", c.class));
