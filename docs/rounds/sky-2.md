@@ -156,3 +156,21 @@ round's job. So the outdoor block's matching count stays 0.
 - LEAKCHECK: sky, typing, engine_typing, engine_travel, turns pass;
   gen_sky and gen_typing byte-identical with LEAKCHECK=1. Clippy clean
   (crate and view).
+
+## Reconciled with wholeframe-2
+
+wholeframe-2 (merged first) also ported 50C23/14D23C (src/fog.rs),
+3478D's dungeon and building parts (`fog::inside_light`) and C9C70
+(src/pace.rs). One port of each is kept: fog.rs's `light` (50C23) and
+`fog` (14D23C), pace.rs's `speeds` (C9C70); this round's fog.rs and
+`rain_speeds` are gone. 3478D is one routine: `sky::sky` hands a dungeon
+or a building to `fog::inside_light` (9A915 by address, 8DD46 run by
+object.rs's move_to) and does the open air itself. The Engine routes
+50C23, 3478D, C9C70 and 3533F once, through `sky::route`; 14D23C stays
+fog.rs's route. gen_fog (2000 cases) and gen_sky (525) both pass against
+the single ports; the turns ratchet is [8, 0]. quick.sh: fog, sky, typing,
+turns, ambient, weapon, view and the Engine tests pass (engine_talk is
+master's known failure); LEAKCHECK on fog, sky, typing, turns,
+engine_typing, engine_travel 0 failed; clippy clean (crate and view).
+The mutation counts above for this round's fog.rs no longer apply (that
+file is wholeframe-2's now).

@@ -61,8 +61,7 @@ const DAY: u32 = 0x19_9808;
 const LIGHT: u32 = 0x13_6911;
 /// The sun's light's strength (34EC1 adds the sun when nonzero).
 const SUN: u32 = 0x19_857C;
-/// The camera's object; the player's headings (+1 yaw, +3 pitch words).
-const CAMERA: u32 = 0x19_5AA4;
+/// The player's headings (+1 yaw, +3 pitch words).
 const HEADINGS: u32 = 0x19_5A98;
 /// The turns added to the headings.
 const TURN_YAW: u32 = 0x19_59B8;
@@ -123,10 +122,6 @@ const PICTURES: u32 = 0x17_A39C;
 /// The night pictures' numbers by climate class; the stars' colours.
 const NIGHT_PICTURES: u32 = 0x17_A3E5;
 const STAR_COLOURS: u32 = 0x17_A3EB;
-/// The frame's easing (its time step), and what the dungeon's block sets.
-const EASE: u32 = 0x19_5AB0;
-const BLOCK_FOG: u32 = 0x12_DE00;
-const BLOCK_BYTE: u32 = 0x19_62A1;
 /// 3533F: the rain's and snow's bottom row (a word).
 const WEATHER_BOTTOM: u32 = 0x14_294C;
 
@@ -225,22 +220,18 @@ pub fn sky(m: &mut Machine, h: &mut impl SkyHooks) -> Option<()> {
     if m.r8(VIEW_ON) == 0 {
         return Some(());
     }
-    let area = m.r8(AREA);
-    if area == 3 {
-        return dungeon(m);
+    // a dungeon's or a building's light: fog.rs's inside_light (9A915 by
+    // address, 8DD46 object.rs's move_to)
+    if crate::fog::inside_light(m, &mut Light(h)) {
+        return Some(());
     }
+    let area = m.r8(AREA);
     if area == 1 {
         time_palette(m, h, m.r32(MINUTES));
     }
     let mut minute = (m.r32(MINUTES) % 0x5A0) as i32;
     let day = (minute > 0x168 && minute < 0x438) as u32;
     m.w32(DAY, day);
-    if area == 2 {
-        let level = if m.r32(DAY) != 0 { ramp(minute - 0x168) } else { 0x18 };
-        let light = (level >> 1) << 8;
-        m.w32(LIGHT, light.max(0xA00) as u32);
-        return Some(());
-    }
     // the horizon: a point 3000 ahead of the turned-only view
     let ahead_y = if m.r16(m.r32(SETTINGS)) & 1 != 0 { 0x1C2 } else { 0x8C };
     turn_view(m, yaw(m), 0);
@@ -306,29 +297,16 @@ pub fn sky(m: &mut Machine, h: &mut impl SkyHooks) -> Option<()> {
     Some(())
 }
 
-/// 3478D's dungeon branch: the block under the camera's light.
-fn dungeon(m: &mut Machine) -> Option<()> {
-    let cam = m.r32(CAMERA);
-    let block = crate::objcode::grid_at(m, m.r32(cam.wrapping_add(7)), m.r32(cam.wrapping_add(0xF)));
-    let cam = m.r32(CAMERA);
-    if m.r32(cam.wrapping_add(0x43)) != block {
-        crate::object::move_to(m, block, m.r32(CAMERA));
+/// The sky's hooks as fog.rs's: 9A915 by address, 8DD46 run (object.rs).
+struct Light<'a, H>(&'a mut H);
+
+impl<H: SkyHooks> crate::fog::LightHooks for Light<'_, H> {
+    fn call(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32 {
+        match addr {
+            0x8_DD46 => crate::object::move_to(m, args[0], args[1]),
+            _ => self.0.call(m, addr, args),
+        }
     }
-    let want = (m.r16(block.wrapping_add(0x17)) as u32) << 8;
-    let cur = m.r32(LIGHT);
-    if (want as i32 >> 8) == (cur as i32 >> 8) {
-        m.w32(LIGHT, (m.r16(block.wrapping_add(0x17)) as u32) << 8);
-    } else {
-        let d = want.wrapping_sub(cur).wrapping_mul(m.r32(EASE)) as i32;
-        let step = if d < 0 { d.wrapping_add(0x3FF) >> 10 } else { d >> 10 };
-        m.w32(LIGHT, m.r32(LIGHT).wrapping_add(step as u32));
-    }
-    m.w32(BLOCK_FOG, m.r16(block.wrapping_add(0x19)) as i16 as u32);
-    m.w8(BLOCK_BYTE, m.r8(block.wrapping_add(0x13)));
-    if m.faulted() {
-        return None;
-    }
-    Some(())
 }
 
 /// 35129: the sun's direction at `out` for `minute` (past 6:00), its z
@@ -589,29 +567,16 @@ pub fn weather_fall(m: &mut Machine, h: &mut impl SkyHooks) {
     m.w16(WEATHER_BOTTOM, kept);
 }
 
-/// C9C70 (XnGine): the rain's speeds from the frame's easing [195AB0]:
-/// the fast fall ([195AB0] x C80h / 1000, unsigned), half and three
-/// quarters of it, and the drift (x 500h / 1000, a word).
-pub fn rain_speeds(m: &mut Machine) {
-    let fast = m.r32(EASE).wrapping_mul(0xC80) / 1000;
-    m.w32(0xC_7DEB, fast);
-    let half = fast >> 1;
-    m.w32(0xC_7DE3, half);
-    m.w32(0xC_7DE7, fast.wrapping_sub(half >> 1));
-    let drift = m.r32(EASE).wrapping_mul(0x500) / 1000;
-    m.w16(0xC_7DEF, drift as u16);
-}
-
 /// The Engine's routes: the fog 50C23 (fog.rs), the sky 3478D, the rain's
-/// speeds C9C70 and the rain and snow 3533F. Some(EAX) when `addr` is one.
+/// speeds C9C70 (pace.rs) and the rain and snow 3533F. Some(EAX) when `addr` is one.
 pub fn route(m: &mut Machine, h: &mut impl SkyHooks, addr: u32) -> Option<u32> {
     match addr {
         0x5_0C23 => {
-            crate::fog::fog(m);
+            crate::fog::light(m);
             Some(0)
         }
         0xC_9C70 => {
-            rain_speeds(m);
+            crate::pace::speeds(m);
             Some(0)
         }
         0x3_478D => {

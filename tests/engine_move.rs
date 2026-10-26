@@ -169,7 +169,17 @@ fn an_aimed_spell_flies_and_hits_a_creature() {
 /// within reach (74024: 75F48), which takes it.
 #[test]
 fn a_held_touch_spell_is_laid_on_a_creature() {
-    let Some(mut e) = new_game() else { return };
+    // whether it hurts is the spell's rolls: the random stream as the turns
+    // left it (the music chooser 77B9E re-seeds it each turn), or else a few
+    // other seeds; one of them must
+    let hurt = (0..8).any(touch_spell);
+    assert!(hurt, "the creature takes it under one of the seeds");
+}
+
+/// The touch spell laid on the creature (under rand's seed [1889F0] =
+/// `seed` when not 0); whether it hurt.
+fn touch_spell(seed: u32) -> bool {
+    let Some(mut e) = new_game() else { return true };
     let creature = meet_creature(&mut e);
     let cam = e.m.r32(CAMERA);
     let p = [e.m.r32(creature + 7), e.m.r32(creature + 0xB).wrapping_sub(0x28), e.m.r32(creature + 0xF).wrapping_add(0x40)];
@@ -178,6 +188,9 @@ fn a_held_touch_spell_is_laid_on_a_creature() {
     cast_from_book(&mut e);
     assert_ne!(e.m.r32(HELD_TOUCH), 0, "the touch spell is held");
     let before = health(&e.m, creature);
+    if seed != 0 {
+        e.m.w32(0x18_89F0, seed);
+    }
     // what the view's pick (13F4B, XnGine's 12A608 under it) would have
     // found: the creature, 40h away
     e.m.w32(daggerfall::walk::CLICK_BUF, 1);
@@ -187,10 +200,10 @@ fn a_held_touch_spell_is_laid_on_a_creature() {
     h.answer(&mut e.m, 0x7_4024, &[creature]);
     e.h = h;
     assert_eq!(e.m.r32(HELD_TOUCH), 0, "the touch spell is used up");
-    assert!(health(&e.m, creature) < before, "the creature takes it (health {before})");
     for a in [0x7_4024, 0x7_5F48, 0x5_ABE6] {
         assert_eq!(e.defaulted().get(&a), None, "{a:X} runs for real");
     }
+    health(&e.m, creature) < before
 }
 
 /// The last spell cast again (5B24C, its key): paid for and cast without

@@ -84,6 +84,7 @@ fn turns_match_the_original() {
         if let Some(p) = &png {
             std::fs::write(format!("{p}.{n}.raw"), screen).unwrap();
             std::fs::write(format!("{p}.{n}.dg"), &m.mem[0x17_0000..0x1B_6000]).unwrap();
+            std::fs::write(format!("{p}.{n}.xn"), &m.mem[0xC_0000..0x16_0000]).unwrap();
         }
         let want = f[2..].join(" | ");
         if got != want {

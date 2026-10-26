@@ -176,8 +176,8 @@ fn sky_matches_the_original() {
             let mut hk = Fall { h, log: Vec::new() };
             let r = m
                 .guard(|m| {
-                    daggerfall::sky::rain_speeds(m);
-                    daggerfall::fog::fog(m);
+                    daggerfall::pace::speeds(m);
+                    daggerfall::fog::light(m);
                     let mut r = daggerfall::sky::sky(m, &mut hk);
                     if c[28] != 0 && r.is_some() && !m.faulted() {
                         refill(m, c[24] as u64 + 100);
