@@ -143,3 +143,4 @@ pub mod xnanim;
 pub mod xnworld;
 pub mod encounter;
 pub mod xnpick;
+pub mod water;
