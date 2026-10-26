@@ -14,11 +14,13 @@ the pick list flag ([1940D4] bit 4).
 Run for real: 8F31F, 8F246, CB552, the fonts, 7CA1F, A0DD9, A0040, 8E3F7
 with 8F9E1, CD1C5, 7CA85, 8F94D, 8F89A (5E540 with it), 90426, 8FC79 from
 the frame itself. Stubbed: 135D00 (a picture record: 1E50000 + ((archive
-x 80h + record) mod 8) x 20h, each +0Ch one of eight pictures of random
+x 3 + record) mod 8) x 20h, each +0Ch one of eight pictures of random
 size with random pixels, rows 100h apart), 392AD (answers the dword at
 1FF8000) and 9046D (the dword at 1FF8004), both logged. Logged: 3F09F,
 69938, the buttons' handlers 8F1B2, 8EEBC, 8EE48, 8EE7A and 8FC79 (real
-from the frame's own calls), 90572, 3EC2A, 60430, 6077F, 5F75B. The spin
+from the frame's own calls), 90572, 3EC2A, and 60430, 6077F, 5F75B (their
+second argument only: the first is the chooser's stack buffer, which the
+port keeps at potion.rs's SCRATCH). The spin
 on escape in 8FC79 (8FC87) is a code hook that lets it go and logs
 "spin 8fc87".
 
@@ -57,12 +59,37 @@ while nrec < 64 and e.u8(RECIPES + nrec * 0x6d + 0x43):
 PAIRS = sorted({(e.u8(RECIPES + k * 0x6d + 0xa + i), e.u8(RECIPES + k * 0x6d + i))
                 for k in range(nrec) for i in range(8) if e.u8(RECIPES + k * 0x6d + i) != 0xfe})
 
+
+def safe(g, k):
+    """5E540 makes the item without its box (an index past the 120h
+    templates ends the game, the box's message not modelled by the port).
+    Not magic items or artifacts either: their stubs (60430, 6077F) leave
+    8F89A's buffer as it was, uninitialised stack in the original."""
+    if g in (4, 5):
+        return False
+    if g in (7, 0xb, 0xd):
+        return True
+    lst = e.u32(0x185f88 + 4 * g)
+    return lst != 0 and e.u16(lst + 2 * k) < 0x120
+
+
+PAIRS = [p for p in PAIRS if safe(*p)]
+
+
+def rpair(r):
+    while True:
+        g, k = r.randrange(30), r.randrange(30)
+        if safe(g, k):
+            return g, k
+
 calls = []
 for a, regs in [(0x3f09f, ('eax', 'edx')), (0x69938, ('eax', 'edx', 'ebx')), (0x90572, ('eax',)),
-                (0x3ec2a, ('eax', 'edx')), (0x60430, ('eax', 'edx')), (0x6077f, ('eax', 'edx')),
-                (0x5f75b, ('eax', 'edx')), (0x8f1b2, ('eax',)), (0x8eebc, ('eax',)), (0x8ee48, ('eax',)),
+                (0x3ec2a, ('eax', 'edx')), (0x60430, ('edx',)), (0x6077f, ('edx',)),
+                (0x5f75b, ('edx',)), (0x8f1b2, ('eax',)), (0x8eebc, ('eax',)), (0x8ee48, ('eax',)),
                 (0x8ee7a, ('eax',))]:
     e.record(a, '%x' % a, calls, regs=regs)
+# 5E540's box for an item past the templates (the game ends)
+e.fatal_box('E', calls, regs=())
 e.record(0x8fc79, '8fc79', calls, regs=('eax',), unless=lambda ra: ra in (0x8f55f, 0x8f59b))
 
 
@@ -77,7 +104,7 @@ e.stub(0x6cb53, load)
 
 def picture(m):
     a, rec = m.reg('eax'), m.reg('edx')
-    v = RECS + (((a * 0x80 + rec) & 0xffffffff) % 8) * 0x20
+    v = RECS + (((a * 3 + rec) & 0xffffffff) % 8) * 0x20
     m.set_reg('eax', v)
 
 
@@ -119,7 +146,7 @@ for i in range(5):
     BUTTONS.append(tuple(int.from_bytes(b[k:k + 2], 'little', signed=True) for k in (0, 2, 4, 6)))
 
 
-def edge(r, lo, hi):
+def near(r, lo, hi):
     return r.choice([lo, lo + 1, hi - 1, hi, r.randrange(min(lo, hi), max(lo, hi) + 1)])
 
 
@@ -127,7 +154,7 @@ def aim(r):
     k = r.choice(['button'] * 3 + ['chosen'] * 3 + ['offered'] * 4 + ['any'])
     if k == 'button':
         x0, y0, x1, y1 = r.choice(BUTTONS)
-        return edge(r, x0, x1), edge(r, y0, y1)
+        return near(r, x0, x1), near(r, y0, y1)
     if k == 'chosen':
         col, row = r.randrange(2), r.randrange(4)
         return (0xdd + col * 0x38 + r.choice([0, 1, 0x1b, 0x1c, r.randrange(0x38)]),
@@ -139,7 +166,7 @@ def aim(r):
     return r.randrange(-8, 330), r.randrange(-8, 210)
 
 
-def case(n, aimed=False):
+def case(n, aimed=False, edge=None):
     del calls[:]
     leakcheck.fresh(e, d)
     seed = r.getrandbits(32)
@@ -152,7 +179,7 @@ def case(n, aimed=False):
     e.write(PICS, bytes(fill(seed ^ 4, 0x10000)))
     e.write(PLAYER, bytes(fill(seed ^ 5, 0x200)))
     e.write(POBJ, bytes(0x100))
-    e.write(OBJS, bytes(fill(seed ^ 6, 0x2000)))
+    e.write(OBJS, bytes(fill(seed ^ 6, 0x21000)))
     for a, k in GLOBALS:
         e.write(a, bytes(k))
     writes = []
@@ -183,10 +210,18 @@ def case(n, aimed=False):
         w(p + 0xe, 4, 0x20)
     # the player's objects: a tree of up to 16
     size = r.choice([0, 1, 3, 8, 12, 13, 16, r.randrange(17)])
+    if edge == 'bare':
+        size = 0
+    elif edge == 'many':
+        size = r.choice([0x1ff, 0x200, 0x201, 0x202])
+    elif edge in ('full', 'dupe'):
+        size = r.randrange(1, 7)
+    good = edge in ('many', 'full', 'dupe')
+    few = PAIRS[:3]
     objs = [OBJS + i * 0x100 for i in range(size)]
     tops, kids = [], {}
     for i in range(size):
-        p = r.randrange(-1, i) if i and r.random() < 0.3 else -1
+        p = r.randrange(-1, i) if i and r.random() < 0.3 and not good else -1
         (tops if p < 0 else kids.setdefault(p, [])).append(i)
 
     def chain(lst):
@@ -198,17 +233,22 @@ def case(n, aimed=False):
 
     for i in range(size):
         o = objs[i]
-        w(o, 1, r.choice([2] * 8 + [1, 9]))
+        w(o, 1, 2 if good else r.choice([2] * 8 + [1, 9]))
         it = o + 0x47
-        g, k = r.choice(PAIRS) if r.random() < 0.85 else (r.randrange(30), r.randrange(30))
+        if edge == 'dupe' or r.random() < 0.3:
+            g, k = r.choice(few)
+        else:
+            g, k = r.choice(PAIRS) if r.random() < 0.85 else rpair(r)
         w(it + 0x20, 2, g)
         w(it + 0x22, 2, k)
-        w(it + 0x2a, 2, r.choice([1] * 6 + [0, 3]))
-        w(it + 0x32, 2, r.getrandbits(16))
-        w(it + 0x43, 2, r.choice([0xffff] * 8 + [0, 3]))
-        name = bytes(r.randrange(0x20, 0x7f) for _ in range(r.randrange(1, 14)))
-        for j, c in enumerate(name + b'\0'):
-            w(it + j, 1, c)
+        w(it + 0x2a, 2, 1 if good else r.choice([1] * 6 + [0, 3]))
+        if size < 0x20:
+            w(it + 0x32, 2, r.getrandbits(16))
+        w(it + 0x43, 2, 0xffff if good else r.choice([0xffff] * 8 + [0, 3]))
+        if size < 0x20:
+            name = bytes(r.randrange(0x20, 0x7f) for _ in range(r.randrange(1, 14)))
+            for j, c in enumerate(name + b'\0'):
+                w(it + j, 1, c)
         w(o + 0x3f, 4, 0)
     for p, lst in kids.items():
         w(objs[p] + 0x3f, 4, chain(lst))
@@ -219,6 +259,10 @@ def case(n, aimed=False):
     for a in range(0x1a9bb4, 0x1a9bbc):
         w(a, 1, r.getrandbits(8))
     w(0x1aa3dc, 4, r.getrandbits(32))
+    w(0x1aa3e4, 4, r.getrandbits(32))
+    w(0x1aa3ec, 2, r.getrandbits(16))
+    if edge in ('bare', 'many', 'full', 'dupe', 'fresh'):
+        state = 'open'
     w(0x196274, 1, r.choice([0, 7]))
     w(0x19626f, 1, r.choice([0, 0, 7, 0xa]))
     w(0x195be8, 4, r.choice([0, 0x97979797]))
@@ -231,9 +275,26 @@ def case(n, aimed=False):
         w(0x195be8, 4, BACK)
         w(0x1aa3e8, 4, 0x176ed0)
     # chosen: from the tree or apart
+    nfull = r.choice([7, 8, 8]) if edge == 'full' else 0
     for i in range(8):
-        if r.random() < 0.4:
-            if objs and r.random() < 0.6:
+        if edge in ('bare', 'many'):
+            w(0x1a9bbc + 4 * i, 4, 0)
+        elif edge == 'fresh':
+            pass
+        elif edge == 'dupe' and i == 0:
+            o = OBJS + 0x1000
+            g, k = (e.u16(objs[0] + 0x47 + 0x20), e.u16(objs[0] + 0x47 + 0x22)) if r.random() < 0.7 else r.choice(few)
+            w(o, 1, 2)
+            w(o + 0x47 + 0x32, 2, r.getrandbits(16))
+            w(o + 0x47 + 0x20, 2, g)
+            w(o + 0x47 + 0x22, 2, k)
+            w(o + 0x47, 1, 0x41)
+            w(o + 0x48, 1, 0)
+            w(0x1a9bbc, 4, o)
+        elif edge == 'dupe':
+            w(0x1a9bbc + 4 * i, 4, 0)
+        elif i < nfull or (edge != 'full' and r.random() < 0.4):
+            if objs and r.random() < 0.6 and edge != 'full':
                 w(0x1a9bbc + 4 * i, 4, r.choice(objs))
             else:
                 o = OBJS + 0x1000 + i * 0x100
@@ -246,8 +307,9 @@ def case(n, aimed=False):
                 w(0x1a9bbc + 4 * i, 4, o)
         elif state != 'open' or r.random() < 0.2:
             w(0x1a9bbc + 4 * i, 4, 0)
-    w(0x1aa3dc, 4, r.choice([0, 0, 0, 3, 6, 9, r.randrange(20), r.getrandbits(32)]))
-    w(0x1aa3e0, 4, r.choice([0, 0, 1]))
+    if edge != 'fresh':
+        w(0x1aa3dc, 4, 0 if good else r.choice([0, 0, 0, 3, 6, 9, r.randrange(20), r.getrandbits(32)]))
+    w(0x1aa3e0, 4, 0 if edge == 'bare' else r.choice([0, 0, 1]))
     w(PLAYER + 0x85, 4, r.choice([0, 5, 1000, r.getrandbits(20), r.getrandbits(32)]))
     for k in range(0, 0x40, 4):
         w(0x190be4 + k, 4, r.choice([OBJS + r.randrange(16) * 0x100 + 0x47, r.getrandbits(32)]))
@@ -261,6 +323,16 @@ def case(n, aimed=False):
     w(0x12ac06, 2, y)
     w(KEYS + 1, 1, 1 if r.random() < 0.2 else 0)
     w(0x195aa4, 4, r.getrandbits(32))
+    if edge in ('full', 'dupe'):
+        # a click on one of the offered ingredients, nothing else in the way
+        j = r.randrange(size) if edge == 'full' else 0
+        col, row = j % 3, j // 3
+        w(0x1940d4, 1, r.getrandbits(8) & ~4)
+        w(0x196279, 1, 0)
+        w(0x12ac00, 1, 1)
+        w(KEYS + 1, 1, 0)
+        w(0x12ac04, 2, 0x10 + col * 0x38 + r.choice([0, 5, 0x1b]))
+        w(0x12ac06, 2, 0x1e + row * 0x26 + r.choice([0, 5, 0x1b]))
     if aimed:
         k = r.choice(['back', 'pic', 'obj'])
         if k == 'back':
@@ -278,6 +350,8 @@ def case(n, aimed=False):
             print('FAULT', x, file=sys.stderr)
     except emu.Hang:
         result = 'hang'
+    except emu.GameExit:
+        result = 'exit'
     dig = [fnv(e.read(SCREEN, 64000)), fnv(e.read(0x170000, 0x40000)), fnv(e.read(0x12b500, 0x10)),
            fnv(e.read(KEYS, 0x100)), fnv(e.read(0x1000000, d.arena - 0x1000000)), fnv(e.read(0x12ac00, 0x10)),
            fnv(e.read(0x12da00, 0x100))]
@@ -291,3 +365,9 @@ for n in range(count):
 r = random.Random((int(sys.argv[3]) if len(sys.argv) > 3 else 1) * 1000 + 1)
 for n in range(count, count + 60):
     case(n, True)
+# edges on their own stream: nothing at all, 200h offered, seven or eight
+# chosen, an offered of a chosen one's group and kind, the opening's own
+# state kept
+r = random.Random((int(sys.argv[3]) if len(sys.argv) > 3 else 1) * 1000 + 2)
+for n in range(count + 60, count + 300):
+    case(n, False, 'many' if r.random() < 1 / 40 else r.choice(['bare', 'full', 'full', 'dupe', 'dupe', 'fresh']))

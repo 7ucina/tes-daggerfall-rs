@@ -45,13 +45,16 @@ impl Rec {
 
 impl ItemHooks for Rec {
     fn magic_item(&mut self, m: &mut Machine, item: u32, arg: u32) {
-        self.log(m, 0x6_0430, &[item, arg]);
+        let _ = item;
+        self.log(m, 0x6_0430, &[arg]);
     }
     fn artifact(&mut self, m: &mut Machine, item: u32, arg: u32) {
-        self.log(m, 0x6_077F, &[item, arg]);
+        let _ = item;
+        self.log(m, 0x6_077F, &[arg]);
     }
     fn book(&mut self, m: &mut Machine, item: u32, kind: u32) {
-        self.log(m, 0x5_F75B, &[item, kind]);
+        let _ = item;
+        self.log(m, 0x5_F75B, &[kind]);
     }
 }
 
@@ -67,7 +70,7 @@ impl PotionHooks for Rec {
                 common::log(m, &mut self.calls, "6cb53".into());
                 BACK
             }
-            0x13_5D00 => RECS + (args[0].wrapping_mul(0x80).wrapping_add(args[1]) % 8) * 0x20,
+            0x13_5D00 => RECS + (args[0].wrapping_mul(3).wrapping_add(args[1]) % 8) * 0x20,
             0x3_92AD => {
                 let v = m.r32(ANSWERS);
                 common::log(m, &mut self.calls, format!("392ad={v:x}"));
@@ -111,7 +114,7 @@ fn matches_original() {
         put(&mut m, PICS, &common::fill(seed ^ 4, 0x10000));
         put(&mut m, PLAYER, &common::fill(seed ^ 5, 0x200));
         put(&mut m, POBJ, &[0; 0x100]);
-        put(&mut m, OBJS, &common::fill(seed ^ 6, 0x2000));
+        put(&mut m, OBJS, &common::fill(seed ^ 6, 0x2_1000));
         for (a, k) in GLOBALS {
             put(&mut m, a, &vec![0; k]);
         }
@@ -144,7 +147,12 @@ fn matches_original() {
             }
         }
         let got = common::run(&mut m, |m| potionmaker::frame(m, &mut h));
+        if m.exit_code.is_some() {
+            // 5E540's box: the game ends
+            h.calls.push("E".into());
+        }
         let result = match got {
+            _ if m.exit_code.is_some() => "exit",
             Some(()) => "ok",
             None if m.latched() => "fault",
             None => "stop",
@@ -167,5 +175,5 @@ fn matches_original() {
         }
         cases += 1;
     }
-    assert_eq!(cases, 660);
+    assert_eq!(cases, 900);
 }
