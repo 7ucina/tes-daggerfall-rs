@@ -163,20 +163,28 @@ def random_monsters(e):
     return objects(e, lambda c: e.u8(c) == 0x22 and e.u16(c + 0x1B) & 0x1F == 0xF)
 
 
-def fight(e):
+def fight(e, which=3):
     # a character (as `character`) at 10 health of 100, the camera and the
     # player's object stood 60h before a random-monster marker (the fourth,
-    # TURN_MARKER; its +17h cleared), so the sweep makes its
-    # creature at once and in front; the weapon readied
+    # `which`; TURN_MARKER overrides it; its +17h cleared), so the sweep
+    # makes its creature at once and in front; the weapon readied
     p = e.u32(PLAYER)
     out = [x for x in character(e) if x[0] != p + 0x7C] + [(p + 0x7C, 2, 10)]
-    marker = random_monsters(e)[int(os.environ.get('TURN_MARKER', 3))]
+    marker = random_monsters(e)[int(os.environ.get('TURN_MARKER', which))]
     x, y, z = e.u32(marker + 7), e.u32(marker + 0xB), e.u32(marker + 0xF)
     out.append((marker + 0x17, 2, 0))
     for o in (e.u32(CAMERA), e.u32(PLAYER_OBJECT)):
         out += [(o + 7, 4, x), (o + 0xB, 4, (y - 0x28) & 0xFFFFFFFF), (o + 0xF, 4, (z + int(os.environ.get('TURN_DZ', '-60'), 16)) & 0xFFFFFFFF)]
     # the weapon readied ([1940D6] bit 40h: the right button swings)
     return out + [(0x1940D6, 1, e.u8(0x1940D6) | 0x40)]
+
+
+def fight7(e):
+    # the fight by the seventh marker: its creature opens a door and walks
+    # off, the player stood in the open falls (234EB refuses each move:
+    # nothing in reach) - the Engine's old stand-in grounded the player
+    # there at turn 27
+    return fight(e, 6)
 
 
 def fall(e):
@@ -207,7 +215,8 @@ def idle_script(e):
 STARTS = [(None, None, None), ((17, 179, 't'), None, None), ((23, 0, 't'), None, None),
           ((17, 179, 't'), 32, rain), ((23, 0, 't'), 32, snow), (None, 32, whole),
           ((17, 179, 't'), None, character, rest_script), (None, 32, exhausted, idle_script, True),
-          (None, None, fight, fight_script), (None, 38, fall, walk_script)]
+          (None, None, fight, fight_script), (None, 38, fall, walk_script),
+          (None, None, fight7, fight_script)]
 # DGROUP's C runtime start-up stack: residue of the DOS start-up the
 # Engine doesn't run (nothing reads it), zeroed in the digest
 RESIDUE = (0x1B53D8, 0x1B5520)
@@ -255,6 +264,8 @@ def main():
     only = None if only is None else {int(x) for x in only.split(',')}
     for i, (start, n, pokes, *script) in enumerate(STARTS):
         n = count if n is None else n
+        if os.environ.get('TURN_N'):   # a debugging aid: every block's length
+            n = int(os.environ['TURN_N'])
         if only is not None and i not in only:
             first += n
             continue
@@ -307,6 +318,28 @@ def block(s, count, first, pokes=None, script=None, feed=False):
             st = ' '.join('%x' % int.from_bytes(uc.mem_read(esp + 4 * i, 4), 'little') for i in range(12))
             print('  at %x eax %x edx %x ebx %x ecx %x stack %s' % (address, *(uc.reg_read(r) for r in (UC_X86_REG_EAX, UC_X86_REG_EDX, UC_X86_REG_EBX, UC_X86_REG_ECX)), st), file=sys.stderr)
         e.uc.hook_add(HOOK_CODE, trace, begin=ta, end=ta)
+    if os.environ.get('TURN_CALLS'):   # a debugging aid: ADDR,..(hex): each call's EAX, EDX and its EAX back, by TICKS
+        from unicorn import UC_HOOK_CODE as HOOK_CODE2
+        from unicorn.x86_const import UC_X86_REG_EAX as RA, UC_X86_REG_EDX as RD, UC_X86_REG_ESP as RS
+        pending = {}
+
+        def entry(uc, address, size, data):
+            esp = uc.reg_read(RS)
+            ret = int.from_bytes(uc.mem_read(esp, 4), 'little')
+            pending.setdefault(ret, []).append((address, uc.reg_read(RA), uc.reg_read(RD), esp))
+            if len(pending[ret]) == 1:
+                uc.hook_add(HOOK_CODE2, back, begin=ret, end=ret)
+
+        def back(uc, address, size, data):
+            esp = uc.reg_read(RS)
+            calls = pending.get(address, [])
+            for k, (a, ax, dx, sp) in enumerate(calls):
+                if sp < esp:
+                    print('  call %x(%x, %x) = %x tick %x' % (a, ax, dx, uc.reg_read(RA), e.u32(TICKS)), file=sys.stderr)
+                    del calls[k]
+                    break
+        for ca in os.environ['TURN_CALLS'].split(','):
+            e.uc.hook_add(HOOK_CODE2, entry, begin=int(ca, 16), end=int(ca, 16))
     if os.environ.get('TURN_BLOCKWATCH'):   # a debugging aid: ADDR (hex): each change of its byte, by basic block
         from unicorn import UC_HOOK_BLOCK
         bw = int(os.environ['TURN_BLOCKWATCH'], 16)
