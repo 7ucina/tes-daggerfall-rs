@@ -84,6 +84,23 @@ for real).
   minute a turn, training's three hours, the court's days); its unported
   callees by address. The Engine's tests pass with it.
 
+## Mutants (src/panel.rs)
+
+30 mutants (one rewritten after it did not build): 25 caught, 5 missed,
+all equivalent:
+- `>=` for `>` in the widest line, and `widest = w as u16`: the widest is
+  only read as a signed word, and a tie keeps the same word.
+- The line loop's end tested as "not CR" instead of "NUL": CE300 stops
+  only at a NUL or a carriage return, so the byte before the next line is
+  one of the two.
+- `>> 1` for `/ 2` on the half width: the widest starts at 0 and is only
+  replaced by a larger signed word, so the widest plus 10 is never
+  negative.
+- The text's x not sign-extended from a word: x is 0A5h less at most
+  4004h, always inside a signed word.
+
+The routing in frame.rs and engine.rs was not swept (turn budget).
+
 ## Checks
 
 quick.sh on panel, talkscreen and the seven Engine tests; frame, frame2
