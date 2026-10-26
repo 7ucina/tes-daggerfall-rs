@@ -22,8 +22,12 @@ queues, lights, headings, the creature animation C013B, 7E1A7/7E246,
 
 Lines:
   case N | KIND | redraw markers climate lights clock bios frame r73 seed
-    area camhead turn | mem OFF:HEX ... | slots S*16 | ok | eax E xn X buf B |
-  calls C;...
+    area camhead turn ident or | mem OFF:HEX ... | slots S*16 | ok | eax E xn X
+  buf B q Q | calls C;...
+`ident`: the view matrix [136E24] made the identity (diagonal 2^20), and
+then most places are in front of the camera (+z), on and about the sides;
+`or`: the headings' or [C5404] before the call. `q`: the doors' list
+1AA604 (40h bytes), the deletion count [195D68] and queue 1A51E8 (40h).
 Every eighth case (KIND 100) is the moving doors 99A37 instead: up to four
 doors (+2Eh's bits, +2Bh's start about [46Ch] less 0, 1, 23, 24 ticks...,
 no model at +47h) in the list's 16 slots at 1AA604; EAX `-`. The sounds
@@ -61,6 +65,7 @@ DOORS = 0x100
 # ... and of the player's light 86149 (every eighth, from the fourth)
 PLIGHT = 0x101
 TURN = 0x1959BC
+VIEW, HEADING_OR, QUEUE = 0x136E24, 0xC5404, 0x1A51E8
 CAMERA_OBJ, WORLD = 0x195AA4, 0x195AC4
 # the creature script's ops past which the run is bounded (xnanim::STEPS)
 STEPS = 10_000
@@ -112,6 +117,8 @@ def main():
     cx, cy, cz = (emu_s32(e.u32(cam + 7)), emu_s32(e.u32(cam + 0xB)), emu_s32(e.u32(cam + 0xF)))
     climate = e.u8(CLIMATE)
     cam_head, cam_turn = e.u16(cam + 3), e.u32(TURN)
+    view = e.read(VIEW, 36)
+    front = [0]
     calls = []
     r73 = [0]
 
@@ -159,6 +166,11 @@ def main():
         return rng.choice(((0, 0), (0x3E6, 0), (0x262, 0x20), (rng.randrange(0x10000), rng.randrange(0x100))))
 
     def place():
+        if front[0] and rng.randrange(4):
+            # the identity view: in front is +z; on and about the sides
+            dz = rng.randint(0x10, 0x500)
+            side = lambda: rng.choice((dz, -dz, rng.randint(-dz, dz), rng.randint(-dz, dz)))  # noqa: E731
+            return ((cx + side()) & U, (cy + side() // 2) & U, (cz + dz) & U)
         k = rng.randrange(4)
         r = 0x80 if k == 0 else 0x400 if k < 3 else 0x4000
         return ((cx + rng.randint(-r, r)) & U, (cy + rng.randint(-r // 4, r // 4)) & U, (cz + rng.randint(-r, r)) & U)
@@ -171,12 +183,12 @@ def main():
         offs = []
         for _ in range(n):
             offs.append(0x10 + len(code))
-            op = rng.choice((-1, -1, 0, 1, 2, 3, 3, 4, 5, 6, 7, 8, 9, 10, 11))
+            op = rng.choice((-1, 0, 0, 1, 2, 2, 3, 4, 5, 6, 7, 7, 8, 8, 9, 9, 10, 11, 11))
             tgt = lambda: 0x10 + rng.randrange(max(1, len(code) + 8))  # noqa: E731
             if op < 0:
                 code += bytes([0x80 | rng.randrange(0x80) if rng.randrange(2) else 0xFF])
             elif op == 0:
-                lo = rng.randrange(0x100)
+                lo = rng.choice((0, rng.randrange(0x100)))
                 hi = rng.choice((lo, rng.randrange(0x100), (lo - 1) & 0xFF))
                 code += bytes([0, lo, hi, rng.randrange(0x100)])
             elif op in (1, 4):
@@ -188,7 +200,8 @@ def main():
             elif op in (5, 6):
                 code += bytes([op])
             elif op == 7:
-                code += bytes([7, rng.randrange(0x100)]) + tgt().to_bytes(2, 'little')
+                code += bytes([7, rng.choice((rng.randrange(0x100), rng.randrange(0x66), 0, 0x64))]) + \
+                    tgt().to_bytes(2, 'little')
             elif op == 8:
                 code += bytes([8]) + rng.randrange(0x10000).to_bytes(2, 'little') + tgt().to_bytes(2, 'little')
             else:
@@ -222,8 +235,10 @@ def main():
         s.restore()
         doors = n % 8 == 7
         plight = n % 8 == 3
-        kind = DOORS if doors else PLIGHT if plight else KINDS[n % len(KINDS)] if rng.randrange(12) else rng.randrange(0x40)
+        anim = n % 8 == 5
+        kind = DOORS if doors else PLIGHT if plight else 0x12 if anim else KINDS[n % len(KINDS)] if rng.randrange(12) else rng.randrange(0x40)
         b = bytearray(BUF_LEN)
+        front[0] = rng.randrange(2)
         o = O
         put(b, o, 1, kind)
         x, y, z = place()
@@ -253,7 +268,7 @@ def main():
             else:
                 put(b, o + 0x1D, 2, rng.randrange(0x10000))
         elif kind in (6, 0x20):
-            a, nn = model()
+            a, nn = model() if rng.randrange(8) else (0, 0)
             put(b, o + 0x1D, 2, a)
             put(b, o + 0x1B, 2, nn)
             put(b, o + 0x23, 1, rng.choice((0xFF, 0xFF, 0, rng.randrange(0x100))))
@@ -261,7 +276,7 @@ def main():
         elif kind == 9:
             put(b, o + 0x15, 2, flags | rng.choice((0x2000, 0x2000, 0)))
             put(b, o + 0x17, 2, pic())
-            put(b, o + 0x1D, 2, rng.choice((0x8000, 0x8000, 0x8001, 0x8000 | rng.randrange(0x40),
+            put(b, o + 0x1D, 2, rng.choice((0x8000, 0x8000, 0x8001, 0x8000 | rng.randrange(0x40), 0x8000 | rng.randrange(6),
                                              0x8FFF, rng.randrange(0x8000))))
         elif kind == 0x12:
             a = o + 0x2C1
@@ -270,8 +285,8 @@ def main():
             put(b, a + 8, 4, rng.choice((0, SCRIPT + rng.choice(offs), SCRIPT + rng.choice(offs))))
             put(b, a + 0xC, 2, rng.choice((1, 1, 2, 5, 0, rng.randrange(0x10000))))
             put(b, a + 0xE, 2, rng.randrange(0x10000))
-            put(b, a + 0x10, 2, rng.randrange(0x10000))
-            put(b, a + 0x12, 1, rng.choice((0, 0, 1, 3, 0xFF, 0x80, rng.randrange(0x100))))
+            put(b, a + 0x10, 2, rng.randrange(0x10000) | rng.choice((0, 0x8000)))
+            put(b, a + 0x12, 1, 0 if anim else rng.choice((0, 0, 1, 3, 0xFF, 0x80, rng.randrange(0x100))))
             put(b, a + 0x14, 1, rng.choice((0xFF, 0xFF, 0, 1, 2, 3, 4)))
             put(b, a + 0x15, 1, rng.randrange(8))
             put(b, a + 0x16, 1, rng.randrange(8))
@@ -310,13 +325,18 @@ def main():
                 slots[i] = d
                 put(b, d, 1, 0x2B)
                 put(b, d + 0x2E, 1, rng.choice((0, 0x40, 0x80, 0xC0, rng.randrange(0x100))))
-                k = rng.choice((0, 1, 23, 24, rng.randrange(0x60), rng.randrange(1 << 32)))
+                # 768 ticks: a swing of 200h exactly (16h x 768 & 7FFh)
+                k = rng.choice((0, 1, 23, 24, 768, rng.randrange(0x60), rng.randrange(1 << 32)))
                 put(b, d + 0x2B, 4, ((bios - k) & 0x3FFFFFFF) | rng.choice((0, 0xC0000000, 0x40000000)))
                 put(b, d + 0x24, 2, rng.randrange(0x10000))
         g = [rng.choice((0, 0, 0, 0, 0, 1)), rng.randrange(2), rng.choice((climate, climate, rng.randrange(4))),
              rng.randrange(2), rng.randrange(1 << 32), bios, rng.randrange(0x10000),
              rng.randrange(2), seed_for(rng), rng.choice((area, 2)),
-             rng.choice((cam_head, rng.randrange(0x10000))), rng.choice((cam_turn, rng.randrange(1 << 32)))]
+             rng.choice((cam_head, rng.randrange(0x10000))), rng.choice((cam_turn, rng.randrange(1 << 32))),
+             front[0], rng.choice((0, 0, 3, rng.randrange(1 << 32)))]
+        if plight and front[0]:
+            # the light ahead of the camera on the identity view
+            g[10], g[11] = 0, rng.randint(-0x100, 0x100) & U
         runs = []
         i = 0
         while i < BUF_LEN:
@@ -344,6 +364,11 @@ def main():
         e.w8(AREA, g[9])
         e.w16(cam + 3, g[10])
         e.w32(TURN, g[11])
+        e.write(VIEW, view)
+        if g[12]:
+            for i in range(9):
+                e.w32(VIEW + 4 * i, 1 << 20 if i in (0, 4, 8) else 0)
+        e.w32(HEADING_OR, g[13])
         for i in range(16):
             e.w32(MOVING + 4 * i, slots[i])
         calls.clear()
@@ -370,8 +395,9 @@ def main():
         e.flush_logs()
         xn = bytearray(e.read(XN, XN_END - XN))
         xn[0xC0BA8 - XN:0xC0BAC - XN] = bytes(4)
-        print('%s | %s xn %08x buf %08x | calls %s' % (
-            head, out, fnv(bytes(xn)), fnv(e.read(BUF, BUF_LEN)), ';'.join(calls)), flush=True)
+        q = e.read(MOVING, 0x40) + e.read(QUEUED, 4) + e.read(QUEUE, 0x40)
+        print('%s | %s xn %08x buf %08x q %08x | calls %s' % (
+            head, out, fnv(bytes(xn)), fnv(e.read(BUF, BUF_LEN)), fnv(q), ';'.join(calls)), flush=True)
 
 
 def seed_for(rng):

@@ -1,5 +1,6 @@
 //! One object into XnGine's queues, 830C7 (src/view.rs `object`), against
-//! the original's (harness/gen_viewobj.py): on the scene session
+//! the original's (harness/gen_viewobj.py; the identity view in half the
+//! cases, the doors' list and the deletion queue compared too): on the scene session
 //! (Engine::scene), the case's object in the scratch at 1F00000 and the
 //! globals 830C7 reads, then 830C7 with EBX 0; EAX, XnGine's state, the
 //! scratch and the calls to the routines still answered by address
@@ -80,7 +81,15 @@ impl daggerfall::xnmodel::PrepHooks for Hooks<'_> {
 fn state(m: &Machine) -> String {
     let mut xn = m.mem[0xC_0000..0x16_0000].to_vec();
     xn[0xBA8..0xBAC].fill(0);
-    format!("xn {:08x} buf {:08x}", common::fnv(&xn), common::fnv(&m.mem[BUF as usize..BUF as usize + BUF_LEN]))
+    let mut q = m.mem[0x1A_A604..0x1A_A644].to_vec();
+    q.extend_from_slice(&m.mem[0x19_5D68..0x19_5D6C]);
+    q.extend_from_slice(&m.mem[0x1A_51E8..0x1A_5228]);
+    format!(
+        "xn {:08x} buf {:08x} q {:08x}",
+        common::fnv(&xn),
+        common::fnv(&m.mem[BUF as usize..BUF as usize + BUF_LEN]),
+        common::fnv(&q)
+    )
 }
 
 #[test]
@@ -123,6 +132,12 @@ fn objects_match_the_original() {
         let cam = m.r32(0x19_5AA4);
         m.w16(cam + 3, g[10] as u16);
         m.w32(0x19_59BC, g[11]);
+        if g[12] != 0 {
+            for i in 0..9 {
+                m.w32(0x13_6E24 + 4 * i, if i % 4 == 0 { 1 << 20 } else { 0 });
+            }
+        }
+        m.w32(0xC_5404, g[13]);
         for (i, v) in f[4].trim_start_matches("slots ").split(' ').enumerate() {
             m.w32(daggerfall::attack::MOVING + 4 * i as u32, common::hex(v));
         }
