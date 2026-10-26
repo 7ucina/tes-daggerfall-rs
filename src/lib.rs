@@ -31,6 +31,7 @@ pub mod effect;
 pub mod engine;
 pub mod enter;
 pub mod frame;
+pub mod gameinit;
 pub mod exe;
 pub mod fcvt;
 pub mod faction;
