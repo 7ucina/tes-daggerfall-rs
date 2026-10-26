@@ -18,9 +18,11 @@ mod common;
 use daggerfall::engine::{Engine, Input};
 
 const SCREEN: u32 = 0x14_3550;
-/// Per block (Privateer's Hold, outdoors at 17, 179, a town at 23, 0): the leading
-/// turns whose screen and DGROUP match the original's.
-const MATCHING: [usize; 3] = [64, 64, 64];
+/// Per block (Privateer's Hold, outdoors at 17, 179, a town at 23, 0;
+/// then rain outdoors, snow in the town, the dungeon with the view the
+/// whole screen - the `poke` lines after their set-up): the leading turns
+/// whose screen and DGROUP match the original's.
+const MATCHING: [usize; 6] = [64, 64, 64, 32, 32, 32];
 const RESIDUE: std::ops::Range<usize> = 0x1B_53D8..0x1B_5520;
 
 /// DGROUP (170000..1B6000) with the residue zeroed, its digest.
@@ -58,6 +60,13 @@ fn turns_match_the_original() {
             continue;
         }
         let Some(e) = e.as_mut() else { continue };
+        if let Some(p) = line.strip_prefix("poke ") {
+            let v: Vec<u32> = p.split(' ').map(common::hex).collect();
+            for i in 0..v[1] {
+                e.m.w8(v[0] + i, (v[2] >> (8 * i)) as u8);
+            }
+            continue;
+        }
         if let Some(want) = line.strip_prefix("setup | ") {
             let dg = &e.m.mem[0x17_0000..0x1B_6000];
             if let Some(p) = &png {

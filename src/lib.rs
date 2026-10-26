@@ -149,6 +149,8 @@ pub mod fog;
 pub mod pace;
 pub mod ambient;
 pub mod weapon;
+pub mod weather;
+pub mod compass;
 pub mod ongoing;
 pub mod xnpick;
 pub mod water;

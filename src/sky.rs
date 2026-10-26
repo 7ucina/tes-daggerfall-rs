@@ -568,7 +568,8 @@ pub fn weather_fall(m: &mut Machine, h: &mut impl SkyHooks) {
 }
 
 /// The Engine's routes: the fog 50C23 (fog.rs), the sky 3478D, the rain's
-/// speeds C9C70 (pace.rs) and the rain and snow 3533F. Some(EAX) when `addr` is one.
+/// speeds C9C70 (pace.rs), the rain and snow 3533F and XnGine's rain C9A89
+/// and snow C9CB9 (weather.rs). Some(EAX) when `addr` is one.
 pub fn route(m: &mut Machine, h: &mut impl SkyHooks, addr: u32) -> Option<u32> {
     match addr {
         0x5_0C23 => {
@@ -585,6 +586,15 @@ pub fn route(m: &mut Machine, h: &mut impl SkyHooks, addr: u32) -> Option<u32> {
         }
         0x3_533F => {
             weather_fall(m, h);
+            Some(0)
+        }
+        // XnGine's rain and snow (weather.rs)
+        0xC_9A89 => {
+            let _ = crate::weather::rain(m);
+            Some(0)
+        }
+        0xC_9CB9 => {
+            let _ = crate::weather::snow(m);
             Some(0)
         }
         _ => None,

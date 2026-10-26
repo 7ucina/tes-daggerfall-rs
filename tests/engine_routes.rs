@@ -4,7 +4,7 @@
 //! spellmaker's spin on its closing key 37740 (the key let go); a step
 //! of the trail 76DB9, the arrow 8059B / 80637, the ongoing effects 67D4F
 //! with a condition's bonus (67A1D), the room notice 80051 (8BD50) and the
-//! swing's pick buffer.
+//! swing's pick buffer; XnGine's heading C808D (text.rs).
 mod common;
 
 use daggerfall::engine::{Engine, Input, Options};
@@ -166,4 +166,52 @@ fn the_swings_pick_has_a_buffer() {
     e.m.w32(buf + 4, 0x5678);
     let got: Vec<u32> = (0..3).map(|_| e.h.stale(&mut e.m, 0x1_3F4B)).collect();
     assert_eq!(got, vec![buf, 0x1234, 0x5678]);
+}
+
+/// C808D(x0, z0, x1, z1): XnGine's heading from a point to another
+/// (text::heading), not a default 0: due east, west and south differ.
+#[test]
+fn headings_are_measured() {
+    let Some(mut e) = new_game() else { return };
+    let east = answer(&mut e, 0xC_808D, &[0, 0, 0x1000, 0]);
+    let west = answer(&mut e, 0xC_808D, &[0x1000, 0, 0, 0]);
+    let south = answer(&mut e, 0xC_808D, &[0, 0x1000, 0, 0]);
+    assert_eq!(east, daggerfall::text::heading(&e.m, 0, 0, 0x1000, 0).unwrap());
+    assert_eq!(west, daggerfall::text::heading(&e.m, 0x1000, 0, 0, 0).unwrap());
+    assert!(east != west && east != south && west != south, "{east:x} {west:x} {south:x}");
+    assert_eq!(e.defaulted().get(&0xC_808D), None, "C808D runs for real");
+}
+
+/// The ported routines wholeframe-5 routed run for real, not answered by
+/// default: XnGine's view, focal lengths and drawers, the logbook tidied,
+/// a person's name, the moving links, a book's number, damage dealt, a
+/// hit's flash and the sound channels and music (whose effects the
+/// routines' own vectors check).
+#[test]
+fn ported_routines_run() {
+    let Some(mut e) = new_game() else { return };
+    let player = e.m.r32(0x19_5AA0);
+    let obj = e.m.r32(0x19_5AA4);
+    let item = daggerfall::object::create_child(&mut e.m, player, 0, 0x70).expect("an item");
+    let calls: [(u32, Vec<u32>); 15] = [
+        (0x12_A2D0, vec![0xA0, 0x64, 0x140, 0xC8]),
+        (0x12_A274, vec![0x100, 0x100]),
+        (0x12_A254, vec![0]),
+        (0x6_B2E2, vec![]),
+        (0x8_B48B, vec![obj]),
+        (0x6_57B2, vec![obj]),
+        (0x6_4589, vec![obj, 2]),
+        (0x5_F75B, vec![item, 1]),
+        (0x2_E914, vec![obj, 0, 0]),
+        (0x2_F490, vec![obj, 0, 0xFFFF_FFFF]),
+        (0x6_8C06, vec![]),
+        (0x6_974E, vec![0x17_0000]),
+        (0x6_96A3, vec![0]),
+        (0x6_987B, vec![]),
+        (0x6_98AF, vec![0x40]),
+    ];
+    for (addr, args) in calls.iter().chain([(0x6_98EC, vec![])].iter()) {
+        answer(&mut e, *addr, args);
+        assert_eq!(e.defaulted().get(addr), None, "{addr:x} runs for real");
+    }
 }

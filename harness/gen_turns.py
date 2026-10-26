@@ -5,7 +5,8 @@ on the scene session (harness/scene.py), as the Engine plays them
 
 Each block starts from a scene (Privateer's Hold for `count` turns,
 then outdoors near Privateer's Hold and in a town (region 23), each for
-`count`) and runs its turns in a row on it, each turn's input written first exactly as
+`count`; then 32 turns each of rain outdoors, snow in the town and the
+dungeon with the view the whole screen) and runs its turns in a row on it, each turn's input written first exactly as
 the Engine's apply_input writes it (the scan table, the mouse buttons and
 motion, a BIOS tick, eight of XnGine's timer counts). Only what stands for
 hardware is stubbed on both sides - Engine::turn answers the same
@@ -24,6 +25,8 @@ do without a front end's feed.
 Lines:
   start REGION LOCATION d|t   (or `start z` for Z.CFG's own)
   setup | dg <digest>         (DGROUP as the scene left it)
+  poke ADDR SIZE VALUE        (hex: written after the set-up, both sides:
+                               a forced weather, the view's size)
   turn N | keys.. buttons dx dy | ok | screen <digest> dg <digest>
 `dg`: DGROUP 170000..1B6000, the C runtime's start-up stack 1B53D8..1B5520
 (residue) zeroed. A fault, exit or hang ends the block:
@@ -68,8 +71,28 @@ SCRIPT = [((), 0, 0, 0), ((), 0, 0, 0), ((0x48,), 0, 0, 0), ((0x48,), 0, 0, 0),
           ((0x50, 0x4d), 0, 0, 0), ((0x48,), 0, 0, 0), ((0x48,), 0, 0, 0), ((), 2, 10, 10),
           ((), 0, 0, 0), ((0x48,), 0, 0, 0), ((0x48,), 0, 0, 0), ((), 0, 0, 0),
           ((0x4b,), 0, 0, 0), ((0x4b,), 0, 0, 0), ((0x48,), 0, 0, 0), ((), 0, 0, 0)]
-# the starts and their turns (None: the count given)
-STARTS = [(None, None), ((17, 179, 't'), None), ((23, 0, 't'), None)]
+# the starts, their turns (None: the count given) and what's poked after
+# the set-up (a function of the emulator giving (address, size, value)s)
+FORCED = 0x18F08C           # a region's forced weather: the kind + 1
+
+
+def rain(e):
+    return [(FORCED + 17 * 0x50, 1, 6)]
+
+
+def snow(e):
+    return [(FORCED + 23 * 0x50, 1, 5)]
+
+
+def whole(e):
+    # the view the whole screen (bit 0 of the settings word [195BF8]): the
+    # compass drawn each turn, the weapon lower
+    at = e.u32(0x195BF8)
+    return [(at, 2, e.u16(at) | 1)]
+
+
+STARTS = [(None, None, None), ((17, 179, 't'), None, None), ((23, 0, 't'), None, None),
+          ((17, 179, 't'), 32, rain), ((23, 0, 't'), 32, snow), (None, 32, whole)]
 # DGROUP's C runtime start-up stack: residue of the DOS start-up the
 # Engine doesn't run (nothing reads it), zeroed in the digest
 RESIDUE = (0x1B53D8, 0x1B5520)
@@ -108,10 +131,12 @@ def main():
     exe, game = sys.argv[1], sys.argv[2]
     count = int(sys.argv[4]) if len(sys.argv) > 4 else 64
     first = 0
-    for start, n in STARTS:
+    for start, n, pokes in STARTS:
         n = count if n is None else n
         print('start z' if start is None else 'start %d %d %s' % start, flush=True)
-        block(Scene(exe, game, start=start), n, first)
+        s = Scene(exe, game, start=start)
+        block(s, n, first, pokes)
+        s.e.close()   # each session's ~1 GB freed before the next (MEMCAP)
         first += n
 
 
@@ -136,8 +161,9 @@ def spins(e):
     return out
 
 
-def block(s, count, first):
-    """`count` turns in a row on `s`; files (TURN_PNG) numbered from
+def block(s, count, first, pokes=None):
+    """`count` turns in a row on `s`, after `pokes` (written after the
+    set-up's digest, as `poke` lines); files (TURN_PNG) numbered from
     `first`, as tests/turns.rs numbers them."""
     e = s.e
     for a in STUBS:
@@ -168,6 +194,9 @@ def block(s, count, first):
             f.write(dg)
         with open('%s.pal' % os.environ['TURN_PNG'], 'wb') as f:
             f.write(bytes(s.dac))
+    for a, size, v in (pokes(e) if pokes else []):
+        e.write(a, v.to_bytes(size, 'little'))
+        print('poke %x %x %x' % (a, size, v), flush=True)
     for n in range(count):
         keys, buttons, dx, dy = SCRIPT[n % len(SCRIPT)]
         apply(e, keys, buttons, dx, dy)
