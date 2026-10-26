@@ -674,3 +674,237 @@ fn open_body(m: &mut Machine, h: &mut impl ModalHooks, src: u32, kind: u32) -> O
     h.call(m, 0x12_B136, &[]);
     run(m, h)
 }
+
+/// The screen kept while a long box is shown a page at a time (3E942).
+const SCRATCH: u32 = 0x14_7954;
+/// 3EAB4's quest file name and path, the quest noted.
+const QRC_NAME: u32 = text::WORK;
+const QRC_PATH: u32 = 0x19_03A4;
+const FMT_NUMBER: u32 = 0x17_0DA2;
+const FMT_QRC: u32 = 0x17_0DA7;
+const MESSAGE_QUEST: u32 = 0x19_9764;
+/// 3EEE0's quest record (3Ch bytes, its name at +6), a stack local whose
+/// address 3EAB4 notes in [199764]: here where it lands when 3EEE0 is
+/// called from the top of the stack (3F0000h, [ebp-58h]).
+const NAMED: u32 = crate::disk::SCRATCH + 0xFFA0;
+
+/// The box's work block freed (unless 0 or freed already).
+fn free_record(m: &mut Machine, rec: u32, line: u32) {
+    if rec != 0 && rec != FREED {
+        heap::release(m, rec, TEXT_C, line);
+    }
+}
+
+/// 3E942: a box whose text ran past it ([199650] the rest) shown a page at
+/// a time: the screen kept at [147954], the box opened as kind 1 (the mode
+/// pushed and made 8, shown 1, the mouse read until let go, nothing held),
+/// and while the mode is 8 the kept screen put back, 425F2, the box's
+/// frame, 81425 and CDD81 (0); then the next page laid out (3DCF4 from
+/// [199650], colour 92h) into `out` and the mouse read until let go. The
+/// last page the same, the screen not kept again.
+fn pages(m: &mut Machine, h: &mut impl ModalHooks, out: u32) -> Option<()> {
+    while m.r32(OVER) != 0 {
+        cstring::memcpy_at(m, m.r32(SCRATCH), m.r32(screen::SCREEN), 64000, TEXT_C, 0x25F, 4);
+        if m.faulted() {
+            return None;
+        }
+        page(m, h, 0x26A, true)?;
+        if m.r32(OVER) != 0 {
+            m.w8(screen::COLOUR, 0x92);
+            layout_body(m, &mut Opening(h), m.r32(OVER), out)?;
+            while m.r8(MOUSE) != 0 {
+                h.call(m, 0x12_B136, &[]);
+            }
+            m.w8(HELD, 0);
+        }
+    }
+    page(m, h, 0x281, false)
+}
+
+/// A page's loop (3E942): the box up as kind 1 over the kept screen (put
+/// back with the checked copy's `line`), until the mode is no longer 8.
+/// `wait`: the mouse read until let go first.
+fn page(m: &mut Machine, h: &mut impl ModalHooks, line: u32, wait: bool) -> Option<()> {
+    m.w8(KIND, 1);
+    push_mode(m);
+    m.w8(MODE, 8);
+    m.w8(SHOWN, 1);
+    if wait {
+        while m.r8(MOUSE) != 0 {
+            h.call(m, 0x12_B136, &[]);
+        }
+    }
+    m.w8(HELD, 0);
+    m.w8(MOUSE, 0);
+    while m.r8(MODE) == 8 {
+        cstring::memcpy_at(m, m.r32(screen::SCREEN), m.r32(SCRATCH), 64000, TEXT_C, line, 4);
+        if m.faulted() {
+            return None;
+        }
+        h.call(m, 0x4_25F2, &[]);
+        frame(m, h)?;
+        if m.faulted() {
+            return None;
+        }
+        h.call(m, 0x8_1425, &[]);
+        h.call(m, 0xC_DD81, &[0]);
+    }
+    Some(())
+}
+
+/// 3E8A8: TEXT.RSC's record `id` (3D412 on [195D6C], flags `flags` |
+/// 8002h, the width [178A08]) laid out and drawn into `out` (3DCF4, even
+/// with no record); a box too long for one is shown a page at a time
+/// (3E942). Whether it fitted; the record freed.
+fn record_box(m: &mut Machine, h: &mut impl ModalHooks, id: u32, out: u32, flags: u32) -> Option<bool> {
+    let width = s16(m.r16(WIDTH) as u32) as u32;
+    let rec = text::load_record(m, h, s16(id) as u32, s16(flags | 0x8002) as u32, width)?;
+    layout_body(m, &mut Opening(h), rec, out)?;
+    let fitted = m.r32(OVER) == 0;
+    if !fitted {
+        pages(m, h, out)?;
+    }
+    free_record(m, rec, 0x257);
+    Some(fitted)
+}
+
+/// 3EAB4: quest `quest`'s message `id` (noted in [199764]): the file
+/// "<name>.qrc" - "%08d" of the quest's number (+4, a signed word) or,
+/// numberless, its eight characters at +6 - opened (6CD6E) into [195D6C]
+/// for 3D412 (flags `flags` | 8002h, the width [178A08]); no record gives
+/// 0 at once (the file left open, [195D6C] not put back). Else as 3E8A8,
+/// the file closed, the record freed and [195D6C] put back (a signed
+/// word). A file that doesn't open leaves the original reading stale
+/// stack words: not modelled (a stop).
+fn file_box(m: &mut Machine, h: &mut impl ModalHooks, quest: u32, id: u32, out: u32, flags: u32) -> Option<u32> {
+    let saved = m.r16(text::RSC_HANDLE) as u32;
+    m.w32(MESSAGE_QUEST, quest);
+    if m.r16(quest.wrapping_add(4)) != 0 {
+        heap::mc_site(m, TEXT_C, 0x291);
+        crate::printf::sprintf_args(m, QRC_NAME, FMT_NUMBER, &[s16(m.r16(quest.wrapping_add(4)) as u32) as u32])?;
+    } else {
+        cstring::memcpy_at(m, QRC_NAME, quest.wrapping_add(6), 8, TEXT_C, 0x293, 0x800);
+    }
+    m.w8(QRC_NAME + 8, 0);
+    heap::mc_site(m, TEXT_C, 0x296);
+    crate::printf::sprintf_args(m, QRC_PATH, FMT_QRC, &[QRC_NAME])?;
+    let fd = crate::disk::open(m, QRC_PATH)?;
+    m.w32(text::RSC_HANDLE, fd);
+    if fd as i32 <= 0 {
+        m.bound_stop();
+        return None;
+    }
+    let width = s16(m.r16(WIDTH) as u32) as u32;
+    let rec = text::load_record(m, h, s16(id) as u32, s16(flags | 0x8002) as u32, width)?;
+    if rec == 0 {
+        return Some(0);
+    }
+    layout_body(m, &mut Opening(h), rec, out)?;
+    let fitted = m.r32(OVER) == 0;
+    if !fitted {
+        pages(m, h, out)?;
+    }
+    let fd = m.r32(text::RSC_HANDLE);
+    crate::clib::close(m, fd);
+    free_record(m, rec, 0x2AD);
+    m.w32(text::RSC_HANDLE, s16(saved) as u32);
+    Some(fitted as u32)
+}
+
+/// The openers' end: a box that fitted (or was paged through) left up as
+/// kind `kind`, the mode pushed and made 8 (shown 1), the buttons held
+/// noted, the mouse read and the loop run (3F25E).
+fn shown(m: &mut Machine, h: &mut impl ModalHooks, kind: u32) -> Option<()> {
+    m.w8(KIND, kind as u8);
+    push_mode(m);
+    m.w8(MODE, 8);
+    m.w8(SHOWN, 1);
+    m.w8(HELD, m.r8(MOUSE));
+    h.call(m, 0x12_B136, &[]);
+    run(m, h)
+}
+
+/// The screen saved into a new block ([19965C], the checked copy's
+/// lines).
+fn save_screen(m: &mut Machine, line: u32) -> Option<()> {
+    let saved = heap::alloc(m, 64000, TEXT_C, line);
+    m.w32(SAVED, saved);
+    cstring::memcpy_at(m, m.r32(SAVED), m.r32(screen::SCREEN), 64000, TEXT_C, line + 1, 4);
+    if m.faulted() { None } else { Some(()) }
+}
+
+/// The flags for kind `kind`: 4 for buttons (kind 5, which also clears
+/// the answer [196271]).
+fn kind_flags(m: &mut Machine, kind: u32) -> u32 {
+    if s16(kind) == 5 {
+        m.w8(ANSWER, 0);
+        4
+    } else {
+        0
+    }
+}
+
+/// 3F09F: the message box of TEXT.RSC's record `id`, kind `kind` (a word),
+/// unless one is open: 80637, the screen saved, the record's box (3E8A8)
+/// into [199654]; one that fitted (a long one was paged through and is
+/// not left up) is shown and run. None where the original faults.
+pub fn open_record(m: &mut Machine, h: &mut impl ModalHooks, id: u32, kind: u32) -> Option<()> {
+    m.guard(|m| {
+        if m.r8(KIND) != 0 {
+            return Some(());
+        }
+        h.call(m, 0x8_0637, &[]);
+        save_screen(m, 0x338)?;
+        screen::font_select(m, 4);
+        let flags = kind_flags(m, kind);
+        if record_box(m, h, id, BLOCK, flags)? {
+            shown(m, h, kind)?;
+        }
+        Some(())
+    })
+    .flatten()
+}
+
+/// 3EDF4: the message box of quest `quest`'s message `id` (3EAB4), kind
+/// `kind`, unless one is open (as 3F09F, without 80637). None where the
+/// original faults.
+pub fn open_quest(m: &mut Machine, h: &mut impl ModalHooks, quest: u32, id: u32, kind: u32) -> Option<()> {
+    m.guard(|m| {
+        if m.r8(KIND) != 0 {
+            return Some(());
+        }
+        m.w32(MESSAGE_QUEST, quest);
+        save_screen(m, 0x2DF)?;
+        screen::font_select(m, 4);
+        let flags = kind_flags(m, kind);
+        if file_box(m, h, quest, id, BLOCK, flags)? != 0 {
+            shown(m, h, kind)?;
+        }
+        Some(())
+    })
+    .flatten()
+}
+
+/// 3EEE0: as 3EDF4 for the quest file `name`: a blank quest record (3Ch
+/// bytes, checked memset) with the name copied to +6 (checked strcpy, 9).
+/// None where the original faults.
+pub fn open_named(m: &mut Machine, h: &mut impl ModalHooks, name: u32, id: u32, kind: u32) -> Option<()> {
+    m.guard(|m| {
+        if m.r8(KIND) != 0 {
+            return Some(());
+        }
+        save_screen(m, 0x2FD)?;
+        cstring::memset_at(m, NAMED, 0, 0x3C, TEXT_C, 0x300, 4);
+        cstring::strcpy_at(m, NAMED + 6, name, 9, TEXT_C, 0x301);
+        if m.faulted() {
+            return None;
+        }
+        screen::font_select(m, 4);
+        let flags = kind_flags(m, kind);
+        if file_box(m, h, NAMED, id, BLOCK, flags)? != 0 {
+            shown(m, h, kind)?;
+        }
+        Some(())
+    })
+    .flatten()
+}
