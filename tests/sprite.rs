@@ -4,7 +4,10 @@
 //! the source, the work buffer, the code buffer, C0700's state and its
 //! patched immediates after each call. Fault and bound lines compared like
 //! the others; garbage lines (a skip that doesn't fit its je's byte, a
-//! division the handler resumes mid-instruction) on the result only.
+//! division the handler resumes mid-instruction) on the result only. The
+//! last 160 lines are aimed: C0700's quotients at 7FFFh / -8000h, CDB7A's
+//! literal ending on the screen's first byte and its height-0 frames,
+//! 7D19B's negative sides.
 mod common;
 use common::{fill, fnv, hex};
 use daggerfall::image::{self, Sprite};
@@ -141,6 +144,27 @@ fn mirror_cif(frames: u32, seed: u64) -> Vec<u8> {
     out
 }
 
+/// The aimed frame (gen_sprite.py aimed_cif): one frame at x, row 0, `w`
+/// wide; per row (4 when `h` is 0) a literal of 80h + i or a run of
+/// `kind >> 1`.
+fn aimed_cif(x: u32, w: u32, h: u32, kind: u32) -> Vec<u8> {
+    let mut data = Vec::new();
+    for row in 0..if h == 0 { 4 } else { h } {
+        if kind & 1 != 0 {
+            data.extend([(0x80 | (w - 1)) as u8, (kind >> 1) as u8]);
+        } else {
+            data.push((w - 1) as u8);
+            data.extend((0..w).map(|i| (0x80 + ((i + row) & 0x7F)) as u8));
+        }
+    }
+    let mut out = Vec::new();
+    for v in [x, 0, w, h, 0, data.len() as u32] {
+        out.extend_from_slice(&(v as u16).to_le_bytes());
+    }
+    out.extend(data);
+    out
+}
+
 fn put(m: &mut Machine, at: u32, b: &[u8]) {
     m.mem[at as usize..at as usize + b.len()].copy_from_slice(b);
 }
@@ -193,7 +217,21 @@ fn matches_original() {
                 image::sprite(&mut m, v[0], v[1], v[2], v[3], sw, sh, flags, SRC)
             }
             "mirror" => {
-                let mut data = if v[2] == 0xFF { mirror_cif(v[3], seed ^ 0x6B6B) } else { cifs[v[2] as usize].clone() };
+                let mut data = match v[2] {
+                    0xFF => mirror_cif(v[3], seed ^ 0x6B6B),
+                    0xFE => {
+                        if v[6] == 0 {
+                            // the stream runs on past the picture and the copy up to
+                            // the top of memory: the gaps filled (no restore reaches)
+                            let (lo, hi) = (SRC + SRCN as u32, SCR - MARGIN);
+                            put(&mut m, lo, &fill(seed ^ 0x88, (hi - lo) as usize));
+                            let lo = SCR + SCRN as u32 + MARGIN;
+                            put(&mut m, lo, &fill(seed ^ 0x89, (0x200_0000 - lo) as usize));
+                        }
+                        aimed_cif(v[4], v[5], v[6], v[7])
+                    }
+                    k => cifs[k as usize].clone(),
+                };
                 let pad = SRCN - data.len();
                 data.extend(fill(seed ^ 0x77, pad));
                 put(&mut m, SRC, &data);
@@ -241,5 +279,5 @@ fn matches_original() {
         assert_eq!(d, f[3], "{line}");
         cases += 1;
     }
-    assert_eq!(cases, 2000);
+    assert_eq!(cases, 2160);
 }
