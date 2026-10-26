@@ -100,4 +100,5 @@ pub mod pixcomp;
 pub mod rendertex;
 pub mod spans;
 pub mod texture;
+pub mod xninit;
 mod boot_table;
