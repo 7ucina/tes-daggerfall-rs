@@ -297,6 +297,8 @@ fn defaults2_routines_run() {
     for a in [0x7_E31C, 0x9_6ECC, 0x8_E3F7, 0x4_0AFD, 0x2_F3FA, 0xC_D53C, 0xC_DB7A, 0x8_523E, 0x6_B7EE] {
         assert_eq!(e.defaulted().get(&a), None, "{a:x} runs for real");
     }
+}
+
 /// 26565, a minute's encounter roll (spawn.rs): outside a town's area,
 /// `now`, a creature is made 400h ahead of the camera and [196299] set;
 /// with encounters off ([1962A0]) nothing happens.
