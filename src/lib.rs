@@ -141,6 +141,7 @@ pub mod options;
 pub mod itemmaker;
 pub mod view;
 pub mod xnanim;
+pub mod xnfog;
 pub mod xnworld;
 pub mod encounter;
 pub mod fog;

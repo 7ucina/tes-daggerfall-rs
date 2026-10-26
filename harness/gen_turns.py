@@ -4,7 +4,8 @@ on the scene session (harness/scene.py), as the Engine plays them
 (Engine::scene_at then Engine::turn, tests/turns.rs).
 
 Each block starts from a scene (Privateer's Hold for `count` turns,
-then outdoors for 8) and runs its turns in a row on it, each turn's input written first exactly as
+then outdoors near Privateer's Hold and in a town (region 23), each for
+`count`) and runs its turns in a row on it, each turn's input written first exactly as
 the Engine's apply_input writes it (the scan table, the mouse buttons and
 motion, a BIOS tick, eight of XnGine's timer counts). Only what stands for
 hardware is stubbed on both sides - Engine::turn answers the same
@@ -68,7 +69,7 @@ SCRIPT = [((), 0, 0, 0), ((), 0, 0, 0), ((0x48,), 0, 0, 0), ((0x48,), 0, 0, 0),
           ((), 0, 0, 0), ((0x48,), 0, 0, 0), ((0x48,), 0, 0, 0), ((), 0, 0, 0),
           ((0x4b,), 0, 0, 0), ((0x4b,), 0, 0, 0), ((0x48,), 0, 0, 0), ((), 0, 0, 0)]
 # the starts and their turns (None: the count given)
-STARTS = [(None, None), ((17, 179, 't'), 8)]
+STARTS = [(None, None), ((17, 179, 't'), None), ((23, 0, 't'), None)]
 # DGROUP's C runtime start-up stack: residue of the DOS start-up the
 # Engine doesn't run (nothing reads it), zeroed in the digest
 RESIDUE = (0x1B53D8, 0x1B5520)

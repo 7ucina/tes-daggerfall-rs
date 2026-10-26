@@ -14,6 +14,7 @@
 //! - 76CF7: the trail of 32 points behind the camera (the two tables at
 //!   1A4CA0 and 1A4E20, 0Ch each) all set to where the camera is.
 use crate::machine::Machine;
+use crate::random::rand;
 
 /// What these ask by address: 85A51 (a sample's address), 68F5E (play,
 /// sound.rs), 696A3 (stop a channel, sound.rs), A2460 / A2687 (SOS).
@@ -230,5 +231,84 @@ pub fn footstep(m: &mut Machine, h: &mut impl AmbientHooks, stale: u32) {
         let sample = m.r8(STEP_SAMPLES.wrapping_add(kind)) as u32;
         let cam = m.r32(CAMERA);
         h.call(m, 0x6_9938, &[sample, cam, 100]);
+    }
+}
+
+/// The day flag (by day outdoors) and the building record.
+const DAY: u32 = 0x19_9808;
+const BUILDING: u32 = 0x19_5A9C;
+
+/// 78235, every frame: the area's chance sounds at the camera (69938, at
+/// volume 100), each on its own rand() below a bound:
+/// - outdoors (area 1): inside the area's rectangle (8661C) of a town of
+///   kind 0Ch, 10h then 17Fh (each 30 in 32768); by day ([199808]) where
+///   the climate's sky kind (195E2A by 1FFF1's class) isn't 3, 4, 5 or of
+///   bit 80h, 12Ch or 12Dh (30, the pick a second rand's low bit); with
+///   the player's +40h bits 600h, 16Fh (80);
+/// - in a dungeon (area 3) with water ([12DE00] not 2710h), 12Eh at the
+///   camera's x and z and the water's level (699D8, 50);
+/// - in a building (area 2) of kind 5 (+18h of [195A9C]), 178h (100);
+/// - then anywhere, the player's +43h byte above 8: 276Ah (50).
+pub fn chances(m: &mut Machine, h: &mut impl AmbientHooks) {
+    match m.r8(AREA) {
+        1 => {
+            let cam = m.r32(CAMERA);
+            let inside = crate::arrive::in_area(m, m.r32(cam + 7), m.r32(cam + 0xF));
+            for sample in [0x10, 0x17F] {
+                if inside && m.r8(m.r32(crate::enter::LOCATION) + 0x22) == 0xC && rand(m) < 0x1E {
+                    let cam = m.r32(CAMERA);
+                    if m.faulted() {
+                        return;
+                    }
+                    h.call(m, 0x6_9938, &[sample, cam, 100]);
+                }
+            }
+            let class = crate::encounter::climate_class(m);
+            let k = m.r8(CLIMATES.wrapping_add(class));
+            let clouded = k == 4 || k == 5 || k == 3 || k & 0x80 != 0;
+            if m.r32(DAY) != 0 && !clouded && rand(m) < 0x1E {
+                let cam = m.r32(CAMERA);
+                let sample = (rand(m) & 1) + 0x12C;
+                if m.faulted() {
+                    return;
+                }
+                h.call(m, 0x6_9938, &[sample, cam, 100]);
+            }
+            if m.r16(m.r32(PLAYER) + 0x40) & 0x600 != 0 && rand(m) < 0x50 {
+                let cam = m.r32(CAMERA);
+                if m.faulted() {
+                    return;
+                }
+                h.call(m, 0x6_9938, &[0x16F, cam, 100]);
+            }
+        }
+        3 => {
+            if m.r32(FLOOR_AT) != 10000 && rand(m) < 0x32 {
+                let cam = m.r32(CAMERA);
+                let (x, z) = (m.r32(cam + 7), m.r32(cam + 0xF));
+                let level = m.r32(FLOOR_AT);
+                if m.faulted() {
+                    return;
+                }
+                h.call(m, 0x6_99D8, &[0x12E, x, level, z, 100]);
+            }
+        }
+        2 => {
+            if m.r8(m.r32(BUILDING) + 0x18) == 5 && rand(m) < 0x64 {
+                let cam = m.r32(CAMERA);
+                if m.faulted() {
+                    return;
+                }
+                h.call(m, 0x6_9938, &[0x178, cam, 100]);
+            }
+        }
+        _ => {}
+    }
+    if m.r8(m.r32(PLAYER) + 0x43) > 8 && rand(m) < 0x32 {
+        let cam = m.r32(CAMERA);
+        if m.faulted() {
+            return;
+        }
+        h.call(m, 0x6_9938, &[0x276A, cam, 100]);
     }
 }

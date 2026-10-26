@@ -18,9 +18,9 @@ mod common;
 use daggerfall::engine::{Engine, Input};
 
 const SCREEN: u32 = 0x14_3550;
-/// Per block (Privateer's Hold, then outdoors at 17, 179): the leading
+/// Per block (Privateer's Hold, outdoors at 17, 179, a town at 23, 0): the leading
 /// turns whose screen and DGROUP match the original's.
-const MATCHING: [usize; 2] = [64, 0];
+const MATCHING: [usize; 3] = [64, 64, 64];
 const RESIDUE: std::ops::Range<usize> = 0x1B_53D8..0x1B_5520;
 
 /// DGROUP (170000..1B6000) with the residue zeroed, its digest.
