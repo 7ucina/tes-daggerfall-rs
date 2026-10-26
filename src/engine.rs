@@ -282,6 +282,67 @@ impl Defaults {
             _ => {}
         }
         match addr {
+            // 50C23: the hour's far distance, fog and background (fog.rs);
+            // XnGine's fog set-up 14D23C
+            0x5_0C23 => {
+                crate::fog::light(m);
+                return 0;
+            }
+            0x14_D23C => {
+                crate::fog::fog(m, args.first().copied().unwrap_or(0));
+                return 0;
+            }
+            // 3478D: the light in a dungeon or a building (fog.rs); the
+            // open air's sky isn't ported and stays a default
+            0x3_478D if crate::fog::inside_light(m, self) => return 0,
+            // 77B9E: the song for where the player is (music.rs; its
+            // rand() and srand() keep the game's random stream as the
+            // original's); the song itself, 6974E, by address
+            0x7_7B9E => {
+                crate::music::choose(m, self);
+                return 0;
+            }
+            // C9C70: the frame's turning steps (pace.rs)
+            0xC_9C70 => {
+                crate::pace::speeds(m);
+                return 0;
+            }
+            // the ambient loops, all sounds off, the camera's trail
+            // (ambient.rs); the sound driver's calls stay by address
+            0x6_9B7F => {
+                crate::ambient::frame(m, self);
+                return 0;
+            }
+            0x6_9A62 => {
+                let a = |i: usize| args.get(i).copied().unwrap_or(0);
+                return crate::ambient::play_loop(m, self, a(0), a(1));
+            }
+            0x6_9D36 => {
+                crate::ambient::all_off(m, self);
+                return 0;
+            }
+            0x6_9DAA => {
+                crate::ambient::release(m, self);
+                return 0;
+            }
+            0x7_6CF7 => {
+                crate::ambient::trail(m);
+                return 0;
+            }
+            // the hands' pictures (weapon.rs), loaded and freed for real
+            0x7_28D2 => {
+                let _ = crate::weapon::pictures(m, self);
+                return 0;
+            }
+            0x7_3EDB => {
+                crate::weapon::free(m, self);
+                return 0;
+            }
+            0x7_2916 => {
+                let a = |i: usize| args.get(i).copied().unwrap_or(0);
+                let _ = crate::weapon::hand(m, self, a(0), a(1));
+                return 0;
+            }
             0x7_E097 => {
                 crate::motion::frame_time(m);
                 return 0;
@@ -543,6 +604,40 @@ impl crate::doll::DollHooks for Dolling<'_> {
                 0
             }
             _ => self.0.answer(m, addr, args),
+        }
+    }
+}
+
+impl crate::music::MusicHooks for Defaults {
+    fn play(&mut self, m: &mut Machine, name: u32) {
+        self.answer(m, 0x6_974E, &[name]);
+    }
+}
+
+impl crate::ambient::AmbientHooks for Defaults {
+    fn call(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32 {
+        self.answer(m, addr, args)
+    }
+}
+
+impl crate::weapon::WeaponHooks for Defaults {
+    fn call(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32 {
+        match addr {
+            0x6_CB53 => disk::load_file(m, self, args[0], args[1]).unwrap_or(0),
+            0xA_0024 => {
+                crate::heap::release(m, args[0], args[1], args[2]);
+                0
+            }
+            _ => self.answer(m, addr, args),
+        }
+    }
+}
+
+impl crate::fog::LightHooks for Defaults {
+    fn call(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32 {
+        match addr {
+            0x8_DD46 => crate::object::move_to(m, args[0], args[1]),
+            _ => self.answer(m, addr, args),
         }
     }
 }
