@@ -74,7 +74,14 @@ This round's first generator copied smc.py's approach (drop the written
 translation, then restart). The audit has since shown smc.py was wrong
 and plain unicorn follows guest writes. gen_terrain uses the plain
 `e.call`. It has a `STEP=1` mode (one instruction per emu_start, the
-translations flushed after each) to check against.
+translations flushed after each). That mode did not finish one case in
+50 minutes: a pass is millions of instructions. So the check against it
+was never run.
+
+What the vectors rest on:
+- the audit's finding that plain unicorn follows guest writes;
+- the port, written from the disassembly with the immediates read back
+  from memory, matching all 720 cases.
 
 ## Cases (gen_terrain.py, 600 + 120 aimed, ~110 s)
 
