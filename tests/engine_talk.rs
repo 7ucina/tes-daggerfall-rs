@@ -66,6 +66,20 @@ fn meet_creature(e: &mut Engine) -> u32 {
     panic!("no creature stays")
 }
 
+/// The faction tree's nodes ([19672C]; +54h first child, +50h next).
+fn factions(m: &Machine) -> Vec<u32> {
+    fn walk(m: &Machine, mut f: u32, out: &mut Vec<u32>) {
+        while f != 0 && out.len() < 10_000 {
+            out.push(f);
+            walk(m, m.r32(f + 0x54), out);
+            f = m.r32(f + 0x50);
+        }
+    }
+    let mut out = vec![];
+    walk(m, m.r32(0x19_672C), &mut out);
+    out
+}
+
 fn cstr(m: &Machine, mut a: u32) -> String {
     let mut s = String::new();
     while m.r8(a) != 0 {
@@ -107,8 +121,15 @@ fn talking_to_a_creature_opens_the_conversation() {
     let career = (0..0x2B).find(|&c| e.m.r16(TONGUES + c * 4) == 1).expect("a career speaking the common tongue");
     let block = creature + 0x47;
     e.m.w8(block + 0x43, career as u8);
-    // of no faction (a disposition of 0: not refused)
-    e.m.w16(block + 0x227, 0);
+    // of a social group (type 2, 7 or 9, not the guards' group 4) the
+    // player stands well with: the greeting (18ACE) refuses when the
+    // standing is under its roll of -10..5, and 50 is over every roll
+    let group = factions(&e.m)
+        .into_iter()
+        .find(|&f| matches!(e.m.r8(f), 2 | 7 | 9) && e.m.r8(f + 0x36) != 4)
+        .expect("a social group");
+    e.m.w16(group + 0x1D, 50);
+    e.m.w16(block + 0x227, e.m.r16(group + 0x21));
     let mut h = std::mem::take(&mut e.h);
     // 756C6, plain talk: no quest event takes it (a creature makes no
     // offer), so 15674 starts the talk
