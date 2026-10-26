@@ -73,6 +73,7 @@ fn matches_original() {
                 }
             }
         }
+        let mut ret = None;
         let got = common::run(&mut m, |m| {
             match op {
                 "night" => turnmisc::night_events(m, &mut h),
@@ -80,22 +81,25 @@ fn matches_original() {
                 "sheet" => turnmisc::sheet_key(m, &mut h, arg),
                 "pick" => turnmisc::pick_answered(m, &mut h),
                 "halls" => turnmisc::guild_halls(m, &mut h),
-                "bottom" => {
-                    turnmisc::bottom_click(m, &mut h);
-                }
+                "bottom" => ret = Some(turnmisc::bottom_click(m, &mut h)),
                 "heap" => turnmisc::heap_check(m, &mut h, arg),
                 "mouse" => turnmisc::mouse_poll(m, &mut h),
                 _ => turnmisc::haggle(m, &mut h),
             }
             (!m.faulted()).then_some(())
         });
-        let result = if got.is_some() { "ok" } else { "fault" };
+        let result = match (got, ret) {
+            (None, _) => "fault".to_string(),
+            (Some(()), Some(v)) => format!("ok:{v:x}"),
+            (Some(()), None) => "ok".to_string(),
+        };
         assert_eq!(result, f[3], "result, case {n}: {}", f[0]);
         let calls = if h.calls.is_empty() { "-".to_string() } else { h.calls.join(" ; ") };
         assert_eq!(calls, f[2], "calls, case {n}: {}", f[0]);
         let dig = [
             fnv(&m.mem[0x17_0000..0x1B_0000]),
             fnv(&m.mem[POOL as usize..POOL as usize + 0x2000]),
+            fnv(&m.mem[0x12_B500..0x12_B510]),
             fnv(&m.mem[0x100_0000..m.dpmi_top as usize]),
         ];
         let want: Vec<&str> = f[4].split(' ').collect();

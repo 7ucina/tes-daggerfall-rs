@@ -12,8 +12,8 @@ local, without the local); A167C (the chop) and 7D6AE (a random range,
 rand's seed written) run for real. Aimed cases at the end (their own
 stream): the pointers read at the top of memory.
 
-Line: turnmisc n op seed | writes | calls | result | digests: DGROUP,
-the pool, the heap.
+Line: turnmisc n op seed | writes | calls | result (ok:answer for
+5DA1D) | digests: DGROUP, the pool, 12B500.., the heap.
 """
 import os
 import random
@@ -107,6 +107,7 @@ def case(n, aim=False):
     elif op == 'people':
         k = r.choice([0, 1, 2, 3, 5, 8, 0x80000000])
         w(0x1996f4, 4, k)
+        w(0x1996ec, 4, r.choice([0, 1, r.getrandbits(32)]))
         w(0x1996e8, 4, r.choice([0, 1, 2, 3, 5, 8, 0x80000000]))
         w(0x1996f0, 4, r.choice([0xc1c, 1, 0, 0x7fffffff, r.getrandbits(32)]))
         cam = POOL + 0x1800
@@ -129,7 +130,7 @@ def case(n, aim=False):
         w(0x196272, 1, r.getrandbits(8))
         q(0x392ad, [r.choice([0xffffffff, 0, 1, 5, 0x7fffffff, 0x80000000, 0xfffffffe])])
     elif op == 'halls':
-        w(0x1962a9, 1, r.choice([0, 0, 0, 1]))
+        w(0x1962a9, 1, r.choice([0, 0, 0, 1, 2, 0xff]))
         world = POOL + 0x1c00
         w(0x195a00, 4, ptr(world))
         w(0x19976c, 4, r.choice([0, 0, r.getrandbits(32)]))
@@ -149,7 +150,7 @@ def case(n, aim=False):
         w(0x196279, 1, r.choice([0, 1, 2, 3, 4]))
         w(0x195e7a, 1, r.choice([0, 0, 1, 1, 2]))
         w(0x195e7f, 1, r.choice([0, 1]))
-        w(0x1a5b32, 2, r.choice([0xffff, 0xffff, 0, 5, 0x7fff]))
+        w(0x1a5b32, 2, r.choice([0xffff, 0xffff, 0, 5, 0x7fff, 0x8000, 0xfffe]))
     elif op == 'heap':
         arg = r.getrandbits(8)
         writes.append('arg:%x' % arg)
@@ -170,11 +171,12 @@ def case(n, aim=False):
         w(0x195b8c, 4, r.getrandbits(32))
         q(0x68845, [r.choice([0xffffffff, 0, 0, 1, 250, 0x80000000])])
     try:
-        e.call(OPS[op], eax=arg, budget=20_000_000)
-        result = 'ok'
+        v = e.call(OPS[op], eax=arg, budget=20_000_000)
+        # (5DA1D's answer; the others return nothing)
+        result = 'ok:%x' % (v & 0xFFFFFFFF) if op == 'bottom' else 'ok'
     except emu.Fault:
         result = 'fault'
-    dig = [fnv(e.read(0x170000, 0x40000)), fnv(e.read(POOL, 0x2000)),
+    dig = [fnv(e.read(0x170000, 0x40000)), fnv(e.read(POOL, 0x2000)), fnv(e.read(0x12b500, 0x10)),
            fnv(e.read(0x1000000, d.arena - 0x1000000))]
     print('turnmisc %d %s %x | %s | %s | %s | %s' % (
         n, op, seed, ' '.join(writes) or '-', ' ; '.join(calls) or '-', result,
