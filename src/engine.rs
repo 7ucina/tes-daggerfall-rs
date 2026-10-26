@@ -296,6 +296,40 @@ impl Defaults {
                 return crate::options::open(m, &mut Screens(self), forced).unwrap_or(0);
             }
             0x4_34F2 => return crate::options::close(m, &mut Screens(self)).unwrap_or(0),
+            // click.c's screens (repair, daedra, the generic menu; opened
+            // by the buildings' services) and their pick popup
+            0x7_5968 | 0x7_5BF2 | 0x7_6826 => {
+                let s = match addr {
+                    0x7_5968 => crate::clickscreen::Screen::Repair,
+                    0x7_5BF2 => crate::clickscreen::Screen::Daedra,
+                    _ => crate::clickscreen::Screen::Menu,
+                };
+                let _ = crate::clickscreen::frame(m, &mut Screens(self), s);
+                return 0;
+            }
+            0x7_5101 => {
+                let _ = crate::clickscreen::popup_frame(m, &mut Screens(self));
+                return 0;
+            }
+            // 37740: the spellmaker's spin on its closing key (37732),
+            // reached from its frame (frame.rs runs 37014 for real)
+            0x3_7740 => {
+                self.let_go(m, 1);
+                return 0;
+            }
+            // 94FA8: the item chosen (the magic-item list's) used, for
+            // real (invuse.rs; casting through 5ABE6 above)
+            0x9_4FA8 => {
+                let _ = crate::invuse::use_item(m, &mut crate::building::ByCall(&mut Screens(self)));
+                return 0;
+            }
+            // 4AB2F: minutes pass, for real (time.rs; main's loop's one a
+            // turn, training's three hours, the court's days)
+            0x4_AB2F => {
+                let minutes = args.first().copied().unwrap_or(0);
+                let _ = crate::time::pass_minutes(m, &mut crate::frame::ByCall::new(self), minutes);
+                return 0;
+            }
             // the item maker: the frame 56004, the opening 55E35 (kind),
             // the closing 561D8
             0x5_6004 => {
@@ -478,7 +512,7 @@ impl FrameHooks for Defaults {
     /// The screens drawn and fed by `Screens` (see `answer`).
     fn screen(&mut self, m: &mut Machine, addr: u32) -> bool {
         match addr {
-            0x4_193C | 0x4_33DA | 0x5_6004 | 0x5_D876 => {
+            0x4_193C | 0x4_33DA | 0x5_6004 | 0x5_D876 | 0x7_5968 | 0x7_5BF2 | 0x7_6826 | 0x7_5101 => {
                 self.answer(m, addr, &[]);
                 true
             }
@@ -1275,6 +1309,23 @@ impl crate::icons::IconsHooks for Screens<'_> {
                 0
             }
             crate::icons::POLL => {
+                self.0.mouse_read(m);
+                0
+            }
+            0x6_CB53 => self.load_file(m, args[0]),
+            _ => self.0.answer(m, addr, args),
+        }
+    }
+}
+
+impl crate::building::BuildingHooks for Screens<'_> {
+    fn call(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32 {
+        match addr {
+            crate::clickscreen::SPIN_REPAIR | crate::clickscreen::SPIN_DAEDRA | crate::clickscreen::SPIN_MENU => {
+                self.0.let_go(m, 1);
+                0
+            }
+            0x12_B136 => {
                 self.0.mouse_read(m);
                 0
             }
