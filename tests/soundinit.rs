@@ -1,0 +1,219 @@
+//! sound.c's start-up 68A1D and shut-down 68B1B (src/soundinit.rs: with
+//! HMISET.CFG, sosez's init and shut-down, SOS's timer set-up and the
+//! game's 140 Hz slot) against the original (harness/gen_soundinit.py):
+//! the result and the sound words and timer arrays after each, and a song
+//! played through the ported sequencer and OPL3 driver at the PIT's real
+//! rate - its OPL writes per 500 interrupts and the 140 Hz count.
+//!
+//! The drivers' own loading stays by address (soundinit.rs's notes):
+//! here 9EC82 does what it leaves for SOS - device slot 0 with its
+//! channel records, the driver's init - and 9FEE5 hands the bank to the
+//! ported driver, as the Engine's (engineaudio.rs).
+use daggerfall::archive::ArchiveHooks;
+use daggerfall::boot::boot;
+use daggerfall::damage::ScreenHooks;
+use daggerfall::exe::Image;
+use daggerfall::machine::Machine;
+use daggerfall::opl3drv::Opl3Driver;
+use daggerfall::sos::{self, SosHooks};
+use daggerfall::sosez::EzHooks;
+use daggerfall::{disk, heap, sosez, soundinit};
+mod common;
+use common::fnv;
+
+const NAME: u32 = 0x30_0000;
+const FILES_AREA: u32 = 0x36_0000;
+const DIRS_AREA: u32 = 0x36_8000;
+const FRAME: u32 = 0x3F_0000 - 0xEC;
+
+struct Snd {
+    driver: Opl3Driver,
+    banks: Vec<Vec<u8>>,
+    writes: usize,
+    odd: Vec<String>,
+}
+
+impl SosHooks for Snd {
+    fn send(&mut self, _: &mut Machine, _: u32, msg: [u8; 3], _: u32) {
+        self.driver.send(msg);
+    }
+    fn alloc(&mut self, m: &mut Machine, size: u32) -> u32 {
+        heap::checked_malloc(m, size)
+    }
+    fn free(&mut self, m: &mut Machine, ptr: u32, _: u32) {
+        heap::checked_free(m, ptr);
+    }
+    fn call(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32 {
+        match addr {
+            // the MIDI driver into device slot 0 (as engineaudio.rs)
+            0x9_EC82 => {
+                let id = m.r32(args[0]);
+                let n = m.r32(0x16_3D48u32.wrapping_add(id.wrapping_mul(4)));
+                let recs = heap::checked_malloc(m, n.wrapping_mul(0x24).wrapping_add(1));
+                m.w32(sos::DEVICES, id);
+                m.w32(sos::DEVICES + 4, recs);
+                m.w8(sos::DEVICES - 3, m.r8(sos::DEVICES - 3) | 1);
+                m.w32(args[1], 0);
+                self.driver.init();
+                sos::channels(m, self, 0, id);
+                0
+            }
+            0x9_FEE5 => {
+                let b = self.banks.remove(0);
+                self.driver.set_bank(b);
+                0
+            }
+            // the MIDI driver's unload: its device slot let go
+            0x9_F253 => {
+                m.w32(sos::DEVICES.wrapping_add(args[0].wrapping_mul(sos::DEVICE)), 0);
+                0
+            }
+            soundinit::GAME_TICK => {
+                soundinit::game_tick(m);
+                0
+            }
+            0xA_2857 => sos::stop(m, self, args[0]),
+            0x9_E8FF | 0x9_E9C2 | 0x9_F9A7 | 0x9_EC0A | 0x9_E95B | 0xA_3C53 | 0xA_3C99 | 0xA_3D54
+            | 0xA_3D80 | 0xA_3DAC | 0x9_94F0 | 0x9_957D | 0x9_E8BB => 0,
+            _ => {
+                self.odd.push(format!("{addr:x}"));
+                0
+            }
+        }
+    }
+}
+
+impl ArchiveHooks for Snd {
+    fn error(&mut self, _: &mut Machine, msg: u32) {
+        self.odd.push(format!("archive error {msg:x}"));
+    }
+}
+
+impl EzHooks for Snd {
+    fn game_alloc(&mut self, m: &mut Machine, size: u32, file: u32, line: u32) -> u32 {
+        heap::alloc(m, size, file, line)
+    }
+    fn game_free(&mut self, m: &mut Machine, ptr: u32, file: u32, line: u32) {
+        heap::release(m, ptr, file, line);
+    }
+}
+
+impl ScreenHooks for Snd {
+    fn screen(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32 {
+        match addr {
+            0xA_2857 => sos::stop(m, self, args[0]),
+            0xA_0517 => sos::unload(m, self, args[0]),
+            0xA_0024 => {
+                heap::release(m, args[0], args[1], args[2]);
+                0
+            }
+            0xA_277F | 0x9_957D | 0xA_2687 => 0,
+            _ => {
+                self.odd.push(format!("screen {addr:x}"));
+                0
+            }
+        }
+    }
+}
+
+fn words(m: &Machine) -> String {
+    let w = [(0x1A_3F5D, 1), (0x1A_3F5E, 1), (0x1A_3F3C, 4), (0x18_DC3C, 4), (0x18_DC64, 4), (0x18_DC7C, 4),
+             (0x18_DD54, 4), (0x18_DD5C, 4), (0x18_C038, 4)];
+    let mut s: Vec<String> = w
+        .iter()
+        .map(|&(a, n)| if n == 1 { format!("{:02x}", m.r8(a)) } else { format!("{:08x}", m.r32(a)) })
+        .collect();
+    s.push(format!("{:08x}", fnv(&m.mem[0x18_B5B4..0x18_B5B4 + 0x18C])));
+    s.join(" ")
+}
+
+fn cfg(midi: &str, sections: bool) -> Vec<u8> {
+    let mut s = String::from(
+        "\r\n[DIGITAL]\r\nDeviceName  = None\r\nDeviceIRQ   = 7\r\nDeviceDMA   = 1\r\nDevicePort  = 0x220\r\nDeviceID    = -1\r\n\r\n",
+    );
+    if sections {
+        s += &format!("[MIDI]\r\nDeviceName  = FM\r\nDevicePort  = 0x388\r\nDeviceID    = {midi}\r\n");
+    }
+    s.into_bytes()
+}
+
+fn put(m: &mut Machine, at: u32, s: &[u8]) {
+    for (i, &b) in s.iter().chain([0u8].iter()).enumerate() {
+        m.w8(at + i as u32, b);
+    }
+}
+
+#[test]
+fn matches_original() {
+    let Some(img) = common::image() else { return };
+    let dir = Image::path().parent().unwrap().to_path_buf();
+    let mut cases = 0;
+    for line in common::vectors("soundinit.txt").lines() {
+        let p: Vec<&str> = line.split(" | ").collect();
+        let head: Vec<&str> = p[0].split(' ').collect();
+        let (midi, song) = (head[1], head[2]);
+        let mut m = boot(&img, &["Z.CFG"], &["PATH=C:\\"]).unwrap().m;
+        // disk.c's tables holding MIDI.BSA (gen_soundinit's disk())
+        put(&mut m, 0x19_17E4, b"c:\\dagger\\arena2\\");
+        put(&mut m, 0x19_1834, b"d:\\dagger\\arena2\\");
+        m.mem[FILES_AREA as usize..FILES_AREA as usize + 0x8000].fill(0);
+        m.mem[DIRS_AREA as usize..DIRS_AREA as usize + 0x1000].fill(0);
+        for (a, v) in [(0x1A_49FC, DIRS_AREA), (0x1A_49F8, DIRS_AREA), (0x1A_49F4, FILES_AREA), (0x1A_4A00, FILES_AREA), (0x1A_4A08, 0)] {
+            m.w32(a, v);
+        }
+        put(&mut m, NAME, b"MIDI.BSA");
+        disk::add_file(&mut m, NAME);
+        if midi == "nofile" {
+            let _ = m.dos.remove("HMISET.CFG");
+        } else {
+            let h = m.dos.create("HMISET.CFG").unwrap();
+            m.dos.write(h, &cfg(midi, midi != "nomidi")).unwrap();
+            m.dos.close(h).unwrap();
+        }
+        let read = |n: &str| std::fs::read(dir.join(n)).unwrap();
+        let mut s = Snd {
+            driver: Opl3Driver::from_file(&read("HMIMDRV.386")).unwrap(),
+            banks: vec![read("MELODIC.BNK"), read("DRUM.BNK")],
+            writes: 0,
+            odd: Vec::new(),
+        };
+        let res = common::run(&mut m, |m| soundinit::start(m, &mut s, FRAME)).expect("68A1D");
+        assert_eq!(format!("{res:x}"), p[1], "68A1D, case {}", p[0]);
+        assert_eq!(words(&m), p[2], "after 68A1D, case {}", p[0]);
+        if p[3] != "-" {
+            put(&mut m, NAME, song.as_bytes());
+            let hd = sosez::load_song(&mut m, &mut s, NAME).expect("11870");
+            sos::start(&mut m, &mut s, hd);
+            s.writes = s.driver.writes.len();
+            let mut blocks = Vec::new();
+            for _ in 0..4 {
+                for _ in 0..500 {
+                    sos::irq(&mut m, &mut s);
+                }
+                let w: Vec<u8> = s.driver.writes[s.writes..]
+                    .iter()
+                    .flat_map(|&(port, v)| {
+                        let [x, y] = (0x388 + port as u16).to_le_bytes();
+                        [x, y, v]
+                    })
+                    .collect();
+                blocks.push(format!("{:x}:{:08x}", w.len() / 3, fnv(&w)));
+                s.writes = s.driver.writes.len();
+            }
+            // A002h is HMIMDRV.386's OPL2 driver, which isn't ported
+            // (src/opl3drv.rs is its OPL3 one): its stream isn't compared
+            if midi != "0xa002" {
+                assert_eq!(blocks.join(" "), p[3], "OPL writes, case {}", p[0]);
+            }
+            assert_eq!(format!("{:x}", m.r32(0x1A_3F40)), p[4], "140 Hz ticks, case {}", p[0]);
+        }
+        common::run(&mut m, |m| {
+            soundinit::stop(m, &mut s);
+            Some(())
+        });
+        assert_eq!(words(&m), p[5], "after 68B1B, case {}", p[0]);
+        assert!(s.odd.is_empty(), "unexpected calls {:?}, case {}", s.odd, p[0]);
+        cases += 1;
+    }
+    assert!(cases > 0);
+}

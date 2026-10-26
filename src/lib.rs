@@ -158,4 +158,5 @@ pub mod xnpick;
 pub mod samples;
 pub mod sos;
 pub mod sosez;
+pub mod soundinit;
 pub mod water;

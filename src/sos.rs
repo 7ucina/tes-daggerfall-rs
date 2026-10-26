@@ -352,7 +352,7 @@ pub fn load(m: &mut Machine, h: &mut impl SosHooks, song: u32) -> Result<u32, u3
 /// 9E2BB: a timer slot calling `cb` at `rate` Hz; the PIT sped up when
 /// the rate needs it (the other slots' accumulators rescaled). The slot,
 /// or Err(0Bh) with none free.
-fn timer_add(m: &mut Machine, h: &mut impl SosHooks, rate: u32, cb: u32) -> Result<u32, u32> {
+pub fn timer_add(m: &mut Machine, h: &mut impl SosHooks, rate: u32, cb: u32) -> Result<u32, u32> {
     let Some(slot) = (0..16).find(|&i| m.r32(CALLBACKS + i * 4) == 0) else {
         return Err(0xB);
     };

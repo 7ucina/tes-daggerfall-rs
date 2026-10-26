@@ -6,6 +6,10 @@ path names a missing file) - sections, keys and values drawn from the
 real HMISET.CFG's and their near misses: lower case, prefixes, missing
 '=', CR-less lines, ',' lists, hex with odd digits, long tokens, values
 running past the file's end into the buffer's slack; then 1149A(path).
+After `count` such cases, count/2 aimed ones: files cut a byte or two
+from a '[', ']', '=' or key, LF-only lines with empty values, hex digits
+past 7Fh. The profile and both structs start as a pattern of the case
+number (pattern(): byte i = n*7 + i*13 + k, k 0/1/2), not zeros.
 The profile struct stands on 1149A's stack at STACK_TOP - 0Ch - 0BCh
 (the port is handed that address).
 
@@ -132,21 +136,52 @@ def took(uc, a, size, _):
 e.uc.hook_add(UC_HOOK_CODE, took, begin=0x11b0b, end=0x11b0b)
 snap = dos.Snapshot(e, d)
 r = random.Random(int(sys.argv[3]) if len(sys.argv) > 3 else 1)
-for n in range(int(sys.argv[4]) if len(sys.argv) > 4 else 600):
+
+
+def aimed(r):
+    """A file cut where a bound decides: within a byte or two of a '[',
+    a section's name or ']', a key's last letter, a value; or LF-only
+    lines with empty values; or hex digits past 7Fh."""
+    k = r.randrange(3)
+    if k == 0:
+        t = text(r)
+        marks = [i for i, c in enumerate(t) if c in b'[]=' or t[i:i + 6] == b'Device']
+        i = r.choice(marks) + r.randrange(-2, 10)
+        return t[:max(0, min(len(t), i))]
+    if k == 1:
+        v = r.choice(['', ' ', '  ', '0x7', '9'])
+        s = '\n[DIGITAL]\nDeviceID = %s\nDevicePort =%s\nDeviceDMA = 1\nDeviceIRQ = %s\n\n[MIDI]\n' \
+            'DeviceID =%s\nDevicePort = %s\n' % (v, r.choice(['', ' ', '5']), v, r.choice(['', ' ']), v)
+        return s.encode()
+    hx = '0x' + ''.join(r.choice(['\xe0', '\xff', '\x80', 'a', 'F', '1']) for _ in range(r.randrange(1, 6)))
+    return ('\r\n[DIGITAL]\r\nDeviceID = %s\r\nDevicePort = 0x220\r\nDeviceDMA = %s\r\nDeviceIRQ = 7\r\n'
+            '[MIDI]\r\nDeviceID = %s\r\nDevicePort = 0x388\r\n' % (hx, hx, hx)).encode('latin-1')
+
+
+def pattern(n, k):
+    """The bytes a case leaves before 1149A where it reads or clears
+    without writing first (the profile on the stack, the two structs)."""
+    return bytes((n * 7 + i * 13 + k) & 0xFF for i in range(0x10C))
+
+
+count = int(sys.argv[4]) if len(sys.argv) > 4 else 600
+for n in range(count + count // 2):
     snap.restore()
     seen.clear()
-    data = text(r)
+    data = text(r) if n < count else aimed(r)
     path = 'hmiset.cfg'
-    if r.random() < 0.04:
+    if n < count and r.random() < 0.04:
         path = r.choice(['nofile.cfg', 'HMISET.CF'])
-    elif r.random() < 0.1:
+    elif n < count and r.random() < 0.1:
         path = r.choice(['HMISET.CFG', 'C:\\DAGGER\\HMISET.CFG', 'other.cfg'])
     if path not in ('nofile.cfg', 'HMISET.CF'):
         d.files[d.key(path)] = bytearray(data)
     else:
         data = b''
     e.write(NAME, path.encode() + b'\0')
-    e.write(FRAME, bytes(0xB0))
+    e.write(FRAME, pattern(n, 0)[:0xB0])
+    e.write(0x18DC38, pattern(n, 1))
+    e.write(0x18DD64, pattern(n, 2)[:0x2E])
     try:
         res = e.call(0x1149a, stack=(NAME,), budget=400_000_000)
         out = 'ok %x' % res

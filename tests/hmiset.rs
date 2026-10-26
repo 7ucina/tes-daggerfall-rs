@@ -30,7 +30,14 @@ fn matches_original() {
         for (i, b) in path.bytes().chain([0]).enumerate() {
             m.w8(NAME + i as u32, b);
         }
-        m.mem[FRAME as usize..FRAME as usize + 0xB0].fill(0);
+        // gen_hmiset's pattern: the profile and both structs before 1149A
+        let n: u32 = p[0].split(' ').next().unwrap().parse().unwrap();
+        let pat = |k: u32, len: u32| (0..len).map(move |i| (n * 7 + i * 13 + k) as u8);
+        for (at, k, len) in [(FRAME, 0, 0xB0), (hmiset::DIGITAL_CFG, 1, 0x10C), (hmiset::MIDI_CFG, 2, 0x2E)] {
+            for (i, b) in pat(k, len).enumerate() {
+                m.w8(at + i as u32, b);
+            }
+        }
         let r = common::run(&mut m, |m| hmiset::read_config(m, NAME, FRAME));
         let out = match r {
             Some(v) => format!("ok {v:x}"),
