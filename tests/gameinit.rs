@@ -159,6 +159,11 @@ fn matches_original() {
         }
         let ctx = format!("case {k}: {}", &line[..line.len().min(160)]);
         let r = common::run(&mut m, |m| gameinit::init(&mut h, m));
+        // the game's rumor.dat, which 4ED36 removes, still there
+        if let Ok(f) = m.dos.open("c:\\dagger\\arena2\\rumor.dat") {
+            m.dos.close(f).unwrap();
+            h.log.push("f rumor".into());
+        }
         if p[3] == "hang" || p[3] == "garbage" {
             assert!(r.is_none(), "{ctx}: the original stopped ({})", p[3]);
             n += 1;

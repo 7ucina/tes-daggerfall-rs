@@ -23,7 +23,8 @@ Lines (init | plants | answers | outcome | log | digests):
   both sides, the port's GameInitHooks::game_call), XnGine's shut-down
   routines on the exits ("t ADDR"), the driver call
   ("d TARGET EAX"), XnGine's timer waits ("w TICKS"), the fatal boxes
-  ("box MSG"), as count + fnv;
+  ("box MSG"), and "f rumor" when the game's ARENA2\RUMOR.DAT is still
+  there after (4ED36 removes it), as count + fnv;
 - digests: memory in 1 MB blocks (the emulator's stack 3E0000..400000 and
   the C start-up's leftovers at 1B5000 left out, as gen_xninit does).
 """
@@ -175,16 +176,23 @@ def case(k):
 
 
 GRD = d.key('c:\\dagger\\arena2\\dagger.grd')
+# the game's own rumor.dat under the hard-disk root, which 4ED36 removes
+RUMOR = d.key('c:\\dagger\\arena2\\rumor.dat')
 
 
 def finish(k, pl, grd):
     # dos.Snapshot keeps files added to the model: dagger.grd from an
     # earlier case would leak into this one
     d.files.pop(GRD, None)
+    # and one removed by an earlier case would be missing from this one
+    d.deleted.discard(RUMOR)
     if grd:
         # dagger.grd under the hard-disk root (6CE7E finds it)
         d.files[GRD] = bytearray(b'grd')
     out = run(lambda: e.call(0x4ED36, budget=1_000_000_000))
+    if RUMOR not in d.deleted:
+        e.flush_logs()
+        log.append('f rumor')
     if os.environ.get('GAMEINIT_DUMP'):
         open('%s.%d' % (os.environ['GAMEINIT_DUMP'], k), 'wb').write(e.read(0, 0x2000000))
     if os.environ.get('GAMEINIT_LOG'):
