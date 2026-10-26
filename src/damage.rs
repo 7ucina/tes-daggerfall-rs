@@ -318,7 +318,25 @@ pub trait DamageHooks {
     /// 67270: the player is infected (guild::count_toward).
     fn infected(&mut self, m: &mut Machine) -> u32;
     /// 5A9F8(spell, target): the player's weapon casts at the target.
-    fn strike_cast(&mut self, m: &mut Machine, spell: u32, target: u32);
+    /// The port by default (effect::strike_cast through `strike_cast_real`:
+    /// the spell runtime's unported callees by address through
+    /// `effect_call`, its stale word from `strike_stale`).
+    fn strike_cast(&mut self, m: &mut Machine, spell: u32, target: u32)
+    where
+        Self: Sized,
+    {
+        let _ = strike_cast_real(m, self, spell, target);
+    }
+    /// The spell runtime's unported callees when 5A9F8 runs for real
+    /// (`strike_cast_real`), by address; `quest_call` by default.
+    fn effect_call(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32 {
+        self.quest_call(m, addr, args)
+    }
+    /// The stale word 5A9F8's start (5AFD5) reads (effect::start's
+    /// `stale`, used when the cast lands on its own record).
+    fn strike_stale(&mut self, _: &mut Machine) -> u32 {
+        0
+    }
     /// 5AAE4(attacker, target, spell): a creature's weapon casts.
     fn strike_effect(&mut self, m: &mut Machine, attacker: u32, target: u32, spell: u32);
 }
@@ -902,5 +920,144 @@ impl<H: DamageHooks + BreakSide> DamageHooks for RealBreak<'_, H> {
     }
     fn strike_effect(&mut self, m: &mut Machine, attacker: u32, target: u32, spell: u32) {
         self.0.strike_effect(m, attacker, target, spell)
+    }
+    fn effect_call(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32 {
+        self.0.effect_call(m, addr, args)
+    }
+    fn strike_stale(&mut self, m: &mut Machine) -> u32 {
+        self.0.strike_stale(m)
+    }
+}
+
+/// 5A9F8 for real from a damage caller (2E2CF's weapon enchantment of
+/// type 2): effect::strike_cast with the spell runtime's hooks answered
+/// over `h` - DamageHooks forwarded, the rest by address through
+/// `effect_call` (nothing once the original has stopped). The price, or
+/// None where the original faults.
+pub fn strike_cast_real<H: DamageHooks>(m: &mut Machine, h: &mut H, spell: u32, target: u32) -> Option<i32> {
+    let stale = h.strike_stale(m);
+    crate::effect::strike_cast(m, &mut Eff(h), spell, target, stale)
+}
+
+/// The spell runtime's hooks over a DamageHooks (strike_cast_real).
+struct Eff<'a, H: DamageHooks>(&'a mut H);
+
+impl<H: DamageHooks> Eff<'_, H> {
+    fn by(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32 {
+        if m.stopped() {
+            return 0;
+        }
+        self.0.effect_call(m, addr, args)
+    }
+}
+
+impl<H: DamageHooks> DamageHooks for Eff<'_, H> {
+    fn guards_near(&mut self, m: &mut Machine) -> u32 {
+        self.0.guards_near(m)
+    }
+    fn surrender(&mut self, m: &mut Machine, flag: u32) -> Option<()> {
+        self.0.surrender(m, flag)
+    }
+    fn open_case(&mut self, m: &mut Machine, crime: u32) -> Option<()> {
+        self.0.open_case(m, crime)
+    }
+    fn screen(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32 {
+        self.0.screen(m, addr, args)
+    }
+    fn faction_event(&mut self, m: &mut Machine, faction: u32, delta: u32) {
+        self.0.faction_event(m, faction, delta)
+    }
+    fn message_id(&mut self, m: &mut Machine, id: u32, flag: u32) {
+        self.0.message_id(m, id, flag)
+    }
+    fn hurt_effect(&mut self, m: &mut Machine, obj: u32) {
+        self.0.hurt_effect(m, obj)
+    }
+    fn player_hurt(&mut self, m: &mut Machine, amount: i32) {
+        self.0.player_hurt(m, amount)
+    }
+    fn transform(&mut self, m: &mut Machine, item: u32, obj: u32) {
+        self.0.transform(m, item, obj)
+    }
+    fn quest_call(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32 {
+        self.0.quest_call(m, addr, args)
+    }
+    fn sound(&mut self, m: &mut Machine, id: u32, obj: u32, vol: u32) {
+        self.0.sound(m, id, obj, vol)
+    }
+    fn message(&mut self, m: &mut Machine, text: u32) {
+        DamageHooks::message(self.0, m, text)
+    }
+    fn loot(&mut self, m: &mut Machine, obj: u32, place: u32) {
+        self.0.loot(m, obj, place)
+    }
+    fn break_item(&mut self, m: &mut Machine, item: u32) -> Option<()> {
+        self.0.break_item(m, item)
+    }
+    fn infected(&mut self, m: &mut Machine) -> u32 {
+        self.0.infected(m)
+    }
+    fn strike_cast(&mut self, m: &mut Machine, spell: u32, target: u32) {
+        self.0.strike_cast(m, spell, target)
+    }
+    fn strike_effect(&mut self, m: &mut Machine, attacker: u32, target: u32, spell: u32) {
+        self.0.strike_effect(m, attacker, target, spell)
+    }
+    fn effect_call(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32 {
+        self.0.effect_call(m, addr, args)
+    }
+    fn strike_stale(&mut self, m: &mut Machine) -> u32 {
+        self.0.strike_stale(m)
+    }
+}
+
+impl<H: DamageHooks> crate::spell::SpellHooks for Eff<'_, H> {
+    fn message(&mut self, m: &mut Machine, text: u32) {
+        self.by(m, 0x7_CBA1, &[text]);
+    }
+}
+
+impl<H: DamageHooks> crate::itemgen::ItemHooks for Eff<'_, H> {
+    fn magic_item(&mut self, m: &mut Machine, item: u32, arg: u32) {
+        self.by(m, 0x6_0430, &[item, arg]);
+    }
+    fn artifact(&mut self, m: &mut Machine, item: u32, arg: u32) {
+        self.by(m, 0x6_077F, &[item, arg]);
+    }
+    fn book(&mut self, m: &mut Machine, item: u32, kind: u32) {
+        self.by(m, 0x5_F75B, &[item, kind]);
+    }
+}
+
+impl<H: DamageHooks> crate::missile::MissileHooks for Eff<'_, H> {
+    fn call(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32 {
+        self.by(m, addr, args)
+    }
+}
+
+impl<H: DamageHooks> crate::effect::EffectHooks for Eff<'_, H> {
+    fn notice(&mut self, m: &mut Machine, text: u32, flag: u32) {
+        self.by(m, 0x3_EC2A, &[text, flag]);
+    }
+    fn paper_doll(&mut self, m: &mut Machine) {
+        self.by(m, 0x5_8E15, &[]);
+    }
+    fn hands(&mut self, m: &mut Machine) {
+        self.by(m, 0x7_28D2, &[]);
+    }
+    fn pick_list(&mut self, m: &mut Machine, list: u32) {
+        self.by(m, 0x7_D3CA, &[list]);
+    }
+    fn release_channel(&mut self, m: &mut Machine) {
+        self.by(m, 0x8_2487, &[]);
+    }
+    fn ask(&mut self, m: &mut Machine, args: [u32; 7]) {
+        self.by(m, 0x7_D62B, &args);
+    }
+    fn stray_text(&mut self, m: &mut Machine) {
+        self.by(m, 0x1_D739, &[]);
+    }
+    fn equip_call(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32 {
+        self.by(m, addr, args)
     }
 }
