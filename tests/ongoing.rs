@@ -76,6 +76,7 @@ fn matches_original() {
         m.mem[TRAILS.0 as usize..TRAILS.1 as usize].fill(0);
         m.mem[TEXT as usize..TEXT as usize + 0x50].fill(0);
         m.mem[0x18_8A9B..0x18_8AA7].fill(0);
+        m.mem[(MEM_TOP - 0x200) as usize..MEM_TOP as usize].fill(0);
         for p in f[1].split(',') {
             let v: Vec<u32> = p.split(':').map(hex).collect();
             for i in 0..v[1] {

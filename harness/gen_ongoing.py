@@ -111,6 +111,7 @@ for n in range(N):
     e.write(TRAILS[0], bytes(TRAILS[1] - TRAILS[0]))
     e.write(TEXT, bytes(0x50))
     e.write(0x188A9B, bytes(0xC))   # the memory checker's call site
+    e.write(TOP - 0x200, bytes(0x200))   # the records planted near the top
     pokes = []
 
     def poke(a, size, v):
