@@ -73,7 +73,7 @@ twice), 10 missed:
   sizes).
 
 src/invwin.rs `item_picture` / `mark` / `texture_record` / `sprite_of`,
-22 mutants: 21 caught; missed C0700's garbage -> drawn (no screen case's
+21 mutants: 20 caught; missed C0700's garbage -> drawn (no screen case's
 picture is garbage: open).
 
 ## Remaining
