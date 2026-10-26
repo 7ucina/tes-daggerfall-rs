@@ -74,12 +74,14 @@ def present(m):
     if script['frames'] == LIMIT:
         m.w8(0x196274, 0)
     if script['events']:
-        b, x, y, keys = script['events'].pop(0)
+        b, x, y, keys, held, rel = script['events'].pop(0)
         m.w8(0x12ac00, b)
         m.w16(0x12ac04, x)
-        m.w16(0x12ac06, y)
+        m.w16(0x12ac06, (y + (m.u16(0x195f38) if rel else 0)) & 0xffff)
         for c, v in zip(CODES, keys):
             m.w8(KEYS + c, v)
+        if held is not None:
+            m.w8(0x196279, held)
 
 
 e.stub(0x12b136, mouse)
@@ -114,10 +116,21 @@ def event(r):
     x = r.choice([r.randrange(0, 320), r.randrange(0x60, 0xe0), r.randrange(0x60, 0xe0), r.getrandbits(16)])
     y = r.choice([r.randrange(0, 200), r.randrange(0x50, 0xa0), r.getrandbits(16)])
     keys = [1 if r.random() < p else 0 for p in (0.15, 0.08, 0.1, 0.1, 0.1, 0.3, 0.3, 0.3)]
-    return b, x, y, keys
+    return b, x, y, keys, None, 0
 
 
-def case(n, r):
+def aimed_event(r):
+    """A click with nothing held, on or beside a button's edge: x by the
+    lefts of one, two or three buttons, y relative to the buttons' y
+    [195F38]."""
+    left = r.choice([0x60, 0x70, 0x90, 0xb0, 0xc0])
+    x = left + r.choice([-1, 0, 1, 0x10, 0x1f, 0x20, 0x21])
+    y = r.choice([-1, 0, 1, 8, 0xf, 0x10, 0x11])
+    keys = [0] * 8
+    return r.choice([1, 1, 2, 0]), x & 0xffff, y & 0xffff, keys, r.choice([0, 0, 0, 1]), 1
+
+
+def case(n, r, aim=False):
     del calls[:]
     leakcheck.fresh(e, d)
     seed = r.getrandbits(32)
@@ -181,8 +194,20 @@ def case(n, r):
             w(KEYS + c, 1, 1)
         if r.random() < 0.1:
             w(0x190484 + c, 1, 1)
-    kind = r.choice([1, 1, 1, 2, 2, 4, 5, 5, 5, 0, 3, 0x105, 0x10001, 0xff])
+    kind = r.choice([1, 1, 1, 2, 2, 4, 5, 5, 5, 0, 3, 0x105, 0x10001, 0xff]) if not aim else r.choice([5, 5, 5, 1])
+    if aim:
+        if r.random() < 0.5:
+            # scan code 0 down: a button whose key is 0 has none
+            w(KEYS, 1, 1)
+        # the button left from before (kind 5 clears it), the BIOS ticks
+        w(0x196271, 1, r.getrandbits(8))
+        w(0x46c, 4, r.getrandbits(32))
+        w(0x470, 4, r.getrandbits(32))
     txt = text_bytes(r)
+    if aim and r.random() < 0.15:
+        # texts either side of 1000h characters (3EC2A's work blocks)
+        txt = bytes(r.choice(TEXT_CHARS) for _ in range(r.choice([0xfff, 0x1000, 0x1001]))) + b'\0'
+        w(0x178a08, 2, 0x100)
     at = TEXT + r.randrange(0, 0x100)
     k = r.random()
     if k < 0.02:
@@ -193,10 +218,14 @@ def case(n, r):
         at = 0x2000000 - len(txt) + r.randrange(1, len(txt) + 1)
         txt = txt[:0x2000000 - at]
     e.write(at, txt)
-    script['events'] = [event(r) for _ in range(r.choice([0, 1, 2, 4, 6, r.randrange(12)]))]
+    if aim:
+        script['events'] = [aimed_event(r) for _ in range(r.randrange(1, 8))]
+    else:
+        script['events'] = [event(r) for _ in range(r.choice([0, 1, 2, 4, 6, r.randrange(12)]))]
     script['typed'] = [r.choice([0, 0, 0, 1, r.getrandbits(8)]) for _ in range(r.randrange(6))]
     script['frames'] = 0
-    events = ' '.join('%x,%x,%x,%s' % (b, x, y, ''.join(map(str, keys))) for b, x, y, keys in script['events']) or '-'
+    events = ' '.join('%x,%x,%x,%s,%s,%d' % (b, x, y, ''.join(map(str, keys)), '-' if held is None else '%x' % held, rel)
+                      for b, x, y, keys, held, rel in script['events']) or '-'
     typed_s = ' '.join('%x' % v for v in script['typed']) or '-'
     try:
         e.call(0x3ec2a, eax=at, edx=kind, budget=200_000_000)
@@ -216,3 +245,9 @@ def case(n, r):
 
 for n in range(count):
     case(n, r)
+# aimed (their own stream): clicks by the buttons' edges with nothing
+# held (the input code between frames noting [196279] let go), scan code
+# 0 down
+ar = random.Random(0x3EC2A)
+for n in range(count, count + 120):
+    case(n, ar, True)

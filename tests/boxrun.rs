@@ -28,6 +28,10 @@ struct Event {
     x: u16,
     y: u16,
     keys: Vec<u8>,
+    /// The held buttons [196279] the input code notes (None: left).
+    held: Option<u8>,
+    /// y relative to the buttons' y [195F38].
+    relative: bool,
 }
 
 struct Rec {
@@ -70,9 +74,13 @@ impl ModalHooks for Rec {
                     let e = self.events.remove(0);
                     m.w8(msgbox::MOUSE, e.buttons);
                     m.w16(msgbox::MOUSE + 4, e.x);
-                    m.w16(msgbox::MOUSE + 6, e.y);
+                    let y = if e.relative { e.y.wrapping_add(m.r16(msgbox::BUTTON_Y)) } else { e.y };
+                    m.w16(msgbox::MOUSE + 6, y);
                     for (c, v) in CODES.iter().zip(e.keys.iter()) {
                         m.w8(KEYS + c, *v);
+                    }
+                    if let Some(held) = e.held {
+                        m.w8(msgbox::HELD, held);
                     }
                 }
                 0
@@ -153,6 +161,8 @@ fn matches_original() {
                         x: hex(p[1]) as u16,
                         y: hex(p[2]) as u16,
                         keys: p[3].bytes().map(|b| b - b'0').collect(),
+                        held: (p[4] != "-").then(|| hex(p[4]) as u8),
+                        relative: p[5] == "1",
                     }
                 })
                 .collect()
@@ -182,5 +192,5 @@ fn matches_original() {
         }
         cases += 1;
     }
-    assert_eq!(cases, 600);
+    assert_eq!(cases, 720);
 }
