@@ -15,7 +15,7 @@ use daggerfall::engine::{Engine, Input};
 const SCREEN: u32 = 0x14_3550;
 /// Per block (Privateer's Hold, then outdoors at 17, 179): the leading
 /// turns whose screens match the original's.
-const MATCHING: [usize; 2] = [1, 0];
+const MATCHING: [usize; 2] = [8, 0];
 
 #[test]
 fn turns_match_the_original() {
@@ -84,6 +84,7 @@ fn turns_match_the_original() {
         if let Some(p) = &png {
             std::fs::write(format!("{p}.{n}.raw"), screen).unwrap();
             std::fs::write(format!("{p}.{n}.dg"), &m.mem[0x17_0000..0x1B_6000]).unwrap();
+            std::fs::write(format!("{p}.{n}.xn"), &m.mem[0xC_0000..0x16_0000]).unwrap();
         }
         let want = f[2..].join(" | ");
         if got != want {
