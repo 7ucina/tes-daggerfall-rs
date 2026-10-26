@@ -113,7 +113,7 @@ ARGS = {
     # a picture's record and showing the new object
     0x12a608: 2, 0x135de4: 2, 0x7e31c: 1,
     # 1025B's other systems
-    0x26476: 0, 0x3533f: 0, 0x78235: 0, 0xcdb7a: 3, 0x4bae2: 0, 0x44e89: 0, 0x8f31f: 0,
+    0x26476: 0, 0x3533f: 0, 0x78235: 0, 0xcdb7a: 3, 0x4bae2: 0, 0x44e89: 0, 0x8f31f: 0, 0x37014: 0,
     0x92903: 0, 0x685ec: 0,
     # the four screens' frames run for real (src/frame.rs: the character
     # sheet 3B59E, the book reader 59C84, the logbook 6A75C, the bank
@@ -121,12 +121,20 @@ ARGS = {
     # outside the ports
     0x3b1f3: 1, 0x3b436: 0, 0x59e2b: 0, 0x5a1c8: 1, 0x6a683: 1, 0x6a852: 0, 0x6b376: 1, 0x6b510: 0,
     0x6c29b: 2,
-    0x9ac43: 0, 0x8b080: 0, 0x14ea8: 0,
-    # the spellmaker's frame 37014, the court's step 2118B, click.c's
-    # screens 75968, 75BF2, 76826 and their popup 75101, the text panel
-    # 7CD98, the rumour ticker 13C56 and starting a picked quest 4C242 run
-    # for real (src/spellmaker.rs, crime.rs, clickscreen.rs, panel.rs,
-    # ticker.rs, qinit.rs)
+    0x9ac43: 0, 0x8b080: 0,
+    # the spellmaker's frame 37014 and the court's step 2118B stay stubs:
+    # the cases reach their modes (2, 15h) with their set-up not theirs
+    # (the court's answered inside the links, 20C87 being one of Via's;
+    # the spellmaker's pictures and record random), and their drawing
+    # runs for real in the original while the ports call it by address
+    0x2118b: 0,
+    # starting a picked quest 4C242 too: a case's guild pick ([1961F5])
+    # loads a quest, whose callees run for real here and by address in
+    # the port
+    0x4c242: 0,
+    # the conversation screen 14EA8, click.c's screens 75968, 75BF2, 76826 and their popup 75101, the text panel
+    # 7CD98 and the rumour ticker 13C56 run for real (src/talkscreen.rs,
+    # clickscreen.rs, panel.rs, ticker.rs)
     # the spellbook 4193C, options 433DA, the item maker 56004 and the
     # magic-item list 5D876 run for real (their ports), as do 2F992,
     # 3CFB9, 3CA57, 76AF4 and 30D02 (src/framemisc.rs): the spellbook's

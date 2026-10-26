@@ -311,6 +311,23 @@ impl Defaults {
                 let _ = crate::clickscreen::popup_frame(m, &mut Screens(self));
                 return 0;
             }
+            // 2118B: a step of the court, for real (crime.rs; its hooks by
+            // address through the frame's adapter)
+            0x2_118B => {
+                let _ = m.guard(|m| crate::crime::court_step(m, &mut crate::frame::ByCall::new(self)));
+                return 0;
+            }
+            // 4C242: start the quest a guild's pick chose, for real
+            // (qinit.rs; its hooks by address through the frame's adapter)
+            0x4_C242 => {
+                let _ = m.guard(|m| crate::qinit::start_picked(m, &mut crate::frame::ByCall::new(self)));
+                return 0;
+            }
+            // 14EA8: the conversation screen (talkscreen.rs)
+            0x1_4EA8 => {
+                let _ = crate::talkscreen::frame(m, &mut Screens(self));
+                return 0;
+            }
             // 37740: the spellmaker's spin on its closing key (37732),
             // reached from its frame (frame.rs runs 37014 for real)
             0x3_7740 => {
@@ -512,7 +529,7 @@ impl FrameHooks for Defaults {
     /// The screens drawn and fed by `Screens` (see `answer`).
     fn screen(&mut self, m: &mut Machine, addr: u32) -> bool {
         match addr {
-            0x4_193C | 0x4_33DA | 0x5_6004 | 0x5_D876 | 0x7_5968 | 0x7_5BF2 | 0x7_6826 | 0x7_5101 => {
+            0x4_193C | 0x4_33DA | 0x5_6004 | 0x5_D876 | 0x7_5968 | 0x7_5BF2 | 0x7_6826 | 0x7_5101 | 0x1_4EA8 => {
                 self.answer(m, addr, &[]);
                 true
             }
@@ -1313,6 +1330,66 @@ impl crate::icons::IconsHooks for Screens<'_> {
                 0
             }
             0x6_CB53 => self.load_file(m, args[0]),
+            _ => self.0.answer(m, addr, args),
+        }
+    }
+}
+
+impl crate::time::TimeHooks for Screens<'_> {
+    fn call(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32 {
+        self.0.answer(m, addr, args)
+    }
+}
+
+/// The conversation screen's hooks: its drawing screen.rs's, its pictures
+/// loaded for real, the spins on escape and the mouse fed.
+impl crate::talk::TalkHooks for Screens<'_> {
+    fn message(&mut self, m: &mut Machine, id: u32) {
+        self.0.answer(m, 0x3_F09F, &[id]);
+    }
+    fn notice(&mut self, m: &mut Machine, text: u32) {
+        self.0.answer(m, 0x7_CBA1, &[text]);
+    }
+    fn person_block(&mut self, m: &mut Machine, obj: u32) -> u32 {
+        self.0.answer(m, 0x5_9973, &[obj])
+    }
+    fn distance(&mut self, m: &mut Machine, x1: u32, z1: u32, x2: u32, z2: u32) -> u32 {
+        self.0.answer(m, 0xC_7FD9, &[x1, z1, x2, z2])
+    }
+    fn line_of_sight(&mut self, m: &mut Machine, a: u32, b: u32) -> u32 {
+        self.0.answer(m, 0x2_3C72, &[a, b])
+    }
+    fn send_guards(&mut self, m: &mut Machine, reason: u32) {
+        self.0.answer(m, 0x4_0C87, &[reason]);
+    }
+    fn mode(&mut self, m: &mut Machine, n: u32) {
+        crate::screen::font_select(m, n);
+    }
+    fn load_image(&mut self, m: &mut Machine, name: u32) -> u32 {
+        self.load_file(m, name)
+    }
+    fn draw_text(&mut self, m: &mut Machine, text: u32, x: u32, y: u32, colour: Option<u32>, width: u32) {
+        let _ = crate::screen::text_in(m, text, x as i32, y as i32, colour.unwrap_or(0) as u8, width as u8);
+    }
+    fn drain(&mut self, m: &mut Machine) {
+        self.0.mouse_read(m);
+    }
+    fn pressed(&mut self, m: &mut Machine, code: u32) -> u32 {
+        self.0.answer(m, 0x7_D068, &[code])
+    }
+}
+
+impl crate::talkscreen::TalkScreenHooks for Screens<'_> {
+    fn screen(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32 {
+        match addr {
+            crate::talkscreen::SPIN_END | crate::talkscreen::SPIN_HELD => {
+                self.0.let_go(m, 1);
+                0
+            }
+            0x12_B136 => {
+                self.0.mouse_read(m);
+                0
+            }
             _ => self.0.answer(m, addr, args),
         }
     }
