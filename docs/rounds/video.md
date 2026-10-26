@@ -40,7 +40,7 @@ are at `disk::SCRATCH + C000h`.
 
 ## Tests: harness/gen_flc.py, tests/flc.rs (975 cases, all exact)
 
-- **Files:** six of the real movies and nine made-up ones (built by the
+- **Files:** four of the real movies and eleven made-up ones (built by the
   generator, put in the DOS model as written files, printed as hex for
   the test): the real movies hold only chunk kinds 4, 0Fh, 7 and 12h; the
   made-up ones every kind 5247B knows plus skipped kinds, a position chunk
@@ -52,13 +52,39 @@ are at `disk::SCRATCH + C000h`.
   The calls 6CD6E (the case's handle), 12D887, CD33A, 9DEA7 recorded.
 - **600 decoder cases:** each decoder alone on random chunks (counts and
   words written over a fill, masks drawn from a second fill so the test
-  rebuilds them), random sizes (negative, 8001h), the frame buffer or the
-  chunk near the top of memory: 189 fault.
+  rebuilds them), random sizes (negative, 8001h, 7FF0h), the frame buffer
+  or the chunk near the top of memory; and 522B7 on records whose buffers
+  are none or already freed (97979797h). 177 fault.
 - **75 play cases:** 51DCF whole, with the text drawn in the game's fonts,
   the mouse read (12B136) advancing the BIOS ticks and pressing by a
   script, then up/down with escape held (a movie loops until clicked
   away); the copies to A0000h recorded.
-- Results: frames 252 ok / 48 fault; plays 58 ok (0/1/2), 17 fault.
+- **Two aimed made-up files:** a frame with a skipped chunk past 64K
+  (5247B skips by the whole dword), and no position chunk with a 3 in the
+  first frame's reserved words (where 5209D's re-read would find a
+  position chunk's kind).
+- Results: frames 250 ok / 50 fault; plays 62 ok (27 / 22 / 13 for 0 /
+  1 / 2), 13 fault.
+- **LEAKCHECK:** the generator is byte-identical with it on, after the
+  decoder cases clear the memory past their buffers (a runaway decoder
+  read earlier cases' bytes there).
+
+## Mutants (src/pflc.rs)
+
+63 run: 58 in the first sweep (12 missed, 1 didn't build), then the
+missed re-run on the improved vectors. All caught but these:
+
+- **Equivalent:** the colour count read as u16 then i16 (same bits); the
+  byte run's fill count as u8 (only for counts above 0); CE483's count
+  masked to 16 bits (at most 256 here); 5209D's handle test `== 0` for
+  `< 1` of the low word (handles fit 16 bits).
+- **Not reached by any data:** the position's centring `>> 1` as `/ 2`
+  (differs only for a negative odd width, which no file has); the three
+  passes tests in 51DCF ([2Bh] == 0 / == 1 before a pass, > 0 for the
+  last copy): 51DCF clears the record and sets FFh, and only flag 4 -
+  which nothing sets - changes it.
+- **Didn't build:** dropping 0Bh from the colour chunk's arm (as `4 |
+  1Bh`); not rewritten.
 - **Made-up black chunks have no body:** 5247B reads nothing of a 0Dh
   chunk, so a body puts the reads out of step (the search then runs past
   the file's end for ever).
