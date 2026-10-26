@@ -105,9 +105,54 @@ round's job. So the outdoor block's matching count stays 0.
 
 ## Mutants
 
-(see below)
+- **sky.rs: 106 mutants, 101 caught or equivalent.** The first sweep (104)
+  missed 21 and 2 didn't build (`=>` in the code; rerun with `@@`, both
+  caught). The aimed block then caught the picture already loaded, area
+  kind 0's missing palette and the halves' switch. Equivalent: the ramp's
+  ties at 2Dh and 2A3h (same value), the pitch word's sign (only its low
+  11 bits are used), the 0x18 / 0x19 inside level (same after `>> 1`),
+  the dead 1000h light store, a cloudy-night test by day (unreachable:
+  the day returns first), the 359B4 / 35476 edges at 438h, 2BCh and the
+  sign of `-(r - 438h)` (same value or unreachable), the night sky's
+  loaded flag (only 0 or 1), and a column exactly 140h wide (the second
+  copy is 0 bytes). **Not covered (5):** the sun at exactly z = 100;
+  the camera already in its block (moving it re-links it: object lists
+  aren't in the compared state); a block's fog height's sign and its
+  +13h/+14h byte (the dungeon's blocks agree there); a star on a pixel
+  of exactly 10h.
+- **fog.rs: 38 mutants, 28 caught.** Not covered: the dungeon branch's
+  tie and offset at the camera's height less 4Ch, its 2710h test (no
+  camera is that high), the no-fog branch (14D300, the start at the far
+  plane: the game's detail never puts the fog's start past the far
+  plane), 3F00h/span with 3F01h (the same quotient for these spans), and
+  the divide-overflow guard.
+- **textfield.rs: 37 mutants, 24 caught, 2 didn't build (`=>`).** Not
+  covered: the BIOS key path (the scene has XnGine's handler), lengths,
+  widths and rooms past 7FFFh and a field x past 7FFFh (sign
+  extensions), delete with the cursor at the text's end (the case buffer
+  is zeroed past the text, so the copied byte is 0 either way), a typed
+  '0' or '9' with digits only, a character ending exactly at the clip,
+  delete's checker line, and the insert's move one byte short. These
+  want aimed cases (junk past the text, digits at the range's ends, a
+  width that lands on the clip) - left for a follow-up.
 
 ## Left
 
 - XnGine's fog routine 150040/14D320 (above).
 - The rain C9A89 and the snow C9CB9 (XnGine, by address).
+
+## Checks (after merging master at bd9e754)
+
+- quick.sh: sky, typing, engine_typing, textfield, turns, msgbox, boxrun,
+  travelbuttons, engine, engine_modal, engine_move, engine_cast,
+  engine_pick, engine_encounter, engine_routes, view, frame, mainloop
+  pass; engine_travel passes after its palette check leaves out the
+  sky's entries (1..1Fh and FFh: the sky's CD33A calls, as on the
+  original). Vectors reproduce (sky, typing, turns unchanged).
+- **engine_talk fails on the merged tree** ("the conversation opens":
+  mode 0 not 0Ch) - with this round's sky/fog routes, key handler model,
+  typing route, memmove and enginedraw all switched off it still fails,
+  so it isn't this round's; left for routing-3's owner.
+- LEAKCHECK: sky, typing, engine_typing, engine_travel, turns pass;
+  gen_sky and gen_typing byte-identical with LEAKCHECK=1. Clippy clean
+  (crate and view).

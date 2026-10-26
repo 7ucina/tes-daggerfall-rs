@@ -346,7 +346,7 @@ fn sun_direction(m: &mut Machine, out: u32, z: u32, minute: u32) {
 /// 359B4: the sky's colour for the time of day into the DAC's entry FFh.
 fn time_palette(m: &mut Machine, h: &mut impl SkyHooks, t: u32) {
     let r = t % 0x5A0;
-    let i = if r < 0x168 || r > 0x438 {
+    let i = if !(0x168..=0x438).contains(&r) {
         0
     } else if r > 0x1E8 && r < 0x3B8 {
         0x1F
