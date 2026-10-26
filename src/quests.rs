@@ -609,3 +609,88 @@ pub fn offer(m: &mut Machine, h: &mut impl QcomHooks, q: u32) -> u32 {
     h.call(m, 0x3_EDF4, &[cur, msg, 1]);
     yes
 }
+
+/// The quest a person event of 2C406 was found in (its object).
+const PERSON_QUEST: u32 = 0x19_5D00;
+
+/// 2C406(word): a person of a faction (`word`, its +47h, zero-extended)
+/// talked to: in every running quest, each section-8 action of kind 4Eh
+/// whose +1Ch is `word` has slot 0 set done (304C8 with 1). Each quest
+/// visited is noted ([195D00] its object, [199780] and [199764] its
+/// block). Returns whether any was.
+pub fn person_spoken(m: &mut Machine, word: u32) -> Option<u32> {
+    m.guard(|m| {
+        let word = word & 0xFFFF;
+        let mut any = 0;
+        let mut q = m.r32(m.r32(QUEST_ROOT) + 0x3F);
+        while q != 0 && !m.faulted() {
+            let next = m.r32(q + 0x37);
+            if m.r8(q) == 0xE {
+                m.w32(PERSON_QUEST, q);
+                m.w32(FOUND, q.wrapping_add(0x47));
+                m.w32(CURRENT, m.r32(FOUND));
+                let blk = m.r32(CURRENT);
+                let mut a = section(m, blk, 8);
+                let mut i: i32 = 0;
+                while (m.r16(m.r32(CURRENT) + 0x20) as i16 as i32) > i && !m.faulted() {
+                    if m.r16(a) as i16 as i32 == 0x4E && word == m.r32(a + 0x1C) {
+                        set_slot(m, a, 0, 1);
+                        any = 1;
+                    }
+                    i += 1;
+                    a = a.wrapping_add(ACTION);
+                }
+            }
+            q = next;
+        }
+        any
+    })
+}
+
+/// 31843(kind, a, b): event `kind` about a person of a faction of type 4
+/// (the person's +47h word - `a`'s when `a` is kind 8, else `b`'s; any
+/// other: 0). In every running quest each section-3 resource (14h bytes)
+/// whose record (+0Ch) is a 41h whose +19h is that word gets the event
+/// (EVENT_KIND/OBJ/OTHER, 2B26B); the deliveries' results or'ed. With
+/// [1962A9] set: 0.
+pub fn faction_event(m: &mut Machine, h: &mut impl QcomHooks, kind: u32, a: u32, b: u32) -> Option<u32> {
+    m.guard(|m| {
+        if m.r8(0x19_62A9) != 0 {
+            return Some(0);
+        }
+        let who = if m.r8(a) == 8 {
+            m.r16(a.wrapping_add(0x47))
+        } else if m.r8(b) == 8 {
+            m.r16(b.wrapping_add(0x47))
+        } else {
+            return Some(0);
+        };
+        let id = who as i16 as i32;
+        let f = crate::faction::find(m, id as u32);
+        if m.r8(f) != 4 {
+            return Some(0);
+        }
+        let mut got = 0;
+        let mut q = m.r32(m.r32(QUEST_ROOT) + 0x3F);
+        while q != 0 && !m.faulted() {
+            if m.r8(q) == 0xE {
+                m.w32(CURRENT, q.wrapping_add(0x47));
+                let mut r = section(m, m.r32(CURRENT), 3);
+                let mut i: i32 = 0;
+                while (m.r16(m.r32(CURRENT) + 0x16) as i16 as i32) > i && !m.faulted() {
+                    let rec = m.r32(r + 0xC);
+                    if m.r8(rec) == 0x41 && m.r16(rec + 0x19) as i32 == id {
+                        m.w16(EVENT_KIND, kind as u16);
+                        m.w32(EVENT_OBJ, a);
+                        m.w32(EVENT_OTHER, b);
+                        got |= deliver(m, h, m.r32(CURRENT))?;
+                    }
+                    r = r.wrapping_add(0x14);
+                    i += 1;
+                }
+            }
+            q = m.r32(q + 0x37);
+        }
+        Some(got)
+    })?
+}
