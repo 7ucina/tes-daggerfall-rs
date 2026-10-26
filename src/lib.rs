@@ -148,6 +148,7 @@ pub mod engineturn;
 pub mod xnline;
 mod boot_table;
 pub mod options;
+pub mod optscreens;
 pub mod itemmaker;
 pub mod view;
 pub mod xnanim;
