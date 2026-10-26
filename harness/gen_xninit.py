@@ -102,6 +102,33 @@ def wait(m):
 
 e.stub(0xCE918, wait)
 e.fatal_box('box', log)
+# the game's divide-error handler (docs/HARNESS.md's DIV0) on the star
+# field's two `div cx`, which functions.tsv (the division sites) misses.
+# Both are 66 F7 F1: the handler skips 2 bytes and resumes on the F1, an
+# ICEBP, whose #DB the extender's default handler returns from at the
+# next instruction - unicorn can't run F1, so it is stepped over here.
+STAR_DIVS = [0xC9C1C, 0xC9C43]
+
+
+def star_division(uc, addr, size, _):
+    e._division(uc, addr, size, _)
+    if uc.reg_read(UC_X86_REG_EIP) == addr + 2 and e.read(addr + 2, 1) == b'\xf1':
+        uc.reg_write(UC_X86_REG_EIP, addr + 3)
+
+
+def divisions():
+    import capstone
+    from unicorn import UC_HOOK_CODE
+    md = capstone.Cs(capstone.CS_ARCH_X86, capstone.CS_MODE_32)
+    md.detail = True
+    for a in STAR_DIVS:
+        ins = next(md.disasm(e.read(a, 8), a))
+        assert ins.mnemonic == 'div', hex(a)
+        emu._SITES[a] = emu.Division(ins)
+        e.uc.hook_add(UC_HOOK_CODE, star_division, begin=a, end=a)
+
+
+divisions()
 snap = dos.Snapshot(e, d)
 
 STACK = (0x3E0000, 0x400000)
@@ -369,9 +396,10 @@ def piece_case():
         return '%s | %x | %s | %s | - | %s' % (op, s, pl, out, pages([FILL]))
     if op == 'stars':
         w = [word([0, 1, 0x14, 0x15, 0x13F, 0xC7, 0xFFFF, None, r.randrange(0x200)]) for _ in range(4)]
-        if r.random() < 0.2:
+        # zero divisors (the handler's remainder 0), one axis or both
+        if r.random() < 0.35:
             w[3] = (w[1] + 0x14) & 0xFFFF
-        if r.random() < 0.2:
+        if r.random() < 0.35:
             w[2] = w[0]
         pl = plant([(0x153800, dw(seedv)), (0x142940, dw(w[0])), (0x142944, dw(w[1])), (0x142948, dw(w[2])),
                     (0x14294C, dw(w[3]))])

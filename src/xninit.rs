@@ -30,6 +30,7 @@ use crate::archive::ArchiveHooks;
 use crate::disk;
 use crate::heap::{alloc, checked_malloc};
 use crate::machine::Machine;
+use crate::random;
 
 /// What an interrupt is given and gives back (the general registers and
 /// the carry flag).
@@ -1173,32 +1174,31 @@ pub fn shade_map(m: &mut Machine, to: u32) {
     }
 }
 
-/// `div cx` of a generator value (DX = 0). None for a zero divisor: #DE,
-/// which stops the original where the vectors run it (XnGine's handler
-/// 149FC8, set by 4FDB8, is not ported: under the game the star field
-/// needs a window more than 14h rows high and one column wide).
-fn rem16(v: u32, d: u16) -> Option<u16> {
-    (d != 0).then(|| (v % d as u32) as u16)
+/// `div cx` of a generator value (DX = 0): a zero divisor's #DE is
+/// XnGine's handler 149FC8 (EAX = EDX = 0, docs/HARNESS.md's DIV0). It
+/// resumes on the instruction's F1 byte, an ICEBP whose #DB returns to the
+/// next instruction: the remainder is 0.
+fn rem16(v: u32, d: u16) -> u16 {
+    random::urem0(v, d as u32) as u16
 }
 
 /// C9BF7: 100 stars at C7B8B (x, y in 1/64ths inside the window
 /// 142940..; y keeps 14h clear of the bottom; a direction of +-1).
-pub fn stars(m: &mut Machine) -> Option<()> {
+pub fn stars(m: &mut Machine) {
     let mut s = 0xC_7B8Bu32;
     for _ in 0..100 {
         let r = rng(m);
         let d = (m.r32(0x14_294C) as u16).wrapping_sub(m.r16(0x14_2944)).wrapping_sub(0x14);
-        let y = rem16(r, d)?.wrapping_add(m.r16(0x14_2944)) << 6;
+        let y = rem16(r, d).wrapping_add(m.r16(0x14_2944)) << 6;
         m.w16(s + 2, y);
         let d = (m.r32(0x14_2948) as u16).wrapping_sub(m.r16(0x14_2940));
         let r = rng(m);
-        let x = rem16(r, d)?.wrapping_add(m.r16(0x14_2940)) << 6;
+        let x = rem16(r, d).wrapping_add(m.r16(0x14_2940)) << 6;
         m.w16(s, x);
         let dir = if rng(m) & 0x20 != 0 { 0xFFFF } else { 1 };
         m.w16(s + 4, dir);
         s += 6;
     }
-    Some(())
 }
 
 /// 152BDC: the joystick's centres (7D00h) and sums.

@@ -74,27 +74,38 @@ failure): the port calls the original's clean-ups (142764, 152BA8,
 nothing in the vectors reaches them (a malloc failing). The VESA path
 of 143600 (DPMI 0100h always fails under the model).
 
-## 4ED36, the game's init: not ported yet (plan)
+## 4ED36, the game's init: its XnGine pieces ported, the orchestrator not
 
-Out of this round's budget. Its XnGine callees, smallest first, each a
-unit op for gen_xninit.py (a new aim block on its own stream, so the
-lines above stay byte-identical):
+Ported in src/xninit.rs, each against the original (aim block 2 of
+gen_xninit.py, 120 lines on its own stream; the earlier lines unchanged):
+CE66C `align`, C9EA7 `shade_row`, 153990 `rng` (`x * 31Dh mod 1003h`
+on the low word), C9EB2 `mark_shades`, CDC4B `shade_map`, C9BF7 `stars`,
+152BDC `joystick_centres`, C524A `smoothstep` and C5200 `noise` (the
+permutation C4100/C4500), 12F500 `jitter` (12DE18, 12E938, 12EC58,
+12E618), 12DB28 `load_font` and 12DB50 `select_font` (whole memory
+compared, a missing font's fatal box included). CE88D
+`mouse_sensitivity` is ported but unchecked (the generator logs no int
+33h, and the routine keeps every register).
 
-- CE66C align `(eax + edx - 1) & ~(edx - 1)`; CE88D (int 33h 1Ah,
-  EBX = EAX, ECX = EDX, EDX = 32h); C9EA7 ([136915] + 3F00h).
-- 153990 rng: [153800] = ([153800] * 31Dh, a 16-bit mul) % 1003h.
-- C9EB2 shade rows (40h rows: 8 dwords -1, byte FFh = AL, byte 0 = 0;
-  then [195D18]'s rows byte FFh = 77h); CDC4B (identity 256 bytes,
-  0Dh x 40h dwords from [136915]+3200h stepping -300h, 2 x 40h dwords
-  F5F5F5F5); C9BF7 (100 stars at C7B8B via 153990 in window 142940).
-- C5200/C524A (tables C4100/C4500/C4D04), 12F500 (12DE18/12E938/12EC58/
-  12E618 from 153990), 152BDC constants, 153500 ([edx+153419]).
-- 12DB28 (153900 digits into 12DA04, width 4; C0E24 loads 12DA00's name
-  into [edx*4+12DA54]), 12DB50 (font/table select, exit on failure).
-- Hooks: 152B00/152C40 (joystick/timer waits on [46C], vector 1Ch),
-  68A1D (sound start-up), CE918.
+C9BF7's two `div cx` (C9C1C, C9C43) aren't in functions.tsv's division
+sites: the generator puts the game's divide handler on them itself (as
+gen_rendertex does), and the port takes the handler's remainder 0
+(random::urem0). Both are 66 F7 F1: the handler's 2-byte skip resumes on
+the F1 (ICEBP); unicorn can't run it, so the generator steps to the next
+instruction - assuming the extender's #DB handler returns there. Zero
+divisors on either axis or both are aimed.
 
-Then the orchestrator with the game routines already ported called for
+Mutations: 38 of 39 caught; the one left, C524A's rounding 8000h ->
+7FFFh, is equivalent (no b in -100h..FFh gives a product whose low word
+is 8000h).
+
+Unchecked: 12DB50's empty-slot exit (clean-ups 143700, 142764, 149EF8 by
+address, int 21h 09h, exit 0); 153500 not ported.
+
+### Still to port: the orchestrator 4ED36
+
+Hooks: 152B00/152C40 (joystick/timer waits on [46C], vector 1Ch), 68A1D
+(sound start-up), CE918. Then the orchestrator with the game routines already ported called for
 real (6CB53, A00AF, A0ED9, A0F5C, A1004, A1023, 136026 texture::init,
 12E04 archive::open, 4F47C, 1FE74, 3522C, 1B69D, 7D6AE, 77B03, 7B0FC,
 6CD6E/6CE7E, A00CB, CE8A0) and the rest by address through a hook
