@@ -54,8 +54,8 @@ fn script(p: u8, sex: u8) -> IntroScript {
     let mut mouse = vec![(0, 10, 10)];
     mouse.extend([(1, x, y), (0, x, y), idle, idle]);
     mouse.extend([idle; 3]);
-    // the questionnaire's button, then the background's second (at random)
-    mouse.extend([(1, 160, 140), (0, 160, 140), idle, idle, (1, 160, 150), (0, 160, 150), idle]);
+    // the questionnaire's button, then the background's first (answered at random)
+    mouse.extend([(1, 160, 140), (0, 160, 140), idle, idle, (1, 160, 80), (0, 160, 80), idle]);
     IntroScript { mouse, keys: vec![b's'], boxes: vec![1, sex] }
 }
 

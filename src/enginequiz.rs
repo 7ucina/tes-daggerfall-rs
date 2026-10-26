@@ -241,9 +241,10 @@ impl crate::archive::ArchiveHooks for Intro<'_> {
 }
 
 impl Intro<'_> {
-    /// A box waiting for its answer ([196271] 0) takes the next one.
-    fn answer_box(&mut self, m: &mut Machine) {
-        if self.h.feed.is_none() && m.r8(crate::intro::ANSWER) == 0 {
+    /// The next box answer into [196271]: a yes/no box (kind 5) opened
+    /// takes one, a frame's input one while the box still waits (0).
+    fn answer_box(&mut self, m: &mut Machine, opened: bool) {
+        if self.h.feed.is_none() && (opened || m.r8(crate::intro::ANSWER) == 0) {
             if let Some(a) = self.boxes.pop_front() {
                 m.w8(crate::intro::ANSWER, a);
             }
@@ -308,7 +309,7 @@ impl crate::intro::IntroHooks for Intro<'_> {
             0x2_45EF => {
                 let answers = std::mem::take(&mut self.answers);
                 let mut k = crate::engine::Creating { h: self.h, answers: answers.into() };
-                crate::character::questionnaire(m, &mut k, args[0] as i32, args[1] as u16 == 0)?;
+                crate::character::questionnaire(m, &mut k, args[0] as i32, args[1] as u8 != 0)?;
                 self.answers = k.answers.into_iter().collect();
                 Some(0)
             }
@@ -316,7 +317,7 @@ impl crate::intro::IntroHooks for Intro<'_> {
             // by `Defaults`)
             0x3_F09F | 0x4_25F2 => {
                 let v = self.h.answer(m, addr, args);
-                self.answer_box(m);
+                self.answer_box(m, addr == 0x3_F09F && args.get(1) == Some(&5));
                 Some(v)
             }
             // the start's own steps: the Engine's set-up runs them
