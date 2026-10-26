@@ -95,3 +95,69 @@ fn walk_at(
     }
     Some(())
 }
+
+/// 8523E(kind, n, variant): the model id for 85163, kind x 100 + n +
+/// variant << 17; kind 4's n 2Eh/2Fh is the day's (2Eh while [196280])
+/// or the night's (2Fh).
+pub fn model_id(m: &Machine, kind: u32, n: u32, variant: u32) -> u32 {
+    let mut n = n;
+    if kind == 4 && (n == 0x2E || n == 0x2F) {
+        n = if m.r8(0x19_6280) != 0 { 0x2E } else { 0x2F };
+    }
+    (variant << 17).wrapping_add(n.wrapping_add(kind.wrapping_mul(0x64)))
+}
+
+/// The bank's list of the houses and ships on offer: up to 14h entries of
+/// 14h bytes from 1A3FAC, [1A41F3] of them.
+const TARGETS: u32 = 0x1A_3FAC;
+const TARGETS_N: u32 = 0x1A_41F3;
+
+/// 6B7EE(obj), 8E3F7's routine for the bank: a building object (kind
+/// 2Bh, with children) whose location record ([[195BDC] + 2Bh] + 1Ah x
+/// its +1Bh word) has its id (+14h) and a sale flag (+18h = 1) is listed:
+/// the block (+47h), the record, the id, the block's first part's +34h,
+/// and 5 x the greatest +0Ch of its parts' models (8523E on each part's
+/// word +0, byte +2, the region's climate class + 4 x [19627B]; the
+/// model kept at the part's +4).
+pub fn bank_target(
+    m: &mut Machine,
+    obj: u32,
+    model: &mut impl FnMut(&mut Machine, u32, u32, u32) -> Option<u32>,
+) -> Option<()> {
+    if m.r8(obj) != 0x2B || m.r32(obj.wrapping_add(0x3F)) == 0 || m.r8(TARGETS_N) == 0x14 {
+        return Some(());
+    }
+    let rec = m
+        .r32(m.r32(0x19_5BDC).wrapping_add(0x2B))
+        .wrapping_add((m.r16(obj.wrapping_add(0x1B)) as u32).wrapping_mul(0x1A));
+    if m.r32(obj.wrapping_add(0x1F)) != m.r32(rec.wrapping_add(0x14)) || m.r8(rec.wrapping_add(0x18)) != 1 {
+        return Some(());
+    }
+    let e = (m.r8(TARGETS_N) as u32).wrapping_mul(0x14);
+    let b = obj.wrapping_add(0x47);
+    m.w32(TARGETS.wrapping_add(e), b);
+    let mut part = m.r32(b.wrapping_add(5));
+    m.w32(TARGETS.wrapping_add(4).wrapping_add(e), rec);
+    m.w32(TARGETS.wrapping_add(0xC).wrapping_add(e), m.r32(obj.wrapping_add(0x1F)));
+    m.w32(TARGETS.wrapping_add(0x10).wrapping_add(e), m.r32(part.wrapping_add(0x34)));
+    let mut max = 0i32;
+    let mut i = 0i32;
+    while (m.r8(b) as i32) > i {
+        if m.faulted() {
+            return None;
+        }
+        let class = m.r8(0x19_5E2A + m.r8(0x19_6268) as u32) as u32;
+        let variant = ((m.r8(0x19_627B) as u32) << 2).wrapping_add(class);
+        let v = model(m, m.r16(part) as u32, m.r8(part.wrapping_add(2)) as u32, variant)?;
+        m.w32(part.wrapping_add(4), v);
+        let size = m.r32(m.r32(part.wrapping_add(4)).wrapping_add(0xC)) as i32;
+        if size > max {
+            max = size;
+        }
+        i += 1;
+        part = part.wrapping_add(0x42);
+    }
+    m.w32(TARGETS.wrapping_add(8).wrapping_add(e), (max as u32).wrapping_mul(5));
+    m.w8(TARGETS_N, m.r8(TARGETS_N).wrapping_add(1));
+    Some(())
+}

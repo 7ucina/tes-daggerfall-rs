@@ -271,7 +271,14 @@ fn defaults2_routines_run() {
     assert!(drawn > 100, "{drawn} pixels drawn");
     // CD53C (under 2F3FA): the clip's rows sieved in colour F6h
     assert!(e.m.mem[scr..scr + 64000].iter().filter(|&&b| b == 0xF6).count() > 1000, "the red sieve");
-    for a in [0x7_E31C, 0x9_6ECC, 0x8_E3F7, 0x4_0AFD, 0x2_F3FA, 0xC_D53C, 0xC_DB7A] {
+    // 8523E: the id through the model cache (85163, the port), the same
+    // model as asked by id; 6B7EE: an object not on sale left unlisted
+    let by_parts = answer(&mut e, 0x8_523E, &[0x1D, 0x10, 0]);
+    assert_eq!(by_parts, answer(&mut e, 0x8_5163, &[0x1D * 100 + 0x10]));
+    let n = e.m.r8(0x1A_41F3);
+    answer(&mut e, 0x6_B7EE, &[item]);
+    assert_eq!(e.m.r8(0x1A_41F3), n, "an item is no building on sale");
+    for a in [0x7_E31C, 0x9_6ECC, 0x8_E3F7, 0x4_0AFD, 0x2_F3FA, 0xC_D53C, 0xC_DB7A, 0x8_523E, 0x6_B7EE] {
         assert_eq!(e.defaulted().get(&a), None, "{a:x} runs for real");
     }
 }

@@ -365,6 +365,18 @@ impl Defaults {
                     return 0;
                 }
                 0x4_0AFD => return crate::damage::guards_near(m),
+                // 8523E: a model by its parts (its id through the cache,
+                // 85163 below); 6B7EE: a building on sale listed by the bank
+                0x8_523E => {
+                    let id = crate::objwalk::model_id(m, a(0), a(1), a(2));
+                    return self.answer(m, 0x8_5163, &[id]);
+                }
+                0x6_B7EE => {
+                    let _ = crate::objwalk::bank_target(m, a(0), &mut |m: &mut Machine, k, n, v| {
+                        Some(self.answer(m, 0x8_523E, &[k, n, v]))
+                    });
+                    return 0;
+                }
                 // XnGine's CD53C: the hurt flash's red sieve
                 0xC_D53C => {
                     let _ = crate::damage::hurt_overlay(m);
