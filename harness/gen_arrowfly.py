@@ -49,7 +49,8 @@ PAGE = 0x1000
 STUBS = [0x3F09F, 0x3EC2A, 0x69938, 0x65937, 0x5B772, 0x5AAE4, 0x2F369, 0x40AFD, 0x40FC1, 0x20C87,
          0x1B470, 0x2F3FA, 0x797E2, 0x7CBA1, 0x2257C, 0x96F95, 0x5A9F8, 0x601ED, 0xCD53C, 0x40C87, 0x41347, 0x135DE4, 0x7E31C,
          0x3EDF4, 0x7DE23, 0x64589, 0x144D00]
-NOARGS = {0x40AFD}
+# the register arguments logged (1 for the others): tests/arrowfly.rs the same
+ARGS = {0x40AFD: 0, 0x69938: 3, 0x64589: 2}
 
 
 SETS = []
@@ -87,7 +88,7 @@ def main():
     e = s.e
     calls = []
     for a in STUBS:
-        e.record(a, '%x' % a, calls, regs=() if a in NOARGS else ('eax',), set_eax=0)
+        e.record(a, '%x' % a, calls, regs=('eax', 'edx', 'ebx')[:ARGS.get(a, 1)], set_eax=0)
     move = {}
 
     def mover(m):
@@ -119,7 +120,7 @@ def main():
         put(e, ARROW + 0xF, 4, az)
         put(e, ARROW + 1, 2, rng.randrange(0x10000))
         put(e, ARROW + 3, 2, rng.randrange(0x10000))
-        put(e, ARROW + 0x19, 2, 1 if mine else rng.choice((0, 0, 2)))
+        put(e, ARROW + 0x19, 2, 1 if mine else rng.choice((0, 0, 0, 2, 0x100)))
         put(e, ARROW + 0x1D, 2, 0x3E6)
         put(e, ARROW + 0x43, 4, e.u32(WORLD))
         put(e, ARROW + 0x78, 1, 1)
@@ -131,6 +132,11 @@ def main():
         # the camera about the arrow
         r = rng.choice((0x40, 0x7C, 0x7D, 0x7E, 0x200, 0x7FF, 0x800, 0x801, 0x2000))
         cdx, cdy, cdz = rng.randint(-r, r), rng.randint(-r // 2, r // 2), rng.randint(-r, r)
+        if rng.randrange(5) == 0:
+            # exactly at the edges the distances are tested at (and one
+            # past 2^31: a negative estimate)
+            cdx, cdy, cdz = rng.choice(((0x7FF, 0, 0), (0x800, 0, 0), (0x801, 0, 0), (0x7C, 0, 0), (0x7D, 0, 0),
+                                        (0x7E, 0, 0), (0x80000000, 0, 0), (0, 0x80000000, 0)))
         cam = e.u32(CAMERA)
         put(e, cam + 7, 4, ax + cdx)
         put(e, cam + 0xB, 4, ay + cdy)
@@ -140,9 +146,12 @@ def main():
         put(e, CREATURE, 1, 0x12)
         e.write(CREATURE + 0x47, bytes(fill(seed, 0x300)))
         SETS.append('f%x:300' % (CREATURE + 0x47))
-        put(e, CREATURE + 7, 4, ax + rng.randint(-cr, cr))
-        put(e, CREATURE + 0xB, 4, ay + rng.randint(-cr // 2, cr // 2))
-        put(e, CREATURE + 0xF, 4, az + rng.randint(-cr, cr))
+        crd = (rng.randint(-cr, cr), rng.randint(-cr // 2, cr // 2), rng.randint(-cr, cr))
+        if rng.randrange(4) == 0:
+            crd = (rng.choice((0x8B, 0x8C, 0x8D)), 0, 0)
+        put(e, CREATURE + 7, 4, ax + crd[0])
+        put(e, CREATURE + 0xB, 4, ay + crd[1])
+        put(e, CREATURE + 0xF, 4, az + crd[2])
         put(e, CREATURE + 0x37, 4, 0)
         put(e, CREATURE + 0x3F, 4, 0)
         put(e, CREATURE + 0x43, 4, e.u32(WORLD))

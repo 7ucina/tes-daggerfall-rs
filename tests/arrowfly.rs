@@ -34,12 +34,19 @@ impl FrameHooks for Hooks {
                 m.w32(0x19_5C48, self.hit);
                 self.flags
             }
-            0x4_0AFD => {
-                common::log(m, &mut self.calls, format!("{addr:x}"));
-                0
-            }
             _ => {
-                common::log(m, &mut self.calls, format!("{addr:x} {:x}", a(0)));
+                // the register arguments gen_arrowfly logs
+                let n = match addr {
+                    0x4_0AFD => 0,
+                    0x6_9938 => 3,
+                    0x6_4589 => 2,
+                    _ => 1,
+                };
+                let mut s = format!("{addr:x}");
+                for i in 0..n {
+                    s += &format!(" {:x}", a(i));
+                }
+                common::log(m, &mut self.calls, s);
                 0
             }
         }
