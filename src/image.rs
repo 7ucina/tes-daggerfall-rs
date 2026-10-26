@@ -13,9 +13,9 @@
 //! work buffer [195C44] (rows 100h apart) before it scales them.
 //!
 //! C0700 compiles a row: C094A writes x86 code into the buffer at
-//! [147954] - for each source column `mov al,[esi+column]; or al,al; je;
-//! cmp al,FFh; je; [xlat]; mov [edi+x],al / mov ah,al; mov [edi+x],ax...`
-//! - and the row loop calls it once for each screen row, the source row in
+//! [147954] (for each source column `mov al,[esi+column]; or al,al; je;
+//! cmp al,FFh; je; [xlat]; mov [edi+x],al / mov ah,al; mov [edi+x],ax...`)
+//! and the row loop calls it once for each screen row, the source row in
 //! ESI, the screen row in EDI and the shade table [195B80] in EBX. The
 //! code is written to memory as the original writes it and run from
 //! memory by an interpreter of exactly those instruction forms. Each
@@ -384,6 +384,11 @@ fn run(m: &mut Machine, src: u32, dst: u32, table: u32) -> Option<bool> {
 /// set a coded row (C8017) at the offset, else `sw` plain bytes - the
 /// offsets counted from 1Ch before the table. A height of 0 counts 2^32
 /// rows (ECX).
+/// C0A36 as CD291 calls it (the state at [C0606] / [C0608] / [C060E] set).
+pub fn unpack_rows(m: &mut Machine) -> Option<()> {
+    unpack(m)
+}
+
 fn unpack(m: &mut Machine) -> Option<()> {
     let mut ecx = m.r16(SH) as u32;
     let mut edi = m.r32(WORK);
@@ -431,7 +436,7 @@ fn movs(m: &mut Machine, dst: u32, src: u32, n: u32) {
 }
 
 /// C8017: one coded row from `src` to `dst`: its length word, then counts
-/// - negative: the next byte repeated, positive: that many bytes copied -
+/// (negative: the next byte repeated, positive: that many bytes copied)
 /// until the length is used up exactly (16-bit; a row whose counts miss 0
 /// runs on: bounded, SEGMENTS).
 fn coded_row(m: &mut Machine, src: u32, dst: u32) -> Option<()> {

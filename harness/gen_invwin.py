@@ -120,6 +120,8 @@ for addr, regs in [(0x3ec2a, ('eax', 'edx')), (0x3f09f, ('eax', 'edx')), (0x7cba
                    (0x93bd9, ('eax', 'edx', 'ebx')),
                    (0x30f39, ()), (0x40c87, ('eax',)),
                    (0x4f5f3, ())]:
+    if PART == 'screen' and addr == 0x93bd9:
+        continue  # the gold's picture runs for real on the screen
     e.record(addr, '%x' % addr, calls, regs=regs)
 if PART == 'screen':
     # a miss (0) where (archive ^ record) & 3 is 0, unless just after
