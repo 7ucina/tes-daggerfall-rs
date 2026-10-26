@@ -1900,7 +1900,12 @@ impl crate::vid::VidHooks for Vid<'_> {
         }
     }
     fn dac(&mut self, m: &mut Machine, pal: u32) {
-        crate::enginedraw::set_dac(m, &mut self.d.dac, pal, 0, 0x100);
+        // out 3C9h: the values as they are (six bits kept)
+        let dac = &mut self.d.dac;
+        dac.resize(0x300, 0);
+        for (i, v) in dac.iter_mut().enumerate() {
+            *v = m.r8(pal.wrapping_add(i as u32)) & 0x3F;
+        }
     }
     fn call(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32 {
         match addr {
@@ -1938,7 +1943,17 @@ impl crate::vid::VidHooks for Vid<'_> {
                 }
                 0
             }
-            0x14_27A8 => crate::textfield::last_key(m) as u32,
+            // the last key; without XnGine's key tables (the Engine's
+            // set-up leaves [142393] 0) its scan code, taken
+            0x14_27A8 => {
+                if m.r8(0x14_2306) != 0 && m.r32(0x14_2393) != 0 {
+                    crate::textfield::last_key(m) as u32
+                } else {
+                    let k = m.r8(0x14_2307);
+                    m.w8(0x14_2307, 0);
+                    k as u32
+                }
+            }
             0xA_2504 => {
                 let s = args.get(1).copied().unwrap_or(0);
                 self.block = Some((m.r32(s.wrapping_add(0xC)), m.r32(s.wrapping_add(0x34)), 0));
