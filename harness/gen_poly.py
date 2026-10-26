@@ -39,6 +39,7 @@ import bound  # noqa: E402
 import dos  # noqa: E402
 import emu  # noqa: E402
 import gen_flatpoly  # noqa: E402
+import smc  # noqa: E402
 import xninit  # noqa: E402
 from fill import fill, fnv  # noqa: E402
 from unicorn.x86_const import UC_X86_REG_EFLAGS  # noqa: E402
@@ -530,6 +531,9 @@ def obj_main():
     count = int(sys.argv[4]) if len(sys.argv) > 4 else 300
     r = random.Random(seed0 * 1000 + 7)
     e, d, _, _ = dos.boot(sys.argv[1], sys.argv[2], ['Z.CFG'])
+    # the polygon pass and the drawers patch their own code: drop stale
+    # translations on every code write (harness/smc.py)
+    smc.install(e)
     xninit.init(e)
     proj = [e.u32(a) for a in PROJ_IMMS]
     drawers = [e.u32(0x12A009 + 4 * i) for i in range(16)]
@@ -594,10 +598,7 @@ def obj_one(e, r, n, seed, proj, aim=False):
 FSCREEN = (0x3C0000, 0x10000)
 SHADE = 0x3A7000               # every surface's shade table (+14h) in a frame
 OBJ2 = 0x3AE100
-# a stand-in for an unported drawer (no drawer of the port's claims it;
-# 12A700, the first stand-in, is rendertex.rs's set-up drawer now)
-STAND_IN = 0x12A6F8
-FRAME_DRAWERS = [0x155820] * 4 + [0x155800, 0x12A860, STAND_IN]
+FRAME_DRAWERS = [0x155820] * 4 + [0x155800, 0x12A860]
 # block 5's flats: the records, their frame headers, the drawers' own
 # reciprocal table (gen_flatdraw's; tests/objpass.rs writes the same) and
 # the immediates XnGine's init patches that the flats read
@@ -685,12 +686,12 @@ def frame_case(e, c, r, log, seed, real_flats=False):
     through 140284 and the polygon pass, the background fill and the span
     loop, then the flats' queue and 154E20 (block 4: the entries'
     flats random pointers; block 5: real flats, `flats`). The drawer table
-    is solid colours, span ends and one unported drawer (STAND_IN, stubbed
-    and logged the way tests/render.rs's hook logs it). A span whose
-    surface names a drawer of 0 (a garbage row head's span) calls address
-    0, from where the original never returns (it runs through low memory
-    into the int3 loop at 10000h): stopped on arriving there (bound.count),
-    as render.rs stops. Param 11 is 12A870's mode."""
+    is solid colours and span ends (the set-up drawers need surfaces this
+    set-up doesn't build). A span whose surface names a drawer of 0 (a
+    garbage row head's span) calls address 0, from where the original
+    never returns (it runs through low memory into the int3 loop at
+    10000h): stopped on arriving there (bound.count), as render.rs stops.
+    Param 11 is 12A870's mode."""
     obj_case(e, c, r, log, aim=r.choice([0, 2, 2]), frame=True)
     for i in range(16):
         c.w(0x12A009 + 4 * i, r.choice(FRAME_DRAWERS))
@@ -741,11 +742,7 @@ def frame_case(e, c, r, log, seed, real_flats=False):
 
     def marker(m):
         log.append('6a319 %x' % m.reg('eax'))
-
-    def drawer(m):
-        log.append('%x %x %x %x %x %x' % ((STAND_IN,) + tuple(m.reg(x) for x in ('eax', 'esi', 'edi', 'ebp', 'ebx'))))
     e.stub(0x6a319, marker)
-    e.stub(STAND_IN, drawer)
     eax = e.call(0x12a870, eax=mode, budget=50_000_000)
     return 'ok %x' % (eax & 0xffffffff)
 

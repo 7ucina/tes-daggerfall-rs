@@ -87,7 +87,7 @@ impl daggerfall::render::RenderHooks for NoHooks {
         panic!("set-up drawer reached the hook at {addr:x}");
     }
     fn picture(&mut self, _: &mut Machine, _: u32, _: u32, _: u32) -> Option<u32> {
-        unreachable!("the span loop fetches no pictures")
+        panic!("set-up drawer reached the picture lookup");
     }
 }
 

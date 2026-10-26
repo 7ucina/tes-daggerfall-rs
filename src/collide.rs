@@ -110,16 +110,36 @@ const ROWS: u32 = 0x14_BB00;
 
 pub trait CollideHooks {
     /// 14A300(model, a, b, mode): XnGine's test of the segment a..b
-    /// against the model at reference `model` (see the module doc).
-    fn segment(&mut self, m: &mut Machine, model: u32, a: u32, b: u32, mode: u32) -> u32;
+    /// against the model at reference `model` (see the module doc); by
+    /// default modeltest.rs's port (0 past a fault: the guard has stopped).
+    fn segment(&mut self, m: &mut Machine, model: u32, a: u32, b: u32, mode: u32) -> u32 {
+        crate::modeltest::segment(m, model, a, b, mode).unwrap_or(0)
+    }
     /// 14AA92(model, p, mode): the sphere about the point `p`.
-    fn sphere(&mut self, m: &mut Machine, model: u32, p: u32, mode: u32) -> u32;
+    fn sphere(&mut self, m: &mut Machine, model: u32, p: u32, mode: u32) -> u32 {
+        crate::modeltest::sphere(m, model, p, mode).unwrap_or(0)
+    }
     /// 14B1C7(at, a, b, size, 4, 0, 0): a creature's box at `at` (its
-    /// position) of `size` against the segment a..b.
-    fn body(&mut self, m: &mut Machine, at: u32, a: u32, b: u32, size: u32) -> u32;
+    /// position) of `size` against the segment a..b; its picture record
+    /// (135DE4) by `call`.
+    fn body(&mut self, m: &mut Machine, at: u32, a: u32, b: u32, size: u32) -> u32
+    where
+        Self: Sized,
+    {
+        crate::modeltest::body(m, &mut Pictures(self), at, a, b, size, 4, 0, 0).unwrap_or(0)
+    }
     /// By address: 99922(door, 0), 50069(message), a walker in [195CD0]
     /// other than the three ported (walker(first, visit)).
     fn call(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32;
+}
+
+/// 14B1C7's picture record through the collision hooks' `call`.
+struct Pictures<'a, H>(&'a mut H);
+
+impl<H: CollideHooks> crate::modeltest::ModelHooks for Pictures<'_, H> {
+    fn picture(&mut self, m: &mut Machine, archive: u32, record: u32) -> u32 {
+        self.0.call(m, 0x13_5DE4, &[archive, record, 0])
+    }
 }
 
 /// The visits colstuff hands its walks.

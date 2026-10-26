@@ -105,6 +105,33 @@ FONT_FILES = [open(os.path.join(ARENA2, 'FONT%04d.FNT' % i), 'rb').read() for i 
 SELECTED, OTHER, WAGON = 0x1aa55c, 0x1aa57c, 0x1959e8
 LOW = e.read(0, 0x10000)
 
+# PART 'screen': the paper doll's files (slot k of DFILES), its face buffer
+# [195B78] and shade table [1AA600]
+DFILES, DSLOT, DFACE, DSHADE = 0xA00000, 0x20000, 0xB00000, 0xB20000
+doll_case = [0, 0]  # the case number, loads so far
+
+
+def doll_load(m):
+    a = m.reg('eax')
+    raw = m.read(a, 0x40)
+    name = raw[:raw.index(0)].decode('latin-1') if 0 in raw else raw.decode('latin-1')
+    k = doll_case[1]
+    doll_case[1] += 1
+    at = DFILES + k * DSLOT
+    path = os.path.join(ARENA2, name.upper())
+    m.write(at, bytes(DSLOT))
+    if os.path.exists(path):
+        data = open(path, 'rb').read()[:DSLOT - 0x10]
+        tag = name.upper()
+    else:
+        data = bytes(fill(doll_case[0] * 32 + 50 + k, 0x1000))
+        tag = '-'
+    m.write(at, data)
+    m.flush_logs()
+    calls.append('6cb53 %s %x' % (tag, m.reg('edx')))
+    m.set_reg('eax', at)
+
+
 calls = []
 frame = [None]
 answers = {}
@@ -120,8 +147,8 @@ for addr, regs in [(0x3ec2a, ('eax', 'edx')), (0x3f09f, ('eax', 'edx')), (0x7cba
                    (0x93bd9, ('eax', 'edx', 'ebx')),
                    (0x30f39, ()), (0x40c87, ('eax',)),
                    (0x4f5f3, ())]:
-    if PART == 'screen' and addr == 0x93bd9:
-        continue  # the gold's picture runs for real on the screen
+    if PART == 'screen' and addr in (0x93bd9, 0x58e15):
+        continue  # the gold's picture and the paper doll run for real on the screen
     e.record(addr, '%x' % addr, calls, regs=regs)
 if PART == 'screen':
     # a miss (0) where (archive ^ record) & 3 is 0, unless just after
@@ -130,6 +157,20 @@ if PART == 'screen':
              ret=lambda: 0 if (e.reg('eax') ^ e.reg('edx')) & 3 == 0
              and not (calls and calls[-1].startswith('135e39')) else RECBUF)
     e.record(0x135e39, '135e39', calls, regs=())
+    # the paper doll 58E15 runs for real: its file loads (6CB53) are
+    # answered with the named file from ARENA2 (random bytes where there's
+    # none) in slot k of DFILES; A0024 and 4D195 logged; its entry logs the
+    # caller's ESP (the doll keeps an item copy at ESP - ACh), which the
+    # test reads back from the line
+    e.stub(0x6cb53, doll_load)
+    e.record(0xa0024, 'a0024', calls, regs=('eax', 'ebx'))
+    e.record(0x4d195, '4d195', calls, regs=('eax',))
+
+    def doll_entry(uc, a, size, u):
+        e.flush_logs()
+        calls.append('58e15 %x %x %x' % (e.reg('eax'), e.reg('edx'), e.reg('esp')))
+    e.uc.hook_add(emu.UC_HOOK_CODE, doll_entry, begin=0x58e15, end=0x58e15)
+    e.uc.ctl_flush_tb()
 else:
     e.record(0x93a6a, '93a6a', calls, regs=('eax', 'edx', 'ebx'))
     e.record(0x93dcb, '93dcb', calls, regs=('eax', 'edx', 'ebx', 'ecx'))
@@ -174,9 +215,22 @@ def screen_setup(n, writes):
         e.write(PICS + k * 0x10000, data)
     e.write(CIF, CIF_FILE)
     e.write(RECBUF, bytes(fill(n * 32 + 40, 0x10000)))
-    # the paper doll's buffer [195B64] (58E15 stubbed; CE31C copies it;
-    # the pointer is written with the others below)
+    # the paper doll's buffer [195B64] (58E15 reads the figure back into
+    # it; CE31C copies it; the pointer is written with the others below),
+    # its face buffer and shade table; the doll drawn when [1940D8] bit 8
+    # is set; the player's face and vampire race (race and sex are written
+    # with the player below)
     e.write(DOLLBUF, bytes(fill(n * 32 + 41, 0x10000)))
+    e.write(DFACE, bytes(fill(n * 32 + 42, 0x11000)))
+    e.write(DSHADE, bytes(fill(n * 32 + 43, 0x10000)))
+    doll_case[0], doll_case[1] = n, 0
+    w(writes, 0x195b78, 4, DFACE)
+    w(writes, 0x1aa600, 4, DSHADE + r.choice([0, 0, 0, r.randrange(1, 0x100)]))
+    w(writes, 0x1940d8, 1, r.getrandbits(8) | (8 if r.random() < 0.95 else 0))
+    pb = e.u32(0x195be0)
+    w(writes, pb + 0x40, 2, r.getrandbits(16))
+    w(writes, pb + 0x80, 1, r.choice([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, r.randrange(0, 20)]))
+    w(writes, pb + 0x1f2, 1, r.randrange(0, 8))
     w(writes, 0x147954, 4, CODEBUF)
     hdr = RECBUF + 0x100
     w(writes, RECBUF + 0xc, 4, hdr)

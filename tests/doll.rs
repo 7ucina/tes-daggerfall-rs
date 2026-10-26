@@ -105,6 +105,8 @@ fn matches_original() {
         let f: Vec<&str> = line.split(" | ").collect();
         let a: Vec<u32> = f[0].split(' ').skip(1).map(hex).collect();
         let (n, seed, x, y, esp) = (a[0], a[1] as u64, a[2], a[3], a[4]);
+        // the working area starts clear (gen_doll.case)
+        put(&mut m, 0x1E0_0000, &vec![0; 0x20_0000]);
         for (i, &(at, size)) in REGIONS.iter().enumerate() {
             put(&mut m, at, &fill(seed ^ (i as u64 + 1), size as usize));
         }

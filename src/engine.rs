@@ -236,18 +236,25 @@ impl Defaults {
                 }
                 id
             }
-            // 234EB (collision.c, moving with collisions - not ported): a
-            // flat floor at the object's height. The move goes through in x
-            // and z, the height stays, and the player stands on the ground
-            // ([196277] 1, as a move onto a floor leaves it); nothing is met
-            0x2_34EB => {
-                if let (Some(&o), Some(&mv)) = (args.first(), args.get(2)) {
-                    m.w32(o + 7, m.r32(mv));
-                    m.w32(o + 0xF, m.r32(mv + 8));
-                    m.w8(0x19_6277, 1);
+            // 234EB: the object moves with collisions (collide.rs, with
+            // XnGine's model tests in modeltest.rs). Until the model cache
+            // (85407/13FE15) fills the models' references (+47h), nothing
+            // is in reach in a dungeon, which 234EB reads as nowhere to
+            // stand and refuses the move (10h): there the old stand-in, a
+            // flat floor at the object's height, moves it in x and z
+            0x2_34EB => match (args.first(), args.get(2)) {
+                (Some(&o), Some(&mv)) => {
+                    let r = crate::collide::walk_move(m, self, o, mv).unwrap_or(0);
+                    if r == 0x10 && m.r32(0x19_6B0C) == 0 {
+                        m.w32(o + 7, m.r32(mv));
+                        m.w32(o + 0xF, m.r32(mv + 8));
+                        m.w8(0x19_6277, 1);
+                        return 0;
+                    }
+                    r
                 }
-                0
-            }
+                _ => 0,
+            },
             // 1DF7F (it only calls 1DD39): load the region's tables, for
             // real (an area load after a region change: a save's load
             // sets the region to FFh first, so it always changes region)
@@ -274,6 +281,12 @@ impl crate::walk::WalkHooks for Defaults {
     // defaults): the mouse steers. Their XnGine calls (the cursor's
     // 144E84/144FB4, the mouse's 12B47E) and the pick 13F4B, 74024 and
     // 5BCDE come back through `call` (a pick answers nothing: no hit).
+}
+
+impl crate::collide::CollideHooks for Defaults {
+    fn call(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32 {
+        self.answer(m, addr, args)
+    }
 }
 
 impl FrameHooks for Defaults {
@@ -377,22 +390,11 @@ impl Engine {
         }
         put_str(m, NAME, "dummy");
         disk::add_dir(m, NAME);
-        self.load_controls()?;
-        let (m, h) = (&mut self.m, &mut self.h);
         put_str(m, 0x1A_5B88, "MAPSAVE.SAV");
         m.w32(0x19_5C44, WORK);
         m.w32(0x14_7954, NAMEBUF);
-        put_str(m, NAME, "MAPS.BSA");
-        let bsa = m.guard(|m| crate::archive::open(m, NAME, 0, false)).flatten().ok_or("MAPS.BSA")?;
-        m.w32(0x19_6AAC, bsa);
-        // MONSTER.BSA, open for good as the start-up leaves it ([195AC8]:
-        // creature making reads its ANIM and ENEMY records)
-        put_str(m, NAME, "MONSTER.BSA");
-        let mon = m.guard(|m| crate::archive::open(m, NAME, 0, false)).flatten().ok_or("MONSTER.BSA")?;
-        m.w32(crate::creature::MONSTER_BSA, mon);
-        // POLITIC, CLIMATE and REGFLAT (1FE74): without them every place
-        // reads as region 9
-        m.guard(|m| map::load_tables(m, h)).flatten().ok_or("region tables")?;
+        self.init_game()?;
+        let m = &mut self.m;
         // 135D00's record points at its part (+0Ch)
         m.w32(PICD + 0xC, PICSUB);
         if let Some(r) = opts.region {
@@ -628,6 +630,63 @@ impl Engine {
     }
 }
 
+// ---- main's start-up: the clip window, XnGine's init, the game's init ----
+
+impl crate::xninit::XnHooks for Defaults {
+    fn call(&mut self, m: &mut Machine, addr: u32, eax: u32) -> u32 {
+        self.answer(m, addr, &[eax])
+    }
+}
+
+impl crate::texture::TexHooks for Defaults {
+    fn call(&mut self, m: &mut Machine, addr: u32) {
+        self.answer(m, addr, &[]);
+    }
+}
+
+impl crate::gameinit::GameInitHooks for Defaults {
+    fn game_call(&mut self, m: &mut Machine, addr: u32, eax: u32) -> u32 {
+        match addr {
+            // 1FE74: POLITIC, CLIMATE and REGFLAT, ported (map.rs);
+            // without them every place reads as region 9
+            0x1_FE74 => {
+                let _ = map::load_tables(m, self);
+                0
+            }
+            // 68A1D, the sound start-up: as with sound (harness/scene.py's
+            // answer; 0 ends the game in the "no sound" box)
+            0x6_8A1D => 1,
+            _ => self.answer(m, addr, &[eax]),
+        }
+    }
+    /// 153500's driver call: by default, taken (no carry).
+    fn driver(&mut self, m: &mut Machine, target: u32, eax: u32) -> bool {
+        self.answer(m, target, &[eax]);
+        false
+    }
+}
+
+impl Engine {
+    /// main's steps after Z.CFG that are ported (harness/scene.py's
+    /// session): the clip window 5A661, XnGine's init 4FDB8 and the
+    /// game's init 4ED36 (gameinit.rs) - the fonts, the data files, the
+    /// archives (ARCH3D, MAPS, DAGGER.SND, MONSTER), texture memory, the
+    /// key bindings and XnGine's tables, with the game's set-ups it
+    /// reaches by address answered by `Defaults`. Main's 9DC59 and 44D03
+    /// aren't run (scene.py's 9DC59 fails under dos.py; 4ED36 doesn't read
+    /// 44D03's version text).
+    fn init_game(&mut self) -> Result<(), String> {
+        let (m, h) = (&mut self.m, &mut self.h);
+        crate::gameinit::set_clip(m, 0, 0, 0x13F, 199);
+        m.guard(crate::xninit::init_default).flatten().ok_or("XnGine init 4FDB8")?;
+        let r = m.guard(|m| crate::gameinit::init(h, m)).flatten();
+        if r.is_none() || m.exit_code.is_some() {
+            return Err(format!("init 4ED36: {:?}", h.errors));
+        }
+        Ok(())
+    }
+}
+
 // ---- the key bindings (init.c's controls, 4F07D..4F19C) ----
 
 impl crate::controls::ControlsHooks for Defaults {
@@ -646,15 +705,6 @@ impl crate::controls::ControlsHooks for Defaults {
 pub const ACTIONS: u32 = 0x26;
 
 impl Engine {
-    /// The default bindings, then the controls file (CONTROLS.DAT, or the
-    /// name Z.CFG's `controls` gives) if there is one: init.c's controls,
-    /// ported (controls.rs). Err where the original faults.
-    fn load_controls(&mut self) -> Result<(), String> {
-        let (m, h) = (&mut self.m, &mut self.h);
-        m.guard(|m| crate::controls::load(m, h)).flatten().ok_or("controls")?;
-        Ok(())
-    }
-
     /// The scan or mouse code bound to game action `action` (0..25h):
     /// below C8h a scan code, CAh/CBh the mouse buttons, CCh..CFh mouse
     /// motion.

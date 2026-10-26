@@ -48,6 +48,10 @@ CREATURES = 0x190504
 COUNT = 0x195B14
 AIMS = 400
 AIMS2 = 300
+AIMS3 = 30
+AIMS4 = 120
+# aim block 4: each 2Bh/38h object has a model in the entry past its count
+PAST = [False]
 
 OPS = ['height', 'unit', 'place', 'shift', 'near', 'spot', 'missile', 'walk', 'walk', 'walk',
        'creature', 'creature', 'under', 'sight', 'floor']
@@ -89,13 +93,21 @@ def main():
     e.fatal_box('X', calls, regs=('eax',))
     pw.restore()
     scratch0 = e.read(*SCRATCH)
-    for n in range(count + AIMS + AIMS2):
-        aim = 0 if n < count else 1 if n < count + AIMS else 2
+    for n in range(count + AIMS + AIMS2 + AIMS3 + AIMS4):
+        aim = 0 if n < count else 1 if n < count + AIMS else 2 if n < count + AIMS + AIMS2 else \
+            3 if n < count + AIMS + AIMS2 + AIMS3 else 4
         if n == count:
             r = random.Random(int(sys.argv[3]) * 1000 + 1 if len(sys.argv) > 3 else 1001)
         if n == count + AIMS:
             # aim block 2, its own stream after the earlier lines
             r = random.Random(int(sys.argv[3]) * 1000 + 2 if len(sys.argv) > 3 else 1002)
+        if n == count + AIMS + AIMS2:
+            # aim block 3, its own stream: 14C021's quotient at the edges
+            r = random.Random(int(sys.argv[3]) * 1000 + 3 if len(sys.argv) > 3 else 1003)
+        if n == count + AIMS + AIMS2 + AIMS3:
+            # aim block 4, its own stream: entries past a list's count
+            r = random.Random(int(sys.argv[3]) * 1000 + 4 if len(sys.argv) > 3 else 1004)
+            PAST[0] = True
         pw.restore()
         e.write(SCRATCH[0], scratch0)
         seed = r.getrandbits(32)
@@ -210,6 +222,10 @@ def queue(r, recs, n, zeros=0.3):
 
 def case(r, aim):
     op = r.choice(OPS)
+    if aim == 4:
+        # the visits that walk 2Bh lists and 38h entries
+        op = r.choice(['walk', 'creature', 'missile', 'missile', 'under', 'floor', 'sight'])
+        aim = 0
     if aim == 2:
         op = r.choice(['walk', 'walk', 'creature', 'creature', 'missile', 'under', 'floor', 'sight', 'height',
                        'height', 'unit'])
@@ -222,6 +238,8 @@ def case(r, aim):
     def wr(k, off, s, v):
         w.append((('o', k, off), s, v))
 
+    if aim == 3:
+        return edge_height(r, w)
     if op == 'height':
         terrain(r, w, aim)
         x = r.choice([r.getrandbits(32), r.randrange(0x10000), 0x80, 0x7f, 0xff00, 0x100])
@@ -270,6 +288,8 @@ def case(r, aim):
     for i in range(r.choice([1, 2, 3, 5])):
         parent = r.choice([-1, holder, holder] + blocks)
         kind = r.choice([6, 6, 0x20, 0x20, 0x2b, 0x38, 0x12, 0x12, 2, 0x21, r.randrange(0x40)])
+        if PAST[0]:
+            kind = r.choice([0x2b, 0x38])
         size = 0x300 if kind in (0x38, 0x12) else 0x80
         k = obj(parent, size)
         things.append(k)
@@ -288,11 +308,16 @@ def case(r, aim):
             wr(k, 0x4c, 4, ent)
             for j in range(ne):
                 w.append((ent + 0x42 * j + 4, 4, r.choice([MODELS, MODELS, 0])))
+            if PAST[0]:
+                # a model past the count, which the loops must not reach
+                w.append((ent + 0x42 * ne + 4, 4, MODELS))
         elif kind == 0x38:
             ne = r.choice([0, 1, 3])
             wr(k, 0x1b, 2, ne)
             for j in range(ne):
                 wr(k, 0x47 + 0x42 * j + 4, 4, r.choice([MODELS, MODELS, 0]))
+            if PAST[0]:
+                wr(k, 0x47 + 0x42 * ne + 4, 4, MODELS)
         elif kind == 0x12:
             wr(k, 0x1b, 2, r.choice([0x20, 0x40, 0]))
     # creatures listed at 190504 (some of the things, near the camera)
@@ -427,6 +452,30 @@ def terrain(r, w, aim):
             v = r.choice([i * 4, i * 4, r.randrange(0x400), -r.randrange(0x400)])
         w.append((0xc29b8 + 4 * i, 4, v & 0xffffffff))
     w.append((0xc23d4, 4, r.choice([0x10000, r.getrandbits(32), 0])))
+
+
+def edge_height(r, w):
+    """14B45B at a point whose 14C021 quotient is exactly a target at the
+    edge of 32 bits (7FFFFFFFh, 80000000h less one either way, and the
+    two just past). The point at x & FFh = FFh, the flipped z & FFh = 1
+    takes the cell's lower triangle h00 (row, col), h11 (row+1, col+1),
+    h01 (row, col+1); there the quotient is FFh*e1 + FEh*e2 for the
+    levels' differences h11 - h00 = e1 << 8, h01 - h11 = e2 << 8."""
+    terrain(r, w, 0)
+    t = r.choice([0x7FFFFFFF, 0x7FFFFFFF, 0x7FFFFFFE, 0x80000000, -0x80000000, -0x7FFFFFFF, -0x80000001])
+    # FFh*e1 + FEh*e2 = t: e2 = -t (mod FFh), e1 = (t - FEh*e2)/FFh
+    e2 = t // (2 * 0xFF)
+    e2 += (-t - e2) % 0xFF
+    e1 = (t - 0xFE * e2) // 0xFF
+    assert 0xFF * e1 + 0xFE * e2 == t
+    row, col = r.randrange(0xFF), r.randrange(0xFF)
+    for (dr, dc), lv, v in (((0, 0), 1, 0), ((1, 1), 2, e1), ((0, 1), 3, e1 + e2)):
+        w.append((MAP + (((row + dr) & 0xFF) << 8 | ((col + dc) & 0xFF)), 1, lv | r.choice([0, 0x80])))
+        w.append((0xc29b8 + 4 * lv, 4, v & 0xffffffff))
+    w.append((0xc23d4, 4, 0x10000))
+    x = (r.getrandbits(16) << 16) | col << 8 | 0xFF
+    z = (0x10000 - (row << 8 | 1)) & 0xffffffff
+    return 'height', [x, z], [], w, {}
 
 
 if __name__ == '__main__':
