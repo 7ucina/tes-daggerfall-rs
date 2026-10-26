@@ -1,9 +1,9 @@
 //! The Engine's 3D view against the original's (harness/gen_view.py): the
 //! scene session (Engine::scene, harness/scene.py's steps: Privateer's
 //! Hold), the camera moved by the case's offsets, then the view 10B11
-//! (frame.rs's `camera`) with everything the Engine routes (src/view.rs)
-//! - the objects 82DF6, the models and pictures loaded for real, the
-//! frame 12A870 - and the 320x200 screen compared.
+//! (frame.rs's `camera`) with everything the Engine routes (src/view.rs:
+//! the objects 82DF6, the models and pictures loaded for real, the frame
+//! 12A870), and the 320x200 screen compared.
 mod common;
 
 use daggerfall::engine::Engine;

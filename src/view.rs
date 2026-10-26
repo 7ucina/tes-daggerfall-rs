@@ -387,6 +387,7 @@ pub fn queue_model(m: &mut Machine, rec: u32, tag: u8) {
 /// kind `kind`, scale `scale` into the flats queue as a surface while its
 /// depth is in (0, far) and the queue holds fewer than 201h. EAX: the
 /// surface, or `scale` where it isn't queued.
+#[allow(clippy::too_many_arguments)]
 pub fn queue_flat(m: &mut Machine, x: u32, y: u32, z: u32, pic: u32, frame: u32, kind: u32, scale: u32) -> u32 {
     let (rx, ry, rz) = relative(m, x, y, z);
     let (tx, ty, tz) = crate::poly::transform(m, rx, ry, rz, VIEW);
