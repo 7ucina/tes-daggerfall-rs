@@ -53,6 +53,21 @@ fn palette(exe: &std::path::Path) -> [u32; 256] {
     pal
 }
 
+/// The palette the game last sent the VGA DAC (`Defaults::dac`: 6-bit
+/// values, scaled to 8 here), where it has sent one: the travel map's own
+/// colours, say.
+fn dac_palette(dac: &[u8]) -> Option<[u32; 256]> {
+    if dac.len() != 768 {
+        return None;
+    }
+    let mut pal = [0u32; 256];
+    for (i, c) in dac.chunks(3).enumerate() {
+        let v = |b: u8| (b as u32 * 255 / 63).min(255);
+        pal[i] = v(c[0]) << 16 | v(c[1]) << 8 | v(c[2]);
+    }
+    Some(pal)
+}
+
 /// The game's mode byte: 0 in the world, else a screen is up (3 the
 /// character sheet, 0Eh the logbook ...); and XnGine's screen pointer.
 const MODE: u32 = 0x19_6274;
@@ -139,6 +154,8 @@ fn scan(k: KeyCode) -> Option<u8> {
 struct Shared {
     input: Input,
     frame: Box<[u8; W * H]>,
+    /// The game's DAC palette, once it has sent one (else PAL.PAL's).
+    pal: Option<[u32; 256]>,
     stopped: bool,
 }
 
@@ -182,6 +199,7 @@ fn run_game(mut engine: Engine, link: Link) {
             println!("{msg}");
         }
         publish(&link, &engine.m);
+        link.lock().unwrap().pal = dac_palette(&engine.h.dac);
         if !ok {
             eprintln!("the game stopped: exit {:?}, {:?}", engine.m.exit_code, engine.h.errors);
             link.lock().unwrap().stopped = true;
@@ -209,11 +227,12 @@ impl App {
         let Ok(mut buf) = surface.buffer_mut() else { return };
         let (w, h) = (size.width as usize, size.height as usize);
         let s = self.link.lock().unwrap();
+        let pal = s.pal.unwrap_or(self.pal);
         for y in 0..h {
             let fy = (y * H / h).min(H - 1);
             for x in 0..w {
                 let fx = (x * W / w).min(W - 1);
-                buf[y * w + x] = self.pal[s.frame[fy * W + fx] as usize];
+                buf[y * w + x] = pal[s.frame[fy * W + fx] as usize];
             }
         }
         drop(s);
@@ -340,11 +359,12 @@ fn main() {
         }
         let mut frame = Box::new([0; W * H]);
         show(&engine.m, &mut frame);
+        let pal = dac_palette(&engine.h.dac).unwrap_or(pal);
         write_ppm(&shot, &frame, &pal).expect("write the shot");
         println!("{:?}", engine.state());
         return;
     }
-    let link: Link = Arc::new(Mutex::new(Shared { input: Input::default(), frame: Box::new([0; W * H]), stopped: false }));
+    let link: Link = Arc::new(Mutex::new(Shared { input: Input::default(), frame: Box::new([0; W * H]), pal: None, stopped: false }));
     let game = link.clone();
     std::thread::spawn(move || {
         let img = Image::load(&exe).expect("FALL.EXE (set DAGGER_EXE)");

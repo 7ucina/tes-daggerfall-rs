@@ -187,6 +187,9 @@ pub struct Defaults {
     pub messages: Vec<String>,
     /// Error boxes (archive, faction file, configuration).
     pub errors: Vec<String>,
+    /// The VGA DAC as the game last set it (768 6-bit values; empty until
+    /// a palette is sent: enginedraw.rs), for the front end's colours.
+    pub dac: Vec<u8>,
     /// The front end's input inside a turn (`Feed`). None: message boxes
     /// are not shown (their text goes to `messages`) and the waits for a
     /// key or button let go take it as let go at once.
@@ -245,6 +248,38 @@ impl Defaults {
         // (enginemove.rs)
         if let Some(r) = crate::enginemove::answer(self, m, addr, args) {
             return r;
+        }
+        // the HUD's and the screens' pictures, the font, the message lines
+        // (enginedraw.rs); a message line's text kept for the front end too
+        if addr == 0x7_CBA1 {
+            match args.first() {
+                Some(&p) if p != 0 => self.messages.push(cstr(m, p)),
+                _ => {}
+            }
+        }
+        if let Some(r) = crate::enginedraw::answer(m, &mut self.dac, addr, args) {
+            return r;
+        }
+        // 4A6B5: TEXT.RSC's record into 190FE4, for real (text.rs; the
+        // start's "You pass a stack of firewood" among others)
+        if addr == 0x4_A6B5 {
+            let a = |i: usize| args.get(i).copied().unwrap_or(0);
+            let _ = crate::text::text_record(m, self, a(0), a(1), a(2));
+            return crate::text::WORK;
+        }
+        // the text field's set-up 8C566 and XnGine's key flush 142790
+        // (textfield.rs); the field's frame 8C5C9 stays by address
+        match addr {
+            0x8_C566 => {
+                let a = |i: usize| args.get(i).copied().unwrap_or(0);
+                crate::textfield::open(m, a(0), a(1));
+                return 0;
+            }
+            0x14_2790 => {
+                crate::textfield::flush(m);
+                return 0;
+            }
+            _ => {}
         }
         match addr {
             0x7_E097 => {

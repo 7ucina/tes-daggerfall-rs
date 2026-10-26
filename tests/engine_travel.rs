@@ -54,6 +54,12 @@ fn a_journey_on_the_travel_map() {
     e.turn(&press).expect("the key");
     e.turn(&Input::default()).expect("a turn with the map up");
     assert_eq!(e.m.r8(MODE), 0x13, "the travel map is open");
+    // the map's palette (FMAP_PAL.COL, 8-bit, shifted to 6 by CD367) on
+    // the DAC
+    let dir = daggerfall::exe::Image::path().parent().unwrap().join("ARENA2");
+    let col = std::fs::read(dir.join("FMAP_PAL.COL")).expect("FMAP_PAL.COL");
+    let want: Vec<u8> = col[8..8 + 768].iter().map(|c| c >> 2).collect();
+    assert_eq!(e.h.dac, want, "the map's palette on the DAC");
     // the whole map: region 11h clicked
     let (x, y) = region_pixel(&e, 0x11);
     click(&mut e, x, y);
@@ -83,6 +89,8 @@ fn a_journey_on_the_travel_map() {
     let (bx, by) = ((w(b) + w(b + 4)) / 2, (w(b + 2) + w(b + 6)) / 2);
     click(&mut e, bx, by);
     assert_eq!(e.m.r8(MODE), 0, "the map is closed");
+    let game: Vec<u8> = (0..768).map(|i| e.m.r8(e.m.r32(0x19_97F4) + i) & 0x3F).collect();
+    assert_eq!(e.h.dac, game, "the game's palette back on the DAC");
     assert!(e.m.r32(MINUTES) > start_minutes, "time passed on the journey");
     let world = e.m.r32(e.m.r32(WORLD) + 0x1B) & 0xFFFF;
     assert_ne!(world, start_world, "the player is somewhere else");
