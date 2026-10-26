@@ -10,8 +10,8 @@
 //! into +3Ch and returns: that span draws nothing (kept).
 //!
 //! - **155610** (`setup`): +4Ch nonzero - a translucent flat - takes
-//!   157E20. Otherwise the shade starts at (+44h >> 8 & FF00h) + 186A0h
-//!   and grows by the scene's lights (136540.., 1Dh-byte records, at most
+//!   157E20. Otherwise the shade starts at (+44h >> 8 & FF00h) + the
+//!   light level 12A4F0 patches into 155636, and grows by the scene's lights (136540.., 1Dh-byte records, at most
 //!   [13690D] of them, 32 at most - a negative count is kept): a kind-8
 //!   light adds its +0Ch << 8 and is tried again without advancing (kept:
 //!   it repeats until the shade reaches the limit); another adds
@@ -59,7 +59,8 @@ const SQRT: u32 = 0x15_E500;
 /// on until the shade reaches the limit, wrapping: millions of repeats for
 /// a step that wraps negative). Past what gen_flatdraw's budget (5M
 /// instructions, ~9 a repeat) runs; a real light (+0Ch >= 100h) needs at
-/// most 32K. Its aimed wraps need under 1K or over 4M.
+/// most 32K. Its aimed wraps need under 1K or over 4M. gen_flatpoly and
+/// gen_poly's frames stop the original here (its next visit of 1556DB).
 const REPEATS: u32 = 1 << 20;
 
 fn sar(v: u32, n: u32) -> u32 {
@@ -106,7 +107,8 @@ pub fn setup(m: &mut Machine, s: u32) -> Option<()> {
     if m.faulted() {
         return Some(());
     }
-    let mut ebp = (((m.r32(f(0x44)) >> 8) & 0xFF00).wrapping_add(0x186A0)) as i32;
+    // 155634's addend: 12A4F0 patches the scene's light level in
+    let mut ebp = (((m.r32(f(0x44)) >> 8) & 0xFF00).wrapping_add(m.r32(0x15_5636))) as i32;
     let mut edi = LIGHTS;
     let mut ecx = m.r32(LIGHT_COUNT) as i32;
     let lim = m.r32(LIMIT) as i32;
@@ -246,8 +248,8 @@ pub fn span(m: &mut Machine, drawer: u32, s: u32, dst: u32, count: u32, x: u32, 
 #[allow(clippy::too_many_arguments)]
 fn draw(m: &mut Machine, kind: u32, d: &Drawer, s: u32, dst: u32, count: u32, x: u32, depth: u32) {
     let f = |o: u32| s.wrapping_add(o);
-    // the prologue
-    let x = x.wrapping_sub(0x2710);
+    // the prologue; the drawer's first `sub ebx, imm`: the init patches the view's width - 1 in
+    let x = x.wrapping_sub(m.r32(kind.wrapping_add(2)));
     let r = m.r32(d.recip);
     let c = m.r32((depth >> 13).wrapping_mul(4).wrapping_add(r));
     if m.faulted() {

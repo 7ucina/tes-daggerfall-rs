@@ -67,7 +67,7 @@ impl RenderHooks for Rec {
         common::log(m, &mut self.calls, format!("{addr:x}{a}"));
         0
     }
-    fn picture(&mut self, _: &mut Machine, _: u32, _: u32) -> Option<u32> {
+    fn picture(&mut self, _: &mut Machine, _: u32, _: u32, _: u32) -> Option<u32> {
         unreachable!("the cases queue no objects")
     }
 }
