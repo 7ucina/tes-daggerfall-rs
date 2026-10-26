@@ -26,10 +26,16 @@ a picked object now and then, the marks of the blocks seen (fill(mseed)
 set now and then).
 
 Lines:
-  case N | dx dz first eye pitch heading bob cheat redraw mseed mmask | notes HEX | pick P |
-    text T | events E;... | <calls ...> | ok|fault|exit|hang |
+  case N | dx dz first eye pitch heading bob cheat redraw mseed mmask cy
+    initnote tail clock | notes HEX | pick P | hide O,V;... | text T |
+    events E;... | <calls ...> | ok|fault|exit|hang |
     dg <digest> xn <digest> notes <digest>
+  aimed                       (the aimed cases follow)
   start REGION LOCATION t     (the blocks after the first)
+`cy` the camera's y set (or -), `initnote` a note shown from before
+([196DAC] the first note's text), `tail` the notes' last byte (+7FFh),
+`clock` the BIOS clock [46C] (bit 3 blinks the pick), `hide` objects
+whose +15h word is set to V (bits 200h/400h).
 
     gen_automap.py FALL.EXE GAME_DIR [seed [count]]"""
 import os
@@ -46,6 +52,7 @@ from unicorn import UC_HOOK_CODE  # noqa: E402
 BUDGET = 400_000_000
 # the automap object's marks of the blocks seen: +847h to its end (2800h)
 MARKS = 0x2800 - 0x847
+AIMED = 20
 LIMIT = 4
 CAMERA = 0x195AA4
 KEYS = 0x142308
@@ -151,6 +158,23 @@ def event(r):
     return b, x, y, arrow, esc
 
 
+def aimed_event(r, aim):
+    """An aimed case's frame input: the turn, slice, note and map-click
+    buttons, clicked at their edges (one inside) now and then."""
+    if aim == 'turn':
+        i = r.choice([5, 6])
+    elif aim == 'slice':
+        i = r.choice([7, 8])
+    elif aim in ('notes', 'blink'):
+        i = r.choice([10, 11, 10])
+    else:
+        i = r.choice([10, 1, 2, 3, 4, 5, 6])
+    x0, y0, x1, y1 = BUTTONS[i]
+    x = r.choice([x0 + 1, x1 - 1, r.randrange(x0 + 1, x1), x0, x1])
+    y = r.choice([y0 + 1, y1 - 1, r.randrange(y0 + 1, y1), y0, y1])
+    return r.choice([1, 1, 2, 0]), x, y, 0, 0
+
+
 def notes(r, ids):
     """A notes block: word id (an object's, or another), its text."""
     out = bytearray()
@@ -175,9 +199,10 @@ def kind6(e):
     return out
 
 
-def block(s, rng, count, first):
+def block(s, rng, count, first, aimed=False):
     e = s.e
-    run = Run(s)
+    run = getattr(s, 'run', None) or Run(s)
+    s.run = run
     for n in range(first, first + count):
         s.restore()
         del run.calls[:]
@@ -194,7 +219,15 @@ def block(s, rng, count, first):
             heading = rng.randrange(0, 0x800)
             bob = rng.choice([0, 1])
             cheat = rng.choice([0, 1, 1])
+        aim = rng.choice(['turn', 'slice', 'notes', 'hide', 'blink']) if aimed else None
+        if aim == 'turn':
+            first_done = 1
+            heading = rng.choice([rng.randrange(0x3E0, 0x420), rng.randrange(0x7E0, 0x800), rng.randrange(0, 0x20)])
         cam = e.u32(CAMERA)
+        cy = None
+        if aim == 'slice':
+            cy = (rng.choice([-0xC00, 0xC00]) + rng.randrange(-0x20, 0x21)) & 0xFFFFFFFF
+            e.w32(cam + 0xB, cy)
         e.w32(cam + 7, (e.u32(cam + 7) + dx) & 0xFFFFFFFF)
         e.w32(cam + 0xF, (e.u32(cam + 0xF) + dz) & 0xFFFFFFFF)
         e.w8(0x17A11D, first_done)
@@ -217,19 +250,40 @@ def block(s, rng, count, first):
         if mseed:
             e.write(e.u32(0x196DA0) + 0x847, bytes(b & mmask for b in fill(mseed, MARKS)))
         objs = kind6(e) if n != first else []
+        pick = rng.choice(objs) if objs and (rng.random() < 0.5 or aim in ('notes', 'blink')) else 0
         nb = notes(rng, [e.u16(o + 0x1F) for o in objs]) if n != first else b''
+        if aim == 'notes' and pick:
+            # a decoy whose id differs from the pick's above bit 11, then its own
+            pid = e.u16(pick + 0x1F)
+            nb = (pid ^ 0x1000).to_bytes(2, 'little') + b'decoy\0' + pid.to_bytes(2, 'little') + b'own\0' + nb
         data = e.u32(0x196DB4)
         e.write(data, nb + b'\0\0\0')
-        pick = rng.choice(objs) if objs and rng.random() < 0.5 else 0
+        tail = rng.randrange(1, 0x100) if aim == 'notes' else 0
+        e.w8(data + 0x7FF, tail)
         e.w32(0x196DB0, pick)
-        e.w32(0x196DAC, 0)
+        # a note shown from before ([190DE8] cleared by the screen)
+        initnote = 1 if aim == 'notes' and rng.random() < 0.6 else 0
+        e.w32(0x196DAC, data + 2 if initnote else 0)
+        hide = []
+        if aim == 'hide':
+            for o in rng.sample(objs, min(len(objs), 12)):
+                v = e.u16(o + 0x15) | rng.choice([0x200, 0x400])
+                e.w16(o + 0x15, v)
+                hide.append((o, v))
+        if aim == 'blink':
+            e.w32(0x46C, e.u32(0x46C) & ~8 & 0xFFFFFFFF)
+        clock = e.u32(0x46C)
         run.text = bytes(rng.randrange(0x41, 0x7b) for _ in range(rng.choice([0, 3, 8]))) if n != first else b''
         run.events = [event(rng) for _ in range(LIMIT)] if n != first else []
+        if aim:
+            run.events = [aimed_event(rng, aim) for _ in range(LIMIT)]
         for c in ARROWS + (1,):
             e.w8(KEYS + c, 0)
         e.w8(0x12AC00, 0)
-        head = 'case %d | %d %d %d %x %x %x %d %d %d %x %x | notes %s | pick %x | text %s | events %s' % (
-            n, dx, dz, first_done, eye, pitch, heading, bob, cheat, redraw, mseed, mmask, nb.hex() or '-', pick,
+        head = 'case %d | %d %d %d %x %x %x %d %d %d %x %x %s %d %x %x | notes %s | pick %x | hide %s | text %s | events %s' % (
+            n, dx, dz, first_done, eye, pitch, heading, bob, cheat, redraw, mseed, mmask,
+            '%x' % cy if cy is not None else '-', initnote, tail, clock, nb.hex() or '-', pick,
+            ';'.join('%x,%x' % h for h in hide) or '-',
             run.text.decode() or '-', ';'.join('%d,%d,%d,%d,%d' % ev for ev in run.events) or '-')
         try:
             e.call(0x26904, budget=BUDGET)
@@ -260,7 +314,12 @@ def main():
     exe, game = sys.argv[1], sys.argv[2]
     seed = int(sys.argv[3]) if len(sys.argv) > 3 else 1
     count = int(sys.argv[4]) if len(sys.argv) > 4 else 24
-    n = block(Scene(exe, game), random.Random(seed), count, 0)
+    sc = Scene(exe, game)
+    n = block(sc, random.Random(seed), count, 0)
+    # the aimed cases: the turn wrap, the slice's edges, notes with a decoy
+    # id and a tail byte, hidden objects, the pick blinking
+    print('aimed', flush=True)
+    n = block(sc, random.Random(seed * 77 + 5), AIMED, n, aimed=True)
     for i, (region, location, kind, cases) in enumerate(STARTS):
         print('start %d %d %s' % (region, location, kind), flush=True)
         n = block(Scene(exe, game, start=(region, location, kind)), random.Random(seed * 1000 + i + 1), cases, n)

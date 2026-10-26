@@ -117,6 +117,9 @@ fn automap_matches_the_original() {
     let mut n = 0;
     let mut start = None;
     for line in common::vectors("automap.txt").lines() {
+        if line == "aimed" {
+            continue;
+        }
         if let Some(s) = line.strip_prefix("start ") {
             let w: Vec<&str> = s.split(' ').collect();
             start = Some((w[0].parse::<u8>().unwrap(), w[1].parse::<u32>().unwrap(), w[2].as_bytes()[0]));
@@ -131,8 +134,18 @@ fn automap_matches_the_original() {
         let (bob, cheat): (u8, u8) = (o[6].parse().unwrap(), o[7].parse().unwrap());
         let notes = f[2].trim_start_matches("notes ");
         let pick = common::hex(f[3].trim_start_matches("pick "));
-        let text = f[4].trim_start_matches("text ");
-        let events: Vec<[u32; 5]> = match f[5].trim_start_matches("events ") {
+        let hide: Vec<(u32, u16)> = match f[4].trim_start_matches("hide ") {
+            "-" => vec![],
+            s => s
+                .split(';')
+                .map(|h| {
+                    let (o, v) = h.split_once(',').unwrap();
+                    (common::hex(o), common::hex(v) as u16)
+                })
+                .collect(),
+        };
+        let text = f[5].trim_start_matches("text ");
+        let events: Vec<[u32; 5]> = match f[6].trim_start_matches("events ") {
             "-" => vec![],
             s => s
                 .split(';')
@@ -145,6 +158,10 @@ fn automap_matches_the_original() {
         let mut e = Engine::scene_at(&img, start).expect("scene");
         let m = &mut e.m;
         let cam = m.r32(CAMERA);
+        if o[11] != "-" {
+            m.w32(cam + 0xB, common::hex(o[11]));
+        }
+        let (initnote, tail, clock): (u8, u8, u32) = (o[12].parse().unwrap(), common::hex(o[13]) as u8, common::hex(o[14]));
         m.w32(cam + 7, m.r32(cam + 7).wrapping_add(dx as u32));
         m.w32(cam + 0xF, m.r32(cam + 0xF).wrapping_add(dz as u32));
         m.w8(0x17_A11D, first);
@@ -173,8 +190,13 @@ fn automap_matches_the_original() {
         for (i, b) in nb.iter().enumerate() {
             m.w8(data + i as u32, *b);
         }
+        m.w8(data + 0x7FF, tail);
         m.w32(0x19_6DB0, pick);
-        m.w32(0x19_6DAC, 0);
+        m.w32(0x19_6DAC, if initnote != 0 { data + 2 } else { 0 });
+        for &(o, v) in &hide {
+            m.w16(o + 0x15, v);
+        }
+        m.w32(0x46C, clock);
         for c in ARROWS.iter().chain([1].iter()) {
             m.w8(KEYS + c, 0);
         }
@@ -186,7 +208,7 @@ fn automap_matches_the_original() {
             mouse: (0, 0, 0),
             text: if text == "-" { vec![] } else { text.as_bytes().to_vec() },
             frames: 0,
-            stale: f[6]
+            stale: f[7]
                 .split(' ')
                 .collect::<Vec<_>>()
                 .windows(2)
@@ -225,7 +247,7 @@ fn automap_matches_the_original() {
             xn,
             nd
         );
-        let want = f[6..].join(" | ");
+        let want = f[7..].join(" | ");
         if got != want {
             bad.push(format!("case {case}:\n  want {want}\n  got  {got}"));
         }
