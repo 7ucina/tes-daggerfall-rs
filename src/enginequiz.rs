@@ -123,3 +123,93 @@ pub fn run(m: &mut Machine, h: &mut Defaults, answers: &[u8]) -> Option<u32> {
     let mut q = Quiz::new(h, answers);
     question::run(m, &mut q)
 }
+
+/// generate.c's screens (generate.rs) in the Engine: drawn by the port,
+/// the files loaded for real, input from the front end's `Feed` when one
+/// is set, else from `script` (mouse states: buttons, x, y); the text
+/// field takes `name` whole at its first frame (the field's typing,
+/// textfield.rs, is not wired to the front end here). The per-frame
+/// input, notices, messages and sound go to `Defaults` by address.
+pub struct Gen<'a> {
+    pub h: &'a mut Defaults,
+    pub script: VecDeque<(u8, u16, u16)>,
+    pub name: Vec<u8>,
+    field: u32,
+}
+
+impl crate::archive::ArchiveHooks for Gen<'_> {
+    fn error(&mut self, m: &mut Machine, msg: u32) {
+        crate::archive::ArchiveHooks::error(self.h, m, msg);
+    }
+}
+
+impl crate::text::TextHooks for Gen<'_> {
+    fn quest_symbol(&mut self, m: &mut Machine, name: u32, kind: u32, other: u32) -> Option<u32> {
+        crate::text::TextHooks::quest_symbol(self.h, m, name, kind, other)
+    }
+    fn building_npc(&mut self, m: &mut Machine, building: u32) -> u32 {
+        crate::text::TextHooks::building_npc(self.h, m, building)
+    }
+}
+
+impl crate::generate::GenerateHooks for Gen<'_> {
+    fn load_file(&mut self, m: &mut Machine, name: u32, dest: u32) -> Option<u32> {
+        disk::load_file(m, self, name, dest)
+    }
+    /// The screen is the front end's to show.
+    fn flip(&mut self, _m: &mut Machine, _file: u32, _line: u32) {}
+    fn mouse(&mut self, m: &mut Machine) -> bool {
+        if let Some(feed) = self.h.feed.as_mut() {
+            let inp = feed(m);
+            apply(m, &inp);
+            return true;
+        }
+        match self.script.pop_front() {
+            Some((b, x, y)) => {
+                m.w8(MOUSE, b);
+                m.w16(MOUSE + 4, x);
+                m.w16(MOUSE + 6, y);
+                // the BIOS ticks go on (91817 steps every six)
+                m.w32(0x46C, m.r32(0x46C).wrapping_add(7));
+                true
+            }
+            None => false,
+        }
+    }
+    fn cursor(&mut self, _m: &mut Machine, _x: i32, _y: i32) {}
+    fn hide_mouse(&mut self, _m: &mut Machine) {}
+    fn show_mouse(&mut self, _m: &mut Machine) {}
+    fn frame(&mut self, m: &mut Machine) -> Option<()> {
+        self.h.answer(m, 0x4_25F2, &[]);
+        Some(())
+    }
+    fn present(&mut self, m: &mut Machine) {
+        self.h.answer(m, 0x3_F358, &[]);
+    }
+    fn message(&mut self, m: &mut Machine, id: u32, kind: u32) {
+        self.h.answer(m, 0x3_F09F, &[id, kind]);
+    }
+    fn notice(&mut self, m: &mut Machine, id: u32, kind: u32) {
+        self.h.answer(m, 0x3_F181, &[id, kind]);
+    }
+    fn field_open(&mut self, _m: &mut Machine, buf: u32, _n: u32) {
+        self.field = buf;
+    }
+    fn field_frame(&mut self, m: &mut Machine) -> Option<u32> {
+        for (i, &b) in self.name.iter().take(0x1F).chain([0u8].iter()).enumerate() {
+            m.w8(self.field + i as u32, b);
+        }
+        Some(1)
+    }
+    fn sound(&mut self, m: &mut Machine, n: u32) {
+        self.h.answer(m, 0x6_998C, &[n]);
+    }
+}
+
+/// generate.c's screens (9063D) run on `script` (or the front end's feed)
+/// with the name `name`: its result (1 when the summary's roll ended it),
+/// or None where it stopped (the script ran out, a fault).
+pub fn generate(m: &mut Machine, h: &mut Defaults, script: &[(u8, u16, u16)], name: &str) -> Option<u32> {
+    let mut g = Gen { h, script: script.iter().copied().collect(), name: name.bytes().collect(), field: 0 };
+    m.guard(|m| crate::generate::generate(m, &mut g)).flatten()
+}
