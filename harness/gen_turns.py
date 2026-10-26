@@ -6,15 +6,22 @@ on the scene session (harness/scene.py), as the Engine plays them
 Each block starts from a scene (Privateer's Hold for `count` turns,
 then outdoors near Privateer's Hold and in a town (region 23), each for
 `count`; then 32 turns each of rain outdoors, snow in the town and the
-dungeon with the view the whole screen) and runs its turns in a row on it, each turn's input written first exactly as
+dungeon with the view the whole screen; then, with a character given
+attributes (the booted one's are all 0), `count` turns outdoors resting
+(the rest key, "until healed" clicked) and 32 in Privateer's Hold tired
+out the first minute - passing out, its box shown and closed through the
+frames fed inside the turn, `feed`) and runs its turns in a row on it, each turn's input written first exactly as
 the Engine's apply_input writes it (the scan table, the mouse buttons and
 motion, a BIOS tick, eight of XnGine's timer counts). Only what stands for
 hardware is stubbed on both sides - Engine::turn answers the same
-addresses by default: 12B47E and 12B136 (the mouse driver's motion and
-its buttons and place: the Engine's input writes those itself, as the
-turn's input here does), CDD81 (the palette to the
-DAC, waits on the retrace), 13A52 (a screenshot), C7F00 (a DOS time
-slice), 2B5EF (qcom's debug window). A screen's spin on a key of the
+addresses by default: 12B47E (the mouse driver's motion: the Engine's
+input writes it itself, as the turn's input here does), CDD81 (the
+palette to the DAC, waits on the retrace; in a fed block, inside the
+message box's code, the next frame's input taken), 13A52 (a screenshot),
+C7F00 (a DOS time slice), 2B5EF (qcom's debug window); and 12B136 (the
+mouse driver's read) as the Engine's `mouse_read`: the turn's first read
+finds the buttons as held, a later one let go (a fed block: the next
+frame). A screen's spin on a key of the
 scan table (`cmp byte [key], 0; jne` to itself, 31 of them) has the key
 let go at once, the keyboard interrupt's part, as the Engine's defaults
 do without a front end's feed.
@@ -26,8 +33,14 @@ Lines:
   start REGION LOCATION d|t   (or `start z` for Z.CFG's own)
   setup | dg <digest>         (DGROUP as the scene left it)
   poke ADDR SIZE VALUE        (hex: written after the set-up, both sides:
-                               a forced weather, the view's size)
-  turn N | keys.. buttons dx dy | ok | screen <digest> dg <digest>
+                               a forced weather, the view's size, the
+                               character)
+  feed                        (the frames shown inside the block's turns
+                               - a modal loop's, a spin's, a held button's
+                               wait - take Enter on the even ones and
+                               nothing on the odd: the Engine's feed)
+  turn N | keys.. buttons dx dy [x,y] | ok | screen <digest> dg <digest>
+                              (x,y: the cursor put there, where given)
 `dg`: DGROUP 170000..1B6000, the C runtime's start-up stack 1B53D8..1B5520
 (residue) zeroed. A fault, exit or hang ends the block:
   turn N | ... | fault ...  /  exit ...  /  hang"""
@@ -42,12 +55,12 @@ from scene import Scene  # noqa: E402
 from unicorn import UC_HOOK_CODE, UcError  # noqa: E402
 from unicorn.x86_const import UC_X86_REG_EFLAGS  # noqa: E402
 
-BUDGET = 400_000_000
+BUDGET = int(os.environ.get('TURN_BUDGET', 400_000_000))   # (TURN_BUDGET: a debugging aid)
 KEYS, BUTTONS, MOTION = 0x142308, 0x152A30, 0x152A20
 MOUSE = 0x12AC00
 TICKS, XN_TICKS = 0x46C, 0x1A3F40
 DG, DG_END = 0x170000, 0x1B6000
-STUBS = (0x12b47e, 0x12b136, 0xcdd81, 0x13a52, 0xc7f00, 0x2b5ef)
+STUBS = (0x12b47e, 0x13a52, 0xc7f00, 0x2b5ef)
 
 # the scripted input, turn by turn (repeating): (scan codes, buttons, dx, dy)
 SCRIPT = [((), 0, 0, 0), ((), 0, 0, 0), ((0x48,), 0, 0, 0), ((0x48,), 0, 0, 0),
@@ -91,8 +104,45 @@ def whole(e):
     return [(at, 2, e.u16(at) | 1)]
 
 
+PLAYER = 0x195BE0
+BINDINGS = 0x195EB0
+
+
+def character(e):
+    # the scene's character is the booted data's (attributes 0, so a full
+    # fatigue of 0 and passing out without end): attributes and their
+    # maxima 50, fatigue full, health 40 of 100
+    p = e.u32(PLAYER)
+    out = [(p + 0x20 + 2 * i, 2, 50) for i in range(8)] + [(p + 0x30 + 2 * i, 2, 50) for i in range(8)]
+    return out + [(p + 0x9B, 2, 100 << 6), (p + 0x7E, 2, 100), (p + 0x7C, 2, 40)]
+
+
+def rest_script(e):
+    # the rest key (action 0Ch's binding), then "until healed" (the rest
+    # screen's middle button, 88h..B7h x 3Fh..56h) clicked, then resting
+    k = e.u8(BINDINGS + 0xC)
+    at = (0x9F, 0x4A)
+    return ([((), 0, 0, 0), ((k,), 0, 0, 0), ((), 0, 0, 0), ((), 0, 0, 0, at), ((), 1, 0, 0, at),
+             ((), 0, 0, 0, at)] + [((), 0, 0, 0)] * 58)
+
+
+def exhausted(e):
+    # a character (as `character`) at 5/64ths of fatigue, a minute's worth
+    # of BIOS ticks (90) since game time was last brought up ([195C40]):
+    # the first turn's minute tires it out, which in a dungeon is death
+    out = character(e)
+    p = e.u32(PLAYER)
+    out = [x for x in out if x[0] != p + 0x9B] + [(p + 0x9B, 2, 5)]
+    return out + [(0x195C40, 4, (e.u32(TICKS) - 90) & 0xFFFFFFFF)]
+
+
+def idle_script(e):
+    return [((), 0, 0, 0)]
+
+
 STARTS = [(None, None, None), ((17, 179, 't'), None, None), ((23, 0, 't'), None, None),
-          ((17, 179, 't'), 32, rain), ((23, 0, 't'), 32, snow), (None, 32, whole)]
+          ((17, 179, 't'), 32, rain), ((23, 0, 't'), 32, snow), (None, 32, whole),
+          ((17, 179, 't'), None, character, rest_script), (None, 32, exhausted, idle_script, True)]
 # DGROUP's C runtime start-up stack: residue of the DOS start-up the
 # Engine doesn't run (nothing reads it), zeroed in the digest
 RESIDUE = (0x1B53D8, 0x1B5520)
@@ -105,7 +155,7 @@ LAST_KEY, SHIFTS = 0x142307, 0x142388
 MODIFIERS = {0x1D: 8, 0x2A: 1, 0x36: 2, 0x38: 4}
 
 
-def apply(e, keys, buttons, dx, dy):
+def apply(e, keys, buttons, dx, dy, at=None):
     # what the handler does for the keys let go, then for those pressed
     # (as Engine::turn's apply_input)
     was = [e.read(KEYS + c, 1)[0] != 0 for c in range(0xC8)]
@@ -121,6 +171,9 @@ def apply(e, keys, buttons, dx, dy):
     e.w8(BUTTONS, buttons & 1)
     e.w8(BUTTONS + 1, buttons >> 1 & 1)
     e.w8(MOUSE, buttons)
+    if at is not None:
+        e.w16(MOUSE + 4, at[0] & 0xFFFF)
+        e.w16(MOUSE + 6, at[1] & 0xFFFF)
     e.w32(MOTION, dx & 0xFFFFFFFF)
     e.w32(MOTION + 4, dy & 0xFFFFFFFF)
     e.w32(TICKS, (e.u32(TICKS) + 1) & 0xFFFFFFFF)
@@ -131,11 +184,18 @@ def main():
     exe, game = sys.argv[1], sys.argv[2]
     count = int(sys.argv[4]) if len(sys.argv) > 4 else 64
     first = 0
-    for start, n, pokes in STARTS:
+    # TURN_BLOCKS=i,j..: only those blocks (a debugging aid; vectors are
+    # made with all)
+    only = os.environ.get('TURN_BLOCKS')
+    only = None if only is None else {int(x) for x in only.split(',')}
+    for i, (start, n, pokes, *script) in enumerate(STARTS):
         n = count if n is None else n
+        if only is not None and i not in only:
+            first += n
+            continue
         print('start z' if start is None else 'start %d %d %s' % start, flush=True)
         s = Scene(exe, game, start=start)
-        block(s, n, first, pokes)
+        block(s, n, first, pokes, script[0] if script else None, len(script) > 1 and script[1])
         s.e.close()   # each session's ~1 GB freed before the next (MEMCAP)
         first += n
 
@@ -161,13 +221,51 @@ def spins(e):
     return out
 
 
-def block(s, count, first, pokes=None):
+# a fed block's frames inside a turn (the Engine's `Defaults::feed`, as
+# tests/turns.rs gives it): the k-th frame shown in a modal loop takes
+# Enter held when k is even, nothing when odd
+BOX_CODE = (0x3E800, 0x3FA00)
+
+
+def block(s, count, first, pokes=None, script=None, feed=False):
     """`count` turns in a row on `s`, after `pokes` (written after the
     set-up's digest, as `poke` lines); files (TURN_PNG) numbered from
     `first`, as tests/turns.rs numbers them."""
     e = s.e
     for a in STUBS:
         e.stub(a, lambda m: m.set_reg('eax', 0))
+
+    frames = {'k': 0}
+
+    def present(m):
+        keys = (0x1C,) if frames['k'] % 2 == 0 else ()
+        frames['k'] += 1
+        apply(m, keys, 0, 0, 0)
+
+    # 12B136, the mouse driver's read: the turn's first read finds the
+    # buttons as the turn holds them; a later one in the same turn (a wait
+    # for the click's release) finds them let go - or, in a fed block, a
+    # held button takes the next frame (the Engine's `mouse_read`)
+    reads = {'n': 0}
+
+    def mouse_read(m):
+        if feed and m.u8(MOUSE):
+            present(m)
+        elif reads['n']:
+            m.w8(MOUSE, 0)
+        reads['n'] += 1
+        m.set_reg('eax', 0)
+
+    e.stub(0x12b136, mouse_read)
+
+    # CDD81, the frame shown: in a fed block, inside the message box's code
+    # the next frame's input taken (the Engine's ModalHooks)
+    def shown(m):
+        if feed and BOX_CODE[0] <= m.u32(m.reg('esp')) < BOX_CODE[1]:
+            present(m)
+        m.set_reg('eax', 0)
+
+    e.stub(0xcdd81, shown)
     state = {'head': 0}
 
     def at_head(uc, addr, size, _):
@@ -182,6 +280,8 @@ def block(s, count, first, pokes=None):
     # do without a front end's feed
     def let_go(uc, addr, size, key):
         if e.u8(key):
+            if feed:
+                present(e)
             e.w8(key, 0)
 
     for at, key in spins(e):
@@ -197,10 +297,17 @@ def block(s, count, first, pokes=None):
     for a, size, v in (pokes(e) if pokes else []):
         e.write(a, v.to_bytes(size, 'little'))
         print('poke %x %x %x' % (a, size, v), flush=True)
+    if feed:
+        print('feed', flush=True)
+    script = script(e) if script else SCRIPT
     for n in range(count):
-        keys, buttons, dx, dy = SCRIPT[n % len(SCRIPT)]
-        apply(e, keys, buttons, dx, dy)
+        keys, buttons, dx, dy, *at = script[n % len(script)]
+        at = at[0] if at else None
+        apply(e, keys, buttons, dx, dy, at)
+        reads['n'] = 0
         head = 'turn %d | %s %d %d %d' % (n, ','.join('%x' % k for k in keys) or '-', buttons, dx, dy)
+        if at is not None:
+            head += ' %d,%d' % at
         esp = emu.STACK_TOP - 0x400
         for x, v in dict(eax=0, edx=0, ebx=0, ecx=0, esi=0, edi=0, ebp=esp + 0x58, esp=esp).items():
             e.set_reg(x, v)
@@ -218,6 +325,11 @@ def block(s, count, first, pokes=None):
             print('%s | exit %s' % (head, ' '.join(s.log)), flush=True)
             return
         if state['head'] < 2:
+            if os.environ.get('TURN_BUDGET'):
+                eip = e.uc.reg_read(emu.UC_X86_REG_EIP) if hasattr(emu, 'UC_X86_REG_EIP') else None
+                from unicorn.x86_const import UC_X86_REG_EIP, UC_X86_REG_ESP
+                esp = e.uc.reg_read(UC_X86_REG_ESP)
+                print('hang at %x stack %s' % (e.uc.reg_read(UC_X86_REG_EIP), ' '.join('%x' % e.u32(esp + 4 * i) for i in range(24))), file=sys.stderr)
             print('%s | hang' % head, flush=True)
             return
         print('%s | ok | screen %08x dg %08x' % (head, fnv(s.screen()), fnv(dgroup(e))), flush=True)

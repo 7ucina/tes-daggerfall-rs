@@ -16,6 +16,12 @@ pub fn cast(d: &mut Defaults, m: &mut Machine, spell: u32, target: u32, forced: 
     let _ = crate::effect::cast(m, &mut Casting(d), spell, target, forced, 0);
 }
 
+/// 5A72F: a minute of `creature`'s effects (effect::tick_effects) over
+/// the same hooks.
+pub fn tick(d: &mut Defaults, m: &mut Machine, creature: u32) {
+    let _ = crate::effect::tick_effects(m, &mut Casting(d), creature);
+}
+
 /// The spell runtime's hooks over the Engine's defaults.
 pub(crate) struct Casting<'a>(pub(crate) &'a mut Defaults);
 
