@@ -63,6 +63,7 @@ fn matches_original() {
         let mut ends = Vec::new();
         if op == "line" {
             ends = f[1].split(' ').map(hex).collect();
+            put(&mut m, LIST, &[0; 0x3B]);
         } else {
             let rec = bytes(f[1]);
             let w = |at: usize| u16::from_le_bytes([rec[at], rec[at + 1]]) as u32;

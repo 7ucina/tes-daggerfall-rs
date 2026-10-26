@@ -116,6 +116,8 @@ def case(n, aim=False):
             b = [(a[0] + t) & 0xffffffff, (a[1] + r.choice([t, -t])) & 0xffffffff]
         poke(1, 0x12b508, r.getrandbits(8))
         ends = a + b
+        # the record digested is cleared (an earlier case's otherwise)
+        e.write(LIST, bytes(rec))
     else:
         g = geometry()
         full = False
