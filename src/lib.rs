@@ -142,4 +142,8 @@ pub mod view;
 pub mod xnanim;
 pub mod xnworld;
 pub mod encounter;
+pub mod fog;
+pub mod pace;
+pub mod ambient;
+pub mod weapon;
 pub mod xnpick;
