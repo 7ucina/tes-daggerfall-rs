@@ -30,6 +30,9 @@ pub fn answer(d: &mut Defaults, m: &mut Machine, addr: u32, args: &[u32]) -> Opt
         // distance across (attack::across)
         0x8_2609 => Some(crate::walk::climbable(a(0)) as u32),
         0xC_7FD9 => Some(crate::attack::across(a(0), a(1), a(2), a(3))),
+        // CE6D4(a, angle): a times the sine (xnvec.rs; the screen shake's
+        // offset, frame::shake)
+        0xC_E6D4 => Some(crate::xnvec::sine_times(m, a(0), a(1))),
         // 23C72(a, b): the line of sight
         0x2_3C72 => crate::collide::sight(m, d, a(0), a(1)),
         // 2455D(o): the floor under o over the whole world

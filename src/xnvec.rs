@@ -94,3 +94,10 @@ pub fn angles(m: &mut Machine, x: u32, y: u32, z: u32) -> (u32, u32) {
     };
     (crate::view::arcsine(m, v), yaw)
 }
+
+/// CE6D4(a, angle): `a` times the sine table's entry at 150200h + 4 x
+/// `angle` (not masked), bits 28..59 of the signed product.
+pub fn sine_times(m: &Machine, a: u32, angle: u32) -> u32 {
+    let s = m.r32(0x15_0200u32.wrapping_add(angle.wrapping_mul(4))) as i32 as i64;
+    ((s * a as i32 as i64) >> 28) as u32
+}
