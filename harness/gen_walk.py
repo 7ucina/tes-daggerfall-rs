@@ -41,6 +41,9 @@ def answer():
 
 
 NAMES = [False]
+# (the edge frames, op frameb) 234EB moves the object to the target it is
+# given, as a world with nothing in the way would: rise and step then move
+THROUGH = [False]
 
 
 def stub_234eb(m):
@@ -50,6 +53,10 @@ def stub_234eb(m):
         # (the aimed frames) a move that met named objects
         e.w32(0x195cd8, 0x3e0200)
         e.w32(0x195cd4, 0x3e0220)
+    if THROUGH[0]:
+        obj, to = m.reg('eax'), m.reg('ebx')
+        for off, k in ((7, 0), (0xb, 4), (0xf, 8)):
+            m.write(obj + off, m.read(to + k, 4))
     m.set_reg('eax', v)
 
 
@@ -90,7 +97,7 @@ for addr, regs, ret in [
 MOVES = [0, 1, 2, 3, 4, 5, 6, 7, 8, 0xa, 0x12, 0x16, 0x17, 0x21]
 
 
-def case(n, r, aim=False, walk=False, walk_aim=False):
+def case(n, r, aim=False, walk=False, walk_aim=False, extra=None, dry=False):
     pw.restore()
     w = []
 
@@ -219,7 +226,7 @@ def case(n, r, aim=False, walk=False, walk_aim=False):
         answers.extend([pick(0, 0, 0, 0, 1), r.randrange(9), pick(0, 0x6b, r.randrange(0x140)),
                         pick(0, 0x30, r.randrange(0xc8))])
         if walk_aim:
-            op = 'framea'
+            op = 'frameb' if THROUGH[0] else 'framea'
             ticks, mins = e.u32(0x46c), e.u32(0x195bf4)
             st(0x196d64, 2, pick(2, 2, 3, 0x12, 6))
             st(0x1a5b30, 2, pick(0, 0, 0, 1))
@@ -262,6 +269,8 @@ def case(n, r, aim=False, walk=False, walk_aim=False):
             answers.extend([v] * 12)
         else:
             answers.extend(pick(0, 0, 0, 1, 2, 4, 5, 0xa, 0x10, 0xfb, 0x100, r.getrandbits(32)) for _ in range(12))
+        if extra:
+            extra(st, cam, body)
         ans = ' '.join('%x' % a for a in answers)
         args = []
         addr = 0x81425
@@ -274,6 +283,8 @@ def case(n, r, aim=False, walk=False, walk_aim=False):
             res = 'fault'
         except emu.Hang:
             res = 'hang'
+        if dry:
+            return res
         print('%d %s | %s | %s | %s | %s | %s %s | %s | %x' % (
             n, op, objs, ' '.join(w), '-', ans or '-', res,
             ' ; '.join(calls) or '-', pw.digests(), e.u32(0xc5400)))
@@ -339,3 +350,165 @@ NAMES[0] = True
 rv = random.Random(seed * 1000 + 3)
 for k in range(1200):
     case(count + 1600 + k, rv, walk=True, walk_aim=True)
+# the edge frames (movement-2): their own stream. Each case is drawn from its
+# own seed, run once dry with probes at 81425's compares, and printed when
+# it lands on the edge it aims at (else its last attempt). The climbing
+# rolls and the splash are the frame's first rand() draws, so the planted
+# seed [1889F0] decides them: found by search.
+from unicorn import UC_HOOK_CODE  # noqa: E402
+from unicorn.x86_const import UC_X86_REG_EAX, UC_X86_REG_EDX, UC_X86_REG_EBP  # noqa: E402
+
+PROBE = {}
+
+
+def _probe(uc, addr, size, data):
+    rd = lambda a: int.from_bytes(uc.mem_read(a, 4), 'little')  # noqa: E731
+    eax, edx, ebp = uc.reg_read(UC_X86_REG_EAX), uc.reg_read(UC_X86_REG_EDX), uc.reg_read(UC_X86_REG_EBP)
+    if addr == 0x818a5:
+        PROBE['r1'] = eax
+    elif addr == 0x818bb:
+        PROBE['r2'] = (eax, rd(ebp - 0x20))
+    elif addr == 0x81ad6:
+        PROBE['held'] = (edx, rd(rd(0x195aa4) + 0xb))
+    elif addr == 0x81b45:
+        PROBE['wt'] = eax
+    elif addr == 0x81a19:
+        PROBE['boots'] = 1
+    elif addr == 0x81ca3:
+        # y - 63h against the floor, and whether the rise moved y off y0
+        # ([ebp-2Ch]): at the edge the mutant puts y back to y0
+        PROBE['fl'] = (eax, rd(0x195c74), (eax + 0x63) & 0xffffffff != rd(ebp - 0x2c))
+    elif addr == 0x81ece:
+        PROBE['sp'] = eax
+
+
+for a in (0x818a5, 0x818bb, 0x81ad6, 0x81b45, 0x81a19, 0x81ca3, 0x81ece):
+    e.uc.hook_add(UC_HOOK_CODE, _probe, begin=a, end=a)
+e.uc.ctl_flush_tb()
+
+
+def draws(s, k):
+    out = []
+    for _ in range(k):
+        s = (s * 0x41C64E6D + 0x3039) & 0xffffffff
+        out.append((s >> 16) & 0x7fff)
+    return out
+
+
+def seed_for(rr, ok):
+    while True:
+        s = rr.getrandbits(32)
+        if ok(draws(s, 2)):
+            return s
+
+
+def key(st, action, down):
+    st(0x142308 + e.u8(0x195eb0 + action), 1, 1 if down else 0)
+
+
+def setup(target, rr, s32):
+    """The overrides for one aimed frame (applied after the frame's draws)."""
+    def extra(st, cam, body):
+        y = e.u32(cam + 0xb)
+        st(0x195db8, 4, 0)
+        st(0x196272, 1, 0)
+        st(0x1940da, 1, 0)
+        st(0x1940d5, 1, 0)
+        st(0x1a5b30, 2, 0)
+        key(st, 0x16, False)
+        st(body + 0x40, 2, 0)
+        st(body + 0x89, 1, 0)
+        answers[0] = 0
+        if target in ('r1', 'r2', 'r2b'):
+            st(0x1a5ae4, 4, (e.u32(0x46c) - 0xf) & 0xffffffff)
+            st(0x1a5b00, 4, (e.u32(0x195bf4) - 2) & 0xffffffff)
+            st(body + 0x8b, 1, rr.choice([0, 1]))
+            st(body + 0x109, 2, 0x32)
+            st(body + 0x43, 1, 6 if target == 'r2b' else 0)
+            st(0x12de00, 4, 10000)
+            answers[4:] = [2] * 12
+            if target == 'r1':
+                s = seed_for(rr, lambda d: 1 + d[0] % 100 == 0x60)
+            elif target == 'r2':
+                s = seed_for(rr, lambda d: 1 + d[0] % 100 > 0x5f and 1 + d[1] % 100 == 0x32)
+            else:
+                s = seed_for(rr, lambda d: 1 + d[0] % 100 > 0x5f and 1 + d[1] % 100 == 0x32 + 0x1f)
+            st(0x1889f0, 4, s)
+        elif target in ('held', 'wt'):
+            st(0x19627d, 1, 1)
+            st(0x12de00, 4, (y - 0x100) & 0xffffffff)
+            st(0x195c74, 4, (y - 0x200) & 0xffffffff)
+            st(0x1789fa, 1, 1)
+            st(0x196d60, 4, (y + 0x400) & 0xffffffff)
+            key(st, 6, target == 'held')
+            key(st, 7, False)
+            st(body + 0x8b, 1, 0)
+            if target == 'wt':
+                answers[4:] = [0xfa] * 12
+            else:
+                answers[4:] = [rr.choice([0, 2, 4])] * 12
+        elif target in ('boots', 'fl'):
+            key(st, 8, True)
+            st(0x196277, 1, 1)
+            st(body + 0x8b, 1, rr.choice([0, 1]))
+            st(0x3e0104, 2, 2)
+            st(0x195ab8, 4, 0)
+            st(0x12de00, 4, 10000)
+            base = rr.choice([0x2000, 0x1800, -0x2000, -0x1800]) if target == 'boots' else rr.choice([-0x2000, -0x1800, -0x3000])
+            st(0x195a8c, 4, base & 0xffffffff)
+            answers[4:] = [rr.choice([0, 4])] * 12
+            if target == 'fl' and s32 is not None:
+                st(0x195c74, 4, s32)
+        else:  # 'sp': the splash's rand() at exactly 100
+            st(0x12de00, 4, (y - 0x100) & 0xffffffff)
+            st(0x1a5ae4, 4, e.u32(0x46c))
+            answers[4:] = [rr.choice([0, 4])] * 12
+            st(0x1889f0, 4, seed_for(rr, lambda d: d[0] == 100))
+    return extra
+
+
+def landed(target):
+    p = PROBE
+    if target == 'r1':
+        return p.get('r1') == 0x60
+    if target in ('r2', 'r2b'):
+        v = p.get('r2')
+        return v is not None and (v[0] == v[1] if target == 'r2' else v[0] == v[1] + 1)
+    if target == 'held':
+        v = p.get('held')
+        return v is not None and v[0] == v[1]
+    if target == 'wt':
+        return p.get('wt') == 0xfa
+    if target == 'boots':
+        return p.get('boots') == 1 and e.u32(0x195ab8) != 0
+    if target == 'fl':
+        v = p.get('fl')
+        return v is not None and v[0] == v[1] and v[2]
+    return p.get('sp') == 100
+
+
+THROUGH[0] = True
+TARGETS = ['r1', 'r2', 'r2b', 'held', 'wt', 'boots', 'fl', 'sp']
+EDGE = 240
+for k in range(EDGE):
+    target = TARGETS[k % len(TARGETS)]
+    n = count + 2800 + k
+    for j in range(80):
+        base_seed = (seed * 1000 + 4) * 100000 + k * 100 + j
+        fl = None
+        good = False
+        for _ in range(3 if target == 'fl' else 1):
+            PROBE.clear()
+            r = random.Random(base_seed)
+            case(n, random.Random(base_seed + 1), walk=True, walk_aim=True,
+                 extra=setup(target, random.Random(base_seed + 2), fl), dry=True)
+            good = landed(target)
+            if good or target != 'fl' or 'fl' not in PROBE:
+                break
+            fl = PROBE['fl'][0]
+        if good:
+            break
+    r = random.Random(base_seed)
+    case(n, random.Random(base_seed + 1), walk=True, walk_aim=True,
+         extra=setup(target, random.Random(base_seed + 2), fl))
+    print('edge %s %s' % (target, 'landed' if good else 'missed'), file=sys.stderr)

@@ -15,6 +15,8 @@ struct Rec {
     answers: VecDeque<u32>,
     log: Vec<String>,
     names: bool,
+    /// gen_walk's edge frames (frameb): 234EB moves the object to its target
+    through: bool,
 }
 
 impl WalkHooks for Rec {
@@ -34,6 +36,13 @@ impl WalkHooks for Rec {
         if addr == 0x2_34EB && self.names && v & 0x10 != 0 {
             m.w32(0x19_5CD8, 0x3E_0200);
             m.w32(0x19_5CD4, 0x3E_0220);
+        }
+        if addr == 0x2_34EB && self.through {
+            let (obj, to) = (args[0], args[2]);
+            for (off, k) in [(7, 0), (0xB, 4), (0xF, 8)] {
+                let v = m.r32(to + k);
+                m.w32(obj + off, v);
+            }
         }
         v
     }
@@ -71,7 +80,7 @@ fn matches_original() {
         }
         let args: Vec<u32> = if p[3] == "-" { vec![] } else { p[3].split(' ').map(hex).collect() };
         let answers = if p[4] == "-" { VecDeque::new() } else { p[4].split(' ').map(hex).collect() };
-        let mut h = Rec { answers, log: vec![], names: op == "framea" };
+        let mut h = Rec { answers, log: vec![], names: op == "framea" || op == "frameb", through: op == "frameb" };
         let got: Option<u32> = match op {
             "step" => common::run(m, |m| Some(walk::step(m, &mut h, args[0]))),
             "rise" => common::run(m, |m| Some(walk::rise(m, &mut h, args[0]))),
@@ -93,7 +102,7 @@ fn matches_original() {
             }),
             "steer" => common::run(m, |m| walk::steer(m, &mut h, args[0]).map(|()| 0)),
             "speed" => common::run(m, |m| walk::speed(m, &mut h, args[1], args[2], args[3]).map(|()| 0)),
-            "frame" | "framea" => common::run(m, |m| walk::frame(m, &mut h).map(|()| 0)),
+            "frame" | "framea" | "frameb" => common::run(m, |m| walk::frame(m, &mut h).map(|()| 0)),
             o => panic!("{o}"),
         };
         let (res, rcalls) = p[5].split_once(' ').unwrap();
