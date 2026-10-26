@@ -56,9 +56,24 @@ arena (count 0 at the snapshot). Likely cause: state the session lacks.
 It is not an emulator artifact, because stepping gives the same pixels.
 
 **The other generators under SMC=1:** texheap, spans, xninit, restscreen,
-hudscreen, glyphs, invscreen and screen regenerate identical, so their
-vectors were never captured from stale code. Results for render,
-rendertex, poly, sprite and picture are listed below.
+hudscreen, glyphs, invscreen, screen, picture and poly regenerate
+identical. sprite was identical over the 1597 of its 2000 lines it
+reached before the 3000 s timeout. **render and rendertex differ** (this
+is for the renderer rounds):
+
+- render: 13 of its first 1816 lines differ, from case 1801 on.
+- rendertex: 524 of its first 1125 lines differ. Case 0 is "ok" plainly
+  but "hang" SMC-safe (out of its 5M budget), with different screen and
+  code digests. The drawer patches its own code (155800..157400).
+
+To check case 0 I single-stepped it, flushing every translation after
+each write to code. That run had not finished after 40 min (millions of
+instructions), which points to the long loop being real, not something
+the hook causes. One limit remains: a patch inside the block being
+executed takes effect only at the block's end under the hook, but at
+once when stepped. Until a stepped run finishes, render.txt and
+rendertex.txt may hold stale-code behaviour. scratch/rtx0.py (not
+committed) runs case 0 plain, SMC-safe or stepped.
 
 ## The model cache (src/model.rs, tests/model.rs, harness/gen_model.py)
 
