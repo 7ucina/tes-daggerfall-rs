@@ -286,7 +286,7 @@ fn pending_body(m: &mut Machine, h: &mut impl BuildingHooks) -> Option<()> {
             }
             h.call(m, 0x7_E0FB, &[1]);
         } else if m.r32(ANCHORED) == 0 {
-            h.call(m, 0x3_F09F, &[0xFA1]);
+            h.call(m, 0x3_F09F, &[0xFA1, 1]);
         } else {
             let to = [m.r32(ANCHOR_REGION), m.r32(ANCHOR_AREA), m.r32(ANCHOR_LOCATION), m.r32(ANCHOR_INSIDE)];
             h.call(m, 0x8_76AD, &to);
