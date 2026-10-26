@@ -337,6 +337,12 @@ impl Defaults {
             }
             // 85163: a 3D model through the model cache (model.rs, with
             // XnGine's preparation xnmodel.rs): read from ARCH3D.BSA
+            // 5ABE6: a spell cast, for real (enginecast.rs)
+            0x5_ABE6 => {
+                let a = |i: usize| args.get(i).copied().unwrap_or(0);
+                crate::enginecast::cast(self, m, a(0), a(1), a(2));
+                return 0;
+            }
             0x8_5163 => return crate::model::lookup(m, self, args.first().copied().unwrap_or(0)).unwrap_or(0),
             _ => {}
         }
