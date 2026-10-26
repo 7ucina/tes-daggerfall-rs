@@ -23,7 +23,8 @@ Aimed cases (their own stream): the background, the region's map, the
 whole map or the label pictures at the top of memory, the zoom corner
 far off; the pick (odd regions - signed, past the table, the small ones
 - sub-maps, the mouse on a location, no question waiting); the buttons
-of the screen as it stands.
+of the screen as it stands; the blinking (the whole map, the found place
+marked, its moment, the colour of the last pixel or another).
 
 A second kind of line ('line') draws one line 1532B4 from a random pen
 to a random point under a random clip rectangle (the slanted paths the
@@ -202,6 +203,8 @@ def case(n, r, aim=None):
     e.write(WORK, bytes(fill(seed ^ 9, 0x10000)))
     k = r.random()
     region = 0 if k < 0.3 else r.choice([0x3e, 0x14]) if k < 0.45 else r.choice(REGIONS + [r.getrandbits(8)] * 3)
+    if aim == 'blink':
+        region = 0
     if aim == 'pick':
         # odd regions (signed bytes, past the table) and the small ones
         region = r.choice([r.choice(ODD), r.choice(ODD), 0x3e, 0x14] + REGIONS[:4])
@@ -274,7 +277,7 @@ def case(n, r, aim=None):
     poke(4, 0x196a7c, NAMES)
     poke(4, 0x196a28, nloc if aim == 'pick' else r.choice([nloc] * 8 + [0, r.randrange(nloc + 1), 0xffffffff]))
     poke(1, 0x190ce4, region)
-    zoomed = r.choice([0, 0, 0, 0, 1] if aim == 'pick' else [0, 0, 1])
+    zoomed = 0 if aim == 'blink' else r.choice([0, 0, 0, 0, 1] if aim == 'pick' else [0, 0, 1])
     poke(1, 0x190ce8, zoomed)
     zx, zy = r.choice([(r.randrange(240), r.randrange(120))] * 4 + [(r.getrandbits(16), r.getrandbits(16))])
     if aim == 'zoom':
@@ -283,7 +286,7 @@ def case(n, r, aim=None):
     poke(2, 0x190d66, zy)
     poke(1, 0x1aa6a4, nsub)
     poke(1, 0x1aa6a5, subbits)
-    dialog = 0 if aim == 'pick' else r.choice([0, 1]) if aim == 'buttons' else r.choice([0, 0, 0, 1])
+    dialog = 0 if aim in ('pick', 'blink') else r.choice([0, 1]) if aim == 'buttons' else r.choice([0, 0, 0, 1])
     poke(1, 0x190ce5, dialog)
     poke(1, 0x1aa6a6, kind)
     poke(2, 0x178a0e, r.getrandbits(6) if r.random() < 0.8 else r.getrandbits(16))
@@ -295,15 +298,19 @@ def case(n, r, aim=None):
     poke(1, 0x195ae8, r.choice([0, 8]) if aim == 'pick' else r.choice([0, 0, 8, r.getrandbits(8)]))
     poke(4, 0x1889bd, r.choice([r.randrange(max(nloc, 1)), 0, 0xffffffff]))
     poke(4, 0x1aa664, r.choice(STRINGS + [NAMES + 0x20 * 40 + 8]))
-    ticks = r.getrandbits(32)
+    ticks = r.getrandbits(32) | (8 if aim == 'blink' else 0)
     poke(4, 0x46c, ticks)
-    poke(4, 0x190cac, r.choice([ticks - r.randrange(0x40), ticks - 0x32, ticks - 0x33, r.getrandbits(32)]))
-    poke(4, 0x1aa688, r.choice([0xffffffff, 0xffffffff, r.randrange(-10, 330), r.getrandbits(32)]))
+    poke(4, 0x190cac, ticks - r.randrange(0x33) if aim == 'blink' else
+         r.choice([ticks - r.randrange(0x40), ticks - 0x32, ticks - 0x33, r.getrandbits(32)]))
+    poke(4, 0x1aa688, r.randrange(-10, 330) if aim == 'blink' else
+         r.choice([0xffffffff, 0xffffffff, r.randrange(-10, 330), r.getrandbits(32)]))
     poke(4, 0x1aa68c, r.choice([r.randrange(-10, 210), r.getrandbits(32)]))
     poke(4, 0x1aa694, 0 if aim == 'pick' else
          r.choice([0] * 9 + [ticks - 1, ticks, ticks + 1 - 2 * r.randrange(2), r.getrandbits(32)]))
     poke(1, 0x196271, r.choice([0, 1, 1, r.getrandbits(8)]))
-    poke(1, 0x196268, r.choice([r.randrange(0x40), r.getrandbits(8), (ART['TRAV0I01.IMG'][-1] - 0x80) & 0xff]))
+    whole_colours = ART['TRAV0I01.IMG']
+    poke(1, 0x196268, (r.choice([whole_colours[-1], r.choice(whole_colours)]) - 0x80) & 0xff if aim == 'blink' else
+         r.choice([r.randrange(0x40), r.getrandbits(8), (whole_colours[-1] - 0x80) & 0xff]))
     poke(1, 0x196274, r.choice([0x13] * 8 + [0, 8]))
     poke(1, 0x190ce7, r.choice([0, 0, 0, 1]))
     poke(1, 0x142324, r.choice([0] * 15 + [1]))
@@ -450,7 +457,7 @@ for n in range(count):
 # aimed cases, their own stream
 ra = random.Random(seed0 * 7919 + 1)
 for n in range(count, count + count // 2):
-    case(n, ra, ra.choice(['back', 'map', 'whole', 'labels', 'zoom'] + ['pick'] * 4 + ['buttons'] * 2))
+    case(n, ra, ra.choice(['back', 'map', 'whole', 'labels', 'zoom'] + ['pick'] * 4 + ['buttons'] * 2 + ['blink'] * 2))
 rl = random.Random(seed0 * 104729 + 3)
 for n in range(count):
     line(n, rl)
