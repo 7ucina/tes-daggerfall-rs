@@ -147,5 +147,6 @@ pub mod pace;
 pub mod ambient;
 pub mod weapon;
 pub mod xnpick;
+pub mod samples;
 pub mod sos;
 pub mod sosez;

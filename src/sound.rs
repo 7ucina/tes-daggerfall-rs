@@ -279,6 +279,65 @@ pub fn play_at(m: &mut Machine, h: &mut impl ScreenHooks, sample: u32, len: u32,
     Some(ch)
 }
 
+/// The data of DAGGER.SND's sample `id` from objlib.c's cache (85A51, by
+/// address), with its size from [195CB4].
+fn sample(m: &mut Machine, h: &mut impl ScreenHooks, id: u32) -> (u32, u32) {
+    let s = h.screen(m, 0x8_5A51, &[id]);
+    (s, m.r32(crate::samples::SIZE))
+}
+
+/// 69938: DAGGER.SND's sound `id` played from object `obj` at priority
+/// `pri` (68F5E), with sound on; else -1.
+pub fn play_sound(m: &mut Machine, h: &mut impl ScreenHooks, id: u32, obj: u32, pri: u32) -> Option<u32> {
+    if m.r8(MUSIC_ON) == 0 {
+        return Some(0xFFFF_FFFF);
+    }
+    let (s, len) = sample(m, h, id);
+    play_at(m, h, s, len, obj, pri)
+}
+
+/// 6998C: sound `id` played as it is (694B8), with sound on; else -1.
+pub fn play_sound_plain(m: &mut Machine, h: &mut impl ScreenHooks, id: u32) -> u32 {
+    if m.r8(MUSIC_ON) == 0 {
+        return 0xFFFF_FFFF;
+    }
+    let (s, len) = sample(m, h, id);
+    play_plain(m, h, s, len, false)
+}
+
+/// The stand-in for 699D8's stack local: an object whose first byte is 0
+/// and whose position (+7) is the point given.
+const POINT: u32 = crate::disk::SCRATCH + 0xA000;
+
+/// 699D8: sound `id` played from the point (x, y, z) at priority `pri`:
+/// a local object at the point is the source, cleared again from the
+/// channel (+FCh) once the play has a channel.
+pub fn play_sound_at(m: &mut Machine, h: &mut impl ScreenHooks, id: u32, x: u32, y: u32, z: u32, pri: u32) -> Option<u32> {
+    if m.r8(MUSIC_ON) == 0 {
+        return Some(0xFFFF_FFFF);
+    }
+    m.w8(POINT, 0);
+    m.w32(POINT + 7, x);
+    m.w32(POINT + 0xB, y);
+    m.w32(POINT + 0xF, z);
+    let (s, len) = sample(m, h, id);
+    let ch = play_at(m, h, s, len, POINT, pri)?;
+    if ch as i32 > -1 {
+        m.w32(rec(ch) + 0xFC, 0);
+    }
+    Some(ch)
+}
+
+/// 69A62 (priority -1: channel 3, looping) and 69AB8 (-2: forced): sound
+/// `id` from object `obj`, with sound on; else -1.
+pub fn play_sound_kept(m: &mut Machine, h: &mut impl ScreenHooks, id: u32, obj: u32, looping: bool) -> Option<u32> {
+    if m.r8(MUSIC_ON) == 0 {
+        return Some(0xFFFF_FFFF);
+    }
+    let (s, len) = sample(m, h, id);
+    play_at(m, h, s, len, obj, if looping { 0xFFFF_FFFF } else { 0xFFFF_FFFE })
+}
+
 /// 69281 (`ui` set: priority 7Fh, rate 2B67h, loop count -1) and 694B8
 /// (priority 5Ah, rate 2B11h, the second length +10h left 0): play
 /// `sample` (`len` bytes) as it is - full
