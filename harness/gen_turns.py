@@ -297,6 +297,40 @@ def block(s, count, first, pokes=None, script=None, feed=False):
     set-up's digest, as `poke` lines); files (TURN_PNG) numbered from
     `first`, as tests/turns.rs numbers them."""
     e = s.e
+    if os.environ.get('TURN_TRACE'):   # a debugging aid: registers and stack at each entry to ADDR (hex)
+        from unicorn import UC_HOOK_CODE as HOOK_CODE
+        from unicorn.x86_const import UC_X86_REG_EAX, UC_X86_REG_EDX, UC_X86_REG_EBX, UC_X86_REG_ECX, UC_X86_REG_ESP
+        ta = int(os.environ['TURN_TRACE'], 16)
+
+        def trace(uc, address, size, data):
+            esp = uc.reg_read(UC_X86_REG_ESP)
+            st = ' '.join('%x' % int.from_bytes(uc.mem_read(esp + 4 * i, 4), 'little') for i in range(12))
+            print('  at %x eax %x edx %x ebx %x ecx %x stack %s' % (address, *(uc.reg_read(r) for r in (UC_X86_REG_EAX, UC_X86_REG_EDX, UC_X86_REG_EBX, UC_X86_REG_ECX)), st), file=sys.stderr)
+        e.uc.hook_add(HOOK_CODE, trace, begin=ta, end=ta)
+    if os.environ.get('TURN_BLOCKWATCH'):   # a debugging aid: ADDR (hex): each change of its byte, by basic block
+        from unicorn import UC_HOOK_BLOCK
+        bw = int(os.environ['TURN_BLOCKWATCH'], 16)
+        last = {'v': None, 'b': 0}
+
+        def bwatch(uc, address, size, data):
+            v = uc.mem_read(bw, 1)[0]
+            if v != last['v']:
+                print('  byte %x %s -> %x before block %x (previous block %x)' % (bw, last['v'], v, address, last['b']), file=sys.stderr)
+                last['v'] = v
+            last['b'] = address
+        e.uc.hook_add(UC_HOOK_BLOCK, bwatch)
+        e.uc.ctl_flush_tb()
+    if os.environ.get('TURN_WATCH'):   # a debugging aid: writes to ADDR,LEN (hex), with EIP and the stack
+        from unicorn import UC_HOOK_MEM_WRITE
+        from unicorn.x86_const import UC_X86_REG_EIP, UC_X86_REG_ESP
+        wa, wn = (int(x, 16) for x in os.environ['TURN_WATCH'].split(','))
+
+        def watch(uc, access, addr, size, value, data):
+            esp = uc.reg_read(UC_X86_REG_ESP)
+            st = ' '.join('%x' % int.from_bytes(uc.mem_read(esp + 4 * i, 4), 'little') for i in range(16))
+            print('  write %x=%x size %d eip %x stack %s' % (addr, value, size, uc.reg_read(UC_X86_REG_EIP), st), file=sys.stderr)
+        e.uc.hook_add(UC_HOOK_MEM_WRITE, watch, begin=wa, end=wa + wn - 1)
+        e.uc.ctl_flush_tb()   # translations made before the hook don't call it
     for a in STUBS:
         e.stub(a, lambda m: m.set_reg('eax', 0))
 
@@ -398,6 +432,9 @@ def block(s, count, first, pokes=None, script=None, feed=False):
             print('%s | hang' % head, flush=True)
             return
         print('%s | ok | screen %08x dg %08x' % (head, fnv(s.screen()), fnv(dgroup(e))), flush=True)
+        if os.environ.get('TURN_PEEK'):   # a debugging aid: bytes at ADDR,LEN (hex) after each turn
+            a, k = (int(x, 16) for x in os.environ['TURN_PEEK'].split(','))
+            print('  peek %d %s' % (n, e.read(a, k).hex()), file=sys.stderr)
         if os.environ.get('TURN_DEBUG'):   # a debugging aid: an expression of the emulator
             print('  debug %s' % eval(os.environ['TURN_DEBUG'], dict(globals(), e=e)), file=sys.stderr)
         if os.environ.get('TURN_PNG'):   # a debugging aid: the screen and DGROUP
@@ -409,6 +446,9 @@ def block(s, count, first, pokes=None, script=None, feed=False):
                 f.write(e.read(DG, DG_END - DG))
             with open(p + '.xn', 'wb') as f:   # XnGine's state
                 f.write(e.read(0xC0000, 0xA0000))
+            if os.environ.get('TURN_FULL') == str(first + n):   # all of memory at one turn
+                with open(p + '.mem', 'wb') as f:
+                    f.write(e.read(0, 0x2000000))
 
 
 if __name__ == '__main__':
