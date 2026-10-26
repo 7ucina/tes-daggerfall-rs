@@ -1,11 +1,13 @@
 //! XnGine's object pass 140284 - the S-buffer occlusion test 140910, the
 //! object's matrix, its frame and planes, its polygons (1403AF), the
 //! lights 140606 and the scaled matrix 1406D6 - against the original
-//! (harness/gen_objpass.py, gen_poly.py's PART 'obj').
+//! (harness/gen_objpass.py, gen_poly.py's PART 'obj'); and block 4's
+//! frames, 12A870 with objects queued: 12A7D0's walk through 140284 as
+//! render.rs wires it.
 use daggerfall::machine::Machine;
 use daggerfall::objpass;
 use daggerfall::poly::{self, PolyHooks};
-use daggerfall::render::{reset_spans, HEAD_ROWS, PITCH, WIDTH};
+use daggerfall::render::{self, reset_spans, RenderHooks, HEAD_ROWS, PITCH, WIDTH};
 use daggerfall::spans::reciprocals;
 mod common;
 use common::{fill, fnv, hex};
@@ -38,6 +40,8 @@ const OBJ: u32 = 0x3A_E000;
 const COVER: u32 = 0x3A_4000;
 const COVER_SURF: u32 = 0x3A_5000;
 const SENTINEL: u32 = 0xF_39E0;
+const FSCREEN: (u32, usize) = (0x3C_0000, 0x10000);
+const SHADE: u32 = 0x3A_7000;
 
 fn put(m: &mut Machine, a: u32, b: &[u8]) {
     m.mem[a as usize..a as usize + b.len()].copy_from_slice(b);
@@ -80,8 +84,26 @@ fn plant_cover(m: &mut Machine, p: &[u32; 6], step: u32, lead: Option<(u32, u32)
     }
 }
 
+/// gen_poly's frame_view: block 4's screen (rows of 140h), the
+/// colour-dword table 149980, the per-row table 1218C0 and the surface
+/// pool's shade tables.
+fn frame_view(m: &mut Machine, seed: u32) {
+    for i in 0..200 {
+        m.w32(0x14_2950 + 4 * i, 0x140 * i);
+    }
+    m.w32(0x14_3550, FSCREEN.0);
+    put(m, FSCREEN.0, &fill((seed ^ 0x246_8ACE) as u64, FSCREEN.1));
+    let t = fill((seed ^ 0x123_4567) as u64, 0x400 + 0x1000);
+    put(m, 0x14_9980, &t[..0x400]);
+    put(m, 0x12_18C0 - 0x800, &t[0x400..]);
+    for i in 0..SURF.1 as u32 / 0x64 {
+        m.w32(SURF.0 + 0x64 * i + 0x14, SHADE);
+    }
+}
+
 /// gen_poly's 135D00 stub (the carry from the second call on when
-/// `fail`); 140284 isn't reached through the hooks here.
+/// `fail`); 140284 isn't reached through the hooks here. In a frame,
+/// gen_poly's 6A319 and 12A700 stubs (the hook's log).
 struct Rec {
     calls: Vec<String>,
     fail: bool,
@@ -97,6 +119,17 @@ impl PolyHooks for Rec {
     }
     fn object(&mut self, _: &mut Machine, _: u32, _: u32) -> bool {
         unreachable!("the object pass doesn't queue objects")
+    }
+}
+
+impl RenderHooks for Rec {
+    fn call(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32 {
+        let a: String = args.iter().map(|v| format!(" {v:x}")).collect();
+        common::log(m, &mut self.calls, format!("{addr:x}{a}"));
+        0
+    }
+    fn picture(&mut self, m: &mut Machine, file: u32, index: u32) -> Option<u32> {
+        PolyHooks::picture(self, m, file, index)
     }
 }
 
@@ -145,6 +178,7 @@ fn matches_original() {
         let mut covered = false;
         let mut step = 3;
         let mut lead = (None, 0);
+        let mut mode = None;
         for w in p[2].split(' ') {
             let (a, v) = w.split_once('=').unwrap();
             let (a, v) = (hex(a), hex(v));
@@ -153,6 +187,7 @@ fn matches_original() {
                 8 => step = v,
                 9 => lead.0 = Some(v),
                 10 => lead.1 = v,
+                11 => mode = Some(v),
                 2..=7 => {
                     cover[a as usize - 2] = v;
                     if a == 7 {
@@ -163,8 +198,21 @@ fn matches_original() {
                 _ => m.w32(a, v),
             }
         }
+        let frame = head[2] == "f";
+        if frame && p[3] == "hang" {
+            // the original never leaves the span loop here; the port's
+            // loop has no budget, so the line isn't run
+            *seen.entry("frame hang (not run)".into()).or_default() += 1;
+            continue;
+        }
+        if frame {
+            frame_view(&mut m, seed);
+        }
         let mut h = Rec { calls: Vec::new(), fail };
-        let res = common::run(&mut m, |m| objpass::object(m, &mut h, OBJ)).map(|c| format!("ok:{}", c as u8));
+        let res = match mode {
+            Some(mode) => common::run(&mut m, |m| render::draw(m, &mut h, mode)).map(|v| format!("ok {v:x}")),
+            None => common::run(&mut m, |m| objpass::object(m, &mut h, OBJ)).map(|c| format!("ok:{}", c as u8)),
+        };
         let hid = m.r8(OBJ + 0x39) & 1;
         if std::env::var("OBJ_DUMP").ok().as_deref() == Some(case) {
             let mut regions = OBJ_REGIONS.to_vec();
@@ -190,8 +238,15 @@ fn matches_original() {
         }
         let calls = if h.calls.is_empty() { "-".to_string() } else { h.calls.join(" ; ") };
         assert_eq!(calls, p[4], "calls, {ctx}");
-        assert_eq!(digests(&m), p[5], "state, {ctx}");
-        *seen.entry(out.to_string()).or_default() += 1;
+        let mut digs = digests(&m);
+        if frame {
+            digs += &format!(" {}", digest(&m, FSCREEN));
+        }
+        assert_eq!(digs, p[5], "state, {ctx}");
+        *seen.entry(if frame { format!("frame {out}") } else { out.to_string() }).or_default() += 1;
+        if frame && h.calls.iter().any(|c| c.starts_with("p ")) {
+            *seen.entry("frame with pictures".into()).or_default() += 1;
+        }
         if covered && out == "ok:0" {
             *seen.entry(format!("covered hidden:{hid}")).or_default() += 1;
         }

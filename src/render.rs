@@ -10,12 +10,13 @@
 //! routine that draws its spans at +3Ch; the sentinel's surface names
 //! 12A949, which ends the row.
 //!
-//! 12A870 draws a frame: polygons queued at 13F784 are inserted first
-//! (12A7D0, a hook here while unported), the gaps between spans are
+//! 12A870 draws a frame: objects queued at 13F784 are inserted first
+//! (12A7D0, poly.rs's queue walk over objpass.rs's 140284, with the
+//! picture lookup 135D00 behind `RenderHooks::picture`), the gaps between spans are
 //! filled with [12B504] (12A98B, unless mode bit 1), then each row from
 //! [142944] to 2 x [CEA34] - [142944] has its spans drawn left to right by
 //! their surfaces' drawers, [CEA58] called after each; then the second
-//! queue (12A814, a hook). The original patches its own code as it goes -
+//! queue, the flats (12A814, flats.rs; its drawer 154E20 a hook). The original patches its own code as it goes -
 //! the row loop's bound (12A963) and step (12A950), and per row the value
 //! from 1218C0 into six drawers' immediates - and reads them back from
 //! there; the port does the same through memory, so the patched bytes are
@@ -29,14 +30,40 @@
 //! other drawer goes to `RenderHooks::call`.
 
 use crate::machine::Machine;
+use crate::flats::{self, FlatHooks};
+use crate::poly::{self, PolyHooks};
 
 /// What the renderer reaches outside the ported pieces.
 pub trait RenderHooks {
     /// The routine at `addr`: the profiling marker 6A319(code), an
     /// unported drawer or post-span routine (EAX surface, then ESI span,
-    /// EDI destination, EBP count, EBX start - [12A931]), or a polygon
-    /// queue (12A7D0, 12A814: nonzero is the carry - the frame refused).
+    /// EDI destination, EBP count, EBX start - [12A931]), or the flat
+    /// drawer 154E20 (the entry, the flat; nonzero is the carry - the
+    /// frame refused).
     fn call(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32;
+    /// 135D00 for the queued objects' polygons: the picture record of
+    /// texture file `file`, picture `index`; None is the carry.
+    fn picture(&mut self, m: &mut Machine, file: u32, index: u32) -> Option<u32>;
+}
+
+/// The two queues' hooks: 12A7D0's objects through 140284, 12A814's
+/// flats to 154E20 (the hook).
+struct Queues<'a, H>(&'a mut H);
+
+impl<H: RenderHooks> PolyHooks for Queues<'_, H> {
+    fn picture(&mut self, m: &mut Machine, file: u32, index: u32) -> Option<u32> {
+        self.0.picture(m, file, index)
+    }
+    fn object(&mut self, m: &mut Machine, _: u32, object: u32) -> bool {
+        // a fault is seen by the walk
+        crate::objpass::object(m, self, object).unwrap_or(true)
+    }
+}
+
+impl<H: RenderHooks> FlatHooks for Queues<'_, H> {
+    fn flat(&mut self, m: &mut Machine, entry: u32, flat: u32) -> bool {
+        self.0.call(m, 0x15_4E20, &[entry, flat]) != 0
+    }
 }
 
 /// The sentinel span every row list ends at.
@@ -265,7 +292,7 @@ pub fn draw(m: &mut Machine, h: &mut impl RenderHooks, mode: u32) -> Option<u32>
     if m.r8(REFUSE) != 0 {
         return Some(1);
     }
-    if m.r32(0x13_F76C) != 0 && h.call(m, 0x12_A7D0, &[]) != 0 {
+    if poly::queue_carry(m, &mut Queues(h))? {
         return Some(1);
     }
     h.call(m, MARKER, &[0x206]);
@@ -343,7 +370,7 @@ pub fn draw(m: &mut Machine, h: &mut impl RenderHooks, mode: u32) -> Option<u32>
         }
     }
     h.call(m, MARKER, &[0x208]);
-    if m.r32(0x15_4C48) != 0 && h.call(m, 0x12_A814, &[]) != 0 {
+    if flats::queue(m, &mut Queues(h))? {
         return Some(1);
     }
     if m.faulted() {

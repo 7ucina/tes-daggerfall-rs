@@ -536,7 +536,15 @@ def obj_main():
     # the view globals): the test, which boots without it, loads them
     print('init %s | %s | %s' % (' '.join('%x' % v for v in proj), ' '.join('%x' % v for v in drawers),
                                  ' '.join(e.read(a, k).hex() for a, k in OBJ_REGIONS)))
-    for n in range(count + 240 + 160):
+    for n in range(count + 240 + 160 + 200):
+        if n == count + 240 + 160:
+            # block 4, whole frames: its own stream
+            r = random.Random(seed0 * 1000 + 10)
+        if n >= count + 240 + 160:
+            snap.restore()
+            e.uc.ctl_flush_tb()
+            frame_one(e, r, n, r.getrandbits(32), proj)
+            continue
         if n == count:
             # the aim blocks: their own streams, the earlier lines unchanged
             r = random.Random(seed0 * 1000 + 8)
@@ -571,6 +579,119 @@ def obj_one(e, r, n, seed, proj, aim=False):
                 '%08x' % fnv(e.read(*a)) for a in OBJ_REGIONS)
     print('%d %x o | %x %x | %s | %s | %s | %s' % (
         n, seed, heads, width, ' '.join('%x=%x' % (a, v) for a, v in c.writes) or '-', out,
+        ' ; '.join(log) or '-', digs))
+
+
+FSCREEN = (0x3C0000, 0x10000)
+SHADE = 0x3A7000               # every surface's shade table (+14h) in a frame
+OBJ2 = 0x3AE100
+FRAME_DRAWERS = [0x155820] * 4 + [0x155800, 0x12A860, 0x12A700]
+
+
+def frame_view(e, seed):
+    """Block 4's screen (rows of 140h from FSCREEN), its colour-dword
+    table 149980 and per-row table 1218C0, and the surface pool's shade
+    tables (the polygon pass leaves +14h to the set-up drawers, stood in
+    for by the solid ones here) - tests/objpass.rs lays out the same."""
+    for i in range(200):
+        e.w32(0x142950 + 4 * i, 0x140 * i)
+    e.w32(0x143550, FSCREEN[0])
+    e.write(FSCREEN[0], bytes(fill(seed ^ 0x2468ACE, FSCREEN[1])))
+    t = fill(seed ^ 0x1234567, 0x400 + 0x1000)
+    e.write(0x149980, bytes(t[:0x400]))
+    e.write(0x1218C0 - 0x800, bytes(t[0x400:]))
+    for i in range(SURF[1] // 0x64):
+        e.w32(SURF[0] + 0x64 * i + 0x14, SHADE)
+
+
+def frame_case(e, c, r, log, seed):
+    """Block 4: a frame - one to four queue entries (the case's object or
+    a moved copy of it at OBJ2) and 12A870 run for real: 12A7D0's walk
+    through 140284 and the polygon pass, the background fill and the span
+    loop, then the flats' queue. The drawer table is solid colours, span
+    ends and one unported drawer (12A700, stubbed and logged the way
+    tests/render.rs's hook logs it). Param 11 is 12A870's mode."""
+    obj_case(e, c, r, log, aim=r.choice([0, 2, 2]), frame=True)
+    for i in range(16):
+        c.w(0x12A009 + 4 * i, r.choice(FRAME_DRAWERS))
+    # most polygons turned to face the eye (the backface test's +14h)
+    at = MODEL + e.u32(MODEL + 0x3C)
+    for _ in range(e.u32(MODEL + 8)):
+        if r.random() < 0.7:
+            c.w(at + 0x14, -r.randrange(0x1000000, 0x20000000) & 0xffffffff)
+        at += 8 + 8 * e.u8(at)
+    for k in range(16):
+        v = e.u32(OBJ + 4 * k)
+        if 8 <= k < 11:
+            v = (v + r.randrange(-0x100, 0x100)) & 0xffffffff
+        c.w(OBJ2 + 4 * k, v)
+    k = r.choice([1, 1, 2, 2, 3, 4])
+    for i in range(k):
+        c.w(QUEUE[0] + 8 * i, r.choice([r.getrandbits(32), r.randrange(-9, 9) & 0xffffffff]))
+        c.w(QUEUE[0] + 8 * i + 4, r.choice([OBJ, OBJ2]))
+    c.w(0x13F76C, r.choice([1, 1, 1, 1, 0]))
+    c.w(0x13F780, QUEUE[0] + 8 * k)
+    # the flats' queue (12A814 for real, its drawer 154E20 stubbed and
+    # logged as tests/render.rs's hook logs it): sometimes on, its globals
+    # written as the boot has none of the init's
+    k = r.choice([0, 0, 1, 2, 3])
+    c.w(0x154C48, 1 if k else 0)
+    c.w(0x154C44, 0x153C44 + 8 * k)
+    for i in range(k):
+        c.w(0x153C44 + 8 * i, r.getrandbits(32))
+        c.w(0x153C48 + 8 * i, r.getrandbits(32))
+    for a in (0xC23B8, 0xCEA78, 0xCEA80, 0xCEA99, 0xCEA9D, 0x154C60):
+        c.w(a, r.getrandbits(32))
+    c.w(0x13690D, r.randrange(0, 4))
+    c.w(COVER_SURF + 0x3C, r.choice(FRAME_DRAWERS))
+    c.w(COVER_SURF + 0x14, SHADE)
+    frame_view(e, seed)
+    # rows top..2 x centre - top: mostly within the 200 row heads
+    top = e.u32(0x142944)
+    if e.u32(0xCEA34) < top or (2 * e.u32(0xCEA34) - top > 200 and r.random() < 0.9):
+        c.w(0xCEA34, r.choice([0x4D, 0x64, top + r.randrange(0, 40)]))
+    c.w(0x12B504, (e.u32(0x12B504) & ~0xff) | r.getrandbits(8))
+    c.w(0x12B508, (e.u32(0x12B508) & ~0xff) | r.getrandbits(8))
+    c.w(0x12A931, r.choice([0, 0, r.randrange(0x140), r.getrandbits(32)]))
+    c.w(0x132F58, (e.u32(0x132F58) & ~0xff) | (1 if r.random() < 0.04 else 0))
+    c.w(0xCEA58, 0x14D300)
+    mode = r.choice([0, 0, 2])
+    c.writes.append((11, mode))
+
+    def marker(m):
+        log.append('6a319 %x' % m.reg('eax'))
+
+    def drawer(m):
+        log.append('12a700 %x %x %x %x %x' % tuple(m.reg(x) for x in ('eax', 'esi', 'edi', 'ebp', 'ebx')))
+    e.stub(0x6a319, marker)
+    e.stub(0x12a700, drawer)
+
+    def flat(m):
+        log.append('154e20 %x %x' % (m.reg('eax'), m.reg('edi')))
+        m.uc.reg_write(UC_X86_REG_EFLAGS, m.uc.reg_read(UC_X86_REG_EFLAGS) & ~1)
+    e.stub(0x154e20, flat)
+    eax = e.call(0x12a870, eax=mode, budget=50_000_000)
+    return 'ok %x' % (eax & 0xffffffff)
+
+
+def frame_one(e, r, n, seed, proj):
+    c = Case(e)
+    prepare(e, c, seed, 200, 0x140, proj, r, 0)
+    log = []
+    try:
+        out = frame_case(e, c, r, log, seed)
+    except emu.Fault:
+        out = 'fault'
+    except emu.Hang:
+        out = 'hang'
+    except emu.Bound:
+        out = 'bound'
+    digs = ' '.join('%08x' % fnv(e.read(*a)) for a in (HEADS, SURF, VERTS, RINGS, CLIPG)) + ' %08x ' % fnv(
+        b''.join(e.read(a, 4) for a in GLOB)) + ' '.join('%08x' % fnv(e.read(*a)) for a in (
+            PATCH, WALKER, SCRATCH, TOP, QUEUE, CLEAR)) + ' ' + ' '.join(
+                '%08x' % fnv(e.read(*a)) for a in OBJ_REGIONS + [FSCREEN])
+    print('%d %x f | %x %x | %s | %s | %s | %s' % (
+        n, seed, 200, 0x140, ' '.join('%x=%x' % (a, v) for a, v in c.writes) or '-', out,
         ' ; '.join(log) or '-', digs))
 
 
@@ -720,7 +841,7 @@ def obj_aim2(e, c, r):
         plant(hide, l, rr + 1, t, b - t, 0, 0, lead)
 
 
-def obj_case(e, c, r, log, aim=False):
+def obj_case(e, c, r, log, aim=False, frame=False):
     near = s32(e.u32(NEAR))
     plain = r.random() < 0.6           # identity matrices, zero headings
     # the view: camera, its matrix and the derived one (4.28)
@@ -868,6 +989,8 @@ def obj_case(e, c, r, log, aim=False):
         m.uc.reg_write(UC_X86_REG_EFLAGS, fl)
     e.stub(0x135d00, pic)
     c.writes.append((1, 1 if fail else 0))
+    if frame:
+        return None
     e.write(THUNK + 0x40, b'\x8b\x3d' + (THUNK + 0x50).to_bytes(4, 'little') + b'\xe9'
             + ((0x140284 - (THUNK + 0x4b)) & 0xffffffff).to_bytes(4, 'little'))
     e.w32(THUNK + 0x50, OBJ)
