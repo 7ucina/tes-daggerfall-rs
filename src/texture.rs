@@ -115,6 +115,10 @@ pub fn init(m: &mut Machine, h: &mut impl TexHooks, size: u32) -> Option<()> {
         m.w32(RECORDS + 4 * i, 0);
     }
     h.call(m, 0x15_C200);
+    // its failed malloc ends the game there
+    if m.exit_code.is_some() {
+        return None;
+    }
     clear_uses(m);
     Some(())
 }

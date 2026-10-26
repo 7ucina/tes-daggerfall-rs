@@ -1189,6 +1189,40 @@ fn rem16(v: u32, d: u16) -> u16 {
     random::urem0(v, d as u32) as u16
 }
 
+/// 12B45B: the mouse pointer's picture (100h bytes at `pic`) into 12AE10
+/// and its hot spot, DX and BX, as words at 12AF18/12AF1A.
+pub fn set_pointer(m: &mut Machine, pic: u32, dx: u32, bx: u32) {
+    for i in 0..0x40 {
+        let v = m.r32(pic.wrapping_add(i * 4));
+        m.w32(0x12_AE10 + i * 4, v);
+    }
+    m.w16(0x12_AF18, dx as u16);
+    m.w16(0x12_AF1A, bx as u16);
+}
+
+/// 15C200 (texture memory's set-up calls it after its mallocs): the span
+/// buffer, 4E620h bytes from the checker's malloc into [15C14C], its
+/// 32-aligned start at [15C150], +10000h at [15C154], [15C158] = 0. A
+/// failed malloc exits through the clean-ups by address after the message
+/// at 15C100.
+pub fn span_buffer(h: &mut impl XnHooks, m: &mut Machine) -> Option<()> {
+    let p = checked_malloc(m, 0x4_E620);
+    if p == 0 {
+        for a in [0x14_2764, 0x15_2BA8, 0x12_A230, 0x14_3700, 0x14_9EF8] {
+            h.call(m, a, 0);
+        }
+        int(h, m, 0x21, Regs { eax: 0x900, edx: 0x15_C100, ..Regs::default() });
+        m.exit_code = Some(0);
+        return None;
+    }
+    m.w32(0x15_C14C, p);
+    let a = p.wrapping_add(0x1F) & !0x1F;
+    m.w32(0x15_C150, a);
+    m.w32(0x15_C154, a.wrapping_add(0x1_0000));
+    m.w32(0x15_C158, 0);
+    Some(())
+}
+
 /// C9BF7: 100 stars at C7B8B (x, y in 1/64ths inside the window
 /// 142940..; y keeps 14h clear of the bottom; a direction of +-1).
 pub fn stars(m: &mut Machine) {

@@ -13,15 +13,16 @@ Lines (init | plants | answers | outcome | log | digests):
 - plants: ADDR:HEX bytes written on both sides before 4ED36 ([46C] the
   clock srand and [195C40] take, [185208] texture memory's size,
   [153404] XnGine's driver number, [1962AA] the error-being-reported flag
-  the fatal boxes return on);
+  the fatal boxes return on, [196281] the flag 7EEAF clears);
 - answers: the sound start-up 68A1D's result, the carry 153500's
-  driver call gives, and 1 when dagger.grd is made under the hard-disk
-  root (in both DOS models);
+  driver call gives, 1 when dagger.grd is made under the hard-disk
+  root (in both DOS models), and XnGine's PIT count CE8B2 answers;
 - outcome: ok, exit N (a fatal box's 10, an exit's code), fault, hang,
   garbage (the original ran a fill over its own code: result only);
-- log: the routines 4ED36 reaches by address ("c ADDR", with EAX for 850EF, stubbed on
-  both sides, the port's GameInitHooks::game_call), XnGine's shut-down
-  routines on the exits ("t ADDR"), the driver call
+- log: the routines 4ED36 reaches by address ("c ADDR", stubbed on both
+  sides, the port's GameInitHooks::game_call), XnGine's shut-down
+  routines on the exits ("t ADDR"; C's exit 9DB11 ends the run at its
+  call), the driver call
   ("d TARGET EAX"), XnGine's timer waits ("w TICKS"), the fatal boxes
   ("box MSG"), and "f rumor" when the game's ARENA2\\RUMOR.DAT is still
   there after (4ED36 removes it), as count + fnv;
@@ -48,14 +49,16 @@ N = int(sys.argv[4]) if len(sys.argv) > 4 else 40
 r = random.Random(seed)
 
 # the routines 4ED36 reaches by address (src/gameinit.rs's module doc)
-BY_ADDRESS = [0x3F5EF, 0x3D39D, 0x50A90, 0x503AD, 0x60FC3, 0x50F81, 0x5F81F, 0x802B2, 0x850EF, 0x8036E,
-              0x99689, 0x7EEAF, 0x152B00, 0x152C40, 0x4F47C, 0x1FE74, 0x346C4, 0x3522C, 0x1B69D, 0x7E066,
-              0x77B03, 0x7B0FC, 0x277FC, 0x50FFD]
+# (the game's set-ups run for real since setups.rs: only XnGine's timer
+# driver start-ups are left)
+BY_ADDRESS = [0x152B00, 0x152C40]
+# XnGine's PIT count CE8B2 (7E066's timer start): answered per case
+PIT = 0xCE8B2
 SOUND = 0x68A1D
 
 e, d, _, argv = dos.boot(exe, game, ['Z.CFG'])
 log = []
-ANSWER = {'sound': 1, 'carry': 0}
+ANSWER = {'sound': 1, 'carry': 0, 'pit': 0}
 
 
 def wait(m):
@@ -70,18 +73,29 @@ e.call(0x5A661, eax=0, edx=0, ebx=0x13F, ecx=199)
 e.call(0x4FDB8, budget=300_000_000)
 log.clear()
 
-# EAX is an argument only to 850EF (the model cache's size); elsewhere it is
-# what the previous call left, which the port doesn't model
+# (EAX there is what the previous call left, which the port doesn't model)
 for a in BY_ADDRESS:
-    e.record(a, 'c %x' % a, log, regs=('eax',) if a == 0x850EF else ())
+    e.record(a, 'c %x' % a, log, regs=())
+e.record(PIT, 'c %x' % PIT, log, regs=(), ret=lambda: ANSWER['pit'])
 e.record(SOUND, 'c %x' % SOUND, log, regs=(), ret=lambda: ANSWER['sound'])
 # XnGine's shut-down routines, reached only on the exits (texture memory's
-# failed malloc, an empty font slot), and 15C200 (after texture memory's
-# mallocs; a hook in texture.rs too): "t ADDR", the port's TexHooks::call
-# and XnHooks::call
-for a in [0x142764, 0x152BA8, 0x12A230, 0x143700, 0x149EF8, 0x15C200]:
+# failed malloc, an empty font slot): "t ADDR", the port's TexHooks::call
+# and XnHooks::call (15C200, the span buffer after texture memory's
+# mallocs, runs for real)
+for a in [0x142764, 0x152BA8, 0x12A230, 0x143700, 0x149EF8]:
     e.record(a, 't %x' % a, log, regs=())
 e.fatal_box('box', log)
+
+
+def exit_prog(m):
+    # C's exit 9DB11 (XnGine's file loader's error C0E8C): the run ends at
+    # the call - the C library's own clean-ups (its streams, the heap) after
+    # it aren't the game's (gen_config stops there too)
+    m.exited = m.reg('eax')
+    m.uc.emu_stop()
+
+
+e.stub(0x9DB11, exit_prog)
 
 
 def driver(uc, addr, size, _):
@@ -169,9 +183,13 @@ def case(k):
         ps.append((0x153404, r.choice([1, 2, 1, 5, 0xFFFFFFFF]).to_bytes(4, 'little')))
     if r.random() < 0.15:
         ps.append((0x1962AA, bytes([1])))
+    if r.random() < 0.3:
+        # 7EEAF's flag, which it clears
+        ps.append((0x196281, bytes([r.choice([1, 0xFF])])))
     pl = plant(ps)
     ANSWER['sound'] = 0 if r.random() < 0.25 else r.choice([1, 1, 2, 0xFFFFFFFF])
     ANSWER['carry'] = r.choice([0, 1])
+    ANSWER['pit'] = r.getrandbits(16)
     return finish(k, pl, 0)
 
 
@@ -197,8 +215,8 @@ def finish(k, pl, grd):
         open('%s.%d' % (os.environ['GAMEINIT_DUMP'], k), 'wb').write(e.read(0, 0x2000000))
     if os.environ.get('GAMEINIT_LOG'):
         sys.stderr.write('case %d: %r\n' % (k, log))
-    return 'init | %s | %x %d %d | %s | %s | %s' % (pl, ANSWER['sound'], ANSWER['carry'], grd, out, logged(),
-                                                     blocks())
+    return 'init | %s | %x %d %d %x | %s | %s | %s' % (pl, ANSWER['sound'], ANSWER['carry'], grd, ANSWER['pit'],
+                                                        out, logged(), blocks())
 
 
 # names 4ED36 loads (6CB53), a font's name (XnGine's, digits at 12DA04 of
@@ -226,6 +244,7 @@ def aim_case(k, ra):
     pl = plant(ps)
     ANSWER['sound'] = ra.choice([0, 1])
     ANSWER['carry'] = 0
+    ANSWER['pit'] = ra.getrandbits(16)
     return finish(k, pl, kind == 'grd')
 
 
