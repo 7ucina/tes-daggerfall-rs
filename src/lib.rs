@@ -51,6 +51,7 @@ pub mod guards;
 pub mod guild;
 pub mod guildsvc;
 pub mod heap;
+pub mod hmiset;
 pub mod hud;
 pub mod icons;
 pub mod input;
