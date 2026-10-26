@@ -406,6 +406,11 @@ impl Defaults {
                     crate::joystick::axes(m);
                     return 0;
                 }
+                // 7EE38: the save's thumbnail of the screen (options.rs)
+                0x7_EE38 => {
+                    let _ = crate::options::thumbnail(m);
+                    return 0;
+                }
                 // 7CA1F with all five of its arguments: the text drawn
                 // with its shadow (screen::text_in), and kept as text; the
                 // callers that leave its colours to their stale registers

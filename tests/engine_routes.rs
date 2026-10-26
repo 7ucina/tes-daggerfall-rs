@@ -401,7 +401,13 @@ fn defaults4_routines_run() {
     let fg = e.m.mem[scr..scr + 64000].iter().filter(|&&b| b == 0x77).count();
     let sh = e.m.mem[scr..scr + 64000].iter().filter(|&&b| b == 0x11).count();
     assert!(fg > 20 && sh > 20, "drawn: {fg} {sh}");
-    for a in [0x15_2D00, 0x4_F3F6, 0x7_CA1F] {
+    // 7EE38: the screen's every fourth pixel and row into [147954] + 5DC0h
+    let thumb = 0x31_0000;
+    e.m.w32(0x14_7954, thumb);
+    e.m.w8(scr as u32 + 4 * 0x140 + 8, 0x5A);
+    answer(&mut e, 0x7_EE38, &[]);
+    assert_eq!(e.m.r8(thumb + 0x5DC0 + 80 + 2), 0x5A);
+    for a in [0x15_2D00, 0x4_F3F6, 0x7_CA1F, 0x7_EE38] {
         assert_eq!(e.defaulted().get(&a), None, "{a:x} runs for real");
     }
 }
