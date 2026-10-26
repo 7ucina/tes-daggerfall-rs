@@ -157,6 +157,11 @@ impl ActionHooks for Rec {
                     self.failed = true;
                 }
             }
+            0x9_3BD9 if self.screen => {
+                if daggerfall::invwin::gold_picture(m, a[1], a[2]).is_none() && !m.stopped() {
+                    self.failed = true;
+                }
+            }
             0x9_3DCB if self.screen => {
                 if mark(m, self, a[0], a[1], a[2], a[3]).is_none() && !m.stopped() {
                     self.failed = true;
