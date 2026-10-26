@@ -35,6 +35,7 @@ pub mod disease;
 pub mod disk;
 pub mod dos;
 pub mod effect;
+pub mod enchanting;
 pub mod engine;
 pub mod engineaudio;
 pub mod enginecast;
