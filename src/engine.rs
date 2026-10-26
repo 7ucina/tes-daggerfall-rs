@@ -304,6 +304,20 @@ impl Defaults {
             }
             0x5_5E35 => return crate::itemmaker::open(m, &mut Screens(self), args.first().copied().unwrap_or(0)),
             0x5_61D8 => return crate::itemmaker::close(m, &mut Screens(self)).unwrap_or(0),
+            // the magic-item list (the "use magic item" action 1Fh):
+            // opening 5D74A, frame 5D876, closing 5D97C
+            0x5_D74A => {
+                let _ = crate::icons::open(m, &mut Screens(self));
+                return 0;
+            }
+            0x5_D876 => {
+                let _ = crate::icons::frame(m, &mut Screens(self));
+                return 0;
+            }
+            0x5_D97C => {
+                crate::icons::close(m);
+                return 0;
+            }
             // the bank's opening 6B376 and closing 6B510 (its frame is
             // frame.rs's), and a book's 59B7B / 59E2B (the reader's frame
             // likewise)
@@ -460,6 +474,16 @@ impl FrameHooks for Defaults {
     /// No stale stack: a front end has none to model (0).
     fn stale(&mut self, _m: &mut Machine, _addr: u32) -> u32 {
         0
+    }
+    /// The screens drawn and fed by `Screens` (see `answer`).
+    fn screen(&mut self, m: &mut Machine, addr: u32) -> bool {
+        match addr {
+            0x4_193C | 0x4_33DA | 0x5_6004 | 0x5_D876 => {
+                self.answer(m, addr, &[]);
+                true
+            }
+            _ => false,
+        }
     }
 }
 
@@ -1197,6 +1221,23 @@ impl crate::book::BookOpenHooks for Screens<'_> {
         match addr {
             crate::book::SPIN_CLOSE => {
                 self.0.let_go(m, 1);
+                0
+            }
+            0x6_CB53 => self.load_file(m, args[0]),
+            _ => self.0.answer(m, addr, args),
+        }
+    }
+}
+
+impl crate::icons::IconsHooks for Screens<'_> {
+    fn call(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32 {
+        match addr {
+            crate::icons::SPIN => {
+                self.0.let_go(m, 1);
+                0
+            }
+            crate::icons::POLL => {
+                self.0.mouse_read(m);
                 0
             }
             0x6_CB53 => self.load_file(m, args[0]),
