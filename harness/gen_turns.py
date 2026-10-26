@@ -120,6 +120,8 @@ def block(s, count, first):
                 f.write(s.screen())
             with open(p + '.dg', 'wb') as f:
                 f.write(e.read(DG, DG_END - DG))
+            with open(p + '.xn', 'wb') as f:   # XnGine's state
+                f.write(e.read(0xC0000, 0xA0000))
 
 
 if __name__ == '__main__':
