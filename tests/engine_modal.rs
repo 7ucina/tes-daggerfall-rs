@@ -219,3 +219,35 @@ fn a_message_box_takes_the_fed_input() {
     assert_eq!(e.m.r8(0x19_6270), 0, "no box is up");
     assert_eq!(e.defaulted().get(&0x3_EC2A), Some(&1), "only the box without a feed was a default");
 }
+
+/// The magic-item list opens on the "use magic item" action (1Fh, 5D74A)
+/// with an item that has a use left in the pack, its frame (5D876) draws
+/// MAIN02I0.IMG over the screen, and Escape closes it (5D97C).
+#[test]
+fn the_magic_item_list_opens_draws_and_closes() {
+    let Some(mut e) = new_game() else { return };
+    let m = &mut e.m;
+    let player = m.r32(0x19_5AA0);
+    let ring = daggerfall::object::create_child(m, player, 0, 0x6B).expect("the item");
+    m.w8(ring, 2);
+    for (i, &c) in b"Ring\0".iter().enumerate() {
+        m.w8(ring + 0x47 + i as u32, c);
+    }
+    m.w16(ring + 0x67, 2);
+    m.w16(ring + 0x69, 0);
+    m.w16(ring + 0x47 + 0x43, 0);
+    m.w16(ring + 0x47 + 0x47, 0xFFFF);
+    let press = e.input_for(&[0x1F]);
+    assert!(!press.keys.is_empty() || press.left || press.right, "the action is bound");
+    e.turn(&press).expect("the turn the key opens it");
+    assert_ne!(e.m.r8(0x19_40D4) & 0x20, 0, "the list is up");
+    assert_eq!(e.m.r16(0x19_0D64), 1, "the item is listed");
+    e.turn(&Input::default()).expect("a turn with the list up");
+    let (same, drawn) = on_screen(&screen(&e), &arena2("MAIN02I0.IMG"));
+    assert!(same * 10 > drawn * 8, "the list's picture is on the screen ({same} of {drawn})");
+    e.turn(&Input { keys: vec![0x01], ..Input::default() }).expect("escape");
+    assert_eq!(e.m.r8(0x19_40D4) & 0x20, 0, "escape closes the list");
+    let d = e.defaulted();
+    assert_eq!(d.get(&0x5_D876), None, "the list's frame is the port's");
+    assert_eq!(d.get(&0x5_D74A), None, "the list is opened by the port");
+}

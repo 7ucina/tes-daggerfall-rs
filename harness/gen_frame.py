@@ -286,6 +286,23 @@ e.stub(0xc2000, aim)
 # stubbed only from them. Options' opening 4330A: 7EE38 and 6B2E2; a click
 # on its buttons (17B790's handlers, from 433DA; 434F2 runs for real when
 # escape closes it, from 43414). Training (3CA57): 4AB2F, time passing.
+# options' picture: OPTN00I0.IMG at OPTN_AT (every case), 6CB53's answer
+# to its name 170EDB
+OPTN_AT = 0x1F40000
+OPTN = open(os.path.join(sys.argv[2], 'ARENA2', 'OPTN00I0.IMG'), 'rb').read()
+OPTN += bytes(0x10000 - len(OPTN))
+_load = e.hooks[0x6cb53]
+
+
+def load(m):
+    if m.reg('eax') == 0x170edb:
+        calls.append('6cb53 170edb')
+        m.set_reg('eax', OPTN_AT)
+        return None
+    return _load(m)
+
+
+e.stub(0x6cb53, load)
 OPTION_HANDLERS = sorted({e.u32(0x17b798 + 0xc * i) for i in range(10)})
 for a_, range_ in [(0x7ee38, (0x4330a, 0x433da)), (0x6b2e2, (0x4330a, 0x433da)),
                    (0x4ab2f, (0x3ca57, 0x3cca3))] + [(h_, (0x433da, 0x4359c)) for h_ in OPTION_HANDLERS]:
@@ -720,6 +737,7 @@ for n in range(count + AIMS):
     else:
         pw.restore()
     e.write(0, LOW)
+    e.write(OPTN_AT, OPTN)
     player = pw.player(size=0x300)
     world = pw.world()
     cam = pw.child(world, 0x80)

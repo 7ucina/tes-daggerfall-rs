@@ -146,17 +146,20 @@ def case(n, aim=False):
         w(0x19626f, 1, r.choice([0x10, 0x10, 0, 4]))
         if near_:
             k_ = r.randrange(5)
-            for i_, (a_, s_, good, bad) in enumerate([(0x195b14, 4, 0, 1), (0x196274, 1, 0, 0x17),
-                                                       (0x19626f, 1, 0x10, 4), (PB + 0x43, 1, r.randrange(9), 9),
-                                                       (0x1940d9, 1, 4, 0)]):
+            bads = [(0x195b14, 4, 0, r.choice([1, 0x10000, 0x80000000])),
+                    (0x196274, 1, 0, r.choice([0x17, 5, 1, 0xff])),
+                    (0x19626f, 1, 0x10, r.choice([4, 0x11, 0x17, 0x90])),
+                    (PB + 0x43, 1, r.randrange(9), r.choice([9, 10, 0x80])),
+                    (0x1940d9, 1, 4, r.choice([0, 2, 0xfb]))]
+            for i_, (a_, s_, good, bad) in enumerate(bads):
                 w(a_, s_, bad if i_ == k_ and r.random() < 0.5 else good)
     elif op == 'ambience':
-        w(0x1789fa, 1, r.choice([3, 3, 3, 1, 2]))
+        w(0x1789fa, 1, r.choice([3, 3, 3, 1, 2, 4, 0xff]))
         w(0x1962a1, 1, r.choice([0, 0, 0, 1]))
         seed_ = r.getrandbits(32)
         if r.random() < 0.6:
             # a seed whose next rand() is under 20h: the sound's frame
-            nxt = (r.randrange(0x18) << 16) | r.getrandbits(16) | (r.getrandbits(1) << 31)
+            nxt = (r.choice([r.randrange(0x18), 0x13, 0x14]) << 16) | r.getrandbits(16) | (r.getrandbits(1) << 31)
             seed_ = ((nxt - 0x3039) * pow(0x41c64e6d, -1, 1 << 32)) & 0xffffffff
         w(0x1889f0, 4, seed_)
         w(0x195aa4, 4, r.getrandbits(32))
@@ -165,7 +168,7 @@ def case(n, aim=False):
         for i in range(10):
             s = 0x195a16 + 10 * i
             filled = r.random() < 0.5
-            w(s, 4, r.choice([1, 0x12345, r.getrandbits(32) | 1]) if filled else 0)
+            w(s, 4, r.choice([1, 0x12345, 0x10000, r.getrandbits(32) | 1]) if filled else 0)
             rec = PICS + 0x10000 + 0x1000 * i
             name = r.choice(IMGS)
             writes.append('img:%x:%s' % (rec, name))
@@ -176,21 +179,28 @@ def case(n, aim=False):
                 pass
             w(s + 4, 4, rec)
             w(s + 8, 2, r.getrandbits(16))
-        if aim:
+        if aim and r.random() < 0.5:
             i = r.randrange(10)
             w(0x195a16 + 10 * i, 4, 1)
             w(0x195a16 + 10 * i + 4, 4, near_top())
+        elif aim:
+            # a width or height past 7FFFh (zero-extended: drawn huge)
+            i = r.randrange(10)
+            w(0x195a16 + 10 * i, 4, 1)
+            rec = e.u32(0x195a16 + 10 * i + 4)
+            w(rec + r.choice([4, 6]), 2, r.choice([0x8000, 0x8001, 0xfff0, 0xffff]))
     else:
         state = r.choice([0x4d2, 0x4d2, 0x4d3, 0x4d4, 0x4d4, 0x4d4, 0x4d4, 0x4d4, 0x4d1, 0x4d5, r.getrandbits(32)])
         w(0x196274, 1, 0x17 if r.random() < 0.9 else r.choice([0, 0x16]))
         w(0x196272, 1, r.getrandbits(8))
         w(0x190c34, 4, state)
-        w(0x196271, 1, r.choice([0, 0, 0, 2, 1]))
+        w(0x196271, 1, r.choice([0, 0, 0, 2, 1, 3, 0xff]))
         fee = r.choice([0, 1, 50, 100, 400, 1000, 0x7fffffff, 0x80000000])
         w(0x195d30, 4, fee)
         w(PB + 0x85, 4, r.choice([fee, fee - 1, fee + 1, 0, 10000, r.getrandbits(32)]))
         k = r.choice([0, 1, 2, 3, 5, 8, 12] if state != 0x4d4 else [0, 1, 2, 3, 3, 5, 5, 8])
-        skills = [r.choice([r.randrange(0x23), r.randrange(0x23), r.randrange(0x23), r.randrange(0xff)])
+        # (0x27, 0x2d: past the table at 17B4C0, a word over 7FFFh)
+        skills = [r.choice([r.randrange(0x23), r.randrange(0x23), r.randrange(0x23), r.randrange(0xff), 0x27, 0x2d])
                   for _ in range(k)]
         offered = TEXTS + 0x1800
         raw(offered, bytes(skills) + b'\xff')
