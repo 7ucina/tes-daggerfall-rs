@@ -231,3 +231,75 @@ fn ported_routines_run() {
         assert_eq!(e.defaulted().get(addr), None, "{addr:x} runs for real");
     }
 }
+
+/// 26565, a minute's encounter roll (spawn.rs): outside a town's area,
+/// `now`, a creature is made 400h ahead of the camera and [196299] set;
+/// with encounters off ([1962A0]) nothing happens.
+#[test]
+fn an_encounter_comes() {
+    let Some(mut e) = new_game() else { return };
+    let world = e.m.r32(0x19_5AC4);
+    e.m.w8(0x17_89FA, 1);
+    e.m.w16(world + 0x1B, 0xFFFF);
+    e.m.w8(0x19_62A0, 1);
+    e.m.w8(0x19_6299, 0);
+    let seed = e.m.r32(daggerfall::random::SEED);
+    answer(&mut e, 0x2_6565, &[0x200, 1]);
+    assert_eq!((e.m.r8(0x19_6299), e.m.r32(daggerfall::random::SEED)), (0, seed), "encounters off");
+    e.m.w8(0x19_62A0, 0);
+    // day (a town's streets have no creatures at night)
+    e.m.w32(0x19_9808, 0);
+    let children = |e: &Engine| {
+        let mut v = Vec::new();
+        let mut c = e.m.r32(world + 0x3F);
+        while c != 0 {
+            v.push(c);
+            c = e.m.r32(c + 0x37);
+        }
+        v
+    };
+    // not `now`, and not a twelfth minute: no roll
+    answer(&mut e, 0x2_6565, &[0x201, 0]);
+    assert_eq!((e.m.r8(0x19_6299), e.m.r32(daggerfall::random::SEED)), (0, seed), "minute 201h rolls nothing");
+    let before = children(&e);
+    answer(&mut e, 0x2_6565, &[0x200, 1]);
+    assert_eq!(e.defaulted().get(&0x2_6565), None, "26565 runs for real");
+    assert_eq!(e.m.r8(0x19_6299), 1, "an encounter spawned");
+    let made: Vec<u32> = children(&e).into_iter().filter(|c| !before.contains(c)).collect();
+    assert_eq!(made.len(), 1, "a new child of the world");
+    assert_eq!((e.m.r8(made[0]), e.m.r8(made[0] + 0x270)), (0x12, 1), "a creature, +270h set");
+}
+
+/// 5A72F, a minute of a creature's effects (effect::tick_effects): a
+/// timed record (kind 13h) under it counts down.
+#[test]
+fn effects_count_down() {
+    let Some(mut e) = new_game() else { return };
+    let world = e.m.r32(0x19_5AC4);
+    let c = daggerfall::object::create_child(&mut e.m, world, 0, 0x100).unwrap();
+    let t = daggerfall::object::create_child(&mut e.m, c, 0, 0x40).unwrap();
+    e.m.w8(t, 0x13);
+    e.m.w16(t + 0x1D, 5);
+    answer(&mut e, 0x5_A72F, &[c]);
+    assert_eq!(e.defaulted().get(&0x5_A72F), None, "5A72F runs for real");
+    assert_eq!(e.m.r16(t + 0x1D), 4, "a minute off");
+}
+
+/// 3F09F under a feed (msgbox::open_record): TEXT.RSC's record shown in
+/// the box, its frames fed until Enter closes it.
+#[test]
+fn a_record_box_is_shown_under_a_feed() {
+    let Some(mut e) = new_game() else { return };
+    let frames = std::rc::Rc::new(std::cell::Cell::new(0u32));
+    let f = frames.clone();
+    e.h.feed = Some(Box::new(move |_| {
+        f.set(f.get() + 1);
+        assert!(f.get() < 10_000, "the box never closed");
+        daggerfall::engine::Input {
+            keys: if f.get() % 2 == 1 { vec![0x1C] } else { Vec::new() },
+            ..daggerfall::engine::Input::default()
+        }
+    }));
+    answer(&mut e, 0x3_F09F, &[0x42F, 1]);
+    assert!(frames.get() > 0, "the box's frames were fed");
+}
