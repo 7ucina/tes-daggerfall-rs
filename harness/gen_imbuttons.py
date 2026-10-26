@@ -25,7 +25,7 @@ A0B42, 9DEA7, 6CE0D (answers 7), 39E5F (answers a list of names the case
 wrote), 6CB53 (answers the picture), 3A0C0 (spell costs as gen_itemmaker).
 
 Line: imbuttons n seed | nodes (parent size) ; ... | writes | op arg |
-calls | result | digests: DGROUP, the heap arena, the work buffer, the
+calls | result | digests: DGROUP (with [147964]), the heap arena, the work buffer, the
 case region.
 """
 import os
@@ -57,6 +57,8 @@ CASE = (0x1E40000, 0xA0000)
 FONTS = [open(os.path.join(ARENA2, 'FONT%04d.FNT' % i), 'rb').read() for i in range(5)]
 PICKPIC = open(os.path.join(ARENA2, 'PICK00I0.IMG'), 'rb').read()
 
+# the captured souls with presets (57F8B's table 185AC4)
+SOUL_IDS = [27, 25, 26, 29, 31, 35, 36, 37, 38, 32, 23, 18]
 OPS = {'droprow': (0x568b1, 0), 'dropright': (0x56b88, 0), 'positive': (0x56b40, 0), 'negative': (0x56e5c, 0),
        'dropitem': (0x56ea7, 0), 'make': (0x56ef0, 0), 'next': (0x58679, 0), 'item': (0x586af, 9),
        'name': (0x5681f, 0), 'psub': (0x568d6, 0), 'ptype': (0x569d7, 0), 'nsub': (0x56bb0, 0),
@@ -115,13 +117,15 @@ def case(n, aim=False):
     objs = [player]
     nodes = []
     souls, items = [], []
-    for _ in range(r.randrange(0, 9)):
-        parent = r.choice(objs) if r.random() < 0.4 else player
+    # now and then more souls than the walk keeps (3Fh)
+    many = r.random() < 0.05
+    for k in range(r.randrange(64, 72) if many else r.randrange(0, 9)):
+        parent = r.choice(objs) if r.random() < 0.4 and not many else player
         size = r.choice([0x70, 0xc0, 0xc0])
         nodes.append('%x %x' % (objs.index(parent), size))
         o = e.call(0x8dce3, eax=parent, edx=0, ebx=size)
         objs.append(o)
-        (souls if r.random() < 0.5 else items).append(o)
+        (souls if many or r.random() < 0.5 else items).append(o)
     writes = []
 
     def w(a, size, v):
@@ -179,17 +183,23 @@ def case(n, aim=False):
         # are pointers into memory neither side sets alike - low memory)
         w(0x1998e0 + 4 * i, 2, r.choice([r.randrange(0xf), 0, 0xffff]) if side in (0, 0xff) else r.randrange(0xb))
         w(0x1998e2 + 4 * i, 2, r.choice([0xffff, 0, 1, 2, 3, 5, r.randrange(0x20)]))
-    for a in range(0x199868, 0x1998e0, 4):
+    for a in range(0x199868, 0x1998cc, 4):
         w(a, 4, r.choice([0xffffffff, 0xffffffff, r.getrandbits(32), 0xff00ff00 | r.randrange(0x10000)]))
+    # the soul's spell rows: (side, spell) pairs a spell list may meet
+    for a in range(0x1998cc, 0x1998e0, 2):
+        w(a, 1, r.choice([0, 1, 2, 0xff]))
+        w(a + 1, 1, r.choice([r.randrange(8), 0xff]))
     w(0x190d64, 2, r.choice([0, 1, 5, 9, r.randrange(10), r.randrange(10), 0xffff, word(r)]))
     w(0x190d66, 2, r.choice([r.randrange(0xf), r.randrange(0xb), 0xb, 0xc, word(r)]))
     for i in range(0x40):
-        w(0x190fe4 + i, 1, r.choice([0, 1, 2, 3, 5, 7, 0xb, r.getrandbits(8)]))
+        w(0x190fe4 + i, 1, r.choice(SOUL_IDS + [0, 1, 2, 0xb, r.getrandbits(8)]))
     for i in range(0x1e):
         w(0x190cee + i, 1, r.choice([0xff, r.randrange(10), r.getrandbits(8)]))
         w(0x190d02 + i, 1, r.choice([0xff, r.randrange(10), r.getrandbits(8)]))
     w(0x12ac06, 2, r.choice([0, 0x3b, 0x3c, 0x3d, 0x40, 0x50, 0x60, 0x80, 0xc0, r.randrange(200), word(r)]))
     w(0x195ae8, 1, r.choice([0, 0, 4, r.getrandbits(8)]))
+    w(0x147964, 1, r.getrandbits(8))
+    w(0x190be4, 4, r.choice([0, r.getrandbits(16), r.getrandbits(32)]))
     w(0x195c5c, 1, r.choice([0, 0, 0, 0x41]))
     w(0x190d68, 2, r.choice([1, 2, 0x10003 & 0xffff, word(r)]))
     w(0x195afc, 4, r.choice([PICK, PICK, PICK, 0]))
@@ -201,7 +211,10 @@ def case(n, aim=False):
             w(BOOK + k * 0x59 + 0x49, 1, r.choice([r.getrandbits(8), r.randrange(0x30)]))
     w(0x195aa4, 4, r.getrandbits(32))
     w(0x190d63, 1, r.getrandbits(8))
-    w(0x195b50, 4, r.choice(souls + [0]) if souls else 0)
+    # the soul found last (57DCA deletes it and what +43h points to even
+    # when the walk finds none: not 0, whose +43h is low memory)
+    w(0x195b50, 4, r.choice(souls + [LOOSE]))
+    w(LOOSE + 0x43, 4, r.choice(objs))
     w(0x1940d8, 1, r.getrandbits(8))
     # the names 39E5F answers
     k = r.choice([0, 1, 3, 6, r.randrange(20)])
@@ -215,7 +228,13 @@ def case(n, aim=False):
     addr, arg = OPS[op]
     # (types and parameters within the game's tables, as above)
     if op in ('psub', 'nsub'):
-        arg = r.choice([0, 1, 2, 3, 5, r.randrange(0x20), r.randrange(0x40)])
+        arg = r.choice([0, 1, 2, 3, 5, r.randrange(0x20), r.randrange(0x40), 0xffff, 0xfffe])
+        if op == 'nsub' and r.random() < 0.5:
+            # a soul's slot (negative type 0): its presets
+            slot = e.u16(0x190d64)
+            if slot < 10:
+                w(0x1998e0 + 4 * slot, 2, 0)
+            arg = r.choice([arg, r.randrange(0x40), r.randrange(8)])
     elif op == 'ptype':
         arg = r.choice([r.randrange(0xf)] * 6 + [0, 3, 0xb, 0xc])
     elif op == 'ntype':
@@ -238,7 +257,7 @@ def case(n, aim=False):
     except emu.Hang:
         result = 'hang'
     e.flush_logs()
-    dig = [fnv(e.read(0x170000, 0x44000)), fnv(e.read(0x1000000, d.arena - 0x1000000)), fnv(e.read(WORK, 0x10000)),
+    dig = [fnv(e.read(0x170000, 0x44000) + e.read(0x147964, 1)), fnv(e.read(0x1000000, d.arena - 0x1000000)), fnv(e.read(WORK, 0x10000)),
            fnv(e.read(*CASE)), '%x' % d.arena]
     print('imbuttons %d %x | %s | %s | %s %x | %s | %s | %s' % (
         n, seed, ' ; '.join(nodes) or '-', ' '.join(writes), op, arg, ' ; '.join(calls) or '-', result,

@@ -117,7 +117,7 @@ fn matches_original() {
         let calls = if h.calls.is_empty() { "-".to_string() } else { h.calls.join(" ; ") };
         assert_eq!(calls, f[4], "calls, case {n}: {}", f[3]);
         let dig = [
-            format!("{:08x}", fnv(&m.mem[0x17_0000..0x1B_4000])),
+            format!("{:08x}", fnv(&[&m.mem[0x17_0000..0x1B_4000], &m.mem[0x14_7964..0x14_7965]].concat())),
             format!("{:08x}", fnv(&m.mem[0x100_0000..m.dpmi_top as usize])),
             format!("{:08x}", fnv(&m.mem[WORK as usize..WORK as usize + 0x1_0000])),
             format!("{:08x}", fnv(&m.mem[CASE.0 as usize..(CASE.0 + CASE.1) as usize])),
