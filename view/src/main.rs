@@ -391,7 +391,7 @@ fn main() {
                 if n == turns {
                     show(m, &mut into.borrow_mut());
                 }
-                Input { left: n >= turns, ..Input::default() }
+                Input { left: n == turns, ..Input::default() }
             }));
             if engine.intro().is_none() {
                 eprintln!("the intro stopped: {:?}", engine.h.errors);
