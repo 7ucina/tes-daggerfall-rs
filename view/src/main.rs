@@ -4,14 +4,23 @@
 //! the game's own palette (ARENA2\PAL.PAL), on a 320x200 framebuffer scaled
 //! to the window. The game turns about 18 times a second (a BIOS tick a
 //! turn); arrows/keys are passed as scan codes to the input.
-//!   dagger-view [--turns N] [--shot OUT.ppm]
-//! (DAGGER_EXE: FALL.EXE.) --shot runs N turns headless and writes the
-//! frame instead of opening a window.
+//! While a screen the port draws is up (the game's mode [196274] set: the
+//! character sheet on F5, the logbook on L, the spellbook, the options on
+//! Escape, by the game's own bindings; a message box) the game's own
+//! screen is shown instead. The game runs on its own thread, a turn a
+//! tick; the frames a message box shows inside a turn take the window's
+//! input the same way (the engine's feed), and the cursor is passed on.
+//!   dagger-view [--class N] [--name NAME] [--turns N] [--press SCAN,...] [--shot OUT.ppm]
+//! (DAGGER_EXE: FALL.EXE.) --class makes the character through
+//! creation (standard class N); --shot runs N turns headless (the n-th
+//! --press key held on turn n) and writes the frame instead of opening a
+//! window.
 use std::num::NonZeroU32;
 use std::rc::Rc;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use daggerfall::engine::{Engine, Input, Options};
+use daggerfall::engine::{Creation, Engine, Input, Options};
 use daggerfall::exe::Image;
 use daggerfall::machine::Machine;
 use winit::application::ApplicationHandler;
@@ -42,6 +51,38 @@ fn palette(exe: &std::path::Path) -> [u32; 256] {
         }
     }
     pal
+}
+
+/// The palette the game last sent the VGA DAC (`Defaults::dac`: 6-bit
+/// values, scaled to 8 here), where it has sent one: the travel map's own
+/// colours, say.
+fn dac_palette(dac: &[u8]) -> Option<[u32; 256]> {
+    if dac.len() != 768 {
+        return None;
+    }
+    let mut pal = [0u32; 256];
+    for (i, c) in dac.chunks(3).enumerate() {
+        let v = |b: u8| (b as u32 * 255 / 63).min(255);
+        pal[i] = v(c[0]) << 16 | v(c[1]) << 8 | v(c[2]);
+    }
+    Some(pal)
+}
+
+/// The game's mode byte: 0 in the world, else a screen is up (3 the
+/// character sheet, 0Eh the logbook ...); and XnGine's screen pointer.
+const MODE: u32 = 0x19_6274;
+const SCREEN: u32 = 0x14_3550;
+
+/// The frame shown: while a screen is up (one the port draws for real,
+/// such as the character sheet), the game's own 320x200 screen; else the
+/// placeholder plot.
+fn show(m: &Machine, out: &mut [u8; W * H]) {
+    let at = m.r32(SCREEN) as usize;
+    if m.r8(MODE) != 0 && at != 0 && at + W * H <= m.mem.len() {
+        out.copy_from_slice(&m.mem[at..at + W * H]);
+    } else {
+        plot(m, out);
+    }
 }
 
 /// The placeholder frame: palette indices, the world's objects plotted
@@ -88,42 +129,94 @@ fn scan(k: KeyCode) -> Option<u8> {
         KeyCode::KeyC => 0x2E,
         KeyCode::KeyG => 0x22,
         KeyCode::KeyI => 0x17,
+        KeyCode::KeyL => 0x26,
         KeyCode::KeyM => 0x32,
         KeyCode::KeyR => 0x13,
         KeyCode::KeyT => 0x14,
         KeyCode::KeyW => 0x11,
+        KeyCode::F1 => 0x3B,
+        KeyCode::F2 => 0x3C,
+        KeyCode::F3 => 0x3D,
+        KeyCode::F4 => 0x3E,
+        KeyCode::F5 => 0x3F,
+        KeyCode::F6 => 0x40,
+        KeyCode::F7 => 0x41,
+        KeyCode::F8 => 0x42,
+        KeyCode::F9 => 0x43,
+        KeyCode::F10 => 0x44,
         _ => return None,
     })
 }
 
-struct App {
-    engine: Engine,
-    pal: [u32; 256],
+
+/// What the game's thread and the window share: the input held now, the
+/// last frame shown, and whether the game has stopped.
+struct Shared {
     input: Input,
     frame: Box<[u8; W * H]>,
-    window: Option<Rc<Window>>,
-    surface: Option<softbuffer::Surface<Rc<Window>, Rc<Window>>>,
-    next: Instant,
+    /// The game's DAC palette, once it has sent one (else PAL.PAL's).
+    pal: Option<[u32; 256]>,
     stopped: bool,
 }
 
-impl App {
-    fn step(&mut self) {
-        if self.stopped {
-            return;
-        }
-        if self.engine.turn(&self.input).is_none() {
-            eprintln!("the game stopped: exit {:?}, {:?}", self.engine.m.exit_code, self.engine.h.errors);
-            self.stopped = true;
-        }
-        for msg in self.engine.h.messages.drain(..).filter(|s| !s.is_empty()) {
+type Link = Arc<Mutex<Shared>>;
+
+/// The frame `m` shows, into the shared frame.
+fn publish(link: &Link, m: &Machine) {
+    let mut s = link.lock().unwrap();
+    show(m, &mut s.frame);
+}
+
+/// Wait for the next tick; the input held then (its motion taken).
+fn next_input(link: &Link, next: &mut Instant) -> Input {
+    let now = Instant::now();
+    if *next > now {
+        std::thread::sleep(*next - now);
+    }
+    *next = (*next + TICK).max(Instant::now());
+    let mut s = link.lock().unwrap();
+    let inp = s.input.clone();
+    s.input.dx = 0;
+    s.input.dy = 0;
+    inp
+}
+
+/// The game's thread: a turn a tick with the input held, the frame
+/// published after each; the frames a modal loop shows inside a turn (a
+/// message box) go through the engine's feed the same way.
+fn run_game(mut engine: Engine, link: Link) {
+    let feed_link = link.clone();
+    let mut feed_next = Instant::now();
+    engine.h.feed = Some(Box::new(move |m| {
+        publish(&feed_link, m);
+        next_input(&feed_link, &mut feed_next)
+    }));
+    let mut next = Instant::now();
+    loop {
+        let inp = next_input(&link, &mut next);
+        let ok = engine.turn(&inp).is_some();
+        for msg in engine.h.messages.drain(..).filter(|s| !s.is_empty()) {
             println!("{msg}");
         }
-        self.input.dx = 0;
-        self.input.dy = 0;
-        plot(&self.engine.m, &mut self.frame);
+        publish(&link, &engine.m);
+        link.lock().unwrap().pal = dac_palette(&engine.h.dac);
+        if !ok {
+            eprintln!("the game stopped: exit {:?}, {:?}", engine.m.exit_code, engine.h.errors);
+            link.lock().unwrap().stopped = true;
+            return;
+        }
     }
+}
 
+struct App {
+    link: Link,
+    pal: [u32; 256],
+    window: Option<Rc<Window>>,
+    surface: Option<softbuffer::Surface<Rc<Window>, Rc<Window>>>,
+    next: Instant,
+}
+
+impl App {
     fn draw(&mut self) {
         let (Some(window), Some(surface)) = (&self.window, &mut self.surface) else { return };
         let size = window.inner_size();
@@ -133,13 +226,16 @@ impl App {
         }
         let Ok(mut buf) = surface.buffer_mut() else { return };
         let (w, h) = (size.width as usize, size.height as usize);
+        let s = self.link.lock().unwrap();
+        let pal = s.pal.unwrap_or(self.pal);
         for y in 0..h {
             let fy = (y * H / h).min(H - 1);
             for x in 0..w {
                 let fx = (x * W / w).min(W - 1);
-                buf[y * w + x] = self.pal[self.frame[fy * W + fx] as usize];
+                buf[y * w + x] = pal[s.frame[fy * W + fx] as usize];
             }
         }
+        drop(s);
         let _ = buf.present();
     }
 }
@@ -165,19 +261,32 @@ impl ApplicationHandler for App {
             WindowEvent::RedrawRequested => self.draw(),
             WindowEvent::KeyboardInput { event: KeyEvent { physical_key: PhysicalKey::Code(k), state, .. }, .. } => {
                 if let Some(c) = scan(k) {
-                    self.input.keys.retain(|&x| x != c);
+                    let mut s = self.link.lock().unwrap();
+                    s.input.keys.retain(|&x| x != c);
                     if state == ElementState::Pressed {
-                        self.input.keys.push(c);
+                        s.input.keys.push(c);
                     }
                 }
             }
             WindowEvent::MouseInput { state, button, .. } => {
                 let down = state == ElementState::Pressed;
+                let mut s = self.link.lock().unwrap();
                 match button {
-                    winit::event::MouseButton::Left => self.input.left = down,
-                    winit::event::MouseButton::Right => self.input.right = down,
+                    winit::event::MouseButton::Left => s.input.left = down,
+                    winit::event::MouseButton::Right => s.input.right = down,
                     _ => {}
                 }
+            }
+            // the cursor on the game's 320x200 screen
+            WindowEvent::CursorMoved { position, .. } => {
+                let Some(window) = &self.window else { return };
+                let size = window.inner_size();
+                if size.width == 0 || size.height == 0 {
+                    return;
+                }
+                let x = (position.x * W as f64 / size.width as f64) as i32;
+                let y = (position.y * H as f64 / size.height as f64) as i32;
+                self.link.lock().unwrap().input.at = Some((x.clamp(0, W as i32 - 1), y.clamp(0, H as i32 - 1)));
             }
             _ => {}
         }
@@ -186,11 +295,13 @@ impl ApplicationHandler for App {
     fn about_to_wait(&mut self, el: &ActiveEventLoop) {
         let now = Instant::now();
         if now >= self.next {
-            self.step();
             self.next = now + TICK;
             if let Some(w) = &self.window {
                 w.request_redraw();
             }
+        }
+        if self.link.lock().unwrap().stopped {
+            el.exit();
         }
         el.set_control_flow(ControlFlow::WaitUntil(self.next));
     }
@@ -205,32 +316,62 @@ fn write_ppm(path: &str, frame: &[u8; W * H], pal: &[u32; 256]) -> std::io::Resu
     std::fs::write(path, out)
 }
 
+/// The new game's options: --class N makes the character through
+/// creation's ported pieces (standard class N, the questionnaire at
+/// random); --name the character's name.
+fn options(opt: &dyn Fn(&str) -> Option<String>) -> Options {
+    let creation = opt("--class").and_then(|s| s.parse().ok()).map(|class| Creation { class, answers: None });
+    Options { creation, name: opt("--name").unwrap_or_default(), ..Options::default() }
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     let opt = |name: &str| args.iter().position(|a| a == name).and_then(|i| args.get(i + 1)).cloned();
     let exe = Image::path();
-    let img = Image::load(&exe).expect("FALL.EXE (set DAGGER_EXE)");
-    let engine = Engine::new_game(&img, &Options::default()).unwrap_or_else(|s| panic!("new game: {s}"));
-    let mut app = App {
-        engine,
-        pal: palette(&exe),
-        input: Input::default(),
-        frame: Box::new([0; W * H]),
-        window: None,
-        surface: None,
-        next: Instant::now(),
-        stopped: false,
-    };
+    let opts = options(&opt);
+    let pal = palette(&exe);
     if let Some(shot) = opt("--shot") {
+        let img = Image::load(&exe).expect("FALL.EXE (set DAGGER_EXE)");
+        // --start REGION,LOCATION,t|d (hex region and location): the shot
+        // starts there (Engine::scene_at) instead of a new game's dungeon
+        let start = opt("--start").map(|s| {
+            let p: Vec<&str> = s.split(',').collect();
+            let hex = |i: usize| u32::from_str_radix(p.get(i).copied().unwrap_or("0"), 16).unwrap_or(0);
+            (hex(0) as u8, hex(1), p.get(2).and_then(|k| k.bytes().next()).unwrap_or(b't'))
+        });
+        let mut engine = match start {
+            Some(at) => Engine::scene_at(&img, Some(at)).unwrap_or_else(|s| panic!("start: {s}")),
+            None => Engine::new_game(&img, &opts).unwrap_or_else(|s| panic!("new game: {s}")),
+        };
         let turns: u32 = opt("--turns").and_then(|s| s.parse().ok()).unwrap_or(10);
-        for _ in 0..turns {
-            app.step();
+        // --press SCAN[,SCAN...] (hex): the n-th key held for turn n
+        let press: Vec<u8> =
+            opt("--press").map(|s| s.split(',').filter_map(|k| u8::from_str_radix(k, 16).ok()).collect()).unwrap_or_default();
+        for t in 0..turns {
+            let inp = Input { keys: press.get(t as usize).copied().into_iter().collect(), ..Input::default() };
+            if engine.turn(&inp).is_none() {
+                eprintln!("the game stopped: exit {:?}, {:?}", engine.m.exit_code, engine.h.errors);
+                break;
+            }
+            for msg in engine.h.messages.drain(..).filter(|s| !s.is_empty()) {
+                println!("{msg}");
+            }
         }
-        plot(&app.engine.m, &mut app.frame);
-        write_ppm(&shot, &app.frame, &app.pal).expect("write the shot");
-        println!("{:?}", app.engine.state());
+        let mut frame = Box::new([0; W * H]);
+        show(&engine.m, &mut frame);
+        let pal = dac_palette(&engine.h.dac).unwrap_or(pal);
+        write_ppm(&shot, &frame, &pal).expect("write the shot");
+        println!("{:?}", engine.state());
         return;
     }
+    let link: Link = Arc::new(Mutex::new(Shared { input: Input::default(), frame: Box::new([0; W * H]), pal: None, stopped: false }));
+    let game = link.clone();
+    std::thread::spawn(move || {
+        let img = Image::load(&exe).expect("FALL.EXE (set DAGGER_EXE)");
+        let engine = Engine::new_game(&img, &opts).unwrap_or_else(|s| panic!("new game: {s}"));
+        run_game(engine, game);
+    });
+    let mut app = App { link, pal, window: None, surface: None, next: Instant::now() };
     let el = EventLoop::new().expect("event loop");
     el.run_app(&mut app).expect("run");
 }

@@ -840,3 +840,78 @@ fn effect_icons_(m: &mut Machine, h: &mut impl IconHooks) -> Option<()> {
     }
     Some(())
 }
+
+/// The element and target pictures (rows 28h apart, 280h per picture).
+pub const KINDS: u32 = 0x19_5B58;
+/// The spell icons: 20 across, 16 x 16 each, rows 140h apart.
+pub const ICON_SHEET: u32 = 0x19_5B88;
+const EFFECT_NAMES: u32 = 0x18_2686;
+const SUB_NAMES: u32 = 0x18_2752;
+
+/// XnGine CD20E: spell icon `frame` (word) of the sheet at [195B88] - 16
+/// x 16 at ((frame % 20) * 16, frame / 20 * 16), the offsets words -
+/// copied to (x, y) a dword at a time.
+pub fn icon(m: &mut Machine, x: u32, y: u32, frame: u32) -> Option<()> {
+    m.guard(|m| {
+        let mut edi = x
+            .wrapping_add(m.r32(crate::screen::ROWS.wrapping_add(y.wrapping_mul(4))))
+            .wrapping_add(m.r32(crate::screen::SCREEN));
+        let f = frame as u16;
+        let (q, r) = (f / 0x14, f % 0x14);
+        let mut esi = ((r << 4) as u32).wrapping_add(q.wrapping_mul(0x1400) as u32).wrapping_add(m.r32(ICON_SHEET));
+        for _ in 0..0x10 {
+            for _ in 0..4 {
+                let v = m.r32(esi);
+                m.w32(edi, v);
+                esi = esi.wrapping_add(4);
+                edi = edi.wrapping_add(4);
+                if m.faulted() {
+                    return None;
+                }
+            }
+            esi = esi.wrapping_add(0x130);
+            edi = edi.wrapping_add(0x130);
+        }
+        Some(())
+    })
+    .flatten()
+}
+
+/// 41E7D: the page of the spell `record` browsed - its icon, element and
+/// target pictures, name, and each effect's name with its subtype's
+/// (centred, 26h apart).
+pub fn page(m: &mut Machine, record: u32) -> Option<()> {
+    m.guard(|m| page_body(m, record)).flatten()
+}
+
+fn page_body(m: &mut Machine, rec: u32) -> Option<()> {
+    use crate::screen::{SCREEN, text_centred_in, text_in};
+    m.w8(crate::screen::COLOUR, 0x91);
+    icon(m, 0xAC, 0x20, m.r8(rec.wrapping_add(0x48)) as u32)?;
+    let pic = |m: &Machine, k: u32| m.r32(KINDS).wrapping_add((m.r8(rec.wrapping_add(k)) as u32).wrapping_mul(0x280));
+    let src = pic(m, 6).wrapping_add(0x18);
+    crate::image::copy_block(m, src, m.r32(SCREEN).wrapping_add(0x28F6), 0x10, 0x10, 0x28)?;
+    let src = pic(m, 7);
+    crate::image::copy_block(m, src, m.r32(SCREEN).wrapping_add(0x28CD), 0x18, 0x10, 0x28)?;
+    text_in(m, rec.wrapping_add(0x2F), 0x94, 0x14, 0x91, 0x8D)?;
+    for i in 0..3u32 {
+        let t = m.r8(rec.wrapping_add(2 * i)) as u32;
+        if t == 0xFF {
+            continue;
+        }
+        let y = 0x26 * i as i32;
+        text_centred_in(m, m.r32(EFFECT_NAMES.wrapping_add(4 * t)), 0xDB, y + 0x3F, 0x91, 0x8D)?;
+        let sub = m.r8(rec.wrapping_add(2 * i + 1)) as u32;
+        if sub == 0xFF {
+            continue;
+        }
+        let name = m.r32(SUB_NAMES.wrapping_add(t * 0x30).wrapping_add(4 * sub));
+        if name != 0 {
+            text_centred_in(m, name, 0xDB, y + 0x4B, 0x91, 0x8D)?;
+        }
+    }
+    if m.faulted() {
+        return None;
+    }
+    Some(())
+}

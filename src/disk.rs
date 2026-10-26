@@ -323,10 +323,12 @@ pub fn load_file(
             return None;
         }
     }
-    if dest as u64 + len as u64 > MEM_TOP as u64 {
+    // a length running past the top of memory: the memset fills up to the
+    // top and faults there, as the original's does (its writes kept)
+    cstring::memset_at(m, dest, 0, len, DISK_C, 0x3C, 4);
+    if m.faulted() {
         return None;
     }
-    cstring::memset_at(m, dest, 0, len, DISK_C, 0x3C, 4);
     if clib::read(m, h, dest, len) != len {
         sprintf_at(m, DISK_C, 0x41, PATH, FMT_NO_READ, &[name])?;
         if m.fatal_box(|m| hooks.error(m, PATH)) {

@@ -306,7 +306,7 @@ fn comment(m: &mut Machine, h: &mut impl TextHooks) -> Option<u32> {
 
 /// 57981: the name (+2F) of the first of the 80h spell records at
 /// [195B04] (59h bytes) in use (+2F set) with id `id` (+49); else 17570A.
-fn spell_name(m: &Machine, id: u8) -> u32 {
+pub fn spell_name(m: &Machine, id: u8) -> u32 {
     for j in 0..0x80u32 {
         let rec = m.r32(0x19_5B04).wrapping_add(j * 0x59);
         if m.r8(rec + 0x2F) != 0 && m.r8(rec + 0x49) == id {
@@ -411,7 +411,7 @@ pub(crate) fn itoa(m: &mut Machine, v: i32, buf: u32) -> u32 {
 }
 
 /// A0D8F utoa (base 10).
-fn utoa(m: &mut Machine, v: u32, buf: u32) -> u32 {
+pub fn utoa(m: &mut Machine, v: u32, buf: u32) -> u32 {
     let s = v.to_string();
     for (i, b) in s.bytes().chain([0]).enumerate() {
         m.w8(buf + i as u32, b);

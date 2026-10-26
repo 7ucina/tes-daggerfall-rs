@@ -4,13 +4,15 @@
 //! 3FC4B, 4037E, 405EB, 8661C), quest objects' look (4CA9D/4C8EB), the
 //! guild halls marked on the map (28D1A), the dungeon's sky colours
 //! (engsupp.c 1478F), its tower door (461E9 with 461A3/46114), its
-//! models' lights (263D0/2631D) and the marker counts (objcode.c 9A663).
+//! random-monster markers' creatures (263D0/2631D) and the marker
+//! counts (objcode.c 9A663).
 //!
 //! The blocks are built by the port: a town's by townblock.rs (1EC32) and
 //! a dungeon's one block at a time by dungeonblock.rs (35D6D, each block
 //! record at 19676C), through `EnterHooks::town_blocks` and
 //! `dungeon_block` (hooks whose callers stub the builders override them
-//! to go by address). XnGine's 25BDD (a light's level), C7FD9 (a
+//! to go by address). 25BDD (a random encounter's creature,
+//! encounter.rs), C7FD9 (a
 //! distance), CD33A (palette), 135E39 and the builders' own XnGine
 //! callees, and everything else unported, go through `EnterHooks::call`.
 
@@ -59,7 +61,7 @@ const SKY_KIND: u32 = 0x17_CA0A;
 const SKY_BASE: u32 = 0x17_9954;
 const SKY_SET: u32 = 0x17_995C;
 const SKY: u32 = 0x17_9966;
-/// The two 100h-byte light tables 263D0 rolls (25BDD).
+/// The dungeon's two 100h-byte tables of creatures 263D0 rolls (25BDD).
 const LIGHTS_LOW: u32 = 0x19_50EC;
 const LIGHTS_HIGH: u32 = 0x19_51EC;
 const SAY: u32 = 0x19_03A4;
@@ -487,12 +489,14 @@ pub fn tower_door(m: &mut Machine, h: &mut impl EnterHooks) -> Option<()> {
     Some(())
 }
 
-/// 263D0 (with its visit 2631D): the dungeon's lights: seeded by the
-/// world's class, two 100h-byte tables rolled by XnGine's 25BDD (0, then
-/// 1); each light model (kind 22h, record & 1Fh = 0Fh) gets its level
-/// (+13h) through the table its height picks against its block's floor
-/// (+19h of the first kind-2Fh object up its parents): above it the
-/// second; the seed put back.
+/// 263D0 (with its visit 2631D): the dungeon's random monsters: seeded
+/// by the world's class, two 100h-byte tables of creatures drawn by 25BDD
+/// (0: the dungeon's own table, then 1: table 13h); each random-monster
+/// marker (kind 22h, record & 1Fh = 0Fh, file 638Fh) gets its creature
+/// (+13h, which indexes the table) from the table its height picks
+/// against its block's floor (+19h of the first kind-2Fh object up its
+/// parents): above it the second; the seed put back. (The names
+/// `lights`/`LIGHTS_*` are this module's first reading of it.)
 pub fn lights(m: &mut Machine, h: &mut impl EnterHooks) {
     let saved = rand(m);
     srand(m, m.r32(m.r32(WORLD) + 0x1F) >> 16);
@@ -608,7 +612,7 @@ pub fn load_dungeon(m: &mut Machine, h: &mut impl EnterHooks, n: u32) -> Option<
     let world = m.r32(WORLD);
     let b = crate::objcode::count(m, world, 0x10);
     m.w32(0x19_50E8, b);
-    m.w8(0x13_6911, 0);
+    m.w32(0x13_6911, 0);
     h.call(m, 0x13_5E39, &[]);
     m.w8(SAY + 2, 0);
     m.w8(SAY + 1, 0);

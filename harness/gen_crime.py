@@ -124,6 +124,17 @@ rec(0xa0024, 'free', ('eax', 'edx', 'ebx'))
 rec(0x8da91, 'del', ('eax',))
 timestubs.install(e, tlog, skip={0x342e3})
 
+# PART 'hitblack' (gen_hitblack.py, tests/vectors/hitblack.txt): a monster's
+# hit 2F02C whose fatigue drain (career 10) runs the black-out 2F369 for
+# real - time passing (the time stubs) and the screen and clock above -
+# and the hit's other callees stubbed as gen_monhit stubs them
+PART = globals().get('PART', 'main')
+ATT = 0x363c00   # the attacker, inside AIM (zeroed and digested every case)
+if PART == 'hitblack':
+    e.record(0x65937, 'dis', calls, regs=('eax', 'edx'))
+    e.record(0x5b772, 'has', calls, regs=('eax', 'edx'), ret=ans('has'))
+    e.record(0x5aae4, 'add', calls, regs=('eax', 'edx', 'ebx'))
+
 
 def keeper(m):
     """342E3 runs for real (quest.rs building_keeper); a call from time
@@ -306,7 +317,7 @@ def aim_setup(kind, n, r, put, seed, rec_at):
 
 
 def case(n, r, aim=None):
-    kind = r.choice(KINDS if aim is None else AIMS)
+    kind = 'black' if aim == 'hitblack' else r.choice(KINDS if aim is None else AIMS)
     e.write(P, fill(n * 8, PSIZE))
     e.write(SCR, bytes(64000))
     e.write(IMG, image(n))
@@ -391,6 +402,23 @@ def case(n, r, aim=None):
             seed = r.getrandbits(32)
     if aim is not None:
         kind, arg, seed = aim_setup(kind, n, r, put, seed, rec_at)
+    if aim == 'hitblack':
+        # the attacker's career (10 drains fatigue) and the player's fatigue
+        # near the drain's reach (10..30 << 6), the has-effect answer
+        kind = 'hitblack'
+        put(ATT + 0x8a, 1, r.choice([10, 10, 10, 10, 10, 6, 9, 0]))
+        put(P + 0xe2, 2, r.choice([0, 1, 0x27f, 0x280, 0x281, 0x4ff, 0x500, 0x780, 0x781, 0x7c0, 0x800,
+                                   r.randrange(0, 0x800), r.getrandbits(16)]))
+        answers['has'] = [r.choice([0, 1])]
+        anstxt += ' has:%x' % answers['has'][0]
+        if r.random() < 0.3:
+            # the drain's roll 10..30 (its first draw) from the seed, and the
+            # fatigue at exactly roll << 6 (0 left: the black-out), one above
+            # (1 left: none) or one below
+            k = 10 + ((((seed * 0x41C64E6D + 0x3039) & 0xFFFFFFFF) >> 16) & 0x7FFF) % 21
+            put(ATT + 0x8a, 1, 10)
+            put(P + 0xe2, 2, (k << 6) + r.choice([0, 1, 1, -1]))
+    if aim is not None:
         anstxt += ' clk:' + ':'.join('%x' % v for v in answers['clk'])
         anstxt += ' img:' + ':'.join('%x' % v for v in answers['img'])
     e.w32(emu.RAND_SEED, seed)
@@ -403,7 +431,10 @@ def case(n, r, aim=None):
     elif kind == 'persona' and aim is None:
         arg = r.choice([0, 1])
     try:
-        if kind == 'open':
+        if kind == 'hitblack':
+            res = 0
+            e.call(0x2f02c, eax=ATT, edx=P, budget=200_000_000)
+        elif kind == 'open':
             res = e.call(0x20c87, eax=arg, budget=50_000_000)
         elif kind == 'step':
             res = e.call(0x2118b, budget=1_000_000_000)
@@ -435,10 +466,17 @@ def case(n, r, aim=None):
 
 
 count = int(sys.argv[3]) if len(sys.argv) > 3 else 5000
-for n in range(count):
-    leakcheck.case(e)
-    case(n, r)
-r2 = random.Random((int(sys.argv[2]) if len(sys.argv) > 2 else 1) * 1000 + 1)
-for n in range(count, count + (int(sys.argv[4]) if len(sys.argv) > 4 else 600)):
-    leakcheck.case(e)
-    case(n, r2, aim=True)
+if PART == 'main':
+    for n in range(count):
+        leakcheck.case(e)
+        case(n, r)
+    r2 = random.Random((int(sys.argv[2]) if len(sys.argv) > 2 else 1) * 1000 + 1)
+    for n in range(count, count + (int(sys.argv[4]) if len(sys.argv) > 4 else 600)):
+        leakcheck.case(e)
+        case(n, r2, aim=True)
+else:
+    # PART 'hitblack': its own stream (seed * 1000 + 2), argv[3] cases
+    r3 = random.Random((int(sys.argv[2]) if len(sys.argv) > 2 else 1) * 1000 + 2)
+    for n in range(count):
+        leakcheck.case(e)
+        case(n, r3, aim='hitblack')

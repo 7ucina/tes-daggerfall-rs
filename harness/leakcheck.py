@@ -39,13 +39,14 @@ CODE_END = 0x170000  # the image's code objects; DGROUP and up is data
 
 def _put(e, a, b):
     if a < CODE_END:
-        # through unicorn: a page holding code drops its translations
         e.write(a, b)
     else:
         # data: straight into the mapped guest memory (writing every
         # restored page through unicorn churned its translation cache -
-        # gen_effect grew past its 3 GB cap)
+        # gen_effect grew past its 3 GB cap); the arena can hold generated
+        # code, whose translations must go
         e.ram[a:a + len(b)] = b
+        e.dropped(a, len(b))
 # dos.Snapshot's ranges: low memory, the image (code and DGROUP), the stack
 # page; the arena below its top when a DOS model is given. Plus the case
 # buffers at 300000h..3E0000h, which these generators fill only partly (a

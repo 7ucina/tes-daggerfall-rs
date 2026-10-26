@@ -114,12 +114,18 @@ pub fn pool_size(m: &Machine, p: u32) -> u32 {
 /// faults in the original before any box (the guard's latch: None, no
 /// exit).
 pub fn pool_release(m: &mut Machine, p: u32) -> Option<u32> {
+    pool_release_boxed(m, p, |m| m.unhooked_fatal = Some(BAD_POINTER))
+}
+
+/// pool_release with the bad pointer's box shown by `show` (a caller with
+/// hooks: their error hook gets BAD_POINTER).
+pub fn pool_release_boxed(m: &mut Machine, p: u32, show: impl FnOnce(&mut Machine)) -> Option<u32> {
     // the flag word is read only when the header matches
     let bad = m.r32(p.wrapping_sub(0x12)) != MAGIC || m.r16(p.wrapping_sub(2)) & 0xFFFE != 0;
     if m.faulted() {
         return None;
     }
-    if bad && m.fatal_box_unhooked(BAD_POINTER) {
+    if bad && m.fatal_box(show) {
         return None;
     }
     m.w8(p - 2, m.r8(p - 2) & 0xFE);

@@ -11,10 +11,15 @@
 //! and each turn the frame (frame.rs) then the input (input.rs) as main's
 //! loop runs them (mainloop.rs).
 //!
+//! The screens the frame reaches by address run as their ports here too
+//! (the paper doll, the spellbook, the options, the item maker, the
+//! bank's and a book's opening and closing), and with a `Feed` the modal
+//! message box shows its frames to the front end and takes its input.
+//!
 //! Not ported here (main's boot before its loop): the C runtime's other
-//! initialisers, XnGine's start-up, the intro screens and character
-//! creation (the character is a fixed default, `Character`), the twelve
-//! world updates (they need FACTION.TXT and the region tables loaded).
+//! initialisers and the intro screens; character creation runs its
+//! ported pieces (`Creation`) or takes a fixed `Character`, finished as
+//! generate.c finishes one.
 
 use std::collections::BTreeMap;
 
@@ -33,16 +38,12 @@ use crate::map::{self, MapHooks, RegionHooks};
 use crate::newgame;
 
 /// Scratch the engine owns (above the game's own memory, below the arena):
-/// the strings it passes by address, the disk tables' areas, 135D00's
-/// picture records.
+/// the strings it passes by address, the disk tables' areas.
 const NAME: u32 = 0x3F_0000;
 const FILES_AREA: u32 = 0x36_0000;
 const DIRS_AREA: u32 = 0x36_8000;
 const WORK: u32 = 0x60_0000;
 const NAMEBUF: u32 = 0x61_0000;
-const PICREC: u32 = 0x79_F100;
-const PICD: u32 = 0x7A_0000;
-const PICSUB: u32 = 0x7A_1000;
 /// The BIOS tick counter (18.2 Hz) the clock and the frame read.
 const TICKS: u32 = 0x46C;
 /// The frame's length (ms).
@@ -96,6 +97,20 @@ pub struct Options {
     pub region: Option<u8>,
     pub location: Option<u32>,
     pub dungeon: Option<bool>,
+    /// The character's name (player record +0, 20h bytes; the name
+    /// screen's, not ported).
+    pub name: String,
+}
+
+/// What generate.c's 9063D does last, once the screens have set the
+/// attributes: the maxima (player +30h) become the attributes as made
+/// (+20h; A1023, line A1h), and +58h the skill sum levels count from
+/// (3D113). Without it the sheet compares each attribute with a maximum
+/// of 0 and the first level-up counts every skill point.
+fn finish_generation(m: &mut Machine) {
+    let p = m.r32(PLAYER);
+    crate::cstring::memcpy_at(m, p + 0x30, p + 0x20, 0x10, 0x17_6F41, 0xA1, 0x10);
+    m.w32(p + 0x58, crate::character::level_skill_sum(m) as u32);
 }
 
 /// One turn's input: the scan codes held down, the mouse buttons and its
@@ -110,7 +125,42 @@ pub struct Input {
     pub right: bool,
     pub dx: i32,
     pub dy: i32,
+    /// The cursor on the 320x200 screen, where the front end has one
+    /// (the screens' buttons are hit by it); None leaves it where it was.
+    pub at: Option<(i32, i32)>,
 }
+
+/// XnGine's mouse as 12B136 leaves it: the buttons (bit 0 left, bit 1
+/// right), then x and y words at +4, +6.
+const MOUSE: u32 = 0x12_AC00;
+
+/// One frame's input into the game's memory, and about one BIOS tick of
+/// time: the scan table, the mouse, its motion and the timers.
+fn apply_input(m: &mut Machine, inp: &Input) {
+    for c in 0..0xC8u32 {
+        m.w8(input::KEYS + c, inp.keys.contains(&(c as u8)) as u8);
+    }
+    m.w8(input::BUTTONS, inp.left as u8);
+    m.w8(input::BUTTONS + 1, inp.right as u8);
+    m.w8(MOUSE, inp.left as u8 | (inp.right as u8) << 1);
+    if let Some((x, y)) = inp.at {
+        m.w16(MOUSE + 4, x as u16);
+        m.w16(MOUSE + 6, y as u16);
+    }
+    m.w32(input::MOTION, inp.dx as u32);
+    m.w32(input::MOTION + 4, inp.dy as u32);
+    m.w32(TICKS, m.r32(TICKS).wrapping_add(1));
+    // XnGine's timer counts at about 140 Hz (7E097 takes a count as
+    // 724h/256 ms); a BIOS tick (54.9 ms) is about 7.7 of them
+    m.w32(crate::motion::TICKS, m.r32(crate::motion::TICKS).wrapping_add(8));
+}
+
+/// A front end's input for the frames the game shows inside a turn: the
+/// modal message box's loop (3F25E) presents each frame (CDD81) and waits
+/// for the next input, as the original's own loop does; the waits for a
+/// key or a button let go take input until it is. Called with the frame
+/// shown; it answers the next frame's input.
+pub type Feed = Box<dyn FnMut(&Machine) -> Input>;
 
 /// What a front end shows: where the player is, health, the time, and the
 /// messages the turn produced.
@@ -137,6 +187,13 @@ pub struct Defaults {
     pub messages: Vec<String>,
     /// Error boxes (archive, faction file, configuration).
     pub errors: Vec<String>,
+    /// The VGA DAC as the game last set it (768 6-bit values; empty until
+    /// a palette is sent: enginedraw.rs), for the front end's colours.
+    pub dac: Vec<u8>,
+    /// The front end's input inside a turn (`Feed`). None: message boxes
+    /// are not shown (their text goes to `messages`) and the waits for a
+    /// key or button let go take it as let go at once.
+    pub feed: Option<Feed>,
 }
 
 fn cstr(m: &Machine, at: u32) -> String {
@@ -181,6 +238,291 @@ impl Defaults {
     /// XnGine and answer 0 (nothing drawn, no sound, no collision); the
     /// exceptions are listed here.
     pub fn answer(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32 {
+        // routines the core reaches by address that are ported: run, not
+        // counted as defaulted (tests/motion.rs checks them); the view's
+        // and the pictures' in view.rs
+        if let Some(r) = crate::view::route(m, self, addr, args) {
+            return r;
+        }
+        // movement, line of sight, collisions, a missile's flight
+        // (enginemove.rs)
+        if let Some(r) = crate::enginemove::answer(self, m, addr, args) {
+            return r;
+        }
+        // the HUD's and the screens' pictures, the font, the message lines
+        // (enginedraw.rs); a message line's text kept for the front end too
+        if addr == 0x7_CBA1 {
+            match args.first() {
+                Some(&p) if p != 0 => self.messages.push(cstr(m, p)),
+                _ => {}
+            }
+        }
+        if let Some(r) = crate::enginedraw::answer(m, &mut self.dac, addr, args) {
+            return r;
+        }
+        // 4A6B5: TEXT.RSC's record into 190FE4, for real (text.rs; the
+        // start's "You pass a stack of firewood" among others)
+        if addr == 0x4_A6B5 {
+            let a = |i: usize| args.get(i).copied().unwrap_or(0);
+            let _ = crate::text::text_record(m, self, a(0), a(1), a(2));
+            return crate::text::WORK;
+        }
+        // the text field's set-up 8C566 and XnGine's key flush 142790
+        // (textfield.rs); the field's frame 8C5C9 stays by address
+        match addr {
+            0x8_C566 => {
+                let a = |i: usize| args.get(i).copied().unwrap_or(0);
+                crate::textfield::open(m, a(0), a(1));
+                return 0;
+            }
+            0x14_2790 => {
+                crate::textfield::flush(m);
+                return 0;
+            }
+            _ => {}
+        }
+        match addr {
+            // 50C23: the hour's far distance, fog and background (fog.rs);
+            // XnGine's fog set-up 14D23C
+            0x5_0C23 => {
+                crate::fog::light(m);
+                return 0;
+            }
+            0x14_D23C => {
+                crate::fog::fog(m, args.first().copied().unwrap_or(0));
+                return 0;
+            }
+            // 3478D: the light in a dungeon or a building (fog.rs); the
+            // open air's sky isn't ported and stays a default
+            0x3_478D if crate::fog::inside_light(m, self) => return 0,
+            // 77B9E: the song for where the player is (music.rs; its
+            // rand() and srand() keep the game's random stream as the
+            // original's); the song itself, 6974E, by address
+            0x7_7B9E => {
+                crate::music::choose(m, self);
+                return 0;
+            }
+            // C9C70: the frame's turning steps (pace.rs)
+            0xC_9C70 => {
+                crate::pace::speeds(m);
+                return 0;
+            }
+            // the ambient loops, all sounds off, the camera's trail
+            // (ambient.rs); the sound driver's calls stay by address
+            0x6_9B7F => {
+                crate::ambient::frame(m, self);
+                return 0;
+            }
+            0x6_9A62 => {
+                let a = |i: usize| args.get(i).copied().unwrap_or(0);
+                return crate::ambient::play_loop(m, self, a(0), a(1));
+            }
+            0x6_9D36 => {
+                crate::ambient::all_off(m, self);
+                return 0;
+            }
+            0x6_9DAA => {
+                crate::ambient::release(m, self);
+                return 0;
+            }
+            0x7_6CF7 => {
+                crate::ambient::trail(m);
+                return 0;
+            }
+            // the hands' pictures (weapon.rs), loaded and freed for real
+            0x7_28D2 => {
+                let _ = crate::weapon::pictures(m, self);
+                return 0;
+            }
+            0x7_3EDB => {
+                crate::weapon::free(m, self);
+                return 0;
+            }
+            0x7_2916 => {
+                let a = |i: usize| args.get(i).copied().unwrap_or(0);
+                let _ = crate::weapon::hand(m, self, a(0), a(1));
+                return 0;
+            }
+            0x7_E097 => {
+                crate::motion::frame_time(m);
+                return 0;
+            }
+            0x7_7A23 => {
+                crate::motion::step_bob(m);
+                return 0;
+            }
+            0x9_A6D0 => return crate::objcode::place_player(m, args[0], args[1]),
+            // 9A663: how many markers of a kind - new game's dungeon start
+            // asks it for kind 6 (a default 0 left the player at the kind-8
+            // marker, not the original's kind-6 start)
+            0x9_A663 => return crate::objcode::count(m, args[0], args[1]),
+            // 81425: the player walks (walk.rs; main's loop calls it)
+            0x8_1425 => {
+                let _ = crate::walk::frame(m, self);
+                return 0;
+            }
+            // the screens' opening and closing (the frame draws them for
+            // real): the character sheet and the logbook
+            0x3_B1F3 => return crate::charsheet::open(m, self, args.first().copied().unwrap_or(0)).unwrap_or(0),
+            0x3_B436 => return crate::charsheet::close(m, self).unwrap_or(0),
+            0x6_A683 => return crate::logbook::open(m, self, args.first().copied().unwrap_or(0)).unwrap_or(0),
+            0x6_A852 => {
+                let _ = crate::logbook::key(m, self);
+                return 0;
+            }
+            // 58E15: the paper doll, for real (its file loads and frees
+            // real, the texture cache and 4D195 by default)
+            0x5_8E15 => {
+                let (x, y) = (args.first().copied().unwrap_or(0), args.get(1).copied().unwrap_or(0));
+                let _ = crate::doll::paper_doll(m, &mut Dolling(self), x, y, DOLL_FRAME);
+                return 0;
+            }
+            // the spellbook: its frame 4193C and its opening 417C8
+            0x4_193C => {
+                let _ = crate::spellbook::frame(m, &mut Screens(self));
+                return 0;
+            }
+            0x4_17C8 => {
+                let forced = args.first().copied().unwrap_or(0);
+                return crate::spellbook::open(m, &mut Screens(self), forced).unwrap_or(0);
+            }
+            // options: the frame 433DA, the opening 4330A, the closing
+            // 434F2 (also a button's handler)
+            0x4_33DA => {
+                let _ = crate::options::frame(m, &mut Screens(self));
+                return 0;
+            }
+            0x4_330A => {
+                let forced = args.first().copied().unwrap_or(0);
+                return crate::options::open(m, &mut Screens(self), forced).unwrap_or(0);
+            }
+            0x4_34F2 => return crate::options::close(m, &mut Screens(self)).unwrap_or(0),
+            // click.c's screens (repair, daedra, the generic menu; opened
+            // by the buildings' services) and their pick popup
+            0x7_5968 | 0x7_5BF2 | 0x7_6826 => {
+                let s = match addr {
+                    0x7_5968 => crate::clickscreen::Screen::Repair,
+                    0x7_5BF2 => crate::clickscreen::Screen::Daedra,
+                    _ => crate::clickscreen::Screen::Menu,
+                };
+                let _ = crate::clickscreen::frame(m, &mut Screens(self), s);
+                return 0;
+            }
+            0x7_5101 => {
+                let _ = crate::clickscreen::popup_frame(m, &mut Screens(self));
+                return 0;
+            }
+            // 15674(obj): start talking (talk.rs: refusals, disposition,
+            // the language fee or the conversation 14AE8, which puts the
+            // game in mode 0Ch for the screen below); 756C6(npc): plain
+            // talk with a person (building.rs: quest events first)
+            0x1_5674 => {
+                let obj = args.first().copied().unwrap_or(0);
+                let _ = m.guard(|m| crate::talk::start(m, &mut Screens(self), obj));
+                return 0;
+            }
+            0x7_56C6 => {
+                let npc = args.first().copied().unwrap_or(0);
+                let _ = crate::building::person(m, &mut crate::frame::ByCall::new(self), npc);
+                return 0;
+            }
+            // 14EA8: the conversation screen (talkscreen.rs)
+            0x1_4EA8 => {
+                let _ = crate::talkscreen::frame(m, &mut Screens(self));
+                return 0;
+            }
+            // 37740: the spellmaker's spin on its closing key (37732),
+            // reached from its frame (frame.rs runs 37014 for real)
+            0x3_7740 => {
+                self.let_go(m, 1);
+                return 0;
+            }
+            // 94FA8: the item chosen (the magic-item list's) used, for
+            // real (invuse.rs; casting through 5ABE6 above)
+            0x9_4FA8 => {
+                let _ = crate::invuse::use_item(m, &mut crate::building::ByCall(&mut Screens(self)));
+                return 0;
+            }
+            // 4AB2F: minutes pass, for real (time.rs; main's loop's one a
+            // turn, training's three hours, the court's days)
+            0x4_AB2F => {
+                let minutes = args.first().copied().unwrap_or(0);
+                let _ = crate::time::pass_minutes(m, &mut crate::frame::ByCall::new(self), minutes);
+                return 0;
+            }
+            // the item maker: the frame 56004, the opening 55E35 (kind),
+            // the closing 561D8
+            0x5_6004 => {
+                let _ = crate::itemmaker::frame(m, &mut Screens(self));
+                return 0;
+            }
+            0x5_5E35 => return crate::itemmaker::open(m, &mut Screens(self), args.first().copied().unwrap_or(0)),
+            0x5_61D8 => return crate::itemmaker::close(m, &mut Screens(self)).unwrap_or(0),
+            // the magic-item list (the "use magic item" action 1Fh):
+            // opening 5D74A, frame 5D876, closing 5D97C
+            0x5_D74A => {
+                let _ = crate::icons::open(m, &mut Screens(self));
+                return 0;
+            }
+            0x5_D876 => {
+                let _ = crate::icons::frame(m, &mut Screens(self));
+                return 0;
+            }
+            0x5_D97C => {
+                crate::icons::close(m);
+                return 0;
+            }
+            // the bank's opening 6B376 and closing 6B510 (its frame is
+            // frame.rs's), and a book's 59B7B / 59E2B (the reader's frame
+            // likewise)
+            0x6_B376 => {
+                let forced = args.first().copied().unwrap_or(0);
+                return crate::bankscreen::open(m, &mut Screens(self), forced).unwrap_or(0);
+            }
+            0x6_B510 => {
+                let _ = crate::bankscreen::close(m, &mut Screens(self));
+                return 0;
+            }
+            0x5_9B7B => {
+                let _ = crate::book::open(m, &mut Screens(self), args.first().copied().unwrap_or(0));
+                return 0;
+            }
+            0x5_9E2B => {
+                let _ = crate::book::close(m, &mut Screens(self));
+                return 0;
+            }
+            // 3EC2A, the message box: shown for real when the front end
+            // feeds the frames inside a turn (its text kept either way;
+            // a caller that gives only the text gives kind 1)
+            0x3_EC2A if self.feed.is_some() => {
+                let text = args.first().copied().unwrap_or(0);
+                if text != 0 {
+                    self.messages.push(cstr(m, text));
+                }
+                let kind = args.get(1).copied().unwrap_or(1);
+                let _ = crate::msgbox::open(m, &mut Screens(self), text, kind);
+                return 0;
+            }
+            // the travel map: its opening 9A993 (kind) and its buttons'
+            // handlers (the frame 9AC43 is FrameHooks::screen's)
+            0x9_A993 => return crate::travelbuttons::open(m, &mut Screens(self), args.first().copied().unwrap_or(0)).unwrap_or(0),
+            0x9_B2E2 | 0x9_BD31 | 0x9_BEA6 | 0x9_C229 | 0x9_C27F | 0x9_C29C | 0x9_C3E7 | 0x9_D487 | 0x9_D6F8
+            | 0x9_D8BD => {
+                let n = args.first().copied().unwrap_or(0);
+                let _ = crate::travelbuttons::button(m, &mut Screens(self), addr, n);
+                return 0;
+            }
+            // 85163: a 3D model through the model cache (model.rs, with
+            // XnGine's preparation xnmodel.rs): read from ARCH3D.BSA
+            // 5ABE6: a spell cast, for real (enginecast.rs)
+            0x5_ABE6 => {
+                let a = |i: usize| args.get(i).copied().unwrap_or(0);
+                crate::enginecast::cast(self, m, a(0), a(1), a(2));
+                return 0;
+            }
+            0x8_5163 => return crate::model::lookup(m, self, args.first().copied().unwrap_or(0)).unwrap_or(0),
+            _ => {}
+        }
         *self.answered.entry(addr).or_insert(0) += 1;
         match addr {
             // 50069, the fatal box (the caller has set the exit): its text
@@ -192,17 +534,13 @@ impl Defaults {
             }
             // messages: the message line (7CBA1), a message (3F09F), a box
             // (3EC2A), text drawn (7CA1F): kept as text
-            0x7_CBA1 | 0x3_F09F | 0x3_EC2A | 0x7_CA1F => {
+            0x7_CBA1 | 0x7_CB4F | 0x3_F09F | 0x3_EC2A | 0x7_CA1F => {
                 match args.first() {
                     Some(&p) if p != 0 => self.messages.push(cstr(m, p)),
                     _ => {}
                 }
                 0
             }
-            // XnGine's picture records (135DE4, 135D00): zeroed records
-            // the builders read (gen_arrive's REAL_BLOCKS answers)
-            0x13_5DE4 => PICREC,
-            0x13_5D00 => PICD,
             // XnGine C2D81, the location id at x, z: not XnGine's map
             // lookup but the region's location whose rectangle (as
             // map::in_location measures it) holds the point; 0 if none
@@ -213,22 +551,26 @@ impl Defaults {
                 }
                 id
             }
-            // 9A6D0: put the player at the marker of a kind nearest the
-            // camera (9A5EF, ported as objcode::nearest), flag 2 in
-            // [1940D5]; whether one was found. Composed here from the
-            // decompile (9A6D0 is five lines), not differentially checked
-            0x9_A6D0 => {
-                let found = crate::objcode::nearest(m, args[0], args[1]);
-                if found != 0 {
-                    let pe = m.r32(PLAYER_ENTITY);
-                    let f = crate::objcode::FOUND;
-                    for off in [7, 0xB, 0xF] {
-                        m.w32(pe + off, m.r32(f + off));
+            // 234EB: the object moves with collisions (collide.rs, with
+            // XnGine's model tests in modeltest.rs). Until the dungeon's
+            // models' references (+47h) are filled (the cache, 85163 above,
+            // answers what the builders ask of it), nothing
+            // is in reach in a dungeon, which 234EB reads as nowhere to
+            // stand and refuses the move (10h): there the old stand-in, a
+            // flat floor at the object's height, moves it in x and z
+            0x2_34EB => match (args.first(), args.get(2)) {
+                (Some(&o), Some(&mv)) => {
+                    let r = crate::collide::walk_move(m, self, o, mv).unwrap_or(0);
+                    if r == 0x10 && m.r32(0x19_6B0C) == 0 {
+                        m.w32(o + 7, m.r32(mv));
+                        m.w32(o + 0xF, m.r32(mv + 8));
+                        m.w8(0x19_6277, 1);
+                        return 0;
                     }
-                    m.w8(0x19_40D5, m.r8(0x19_40D5) | 2);
+                    r
                 }
-                (found != 0) as u32
-            }
+                _ => 0,
+            },
             // 1DF7F (it only calls 1DD39): load the region's tables, for
             // real (an area load after a region change: a save's load
             // sets the region to FFh first, so it always changes region)
@@ -236,13 +578,84 @@ impl Defaults {
                 let _ = map::load_region(m, self, args[0]);
                 0
             }
-            // a model's size (CE808): nonzero, so models are kept
-            0xC_E808 => 0x100,
-            // 25BDD: the light level a light table is built for
-            0x2_5BDD => 0x40,
+            // 25BDD: a random encounter's creature (encounter.rs) - the
+            // dungeon's two tables of creatures for its random-monster
+            // markers (263D0); a constant 40h made them all ASCR0149
+            0x2_5BDD => crate::encounter::creature(m, args.first().copied().unwrap_or(0)).unwrap_or(0),
             // everything else: 0
             _ => 0,
         }
+    }
+}
+
+/// The paper doll's frame: its copy of a hood or cloak lives at ebp - A8h.
+const DOLL_FRAME: u32 = 0x3F_1000;
+
+/// The paper doll's calls: the pictures loaded onto the heap and freed
+/// for real (6CB53, A0024); the rest to `Defaults`.
+struct Dolling<'a>(&'a mut Defaults);
+
+impl crate::doll::DollHooks for Dolling<'_> {
+    fn call(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32 {
+        match addr {
+            0x6_CB53 => disk::load_file(m, self.0, args[0], args[1]).unwrap_or(0),
+            0xA_0024 => {
+                crate::heap::release(m, args[0], args[1], args[2]);
+                0
+            }
+            _ => self.0.answer(m, addr, args),
+        }
+    }
+}
+
+impl crate::music::MusicHooks for Defaults {
+    fn play(&mut self, m: &mut Machine, name: u32) {
+        self.answer(m, 0x6_974E, &[name]);
+    }
+}
+
+impl crate::ambient::AmbientHooks for Defaults {
+    fn call(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32 {
+        self.answer(m, addr, args)
+    }
+}
+
+impl crate::weapon::WeaponHooks for Defaults {
+    fn call(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32 {
+        match addr {
+            0x6_CB53 => disk::load_file(m, self, args[0], args[1]).unwrap_or(0),
+            0xA_0024 => {
+                crate::heap::release(m, args[0], args[1], args[2]);
+                0
+            }
+            _ => self.answer(m, addr, args),
+        }
+    }
+}
+
+impl crate::fog::LightHooks for Defaults {
+    fn call(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32 {
+        match addr {
+            0x8_DD46 => crate::object::move_to(m, args[0], args[1]),
+            _ => self.answer(m, addr, args),
+        }
+    }
+}
+
+impl crate::walk::WalkHooks for Defaults {
+    fn call(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32 {
+        self.answer(m, addr, args)
+    }
+    // 81343 (the steering regions), 804C8 (their cursor) and 80A72 (a
+    // click) run the ports (walk::region/cursor/click, the trait's
+    // defaults): the mouse steers. Their XnGine calls (the cursor's
+    // 144E84/144FB4, the mouse's 12B47E) and the pick 13F4B, 74024 and
+    // 5BCDE come back through `call` (a pick answers nothing: no hit).
+}
+
+impl crate::collide::CollideHooks for Defaults {
+    fn call(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32 {
+        self.answer(m, addr, args)
     }
 }
 
@@ -261,11 +674,43 @@ impl FrameHooks for Defaults {
     fn stale(&mut self, _m: &mut Machine, _addr: u32) -> u32 {
         0
     }
+    /// The screens drawn and fed by `Screens` (see `answer`).
+    fn screen(&mut self, m: &mut Machine, addr: u32) -> bool {
+        match addr {
+            0x4_193C | 0x4_33DA | 0x5_6004 | 0x5_D876 | 0x7_5968 | 0x7_5BF2 | 0x7_6826 | 0x7_5101 | 0x1_4EA8 => {
+                self.answer(m, addr, &[]);
+                true
+            }
+            0x9_AC43 => {
+                let _ = crate::travelmap::frame(m, &mut Screens(self));
+                true
+            }
+            _ => false,
+        }
+    }
+}
+
+impl crate::picture::PictureHooks for Defaults {
+    fn call(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32 {
+        self.answer(m, addr, args)
+    }
 }
 
 impl ArchiveHooks for Defaults {
     fn error(&mut self, m: &mut Machine, msg: u32) {
         self.errors.push(format!("archive: {}", cstr(m, msg)));
+    }
+}
+
+/// 13FE15's exits (a model that isn't one): the shut-downs answer as any
+/// routine; the DOS message is kept as an error.
+impl crate::xnmodel::PrepHooks for Defaults {
+    fn shutdown(&mut self, m: &mut Machine, addr: u32) {
+        self.answer(m, addr, &[]);
+    }
+    fn dos_print(&mut self, m: &mut Machine, msg: u32) {
+        let text = cstr(m, msg);
+        self.errors.push(format!("dos: {}", text.split('$').next().unwrap_or("")));
     }
 }
 
@@ -325,13 +770,46 @@ impl Engine {
         Ok(e)
     }
 
-    fn setup(&mut self, opts: &Options) -> Result<(), String> {
+    /// The session harness/scene.py builds (main's own set-up, the
+    /// original's whole-frame vectors' start): Z.CFG, main's start-up
+    /// (`init_game`), then only a new character's figures (50220) and the
+    /// start position (4F4B7), with the character the booted data holds.
+    /// No FACTION.TXT, no world updates, the clock as 4ED36 left it.
+    pub fn scene(img: &Image) -> Result<Engine, String> {
+        Engine::scene_at(img, None)
+    }
+
+    /// `scene` started elsewhere (scene.py's `start`): the region, the
+    /// index into its locations and b'd' (a dungeon) or b't' (outdoors).
+    pub fn scene_at(img: &Image, start: Option<(u8, u32, u8)>) -> Result<Engine, String> {
+        let b = boot::boot(img, &["Z.CFG"], &["PATH=C:\\"]).ok_or("boot")?;
+        let mut e = Engine { m: b.m, h: Defaults::default() };
+        e.prepare()?;
+        let (m, h) = (&mut e.m, &mut e.h);
+        m.guard(|m| newgame::finish_character(m, h)).flatten().ok_or("character")?;
+        if let Some((region, location, kind)) = start {
+            m.w8(0x1A_5C2B, region);
+            m.w32(0x1A_5BDC, location);
+            m.w8(0x19_5C50, kind);
+        }
+        m.guard(|m| newgame::start_position(m, h)).flatten().ok_or_else(|| format!("start position {:?}", h.errors))?;
+        if m.exit_code.is_some() {
+            return Err(format!("start: game ended {:?}", h.errors));
+        }
+        Ok(e)
+    }
+
+    /// Z.CFG, the disk tables and main's start-up (`init_game`).
+    fn prepare(&mut self) -> Result<(), String> {
         let (m, h) = (&mut self.m, &mut self.h);
         put_str(m, NAME, "Z.CFG");
         m.guard(|m| config::load(m, h, NAME)).flatten().ok_or("Z.CFG")?;
         if m.exit_code.is_some() {
             return Err(format!("Z.CFG: {:?}", h.errors));
         }
+        // the steering regions from the view's size (intrface.c's init
+        // calls 8036E; the booted view is 320x200 at 0, 0)
+        crate::walk::set_regions(m);
         // the disk tables and the files (the start-up's scan, not ported)
         m.w32(0x1A_49FC, DIRS_AREA);
         m.w32(0x1A_49F8, DIRS_AREA);
@@ -344,24 +822,15 @@ impl Engine {
         }
         put_str(m, NAME, "dummy");
         disk::add_dir(m, NAME);
-        self.load_controls()?;
-        let (m, h) = (&mut self.m, &mut self.h);
         put_str(m, 0x1A_5B88, "MAPSAVE.SAV");
         m.w32(0x19_5C44, WORK);
         m.w32(0x14_7954, NAMEBUF);
-        put_str(m, NAME, "MAPS.BSA");
-        let bsa = m.guard(|m| crate::archive::open(m, NAME, 0, false)).flatten().ok_or("MAPS.BSA")?;
-        m.w32(0x19_6AAC, bsa);
-        // MONSTER.BSA, open for good as the start-up leaves it ([195AC8]:
-        // creature making reads its ANIM and ENEMY records)
-        put_str(m, NAME, "MONSTER.BSA");
-        let mon = m.guard(|m| crate::archive::open(m, NAME, 0, false)).flatten().ok_or("MONSTER.BSA")?;
-        m.w32(crate::creature::MONSTER_BSA, mon);
-        // POLITIC, CLIMATE and REGFLAT (1FE74): without them every place
-        // reads as region 9
-        m.guard(|m| map::load_tables(m, h)).flatten().ok_or("region tables")?;
-        // 135D00's record points at its part (+0Ch)
-        m.w32(PICD + 0xC, PICSUB);
+        self.init_game()
+    }
+
+    fn setup(&mut self, opts: &Options) -> Result<(), String> {
+        self.prepare()?;
+        let m = &mut self.m;
         if let Some(r) = opts.region {
             m.w8(0x1A_5C2B, r);
         }
@@ -384,6 +853,12 @@ impl Engine {
             let class = m.r32(newgame::CLASS);
             m.w8(class + 0x34, opts.character.hit_die);
         }
+        let m = &mut self.m;
+        let p = m.r32(PLAYER);
+        for (i, b) in opts.name.bytes().take(0x1F).chain([0]).enumerate() {
+            m.w8(p + i as u32, b);
+        }
+        finish_generation(m);
         let (m, h) = (&mut self.m, &mut self.h);
         m.guard(|m| newgame::finish_character(m, h)).flatten().ok_or("character")?;
         self.boot_world()?;
@@ -398,6 +873,7 @@ impl Engine {
         m.w32(0x19_5998, 0x7_EC2A);
         // the restart main runs before its loop
         mainloop::restart(m, h, 0);
+        // the first frame's step until 7E097 counts the timer
         m.w32(FRAME_MS, 55);
         Ok(())
     }
@@ -412,14 +888,7 @@ impl Engine {
     /// game ended: `Engine::m.exit_code`).
     pub fn turn(&mut self, inp: &Input) -> Option<()> {
         let m = &mut self.m;
-        for c in 0..0xC8u32 {
-            m.w8(input::KEYS + c, inp.keys.contains(&(c as u8)) as u8);
-        }
-        m.w8(input::BUTTONS, inp.left as u8);
-        m.w8(input::BUTTONS + 1, inp.right as u8);
-        m.w32(input::MOTION, inp.dx as u32);
-        m.w32(input::MOTION + 4, inp.dy as u32);
-        m.w32(TICKS, m.r32(TICKS).wrapping_add(1));
+        apply_input(m, inp);
         let h = &mut self.h;
         let r = m.guard(|m| mainloop::iteration(m, h)).flatten();
         if let Some(msg) = m.unhooked_fatal.take() {
@@ -591,6 +1060,58 @@ impl Engine {
     }
 }
 
+// ---- main's start-up: the clip window, XnGine's init, the game's init ----
+
+impl crate::xninit::XnHooks for Defaults {
+    fn call(&mut self, m: &mut Machine, addr: u32, eax: u32) -> u32 {
+        self.answer(m, addr, &[eax])
+    }
+}
+
+impl crate::texture::TexHooks for Defaults {
+    fn call(&mut self, m: &mut Machine, addr: u32) {
+        self.answer(m, addr, &[]);
+    }
+}
+
+impl crate::gameinit::GameInitHooks for Defaults {
+    fn game_call(&mut self, m: &mut Machine, addr: u32, eax: u32) -> u32 {
+        match addr {
+            // 68A1D, the sound start-up: as with sound (harness/scene.py's
+            // answer; 0 ends the game in the "no sound" box)
+            0x6_8A1D => 1,
+            _ => self.answer(m, addr, &[eax]),
+        }
+    }
+    /// 153500's driver call: by default, taken (no carry).
+    fn driver(&mut self, m: &mut Machine, target: u32, eax: u32) -> bool {
+        self.answer(m, target, &[eax]);
+        false
+    }
+}
+
+impl Engine {
+    /// main's steps after Z.CFG (harness/scene.py's session): its
+    /// copyfile.dat check, the clip window 5A661, XnGine's init 4FDB8, the
+    /// version read 44D03 and the game's init 4ED36 (gameinit.rs) - the
+    /// fonts, the data files, the archives (ARCH3D, MAPS, DAGGER.SND,
+    /// MONSTER), texture memory, the key bindings, XnGine's tables and the
+    /// game's set-ups, with only the hardware and driver calls answered by
+    /// `Defaults`.
+    fn init_game(&mut self) -> Result<(), String> {
+        let (m, h) = (&mut self.m, &mut self.h);
+        m.guard(|m| crate::gameinit::copy_check(h, m)).flatten().ok_or("main's copyfile.dat check")?;
+        crate::gameinit::set_clip(m, 0, 0, 0x13F, 199);
+        m.guard(crate::xninit::init_default).flatten().ok_or("XnGine init 4FDB8")?;
+        m.guard(crate::gameinit::version).flatten().ok_or("version 44D03")?;
+        let r = m.guard(|m| crate::gameinit::init(h, m)).flatten();
+        if r.is_none() || m.exit_code.is_some() {
+            return Err(format!("init 4ED36: {:?}", h.errors));
+        }
+        Ok(())
+    }
+}
+
 // ---- the key bindings (init.c's controls, 4F07D..4F19C) ----
 
 impl crate::controls::ControlsHooks for Defaults {
@@ -609,15 +1130,6 @@ impl crate::controls::ControlsHooks for Defaults {
 pub const ACTIONS: u32 = 0x26;
 
 impl Engine {
-    /// The default bindings, then the controls file (CONTROLS.DAT, or the
-    /// name Z.CFG's `controls` gives) if there is one: init.c's controls,
-    /// ported (controls.rs). Err where the original faults.
-    fn load_controls(&mut self) -> Result<(), String> {
-        let (m, h) = (&mut self.m, &mut self.h);
-        m.guard(|m| crate::controls::load(m, h)).flatten().ok_or("controls")?;
-        Ok(())
-    }
-
     /// The scan or mouse code bound to game action `action` (0..25h):
     /// below C8h a scan code, CAh/CBh the mouse buttons, CCh..CFh mouse
     /// motion.
@@ -767,5 +1279,498 @@ impl Engine {
         e.put_save_files(5, &files)?;
         e.load(5)?;
         Ok(e)
+    }
+}
+
+// ---- the screens the port opens itself (the frame draws them for real) ----
+
+impl crate::charsheet::SheetOpenHooks for Defaults {
+    /// 42F0F: the action's key, for real (input.rs).
+    fn key(&mut self, m: &mut Machine, a: u32) -> u32 {
+        input::down(m, a)
+    }
+    /// 6CB53: the picture file loaded for real onto the heap (0 if it
+    /// failed; the fatal box ends the game as the original's does).
+    fn load(&mut self, m: &mut Machine, name: u32) -> u32 {
+        disk::load_file(m, self, name, 0).unwrap_or(0)
+    }
+    fn sound(&mut self, m: &mut Machine, sound: u32, source: u32, volume: u32) {
+        self.answer(m, 0x6_9938, &[sound, source, volume]);
+    }
+    fn notice(&mut self, m: &mut Machine, text: u32, flag: u32) {
+        self.answer(m, 0x3_EC2A, &[text, flag]);
+    }
+    /// The key let go: a front end's keys are read afresh each turn.
+    fn release_key(&mut self, m: &mut Machine) {
+        m.w8(0x14_2309, 0);
+    }
+}
+
+impl crate::logbook::LogOpenHooks for Defaults {
+    fn key(&mut self, m: &mut Machine, a: u32) -> u32 {
+        input::down(m, a)
+    }
+    fn load(&mut self, m: &mut Machine, name: u32) -> u32 {
+        crate::charsheet::SheetOpenHooks::load(self, m, name)
+    }
+    /// 6ABA8 (the quests' log gathered): by default, none.
+    fn gather(&mut self, m: &mut Machine) {
+        self.answer(m, 0x6_ABA8, &[]);
+    }
+    fn sound(&mut self, m: &mut Machine, sound: u32, source: u32, volume: u32) {
+        self.answer(m, 0x6_9938, &[sound, source, volume]);
+    }
+    fn release_key(&mut self, m: &mut Machine) {
+        m.w8(0x14_2309, 0);
+    }
+    /// 6B0ED (back from the copy page): by default.
+    fn back(&mut self, m: &mut Machine) {
+        self.answer(m, 0x6_B0ED, &[]);
+    }
+    /// 3B1F3(1): the sheet reopened, for real.
+    fn sheet(&mut self, m: &mut Machine) {
+        let _ = crate::charsheet::open(m, self, 1);
+    }
+}
+
+// ---- the screens the frame reaches by address, run as the ports ----
+
+impl Defaults {
+    /// A frame shown inside a turn (CDD81 in a modal loop): the front end
+    /// sees it and answers the next frame's input. Without a feed, nothing.
+    fn present(&mut self, m: &mut Machine) {
+        if let Some(f) = self.feed.as_mut() {
+            let inp = f(m);
+            apply_input(m, &inp);
+        }
+    }
+
+    /// A spin while scan code `code` is down (the keyboard interrupt lets
+    /// it go): frames fed until it is let go; without a feed, at once.
+    fn let_go(&mut self, m: &mut Machine, code: u32) {
+        while self.feed.is_some() && m.r8(input::KEYS + code) != 0 {
+            self.present(m);
+        }
+        m.w8(input::KEYS + code, 0);
+    }
+
+    /// 12B136, the mouse read while its buttons are down (the callers loop
+    /// on [12AC00]): the next frame's input, or let go without a feed.
+    fn mouse_read(&mut self, m: &mut Machine) {
+        if self.feed.is_some() && m.r8(MOUSE) != 0 {
+            self.present(m);
+        } else {
+            m.w8(MOUSE, 0);
+        }
+    }
+}
+
+/// The hooks of the screens the Engine runs for real: the spellbook, the
+/// options, the item maker and the modal message box. Their drawing is
+/// screen.rs's, their files load for real, the waits for a key or the
+/// mouse let go take the front end's input (`Defaults::feed`), and the
+/// rest goes to `Defaults::answer`.
+struct Screens<'a>(&'a mut Defaults);
+
+impl Screens<'_> {
+    fn load_file(&mut self, m: &mut Machine, name: u32) -> u32 {
+        disk::load_file(m, self.0, name, 0).unwrap_or(0)
+    }
+}
+
+impl crate::text::TextHooks for Screens<'_> {
+    fn quest_symbol(&mut self, m: &mut Machine, name: u32, kind: u32, other: u32) -> Option<u32> {
+        crate::text::TextHooks::quest_symbol(self.0, m, name, kind, other)
+    }
+    fn building_npc(&mut self, m: &mut Machine, building: u32) -> u32 {
+        crate::text::TextHooks::building_npc(self.0, m, building)
+    }
+}
+
+impl crate::msgbox::ModalHooks for Screens<'_> {
+    fn call(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32 {
+        match addr {
+            // CDD81 (1): the box's frame shown, the next input taken
+            0xC_DD81 => {
+                self.0.present(m);
+                0
+            }
+            0x12_B136 => {
+                self.0.mouse_read(m);
+                0
+            }
+            _ => self.0.answer(m, addr, args),
+        }
+    }
+}
+
+impl crate::options::OptionsHooks for Screens<'_> {
+    fn call(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32 {
+        match addr {
+            crate::options::SPIN_OPEN | crate::options::SPIN_CLOSE => {
+                self.0.let_go(m, 1);
+                0
+            }
+            0x6_CB53 => self.load_file(m, args[0]),
+            _ => self.0.answer(m, addr, args),
+        }
+    }
+}
+
+impl crate::bankscreen::BankOpenHooks for Screens<'_> {
+    fn call(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32 {
+        match addr {
+            crate::bankscreen::SPIN_CLOSE => {
+                self.0.let_go(m, 1);
+                0
+            }
+            0x6_CB53 => self.load_file(m, args[0]),
+            0x12_B136 => {
+                self.0.mouse_read(m);
+                0
+            }
+            // 6B987: the ships offered, for real (bank.rs)
+            0x6_B987 => {
+                crate::bank::offer_ships(m, self);
+                0
+            }
+            _ => self.0.answer(m, addr, args),
+        }
+    }
+}
+
+impl crate::bank::BankHooks for Screens<'_> {
+    fn message(&mut self, m: &mut Machine, id: u32, wait: u32) {
+        self.0.answer(m, 0x3_F09F, &[id, wait]);
+    }
+    fn notice(&mut self, m: &mut Machine, text: u32, wait: u32) {
+        self.0.answer(m, 0x3_EC2A, &[text, wait]);
+    }
+    fn ask_amount(&mut self, m: &mut Machine) -> u32 {
+        self.0.answer(m, 0x6_CA5C, &[])
+    }
+    fn confirm(&mut self, m: &mut Machine, id: u32) -> u32 {
+        self.0.answer(m, 0x6_C9E2, &[id])
+    }
+    fn load_model(&mut self, m: &mut Machine, id: u32) -> u32 {
+        self.0.answer(m, 0x8_5163, &[id])
+    }
+}
+
+impl crate::book::BookOpenHooks for Screens<'_> {
+    fn call(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32 {
+        match addr {
+            crate::book::SPIN_CLOSE => {
+                self.0.let_go(m, 1);
+                0
+            }
+            0x6_CB53 => self.load_file(m, args[0]),
+            _ => self.0.answer(m, addr, args),
+        }
+    }
+}
+
+impl crate::icons::IconsHooks for Screens<'_> {
+    fn call(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32 {
+        match addr {
+            crate::icons::SPIN => {
+                self.0.let_go(m, 1);
+                0
+            }
+            crate::icons::POLL => {
+                self.0.mouse_read(m);
+                0
+            }
+            0x6_CB53 => self.load_file(m, args[0]),
+            _ => self.0.answer(m, addr, args),
+        }
+    }
+}
+
+impl crate::time::TimeHooks for Screens<'_> {
+    fn call(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32 {
+        self.0.answer(m, addr, args)
+    }
+}
+
+/// The conversation screen's hooks: its drawing screen.rs's, its pictures
+/// loaded for real, the spins on escape and the mouse fed.
+impl crate::talk::TalkHooks for Screens<'_> {
+    fn message(&mut self, m: &mut Machine, id: u32) {
+        self.0.answer(m, 0x3_F09F, &[id]);
+    }
+    fn notice(&mut self, m: &mut Machine, text: u32) {
+        self.0.answer(m, 0x7_CBA1, &[text]);
+    }
+    fn person_block(&mut self, m: &mut Machine, obj: u32) -> u32 {
+        self.0.answer(m, 0x5_9973, &[obj])
+    }
+    fn distance(&mut self, m: &mut Machine, x1: u32, z1: u32, x2: u32, z2: u32) -> u32 {
+        self.0.answer(m, 0xC_7FD9, &[x1, z1, x2, z2])
+    }
+    fn line_of_sight(&mut self, m: &mut Machine, a: u32, b: u32) -> u32 {
+        self.0.answer(m, 0x2_3C72, &[a, b])
+    }
+    fn send_guards(&mut self, m: &mut Machine, reason: u32) {
+        self.0.answer(m, 0x4_0C87, &[reason]);
+    }
+    fn mode(&mut self, m: &mut Machine, n: u32) {
+        crate::screen::font_select(m, n);
+    }
+    fn load_image(&mut self, m: &mut Machine, name: u32) -> u32 {
+        self.load_file(m, name)
+    }
+    fn draw_text(&mut self, m: &mut Machine, text: u32, x: u32, y: u32, colour: Option<u32>, width: u32) {
+        let _ = crate::screen::text_in(m, text, x as i32, y as i32, colour.unwrap_or(0) as u8, width as u8);
+    }
+    fn drain(&mut self, m: &mut Machine) {
+        self.0.mouse_read(m);
+    }
+    fn pressed(&mut self, m: &mut Machine, code: u32) -> u32 {
+        self.0.answer(m, 0x7_D068, &[code])
+    }
+}
+
+impl crate::talkscreen::TalkScreenHooks for Screens<'_> {
+    fn screen(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32 {
+        match addr {
+            crate::talkscreen::SPIN_END | crate::talkscreen::SPIN_HELD => {
+                self.0.let_go(m, 1);
+                0
+            }
+            0x12_B136 => {
+                self.0.mouse_read(m);
+                0
+            }
+            _ => self.0.answer(m, addr, args),
+        }
+    }
+}
+
+impl crate::building::BuildingHooks for Screens<'_> {
+    fn call(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32 {
+        match addr {
+            crate::clickscreen::SPIN_REPAIR | crate::clickscreen::SPIN_DAEDRA | crate::clickscreen::SPIN_MENU => {
+                self.0.let_go(m, 1);
+                0
+            }
+            0x12_B136 => {
+                self.0.mouse_read(m);
+                0
+            }
+            0x6_CB53 => self.load_file(m, args[0]),
+            _ => self.0.answer(m, addr, args),
+        }
+    }
+}
+
+impl crate::item::ItemHooks for Screens<'_> {
+    /// 3A0C0: the spell's cost, for real.
+    fn spell_cost(&mut self, m: &mut Machine, spell: u32, caster: u32) -> u32 {
+        crate::spell::spell_cost(m, spell, caster).unwrap_or(0) as u32
+    }
+}
+
+impl crate::itemmaker::MakerHooks for Screens<'_> {
+    fn call(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32 {
+        match addr {
+            crate::itemmaker::SPIN_PICKED | crate::itemmaker::SPIN_CANCEL | crate::itemmaker::SPIN_CLOSE => {
+                self.0.let_go(m, 1);
+                0
+            }
+            0x6_CB53 => self.load_file(m, args[0]),
+            0x12_B136 => {
+                self.0.mouse_read(m);
+                0
+            }
+            // 392AD, the open pick list (not ported): still browsing
+            0x3_92AD => {
+                *self.0.answered.entry(addr).or_insert(0) += 1;
+                u32::MAX
+            }
+            _ => self.0.answer(m, addr, args),
+        }
+    }
+}
+
+impl crate::disease::ScheduleHooks for Screens<'_> {
+    fn message(&mut self, m: &mut Machine, text: u32) {
+        self.0.answer(m, 0x7_CBA1, &[text]);
+    }
+    fn notice(&mut self, m: &mut Machine, text: u32, flag: u32) {
+        self.0.answer(m, 0x3_EC2A, &[text, flag]);
+    }
+    fn paper_doll(&mut self, m: &mut Machine) {
+        self.0.answer(m, 0x5_8E15, &[0, 0]);
+    }
+    fn hands(&mut self, m: &mut Machine) {
+        self.0.answer(m, 0x7_28D2, &[]);
+    }
+}
+
+impl crate::spellbook::BookHooks for Screens<'_> {
+    fn open(&mut self, m: &mut Machine, forced: u32) -> u32 {
+        crate::spellbook::open(m, self, forced).unwrap_or(0)
+    }
+    /// 144FB4 of the picture record: at its own x and y.
+    fn picture(&mut self, m: &mut Machine, pic: u32) {
+        let w = |m: &Machine, at: u32| m.r16(pic.wrapping_add(at)) as i32;
+        let (x, y, ww, hh) = (w(m, 0), w(m, 2), w(m, 4), w(m, 6));
+        let _ = crate::screen::picture(m, x, y, ww, hh, pic.wrapping_add(0xC));
+    }
+    fn text(&mut self, m: &mut Machine, text: u32, x: u32, y: u32, a: u32, b: u32) {
+        let _ = crate::screen::text_in(m, text, x as i32, y as i32, a as u8, b as u8);
+    }
+    fn font(&mut self, m: &mut Machine, n: u32) {
+        crate::screen::font_select(m, n);
+    }
+    /// 7D53F, the pick list, for real (-1, still browsing, where it stops).
+    fn poll(&mut self, m: &mut Machine, list: u32) -> u32 {
+        crate::picklist::run(m, list).unwrap_or(u32::MAX)
+    }
+    fn show(&mut self, m: &mut Machine, record: u32) {
+        let _ = crate::spellbook::page(m, record);
+    }
+    fn sound(&mut self, m: &mut Machine, sound: u32, source: u32, volume: u32) {
+        self.0.answer(m, 0x6_9938, &[sound, source, volume]);
+    }
+    fn say(&mut self, m: &mut Machine, text: u32) {
+        self.0.answer(m, 0x7_CBA1, &[text]);
+    }
+    fn broadcast(&mut self, m: &mut Machine, kind: u32, obj: u32) {
+        self.0.answer(m, 0x4_BC43, &[kind, obj]);
+    }
+    fn cast(&mut self, m: &mut Machine, spell: u32, target: u32, forced: u32) {
+        self.0.answer(m, 0x5_ABE6, &[spell, target, forced]);
+    }
+}
+
+impl crate::picklist::PickHooks for Screens<'_> {
+    fn blit(&mut self, m: &mut Machine, x: u32, y: u32, w: u32, h: u32, pic: u32) {
+        self.0.answer(m, 0x14_4E84, &[x, y, w, h, pic, 0]);
+    }
+}
+
+impl crate::spellbook::ShelfHooks for Screens<'_> {
+    fn button(&mut self, m: &mut Machine, handler: u32) {
+        self.0.answer(m, handler, &[]);
+    }
+    fn help(&mut self, m: &mut Machine, id: u32, flag: u32) {
+        self.0.answer(m, 0x3_F09F, &[id, flag]);
+    }
+    /// 42F0F: the action's key, for real.
+    fn key(&mut self, m: &mut Machine, code: u32) -> u32 {
+        input::down(m, code)
+    }
+    fn not_ready(&mut self, m: &mut Machine, text: u32) {
+        self.0.answer(m, 0x7_CB4F, &[text]);
+    }
+    fn load(&mut self, m: &mut Machine, name: u32) -> u32 {
+        self.load_file(m, name)
+    }
+    /// The escape key 41D27 waits on, let go.
+    fn release_key(&mut self, m: &mut Machine) {
+        self.0.let_go(m, 1);
+    }
+    fn mouse(&mut self, m: &mut Machine) {
+        self.0.mouse_read(m);
+    }
+    fn back(&mut self, m: &mut Machine, addr: u32, args: &[u32]) {
+        self.0.answer(m, addr, args);
+    }
+}
+
+/// The travel map's frame (travelmap.rs): opening by 9A993's port, the
+/// journey planned (9CC3F, travel.rs), the buttons' handlers as the
+/// ports (travelbuttons.rs), the rest by address.
+impl crate::travelmap::MapHooks for Screens<'_> {
+    fn open(&mut self, m: &mut Machine, forced: u32) -> u32 {
+        crate::travelbuttons::open(m, self, forced).unwrap_or(0)
+    }
+    fn message(&mut self, m: &mut Machine, id: u32, arg: u32) {
+        self.0.answer(m, 0x3_F09F, &[id, arg]);
+    }
+    fn question(&mut self, m: &mut Machine, id: u32) {
+        crate::travelbuttons::ButtonHooks::call(self, m, 0x7_DDC9, &[id]);
+    }
+    fn plan(&mut self, m: &mut Machine) {
+        crate::travel::plan_journey(m, self);
+    }
+    fn button(&mut self, m: &mut Machine, handler: u32, n: u32) {
+        if crate::travelbuttons::button(m, self, handler, n) == Some(false) {
+            self.0.answer(m, handler, &[n]);
+        }
+    }
+    fn sound(&mut self, m: &mut Machine, sound: u32, source: u32, volume: u32) {
+        self.0.answer(m, 0x6_9938, &[sound, source, volume]);
+    }
+    fn flush(&mut self, m: &mut Machine) {
+        self.0.answer(m, 0x14_2790, &[]);
+    }
+    fn field(&mut self, m: &mut Machine, buf: u32, n: u32) {
+        self.0.answer(m, 0x8_C566, &[buf, n]);
+    }
+    fn message_box(&mut self, m: &mut Machine, s: u32, kind: u32) {
+        self.0.answer(m, 0x3_EC2A, &[s, kind]);
+    }
+}
+
+/// The travel map's buttons' calls: its files loaded for real, the fare
+/// and the gold (money.rs), the journey (travel.rs) and the place entered
+/// (enter.rs 876AD) for real, the region's locations and names (map.rs),
+/// the box's yes/no (7DDC9) as the front end answers it, the rest by
+/// address.
+impl crate::travelbuttons::ButtonHooks for Screens<'_> {
+    fn call(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32 {
+        let a = |i: usize| args.get(i).copied().unwrap_or(0);
+        match addr {
+            0x6_CB53 => disk::load_file(m, self.0, a(0), a(1)).unwrap_or(0),
+            0x7_F2A8 => crate::money::can_afford(m, a(0)),
+            0x7_F1E3 => {
+                let _ = crate::money::take_gold(m, a(0));
+                0
+            }
+            0x9_CC3F => {
+                crate::travel::plan_journey(m, self);
+                0
+            }
+            0x9_CEC4 => crate::travel::travel_time(m, self, a(0), a(1), a(2), a(3), a(4)).unwrap_or(u32::MAX),
+            0x8_76AD => {
+                let _ = crate::enter::relocate(m, &mut crate::qcom::Enter(self.0), a(0), a(1), a(2), a(3));
+                0
+            }
+            0x1_DD39 => {
+                let _ = map::load_region(m, self.0, a(0));
+                0
+            }
+            0x1_DF08 => {
+                let _ = map::load_names(m, self.0, a(0));
+                0
+            }
+            0x1_DFA2 => {
+                map::drop_names(m);
+                0
+            }
+            // 7DDC9: a yes/no box; the answer [196271] yes (1) unless the
+            // front end feeds frames to answer it
+            0x7_DDC9 => {
+                m.w8(0x19_6271, 1);
+                self.0.answer(m, addr, args)
+            }
+            0xC_DD81 => {
+                self.0.present(m);
+                0
+            }
+            _ => self.0.answer(m, addr, args),
+        }
+    }
+}
+
+impl crate::travel::TravelHooks for Screens<'_> {
+    fn terrain(&mut self, m: &mut Machine, x: u32, z: u32) -> u32 {
+        map::terrain_at(m, x, z)
+    }
+    fn terrain_here(&mut self, m: &mut Machine) {
+        map::terrain_here(m);
     }
 }

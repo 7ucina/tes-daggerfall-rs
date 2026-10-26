@@ -14,7 +14,8 @@ frame then takes its own writes (the input: ticks, the frame's length,
 the keys and modes) and runs 1025B.
 
 What runs for real is what the port runs (src/frame.rs): 1025B, 10585,
-10B11, 10EA6, the guards 40F7F/40C87, real time 4AB52 (time passing,
+10B11, 10EA6, the screens' frames 3B59E, 59C84, 6A75C and 6B6BB (their
+opening, closing and loading stubbed), the guards 40F7F/40C87, real time 4AB52 (time passing,
 its callees stubbed as harness/timestubs.py does), the sweep of the
 objects about the player 7DC28 (src/sweep.rs), the creatures 61E9B,
 303F1, 70496, 8DD46, the weapon 72E85 with the swing 733AD and what it
@@ -112,11 +113,26 @@ ARGS = {
     # a picture's record and showing the new object
     0x12a608: 2, 0x135de4: 2, 0x7e31c: 1,
     # 1025B's other systems
-    0x26476: 0, 0x3533f: 0, 0x78235: 0, 0xcdb7a: 3, 0x4bae2: 0, 0x44e89: 0, 0x8f31f: 0, 0x37014: 0,
-    0x3b59e: 0, 0x92903: 0, 0x4193c: 0, 0x56004: 0, 0x59c84: 0, 0x6a75c: 0, 0x6b6bb: 0, 0x685ec: 0,
-    0x2118b: 0, 0x3cfb9: 0, 0x9ac43: 0, 0x8b080: 0, 0x75968: 0, 0x75bf2: 0, 0x76826: 0,
-    0x75101: 0, 0x5d876: 0, 0x433da: 0, 0x2f992: 0, 0x14ea8: 0, 0x3ca57: 0, 0x7cd98: 0, 0x13c56: 0,
-    0x76af4: 0, 0x30d02: 0, 0x4c242: 0,
+    0x26476: 0, 0x3533f: 0, 0x78235: 0, 0xcdb7a: 3, 0x4bae2: 0, 0x44e89: 0, 0x8f31f: 0,
+    0x92903: 0, 0x685ec: 0,
+    # the four screens' frames run for real (src/frame.rs: the character
+    # sheet 3B59E, the book reader 59C84, the logbook 6A75C, the bank
+    # 6B6BB): what they open (answering 0: not open), close, load and draw
+    # outside the ports
+    0x3b1f3: 1, 0x3b436: 0, 0x59e2b: 0, 0x5a1c8: 1, 0x6a683: 1, 0x6a852: 0, 0x6b376: 1, 0x6b510: 0,
+    0x6c29b: 2,
+    0x8b080: 0,
+    # the conversation screen 14EA8, click.c's screens 75968, 75BF2, 76826 and their popup 75101, the text panel
+    # 7CD98 and the rumour ticker 13C56 run for real (src/talkscreen.rs,
+    # clickscreen.rs, panel.rs, ticker.rs)
+    # the spellbook 4193C, options 433DA, the item maker 56004 and the
+    # magic-item list 5D876 run for real (their ports), as do 2F992,
+    # 3CFB9, 3CA57, 76AF4 and 30D02 (src/framemisc.rs): the spellbook's
+    # opening (answering 0: not open); the rest below
+    0x417c8: 1,
+    # the travel map's frame 9AC43 runs for real (src/travelmap.rs): its
+    # opening (answering 0: not open)
+    0x9a993: 1,
     # the rest screen 7193D's (and 7212B's)
     0x143914: 1, 0x8c4e4: 1, 0x6d13e: 1, 0xc1500: 4, 0x4ff2e: 0, 0x66b7a: 0, 0x66c5b: 0,
 }
@@ -271,6 +287,47 @@ e.stub(0x2257c, collide)
 e.stub(0x99922, door)
 e.stub(0xc2000, aim)
 
+# the screens run for real (above): what they reach outside the ports,
+# stubbed only from them. Options' opening 4330A: 7EE38 and 6B2E2; a click
+# on its buttons (17B790's handlers, from 433DA; 434F2 runs for real when
+# escape closes it, from 43414). Training (3CA57): 4AB2F, time passing.
+# options' picture: OPTN00I0.IMG at OPTN_AT (every case), 6CB53's answer
+# to its name 170EDB
+OPTN_AT = 0x1F40000
+OPTN = open(os.path.join(sys.argv[2], 'ARENA2', 'OPTN00I0.IMG'), 'rb').read()
+OPTN += bytes(0x10000 - len(OPTN))
+_load = e.hooks[0x6cb53]
+
+
+def load(m):
+    if m.reg('eax') == 0x170edb:
+        calls.append('6cb53 170edb')
+        m.set_reg('eax', OPTN_AT)
+        return None
+    return _load(m)
+
+
+e.stub(0x6cb53, load)
+OPTION_HANDLERS = sorted({e.u32(0x17b798 + 0xc * i) for i in range(10)})
+for a_, range_ in [(0x7ee38, (0x4330a, 0x433da)), (0x6b2e2, (0x4330a, 0x433da)),
+                   (0x4ab2f, (0x3ca57, 0x3cca3))] + [(h_, (0x433da, 0x4359c)) for h_ in OPTION_HANDLERS]:
+    e.record(a_, '%x' % a_, calls, regs=(), set_eax=0,
+             unless=lambda ret, r_=range_, a_=a_: not r_[0] <= ret < r_[1] or (a_ == 0x434f2 and ret == 0x43414))
+
+
+# The waits on escape still down (options 4333B, 43500; the magic-item
+# list 5D911; the item maker 56073, 560F0, 561E6): the keyboard interrupt
+# lets it go, logged as the routine's address (the port's hook call).
+def spin(uc, a, size, _):
+    if e.u8(0x142309) != 0:
+        e.flush_logs()
+        calls.append('%x' % a)
+        e.w8(0x142309, 0)
+
+
+for a_ in (0x4333b, 0x43500, 0x5d911, 0x56073, 0x560f0, 0x561e6, 0x37740):
+    e.uc.hook_add(UC_HOOK_CODE_, spin, begin=a_, end=a_)
+
 # The links' five ported callees run for real when the links call them
 # (linkframe.rs's LinkHooks defaults; the frame's adapter no longer
 # answers them): the door 99922, damage 2E914, the diseases 65A8C and
@@ -359,6 +416,20 @@ e.stub(0x144fb4, with_stack(0x144fb4))
 e.stub(0x144ed8, with_stack(0x144ed8, 2))
 e.stub(0x7ca85, with_stack(0x7ca85))
 e.stub(0xa0040, vga)
+
+
+def vga_copy(m):
+    """The checked memcpy only where the court (2118B, below) copies to the
+    VGA page (crime.c's pictures to a screen [143550] left at A0000h: in
+    this flat layout game code, the memcpy's own): as vga()."""
+    if m.reg('eax') != 0xA0000 or inside[0] != 0x2118b:
+        return emu.PASS
+    args = [m.reg(x) for x in REGS] + [m.stack_arg(0), m.stack_arg(1)]
+    calls.append(' '.join('%x' % v for v in [0xa1023] + args))
+    m.pop_args = 8
+
+
+e.stub(0xa1023, vga_copy)
 e.stub(0x63512, staler(0x63512, 0x10))
 
 
@@ -399,20 +470,26 @@ if PART == 'main':
     e.uc.hook_add(UC_HOOK_CODE, at_head, begin=0x101be, end=0x101be)
 
     def main_only(addr, n):
-        """Main's own callees, stubbed where 10010 calls them."""
+        """Main's own callees, stubbed where 10010 calls them (elsewhere
+        the frame's stub, if any)."""
+        old = e.hooks.get(addr)
+
         def fn(m):
             if not 0x10010 <= m.u32(m.reg('esp')) < 0x1025b:
-                return emu.PASS
+                return old(m) if old else emu.PASS
             calls.append(' '.join('%x' % v for v in [addr] + [m.reg(x) for x in REGS[:n]]))
             m.set_reg('eax', answer(addr))
         return fn
 
     def input_only(addr, n, k=0):
         """The input's hooks (src/mainloop.rs Via): stubbed inside 425F2,
-        real elsewhere; 42F0F, 135E90 and 9A915 the other way round."""
+        real elsewhere (or the frame's stub, if any: 417C8 from the
+        spellbook's frame); 42F0F, 135E90 and 9A915 the other way round."""
+        old = e.hooks.get(addr)
+
         def fn(m):
             if state['input'] == (addr in INPUT_REAL):
-                return emu.PASS
+                return old(m) if old else emu.PASS
             args = [m.reg(x) for x in REGS[:n]] + [m.stack_arg(i) for i in range(k)]
             calls.append(' '.join('%x' % v for v in [addr] + args))
             m.set_reg('eax', answer(addr))
@@ -633,6 +710,94 @@ def links2_writes(r, fx, player, crs, cam):
 # the class's immunity bits, the diseases' saving-throw modifiers and the
 # player's resistances and absorbing pool planted (gen_linkframe.py's aim
 # block 2); such lines' writes start with 'monster' too
+# The screens run for real (options 4330A..4374C, the item maker
+# 55E35..562A1, the magic-item list 5D74A..5DA1D, the spellbook
+# 417C8..41D27) draw with XnGine's primitives and the text routines for
+# real, as their ports do (screen.rs): those stubs let a call through
+# while one of the screens is on the stack.
+SCREEN_CODE = [(0x4330a, 0x4374c), (0x55e35, 0x562a1), (0x5d74a, 0x5da1d), (0x417c8, 0x41d27)]
+
+
+def in_screen(m):
+    sp = m.reg('esp')
+    for i in range(0x80):
+        v = m.u32(sp + 4 * i)
+        if any(a <= v < b for a, b in SCREEN_CODE):
+            return True
+    return False
+
+
+def screen_real(addr):
+    old = e.hooks.get(addr)
+
+    def fn(m):
+        if in_screen(m):
+            return emu.PASS
+        return old(m) if old else emu.PASS
+    e.stub(addr, fn)
+
+
+for a_ in (0x12db50, 0x144f68, 0x144fb4, 0x144d00, 0x144ed8, 0x144e84, 0x7ca85, 0x7ca1f):
+    if a_ in e.hooks:
+        screen_real(a_)
+# The spellmaker's frame 37014, the court's step 2118B and starting a
+# picked quest 4C242 run for real (spellmaker.rs, crime.rs, qinit.rs: the
+# frame's adapter ByCall gives their hooks by address). While one runs,
+# what its port calls by address is stubbed here with the arguments the
+# port passes (registers, then logged stack dwords; ret N), answered from
+# the case's queue; anything else they call is as outside them.
+INSIDE = {
+    0x37014: {0x3f09f: (1, 0, 0), 0x3ec2a: (1, 0, 0), 0x69938: (3, 0, 0), 0x7d24f: (1, 0, 0),
+              0x39c09: (0, 0, 0), 0x3f181: (1, 0, 0), 0xcb552: (1, 0, 0), 0x3f358: (0, 0, 0),
+              0x12b49e: (2, 0, 0), 0x7ca1f: (4, 0, 4), 0x7caeb: (4, 1, 12), 0x12db50: (1, 0, 0),
+              0xce31c: (4, 0, 4), 0xcd20e: (3, 0, 0), 0x5a5d2: (3, 0, 0), 0x7ec8f: (4, 0, 4),
+              0x392ad: (0, 0, 0), 0x7d62b: (1, 0, 12), 0x37856: (1, 0, 0), 0x50069: (1, 0, 0)},
+    0x2118b: {0x6cb53: (1, 0, 0), 0xcdd81: (1, 0, 0), 0x3f09f: (1, 0, 0), 0x7d723: (0, 0, 0),
+              0x7d62b: (4, 3, 12), 0x1b470: (2, 0, 0), 0xa0024: (3, 0, 0), 0x8da91: (1, 0, 0)},
+    0x4c242: {},
+}
+# ... and what the ports run for real that the frame stubs: qinit.rs's
+# load reads the quest file with disk::load_file (6CB53 and the path
+# its finder builds, 6D13E, as REAL_FROM does for 78566)
+INSIDE_REAL = {0x4c242: {0x6cb53, 0x6d13e}}
+inside = [None]
+inside_rets = set()
+
+
+def inside_left(uc, addr, size, _):
+    inside[0] = None
+
+
+def inside_entry(uc, addr, size, _):
+    inside[0] = addr
+    ret = e.u32(e.reg('esp'))
+    if ret not in inside_rets:
+        inside_rets.add(ret)
+        e.uc.hook_add(UC_HOOK_CODE_, inside_left, begin=ret, end=ret)
+
+
+def inside_stub(addr):
+    old = e.hooks.get(addr)
+
+    def fn(m):
+        c = inside[0]
+        if c is not None and addr in INSIDE_REAL.get(c, ()):
+            return emu.PASS
+        if c is not None and addr in INSIDE[c]:
+            nr, ns, pop = INSIDE[c][addr]
+            args = [m.reg(x) for x in REGS[:nr]] + [m.stack_arg(i) for i in range(ns)]
+            calls.append(' '.join('%x' % v for v in [addr] + args))
+            m.set_reg('eax', answer(addr))
+            m.pop_args = pop
+            return None
+        return old(m) if old else emu.PASS
+    e.stub(addr, fn)
+
+
+for a_ in INSIDE:
+    e.uc.hook_add(UC_HOOK_CODE_, inside_entry, begin=a_, end=a_)
+for a_ in sorted({k for d_ in list(INSIDE.values()) + list(INSIDE_REAL.values()) for k in d_}):
+    inside_stub(a_)
 LINKS2 = 80 if PART == 2 else 0
 AIMS = {'main': 100, 1: 40, 2: 120}.get(PART, 0) + LINKS2
 for n in range(count + AIMS):
@@ -649,6 +814,7 @@ for n in range(count + AIMS):
     else:
         pw.restore()
     e.write(0, LOW)
+    e.write(OPTN_AT, OPTN)
     player = pw.player(size=0x300)
     world = pw.world()
     cam = pw.child(world, 0x80)

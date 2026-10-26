@@ -12,6 +12,7 @@ import struct
 import sys
 
 from unicorn import Uc, UcError, UC_ARCH_X86, UC_MODE_32, UC_HOOK_CODE, UC_HOOK_MEM_INVALID
+from unicorn.unicorn_const import UC_CTL_IO_WRITE, UC_CTL_TB_REMOVE_CACHE
 from unicorn.x86_const import (UC_X86_REG_GDTR, UC_X86_REG_CS, UC_X86_REG_DS, UC_X86_REG_ES,
                                UC_X86_REG_SS, UC_X86_REG_FS, UC_X86_REG_GS, UC_X86_REG_FPCW, UC_X86_REG_EAX, UC_X86_REG_EBX, UC_X86_REG_ECX, UC_X86_REG_EDX,
                                UC_X86_REG_ESI, UC_X86_REG_EDI, UC_X86_REG_EBP, UC_X86_REG_ESP,
@@ -82,6 +83,7 @@ def division_sites(image):
         import pickle
         path = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 're', 'decomp', 'functions.tsv')
         h = hashlib.sha1(open(path, 'rb').read())
+        h.update(b'gaps')       # the gap sweep below (a different list than before it)
         for o in image.objs:
             h.update(b'%x' % o.base)
             h.update(bytes(o.data))
@@ -109,19 +111,34 @@ def division_sites(image):
 
 
 def _scan_divisions(image, path):
+    """The functions' divisions, and those in the gaps between listed
+    functions: Ghidra missed some code (XnGine's clipper plane routines
+    158864/1588F0, matrix helpers 1376FB..137804, renderer pieces), and a
+    division there with no hook stalls unicorn on #DE. A gap holding data
+    can decode to a stray "div", but its hook only acts if execution
+    reaches that very address - and code that really starts there decodes
+    the same way."""
     import capstone
     md = capstone.Cs(capstone.CS_ARCH_X86, capstone.CS_MODE_32)
     md.detail = True
+    fns = []
     for line in open(path):
         a, n, _ = line.split('\t')
-        f, n = int(a, 16), int(n)
+        fns.append((int(a, 16), int(n)))
+    fns.sort()
+    spans = list(fns)
+    for (a, n), (b, _) in zip(fns, fns[1:]):
+        if a + n < b:
+            spans.append((a + n, b - a - n))
+    for f, n in spans:
         o = [o for o in image.objs if o.base <= f < o.base + len(o.data)]
         if not o:
             continue
         o = o[0]
+        n = min(n, o.base + len(o.data) - f)
         for ins in md.disasm(bytes(o.data[f - o.base:f - o.base + n]), f):
             if ins.mnemonic in ('div', 'idiv'):
-                _SITES[ins.address] = Division(ins)
+                _SITES.setdefault(ins.address, Division(ins))
 
 
 RAND = 0x9dc25
@@ -167,6 +184,8 @@ class Emu:
         # were most of a stub's cost
         from unicorn.unicorn_py3.unicorn import uclib
         self._lib, self._uch, self._r32 = uclib, self.uc._uch, ctypes.c_uint32()
+        # uc_ctl(UC_CTL_TB_REMOVE_CACHE, lo, hi) for write(): see there
+        self._drop = UC_CTL_IO_WRITE << 30 | 2 << 26 | UC_CTL_TB_REMOVE_CACHE
         self.image = {}
         for o in self.le.objs:
             self.uc.mem_write(o.base, bytes(o.data))
@@ -311,6 +330,16 @@ class Emu:
         status = self._lib.uc_mem_write(self._uch, a, b, len(b))
         if status:
             raise UcError(status, a, len(b))
+        self.dropped(a, len(b))
+
+    def dropped(self, a, n):
+        """Drop the translations covering a..a+n, after a host write there
+        (write() does it; a write straight into self.ram must call it). A
+        guest store to translated code drops them itself (QEMU's precise
+        self-modifying-code handling); a host write doesn't, and the next
+        run would execute the old bytes (docs/HARNESS.md, "Self-modifying
+        code")."""
+        self._lib.uc_ctl(self._uch, self._drop, ctypes.c_uint64(a), ctypes.c_uint64(a + n))
 
     def u8(self, a):
         return self.read(a, 1)[0]

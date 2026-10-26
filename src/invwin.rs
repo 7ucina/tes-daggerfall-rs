@@ -1828,3 +1828,127 @@ pub fn add_arrows(m: &mut Machine, h: &mut impl crate::itemgen::ItemHooks, owner
     }
     Some(())
 }
+
+/// 135D00 for (archive, record), and once more after 135E39 if it gave 0:
+/// the picture's record (+0Ch its header).
+fn texture_record(m: &mut Machine, h: &mut impl ActionHooks, arch: u32, rec: u32) -> u32 {
+    let mut r = h.call(m, 0x13_5D00, &[arch, rec, 0xFFFF_FFFF]);
+    if r == 0 {
+        h.call(m, 0x13_5E39, &[]);
+        r = h.call(m, 0x13_5D00, &[arch, rec, 0xFFFF_FFFF]);
+    }
+    r
+}
+
+/// The sprite C0700 for a header `hdr` (+4 width, +6 height, +8 flags -
+/// drawn shaded, 8000h - +0Eh the offset of its pixels): None where it
+/// faults, or where the original runs into garbage (a modelled stop).
+fn sprite_of(m: &mut Machine, hdr: u32, x: u32, y: u32, w: u32, ht: u32) -> Option<()> {
+    let sw = m.r16(hdr.wrapping_add(4)) as u32;
+    let sh = m.r16(hdr.wrapping_add(6)) as u32;
+    let flags = (m.r16(hdr.wrapping_add(8)) | 0x8000) as u32;
+    let data = hdr.wrapping_add(m.r32(hdr.wrapping_add(0xE)));
+    match crate::image::sprite(m, x, y, w, ht, sw, sh, flags, data)? {
+        crate::image::Sprite::Done => Some(()),
+        crate::image::Sprite::Garbage => None,
+    }
+}
+
+/// 93A6A: the item block `b`'s picture (archive +32h >> 7, record +32h &
+/// 7Fh, through 135D00) shrunk to fit row `row` of the cell table `table`
+/// less 4 each way (7D19B, on its stack words) and centred in it, shaded
+/// (C0700 with flags | 8000h).
+pub fn item_picture(m: &mut Machine, h: &mut impl ActionHooks, b: u32, table: u32, row: u32) -> Option<()> {
+    let id = m.r16(b.wrapping_add(0x32)) as u32;
+    let rec = texture_record(m, h, id >> 7, id & 0x7F);
+    let hdr = m.r32(rec.wrapping_add(0xC));
+    let c = row.wrapping_mul(0xC).wrapping_add(table);
+    let (x0, y0) = (sx(m.r16(c)), sx(m.r16(c.wrapping_add(2))));
+    let (x1, y1) = (sx(m.r16(c.wrapping_add(4))), sx(m.r16(c.wrapping_add(6))));
+    let cx = (x0 + x1) >> 1;
+    let cy = (y0 + y1) >> 1;
+    let bw = m.r16(c.wrapping_add(4)).wrapping_sub(m.r16(c)).wrapping_sub(4);
+    let bh = m.r16(c.wrapping_add(6)).wrapping_sub(m.r16(c.wrapping_add(2))).wrapping_sub(4);
+    let (w, ht) = crate::image::fit_size(
+        m.r16(hdr.wrapping_add(4)),
+        m.r16(hdr.wrapping_add(6)),
+        bw as i16 as i32 as u32,
+        bh as i16 as i32 as u32,
+    );
+    let (w, ht) = (w as i16 as i32, ht as i16 as i32);
+    if m.faulted() {
+        return None;
+    }
+    let x = (cx as i16 as i32).wrapping_sub(w >> 1);
+    let y = (cy as i16 as i32).wrapping_sub(ht >> 1);
+    sprite_of(m, hdr, x as u32, y as u32, w as u32, ht as u32)
+}
+
+/// 93BD9: the gold's picture - record 3 of the CIF at [1AA440] - shrunk
+/// to fit row `row` of the cell table `table` less 4 each way, its rows
+/// copied into the work buffer 100h apart and drawn centred with the
+/// sprite C0700 (flags 0), then the carried weight (47F95) printed into
+/// [1903A4] and written in colours 91h / 9Ch at the corner of the cell
+/// whose row is the picture's HEIGHT (the copy loop's counter, left over:
+/// a kept bug).
+pub fn gold_picture(m: &mut Machine, table: u32, row: u32) -> Option<()> {
+    let c = row.wrapping_mul(0xC).wrapping_add(table);
+    let cx = (sx(m.r16(c)) + sx(m.r16(c.wrapping_add(4)))) >> 1;
+    let cy = (sx(m.r16(c.wrapping_add(2))) + sx(m.r16(c.wrapping_add(6)))) >> 1;
+    let mut rec = m.r32(0x1A_A440);
+    for _ in 0..3 {
+        rec = rec.wrapping_add(m.r16(rec.wrapping_add(0xA)) as u32).wrapping_add(0xC);
+    }
+    let (sw, sh) = (m.r16(rec.wrapping_add(4)), m.r16(rec.wrapping_add(6)));
+    let bw = m.r16(c.wrapping_add(4)).wrapping_sub(m.r16(c)).wrapping_sub(4) as i16 as i32;
+    let bh = m.r16(c.wrapping_add(6)).wrapping_sub(m.r16(c.wrapping_add(2))).wrapping_sub(4) as i16 as i32;
+    let (w, ht) = crate::image::fit_size(sw, sh, bw as u32, bh as u32);
+    if m.faulted() {
+        return None;
+    }
+    let mut i = 0u32;
+    while (m.r16(rec.wrapping_add(6)) as i32) > i as i32 {
+        let dst = (i << 8).wrapping_add(m.r32(crate::image::WORK));
+        let n = m.r16(rec.wrapping_add(4)) as u32;
+        let src = rec.wrapping_add(0xC).wrapping_add(n.wrapping_mul(i));
+        memcpy_at(m, dst, src, n, 0x17_704C, 0x313, 4);
+        if m.faulted() {
+            return None;
+        }
+        i = i.wrapping_add(1);
+    }
+    let (w, ht) = (w as i16 as i32, ht as i16 as i32);
+    let x = (cx as i16 as i32).wrapping_sub(w >> 1);
+    let y = (cy as i16 as i32).wrapping_sub(ht >> 1);
+    let data = m.r32(crate::image::WORK);
+    match crate::image::sprite(m, x as u32, y as u32, w as u32, ht as u32, sw as u32, sh as u32, 0, data)? {
+        crate::image::Sprite::Done => {}
+        crate::image::Sprite::Garbage => return None,
+    }
+    mc_site(m, 0x17_704C, 0x317);
+    let s = crate::text::weight_text(m)?;
+    crate::printf::sprintf_args(m, 0x19_03A4, 0x17_70C0, &[s])?;
+    let c = i.wrapping_mul(0xC).wrapping_add(table);
+    let tx = m.r16(c).wrapping_add(3) as i16 as i32;
+    let ty = m.r16(c.wrapping_add(2)).wrapping_add(2) as i16 as i32;
+    if m.faulted() {
+        return None;
+    }
+    crate::screen::text_in(m, 0x19_03A4, tx, ty, 0x91, 0x9C)
+}
+
+/// 93DCB: the mark (archive `arch`, record `rec`, through 135D00) centred
+/// in row `row` of the cell table `table` at its own size, shaded.
+pub fn mark(m: &mut Machine, h: &mut impl ActionHooks, arch: u32, rec: u32, table: u32, row: u32) -> Option<()> {
+    let r = texture_record(m, h, arch, rec);
+    let hdr = m.r32(r.wrapping_add(0xC));
+    let c = row.wrapping_mul(0xC).wrapping_add(table);
+    let cx = (sx(m.r16(c)) + sx(m.r16(c.wrapping_add(4)))) >> 1;
+    let cy = (sx(m.r16(c.wrapping_add(2))) + sx(m.r16(c.wrapping_add(6)))) >> 1;
+    let w = m.r16(hdr.wrapping_add(4)) as i32;
+    let ht = m.r16(hdr.wrapping_add(6)) as i32;
+    if m.faulted() {
+        return None;
+    }
+    sprite_of(m, hdr, cx.wrapping_sub(w >> 1) as u32, cy.wrapping_sub(ht >> 1) as u32, w as u32, ht as u32)
+}
