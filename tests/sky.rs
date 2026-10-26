@@ -4,15 +4,39 @@
 //! way on both sides, then the sky with the Engine's own hooks (the DAC
 //! through CD33A). The screen, the work buffer, both sky pictures, the
 //! ground picture, the sky's palette entries, the palette last sent, the
-//! DAC and the sky's and the fog's globals (with the fog's patches in
+//! DAC, 3533F's rain or snow call and the sky's and the fog's globals (with the fog's patches in
 //! XnGine's span code) are compared.
 mod common;
 
-use daggerfall::engine::Engine;
+use daggerfall::engine::{Defaults, Engine};
+use daggerfall::machine::Machine;
+
+/// The Engine's hooks, with 3533F's rain C9A89 and snow C9CB9 noted (and
+/// the bottom row [14294C] they're called with) instead of run.
+struct Fall<'a> {
+    h: &'a mut Defaults,
+    log: Vec<String>,
+}
+
+impl daggerfall::picture::PictureHooks for Fall<'_> {
+    fn call(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32 {
+        if addr == 0xC_9A89 || addr == 0xC_9CB9 {
+            self.log.push(format!("{addr:x}:{:x}", m.r16(0x14_294C)));
+            return 0;
+        }
+        self.h.answer(m, addr, args)
+    }
+}
+
+impl daggerfall::archive::ArchiveHooks for Fall<'_> {
+    fn error(&mut self, m: &mut Machine, msg: u32) {
+        daggerfall::archive::ArchiveHooks::error(self.h, m, msg)
+    }
+}
 
 const CASE_PAL: u32 = 0x30_0000;
 const KEEP: u32 = 0xFFFF_FFFE;
-const STATE: [(u32, u32); 30] = [
+const STATE: [(u32, u32); 31] = [
     (0x13_6911, 4),
     (0x19_857C, 4),
     (0x19_9808, 4),
@@ -43,6 +67,7 @@ const STATE: [(u32, u32); 30] = [
     (0x15_010A, 4),
     (0x15_011C, 4),
     (0xC_7DE3, 14),
+    (0x14_294C, 2),
 ];
 const BUFFERS: [(u32, u32); 6] = [
     (0x14_3550, 64000),
@@ -142,21 +167,27 @@ fn sky_matches_the_original() {
         e.m.dpmi_top = *top;
         e.m.exit_code = None;
         setup(e, &c);
-        let r = {
+        let (r, fall) = {
             let Engine { m, h, .. } = e;
-            m.guard(|m| {
-                daggerfall::sky::rain_speeds(m);
-                daggerfall::fog::fog(m);
-                daggerfall::sky::sky(m, h)
-            })
-            .flatten()
+            let mut hk = Fall { h, log: Vec::new() };
+            let r = m
+                .guard(|m| {
+                    daggerfall::sky::rain_speeds(m);
+                    daggerfall::fog::fog(m);
+                    let r = daggerfall::sky::sky(m, &mut hk);
+                    hk.log.clear();
+                    daggerfall::sky::weather_fall(m, &mut hk);
+                    r
+                })
+                .flatten();
+            (r, hk.log)
         };
         let got = if e.m.exit_code.is_some() {
             "exit".to_string()
         } else if r.is_none() || e.m.faulted() {
             "fault".to_string()
         } else {
-            format!("ok | {}", digests(e))
+            format!("ok | {} fall {}", digests(e), if fall.is_empty() { "-".to_string() } else { fall.join(",") })
         };
         let want = f[2..].join(" | ");
         let want = if want.starts_with("exit") { "exit".to_string() } else if want.starts_with("fault") { "fault".to_string() } else { want };

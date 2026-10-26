@@ -1,4 +1,5 @@
-"""sky.c's sky 3478D after the frame's fog 50C23 and rain speeds C9C70
+"""sky.c's sky 3478D after the frame's fog 50C23 and rain speeds C9C70, then the rain and
+snow 3533F
 (src/sky.rs, src/fog.rs, tests/sky.rs) on the scene session
 (harness/scene.py: main's own set-up): outdoors at (17, 179), in a town
 (23, 0) and in Privateer's Hold (the dungeon branch), with the real sky
@@ -27,7 +28,9 @@ Lines:
 (`| fault ...` / `| exit ...` where the original stops). The digests:
 scr (the screen), work, a and b (the sky pictures), ground, pal (the
 sky's palette entries, 310h bytes), sent (CASE_PAL's 300h), dac, st
-(STATE's regions, then the sun's and the moon's pictures' +6..+0Ah)."""
+(STATE's regions, then the sun's and the moon's pictures' +6..+0Ah),
+fall (3533F's call of the rain C9A89 or the snow C9CB9 with the bottom
+row [14294C] it set, or -)."""
 import os
 import random
 import sys
@@ -49,7 +52,7 @@ STATE = [(0x136911, 4), (0x19857C, 4), (0x199808, 4), (0x19629B, 1), (0x195D48, 
          # the fog (50C23, 14D23C's patches) and the rain's speeds (C9C70)
          (0xCEA24, 4), (0x14CC0C, 16), (0xCEA58, 4), (0x196283, 1), (0x150056, 4), (0x150071, 4),
          (0x15009B, 4), (0x1500BC, 4), (0x1500D7, 4), (0x1500DF, 4), (0x1500FA, 4), (0x150103, 4),
-         (0x15010A, 4), (0x15011C, 4), (0xC7DE3, 14)]
+         (0x15010A, 4), (0x15011C, 4), (0xC7DE3, 14), (0x14294C, 2)]
 BUFFERS = [(0x143550, 64000), (0x147954, 64000), (0x1970E0, 0x1B800), (0x1970E4, 0x1B800),
            (0x195CF4, 0x4000), (0x195C44, 0x310)]
 EDGES = [0x167, 0x168, 0x169, 0x1E7, 0x1E8, 0x1E9, 0x2BB, 0x2BC, 0x2CF, 0x2D0, 0x3B7, 0x3B8,
@@ -139,6 +142,10 @@ def main():
         print('start %d %d %s' % start if start else 'start', flush=True)
         s = Scene(exe, game, start=start)
         e = s.e
+        # 3533F's rain and snow (XnGine) noted, with the bottom row it sets
+        fall = []
+        for a in (0xC9A89, 0xC9CB9):
+            e.stub(a, lambda m, a=a: fall.append('%x:%x' % (a, int.from_bytes(e.read(0x14294C, 2), 'little'))))
         rng = random.Random(seed * 1000 + b)
         for _ in range(max(1, int(count * share))):
             c = case(rng, kinds)
@@ -152,13 +159,15 @@ def main():
                 e.call(0xC9C70, budget=BUDGET)
                 e.call(0x50C23, budget=BUDGET)
                 e.call(0x3478D, budget=BUDGET)
+                fall.clear()
+                e.call(0x3533F, budget=BUDGET)
             except emu.GameExit:
                 print('%s | exit %s' % (head, ' '.join(s.log[mark:])), flush=True)
                 continue
             except (emu.Fault, emu.Hang) as x:
                 print('%s | %s %s' % (head, 'fault' if isinstance(x, emu.Fault) else 'hang', x), flush=True)
                 continue
-            print('%s | ok | %s' % (head, digests(e, s)), flush=True)
+            print('%s | ok | %s fall %s' % (head, digests(e, s), ','.join(fall) or '-'), flush=True)
 
 
 if __name__ == '__main__':
