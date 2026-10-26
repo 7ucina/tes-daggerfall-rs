@@ -57,7 +57,7 @@ impl FrameHooks for Rec {
             // the mouse event taken: the button let go (gen_frame's stub)
             m.w8(0x12_AC00, 0);
         }
-        if matches!(addr, 0x4_333B | 0x4_3500 | 0x5_D911 | 0x5_6073 | 0x5_60F0 | 0x5_61E6) {
+        if matches!(addr, 0x4_333B | 0x4_3500 | 0x5_D911 | 0x5_6073 | 0x5_60F0 | 0x5_61E6 | 0x3_7740) {
             // a wait on escape: the keyboard interrupt lets it go
             m.w8(0x14_2309, 0);
         }

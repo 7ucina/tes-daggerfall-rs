@@ -1,0 +1,75 @@
+//! The Engine's drawing reached by address, routed to its ports (as
+//! enginemove.rs routes movement): XnGine's picture copies 144ED8, 144F68
+//! and 144FB4 (screen.rs), the font 12DB50, the message lines 7CBA1 and
+//! 7CC66 (msgline.rs). Before these the Engine's turns drew no HUD, no
+//! messages and none of the screens' pictures reached by address
+//! (tests/turns.rs against the original's whole turns).
+//!
+//! The palette's way to the VGA DAC is kept too (`Defaults::dac`, the
+//! 768 6-bit values last sent), for the front end to show the screen in:
+//! 12D851 (the palette at EAX to the DAC after the retrace, its address
+//! kept at [12B500]), CD367 (an 8-bit palette shifted to 6 bits in place,
+//! then 12D851: the travel map's FMAP_PAL.COL) and 4FF2E (the game's
+//! palette [1997F4], [1940D7] bit 0 set).
+use crate::machine::Machine;
+
+/// [12B500]: the palette 12D851 last sent.
+const SENT: u32 = 0x12_B500;
+/// The game's palette.
+const GAME_PALETTE: u32 = 0x19_97F4;
+
+/// 12D851: the 768 bytes at `p` to the DAC (`dac`, each value's low six
+/// bits as the DAC keeps them), `p` kept at [12B500].
+pub fn to_dac(m: &mut Machine, dac: &mut Vec<u8>, p: u32) {
+    m.w32(SENT, p);
+    dac.clear();
+    dac.extend((0..768).map(|i| m.r8(p.wrapping_add(i)) & 0x3F));
+}
+
+/// The routed answer for `addr`, or None to leave it to the defaults.
+pub fn answer(m: &mut Machine, dac: &mut Vec<u8>, addr: u32, args: &[u32]) -> Option<u32> {
+    let a = |i: usize| args.get(i).copied().unwrap_or(0) as i32;
+    match addr {
+        0x14_4ED8 => {
+            let _ = crate::screen::blit_stride(m, a(0), a(1), a(2), a(3), a(4) as u32, a(5));
+            Some(0)
+        }
+        0x14_4F68 => {
+            let _ = crate::screen::blit(m, a(0), a(1), a(2), a(3), a(4) as u32);
+            Some(0)
+        }
+        0x14_4FB4 => {
+            let _ = crate::screen::picture(m, a(0), a(1), a(2), a(3), a(4) as u32);
+            Some(0)
+        }
+        0x12_DB50 => {
+            crate::screen::font_select(m, a(0) as u32);
+            Some(0)
+        }
+        0x7_CBA1 => Some(crate::msgline::line(m, a(0) as u32)),
+        0x7_CC66 => {
+            let _ = crate::msgline::draw(m);
+            Some(0)
+        }
+        // 12D851 leaves EAX's low byte the last index sent (FFh)
+        0x12_D851 => {
+            to_dac(m, dac, a(0) as u32);
+            Some(a(0) as u32 | 0xFF)
+        }
+        0xC_D367 => {
+            let p = a(0) as u32;
+            for i in 0..0x300 {
+                m.w8(p.wrapping_add(i), m.r8(p.wrapping_add(i)) >> 2);
+            }
+            to_dac(m, dac, p);
+            Some(p | 0xFF)
+        }
+        0x4_FF2E => {
+            let p = m.r32(GAME_PALETTE);
+            to_dac(m, dac, p);
+            m.w8(0x19_40D7, m.r8(0x19_40D7) | 1);
+            Some(0)
+        }
+        _ => None,
+    }
+}
