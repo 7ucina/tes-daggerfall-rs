@@ -163,3 +163,4 @@ pub mod sos;
 pub mod sosez;
 pub mod water;
 pub mod joystick;
+pub mod moninit;

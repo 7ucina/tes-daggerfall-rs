@@ -419,7 +419,20 @@ fn defaults4_routines_run() {
     answer(&mut e, 0x12_B3ED, &[]);
     assert_eq!(e.m.r16(0x14_7964) & 1, 1);
     assert_eq!(e.m.r32(0x12_AF1C), 100u32.wrapping_sub(e.m.r16(0x12_AF18) as i16 as u32));
-    for a in [0x15_2D00, 0x4_F3F6, 0x7_CA1F, 0x7_EE38, 0x9_D986, 0x12_B3ED] {
+    // 78B8A: a creature's ASCR0000.ANC read again from the archive
+    let world = e.m.r32(0x19_5AC4);
+    let c = daggerfall::object::create_child(&mut e.m, world, 0, 0x300).expect("an object");
+    e.m.w8(c, 0x12);
+    e.m.w8(c + 0x47 + 0x1F7, 0);
+    e.m.w8(c + 0x47 + 0x4B, 0x7F);
+    e.m.w32(c + 0x47 + 0x27A + 8, 0);
+    answer(&mut e, 0x7_8B8A, &[c]);
+    let p = e.m.r32(daggerfall::moninit::PICTURES + 4 * 0x7F);
+    assert!(p != 0 && p == e.m.r32(c + 0x47 + 0x27A + 4), "loaded at {p:x}");
+    // 78C79: the pictures freed and every creature reloaded
+    answer(&mut e, 0x7_8C79, &[]);
+    assert_ne!(e.m.r32(daggerfall::moninit::PICTURES + 4 * 0x7F), 0x9797_9797, "reloaded");
+    for a in [0x15_2D00, 0x4_F3F6, 0x7_CA1F, 0x7_EE38, 0x9_D986, 0x12_B3ED, 0x7_8B8A, 0x7_8C79] {
         assert_eq!(e.defaulted().get(&a), None, "{a:x} runs for real");
     }
 }

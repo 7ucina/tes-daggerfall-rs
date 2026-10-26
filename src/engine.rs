@@ -414,6 +414,28 @@ impl Defaults {
                     });
                     return 0;
                 }
+                // 78C79 / 78B8A: the creatures' pictures reloaded after a
+                // load (moninit.rs), read from the archive for real
+                0x7_8C79 => {
+                    struct Pics<'a>(&'a mut Defaults);
+                    impl crate::moninit::PicturesHooks for Pics<'_> {
+                        fn call(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32 {
+                            self.0.pictures_call(m, addr, args)
+                        }
+                    }
+                    crate::moninit::reload(m, &mut Pics(self));
+                    return 0;
+                }
+                0x7_8B8A => {
+                    struct Pics<'a>(&'a mut Defaults);
+                    impl crate::moninit::PicturesHooks for Pics<'_> {
+                        fn call(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32 {
+                            self.0.pictures_call(m, addr, args)
+                        }
+                    }
+                    let _ = crate::moninit::reload_one(m, &mut Pics(self), a(0));
+                    return 0;
+                }
                 // 12B3ED: the mouse pointer shown (xninit.rs; the text
                 // field shows it)
                 0x12_B3ED => {
@@ -897,6 +919,22 @@ impl Defaults {
             0x2_5BDD => crate::encounter::creature(m, args.first().copied().unwrap_or(0)).unwrap_or(0),
             // everything else: 0
             _ => 0,
+        }
+    }
+}
+
+impl Defaults {
+    /// moninit.rs's calls: frees and archive reads for real, 8E3F7's
+    /// walks through `answer`.
+    fn pictures_call(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32 {
+        match addr {
+            0xA_0024 => {
+                crate::heap::release(m, args[0], args[1], args[2]);
+                0
+            }
+            0x1_2FCE => crate::archive::find(m, self, args[0], args[1], args[2]).unwrap_or(0),
+            0x1_3260 => crate::archive::load(m, args[0], args[1], args[2]),
+            _ => self.answer(m, addr, args),
         }
     }
 }
