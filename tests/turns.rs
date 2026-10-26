@@ -15,7 +15,7 @@ use daggerfall::engine::{Engine, Input};
 const SCREEN: u32 = 0x14_3550;
 /// Per block (Privateer's Hold, then outdoors at 17, 179): the leading
 /// turns whose screens match the original's.
-const MATCHING: [usize; 2] = [1, 0];
+const MATCHING: [usize; 2] = [8, 0];
 
 #[test]
 fn turns_match_the_original() {
