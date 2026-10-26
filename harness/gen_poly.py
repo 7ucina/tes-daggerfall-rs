@@ -101,7 +101,12 @@ class Case:
         self.writes.append((a, v))
 
 
+PART = globals().get('PART', 'poly')
+
+
 def main():
+    if PART == 'obj':
+        return obj_main()
     seed0 = int(sys.argv[3]) if len(sys.argv) > 3 else 1
     count = int(sys.argv[4]) if len(sys.argv) > 4 else 2000
     r = random.Random(seed0)
@@ -477,6 +482,232 @@ def clip_case(e, c, r, aim):
     if os.environ.get('POLY_TRACE') == str(TRACE_N[0]):
         trace(e)
     e.call(THUNK + 0x20, ebx=ebx, budget=50_000_000)
+    return 'ok:%d' % carry(e)
+
+# --- PART 'obj' (harness/gen_objpass.py -> tests/vectors/objpass.txt): the
+# object pass 140284 on a queued object - the S-buffer occlusion test
+# 140910, the object's matrix 137000 x the view's by 137804, the frame
+# 14037A with the planes 140790, the model's polygons (1403AF), the lights
+# 140606 and the scaled matrix 1406D6. Line as poly's, kind 'o'; params in
+# the writes with addresses below 10h: 1 the picture stub's mode, 2..7 the
+# planted cover spans (depth, start, end, first row, rows, gradient).
+OBJ = 0x3AE000
+SLOT = 0x3AA000
+LSLOT = 0x3AC000
+COVER = 0x3A4000
+COVER_SURF = 0x3A5000
+OBJ_REGIONS = [(0x136540, 0x200), (0x136E00, 0x48), (0x13F740, 0x50), (0x137190, 0x20),
+               (0x13FDC0, 0x20), (0x140300, 0x10), (0x140600, 0x140), (0xCEA20, 0x60), (0xC23C0, 0x10)]
+SENTINEL = 0xF39E0
+
+
+def plant_cover(e, depth, start, end, first, rows, grad):
+    """Spans covering rows first..first+rows-1 from start to end (one per
+    row, then the sentinel), all of one surface with gradient `grad`."""
+    e.w32(COVER_SURF + 0x5C, grad)
+    for y in range(first, first + rows):
+        sp = COVER + 16 * y
+        e.w32(0xF39F0 + 16 * y, sp)
+        e.w32(sp, SENTINEL)
+        e.write(sp + 4, (end & 0xffff).to_bytes(2, 'little') + (start & 0xffff).to_bytes(2, 'little'))
+        e.w32(sp + 8, (depth + y * 3) & 0xffffffff)
+        e.w32(sp + 0xC, COVER_SURF)
+
+
+def obj_main():
+    seed0 = int(sys.argv[3]) if len(sys.argv) > 3 else 1
+    count = int(sys.argv[4]) if len(sys.argv) > 4 else 300
+    r = random.Random(seed0 * 1000 + 7)
+    e, d, _, _ = dos.boot(sys.argv[1], sys.argv[2], ['Z.CFG'])
+    xninit.init(e)
+    proj = [e.u32(a) for a in PROJ_IMMS]
+    drawers = [e.u32(0x12A009 + 4 * i) for i in range(16)]
+    snap = dos.Snapshot(e, d)
+    # what the init left in the digested regions (light records' defaults,
+    # the view globals): the test, which boots without it, loads them
+    print('init %s | %s | %s' % (' '.join('%x' % v for v in proj), ' '.join('%x' % v for v in drawers),
+                                 ' '.join(e.read(a, k).hex() for a, k in OBJ_REGIONS)))
+    for n in range(count):
+        snap.restore()
+        e.uc.ctl_flush_tb()
+        seed = r.getrandbits(32)
+        obj_one(e, r, n, seed, proj)
+
+
+def obj_one(e, r, n, seed, proj):
+    c = Case(e)
+    heads, width = 200, 0x140
+    prepare(e, c, seed, heads, width, proj, r, 0)
+    log = []
+    try:
+        out = obj_case(e, c, r, log)
+    except emu.Fault:
+        out = 'fault'
+    except emu.Hang:
+        out = 'hang'
+    except emu.Bound:
+        out = 'bound'
+    if os.environ.get('OBJ_DUMP') == str(n):
+        # OBJ_DUMP=n: case n's object regions (stderr), to compare by hand
+        for a, k in OBJ_REGIONS + [(0x3AA000, 0x30), (0x3AC000, 0x60), (0x3AE000, 0x40)]:
+            print('D %x %s' % (a, e.read(a, k).hex()), file=sys.stderr)
+    digs = ' '.join('%08x' % fnv(e.read(*a)) for a in (HEADS, SURF, VERTS, RINGS, CLIPG)) + ' %08x ' % fnv(
+        b''.join(e.read(a, 4) for a in GLOB)) + ' '.join('%08x' % fnv(e.read(*a)) for a in (
+            PATCH, WALKER, SCRATCH, TOP, QUEUE, CLEAR)) + ' ' + ' '.join(
+                '%08x' % fnv(e.read(*a)) for a in OBJ_REGIONS)
+    print('%d %x o | %x %x | %s | %s | %s | %s' % (
+        n, seed, heads, width, ' '.join('%x=%x' % (a, v) for a, v in c.writes) or '-', out,
+        ' ; '.join(log) or '-', digs))
+
+
+def obj_case(e, c, r, log):
+    near = s32(e.u32(NEAR))
+    plain = r.random() < 0.6           # identity matrices, zero headings
+    # the view: camera, its matrix and the derived one (4.28)
+    for k in range(3):
+        c.w(0xC23C4 + 4 * k, r.randrange(-0x100000, 0x100000))
+    R = [[1, 0, 0], [0, 1, 0], [0, 0, 1]] if plain else rotation(r)
+    for i in range(3):
+        for j in range(3):
+            c.w(0x136E00 + 4 * (3 * i + j), int(R[i][j] * (1 << 28)))
+    D = [[1, 0, 0], [0, 1, 0], [0, 0, 1]] if plain or r.random() < 0.5 else rotation(r)
+    for i in range(3):
+        for j in range(3):
+            c.w(0x136E24 + 4 * (3 * i + j), int(D[i][j] * (1 << 28)) if r.random() > 0.02 else r.getrandbits(32))
+    # the view's set-up values (the round-3 doc's), sometimes others
+    c.w(0x14030A, r.choice([0x4189374, 0x4189374, r.getrandbits(32)]))
+    c.w(0x1406DD, r.choice([0x66666666, r.getrandbits(32)]))
+    c.w(0x1406E2, r.choice([0x147AE147, r.getrandbits(32)]))
+    c.w(0x14072A, r.choice([0x36C1846C, r.getrandbits(32)]))
+    c.w(0x14072F, r.choice([0x2D82D82, r.getrandbits(32)]))
+    c.w(0xCEA30, r.choice([0xA0, 0xA0, r.randrange(0, 0x140)]))
+    c.w(0xCEA34, r.choice([0x4D, 0x64, r.randrange(0, 0xC8)]))
+    c.w(0xCEA38, r.choice([0xC8, 0xC8, r.randrange(1, 0x400)]))
+    c.w(0xCEA40, r.choice([0xB4, 0xB4, r.randrange(1, 0x400)]))
+    c.w(0x142940, r.choice([0, 0, r.randrange(0, 0x40)]))
+    c.w(0x142944, r.choice([0, 0, r.randrange(0, 0x40)]))
+    c.w(0x14294C, r.choice([0xC8, 0xC8, r.randrange(0x40, 0xC9)]))
+    c.w(0xCEA70, SLOT)
+    c.w(0xCEA68, LSLOT)
+    c.w(0x13F770, r.getrandbits(32))
+    # where the object sits in view space
+    vz = r.choice([r.randrange(near + 0x100, near + 0x8000), r.randrange(near, near + 0x40000), near,
+                   near - r.randrange(0, 0x800), r.randrange(0x40, 0x100)])
+    lim = max(abs(vz), 1)
+    vx = r.choice([r.randrange(-lim // 2, lim // 2 + 1), r.randrange(-2 * lim, 2 * lim + 1), 0])
+    vy = r.choice([r.randrange(-lim // 2, lim // 2 + 1), r.randrange(-2 * lim, 2 * lim + 1), 0])
+    cam = [s32(e.u32(0xC23C4 + 4 * k)) for k in range(3)]
+    # world - camera = R^T (view) / 256
+    w = [sum(R[k][i] * (vx, vy, vz)[k] for k in range(3)) / 256 for i in range(3)]
+    for k in range(3):
+        c.w(OBJ + 0x20 + 4 * k, cam[k] + int(round(w[k])))
+    rad = r.choice([max(1, lim // r.choice([2, 4, 8, 16])), r.randrange(1, 0x4000), 0])
+    # the model: polygons, radius, frames
+    nv = r.choice([3, 4, 6, 8, r.randrange(3, 16)])
+    spn = max(rad, 0x40)
+    verts = [(r.randrange(-spn, spn), r.randrange(-spn, spn), r.randrange(-spn, spn)) for _ in range(nv)]
+    np_ = r.choice([1, 3, 5, 5, 6, 8, r.randrange(1, 12)])
+    polys = []
+    for _ in range(np_):
+        k = r.choice([3, 3, 4, r.randrange(3, min(nv, 8) + 1)])
+        polys.append(r.sample(range(nv), min(k, nv)))
+    frames = r.choice([0, 0, 1, 2, 3])
+    voff, noff = 0x40, 0x40 + 12 * nv
+    alt = noff + 12 * np_                     # a second vertex set for frames
+    poff = alt + 12 * nv
+    ftab = poff + 8 + sum(8 + 8 * len(p) for p in polys)
+    pbase = ftab + 16 * max(frames, 1)
+    c.w(MODEL + 4, nv)
+    c.w(MODEL + 8, np_)
+    c.w(MODEL + 0xC, rad)
+    c.w(MODEL + 0x10, frames)
+    c.w(MODEL + 0x14, ftab)
+    c.w(MODEL + 0x18, pbase)
+    c.w(MODEL + 0x30, voff)
+    c.w(MODEL + 0x34, noff)
+    c.w(MODEL + 0x3C, poff)
+    for i, (x, y, z) in enumerate(verts):
+        for k, v in enumerate((x, y, z)):
+            c.w(MODEL + voff + 12 * i + 4 * k, v)
+            c.w(MODEL + alt + 12 * i + 4 * k, v + r.randrange(-8, 9))
+    for f in range(frames):
+        c.w(MODEL + ftab + 16 * f, r.choice([voff, alt]))
+        c.w(MODEL + ftab + 16 * f + 4, noff)
+        c.w(MODEL + ftab + 16 * f + 8, pbase + r.choice([0, 0x200]))
+    at = MODEL + poff
+    for i, vs in enumerate(polys):
+        nx, ny, nz = (r.choice([r.randrange(-0x4000, 0x4000), r.randrange(-0x40, 0x40)]) for _ in range(3))
+        c.w(MODEL + noff + 12 * i, nx)
+        c.w(MODEL + noff + 12 * i + 4, ny)
+        c.w(MODEL + noff + 12 * i + 8, nz)
+        c.w(at, len(vs) | (r.getrandbits(8) << 8) | (r.randrange(0x10000) << 16))
+        c.w(at + 4, r.getrandbits(32))
+        for j, vi in enumerate(vs):
+            c.w(at + 8 + 8 * j, 12 * vi)
+            c.w(at + 12 + 8 * j, r.getrandbits(32))
+        c.w(at + 0x14, r.choice([r.randrange(-0x10000, 0x10000), r.getrandbits(32)]))
+        at += 8 + 8 * len(vs)
+    # the object: model, its translation (into object space by 137514),
+    # headings, frame, flags
+    c.w(OBJ, MODEL)
+    for k, v in enumerate((vx, vy, vz)):
+        c.w(OBJ + 0x14 + 4 * k, v if r.random() < 0.8 else r.randrange(-0x4000, 0x4000))
+    for k in range(3):
+        c.w(OBJ + 0x2C + 4 * k, 0 if plain else r.choice([r.randrange(0x800), r.getrandbits(32)]))
+    if r.random() < 0.5:
+        c.w(OBJ + 0x38, r.getrandbits(32))
+    else:
+        c.w(OBJ + 0x38, r.choice([0, 1, 2, 3, 0xff]) | (r.getrandbits(8) << 8))
+    # lights: 0..5 records of 1Dh, then one whose +0Ch isn't above 0
+    nl = r.choice([0, 1, 2, 3, r.randrange(0, 6)])
+    ow = [s32(e.u32(OBJ + 0x20 + 4 * k)) for k in range(3)]
+    for i in range(nl + 1):
+        b = 0x136540 + 0x1D * i
+        for k in range(3):
+            c.w(b + 4 * k, ow[k] + r.choice([r.randrange(-0x40, 0x41), r.randrange(-0x2000, 0x2001), 0]))
+        c.w(b + 0xC, r.randrange(1, 0x10000) if i < nl else r.choice([0, 0xffffffff, 0x80000000]))
+        c.w(b + 0x14, r.choice([r.randrange(0, 0x4000), r.randrange(0, 0x400000), 0]))
+        c.w(b + 0x18, r.choice([8, 8, 0, 1, 7, 9]))
+    # cover spans over some rows: nearer (hidden) or farther (visible)
+    if r.random() < 0.5:
+        z_est = vz & 0xffffffff
+        wv = ((0x100 << 32) // z_est) & 0xffffffff if 0x100 < z_est < 0x80000000 else 0
+        depth = r.choice([wv + r.randrange(1, 0x1000), wv * 2, wv, wv - 1, wv // 2, r.getrandbits(32)]) & 0xffffffff
+        start = r.choice([0, 0, r.randrange(0, 0x20)])
+        end = r.choice([0x140, 0x140, r.randrange(0x40, 0x141)])
+        first = r.choice([0, 0, r.randrange(0, 40)])
+        rows = r.choice([200 - first, 200 - first, r.randrange(1, 200 - first + 1)])
+        grad = r.choice([0, 0, r.randrange(-0x40, 0x40) & 0xffffffff])
+        for a, v in zip(range(2, 8), (depth, start, end, first, rows, grad)):
+            c.writes.append((a, v))
+        plant_cover(e, depth, start, end, first, rows, grad)
+    for i in range(4):
+        c.w(RECS + 0x20 * i + 0x10, 4 * r.randrange(16))
+    fail = r.random() < 0.08
+    if r.random() < 0.06:
+        # faults: the model or its vertices against the top of memory
+        what = r.choice(['model', 'verts', 'slot'])
+        if what == 'model':
+            c.w(OBJ, 0x2000000 - r.randrange(1, 0x40))
+        elif what == 'verts':
+            c.w(MODEL + 0x30, 0x2000000 - MODEL - r.randrange(1, 24))
+        else:
+            c.w(0xCEA70, 0x2000000 - r.randrange(1, 0x30))
+
+    def pic(m):
+        log.append('p %x %x %x' % (m.reg('eax'), m.reg('edx'), m.reg('ebx')))
+        fl = m.uc.reg_read(UC_X86_REG_EFLAGS) & ~1
+        if fail and len(log) >= 2:
+            m.uc.reg_write(UC_X86_REG_EFLAGS, fl | 1)
+            return
+        m.set_reg('eax', RECS + 0x20 * ((m.reg('edx') + m.reg('eax')) & 3))
+        m.uc.reg_write(UC_X86_REG_EFLAGS, fl)
+    e.stub(0x135d00, pic)
+    c.writes.append((1, 1 if fail else 0))
+    e.write(THUNK + 0x40, b'\x8b\x3d' + (THUNK + 0x50).to_bytes(4, 'little') + b'\xe9'
+            + ((0x140284 - (THUNK + 0x4b)) & 0xffffffff).to_bytes(4, 'little'))
+    e.w32(THUNK + 0x50, OBJ)
+    e.call(THUNK + 0x40, budget=20_000_000)
     return 'ok:%d' % carry(e)
 
 
