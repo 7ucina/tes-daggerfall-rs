@@ -11,8 +11,8 @@
 //! [1A942C] counts the pool's free bytes as the cache sees them; [1A949D]
 //! counts the full evictions.
 //!
-//! XnGine's preparation of a loaded model (13FE15: vertex formats, then
-//! 13FF0E, 140790, 1407DE, 14081C) stays a hook (`ModelHooks::prepare`).
+//! XnGine's preparation of a loaded model (13FE15) is xnmodel.rs's; its
+//! exits' shut-downs come back through `ModelHooks` (xnmodel::PrepHooks).
 //!
 //! Kept bugs:
 //! - the age pass's walk (85714) is called on the root with no parent, so
@@ -33,6 +33,7 @@ use crate::machine::{Machine, MEM_TOP};
 use crate::object::{self, pool_alloc, pool_init, pool_release_boxed, BAD_POINTER};
 use crate::printf::sprintf_args;
 use crate::random;
+use crate::xnmodel::{self, PrepHooks};
 
 /// The jmem pool's record (69E9E's).
 pub const POOL: u32 = 0x1A_944C;
@@ -74,12 +75,12 @@ const NODE: u32 = 0x14;
 /// walks. A real tree is at most COUNT deep.
 pub const WALK_DEPTH: u32 = 4096;
 
-/// What the cache reaches that isn't ported: XnGine's model preparation,
-/// and the fatal box (through ArchiveHooks::error, as the archive's own).
-pub trait ModelHooks: ArchiveHooks {
-    /// 13FE15: XnGine prepares a loaded model's data.
-    fn prepare(&mut self, m: &mut Machine, data: u32) -> Option<()>;
-}
+/// What the cache reaches that isn't ported: the fatal box (through
+/// ArchiveHooks::error, as the archive's own) and the shut-downs and DOS
+/// message of XnGine's preparation's exits.
+pub trait ModelHooks: ArchiveHooks + PrepHooks {}
+
+impl<T: ArchiveHooks + PrepHooks> ModelHooks for T {}
 
 fn node(i: u32) -> u32 {
     NODES.wrapping_add(i.wrapping_mul(NODE))
@@ -196,7 +197,7 @@ pub fn node_new(m: &mut Machine, hooks: &mut impl ModelHooks, id: u32) -> Option
         return Some(0);
     }
     let data = m.r32(n + 0x10);
-    hooks.prepare(m, data)?;
+    xnmodel::prepare(m, hooks, data)?;
     let saved = random::rand(m);
     random::srand(m, m.r32(data.wrapping_add(0xC)));
     textures(m, data)?;
