@@ -13,9 +13,9 @@
 //!   background 77h; elsewhere (detail + 81h) * C00h with [195CF4] +
 //!   3F00h, fog from 200h short, background 0;
 //! - inside, with the camera's [195AA4] +0Bh less 4Ch past the floor
-//!   [12DE00] (10000: none), signed: (detail + 81h) * 300h with [195CF4]
-//!   + 3F00h, fog from 4, background 6Bh; otherwise (detail + 81h) *
-//!   600h, [195D20], fog from 200h short, background DFh.
+//!   [12DE00] (10000: none), signed: (detail + 81h) * 300h with
+//!   [195CF4] + 3F00h, fog from 4, background 6Bh; otherwise (detail +
+//!   81h) * 600h, [195D20], fog from 200h short, background DFh.
 //!
 //! 14D23C(start) patches the fog's span code: from `start` to the far end
 //! the shade steps 3F00h / (far - start); its reciprocal 1_0000_0000h /

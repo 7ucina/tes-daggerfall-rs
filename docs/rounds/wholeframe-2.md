@@ -87,6 +87,26 @@ every later allocation sat 260h lower. The sound marks (12345678h at
   plants them.
 - **`weapon.rs`:** 25, all caught.
 
+## Other tests
+
+- `tests/engine_move.rs`'s touch spell: whether the spell hurts is its
+  rolls, and with 77B9E running the random stream is the original's (a
+  re-seed each turn), under which this test's creature took nothing. The
+  test now lays the spell under the stream as it stands, then under seeds
+  1..7, and asks that one of them hurts; the routing asserts are
+  unchanged.
+- `tests/engine_talk.rs` fails on master as merged (bd9e754) as well, with
+  master's own engine.rs and lib.rs in place: after a turn the
+  conversation's mode 0Ch is gone (line 118). Not this round's; left for
+  the routing-3 round.
+
+## Checks
+
+quick.sh on fog, ambient, weapon, turns, view, frame, mainloop and the 13
+engine tests (all pass but engine_talk, above); the three generators are
+byte-identical under LEAKCHECK=1 and their tests, turns and engine_move
+pass under it; clippy clean for the crate and the view.
+
 ## Still answered by default in the dungeon's turns
 
 26476, 3533F, 37014, 3FC4B, 3FCBD, 4259C, 44E89, 4BAE2, 5DA1D, 5DB95,
