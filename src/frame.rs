@@ -101,7 +101,16 @@ impl<'a, H: FrameHooks> ByCall<'a, H> {
     /// A message (3F09F) or message box (3EC2A) is logged by its first
     /// argument alone: some callers pass a flag, some do not; so is a file
     /// loaded (6CB53, its name; the screens pass a 0 after it).
+    /// A call of address 0 (a handler never set: the spellmaker's pick
+    /// callback, a button's) is where the original runs into low memory
+    /// and never returns: the frame stops there, as a bound (gen_frame.py
+    /// stops the original on arriving at 0).
     fn call(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32 {
+        if addr == 0 {
+            m.bound_stop();
+            self.failed = true;
+            return 0;
+        }
         let n = match addr {
             0x3_F09F | 0x3_EC2A | 0x6_CB53 => args.len().min(1),
             _ => args.len(),
@@ -1312,7 +1321,9 @@ pub fn frame(m: &mut Machine, h: &mut impl FrameHooks) -> Option<()> {
     let r = crate::framemisc::level_up(m, &mut b);
     done(b.failed, r)?;
     screen(m, h, 0x9_AC43)?;
-    h.call(m, 0x8_B080, &[]);
+    let mut b = ByCall::new(h);
+    let r = crate::framemisc::pending(m, &mut b);
+    done(b.failed, r)?;
     {
         let mut b = ByCall::new(h);
         let r = crate::tavern::frame(m, &mut b);

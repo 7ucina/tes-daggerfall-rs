@@ -477,6 +477,12 @@ impl Defaults {
                 let _ = crate::building::person(m, &mut crate::frame::ByCall::new(self), npc);
                 return 0;
             }
+            // 59973(obj): a person's block, what talking to a person
+            // (kind 8 or 35h) reads (person.rs)
+            0x5_9973 => {
+                let obj = args.first().copied().unwrap_or(0);
+                return m.guard(|m| crate::person::block(m, obj)).flatten().unwrap_or(0);
+            }
             // 14EA8: the conversation screen (talkscreen.rs)
             0x1_4EA8 => {
                 let _ = crate::talkscreen::frame(m, &mut Screens(self));
