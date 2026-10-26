@@ -53,6 +53,7 @@ pub mod links;
 pub mod linkframe;
 pub mod machine;
 pub mod mainloop;
+pub mod modeltest;
 pub mod music;
 pub mod opl3drv;
 pub mod map;
