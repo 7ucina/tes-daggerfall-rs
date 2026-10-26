@@ -841,6 +841,13 @@ impl Defaults {
             // 3F09F, TEXT.RSC's record in the box: likewise shown for real
             // under a feed (msgbox.rs; the frame's hooks log the id alone,
             // and a kind not given is 1, as 3EC2A's)
+            // 51DCF, a movie (the daedra's summonings): played for real
+            // when the front end feeds the frames inside a turn (pflc.rs;
+            // the caller's 2Ch-byte record is the Engine's scratch)
+            0x5_1DCF if self.feed.is_some() => {
+                let a = |i: usize| args.get(i).copied().unwrap_or(0);
+                return crate::pflc::play(m, &mut Movie(self), a(0), MOVIE_REC, a(1), a(2)).unwrap_or(0);
+            }
             0x3_F09F if self.feed.is_some() => {
                 let id = args.first().copied().unwrap_or(0);
                 let kind = args.get(1).copied().unwrap_or(1);
@@ -1784,6 +1791,47 @@ impl Defaults {
             m.w8(MOUSE, 0);
         }
         self.mouse_reads += 1;
+    }
+}
+
+/// The record 51DCF's caller keeps on its stack.
+const MOVIE_REC: u32 = crate::disk::SCRATCH + 0xC100;
+
+/// A movie's hooks in the Engine: the file opened where 6D13E says, the
+/// palette read back from and sent to the Engine's DAC, each mouse read a
+/// frame fed to the front end (its input a BIOS tick on), the text read
+/// for real.
+struct Movie<'a>(&'a mut Defaults);
+
+impl crate::pflc::FlcHooks for Movie<'_> {
+    fn open(&mut self, m: &mut Machine, name: u32) -> u32 {
+        crate::disk::open(m, name).unwrap_or(u32::MAX)
+    }
+    fn close(&mut self, m: &mut Machine, h: u32) {
+        crate::clib::close(m, h as u16 as i16 as i32 as u32);
+    }
+    fn dac_read(&mut self, m: &mut Machine, buf: u32) {
+        for i in 0..0x300u32 {
+            let v = self.0.dac.get(i as usize).copied().unwrap_or(0);
+            m.w8(buf.wrapping_add(i), v);
+        }
+    }
+    fn palette(&mut self, m: &mut Machine, pal: u32, from: u32, n: u32) {
+        crate::enginedraw::set_dac(m, &mut self.0.dac, pal, from, n);
+    }
+    fn present(&mut self, _: &mut Machine, _: u32) {}
+    fn mouse(&mut self, m: &mut Machine) {
+        self.0.present(m);
+    }
+    fn text_record(&mut self, m: &mut Machine, id: u32) {
+        let _ = crate::text::text_record(m, self.0, id, 0, 0);
+    }
+    fn quest_message(&mut self, m: &mut Machine, quest: u32, msg: u32) {
+        let _ = crate::text::quest_message(m, self.0, quest, msg, 0);
+    }
+    fn fatal(&mut self, m: &mut Machine, name: u32) {
+        let s = cstr(m, name);
+        self.0.errors.push(format!("movie {s} not found"));
     }
 }
 
