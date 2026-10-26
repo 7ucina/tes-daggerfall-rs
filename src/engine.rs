@@ -301,6 +301,88 @@ impl Defaults {
             let a = |i: usize| args.get(i).copied().unwrap_or(0);
             return crate::text::heading(m, a(0), a(1), a(2), a(3)).unwrap_or(0);
         }
+        // ported routines the game reaches by address, run for real
+        // (wholeframe-5's inventory): XnGine's view, focal lengths and
+        // drawer set (xninit.rs), the logbook tidied (qinit.rs), a
+        // person's name (names.rs), a CIF picture and its mirror
+        // (image.rs), the moving links (links.rs), a book's number and
+        // value (magicitem.rs); damage, a hit's flash and the sound
+        // channels below
+        {
+            let a = |i: usize| args.get(i).copied().unwrap_or(0);
+            match addr {
+                0x12_A2D0 => {
+                    crate::xninit::set_view(m, a(0), a(1), a(2), a(3));
+                    return 0;
+                }
+                0x12_A274 => {
+                    crate::xninit::set_focal(m, a(0), a(1));
+                    return 0;
+                }
+                0x12_A254 => {
+                    crate::xninit::set_drawers(m, a(0));
+                    return 0;
+                }
+                0x6_B2E2 => {
+                    crate::qinit::logbook_tidy(m);
+                    return 0;
+                }
+                0x8_B48B => return crate::names::person_name(m, a(0)).unwrap_or(0),
+                0xC_DB7A => {
+                    let _ = crate::image::cif_mirror(m, a(0), a(1), a(2));
+                    return 0;
+                }
+                0x6_57B2 => return crate::links::movement(m, a(0)).unwrap_or(0),
+                0x6_4589 => {
+                    let _ = crate::links::start(m, a(0), a(1));
+                    return 0;
+                }
+                0x5_F75B => {
+                    let _ = crate::magicitem::book(m, a(0), a(1));
+                    return 0;
+                }
+                _ => {}
+            }
+            // through the frame's hook sets (frame::ByCall): damage dealt
+            // (damage.rs), a hit's flash (missile.rs), the sound channels
+            // and the music (sound.rs). Not 72360 (a moment's fatigue,
+            // rest::tick_fatigue): routed, the travel map's journey
+            // exhausts the player and the Engine's turn faults
+            // (wholeframe-5.md)
+            let mut by = crate::frame::ByCall::new(self);
+            match addr {
+                0x2_E914 => return crate::damage::apply_damage(m, &mut by, a(0), a(1) as i32, a(2)).unwrap_or(0) as u32,
+                0x2_F490 => {
+                    let _ = crate::missile::flash(m, &mut by, a(0), a(1), a(2));
+                    return 0;
+                }
+                0x6_8C06 => {
+                    let _ = crate::sound::update(m, &mut by);
+                    return 0;
+                }
+                0x6_974E => {
+                    crate::sound::play_music(m, &mut by, a(0));
+                    return 0;
+                }
+                0x6_96A3 => {
+                    crate::sound::stop(m, &mut by, a(0));
+                    return 0;
+                }
+                0x6_987B => {
+                    crate::sound::music_volume_again(m, &mut by);
+                    return 0;
+                }
+                0x6_98AF => {
+                    crate::sound::set_music_volume(m, &mut by, a(0));
+                    return 0;
+                }
+                0x6_98EC => {
+                    crate::sound::replay_music(m, &mut by);
+                    return 0;
+                }
+                _ => {}
+            }
+        }
         // 4A6B5: TEXT.RSC's record into 190FE4, for real (text.rs; the
         // start's "You pass a stack of firewood" among others)
         if addr == 0x4_A6B5 {
@@ -669,7 +751,8 @@ fn note_default(addr: u32, count: u64) {
     let test = std::thread::current().name().unwrap_or("").to_string();
     use std::io::Write;
     if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
-        let _ = writeln!(f, "{addr:x}\t{test}\t{}", frames.join(" < "));
+        // one write (O_APPEND): the test threads' lines don't interleave
+        let _ = f.write_all(format!("{addr:x}\t{test}\t{}\n", frames.join(" < ")).as_bytes());
     }
 }
 

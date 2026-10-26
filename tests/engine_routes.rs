@@ -181,3 +181,37 @@ fn headings_are_measured() {
     assert!(east != west && east != south && west != south, "{east:x} {west:x} {south:x}");
     assert_eq!(e.defaulted().get(&0xC_808D), None, "C808D runs for real");
 }
+
+/// The ported routines wholeframe-5 routed run for real, not answered by
+/// default: XnGine's view, focal lengths and drawers, the logbook tidied,
+/// a person's name, the moving links, a book's number, damage dealt, a
+/// hit's flash and the sound channels and music (whose effects the
+/// routines' own vectors check).
+#[test]
+fn ported_routines_run() {
+    let Some(mut e) = new_game() else { return };
+    let player = e.m.r32(0x19_5AA0);
+    let obj = e.m.r32(0x19_5AA4);
+    let item = daggerfall::object::create_child(&mut e.m, player, 0, 0x70).expect("an item");
+    let calls: [(u32, Vec<u32>); 15] = [
+        (0x12_A2D0, vec![0xA0, 0x64, 0x140, 0xC8]),
+        (0x12_A274, vec![0x100, 0x100]),
+        (0x12_A254, vec![0]),
+        (0x6_B2E2, vec![]),
+        (0x8_B48B, vec![obj]),
+        (0x6_57B2, vec![obj]),
+        (0x6_4589, vec![obj, 2]),
+        (0x5_F75B, vec![item, 1]),
+        (0x2_E914, vec![obj, 0, 0]),
+        (0x2_F490, vec![obj, 0, 0xFFFF_FFFF]),
+        (0x6_8C06, vec![]),
+        (0x6_974E, vec![0x17_0000]),
+        (0x6_96A3, vec![0]),
+        (0x6_987B, vec![]),
+        (0x6_98AF, vec![0x40]),
+    ];
+    for (addr, args) in calls.iter().chain([(0x6_98EC, vec![])].iter()) {
+        answer(&mut e, *addr, args);
+        assert_eq!(e.defaulted().get(addr), None, "{addr:x} runs for real");
+    }
+}
