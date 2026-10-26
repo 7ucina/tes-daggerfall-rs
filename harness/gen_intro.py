@@ -30,7 +30,8 @@ when none), 3AF3F (a), 3B1D6 (b), 50220 (c), 4F4B7 (d), 4BCFA (e), 50069
 
 Line: intro n seed font kind | pokes | arg (mouse b,x,y / keys / answers
 tag:v) | calls | result ret | digests: the screen, DGROUP, the heap, the
-player, the class, the text colours (12B500..), the flags at 147960.
+player, the class, the text colours (12B500..), the flags at 147960, the
+work buffer (the pictures and palettes loaded) and loadsave.c's buffer.
 """
 import os
 import random
@@ -151,7 +152,9 @@ for addr, tag, regs in ((0x12b2d3, 'C', ('eax', 'edx')), (0xcd367, 'L', ('eax',)
 
 
 def click(x, y):
-    return [(1, x, y), (0, x, y)]
+    # the left button, now and then with the right (both, or the right
+    # alone: the two-button screens take the left only)
+    return [(r.choice([1, 1, 1, 1, 3, 2]), x, y), (0, x, y)]
 
 
 def rect(x0, y0, x1, y1):
@@ -210,7 +213,7 @@ def new_script():
             add('m', 1 if k == picks - 1 else 2)
         # the sex (the box opened, then a frame's input answers)
         add('m', 0)
-        add('i', r.choice([1, 2]))
+        add('i', r.choice([1, 2, 1, 2, 3]))
         s += [IDLE] * 3
         # the questionnaire or the list
         listed = r.random() < 0.5
@@ -239,7 +242,7 @@ def new_script():
         s += [IDLE] * 2
         s += click(*strict(0x4c, 0xf3, *r.choice([(0x3a, 0x6f), (0x82, 0xb0)])))
         s.append(IDLE)
-        add('h', 1 if p < passes - 1 else 0)
+        add('h', r.choice([1, 1, 2]) if p < passes - 1 else 0)
     for _ in range(r.choice([0, 0, 0, 1, 3])):
         i = r.randrange(len(s))
         s[i] = (r.choice([0, 1]), r.randrange(320), r.randrange(200))
@@ -324,7 +327,8 @@ def case(n):
         res, ret = run(0x3a3ce)
     dig = [fnv(e.read(SCREEN, 64000)), fnv(e.read(0x170000, 0x44000)),
            fnv(e.read(0x1000000, d.arena - 0x1000000)), fnv(e.read(PLAYER, 0x300)), fnv(e.read(CLASSREC, 0x100)),
-           fnv(e.read(0x12b500, 0x10)), fnv(e.read(0x147960, 0x10))]
+           fnv(e.read(0x12b500, 0x10)), fnv(e.read(0x147960, 0x10)), fnv(e.read(WORK, 0x10400)),
+           fnv(e.read(TABLE, 0x200))]
     return 'intro %d %x %d %s | %s | %s | %s | %s %x | %s' % (
         n, seed, font, kind, ' '.join(pokes) or '-', arg, ' ; '.join(calls) or '-', res, ret & 0xffffffff,
         ' '.join('%08x' % x for x in dig))

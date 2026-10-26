@@ -256,6 +256,8 @@ fn matches_original() {
             fnv(&m.mem[CLASSREC as usize..CLASSREC as usize + 0x100]),
             fnv(&m.mem[0x12_B500..0x12_B510]),
             fnv(&m.mem[0x14_7960..0x14_7970]),
+            fnv(&m.mem[WORK as usize..WORK as usize + 0x1_0400]),
+            fnv(&m.mem[TABLE as usize..TABLE as usize + 0x200]),
         ];
         let wd: Vec<&str> = f[5].split(' ').collect();
         for (i, (g, w)) in dig.iter().zip(wd.iter()).enumerate() {
