@@ -369,6 +369,13 @@ impl Defaults {
                     crate::xninit::set_view(m, a(0), a(1), a(2), a(3));
                     return 0;
                 }
+                // 6A319: the profiling marker [18DBFC] = its code; the
+                // memory checks it runs while [187CAD] is set stay a
+                // default
+                0x6_A319 if m.r32(0x18_7CAD) == 0 => {
+                    m.w32(0x18_DBFC, a(0));
+                    return a(0);
+                }
                 0x12_A274 => {
                     crate::xninit::set_focal(m, a(0), a(1));
                     return 0;
@@ -716,6 +723,13 @@ impl Defaults {
             }
             // the screens' opening and closing (the frame draws them for
             // real): the character sheet and the logbook
+            // 26904: the automap (automap.rs), its frames fed as the
+            // modal screens' are (without a feed nothing could close it:
+            // a default)
+            0x2_6904 if self.feed.is_some() => {
+                let _ = crate::automap::screen(m, &mut Screens(self));
+                return 0;
+            }
             0x3_B1F3 => return crate::charsheet::open(m, self, args.first().copied().unwrap_or(0)).unwrap_or(0),
             0x3_B436 => return crate::charsheet::close(m, self).unwrap_or(0),
             0x6_A683 => return crate::logbook::open(m, self, args.first().copied().unwrap_or(0)).unwrap_or(0),
@@ -856,6 +870,11 @@ impl Defaults {
             }
             0x5_5E35 => return crate::itemmaker::open(m, &mut Screens(self), args.first().copied().unwrap_or(0)),
             0x5_61D8 => return crate::itemmaker::close(m, &mut Screens(self)).unwrap_or(0),
+            // the item maker's buttons and pick handlers (enchanting.rs)
+            a if crate::enchanting::handles(a) => {
+                use crate::itemmaker::MakerHooks;
+                return Screens(self).call(m, a, args);
+            }
             // the magic-item list (the "use magic item" action 1Fh):
             // opening 5D74A, frame 5D876, closing 5D97C
             0x5_D74A => {
@@ -1962,6 +1981,21 @@ impl crate::msgbox::ModalHooks for Screens<'_> {
     }
 }
 
+impl crate::automap::AutomapHooks for Screens<'_> {
+    type View = Defaults;
+    fn view(&mut self) -> &mut Defaults {
+        self.0
+    }
+    fn call(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32 {
+        crate::msgbox::ModalHooks::call(self, m, addr, args)
+    }
+    fn release_key(&mut self, m: &mut Machine) {
+        self.0.let_go(m, 1);
+    }
+    /// The buffer as the last pick left it.
+    fn stale_pick(&mut self, _: &mut Machine, _: u32) {}
+}
+
 impl crate::options::OptionsHooks for Screens<'_> {
     fn call(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32 {
         match addr {
@@ -2167,6 +2201,13 @@ impl crate::itemmaker::MakerHooks for Screens<'_> {
             0x3_92AD => {
                 *self.0.answered.entry(addr).or_insert(0) += 1;
                 u32::MAX
+            }
+            // 39E5F: a spell class's names, for its parameter list
+            0x3_9E5F => crate::spellmaker::library_names_by_id(m, &mut crate::frame::ByCall::new(self.0), args[0]).unwrap_or(0),
+            // itemmakr.c's buttons and pick handlers (enchanting.rs)
+            a if crate::enchanting::handles(a) => {
+                let _ = crate::enchanting::run(m, self, a, args.first().copied().unwrap_or(0));
+                0
             }
             _ => self.0.answer(m, addr, args),
         }

@@ -163,11 +163,11 @@ const MAKER: u32 = 0x19_5B7C;
 const SLOTS: u32 = 0x17_8A0A;
 const SLOT: u32 = 0x19_5F30;
 
-struct Pics<'a, H: BuildingHooks>(&'a mut H);
+struct Pics<'a, F>(&'a mut F);
 
-impl<H: BuildingHooks> PickHooks for Pics<'_, H> {
+impl<F: FnMut(&mut Machine, u32, &[u32]) -> u32> PickHooks for Pics<'_, F> {
     fn blit(&mut self, m: &mut Machine, x: u32, y: u32, w: u32, h: u32, pic: u32) {
-        self.0.call(m, 0x14_4E84, &[x, y, w, h, pic, 0]);
+        (self.0)(m, 0x14_4E84, &[x, y, w, h, pic, 0]);
     }
 }
 
@@ -177,8 +177,32 @@ impl<H: BuildingHooks> PickHooks for Pics<'_, H> {
 /// in the spellbook's colours; each string added (8CCC8, value 0); the
 /// popup up ([1940D4] bit 2).
 pub fn open(m: &mut Machine, h: &mut impl BuildingHooks, texts: u32) {
+    lay_out(m, &mut |m: &mut Machine, a: u32, args: &[u32]| h.call(m, a, args));
+    let mut s = texts;
+    while m.r8(s) != 0 {
+        picklist::add(m, LIST, s, 0);
+        s = s.wrapping_add(cstring::strlen(m, s)).wrapping_add(1);
+    }
+    m.w8(FLAGS, m.r8(FLAGS) | 4);
+}
+
+/// 7D3CA: 7D24F for a list of string pointers (0 ends it); `call` reaches
+/// the picture's load (6CB53) and its copy (144E84).
+pub fn open_list(m: &mut Machine, call: &mut impl FnMut(&mut Machine, u32, &[u32]) -> u32, names: u32) {
+    lay_out(m, call);
+    let mut p = names;
+    while m.r32(p) != 0 {
+        let s = m.r32(p);
+        p = p.wrapping_add(4);
+        picklist::add(m, LIST, s, 0);
+    }
+    m.w8(FLAGS, m.r8(FLAGS) | 4);
+}
+
+/// 7D24F and 7D3CA alike: the picture loaded once and the list laid out.
+fn lay_out(m: &mut Machine, call: &mut impl FnMut(&mut Machine, u32, &[u32]) -> u32) {
     if m.r32(POPUP) == 0 {
-        let p = h.call(m, 0x6_CB53, &[POPUP_NAME, 0]);
+        let p = call(m, 0x6_CB53, &[POPUP_NAME, 0]);
         m.w32(POPUP, p);
     }
     let p = m.r32(POPUP);
@@ -191,19 +215,13 @@ pub fn open(m: &mut Machine, h: &mut impl BuildingHooks, texts: u32) {
     let at = |base: u16, d: u16| base.wrapping_add(d) as i16 as i32 as u32;
     picklist::setup(
         m,
-        &mut Pics(h),
+        &mut Pics(call),
         LIST,
         [at(x, 0x19), at(y, 0x1A), 0x8C],
         [0x49, at(x, 0xB3), at(y, 0xB), 8, 9, at(x, 0xB3), at(y, 0x6D), 8, 9, at(x, 0xB3), at(y, 0x16), 9, 0x53],
         [0x92, 0x92, 0xF4, 0x72],
         0,
     );
-    let mut s = texts;
-    while m.r8(s) != 0 {
-        picklist::add(m, LIST, s, 0);
-        s = s.wrapping_add(cstring::strlen(m, s)).wrapping_add(1);
-    }
-    m.w8(FLAGS, m.r8(FLAGS) | 4);
 }
 
 /// 392AD: the popup's picture copied to the screen (144F68, its words
