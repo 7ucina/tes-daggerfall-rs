@@ -45,6 +45,41 @@ PATCHED = [0x12A931, 0x12A950, 0x12A963, 0x155944, 0x15599B, 0x155A4B, 0x156AC9,
 SOLID, SOLID_SET, ENDS = 0x155800, 0x155820, 0x12A860
 
 
+# block 2: textured surfaces, their drawers (src/rendertex.rs) reached
+# through the real span loop on gen_rendertex's set-up (the reciprocal
+# table and the drawer sites XnGine's init patches)
+TEXD = [0x155D20, 0x155F60, 0x155F70, 0x156460, 0x1566B4, 0x1566C4, 0x156E60, 0x157240]
+TEX = 0x1D00000
+TFIELDS = [0x18, 0x24, 0x28, 0x2C, 0x30, 0x34, 0x38, 0x4C, 0x50, 0x54, 0x58, 0x5C]
+
+
+def sgn(r, bits):
+    v = r.getrandbits(bits)
+    return (v - (1 << bits) if r.random() < 0.5 else v) & 0xFFFFFFFF
+
+
+def tex_case(r):
+    """Block 2's case: a view whose surfaces are textured (one in eight
+    solid), each with its texture fields and a depth base; a span's depth
+    is its surface's base + start x 40h + row 100h."""
+    view, (rows, surfaces) = case(r, False)
+    surfaces = []
+    fields = []
+    for _ in range(r.randrange(1, 6)):
+        drawer = r.choice(TEXD + [SOLID_SET])
+        shade = SHADES + 0x100 * r.randrange(16)
+        surfaces.append((drawer, shade, TEX if drawer != SOLID_SET else r.randrange(256)))
+        fields.append([r.choice([0, r.getrandbits(32)]), sgn(r, 12), sgn(r, 12), r.getrandbits(32), sgn(r, 12),
+                       sgn(r, 12), r.getrandbits(32), r.choice([0xFFFFFFFF, 0x3FFF3FFF, 0x7FFF7FFF, 0x0FFF0FFF]),
+                       sgn(r, 16), sgn(r, 16), sgn(r, 12), sgn(r, 8), r.getrandbits(29)])
+    rows = [(row, [(a, b, r.randrange(len(surfaces))) for a, b, _ in ss]) for row, ss in rows]
+    return view, (rows, surfaces), fields
+
+
+def fields_text(fields):
+    return ','.join('/'.join('%x' % v for v in f) for f in fields)
+
+
 def main():
     r = random.Random(int(sys.argv[3]) if len(sys.argv) > 3 else 1)
     count = int(sys.argv[4]) if len(sys.argv) > 4 else 1500
@@ -56,18 +91,29 @@ def main():
         calls.append('6a319 %x' % m.reg('eax'))
 
     e.stub(0x6a319, marker)
-    for n in range(count + 300):
+    for n in range(count + 300 + 200):
         aim = n >= count
         if n == count:
             # the aim block (its own stream, after the random cases): the
             # globals the reset reads and clears planted (zero after boot),
             # and shade tables off a 256-byte boundary
             r = random.Random(int(sys.argv[3]) * 1000 + 1 if len(sys.argv) > 3 else 1001)
+        if n == count + 300:
+            # block 2, textured surfaces: its own stream
+            r = random.Random(int(sys.argv[3]) * 1000 + 2 if len(sys.argv) > 3 else 1002)
         snap.restore()
         e.uc.ctl_flush_tb()
         seed = r.getrandbits(32)
-        view, spans = case(r, aim)
-        build(e, seed, view, spans)
+        fields = None
+        if n >= count + 300:
+            aim = False
+            view, spans, fields = tex_case(r)
+            import gen_rendertex
+            gen_rendertex.setup(e)
+            e.write(TEX, bytes(fill(seed ^ 0x77777777, 0x20000)))
+        else:
+            view, spans = case(r, aim)
+        build(e, seed, view, spans, fields)
         calls.clear()
         try:
             eax = e.call(0x12a870, eax=view[11], budget=50_000_000)
@@ -82,8 +128,9 @@ def main():
         patched = ' '.join('%x' % e.u32(a) for a in PATCHED)
         digs = '%08x %08x %08x %08x' % (fnv(e.read(*SCREEN)), fnv(e.read(*TOP)), fnv(e.read(*XN)),
                                         fnv(e.read(*SCRATCH)))
-        print('%d %x%s | %s | %s | %s | %s | %s | %s' % (
-            n, seed, ' a' if aim else '', ' '.join('%x' % v for v in view), spans_text(spans), out, ' ; '.join(calls) or '-', patched, digs))
+        print('%d %x%s | %s | %s | %s | %s | %s | %s%s' % (
+            n, seed, ' a' if aim else '', ' '.join('%x' % v for v in view), spans_text(spans), out, ' ; '.join(calls) or '-', patched, digs,
+            ' | ' + fields_text(fields) if fields else ''))
 
 
 def case(r, aim=False):
@@ -143,7 +190,7 @@ def spans_text(spans):
     return '%s ; %s' % (sf, rs or '-')
 
 
-def build(e, seed, view, spans):
+def build(e, seed, view, spans, fields=None):
     """The case's view and row lists (tests/render.rs builds the same)."""
     top, centre, bottom, heads, width, pitch, base, fillc, outline, sub, refuse, mode = view[:12]
     rows, surfaces = spans
@@ -174,12 +221,15 @@ def build(e, seed, view, spans):
         e.w32(0x136915, view[15])
     e.call(0x12a4f0, budget=1_000_000)
     srec = []
-    for drawer, shade, colour in surfaces:
+    for i, (drawer, shade, colour) in enumerate(surfaces):
         s = e.u32(0xCEA64)
         e.w32(0xCEA64, s + 0x64)
         e.w32(s + 0x3C, drawer)
         e.w32(s + 0x14, shade)
         e.w32(s + 0x40, colour)
+        if fields:
+            for o, v in zip(TFIELDS, fields[i]):
+                e.w32(s + o, v)
         srec.append(s)
     for row, ss in rows:
         prev = 0xF39F0 + 16 * row
@@ -190,6 +240,8 @@ def build(e, seed, view, spans):
             e.w16(sp + 4, end)
             e.w16(sp + 6, start)
             e.w32(sp + 0xC, srec[k])
+            if fields:
+                e.w32(sp + 8, (fields[k][12] + start * 0x40 + row * 0x100) & 0xFFFFFFFF)
             prev = sp
         e.w32(prev, 0xF39E0)
 
