@@ -318,6 +318,11 @@ impl Defaults {
         if let Some(r) = crate::enginemove::answer(self, m, addr, args) {
             return r;
         }
+        // the rarely reached ones: armour, a door, quest events, a break
+        // (enginerare.rs)
+        if let Some(r) = crate::enginerare::answer(self, m, addr, args) {
+            return r;
+        }
         // sound.c, the sample cache, SOS's songs and the digital calls
         // (engineaudio.rs)
         if let Some(r) = crate::engineaudio::route(m, self, addr, args) {
@@ -373,6 +378,13 @@ impl Defaults {
                 0x12_A2D0 => {
                     crate::xninit::set_view(m, a(0), a(1), a(2), a(3));
                     return 0;
+                }
+                // 6A319: the profiling marker [18DBFC] = its code; the
+                // memory checks it runs while [187CAD] is set stay a
+                // default
+                0x6_A319 if m.r32(0x18_7CAD) == 0 => {
+                    m.w32(0x18_DBFC, a(0));
+                    return a(0);
                 }
                 0x12_A274 => {
                     crate::xninit::set_focal(m, a(0), a(1));
@@ -721,6 +733,13 @@ impl Defaults {
             }
             // the screens' opening and closing (the frame draws them for
             // real): the character sheet and the logbook
+            // 26904: the automap (automap.rs), its frames fed as the
+            // modal screens' are (without a feed nothing could close it:
+            // a default)
+            0x2_6904 if self.feed.is_some() => {
+                let _ = crate::automap::screen(m, &mut Screens(self));
+                return 0;
+            }
             0x3_B1F3 => return crate::charsheet::open(m, self, args.first().copied().unwrap_or(0)).unwrap_or(0),
             0x3_B436 => return crate::charsheet::close(m, self).unwrap_or(0),
             0x6_A683 => return crate::logbook::open(m, self, args.first().copied().unwrap_or(0)).unwrap_or(0),
@@ -1121,6 +1140,10 @@ impl FrameHooks for Defaults {
     }
     fn call_out(&mut self, m: &mut Machine, addr: u32, args: &[u32], out: &mut [u32]) -> u32 {
         out.fill(0);
+        if addr == 0xC_E70D {
+            crate::enginerare::ahead(m, args, out);
+            return 0;
+        }
         self.answer(m, addr, args)
     }
     /// No stale stack: a front end has none to model (0).
@@ -1971,6 +1994,21 @@ impl crate::msgbox::ModalHooks for Screens<'_> {
             _ => self.0.answer(m, addr, args),
         }
     }
+}
+
+impl crate::automap::AutomapHooks for Screens<'_> {
+    type View = Defaults;
+    fn view(&mut self) -> &mut Defaults {
+        self.0
+    }
+    fn call(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32 {
+        crate::msgbox::ModalHooks::call(self, m, addr, args)
+    }
+    fn release_key(&mut self, m: &mut Machine) {
+        self.0.let_go(m, 1);
+    }
+    /// The buffer as the last pick left it.
+    fn stale_pick(&mut self, _: &mut Machine, _: u32) {}
 }
 
 impl crate::options::OptionsHooks for Screens<'_> {

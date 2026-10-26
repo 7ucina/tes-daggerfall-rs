@@ -634,7 +634,7 @@ fn call(h: &mut impl ViewHooks, m: &mut Machine, addr: u32, args: &[u32]) -> u32
 }
 
 /// 8523E with the climate's variant ([19627B] x 4 + [1A949C]).
-fn model_of(m: &mut Machine, h: &mut impl ViewHooks, a: u32, b: u32) -> u32 {
+pub(crate) fn model_of(m: &mut Machine, h: &mut impl ViewHooks, a: u32, b: u32) -> u32 {
     let c = (m.r8(0x19_627B) as u32) * 4 + m.r8(CLIMATE) as u32;
     model::lookup_parts(m, h, a, b, c).unwrap_or(0)
 }
@@ -664,7 +664,7 @@ fn plain_flat(m: &mut Machine, o: u32) {
 
 /// A model kind's (2 for record 3E6h, 6, 20h) record 3E6h: placed and
 /// headed by 73B3E/73ADF; false where 73B3E refuses it.
-fn own_model(m: &mut Machine, h: &mut impl ViewHooks, o: u32, rec: u32) -> bool {
+pub(crate) fn own_model(m: &mut Machine, h: &mut impl ViewHooks, o: u32, rec: u32) -> bool {
     if call(h, m, 0x7_3B3E, &[o]) == 0 {
         return false;
     }

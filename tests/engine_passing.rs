@@ -107,9 +107,16 @@ fn the_famous_draw_the_guards() {
     e.m.w32(rec + 8, (1 << 24) | (1 << 28));
     e.m.w32(ent + 7, 0x10);
     e.m.w32(ent + 0xF, 0x10);
-    let before = count(&e, 0x4_0C87);
+    // 40C87(0) runs its port (enginerare.rs): with reason bit 0 the
+    // guards' countdown starts at range(5, 10) times [12AA04]
+    e.m.w8(daggerfall::guards::REASON, 1);
+    e.m.w32(0x12_AA04, 3);
+    e.m.w32(0x19_5B14, 0);
+    e.m.w32(daggerfall::guards::COUNTDOWN, 0);
     answer(&mut e, 0x4_B9A1, &[]);
-    assert_eq!(count(&e, 0x4_0C87), before + 1, "the guards sent for");
+    let n = e.m.r32(daggerfall::guards::COUNTDOWN);
+    assert!((15..=30).contains(&n) && n % 3 == 0, "the guards sent for: countdown {n}");
+    assert_eq!(count(&e, 0x4_0C87), 0);
     assert_eq!(count(&e, 0x4_B9A1), 0);
 }
 
