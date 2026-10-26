@@ -272,6 +272,18 @@ def case(n, aim=False):
             w(0x19626f, 1, 0)
             w(0x196274, 1, 0xc)
             w(0x1966b3, 1, 1)
+        elif k < 0.8:
+            # page 0 with a news entry past the list chosen: its first word
+            # 0 and its second not
+            c = r.randrange(0x30, 0x80)
+            w(0x1966ae, 1, 0)
+            w(0x1966b1, 1, 0)
+            w(0x1966b3, 1, 1)
+            w(0x196274, 1, 0xc)
+            w(0x19626f, 1, 0)
+            w(0x1965e8, 4, c)
+            w(SCR + 0x4000 + 6 * c, 2, 0)
+            w(SCR + 0x4000 + 6 * c + 2, 2, r.choice([0, 1, r.getrandbits(16)]))
         elif k < 0.9:
             # the list's window past 7FFFFFFFh (signed compares)
             first = r.choice([0x7ffffff0, 0x7ffffff3, 0xfffffff0, 0xfffffffe, 0x80000000])

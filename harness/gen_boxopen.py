@@ -204,7 +204,8 @@ def case(n, r):
     for c in CODES:
         if r.random() < 0.1:
             w(KEYS + c, 1, 1)
-    kind = r.choice([1, 1, 1, 2, 4, 5, 5, 5, 0, 3, 0x105])
+    kind = r.choice([1, 1, 1, 2, 4, 5, 5, 5, 0, 3, 0x105, 0x10005, 0xffff0005])
+    w(0x196279, 1, r.choice([0, 0, 1]))
     op = r.choice(['record', 'record', 'quest', 'named'])
     if op == 'record':
         rid = r.choice([r.choice(RSC)[0], r.choice(RSC)[0], r.choice(RSC_LONG), r.choice(RSC_LONG),
@@ -216,6 +217,9 @@ def case(n, r):
         rid = r.choice([r.choice(ids), r.choice(ids), r.choice(missing)])
         if r.random() < 0.4:
             name, rid = r.choice(QRC_LONG)
+        if r.random() < 0.15:
+            # a handle word past 7FFFh: put back as a signed word
+            w(0x195d6c, 4, r.choice([0x8005, 0xfffe, 0x12345]))
         if op == 'quest':
             text(QUEST, bytes(4) + b'\0\0' + name.encode() + bytes(r.randrange(2)))
             args = dict(eax=QUEST, edx=rid, ebx=kind)
