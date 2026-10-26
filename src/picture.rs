@@ -83,7 +83,9 @@ const DRAWER: u32 = 0x1A2;
 /// original at the same visit): a height or count of 0 wraps to
 /// FFFFFFFFh, and a run that overshoots the width goes on until the width
 /// left wraps to 0 exactly. A real call needs at most 1812h (measured over
-/// gen_picture's random cases); the limit is ten times that.
+/// gen_picture's random cases); the limit is ten times that. The count is
+/// Machine's one per run, shared with the texture heap's walks
+/// (texture::WALK_LIMIT, counted per block): a load's heap walks count too.
 pub const LOOP_LIMIT: u32 = 0x1_0000;
 /// The DOS path translator XnGine calls before an open, when set.
 pub const TRANSLATE: u32 = 0x1A_4A04;
@@ -426,9 +428,12 @@ pub fn load(m: &mut Machine, h: &mut impl PictureHooks, slot: u32) -> Option<boo
     let name = cstr(m, path);
     let handle = match m.dos.open(&name) {
         Ok(hd) => hd as u32,
-        Err(code) => {
-            // C0E8C: the error code noted, the fatal box with C0B00
-            m.w32(0xC_DE2F, code as u32);
+        Err(_) => {
+            // C0CB0 pops EAX before C0E8C notes it: what 135EAB left there,
+            // not DOS's error code - the slot's upper half, AH from the
+            // 16-bit quotient slot / 100, AL the name's NUL
+            let q = (slot & 0xFFFF) / 100;
+            m.w32(0xC_DE2F, (slot & 0xFFFF_0000) | (q & 0xFF00));
             if m.fatal_box(|m| {
                 h.call(m, 0x5_0069, &[0xC_0B00]);
             }) {

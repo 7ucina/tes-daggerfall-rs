@@ -137,6 +137,9 @@ fn matches_original() {
         if std::env::var("PICTURE_DUMP").ok().as_deref() == Some(head[0]) {
             let g = &m.mem[GLOBALS.0 as usize..(GLOBALS.0 + GLOBALS.1) as usize];
             eprintln!("globals {}", g.iter().map(|b| format!("{b:02x}")).collect::<String>());
+            eprintln!("low {}", m.mem[..0x10_0000].iter().map(|b| format!("{b:02x}")).collect::<String>());
+            let fr = m.r32(texture::FRAMES) as usize;
+            eprintln!("frames {fr:x} {}", m.mem[fr..fr + 0xC_0000].iter().map(|b| format!("{b:02x}")).collect::<String>());
         }
         let heap = m.r32(texture::HEAP);
         let frames = m.r32(texture::FRAMES);
@@ -150,12 +153,18 @@ fn matches_original() {
             digest(&m, SCRATCH, 0x1_0000),
             digest(&m, picture::POOL_BLOCK, 0x10),
             digest(&m, 0x100_0000, m.dpmi_top - 0x100_0000),
+            // the first megabyte: stray writes (a drawer patched at a file's
+            // garbage), the open error at CDE2F
+            digest(&m, 0, 0x10_0000),
         ];
-        let names = ["globals", "heap", "frames", "pool", "template", "scratch", "pool globals", "arena"];
+        let names = ["globals", "heap", "frames", "pool", "template", "scratch", "pool globals", "arena", "low MB"];
         for (k, n) in names.iter().enumerate() {
             assert_eq!(got[k], o[k], "{n}, case {}", head[0]);
         }
-        assert_eq!(m.dpmi_top, hex(o[8]), "arena top, case {}", head[0]);
+        let open: Vec<String> = (0..=64u16).filter(|&h| m.dos.is_open(h)).map(|h| h.to_string()).collect();
+        let open = if open.is_empty() { "-".to_string() } else { open.join(",") };
+        assert_eq!(format!("h{open}"), o[9], "open DOS handles, case {}", head[0]);
+        assert_eq!(m.dpmi_top, hex(o[10]), "arena top, case {}", head[0]);
         cases += 1;
     }
     assert!(cases > 0);
