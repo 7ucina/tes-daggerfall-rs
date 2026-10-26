@@ -179,7 +179,7 @@ fn matches_original() {
         put(&mut m, WORK, &common::fill(seed ^ 2, 0x10400));
         put(&mut m, PLAYER, &common::fill(seed ^ 3, 0x300));
         put(&mut m, CLASSREC, &common::fill(seed ^ 4, 0x100));
-        put(&mut m, TABLE, &common::fill(seed ^ 5, 0x10));
+        put(&mut m, TABLE, &common::fill(seed ^ 5, 0x200));
         for i in 0..200 {
             m.w32(0x14_2950 + 4 * i, 320 * i);
         }

@@ -78,7 +78,7 @@ fn the_intro_makes_the_character() {
     assert_eq!(&name, b"Ysolde");
     assert_eq!(e.m.r8(p + 0x43), 5, "the province clicked: its pixel less one");
     assert_eq!(e.m.r8(p + 0x40) & 1, 1, "the second button: female");
-    assert_eq!(e.m.r32(daggerfall::intro::CLASS_PICKED) as i32 >= 0, true, "a class from the questionnaire");
+    assert!(e.m.r32(daggerfall::intro::CLASS_PICKED) as i32 >= 0, "a class from the questionnaire");
     assert_eq!(e.m.r16(daggerfall::generate::POINTS), 0, "generate.c's screens done");
     assert!(e.h.errors.is_empty(), "{:?}", e.h.errors);
     // the same script, the same character; another province, another race

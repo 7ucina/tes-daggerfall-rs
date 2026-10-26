@@ -263,7 +263,7 @@ def case(n):
     e.write(WORK, bytes(fill(seed ^ 2, 0x10400)))
     e.write(PLAYER, bytes(fill(seed ^ 3, 0x300)))
     e.write(CLASSREC, bytes(fill(seed ^ 4, 0x100)))
-    e.write(TABLE, bytes(fill(seed ^ 5, 0x10)))
+    e.write(TABLE, bytes(fill(seed ^ 5, 0x200)))
     for i in range(200):
         e.w32(0x142950 + 4 * i, 320 * i)
     e.w32(0x142930, 320)
