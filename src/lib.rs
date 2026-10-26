@@ -34,6 +34,7 @@ pub mod disk;
 pub mod dos;
 pub mod effect;
 pub mod engine;
+pub mod enginecast;
 pub mod enter;
 pub mod frame;
 pub mod gameinit;
