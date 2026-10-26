@@ -47,7 +47,24 @@ SCRIPT = [((), 0, 0, 0), ((), 0, 0, 0), ((0x48,), 0, 0, 0), ((0x48,), 0, 0, 0),
 STARTS = [None, (17, 179, 't')]
 
 
+# XnGine's keyboard handler (142840) as each key's change reaches it:
+# the last key's scan code [142307] (0 at a key let go) and the shift,
+# control and alt bits [142388]
+LAST_KEY, SHIFTS = 0x142307, 0x142388
+MODIFIERS = {0x1D: 8, 0x2A: 1, 0x36: 2, 0x38: 4}
+
+
 def apply(e, keys, buttons, dx, dy):
+    # what the handler does for the keys let go, then for those pressed
+    # (as Engine::turn's apply_input)
+    was = [e.read(KEYS + c, 1)[0] != 0 for c in range(0xC8)]
+    for down in (False, True):
+        for c in range(0xC8):
+            if (c in keys) == down and was[c] != down:
+                bit = MODIFIERS.get(c, 0)
+                sh = e.u32(SHIFTS)
+                e.w32(SHIFTS, sh | bit if down else sh & ~bit & 0xFFFFFFFF)
+                e.w8(LAST_KEY, c if down else 0)
     for c in range(0xC8):
         e.w8(KEYS + c, int(c in keys))
     e.w8(BUTTONS, buttons & 1)

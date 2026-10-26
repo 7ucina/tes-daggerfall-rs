@@ -199,6 +199,15 @@ fn draw(m: &mut Machine, x0: i32, y0: i32, x1: i32, y1: i32) {
     }
 }
 
+/// 1531F0: a line from (x0, y0) to (x1, y1) (the far point the pen).
+/// None at a fault.
+pub fn line(m: &mut Machine, x0: i32, y0: i32, x1: i32, y1: i32) -> Option<()> {
+    if let Some((x0, y0, x1, y1)) = clip(m, x0, y0, x1, y1) {
+        m.guard(|m| draw(m, x0, y0, x1, y1))?;
+    }
+    if m.stopped() { None } else { Some(()) }
+}
+
 /// 1532B4: a line from the pen to (x, y), which becomes the pen. None
 /// at a fault (a row or a pixel past the top of memory).
 pub fn line_to(m: &mut Machine, x: i32, y: i32) -> Option<()> {

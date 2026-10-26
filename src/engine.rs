@@ -137,6 +137,26 @@ const MOUSE: u32 = 0x12_AC00;
 /// One frame's input into the game's memory, and about one BIOS tick of
 /// time: the scan table, the mouse, its motion and the timers.
 fn apply_input(m: &mut Machine, inp: &Input) {
+    // XnGine's keyboard handler (142840) as each key's change reaches it:
+    // the keys let go, then those pressed, each noting its scan code (0
+    // let go) in [142307] and its shift, control or alt bit in [142388]
+    for down in [false, true] {
+        for c in 0..0xC8u32 {
+            let now = inp.keys.contains(&(c as u8));
+            if now == down && (m.r8(input::KEYS + c) != 0) != down {
+                let bit = match c {
+                    0x1D => 8,
+                    0x2A => 1,
+                    0x36 => 2,
+                    0x38 => 4,
+                    _ => 0,
+                };
+                let sh = m.r32(0x14_2388);
+                m.w32(0x14_2388, if down { sh | bit } else { sh & !bit });
+                m.w8(0x14_2307, if down { c as u8 } else { 0 });
+            }
+        }
+    }
     for c in 0..0xC8u32 {
         m.w8(input::KEYS + c, inp.keys.contains(&(c as u8)) as u8);
     }
@@ -272,7 +292,7 @@ impl Defaults {
             return crate::text::WORK;
         }
         // the text field's set-up 8C566 and XnGine's key flush 142790
-        // (textfield.rs); the field's frame 8C5C9 stays by address
+        // and the field's frame 8C5C9 (textfield.rs)
         match addr {
             0x8_C566 => {
                 let a = |i: usize| args.get(i).copied().unwrap_or(0);
@@ -283,6 +303,8 @@ impl Defaults {
                 crate::textfield::flush(m);
                 return 0;
             }
+            // the field's frame: its text and cursor drawn, a key applied
+            0x8_C5C9 => return crate::textfield::frame(m, self).unwrap_or(0),
             _ => {}
         }
         match addr {
