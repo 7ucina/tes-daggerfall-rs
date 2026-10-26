@@ -51,8 +51,12 @@
 //! **C5280** (value noise), **C7F14** (a model's heading: two heading
 //! matrices multiplied, back to angles by C2173 with 1371D5's arcsine).
 //!
-//! Through `ViewHooks`' `call` by address, unported: 86149, 34EC1, 73B3E,
-//! 73ADF, 85DE4, C013B, 5C6A2, 7E1A7, 7E246, 7D6EA, 5ABE6 (a queued hit).
+//! Ported here too: 86149 (the player's light), 73ADF (record 3E6h's
+//! heading, with xnvec.rs's angles C2068), 85DE4 (a town flat's sound),
+//! 7E1A7/7E246 (kind 2Ah's frames), 99A37 (the moving doors); C013B is
+//! xnanim.rs, 7D6EA money.rs; 5C6A2 (an area spell) is routed to
+//! missile.rs. Through `ViewHooks`' `call` by address, unported: 73B3E
+//! (record 3E6h's flight), the sounds 69938/699D8, 5ABE6 (a queued hit).
 
 use crate::machine::Machine;
 use crate::model::{self, ModelHooks};
@@ -88,6 +92,41 @@ pub fn route(m: &mut Machine, h: &mut impl ViewHooks, addr: u32, args: &[u32]) -
             0
         }
         0xC_E808 => model_bottom(m, a(0)),
+        // C013B: a creature's animation a frame (xnanim.rs)
+        0xC_013B => {
+            crate::xnanim::step(m, a(0));
+            0
+        }
+        0x7_D6EA => {
+            crate::money::queue_delete(m, a(0));
+            0
+        }
+        0x7_E1A7 => played(m, h, a(0), a(2)),
+        0x7_3ADF => {
+            own_heading(m, a(0));
+            0
+        }
+        0x8_5DE4 => {
+            block_sound(m, h, a(0), a(1), a(2), a(3), a(4));
+            0
+        }
+        // 5C6A2: an area spell goes off (missile.rs; 830C7's kind 9)
+        0x5_C6A2 => {
+            let _ = crate::missile::area(m, &mut Hits(h), a(0));
+            0
+        }
+        0x9_9A37 => {
+            doors(m, h);
+            0
+        }
+        0x8_6149 => {
+            player_light(m);
+            0
+        }
+        0x7_E246 => {
+            advance(m, h, a(0), a(2));
+            0
+        }
         // C7F07(a, b, c, rec): a model's own headings, words at +2/+4/+6
         0xC_7F07 => {
             m.w16(a(3).wrapping_add(2), a(0) as u16);
@@ -402,14 +441,20 @@ pub fn queue_model(m: &mut Machine, rec: u32, tag: u8) {
 /// surface, or `scale` where it isn't queued.
 #[allow(clippy::too_many_arguments)]
 pub fn queue_flat(m: &mut Machine, x: u32, y: u32, z: u32, pic: u32, frame: u32, kind: u32, scale: u32) -> u32 {
+    queue_flat_ebx(m, x, y, z, pic, frame, kind, scale).0
+}
+
+/// 154D00 with the EBX it leaves: the view depth, negated when queued.
+#[allow(clippy::too_many_arguments)]
+pub fn queue_flat_ebx(m: &mut Machine, x: u32, y: u32, z: u32, pic: u32, frame: u32, kind: u32, scale: u32) -> (u32, u32) {
     let (rx, ry, rz) = relative(m, x, y, z);
     let (tx, ty, tz) = crate::poly::transform(m, rx, ry, rz, VIEW);
     if s(tz) <= 0 || s(tz) >= s(m.r32(FAR)) {
-        return scale;
+        return (scale, tz);
     }
     m.w32(FLATS, m.r32(FLATS).wrapping_add(1));
     if s(m.r32(FLATS)) > 0x200 {
-        return scale;
+        return (scale, tz);
     }
     let surf = m.r32(SURFACES);
     m.w32(SURFACES, surf.wrapping_add(0x64));
@@ -425,7 +470,7 @@ pub fn queue_flat(m: &mut Machine, x: u32, y: u32, z: u32, pic: u32, frame: u32,
     m.w32(q + 4, surf);
     m.w32(q, tz.wrapping_neg());
     m.w32(surf + 0x44, scale);
-    surf
+    (surf, tz.wrapping_neg())
 }
 
 /// C5280: value noise at (a, b) (each 8.8 over the 256-entry table at
@@ -566,6 +611,8 @@ const PLAYER: u32 = 0x19_5BE0;
 const CAMERA_OBJ: u32 = 0x19_5AA4;
 const WORLD: u32 = 0x19_5AC4;
 const FRAME_NO: u32 = 0x19_59AC;
+/// XnGine's clock.
+const CLOCK: u32 = 0x13_43C0;
 /// Markers shown (the debug view).
 const MARKERS: u32 = 0x1A_5C25;
 /// The pending object 82DF6 shows first.
@@ -594,7 +641,7 @@ fn lit(pic: u32) -> u32 {
 
 /// [1343C0] / 28h << 7: the flicker's second coordinate.
 fn flicker(m: &Machine, o: u32) -> u32 {
-    let t = (s(m.r32(0x13_43C0)) / 0x28) as u32;
+    let t = (s(m.r32(CLOCK)) / 0x28) as u32;
     let n = noise(m, m.r32(o + 7) ^ m.r32(o + 0xF), t << 7);
     0x100u32.wrapping_sub((s(n) >> 3) as u32)
 }
@@ -616,7 +663,7 @@ fn own_model(m: &mut Machine, h: &mut impl ViewHooks, o: u32, rec: u32) -> bool 
     if call(h, m, 0x7_3B3E, &[o]) == 0 {
         return false;
     }
-    call(h, m, 0x7_3ADF, &[o]);
+    own_heading(m, o);
     m.w32(rec + 0x2C, m.r16(o + 0x17) as u32);
     m.w32(rec + 0x30, sx16(m, o + 5));
     m.w32(rec + 0x34, 0);
@@ -635,8 +682,14 @@ fn model_list(m: &mut Machine, h: &mut impl ViewHooks, mut at: u32, n: u32) {
     }
 }
 
-/// 830C7: one object (see the module doc). EAX.
+/// 830C7: one object (see the module doc). EAX. The caller's EBX is
+/// taken as 0 (it reaches 135DE4's saved frame argument through 7E1A7).
 pub fn object(m: &mut Machine, h: &mut impl ViewHooks, o: u32) -> u32 {
+    object_ebx(m, h, o, 0)
+}
+
+/// 830C7 with the caller's EBX.
+pub fn object_ebx(m: &mut Machine, h: &mut impl ViewHooks, o: u32, ebx: u32) -> u32 {
     if m.r8(REDRAW) != 0 {
         return 1;
     }
@@ -725,7 +778,7 @@ pub fn object(m: &mut Machine, h: &mut impl ViewHooks, o: u32) -> u32 {
             if m.r16(o + 0x1D) == 0x8000 {
                 call(h, m, 0x5_C6A2, &[o]);
             }
-            let hdr = picture::header(m, h, pic >> 7, pic & 0x7F, 0).unwrap_or(0);
+            let hdr = picture::header(m, h, pic >> 7, pic & 0x7F, ebx).unwrap_or(0);
             let f = (m.r16(o + 0x1D) & 0x7FFF) as u32;
             if f >= m.r16(hdr + 0x14) as u32 {
                 m.w16(o + 0x1D, 0x8FFF);
@@ -736,7 +789,7 @@ pub fn object(m: &mut Machine, h: &mut impl ViewHooks, o: u32) -> u32 {
             let c = m.r32(o + 0x3F);
             m.w16(c + 0x17, m.r16(c + 0x17) >> 1);
         }
-        0x12 => creature(m, h, o),
+        0x12 => creature(m, h, o, ebx),
         0x21 | 0x2C => plain_flat(m, o),
         0x22 => {
             if m.r8(MARKERS) != 0 {
@@ -744,13 +797,14 @@ pub fn object(m: &mut Machine, h: &mut impl ViewHooks, o: u32) -> u32 {
             }
         }
         0x2A => {
-            if call(h, m, 0x7_E1A7, &[o]) != 0 {
-                call(h, m, 0x7_D6EA, &[o]);
+            if played(m, h, o, ebx) != 0 {
+                crate::money::queue_delete(m, o);
                 return 0;
             }
-            let r = queue_flat(m, x, y, z, m.r16(o + 0x1B) as u32, m.r16(o + 0x17) as u32, 1, 0x100);
+            let (r, bx) = queue_flat_ebx(m, x, y, z, m.r16(o + 0x1B) as u32, m.r16(o + 0x17) as u32, 1, 0x100);
             m.w32(o + 0x2F, r);
-            call(h, m, 0x7_E246, &[o]);
+            // EBX as 154D00 leaves it
+            advance(m, h, o, bx);
         }
         0x2B => {
             let models = m.r32(o + 0x4C);
@@ -778,7 +832,7 @@ pub fn object(m: &mut Machine, h: &mut impl ViewHooks, o: u32) -> u32 {
             for _ in 0..m.r16(o + 0x17) as u32 {
                 if block_flat(m, o, f, true) {
                     let pic = m.r16(f + 0xC) as u32;
-                    call(h, m, 0x8_5DE4, &[m.r32(f), m.r32(f + 4), m.r32(f + 8), pic >> 7, pic & 0x7F]);
+                    block_sound(m, h, m.r32(f), m.r32(f + 4), m.r32(f + 8), pic >> 7, pic & 0x7F);
                 }
                 f = f.wrapping_add(0x11);
             }
@@ -786,6 +840,42 @@ pub fn object(m: &mut Machine, h: &mut impl ViewHooks, o: u32) -> u32 {
         _ => {}
     }
     0
+}
+
+/// 7E1A7/7E246's header: 135DE4 of the object's picture +1Bh, once more
+/// after every picture is dropped (135E39) when it gives 0.
+fn flat_header(m: &mut Machine, h: &mut impl ViewHooks, o: u32, ebx: u32) -> u32 {
+    let pic = m.r16(o + 0x1B) as u32;
+    let hdr = picture::header(m, h, pic >> 7, pic & 0x7F, ebx).unwrap_or(0);
+    if hdr != 0 {
+        return hdr;
+    }
+    texture::reset(m, h);
+    let pic = m.r16(o + 0x1B) as u32;
+    picture::header(m, h, pic >> 7, pic & 0x7F, ebx).unwrap_or(0)
+}
+
+/// 7E1A7: has kind 2Ah's animation played (its frame +17h at or past the
+/// picture's frame count, header +14h)? 1 or 0.
+pub fn played(m: &mut Machine, h: &mut impl ViewHooks, o: u32, ebx: u32) -> u32 {
+    let hdr = flat_header(m, h, o, ebx);
+    (m.r16(o + 0x17) >= m.r16(hdr + 0x14)) as u32
+}
+
+/// 7E246: kind 2Ah's next frame once its time has come: the ticks since
+/// its last frame (+13h, [1343C0] / 20h), x 20h - out of 0..7D0h taken as
+/// the picture's rate (header +16h) - at least that rate.
+pub fn advance(m: &mut Machine, h: &mut impl ViewHooks, o: u32, ebx: u32) {
+    let hdr = flat_header(m, h, o, ebx);
+    let now = (m.r32(CLOCK) as i32) >> 5;
+    let mut t = now.wrapping_sub(m.r16(o + 0x13) as i32).wrapping_shl(5);
+    if !(0..=0x7D0).contains(&t) {
+        t = m.r16(hdr + 0x16) as i32;
+    }
+    if (m.r16(hdr + 0x16) as i32) <= t {
+        m.w16(o + 0x13, now as u16);
+        m.w16(o + 0x17, m.r16(o + 0x17).wrapping_add(1));
+    }
 }
 
 /// A block's flat (+0 x, +4 y, +8 z, +0Ch picture, +0Eh its light (2Bh:
@@ -819,14 +909,16 @@ fn block_flat(m: &mut Machine, o: u32, f: u32, town: bool) -> bool {
 
 /// Kind 12h: a creature (+2C1h its animation, advanced by C013B; +47h its
 /// creature record).
-fn creature(m: &mut Machine, h: &mut impl ViewHooks, o: u32) {
+fn creature(m: &mut Machine, h: &mut impl ViewHooks, o: u32, ebx: u32) {
     m.w16(o + 1, m.r16(FRAME_NO));
     let anim = o + 0x2C1;
-    call(h, m, 0xC_013B, &[anim]);
+    crate::xnanim::step(m, anim);
     let f = (m.r8(anim + 0x16) as u16).wrapping_add(m.r8(anim + 0x15) as u16);
     m.w16(o + 0x1B, (m.r16(o + 0x1B) & 0xFF80) | f);
     let pic = m.r16(o + 0x1B) as u32;
-    let hdr = picture::header(m, h, pic >> 7, pic & 0x7F, 0).unwrap_or(0);
+    // EBX holds the picture word over the caller's high half (EDX's high
+    // half, or'ed in too, taken as 0)
+    let hdr = picture::header(m, h, pic >> 7, pic & 0x7F, (ebx & 0xFFFF_0000) | pic).unwrap_or(0);
     m.w16(anim + 0xC, m.r16(hdr + 0x16));
     let file = (m.r16(o + 0x1B) as u32) >> 7;
     let mut up = 0;
@@ -881,7 +973,7 @@ fn objects_(m: &mut Machine, h: &mut impl ViewHooks) -> Option<()> {
     let dungeon = m.r8(AREA) >= 3;
     if m.r8(0x19_40DB) & 1 == 0 {
         if m.r8(m.r32(PLAYER) + 0x89) & 0x10 != 0 {
-            call(h, m, 0x8_6149, &[]);
+            player_light(m);
         } else {
             let c = m.r32(CAMERA_OBJ);
             light(m, m.r32(c + 7), m.r32(c + 0xB).wrapping_sub(0x3C), m.r32(c + 0xF), 0x10, 0x80, 0);
@@ -928,6 +1020,118 @@ fn objects_(m: &mut Machine, h: &mut impl ViewHooks) -> Option<()> {
         return None;
     }
     Some(())
+}
+
+/// 73ADF: record 3E6h's heading from its flight direction (+8Eh, three
+/// dwords, copied through the checked memcpy A1023): C2068's angles, the
+/// pitch & 7FFh to +17h and the yaw to +5.
+pub fn own_heading(m: &mut Machine, o: u32) {
+    // the copy goes to 73ADF's stack frame: here onto itself (the same
+    // bytes; the memory checker's bookkeeping as the original's)
+    let v = o.wrapping_add(0x8E);
+    crate::cstring::memcpy_at(m, v, v, 0xC, 0x17_615C, 0x1AA, 0xC);
+    let (pitch, yaw) = crate::xnvec::angles(m, m.r32(v), m.r32(v + 4), m.r32(v + 8));
+    m.w16(o + 0x17, (pitch & 0x7FF) as u16);
+    m.w16(o + 5, (yaw & 0x7FF) as u16);
+}
+
+/// 99A37: the moving doors (attack.rs's list at 1AA604, 10h slots): each
+/// one not yet held open (+2Eh bit 80h clear) that the camera stands in
+/// (99B86) starts again from now (+2Bh = [46Ch] | C0000000h). Its swing
+/// is (ticks since +2Bh's low 30 bits) x 16h & 7FFh; at 200h or past it
+/// is done - 200h, its slot emptied, +2Eh bit 40h cleared and, unless
+/// held open, the door's sound (69938: 169h in a town, area 2, else 1Ah,
+/// at it, 64h). The angle +24h is the swing, or 200h less it while the
+/// door isn't held open.
+pub fn doors(m: &mut Machine, h: &mut impl ViewHooks) {
+    for i in 0..0x10 {
+        let slot = crate::attack::MOVING + 4 * i;
+        let d = m.r32(slot);
+        if d == 0 {
+            continue;
+        }
+        if m.r8(d + 0x2E) & 0x80 == 0 && in_door(m, d) {
+            m.w32(d + 0x2B, m.r32(0x46C) | 0xC000_0000);
+        }
+        let t = m.r32(0x46C).wrapping_sub(m.r32(d + 0x2B) & 0x3FFF_FFFF).wrapping_mul(0x16) & 0x7FF;
+        let mut t = t as i32;
+        if t >= 0x200 {
+            t = 0x200;
+            m.w32(slot, 0);
+            m.w8(d + 0x2E, m.r8(d + 0x2E) & 0xBF);
+            if m.r8(d + 0x2E) & 0x80 == 0 {
+                let id = if m.r8(AREA) == 2 { 0x169 } else { 0x1A };
+                call(h, m, 0x6_9938, &[id, d, 0x64]);
+            }
+        }
+        if m.r8(d + 0x2E) & 0x80 == 0 {
+            t = 0x200 - t;
+        }
+        m.w16(d + 0x24, t as u16);
+    }
+}
+
+/// 99B86: does the camera (its place kept at 187B6Eh) stand in door `d`'s
+/// model (+47h; 14AA92 mode 0 gives neither 0 nor -1)?
+fn in_door(m: &mut Machine, d: u32) -> bool {
+    let c = m.r32(CAMERA_OBJ);
+    m.w32(0x18_7B6E, m.r32(c + 7));
+    m.w32(0x18_7B72, m.r32(c + 0xB));
+    m.w32(0x18_7B76, m.r32(c + 0xF));
+    let r = d.wrapping_add(0x47);
+    if m.r32(r) == 0 {
+        return false;
+    }
+    let v = crate::modeltest::sphere(m, r, 0x18_7B6E, 0).unwrap_or(0);
+    v != 0 && v != 0xFFFF_FFFF
+}
+
+/// 85DE4: a town flat of file C9h now and then (rand() at most 64h)
+/// sounds when it is within 300h of the camera (C7FD9): by its record 0-1
+/// sound 16Fh, 3-4 173h, 5-6 172h, 7-8 171h, 9-0Ah 170h (699D8 at it,
+/// volume 64h); 2 and past 0Ah none.
+pub fn block_sound(m: &mut Machine, h: &mut impl ViewHooks, x: u32, y: u32, z: u32, file: u32, rec: u32) {
+    if file != 0xC9 || crate::random::rand(m) as i32 > 0x64 {
+        return;
+    }
+    let c = m.r32(CAMERA_OBJ);
+    if crate::attack::across(x, z, m.r32(c + 7), m.r32(c + 0xF)) as i32 > 0x300 {
+        return;
+    }
+    let id = match rec {
+        0..=1 => 0x16F,
+        3..=4 => 0x173,
+        5..=6 => 0x172,
+        7..=8 => 0x171,
+        9..=0xA => 0x170,
+        _ => return,
+    };
+    call(h, m, 0x6_99D8, &[id, x, y, z, 0x64]);
+}
+
+/// 86149: the player's own light (player +89h bit 10h): ticks
+/// [1343C0] / 28h x 40h, noise of the camera's x ^ z (twice), x + z and
+/// x - z at them, each >> 3; a light of 32h at strength (100h - the
+/// first) x C0h >> 8, and the flat 6903h (frame -1, kind 1, 190h), both
+/// C0h along the camera's heading +3 plus [1959BC], 32h up, moved by the
+/// other three noises less 10h.
+pub fn player_light(m: &mut Machine) {
+    let t = ((s(m.r32(CLOCK)) / 0x28) as u32).wrapping_shl(6);
+    let c = m.r32(CAMERA_OBJ);
+    let (x, y, z) = (m.r32(c + 7), m.r32(c + 0xB), m.r32(c + 0xF));
+    let n = |m: &Machine, a: u32| (s(noise(m, a, t)) >> 3) as u32;
+    let a = 0x100u32.wrapping_sub(n(m, x ^ z));
+    let level = (s(a.wrapping_mul(0xC0)) >> 8) as u32;
+    let dx = n(m, x ^ z);
+    let dy = n(m, x.wrapping_add(z));
+    let dz = n(m, x.wrapping_sub(z));
+    let turn = (sx16(m, c + 3).wrapping_add(m.r32(0x19_59BC))) & 0x7FF;
+    let (px, pz) = crate::ai::polar(m, turn, 0xC0);
+    let lx = x.wrapping_add(px).wrapping_add(dx.wrapping_sub(0x10));
+    let ly = y.wrapping_sub(0x32).wrapping_add(dy.wrapping_sub(0x10));
+    let lz = z.wrapping_add(pz).wrapping_add(dz.wrapping_sub(0x10));
+    light(m, lx, ly, lz, 0x32, level, 0);
+    queue_flat(m, lx, ly, lz, 0x6903, 0xFFFF_FFFF, 1, 0x190);
 }
 
 /// 34EC1: outdoors, the sun: while its count [19857C] is set, a kind-8
