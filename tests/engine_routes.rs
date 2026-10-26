@@ -370,3 +370,84 @@ fn a_record_box_is_shown_under_a_feed() {
     answer(&mut e, 0x3_F09F, &[0x42F, 1]);
     assert!(frames.get() > 0, "the box's frames were fed");
 }
+
+/// The per-turn routines (engineturn.rs) run their ports: the night's
+/// events set the next time (26476), a pick popup's answer ends the
+/// wait (44E89), a guild hall is noted (4BAE2), the bottom click with no
+/// arrow up takes the click (5DA1D), a haggling frame's offer shown
+/// (685EC), the town's people kept (3FCBD) and made up (3FC4B), the
+/// sheet's key forced (4259C) and the mouse read (7EED8); none of them
+/// answered by default.
+#[test]
+fn per_turn_routines_run() {
+    let Some(mut e) = new_game() else { return };
+    // 26476: outside a dungeon, due: the next time 1400..1700 on
+    e.m.w8(0x17_89FA, 2);
+    e.m.w32(0x19_599C, 0);
+    let now = e.m.r32(0x19_5BF4);
+    answer(&mut e, 0x2_6476, &[]);
+    let next = e.m.r32(0x19_599C).wrapping_sub(now);
+    assert!((0x578..=0x6A4).contains(&next), "the next night's events {next:x}");
+    // 44E89: no popup answer by default (392AD answers): the wait kept or
+    // ended as its answer says; [199728] off means nothing at all
+    e.m.w8(0x19_9728, 0);
+    e.m.w8(0x19_6274, 7);
+    answer(&mut e, 0x4_4E89, &[]);
+    assert_eq!(e.m.r8(0x19_6274), 7, "no popup waiting");
+    // 4BAE2: a hall (kind 0Eh) as the world's first child
+    let world = e.m.r32(0x19_5A00);
+    let hall = daggerfall::object::create_child(&mut e.m, world, 0, 0x70).expect("a hall");
+    e.m.w8(hall, 0xE);
+    e.m.w8(0x19_62A9, 0);
+    e.m.w32(0x19_976C, 0);
+    answer(&mut e, 0x4_BAE2, &[]);
+    assert_eq!(e.m.r32(0x19_5D00), hall);
+    assert_eq!(e.m.r32(0x19_9780), hall + 0x47);
+    assert_ne!(e.m.r32(0x19_976C), 0, "the first block noted");
+    // 5DA1D: a click below row 9Ah, the mouse-look off, no arrow up: taken
+    e.m.w16(0x12_AC06, 0xA0);
+    e.m.w8(0x19_6272, 0);
+    e.m.w8(0x19_5E7A, 0);
+    e.m.w8(0x12_AC00, 0);
+    e.m.w8(0x19_6279, 0);
+    let iface = e.m.r32(0x19_5BF8);
+    e.m.w16(iface, e.m.r16(iface) & !1);
+    e.m.w16(0x1A_5B32, 0xFFFF);
+    let took = answer(&mut e, 0x5_DA1D, &[]);
+    let arrow = e.m.r16(0x1A_5B32);
+    assert_eq!(took, (arrow == 0xFFFF) as u32, "taken where no arrow is up");
+    e.m.w16(0x12_AC06, 0x50);
+    assert_eq!(answer(&mut e, 0x5_DA1D, &[]), 0, "not at the bottom");
+    // 685EC: haggling, button 3: the offer shown
+    e.m.w8(0x19_6274, 0xD);
+    e.m.w8(0x19_0D63, 0);
+    e.m.w8(0x19_6271, 3);
+    answer(&mut e, 0x6_85EC, &[]);
+    assert_eq!(e.m.r8(0x19_0D63), 1, "the offer up");
+    assert_eq!(e.m.r8(0x12_B508), 0x92);
+    e.m.w8(0x19_6274, 0);
+    // 3FCBD: a person too far with more about than wanted: deleted
+    let p = daggerfall::object::create_child(&mut e.m, world, 0, 3).expect("a person");
+    let cam = e.m.r32(0x19_5AA4);
+    e.m.w32(p + 7, e.m.r32(cam + 7).wrapping_add(0x10_0000));
+    e.m.w32(p + 0xF, e.m.r32(cam + 0xF));
+    e.m.w32(0x19_9670, p);
+    e.m.w32(0x19_96F4, 1);
+    e.m.w32(0x19_96E8, 0);
+    e.m.w32(0x19_96F0, 0xC1C);
+    answer(&mut e, 0x3_FCBD, &[]);
+    assert_eq!(e.m.r32(0x19_9670), 0, "the far person dropped");
+    e.m.w32(0x19_96F4, 0);
+    for a in [0x2_6476, 0x3_FCBD, 0x3_FC4B, 0x4_259C, 0x4_4E89, 0x4_BAE2, 0x5_DA1D, 0x6_85EC, 0x7_EED8] {
+        if a == 0x3_FC4B {
+            answer(&mut e, a, &[]);
+        }
+        if a == 0x4_259C {
+            answer(&mut e, a, &[1]);
+        }
+        if a == 0x7_EED8 {
+            answer(&mut e, a, &[]);
+        }
+        assert_eq!(e.defaulted().get(&a), None, "{a:x} runs its port");
+    }
+}

@@ -35,11 +35,15 @@ pub fn route(m: &mut Machine, d: &mut Defaults, addr: u32, args: &[u32]) -> Opti
     Some(0)
 }
 
-/// Their calls by address.
+/// Their calls by address; XnGine's distance C7FD9 as attack::across.
 struct By<'a>(&'a mut Defaults);
 
 impl crate::building::BuildingHooks for By<'_> {
     fn call(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32 {
-        self.0.answer(m, addr, args)
+        let a = |i: usize| args.get(i).copied().unwrap_or(0);
+        match addr {
+            0xC_7FD9 => crate::attack::across(a(0), a(1), a(2), a(3)),
+            _ => self.0.answer(m, addr, args),
+        }
     }
 }

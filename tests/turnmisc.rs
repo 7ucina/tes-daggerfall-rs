@@ -15,7 +15,7 @@ use common::{fnv, hex};
 const POOL: u32 = 0x1E7_0000;
 
 /// The callees that answer (their queued values, the last kept).
-const ANSWERS: [u32; 7] = [0x7_D6AE, 0xC_7FD9, 0x3_FDD2, 0x4_2F0F, 0x3_92AD, 0xA_2A76, 0x6_8845];
+const ANSWERS: [u32; 6] = [0xC_7FD9, 0x3_FDD2, 0x4_2F0F, 0x3_92AD, 0xA_2A76, 0x6_8845];
 
 struct Rec {
     calls: Vec<String>,

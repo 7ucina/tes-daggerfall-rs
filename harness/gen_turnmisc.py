@@ -8,7 +8,8 @@ Each case writes the state its routine reads (objects in a pool at
 POOL) and queues the stubbed callees' answers (q:addr:v,v,...: taken in
 order, the last kept). Every callee is stubbed and logged with its
 register arguments (and its answer; A0040, 7EED8's memset of its own
-local, without the local); A167C (the chop) runs for real. Aimed cases at the end (their own
+local, without the local); A167C (the chop) and 7D6AE (a random range,
+rand's seed written) run for real. Aimed cases at the end (their own
 stream): the pointers read at the top of memory.
 
 Line: turnmisc n op seed | writes | calls | result | digests: DGROUP,
@@ -49,7 +50,7 @@ def answer(a):
 
 
 # (address, registers, answers)
-CALLEES = [(0x7d6ae, ('eax', 'edx'), True), (0x26508, ('eax',), False),
+CALLEES = [(0x26508, ('eax',), False),
            (0xc7fd9, ('eax', 'edx', 'ebx', 'ecx'), True), (0x8da91, ('eax',), False),
            (0x401f1, ('eax',), False), (0x3fdd2, ('eax', 'edx'), True), (0x42f0f, ('eax',), True),
            (0x3f09f, ('eax', 'edx'), False), (0x3c4de, (), False), (0x392ad, (), True),
@@ -98,7 +99,7 @@ def case(n, aim=False):
     if op == 'night':
         w(0x1789fa, 1, r.choice([3, 0, 1, 2, 2, 0xff]))
         w(0x19599c, 4, r.choice([now, now - 1, now + 1, 0, r.getrandbits(32)]))
-        q(0x7d6ae, [r.choice([0x578, 0x6a3, r.getrandbits(32)])])
+        w(0x1889f0, 4, r.getrandbits(32))
         blk = ptr(POOL + 0x100)
         w(0x195a04, 4, blk - 0x47 if blk < 0x2000000 - 0x100 else blk)
         if blk < 0x2000000 - 0x100:

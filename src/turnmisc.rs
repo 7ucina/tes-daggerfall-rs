@@ -2,7 +2,8 @@
 //! now answered by address:
 //!
 //! - 26476: the night's events: at most once per 1400..1700 minutes
-//!   (7D6AE) outside a dungeon, the scheduled call 26508 for a due time.
+//!   (7D6AE, for real) outside a dungeon, the scheduled call 26508 for a
+//!   due time.
 //! - 3FCBD: the town's people kept about the camera: one too far away is
 //!   deleted (8DA91) while there are more than wanted, else stepped aside
 //!   (401F1); one that did not move (3FDD2) turns.
@@ -37,7 +38,7 @@ pub fn night_events(m: &mut Machine, h: &mut impl BuildingHooks) {
     if m.r8(0x17_89FA) == 3 || m.r32(0x19_599C) > m.r32(NOW) {
         return;
     }
-    let n = h.call(m, 0x7_D6AE, &[0x578, 0x6A4]);
+    let n = crate::random::range(m, 0x578, 0x6A4).unwrap_or(0) as u32;
     m.w32(0x19_599C, m.r32(NOW).wrapping_add(n));
     let slot = m.r32(0x19_5A04).wrapping_add(0x47);
     for _ in 0..0x3E {

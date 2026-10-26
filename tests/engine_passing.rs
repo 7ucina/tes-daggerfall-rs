@@ -132,7 +132,8 @@ fn expired_items_go() {
 }
 
 /// The wrappers: 6A654 runs the checker (6A319, by address) with its
-/// count raised and back; 72AA0 the hands and a poll (6A54B).
+/// count raised and back; 72AA0 the hands and a poll (6A54B, now its port
+/// in engineturn.rs: with the heap check off, nothing by address).
 #[test]
 fn the_wrappers_pass_on() {
     let Some(mut e) = new_game() else { return };
@@ -141,9 +142,10 @@ fn the_wrappers_pass_on() {
     answer(&mut e, 0x6_A654, &[7]);
     assert_eq!(e.m.r32(0x18_7CAD), checking);
     assert_eq!(count(&e, 0x6_A319), c + 1);
-    let p = count(&e, 0x6_A54B);
+    let (p, w) = (count(&e, 0x6_A54B), count(&e, 0xA_2A2B));
     answer(&mut e, 0x7_2AA0, &[]);
-    assert_eq!(count(&e, 0x6_A54B), p + 1);
+    assert_eq!(count(&e, 0x6_A54B), p);
+    assert_eq!(count(&e, 0xA_2A2B), w);
     assert_eq!(count(&e, 0x6_A654) + count(&e, 0x7_2AA0), 0);
 }
 
