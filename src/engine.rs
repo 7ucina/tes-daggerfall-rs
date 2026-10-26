@@ -351,16 +351,18 @@ impl Defaults {
                 let _ = crate::clickscreen::popup_frame(m, &mut Screens(self));
                 return 0;
             }
-            // 2118B: a step of the court, for real (crime.rs; its hooks by
-            // address through the frame's adapter)
-            0x2_118B => {
-                let _ = m.guard(|m| crate::crime::court_step(m, &mut crate::frame::ByCall::new(self)));
+            // 15674(obj): start talking (talk.rs: refusals, disposition,
+            // the language fee or the conversation 14AE8, which puts the
+            // game in mode 0Ch for the screen below); 756C6(npc): plain
+            // talk with a person (building.rs: quest events first)
+            0x1_5674 => {
+                let obj = args.first().copied().unwrap_or(0);
+                let _ = m.guard(|m| crate::talk::start(m, &mut Screens(self), obj));
                 return 0;
             }
-            // 4C242: start the quest a guild's pick chose, for real
-            // (qinit.rs; its hooks by address through the frame's adapter)
-            0x4_C242 => {
-                let _ = m.guard(|m| crate::qinit::start_picked(m, &mut crate::frame::ByCall::new(self)));
+            0x7_56C6 => {
+                let npc = args.first().copied().unwrap_or(0);
+                let _ = crate::building::person(m, &mut crate::frame::ByCall::new(self), npc);
                 return 0;
             }
             // 14EA8: the conversation screen (talkscreen.rs)
