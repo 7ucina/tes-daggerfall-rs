@@ -885,7 +885,7 @@ pub fn load(h: &mut impl XnHooks, m: &mut Machine, name: u32, dest: u32) -> Opti
 
 /// 136AB4: the 20h shader slots (1Dh bytes each, +0Ch = -1), [1368FD] the
 /// first.
-fn shader_slots(m: &mut Machine) {
+pub fn shader_slots(m: &mut Machine) {
     for i in 0..0x20u32 {
         m.w32(0x13_6540 + i * 0x1D + 0xC, 0xFFFF_FFFF);
     }
