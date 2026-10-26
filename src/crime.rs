@@ -234,6 +234,17 @@ pub fn serve(m: &mut Machine, h: &mut impl CrimeHooks, days: u32) -> Option<()> 
     m.guard(|m| serve_(m, h, days))?
 }
 
+/// The checked memcpy (A1023) of a picture to the screen [143550], from
+/// crime.c line `line`; to the VGA page A0000h a call (ScreenHooks), as
+/// its clears are: in this flat layout A0000h is game code.
+fn to_screen(m: &mut Machine, h: &mut impl CrimeHooks, screen: u32, img: u32, n: u32, line: u32) {
+    if screen == crate::damage::VGA {
+        h.screen(m, 0xA_1023, &[screen, img, n, FILE, line, 4]);
+    } else {
+        memcpy_at(m, screen, img, n, FILE, line, 4);
+    }
+}
+
 fn serve_(m: &mut Machine, h: &mut impl CrimeHooks, days: u32) -> Option<()> {
     m.w8(0x19_62B0, 1);
     m.w8(0x19_62A4, 1);
@@ -250,7 +261,7 @@ fn serve_(m: &mut Machine, h: &mut impl CrimeHooks, days: u32) -> Option<()> {
     while left != 0 {
         pass_minutes(m, h, 0x5A0)?;
         let screen = m.r32(SCREEN);
-        memcpy_at(m, screen, img, 0xFA00, FILE, 0x187, 4);
+        to_screen(m, h, screen, img, 0xFA00, 0x187);
         mc_site(m, FILE, 0x188);
         sprintf_args(m, 0x19_03A4, 0x17_06F6, &[left])?;
         h.screen(m, 0x7_CA85, &[0x19_03A4, 0x9C, 0xA5, 0xBE, 0xDB]);
@@ -259,7 +270,11 @@ fn serve_(m: &mut Machine, h: &mut impl CrimeHooks, days: u32) -> Option<()> {
     }
     h.screen(m, 0xA_0040, &[crate::damage::VGA, 0, 0xFA00, FILE, 0x18D, 4]);
     let screen = m.r32(SCREEN);
-    memset_at(m, screen, 0, 0xFA00, FILE, 0x18E, 4);
+    if screen == crate::damage::VGA {
+        h.screen(m, 0xA_0040, &[screen, 0, 0xFA00, FILE, 0x18E, 4]);
+    } else {
+        memset_at(m, screen, 0, 0xFA00, FILE, 0x18E, 4);
+    }
     h.screen(m, 0x4_FF2E, &[]);
     if img != 0 && img != FREED {
         h.release(m, img, FILE, 0x190);
@@ -374,7 +389,7 @@ pub fn open_case(m: &mut Machine, h: &mut impl CrimeHooks, crime: u32) -> Option
         let img = h.load_image(m, 0x17_06D4, 0);
         m.w32(IMAGE, img);
         let screen = m.r32(SCREEN);
-        memcpy_at(m, screen, img, 64000, FILE, 0x72, 4);
+        to_screen(m, h, screen, img, 64000, 0x72);
         h.show(m, 1);
         m.w32(FINE, fine as u32);
         m.w8(0x18_7CA8, 0);
@@ -413,7 +428,7 @@ pub fn court_step(m: &mut Machine, h: &mut impl CrimeHooks) -> Option<()> {
     }
     let screen = m.r32(SCREEN);
     let img = m.r32(IMAGE);
-    memcpy_at(m, screen, img, 64000, FILE, 0xAC, 4);
+    to_screen(m, h, screen, img, 64000, 0xAC);
     if m.r8(MODE) == 8 {
         return Some(());
     }
