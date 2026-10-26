@@ -236,18 +236,25 @@ impl Defaults {
                 }
                 id
             }
-            // 234EB (collision.c, moving with collisions - not ported): a
-            // flat floor at the object's height. The move goes through in x
-            // and z, the height stays, and the player stands on the ground
-            // ([196277] 1, as a move onto a floor leaves it); nothing is met
-            0x2_34EB => {
-                if let (Some(&o), Some(&mv)) = (args.first(), args.get(2)) {
-                    m.w32(o + 7, m.r32(mv));
-                    m.w32(o + 0xF, m.r32(mv + 8));
-                    m.w8(0x19_6277, 1);
+            // 234EB: the object moves with collisions (collide.rs, with
+            // XnGine's model tests in modeltest.rs). Until the model cache
+            // (85407/13FE15) fills the models' references (+47h), nothing
+            // is in reach in a dungeon, which 234EB reads as nowhere to
+            // stand and refuses the move (10h): there the old stand-in, a
+            // flat floor at the object's height, moves it in x and z
+            0x2_34EB => match (args.first(), args.get(2)) {
+                (Some(&o), Some(&mv)) => {
+                    let r = crate::collide::walk_move(m, self, o, mv).unwrap_or(0);
+                    if r == 0x10 && m.r32(0x19_6B0C) == 0 {
+                        m.w32(o + 7, m.r32(mv));
+                        m.w32(o + 0xF, m.r32(mv + 8));
+                        m.w8(0x19_6277, 1);
+                        return 0;
+                    }
+                    r
                 }
-                0
-            }
+                _ => 0,
+            },
             // 1DF7F (it only calls 1DD39): load the region's tables, for
             // real (an area load after a region change: a save's load
             // sets the region to FFh first, so it always changes region)
@@ -274,6 +281,12 @@ impl crate::walk::WalkHooks for Defaults {
     fn region(&mut self, _m: &mut Machine, _x: u32, _y: u32) -> (u32, u32, u32) {
         *self.answered.entry(0x8_1343).or_insert(0) += 1;
         (4, 0, 0)
+    }
+}
+
+impl crate::collide::CollideHooks for Defaults {
+    fn call(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32 {
+        self.answer(m, addr, args)
     }
 }
 
