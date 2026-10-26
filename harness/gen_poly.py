@@ -585,7 +585,7 @@ def obj_one(e, r, n, seed, proj, aim=False):
 FSCREEN = (0x3C0000, 0x10000)
 SHADE = 0x3A7000               # every surface's shade table (+14h) in a frame
 OBJ2 = 0x3AE100
-FRAME_DRAWERS = [0x155820] * 4 + [0x155800, 0x12A860, 0x12A700]
+FRAME_DRAWERS = [0x155820] * 4 + [0x155800, 0x12A860]
 
 
 def frame_view(e, seed):
@@ -608,9 +608,9 @@ def frame_case(e, c, r, log, seed):
     """Block 4: a frame - one to four queue entries (the case's object or
     a moved copy of it at OBJ2) and 12A870 run for real: 12A7D0's walk
     through 140284 and the polygon pass, the background fill and the span
-    loop, then the flats' queue. The drawer table is solid colours, span
-    ends and one unported drawer (12A700, stubbed and logged the way
-    tests/render.rs's hook logs it). Param 11 is 12A870's mode."""
+    loop, then the flats' queue. The drawer table is solid colours and
+    span ends (the set-up drawers need surfaces this set-up doesn't
+    build). Param 11 is 12A870's mode."""
     obj_case(e, c, r, log, aim=r.choice([0, 2, 2]), frame=True)
     for i in range(16):
         c.w(0x12A009 + 4 * i, r.choice(FRAME_DRAWERS))
@@ -660,11 +660,7 @@ def frame_case(e, c, r, log, seed):
 
     def marker(m):
         log.append('6a319 %x' % m.reg('eax'))
-
-    def drawer(m):
-        log.append('12a700 %x %x %x %x %x' % tuple(m.reg(x) for x in ('eax', 'esi', 'edi', 'ebp', 'ebx')))
     e.stub(0x6a319, marker)
-    e.stub(0x12a700, drawer)
 
     def flat(m):
         log.append('154e20 %x %x' % (m.reg('eax'), m.reg('edi')))
