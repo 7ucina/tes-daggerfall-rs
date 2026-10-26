@@ -105,6 +105,9 @@ list). The 9 missed are equivalent:
   screen put back, 425F2, the box's frame (3F358), 81425 and CDD81 (0)
   while the mode is 8; then the next page (3DCF4 from [199650], colour
   92h). The last page the same, the screen not kept again.
+- **Not compared:** a missing QRC record with 3D412's quiet flag set
+  (the file left open would make the DOS model's next handle depend on
+  the cases before), and a quest file that doesn't open.
 - **Not modelled:** a quest file that doesn't open. 3EAB4 then frees and
   returns stale stack words; the port stops there (a bound). The numbered
   form ("%08d") names no file the game ships, so it is never compared.
@@ -112,7 +115,7 @@ list). The 9 missed are equivalent:
 ### The vectors (harness/gen_boxopen.py, tests/boxopen.rs)
 
 600 cases: 3F09F, 3EDF4 and 3EEE0 over real records without expander
-codes (TEXT.RSC; the QRC files of ARENA2), long ones often (42 cases page
+codes (TEXT.RSC; the QRC files of ARENA2), long ones often (38 cases page
 through 3E942), and ids the file lacks. Results: 589 ok, 10 faults (all 3F09F
 with an id TEXT.RSC lacks: both sides fault before the first frame), 1
 bound (a TEXT.RSC record whose variant scan the port gives up, text.rs).

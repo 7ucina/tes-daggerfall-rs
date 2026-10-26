@@ -215,6 +215,11 @@ def case(n, r):
     else:
         name, ids, missing = r.choice(QRCS)
         rid = r.choice([r.choice(ids), r.choice(ids), r.choice(missing)])
+        if rid in missing:
+            # 3D412's quiet 0 for a missing record leaves the quest file
+            # open: the DOS model's next handle would then depend on the
+            # cases before (LEAKCHECK); the quiet flag is kept off here
+            w(0x196295, 1, 0)
         if r.random() < 0.4:
             name, rid = r.choice(QRC_LONG)
         if r.random() < 0.15:
