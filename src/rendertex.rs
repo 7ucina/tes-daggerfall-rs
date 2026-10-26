@@ -16,9 +16,10 @@
 //! | 155F60 (then 155F70) | 16 | none | yes |
 //! | 156460 | 8 | a constant shade table (+14h) | yes |
 //! | 1566B4 (then 1566C4) | 16 | a constant shade table | yes |
-//! | 156A80 (then 156A94) | 16 | generated light routine (+14h) and pixel routine (+44h) | no |
+//! | 156A80 (then 156A94) | 16 | generated light routine (+14h) and pixel routine (+44h) | yes |
 //! | 155920 | 16 (pairs) | an untextured surface, generated light (+14h) | yes |
-//! | 156E60, 157240 | | 12A740's surfaces | no |
+//! | 156E60 | 16 | 12A740's 64 x 64 surfaces, none | yes |
+//! | 157240 | 16 | 12A740's, a constant shade table (+14h) | yes |
 //!
 //! Every drawer is called as the span loop calls it: EAX the surface,
 //! ESI the span, EDI the destination less one (the row's address less one
@@ -543,6 +544,345 @@ fn lit(m: &mut Machine, surf: u32, span: u32, dst: u32, count: u32, x: u32) {
     m.w8(off.wrapping_add(0x15_5880), 0x8A);
 }
 
+/// 156A94: a textured span lit by the surface's generated light routine
+/// (+14h): the light worked out at the start and end of every 16-pixel
+/// run (and at the remainder's last pixel), the texture drawn by the
+/// texture's own pixel routine (+44h, pixcomp.rs) with the light stepped
+/// per pixel pair. Unlike the unlit drawers the coordinate has u in its
+/// high word and v in its low; the run's steps are u's << 12 over v's >> 4.
+/// The remainder's steps come from the exact coordinates at its last
+/// pixel (depth + (n - 1) x +5Ch) times 0FFFFh / n (147980); the routine
+/// is entered at its start with a `ret` patched over pixel n's first byte
+/// (offsets 156A00), the byte put back to 0Fh after.
+fn tex_lit(m: &mut Machine, surf: u32, span: u32, dst: u32, count: u32, x: u32) {
+    let at = |o: u32| surf.wrapping_add(o);
+    let code = |m: &Machine, a: u32| m.r32(a);
+    let mut depth = m.r32(span.wrapping_add(8));
+    let pix = m.r32(at(0x44));
+    let lr = m.r32(at(0x14));
+    m.w32(0x15_6A40, pix);
+    m.w32(0x15_6A44, lr);
+    let rz = recip(m, 0x15_6AB7, depth);
+    let xt = m.r32(x.wrapping_mul(4).wrapping_add(code(m, 0x15_6AC4)));
+    m.w32(0x15_6A60, xt);
+    if m.faulted() {
+        return;
+    }
+    let l0 = light(m, m.r32(0x15_6A44), m.r32(0x15_6AC9), xt, rz);
+    if m.faulted() {
+        return;
+    }
+    m.w32(0x15_6A48, l0);
+    let row = m.r32(ROW);
+    let u0 = x
+        .wrapping_mul(m.r32(at(0x24)))
+        .wrapping_add(row.wrapping_mul(m.r32(at(0x28))).wrapping_add(m.r32(at(0x2C))));
+    m.w32(0x15_6A54, u0);
+    m.w32(0x15_6A5C, imul_hi(u0, rz));
+    let v0 = row
+        .wrapping_mul(m.r32(at(0x34)))
+        .wrapping_add(m.r32(at(0x38)))
+        .wrapping_add(x.wrapping_mul(m.r32(at(0x30))));
+    m.w32(0x15_6A50, v0);
+    m.w32(0x15_6A58, imul_hi(v0, rz));
+    if m.faulted() {
+        return;
+    }
+    let mut edi = dst;
+    let mut rem = count;
+    if (count as i32) >= 16 {
+        m.w32(0x15_6B8E, m.r32(at(0x58)));
+        m.w32(0x15_6B88, m.r32(at(0x54)));
+        m.w32(0x15_6B7E, m.r32(at(0x50)));
+        m.w32(0x15_6BF4, m.r32(at(0x18)));
+        let end = (count & !0xF).wrapping_add(edi);
+        for _ in 0..3 {
+            m.w32(0x15_6C10, end);
+        }
+        let mut esi = m.r32(0x15_6A48);
+        if m.faulted() {
+            return;
+        }
+        loop {
+            m.w32(0x15_6A60, m.r32(0x15_6A60).wrapping_add(m.r32(0x15_6B74)));
+            m.w32(0x15_6A54, m.r32(0x15_6A54).wrapping_add(m.r32(0x15_6B7E)));
+            m.w32(0x15_6A50, m.r32(0x15_6A50).wrapping_add(m.r32(0x15_6B88)));
+            depth = depth.wrapping_add(m.r32(0x15_6B8E));
+            let rz = recip(m, 0x15_6B9F, depth);
+            let l1 = light(m, m.r32(0x15_6A44), m.r32(0x15_6BAE), m.r32(0x15_6A60), rz);
+            if m.faulted() {
+                return;
+            }
+            let hu = imul_hi(rz, m.r32(0x15_6A54));
+            let old_u = m.r32(0x15_6A5C);
+            m.w32(0x15_6A5C, hu);
+            let du = hu.wrapping_sub(old_u);
+            let hv = imul_hi(rz, m.r32(0x15_6A50));
+            let old_v = m.r32(0x15_6A58);
+            m.w32(0x15_6A58, hv);
+            let dv = hv.wrapping_sub(old_v);
+            let coord = ((old_u << 16) | (old_v & 0xFFFF)).wrapping_add(m.r32(0x15_6BF4));
+            let step = ((du << 12) & 0xFFFF_0000) | (((dv as i32) >> 4) as u32 & 0xFFFF);
+            let lstep = ((l1.wrapping_sub(esi) as i32) >> 3) as u32;
+            if m.faulted() {
+                return;
+            }
+            crate::pixcomp::run(m, m.r32(0x15_6A40), coord, step, esi, lstep, edi);
+            if m.faulted() {
+                return;
+            }
+            edi = edi.wrapping_add(16);
+            esi = l1;
+            if edi == m.r32(0x15_6C10) {
+                break;
+            }
+        }
+        m.w32(0x15_6A48, esi);
+        rem = count & 0xF;
+        if rem == 0 {
+            return;
+        }
+    }
+    // 156C2B: the remainder
+    let d = rem.wrapping_sub(1).wrapping_mul(m.r32(at(0x5C))).wrapping_add(depth);
+    let rz = recip(m, 0x15_6C40, d);
+    let xr = m.r32(rem.wrapping_mul(4).wrapping_add(code(m, 0x15_6C4C)));
+    let xe = m.r32(0x15_6A60).wrapping_add(xr);
+    if m.faulted() {
+        return;
+    }
+    let le = light(m, m.r32(0x15_6A44), m.r32(0x15_6C59), xe, rz);
+    if m.faulted() {
+        return;
+    }
+    m.w32(0x15_6A4C, le);
+    let hu = imul_hi(m.r32(at(0x24)).wrapping_mul(rem).wrapping_add(m.r32(0x15_6A54)), rz);
+    let hv = imul_hi(m.r32(at(0x30)).wrapping_mul(rem).wrapping_add(m.r32(0x15_6A50)), rz);
+    let old_u = m.r32(0x15_6A5C);
+    let old_v = m.r32(0x15_6A58);
+    let ru = m.r32(rem.wrapping_mul(4).wrapping_add(code(m, 0x15_6C9C)));
+    let rv = m.r32(rem.wrapping_mul(4).wrapping_add(code(m, 0x15_6CA4)));
+    let su = hu.wrapping_sub(old_u).wrapping_mul(ru);
+    let sv = ((hv.wrapping_sub(old_v).wrapping_mul(rv) as i32) >> 16) as u32;
+    let step = (su & 0xFFFF_0000) | (sv & 0xFFFF);
+    let off = m.r32(rem.wrapping_mul(4).wrapping_add(code(m, 0x15_6CB7)));
+    let coord = ((old_u << 16) | (old_v & 0xFFFF)).wrapping_add(m.r32(at(0x18)));
+    let esi = m.r32(0x15_6A48);
+    let lstep = ((m.r32(0x15_6A4C).wrapping_sub(esi) as i32) >> 3) as u32;
+    let routine = m.r32(0x15_6A40);
+    let patch = off.wrapping_add(routine);
+    if m.faulted() {
+        return;
+    }
+    m.w8(patch, 0xC3);
+    if m.faulted() {
+        return;
+    }
+    crate::pixcomp::run(m, routine, coord, step, esi, lstep, edi);
+    if m.faulted() {
+        return;
+    }
+    m.w8(patch, 0x0F);
+}
+
+/// One 64 x 64 drawer's layout (12A740's surfaces: 156E60 unlit, 157240
+/// through the shade table +14h).
+struct Tile {
+    /// The reciprocal sites: the start, the loop, the remainder.
+    recip: [u32; 3],
+    /// The loop's patched immediates: depth (+58h), u (+50h), v (+54h),
+    /// the coordinate offset (+18h).
+    depth_imm: u32,
+    u_imm: u32,
+    v_imm: u32,
+    off_imm: u32,
+    /// The shade table's immediate (157240), and its loop's end address.
+    shade_imm: Option<u32>,
+    end_imm: u32,
+    /// The tail, its per-pixel stride and offsets (words), and the byte
+    /// put back after it.
+    tail: u32,
+    tail_offsets: u32,
+}
+
+const T60: Tile = Tile {
+    recip: [0x15_6E74, 0x15_6F07, 0x15_7090],
+    depth_imm: 0x15_6EE9,
+    u_imm: 0x15_6EEE,
+    v_imm: 0x15_6EF4,
+    off_imm: 0x15_6F19,
+    shade_imm: None,
+    end_imm: 0,
+    tail: 0x15_6D40,
+    tail_offsets: 0x15_6D20,
+};
+
+const T40: Tile = Tile {
+    recip: [0x15_7254, 0x15_72F4, 0x15_74B1],
+    depth_imm: 0x15_72D6,
+    u_imm: 0x15_72DB,
+    v_imm: 0x15_72E1,
+    off_imm: 0x15_7306,
+    shade_imm: Some(0x15_730B),
+    end_imm: 0x15_7486,
+    tail: 0x15_7100,
+    tail_offsets: 0x15_7600,
+};
+
+/// A 64 x 64 texel's index: the coordinate's bits 8..13 (u) under its
+/// bits 24..29 (v).
+fn tile_index(c: u32) -> u32 {
+    (((c >> 16) & 0xFF00) | ((c >> 8) & 0xFF)) & 0x3F3F
+}
+
+/// The run's step: the target less the coordinate, each half / 16 (the
+/// low half's top 4 bits dropped and its bit 11 extended).
+fn tile_step(target: u32, c: u32) -> u32 {
+    let s = ((target.wrapping_sub(c) as i32) >> 4) as u32;
+    let lo = (((s as u16) << 4) as i16 >> 4) as u16;
+    (s & 0xFFFF_0000) | lo as u32
+}
+
+/// The coordinate's whole parts from u and v and a reciprocal: v's
+/// product's high half over u's product >> 16 (`shr` at the start and
+/// the remainder, `sar` in the loop).
+fn tile_coord(u: u32, v: u32, r: u32, sar: bool) -> u32 {
+    let hu = u.wrapping_mul(r);
+    let lo = if sar { ((hu as i32) >> 16) as u32 } else { hu >> 16 };
+    (v.wrapping_mul(r) & 0xFFFF_0000) | (lo & 0xFFFF)
+}
+
+fn tile(m: &mut Machine, t: &Tile, surf: u32, span: u32, dst: u32, count: u32, x: u32) {
+    let at = |o: u32| surf.wrapping_add(o);
+    let rtab = |m: &Machine, site: u32, d: u32| m.r32(((d >> 13) & 0xFFFF).wrapping_mul(4).wrapping_add(m.r32(site)));
+    let mut depth = m.r32(span.wrapping_add(8));
+    let rc = rtab(m, t.recip[0], depth);
+    let row = m.r32(ROW);
+    let mut v = x
+        .wrapping_mul(m.r32(at(0x30)))
+        .wrapping_add(m.r32(at(0x38)))
+        .wrapping_add(row.wrapping_mul(m.r32(at(0x34))));
+    let mut u = row
+        .wrapping_mul(m.r32(at(0x28)))
+        .wrapping_add(m.r32(at(0x2C)))
+        .wrapping_add(x.wrapping_mul(m.r32(at(0x24))));
+    let off = m.r32(at(0x18));
+    m.w32(t.off_imm, off);
+    let mut c = off.wrapping_add(tile_coord(u, v, rc, false));
+    if m.faulted() {
+        return;
+    }
+    let mut edi = dst;
+    let mut rem = count;
+    if (count as i32) >= 16 {
+        if t.shade_imm.is_some() {
+            m.w32(t.end_imm, (count & !0xF).wrapping_add(edi));
+        }
+        m.w32(t.u_imm, m.r32(at(0x50)));
+        m.w32(t.v_imm, m.r32(at(0x54)));
+        m.w32(t.depth_imm, m.r32(at(0x58)));
+        if let Some(s) = t.shade_imm {
+            m.w32(s, m.r32(at(0x14)));
+        }
+        let tex = m.r32(at(0x40));
+        if m.faulted() {
+            return;
+        }
+        let mut runs = count >> 4;
+        loop {
+            depth = depth.wrapping_add(m.r32(t.depth_imm));
+            u = u.wrapping_add(m.r32(t.u_imm));
+            v = v.wrapping_add(m.r32(t.v_imm));
+            let r = rtab(m, t.recip[1], depth);
+            let target = tile_coord(u, v, r, true).wrapping_add(m.r32(t.off_imm));
+            let step = tile_step(target, c);
+            let table = t.shade_imm.map(|s| m.r32(s));
+            if m.faulted() {
+                return;
+            }
+            for k in 0..8u32 {
+                let i1 = tile_index(c);
+                c = c.wrapping_add(step);
+                let i2 = tile_index(c);
+                c = c.wrapping_add(step);
+                let (mut a, mut b) = (m.r8(tex.wrapping_add(i1)), m.r8(tex.wrapping_add(i2)));
+                if let Some(tb) = table {
+                    a = shaded(m, tb, a);
+                    b = shaded(m, tb, b);
+                }
+                if m.faulted() {
+                    return;
+                }
+                store16(m, edi.wrapping_add(1 + 2 * k), u16::from_le_bytes([a, b]));
+                if m.faulted() {
+                    return;
+                }
+            }
+            edi = edi.wrapping_add(16);
+            match t.shade_imm {
+                None => {
+                    runs = runs.wrapping_sub(1);
+                    if runs == 0 {
+                        break;
+                    }
+                }
+                Some(_) => {
+                    if edi == m.r32(t.end_imm) {
+                        break;
+                    }
+                }
+            }
+        }
+        rem = count & 0xF;
+        if rem == 0 {
+            return;
+        }
+    }
+    // the remainder: the exact coordinate at pixel `rem`, the step from
+    // 148980 (v's) and 147980 (u's), the tail entered with a `ret`
+    let d = rem.wrapping_mul(m.r32(at(0x5C))).wrapping_add(depth);
+    let r = rtab(m, t.recip[2], d);
+    let ve = m.r32(at(0x30)).wrapping_mul(rem).wrapping_add(v).wrapping_mul(r);
+    let ue = m.r32(at(0x24)).wrapping_mul(rem).wrapping_add(u).wrapping_mul(r) >> 16;
+    let e = ((ve & 0xFFFF_0000) | (ue & 0xFFFF)).wrapping_add(m.r32(at(0x18))).wrapping_sub(c);
+    let lo = (e as u16 as i16 as i32) as u32;
+    let hi = ((e as i32) >> 16) as u32;
+    let t1 = m.r32(rem.wrapping_mul(4).wrapping_add(0x14_8980));
+    let t2 = m.r32(rem.wrapping_mul(4).wrapping_add(0x14_7980));
+    let slo = imul_hi(lo, t1);
+    let step = (hi.wrapping_mul(t2) & 0xFFFF_0000) | (slo & 0xFFFF);
+    let off = m.r16(rem.wrapping_mul(2).wrapping_add(t.tail_offsets)) as u32;
+    let patch = off.wrapping_add(t.tail);
+    if m.faulted() {
+        return;
+    }
+    m.w8(patch, 0xC3);
+    let table = t.shade_imm.map(|_| m.r32(at(0x14)));
+    let tex = m.r32(at(0x40));
+    if m.faulted() {
+        return;
+    }
+    let stride = if table.is_some() { 0x13 } else { 0x11 };
+    let mut k = 0u32;
+    while k * stride < off {
+        let i = tile_index(c);
+        c = c.wrapping_add(step);
+        let mut p = m.r8(tex.wrapping_add(i));
+        if let Some(tb) = table {
+            p = shaded(m, tb, p);
+        }
+        if m.faulted() {
+            return;
+        }
+        m.w8(edi.wrapping_add(1 + k), p);
+        if m.faulted() {
+            return;
+        }
+        k += 1;
+    }
+    m.w8(patch, 0x8B);
+}
+
 /// The 16-pixel drawers' prologue on a surface's first span: its per-run
 /// steps doubled, +3Ch moved past the prologue.
 fn double_steps(m: &mut Machine, surf: u32, next: u32) {
@@ -571,6 +911,16 @@ pub fn draw_span(m: &mut Machine, drawer: u32, surf: u32, span: u32, dst: u32, c
         }
         0x15_66C4 => persp(m, &S16, surf, span, dst, count, x),
         0x15_5920 => lit(m, surf, span, dst, count, x),
+        0x15_6A80 => {
+            // the first span: the steps doubled, +18h's halves swapped
+            double_steps(m, surf, 0x15_6A94);
+            let a = surf.wrapping_add(0x18);
+            m.w32(a, m.r32(a).rotate_left(16));
+            tex_lit(m, surf, span, dst, count, x)
+        }
+        0x15_6A94 => tex_lit(m, surf, span, dst, count, x),
+        0x15_6E60 => tile(m, &T60, surf, span, dst, count, x),
+        0x15_7240 => tile(m, &T40, surf, span, dst, count, x),
         _ => return false,
     }
     true

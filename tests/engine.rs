@@ -34,3 +34,34 @@ fn new_game_reaches_the_start_and_replays() {
     let (b, _) = run(12);
     assert_eq!(a, b, "same input, same state each turn");
 }
+
+/// A new game starts where the original's does: Privateer's Hold's kind-6
+/// marker (x, z as the original's camera after main's new game under the
+/// emulator, harness/scene.py: 3590654, 11189641; its height -5 there
+/// differs - the floor height 2455D is not ported, the marker's is -25).
+#[test]
+fn new_game_starts_at_the_original_marker() {
+    let Some(img) = common::image() else { return };
+    let e = Engine::new_game(&img, &Options::default()).expect("new game");
+    let s = e.state();
+    assert_eq!((s.x, s.z), (3_590_654, 11_189_641), "start x, z");
+}
+
+/// Held forward (action 0 bound to W, scan 11h), the player walks: the
+/// keys' direction, the speed and the steps (walk.rs), on the Engine's
+/// flat-floor stand-in for collisions.
+#[test]
+fn holding_forward_walks() {
+    let Some(img) = common::image() else { return };
+    let mut e = Engine::new_game(&img, &Options::default()).expect("new game");
+    e.bind(0, 0x11);
+    let s0 = e.state();
+    for _ in 0..30 {
+        e.turn(&Input { keys: vec![0x11], ..Input::default() }).expect("turn");
+    }
+    let s1 = e.state();
+    let moved = (s1.x - s0.x).abs() + (s1.z - s0.z).abs();
+    assert!(moved > 0, "walked: {s0:?} -> {s1:?}");
+    assert!(e.h.errors.is_empty(), "{:?}", e.h.errors);
+    eprintln!("walked {moved} units: {s0:?} -> {s1:?}");
+}

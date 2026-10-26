@@ -373,6 +373,9 @@ check only what the change touches:
   audit. A gate
   failure leaves the merge commit and the worktree for a fix.
 - Status goes to `docs/rounds/<short-name>.md`, not docs/ROUNDS.md.
+- Before finishing a round, run the leak check on the tests it touched:
+  `TESTS="name ..." LEAKCHECK=1 tools/test_all.sh` (seconds to a minute;
+  a new test that leaks fails the gate after the merge commit has landed).
 - Before finishing a round, run `cargo clippy --release --all-targets` once
   (and on view/ if touched): a clippy warning fails the gate after the merge
   commit has landed, which costs a fix and a second gate run.
