@@ -260,6 +260,10 @@ impl Defaults {
         if let Some(r) = crate::enginedraw::answer(m, &mut self.dac, addr, args) {
             return r;
         }
+        // the sky 3478D and the rain and snow 3533F (sky.rs)
+        if let Some(r) = crate::sky::route(m, self, addr) {
+            return r;
+        }
         // 4A6B5: TEXT.RSC's record into 190FE4, for real (text.rs; the
         // start's "You pass a stack of firewood" among others)
         if addr == 0x4_A6B5 {
