@@ -849,7 +849,7 @@ fn seek(h: &mut impl XnHooks, m: &mut Machine, f: u32, eax: u32, cx: u32, dx: u3
 /// C0E24: load the file `name` (from the data directory) into `dest` (0:
 /// a new block of the file's length), 0FFFFh bytes a read; [C0BA8] gets
 /// the length. The buffer.
-fn load(h: &mut impl XnHooks, m: &mut Machine, name: u32, dest: u32) -> Option<u32> {
+pub fn load(h: &mut impl XnHooks, m: &mut Machine, name: u32, dest: u32) -> Option<u32> {
     m.w32(disk::LOADED_LENGTH, 0);
     let path = data_path(m, name);
     let f = open(h, m, path, name)?;

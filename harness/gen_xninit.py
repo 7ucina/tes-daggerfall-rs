@@ -11,6 +11,8 @@ Lines (OP | args | plants | outcome | log | digests):
   31h (31:AX) the init made, the timer waits (w:TICKS) and fatal boxes
   (box MSG) - goes in as its count and the fnv of its lines; the digests are fnv's of memory in 1 MB
   blocks (the stack's 3E0000..400000 left out: the port keeps no stack).
+- load TABLES NAME DEST: C0E24 (after 6D4DD when TABLES); [C0BA8], the
+  path at C0B52 and the memory blocks.
 - kbd EBX ECX: 142700 (the int 9 handler) with [1893D6] planted.
 - view X Y W H FX FY: 12A2D0 then 12A274; digests of the pages they write.
 - focal FX FY: 12A274 alone.
@@ -52,15 +54,36 @@ def mine():
     return eip >= 0xC0000 or 0xA1272 <= eip < 0xA12A6 or 0xA970F <= eip < 0xA973A
 
 
+# What each interrupt's log line carries besides its function: the
+# registers that function reads (tests/xninit.rs makes the same lines).
+ARGS21 = {0x3D: 'al edx', 0x3F: 'bx cx edx', 0x3E: 'bx', 0x42: 'al bx cx dx', 0x25: 'al dx', 0x35: 'al'}
+ARGS31 = {0x100: 'bx', 0x101: 'dx', 0x2: 'bx', 0x6: 'bx', 0x202: 'bl', 0x203: 'bl cx edx', 0x300: 'bl cx edi',
+          0x600: 'bx cx si di', 0x800: 'bx cx si di'}
+
+
+def regs(names):
+    out = []
+    for n in names.split():
+        v = e.reg('e' + n[0] + ('x' if n[1] in 'lx' else n[1]) if len(n) == 2 else n)
+        if n == 'al' or n == 'bl':
+            v &= 0xFF
+        elif len(n) == 2:
+            v &= 0xFFFF
+        out.append('%x' % v)
+    return ':'.join(out)
+
+
 def int21(ah, al, eax):
     if mine():
-        log.append('21:%x' % ah)
+        a = ARGS21.get(ah)
+        log.append('21:%x' % ah + (':' + regs(a) if a else ''))
     orig21(ah, al, eax)
 
 
 def int31(ax):
     if mine():
-        log.append('31:%x' % ax)
+        a = ARGS31.get(ax)
+        log.append('31:%x' % ax + (':' + regs(a) if a else ''))
     orig31(ax)
 
 
@@ -146,8 +169,8 @@ def init_case():
     ebx, ecx = r.getrandbits(32), r.getrandbits(32)
     ps = [(0x417, bytes([r.getrandbits(8)])), (0x46C, r.getrandbits(32).to_bytes(4, 'little'))]
     for a in (0x142306, 0x149D86):
-        if r.random() < 0.2:
-            ps.append((a, b'\1'))
+        if r.random() < 0.3:
+            ps.append((a, bytes([r.choice([1, 1, 2, 0xFF])])))
     if r.random() < 0.3:
         ps.append((0x14291F, r.choice([1, 3, 0x13, r.getrandbits(32)]).to_bytes(4, 'little')))
     if r.random() < 0.5:
@@ -174,7 +197,7 @@ def kbd_case():
     # 142700 alone: [1893D6] (the C runtime's extender type) picks A1272's
     # and A970F's DOS calls; planting it for a whole init would send the
     # runtime's own allocations elsewhere
-    ps = [(0x1893D6, bytes([r.choice([0, 1, 2, 5, 8, 9])])), (0x142306, bytes([r.choice([0, 0, 1])])),
+    ps = [(0x1893D6, bytes([r.choice([0, 1, 2, 5, 8, 9])])), (0x142306, bytes([r.choice([0, 0, 1, 2, 0xFF])])),
           (0x188A42, bytes([r.getrandbits(8)])), (0x188ACB, bytes([r.choice([0, 1, 2])])),
           (0x188AC3, bytes([r.getrandbits(8)])), (0x1AD3D0, r.getrandbits(16).to_bytes(2, 'little'))]
     pl = plant(ps)
@@ -184,9 +207,37 @@ def kbd_case():
                                                 pages([(0x142000, 0x1000), (0x188000, 0x1000), (0x1AD000, 0x1000)]))
 
 
+# focal length and centre pairs where fx² + 1 + x² is a square: 14BDF7's
+# root crosses there if the middle term changes
+NEAR = [(fx, x) for fx in range(1, 60) for x in range(1, 400)
+        if int((fx * fx + x * x + 1) ** 0.5) ** 2 == fx * fx + x * x + 1]
+
+
+LOAD_NAMES = {'light': 0x13652F, 'shade': 0x136525, 'pal': 0x175214}
+
+
+def load_case():
+    # C0E24 alone: the length counter planted (each load starts it at 0),
+    # dest 0 (a new block of the file's length) or a buffer, the disk
+    # tables built first or not (then the path isn't resolved)
+    tables = r.random() < 0.8
+    nm = r.choice(['light', 'shade', 'pal', 'missing'])
+    dest = r.choice([0, 0x300000])
+    ps = [(0xC0BA8, r.getrandbits(32).to_bytes(4, 'little'))]
+    if nm == 'missing':
+        ps.append((0x3F0000, b'nope.dat\0'))
+    pl = plant(ps)
+    name = LOAD_NAMES.get(nm, 0x3F0000)
+    out = run(lambda: (e.call(0x6D4DD) if tables else None, e.call(0xC0E24, eax=name, edx=dest)))
+    return 'load | %x %x %x | %s | %s | %s | %x %s %s' % (
+        int(tables), name, dest, pl, out, logged(), e.u32(0xC0BA8), e.read(0xC0B52, 0x60).hex(), blocks())
+
+
 def view_case():
     x, y, w, h = (word([0, 1, 0xA0, 0x4D, 0x140, 0xC8, 0x80000000, None, r.randrange(0x400)]) for _ in range(4))
     fx, fy = (word([0, 1, 0x40, 0x41, 0xC8, 0xB4, 0x80000000, None, r.randrange(1, 0x400)]) for _ in range(2))
+    if r.random() < 0.3:
+        fx, x = r.choice(NEAR)
     out = run(lambda: (e.call(0x12A2D0, eax=x, edx=y, ebx=w, ecx=h), e.call(0x12A274, eax=fx, edx=fy)))
     return 'view | %x %x %x %x %x %x | - | %s | - | %s' % (x, y, w, h, fx, fy, out, pages(VIEW_PAGES))
 
@@ -228,13 +279,47 @@ def normal_case():
     return 'normal | %x %x %x | - | %s | - | %x %x %x' % (a, b, c, out, e.reg('eax'), e.reg('edx'), e.reg('ebx'))
 
 
-OPS = [(init_case, 1), (kbd_case, 2), (view_case, 4), (focal_case, 2), (digits_case, 3), (drawers_case, 1), (path_case, 3),
+OPS = [(init_case, 1), (load_case, 0.5), (kbd_case, 2), (view_case, 4), (focal_case, 2), (digits_case, 3), (drawers_case, 1), (path_case, 3),
        (normal_case, 4)]
 weights = [w for _, w in OPS]
+def loadsyn_case():
+    # C0E24 on a file of a chosen size (made in the DOS model): sizes at
+    # the reads' FFFFh step, so the short read is aimed
+    size = r.choice([0, 1, 0xFFFE, 0xFFFF, 0x10000, 0x1FFFD, 0x1FFFE, 0x1FFFF])
+    dest = r.choice([0, 0x300000])
+    d.files[d.key('\\SYNTH.DAT')] = bytearray((i * 7 + size) & 0xFF for i in range(size))
+    e.write(0x3F0000, b'synth.dat\0')
+    out = run(lambda: e.call(0xC0E24, eax=0x3F0000, edx=dest))
+    return 'loadsyn | %x %x | - | %s | %s | %x %s %s' % (
+        size, dest, out, logged(), e.u32(0xC0BA8), e.read(0xC0B52, 0x60).hex(), blocks())
+
+
+def near_normal_case():
+    # 14BC34's borrow: (a, b, c) = 10000h each sums to 3 * 2^32, and the
+    # candidate 2^17's square is 2^32 more with equal low dwords
+    a, b, c = (r.choice([0x10000, 0xFFFF0000]) for _ in range(3))
+    if r.random() < 0.3:
+        a, b, c = (r.choice([0x10000, 0xFFFF0000, 0x8000, r.randrange(0x20000)]) for _ in range(3))
+    out = run(lambda: e.call(0x14BDF7, eax=a, edx=b, ebx=c))
+    return 'normal | %x %x %x | - | %s | - | %x %x %x' % (a, b, c, out, e.reg('eax'), e.reg('edx'), e.reg('ebx'))
+
+
 CASE = [0]
 for n in range(N):
     CASE[0] = n
     snap.restore()
+    # the load op's buffer is outside the snapshot's ranges: the case's to reset
+    e.write(0x300000, bytes(0x40000))
     del log[:]
-    fn = OPS[0][0] if n < 24 else r.choices([f for f, _ in OPS], weights)[0]
+    fn = OPS[0][0] if n < 40 else r.choices([f for f, _ in OPS[1:]], weights[1:])[0]
     print(fn(), flush=True)
+
+
+# aim block 1 (its own stream, after the cases above, which it leaves as they were)
+r = random.Random(seed * 1000 + 1)
+for n in range(60):
+    CASE[0] = N + n
+    snap.restore()
+    del log[:]
+    e.write(0x300000, bytes(0x40000))
+    print((loadsyn_case if n < 36 else near_normal_case)(), flush=True)

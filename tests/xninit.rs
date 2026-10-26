@@ -22,12 +22,56 @@ impl ArchiveHooks for Rec {
     }
 }
 
+/// A register as harness/gen_xninit.py's `regs` names it.
+fn reg(r: &Regs, name: &str) -> u32 {
+    match name {
+        "al" => r.eax & 0xFF,
+        "bl" => r.ebx & 0xFF,
+        "bx" => r.ebx & 0xFFFF,
+        "cx" => r.ecx & 0xFFFF,
+        "dx" => r.edx & 0xFFFF,
+        "si" => r.esi & 0xFFFF,
+        "di" => r.edi & 0xFFFF,
+        "edx" => r.edx,
+        "edi" => r.edi,
+        _ => panic!("{name}"),
+    }
+}
+
+/// The generator's ARGS21/ARGS31: what each function's line carries.
+fn args(n: u8, f: u32) -> &'static str {
+    match (n, f) {
+        (0x21, 0x3D) => "al edx",
+        (0x21, 0x3F) => "bx cx edx",
+        (0x21, 0x3E) => "bx",
+        (0x21, 0x42) => "al bx cx dx",
+        (0x21, 0x25) => "al dx",
+        (0x21, 0x35) => "al",
+        (0x31, 0x100) => "bx",
+        (0x31, 0x101) => "dx",
+        (0x31, 0x2) | (0x31, 0x6) => "bx",
+        (0x31, 0x202) => "bl",
+        (0x31, 0x203) => "bl cx edx",
+        (0x31, 0x300) => "bl cx edi",
+        (0x31, 0x600) | (0x31, 0x800) => "bx cx si di",
+        _ => "",
+    }
+}
+
+fn line(n: u8, f: u32, r: &Regs) -> String {
+    let mut s = format!("{n:x}:{f:x}");
+    for a in args(n, f).split_whitespace() {
+        s += &format!(":{:x}", reg(r, a));
+    }
+    s
+}
+
 impl XnHooks for Rec {
     fn int(&mut self, m: &mut Machine, n: u8, r: &mut Regs) {
         if !m.stopped() {
             match n {
-                0x21 => self.log.push(format!("21:{:x}", (r.eax >> 8) & 0xFF)),
-                0x31 => self.log.push(format!("31:{:x}", r.eax & 0xFFFF)),
+                0x21 => self.log.push(line(n, (r.eax >> 8) & 0xFF, r)),
+                0x31 => self.log.push(line(n, r.eax & 0xFFFF, r)),
                 _ => {}
             }
         }
@@ -143,6 +187,35 @@ fn matches_original() {
                         .collect();
                     panic!("memory blocks {diff:?} differ, {ctx}");
                 }
+            }
+            "load" => {
+                let r = common::run(&mut m, |m| {
+                    if args[0] != 0 {
+                        daggerfall::disk::build_tables(m)?;
+                    }
+                    xninit::load(&mut h, m, args[1], args[2])
+                });
+                assert_eq!(outcome(&m, &r), want_out, "{ctx}");
+                assert_eq!(logged(&h.log), p[4], "log, {ctx}: {:?}", h.log);
+                let want: Vec<&str> = p[5].splitn(3, ' ').collect();
+                assert_eq!(format!("{:x}", m.r32(0xC_0BA8)), want[0], "length, {ctx}");
+                assert_eq!(hexs(&m.mem[0xC_0B52..0xC_0B52 + 0x60]), want[1], "path, {ctx}");
+                assert_eq!(blocks(&m), want[2], "memory, {ctx}");
+            }
+            "loadsyn" => {
+                let size = args[0] as usize;
+                let h2 = m.dos.create("\\SYNTH.DAT").unwrap();
+                let bytes: Vec<u8> = (0..size).map(|i| ((i * 7 + size) & 0xFF) as u8).collect();
+                m.dos.write(h2, &bytes).unwrap();
+                m.dos.close(h2).unwrap();
+                m.mem[0x3F_0000..0x3F_000A].copy_from_slice(b"synth.dat\0");
+                let r = common::run(&mut m, |m| xninit::load(&mut h, m, 0x3F_0000, args[1]));
+                assert_eq!(outcome(&m, &r), want_out, "{ctx}");
+                assert_eq!(logged(&h.log), p[4], "log, {ctx}: {:?}", h.log);
+                let want: Vec<&str> = p[5].splitn(3, ' ').collect();
+                assert_eq!(format!("{:x}", m.r32(0xC_0BA8)), want[0], "length, {ctx}");
+                assert_eq!(hexs(&m.mem[0xC_0B52..0xC_0B52 + 0x60]), want[1], "path, {ctx}");
+                assert_eq!(blocks(&m), want[2], "memory, {ctx}");
             }
             "kbd" => {
                 let r = common::run(&mut m, |m| xninit::keyboard_handler(&mut h, m, Regs { ebx: args[0], ecx: args[1], ..Regs::default() }));
