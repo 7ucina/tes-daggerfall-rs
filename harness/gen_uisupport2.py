@@ -137,22 +137,24 @@ def case(n, aim):
         answers.append(r.choice([0, 1, 5, 0xffffffff, r.getrandbits(32)]))
     elif op == 'bbyte':
         rec = r.choice([0, REC, REC]) if not aim else top()
-        w(REC + 0xf, 1, r.getrandbits(8))
+        w(REC + 0xf, 1, r.getrandbits(8) | r.choice([0, 1, 1, 1]))
         v = r.getrandbits(32)
         w(REC + 2, 4, v)
-        w(0x195bf4, 4, r.choice([v, v - 1, v + 1, r.getrandbits(32)]))
+        w(0x195bf4, 4, r.choice([v, v - 1, v - 1, v + 1, r.getrandbits(32)]))
         if rec == 0:
             # the camera in a building (7DF35): up to a kind 2Bh flagged
             cam, b = obj(0), obj(1)
-            w(0x195aa4, 4, r.choice([cam, 0, 0x96969696]))
+            w(0x195aa4, 4, r.choice([cam, cam, cam, 0, 0x96969696]))
             w(cam, 1, r.choice([2, 0x20]))
             w(cam + 0x43, 4, b)
-            w(b, 1, r.choice([0x2b, 0x2b, 1]))
-            w(b + 0x15, 2, r.choice([1, 1, 0]))
+            w(b, 1, r.choice([0x2b, 0x2b, 0x2b, 0x2b, 1]))
+            w(b + 0x15, 2, r.choice([1, 1, 1, 1, 0]))
             w(b + 0x43, 4, 0)
-            w(b + 0x1b, 2, r.choice([0, 3, 0xffff]))
+            idx = r.choice([0, 3, 3, 3, 0xffff])
+            w(b + 0x1b, 2, idx)
             w(0x195bdc, 4, REC + 0x400)
-            w(REC + 0x400 + 0x2b, 4, REC - r.choice([0, 0x1a, 0x4e]))
+            # mostly the record found is REC itself
+            w(REC + 0x400 + 0x2b, 4, REC - (idx & 0xff) * 0x1a - r.choice([0, 0, 0, 0, 0, 0x1a]))
         regs = [rec]
     elif op == 'marker':
         cam, a, p, c, c2 = obj(0), obj(1), obj(2), obj(3), obj(4)
@@ -167,9 +169,12 @@ def case(n, aim):
         w(c, 1, r.choice([0x2b, 2]))
         w(c + 0x37, 4, c2)
         w(c2, 1, 0x2b)
+        pos = {}
         for o in (cam, p):
             for k in (7, 0xb, 0xf):
-                w(o + k, 4, r.randrange(-0x4000, 0x4000))
+                pos[o, k] = r.randrange(-0x800, 0x800)
+                w(o + k, 4, pos[o, k])
+        dx, dy, dz = (pos[cam, k] - pos[p, k] for k in (7, 0xb, 0xf))
         for o in (c, c2):
             b = o + 0x47
             cnt = r.choice([0, 1, 2, 5, 9])
@@ -177,8 +182,18 @@ def case(n, aim):
             w(b + 0xd, 4, REC if not aim or r.random() < 0.5 else top())
         for i in range(10):
             for k in range(3):
-                w(REC + 0x10 * i + 4 * k, 4, r.choice([r.randrange(-0x4000, 0x4000), r.getrandbits(32)]))
+                w(REC + 0x10 * i + 4 * k, 4, r.choice([r.randrange(-0x800, 0x800)] * 3 + [r.getrandbits(32)]))
             w(REC + 0x10 * i + 0xc, 4, r.getrandbits(32))
+        t = r.random()
+        if t < 0.25:
+            # the second marker where the first is: a tie
+            for k in range(3):
+                w(REC + 0x10 + 4 * k, 4, int.from_bytes(e.read(REC + 4 * k, 4), 'little'))
+        elif t < 0.45:
+            # the first exactly 100000 off (the starting best)
+            w(REC, 4, dx - 100000)
+            w(REC + 4, 4, dy)
+            w(REC + 8, 4, dz)
         regs = [r.choice([0, 1, 2, 2, 3])]
     elif op == 'hot':
         k = r.choice([0, 1, 3, 6, 0xffffffff])
@@ -196,14 +211,14 @@ def case(n, aim):
                 k, boxes]
         stack = [texts]
     elif op == 'icons':
+        i = r.randrange(11)
         w(0x195e7a, 1, r.choice([0, 1, 1, 2]))
         w(0x195e7f, 1, r.choice([0, 0, 1]))
-        w(0x199d70, 1, r.choice([0, 3, 5, 10, 0xff, r.randrange(11)]))
+        w(0x199d70, 1, r.choice([i, i, 0, 3, 5, 10, 0xff, r.randrange(11)]))
         w(0x196279, 1, r.getrandbits(8))
         w(0x195aa4, 4, r.getrandbits(32))
         regs = [r.choice([0, 1, 0x100])]
         # a box's edge or inside
-        i = r.randrange(11)
         b = image(0x185c58 + 12 * i, 8)
         x0, y0, x1, y1 = (int.from_bytes(b[k:k + 2], 'little', signed=True) for k in (0, 2, 4, 6))
         w(0x12ac04, 2, r.choice([x0, x0 + 1, x1 - 1, x1, (x0 + x1) // 2, mx]))
@@ -227,6 +242,11 @@ def case(n, aim):
             w(o + k, 4, r.randrange(-0x2000, 0x2000))
             w(p + k, 4, r.randrange(-0x2000, 0x2000))
         w(0x199718, 4, r.choice([0x7fffffff, 0, 0x800, r.randrange(0x3000), r.getrandbits(32)]))
+        if r.random() < 0.3:
+            # the nearest so far exactly as near (C7FD9)
+            pv = lambda a: int.from_bytes(e.read(a, 4), 'little', signed=True)
+            ax, az = abs(pv(o + 7) - pv(p + 7) - 0x298), abs(pv(o + 0xf) - pv(p + 0xf) - 0x7f3)
+            w(0x199718, 4, ax + az - (min(ax, az) >> 1))
         regs = [o]
     elif op == 'place':
         o, p = obj(0), obj(1)

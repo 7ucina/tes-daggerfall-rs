@@ -658,3 +658,59 @@ fn defaults7_gather_and_left_behind() {
         assert_eq!(e.defaulted().get(&a), None, "{a:x} runs for real");
     }
 }
+
+/// uisupport-2's routes: the table entry 45E45, the item count 757C9, the
+/// view's scale 80727, the wealth 7F558 and a letter 7F4DB, the icons'
+/// press 5D2DE, a container opened 7567B and the hot boxes 7EC8F (only
+/// with its fifth argument) run their ports.
+#[test]
+fn uisupport2_routines_run() {
+    let Some(mut e) = new_game() else { return };
+    let t = 0x1FF_F000;
+    // 45E45: three entries, the second with id 1234h
+    e.m.w32(0x19_6A90, t);
+    e.m.w32(0x19_6A8C, 3);
+    for i in 0..3u32 {
+        e.m.w16(t + 6 * i + 4, 0x1230 + 4 * i as u16);
+    }
+    assert_eq!(answer(&mut e, 0x4_5E45, &[0x1234]), t + 6);
+    assert_eq!(answer(&mut e, 0x4_5E45, &[0x9999]), 0);
+    // 757C9: a kind 2 object counted, others not
+    e.m.w32(0x19_0BE4, 5);
+    e.m.w8(t + 0x100, 2);
+    answer(&mut e, 0x7_57C9, &[t + 0x100]);
+    e.m.w8(t + 0x100, 3);
+    answer(&mut e, 0x7_57C9, &[t + 0x100]);
+    assert_eq!(e.m.r32(0x19_0BE4), 6);
+    // 80727: [C5400] set to 8
+    e.m.w32(0xC_5400, 0);
+    answer(&mut e, 0x8_0727, &[]);
+    assert_eq!(e.m.r32(0xC_5400), 8);
+    // 7F558 / 7F4DB: the gold carried counts; no letter worth 1 is found
+    let block = e.m.r32(0x19_5BE0);
+    let gold = e.m.r32(block + 0x85);
+    assert!(answer(&mut e, 0x7_F558, &[]) >= gold, "the wealth");
+    e.m.w32(0x19_5AF4, 0);
+    answer(&mut e, 0x7_F4DB, &[1]);
+    assert_eq!(e.m.r32(0x19_5B84), 1, "the tally set");
+    // 5D2DE: a press inside the first icon's box remembers it
+    e.m.w8(0x19_5E7A, 0);
+    e.m.w16(0x12_AC04, 0x14);
+    e.m.w16(0x12_AC06, 0xA8);
+    e.m.w8(0x19_9D70, 0xFF);
+    answer(&mut e, 0x5_D2DE, &[0]);
+    assert_eq!(e.m.r8(0x19_9D70), 0, "the first icon pressed");
+    // 7567B: the container's first content flagged, [1940D4] bit 1 off
+    e.m.w32(t + 0x200 + 0x3F, t + 0x300);
+    e.m.w16(t + 0x300 + 0x15, 0);
+    e.m.w8(0x19_40D4, 0xFF);
+    answer(&mut e, 0x7_567B, &[0, t + 0x200]);
+    assert_eq!(e.m.r16(t + 0x300 + 0x15) & 1, 1);
+    assert_eq!(e.m.r8(0x19_40D4) & 2, 0);
+    for a in [0x4_5E45, 0x7_57C9, 0x8_0727, 0x7_F558, 0x7_F4DB, 0x5_D2DE, 0x7_567B] {
+        assert_eq!(e.defaulted().get(&a), None, "{a:x} runs for real");
+    }
+    // 7EC8F without its texts (four arguments) stays by address
+    answer(&mut e, 0x7_EC8F, &[5, 0x16, 0, t]);
+    assert!(e.defaulted().get(&0x7_EC8F).is_some(), "7EC8F without its texts is answered by default");
+}
