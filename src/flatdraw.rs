@@ -57,7 +57,7 @@ const FOG_SCALE: u32 = 0x14_CC14;
 const SQRT: u32 = 0x15_E500;
 /// A kind-8 light's repeats before the port gives up (the original goes
 /// on until the shade reaches the limit, wrapping: millions of repeats for
-/// a step that wraps negative). Past what gen_flats' budget (5M
+/// a step that wraps negative). Past what gen_flatdraw's budget (5M
 /// instructions, ~9 a repeat) runs; a real light (+0Ch >= 100h) needs at
 /// most 32K. Its aimed wraps need under 1K or over 4M.
 const REPEATS: u32 = 1 << 20;

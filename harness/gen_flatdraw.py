@@ -1,4 +1,4 @@
-"""XnGine's flat (billboard) drawers (src/flats.rs, tests/flats.rs): the
+"""XnGine's flat (billboard) drawers (src/flatdraw.rs, tests/flatdraw.rs): the
 set-up 155610 and the drawers 157620, 157800, 157B20, 157E20, each called
 as 155200 calls a flat's span (15527B, `call [esi+3Ch]`): ESI the surface,
 EDI the destination less one, EBP the count, EBX the start x, ECX the

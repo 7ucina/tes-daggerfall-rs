@@ -1,6 +1,6 @@
-//! XnGine's flat drawers (src/flats.rs) against the original
-//! (harness/gen_flats.py).
-use daggerfall::flats;
+//! XnGine's flat drawers (src/flatdraw.rs) against the original
+//! (harness/gen_flatdraw.py).
+use daggerfall::flatdraw;
 use daggerfall::machine::Machine;
 mod common;
 use common::{fill, fnv, hex};
@@ -25,7 +25,7 @@ fn digest(m: &Machine, (a, n): (u32, usize)) -> String {
     format!("{:08x}", fnv(&m.mem[a as usize..a as usize + n]))
 }
 
-/// gen_flats.setup: the reciprocal table and the drawers pointed at it.
+/// gen_flatdraw.setup: the reciprocal table and the drawers pointed at it.
 fn setup(m: &mut Machine) {
     for i in 1..0x1_0000u32 {
         m.w32(RECIP + 4 * i, 0x100_0000 / i);
@@ -44,7 +44,7 @@ fn matches_original() {
     let mut m = Machine::new(&img);
     let (mut cases, mut faults, mut picks) = (0, 0, [0u32; 4]);
     let mut ops = std::collections::HashMap::new();
-    for line in common::vectors("flats.txt").lines() {
+    for line in common::vectors("flatdraw.txt").lines() {
         let p: Vec<&str> = line.split(" | ").collect();
         m.mem.copy_from_slice(&base.mem);
         m.dpmi_top = base.dpmi_top;
@@ -67,14 +67,14 @@ fn matches_original() {
         let (dst, count, x, depth) = (c[0], c[1], c[2], c[3]);
         let res = common::run(&mut m, |m| {
             if op != "draw" {
-                flats::setup(m, PAGE.0)?;
+                flatdraw::setup(m, PAGE.0)?;
                 if m.faulted() {
                     return None;
                 }
             }
             if op != "setup" {
                 let d = if op == "flat" { m.r32(PAGE.0 + 0x3C) } else { drawer };
-                assert!(flats::span(m, d, PAGE.0, dst, count, x, depth), "case {case}: drawer {d:x}");
+                assert!(flatdraw::span(m, d, PAGE.0, dst, count, x, depth), "case {case}: drawer {d:x}");
             }
             if m.faulted() { None } else { Some(()) }
         });
@@ -92,7 +92,7 @@ fn matches_original() {
             }
         }
         if op != "draw" && p[4] == "ok" {
-            let k = flats_index(m.r32(PAGE.0 + 0x3C));
+            let k = flatdraw_index(m.r32(PAGE.0 + 0x3C));
             picks[k] += 1;
         }
         let ds = format!(
@@ -106,17 +106,17 @@ fn matches_original() {
         assert_eq!(ds, p[5], "state, case {case}: {} {}", op, p[1]);
         cases += 1;
     }
-    eprintln!("flats: {cases} compared, {faults} faults, ops {ops:?}, picks (unlit, shaded, fogged, blend) {picks:?}");
+    eprintln!("flatdraw: {cases} compared, {faults} faults, ops {ops:?}, picks (unlit, shaded, fogged, blend) {picks:?}");
     assert!(cases >= 1000 && faults > 10, "{cases} cases, {faults} faults");
     assert!(picks.iter().all(|&n| n > 10), "picks {picks:?}");
 }
 
-fn flats_index(d: u32) -> usize {
+fn flatdraw_index(d: u32) -> usize {
     match d {
-        flats::UNLIT => 0,
-        flats::SHADED => 1,
-        flats::FOGGED => 2,
-        flats::BLEND => 3,
+        flatdraw::UNLIT => 0,
+        flatdraw::SHADED => 1,
+        flatdraw::FOGGED => 2,
+        flatdraw::BLEND => 3,
         _ => panic!("155610 picked {d:x}"),
     }
 }

@@ -11,11 +11,11 @@ and inserts its polygon through 158360. Each span of the flat then goes
 through 155200's `call [esi+3Ch]` (15527B), with its own register
 convention: ESI the surface, EDI the destination less one, EBP the count,
 EBX the start x, ECX the depth. So the port is a new module,
-**src/flats.rs**, entered through `flats::span` (mirroring 15527B's call),
+**src/flatdraw.rs**, entered through `flatdraw::span` (mirroring 15527B's call),
 and not through `render::span`. The first span reaches 155610, which only
 picks the drawer and returns, so that span draws nothing. That is kept.
 
-## Ported (src/flats.rs)
+## Ported (src/flatdraw.rs)
 
 - **155610** (`setup`): +4Ch nonzero takes 157E20 (blend). Otherwise:
   - The shade starts at (+44h >> 8 & FF00h) + 186A0h.
@@ -48,7 +48,7 @@ picks the drawer and returns, so that span draws nothing. That is kept.
   inside a pixel's code. An offset past the template runs all 8 pixels,
   and the stray C3 lands in memory that is digested (XN covers it).
 
-## Cases (harness/gen_flats.py, tests/vectors/flats.txt, 1650)
+## Cases (harness/gen_flatdraw.py, tests/vectors/flatdraw.txt, 1650)
 
 - The session is a booted one, plus the reciprocal table and the four
   `[ecx*4+imm]` sites pointed at it.
@@ -77,7 +77,7 @@ picks the drawer and returns, so that span draws nothing. That is kept.
 
 ## Mutants
 
-60 mutants over src/flats.rs (tools/mutate.py, test `flats`), all caught
+60 mutants over src/flatdraw.rs (tools/mutate.py, test `flatdraw`), all caught
 or equivalent:
 - Sweep 1 caught 37 of 51 (one more needed `@@`). Block 1 then caught the
   32 cap, the kind-8 `<< 8`, `d2 < reach` against `<=`, and the
@@ -99,4 +99,4 @@ or equivalent:
 - **The sky pass 13E600 itself** is not ported.
 - **154E20 / 158360**, the flats queue's path into 155200, belongs to the
   renderer part-4 round (poly/objpass). Once it is wired, 15527B's call
-  goes to `flats::span`.
+  goes to `flatdraw::span`.
