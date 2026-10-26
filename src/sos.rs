@@ -52,6 +52,11 @@ pub trait SosHooks {
     /// B1437 (song jumps), A1A2B (a song's volume), A55A2, A3C53 (the PIT),
     /// A3D54 / A3D80.
     fn call(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32;
+    /// A5FED: memory A5F87 gave back (its size as allocated); by address
+    /// unless overridden.
+    fn free(&mut self, m: &mut Machine, ptr: u32, size: u32) {
+        self.call(m, 0xA_5FED, &[ptr, size]);
+    }
 }
 
 fn sx16(m: &Machine, a: u32) -> u32 {
@@ -1203,6 +1208,253 @@ fn replay(m: &mut Machine, h: &mut impl SosHooks, t: u32) {
                 p = p.wrapping_add(2);
                 send(m, h, dev, ch | 0xB0, c, v, 3);
             }
+        }
+    }
+}
+
+/// 9E61A: timer slot `slot` removed; the PIT set for the fastest rate
+/// left (FF00h, the BIOS chain, doesn't count; FFFFh with none), each
+/// live slot's step recomputed for it and its accumulator cleared.
+pub fn timer_remove(m: &mut Machine, h: &mut impl SosHooks, slot: u32) {
+    m.w32(CALLBACKS.wrapping_add(slot.wrapping_mul(4)), 0);
+    let mut fastest = 0u32;
+    for i in 0..16 {
+        let r = m.r32(RATES + i * 4);
+        if m.r32(CALLBACKS + i * 4) != 0 && r > fastest && r != 0xFF00 {
+            fastest = r;
+        }
+    }
+    // 9E7E2: the divisor kept, the PIT programmed
+    let div = if fastest == 0 { 0xFFFF } else { 0x12_34DC / fastest };
+    m.w32(PIT, div);
+    h.call(m, 0xA_3C53, &[div]);
+    if m.r8(TIMER_FLAGS) & 1 != 0 {
+        h.call(m, 0xA_3D54, &[]);
+    }
+    for i in 0..16 {
+        if m.r32(CALLBACKS + i * 4) == 0 {
+            continue;
+        }
+        let r = m.r32(RATES + i * 4);
+        let step = if r == 0xFF00 {
+            if m.r32(PIT) == 0xFFFF { 0x1_0000 } else { 0x12_3333 / (0x12_34DC / m.r32(PIT)) }
+        } else {
+            (r << 16) / (0x12_34DC / m.r32(PIT))
+        };
+        m.w32(STEPS + i * 4, step);
+        m.w32(ACCS + i * 4, 0);
+    }
+    if m.r8(TIMER_FLAGS) & 1 != 0 {
+        h.call(m, 0xA_3D80, &[]);
+    }
+}
+
+/// A2857: song `slot` stopped: its timer slot removed (unless -1, whose
+/// song entry is written regardless: [18B6B8], the last accumulator),
+/// then, still playing, every track's notes off and its record let go
+/// (AC0ED) and the song rewound (A067D). 0, or 0Ah (no song) / 19h (not
+/// loaded or not playing).
+pub fn stop(m: &mut Machine, h: &mut impl SosHooks, slot: u32) -> u32 {
+    if slot >= 32 {
+        return 0xA;
+    }
+    let song = m.r32(SONGS + slot * 4);
+    if song == 0 {
+        return 0xA;
+    }
+    if m.r8(song + 0x21) & 0x10 == 0 || m.r8(song + 0x21) & 0x80 == 0 {
+        return 0x19;
+    }
+    let t = sx16(m, song + 0xC6);
+    if t != 0xFFFF_FFFF {
+        timer_remove(m, h, t);
+    }
+    let t = sx16(m, song + 0xC6);
+    m.w32(SLOT_SONGS.wrapping_add(t.wrapping_mul(4)), 0xFF);
+    m.w16(song + 0xC6, 0xFFFF);
+    if m.r8(song + 0x21) & 0x80 != 0 {
+        all_off(m, h, slot);
+        m.w8(song + 0x21, m.r8(song + 0x21) & 0x7F);
+        let s = sx16(m, song + 0xC8);
+        rewind(m, h, s);
+    }
+    0
+}
+
+/// AC0ED: every track of song `slot`, group by group: off the lock list,
+/// B0h 6Ch (its notes off), and its record let go unless muted.
+fn all_off(m: &mut Machine, h: &mut impl SosHooks, slot: u32) {
+    let song = m.r32(SONGS.wrapping_add(slot.wrapping_mul(4)));
+    let mut p = m.r32(song + 0xF8);
+    let groups = m.r8(p) as u32;
+    p = p.wrapping_add(1);
+    for _ in 0..groups {
+        let n = m.r8(p) as u32;
+        p = p.wrapping_add(1);
+        for _ in 0..n {
+            let t = m.r32(p);
+            lock_remove(m, t);
+            event(m, h, song, t, 0xB0, 0x6C, 0, 0, 0);
+            if !muted(m, t) {
+                unlock(m, h, t);
+            }
+            p = p.wrapping_add(4);
+        }
+    }
+}
+
+/// A067D: song `slot` rewound: volume 7Fh, counters, lists and the
+/// note-off list cleared, its tracks set up again (A724F) and the active
+/// list rebuilt, the note list filled with FFh. 0, 0Ah, 18h (not loaded)
+/// or 1Ah (no track set up).
+pub fn rewind(m: &mut Machine, h: &mut impl SosHooks, slot: u32) -> u32 {
+    if slot >= 32 {
+        return 0xA;
+    }
+    if m.r8(m.r32(SONGS + slot * 4).wrapping_add(0x21)) & 0x10 == 0 {
+        return 0x18;
+    }
+    let song = m.r32(SONGS + slot * 4);
+    if song == 0 {
+        return 0xA;
+    }
+    m.w16(song + 0x106, 0x7F);
+    m.w16(song + 0x104, 0);
+    m.w32(song + 0xCA, 0);
+    m.w32(song + 0xCE, 0);
+    m.w16(song + 0xE6, 0);
+    m.w32(song + 0xEC, 0);
+    m.w32(song + 0xF0, 0);
+    m.w32(song + 0xFC, 0);
+    m.w32(song + 0x100, 0);
+    let mut i = 0u32;
+    while i < sx16(m, song + 0xE4) {
+        let t = m.r32(m.r32(song + 0xE8).wrapping_add(i * 4));
+        if track_init(m, h, song, t) == 0 {
+            m.w16(song + 0xE6, m.r16(song + 0xE6).wrapping_add(1));
+            activate(m, song, t);
+        }
+        i += 1;
+    }
+    // A1944: memset
+    let notes = m.r32(song + 0xDE);
+    let n = sx16(m, song + 0xE2).wrapping_mul(0x12);
+    for k in 0..n {
+        m.w8(notes.wrapping_add(k), 0xFF);
+    }
+    if m.r16(song + 0xE6) == 0 { 0x1A } else { 0 }
+}
+
+/// A0517: song `slot` unloaded: (a track on an A005h device goes to
+/// A545A first, which can refuse) its slot cleared, the note list and the
+/// channel table freed (A5FED, sized as allocated: the tracks are set up
+/// again to count them), the song marked unloaded (+21h bit 10h). 0, 0Ah,
+/// or 1 when refused.
+pub fn unload(m: &mut Machine, h: &mut impl SosHooks, slot: u32) -> u32 {
+    if slot >= 32 {
+        return 0xA;
+    }
+    let song = m.r32(SONGS + slot * 4);
+    if song == 0 {
+        return 0xA;
+    }
+    let mut i = 0u32;
+    while i < sx16(m, song + 0xE4) {
+        let t = m.r32(m.r32(song + 0xE8).wrapping_add(i * 4));
+        let dev = sx16(m, t + 0x5F);
+        if m.r8(t + 0x21) & 0x10 != 0
+            && m.r32(DEVICES.wrapping_add(dev.wrapping_mul(DEVICE))) == 0xA005
+            && h.call(m, 0xA_545A, &[dev, t]) != 0
+        {
+            return 1;
+        }
+        i += 1;
+    }
+    m.w32(SONGS + slot * 4, 0);
+    let notes = m.r32(song + 0xDE);
+    let size = sx16(m, song + 0xE2).wrapping_mul(0x12);
+    h.free(m, notes, size);
+    let mut n = 0u32;
+    let mut i = 0u32;
+    while i < sx16(m, song + 0xE4) {
+        let t = m.r32(m.r32(song + 0xE8).wrapping_add(i * 4));
+        if track_init(m, h, song, t) == 0 {
+            n = n.wrapping_add(1);
+        }
+        i += 1;
+    }
+    let table = m.r32(song + 0xF8);
+    h.free(m, table, n.wrapping_mul(5).wrapping_add(1));
+    m.w8(song + 0x21, m.r8(song + 0x21) & 0xEF);
+    0
+}
+
+/// A2941: 0 while song `slot` plays, 1 when it doesn't, 0Ah without one.
+pub fn done(m: &Machine, slot: u32) -> u32 {
+    if slot >= 32 {
+        return 0xA;
+    }
+    let song = m.r32(SONGS + slot * 4);
+    if song == 0 {
+        0xA
+    } else if m.r8(song + 0x21) & 0x80 == 0 {
+        1
+    } else {
+        0
+    }
+}
+
+/// A1A2B: song `slot`'s volume (+106h) `v`: unless +20h bit 1, each
+/// channel group's first unmuted track's record gets its 07h volume again
+/// (raw +14h scaled by `v`, the master volume and +18h) and sends it.
+pub fn song_volume(m: &mut Machine, h: &mut impl SosHooks, slot: u32, v: u32) -> u32 {
+    if slot >= 32 {
+        return 0xA;
+    }
+    let song = m.r32(SONGS + slot * 4);
+    if song == 0 {
+        return 0xA;
+    }
+    m.w16(song + 0x106, v as u16);
+    if m.r8(song + 0x20) & 1 != 0 {
+        return 0;
+    }
+    let mut p = m.r32(song + 0xF8);
+    let groups = m.r8(p) as u32;
+    p = p.wrapping_add(1);
+    for _ in 0..groups {
+        let n = m.r8(p) as u32;
+        p = p.wrapping_add(1);
+        let mut q = p;
+        for _ in 0..n {
+            let t = m.r32(q);
+            if !muted(m, t) {
+                let rec = m.r32(t + 0x81);
+                let a = m.r32(rec + 0x14).wrapping_mul(v) / 0x7F;
+                let a = a.wrapping_mul(m.r32(VOLUME)) / 0x7F;
+                let a = a.wrapping_mul(m.r32(rec + 0x18)) / 0x7F;
+                m.w32(rec + 0x1C, a);
+                if m.r32(rec + 8) != 0xFFFF_FFFF {
+                    let status = m.r32(rec + 8) | 0xB0;
+                    send(m, h, sx16(m, t + 0x5F), status, 7, a, 3);
+                }
+                break;
+            }
+            q = q.wrapping_add(4);
+        }
+        p = p.wrapping_add(n * 4);
+    }
+    0
+}
+
+/// A1D3C: the master volume, and every loaded song's volume sent again.
+pub fn master_volume(m: &mut Machine, h: &mut impl SosHooks, v: u32) {
+    m.w32(VOLUME, v);
+    for i in 0..32 {
+        let song = m.r32(SONGS + i * 4);
+        if song != 0 {
+            let sv = sx16(m, song + 0x106);
+            song_volume(m, h, i, sv);
         }
     }
 }

@@ -148,3 +148,4 @@ pub mod ambient;
 pub mod weapon;
 pub mod xnpick;
 pub mod sos;
+pub mod sosez;
