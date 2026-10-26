@@ -1305,7 +1305,7 @@ impl Engine {
         let m = &mut self.m;
         let p = m.r32(PLAYER);
         // generate.c's screens name the character and finish it themselves
-        if !opts.creation.as_ref().is_some_and(|c| c.screens.is_some()) {
+        if opts.creation.as_ref().is_none_or(|c| c.screens.is_none()) {
             for (i, b) in opts.name.bytes().take(0x1F).chain([0]).enumerate() {
                 m.w8(p + i as u32, b);
             }
