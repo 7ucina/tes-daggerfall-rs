@@ -53,7 +53,7 @@ fn songs_match_every_song() {
         let p: Vec<&str> = line.split(" | ").collect();
         let d = RefCell::new(Opl3Driver::from_file(&drv).expect("no OPL3 driver"));
         d.borrow_mut().init();
-        let mut h = sosrun::Hooks { sink: |msg| d.borrow_mut().send(msg), allocs: Vec::new(), calls: Vec::new() };
+        let mut h = sosrun::Hooks::new(|msg| d.borrow_mut().send(msg));
         sosrun::start(&mut m, &mut h, start, &bsa);
         d.borrow_mut().set_bank(mel.clone());
         d.borrow_mut().set_bank(drum.clone());

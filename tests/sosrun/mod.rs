@@ -4,16 +4,25 @@
 use daggerfall::machine::Machine;
 use daggerfall::sos::{self, SosHooks};
 
-/// The sequencer's hooks: messages to `sink`, the recorded allocations,
-/// any call the port shouldn't make kept in `calls`.
+/// The sequencer's hooks: messages to `sink` (their lengths kept in
+/// `lens`), the recorded allocations, any call the port shouldn't make
+/// kept in `calls`.
 pub struct Hooks<F: FnMut([u8; 3])> {
     pub sink: F,
+    pub lens: Vec<u8>,
     pub allocs: Vec<u32>,
     pub calls: Vec<u32>,
 }
 
+impl<F: FnMut([u8; 3])> Hooks<F> {
+    pub fn new(sink: F) -> Hooks<F> {
+        Hooks { sink, lens: Vec::new(), allocs: Vec::new(), calls: Vec::new() }
+    }
+}
+
 impl<F: FnMut([u8; 3])> SosHooks for Hooks<F> {
-    fn send(&mut self, _: &mut Machine, _: u32, msg: [u8; 3], _: u32) {
+    fn send(&mut self, _: &mut Machine, _: u32, msg: [u8; 3], len: u32) {
+        self.lens.push(len as u8);
         (self.sink)(msg);
     }
     fn alloc(&mut self, _: &mut Machine, _: u32) -> u32 {
@@ -66,6 +75,8 @@ pub fn start<F: FnMut([u8; 3])>(m: &mut Machine, h: &mut Hooks<F>, line: &str, b
     let id = hex(st["dev"]);
     m.w32(sos::DEVICES, id);
     m.w32(sos::DEVICES + 4, hex(st["chan"]));
+    // 9EC82 loaded the driver before the records: the entry's flags bit 0
+    m.w8(sos::DEVICES - 3, 1);
     m.w32(sos::PIT, hex(st["pit"]));
     // sosez's init leaves the timer's bit 0: the IRQ masked around changes
     m.w8(sos::TIMER_FLAGS, 1);
