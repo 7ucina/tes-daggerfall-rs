@@ -23,7 +23,7 @@ Lines (init | plants | answers | outcome | log | digests):
   both sides, the port's GameInitHooks::game_call), XnGine's shut-down
   routines on the exits ("t ADDR"), the driver call
   ("d TARGET EAX"), XnGine's timer waits ("w TICKS"), the fatal boxes
-  ("box MSG"), and "f rumor" when the game's ARENA2\RUMOR.DAT is still
+  ("box MSG"), and "f rumor" when the game's ARENA2\\RUMOR.DAT is still
   there after (4ED36 removes it), as count + fnv;
 - digests: memory in 1 MB blocks (the emulator's stack 3E0000..400000 and
   the C start-up's leftovers at 1B5000 left out, as gen_xninit does).
