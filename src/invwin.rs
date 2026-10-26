@@ -1828,3 +1828,74 @@ pub fn add_arrows(m: &mut Machine, h: &mut impl crate::itemgen::ItemHooks, owner
     }
     Some(())
 }
+
+/// 135D00 for (archive, record), and once more after 135E39 if it gave 0:
+/// the picture's record (+0Ch its header).
+fn texture_record(m: &mut Machine, h: &mut impl ActionHooks, arch: u32, rec: u32) -> u32 {
+    let mut r = h.call(m, 0x13_5D00, &[arch, rec, 0xFFFF_FFFF]);
+    if r == 0 {
+        h.call(m, 0x13_5E39, &[]);
+        r = h.call(m, 0x13_5D00, &[arch, rec, 0xFFFF_FFFF]);
+    }
+    r
+}
+
+/// The sprite C0700 for a header `hdr` (+4 width, +6 height, +8 flags -
+/// drawn shaded, 8000h - +0Eh the offset of its pixels): None where it
+/// faults, or where the original runs into garbage (a modelled stop).
+fn sprite_of(m: &mut Machine, hdr: u32, x: u32, y: u32, w: u32, ht: u32) -> Option<()> {
+    let sw = m.r16(hdr.wrapping_add(4)) as u32;
+    let sh = m.r16(hdr.wrapping_add(6)) as u32;
+    let flags = (m.r16(hdr.wrapping_add(8)) | 0x8000) as u32;
+    let data = hdr.wrapping_add(m.r32(hdr.wrapping_add(0xE)));
+    match crate::image::sprite(m, x, y, w, ht, sw, sh, flags, data)? {
+        crate::image::Sprite::Done => Some(()),
+        crate::image::Sprite::Garbage => None,
+    }
+}
+
+/// 93A6A: the item block `b`'s picture (archive +32h >> 7, record +32h &
+/// 7Fh, through 135D00) shrunk to fit row `row` of the cell table `table`
+/// less 4 each way (7D19B, on its stack words) and centred in it, shaded
+/// (C0700 with flags | 8000h).
+pub fn item_picture(m: &mut Machine, h: &mut impl ActionHooks, b: u32, table: u32, row: u32) -> Option<()> {
+    let id = m.r16(b.wrapping_add(0x32)) as u32;
+    let rec = texture_record(m, h, id >> 7, id & 0x7F);
+    let hdr = m.r32(rec.wrapping_add(0xC));
+    let c = row.wrapping_mul(0xC).wrapping_add(table);
+    let (x0, y0) = (sx(m.r16(c)), sx(m.r16(c.wrapping_add(2))));
+    let (x1, y1) = (sx(m.r16(c.wrapping_add(4))), sx(m.r16(c.wrapping_add(6))));
+    let cx = (x0 + x1) >> 1;
+    let cy = (y0 + y1) >> 1;
+    let bw = m.r16(c.wrapping_add(4)).wrapping_sub(m.r16(c)).wrapping_sub(4);
+    let bh = m.r16(c.wrapping_add(6)).wrapping_sub(m.r16(c.wrapping_add(2))).wrapping_sub(4);
+    let (w, ht) = crate::image::fit_size(
+        m.r16(hdr.wrapping_add(4)),
+        m.r16(hdr.wrapping_add(6)),
+        bw as i16 as i32 as u32,
+        bh as i16 as i32 as u32,
+    );
+    let (w, ht) = (w as i16 as i32, ht as i16 as i32);
+    if m.faulted() {
+        return None;
+    }
+    let x = (cx as i16 as i32).wrapping_sub(w >> 1);
+    let y = (cy as i16 as i32).wrapping_sub(ht >> 1);
+    sprite_of(m, hdr, x as u32, y as u32, w as u32, ht as u32)
+}
+
+/// 93DCB: the mark (archive `arch`, record `rec`, through 135D00) centred
+/// in row `row` of the cell table `table` at its own size, shaded.
+pub fn mark(m: &mut Machine, h: &mut impl ActionHooks, arch: u32, rec: u32, table: u32, row: u32) -> Option<()> {
+    let r = texture_record(m, h, arch, rec);
+    let hdr = m.r32(r.wrapping_add(0xC));
+    let c = row.wrapping_mul(0xC).wrapping_add(table);
+    let cx = (sx(m.r16(c)) + sx(m.r16(c.wrapping_add(4)))) >> 1;
+    let cy = (sx(m.r16(c.wrapping_add(2))) + sx(m.r16(c.wrapping_add(6)))) >> 1;
+    let w = m.r16(hdr.wrapping_add(4)) as i32;
+    let ht = m.r16(hdr.wrapping_add(6)) as i32;
+    if m.faulted() {
+        return None;
+    }
+    sprite_of(m, hdr, cx.wrapping_sub(w >> 1) as u32, cy.wrapping_sub(ht >> 1) as u32, w as u32, ht as u32)
+}

@@ -84,6 +84,24 @@ BUFS = [(SCRATCH + 0xd6d8, 0x200), (SCRATCH + 0xf618, 0x100), (SLOTBUF, 0x80), (
         (HITMAP, 0x7d * 0xd0), (SCREEN, 64000)]
 # the pictures [1AA41C..1AA43C] (filled, then headers written), the icons
 PICBUFS = [(PICS + k * 0x10000, 0x10000) for k in range(9)]
+# PART 'screen' (gen_invscreen.py, tests/invwin.rs's screen test): the
+# window drawn for real (92ED8 only, its own stream): XnGine's copies
+# 144F68/144FB4, the two-colour text 7CA1F (the real fonts, font 4
+# current), the doll's copy CE31C, the item pictures 93A6A and marks 93DCB
+# with the sprite C0700 (code buffer CODEBUF); the window's pictures the
+# game's files (92349 reads them whole: INVE00/01/02/05/06/07I0.IMG,
+# SHOP00I0.IMG, INVE16I0.CIF; the two named at run time stay random);
+# 135D00 answers RECBUF, or a miss for 135E39 to retry (+0Ch its
+# picture: the case's size, flags and offset, random pixels 100h apart);
+# the doll's buffer [195B64] random. The screen's digest is BUFS' last.
+PART = globals().get('PART', '')
+CODEBUF, RECBUF, DOLLBUF, FONTBASE = 0x900000, 0x920000, 0x930000, 0x940000
+ARENA2 = os.path.join(sys.argv[2], 'ARENA2')
+GAME_PICS = {0: 'INVE00I0.IMG', 1: 'INVE01I0.IMG', 2: 'INVE02I0.IMG', 3: 'INVE05I0.IMG', 4: 'INVE06I0.IMG',
+             5: 'INVE07I0.IMG', 8: 'SHOP00I0.IMG'}
+PIC_FILES = {k: open(os.path.join(ARENA2, f), 'rb').read() for k, f in GAME_PICS.items()}
+CIF_FILE = open(os.path.join(ARENA2, 'INVE16I0.CIF'), 'rb').read()
+FONT_FILES = [open(os.path.join(ARENA2, 'FONT%04d.FNT' % i), 'rb').read() for i in range(5)]
 SELECTED, OTHER, WAGON = 0x1aa55c, 0x1aa57c, 0x1959e8
 LOW = e.read(0, 0x10000)
 
@@ -99,11 +117,20 @@ for addr, regs in [(0x3ec2a, ('eax', 'edx')), (0x3f09f, ('eax', 'edx')), (0x7cba
                    (0x96f95, ('eax',)), (0x7de23, ('eax',)), (0x8a4e4, ('eax',)), (0x5afd5, ('eax',)),
                    (0x60430, ('eax', 'edx')), (0x6077f, ('eax', 'edx')), (0x5f75b, ('eax', 'edx')),
                    (0x92349, ()), (0x92476, ()), (0xcd308, ()), (0xcd31a, ()), (0x135e90, ()),
-                   (0x93a6a, ('eax', 'edx', 'ebx')),
-                   (0x93bd9, ('eax', 'edx', 'ebx')), (0x93dcb, ('eax', 'edx', 'ebx', 'ecx')),
+                   (0x93bd9, ('eax', 'edx', 'ebx')),
                    (0x30f39, ()), (0x40c87, ('eax',)),
                    (0x4f5f3, ())]:
     e.record(addr, '%x' % addr, calls, regs=regs)
+if PART == 'screen':
+    # a miss (0) where (archive ^ record) & 3 is 0, unless just after
+    # 135E39: the retry finds it
+    e.record(0x135d00, '135d00', calls, regs=('eax', 'edx', 'ebx'),
+             ret=lambda: 0 if (e.reg('eax') ^ e.reg('edx')) & 3 == 0
+             and not (calls and calls[-1].startswith('135e39')) else RECBUF)
+    e.record(0x135e39, '135e39', calls, regs=())
+else:
+    e.record(0x93a6a, '93a6a', calls, regs=('eax', 'edx', 'ebx'))
+    e.record(0x93dcb, '93dcb', calls, regs=('eax', 'edx', 'ebx', 'ecx'))
 spawned = [0]
 e.record(0x63495, '63495', calls, regs=('eax',), ret=lambda: spawned[0])
 e.record(0x42f0f, '42f0f', calls, regs=('eax',), ret=lambda: answers['key'])
@@ -118,8 +145,43 @@ def five(addr):
     e.stub(addr, fn)
 
 
-for a in (0x144f68, 0x144fb4, 0x7ca1f, 0xce31c):
-    five(a)
+if PART != 'screen':
+    for a in (0x144f68, 0x144fb4, 0x7ca1f, 0xce31c):
+        five(a)
+else:
+    for i in range(5):
+        e.write(FONTBASE + i * 0x4000, FONT_FILES[i])
+
+
+def screen_setup(n, writes):
+    """PART 'screen', each case after the restore (the image holds
+    XnGine's screen and font state): the screen's rows, pitch, the game's
+    full-screen clip, the fonts (font 4 current); the window's pictures
+    from the game's files over the random ones; C0700's code buffer and
+    135D00's record (tests/invwin.rs screen_setup does the same)."""
+    for i in range(200):
+        e.w32(0x142950 + 4 * i, 320 * i)
+    e.w32(0x142930, 320)
+    for i, v in enumerate((0, 0, 319, 199)):
+        e.w32(0x142940 + 4 * i, v)
+    e.call(0x12DB00)
+    for i in range(5):
+        e.w32(0x12DA54 + 4 * i, FONTBASE + i * 0x4000)
+    e.call(0x12DB50, eax=4)
+    for k, data in PIC_FILES.items():
+        e.write(PICS + k * 0x10000, data)
+    e.write(CIF, CIF_FILE)
+    e.write(RECBUF, bytes(fill(n * 32 + 40, 0x10000)))
+    # the paper doll's buffer [195B64] (58E15 stubbed; CE31C copies it;
+    # the pointer is written with the others below)
+    e.write(DOLLBUF, bytes(fill(n * 32 + 41, 0x10000)))
+    w(writes, 0x147954, 4, CODEBUF)
+    hdr = RECBUF + 0x100
+    w(writes, RECBUF + 0xc, 4, hdr)
+    w(writes, hdr + 4, 2, r.choice([4, 8, 16, 24, 32, r.randrange(3, 64), r.randrange(3, 120)]))
+    w(writes, hdr + 6, 2, r.choice([4, 8, 16, 24, 32, r.randrange(3, 64), r.randrange(3, 120)]))
+    w(writes, hdr + 8, 2, r.choice([0, 0, 0x8000, r.getrandbits(16) & ~8]))
+    w(writes, hdr + 0xe, 4, r.choice([0x20, 0x40, r.randrange(0x12, 0x200)]))
 
 
 def typed(m):
@@ -280,15 +342,17 @@ def case(n):
     w(writes, shop, 2, 0)
     w(writes, shop + 2, 2, 0)
     w(writes, shop + 4, 2, 0x140)
-    # the icons: twelve records of 8x8
+    # the icons: twelve records of 8x8 (PART 'screen': the game's file)
     w(writes, 0x1aa440, 4, CIF)
-    for i in range(12):
+    for i in range(12 if PART != 'screen' else 0):
         rec = CIF + i * 0x4c
         w(writes, rec + 4, 2, r.choice([8, 8, 0x20, 1]))
         w(writes, rec + 6, 2, r.choice([8, 8, 0x10, 1]))
         w(writes, rec + 10, 2, 0x40)
     w(writes, 0x143550, 4, SCREEN)
     w(writes, 0x195c44, 4, SCRATCH)
+    if PART == 'screen':
+        screen_setup(n, writes)
     w(writes, 0x195af4, 4, SLOTBUF)
     w(writes, 0x195aa4, 4, CAMERA)
     w(writes, 0x195a9c, 4, SHOPREC)
@@ -305,7 +369,7 @@ def case(n):
     w(writes, KINDS + 2 * len(kinds), 1, 0xff)
     w(writes, 0x195bf8, 4, FLAGBUF)
     w(writes, 0x195b74, 4, HITMAP)
-    w(writes, 0x195b64, 4, r.getrandbits(32))
+    w(writes, 0x195b64, 4, r.getrandbits(32) if PART != 'screen' else DOLLBUF)
     for off in (7, 0xb, 0xf):
         w(writes, CAMERA + off, 4, r.choice([0, 0x1000, r.getrandbits(32)]))
     w(writes, MAPREC + 0x1b, 2, r.getrandbits(16))
@@ -646,7 +710,7 @@ if os.environ.get('INVWIN_STATS'):
             STATS[addr] += 1
         e.uc.hook_add(emu.UC_HOOK_CODE, hit, begin=int(a, 16), end=int(a, 16))
 FORCE = None
-for n in range(count):
+for n in range(count if PART != 'screen' else 0):
     print(case(n))
 
 
@@ -772,6 +836,13 @@ def aim_repair_doll(writes, objs, pb):
 
 
 seed = int(sys.argv[3]) if len(sys.argv) > 3 else 1
+if PART == 'screen':
+    # only the window's drawing, on its own stream
+    r = random.Random(seed * 1000 + 50)
+    FORCE = ('draw', lambda writes, objs, pb: None)
+    for n in range(count):
+        print(case(n))
+    sys.exit(0)
 n = count
 for k, (op, fn) in enumerate([('draw', aim_lent_price), ('pilec', aim_lent_high), ('draw', aim_repair_due),
                               ('close', aim_wagon_lent), ('draw', aim_holiday_groups),
