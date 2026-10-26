@@ -1,0 +1,577 @@
+//! XnGine's textured span drawers: the routines the span loop (12A870,
+//! render.rs) calls through a surface's +3Ch for textured surfaces.
+//!
+//! A surface's first span goes to a set-up drawer chosen when the
+//! polygon pass made it (the table at 12A009, indexed by the texture
+//! record's +10h): 12A700 (an untextured lit surface), 15BB8C (a textured
+//! one) or 12A740. Set-up works out the surface's lighting - none, a
+//! constant shade table, or a light routine generated into the buffer at
+//! [136909] - and switches +3Ch to the drawer that draws its spans from
+//! then on (15BB8C: the table's entries from 12A029, the second three
+//! when the surface's depth slope +5Ch is under 40000h in size):
+//!
+//! | drawer | runs | light | ported |
+//! |---|---|---|---|
+//! | 155D20 | 8 pixels | none (full bright) | yes |
+//! | 155F60 (then 155F70) | 16 | none | yes |
+//! | 156460 | 8 | a constant shade table (+14h) | yes |
+//! | 1566B4 (then 1566C4) | 16 | a constant shade table | yes |
+//! | 156A80 (then 156A94) | 16 | generated light routine (+14h) and pixel routine (+44h) | no |
+//! | 155920 | 16 (pairs) | an untextured surface, generated light (+14h) | yes |
+//! | 156E60, 157240 | | 12A740's surfaces | no |
+//!
+//! Every drawer is called as the span loop calls it: EAX the surface,
+//! ESI the span, EDI the destination less one (the row's address less one
+//! plus the span's start x), EBP the pixel count, EBX the span's start x
+//! less [12A931]. The texture coordinates are exact (u and v divided by
+//! the depth, through the reciprocal table) at the start of each run and
+//! stepped linearly across it; a remainder under a run is drawn by an
+//! unrolled one-pixel tail entered at its start with a `ret` patched in
+//! after the remainder's last pixel.
+//!
+//! The drawers patch their own code as they run - the per-run steps into
+//! their loop's immediates, the end address into the loop's compare, the
+//! `ret` into the tail - and keep running sums in dwords inside the code
+//! segment. The port does the same writes and reads the patched values
+//! back from memory, so the code bytes are state like any other. The
+//! reciprocal table's address is an immediate XnGine's init patches (to
+//! its table of 1000000h / i); the port reads it from the instruction.
+//! The 16-pixel drawers double the surface's per-run steps on their first
+//! span and move +3Ch past that prologue.
+//!
+//! Surface: +14h shade table (shaded drawers), +18h coordinate offset,
+//! +24h/+28h/+2Ch u's x/row/constant terms, +30h/+34h/+38h v's, +40h the
+//! texture (256 x 256 bytes), +4Ch the coordinate mask, +50h/+54h u/v
+//! per run, +58h depth per run; span +8 the depth at its start; [CEA6C]
+//! the row (relative to the centre).
+
+use crate::machine::Machine;
+
+/// The row counter the span loop keeps (relative to the centre row).
+pub const ROW: u32 = 0xC_EA6C;
+
+/// One perspective drawer's layout: the code addresses it patches and
+/// reads back, and the shape of its runs and tail.
+struct Persp {
+    /// Pixels per run (8 or 16), and the steps' shifts (dv << shl, du sar).
+    run: u32,
+    shl: u32,
+    sar: u32,
+    /// The instructions whose displacement is the reciprocal table: the
+    /// start, the loop, the remainder.
+    recip: [u32; 3],
+    /// The loop's patched immediates: the depth step (+58h), v's (+54h),
+    /// u's (+50h), the coordinate offset (+18h), the end address.
+    depth_imm: u32,
+    v_imm: u32,
+    u_imm: u32,
+    off_imm: u32,
+    end_imm: u32,
+    /// The running sums: u, v (before the reciprocal), u, v projected.
+    sums: [u32; 4],
+    /// Shaded drawers: where the shade table (+14h) is kept.
+    shade: Option<u32>,
+    /// The unrolled tail and its per-pixel offsets (words).
+    tail: u32,
+    tail_offsets: u32,
+}
+
+const D20: Persp = Persp {
+    run: 8,
+    shl: 13,
+    sar: 3,
+    recip: [0x15_5D34, 0x15_5DEC, 0x15_5EDD],
+    depth_imm: 0x15_5DC7,
+    v_imm: 0x15_5DD1,
+    u_imm: 0x15_5DDB,
+    off_imm: 0x15_5E2B,
+    end_imm: 0x15_5EBD,
+    sums: [0x15_5B00, 0x15_5B04, 0x15_5B08, 0x15_5B0C],
+    shade: None,
+    tail: 0x15_5C00,
+    tail_offsets: 0x15_6D20,
+};
+
+const F70: Persp = Persp {
+    run: 16,
+    shl: 12,
+    sar: 4,
+    recip: [0x15_5F84, 0x15_603C, 0x15_61AD],
+    depth_imm: 0x15_6017,
+    v_imm: 0x15_6021,
+    u_imm: 0x15_602B,
+    off_imm: 0x15_607B,
+    end_imm: 0x15_618D,
+    sums: [0x15_5B00, 0x15_5B04, 0x15_5B08, 0x15_5B0C],
+    shade: None,
+    tail: 0x15_5C00,
+    tail_offsets: 0x15_6D20,
+};
+
+const S8: Persp = Persp {
+    run: 8,
+    shl: 13,
+    sar: 3,
+    recip: [0x15_647D, 0x15_6535, 0x15_6645],
+    depth_imm: 0x15_6510,
+    v_imm: 0x15_651A,
+    u_imm: 0x15_6524,
+    off_imm: 0x15_6577,
+    end_imm: 0x15_6625,
+    sums: [0x15_6300, 0x15_6304, 0x15_6308, 0x15_630C],
+    shade: Some(0x15_6310),
+    tail: 0x15_6320,
+    tail_offsets: 0x15_7600,
+};
+
+const S16: Persp = Persp {
+    run: 16,
+    shl: 12,
+    sar: 4,
+    recip: [0x15_66E1, 0x15_6799, 0x15_6941],
+    depth_imm: 0x15_6774,
+    v_imm: 0x15_677E,
+    u_imm: 0x15_6788,
+    off_imm: 0x15_67DB,
+    end_imm: 0x15_6921,
+    sums: [0x15_6300, 0x15_6304, 0x15_6308, 0x15_630C],
+    shade: Some(0x15_6310),
+    tail: 0x15_6320,
+    tail_offsets: 0x15_7600,
+};
+
+/// A word store as two bytes (the reference splits a store straddling
+/// the top of memory: its low byte lands first).
+fn store16(m: &mut Machine, a: u32, v: u16) {
+    let [lo, hi] = v.to_le_bytes();
+    m.w8(a, lo);
+    if m.faulted() {
+        return;
+    }
+    m.w8(a.wrapping_add(1), hi);
+}
+
+/// The high dword of a signed 32 x 32 multiply.
+fn imul_hi(a: u32, b: u32) -> u32 {
+    ((a as i32 as i64).wrapping_mul(b as i32 as i64) >> 32) as u32
+}
+
+/// The reciprocal of a depth: the table entry at (depth >> 13) & FFFFh,
+/// shifted left 9. `site` is the instruction displacement XnGine's init
+/// patched to the table.
+fn recip(m: &Machine, site: u32, depth: u32) -> u32 {
+    let i = (depth >> 13) & 0xFFFF;
+    m.r32(i.wrapping_mul(4).wrapping_add(m.r32(site))) << 9
+}
+
+/// One texel: the coordinate's high word with its low byte replaced by
+/// bits 8..15 (v's whole part in the high byte, u's in the low), then the
+/// coordinate stepped and masked.
+fn texel(m: &Machine, tex: u32, c: &mut u32, step: u32, mask: u32) -> u8 {
+    let e = (*c >> 16 & 0xFFFF_FF00) | (*c >> 8 & 0xFF);
+    *c = c.wrapping_add(step);
+    let t = m.r8(tex.wrapping_add(e));
+    *c &= mask;
+    t
+}
+
+/// The step across a run: dv's high part over du's.
+fn step(p: &Persp, dv: u32, du: u32) -> u32 {
+    ((dv << p.shl) & 0xFFFF_0000) | (((du as i32) >> p.sar) as u32 & 0xFFFF)
+}
+
+/// A shaded pixel: the texel through the shade table (its low byte
+/// replaced by the texel).
+fn shaded(m: &Machine, table: u32, t: u8) -> u8 {
+    m.r8((table & 0xFFFF_FF00) | t as u32)
+}
+
+fn persp(m: &mut Machine, p: &Persp, surf: u32, span: u32, dst: u32, count: u32, x: u32) {
+    let at = |o: u32| surf.wrapping_add(o);
+    let mut depth = m.r32(span.wrapping_add(8));
+    if let Some(slot) = p.shade {
+        m.w32(slot, m.r32(at(0x14)));
+    }
+    let [u_sum, v_sum, u_proj, v_proj] = p.sums;
+    let mut edi = dst;
+    let rz = recip(m, p.recip[0], depth);
+    let row = m.r32(ROW);
+    let v0 = x
+        .wrapping_mul(m.r32(at(0x30)))
+        .wrapping_add(row.wrapping_mul(m.r32(at(0x34))))
+        .wrapping_add(m.r32(at(0x38)));
+    m.w32(v_sum, v0);
+    m.w32(v_proj, imul_hi(v0, rz));
+    let u0 = row
+        .wrapping_mul(m.r32(at(0x28)))
+        .wrapping_add(m.r32(at(0x2C)))
+        .wrapping_add(x.wrapping_mul(m.r32(at(0x24))));
+    m.w32(u_sum, u0);
+    m.w32(u_proj, imul_hi(u0, rz));
+    if m.faulted() {
+        return;
+    }
+    let mut rem = count;
+    if (count as i32) >= p.run as i32 {
+        m.w32(p.depth_imm, m.r32(at(0x58)));
+        m.w32(p.u_imm, m.r32(at(0x50)));
+        m.w32(p.v_imm, m.r32(at(0x54)));
+        m.w32(p.off_imm, m.r32(at(0x18)));
+        m.w32(p.end_imm, (count & !(p.run - 1)).wrapping_add(edi));
+        let mask = m.r32(at(0x4C));
+        let tex = m.r32(at(0x40));
+        if m.faulted() {
+            return;
+        }
+        loop {
+            depth = depth.wrapping_add(m.r32(p.depth_imm));
+            m.w32(v_sum, m.r32(v_sum).wrapping_add(m.r32(p.v_imm)));
+            m.w32(u_sum, m.r32(u_sum).wrapping_add(m.r32(p.u_imm)));
+            let rz = recip(m, p.recip[1], depth);
+            let hv = imul_hi(rz, m.r32(v_sum));
+            let old_v = m.r32(v_proj);
+            m.w32(v_proj, hv);
+            let hu = imul_hi(rz, m.r32(u_sum));
+            let old_u = m.r32(u_proj);
+            m.w32(u_proj, hu);
+            let s = step(p, hv.wrapping_sub(old_v), hu.wrapping_sub(old_u));
+            let mut c = ((old_v << 16) | (old_u & 0xFFFF)).wrapping_add(m.r32(p.off_imm)) & mask;
+            if m.faulted() {
+                return;
+            }
+            match p.shade {
+                None => {
+                    for k in 0..p.run / 2 {
+                        let a = texel(m, tex, &mut c, s, mask);
+                        let b = texel(m, tex, &mut c, s, mask);
+                        if m.faulted() {
+                            return;
+                        }
+                        store16(m, edi.wrapping_add(1 + 2 * k), u16::from_le_bytes([a, b]));
+                        if m.faulted() {
+                            return;
+                        }
+                    }
+                }
+                Some(slot) => {
+                    let table = m.r32(slot);
+                    for k in 0..p.run {
+                        let t = texel(m, tex, &mut c, s, mask);
+                        let v = shaded(m, table, t);
+                        if m.faulted() {
+                            return;
+                        }
+                        m.w8(edi.wrapping_add(1 + k), v);
+                        if m.faulted() {
+                            return;
+                        }
+                    }
+                }
+            }
+            edi = edi.wrapping_add(p.run);
+            if edi == m.r32(p.end_imm) {
+                break;
+            }
+        }
+        rem = count & (p.run - 1);
+        if rem == 0 {
+            return;
+        }
+    }
+    // the remainder, from one more exact step: the tail entered at its
+    // start with a `ret` after pixel `rem`
+    depth = depth.wrapping_add(m.r32(at(0x58)));
+    let rz = recip(m, p.recip[2], depth);
+    let hv = imul_hi(rz, m.r32(at(0x54)).wrapping_add(m.r32(v_sum)));
+    let hu = imul_hi(rz, m.r32(at(0x50)).wrapping_add(m.r32(u_sum)));
+    let old_v = m.r32(v_proj);
+    let old_u = m.r32(u_proj);
+    let s = step(p, hv.wrapping_sub(old_v), hu.wrapping_sub(old_u));
+    let off = m.r16(rem.wrapping_mul(2).wrapping_add(p.tail_offsets)) as u32;
+    let mut c = ((old_v << 16) | (old_u & 0xFFFF)).wrapping_add(m.r32(at(0x18)));
+    let mask = m.r32(at(0x4C));
+    m.w8(off.wrapping_add(p.tail), 0xC3);
+    let tex = m.r32(at(0x40));
+    let table = p.shade.map(|slot| m.r32(slot));
+    c &= mask;
+    if m.faulted() {
+        return;
+    }
+    let stride = if p.shade.is_some() { 0x13 } else { 0x11 };
+    let mut k = 0u32;
+    while k * stride < off {
+        let t = texel(m, tex, &mut c, s, mask);
+        let v = match table {
+            Some(table) => shaded(m, table, t),
+            None => t,
+        };
+        if m.faulted() {
+            return;
+        }
+        m.w8(edi.wrapping_add(1 + k), v);
+        if m.faulted() {
+            return;
+        }
+        k += 1;
+    }
+    m.w8(off.wrapping_add(p.tail), 0x8B);
+}
+
+/// The light routines XnGine generates for a lit surface (15BCF6,
+/// 15BD78, 15BE4D: one per light count, from the templates 136C30,
+/// 136C84, 136D10) are code the drawers call through the surface's +14h.
+/// Each takes the row's term (EAX), the x term (EBP) and the depth's
+/// reciprocal (ECX), sums per light the squared distances from three
+/// tables (125EC0-based, one per axis, offset by the light's position),
+/// scales the sum by the light's falloff (the dword at the surface's
+/// +8/+0Ch/+10h), and - when that's under 8000h - adds the falloff
+/// table's word times the light's strength >> 12 to the base light;
+/// the result is clamped to the last shade table. The light is a shade
+/// table's address: the drawers read the pixel's colour from it.
+///
+/// The port reads the generated routine's immediates from the buffer, as
+/// the original executes them; which template it is follows from where
+/// its `ret` is (+53h, +8Bh, +C7h).
+fn light(m: &Machine, f: u32, row: u32, xt: u32, q: u32) -> u32 {
+    let at = |o: u32| m.r32(f.wrapping_add(o));
+    let a = imul_hi(row, q);
+    let b = imul_hi(xt, q);
+    let c = q >> 14;
+    let tab = |i: u32, d: u32| m.r32(i.wrapping_mul(4).wrapping_add(d));
+    // the falloff word for a scaled sum, or nothing when it's 8000h or more
+    let falloff = |h: u32, sq: u32, k: u32| -> Option<u32> {
+        if h & 0xFFFF_8000 != 0 {
+            return None;
+        }
+        Some((m.r16(h.wrapping_mul(2).wrapping_add(sq)) as u32).wrapping_mul(k) >> 12)
+    };
+    let scale = |s: u32, at_m: u32| ((s as u64 * m.r32(at_m) as u64) >> 32) as u32;
+    let clamp = |l: u32, cap: u32, top: u32| if (l as i32) > (cap as i32) { top } else { l };
+    if m.r8(f.wrapping_add(0x53)) == 0xC3 {
+        // one light (136C30)
+        let s = tab(a, at(0xB)).wrapping_add(tab(b, at(0x15))).wrapping_add(tab(c, at(0x21)));
+        let l = at(0x1A);
+        match falloff(scale(s, at(0x27)), at(0x37), at(0x3D)) {
+            None => l,
+            Some(t) => clamp(l.wrapping_add(t), at(0x48), at(0x4F)),
+        }
+    } else if m.r8(f.wrapping_add(0x8B)) == 0xC3 {
+        // two lights (136C84)
+        let s1 = tab(a, at(0xE)).wrapping_add(tab(b, at(0x15))).wrapping_add(tab(c, at(0x1C)));
+        let s2 = tab(c, at(0x23)).wrapping_add(tab(a, at(0x2A))).wrapping_add(tab(b, at(0x31)));
+        let mut l = at(0x3C);
+        if let Some(t) = falloff(scale(s1, at(0x37)), at(0x4E), at(0x54)) {
+            l = l.wrapping_add(t);
+        }
+        if let Some(t) = falloff(scale(s2, at(0x5F)), at(0x6F), at(0x75)) {
+            l = l.wrapping_add(t);
+        }
+        clamp(l, at(0x80), at(0x87))
+    } else {
+        // three lights (136D10)
+        let s1 = tab(a, at(0xE)).wrapping_add(tab(b, at(0x15))).wrapping_add(tab(c, at(0x1C)));
+        let s2 = tab(c, at(0x23)).wrapping_add(tab(a, at(0x2A))).wrapping_add(tab(b, at(0x31)));
+        let s3 = tab(c, at(0x38)).wrapping_add(tab(a, at(0x3F))).wrapping_add(tab(b, at(0x46)));
+        let (h1, h2, h3) = (scale(s1, at(0x4C)), scale(s2, at(0x56)), scale(s3, at(0x60)));
+        let mut l = at(0x65);
+        for (h, sq, k) in [(h1, 0x75, 0x7B), (h2, 0x90, 0x96), (h3, 0xAB, 0xB1)] {
+            if let Some(t) = falloff(h, at(sq), at(k)) {
+                l = l.wrapping_add(t);
+            }
+        }
+        clamp(l, at(0xBC), at(0xC3))
+    }
+}
+
+/// One light of a light routine's template: its three distance-table
+/// sites (x, y, z), its strength site, the site that names its falloff
+/// dword, and the surface field that dword goes to.
+type LightSites = ([u32; 3], u32, u32, u32);
+
+/// 15BCF6 / 15BD78 / 15BE4D (158C18's routines for 1..3 lights): make a
+/// surface's light routine. The template's immediates are patched - each
+/// light's three distance tables (125EC0 + 4 x its offsets [158C40..]),
+/// its strength [158C28..], its falloff dword (copied to the surface's
+/// +8, +0Ch, +10h, and the template pointed at it), the base light
+/// [158C64] - and the template copied to the buffer at [136909], which
+/// the surface's +14h then names and [136909] moves past. EAX 8.
+pub fn make_light(m: &mut Machine, lights: u32, surf: u32) -> u32 {
+    let tab = |v: u32| v.wrapping_mul(4).wrapping_add(0x12_5EC0);
+    const ONE: [LightSites; 1] = [([0x13_6C45, 0x13_6C3B, 0x13_6C51], 0x13_6C6D, 0x13_6C57, 8)];
+    const TWO: [LightSites; 2] = [
+        ([0x13_6C99, 0x13_6C92, 0x13_6CA0], 0x13_6CD8, 0x13_6CBB, 8),
+        ([0x13_6CB5, 0x13_6CAE, 0x13_6CA7], 0x13_6CF9, 0x13_6CE3, 0xC),
+    ];
+    const THREE: [LightSites; 3] = [
+        ([0x13_6D25, 0x13_6D1E, 0x13_6D2C], 0x13_6D8B, 0x13_6D5C, 8),
+        ([0x13_6D41, 0x13_6D3A, 0x13_6D33], 0x13_6DA6, 0x13_6D66, 0xC),
+        ([0x13_6D56, 0x13_6D4F, 0x13_6D48], 0x13_6DC1, 0x13_6D70, 0x10),
+    ];
+    let (template, size, per, base): (u32, u32, &[LightSites], u32) = match lights {
+        1 => (0x13_6C30, 0x15, &ONE, 0x13_6C4A),
+        2 => (0x13_6C84, 0x23, &TWO, 0x13_6CC0),
+        _ => (0x13_6D10, 0x33, &THREE, 0x13_6D75),
+    };
+    for (k, (sites, strength, falloff, field)) in per.iter().enumerate() {
+        let k = k as u32 * 4;
+        // the light's offsets: x [158C40+k], y [158C4C+k], z [158C58+k]
+        let (x, y, z) = (tab(m.r32(0x15_8C40 + k)), tab(m.r32(0x15_8C4C + k)), tab(m.r32(0x15_8C58 + k)));
+        m.w32(sites[0], x);
+        m.w32(sites[1], y);
+        m.w32(sites[2], z);
+        let (st, fo) = (m.r32(0x15_8C28 + k), m.r32(0x15_8C34 + k));
+        m.w32(*strength, st);
+        m.w32(surf.wrapping_add(*field), fo);
+        m.w32(*falloff, surf.wrapping_add(*field));
+    }
+    m.w32(base, m.r32(0x15_8C64));
+    let dst = m.r32(0x13_6909);
+    m.w32(surf.wrapping_add(0x14), dst);
+    for i in 0..size {
+        let v = m.r32(template + 4 * i);
+        m.w32(dst.wrapping_add(4 * i), v);
+        if m.faulted() {
+            return 8;
+        }
+    }
+    m.w32(0x13_6909, dst.wrapping_add(4 * size));
+    8
+}
+
+/// A depth's reciprocal for the lit drawer: 4000h:0 / depth, or 0 where
+/// the division overflows (depth 4000h or less) - the game's divide-error
+/// handler steps over the `div` with EAX = 0.
+fn qdiv(d: u32) -> u32 {
+    if d > 0x4000 {
+        ((0x4000u64 << 32) / d as u64) as u32
+    } else {
+        0
+    }
+}
+
+/// 155920: an untextured lit span - the surface's colour (+40h, its low
+/// byte) through the shade table the light gives, the light worked out
+/// by the surface's light routine every 16 pixels and stepped between,
+/// drawn in pixel pairs; a remainder by the unrolled tail 155880 (9 bytes
+/// a pixel), its light step from the remainder's reciprocal (147980). The
+/// shade table for a run stays in the 64 KB page of the run's starting
+/// light; the light's bits 8..15 pick the table in it.
+fn lit(m: &mut Machine, surf: u32, span: u32, dst: u32, count: u32, x: u32) {
+    let at = |o: u32| surf.wrapping_add(o);
+    let s58 = m.r32(at(0x58));
+    let mut depth = m.r32(span.wrapping_add(8));
+    m.w32(0x15_5984, s58.wrapping_add(s58));
+    let q = qdiv(depth);
+    let mut xt = m.r32(x.wrapping_mul(4).wrapping_add(m.r32(0x15_593F)));
+    let l0 = light(m, m.r32(at(0x14)), m.r32(0x15_5944), xt, q);
+    if m.faulted() {
+        return;
+    }
+    m.w32(0x15_5911, l0);
+    let mut edi = dst;
+    let mut rem = count;
+    if (count as i32) >= 16 {
+        let colour = m.r32(at(0x40));
+        m.w8(0x15_59B9, colour as u8);
+        m.w32(0x15_5A21, (count & !0xF).wrapping_add(edi));
+        loop {
+            depth = depth.wrapping_add(m.r32(0x15_5984));
+            let q = qdiv(depth);
+            xt = xt.wrapping_add(m.r32(0x15_5996));
+            let l1 = light(m, m.r32(at(0x14)), m.r32(0x15_599B), xt, q);
+            if m.faulted() {
+                return;
+            }
+            let lp = m.r32(0x15_5911);
+            m.w32(0x15_5911, l1);
+            let step = ((l1.wrapping_sub(lp) as i32) >> 3) as u32;
+            let mut ptr = (lp & 0xFFFF_FF00) | m.r8(0x15_59B9) as u32;
+            let mut c = lp;
+            for k in 0..8u32 {
+                ptr = (ptr & 0xFFFF_00FF) | (c & 0xFF00);
+                c = c.wrapping_add(step);
+                let p = m.r8(ptr);
+                if m.faulted() {
+                    return;
+                }
+                store16(m, edi.wrapping_add(1 + 2 * k), u16::from_le_bytes([p, p]));
+                if m.faulted() {
+                    return;
+                }
+            }
+            edi = edi.wrapping_add(16);
+            if edi == m.r32(0x15_5A21) {
+                break;
+            }
+        }
+        rem = count & 0xF;
+        if rem == 0 {
+            return;
+        }
+    }
+    // 155A31: the remainder
+    xt = xt.wrapping_add(m.r32(rem.wrapping_mul(4).wrapping_add(m.r32(0x15_5A34))));
+    let d = rem.wrapping_mul(m.r32(at(0x5C))).wrapping_add(depth);
+    let le = light(m, m.r32(at(0x14)), m.r32(0x15_5A4B), xt, qdiv(d));
+    if m.faulted() {
+        return;
+    }
+    let lp = m.r32(0x15_5911);
+    let mut ptr = (lp & 0xFFFF_FF00) | m.r8(at(0x40)) as u32;
+    let r = m.r32(rem.wrapping_mul(4).wrapping_add(m.r32(0x15_5A66)));
+    let step = ((le.wrapping_sub(lp).wrapping_mul(r) as i32) >> 16) as u32;
+    let off = m.r16(rem.wrapping_mul(2).wrapping_add(m.r32(0x15_5A6E))) as u32;
+    m.w8(off.wrapping_add(0x15_5880), 0xC3);
+    if m.faulted() {
+        return;
+    }
+    let mut c = lp;
+    let mut k = 0u32;
+    while k * 9 < off {
+        ptr = (ptr & 0xFFFF_00FF) | (c & 0xFF00);
+        c = c.wrapping_add(step);
+        let p = m.r8(ptr);
+        if m.faulted() {
+            return;
+        }
+        m.w8(edi.wrapping_add(1 + k), p);
+        if m.faulted() {
+            return;
+        }
+        k += 1;
+    }
+    m.w8(off.wrapping_add(0x15_5880), 0x8A);
+}
+
+/// The 16-pixel drawers' prologue on a surface's first span: its per-run
+/// steps doubled, +3Ch moved past the prologue.
+fn double_steps(m: &mut Machine, surf: u32, next: u32) {
+    for o in [0x50, 0x54, 0x58] {
+        let a = surf.wrapping_add(o);
+        m.w32(a, m.r32(a) << 1);
+    }
+    m.w32(surf.wrapping_add(0x3C), next);
+}
+
+/// Draw a span with `drawer` if it's one of the ported textured drawers;
+/// false (nothing done) otherwise. Arguments as the span loop passes
+/// them (EAX, ESI, EDI, EBP, EBX).
+pub fn draw_span(m: &mut Machine, drawer: u32, surf: u32, span: u32, dst: u32, count: u32, x: u32) -> bool {
+    match drawer {
+        0x15_5D20 => persp(m, &D20, surf, span, dst, count, x),
+        0x15_5F60 => {
+            double_steps(m, surf, 0x15_5F70);
+            persp(m, &F70, surf, span, dst, count, x)
+        }
+        0x15_5F70 => persp(m, &F70, surf, span, dst, count, x),
+        0x15_6460 => persp(m, &S8, surf, span, dst, count, x),
+        0x15_66B4 => {
+            double_steps(m, surf, 0x15_66C4);
+            persp(m, &S16, surf, span, dst, count, x)
+        }
+        0x15_66C4 => persp(m, &S16, surf, span, dst, count, x),
+        0x15_5920 => lit(m, surf, span, dst, count, x),
+        _ => return false,
+    }
+    true
+}

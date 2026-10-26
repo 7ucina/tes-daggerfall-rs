@@ -93,6 +93,7 @@ pub mod trade;
 pub mod travel;
 pub mod world;
 pub mod render;
+pub mod rendertex;
 pub mod spans;
 pub mod texture;
 mod boot_table;
