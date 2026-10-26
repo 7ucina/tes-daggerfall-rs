@@ -66,7 +66,13 @@ def module_of(a):
         return 'XnGine'
     if i < 0:
         return '?'
-    return mods[i][2] if a <= mods[i][1] else mods[i][2] + '+'
+    name = mods[i][2] if a <= mods[i][1] else mods[i][2] + '+'
+    # past travel.c's last routine (9D986) the image is libraries: HMI SOS
+    # and the Watcom C runtime, interleaved (xxdef.c and xerftrc.c are two
+    # string-citing sources inside them)
+    if name in ('travel.c+', 'xxdef.c+', 'xerftrc.c+'):
+        return 'lib'
+    return name
 
 
 def literals(paths, pat):
@@ -78,6 +84,76 @@ def literals(paths, pat):
             if v in funcs:
                 out.add(v)
     return out
+
+
+def closure(edges, roots):
+    seen = set()
+    todo = list(roots)
+    while todo:
+        a = todo.pop()
+        if a in seen:
+            continue
+        seen.add(a)
+        todo.extend(edges.get(a, ()))
+    return seen
+
+
+def load_le(le):
+    """The image, with every 32-bit fixup recorded as (where, target):
+    le.LE applies them through struct.pack_into, so a stand-in for its
+    struct module notes each one."""
+    import struct as st
+    rec = []
+
+    class Spy:
+        unpack_from = staticmethod(st.unpack_from)
+
+        @staticmethod
+        def pack_into(fmt, buf, at, *v):
+            if fmt == '<I':
+                rec.append((id(buf), at, v[0]))
+            return st.pack_into(fmt, buf, at, *v)
+    real = le.struct
+    le.struct = Spy
+    try:
+        exe = le.LE(os.environ['DAGGER_EXE'])
+    finally:
+        le.struct = real
+    byid = {id(o.data): o for o in exe.objs}
+    exe.pointers = [(byid[b].base + at, t) for b, at, t in rec if b in byid]
+
+    def bytes_at(a, n):
+        for o in exe.objs:
+            if o.base <= a and a + n <= o.base + len(o.data):
+                return bytes(o.data[a - o.base:a - o.base + n])
+        return None
+    exe.bytes_at = bytes_at
+    return exe
+
+
+_tables = None
+
+
+def tables(exe, starts_sorted):
+    """Runs of data pointers to routine starts: (first, last, targets).
+    A pointer inside a routine's code is an instruction's operand (or a
+    jump table into its own body), not data, and is left out."""
+    global _tables
+    if _tables is not None:
+        return _tables
+    def in_code(p):
+        i = bisect.bisect_right(starts_sorted, p) - 1
+        return i >= 0 and p < starts_sorted[i] + funcs[starts_sorted[i]]
+    ps = sorted((p, t) for p, t in exe.pointers if t in funcs and not in_code(p))
+    out = []
+    for p, t in ps:
+        if out and p - out[-1][1] <= 0x40:
+            out[-1][1] = p
+            out[-1][2].add(t)
+        else:
+            out.append([p, p, {t}])
+    _tables = [tuple(x) for x in out]
+    return _tables
 
 
 def classify():
@@ -100,24 +176,29 @@ def classify():
     sys.path.insert(0, os.path.join(root, 'harness'))
     import capstone
     import le
-    exe = le.LE(os.environ['DAGGER_EXE'])
-    o = exe.obj_at(1)
-    data = bytes(o.data)
+    exe = load_le(le)
     md = capstone.Cs(capstone.CS_ARCH_X86, capstone.CS_MODE_32)
-    calls = {}
+    # past bytes that don't decode (a jump table inside a routine, padding)
+    # rather than stopping there: a stop dropped every later call
+    md.skipdata = True
+    calls, consts = {}, {}
+    starts_sorted = sorted(funcs)
     for a, n in funcs.items():
-        lo = a - o.base
-        if lo < 0 or lo + n > len(data):
+        code = exe.bytes_at(a, n)
+        if code is None:
             continue
         # a direct call or jump, or any immediate that is a function start
-        # (an address taken: a callback, a handler stored in a table)
-        es = set()
-        for i in md.disasm(data[lo:lo + n], a):
-            for h in re.findall(r'0x([0-9a-f]{5,6})\b', i.op_str):
+        # (an address taken: a callback, a handler stored in a table);
+        # every other constant too (a table's base, for tables() below)
+        es, cs = set(), set()
+        for i in md.disasm(code, a):
+            for h in re.findall(r'0x([0-9a-f]{1,8})\b', i.op_str):
                 v = int(h, 16)
+                cs.add(v)
                 if v in funcs and v != a:
                     es.add(v)
         calls[a] = es
+        consts[a] = cs
     # a dispatch table's entries (data, not code): the text expander's %code
     # handlers and the like, listed in src/*_ported.txt, hang off whatever
     # names any of their table's ported entries
@@ -125,6 +206,17 @@ def classify():
         tab = literals([p], r'\b([0-9A-Fa-f]{5,6})\b')
         for a in tab:
             calls.setdefault(a, set()).update(tab - {a})
+    direct = {a: set(es) for a, es in calls.items()}
+    # function pointers held in data: tables of handlers (menus' buttons,
+    # the text expander's %codes, sound drivers' entries...), found from
+    # the LE fixups (a 32-bit pointer at a place that isn't inside any
+    # routine's code); each table hangs off every routine that names an
+    # address in or just before it
+    for tab in tables(exe, starts_sorted):
+        lo, hi, targets = tab
+        for a, cs in consts.items():
+            if any(lo - 0x100 <= c <= hi for c in cs):
+                calls[a].update(targets - {a})
     gens = glob.glob(os.path.join(root, 'harness/*.py'))
     srcs = glob.glob(os.path.join(root, 'src/**/*.rs'), recursive=True)
     # a generator names a routine in code (0x154e20) or in its docstring
@@ -139,14 +231,14 @@ def classify():
             continue
         tested.add(a)
         todo.extend(c for c in calls.get(a, ()) if c in cited)
-    reach = set()
-    todo = [0x10010]
-    while todo:
-        a = todo.pop()
-        if a in reach:
-            continue
-        reach.add(a)
-        todo.extend(calls.get(a, ()))
+    reach = closure(calls, [0x10010])
+    reach_direct = closure(direct, [0x10010])
+    # every routine the port ports or names (an answer arm, a hook, a
+    # generator's stub) was found on one of the original's paths, so what
+    # it calls is reached too, though main's static graph misses the link
+    # (a call through a pointer the fixups don't show)
+    linked = closure(calls, [0x10010] + sorted(cited | named_h | named_s))
+    pointed = set().union(*(t[2] for t in tables(exe, starts_sorted)))
     cls = {}
     for a in funcs:
         if a in tested:
@@ -155,8 +247,14 @@ def classify():
             cls[a] = 'ported'
         elif a in named_h or a in named_s:
             cls[a] = 'hooked'
-        elif a in reach:
+        elif a in reach_direct:
             cls[a] = 'none-reached'
+        elif a in reach:
+            cls[a] = 'none-table'
+        elif a in linked:
+            cls[a] = 'none-linked'
+        elif a in pointed:
+            cls[a] = 'none-pointed'
         else:
             cls[a] = 'none-unreached'
     return cls
@@ -164,7 +262,7 @@ def classify():
 
 if classes:
     cls = classify()
-    names = ('tested', 'ported', 'hooked', 'none-reached', 'none-unreached')
+    names = ('tested', 'ported', 'hooked', 'none-reached', 'none-table', 'none-linked', 'none-pointed', 'none-unreached')
     for part, keep in (('game (below C0000h)', lambda a: a < 0xc0000),
                        ('XnGine (C0000h on)', lambda a: a >= 0xc0000)):
         xs = [a for a in funcs if keep(a)]
