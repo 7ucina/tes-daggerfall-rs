@@ -34,7 +34,7 @@ const WORK: u32 = 0x1ED_0000;
 struct Rec {
     calls: Vec<String>,
     open: u32,
-    answer: Vec<u8>,
+    answer: Option<Vec<u8>>,
 }
 
 impl MapHooks for Rec {
@@ -62,9 +62,10 @@ impl MapHooks for Rec {
     }
     fn field(&mut self, m: &mut Machine, buf: u32, n: u32) {
         common::log(m, &mut self.calls, format!("8c566 {buf:x} {n:x}"));
-        let mut s = self.answer.clone();
-        s.push(0);
-        put(m, buf, &s);
+        if let Some(mut s) = self.answer.clone() {
+            s.push(0);
+            put(m, buf, &s);
+        }
     }
     fn message_box(&mut self, m: &mut Machine, s: u32, kind: u32) {
         common::log(m, &mut self.calls, format!("3ec2a {s:x} {kind:x}"));
@@ -157,7 +158,7 @@ fn matches_original() {
         }
         let font = hex(a[3]);
         put(&mut m, MEM_TOP - 0x1_0000, &fill(seed ^ 3, 0x1_0000));
-        put(&mut m, WORK, &vec![0; 0x1_0000]);
+        put(&mut m, WORK, &fill(seed ^ 9, 0x1_0000));
         for (at, b) in &pics {
             put(&mut m, *at, b);
         }
@@ -187,7 +188,7 @@ fn matches_original() {
         put(&mut m, PLY, &fill(seed ^ 5, 0x300));
         put(&mut m, OBJS, &[0; 0x200]);
         let (typed, answer) = f[4].split_once(':').unwrap();
-        put(&mut m, 0x19_0FE4, &[0; 0x40]);
+        put(&mut m, 0x19_0FE4, &fill(seed ^ 11, 0x40));
         let mut nm = bytes(typed);
         nm.push(0);
         put(&mut m, 0x19_0FE4, &nm);
@@ -199,7 +200,8 @@ fn matches_original() {
             }
         }
         let open = if f[5].starts_with("9a993 0 0") { 0 } else { 1 };
-        let mut h = Rec { calls: Vec::new(), open, answer: bytes(answer) };
+        let answer = (answer != "-").then(|| bytes(answer));
+        let mut h = Rec { calls: Vec::new(), open, answer };
         let got = common::run(&mut m, |m| travelmap::frame(m, &mut h));
         assert_eq!(result(&m, got), f[6], "result: {}", f[0]);
         let calls = if h.calls.is_empty() { "-".to_string() } else { h.calls.join(" ; ") };
@@ -212,10 +214,11 @@ fn matches_original() {
             fnv(&m.mem[0x15_3000..0x15_3008]),
             fnv(&m.mem[WORK as usize..WORK as usize + 0x1_0000]),
             fnv(&m.mem[0x14_2928..0x14_2930]),
+            fnv(&m.mem[0x12_AC00..0x12_AC08]),
         ];
         let got: Vec<String> = dig.iter().map(|v| format!("{v:08x}")).collect();
         assert_eq!(got.join(" "), f[7], "digests: {}", f[0]);
         maps += 1;
     }
-    assert_eq!((maps, lines), (675, 600));
+    assert_eq!((maps, lines), (900, 600));
 }
