@@ -102,4 +102,5 @@ pub mod rendertex;
 pub mod spans;
 pub mod texture;
 pub mod xninit;
+pub mod flats;
 mod boot_table;
