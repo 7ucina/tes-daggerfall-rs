@@ -417,13 +417,7 @@ pub fn draw_details(m: &mut Machine, pic: u32) -> Option<()> {
 /// held to 1..0Fh), then XnGine's sensitivities set (CE88D) to both times 6.
 pub fn sensitivity(m: &mut Machine, h: &mut impl OptScreenHooks, which: u32) -> u32 {
     let x = word(m, MOUSE_X) as i32 - 0x8B;
-    let mut v = (x / 6 + 1) as u8;
-    if v > 0xF {
-        v = 0xF;
-    }
-    if v < 1 {
-        v = 1;
-    }
+    let v = ((x / 6 + 1) as u8).clamp(1, 0xF);
     m.w8(CTRL + 2 + which, v);
     let (a, b) = (m.r8(CTRL + 2) as u32 * 6, m.r8(CTRL + 3) as u32 * 6);
     h.call(m, 0xC_E88D, &[a, b]);
@@ -628,10 +622,6 @@ pub fn joystick(m: &mut Machine, h: &mut impl OptScreenHooks) -> Option<u32> {
 /// `edx` as the tables' loops pass them); None for an address not here,
 /// or where the original faults or runs on for ever.
 pub fn run(m: &mut Machine, h: &mut impl OptScreenHooks, addr: u32, eax: u32, edx: u32) -> Option<u32> {
-    let ret = |v: ()| -> u32 {
-        let _ = v;
-        0
-    };
     Some(match addr {
         0x4_374C => {
             save_load(m, h, 1)?;
@@ -641,13 +631,31 @@ pub fn run(m: &mut Machine, h: &mut impl OptScreenHooks, addr: u32, eax: u32, ed
             save_load(m, h, 0)?;
             0
         }
-        0x4_37B7 => ret(quit(m, h)),
-        0x4_37F1 => ret(slider(m, h, 0)),
-        0x4_3818 => ret(slider(m, h, 1)),
-        0x4_384D => ret(slider(m, h, 2)),
+        0x4_37B7 => {
+            quit(m, h);
+            0
+        }
+        0x4_37F1 => {
+            slider(m, h, 0);
+            0
+        }
+        0x4_3818 => {
+            slider(m, h, 1);
+            0
+        }
+        0x4_384D => {
+            slider(m, h, 2);
+            0
+        }
         0x4_3883 => slider_value(m),
-        0x4_38DF => ret(check_view(m, h)),
-        0x4_3958 => ret(check_two(m)),
+        0x4_38DF => {
+            check_view(m, h);
+            0
+        }
+        0x4_3958 => {
+            check_two(m);
+            0
+        }
         0x4_3978 => 0,
         0x4_3990 => assign(m, h, eax, edx)?,
         0x4_3B55 => {

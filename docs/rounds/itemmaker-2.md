@@ -105,3 +105,54 @@ checked by tests/optscreens.rs. Each case calls one routine.
   calls, the result (the routines that return nothing compare `ok`
   alone: EAX is left over), the screen, DGROUP, the colours, the scan
   codes, the heap, the font's state, XnGine's 152A00..40.
+  The third stream (300 cases) and a fourth (60, a key assigned by the
+  stick alone with its axes by 800h) were added after the first mutation
+  sweep; 1560 cases, all exact. The settings block (a pointer away from
+  DGROUP) is digested too: before, no digest saw the sliders' writes.
+
+**Engine:** the ten handlers the options frame reaches by address run
+their ports (`Defaults::answer`); the controls, details and joystick
+screens, which loop until a click answers, only under a feed (12B136 and
+CDD81 then take the front end's input, 6CB53 loads for real, the escape
+spin lets go). `tests/engine_routes.rs::options_buttons_run` checks a
+slider and both check boxes; the three route mutants are caught.
+
+### Mutants (src/optscreens.rs)
+
+87 in all (82, then 5 rewritten or added), 77 caught, 10 missed: all
+equivalent on the game's data.
+
+- `p != 0` in freeing a picture: freeing 0 does nothing either way (the
+  aimed cases hand a 0 picture out).
+- 43883's `- 2D80h` as `- 2D7Fh`: 128(x - 5Bh) + 1 is never a multiple
+  of 6Ch, so the quotient never changes.
+- 698AF's argument sign-extended or not: the slider is 0..7Fh.
+- 43EDA's `i != k` as `i < k`: a pair that matches either way round.
+- The buttons' centre `(sum - (sum >> 31)) >> 1` as `sum >> 1`: the
+  table's sums are positive.
+- 43990's `got < 2` as `< 1`: 1 (escape) has returned already.
+- `jx < 0` as `<= 0` for CCh: a jx past 800h isn't 0.
+- A free's line 191h as 190h: only a bad free names its line.
+- The sensitivity's clamp at 0Fh written `>=`: 0Fh held to 0Fh.
+- A sub-screen handler's EAX `i + 1`: the details' and joystick's
+  handlers don't read it (the controls' 43990 does: caught).
+
+The first sweep's real gaps were the settings' digest (the third slider's
+low byte, the second check box's bit), a binding of C7h (the names'
+tables meet there), the seventh binding by the stick, mouse buttons
+besides 1, 2 and 4 while assigning, a sensitivity's floor of 1, 44B8A's
+-800h edges, and the axes at exactly 800h; all caught now.
+
+## itemmakr.c: not done
+
+The item maker's 26 table-reached routines (6.3 KB) are a separate state
+machine: the enchantment pick lists, the cost and capacity sums (57147,
+57F8B: 1256 bytes), the slot and preset handling. They're left for their
+own round:
+
+568B1 568D6 569D7 56B40 56B88 56BB0 56CF8 56E5C 56EA7 56EF0 57111 57147
+571C7 57266 57342 5742F 57485 574DA 576FF 57903 57DCA 57F42 57F8B 58473
+58679 586AF (and 5681F, hooked; 5852D and 585D6 are unreached). The
+button table is 185AF4: 568B1 / 56B88 the left and right lists, 56B40 /
+56E5C their pages, 56EA7 / 56EF0 the item and the name, 561D8 close,
+58679 / 586AF the slots, 93EE5 / 93F0C the scroll, 567CA the four tabs.
