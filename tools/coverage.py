@@ -66,7 +66,13 @@ def module_of(a):
         return 'XnGine'
     if i < 0:
         return '?'
-    return mods[i][2] if a <= mods[i][1] else mods[i][2] + '+'
+    name = mods[i][2] if a <= mods[i][1] else mods[i][2] + '+'
+    # past travel.c's last routine (9D986) the image is libraries: HMI SOS
+    # and the Watcom C runtime, interleaved (xxdef.c and xerftrc.c are two
+    # string-citing sources inside them)
+    if name in ('travel.c+', 'xxdef.c+', 'xerftrc.c+'):
+        return 'lib'
+    return name
 
 
 def literals(paths, pat):
