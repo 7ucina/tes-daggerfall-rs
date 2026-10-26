@@ -143,6 +143,8 @@ pub mod flatdraw;
 pub mod flatpoly;
 pub mod travelbuttons;
 pub mod travelmap;
+pub mod turnmisc;
+pub mod engineturn;
 pub mod xnline;
 mod boot_table;
 pub mod options;
