@@ -286,7 +286,7 @@ pub fn height(m: &mut Machine, x: u32, z: u32) -> u32 {
 /// 14BC34: the integer square root of the 64-bit `n` (a bit at a time
 /// from 2^30, or from the top bit's half when the high dword is 0; `ecx`
 /// is the caller's ECX, which BSR of a zero leaves as it was).
-fn isqrt(n: u64, ecx: u32) -> u32 {
+pub(crate) fn isqrt(n: u64, ecx: u32) -> u32 {
     let (hi, lo) = ((n >> 32) as u32, n as u32);
     let mut bit = if hi != 0 {
         0x4000_0000u32

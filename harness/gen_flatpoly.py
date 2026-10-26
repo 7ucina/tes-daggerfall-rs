@@ -33,6 +33,16 @@ own depth (each of 155200's compares), narrow views, flipped (+14h bit
 20h), tiny depths (the division's overflow), flats across the frustum's
 planes, and rows past 7FFFh (EBP left by the corners or the clipper).
 
+Then COUNT / 5 ties (own stream seed x 1000 + 2): a 'dense' or 'cover' case run
+once to read, at the spans 155200 weighs by depth, the flat's depth there
+(ECX) and x (EBX). In most rows one of them (any: the visits before it
+don't read the depth it changes; its compare drawn evenly from the row's
+kinds - inside the span's end or not, the span starting at, after or
+before the flat) has its depth set so the compare is a tie (the span's
+depth = ECX, or, where the span starts left of the flat, ECX less its
+gradient times the distance), and the case runs again with those writes
+added.
+
 Line: n seed kind [a] | heads width | writes | outcome (ok:carry, fault,
 bound, hang) | calls | digests: heads+pool, surfaces, the ring, the
 clipper's globals, the flat page, the globals 154C40.., the patched code
@@ -326,16 +336,83 @@ def plant(e, c, r, z, aim, width):
         c.w(prev, SENTINEL)
 
 
-def one(e, r, n, seed, aim):
+def s16(v):
+    v &= 0xFFFF
+    return v - 0x10000 if v >> 15 else v
+
+
+def ties(e, r, c, snap, seed, heads, width):
+    """A dry run reading, at the spans 155200 weighs by depth, ECX and
+    EBX; then the case again (restored, prepared, its writes replayed)
+    with one such span a row set to tie (a span's change can't move the
+    visits before it)."""
+    from unicorn import UC_HOOK_CODE
+    seen = {}
+    row = [None]
+
+    def at(uc, a, size, _):
+        esi = e.reg('esi')
+        if HEADS[0] <= esi < HEADS[0] + HEADS[1]:
+            row[0] = esi                 # a row's head: a new call
+        span = e.u32(esi)
+        if row[0] is None or not PAGE[0] <= span < PAGE[0] + PAGE[1] - 0x10:
+            return
+        bx, bp = e.reg('ebx'), e.reg('ebp')
+        if s16(e.u16(span + 4)) > s16(bx) and s16(bp) > s16(e.u16(span + 6)):
+            # the compare it meets: inside the span's end or not, by
+            # where the span starts against the flat (=, after, before)
+            edx = (e.u16(span + 6) - bx) & 0xFFFFFFFF
+            kind = (s16(bp) < s16(e.u16(span + 4)), 0 if edx == 0 else 1 if edx >> 31 == 0 else 2)
+            seen.setdefault(row[0], {}).setdefault(kind, []).append((span, bx, e.reg('ecx')))
+    e.stub(0x135d00, lambda m: (m.set_reg('eax', REC), m.uc.reg_write(
+        UC_X86_REG_EFLAGS, m.uc.reg_read(UC_X86_REG_EFLAGS) & ~1)))
+    h = e.uc.hook_add(UC_HOOK_CODE, at, begin=0x155200, end=0x155200)
+    try:
+        trampoline(e)
+        e.call(TRAMP, eax=0, budget=20_000_000)
+    except (emu.Fault, emu.Hang, emu.Bound):
+        pass
+    e.uc.hook_del(h)
+    tie = []
+    for k in sorted(seen):
+        if r.random() < 0.25:
+            continue
+        span, bx, ecx = r.choice(seen[k][r.choice(sorted(seen[k]))])
+        edx = (e.u16(span + 6) - bx) & 0xFFFFFFFF
+        if edx and edx >> 31:
+            grad = e.u32(e.u32(span + 0xC) + 0x5C)
+            tie.append((span + 8, ecx - ((-edx) & 0xFFFFFFFF) * grad))
+        else:
+            tie.append((span + 8, ecx))
+    snap.restore()
+    e.uc.ctl_flush_tb()
+    prepare(e, seed, heads, width)
+    for a, v in c.writes:
+        e.w32(a, v)
+    for a, v in tie:
+        c.w(a, v)
+
+
+def trampoline(e):
+    """EDI the flat: mov edi, FLAT; jmp 154E20."""
+    e.write(TRAMP, bytes([0xBF]) + FLAT.to_bytes(4, 'little') + bytes([0xE9])
+            + ((0x154e20 - (TRAMP + 10)) & 0xFFFFFFFF).to_bytes(4, 'little'))
+    e.uc.ctl_flush_tb()
+
+
+def one(e, r, n, seed, aim, snap=None):
     c = Case(e)
     narrow = aim == 'narrow' or r.random() < 0.03
     heads = r.randrange(1, 201) if r.random() < 0.03 else 200
     width = r.randrange(8, 0x140) if narrow else 0x140
     prepare(e, seed, heads, width)
     log = []
-    view(c, r, aim)
-    z = flat(c, r, aim)
-    plant(e, c, r, z, aim, width)
+    shape = r.choice(['dense', 'cover']) if aim == 'tie' else aim
+    view(c, r, shape)
+    z = flat(c, r, shape)
+    plant(e, c, r, z, shape, width)
+    if aim == 'tie':
+        ties(e, r, c, snap, seed, heads, width)
     if aim == 'ret' and r.random() < 0.5:
         # a stale ring that passes: the AND clear, corners inside
         c.w(CLIPG[0] + 0x10, (e.u32(CLIPG[0] + 0x10) & 0xFFFF0000) | r.choice([0, 0x1000, 0x0100]))
@@ -391,17 +468,21 @@ def main():
     kinds = [e.u32(0x153C00 + 4 * k) for k in range(32)]
     assert kinds[:17] == [FACING] * 2 + [0x154FD4] * 2 + [UPRIGHT] * 4 + [0x1550BC] * 8 + [0x1550C0], kinds
     snap = dos.Snapshot(e, d)
-    for n in range(count + count // 4):
+    for n in range(count + count // 4 + count // 5):
         if n == count:
             r = random.Random(seed0 * 1000 + 1)
+        if n == count + count // 4:
+            r = random.Random(seed0 * 1000 + 2)
         aim = None
         snap.restore()
         e.uc.ctl_flush_tb()
         seed = r.getrandbits(32)
-        if n >= count:
+        if n >= count + count // 4:
+            aim = 'tie'
+        elif n >= count:
             aim = r.choice(['ret', 'zero', 'cover', 'cover', 'cover', 'narrow', 'flip', 'div', 'clip', 'clip',
                             'top', 'dense', 'dense', 'dense'])
-        one(e, r, n, seed, aim)
+        one(e, r, n, seed, aim, snap)
 
 
 if __name__ == '__main__':
