@@ -150,6 +150,7 @@ mod boot_table;
 pub mod options;
 pub mod itemmaker;
 pub mod view;
+pub mod vid;
 pub mod xnanim;
 pub mod xnfog;
 pub mod xnworld;
