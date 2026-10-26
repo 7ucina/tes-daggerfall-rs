@@ -108,6 +108,7 @@ pub mod doll;
 pub mod spell;
 pub mod sky;
 pub mod sound;
+pub mod spawn;
 pub mod spellbook;
 pub mod spellmaker;
 pub mod stdio;

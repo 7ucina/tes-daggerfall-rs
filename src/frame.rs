@@ -273,6 +273,12 @@ impl<H: FrameHooks> GuardHooks for ByCall<'_, H> {
     }
 }
 
+impl<H: FrameHooks> crate::spawn::SpawnHooks for ByCall<'_, H> {
+    fn place_near(&mut self, m: &mut Machine, creature: u32) -> u32 {
+        self.call(m, 0x7_7960, &[creature, 0x180, 0x300])
+    }
+}
+
 impl<H: FrameHooks> crate::missile::MissileHooks for ByCall<'_, H> {
     fn call(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32 {
         ByCall::call(self, m, addr, args)

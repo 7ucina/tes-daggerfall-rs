@@ -20,9 +20,12 @@ use daggerfall::engine::{Engine, Input};
 const SCREEN: u32 = 0x14_3550;
 /// Per block (Privateer's Hold, outdoors at 17, 179, a town at 23, 0;
 /// then rain outdoors, snow in the town, the dungeon with the view the
-/// whole screen - the `poke` lines after their set-up): the leading turns
-/// whose screen and DGROUP match the original's.
-const MATCHING: [usize; 6] = [64, 64, 64, 32, 32, 32];
+/// whole screen - the `poke` lines after their set-up; resting outdoors
+/// "until healed"; passing out in Privateer's Hold, fed): the leading
+/// turns whose screen and DGROUP match the original's. Resting stops at
+/// its first hour and passing out at its first turn on the unported
+/// per-minute encounter roll 26565 (wholeframe-6.md).
+const MATCHING: [usize; 8] = [64, 64, 64, 32, 32, 32, 14, 0];
 const RESIDUE: std::ops::Range<usize> = 0x1B_53D8..0x1B_5520;
 
 /// DGROUP (170000..1B6000) with the residue zeroed, its digest.
@@ -41,7 +44,12 @@ fn turns_match_the_original() {
     let mut e: Option<Engine> = None;
     // per block: the leading turns whose screens matched, still leading
     let mut lead: Vec<(usize, bool)> = Vec::new();
-    for line in common::vectors("turns.txt").lines() {
+    // TURN_VECTORS=FILE: another file's turns (a debugging aid)
+    let text = match std::env::var("TURN_VECTORS") {
+        Ok(f) => std::fs::read_to_string(f).unwrap(),
+        Err(_) => common::vectors("turns.txt").to_string(),
+    };
+    for line in text.lines() {
         if let Some(s) = line.strip_prefix("start ") {
             let w: Vec<&str> = s.split(' ').collect();
             let start = (w[0] != "z")
@@ -60,6 +68,18 @@ fn turns_match_the_original() {
             continue;
         }
         let Some(e) = e.as_mut() else { continue };
+        // a fed block: the frames shown inside a turn (a modal loop's)
+        // take Enter held on the even ones, nothing on the odd, as
+        // gen_turns's `present` does
+        if line == "feed" {
+            let mut k = 0u32;
+            e.h.feed = Some(Box::new(move |_| {
+                k += 1;
+                assert!(k < 100_000, "a modal loop ran 100000 frames");
+                Input { keys: if (k - 1) % 2 == 0 { vec![0x1C] } else { Vec::new() }, ..Input::default() }
+            }));
+            continue;
+        }
         if let Some(p) = line.strip_prefix("poke ") {
             let v: Vec<u32> = p.split(' ').map(common::hex).collect();
             for i in 0..v[1] {
@@ -92,9 +112,15 @@ fn turns_match_the_original() {
             right: buttons & 2 != 0,
             dx: o[2].parse().unwrap(),
             dy: o[3].parse().unwrap(),
-            at: None,
+            at: o.get(4).map(|p| {
+                let (x, y) = p.split_once(',').unwrap();
+                (x.parse().unwrap(), y.parse().unwrap())
+            }),
         };
         let r = e.turn(&inp);
+        if std::env::var_os("TURN_MSGS").is_some() {
+            eprintln!("turn {turn}: messages {:?}", std::mem::take(&mut e.h.messages));
+        }
         let m = &e.m;
         let scr = m.r32(SCREEN) as usize;
         let screen = &m.mem[scr..scr + 64000];
