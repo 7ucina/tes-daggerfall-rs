@@ -803,6 +803,11 @@ impl Defaults {
             }
             0x5_5E35 => return crate::itemmaker::open(m, &mut Screens(self), args.first().copied().unwrap_or(0)),
             0x5_61D8 => return crate::itemmaker::close(m, &mut Screens(self)).unwrap_or(0),
+            // the item maker's buttons and pick handlers (enchanting.rs)
+            a if crate::enchanting::handles(a) => {
+                use crate::itemmaker::MakerHooks;
+                return Screens(self).call(m, a, args);
+            }
             // the magic-item list (the "use magic item" action 1Fh):
             // opening 5D74A, frame 5D876, closing 5D97C
             0x5_D74A => {
@@ -2089,6 +2094,13 @@ impl crate::itemmaker::MakerHooks for Screens<'_> {
             0x3_92AD => {
                 *self.0.answered.entry(addr).or_insert(0) += 1;
                 u32::MAX
+            }
+            // 39E5F: a spell class's names, for its parameter list
+            0x3_9E5F => crate::spellmaker::library_names_by_id(m, &mut crate::frame::ByCall::new(self.0), args[0]).unwrap_or(0),
+            // itemmakr.c's buttons and pick handlers (enchanting.rs)
+            a if crate::enchanting::handles(a) => {
+                let _ = crate::enchanting::run(m, self, a, args.first().copied().unwrap_or(0));
+                0
             }
             _ => self.0.answer(m, addr, args),
         }
