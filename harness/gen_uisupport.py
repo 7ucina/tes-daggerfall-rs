@@ -29,6 +29,9 @@ calls = []
 e.record(0x69938, '69938', calls, regs=('eax', 'edx', 'ebx'))
 e.record(0x7cba1, '7cba1', calls, regs=('eax',))
 e.record(0x3edf4, '3edf4', calls, regs=('eax', 'edx', 'ebx'))
+# what the routines write outside the filled areas, put back each case
+KEEP = [(0x170000, 0x40000), (0x142300, 0x100), (0x12b500, 0x10), (0x46c, 4)]
+BASE = [(a, e.read(a, k)) for a, k in KEEP]
 OPS = {'message': 0x7cb4f, 'keep': 0x7e0fb, 'restore': 0x7e14e, 'trail': 0x784ee, 'light': 0x5d486,
        'records': 0x45f25, 'skills': 0x45f8f, 'guild': 0x7de23}
 
@@ -37,8 +40,10 @@ def case(n, aim):
     leakcheck.case(e)
     del calls[:]
     seed = r.getrandbits(32)
+    for a, b in BASE:
+        e.write(a, b)
     for a, k, s in ((CAMERA, 0x100, 1), (PLAYER, 0x400, 2), (RECORDS, 0x4000, 3), (TEXT, 0x800, 4),
-                    (HELD, 0x100, 5), (0x18de14, 0x300, 6), (0x1a4e20, 0x180, 7)):
+                    (HELD, 0x100, 5), (0x18de14, 0x300, 6), (0x1a4e20, 0x180, 7), (0x1fff000, 0x1000, 8)):
         e.write(a, bytes(fill(seed ^ s, k)))
     writes = []
 
@@ -68,7 +73,11 @@ def case(n, aim):
             w(0x195aa4, 4, 0x1ffff00 + r.randrange(0x100))
     elif op == 'light':
         w(PLAYER + 0x1bb, 4, r.choice([0, HELD, HELD]) if not aim else 0x1ffff00 + r.randrange(0x100))
-        w(HELD + 0x47 + 0x22, 2, r.choice([0, 1, 2, 3, r.randrange(32), r.getrandbits(16)]))
+        kind = r.choice([0, 1, 2, 3, r.randrange(32), r.getrandbits(16)])
+        w(HELD + 0x47 + 0x22, 2, kind)
+        if r.random() < 0.3:
+            # a sound id past 7FFFh (a negative word)
+            w(0x188208 + 2 * kind, 2, r.choice([0x8000, 0xffff, 0x8123]))
     elif op == 'records':
         w(0x19672c, 4, RECORDS if not aim else 0x1fff000 + r.randrange(0x1000))
         w(0x196710, 4, r.choice([0, 1, 5, 0x30, r.randrange(0x60), r.getrandbits(32)]))

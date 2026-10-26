@@ -81,7 +81,33 @@ fn interface_routines_run() {
     e.m.w32(daggerfall::uisupport::TRAIL_AT, 0);
     answer(&mut e, 0x7_84EE, &[]);
     assert_eq!(e.m.r32(daggerfall::uisupport::TRAIL_AT), 0x1F, "the trail wraps");
-    for a in [0x7_CB4F, 0x7_E0FB, 0x7_E14E, 0x7_84EE] {
+    // the light toggle, the debug keys, the guild box's settings
+    let d6 = e.m.r8(0x19_40D6);
+    answer(&mut e, 0x5_D486, &[]);
+    assert_eq!(e.m.r8(0x19_40D6), d6 ^ 0x40, "the light flipped");
+    let player = e.m.r32(0x19_5BE0);
+    e.m.w16(player + 0x9D, 5);
+    e.m.w8(0x14_2315, 1);
+    answer(&mut e, 0x4_5F8F, &[]);
+    assert_eq!(e.m.r16(player + 0x9D), 6, "a skill raised");
+    assert_eq!(e.m.r8(0x14_2315), 0, "the key let go");
+    let recs = 0x3F_1000;
+    e.m.w32(0x19_672C, recs);
+    e.m.w32(0x19_6710, 1);
+    e.m.w16(recs + 0x1D, 0x10);
+    answer(&mut e, 0x4_5F25, &[]);
+    assert_eq!(e.m.r16(recs + 0x1D), 0x1A, "a record raised");
+    e.m.w8(0x19_608F, 0);
+    answer(&mut e, 0x7_DE23, &[1]);
+    assert_eq!(e.m.r8(0x19_608F), 4, "the guild box set up");
+    e.m.w8(daggerfall::screen::COLOUR, 0);
+    answer(&mut e, 0x9_0426, &[0]);
+    assert_eq!(e.m.r8(daggerfall::screen::COLOUR), 0x92, "a recipe shown");
+    e.m.w8(0x19_6274, 1);
+    e.m.w8(0x14_2309, 0);
+    assert_eq!(answer(&mut e, 0x8_FC79, &[]), 1, "closed");
+    assert_eq!(e.m.r8(0x19_6274), 0, "the maker's mode cleared");
+    for a in [0x7_CB4F, 0x7_E0FB, 0x7_E14E, 0x7_84EE, 0x5_D486, 0x4_5F8F, 0x4_5F25, 0x7_DE23, 0x9_0426, 0x8_FC79] {
         assert_eq!(e.defaulted().get(&a), None, "{a:x} runs for real");
     }
 }

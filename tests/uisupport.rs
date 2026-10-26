@@ -34,12 +34,20 @@ impl SupportHooks for Rec {
 #[test]
 fn matches_original() {
     let Some(mut m) = common::machine() else { return };
+    // what the routines write outside the filled areas, put back each case
+    let keep: Vec<(usize, Vec<u8>)> = [(0x17_0000usize, 0x4_0000usize), (0x14_2300, 0x100), (0x12_B500, 0x10), (0x46C, 4)]
+        .iter()
+        .map(|&(a, k)| (a, m.mem[a..a + k].to_vec()))
+        .collect();
     let mut cases = 0;
     for line in common::vectors("uisupport.txt").lines() {
         common::leak_case(&mut m);
         let p: Vec<&str> = line.split(" | ").collect();
         let head: Vec<&str> = p[0].split(' ').collect();
         let seed = hex(head[2]) as u64;
+        for (a, b) in &keep {
+            m.mem[*a..*a + b.len()].copy_from_slice(b);
+        }
         for (a, k, s) in [
             (CAMERA, 0x100, 1),
             (PLAYER, 0x400, 2),
@@ -48,6 +56,7 @@ fn matches_original() {
             (HELD, 0x100, 5),
             (0x18_DE14, 0x300, 6),
             (0x1A_4E20, 0x180, 7),
+            (0x1FF_F000, 0x1000, 8),
         ] {
             put(&mut m, a, &fill(seed ^ s, k));
         }
