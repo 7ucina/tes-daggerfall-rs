@@ -28,6 +28,8 @@ const FRAME: u32 = 0x3F_0000 - 0xEC;
 
 struct Snd {
     driver: Opl3Driver,
+    /// The by-address calls (gen_soundinit's BYADDR), ADDR:EAX.
+    log: Vec<String>,
     banks: Vec<Vec<u8>>,
     writes: usize,
     odd: Vec<String>,
@@ -44,9 +46,12 @@ impl SosHooks for Snd {
         heap::checked_free(m, ptr);
     }
     fn call(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32 {
+        note(&mut self.log, addr, args);
         match addr {
             // the MIDI driver into device slot 0 (as engineaudio.rs)
             0x9_EC82 => {
+                // the driver's image first: a DPMI block of 38B0h
+                let _ = heap::dpmi_alloc(m, 0x38B0);
                 let id = m.r32(args[0]);
                 let n = m.r32(0x16_3D48u32.wrapping_add(id.wrapping_mul(4)));
                 let recs = heap::checked_malloc(m, n.wrapping_mul(0x24).wrapping_add(1));
@@ -100,6 +105,7 @@ impl EzHooks for Snd {
 
 impl ScreenHooks for Snd {
     fn screen(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32 {
+        note(&mut self.log, addr, args);
         match addr {
             0xA_2857 => sos::stop(m, self, args[0]),
             0xA_0517 => sos::unload(m, self, args[0]),
@@ -114,6 +120,45 @@ impl ScreenHooks for Snd {
             }
         }
     }
+}
+
+const BYADDR: [u32; 16] = [
+    0x9_E8FF, 0x9_E9C2, 0x9_EC82, 0x9_F4DE, 0x9_FEE5, 0x9_F9A7, 0x9_F253, 0x9_EC0A, 0x9_E95B, 0xA_3C53, 0xA_3C99, 0xA_3DAC,
+    0xA_3D54, 0xA_3D80, 0x9_94F0, 0x9_957D,
+];
+/// Those taking no register argument: EAX at their entry is whatever the
+/// caller left, so only the address is compared.
+const NO_EAX: [u32; 6] = [0xA_3C99, 0xA_3D54, 0xA_3D80, 0xA_3DAC, 0x9_E95B, 0x9_EC0A];
+
+fn note(log: &mut Vec<String>, addr: u32, args: &[u32]) {
+    if BYADDR.contains(&addr) {
+        let eax = args.first().copied().unwrap_or(0);
+        log.push(if NO_EAX.contains(&addr) { format!("{addr:x}") } else { format!("{addr:x}:{eax:x}") });
+    }
+}
+
+/// The generator's log with NO_EAX's EAX dropped.
+fn want_log(s: &str) -> String {
+    if s == "-" {
+        return String::new();
+    }
+    s.split(' ')
+        .map(|c| {
+            let a = u32::from_str_radix(c.split(':').next().unwrap(), 16).unwrap();
+            if NO_EAX.contains(&a) { format!("{a:x}") } else { c.to_string() }
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+fn dgroup(m: &Machine) -> String {
+    // gen_soundinit's MASKED: the start-up stack's residue and the
+    // drivers' own loading's state (by address here)
+    let mut d = m.mem[0x17_0000..0x1B_6000].to_vec();
+    for (lo, hi) in [(0x18_8A98, 0x18_8AA8), (0x18_93E0, 0x18_9410), (0x18_D14C, 0x18_D150), (0x18_DD70, 0x18_DD78), (0x18_B400, 0x18_B5B4), (0x18_B740, 0x18_C200), (0x1B_53D8, 0x1B_5520)] {
+        d[lo - 0x17_0000..hi - 0x17_0000].fill(0);
+    }
+    format!("{:08x}", fnv(&d))
 }
 
 fn words(m: &Machine) -> String {
@@ -175,16 +220,20 @@ fn matches_original() {
             driver: Opl3Driver::from_file(&read("HMIMDRV.386")).unwrap(),
             banks: vec![read("MELODIC.BNK"), read("DRUM.BNK")],
             writes: 0,
+            log: Vec::new(),
             odd: Vec::new(),
         };
         let res = common::run(&mut m, |m| soundinit::start(m, &mut s, FRAME)).expect("68A1D");
         assert_eq!(format!("{res:x}"), p[1], "68A1D, case {}", p[0]);
-        assert_eq!(words(&m), p[2], "after 68A1D, case {}", p[0]);
+        assert_eq!(s.log.join(" "), want_log(p[6]), "68A1D's calls, case {}", p[0]);
+        assert_eq!(format!("{} {}", words(&m), dgroup(&m)), p[2], "after 68A1D, case {}", p[0]);
+        s.log.clear();
         if p[3] != "-" {
             put(&mut m, NAME, song.as_bytes());
             let hd = sosez::load_song(&mut m, &mut s, NAME).expect("11870");
             sos::start(&mut m, &mut s, hd);
             s.writes = s.driver.writes.len();
+            s.log.clear();
             let mut blocks = Vec::new();
             for _ in 0..4 {
                 for _ in 0..500 {
@@ -207,11 +256,16 @@ fn matches_original() {
             }
             assert_eq!(format!("{:x}", m.r32(0x1A_3F40)), p[4], "140 Hz ticks, case {}", p[0]);
         }
+        s.log.clear();
         common::run(&mut m, |m| {
             soundinit::stop(m, &mut s);
             Some(())
         });
-        assert_eq!(words(&m), p[5], "after 68B1B, case {}", p[0]);
+        assert_eq!(s.log.join(" "), want_log(p[7]), "68B1B's calls, case {}", p[0]);
+        // DGROUP isn't compared after 68B1B: the drivers' unloading (by
+        // address) frees their memory, which the free list records
+        let want = p[5].rsplit_once(' ').unwrap().0;
+        assert_eq!(words(&m), want, "after 68B1B, case {}", p[0]);
         assert!(s.odd.is_empty(), "unexpected calls {:?}, case {}", s.odd, p[0]);
         cases += 1;
     }

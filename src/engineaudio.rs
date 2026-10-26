@@ -311,6 +311,8 @@ impl SosHooks for Defaults {
             // channels, 24h each, as 9EC82's tail counts them), the
             // driver's init, handle 0
             0x9_EC82 if self.audio.is_some() => {
+                // the driver's image first: a DPMI block of 38B0h
+                let _ = heap::dpmi_alloc(m, 0x38B0);
                 let id = m.r32(arg(0));
                 let n = m.r32(0x16_3D48u32.wrapping_add(id.wrapping_mul(4)));
                 let recs = heap::checked_malloc(m, n.wrapping_mul(0x24).wrapping_add(1));
