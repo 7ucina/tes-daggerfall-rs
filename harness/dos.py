@@ -514,6 +514,7 @@ class Snapshot:
                     continue
                 if ram[p:p + 0x2000] != full[p:p + 0x2000]:
                     ram[p:p + 0x2000] = full[p:p + 0x2000]
+                    e.dropped(p, 0x2000)
         e.uc.context_restore(self.ctx)
         for k, v in copy.deepcopy(self.dos).items():
             setattr(d, k, v)
