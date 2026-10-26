@@ -12,6 +12,7 @@ import struct
 import sys
 
 from unicorn import Uc, UcError, UC_ARCH_X86, UC_MODE_32, UC_HOOK_CODE, UC_HOOK_MEM_INVALID
+from unicorn.unicorn_const import UC_CTL_IO_WRITE, UC_CTL_TB_REMOVE_CACHE
 from unicorn.x86_const import (UC_X86_REG_GDTR, UC_X86_REG_CS, UC_X86_REG_DS, UC_X86_REG_ES,
                                UC_X86_REG_SS, UC_X86_REG_FS, UC_X86_REG_GS, UC_X86_REG_FPCW, UC_X86_REG_EAX, UC_X86_REG_EBX, UC_X86_REG_ECX, UC_X86_REG_EDX,
                                UC_X86_REG_ESI, UC_X86_REG_EDI, UC_X86_REG_EBP, UC_X86_REG_ESP,
@@ -183,6 +184,8 @@ class Emu:
         # were most of a stub's cost
         from unicorn.unicorn_py3.unicorn import uclib
         self._lib, self._uch, self._r32 = uclib, self.uc._uch, ctypes.c_uint32()
+        # uc_ctl(UC_CTL_TB_REMOVE_CACHE, lo, hi) for write(): see there
+        self._drop = UC_CTL_IO_WRITE << 30 | 2 << 26 | UC_CTL_TB_REMOVE_CACHE
         self.image = {}
         for o in self.le.objs:
             self.uc.mem_write(o.base, bytes(o.data))
@@ -200,9 +203,6 @@ class Emu:
         # stubs and RET_MAGIC through one native hook (stubhook.py: a code
         # hook per stub made every instruction check them all)
         self._stubhook = stubhook.install(self, self._stub, RET_MAGIC)
-        if os.environ.get('SMC'):
-            import smc
-            smc.install(self)
         if self._stubhook is None:
             self.uc.hook_add(UC_HOOK_CODE, self._code, begin=RET_MAGIC, end=RET_MAGIC)
         else:
@@ -330,6 +330,16 @@ class Emu:
         status = self._lib.uc_mem_write(self._uch, a, b, len(b))
         if status:
             raise UcError(status, a, len(b))
+        self.dropped(a, len(b))
+
+    def dropped(self, a, n):
+        """Drop the translations covering a..a+n, after a host write there
+        (write() does it; a write straight into self.ram must call it). A
+        guest store to translated code drops them itself (QEMU's precise
+        self-modifying-code handling); a host write doesn't, and the next
+        run would execute the old bytes (docs/HARNESS.md, "Self-modifying
+        code")."""
+        self._lib.uc_ctl(self._uch, self._drop, ctypes.c_uint64(a), ctypes.c_uint64(a + n))
 
     def u8(self, a):
         return self.read(a, 1)[0]

@@ -35,8 +35,10 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
+import bound  # noqa: E402
 import dos  # noqa: E402
 import emu  # noqa: E402
+import gen_flatpoly  # noqa: E402
 import xninit  # noqa: E402
 from fill import fill, fnv  # noqa: E402
 from unicorn.x86_const import UC_X86_REG_EFLAGS  # noqa: E402
@@ -536,14 +538,21 @@ def obj_main():
     # the view globals): the test, which boots without it, loads them
     print('init %s | %s | %s' % (' '.join('%x' % v for v in proj), ' '.join('%x' % v for v in drawers),
                                  ' '.join(e.read(a, k).hex() for a, k in OBJ_REGIONS)))
-    for n in range(count + 240 + 160 + 200):
+    for n in range(count + 240 + 160 + 200 + 120):
         if n == count + 240 + 160:
             # block 4, whole frames: its own stream
             r = random.Random(seed0 * 1000 + 10)
+            # the port's stops: render.rs's call landing at address 0 (a
+            # drawer of 0), flatpoly.rs's and flatdraw.rs's (gen_flatpoly)
+            bound.count(e, 0, 0)
+            gen_flatpoly.bounds(e)
+        if n == count + 240 + 160 + 200:
+            # block 5, frames with real flats: its own stream
+            r = random.Random(seed0 * 1000 + 11)
         if n >= count + 240 + 160:
             snap.restore()
             e.uc.ctl_flush_tb()
-            frame_one(e, r, n, r.getrandbits(32), proj)
+            frame_one(e, r, n, r.getrandbits(32), proj, n >= count + 240 + 160 + 200)
             continue
         if n == count:
             # the aim blocks: their own streams, the earlier lines unchanged
@@ -586,6 +595,14 @@ FSCREEN = (0x3C0000, 0x10000)
 SHADE = 0x3A7000               # every surface's shade table (+14h) in a frame
 OBJ2 = 0x3AE100
 FRAME_DRAWERS = [0x155820] * 4 + [0x155800, 0x12A860]
+# block 5's flats: the records, their frame headers, the drawers' own
+# reciprocal table (gen_flatdraw's; tests/objpass.rs writes the same) and
+# the immediates XnGine's init patches that the flats read
+FLATS = 0x3AF000
+HDRS = 0x3AF800
+RECIP = 0x1C00000
+RECIP_SITES = [0x15762E, 0x15780E, 0x157B2E, 0x157E2E]
+FLAT_IMMS = [0x1583AF, 0x1583B7, 0x1583C5, 0x1583CD, 0x1550ED, 0x1550F7, 0x157622, 0x157802, 0x157B22, 0x157E22]
 
 
 def frame_view(e, seed):
@@ -602,15 +619,75 @@ def frame_view(e, seed):
     e.write(0x1218C0 - 0x800, bytes(t[0x400:]))
     for i in range(SURF[1] // 0x64):
         e.w32(SURF[0] + 0x64 * i + 0x14, SHADE)
+    t = bytearray(0x40000)
+    for i in range(1, 0x10000):
+        t[4 * i:4 * i + 4] = (0x1000000 // i).to_bytes(4, 'little')
+    t[0:4] = (0x1054028).to_bytes(4, 'little')
+    e.write(RECIP, bytes(t))
 
 
-def frame_case(e, c, r, log, seed):
+def flats(e, c, r):
+    """Block 5's flats queue: one to four flats at FLATS in view (+0 the
+    picture, +14h the kind - mostly facing or upright - +44h the scale,
+    +50h.. the position), their records' +0Ah shade index and +0Ch frame
+    header (HDRS: size, texels in the scratch), a sane view (heading, the
+    view's scales), the init's immediates and the drawers' reciprocal
+    table, the shade base [155636] (12A4F0's, overwritten), lights' limit
+    and the fog in the scratch."""
+    k = r.choice([1, 2, 3, 4])
+    c.w(0x154C48, 1)
+    c.w(0x154C44, 0x153C44 + 8 * k)
+    for i in range(k):
+        f = FLATS + 0x60 * i
+        c.w(0x153C44 + 8 * i, r.getrandbits(32))
+        c.w(0x153C48 + 8 * i, f)
+        kind = r.choice([0, 1, 4, 5, 6, 7] * 4 + [2, 9, 16, r.randrange(17, 32)])
+        c.w(f, r.getrandbits(32))
+        c.w(f + 0x14, (r.getrandbits(32) & ~0x1F & ~(0x20 if r.random() < 0.7 else 0)) | kind)
+        c.w(f + 0x44, (r.getrandbits(16) << 16) | r.choice([r.randrange(0x10, 0x100), r.randrange(0x100, 0x400)]))
+        z = r.choice([r.randrange(0x1000, 0x10000), r.randrange(0xA00, 0x40000)])
+        c.w(f + 0x50, r.randrange(-z, z + 1))
+        c.w(f + 0x54, r.randrange(-z, z + 1))
+        c.w(f + 0x58, z)
+    for i in range(4):
+        c.w(RECS + 0x20 * i + 8, (r.randrange(0x40) << 16) | r.getrandbits(16))
+        c.w(RECS + 0x20 * i + 0xC, HDRS + 0x20 * i)
+        c.w(HDRS + 0x20 * i + 4, (r.randrange(1, 0x80) << 16) | r.randrange(1, 0x80))
+        # the texels at the scratch's start: a texel index reaches 0FFFFh
+        c.w(HDRS + 0x20 * i + 0xE, SCRATCH[0] - (HDRS + 0x20 * i))
+        c.w(HDRS + 0x20 * i + 0x18, r.choice([0, r.randrange(0x40)]) | (r.getrandbits(16) << 16))
+    for i in range(0x40):
+        # a blend table's index reaches 0FFFFh too
+        c.w(0x136921 + 4 * i, 0 if r.random() < 0.8 else SCRATCH[0])
+    c.w(0xC23B8, r.getrandbits(32))
+    c.w(0xCEA78, 0x4000 + r.randrange(-0x800, 0x800))
+    c.w(0xCEA80, 0x4000 + r.randrange(-0x800, 0x800))
+    c.w(0xCEA99, r.randrange(0x10000000, 0x80000000))
+    c.w(0xCEA9D, r.randrange(0x10000000, 0x80000000))
+    c.w(0x154C60, (r.getrandbits(32) & ~0xFF) | r.choice([0x64, 0]))
+    for a in FLAT_IMMS:
+        c.w(a, e.u32(a))
+    for a in RECIP_SITES:
+        c.w(a, RECIP)
+    c.w(0x155636, SCRATCH[0] + r.randrange(0x100))
+    c.w(0x13691D, r.choice([0x7FFFFFFF, SCRATCH[0] + 0xFF00]))
+    c.w(0x14CC10, r.choice([0x7FFFFFFF, 0x7FFFFFFF, r.randrange(0x400)]))
+    c.w(0x14CC14, r.choice([0, 1, 2]))
+    c.w(0x14CC0C, SCRATCH[0] + 0x8000 + r.randrange(0x100))
+
+
+def frame_case(e, c, r, log, seed, real_flats=False):
     """Block 4: a frame - one to four queue entries (the case's object or
     a moved copy of it at OBJ2) and 12A870 run for real: 12A7D0's walk
     through 140284 and the polygon pass, the background fill and the span
-    loop, then the flats' queue. The drawer table is solid colours and
-    span ends (the set-up drawers need surfaces this set-up doesn't
-    build). Param 11 is 12A870's mode."""
+    loop, then the flats' queue and 154E20 (block 4: the entries'
+    flats random pointers; block 5: real flats, `flats`). The drawer table
+    is solid colours and span ends (the set-up drawers need surfaces this
+    set-up doesn't build). A span whose surface names a drawer of 0 (a
+    garbage row head's span) calls address 0, from where the original
+    never returns (it runs through low memory into the int3 loop at
+    10000h): stopped on arriving there (bound.count), as render.rs stops.
+    Param 11 is 12A870's mode."""
     obj_case(e, c, r, log, aim=r.choice([0, 2, 2]), frame=True)
     for i in range(16):
         c.w(0x12A009 + 4 * i, r.choice(FRAME_DRAWERS))
@@ -631,9 +708,8 @@ def frame_case(e, c, r, log, seed):
         c.w(QUEUE[0] + 8 * i + 4, r.choice([OBJ, OBJ2]))
     c.w(0x13F76C, r.choice([1, 1, 1, 1, 0]))
     c.w(0x13F780, QUEUE[0] + 8 * k)
-    # the flats' queue (12A814 for real, its drawer 154E20 stubbed and
-    # logged as tests/render.rs's hook logs it): sometimes on, its globals
-    # written as the boot has none of the init's
+    # the flats' queue (12A814 and 154E20 for real): sometimes on, its
+    # globals written as the boot has none of the init's
     k = r.choice([0, 0, 1, 2, 3])
     c.w(0x154C48, 1 if k else 0)
     c.w(0x154C44, 0x153C44 + 8 * k)
@@ -657,25 +733,22 @@ def frame_case(e, c, r, log, seed):
     c.w(0xCEA58, 0x14D300)
     mode = r.choice([0, 0, 2])
     c.writes.append((11, mode))
+    if real_flats:
+        flats(e, c, r)
 
     def marker(m):
         log.append('6a319 %x' % m.reg('eax'))
     e.stub(0x6a319, marker)
-
-    def flat(m):
-        log.append('154e20 %x %x' % (m.reg('eax'), m.reg('edi')))
-        m.uc.reg_write(UC_X86_REG_EFLAGS, m.uc.reg_read(UC_X86_REG_EFLAGS) & ~1)
-    e.stub(0x154e20, flat)
     eax = e.call(0x12a870, eax=mode, budget=50_000_000)
     return 'ok %x' % (eax & 0xffffffff)
 
 
-def frame_one(e, r, n, seed, proj):
+def frame_one(e, r, n, seed, proj, real_flats=False):
     c = Case(e)
     prepare(e, c, seed, 200, 0x140, proj, r, 0)
     log = []
     try:
-        out = frame_case(e, c, r, log, seed)
+        out = frame_case(e, c, r, log, seed, real_flats)
     except emu.Fault:
         out = 'fault'
     except emu.Hang:
@@ -686,8 +759,8 @@ def frame_one(e, r, n, seed, proj):
         b''.join(e.read(a, 4) for a in GLOB)) + ' '.join('%08x' % fnv(e.read(*a)) for a in (
             PATCH, WALKER, SCRATCH, TOP, QUEUE, CLEAR)) + ' ' + ' '.join(
                 '%08x' % fnv(e.read(*a)) for a in OBJ_REGIONS + [FSCREEN])
-    print('%d %x f | %x %x | %s | %s | %s | %s' % (
-        n, seed, 200, 0x140, ' '.join('%x=%x' % (a, v) for a, v in c.writes) or '-', out,
+    print('%d %x %s | %x %x | %s | %s | %s | %s' % (
+        n, seed, 'F' if real_flats else 'f', 200, 0x140, ' '.join('%x=%x' % (a, v) for a, v in c.writes) or '-', out,
         ' ; '.join(log) or '-', digs))
 
 
