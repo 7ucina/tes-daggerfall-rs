@@ -89,6 +89,20 @@ def case(n, aim):
             if k == 0xfe:
                 break
             kinds.append((e.read(base + i + 0xa, 1)[0], k))
+        # the chosen-ingredients table not yet clear (its whole 20h cleared)
+        for j in range(8):
+            w(0x1a9bbc + 4 * j, 4, r.getrandbits(32) | 0x01010101)
+        if r.random() < 0.3 and base + 0x50 < 0x1b0000:
+            # a planted row, with bytes past 7Fh (never found: the words
+            # are compared with the bytes sign-extended)
+            kinds = []
+            for i in range(r.randrange(1, 5)):
+                g = r.choice([r.randrange(0x80), r.randrange(0x80, 0xfd), 0xff])
+                kd = r.choice([r.randrange(0x80), r.randrange(0x80, 0xfd), 0xff])
+                w(base + i, 1, kd)
+                w(base + i + 0xa, 1, g)
+                kinds.append((g, kd))
+            w(base + len(kinds), 1, 0xfe)
         # the chosen items: some of the recipe's, some others
         n_ch = r.choice([0, 1, 2, 5, 8, 32, r.randrange(40)])
         if r.random() < 0.1:
@@ -99,8 +113,8 @@ def case(n, aim):
             w(0x1a9bdc + 4 * k, 4, o if not (aim and k == 0) else TOP + 0xfc0 + r.randrange(0x40))
             if kinds and r.random() < 0.8:
                 g, kd = r.choice(kinds)
-                w(o + 0x67, 2, g if g < 0x80 else g | 0xff00)
-                w(o + 0x69, 2, kd if kd < 0x80 else kd | 0xff00)
+                w(o + 0x67, 2, g if g < 0x80 or r.random() < 0.5 else g | 0xff00)
+                w(o + 0x69, 2, kd if kd < 0x80 or r.random() < 0.5 else kd | 0xff00)
             if r.random() < 0.2:
                 w(o + 0x67, 2, r.getrandbits(16))
         if r.random() < 0.3 and kinds:
@@ -111,8 +125,8 @@ def case(n, aim):
             for k, (g, kd) in enumerate(ks):
                 o = ITEMS + 0x100 + 0x80 * k
                 w(0x1a9bdc + 4 * k, 4, o)
-                w(o + 0x67, 2, g if g < 0x80 else g | 0xff00)
-                w(o + 0x69, 2, kd if kd < 0x80 else kd | 0xff00)
+                w(o + 0x67, 2, g if g < 0x80 or r.random() < 0.5 else g | 0xff00)
+                w(o + 0x69, 2, kd if kd < 0x80 or r.random() < 0.5 else kd | 0xff00)
         if aim and r.random() < 0.5:
             arg = TOP + 0xfc0 + r.randrange(0x40)
     elif op == 'offer':

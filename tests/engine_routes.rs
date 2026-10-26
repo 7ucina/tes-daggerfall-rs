@@ -729,7 +729,9 @@ fn defaults7_gather_and_left_behind() {
 /// marked (CDC99), a recipe with nothing chosen not ready (9046D), the
 /// left-behind notice (3C4DE), a guild hall's quest pass (29958), the
 /// counter offer's text in the box (687C5) and an encounter's creature
-/// (25BDD); none answered by default.
+/// (25BDD), the quest pass's tasks cleared (29958), the number field
+/// (8C4E4) and a mark and an item picture drawn (93DCB, 93A6A); none
+/// answered by default.
 #[test]
 fn defaults8_routines_run() {
     let Some(mut e) = new_game() else { return };
@@ -767,13 +769,48 @@ fn defaults8_routines_run() {
     let item = daggerfall::object::create_child(&mut e.m, world, 0, 0x60).expect("item");
     e.m.w8(item + 0x31, 0);
     assert_eq!(answer(&mut e, 0x9_046D, &[item]), (e.m.r8(0x18_0B3A) == 0xFE) as u32);
-    // 3C4DE, 29958, 687C5, 25BDD: run
+    // 3C4DE: a notice either way
+    let before = e.h.messages.len();
     answer(&mut e, 0x3_C4DE, &[]);
+    assert_eq!(e.h.messages.len(), before + 1, "the left-behind notice");
+    // 29958: a quest block of no actions: the pass's tasks cleared after
+    let q = 0x3E_F400;
+    e.m.mem[q as usize..q as usize + 0x200].fill(0);
+    for g in [0x19_5984, 0x19_5988, 0x19_598C, 0x19_5990] {
+        e.m.w32(g, 7);
+    }
+    answer(&mut e, 0x2_9958, &[q]);
+    assert_eq!(e.m.r32(0x19_9764), q, "the quest run");
+    assert_eq!([0x19_5984, 0x19_5988, 0x19_598C, 0x19_5990].map(|g| e.m.r32(g)), [0; 4]);
+    // 8C4E4: the number field holds 1234
+    answer(&mut e, 0x8_C4E4, &[1234]);
+    assert_eq!(&e.m.mem[0x1A_9AA0..0x1A_9AA5], b"1234\0");
+    assert_eq!(e.m.r16(0x1A_9AAC), 8);
+    // 93DCB: a mark drawn into its cell on the screen
+    let scr = e.m.r32(0x14_3550) as usize;
+    e.m.mem[scr..scr + 64000].fill(0);
+    let cells = 0x3E_F600;
+    for (i, v) in [20u16, 20, 80, 80].iter().enumerate() {
+        e.m.w16(cells + 2 * i as u32, *v);
+    }
+    answer(&mut e, 0x9_3DCB, &[0x17C, 5, cells, 0]);
+    assert!(e.m.mem[scr..scr + 64000].iter().any(|&b| b != 0), "the mark drawn");
+    // 93A6A: an item's picture (the same texture, by its block's +32h)
+    e.m.mem[scr..scr + 64000].fill(0);
+    let blk = 0x3E_F700;
+    e.m.w16(blk + 0x32, (0x17C << 7) | 5);
+    answer(&mut e, 0x9_3A6A, &[blk, cells, 0]);
+    assert!(e.m.mem[scr..scr + 64000].iter().any(|&b| b != 0), "the item drawn");
+    // 25BDD: the port's pick (the seed put back between)
+    let seed = e.m.r32(0x18_89F0);
+    let got = answer(&mut e, 0x2_5BDD, &[0]);
+    e.m.w32(0x18_89F0, seed);
+    assert_eq!(got, daggerfall::encounter::creature(&mut e.m, 0).unwrap_or(0));
+    // 687C5: the offer's text
     e.m.w32(0x19_5C44, 0x3E_0000 - 0xD6D8);
     answer(&mut e, 0x6_87C5, &[]);
     assert!(e.h.messages.iter().any(|s| s.starts_with("Enter counter offer")), "the offer's box: {:?}", e.h.messages);
-    answer(&mut e, 0x2_5BDD, &[0]);
-    for a in [0x8_DA91, 0x4_2E8C, 0x4_2F0F, 0xC_DC99, 0x9_046D, 0x3_C4DE, 0x6_87C5, 0x2_5BDD] {
+    for a in [0x8_DA91, 0x4_2E8C, 0x4_2F0F, 0xC_DC99, 0x9_046D, 0x3_C4DE, 0x6_87C5, 0x2_5BDD, 0x2_9958, 0x8_C4E4, 0x9_3DCB, 0x9_3A6A] {
         assert_eq!(e.defaulted().get(&a), None, "{a:x} runs for real");
     }
 }
