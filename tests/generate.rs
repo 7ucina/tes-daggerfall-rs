@@ -141,12 +141,6 @@ fn matches_original() {
     let dir = daggerfall::exe::Image::path().parent().unwrap().join("ARENA2");
     let read = |n: &str| std::fs::read(dir.join(n)).unwrap();
     let fonts: Vec<Vec<u8>> = (0..5).map(|i| read(&format!("FONT{i:04}.FNT"))).collect();
-    let mut faces: Vec<String> = std::fs::read_dir(&dir)
-        .unwrap()
-        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
-        .filter(|n| n.to_uppercase().starts_with("FACE") && n.to_uppercase() != "FACES.CIF")
-        .collect();
-    faces.sort();
     let (cust09, char03, char05) = (read("CUST09I0.IMG"), read("CHAR03I1.IMG"), read("CHAR05I1.IMG"));
     let base = daggerfall::boot::boot(&img, &["Z.CFG"], &["PATH=C:\\"]).unwrap();
     let mut m = base.m;
@@ -182,9 +176,6 @@ fn matches_original() {
         m.w32(generate::PLAYER, PLAYER);
         m.w32(generate::CLASS, CLASSREC);
         m.w32(0x19_5C44, WORK);
-        // the generator's rng picks the face file before the pokes; it's
-        // recovered from the faces' bytes it leaves: try each
-        let _ = &faces;
         if f[1] != "-" {
             for wr in f[1].split(' ') {
                 let p: Vec<&str> = wr.split(':').collect();
@@ -209,6 +200,7 @@ fn matches_original() {
             "face" => common::run(&mut m, |m| m.guard(generate::face).flatten()).map(|()| 0),
             "attrs" => common::run(&mut m, |m| m.guard(|m| generate::attributes(m, &mut h)).flatten()).map(|()| 0),
             "skills" => common::run(&mut m, |m| m.guard(generate::skills).flatten()).map(|()| 0),
+            "close" => common::run(&mut m, |m| m.guard(generate::close).flatten()).map(|()| 0),
             "frame" => {
                 h.script = mouse_states(arg);
                 common::run(&mut m, |m| m.guard(|m| generate::frame(m, &mut h)).flatten())
@@ -259,6 +251,8 @@ fn matches_original() {
             fnv(&m.mem[0x100_0000..m.dpmi_top as usize]),
             fnv(&m.mem[PLAYER as usize..PLAYER as usize + 0x300]),
             fnv(&m.mem[CLASSREC as usize..CLASSREC as usize + 0x100]),
+            fnv(&m.mem[0x12_B500..0x12_B510]),
+            fnv(&m.mem[0x14_7960..0x14_7970]),
         ];
         let wd: Vec<&str> = f[5].split(' ').collect();
         for (i, (g, w)) in dig.iter().zip(wd.iter()).enumerate() {

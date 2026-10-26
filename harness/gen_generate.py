@@ -17,6 +17,7 @@ of:
           stepped;
   buttons 90FA1 - one screen's button loop on a scripted mouse;
   name    53A89 - the name entry on 90C3A, the text field scripted;
+  close   90E79 - the pictures freed (none loaded: 0 or freed already);
   run     9063D - the whole of it on a scripted mouse and text field.
 
 6CB53 runs for real (the DOS model; the name put after "ARENA2\\" as in
@@ -29,7 +30,8 @@ buffer first), 50069 (E: 'exit'), the checked memcpy's copies to the VGA
 page A0000h (V file line).
 
 Line: generate n seed font kind facefile | pokes | arg | calls | result ret |
-digests: the screen, DGROUP, the heap, the player, the class.
+digests: the screen, DGROUP, the heap, the player, the class, the text
+colours (12B500..), the flags at 147960.
 """
 import os
 import random
@@ -156,7 +158,7 @@ def case(n):
     seed = r.getrandbits(32)
     font = r.choice([4, 4, 3, r.randrange(5)])
     kind = r.choice(['face', 'attrs', 'attrs', 'skills', 'skills', 'frame', 'frame', 'select', 'step', 'step',
-                     'buttons', 'buttons', 'buttons', 'name', 'run', 'run'])
+                     'buttons', 'buttons', 'buttons', 'name', 'run', 'run', 'close'])
     e.write(SCREEN, bytes(fill(seed ^ 1, 64000)))
     e.write(BACK, bytes(fill(seed ^ 2, 64000)))
     e.write(PLAYER, bytes(fill(seed ^ 3, 0x300)))
@@ -200,7 +202,7 @@ def case(n):
     w(PLAYER, 1, r.choice([0, 0x41, 0]))
     w(PLAYER + 0x43, 1, r.randrange(8))
     w(PLAYER + 0x40, 2, r.getrandbits(16))
-    w(PLAYER + 0x80, 1, r.choice([0, 1, 5, 9, r.randrange(10), 10, 0xff]))
+    w(PLAYER + 0x80, 1, r.choice([0, 1, 5, 9, r.randrange(10), 10, 11, 0xff]))
     w(PLAYER + 0x82, 1, r.choice([0, 1, 2, 3, 4, r.randrange(5)]))
     for i in range(8):
         w(PLAYER + 0x20 + 2 * i, 2, r.choice([r.randrange(10, 101), 50, 100, r.getrandbits(16)]))
@@ -266,8 +268,18 @@ def case(n):
             for a in (0x190d70, 0x190d6a, 0x188186, 0x18818a, 0x188192, 0x188196):
                 w(a, 2, e.u16(a))
         script.extend(mouse_script(first, last, r.choice([1, 3, 6, 12])))
+        if m2 == 0xff and r.random() < 0.5:
+            # the reflexes drawn 77h right and 35h up on the summary: their
+            # buttons are hit there
+            for _ in range(r.choice([1, 2, 4])):
+                x, y = inside(r.randrange(0x23, 0x28))
+                script.insert(r.randrange(len(script) + 1), (1, (x + 0x77) & 0xffff, (y - 0x35) & 0xffff))
         arg = '%x %x %s' % (first, last, ' '.join('%x,%x,%x' % s for s in script))
         res, ret = run(0x90fa1, eax=first, edx=last)
+    elif kind == 'close':
+        for a in (0x1aa410, 0x195b60, 0x195b5c, 0x1aa414, 0x195be8):
+            w(a, 4, r.choice([0, 0x97979797]))
+        res, ret = run(0x90e79)
     elif kind == 'run' and r.random() < 0.6:
         # through every screen: the name, OK on the face, each attribute
         # selected and raised twice, OK; six points to each skill group,
@@ -301,7 +313,8 @@ def case(n):
             arg = '%s / %s' % (' '.join('%x,%x,%x' % s for s in script), ' '.join('%x' % v for v in field))
             res, ret = run(0x9063d)
     dig = [fnv(e.read(SCREEN, 64000)), fnv(e.read(0x170000, 0x44000)),
-           fnv(e.read(0x1000000, d.arena - 0x1000000)), fnv(e.read(PLAYER, 0x300)), fnv(e.read(CLASSREC, 0x100))]
+           fnv(e.read(0x1000000, d.arena - 0x1000000)), fnv(e.read(PLAYER, 0x300)), fnv(e.read(CLASSREC, 0x100)),
+           fnv(e.read(0x12b500, 0x10)), fnv(e.read(0x147960, 0x10))]
     return 'generate %d %x %d %s %s | %s | %s | %s | %s %x | %s' % (
         n, seed, font, kind, face, ' '.join(pokes) or '-', arg, ' ; '.join(calls) or '-', res, ret & 0xffffffff,
         ' '.join('%08x' % x for x in dig))
