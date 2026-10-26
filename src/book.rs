@@ -238,3 +238,111 @@ pub fn frame(m: &mut Machine, h: &mut impl ReaderHooks) -> Option<()> {
     }
     Some(())
 }
+
+/// What opening and closing a book reach by address: 6CB53 (a file
+/// loaded: its name and 0; the block returned), 69938 (sound, source,
+/// volume), 926AD (2, [195D38], [196288]: back to the inventory), and
+/// the spin 59E39 on the key [142309], standing for the keyboard
+/// interrupt letting it go.
+pub trait BookOpenHooks {
+    fn call(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32;
+}
+
+/// The pictures a page named (5A1C8; [199D5E] of them).
+pub const PICTURES: u32 = 0x19_9C2C;
+pub const PICTURE_COUNT: u32 = 0x19_9D5E;
+const FREED: u32 = 0x9797_9797;
+/// "books\bok%05u.txt", "book00i0.img".
+const BOOK_FMT: u32 = 0x17_57AF;
+const BOOK_PIC: u32 = 0x17_57C1;
+const NAME: u32 = 0x19_03A4;
+/// The spin on the key 59E2B waits out.
+pub const SPIN_CLOSE: u32 = 0x5_9E39;
+
+/// 5A230: the pictures the pages named freed (line E4h; marked
+/// 97979797h), none left.
+pub fn free_pictures(m: &mut Machine) {
+    let mut i = 0u32;
+    while (m.r16(PICTURE_COUNT) as i16 as i32) > i as i32 {
+        let at = PICTURES + i * 4;
+        let p = m.r32(at);
+        if p != 0 && p != FREED {
+            crate::heap::release(m, p, BOOK_C, 0xE4);
+            m.w32(at, FREED);
+        }
+        i += 1;
+        if m.faulted() {
+            return;
+        }
+    }
+    m.w16(PICTURE_COUNT, 0);
+}
+
+/// 59B7B: open book `n` (a signed word): "books\bok%05u.txt" opened
+/// (6CD6E) into [199D5A], its EAh-byte header read to 199C70, its page
+/// count (a word) to [199D60], that many page offsets read into a new
+/// block [199C6C] (line 2Bh), BOOK00I0.IMG loaded, the pages' pictures
+/// freed, the first page, [190D68] 0, mode 0Bh, shown 1, not paused, and
+/// sound EDh.
+pub fn open(m: &mut Machine, h: &mut impl BookOpenHooks, n: u32) -> Option<()> {
+    crate::heap::mc_site(m, BOOK_C, 0x25);
+    crate::printf::sprintf_args(m, NAME, BOOK_FMT, &[n as u16 as i16 as i32 as u32])?;
+    let fh = crate::disk::open(m, NAME)?;
+    m.w16(HANDLE, fh as u16);
+    let fh = m.r16(HANDLE) as i16 as i32 as u32;
+    crate::clib::read(m, fh, 0x19_9C70, 0xEA);
+    crate::clib::read(m, fh, PAGES, 2);
+    let n4 = (m.r16(PAGES) as i16 as i32 as u32).wrapping_shl(2);
+    let offsets = crate::heap::alloc(m, n4, BOOK_C, 0x2B);
+    m.w32(OFFSETS, offsets);
+    let n4 = (m.r16(PAGES) as i16 as i32 as u32).wrapping_shl(2);
+    crate::clib::read(m, fh, m.r32(OFFSETS), n4);
+    let p = h.call(m, 0x6_CB53, &[BOOK_PIC, 0]);
+    m.w32(BACKGROUND, p);
+    free_pictures(m);
+    m.w16(PAGE, 0);
+    m.w16(0x19_0D68, 0);
+    m.w8(0x19_6274, 0xB);
+    m.w8(0x19_6272, 1);
+    m.w8(0x18_7CA8, 0);
+    let source = m.r32(SOUND_SOURCE);
+    h.call(m, 0x6_9938, &[0xED, source, 100]);
+    if m.faulted() { None } else { Some(()) }
+}
+
+/// 59E2B: once the key [142309] is let go, with a book open ([199D5A]
+/// at least 1): [1940D8] bit 10h cleared, the book closed (9DEA7), the
+/// background and the offsets freed (lines 65h, 66h), the pages'
+/// pictures freed, no book, mode 0, shown 0, paused; and, opened from the
+/// inventory ([1940D8] bit 80h, cleared), back to it (926AD).
+pub fn close(m: &mut Machine, h: &mut impl BookOpenHooks) -> Option<()> {
+    if m.r8(0x14_2309) != 0 {
+        h.call(m, SPIN_CLOSE, &[]);
+        if m.r8(0x14_2309) != 0 {
+            return None;
+        }
+    }
+    if (m.r16(HANDLE) as i16) < 1 {
+        return Some(());
+    }
+    m.w8(0x19_40D8, m.r8(0x19_40D8) & 0xEF);
+    crate::clib::close(m, m.r16(HANDLE) as i16 as i32 as u32);
+    for (at, line) in [(BACKGROUND, 0x65), (OFFSETS, 0x66)] {
+        let p = m.r32(at);
+        if p != 0 && p != FREED {
+            crate::heap::release(m, p, BOOK_C, line);
+            m.w32(at, FREED);
+        }
+    }
+    free_pictures(m);
+    m.w16(HANDLE, 0);
+    m.w8(0x19_6274, 0);
+    m.w8(0x19_6272, 0);
+    m.w8(0x18_7CA8, 1);
+    if m.r8(0x19_40D8) & 0x80 != 0 {
+        m.w8(0x19_40D8, m.r8(0x19_40D8) & 0x7F);
+        let (a, b) = (m.r32(0x19_5D38), m.r8(0x19_6288) as u32);
+        h.call(m, 0x9_26AD, &[2, a, b]);
+    }
+    if m.faulted() { None } else { Some(()) }
+}

@@ -1,0 +1,71 @@
+"""The game's 3D view 10B11 (frame.rs's `camera`) on the scene session
+(harness/scene.py: main's own set-up, Privateer's Hold), as the Engine
+draws it (src/view.rs, tests/view.rs): the camera, XnGine's view set-up
+(135E90, 12A4F0, 136AB4, 137000, 137725), the world's objects into the
+queues (82DF6, with the models through the cache 85163 and their
+pictures 135D00 loaded for real), and the frame (12A870: the polygons,
+the spans, the flats).
+
+The test builds the same session (Engine::scene) and runs `camera`. Each
+case restores the session, moves the camera (its object's x, z and the
+heading's turns [1959B8]/[1959BC]) by the case's offsets, then runs 10B11.
+
+    gen_view.py FALL.EXE GAME_DIR [seed [count]]
+
+Lines:
+  case N | dx dz yaw pitch | ok | screen <digest> view <rows digest>
+(a fault or game exit: `| fault ...` / `| exit ...`). Case 0 is the
+session as it is (no offsets)."""
+import os
+import random
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+import emu  # noqa: E402
+from fill import fnv  # noqa: E402
+from scene import Scene  # noqa: E402
+
+BUDGET = 60_000_000
+CAMERA = 0x195AA4
+TURN_YAW, TURN_PITCH = 0x1959B8, 0x1959BC
+
+
+def main():
+    exe, game = sys.argv[1], sys.argv[2]
+    seed = int(sys.argv[3]) if len(sys.argv) > 3 else 1
+    count = int(sys.argv[4]) if len(sys.argv) > 4 else 8
+    rng = random.Random(seed)
+    s = Scene(exe, game)
+    e = s.e
+    for n in range(count):
+        s.restore()
+        if n == 0:
+            dx = dz = yaw = pitch = 0
+        else:
+            dx, dz = rng.randint(-160, 160), rng.randint(-160, 160)
+            yaw, pitch = rng.randint(0, 0x7FF), rng.randint(-120, 120) & 0xFFFFFFFF
+        cam = e.u32(CAMERA)
+        e.w32(cam + 7, (e.u32(cam + 7) + dx) & 0xFFFFFFFF)
+        e.w32(cam + 0xF, (e.u32(cam + 0xF) + dz) & 0xFFFFFFFF)
+        e.w32(TURN_YAW, yaw)
+        e.w32(TURN_PITCH, pitch)
+        head = 'case %d | %d %d %x %x' % (n, dx, dz, yaw, pitch)
+        try:
+            e.call(0x10B11, budget=BUDGET)
+        except emu.GameExit:
+            print('%s | exit %s' % (head, ' '.join(s.log)))
+            continue
+        except (emu.Fault, emu.Hang) as x:
+            print('%s | %s %s' % (head, 'fault' if isinstance(x, emu.Fault) else 'hang', x))
+            continue
+        scr = s.screen()
+        print('%s | ok | screen %08x' % (head, fnv(scr)), flush=True)
+        if os.environ.get('VIEW_PNG'):   # a debugging aid: the screen as a picture and raw
+            s.png('%s.%d.png' % (os.environ['VIEW_PNG'], n))
+            with open('%s.%d.raw' % (os.environ['VIEW_PNG'], n), 'wb') as f:
+                f.write(scr)
+
+
+if __name__ == '__main__':
+    main()

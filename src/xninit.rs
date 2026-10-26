@@ -845,12 +845,12 @@ fn open(h: &mut impl XnHooks, m: &mut Machine, path: u32, name: u32) -> Option<u
 }
 
 /// C0DC4 (int 21h 3Fh): read up to `n` bytes; AX.
-fn read(h: &mut impl XnHooks, m: &mut Machine, f: u32, to: u32, n: u32) -> u32 {
+pub(crate) fn read(h: &mut impl XnHooks, m: &mut Machine, f: u32, to: u32, n: u32) -> u32 {
     int(h, m, 0x21, Regs { eax: 0x3F00, ebx: f, ecx: n, edx: to, ..Regs::default() }).eax
 }
 
 /// C0DE7 (int 21h AH=42h): seek; only AH is set, AL is what EAX held.
-fn seek(h: &mut impl XnHooks, m: &mut Machine, f: u32, eax: u32, cx: u32, dx: u32) {
+pub(crate) fn seek(h: &mut impl XnHooks, m: &mut Machine, f: u32, eax: u32, cx: u32, dx: u32) {
     int(h, m, 0x21, Regs { eax: (eax & 0xFFFF_00FF) | 0x4200, ebx: f, ecx: cx, edx: dx, ..Regs::default() });
 }
 
@@ -885,7 +885,7 @@ pub fn load(h: &mut impl XnHooks, m: &mut Machine, name: u32, dest: u32) -> Opti
 
 /// 136AB4: the 20h shader slots (1Dh bytes each, +0Ch = -1), [1368FD] the
 /// first.
-fn shader_slots(m: &mut Machine) {
+pub fn shader_slots(m: &mut Machine) {
     for i in 0..0x20u32 {
         m.w32(0x13_6540 + i * 0x1D + 0xC, 0xFFFF_FFFF);
     }
