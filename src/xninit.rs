@@ -845,12 +845,12 @@ fn open(h: &mut impl XnHooks, m: &mut Machine, path: u32, name: u32) -> Option<u
 }
 
 /// C0DC4 (int 21h 3Fh): read up to `n` bytes; AX.
-fn read(h: &mut impl XnHooks, m: &mut Machine, f: u32, to: u32, n: u32) -> u32 {
+pub(crate) fn read(h: &mut impl XnHooks, m: &mut Machine, f: u32, to: u32, n: u32) -> u32 {
     int(h, m, 0x21, Regs { eax: 0x3F00, ebx: f, ecx: n, edx: to, ..Regs::default() }).eax
 }
 
 /// C0DE7 (int 21h AH=42h): seek; only AH is set, AL is what EAX held.
-fn seek(h: &mut impl XnHooks, m: &mut Machine, f: u32, eax: u32, cx: u32, dx: u32) {
+pub(crate) fn seek(h: &mut impl XnHooks, m: &mut Machine, f: u32, eax: u32, cx: u32, dx: u32) {
     int(h, m, 0x21, Regs { eax: (eax & 0xFFFF_00FF) | 0x4200, ebx: f, ecx: cx, edx: dx, ..Regs::default() });
 }
 

@@ -10,7 +10,8 @@
 //! the view's set-up - 12A4F0 (the S-buffer emptied), 136AB4 (the light
 //! slots), 137000 (a heading matrix), 137725 (the view's scale); 82DF6;
 //! the frame 12A870 (render.rs, with its queues and drawers); the ground
-//! 13E600 (terrain.rs).
+//! 13E600 (terrain.rs); the outdoor world maps C2D81, C2FF5, C2E05 and
+//! C3A60 (xnworld.rs).
 //!
 //! **82DF6** (the objects, every frame the view is drawn): [1A949C] the
 //! climate's byte from 195E2A, [1A949D] (the redraw flag) cleared, the
@@ -60,9 +61,9 @@ use crate::texture::{self, TexHooks};
 
 /// What the view's ports reach outside themselves: `PictureHooks::call`
 /// answers the routines still reached by address.
-pub trait ViewHooks: PictureHooks + TexHooks + ModelHooks {}
+pub trait ViewHooks: PictureHooks + TexHooks + ModelHooks + crate::xninit::XnHooks {}
 
-impl<T: PictureHooks + TexHooks + ModelHooks> ViewHooks for T {}
+impl<T: PictureHooks + TexHooks + ModelHooks + crate::xninit::XnHooks> ViewHooks for T {}
 
 /// `addr` called with `args` (EAX, EDX, EBX, ECX, then the stack), when it
 /// is one this module routes: Some(EAX). None: not routed here. A port that
@@ -81,12 +82,27 @@ pub fn route(m: &mut Machine, h: &mut impl ViewHooks, addr: u32, args: &[u32]) -
             texture::clear_uses(m);
             0
         }
+        0xC_E808 => model_bottom(m, a(0)),
         // C7F07(a, b, c, rec): a model's own headings, words at +2/+4/+6
         0xC_7F07 => {
             m.w16(a(3).wrapping_add(2), a(0) as u16);
             m.w16(a(3).wrapping_add(4), a(1) as u16);
             m.w16(a(3).wrapping_add(6), a(2) as u16);
             a(0)
+        }
+        // XnGine's outdoor world maps (xnworld.rs)
+        0xC_2D81 => crate::xnworld::cell(m, a(0), a(1)),
+        0xC_2FF5 => {
+            crate::xnworld::set_camera(h, m);
+            0
+        }
+        0xC_2E05 => {
+            crate::xnworld::scroll(h, m);
+            0
+        }
+        0xC_3A60 => {
+            crate::xnworld::tile_quarter(m, a(0));
+            0
         }
         0x12_A4F0 => {
             crate::render::reset_spans(m);
@@ -115,6 +131,29 @@ pub fn route(m: &mut Machine, h: &mut impl ViewHooks, addr: u32, args: &[u32]) -
         }
         _ => return None,
     })
+}
+
+/// CE808: the largest y of the model's vertices ([+4] of them, 0Ch each
+/// from +[+30h]; y grows downwards: its bottom), from -100000; a count
+/// of 0 runs on until a read faults.
+pub fn model_bottom(m: &mut Machine, model: u32) -> u32 {
+    let mut n = m.r32(model.wrapping_add(4));
+    let mut v = model.wrapping_add(m.r32(model.wrapping_add(0x30)));
+    let mut top = 0xFFFE_7960u32;
+    loop {
+        let y = m.r32(v.wrapping_add(4));
+        if m.faulted() {
+            return top;
+        }
+        if (top as i32) <= (y as i32) {
+            top = y;
+        }
+        v = v.wrapping_add(0xC);
+        n = n.wrapping_sub(1);
+        if n == 0 {
+            return top;
+        }
+    }
 }
 
 /// The frame's and the ground's hooks on a `ViewHooks`: 135D00 for real,

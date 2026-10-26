@@ -29,7 +29,7 @@ XnGine patches its own code while it draws; unicorn runs that exactly
 (docs/HARNESS.md, "Self-modifying code": stepping the whole first frame
 one instruction at a time gives the same 6b8a2245).
 
-    s = Scene(exe, game)          # ~5 s
+    s = Scene(exe, game)          # ~5 s (start=(region, location, 'd'/'t'))
     s.restore()                   # before each case (and flushes TBs)
     s.e.call(0x1025b, budget=...) # one frame: ~23M instructions, ~3 s
 
@@ -48,7 +48,7 @@ SCREEN = 0x143550            # XnGine's screen pointer (320x200 bytes)
 
 
 class Scene:
-    def __init__(self, exe, game, args=('Z.CFG',)):
+    def __init__(self, exe, game, args=('Z.CFG',), start=None):
         self.e, self.d, _, argv = dos.boot(exe, game, list(args))
         e = self.e
         # the VGA DAC: OUT 3C8h (write index), OUT 3C9h (r, g, b, 6 bits
@@ -73,6 +73,13 @@ class Scene:
         e.call(0x44d03, eax=0)
         e.call(0x4ed36, budget=1_000_000_000)
         e.call(0x50220)
+        if start is not None:
+            # another start than Z.CFG's: the region [1A5C2B], the index
+            # into its locations [1A5BDC] and 'd'ungeon or 't'own [195C50]
+            region, location, kind = start
+            e.w8(0x1A5C2B, region)
+            e.w32(0x1A5BDC, location)
+            e.w8(0x195C50, ord(kind))
         e.call(0x4f4b7, budget=1_000_000_000)
         # the game's palette is at [1997F4]; main's 4FF11/4FF2E would push
         # it to the DAC but wait on the vertical retrace (12D851), so it's

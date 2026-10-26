@@ -271,8 +271,6 @@ impl Defaults {
                 let _ = map::load_region(m, self, args[0]);
                 0
             }
-            // a model's size (CE808): nonzero, so models are kept
-            0xC_E808 => 0x100,
             // 25BDD: the light level a light table is built for
             0x2_5BDD => 0x40,
             // everything else: 0

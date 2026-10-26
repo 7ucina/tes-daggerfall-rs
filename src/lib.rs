@@ -124,3 +124,4 @@ mod boot_table;
 pub mod options;
 pub mod itemmaker;
 pub mod view;
+pub mod xnworld;
