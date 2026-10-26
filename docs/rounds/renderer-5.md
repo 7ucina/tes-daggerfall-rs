@@ -40,9 +40,9 @@ hang lines (a `hang` is a failure; `bound` lines compare like faults).
 
 ## Cases
 
-All generated with harness/smc.py on (both generators install it: the
-drawers and the polygon pass patch their own code); flatpoly.txt is
-byte-identical with it off.
+Generated plainly (the SMC audit, docs/rounds/smc.md, removed
+harness/smc.py; flatpoly.txt and objpass.txt regenerate byte-identical
+without it).
 
 - **flatpoly.txt** (harness/gen_flatpoly.py, boot session plus the
   walker's and drawers' reciprocal tables; 1500 random + 375 aimed on

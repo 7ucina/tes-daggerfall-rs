@@ -71,3 +71,11 @@ their files.
 
 **Still open:** scene round 2's "screen band at rows ~45–90" was seen
 under the hook. Look again with the plain frame.
+
+## Renderer part 5's generators (after re-merging master)
+
+gen_flatpoly.py and gen_poly.py's objpass session installed smc.py
+themselves. Those installs are removed. Regenerated plainly, flatpoly.txt
+and objpass.txt are byte-identical to the committed files. steprun
+spot-check, cut off at 25 min: objpass's first 954 of 1021 lines and
+flatpoly's first 440 of 1875 lines are identical to the vectors.
