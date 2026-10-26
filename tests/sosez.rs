@@ -42,7 +42,9 @@ impl SosHooks for Ez {
     fn alloc(&mut self, _: &mut Machine, size: u32) -> u32 {
         self.take(size)
     }
-    fn free(&mut self, _: &mut Machine, ptr: u32, _: u32) {
+    /// A5FED: DPMI's unlock with the size, then A117E's free.
+    fn free(&mut self, _: &mut Machine, ptr: u32, size: u32) {
+        self.frees.push(format!("u{ptr:x}:{size:x}"));
         self.frees.push(format!("{ptr:x}"));
     }
     fn call(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32 {

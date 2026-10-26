@@ -83,6 +83,31 @@ a thread pipes the stream to `aplay` or `pw-play` (no ALSA headers on
 this machine for cpal; a pipe needs none). Headless: `--shot ... --wav
 OUT.wav`.
 
+## Mutation check
+
+- **sos.rs additions** (sosez, audioseq): 32 mutants, 3 not applied (the
+  line occurs twice), 12 missed at first; the unload's free sizes were a
+  real gap (A5FED's size wasn't logged): gen_sosez now logs it and both
+  size mutants are caught. The other 10:
+  - unreachable by the game's songs in these runs: the rewind after a stop
+    and the stop's flag clear (a stopped song is unloaded and freed before
+    anything reads it; only a song ending by itself, then 698EC, would
+    replay it), the lock list in AC0ED (no channel is ever stolen), the
+    rewind's +FCh/+100h clears and its note-list fill (likewise), A2941's
+    "not playing" (a stopped song is already unloaded: 0Ah);
+  - equivalent: the unload's +21h bit 10h clear (the song is freed next),
+    A1A2B's +106h write when reached from A1D3C (it writes back the value
+    it was given).
+- **samples.rs** (sfxcache): 17 mutants, 3 missed, none equivalent but
+  not reached: past 255 slots, exactly 60000h held and exactly 40000h left.
+- **sound.rs wrappers** (sfxcache): 9 mutants, 1 missed: the local
+  object's first byte (play_at never reads it).
+- **sosez.rs** (sosez): 7 mutants, 2 missed, equivalent: the 20h-byte
+  struct's last byte and its song pointer (src/sos.rs's `load` writes the
+  struct's copy at +A6h from its argument, the only caller's).
+- engineaudio.rs and view/src/audio.rs (front-end side, not ports): not
+  swept.
+
 ## Not done
 
 - 68A1D/11016/1149A as the original runs them (the drivers' loading).

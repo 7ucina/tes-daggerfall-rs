@@ -15,7 +15,7 @@ port plants, as gen_audioseq's), then per op: `op ARGS | eax (0: the
 four are void) | messages
 (count:fnv, each as 3 bytes and the length) | allocations (A10A8 from
 A00AF or A5F87: size:result, comma separated, - none) | frees (A117E:
-ptr) | fnv of the state`: the timer arrays 18B5B4..18B740, the song
+ptr; A5FED's own first as uPTR:SIZE) | fnv of the state`: the timer arrays 18B5B4..18B740, the song
 table 18BAA0..18BB28, the lock list, the device's channel records, the
 sosez/sound.c words 18DC34, 1A3F30, 1A3F48, 1A3F4C, 1A3F5D and the name
 1A3F50 (13), and the current song (its bytes, note list, channel table)
@@ -102,6 +102,12 @@ for run in range(3):
         e.uc.hook_add(UC_HOOK_CODE, oncall, None, c, c)
         e.uc.hook_add(UC_HOOK_CODE, onret, None, r, r)
     e.uc.hook_add(UC_HOOK_CODE, onfree, None, 0xa117e, 0xa117e)
+
+    def onunlock(uc, addr, size, u):
+        if log['on']:
+            log['frees'].append('u%x:%x' % (e.reg('eax'), e.reg('edx')))
+
+    e.uc.hook_add(UC_HOOK_CODE, onunlock, None, 0xa5fed, 0xa5fed)
     init = e.call(0x11016, stack=(0xFFFFFFFF, 0xA009), budget=500_000_000)
     e.w32(0x18dc64, 0x800)
     e.call(0xa1d3c, eax=0x7f)

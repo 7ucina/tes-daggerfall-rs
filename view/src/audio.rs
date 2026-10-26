@@ -24,13 +24,16 @@ struct Playing {
     pos: f64,
 }
 
+/// A voice in a batch: handle, rate, volume, pan, looping, and the
+/// sample's bytes when the mixer hasn't had them.
+pub type BatchVoice = (u32, u32, u32, u32, bool, Option<Vec<u8>>);
+
 /// What the game thread hands the mixer for a stretch of timer ticks.
 pub struct Batch {
     /// OPL writes: (tick within the batch, port offset, value).
     pub opl: Vec<(u32, u8, u8)>,
-    /// The voices still playing: handle, rate, volume, pan, looping, and
-    /// the sample's bytes when the mixer hasn't had them.
-    pub voices: Vec<(u32, u32, u32, u32, bool, Option<Vec<u8>>)>,
+    /// The voices still playing.
+    pub voices: Vec<BatchVoice>,
     pub ticks: u32,
     /// Timer interrupts a second.
     pub rate: f64,
