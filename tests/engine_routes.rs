@@ -370,3 +370,64 @@ fn a_record_box_is_shown_under_a_feed() {
     answer(&mut e, 0x3_F09F, &[0x42F, 1]);
     assert!(frames.get() > 0, "the box's frames were fed");
 }
+
+/// STATUS.md's round 2 (enginerare.rs): a creature's armour values 4D195,
+/// the treasure extra 614FB, a climbable floor 82609, a door set moving
+/// 99922, the shake's sine CE6D4 and the point ahead CE70D, the quest
+/// events 2C406/31843, the guards 40C87, an item breaking 96F95 and a
+/// sound from an object 68F5E run their ports.
+#[test]
+fn rare_routines_run() {
+    use daggerfall::frame::FrameHooks;
+    let Some(mut e) = new_game() else { return };
+    let world = e.m.r32(0x19_5AC4);
+    let player = e.m.r32(0x19_5AA0);
+    // 82609: kinds 0 and FBh..108h climbable
+    let climb: Vec<u32> = [0, 0xFA, 0xFB, 0x108, 0x109].iter().map(|&w| answer(&mut e, 0x8_2609, &[w])).collect();
+    assert_eq!(climb, [1, 0, 1, 1, 0]);
+    // CE6D4 and CE70D: the tables' products
+    let want = daggerfall::xnvec::by_sine(&mut e.m, 0x40, 0x123).unwrap();
+    assert_eq!(answer(&mut e, 0xC_E6D4, &[0x40, 0x123]), want);
+    let mut out = [0; 3];
+    e.h.call_out(&mut e.m, 0xC_E70D, &[0x100, 0x200, 0x400], &mut out);
+    assert_eq!(out, daggerfall::xnvec::ahead_by(&e.m, 0x100, 0x200, 0x400));
+    assert_ne!(out, [0; 3], "a step ahead");
+    // 4D195: a creature with nothing on has 100 everywhere
+    let cre = daggerfall::object::create_child(&mut e.m, world, 0, 0x300).expect("a creature");
+    for i in 0..0x1C {
+        e.m.w32(cre + 0x47 + 0x16F + 4 * i, 0);
+    }
+    answer(&mut e, 0x4_D195, &[cre]);
+    assert_eq!((0..7).map(|p| e.m.r8(cre + 0x47 + 0x44 + p)).collect::<Vec<_>>(), [100; 7]);
+    // 614FB: a kind-2 child carrying a kind-1Fh record
+    e.m.w32(cre + 0x3F, 0);
+    answer(&mut e, 0x6_14FB, &[cre]);
+    let extra = e.m.r32(cre + 0x3F);
+    assert_eq!(e.m.r8(extra), 2, "the treasure extra");
+    assert_eq!(e.m.r8(e.m.r32(extra + 0x3F)), 0x1F, "its record");
+    // 99922: a shut door opens, stamped and listed
+    let door = daggerfall::object::create_child(&mut e.m, world, 0, 0x80).expect("a door");
+    e.m.w8(door + 0x2E, 0);
+    for i in 0..4 {
+        e.m.w32(daggerfall::attack::MOVING + 4 * i, 0);
+    }
+    answer(&mut e, 0x9_9922, &[door, 0]);
+    assert_eq!(e.m.r32(door + 0x2B) & 0xC000_0000, 0xC000_0000);
+    assert_eq!(e.m.r32(daggerfall::attack::MOVING), door);
+    // 96F95: an item breaks to condition 0
+    let item = daggerfall::object::create_child(&mut e.m, player, 0, 0x90).expect("an item");
+    e.m.w8(item, 2);
+    e.m.w16(item + 0x47 + 0x2C, 30);
+    e.m.w16(item + 0x47 + 0x43, 0xFFFF);
+    answer(&mut e, 0x9_6F95, &[item]);
+    assert_eq!(e.m.r16(item + 0x47 + 0x2C), 0, "broken");
+    // 2C406 / 31843 / 40C87 / 68F5E: run (no quest takes them here)
+    assert_eq!(answer(&mut e, 0x2_C406, &[5]), 0);
+    e.m.w8(0x19_62A9, 1);
+    assert_eq!(answer(&mut e, 0x3_1843, &[1, cre, 0]), 0);
+    answer(&mut e, 0x4_0C87, &[0]);
+    answer(&mut e, 0x6_8F5E, &[0, 0, 0, 0]);
+    for a in [0x8_2609, 0xC_E6D4, 0x4_D195, 0x6_14FB, 0x9_9922, 0x9_6F95, 0x2_C406, 0x3_1843, 0x4_0C87, 0x6_8F5E] {
+        assert_eq!(e.defaulted().get(&a), None, "{a:x} runs for real");
+    }
+}
