@@ -74,6 +74,98 @@ fn setup(m: &mut Machine) {
     }
 }
 
+// block 6: the set-up drawers, their records in AREA
+const AREA: (u32, usize) = (0x3A_4000, 0x2000);
+const REC6: u32 = 0x3A_4A00;
+const SETCODE: (u32, usize) = (0x15_BA00, 0x200);
+const GLOB: (u32, usize) = (0x15_8C28, 0x40);
+
+/// Every drawer a set-up drawer picks is ported: a hook call is a failure.
+struct NoHooks;
+impl daggerfall::render::RenderHooks for NoHooks {
+    fn call(&mut self, _: &mut Machine, addr: u32, _: &[u32]) -> u32 {
+        panic!("set-up drawer reached the hook at {addr:x}");
+    }
+    fn picture(&mut self, _: &mut Machine, _: u32, _: u32) -> Option<u32> {
+        panic!("set-up drawer reached the picture lookup");
+    }
+}
+
+/// A block-6 line: the surface, its records (the line's ordered writes),
+/// the compiled pixel routine for 15BB8C, then the set-up drawer through
+/// render.rs `span` as the span loop calls it.
+fn setup_line(m: &mut Machine, p: &[&str], case: &str, seed: u32) {
+    let drawer = hex(p[1]);
+    let f: Vec<u32> = p[2].split(' ').map(hex).collect();
+    let dr: Vec<u32> = p[3].split(' ').map(hex).collect();
+    let call: Vec<u32> = p[4].split(' ').map(hex).collect();
+    let l: Vec<u32> = p[7].split(' ').map(hex).collect();
+    put(m, PAGE.0, &fill(seed as u64, PAGE.1));
+    put(m, SCREEN.0, &fill((seed ^ 0x5A5A_5A5A) as u64, SCREEN.1));
+    put(m, TOP.0, &fill((seed ^ 0x3C3C_3C3C) as u64, TOP.1));
+    if f[7] == TEX {
+        put(m, TEX, &fill((seed ^ 0x7777_7777) as u64, 0x20000));
+    }
+    put(m, SHADES, &fill((seed ^ 0x1313_1313) as u64, 0x10000));
+    for (k, v) in FIELDS.iter().zip(&f) {
+        m.w32(PAGE.0 + k, *v);
+    }
+    m.w32(PAGE.0 + 0x808, dr[0]);
+    m.w32(ROW, dr[1]);
+    put(m, LIGHTS, &fill((seed ^ 0x2B2B_2B2B) as u64, 0x10000));
+    put(m, GEN.0, &fill((seed ^ 0x4D4D_4D4D) as u64, GEN.1));
+    put(m, AREA.0, &fill((seed ^ 0x1919_1919) as u64, AREA.1));
+    for (i, v) in l[..16].iter().enumerate() {
+        m.w32(0x15_8C28 + 4 * i as u32, *v);
+    }
+    m.w32(0x13_6909, l[16]);
+    for (a, v) in [0x15_5944u32, 0x15_599B, 0x15_5A4B].iter().chain(TEX_ROWS.iter()).zip(l[17..20].iter().cycle()) {
+        m.w32(*a, *v);
+    }
+    for av in p[8].split(' ') {
+        let (a, v) = av.split_once(':').unwrap();
+        m.w32(hex(a), hex(v));
+    }
+    let comp: Option<Vec<u32>> = if p[9] == "-" { None } else { Some(p[9].split(' ').map(hex).collect()) };
+    put(m, POOLDST.0, &fill((seed ^ 0x6E6E_6E6E) as u64, POOLDST.1));
+    let res = common::run(m, |m| {
+        if let Some(t) = &comp {
+            m.w32(daggerfall::pixcomp::POOL, t[1]);
+            m.w32(daggerfall::pixcomp::COUNT, t[0]);
+            m.w32(SLOT + 2, t[2]);
+            m.w32(t[2].wrapping_add(0xE), t[3]);
+            let rout = daggerfall::pixcomp::compile(m, SLOT, t[4]);
+            m.w32(REC6 + 0xA, rout);
+        }
+        daggerfall::render::span(m, &mut NoHooks, drawer, PAGE.0, PAGE.0 + 0x800, call[0], call[1], call[2]);
+        if m.faulted() { None } else { Some(()) }
+    });
+    match p[5] {
+        "ok" => assert_eq!(res, Some(()), "set-up case {case}"),
+        "fault" => {
+            assert_eq!(res, None, "set-up case {case}");
+            assert!(m.latched(), "set-up case {case}: not stopped at a fault");
+        }
+        _ => {
+            assert_eq!(res, None, "set-up case {case}");
+            return;
+        }
+    }
+    let ds = format!("{} {} {} {}", digest(m, SCREEN), digest(m, TOP), digest(m, CODE), digest(m, PAGE));
+    assert_eq!(ds, p[6], "state, set-up case {case}: {}", p[1]);
+    let es = format!(
+        "{} {} {} {} {} {} {}",
+        digest(m, AREA),
+        digest(m, GEN),
+        digest(m, TEMPLATES),
+        digest(m, SETCODE),
+        digest(m, GLOB),
+        digest(m, POOLDST),
+        digest(m, CODE2)
+    );
+    assert_eq!(es, p[10], "records, light routine, patched code, set-up case {case}: {}", p[1]);
+}
+
 #[test]
 fn matches_original() {
     let Some(img) = common::image() else { return };
@@ -81,6 +173,7 @@ fn matches_original() {
     setup(&mut base);
     let mut m = Machine::new(&img);
     let (mut cases, mut faults, mut long, mut short, mut lits, mut texlits, mut tiles) = (0, 0, 0, 0, 0, 0, 0);
+    let mut setups = 0;
     for line in common::vectors("rendertex.txt").lines() {
         let p: Vec<&str> = line.split(" | ").collect();
         m.mem.copy_from_slice(&base.mem);
@@ -88,6 +181,11 @@ fn matches_original() {
         m.dos = base.dos.clone();
         let head: Vec<&str> = p[0].split(' ').collect();
         let (case, seed) = (head[0], hex(head[1]));
+        if head.get(2) == Some(&"s") {
+            setup_line(&mut m, &p, case, seed);
+            setups += 1;
+            continue;
+        }
         let drawer = hex(p[1]);
         let f: Vec<u32> = p[2].split(' ').map(hex).collect();
         let dr: Vec<u32> = p[3].split(' ').map(hex).collect();
@@ -194,8 +292,8 @@ fn matches_original() {
         cases += 1;
     }
     assert!(
-        cases >= 2900 && lits >= 590 && texlits >= 200 && tiles >= 250,
-        "{cases} cases, {lits} lit, {texlits} textured lit, {tiles} 64 x 64"
+        cases >= 2900 && lits >= 590 && texlits >= 200 && tiles >= 250 && setups >= 500,
+        "{cases} cases, {lits} lit, {texlits} textured lit, {tiles} 64 x 64, {setups} set-up"
     );
     assert!(faults > 10 && long > 500 && short > 500, "{faults} faults, {long} long, {short} with a remainder");
 }

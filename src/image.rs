@@ -384,6 +384,11 @@ fn run(m: &mut Machine, src: u32, dst: u32, table: u32) -> Option<bool> {
 /// set a coded row (C8017) at the offset, else `sw` plain bytes - the
 /// offsets counted from 1Ch before the table. A height of 0 counts 2^32
 /// rows (ECX).
+/// C0A36 as CD291 calls it (the state at [C0606] / [C0608] / [C060E] set).
+pub fn unpack_rows(m: &mut Machine) -> Option<()> {
+    unpack(m)
+}
+
 fn unpack(m: &mut Machine) -> Option<()> {
     let mut ecx = m.r16(SH) as u32;
     let mut edi = m.r32(WORK);

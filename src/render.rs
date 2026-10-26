@@ -10,12 +10,13 @@
 //! routine that draws its spans at +3Ch; the sentinel's surface names
 //! 12A949, which ends the row.
 //!
-//! 12A870 draws a frame: polygons queued at 13F784 are inserted first
-//! (12A7D0, a hook here while unported), the gaps between spans are
+//! 12A870 draws a frame: objects queued at 13F784 are inserted first
+//! (12A7D0, poly.rs's queue walk over objpass.rs's 140284, with the
+//! picture lookup 135D00 behind `RenderHooks::picture`), the gaps between spans are
 //! filled with [12B504] (12A98B, unless mode bit 1), then each row from
 //! [142944] to 2 x [CEA34] - [142944] has its spans drawn left to right by
 //! their surfaces' drawers, [CEA58] called after each; then the second
-//! queue (12A814, a hook). The original patches its own code as it goes -
+//! queue, the flats (12A814, flats.rs; its drawer 154E20 a hook). The original patches its own code as it goes -
 //! the row loop's bound (12A963) and step (12A950), and per row the value
 //! from 1218C0 into six drawers' immediates - and reads them back from
 //! there; the port does the same through memory, so the patched bytes are
@@ -29,14 +30,40 @@
 //! other drawer goes to `RenderHooks::call`.
 
 use crate::machine::Machine;
+use crate::flats::{self, FlatHooks};
+use crate::poly::{self, PolyHooks};
 
 /// What the renderer reaches outside the ported pieces.
 pub trait RenderHooks {
     /// The routine at `addr`: the profiling marker 6A319(code), an
     /// unported drawer or post-span routine (EAX surface, then ESI span,
-    /// EDI destination, EBP count, EBX start - [12A931]), or a polygon
-    /// queue (12A7D0, 12A814: nonzero is the carry - the frame refused).
+    /// EDI destination, EBP count, EBX start - [12A931]), or the flat
+    /// drawer 154E20 (the entry, the flat; nonzero is the carry - the
+    /// frame refused).
     fn call(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32;
+    /// 135D00 for the queued objects' polygons: the picture record of
+    /// texture file `file`, picture `index`; None is the carry.
+    fn picture(&mut self, m: &mut Machine, file: u32, index: u32) -> Option<u32>;
+}
+
+/// The two queues' hooks: 12A7D0's objects through 140284, 12A814's
+/// flats to 154E20 (the hook).
+struct Queues<'a, H>(&'a mut H);
+
+impl<H: RenderHooks> PolyHooks for Queues<'_, H> {
+    fn picture(&mut self, m: &mut Machine, file: u32, index: u32) -> Option<u32> {
+        self.0.picture(m, file, index)
+    }
+    fn object(&mut self, m: &mut Machine, _: u32, object: u32) -> bool {
+        // a fault is seen by the walk
+        crate::objpass::object(m, self, object).unwrap_or(true)
+    }
+}
+
+impl<H: RenderHooks> FlatHooks for Queues<'_, H> {
+    fn flat(&mut self, m: &mut Machine, entry: u32, flat: u32) -> bool {
+        self.0.call(m, 0x15_4E20, &[entry, flat]) != 0
+    }
 }
 
 /// The sentinel span every row list ends at.
@@ -257,6 +284,42 @@ fn run(m: &mut Machine, at: u32, count: u32, colour: u32) {
     stosd(m, at, count >> 2, colour);
 }
 
+/// One span through `drawer` (its surface's +3Ch) as the span loop calls
+/// it (EAX surface, ESI span, EDI destination, EBP count, EBX start x);
+/// false for the row's end marker. A set-up drawer (rendertex.rs
+/// `setup_drawer`) does its work, then - as its `jmp` does - the span
+/// goes to the drawer it put in +3Ch. The ported textured drawers run in
+/// rendertex.rs; any other goes to the hook.
+#[allow(clippy::too_many_arguments)]
+pub fn span(m: &mut Machine, h: &mut impl RenderHooks, mut drawer: u32, surf: u32, sp: u32, dst: u32, count: u32,
+            x: u32) -> bool {
+    loop {
+        match drawer {
+            END_ROW => return false,
+            SOLID_FIRST => solid_first(m, surf, dst, count),
+            SOLID => solid(m, surf, dst, count),
+            ENDS => {
+                let c = m.r8(OUTLINE);
+                m.w8(dst.wrapping_add(1), c);
+                m.w8(dst.wrapping_add(count).wrapping_add(1), c);
+            }
+            other => {
+                if crate::rendertex::setup_drawer(m, other, surf) {
+                    if m.faulted() {
+                        return true;
+                    }
+                    drawer = m.r32(surf.wrapping_add(0x3C));
+                    continue;
+                }
+                if !crate::rendertex::draw_span(m, other, surf, sp, dst, count, x) {
+                    h.call(m, other, &[surf, sp, dst, count, x]);
+                }
+            }
+        }
+        return true;
+    }
+}
+
 /// 12A870(mode): draw the frame from the S-buffer; EAX 0, or 1 with the
 /// frame refused ([132F58] set, or a queue's carry). None where the
 /// original faults.
@@ -265,7 +328,7 @@ pub fn draw(m: &mut Machine, h: &mut impl RenderHooks, mode: u32) -> Option<u32>
     if m.r8(REFUSE) != 0 {
         return Some(1);
     }
-    if m.r32(0x13_F76C) != 0 && h.call(m, 0x12_A7D0, &[]) != 0 {
+    if poly::queue_carry(m, &mut Queues(h))? {
         return Some(1);
     }
     h.call(m, MARKER, &[0x206]);
@@ -308,22 +371,8 @@ pub fn draw(m: &mut Machine, h: &mut impl RenderHooks, mode: u32) -> Option<u32>
             if m.faulted() {
                 return None;
             }
-            match drawer {
-                END_ROW => break,
-                SOLID_FIRST => solid_first(m, surf, dst, count),
-                SOLID => solid(m, surf, dst, count),
-                ENDS => {
-                    let c = m.r8(OUTLINE);
-                    m.w8(dst.wrapping_add(1), c);
-                    m.w8(dst.wrapping_add(count).wrapping_add(1), c);
-                }
-                // the ported textured drawers (rendertex.rs); any other
-                // goes to the hook
-                other => {
-                    if !crate::rendertex::draw_span(m, other, surf, sp, dst, count, x) {
-                        h.call(m, other, &[surf, sp, dst, count, x]);
-                    }
-                }
+            if !span(m, h, drawer, surf, sp, dst, count, x) {
+                break;
             }
             if m.faulted() {
                 return None;
@@ -343,7 +392,7 @@ pub fn draw(m: &mut Machine, h: &mut impl RenderHooks, mode: u32) -> Option<u32>
         }
     }
     h.call(m, MARKER, &[0x208]);
-    if m.r32(0x15_4C48) != 0 && h.call(m, 0x12_A814, &[]) != 0 {
+    if flats::queue(m, &mut Queues(h))? {
         return Some(1);
     }
     if m.faulted() {
