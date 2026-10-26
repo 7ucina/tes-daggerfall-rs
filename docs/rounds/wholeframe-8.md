@@ -80,8 +80,26 @@ save then load.
 
 ## Mutants
 
-(see below)
+- xnhand.rs: 27, first sweep 2 missed - the runs' screen compares (a
+  literal drawn at or past the screen, `>=`; a repeat past it, `>`):
+  never at the screen's very address. A stream of frames whose first row
+  starts there (x 0, row 0) catches both on re-sweep: **27 of 27**.
+- walk::climbable (82609): 4 of 4; xnvec::sine_times (CE6D4): 4 of 4
+  (gen_xnhand checks both against the original: 82609 about its bounds,
+  CE6D4 over the angles, past 7FFh included - the angle isn't masked).
+- Engine routes: 99922 (2), 82609, C7FD9, CE6D4 (enginemove.rs) and
+  CB473, CB381, CB39A (enginedraw.rs, 5): all caught by engine_routes
+  and turns together. The fight block draws only the hand at rest, so
+  new engine_routes tests (`a_door_starts_moving`,
+  `walls_and_distances_answer`, `a_swing_frame_is_drawn`) cover the
+  routes the blocks don't reach.
 
 ## Checks
 
-(see below)
+- quick.sh after merging master (defaults-1, -2, -3): xnhand, turns
+  (regenerated the same), engine_routes, engine, engine_move,
+  engine_travel, engine_modal, engine_talk, engine_cast, engine_audio,
+  view, frame, walk: all ok.
+- LEAKCHECK: gen_xnhand and gen_turns (the new blocks 8, 9) byte-identical
+  with it on; xnhand, turns and engine_routes under it: 0 failed.
+- cargo clippy --release --all-targets: clean.
