@@ -291,6 +291,10 @@ impl Defaults {
         if let Some(r) = crate::engineaudio::route(m, self, addr, args) {
             return r;
         }
+        // time passing's and the save's ported callees (enginetime.rs)
+        if let Some(r) = crate::enginetime::route(m, self, addr, args) {
+            return r;
+        }
         // the HUD's and the screens' pictures, the font, the message lines
         // (enginedraw.rs); a message line's text kept for the front end too
         if addr == 0x7_CBA1 {
@@ -356,6 +360,44 @@ impl Defaults {
                     let _ = crate::magicitem::book(m, a(0), a(1));
                     return 0;
                 }
+                // defaults-2: an object shown (7E31C), one item repaired
+                // (96ECC), guards about (40AFD); 8E3F7's walk below
+                0x7_E31C => {
+                    crate::objwalk::show(m, a(0));
+                    return 0;
+                }
+                0x9_6ECC => {
+                    crate::objwalk::repair_one(m, a(0));
+                    return 0;
+                }
+                0x4_0AFD => return crate::damage::guards_near(m),
+                // 8523E: a model by its parts (its id through the cache,
+                // 85163 below); 6B7EE: a building on sale listed by the bank
+                0x8_523E => {
+                    let id = crate::objwalk::model_id(m, a(0), a(1), a(2));
+                    return self.answer(m, 0x8_5163, &[id]);
+                }
+                0x6_B7EE => {
+                    let _ = crate::objwalk::bank_target(m, a(0), &mut |m: &mut Machine, k, n, v| {
+                        Some(self.answer(m, 0x8_523E, &[k, n, v]))
+                    });
+                    return 0;
+                }
+                // XnGine's CD53C: the hurt flash's red sieve
+                0xC_D53C => {
+                    let _ = crate::damage::hurt_overlay(m);
+                    return 0;
+                }
+                // 8E3F7: the routine on every object of the tree, by
+                // address (the repair 96ECC is the port above)
+                0x8_E3F7 => {
+                    let routine = a(1);
+                    let _ = crate::objwalk::walk(m, a(0), &mut |m: &mut Machine, o| {
+                        self.answer(m, routine, &[o]);
+                        Some(())
+                    });
+                    return 0;
+                }
                 _ => {}
             }
             // through the frame's hook sets (frame::ByCall): damage dealt
@@ -372,6 +414,11 @@ impl Defaults {
                 0x2_E914 => return crate::damage::apply_damage(m, &mut by, a(0), a(1) as i32, a(2)).unwrap_or(0) as u32,
                 0x2_F490 => {
                     let _ = crate::missile::flash(m, &mut by, a(0), a(1), a(2));
+                    return 0;
+                }
+                // 2F3FA: the player's hurt flash (XnGine's CD53C by address)
+                0x2_F3FA => {
+                    crate::damage::hurt_flash(m, &mut by, a(0) as i32);
                     return 0;
                 }
                 0x6_8C06 => {
@@ -789,13 +836,6 @@ impl Defaults {
                 }
                 _ => 0,
             },
-            // 1DF7F (it only calls 1DD39): load the region's tables, for
-            // real (an area load after a region change: a save's load
-            // sets the region to FFh first, so it always changes region)
-            0x1_DF7F => {
-                let _ = map::load_region(m, self, args[0]);
-                0
-            }
             // 25BDD: a random encounter's creature (encounter.rs) - the
             // dungeon's two tables of creatures for its random-monster
             // markers (263D0); a constant 40h made them all ASCR0149
@@ -974,9 +1014,10 @@ impl crate::xnmodel::PrepHooks for Defaults {
 }
 
 impl RegionHooks for Defaults {
+    /// 86314: the region's area left for real (enter.rs: the automap
+    /// saved, 86D37, the location table freed).
     fn leave_area(&mut self, m: &mut Machine) {
-        *self.answered.entry(0x8_6D37).or_insert(0) += 1;
-        let _ = m;
+        let _ = crate::enter::leave_region(m, self);
     }
     /// The region's tables, really read (1DD39).
     fn load_region(&mut self, m: &mut Machine, region: u32) {

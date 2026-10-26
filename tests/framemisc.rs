@@ -1,8 +1,9 @@
 //! The frame's five small routines against the original
 //! (harness/gen_framemisc.py): the timed flags 2F992, the level-up sheet
 //! 3CFB9, a dungeon's ambient sound 76AF4, the picture slots 30D02 (drawn
-//! for real over the screen) and training 3CA57 (the fee, the pick popup
-//! on the offered skills, the skill trained); the whole screen, DGROUP,
+//! for real over the screen), training 3CA57 (the fee, the pick popup
+//! on the offered skills, the skill trained) and a spell's pending step
+//! 8B080 (the Recall anchor, a pick popup answered); the whole screen, DGROUP,
 //! the colours, the scan codes, the heap, the font's state, the player's
 //! block and object and the texts compared.
 use daggerfall::building::BuildingHooks;
@@ -146,6 +147,7 @@ fn matches_original() {
                 Some(())
             }
             "pictures" => framemisc::pictures(m, &mut h),
+            "pending" => framemisc::pending(m, &mut h),
             _ => framemisc::training(m, &mut h),
         });
         assert_eq!(result(&m, got), f[3], "result, case {n}: {}", f[0]);
@@ -167,5 +169,5 @@ fn matches_original() {
         }
         cases += 1;
     }
-    assert_eq!(cases, 720);
+    assert_eq!(cases, 960);
 }

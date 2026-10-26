@@ -232,6 +232,73 @@ fn ported_routines_run() {
     }
 }
 
+/// The routines defaults-2 routed (src/objwalk.rs, damage.rs, image.rs)
+/// run for real: an object shown (7E31C), an item repaired (96ECC) and
+/// the tree walk over the repair (8E3F7), guards about (40AFD), the hurt
+/// flash (2F3FA: the view's shake set; XnGine's red sieve CD53C under
+/// it), a CIF frame and its mirror
+/// (CDB7A, a real casting animation).
+#[test]
+fn defaults2_routines_run() {
+    let Some(mut e) = new_game() else { return };
+    let player = e.m.r32(0x19_5AA0);
+    // 7E31C: +13h the clock / 32, +17h cleared
+    let obj = daggerfall::object::create_child(&mut e.m, player, 0, 0x70).expect("an object");
+    e.m.w32(0x13_43C0, 0x1234_5678);
+    e.m.w16(obj + 0x17, 0xBEEF);
+    answer(&mut e, 0x7_E31C, &[obj]);
+    assert_eq!((e.m.r16(obj + 0x13), e.m.r16(obj + 0x17)), ((0x1234_5678i32 >> 5) as u16, 0));
+    // 96ECC and 8E3F7 over it: unidentified items at 10 of 40
+    let item = daggerfall::object::create_child(&mut e.m, player, 0, 0x90).expect("an item");
+    let item2 = daggerfall::object::create_child(&mut e.m, player, 0, 0x90).expect("an item");
+    for (i, it) in [item, item2].into_iter().enumerate() {
+        e.m.w8(it, 2);
+        e.m.w32(it + 0x37, if i == 0 { item2 } else { 0 });
+        e.m.w32(it + 0x3F, 0);
+        e.m.w16(it + 0x47 + 0x20, 1);
+        e.m.w16(it + 0x47 + 0x43, 0xFFFF);
+        e.m.w16(it + 0x47 + 0x2C, 10);
+        e.m.w16(it + 0x47 + 0x2E, 40);
+    }
+    e.m.w32(daggerfall::objwalk::REPAIR, 7);
+    answer(&mut e, 0x9_6ECC, &[item]);
+    assert_eq!((e.m.r16(item + 0x47 + 0x2C), e.m.r32(daggerfall::objwalk::REPAIR)), (17, 0));
+    e.m.w32(daggerfall::objwalk::REPAIR, 5);
+    answer(&mut e, 0x8_E3F7, &[item, 0x9_6ECC]);
+    // the first repaired spends the strength; the second gets none
+    assert_eq!((e.m.r16(item + 0x47 + 0x2C), e.m.r16(item2 + 0x47 + 0x2C)), (22, 10));
+    // 40AFD: the port's answer
+    let want = daggerfall::damage::guards_near(&mut e.m);
+    assert_eq!(answer(&mut e, 0x4_0AFD, &[]), want);
+    // 2F3FA: the shake's amount (clamped to 4, times 8, halved) and length
+    e.m.w32(0x18_DC18, 0);
+    answer(&mut e, 0x2_F3FA, &[3]);
+    assert_eq!((e.m.r32(0x18_DC00), e.m.r32(0x18_DC18)), (0x10, 0x3C));
+    // CDB7A: a casting animation's frame drawn into the screen
+    let exe = daggerfall::exe::Image::path();
+    let cif = std::fs::read(exe.parent().unwrap().join("ARENA2").join("FIRE00C6.CIF")).expect("FIRE00C6.CIF");
+    let at = 0x30_0000usize;
+    e.m.mem[at..at + cif.len()].copy_from_slice(&cif);
+    let scr = e.m.r32(daggerfall::screen::SCREEN) as usize;
+    e.m.mem[scr..scr + 64000].fill(0);
+    answer(&mut e, 0x2_F3FA, &[3]);
+    answer(&mut e, 0xC_DB7A, &[at as u32, 0, 0]);
+    let drawn = e.m.mem[scr..scr + 64000].iter().filter(|&&b| b != 0).count();
+    assert!(drawn > 100, "{drawn} pixels drawn");
+    // CD53C (under 2F3FA): the clip's rows sieved in colour F6h
+    assert!(e.m.mem[scr..scr + 64000].iter().filter(|&&b| b == 0xF6).count() > 1000, "the red sieve");
+    // 8523E: the id through the model cache (85163, the port), the same
+    // model as asked by id; 6B7EE: an object not on sale left unlisted
+    let by_parts = answer(&mut e, 0x8_523E, &[0x1D, 0x10, 0]);
+    assert_eq!(by_parts, answer(&mut e, 0x8_5163, &[0x1D * 100 + 0x10]));
+    let n = e.m.r8(0x1A_41F3);
+    answer(&mut e, 0x6_B7EE, &[item]);
+    assert_eq!(e.m.r8(0x1A_41F3), n, "an item is no building on sale");
+    for a in [0x7_E31C, 0x9_6ECC, 0x8_E3F7, 0x4_0AFD, 0x2_F3FA, 0xC_D53C, 0xC_DB7A, 0x8_523E, 0x6_B7EE] {
+        assert_eq!(e.defaulted().get(&a), None, "{a:x} runs for real");
+    }
+}
+
 /// 26565, a minute's encounter roll (spawn.rs): outside a town's area,
 /// `now`, a creature is made 400h ahead of the camera and [196299] set;
 /// with encounters off ([1962A0]) nothing happens.
