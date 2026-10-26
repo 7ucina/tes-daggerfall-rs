@@ -64,3 +64,12 @@ All of the above are routed, plus click.c's and kludge.c's wrappers
   frame, frame2 and mainloop vectors regenerated; the routing-6 round is
   rewriting gen_frame's modes block at the same time, so it is left for
   after that lands.
+
+## Checks (after merging master, f7290f4)
+
+- quick.sh: uisupport2, uisupport, money, potionmaker, turns,
+  engine_routes, engine, engine_potion, engine_modal, engine_move pass;
+  uisupport2 regenerates byte-identical.
+- gen_uisupport2 is byte-identical with LEAKCHECK=1; `TESTS="uisupport2
+  money engine_routes" LEAKCHECK=1 tools/test_all.sh`: 0 failed.
+- `cargo clippy --release --all-targets`: clean.
