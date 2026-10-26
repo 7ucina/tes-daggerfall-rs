@@ -84,6 +84,10 @@ pub struct Creation {
     pub class: u8,
     /// The answers' indices, one per question; None: answered at random.
     pub answers: Option<Vec<u16>>,
+    /// The class questionnaire (question.rs) answered first, one answer
+    /// a question (1 a, 2 b, 3 c): its class replaces `class`. None: the
+    /// class is chosen directly.
+    pub quiz: Option<Vec<u8>>,
 }
 
 /// Where and how to start. Unset fields come from Z.CFG (region,
@@ -304,6 +308,10 @@ impl Defaults {
         }
         // the frame's and the walk's per-turn routines (engineturn.rs)
         if let Some(r) = crate::engineturn::route(m, self, addr, args) {
+            return r;
+        }
+        // the potion maker and the small interface routines (engineui.rs)
+        if let Some(r) = crate::engineui::route(m, self, addr, args) {
             return r;
         }
         // the HUD's and the screens' pictures, the font, the message lines
@@ -916,6 +924,14 @@ impl Defaults {
                 return 0;
             }
             0x8_5163 => return crate::model::lookup(m, self, args.first().copied().unwrap_or(0)).unwrap_or(0),
+            // 234EB(o, _, mv): the object moves with collisions (collide.rs,
+            // with XnGine's model tests in modeltest.rs). A refusal (10h:
+            // nothing in reach, e.g. falling through the open) moves
+            // nothing, as the original's
+            0x2_34EB => {
+                let a = |i: usize| args.get(i).copied().unwrap_or(0);
+                return crate::collide::walk_move(m, self, a(0), a(2)).unwrap_or(0);
+            }
             _ => {}
         }
         *self.answered.entry(addr).or_insert(0) += 1;
@@ -947,26 +963,6 @@ impl Defaults {
                 }
                 id
             }
-            // 234EB: the object moves with collisions (collide.rs, with
-            // XnGine's model tests in modeltest.rs). Until the dungeon's
-            // models' references (+47h) are filled (the cache, 85163 above,
-            // answers what the builders ask of it), nothing
-            // is in reach in a dungeon, which 234EB reads as nowhere to
-            // stand and refuses the move (10h): there the old stand-in, a
-            // flat floor at the object's height, moves it in x and z
-            0x2_34EB => match (args.first(), args.get(2)) {
-                (Some(&o), Some(&mv)) => {
-                    let r = crate::collide::walk_move(m, self, o, mv).unwrap_or(0);
-                    if r == 0x10 && m.r32(0x19_6B0C) == 0 {
-                        m.w32(o + 7, m.r32(mv));
-                        m.w32(o + 0xF, m.r32(mv + 8));
-                        m.w8(0x19_6277, 1);
-                        return 0;
-                    }
-                    r
-                }
-                _ => 0,
-            },
             // 25BDD: a random encounter's creature (encounter.rs) - the
             // dungeon's two tables of creatures for its random-monster
             // markers (263D0); a constant 40h made them all ASCR0149
@@ -1504,6 +1500,16 @@ impl Engine {
         if c.class > 17 {
             return Err(format!("class {} (standard classes are 0..17)", c.class));
         }
+        let mut c = c.clone();
+        if let Some(quiz) = &c.quiz {
+            let m = &mut self.m;
+            let k = crate::enginequiz::run(m, &mut self.h, quiz).ok_or("class questionnaire")?;
+            if k > 17 {
+                return Err(format!("class questionnaire: class {k:x}"));
+            }
+            c.class = k as u8;
+        }
+        let c = &c;
         let m = &mut self.m;
         let class = m.r32(newgame::CLASS);
         put_str(m, NAME, &format!("class{:02}.cfg", c.class));
