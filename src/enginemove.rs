@@ -79,6 +79,28 @@ pub fn answer(d: &mut Defaults, m: &mut Machine, addr: u32, args: &[u32]) -> Opt
         // 75F48(&pick, obj): a creature clicked (a held touch spell laid on
         // it within reach, then described or stolen from by the mode)
         0x7_5F48 => crate::click::click_creature(m, &mut Clicking(d), a(1)).map(|_| 0),
+        // the other clicks 74024 hands on by the picked object's kind
+        // (&pick, obj): an item, a person (NPC), a switch, a chest, a
+        // building's door (the last acting click's record a stack word
+        // the front end has none of: 0), a corpse, a person-like flat
+        0x7_5E08 => crate::click::click_item(m, &mut Clicking(d), a(1)).map(|_| 0),
+        0x7_5EA2 => crate::click::click_npc(m, &mut Clicking(d), a(1)).map(|_| 0),
+        0x7_5FFF => crate::click::click_switch(m, &mut Clicking(d), a(1)).map(|_| 0),
+        0x7_6460 => crate::click::click_chest(m, &mut Clicking(d), a(1)).map(|_| 0),
+        0x7_6088 => crate::click::click_door(m, &mut Clicking(d), a(0), a(1), 0).map(|_| 0),
+        0x7_62B6 => crate::click::click_corpse(m, &mut Clicking(d), a(1)).map(|_| 0),
+        0x7_63C6 => crate::click::click_person(m, &mut Clicking(d), a(1)).map(|_| 0),
+        // 62700(creature, 0, state): a creature's animation state (ai.rs;
+        // the click, time, arrival and quest hook sets reach it by address)
+        0x6_2700 => {
+            let mut b = crate::frame::ByCall::new(d);
+            Some(crate::ai::act(m, &mut b, a(0), a(2)))
+        }
+        // 13F4B(x, y, &out): what is under the screen point (pick.rs),
+        // through XnGine's pick of the last frame's S-buffer (12A608)
+        0x1_3F4B => crate::pick::pick(m, &mut Picking(d), a(0), a(1), a(2)),
+        // 12A608(x, y): the record the last frame drew at the point
+        0x12_A608 => crate::xnpick::pick(m, &mut Picking(d), a(0), a(1)),
         // C2000(from, x, y, z, out): the direction
         0xC_2000 => {
             put(m, BUF, 1, 3);
@@ -96,6 +118,22 @@ pub fn answer(d: &mut Defaults, m: &mut Machine, addr: u32, args: &[u32]) -> Opt
 struct Flying<'a>(&'a mut Defaults);
 
 impl crate::missile::MissileHooks for Flying<'_> {
+    fn call(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32 {
+        self.0.answer(m, addr, args)
+    }
+}
+
+/// Picking over the Engine's defaults: XnGine's pick and the pictures'
+/// headers (135DE4, view.rs's route) by address.
+struct Picking<'a>(&'a mut Defaults);
+
+impl crate::pick::PickHooks for Picking<'_> {
+    fn screen_pick(&mut self, m: &mut Machine, x: u32, y: u32) -> u32 {
+        self.0.answer(m, 0x12_A608, &[x, y])
+    }
+}
+
+impl crate::xnpick::XnPickHooks for Picking<'_> {
     fn call(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32 {
         self.0.answer(m, addr, args)
     }

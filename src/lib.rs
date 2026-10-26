@@ -136,3 +136,4 @@ pub mod itemmaker;
 pub mod view;
 pub mod xnworld;
 pub mod encounter;
+pub mod xnpick;

@@ -58,13 +58,14 @@ for n in range(N):
     dtype = r.randrange(0x13) if r.random() < 0.9 else r.randrange(0x100)
     any_ = 1 if r.random() < 0.3 else (0 if r.random() < 0.9 else r.getrandbits(32))
     # the location's map: west edge, south edge, width and depth in 1000h
-    west, south = r.randrange(0x1000000), r.randrange(0x800000)
+    west, south = r.randrange(0x1000000), r.randrange(0x1000000)
     wd, dp = r.randrange(16), r.randrange(16)
     w4 = west | (r.getrandbits(7) << 25)
     w8 = south | (wd << 24) | (dp << 28)
     if r.random() < 0.3:
         w4 |= 0x80000000  # +7 bit 80h: flagged
-    loc = 0 if r.random() < 0.2 else wild(LOCATION)
+    # 0, a low pointer (its map read from low memory), or the record
+    loc = 0 if r.random() < 0.2 else (r.choice([1, 4, 8]) if r.random() < 0.04 else wild(LOCATION))
     inside = r.random() < 0.6
     if inside and wd and dp:
         cx = west + r.randrange(wd * 0x1000)
