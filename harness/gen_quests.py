@@ -5,7 +5,10 @@ quest 2B26B, ending the current quest 4BCA6 (3081B/8ECBD/8EBFD), a new quest num
 list 4C4A0, picking a quest file 4C274 (over the real ARENA2 listing: the
 names it rolls among are the game's own file names, only digested), and
 relinking the quest maps 4C759/4C588/4C526 (310E1, the twin made for an
-object with none, runs for real).
+object with none, runs for real). After those, a stream of its own
+(EXTRA cases, argument 5): a person of a faction talked to 2C406 and a
+faction's person's quest event 31843 (a planted faction tree, each
+quest's section 3).
 
 The error box 50069 ends the game (exit code 10): a case reaching it is
 'exit' (the port gives None).
@@ -37,6 +40,7 @@ REGS = ('eax', 'edx', 'ebx', 'ecx')
 e, d, _, _ = dos.boot(sys.argv[1], sys.argv[2], ['Z.CFG'])
 r = random.Random(int(sys.argv[3]) if len(sys.argv) > 3 else 1)
 count = int(sys.argv[4]) if len(sys.argv) > 4 else 3000
+EXTRA = int(sys.argv[5]) if len(sys.argv) > 5 else 600
 log, answers, fatal = [], random.Random(0), [0]
 e.call(0x8d8cc)
 world = e.u32(0x195AC4)
@@ -131,7 +135,7 @@ def relink_case(ops):
     return 'r'
 
 
-for n in range(count):
+def session(n):
     answers.seed(n)
     ops = ['f %x %x %d' % (a, s, n * 16 + k) for k, (a, s) in enumerate(BUFS)]
     qids = [r.choice(IDS) for _ in QUESTS]
@@ -192,29 +196,10 @@ for n in range(count):
     w(ops, 0x196A8C, '<I', r.choice([0, 1]))
     w(ops, 0x199764, '<I', r.choice(QUESTS) + 0x47)
     w(ops, 0x195C44, '<I', SCR)
-    k = r.random()
-    if k < 0.4:
-        op = 't %x %x %x' % (r.choice(KINDS), r.choice([0] + EVENTS + EVENTS), r.choice(EVENTS))
-    elif k < 0.55:
-        op = 'b %x %x' % (r.choice(KINDS), r.choice(EVENTS))
-    elif k < 0.8:  # one delivery (of a kind the quest has), for 2B26B's answer
-        qi = r.randrange(4)
-        ending = [x for x in kinds[qi] if x in (1, 0x1C, 0x47)]
-        op = 'd %x %x %x %x' % (r.choice(ending if ending and r.random() < 0.7 else kinds[qi] or [1]), r.choice(EVENTS), r.choice(EVENTS), qi)
-    elif k < 0.9:
-        op = 'e'
-    elif k < 0.92:
-        op = 'n'
-    elif k < 0.95:
-        op = pick_case(ops)
-    elif k < 0.98:
-        op = relink_case(ops)
-    else:
-        names = [r.choice(['A', 'b', 'Q0C00Y00', 'q0c00y00', 'K0C', 'xyz']) for _ in range(r.randrange(0, 5))]
-        blob = b''.join(s.encode() + b'\0' for s in names)
-        w(ops, SCR, '<%ds' % len(blob), blob) if blob else None
-        w(ops, NAMES, '<10s', r.choice([b'Q0C00Y00\0', b'A\0', b'xyz\0', b'new\0']).ljust(10, b'\0'))
-        op = 'a %x' % len(names)
+    return ops, kinds
+
+
+def run(n, ops, op):
     snap.restore()
     for a, s in BUFS:
         e.write(a, bytes(s))
@@ -241,6 +226,10 @@ for n in range(count):
                          stack=[int(p[5], 16)], budget=50_000_000)
         elif p[0] == 'r':
             res = e.call(0x4C759, budget=5_000_000)
+        elif p[0] == 's':
+            res = e.call(0x2C406, eax=int(p[1], 16), budget=5_000_000)
+        elif p[0] == 'f':
+            res = e.call(0x31843, eax=int(p[1], 16), edx=int(p[2], 16), ebx=int(p[3], 16), budget=5_000_000)
         else:
             res = e.call(0x4C4A0, eax=NAMES, edx=int(p[1], 16), budget=5_000_000)
         res = 'exit' if fatal[0] else 'ok %x' % res
@@ -254,3 +243,85 @@ for n in range(count):
     ds = ['%08x' % fnv(e.read(*IMAGE))] + ['%08x' % fnv(e.read(a, s)) for a, s in BUFS]
     ds.append('%08x' % fnv(e.read(0x1000000, top - 0x1000000)))
     print('%d | %s | %s | %s | %s | %s' % (n, ' ; '.join(ops), op, res, ' ; '.join(log) or '-', ' '.join(ds)))
+
+
+for n in range(count):
+    ops, kinds = session(n)
+    k = r.random()
+    if k < 0.4:
+        op = 't %x %x %x' % (r.choice(KINDS), r.choice([0] + EVENTS + EVENTS), r.choice(EVENTS))
+    elif k < 0.55:
+        op = 'b %x %x' % (r.choice(KINDS), r.choice(EVENTS))
+    elif k < 0.8:  # one delivery (of a kind the quest has), for 2B26B's answer
+        qi = r.randrange(4)
+        ending = [x for x in kinds[qi] if x in (1, 0x1C, 0x47)]
+        op = 'd %x %x %x %x' % (r.choice(ending if ending and r.random() < 0.7 else kinds[qi] or [1]), r.choice(EVENTS), r.choice(EVENTS), qi)
+    elif k < 0.9:
+        op = 'e'
+    elif k < 0.92:
+        op = 'n'
+    elif k < 0.95:
+        op = pick_case(ops)
+    elif k < 0.98:
+        op = relink_case(ops)
+    else:
+        names = [r.choice(['A', 'b', 'Q0C00Y00', 'q0c00y00', 'K0C', 'xyz']) for _ in range(r.randrange(0, 5))]
+        blob = b''.join(s.encode() + b'\0' for s in names)
+        w(ops, SCR, '<%ds' % len(blob), blob) if blob else None
+        w(ops, NAMES, '<10s', r.choice([b'Q0C00Y00\0', b'A\0', b'xyz\0', b'new\0']).ljust(10, b'\0'))
+        op = 'a %x' % len(names)
+    run(n, ops, op)
+
+# A second stream, its own seed: a person of a faction talked to (2C406,
+# section-8 actions of kind 4Eh) and a faction's person's event (31843:
+# a faction tree of three at RES+600h, each quest's section 3 at +A00h of
+# 14h-byte resources naming the RECS).
+FAC = [RES + 0x600 + 0x80 * i for i in range(3)]
+r = random.Random(int(sys.argv[3]) + 1000 if len(sys.argv) > 3 else 1001)
+for n in range(count, count + EXTRA):
+    ops, kinds = session(n)
+    for q in QUESTS:
+        b = q + 0x47
+        nres = r.randrange(0, 9)
+        w(ops, b + 0x16, '<h', nres)
+        w(ops, b + 0x2A, '<h', 0xA00)
+        for i in range(nres):
+            w(ops, b + 0xA00 + 0x14 * i + 0xC, '<I', r.choice(RECS + [0]))
+        if r.random() < 0.3:  # one just past the count, that would match
+            w(ops, b + 0xA00 + 0x14 * nres + 0xC, '<I', r.choice(RECS))
+    for q in QUESTS:
+        b = q + 0x47
+        if r.random() < 0.4:
+            # a kind-4Eh action just past section 8's count, and +1Ch
+            # words whose high half is set
+            cnt = [int.from_bytes(bytes.fromhex(o.split(' ')[2]), 'little') for o in ops
+                   if o.startswith('w %x ' % (b + 0x20))][-1]
+            a = b + 0x100 + 0x57 * (cnt & 0x7FFF)
+            w(ops, a, '<H', 0x4E)
+            w(ops, a + 0x1C, '<I', r.choice([1, 5, 0x100, 0x10005, 0x10001]))
+            if cnt and cnt < 0x8000:  # and the last counted one
+                a -= 0x57
+                w(ops, a, '<H', 0x4E)
+                w(ops, a + 0x1C, '<I', r.choice([0x10005, 0x10001, 0x10100, 5]))
+    for i, f in enumerate(FAC):
+        w(ops, f, '<B', r.choice([4, 4, 4, 2, 0]))
+        w(ops, f + 0x21, '<H', r.choice([0, 1, 1, 5, 5, 0x100, 0x100, 0x8000, r.randrange(0x10000)]))
+        w(ops, f + 0x50, '<I', FAC[i + 1] if i + 1 < len(FAC) else 0)
+        w(ops, f + 0x54, '<I', 0)
+    w(ops, 0x19672C, '<I', r.choice([FAC[0], FAC[0], FAC[0], 0]))
+    w(ops, 0x1962A9, '<B', r.choice([0] * 9 + [1]))
+    if r.random() < 0.5:
+        op = 's %x' % r.choice([0, 1, 5, 0x100, 0x10005, r.randrange(0x10000)])
+    else:
+        a = r.choice(EVENTS + [0])
+        b = r.choice(EVENTS + [0])
+        for o in (a, b):  # mostly a person of the tree's ids
+            if o and r.random() < 0.8:
+                w(ops, o, '<B', r.choice([8, 8, 8, 0x12]))
+                w(ops, o + 0x47, '<H', r.choice([1, 5, 0x100, 0]))
+        for rec in RECS:  # and resources of them
+            if r.random() < 0.6:
+                w(ops, rec, '<B', 0x41)
+                w(ops, rec + 0x19, '<H', r.choice([1, 5, 0x100, 0]))
+        op = 'f %x %x %x' % (r.choice(KINDS), a, b)
+    run(n, ops, op)

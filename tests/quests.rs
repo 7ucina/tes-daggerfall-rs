@@ -1,12 +1,14 @@
 //! quests.c's event side against the original (harness/gen_quests.py):
 //! the trigger 4BBD8, the broadcast 4BC43, one delivery 2B26B, ending the current quest 4BCA6,
-//! a new quest number 4C787, the name list 4C4A0, picking a quest file 4C274
-//! and relinking the quest maps 4C759.
+//! a new quest number 4C787, the name list 4C4A0, picking a quest file 4C274,
+//! relinking the quest maps 4C759, a person of a faction talked to 2C406 and
+//! a faction's person's event 31843.
 use daggerfall::machine::Machine;
 use daggerfall::object::{create_child, init};
 use daggerfall::qcom::QcomHooks;
 use daggerfall::quests::{
-    EVENT_KIND, EVENT_OBJ, EVENT_OTHER, add_name, broadcast, deliver, end_current, new_id, pick, relink, trigger,
+    EVENT_KIND, EVENT_OBJ, EVENT_OTHER, add_name, broadcast, deliver, end_current, faction_event, new_id, person_spoken,
+    pick, relink, trigger,
 };
 mod common;
 use common::hex;
@@ -136,6 +138,8 @@ fn matches_original() {
                 pick(m, [l(1), l(2), l(3), l(4)], l(5)).map(Some)
             }
             "r" => relink(m, &mut h).map(|_| None),
+            "s" => person_spoken(m, hex(op[1])).map(Some),
+            "f" => faction_event(m, &mut h, hex(op[1]), hex(op[2]), hex(op[3])).map(Some),
             _ => Some(Some(add_name(m, NAMES, hex(op[1])))),
         });
         if p[3] == "exit" {
@@ -164,5 +168,5 @@ fn matches_original() {
     }
     // the hangs: relinks growing the tree they walk (gen_quests.py)
     assert!(hangs < 30, "{hangs} hangs");
-    assert_eq!(cases + hangs, 3000);
+    assert_eq!(cases + hangs, 3600);
 }
