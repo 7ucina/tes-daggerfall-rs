@@ -1122,7 +1122,9 @@ fn gather_walk(m: &mut Machine, surf: u32, mut e: u32, table: u32) -> Option<u32
 }
 
 /// 15BC42: the object's +39h bit 1 set, +60h = 2^32 / +5Ch, the shade
-/// from the face's +1 byte (x 100h + 186A0h; 0 if it reaches [13691D]),
+/// from the face's +1 byte (x 100h plus the immediate at 15BC61, which
+/// 12A4F0 patches each frame - 186A0h unpatched; 0 if it reaches
+/// [13691D]),
 /// then the object's light list (its +4) through 158C0C's callbacks.
 fn gather_face(m: &mut Machine, surf: u32) -> Option<u32> {
     let obj = m.r32(surf.wrapping_add(4));
@@ -1131,7 +1133,7 @@ fn gather_face(m: &mut Machine, surf: u32) -> Option<u32> {
     m.w8(f, m.r8(f) | 2);
     m.w32(surf.wrapping_add(0x60), one_over(d));
     let face = m.r32(surf);
-    let shade = ((m.r8(face.wrapping_add(1)) as u32) << 8).wrapping_add(0x18_6A0);
+    let shade = ((m.r8(face.wrapping_add(1)) as u32) << 8).wrapping_add(m.r32(0x15_BC61));
     if m.faulted() || shade >= m.r32(0x13_691D) {
         return Some(0);
     }
@@ -1275,8 +1277,10 @@ pub fn setup_drawer(m: &mut Machine, drawer: u32, surf: u32) -> bool {
                 return true;
             }
             let w = m.r32(s(0x20));
-            let e18 = m.r32(s(0x18)).wrapping_mul(0x18_6A0);
-            let e1c = m.r32(s(0x1C)).wrapping_mul(0x18_6A0);
+            // the `imul` immediates XnGine's init patches (the view's
+            // centre x and y; 186A0h unpatched)
+            let e18 = m.r32(s(0x18)).wrapping_mul(m.r32(0x15_BBDE));
+            let e1c = m.r32(s(0x1C)).wrapping_mul(m.r32(0x15_BBE5));
             let mul = |a: u32, b: u32| (a as i32 as i64).wrapping_mul(b as i32 as i64) as u64;
             let u = mul(m.r32(s(0x24)), e18).wrapping_add(mul(m.r32(s(0x28)), e1c)).wrapping_add(mul(m.r32(s(0x2C)), w));
             let t = mul(m.r32(s(0x30)), e18).wrapping_add(mul(m.r32(s(0x34)), e1c)).wrapping_add(mul(m.r32(s(0x38)), w));

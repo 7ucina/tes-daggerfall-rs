@@ -608,7 +608,7 @@ pub fn load_dungeon(m: &mut Machine, h: &mut impl EnterHooks, n: u32) -> Option<
     let world = m.r32(WORLD);
     let b = crate::objcode::count(m, world, 0x10);
     m.w32(0x19_50E8, b);
-    m.w8(0x13_6911, 0);
+    m.w32(0x13_6911, 0);
     h.call(m, 0x13_5E39, &[]);
     m.w8(SAY + 2, 0);
     m.w8(SAY + 1, 0);

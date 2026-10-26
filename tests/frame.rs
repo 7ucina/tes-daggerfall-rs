@@ -13,6 +13,8 @@ use common::{PoolWorld, fill, hex, time_digest};
 const XN: [(usize, usize); 4] = [(0xC_23B8, 0x18), (0xC_287D, 4), (0x12_B508, 1), (0x13_2F58, 1)];
 /// Main's loop writes these besides (gen_frame.py's PART 'main'): CE7BB's
 /// count, tick and average, the frames per second, [12B504].
+/// Options' picture, OPTN00I0.IMG, answering 6CB53 for its name 170EDB.
+const OPTN_AT: u32 = 0x1F4_0000;
 const XN_MAIN: [(usize, usize); 3] = [(0xC_DE06, 12), (0x12_AA04, 4), (0x12_B504, 1)];
 
 #[derive(Default)]
@@ -47,9 +49,17 @@ impl Rec {
 impl FrameHooks for Rec {
     fn call(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32 {
         self.log(m, addr, args);
+        if addr == 0x6_CB53 && args.first() == Some(&0x17_0EDB) {
+            // options' picture (gen_frame.py's OPTN_AT)
+            return OPTN_AT;
+        }
         if addr == 0x12_B136 {
             // the mouse event taken: the button let go (gen_frame's stub)
             m.w8(0x12_AC00, 0);
+        }
+        if matches!(addr, 0x4_333B | 0x4_3500 | 0x5_D911 | 0x5_6073 | 0x5_60F0 | 0x5_61E6) {
+            // a wait on escape: the keyboard interrupt lets it go
+            m.w8(0x14_2309, 0);
         }
         pop(self.answers.get_mut(&addr))
     }
@@ -133,6 +143,9 @@ fn main_loop() {
 fn run(file: &str, main: bool) {
     let Some(mut pw) = PoolWorld::new() else { return };
     let low = pw.m.mem[..0x1_0000].to_vec();
+    let exe = daggerfall::exe::Image::path();
+    let mut optn = std::fs::read(exe.parent().unwrap().join("ARENA2").join("OPTN00I0.IMG")).unwrap();
+    optn.resize(0x1_0000, 0);
     let debug = std::env::var_os("FRAME_DEBUG").is_some();
     let (mut cases, mut frames, mut exits) = (0, 0, 0);
     for line in common::vectors(file).lines() {
@@ -144,6 +157,7 @@ fn run(file: &str, main: bool) {
             monster_session(&mut pw.m);
         }
         pw.m.mem[..0x1_0000].copy_from_slice(&low);
+        pw.m.mem[OPTN_AT as usize..OPTN_AT as usize + optn.len()].copy_from_slice(&optn);
         let player = pw.player_sized(0x300);
         let world = pw.m.r32(common::WORLD);
         let _cam = pw.child(world, 0x80);
