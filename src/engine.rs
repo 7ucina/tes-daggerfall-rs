@@ -645,6 +645,16 @@ impl Defaults {
                 return crate::options::open(m, &mut Screens(self), forced).unwrap_or(0);
             }
             0x4_34F2 => return crate::options::close(m, &mut Screens(self)).unwrap_or(0),
+            // the options screen's buttons (optscreens.rs); its sub-screens
+            // (controls, details, joystick) loop until a click answers, so
+            // only under a feed
+            0x4_374C | 0x4_3783 | 0x4_37B7 | 0x4_37F1 | 0x4_3818 | 0x4_384D | 0x4_38DF | 0x4_3958 | 0x4_3978 => {
+                let (a0, a1) = (args.first().copied().unwrap_or(0), args.get(1).copied().unwrap_or(0));
+                return crate::optscreens::call(m, &mut Screens(self), addr, a0, a1).unwrap_or(0);
+            }
+            0x4_3CD6 | 0x4_3F9C | 0x4_45B5 if self.feed.is_some() => {
+                return crate::optscreens::call(m, &mut Screens(self), addr, 0, 0).unwrap_or(0);
+            }
             // click.c's screens (repair, daedra, the generic menu; opened
             // by the buildings' services) and their pick popup
             0x7_5968 | 0x7_5BF2 | 0x7_6826 => {
@@ -1731,6 +1741,28 @@ impl crate::options::OptionsHooks for Screens<'_> {
     fn call(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32 {
         match addr {
             crate::options::SPIN_OPEN | crate::options::SPIN_CLOSE => {
+                self.0.let_go(m, 1);
+                0
+            }
+            0x6_CB53 => self.load_file(m, args[0]),
+            _ => self.0.answer(m, addr, args),
+        }
+    }
+}
+
+impl crate::optscreens::OptScreenHooks for Screens<'_> {
+    fn call(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32 {
+        match addr {
+            // CDD81: the sub-screen's frame shown, the next input taken
+            0xC_DD81 => {
+                self.0.present(m);
+                0
+            }
+            0x12_B136 => {
+                self.0.mouse_read(m);
+                0
+            }
+            crate::optscreens::SPIN_CONTROLS => {
                 self.0.let_go(m, 1);
                 0
             }

@@ -424,3 +424,24 @@ fn a_swing_frame_is_drawn() {
     e.m.w16(rec + 0xC + 0x10 + 0x4A, 0x20);
     assert_eq!(answer(&mut e, 0xC_B381, &[rec, 1]), rec + 0xC + 0x10 + 0x20);
 }
+
+/// The options screen's buttons (optscreens.rs): a slider set from the
+/// mouse's x ((x * 80h - 2D80h) / 6Ch), the second check box toggled, the
+/// first toggled with XnGine's view set.
+#[test]
+fn options_buttons_run() {
+    let Some(mut e) = new_game() else { return };
+    let set = e.m.r32(0x19_5BF8);
+    e.m.w16(0x12_AC04, 0x9B);
+    answer(&mut e, 0x4_37F1, &[]);
+    assert_eq!(e.defaulted().get(&0x4_37F1), None, "437F1 runs for real");
+    assert_eq!(e.m.r16(set + 2), ((0x9B * 0x80 - 0x2D80) / 0x6C) as u16, "the first slider");
+    let before = e.m.r8(set);
+    answer(&mut e, 0x4_3958, &[]);
+    assert_eq!(e.m.r8(set), before ^ 2, "the second check box");
+    answer(&mut e, 0x4_38DF, &[]);
+    assert_eq!(e.m.r8(set), before ^ 3, "the first check box");
+    e.m.w16(0x12_AC04, 0x10);
+    answer(&mut e, 0x4_384D, &[]);
+    assert_eq!(e.m.r16(set) >> 8, 0, "the third slider held at 0");
+}
