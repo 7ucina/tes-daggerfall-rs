@@ -106,32 +106,41 @@ Hz slot as the driver's interrupt would be.
 
 ## Mutation check
 
-- **hmiset.rs, first sweep (600 random cases, zeroed frame): 42 mutants,
-  13 missed, 1 not applied.** Since then gen_hmiset starts the profile and
-  both structs as a pattern and adds 300 aimed cases, aimed at the misses:
-  - +A8h's clear, +1's 7Fh mask, the MIDI struct's 2Eh: only visible with
-    a non-zero frame/struct (now patterned);
-  - the section/key compares' `off <`/`>=` bounds and the key's first
-    `off += 1`: files cut at those bytes (now aimed);
-  - a CR-first empty value: LF-only lines (now aimed);
-  - toupper of a sign-extended byte: hex digits past 7Fh (now aimed).
-  Equivalent or unreachable: 11A6B's null buffer (no allocation fails),
-  its short read (the DOS model never reads short), 11C24's 97979797h
-  test (only a fresh buffer reaches it), 11F93 starting at +A4h (1149A
-  reads each key once: +A4h is always 0 there).
-  **Not re-swept on the new vectors** (the round ran out of turns).
-- **soundinit.rs, first sweep (words and timer arrays only): 34 mutants,
-  15 missed.** The test then gained the by-address call log for 68A1D and
-  68B1B and DGROUP after 68A1D (driver-loader state masked), which reach
-  9E1A1's flags, the IRQ and PIT calls, 9E281, 112A1's slot removal and
-  frees, 1198A's size, the channels' marks and archive close's tables.
-  Equivalent: 9E1A1's PIT/step for slot 15 (timer_add recomputes both
-  once the 140 Hz slot arrives). **Not re-swept.**
+- **hmiset.rs (900 cases): 42 mutants, 10 missed** (13 on the first,
+  random-only vectors). Left:
+  - unreachable: 11A6B's null buffer (no allocation fails) and short read
+    (the DOS model never reads short), 11C24's 97979797h test (only a
+    fresh buffer reaches it), 11F93 starting at +A4h (1149A reads each key
+    once, so +A4h is 0 there);
+  - equivalent: toupper of a sign-extended byte (bytes past 7Fh are no
+    letter either way, so no digit matches); +1's 7Fh mask dropped (11C24
+    then writes the buffer back unchanged: DGROUP, the profile and the
+    buffer are the same - the file's bytes aren't compared);
+  - not reached: the section and key compares' `off` bounds and the key's
+    first `off += 1` (4): the aimed cuts don't land on the exact byte
+    where the compare meets the file's end mid-name.
+- **soundinit.rs (13 cases): 34 mutants, 8 missed** (15 when only the
+  words and timer arrays were compared). Left:
+  - in the masked driver-system range: 9E1A1's [18B418]/[18B41C] flags (2);
+  - equivalent: 9E1A1's `flags & 1` test and slot 15's step (timer_add
+    recomputes the step and nothing passes flag 1);
+  - not reached: init's error results (no case fails a driver), 1198A's
+    short read;
+  - after 68B1B (DGROUP not compared there): archive::close and the banks'
+    97979797h marks.
 - sos.rs's sample_done/sample_stop and the engineaudio routes: not swept.
+
+## Checks
+
+master merged (the generator list via merge_gens.py); quick.sh on hmiset,
+soundinit, sosdigi, turns and all 17 engine_* tests: vectors reproduce,
+all pass. gen_hmiset, gen_soundinit and gen_sosdigi byte-identical with
+LEAKCHECK=1; `LEAKCHECK=1 test_all.sh` on hmiset, soundinit, sosdigi and
+engine_audio: 0 failed. clippy clean.
 
 ## Inventory
 
-Not re-run (out of turns). Removed from wholeframe-5's list by this
+Not re-run. Removed from wholeframe-5's list by this
 round: A2460, A2687 (now ported and routed with sound off); with sound on,
 the start-up's routines run as ports instead of engineaudio's model.
 
