@@ -98,6 +98,8 @@ pub mod dungeonblock;
 pub mod trade;
 pub mod travel;
 pub mod world;
+pub mod flats;
+pub mod objpass;
 pub mod poly;
 pub mod render;
 pub mod pixcomp;

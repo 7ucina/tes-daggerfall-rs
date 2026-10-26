@@ -709,8 +709,14 @@ pub fn sort(m: &mut Machine, base: u32, lo: u32, hi_: u32) -> Option<()> {
 /// until one sets the carry. Some(()) either way; None where the
 /// original faults.
 pub fn queue(m: &mut Machine, h: &mut impl PolyHooks) -> Option<()> {
+    queue_carry(m, h).map(|_| ())
+}
+
+/// 12A7D0 with its carry (true: an object stopped the queue, and
+/// 12A870 refuses the frame).
+pub fn queue_carry(m: &mut Machine, h: &mut impl PolyHooks) -> Option<bool> {
     if m.r32(QUEUE_ON) == 0 {
-        return Some(());
+        return Some(false);
     }
     let last = m.r32(QUEUE_END).wrapping_sub(QUEUE).wrapping_sub(8);
     sort(m, QUEUE, 0, last)?;
@@ -721,16 +727,17 @@ pub fn queue(m: &mut Machine, h: &mut impl PolyHooks) -> Option<()> {
         if m.faulted() {
             return None;
         }
-        if h.object(m, esi, obj) {
-            return Some(());
-        }
+        let stop = h.object(m, esi, obj);
         if m.faulted() {
             return None;
+        }
+        if stop {
+            return Some(true);
         }
         esi = esi.wrapping_add(8);
         ecx = ecx.wrapping_sub(1);
         if (ecx as i32) < 0 {
-            return Some(());
+            return Some(false);
         }
     }
 }
