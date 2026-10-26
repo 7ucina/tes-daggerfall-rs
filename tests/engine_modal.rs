@@ -14,6 +14,9 @@ const MODE: u32 = 0x19_6274;
 const SCREEN: u32 = 0x14_3550;
 const PLAYER: u32 = 0x19_5BE0;
 
+/// The frames a feed was shown: the mode and the screen.
+type Shown = Rc<RefCell<Vec<(u8, Vec<u8>)>>>;
+
 fn screen(e: &Engine) -> Vec<u8> {
     let at = e.m.r32(SCREEN) as usize;
     e.m.mem[at..at + 64000].to_vec()
@@ -194,7 +197,7 @@ fn a_message_box_takes_the_fed_input() {
     h.answer(m, 0x3_EC2A, &[text, 1]);
     assert_eq!(e.m.r8(MODE), 0, "no feed: no box");
     assert_eq!(e.h.messages.last().map(String::as_str), Some("Hello from the box."));
-    let frames: Rc<RefCell<Vec<(u8, Vec<u8>)>>> = Rc::default();
+    let frames: Shown = Rc::default();
     let seen = frames.clone();
     e.h.feed = Some(Box::new(move |m| {
         let at = m.r32(SCREEN) as usize;
