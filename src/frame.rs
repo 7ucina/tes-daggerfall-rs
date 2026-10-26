@@ -291,6 +291,92 @@ impl<H: FrameHooks> crate::hud::HudHooks for ByCall<'_, H> {
     }
 }
 
+// The four screens' frames (logbook 6A75C, bank 6B6BB, book reader
+// 59C84, character sheet 3B59E) run for real; what they open, close,
+// load and a button's handler go by address. A handler is called with no
+// argument the port passes (the original's EAX is the button's offset).
+
+impl<H: FrameHooks> crate::text::TextHooks for ByCall<'_, H> {
+    fn quest_symbol(&mut self, m: &mut Machine, name: u32, kind: u32, other: u32) -> Option<u32> {
+        Some(ByCall::call(self, m, 0x2_CE9E, &[name, kind, other]))
+    }
+    fn building_npc(&mut self, m: &mut Machine, building: u32) -> u32 {
+        ByCall::call(self, m, 0x3_42E3, &[building])
+    }
+}
+
+impl<H: FrameHooks> crate::logbook::LogHooks for ByCall<'_, H> {
+    fn open(&mut self, m: &mut Machine, forced: u32) -> u32 {
+        ByCall::call(self, m, 0x6_A683, &[forced])
+    }
+    fn key(&mut self, m: &mut Machine) {
+        ByCall::call(self, m, 0x6_A852, &[]);
+    }
+    fn button(&mut self, m: &mut Machine, handler: u32, _: u32) {
+        ByCall::call(self, m, handler, &[]);
+    }
+    fn picture(&mut self, m: &mut Machine, name: u32) {
+        ByCall::call(self, m, 0x5_A1C8, &[name]);
+    }
+}
+
+impl<H: FrameHooks> crate::bankscreen::BankScreenHooks for ByCall<'_, H> {
+    fn open(&mut self, m: &mut Machine, forced: u32) -> u32 {
+        ByCall::call(self, m, 0x6_B376, &[forced])
+    }
+    fn close(&mut self, m: &mut Machine) {
+        ByCall::call(self, m, 0x6_B510, &[]);
+    }
+    fn sound(&mut self, m: &mut Machine, sound: u32, source: u32, volume: u32) {
+        ByCall::call(self, m, 0x6_9938, &[sound, source, volume]);
+    }
+    fn button(&mut self, m: &mut Machine, handler: u32, _: u32) {
+        ByCall::call(self, m, handler, &[]);
+    }
+    fn view(&mut self, m: &mut Machine, count: u32, records: u32) {
+        ByCall::call(self, m, 0x6_C29B, &[count, records]);
+    }
+}
+
+impl<H: FrameHooks> crate::book::ReaderHooks for ByCall<'_, H> {
+    fn picture(&mut self, m: &mut Machine, name: u32) {
+        ByCall::call(self, m, 0x5_A1C8, &[name]);
+    }
+    fn close(&mut self, m: &mut Machine) {
+        ByCall::call(self, m, 0x5_9E2B, &[]);
+    }
+    fn sound(&mut self, m: &mut Machine, sound: u32, source: u32, volume: u32) {
+        ByCall::call(self, m, 0x6_9938, &[sound, source, volume]);
+    }
+    fn button(&mut self, m: &mut Machine, handler: u32, _: u32) {
+        ByCall::call(self, m, handler, &[]);
+    }
+}
+
+impl<H: FrameHooks> crate::charsheet::SheetHooks for ByCall<'_, H> {
+    fn open(&mut self, m: &mut Machine, forced: u32) -> u32 {
+        ByCall::call(self, m, 0x3_B1F3, &[forced])
+    }
+    fn doll(&mut self, m: &mut Machine, x: u32, y: u32) {
+        ByCall::call(self, m, 0x5_8E15, &[x, y]);
+    }
+    fn close(&mut self, m: &mut Machine) {
+        ByCall::call(self, m, 0x3_B436, &[]);
+    }
+    fn sound(&mut self, m: &mut Machine, sound: u32, source: u32, volume: u32) {
+        ByCall::call(self, m, 0x6_9938, &[sound, source, volume]);
+    }
+    fn button(&mut self, m: &mut Machine, handler: u32, _: u32) {
+        ByCall::call(self, m, handler, &[]);
+    }
+    fn palette(&mut self, m: &mut Machine, n: u32) {
+        ByCall::call(self, m, 0xC_DD81, &[n]);
+    }
+    fn notice(&mut self, m: &mut Machine, text: u32, flag: u32) {
+        ByCall::call(self, m, 0x3_EC2A, &[text, flag]);
+    }
+}
+
 impl<H: FrameHooks> crate::building::BuildingHooks for ByCall<'_, H> {
     fn call(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32 {
         ByCall::call(self, m, addr, args)
@@ -855,17 +941,28 @@ pub fn frame(m: &mut Machine, h: &mut impl FrameHooks) -> Option<()> {
     }
     h.call(m, 0x4_BAE2, &[]);
     m.w32(STAGE, 0x71);
-    for a in [0x4_4E89, 0x8_F31F, 0x3_7014, 0x3_B59E, 0x9_2903] {
+    for a in [0x4_4E89, 0x8_F31F, 0x3_7014] {
         h.call(m, a, &[]);
     }
+    let mut b = ByCall::new(h);
+    let r = crate::charsheet::frame(m, &mut b);
+    done(b.failed, r)?;
+    h.call(m, 0x9_2903, &[]);
     h.call(m, 0x4_259C, &[0]);
-    for a in [0x4_193C, 0x5_6004, 0x5_9C84] {
+    for a in [0x4_193C, 0x5_6004] {
         h.call(m, a, &[]);
     }
+    let mut b = ByCall::new(h);
+    let r = crate::book::frame(m, &mut b);
+    done(b.failed, r)?;
     m.w32(STAGE, 0x72);
-    for a in [
-        0x6_A75C, 0x6_B6BB, 0x6_85EC, 0x2_118B, 0x3_CFB9, 0x9_AC43, 0x8_B080,
-    ] {
+    let mut b = ByCall::new(h);
+    let r = crate::logbook::frame(m, &mut b);
+    done(b.failed, r)?;
+    let mut b = ByCall::new(h);
+    let r = crate::bankscreen::frame(m, &mut b);
+    done(b.failed, r)?;
+    for a in [0x6_85EC, 0x2_118B, 0x3_CFB9, 0x9_AC43, 0x8_B080] {
         h.call(m, a, &[]);
     }
     {
