@@ -29,12 +29,14 @@ Lines:
   case N | dx dz first eye pitch heading bob cheat redraw mseed mmask cy
     initnote tail clock | notes HEX | pick P | hide O,V;... | text T |
     events E;... | <calls ...> | ok|fault|exit|hang |
-    dg <digest> xn <digest> notes <digest>
+    dg <digest> xn <digest> notes <digest> objs <digest>
   aimed                       (the aimed cases follow)
   start REGION LOCATION t     (the blocks after the first)
 `cy` the camera's y set (or -), `initnote` a note shown from before
 ([196DAC] the first note's text), `tail` the notes' last byte (+7FFh),
-`clock` the BIOS clock [46C] (bit 3 blinks the pick), `hide` objects
+`clock` the BIOS clock [46C] (bit 3 blinks the pick), then XnGine's
+[C5404] and [136911] as set, `objs` the world's objects' headers (47h
+bytes each, pre-order), `hide` objects
 whose +15h word is set to V (bits 200h/400h).
 
     gen_automap.py FALL.EXE GAME_DIR [seed [count]]"""
@@ -158,17 +160,28 @@ def event(r):
     return b, x, y, arrow, esc
 
 
-def aimed_event(r, aim):
+def s32(v):
+    return v - 2**32 if v & 0x80000000 else v
+
+
+def aimed_event(r, aim, k):
     """An aimed case's frame input: the turn, slice, note and map-click
     buttons, clicked at their edges (one inside) now and then."""
+    if aim == 'slice':
+        # every frame a slice button, inside
+        x0, y0, x1, y1 = BUTTONS[r.choice([7, 8])]
+        return 1, r.randrange(x0 + 1, x1), r.randrange(y0 + 1, y1), 0, 0
+    if aim == 'notes':
+        # the note button pressed (first, third and fourth frames), inside
+        x0, y0, x1, y1 = BUTTONS[11]
+        b = 0 if k == 1 else 1
+        return b, r.randrange(x0 + 1, x1), r.randrange(y0 + 1, y1), 0, 0
     if aim == 'turn':
         i = r.choice([5, 6])
-    elif aim == 'slice':
-        i = r.choice([7, 8])
-    elif aim in ('notes', 'blink'):
+    elif aim == 'blink':
         i = r.choice([10, 11, 10])
     else:
-        i = r.choice([10, 1, 2, 3, 4, 5, 6])
+        i = r.choice([10, 1, 2, 3, 3, 4, 5, 6])
     x0, y0, x1, y1 = BUTTONS[i]
     x = r.choice([x0 + 1, x1 - 1, r.randrange(x0 + 1, x1), x0, x1])
     y = r.choice([y0 + 1, y1 - 1, r.randrange(y0 + 1, y1), y0, y1])
@@ -182,6 +195,20 @@ def notes(r, ids):
         i = r.choice(ids) if ids and r.random() < 0.7 else r.getrandbits(16)
         t = bytes(r.randrange(0x41, 0x7b) for _ in range(r.randrange(1, 20)))
         out += i.to_bytes(2, 'little') + t + b'\0'
+    return bytes(out)
+
+
+def objects(e):
+    """The world's objects' first 47h bytes (their headers: the flags,
+    the cached +2Fh), pre-order."""
+    out = bytearray()
+
+    def walk(o, depth):
+        while o and depth < 16 and len(out) < 0x47 * 4000:
+            out.extend(e.read(o, 0x47))
+            walk(e.u32(o + 0x3f), depth + 1)
+            o = e.u32(o + 0x37)
+    walk(e.u32(0x195ac4), 0)
     return bytes(out)
 
 
@@ -226,7 +253,7 @@ def block(s, rng, count, first, aimed=False):
         cam = e.u32(CAMERA)
         cy = None
         if aim == 'slice':
-            cy = (rng.choice([-0xC00, 0xC00]) + rng.randrange(-0x20, 0x21)) & 0xFFFFFFFF
+            cy = (rng.choice([-0xC00, 0xC00]) + rng.choice([0, 0, -8, 8, -0x10, 0x10, rng.randrange(-0x20, 0x21)])) & 0xFFFFFFFF
             e.w32(cam + 0xB, cy)
         e.w32(cam + 7, (e.u32(cam + 7) + dx) & 0xFFFFFFFF)
         e.w32(cam + 0xF, (e.u32(cam + 0xF) + dz) & 0xFFFFFFFF)
@@ -251,6 +278,10 @@ def block(s, rng, count, first, aimed=False):
             e.write(e.u32(0x196DA0) + 0x847, bytes(b & mmask for b in fill(mseed, MARKS)))
         objs = kind6(e) if n != first else []
         pick = rng.choice(objs) if objs and (rng.random() < 0.5 or aim in ('notes', 'blink')) else 0
+        if aim == 'blink' and objs:
+            def far(o):
+                return abs(s32(e.u32(o + 7)) - s32(e.u32(cam + 7))) + abs(s32(e.u32(o + 0xF)) - s32(e.u32(cam + 0xF)))
+            pick = rng.choice(sorted(objs, key=far)[:4])
         nb = notes(rng, [e.u16(o + 0x1F) for o in objs]) if n != first else b''
         if aim == 'notes' and pick:
             # a decoy whose id differs from the pick's above bit 11, then its own
@@ -271,18 +302,23 @@ def block(s, rng, count, first, aimed=False):
                 e.w16(o + 0x15, v)
                 hide.append((o, v))
         if aim == 'blink':
-            e.w32(0x46C, e.u32(0x46C) & ~8 & 0xFFFFFFFF)
+            e.w32(0x46C, (e.u32(0x46C) & ~8 | rng.choice([0, 8])) & 0xFFFFFFFF)
+        # XnGine's heading bits and light scale as a frame may leave them
+        if aimed:
+            e.w32(0xC5404, rng.choice([0, 3]))
+            e.w32(0x136911, rng.choice([0x1000, 0x800, rng.getrandbits(16)]))
         clock = e.u32(0x46C)
         run.text = bytes(rng.randrange(0x41, 0x7b) for _ in range(rng.choice([0, 3, 8]))) if n != first else b''
         run.events = [event(rng) for _ in range(LIMIT)] if n != first else []
         if aim:
-            run.events = [aimed_event(rng, aim) for _ in range(LIMIT)]
+            run.events = [aimed_event(rng, aim, i) for i in range(LIMIT)]
         for c in ARROWS + (1,):
             e.w8(KEYS + c, 0)
         e.w8(0x12AC00, 0)
-        head = 'case %d | %d %d %d %x %x %x %d %d %d %x %x %s %d %x %x | notes %s | pick %x | hide %s | text %s | events %s' % (
+        xn0 = (e.u32(0xC5404), e.u32(0x136911))
+        head = 'case %d | %d %d %d %x %x %x %d %d %d %x %x %s %d %x %x %x %x | notes %s | pick %x | hide %s | text %s | events %s' % (
             n, dx, dz, first_done, eye, pitch, heading, bob, cheat, redraw, mseed, mmask,
-            '%x' % cy if cy is not None else '-', initnote, tail, clock, nb.hex() or '-', pick,
+            '%x' % cy if cy is not None else '-', initnote, tail, clock, xn0[0], xn0[1], nb.hex() or '-', pick,
             ';'.join('%x,%x' % h for h in hide) or '-',
             run.text.decode() or '-', ';'.join('%d,%d,%d,%d,%d' % ev for ev in run.events) or '-')
         try:
@@ -305,8 +341,9 @@ def block(s, rng, count, first, aimed=False):
         for a, b in MASKED_XN:
             xn[a - XN:b - XN] = bytes(b - a)
         nd = fnv(e.read(e.u32(0x196DB4), 0x800)) if e.u32(0x196DB4) else 0
-        print('%s | %s | %s | dg %08x xn %08x notes %08x' % (head, ' '.join(run.calls), out.split(' ')[0], dg,
-                                                              fnv(bytes(xn)), nd), flush=True)
+        od = fnv(objects(e))
+        print('%s | %s | %s | dg %08x xn %08x notes %08x objs %08x' % (head, ' '.join(run.calls), out.split(' ')[0],
+                                                                       dg, fnv(bytes(xn)), nd, od), flush=True)
     return first + count
 
 

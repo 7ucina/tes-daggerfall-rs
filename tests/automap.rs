@@ -110,6 +110,22 @@ fn digest(m: &Machine, a: u32, n: u32) -> u32 {
     common::fnv(&m.mem[a as usize..(a + n) as usize])
 }
 
+/// The world's objects' first 47h bytes (their headers), pre-order from
+/// [195AC4] (+3Fh the first child, +37h the next), as the generator walks
+/// them: 16 deep, at most 4000 headers.
+fn objects(m: &Machine) -> Vec<u8> {
+    fn walk(m: &Machine, mut o: u32, depth: u32, out: &mut Vec<u8>) {
+        while o != 0 && depth < 16 && out.len() < 0x47 * 4000 {
+            out.extend_from_slice(&m.mem[o as usize..o as usize + 0x47]);
+            walk(m, m.r32(o + 0x3F), depth + 1, out);
+            o = m.r32(o + 0x37);
+        }
+    }
+    let mut out = vec![];
+    walk(m, m.r32(0x19_5AC4), 0, &mut out);
+    out
+}
+
 #[test]
 fn automap_matches_the_original() {
     let Some(img) = common::image() else { return };
@@ -201,6 +217,8 @@ fn automap_matches_the_original() {
             m.w8(KEYS + c, 0);
         }
         m.w8(0x12_AC00, 0);
+        m.w32(0xC_5404, common::hex(o[15]));
+        m.w32(0x13_6911, common::hex(o[16]));
         let mut run = Run {
             d: &mut e.h,
             calls: vec![],
@@ -239,13 +257,15 @@ fn automap_matches_the_original() {
             std::fs::write(format!("{p}.{case}.mem"), &m.mem[0xC_0000..0x1B_6000]).unwrap();
         }
         let nd = if m.r32(0x19_6DB4) != 0 { digest(m, m.r32(0x19_6DB4), 0x800) } else { 0 };
+        let od = common::fnv(&objects(m));
         let got = format!(
-            "{} | {} | dg {:08x} xn {:08x} notes {:08x}",
+            "{} | {} | dg {:08x} xn {:08x} notes {:08x} objs {:08x}",
             run.calls.join(" "),
             out,
             dg,
             xn,
-            nd
+            nd,
+            od
         );
         let want = f[7..].join(" | ");
         if got != want {
