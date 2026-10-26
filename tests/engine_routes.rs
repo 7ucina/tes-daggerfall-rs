@@ -390,7 +390,18 @@ fn defaults4_routines_run() {
     e.m.w32(daggerfall::charsheet::INFO_PIC, 0);
     answer(&mut e, 0x4_F3F6, &[]);
     assert_eq!(e.m.r32(daggerfall::charsheet::INFO_PIC), 0x9797_9797);
-    for a in [0x15_2D00, 0x4_F3F6] {
+    // 7CA1F with its five arguments: the text drawn in its colours
+    let text = 0x30_0000;
+    for (i, b) in b"HELLO\0".iter().enumerate() {
+        e.m.w8(text + i as u32, *b);
+    }
+    let scr = e.m.r32(daggerfall::screen::SCREEN) as usize;
+    e.m.mem[scr..scr + 64000].fill(0);
+    answer(&mut e, 0x7_CA1F, &[text, 20, 20, 0x77, 0x11]);
+    let fg = e.m.mem[scr..scr + 64000].iter().filter(|&&b| b == 0x77).count();
+    let sh = e.m.mem[scr..scr + 64000].iter().filter(|&&b| b == 0x11).count();
+    assert!(fg > 20 && sh > 20, "drawn: {fg} {sh}");
+    for a in [0x15_2D00, 0x4_F3F6, 0x7_CA1F] {
         assert_eq!(e.defaulted().get(&a), None, "{a:x} runs for real");
     }
 }

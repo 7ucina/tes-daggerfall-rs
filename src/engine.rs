@@ -406,6 +406,17 @@ impl Defaults {
                     crate::joystick::axes(m);
                     return 0;
                 }
+                // 7CA1F with all five of its arguments: the text drawn
+                // with its shadow (screen::text_in), and kept as text; the
+                // callers that leave its colours to their stale registers
+                // stay text only (below)
+                0x7_CA1F if args.len() >= 5 => {
+                    let _ = crate::screen::text_in(m, a(0), a(1) as i32, a(2) as i32, a(3) as u8, a(4) as u8);
+                    if a(0) != 0 {
+                        self.messages.push(cstr(m, a(0)));
+                    }
+                    return 0;
+                }
                 // 4F3F6: the character on the sheet's background (its
                 // picture loaded, shaded on and freed for real)
                 0x4_F3F6 if !self.skip_info => {
