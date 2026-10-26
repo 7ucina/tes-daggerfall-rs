@@ -78,7 +78,7 @@ def setup(e):
         e.w32(0x120AC0 + 4 * i, i * 0x20000 // 100)
     for i in range(0x1000):
         e.w32(0x125EC0 + 4 * i, (i * i * 0x100) & 0xFFFFFFFF)
-    e.write(SQRT, bytes(fill(0x5157, 0x10000)))
+    e.write(SQRT, bytes(fill(0x5157, 0x20000)))   # and the 64 KB after the table
     for a in SQRT_SITES:
         e.w32(a, SQRT)
     for a in MAX_SITES:
@@ -213,6 +213,27 @@ def lit_case(r):
     return drawer, f, depth, row, dst, count, x, lights, g, gen, rows
 
 
+def falloff_case(r):
+    """Block 3: the light routines' falloff test at its edge. With the
+    depth at most 4000h the reciprocal is 0 (the divisions overflow), so
+    each light's sum is exactly its offsets' squares x 100h; its falloff
+    dword is picked to put the scaled sum just under or over 8000h, or in
+    8000h..FFFFh (rejected), and the remainder's depth stays put."""
+    out = list(lit_case(r))
+    f, g = out[1], out[8]
+    out[2] = r.choice([0, 1, 0x4000, r.randrange(0x4001)])
+    f[0x5C] = 0
+    out[5] = r.randrange(16)
+    for k in range(3):
+        ox, oy, oz = (g[0x158C40 + 4 * k], g[0x158C4C + 4 * k], g[0x158C58 + 4 * k])
+        s = sum((i * i * 0x100) & 0xFFFFFFFF for i in (ox, oy, oz)) & 0xFFFFFFFF
+        h = r.choice([0x7FFF, 0x8000, 0x8001, 0xFFFF, 0x10000, r.randrange(0x8000, 0x10000), r.randrange(0x8000)])
+        # the ceiling: s x falloff then lands in [h << 32, (h << 32) + s), so its
+        # high dword is exactly h
+        g[0x158C34 + 4 * k] = min(0xFFFFFFFF, -(-(h << 32) // max(s, 1)))
+    return out
+
+
 def call(e, entry, eax=0, ebx=0, esi=0, edi=0, ebp=0):
     """emu.call sets EAX..ECX; a trampoline (outside every digested area)
     sets ESI, EDI, EBP and jumps to `entry`."""
@@ -246,7 +267,7 @@ def main():
     setup(e)
     divisions(e)
     snap = dos.Snapshot(e, d)
-    for n in range(count + 400 + 400):
+    for n in range(count + 400 + 400 + 200):
         aim = n >= count
         lit = n >= count + 400
         if n == count:
@@ -255,11 +276,15 @@ def main():
         if n == count + 400:
             # block 2, the lit drawer: its own stream
             r = random.Random(int(sys.argv[3]) * 1000 + 2 if len(sys.argv) > 3 else 1002)
+        if n == count + 800:
+            # block 3, the falloff test's edge: its own stream
+            r = random.Random(int(sys.argv[3]) * 1000 + 3 if len(sys.argv) > 3 else 1003)
         snap.restore()
         e.uc.ctl_flush_tb()
         seed = r.getrandbits(32)
         if lit:
-            drawer, f, depth, row, dst, cnt, x, lights, g, gen, rows = lit_case(r)
+            drawer, f, depth, row, dst, cnt, x, lights, g, gen, rows = \
+                falloff_case(r) if n >= count + 800 else lit_case(r)
         else:
             drawer, f, depth, row, dst, cnt, x = aimed(r) if aim else case(r, False)
         build(e, seed, f, depth, row)

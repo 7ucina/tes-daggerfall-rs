@@ -57,7 +57,7 @@ fn setup(m: &mut Machine) {
     for i in 0..0x1000u32 {
         m.w32(0x12_5EC0 + 4 * i, i.wrapping_mul(i).wrapping_mul(0x100));
     }
-    put(m, SQRT, &fill(0x5157, 0x10000));
+    put(m, SQRT, &fill(0x5157, 0x20000));
     for a in SQRT_SITES {
         m.w32(a, SQRT);
     }
@@ -153,6 +153,6 @@ fn matches_original() {
         short += (count & 7 != 0) as u32;
         cases += 1;
     }
-    assert!(cases >= 2700 && lits >= 390, "{cases} cases, {lits} lit");
+    assert!(cases >= 2900 && lits >= 590, "{cases} cases, {lits} lit");
     assert!(faults > 10 && long > 500 && short > 500, "{faults} faults, {long} long, {short} with a remainder");
 }
