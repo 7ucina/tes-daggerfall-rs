@@ -82,6 +82,7 @@ def division_sites(image):
         import pickle
         path = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 're', 'decomp', 'functions.tsv')
         h = hashlib.sha1(open(path, 'rb').read())
+        h.update(b'gaps')       # the gap sweep below (a different list than before it)
         for o in image.objs:
             h.update(b'%x' % o.base)
             h.update(bytes(o.data))
@@ -109,19 +110,34 @@ def division_sites(image):
 
 
 def _scan_divisions(image, path):
+    """The functions' divisions, and those in the gaps between listed
+    functions: Ghidra missed some code (XnGine's clipper plane routines
+    158864/1588F0, matrix helpers 1376FB..137804, renderer pieces), and a
+    division there with no hook stalls unicorn on #DE. A gap holding data
+    can decode to a stray "div", but its hook only acts if execution
+    reaches that very address - and code that really starts there decodes
+    the same way."""
     import capstone
     md = capstone.Cs(capstone.CS_ARCH_X86, capstone.CS_MODE_32)
     md.detail = True
+    fns = []
     for line in open(path):
         a, n, _ = line.split('\t')
-        f, n = int(a, 16), int(n)
+        fns.append((int(a, 16), int(n)))
+    fns.sort()
+    spans = list(fns)
+    for (a, n), (b, _) in zip(fns, fns[1:]):
+        if a + n < b:
+            spans.append((a + n, b - a - n))
+    for f, n in spans:
         o = [o for o in image.objs if o.base <= f < o.base + len(o.data)]
         if not o:
             continue
         o = o[0]
+        n = min(n, o.base + len(o.data) - f)
         for ins in md.disasm(bytes(o.data[f - o.base:f - o.base + n]), f):
             if ins.mnemonic in ('div', 'idiv'):
-                _SITES[ins.address] = Division(ins)
+                _SITES.setdefault(ins.address, Division(ins))
 
 
 RAND = 0x9dc25
