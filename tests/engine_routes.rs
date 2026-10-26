@@ -414,7 +414,7 @@ fn defaults4_routines_run() {
     let shown: Vec<u8> = (0..13).map(|i| e.m.r8(0x19_03A4 + i)).collect();
     assert_eq!(&shown, b"Days left: 3\0");
     let scr = e.m.r32(daggerfall::screen::SCREEN) as usize;
-    assert!(e.m.mem[scr..scr + 64000].iter().any(|&b| b == 0x91), "the days drawn");
+    assert!(e.m.mem[scr..scr + 64000].contains(&0x91), "the days drawn");
     // 12B3ED: the pointer shown once ([147964] bit 0), its place kept
     e.m.w16(0x14_7964, 0);
     e.m.w16(0x12_AC04, 100);
