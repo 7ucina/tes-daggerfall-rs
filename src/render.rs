@@ -25,7 +25,8 @@
 //! through the shade table at [+14h] and the colour-dword table 149980,
 //! stored at +40h as a dword, and the surface switched to 155800), 155800
 //! (a solid run), 12A860 (the span's two ends in [12B508]) and the row's
-//! end 12A949; any other drawer goes to `RenderHooks::call`.
+//! end 12A949; the textured drawers rendertex.rs ports run for real; any
+//! other drawer goes to `RenderHooks::call`.
 
 use crate::machine::Machine;
 
@@ -316,8 +317,12 @@ pub fn draw(m: &mut Machine, h: &mut impl RenderHooks, mode: u32) -> Option<u32>
                     m.w8(dst.wrapping_add(1), c);
                     m.w8(dst.wrapping_add(count).wrapping_add(1), c);
                 }
+                // the ported textured drawers (rendertex.rs); any other
+                // goes to the hook
                 other => {
-                    h.call(m, other, &[surf, sp, dst, count, x]);
+                    if !crate::rendertex::draw_span(m, other, surf, sp, dst, count, x) {
+                        h.call(m, other, &[surf, sp, dst, count, x]);
+                    }
                 }
             }
             if m.faulted() {
