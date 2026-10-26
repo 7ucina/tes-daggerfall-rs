@@ -31,6 +31,8 @@ struct Rec {
     /// the yes/no box's answer (aim lines' third answer)
     yes: u32,
     player: u32,
+    /// aim block 2: 5A9F8 runs for real (the answers' fourth field)
+    real_cast: bool,
 }
 
 /// The item breaking runs for real (RealBreak); these are its own calls.
@@ -99,7 +101,11 @@ impl DamageHooks for Rec {
         self.infected
     }
     fn strike_cast(&mut self, m: &mut Machine, spell: u32, target: u32) {
-        common::log(m, &mut self.calls, format!("cast {spell:x} {target:x}"));
+        if self.real_cast {
+            let _ = daggerfall::damage::strike_cast_real(m, self, spell, target);
+        } else {
+            common::log(m, &mut self.calls, format!("cast {spell:x} {target:x}"));
+        }
     }
     fn strike_effect(&mut self, m: &mut Machine, attacker: u32, target: u32, spell: u32) {
         common::log(m, &mut self.calls, format!("effect {attacker:x} {target:x} {spell:x}"));
@@ -159,7 +165,13 @@ fn matches_original() {
         }
         let ans: Vec<u32> = p[3].split(' ').map(hex).collect();
         common::faction_tree(&mut m, p[7]);
-        let mut rec = Rec { calls: Vec::new(), infected: ans[1], yes: ans.get(2).copied().unwrap_or(0), player: objs[0] };
+        let mut rec = Rec {
+            calls: Vec::new(),
+            infected: ans[1],
+            yes: ans.get(2).copied().unwrap_or(0),
+            player: objs[0],
+            real_cast: ans.get(3) == Some(&1),
+        };
         let mut h = RealBreak(&mut rec);
         m.w32(SEED, hex(head[1]));
         let op: Vec<&str> = p[4].split(' ').collect();
@@ -228,6 +240,6 @@ fn matches_original() {
         }
         cases += 1;
     }
-    assert_eq!(cases, 2300); // 2000 random cases, 300 aimed at surrender
+    assert_eq!(cases, 2500); // 2000 random cases, 300 aimed at surrender, 200 weapon casts
     assert!(faults < 200);
 }

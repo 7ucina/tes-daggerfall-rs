@@ -74,19 +74,35 @@ impl Default for Character {
     }
 }
 
+/// A character made through creation's ported pieces instead of the fixed
+/// `Character`: a standard class (CLASSnn.CFG, 0..17) and the background
+/// questionnaire (245EF) answered by the script or, with no answers, at
+/// random as the original answers it when not shown.
+#[derive(Clone, Debug, Default)]
+pub struct Creation {
+    pub class: u8,
+    /// The answers' indices, one per question; None: answered at random.
+    pub answers: Option<Vec<u16>>,
+}
+
 /// Where and how to start. Unset fields come from Z.CFG (region,
 /// startMap, mapfile).
 #[derive(Clone, Debug, Default)]
 pub struct Options {
     pub character: Character,
+    /// Make the character through creation (`Creation`); None: the fixed
+    /// `character`.
+    pub creation: Option<Creation>,
     pub region: Option<u8>,
     pub location: Option<u32>,
     pub dungeon: Option<bool>,
 }
 
 /// One turn's input: the scan codes held down, the mouse buttons and its
-/// motion. The bindings are the game's (BETAPLYR.DAT is not read yet:
-/// `Engine::bind` sets them).
+/// motion. The bindings are the game's own, read at the start from the
+/// controls file Z.CFG names (BETAPLYR.DAT; controls.rs):
+/// `Engine::input_for` presses game actions by them, `Engine::bind`
+/// changes one.
 #[derive(Clone, Debug, Default)]
 pub struct Input {
     pub keys: Vec<u8>,
@@ -232,6 +248,13 @@ impl Defaults {
                 }
                 0
             }
+            // 1DF7F (it only calls 1DD39): load the region's tables, for
+            // real (an area load after a region change: a save's load
+            // sets the region to FFh first, so it always changes region)
+            0x1_DF7F => {
+                let _ = map::load_region(m, self, args[0]);
+                0
+            }
             // a model's size (CE808): nonzero, so models are kept
             0xC_E808 => 0x100,
             // 25BDD: the light level a light table is built for
@@ -352,6 +375,8 @@ impl Engine {
         }
         put_str(m, NAME, "dummy");
         disk::add_dir(m, NAME);
+        self.load_controls()?;
+        let (m, h) = (&mut self.m, &mut self.h);
         put_str(m, 0x1A_5B88, "MAPSAVE.SAV");
         m.w32(0x19_5C44, WORK);
         m.w32(0x14_7954, NAMEBUF);
@@ -379,14 +404,21 @@ impl Engine {
         }
         // the world, the player's objects, the character
         m.guard(newgame::new_world).flatten().ok_or("new world")?;
-        let p = m.r32(PLAYER);
-        for (i, a) in opts.character.attributes.iter().enumerate() {
-            m.w16(p + 0x20 + 2 * i as u32, *a);
+        if let Some(c) = &opts.creation {
+            self.create_character(c)?;
+        } else {
+            let p = m.r32(PLAYER);
+            for (i, a) in opts.character.attributes.iter().enumerate() {
+                m.w16(p + 0x20 + 2 * i as u32, *a);
+            }
+            m.w8(p + 0x81, opts.character.level);
+            let class = m.r32(newgame::CLASS);
+            m.w8(class + 0x34, opts.character.hit_die);
         }
-        m.w8(p + 0x81, opts.character.level);
-        let class = m.r32(newgame::CLASS);
-        m.w8(class + 0x34, opts.character.hit_die);
+        let (m, h) = (&mut self.m, &mut self.h);
         m.guard(|m| newgame::finish_character(m, h)).flatten().ok_or("character")?;
+        self.boot_world()?;
+        let (m, h) = (&mut self.m, &mut self.h);
         m.guard(|m| newgame::start_position(m, h)).flatten().ok_or_else(|| format!("start position {:?}", h.errors))?;
         if m.exit_code.is_some() {
             return Err(format!("start: game ended {:?}", h.errors));
@@ -462,5 +494,313 @@ impl Engine {
     /// The routines answered by default so far, with their counts.
     pub fn defaulted(&self) -> &BTreeMap<u32, u64> {
         &self.h.answered
+    }
+}
+
+// ---- saving and loading (7A638 / 7A983) ----
+
+impl crate::save::SaveHooks for Defaults {
+    fn error(&mut self, m: &mut Machine, text: u32) {
+        self.errors.push(format!("save: {}", cstr(m, text)));
+    }
+}
+
+impl crate::qcom::QcomHooks for Defaults {
+    fn call(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32 {
+        self.answer(m, addr, args)
+    }
+}
+
+impl crate::save::TreeLoadHooks for Defaults {
+    /// 20057 (settle the loaded position on the terrain): by default.
+    fn place_player(&mut self, m: &mut Machine, x: u32, z: u32) {
+        self.answer(m, 0x2_0057, &[x, z]);
+    }
+    fn area_call(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32 {
+        self.answer(m, addr, args)
+    }
+    /// C2FF5 (XnGine's camera): by default.
+    fn reset_camera(&mut self, m: &mut Machine) {
+        self.answer(m, 0xC_2FF5, &[]);
+    }
+}
+
+// ---- character creation's ported pieces ----
+
+/// The questionnaire's hooks for a scripted creation: the answers in
+/// order, everything else to `Defaults` (draws and messages by default).
+struct Creating<'a> {
+    h: &'a mut Defaults,
+    answers: std::collections::VecDeque<u16>,
+}
+
+impl crate::archive::ArchiveHooks for Creating<'_> {
+    fn error(&mut self, m: &mut Machine, msg: u32) {
+        crate::archive::ArchiveHooks::error(self.h, m, msg);
+    }
+}
+
+impl crate::text::TextHooks for Creating<'_> {
+    fn quest_symbol(&mut self, m: &mut Machine, name: u32, kind: u32, other: u32) -> Option<u32> {
+        crate::text::TextHooks::quest_symbol(self.h, m, name, kind, other)
+    }
+    fn building_npc(&mut self, m: &mut Machine, building: u32) -> u32 {
+        crate::text::TextHooks::building_npc(self.h, m, building)
+    }
+}
+
+impl crate::itemgen::ItemHooks for Creating<'_> {
+    /// 60430: a magic item, by default (magicitem.rs isn't wired here).
+    fn magic_item(&mut self, m: &mut Machine, item: u32, arg: u32) {
+        self.h.answer(m, 0x6_0430, &[item, arg]);
+    }
+    /// 6077F: an artifact, by default.
+    fn artifact(&mut self, m: &mut Machine, item: u32, arg: u32) {
+        self.h.answer(m, 0x6_077F, &[item, arg]);
+    }
+    /// 5F75B: a book's id and value, by default.
+    fn book(&mut self, m: &mut Machine, item: u32, kind: u32) {
+        self.h.answer(m, 0x5_F75B, &[item, kind]);
+    }
+}
+
+impl crate::character::CareerHooks for Creating<'_> {
+    /// 6CB53: the file loaded for real (BIOGnnTx.TXT, CLASSnn.CFG).
+    fn load_file(&mut self, m: &mut Machine, name: u32, dest: u32) {
+        let _ = disk::load_file(m, self, name, dest);
+    }
+    /// 192EE: the faction, for real.
+    fn faction(&mut self, m: &mut Machine, id: i32) -> u32 {
+        crate::faction::find(m, id as u32)
+    }
+    /// 4633F: the text expander, for real.
+    fn expand(&mut self, m: &mut Machine, fmt: u32, dest: u32) {
+        crate::text::expand(m, self, fmt, dest);
+    }
+}
+
+impl crate::character::StoryHooks for Creating<'_> {
+    fn draw(&mut self, m: &mut Machine, text: u32, x: i32, y: i32) {
+        self.h.answer(m, 0x7_CA1F, &[text, x as u32, y as u32]);
+    }
+    /// 24AB1: the next scripted answer (0 when the script runs out).
+    fn choose(&mut self, _m: &mut Machine) -> u16 {
+        self.answers.pop_front().unwrap_or(0)
+    }
+    fn message(&mut self, m: &mut Machine, id: u32, flag: u32) {
+        self.h.answer(m, 0x3_F09F, &[id, flag]);
+    }
+}
+
+impl Engine {
+    /// Creation's ported pieces in the order the intro's screens take them
+    /// (the screens and the routine that sequences them are not ported, so
+    /// that order is not differentially checked; each piece is): the
+    /// standard class's CLASSnn.CFG loaded into the class record [195BEC]
+    /// (6CB53), the player's eight attributes from the class record's +3Ah
+    /// (the attribute roll that follows on the original's screen is not
+    /// ported), level 1, then the background questionnaire (245EF:
+    /// biography, BIO.DAT, its effects on reputations, skills and items).
+    fn create_character(&mut self, c: &Creation) -> Result<(), String> {
+        if c.class > 17 {
+            return Err(format!("class {} (standard classes are 0..17)", c.class));
+        }
+        let m = &mut self.m;
+        let class = m.r32(newgame::CLASS);
+        put_str(m, NAME, &format!("class{:02}.cfg", c.class));
+        let mut k = Creating { h: &mut self.h, answers: c.answers.clone().unwrap_or_default().into() };
+        m.guard(|m| disk::load_file(m, &mut k, NAME, class)).flatten().ok_or("class file")?;
+        let p = m.r32(PLAYER);
+        for i in 0..8 {
+            m.w16(p + 0x20 + 2 * i, m.r16(class + 0x3A + 2 * i));
+        }
+        m.w8(p + 0x81, 1);
+        let shown = c.answers.is_some();
+        m.guard(|m| crate::character::questionnaire(m, &mut k, c.class as i32, shown))
+            .flatten()
+            .ok_or_else(|| format!("questionnaire {:?}", k.h.errors))?;
+        if m.exit_code.is_some() {
+            return Err(format!("creation: game ended {:?}", k.h.errors));
+        }
+        Ok(())
+    }
+}
+
+// ---- the key bindings (init.c's controls, 4F07D..4F19C) ----
+
+impl crate::controls::ControlsHooks for Defaults {
+    /// CE8A0 (XnGine's mouse sensitivities into the two bytes): by
+    /// default, the bytes left as they are.
+    fn mouse_get(&mut self, m: &mut Machine, x: u32, y: u32) {
+        self.answer(m, 0xC_E8A0, &[x, y]);
+    }
+    /// CE88D (set them): by default.
+    fn mouse_set(&mut self, m: &mut Machine, x: u32, y: u32) {
+        self.answer(m, 0xC_E88D, &[x, y]);
+    }
+}
+
+/// The number of game actions with a binding.
+pub const ACTIONS: u32 = 0x26;
+
+impl Engine {
+    /// The default bindings, then the controls file (CONTROLS.DAT, or the
+    /// name Z.CFG's `controls` gives) if there is one: init.c's controls,
+    /// ported (controls.rs). Err where the original faults.
+    fn load_controls(&mut self) -> Result<(), String> {
+        let (m, h) = (&mut self.m, &mut self.h);
+        m.guard(|m| crate::controls::load(m, h)).flatten().ok_or("controls")?;
+        Ok(())
+    }
+
+    /// The scan or mouse code bound to game action `action` (0..25h):
+    /// below C8h a scan code, CAh/CBh the mouse buttons, CCh..CFh mouse
+    /// motion.
+    pub fn binding(&self, action: u32) -> u8 {
+        self.m.r8(input::BINDINGS + action)
+    }
+
+    /// An input holding game actions `actions` down by their bindings
+    /// (keys and mouse buttons; motion bindings give no input here).
+    pub fn input_for(&self, actions: &[u32]) -> Input {
+        let mut inp = Input::default();
+        for &a in actions {
+            match self.binding(a) {
+                0xCA => inp.left = true,
+                0xCB => inp.right = true,
+                c if c < 0xC8 && c != 0 => inp.keys.push(c),
+                _ => {}
+            }
+        }
+        inp
+    }
+}
+
+// ---- the world updates main runs before its loop (10133..10178) ----
+
+impl crate::text::TextHooks for Defaults {
+    /// 2CE9E (a quest symbol's text): by default (no quests run at boot).
+    fn quest_symbol(&mut self, m: &mut Machine, name: u32, kind: u32, other: u32) -> Option<u32> {
+        Some(self.answer(m, 0x2_CE9E, &[name, kind, other]))
+    }
+    /// 342E3, the building's keeper: the real routine.
+    fn building_npc(&mut self, m: &mut Machine, building: u32) -> u32 {
+        crate::quest::building_keeper(m, building)
+    }
+}
+
+impl crate::faction::FactionHooks for Defaults {
+    /// 1CF3E: the rumour written to RUMOR.DAT, for real.
+    fn rumour(&mut self, m: &mut Machine, a: u32, b: u32, amount: u32, kind: u32, text: u32) -> Option<()> {
+        crate::rumour::write(m, self, a, b, amount, kind, text)
+    }
+}
+
+impl crate::world::WorldHooks for Defaults {
+    /// 1D8AD, 1D113, 1D176: RUMOR.DAT compacted, opened, closed, for real
+    /// (a fault there stops nothing else: the update carries on, as
+    /// time.rs's adapter lets it).
+    fn rumours_compact(&mut self, m: &mut Machine) {
+        let _ = crate::rumour::compact(m, self);
+    }
+    fn rumours_open(&mut self, m: &mut Machine) {
+        let _ = crate::rumour::open(m);
+    }
+    fn rumours_close(&mut self, m: &mut Machine) {
+        crate::rumour::close(m);
+    }
+}
+
+impl Engine {
+    /// FACTION.TXT read (1B69D, as main's start-up reads it) and main's
+    /// twelve world updates (10133..10178), before the game starts. Err
+    /// where the faction file ends the game or an update stops.
+    fn boot_world(&mut self) -> Result<(), String> {
+        let (m, h) = (&mut self.m, &mut self.h);
+        m.guard(|m| crate::factiontxt::load_text(m, h)).flatten().ok_or_else(|| format!("FACTION.TXT {:?}", h.errors))?;
+        if m.exit_code.is_some() {
+            return Err(format!("FACTION.TXT: game ended {:?}", h.errors));
+        }
+        m.guard(|m| mainloop::world_updates(m, h)).flatten().ok_or_else(|| format!("world updates {:?}", h.errors))?;
+        Ok(())
+    }
+}
+
+/// The DOS key of a save slot's directory, as 7A638's "save%d\" makes it
+/// (relative to the game's directory).
+fn slot_dir(slot: u32) -> String {
+    crate::dos::Dos::key(&format!("save{slot}\\"))
+}
+
+impl Engine {
+    /// Save into slot `slot` (0..5) under `name`, as the game's save
+    /// screen does (7A638). The files live in the DOS model
+    /// (`save_files` hands them out).
+    pub fn save(&mut self, slot: u32, name: &str) -> Result<(), String> {
+        let (m, h) = (&mut self.m, &mut self.h);
+        put_str(m, NAME, name);
+        let r = m.guard(|m| crate::save::save_game(m, h, slot, NAME)).flatten();
+        if r.is_none() || m.latched() || m.exit_code.is_some() {
+            return Err(format!("save: stopped {:?}", h.errors));
+        }
+        Ok(())
+    }
+
+    /// Load slot `slot` (7A983) into this game. Err where the game stopped
+    /// (a bad save ends the game in the original: the error box).
+    pub fn load(&mut self, slot: u32) -> Result<(), String> {
+        let (m, h) = (&mut self.m, &mut self.h);
+        let r = m.guard(|m| crate::save::load_game(m, h, slot)).flatten();
+        if let Some(msg) = m.unhooked_fatal.take() {
+            h.errors.push(format!("fatal: {}", cstr(m, msg)));
+        }
+        if r.is_none() || m.latched() || m.exit_code.is_some() {
+            return Err(format!("load: stopped {:?}", h.errors));
+        }
+        Ok(())
+    }
+
+    /// The files of save slot `slot`, by name (SAVETREE.DAT, SAVEVARS.DAT
+    /// ...), as the last save wrote them.
+    pub fn save_files(&self, slot: u32) -> Vec<(String, Vec<u8>)> {
+        let prefix = format!("{}\\", slot_dir(slot));
+        self.m
+            .dos
+            .written_files()
+            .into_iter()
+            .filter_map(|(k, v)| k.strip_prefix(&prefix).map(|n| (n.to_string(), v.to_vec())))
+            .collect()
+    }
+
+    /// Put save files into slot `slot` (a host save directory's files, or
+    /// another engine's `save_files`): the next `load(slot)` reads them.
+    pub fn put_save_files(&mut self, slot: u32, files: &[(String, Vec<u8>)]) -> Result<(), String> {
+        let dir = slot_dir(slot);
+        for (name, bytes) in files {
+            let d = &mut self.m.dos;
+            let fh = d.create(&format!("C:\\{dir}\\{name}")).map_err(|e| format!("{name}: dos {e}"))?;
+            d.write(fh, bytes).map_err(|e| format!("{name}: dos {e}"))?;
+            d.close(fh).map_err(|e| format!("{name}: dos {e}"))?;
+        }
+        Ok(())
+    }
+
+    /// Start from a save directory on the host (a game's SAVEn): a new
+    /// game is set up (the world, the disk, the region tables, as the title
+    /// screen's load starts from), then the directory's files are loaded
+    /// (through slot 5, which the game's six slots leave free).
+    pub fn load_dir(img: &Image, opts: &Options, dir: &std::path::Path) -> Result<Engine, String> {
+        let mut e = Engine::new_game(img, opts)?;
+        let mut files = Vec::new();
+        for ent in std::fs::read_dir(dir).map_err(|e| format!("{}: {e}", dir.display()))? {
+            let ent = ent.map_err(|e| e.to_string())?;
+            if ent.path().is_file() {
+                let name = ent.file_name().to_string_lossy().to_ascii_uppercase();
+                files.push((name, std::fs::read(ent.path()).map_err(|e| e.to_string())?));
+            }
+        }
+        e.put_save_files(5, &files)?;
+        e.load(5)?;
+        Ok(e)
     }
 }

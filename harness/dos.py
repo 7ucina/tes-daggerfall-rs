@@ -242,6 +242,11 @@ class Dos:
             f = self.handles.get(ebx)
             if f is None:
                 return self._ret(False, 6)
+            if al > 2:
+                # DOS: an unknown origin is error 1 (invalid function);
+                # XnGine's seek helper C0DE7 sets only AH, and XnGine's
+                # init reaches it with AL 1Ch
+                return self._ret(False, 1)
             off = ((ecx & 0xFFFF) << 16) | (edx & 0xFFFF)
             off = off - (1 << 32) if off & 0x80000000 else off
             base = [0, f.pos, len(f.data)][al]
