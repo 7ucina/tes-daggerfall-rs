@@ -241,6 +241,11 @@ impl Defaults {
         if let Some(r) = crate::view::route(m, self, addr, args) {
             return r;
         }
+        // movement, line of sight, collisions, a missile's flight
+        // (enginemove.rs)
+        if let Some(r) = crate::enginemove::answer(self, m, addr, args) {
+            return r;
+        }
         match addr {
             0x7_E097 => {
                 crate::motion::frame_time(m);
