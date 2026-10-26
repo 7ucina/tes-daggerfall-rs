@@ -234,7 +234,7 @@ fn emit(m: &mut Machine, edi: u32, x: u32, y: u32, z: u32) -> u32 {
 /// The plane routines (B inside, S outside, the new vertex at EDI): the
 /// intersection's fraction t = num / (2 den) as a 0.32 quotient, each
 /// coordinate B + high(2 (S - B) t). Returns the new EDI.
-fn intersect(m: &mut Machine, plane: u8, b: u32, s: u32, edi: u32) -> u32 {
+pub fn intersect(m: &mut Machine, plane: u8, b: u32, s: u32, edi: u32) -> u32 {
     let r = |m: &Machine, a: u32, o: u32| m.r32(a.wrapping_add(o));
     let (bx, by, bz) = (r(m, b, 0), r(m, b, 4), r(m, b, 8));
     let (sx, sy, sz) = (r(m, s, 0), r(m, s, 4), r(m, s, 8));

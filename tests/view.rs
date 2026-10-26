@@ -6,7 +6,8 @@
 //! 12A870), and the 320x200 screen compared. Blocks after a `start` line
 //! begin elsewhere (Engine::scene_at): outdoors and in a town. XnGine's
 //! state (C0000..160000: the queues, the lights, the surfaces) is compared
-//! too.
+//! too. A `start ... water X Z LEVEL` line is a flooded dungeon: the
+//! camera put in a block with water, the level its +19h (3478D's).
 mod common;
 
 use daggerfall::engine::Engine;
@@ -21,10 +22,15 @@ fn view_matches_the_original() {
     let mut bad = Vec::new();
     let mut n = 0;
     let mut start = None;
+    let mut water: Option<(i32, i32, i32)> = None;
     for line in common::vectors("view.txt").lines() {
         if let Some(s) = line.strip_prefix("start ") {
             let w: Vec<&str> = s.split(' ').collect();
             start = Some((w[0].parse::<u8>().unwrap(), w[1].parse::<u32>().unwrap(), w[2].as_bytes()[0]));
+            // a flooded dungeon: the camera in a block with water, the
+            // level its +19h (as 3478D sets it)
+            water = (w.get(3) == Some(&"water"))
+                .then(|| (w[4].parse().unwrap(), w[5].parse().unwrap(), w[6].parse().unwrap()));
             continue;
         }
         let f: Vec<&str> = line.split(" | ").collect();
@@ -35,6 +41,11 @@ fn view_matches_the_original() {
         let mut e = Engine::scene_at(&img, start).expect("scene");
         let m = &mut e.m;
         let cam = m.r32(CAMERA);
+        if let Some((x, z, level)) = water {
+            m.w32(cam + 7, x as u32);
+            m.w32(cam + 0xF, z as u32);
+            m.w32(0x12_DE00, level as u32);
+        }
         m.w32(cam + 7, m.r32(cam + 7).wrapping_add(dx as u32));
         m.w32(cam + 0xF, m.r32(cam + 0xF).wrapping_add(dz as u32));
         m.w32(0x19_59B8, yaw);

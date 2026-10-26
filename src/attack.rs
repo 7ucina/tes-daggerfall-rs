@@ -65,6 +65,8 @@ pub const LOCATION: u32 = 0x19_5DC0;
 pub const BUILDING: u32 = 0x19_5A9C;
 /// The distance 73F5D found last.
 pub const NEAREST: u32 = 0x19_5B84;
+/// What a move with collisions met last (219B8, 23EC2).
+pub const HIT: u32 = 0x19_5C48;
 const MESSAGE: u32 = 0x19_03A4;
 
 /// What the attack reaches outside its rules: the 3D engine, the screen,
@@ -890,6 +892,92 @@ pub fn creature_arrow(m: &mut Machine, h: &mut impl AttackHooks, from: u32, to: 
         h.call(m, 0xC_2043, &[a + 0x8E, 0xA0, a + 7]);
         Some(())
     })?
+}
+
+/// Where 73B3E's stand-in for its stack copy of the arrow's next point
+/// (ebp-34h) is kept: C2043 adds the step there.
+pub const FLIGHT_AT: u32 = crate::printf::SCRATCH_VA + 0x40;
+
+/// 73B3E: an arrow (kind 2, model 3E6h) a frame in flight; 1 while it
+/// flies on, 0 when it is gone (7D6EA). Past 800h from the camera (C7FD9
+/// with C7FF4) it is dropped; else its next point is its position 28h on
+/// along its direction (+8Eh, C2043), and it moves there with collisions
+/// (219B8 with its headings +1/+3 and 0; [196D64] bit 2 set). A
+/// creature's arrow (+19h 0) within 7Dh of the camera after the move
+/// strikes the player (the sound 69938(7, camera, 100), the blow 2D62F
+/// with the player as both sides and slot 13h, the arrow given to the
+/// player 972C7) and is gone; one that met something (219B8's flags 2 or
+/// 8) is gone too. The player's arrow: a hit on a thing (2) sounds it
+/// (64589(it, 5)); a hit on a creature (8, [195C48] of kind 12h) strikes
+/// it as the player's blow and gives it the arrow; else the creature
+/// nearest the arrow (73F5D) is struck the same way within 8Ch ([195B84])
+/// - none at all drops the arrow, one further keeps it flying.
+pub fn arrow_flight(m: &mut Machine, h: &mut impl AttackHooks, o: u32) -> Option<u32> {
+    m.guard(|m| arrow_flight_(m, h, o))?
+}
+
+fn camera_distance(m: &Machine, o: u32) -> u32 {
+    let cam = m.r32(CAMERA);
+    let d = across(m.r32(cam + 7), m.r32(cam + 0xF), m.r32(o + 7), m.r32(o + 0xF));
+    with_height(m.r32(cam + 0xB).wrapping_sub(m.r32(o + 0xB)), d)
+}
+
+/// The arrow strikes `target`: its sound, the player's blow (2D62F, slot
+/// 13h, the player's object as attacker), the arrow given to `target`
+/// (972C7, not deleted by it), and the arrow gone (7D6EA).
+fn arrow_strikes(m: &mut Machine, h: &mut impl AttackHooks, o: u32, sound_at: u32, attacker: u32, target: u32) -> Option<u32> {
+    h.sound(m, 7, sound_at, 100);
+    let stale = h.stale(m);
+    blow(m, h, attacker, target, 0x13, stale)?;
+    crate::inventory::give_arrows(m, &mut crate::itemgen::NoItemHooks, target, o, 0)?;
+    crate::money::queue_delete(m, o);
+    Some(0)
+}
+
+fn arrow_flight_(m: &mut Machine, h: &mut impl AttackHooks, o: u32) -> Option<u32> {
+    if camera_distance(m, o) as i32 > 0x800 {
+        crate::money::queue_delete(m, o);
+        return Some(0);
+    }
+    for k in [0, 4, 8] {
+        m.w32(FLIGHT_AT + k, m.r32(o + 7 + k));
+    }
+    h.call(m, 0xC_2043, &[o + 0x8E, 0x28, FLIGHT_AT]);
+    let a1 = m.r16(o + 1) as i16 as i32 as u32;
+    let a3 = m.r16(o + 3) as i16 as i32 as u32;
+    m.w8(0x19_6D64, m.r8(0x19_6D64) | 4);
+    let p = [m.r32(FLIGHT_AT), m.r32(FLIGHT_AT + 4), m.r32(FLIGHT_AT + 8)];
+    let met = h.call(m, 0x2_19B8, &[o, p[0], p[1], p[2], a1, a3, 0]);
+    let player = m.r32(PLAYER_OBJECT);
+    if m.r16(o + 0x19) == 0 {
+        if (camera_distance(m, o) as i32) < 0x7D {
+            let cam = m.r32(CAMERA);
+            return arrow_strikes(m, h, o, cam, player, player);
+        }
+        if met & 0xA != 0 {
+            crate::money::queue_delete(m, o);
+            return Some(0);
+        }
+        return Some(1);
+    }
+    let hit = m.r32(HIT);
+    if met & 2 != 0 {
+        h.call(m, 0x6_4589, &[hit, 5]);
+        crate::money::queue_delete(m, o);
+        return Some(0);
+    }
+    if met & 8 != 0 && m.r8(hit) == 0x12 {
+        return arrow_strikes(m, h, o, hit, player, hit);
+    }
+    let n = nearest(m, m.r32(o + 7), m.r32(o + 0xB), m.r32(o + 0xF));
+    if n == 0 {
+        crate::money::queue_delete(m, o);
+        return Some(0);
+    }
+    if m.r32(NEAREST) as i32 > 0x8C {
+        return Some(1);
+    }
+    arrow_strikes(m, h, o, n, player, n)
 }
 
 /// 72851: is the camera in a building (7DF35) of kind 0Fh that is shut

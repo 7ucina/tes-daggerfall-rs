@@ -36,6 +36,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
+import dos  # noqa: E402
 import emu  # noqa: E402
 from fill import fnv  # noqa: E402
 from scene import Scene  # noqa: E402
@@ -49,6 +50,13 @@ XN, XN_END = 0xC0000, 0x160000
 
 # (region, location, kind, cases) of the blocks after Z.CFG's start
 STARTS = [(17, 179, 't', 8), (17, 0, 't', 6), (5, 3, 't', 6), (23, 0, 't', 10)]
+# then the climates and places the first blocks lack (scenes.md): a
+# desert (C2881 2), mountains (1), the other climate bytes E3h, E5h and
+# E8h, Daggerfall itself, and two flooded dungeons (the camera moved into
+# a block of theirs with water, the level that block's +19h)
+MORE = [(0, 15, 't', 6), (1, 53, 't', 6), (22, 5, 't', 5), (20, 2, 't', 5),
+        (32, 9, 't', 5), (17, 1231, 't', 6), (1, 279, 'w', 8), (16, 270, 'w', 6)]
+WATER = 0x12DE00
 
 
 def main():
@@ -56,10 +64,51 @@ def main():
     seed = int(sys.argv[3]) if len(sys.argv) > 3 else 1
     count = int(sys.argv[4]) if len(sys.argv) > 4 else 8
     n = block(Scene(exe, game), random.Random(seed), count, 0)
-    for i, (region, location, kind, cases) in enumerate(STARTS):
-        print('start %d %d %s' % (region, location, kind), flush=True)
-        s = Scene(exe, game, start=(region, location, kind))
+    for i, (region, location, kind, cases) in enumerate(STARTS + MORE):
+        s = Scene(exe, game, start=(region, location, 'd' if kind == 'w' else kind))
+        if kind == 'w':
+            x, z, level = flooded(s)
+            print('start %d %d d water %d %d %d' % (region, location, x, z, level), flush=True)
+        else:
+            print('start %d %d %s' % (region, location, kind), flush=True)
         n = block(s, random.Random(seed * 1000 + i + 1), cases, n)
+
+
+def flooded(s):
+    """The dungeon's grid cell (32x32 of 400h: 9A915's, as 3478D asks)
+    nearest the camera whose block has water: the camera put at its
+    middle and the water's level [12DE00] set from the block's +19h
+    (3478D's); the session's snapshot taken again so each case starts
+    there."""
+    e = s.e
+    cam, world = e.u32(CAMERA), e.u32(0x195AC4)
+    sx = (e.u32(cam + 7) - e.u32(world + 7) + e.u32(0x195CE0)) & 0xFFFFFFFF
+    sz = (e.u32(cam + 0xF) - e.u32(world + 0xF) + e.u32(0x195CE4)) & 0xFFFFFFFF
+    found = []
+    for cz in range(32):
+        for cx in range(32):
+            x = (e.u32(world + 7) - e.u32(0x195CE0) + cx * 0x400 + 0x200) & 0xFFFFFFFF
+            z = (e.u32(world + 0xF) - e.u32(0x195CE4) + cz * 0x400 + 0x200) & 0xFFFFFFFF
+            b = e.call(0x9A915, eax=x, edx=z) & 0xFFFFFFFF
+            if not b:
+                continue
+            level = e.u16(b + 0x19)
+            level = level - 0x10000 if level & 0x8000 else level
+            if level != 10000:
+                d = abs(cx * 0x400 + 0x200 - s32(sx)) + abs(cz * 0x400 + 0x200 - s32(sz))
+                found.append((d, x, z, level))
+    if not found:
+        raise SystemExit('no flooded block')
+    _, x, z, level = min(found)
+    e.w32(cam + 7, x)
+    e.w32(cam + 0xF, z)
+    e.w32(WATER, level & 0xFFFFFFFF)
+    s.snap = dos.Snapshot(e, s.d)
+    return s32(x), s32(z), level
+
+
+def s32(v):
+    return v - 2**32 if v & 0x80000000 else v
 
 
 def block(s, rng, count, first):

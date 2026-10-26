@@ -72,6 +72,12 @@ pub fn answer(d: &mut Defaults, m: &mut Machine, addr: u32, args: &[u32]) -> Opt
         // 74024(&pick, obj): activate what was picked (a held spell let
         // go, a touch spell laid on a creature, a door, ...); the pick's
         // buffer is walk.rs's
+        // 73B3E(obj): an arrow a frame in flight (attack.rs; 830C7's
+        // record 3E6h): 0 when it is gone
+        0x7_3B3E => {
+            let mut b = crate::frame::ByCall::new(d);
+            crate::attack::arrow_flight(m, &mut b, a(0))
+        }
         0x7_4024 => {
             let mut b = crate::frame::ByCall::new(d);
             crate::building::activate(m, &mut b, crate::walk::CLICK_BUF, a(0)).map(|_| 0)

@@ -57,7 +57,10 @@ impl FrameHooks for Rec {
             // the mouse event taken: the button let go (gen_frame's stub)
             m.w8(0x12_AC00, 0);
         }
-        if matches!(addr, 0x4_333B | 0x4_3500 | 0x5_D911 | 0x5_6073 | 0x5_60F0 | 0x5_61E6 | 0x3_7740) {
+        if matches!(
+            addr,
+            0x4_333B | 0x4_3500 | 0x5_D911 | 0x5_6073 | 0x5_60F0 | 0x5_61E6 | 0x3_7740 | 0x7_5A83 | 0x7_5D0D | 0x7_6970 | 0x1_5F5C | 0x1_4FCE
+        ) {
             // a wait on escape: the keyboard interrupt lets it go
             m.w8(0x14_2309, 0);
         }
@@ -158,6 +161,9 @@ fn run(file: &str, main: bool) {
         }
         pw.m.mem[..0x1_0000].copy_from_slice(&low);
         pw.m.mem[OPTN_AT as usize..OPTN_AT as usize + optn.len()].copy_from_slice(&optn);
+        // gen_frame.py's MODE_TEXT..MODE_SCREEN (the modes block's texts,
+        // lists, pictures and screen)
+        pw.m.mem[0x1F0_0400..0x1F1_0000 + 64000].fill(0);
         let player = pw.player_sized(0x300);
         let world = pw.m.r32(common::WORLD);
         let _cam = pw.child(world, 0x80);
