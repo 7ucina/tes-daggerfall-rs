@@ -104,6 +104,14 @@ pub fn route(m: &mut Machine, h: &mut impl ViewHooks, addr: u32, args: &[u32]) -
             crate::xnworld::tile_quarter(m, a(0));
             0
         }
+        // 14B45B(x, z): the ground's height under a point (collide.rs)
+        0x14_B45B => crate::collide::height(m, a(0), a(1)),
+        // C3FCB: the heights' bit 7 again (enter.rs's 88732 after it
+        // levels a location's ground)
+        0xC_3FCB => {
+            crate::xnworld::diagonals(m);
+            0
+        }
         0x12_A4F0 => {
             crate::render::reset_spans(m);
             0

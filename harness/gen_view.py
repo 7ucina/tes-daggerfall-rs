@@ -13,9 +13,17 @@ heading's turns [1959B8]/[1959BC]) by the case's offsets, then runs 10B11.
     gen_view.py FALL.EXE GAME_DIR [seed [count]]
 
 Lines:
-  case N | dx dz yaw pitch | ok | screen <digest> view <rows digest>
+  case N | dx dz yaw pitch | ok | screen <digest>
 (a fault or game exit: `| fault ...` / `| exit ...`). Case 0 is the
-session as it is (no offsets)."""
+session as it is (no offsets).
+
+After the `count` cases at Z.CFG's start (Privateer's Hold, a dungeon),
+blocks started elsewhere (scene.py's `start`, Engine::scene_at), each
+opened by a line
+  start REGION LOCATION d|t
+and each with its own random stream and its own first case as set up:
+outside Privateer's Hold, outside two other locations, and a town with
+its buildings (region 23)."""
 import os
 import random
 import sys
@@ -31,16 +39,28 @@ CAMERA = 0x195AA4
 TURN_YAW, TURN_PITCH = 0x1959B8, 0x1959BC
 
 
+# (region, location, kind, cases) of the blocks after Z.CFG's start
+STARTS = [(17, 179, 't', 8), (17, 0, 't', 6), (5, 3, 't', 6), (23, 0, 't', 10)]
+
+
 def main():
     exe, game = sys.argv[1], sys.argv[2]
     seed = int(sys.argv[3]) if len(sys.argv) > 3 else 1
     count = int(sys.argv[4]) if len(sys.argv) > 4 else 8
-    rng = random.Random(seed)
-    s = Scene(exe, game)
+    n = block(Scene(exe, game), random.Random(seed), count, 0)
+    for i, (region, location, kind, cases) in enumerate(STARTS):
+        print('start %d %d %s' % (region, location, kind), flush=True)
+        s = Scene(exe, game, start=(region, location, kind))
+        n = block(s, random.Random(seed * 1000 + i + 1), cases, n)
+
+
+def block(s, rng, count, first):
+    """`count` cases on the session `s`, numbered from `first`; the next
+    case's number."""
     e = s.e
-    for n in range(count):
+    for n in range(first, first + count):
         s.restore()
-        if n == 0:
+        if n == first:
             dx = dz = yaw = pitch = 0
         else:
             dx, dz = rng.randint(-160, 160), rng.randint(-160, 160)
@@ -65,6 +85,7 @@ def main():
             s.png('%s.%d.png' % (os.environ['VIEW_PNG'], n))
             with open('%s.%d.raw' % (os.environ['VIEW_PNG'], n), 'wb') as f:
                 f.write(scr)
+    return first + count
 
 
 if __name__ == '__main__':
