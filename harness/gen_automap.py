@@ -1,0 +1,259 @@
+"""The automap 26904 run whole on the scene session (harness/scene.py:
+Privateer's Hold, a dungeon; a block in a town after it), as the Engine
+runs it (src/automap.rs, tests/automap.rs): its set-up, the frames 26D8D
+with the 3D map 27035 (the objects through 83EDF, XnGine's frame 12A870
+for real), the grid 28A6E, the buttons (17A02C) and the arrow keys, the
+notes, the close.
+
+Stubbed on both sides and logged: the mouse cursor (12B2EB hide, 12B3ED
+show, 12B2D3 draw), the screenshot key 13A52, the sounds 69938, the
+note's text 7CA1F, the note's editor 8C2D7 (it writes the case's text
+into the buffer), the town map 27A10 and its pan/click 2814E/28547.
+12B136 (the mouse read) puts the case's next mouse in place ([12AC00],
+x, y); CDD81 (a frame shown) logs a digest of the screen and sets the
+next frame's arrow keys and escape; the spin on escape (26C8D) lets it
+go ("release"). Each case runs at most LIMIT frames: on the last escape
+is pressed.
+
+Each case restores the session, moves the camera by small offsets and
+sets the map's state: the first view done or not ([17A11D] with the eye,
+pitch, heading and bob), the cheat that shows everything ([195AE8] bit
+10h), the automap object made beforehand (27515) with random notes and
+a picked object now and then, the marks of the blocks seen (fill(mseed)
+& mmask) and the redraw flag [1A949D] (the frame's view leaves it clear;
+set now and then).
+
+Lines:
+  case N | dx dz first eye pitch heading bob cheat redraw mseed mmask | notes HEX | pick P |
+    text T | events E;... | <calls ...> | ok|fault|exit|hang |
+    dg <digest> xn <digest> notes <digest>
+  start REGION LOCATION t     (the blocks after the first)
+
+    gen_automap.py FALL.EXE GAME_DIR [seed [count]]"""
+import os
+import random
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+import emu  # noqa: E402
+from fill import fill, fnv  # noqa: E402
+from scene import Scene  # noqa: E402
+from unicorn import UC_HOOK_CODE  # noqa: E402
+
+BUDGET = 400_000_000
+# the automap object's marks of the blocks seen: +847h to its end (2800h)
+MARKS = 0x2800 - 0x847
+LIMIT = 4
+CAMERA = 0x195AA4
+KEYS = 0x142308
+ARROWS = (0x4B, 0x4D, 0x48, 0x50)
+XN, XN_END = 0xC0000, 0x160000
+DG, DG_END = 0x170000, 0x1B6000
+# zeroed before the digests: the C runtime's start-up stack (residue of the
+# DOS start-up, as tests/turns.rs masks it) and the pointer 13F4B keeps to
+# its caller's buffer (a stack address: the port's is walk.rs's
+# CLICK_BUF); the DOS model's last read length, and XnGine's 132F64 the
+# town scene's set-up leaves (Engine::scene_at's set-up differs there:
+# a frame of the view writes it, the automap's town path doesn't)
+MASKED_DG = ((0x1B53D8, 0x1B5520), (0x196484, 0x196488))
+MASKED_XN = ((0xC0BA8, 0xC0BAC), (0x132F64, 0x132F68))
+# the buttons' rectangles (17A02C: x0, y0, x1, y1, strictly inside)
+BUTTONS = [(0x4e, 0xab, 0x68, 0xbd), (0x69, 0xab, 0x7d, 0xbd), (0x7e, 0xab, 0x92, 0xbd), (0x95, 0xab, 0xa9, 0xbd),
+           (0xaa, 0xab, 0xbe, 0xbd), (0xc1, 0xab, 0xd5, 0xbd), (0xd6, 0xab, 0xea, 0xbd), (0xed, 0xab, 0x101, 0xbd),
+           (0x102, 0xab, 0x116, 0xbd), (0x119, 0xab, 0x13f, 0xbd), (0, 0, 0x13f, 0xaa), (0, 0xbe, 0x13f, 0xc7)]
+STARTS = [(23, 0, 't', 4)]
+
+
+class Run:
+    def __init__(self, s):
+        self.s, self.e = s, s.e
+        self.calls = []
+        self.events = []
+        self.mouse = (0, 0, 0)
+        self.text = b''
+        self.frames = 0
+        e = self.e
+        for a, tag, regs, pop in ((0x12b2eb, 'H', (), 0), (0x12b3ed, 'S', (), 0),
+                                  (0x12b2d3, 'C', ('eax', 'edx'), 0), (0x13a52, 'K', (), 0),
+                                  (0x69938, 'snd', ('eax', 'edx', 'ebx'), 0),
+                                  (0x27a10, 'town', (), 0), (0x2814e, 'tpan', ('eax',), 0),
+                                  (0x28547, 'tclick', (), 0)):
+            e.record(a, tag, self.calls, regs=regs, pop=pop)
+        e.stub(0x7ca1f, self.note_text)
+        e.stub(0x8c2d7, self.editor)
+        e.stub(0x12b136, self.read_mouse)
+        e.stub(0xcdd81, self.present)
+        e.uc.hook_add(UC_HOOK_CODE, self.release, begin=0x26c8d, end=0x26c8d)
+
+    def note_text(self, m):
+        self.calls.append('T %x %x %x %x %x' % (m.reg('eax'), m.reg('edx'), m.reg('ebx'), m.reg('ecx'),
+                                                m.stack_arg(0)))
+        m.pop_args = 4
+
+    def editor(self, m):
+        self.calls.append('E %x' % m.reg('eax'))
+        m.write(m.reg('eax'), self.text + b'\0')
+        m.pop_args = 8
+
+    def read_mouse(self, m):
+        b, x, y = self.mouse
+        m.w8(0x12ac00, b)
+        m.w16(0x12ac04, x)
+        m.w16(0x12ac06, y)
+
+    def present(self, m):
+        self.frames += 1
+        self.calls.append('F %08x' % fnv(self.s.screen()))
+        if os.environ.get('AM_RAW'):   # a debugging aid: each frame raw
+            with open('%s.%d.raw' % (os.environ['AM_RAW'], self.frames), 'wb') as fh:
+                fh.write(self.s.screen())
+        if os.environ.get('AM_PNG'):   # a debugging aid: each frame as a picture
+            self.s.png('%s.%d.png' % (os.environ['AM_PNG'], self.frames))
+        ev = self.events.pop(0) if self.events else (0, 0, 0, 0, 0)
+        b, x, y, arrow, esc = ev
+        if self.frames >= LIMIT:
+            esc = 1
+        self.mouse = (b, x, y)
+        for i, c in enumerate(ARROWS):
+            m.w8(KEYS + c, 1 if arrow == i + 1 else 0)
+        m.w8(KEYS + 1, esc)
+
+    def release(self, uc, addr, size, _):
+        if self.e.u8(0x142309):
+            self.calls.append('release')
+            self.e.w8(0x142309, 0)
+
+
+def event(r):
+    """The next frame's input: a mouse (on a button now and then), an
+    arrow key, escape."""
+    k = r.random()
+    if k < 0.45:
+        x0, y0, x1, y1 = r.choice(BUTTONS)
+        x, y = r.randrange(x0 + 1, x1), r.randrange(y0 + 1, y1)
+    else:
+        x, y = r.randrange(0, 320), r.randrange(0, 200)
+    b = r.choice([0, 0, 1, 1, 2, 3])
+    arrow = r.choice([0, 0, 0, 1, 2, 3, 4])
+    esc = 1 if r.random() < 0.08 else 0
+    return b, x, y, arrow, esc
+
+
+def notes(r, ids):
+    """A notes block: word id (an object's, or another), its text."""
+    out = bytearray()
+    for _ in range(r.choice([0, 1, 2, 4])):
+        i = r.choice(ids) if ids and r.random() < 0.7 else r.getrandbits(16)
+        t = bytes(r.randrange(0x41, 0x7b) for _ in range(r.randrange(1, 20)))
+        out += i.to_bytes(2, 'little') + t + b'\0'
+    return bytes(out)
+
+
+def kind6(e):
+    """The world's kind-6 objects (pre-order, as found)."""
+    out = []
+
+    def walk(o, depth):
+        while o and depth < 12 and len(out) < 400:
+            if e.u8(o) == 6:
+                out.append(o)
+            walk(e.u32(o + 0x3f), depth + 1)
+            o = e.u32(o + 0x37)
+    walk(e.u32(0x195ac4), 0)
+    return out
+
+
+def block(s, rng, count, first):
+    e = s.e
+    run = Run(s)
+    for n in range(first, first + count):
+        s.restore()
+        del run.calls[:]
+        run.frames = 0
+        run.mouse = (0, 0, 0)
+        if n == first:
+            dx = dz = 0
+            first_done, eye, pitch, heading, bob, cheat = 0, 0, 0, 0, 0, 0
+        else:
+            dx, dz = rng.randint(-200, 200), rng.randint(-200, 200)
+            first_done = rng.choice([0, 1, 1])
+            eye = rng.choice([0xFFFFFC00, 0xFFFFFA00, rng.randint(-0x900, 0x100) & 0xFFFFFFFF])
+            pitch = rng.choice([0x80, 0x100, 0x180, 0x200, 0x200, rng.randrange(0, 0x800)])
+            heading = rng.randrange(0, 0x800)
+            bob = rng.choice([0, 1])
+            cheat = rng.choice([0, 1, 1])
+        cam = e.u32(CAMERA)
+        e.w32(cam + 7, (e.u32(cam + 7) + dx) & 0xFFFFFFFF)
+        e.w32(cam + 0xF, (e.u32(cam + 0xF) + dz) & 0xFFFFFFFF)
+        e.w8(0x17A11D, first_done)
+        if first_done:
+            e.w32(0x190BFC, 0)
+            e.w32(0x190C00, eye)
+            e.w32(0x190C04, 0)
+            e.w32(0x190BF0, pitch)
+            e.w32(0x190BF4, heading)
+            e.w8(0x196DB8, bob)
+        e.w8(0x195AE8, (e.u8(0x195AE8) & ~0x10 | (0x10 if cheat else 0)) & 0xFF)
+        # the redraw flag the frame's view leaves clear (set now and then)
+        redraw = 1 if n % 9 == 4 else 0
+        e.w8(0x1A949D, redraw)
+        # the automap object made now, its marks of the blocks seen (28F56
+        # flags their objects +15h bit 7), its notes, a picked object
+        e.call(0x27515, budget=BUDGET)
+        mseed = 0 if n == first else rng.getrandbits(32)
+        mmask = rng.choice([0xFF, 0xFF, 0x55, 0x11, 0x01])
+        if mseed:
+            e.write(e.u32(0x196DA0) + 0x847, bytes(b & mmask for b in fill(mseed, MARKS)))
+        objs = kind6(e) if n != first else []
+        nb = notes(rng, [e.u16(o + 0x1F) for o in objs]) if n != first else b''
+        data = e.u32(0x196DB4)
+        e.write(data, nb + b'\0\0\0')
+        pick = rng.choice(objs) if objs and rng.random() < 0.5 else 0
+        e.w32(0x196DB0, pick)
+        e.w32(0x196DAC, 0)
+        run.text = bytes(rng.randrange(0x41, 0x7b) for _ in range(rng.choice([0, 3, 8]))) if n != first else b''
+        run.events = [event(rng) for _ in range(LIMIT)] if n != first else []
+        for c in ARROWS + (1,):
+            e.w8(KEYS + c, 0)
+        e.w8(0x12AC00, 0)
+        head = 'case %d | %d %d %d %x %x %x %d %d %d %x %x | notes %s | pick %x | text %s | events %s' % (
+            n, dx, dz, first_done, eye, pitch, heading, bob, cheat, redraw, mseed, mmask, nb.hex() or '-', pick,
+            run.text.decode() or '-', ';'.join('%d,%d,%d,%d,%d' % ev for ev in run.events) or '-')
+        try:
+            e.call(0x26904, budget=BUDGET)
+            out = 'ok'
+        except emu.GameExit:
+            out = 'exit'
+        except emu.Fault as x:
+            out = 'fault %s' % x
+        except emu.Hang:
+            out = 'hang'
+        if os.environ.get('AM_DUMP'):   # a debugging aid: DGROUP and XnGine's state raw
+            with open('%s.%d.mem' % (os.environ['AM_DUMP'], n), 'wb') as fh:
+                fh.write(e.read(XN, DG_END - XN))
+        dg = bytearray(e.read(DG, DG_END - DG))
+        for a, b in MASKED_DG:
+            dg[a - DG:b - DG] = bytes(b - a)
+        dg = fnv(bytes(dg))
+        xn = bytearray(e.read(XN, XN_END - XN))
+        for a, b in MASKED_XN:
+            xn[a - XN:b - XN] = bytes(b - a)
+        nd = fnv(e.read(e.u32(0x196DB4), 0x800)) if e.u32(0x196DB4) else 0
+        print('%s | %s | %s | dg %08x xn %08x notes %08x' % (head, ' '.join(run.calls), out.split(' ')[0], dg,
+                                                              fnv(bytes(xn)), nd), flush=True)
+    return first + count
+
+
+def main():
+    exe, game = sys.argv[1], sys.argv[2]
+    seed = int(sys.argv[3]) if len(sys.argv) > 3 else 1
+    count = int(sys.argv[4]) if len(sys.argv) > 4 else 24
+    n = block(Scene(exe, game), random.Random(seed), count, 0)
+    for i, (region, location, kind, cases) in enumerate(STARTS):
+        print('start %d %d %s' % (region, location, kind), flush=True)
+        n = block(Scene(exe, game, start=(region, location, kind)), random.Random(seed * 1000 + i + 1), cases, n)
+
+
+if __name__ == '__main__':
+    main()

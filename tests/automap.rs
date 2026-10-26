@@ -1,0 +1,221 @@
+//! The automap 26904 (src/automap.rs) against the original's
+//! (harness/gen_automap.py): the scene session (Engine::scene_at), the
+//! camera moved and the map's state set as the case says, then the
+//! screen run whole with the Engine's routes for everything it reaches,
+//! but the stubs the generator logs (the cursor, the screenshot key, the
+//! sounds, the note's text and editor, the town map). Every frame's
+//! screen digest (CDD81), the stubs' calls, DGROUP, XnGine's state
+//! C0000..160000 and the notes are compared (DGROUP without the C
+//! runtime's start-up stack and 13F4B's pointer to its caller's buffer,
+//! XnGine's without the DOS model's last read length and 132F64, which
+//! Engine::scene_at's town set-up leaves otherwise).
+mod common;
+
+use daggerfall::automap::{self, AutomapHooks};
+use daggerfall::engine::{Defaults, Engine};
+use daggerfall::machine::Machine;
+
+const CAMERA: u32 = 0x19_5AA4;
+const SCREEN: u32 = 0x14_3550;
+const KEYS: u32 = 0x14_2308;
+const ARROWS: [u32; 4] = [0x4B, 0x4D, 0x48, 0x50];
+const LIMIT: u32 = 4;
+
+struct Run<'a> {
+    d: &'a mut Defaults,
+    calls: Vec<String>,
+    events: Vec<[u32; 5]>,
+    mouse: (u8, u16, u16),
+    text: Vec<u8>,
+    frames: u32,
+}
+
+impl AutomapHooks for Run<'_> {
+    type View = Defaults;
+    fn view(&mut self) -> &mut Defaults {
+        self.d
+    }
+    fn call(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32 {
+        let a = |i: usize| args.get(i).copied().unwrap_or(0);
+        let tag = match addr {
+            0x12_B2EB => Some(("H", 0)),
+            0x12_B3ED => Some(("S", 0)),
+            0x12_B2D3 => Some(("C", 2)),
+            0x1_3A52 => Some(("K", 0)),
+            0x6_9938 => Some(("snd", 3)),
+            0x2_7A10 => Some(("town", 0)),
+            0x2_814E => Some(("tpan", 1)),
+            0x2_8547 => Some(("tclick", 0)),
+            0x7_CA1F => Some(("T", 5)),
+            _ => None,
+        };
+        if let Some((t, n)) = tag {
+            let mut s = t.to_string();
+            for i in 0..n {
+                s += &format!(" {:x}", a(i));
+            }
+            common::log(m, &mut self.calls, s);
+            return 0;
+        }
+        match addr {
+            0x8_C2D7 => {
+                common::log(m, &mut self.calls, format!("E {:x}", a(0)));
+                for (i, &b) in self.text.iter().chain([0u8].iter()).enumerate() {
+                    m.w8(a(0) + i as u32, b);
+                }
+                0
+            }
+            0x12_B136 => {
+                let (b, x, y) = self.mouse;
+                m.w8(0x12_AC00, b);
+                m.w16(0x12_AC04, x);
+                m.w16(0x12_AC06, y);
+                0
+            }
+            0xC_DD81 => {
+                self.frames += 1;
+                let scr = m.r32(SCREEN) as usize;
+                let s = format!("F {:08x}", common::fnv(&m.mem[scr..scr + 64000]));
+                if let Ok(p) = std::env::var("AM_RAW") {
+                    std::fs::write(format!("{p}.{}.raw", self.frames), &m.mem[scr..scr + 64000]).unwrap();
+                }
+                common::log(m, &mut self.calls, s);
+                let ev = if self.events.is_empty() { [0; 5] } else { self.events.remove(0) };
+                let esc = if self.frames >= LIMIT { 1 } else { ev[4] };
+                self.mouse = (ev[0] as u8, ev[1] as u16, ev[2] as u16);
+                for (i, c) in ARROWS.iter().enumerate() {
+                    m.w8(KEYS + c, (ev[3] == i as u32 + 1) as u8);
+                }
+                m.w8(KEYS + 1, esc as u8);
+                0
+            }
+            _ => self.d.answer(m, addr, args),
+        }
+    }
+    fn release_key(&mut self, m: &mut Machine) {
+        common::log(m, &mut self.calls, "release".into());
+        m.w8(0x14_2309, 0);
+    }
+}
+
+fn digest(m: &Machine, a: u32, n: u32) -> u32 {
+    common::fnv(&m.mem[a as usize..(a + n) as usize])
+}
+
+#[test]
+fn automap_matches_the_original() {
+    let Some(img) = common::image() else { return };
+    let mut bad = Vec::new();
+    let mut n = 0;
+    let mut start = None;
+    for line in common::vectors("automap.txt").lines() {
+        if let Some(s) = line.strip_prefix("start ") {
+            let w: Vec<&str> = s.split(' ').collect();
+            start = Some((w[0].parse::<u8>().unwrap(), w[1].parse::<u32>().unwrap(), w[2].as_bytes()[0]));
+            continue;
+        }
+        let f: Vec<&str> = line.split(" | ").collect();
+        let case = f[0].trim_start_matches("case ");
+        let o: Vec<&str> = f[1].split(' ').collect();
+        let (dx, dz) = (o[0].parse::<i32>().unwrap(), o[1].parse::<i32>().unwrap());
+        let first: u8 = o[2].parse().unwrap();
+        let (eye, pitch, heading) = (common::hex(o[3]), common::hex(o[4]), common::hex(o[5]));
+        let (bob, cheat): (u8, u8) = (o[6].parse().unwrap(), o[7].parse().unwrap());
+        let notes = f[2].trim_start_matches("notes ");
+        let pick = common::hex(f[3].trim_start_matches("pick "));
+        let text = f[4].trim_start_matches("text ");
+        let events: Vec<[u32; 5]> = match f[5].trim_start_matches("events ") {
+            "-" => vec![],
+            s => s
+                .split(';')
+                .map(|e| {
+                    let v: Vec<u32> = e.split(',').map(|x| x.parse().unwrap()).collect();
+                    [v[0], v[1], v[2], v[3], v[4]]
+                })
+                .collect(),
+        };
+        let mut e = Engine::scene_at(&img, start).expect("scene");
+        let m = &mut e.m;
+        let cam = m.r32(CAMERA);
+        m.w32(cam + 7, m.r32(cam + 7).wrapping_add(dx as u32));
+        m.w32(cam + 0xF, m.r32(cam + 0xF).wrapping_add(dz as u32));
+        m.w8(0x17_A11D, first);
+        if first != 0 {
+            m.w32(0x19_0BFC, 0);
+            m.w32(0x19_0C00, eye);
+            m.w32(0x19_0C04, 0);
+            m.w32(0x19_0BF0, pitch);
+            m.w32(0x19_0BF4, heading);
+            m.w8(0x19_6DB8, bob);
+        }
+        m.w8(0x19_5AE8, m.r8(0x19_5AE8) & !0x10 | if cheat != 0 { 0x10 } else { 0 });
+        let redraw: u8 = o[8].parse().unwrap();
+        let (mseed, mmask) = (common::hex(o[9]), common::hex(o[10]) as u8);
+        m.w8(0x1A_949D, redraw);
+        daggerfall::keep::automap_object(m);
+        if mseed != 0 {
+            let at = m.r32(0x19_6DA0) + 0x847;
+            for (i, b) in common::fill(mseed as u64, 0x2800 - 0x847).iter().enumerate() {
+                m.w8(at + i as u32, b & mmask);
+            }
+        }
+        let data = m.r32(0x19_6DB4);
+        let mut nb = if notes == "-" { vec![] } else { (0..notes.len()).step_by(2).map(|i| u8::from_str_radix(&notes[i..i + 2], 16).unwrap()).collect() };
+        nb.extend([0, 0, 0]);
+        for (i, b) in nb.iter().enumerate() {
+            m.w8(data + i as u32, *b);
+        }
+        m.w32(0x19_6DB0, pick);
+        m.w32(0x19_6DAC, 0);
+        for c in ARROWS.iter().chain([1].iter()) {
+            m.w8(KEYS + c, 0);
+        }
+        m.w8(0x12_AC00, 0);
+        let mut run = Run {
+            d: &mut e.h,
+            calls: vec![],
+            events,
+            mouse: (0, 0, 0),
+            text: if text == "-" { vec![] } else { text.as_bytes().to_vec() },
+            frames: 0,
+        };
+        let r = e.m.guard(|m| automap::screen(m, &mut run)).flatten();
+        let m = &e.m;
+        let out = match r {
+            Some(()) => "ok",
+            None if m.bounded() => "hang",
+            None => "fault",
+        };
+        let xn = {
+            let mut x = m.mem[0xC_0000..0x16_0000].to_vec();
+            x[0xBA8..0xBAC].fill(0);
+            x[0x7_2F64..0x7_2F68].fill(0);
+            common::fnv(&x)
+        };
+        let dg = {
+            let mut x = m.mem[0x17_0000..0x1B_6000].to_vec();
+            x[0x4_53D8..0x4_5520].fill(0);
+            x[0x2_6484..0x2_6488].fill(0);
+            common::fnv(&x)
+        };
+        if let Ok(p) = std::env::var("AM_DUMP") {
+            std::fs::write(format!("{p}.{case}.mem"), &m.mem[0xC_0000..0x1B_6000]).unwrap();
+        }
+        let nd = if m.r32(0x19_6DB4) != 0 { digest(m, m.r32(0x19_6DB4), 0x800) } else { 0 };
+        let got = format!(
+            "{} | {} | dg {:08x} xn {:08x} notes {:08x}",
+            run.calls.join(" "),
+            out,
+            dg,
+            xn,
+            nd
+        );
+        let want = f[6..].join(" | ");
+        if got != want {
+            bad.push(format!("case {case}:\n  want {want}\n  got  {got}"));
+        }
+        n += 1;
+    }
+    assert!(n > 0);
+    assert!(bad.is_empty(), "{} of {n} differ:\n{}", bad.len(), bad.join("\n"));
+}
