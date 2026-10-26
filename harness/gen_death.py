@@ -101,7 +101,10 @@ rec(0x728d2, 'wpics', ())
 rec(0x4f3f6, 'refresh', ())
 rec(0x8a4e4, 'endfx', ('eax',))
 rec(0x67270, 'infected', (), 'infected')
-rec(0x5a9f8, 'cast', ('eax', 'edx'))
+# the player's weapon casting 5A9F8: recorded, but run for real in aim
+# block 2 (REAL['cast'])
+REAL = {'cast': False}
+e.record(0x5a9f8, 'cast', calls, regs=('eax', 'edx'), unless=lambda ra: REAL['cast'])
 rec(0x5aae4, 'effect', ('eax', 'edx', 'ebx'))
 
 
@@ -123,11 +126,55 @@ def flash(m):
 e.stub(0xcd53c, flash)
 
 
+BOOK, BOOK_N = 0x3A0000, 4      # aim block 2's spellbook ([195B04]); 380000h is factree's
+KINDS = e.read(0x17b202, 0x100)   # the effect types' cost formulas
+
+
+def cast_setup(n, r, objs, lines, it, glob):
+    """Aim block 2: the weapon's first enchantments are type 2 (cast) naming
+    spells of a planted spellbook; the listener [195AA4] is an object
+    (the new spell goes under its parent). Only ids in use (an unused id
+    sends the search on past the book)."""
+    valid = [t for t in range(0xFF) if 1 <= KINDS[t] <= 7]
+    ids = r.sample(range(1, 0xFF), BOOK_N)
+    used = [k for k in range(BOOK_N) if r.random() < 0.7] or [0]
+    for k in range(BOOK_N):
+        at = BOOK + 0x59 * k
+        ent = bytearray(fill(n * 64 + 40 + k, 0x59))
+        for j in range(3):  # three effects: a type of a cost formula, or none
+            ent[2 * j] = r.choice(valid) if r.random() < 0.6 else 0xFF
+        # target kind 4: the start does nothing more (a cast proper, kinds
+        # 0-3, runs the whole spell runtime: gen_effect's strike blocks)
+        ent[7] = 4
+        ent[0x2F] = 1 if k in used else 0
+        ent[0x49] = ids[k]
+        if k not in used and r.random() < 0.5:
+            ent[0x49] = ids[r.choice(used)]  # an unused entry ahead with a used id
+        for j in range(0, 0x58, 4):
+            glob.append((at + j, 4, int.from_bytes(ent[j:j + 4], 'little')))
+        glob.append((at + 0x58, 1, ent[0x58]))
+    glob.append((0x195b04, 4, BOOK))
+    glob[:] = [g for g in glob if g[0] != 0x195aa4] + [(0x195aa4, 4, objs[r.choice([0, it])])]
+    for a, sz, v in glob:  # (the case's globals are already written)
+        (e.w8 if sz == 1 else e.w16 if sz == 2 else e.w32)(a, v)
+    enc = [(2, ids[r.choice(used)]) for _ in range(r.choice([1, 1, 2, 3]))]
+    enc += [(0xFFFF, 0)] * (10 - len(enc))
+    ov = lines[it][1]
+    for k, (t, a) in enumerate(enc):
+        ov[:] = [x for x in ov if x[0] not in (0x47 + 0x43 + 4 * k, 0x47 + 0x45 + 4 * k)]
+        ov += [(0x47 + 0x43 + 4 * k, 2, t), (0x47 + 0x45 + 4 * k, 2, a & 0xFFFF)]
+        e.w16(objs[it] + 0x47 + 0x43 + 4 * k, t)
+        e.w16(objs[it] + 0x47 + 0x45 + 4 * k, a & 0xFFFF)
+
+
 def small():
     return r.choice([0, 1, 2, 5, 10, 11, 12, 20, 50, 100, 0xFFFF, r.randrange(0x10000), r.randrange(200)])
 
 
 def case(n, r, aim=False):
+    cast = aim == 'cast'
+    aim = aim is True
+    e.write(BOOK, bytes(0x59 * BOOK_N))
     for a, b in SNAP:
         e.write(a, b)
     if d.arena > SNAP_TOP:
@@ -266,7 +313,7 @@ def case(n, r, aim=False):
     factree.build(e, spec)
     seed = r.getrandbits(32)
     e.w32(dos.emu_mod.RAND_SEED, seed)
-    op = 'dmg' if aim else r.choice(['dmg', 'dmg', 'die', 'strike', 'strike', 'special'])
+    op = 'dmg' if aim else 'strike' if cast and items else r.choice(['dmg', 'dmg', 'die', 'strike', 'strike', 'special'])
     ci = lambda: r.choice(creatures)  # noqa: E731
     dealt = r.choice([0, 1, 2, 5, 9, 20, 100, r.randrange(1, 300), -3 & 0xFFFFFFFF])
     if op == 'dmg':
@@ -289,6 +336,9 @@ def case(n, r, aim=False):
             regs = dict(eax=objs[args[0]])
         else:
             args = [it, ci(), ci(), dealt]
+            if cast:
+                args[1] = 0  # the player's weapon: 5A9F8 (else 5AAE4)
+                cast_setup(n, r, objs, lines, it, glob)
             regs = dict(eax=objs[it] + 0x47, edx=objs[args[1]], ebx=objs[args[2]], ecx=dealt)
             addr = 0x2e2cf
     else:
@@ -352,7 +402,8 @@ def case(n, r, aim=False):
                                         ','.join('%x.%x.%x' % x for x in ov)) for i, (p, ov) in enumerate(lines))
     print('%d %x | %s | %s | %x %s | %s %s | %s %s | %s | %s' % (
         n, seed, nodes, ','.join('%x.%x.%x' % g for g in glob),
-        answers['guards'], '%x %x' % (answers['infected'], answers['yes']) if aim else '%x' % answers['infected'],
+        answers['guards'], '%x %x' % (answers['infected'], answers['yes']) if aim else
+        '%x 0 1' % answers['infected'] if cast else '%x' % answers['infected'],
         op, ' '.join('%x' % a for a in args), res, ' ; '.join(calls) or '-', digs, spec))
 
 
@@ -368,3 +419,12 @@ ar = random.Random(seed0 * 1000 + 1)
 for k in range(AIM):
     leakcheck.case(e)
     case(count + k, ar, aim=True)
+# Aim block 2 (own stream): the player's weapon casts (2E2CF's type-2
+# enchantments) with 5A9F8 run for real on a planted spellbook
+CAST_N = 200
+cr = random.Random(seed0 * 1000 + 2)
+REAL['cast'] = True
+for k in range(CAST_N):
+    leakcheck.case(e)
+    case(count + AIM + k, cr, aim='cast')
+REAL['cast'] = False
