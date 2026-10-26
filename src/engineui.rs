@@ -2,13 +2,16 @@
 //! 8F31F, opening 8F246, closing 8FC79, a recipe shown 90426) and the small
 //! interface routines (uisupport.rs: the message line 7CB4F, the saved
 //! views 7E0FB / 7E14E, the trail's step back 784EE, the light 5D486, the
-//! debug keys 45F25 / 45F8F, the guild box 7DE23). What they reach beyond
+//! debug keys 45F25 / 45F8F, the guild box 7DE23, the list popup 7D3CA /
+//! 7D5D9, 7E350, 7E441, 7EC8F, the icons' clicks 5D2DE, 80727, 45E45,
+//! 46114, click.c's 7567B / 757C9 / 76503 and
+//! wrappers, the letters of credit 7F394 / 7F41F / 7F4DB / 7F558). What they reach beyond
 //! goes back to `Defaults::answer`; the message line's text is kept for
 //! the front end as before.
 
 use crate::engine::Defaults;
 use crate::machine::Machine;
-use crate::{potionmaker, uisupport};
+use crate::{money, potionmaker, uisupport};
 
 /// The routines ported here, by address; None for the rest.
 pub fn route(m: &mut Machine, d: &mut Defaults, addr: u32, args: &[u32]) -> Option<u32> {
@@ -41,6 +44,32 @@ pub fn route(m: &mut Machine, d: &mut Defaults, addr: u32, args: &[u32]) -> Opti
         0x4_5F25 => uisupport::raise_records(m, &mut By(d)),
         0x4_5F8F => uisupport::raise_skills(m, &mut By(d)),
         0x7_DE23 => uisupport::guild_box(m, &mut By(d), a(0)),
+        0x7_D3CA => uisupport::popup(m, &mut By(d), a(0)),
+        0x7_D5D9 => return Some(uisupport::popup_run(m, &mut By(d))),
+        0x7_E350 => return Some(uisupport::building_byte(m, a(0))),
+        0x7_E441 => return Some(uisupport::nearest_marker(m, a(0))),
+        // its fifth (stack) argument, the texts, only when the caller
+        // passes it
+        0x7_EC8F if args.len() >= 5 => uisupport::hot_texts(m, &mut By(d), a(0), a(1), a(2), a(3), a(4)),
+        0x5_D2DE => uisupport::icon_click(m, &mut By(d), a(0)),
+        0x8_0727 => uisupport::scale_view(m),
+        0x4_5E45 => return Some(uisupport::find_entry(m, a(0))),
+        0x4_6114 => uisupport::nearer_20(m, a(0)),
+        // (77960, the place dispatch, stays by address: its four placers
+        // aren't ported, and their default 0 would zero every position)
+        0x7_567B => uisupport::open_container(m, &mut By(d), a(0), a(1)),
+        0x7_57C9 => uisupport::count_items(m, a(0)),
+        0x7_6503 => uisupport::click_low_modes(m, &mut By(d), a(0), a(1)),
+        // click.c's and kludge.c's wrappers: 75E7B passes the click on
+        // (7653C), 7606C does nothing, 76A15 runs 75B3F, 44EE0 1D739
+        0x7_5E7B => return Some(d.answer(m, 0x7_653C, &[a(0), a(1)])),
+        0x7_606C => {}
+        0x7_6A15 => return Some(d.answer(m, 0x7_5B3F, &[])),
+        0x4_4EE0 => return Some(d.answer(m, 0x1_D739, &[])),
+        0x7_F394 => return Some(money::covers(m, a(0))),
+        0x7_F41F => return Some(money::pay(m, a(0))),
+        0x7_F4DB => return Some(money::letter_for(m, a(0))),
+        0x7_F558 => return Some(money::wealth(m)),
         _ => return None,
     }
     Some(0)

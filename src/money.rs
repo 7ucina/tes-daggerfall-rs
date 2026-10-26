@@ -49,6 +49,45 @@ pub fn wealth(m: &mut Machine) -> u32 {
     m.r32(TALLY).wrapping_add(m.r32(m.r32(PLAYER) + 0x85))
 }
 
+/// 7F394: a walk's visit: a letter of credit worth at least the tally is
+/// kept as the one found (1); 0 for anything else.
+pub fn covers(m: &mut Machine, o: u32) -> u32 {
+    if is_letter(m, o) && m.r32(o + 0x6B) >= m.r32(TALLY) {
+        m.w32(FOUND, o);
+        1
+    } else {
+        0
+    }
+}
+
+/// 7F41F: a walk's visit spending a letter of credit against the tally:
+/// one worth more pays it all (the rest left on it), one worth less is
+/// queued for deletion and its worth taken off the tally. Always 0.
+pub fn pay(m: &mut Machine, o: u32) -> u32 {
+    let left = m.r32(TALLY);
+    if m.r8(o) == 2 && left != 0 && is_letter(m, o) {
+        let v = m.r32(o + 0x6B);
+        if v > left {
+            m.w32(o + 0x6B, v.wrapping_sub(left));
+            m.w32(TALLY, 0);
+        } else {
+            queue_delete(m, o);
+            m.w32(TALLY, left.wrapping_sub(v));
+        }
+    }
+    0
+}
+
+/// 7F4DB: the first letter of credit in the player's inventory worth at
+/// least `gold` (7F394 through the search 8E55F); the one found before
+/// stands when none is.
+pub fn letter_for(m: &mut Machine, gold: u32) -> u32 {
+    m.w32(TALLY, gold);
+    let first = m.r32(m.r32(PLAYER_OBJ) + 0x3F);
+    search(m, first, &mut |m, o| covers(m, o));
+    m.r32(FOUND)
+}
+
 /// 7F2A8: 1 if the wealth reaches `gold` (signed).
 pub fn can_afford(m: &mut Machine, gold: u32) -> u32 {
     ((wealth(m) as i32) >= gold as i32) as u32
@@ -92,18 +131,7 @@ pub fn take_gold(m: &mut Machine, gold: u32) -> Option<()> {
         return Some(());
     }
     m.w32(FOUND, 0);
-    // 7F4DB with 7F394: the first letter worth at least `gold`
-    m.w32(TALLY, gold);
-    let first = m.r32(m.r32(PLAYER_OBJ) + 0x3F);
-    search(m, first, &mut |m, o| {
-        if is_letter(m, o) && m.r32(o + 0x6B) >= m.r32(TALLY) {
-            m.w32(FOUND, o);
-            1
-        } else {
-            0
-        }
-    });
-    let letter = m.r32(FOUND);
+    let letter = letter_for(m, gold);
     if letter != 0 {
         m.w32(letter + 0x6B, m.r32(letter + 0x6B).wrapping_sub(gold));
         return Some(());
@@ -111,21 +139,8 @@ pub fn take_gold(m: &mut Machine, gold: u32) -> Option<()> {
     m.w32(QUEUED, 0);
     m.w32(TALLY, gold);
     let first = m.r32(m.r32(PLAYER_OBJ) + 0x3F);
-    // 7F41F: spend the letters in turn
-    search(m, first, &mut |m, o| {
-        let left = m.r32(TALLY);
-        if m.r8(o) == 2 && left != 0 && is_letter(m, o) {
-            let v = m.r32(o + 0x6B);
-            if v > left {
-                m.w32(o + 0x6B, v.wrapping_sub(left));
-                m.w32(TALLY, 0);
-            } else {
-                queue_delete(m, o);
-                m.w32(TALLY, left.wrapping_sub(v));
-            }
-        }
-        0
-    });
+    // spend the letters in turn
+    search(m, first, &mut |m, o| pay(m, o));
     flush_deletes(m)?;
     let left = m.r32(TALLY);
     if left != 0 {
