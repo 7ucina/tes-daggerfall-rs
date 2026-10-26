@@ -97,7 +97,6 @@ fn state(m: &Machine, surf0: u32) -> String {
 
 #[test]
 fn objects_match_the_original() {
-    use daggerfall::xnmodel::PrepHooks as _;
     let Some(img) = common::image() else { return };
     let mut bad = Vec::new();
     let mut n = 0;
