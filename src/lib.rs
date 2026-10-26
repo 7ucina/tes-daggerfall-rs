@@ -61,6 +61,7 @@ pub mod invuse;
 pub mod invwin;
 pub mod item;
 pub mod keep;
+pub mod leftbehind;
 pub mod logbook;
 pub mod itemgen;
 pub mod links;
