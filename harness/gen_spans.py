@@ -59,15 +59,20 @@ def main():
     xninit.init(e)
     snap = dos.Snapshot(e, d)
     print('tables %08x %08x' % (fnv(e.read(0x147980, 0x1000)), fnv(e.read(0x148980, 0x1000))))
-    for n in range(count + 300 + 200):
+    for n in range(count + 300 + 200 + 200):
         aim = n >= count
         if n == count:
             r = random.Random(seed0 * 1000 + 1)
         if n == count + 300:
             r = random.Random(seed0 * 1000 + 2)
+        if n == count + 500:
+            r = random.Random(seed0 * 1000 + 3)
         snap.restore()
         e.uc.ctl_flush_tb()
         seed = r.getrandbits(32)
+        if n >= count + 500:
+            block3(e, snap, r, n, seed)
+            continue
         if n >= count + 300:
             heads, width, pool, polys = case2(r)
         else:
@@ -169,6 +174,71 @@ def case2(r):
         edges = len(vs) if kind != 'count' else r.choice([0x40, 0x41, 0x7f, 0x80, 0x81, 0xff, r.randrange(0x40, 0x100)])
         polys.append((vs[t][1], edges, grad, vs, t))
     return heads, width, 0, polys
+
+
+POLY = 0x3A2000
+PROJ = (0xD1AC0, 0x1000)
+RING = (0x158EA0, 0x200)
+
+
+def block3(e, snap, r, n, seed):
+    """Aim block 3 (its own stream): whole polygons through 158420 with
+    their vertices already projected (EBX's high byte 0): the vertices at
+    D1AC0 + offset (x, row, depth), the record (vertex count, then an
+    offset every 8 bytes), the topmost vertex found and the walker run
+    from it through the static lists at 159294. Line as above, the outcome
+    'ok:EAX' (the pool's start before less after), and two more digests:
+    the projected vertices and the ring 158EA0."""
+    heads = r.choice([200, 0x140])
+    width = r.choice([0x140, r.randrange(16, 0x141)])
+    prepare(e, seed, heads, width, 0)
+    e.write(PROJ[0], bytes(fill(seed ^ 0x99, PROJ[1])))
+    e.write(RING[0], bytes(fill(seed ^ 0x98, RING[1])))
+    polys, outs = [], []
+    for _ in range(r.randrange(1, 7)):
+        vs, t, grad = polygon(r, heads, width, False)
+        k = len(vs)
+        cnt = k if r.random() > 0.08 else r.choice([1, 2, 0x1b, k + 1])
+        if r.random() < 0.06:
+            # a vertex at a negative row (the clipper never leaves one): the
+            # top search's signed compare
+            vs[r.randrange(k)][1] = -r.randrange(1, 8) & 0xffffffff
+        offs = r.sample(range(0, 0xF0), k)
+        if r.random() < 0.05:
+            offs[r.randrange(k)] = 0x2000000 - PROJ[0] - r.randrange(1, 12)   # a vertex past memory
+        polys.append((cnt, grad, vs, offs))
+        s_ = e.u32(0xCEA64)
+        e.w32(s_ + 0x5C, grad)
+        e.w32(0x15B980, grad)
+        e.w8(POLY, cnt)
+        for i, (x, y, z, _t) in enumerate(vs):
+            e.w32(POLY + 8 + 8 * i, offs[i] * 16 if offs[i] < 0xF0 else offs[i])
+            if offs[i] < 0xF0:
+                a = PROJ[0] + offs[i] * 16
+                e.w32(a, x)
+                e.w32(a + 4, y)
+                e.w32(a + 8, z & 0xffffffff)
+        e.write(THUNK + 0x20, b'\x8b\x35' + (THUNK + 0x30).to_bytes(4, 'little') + b'\xe9'
+                + ((0x158420 - (THUNK + 0x2b)) & 0xffffffff).to_bytes(4, 'little'))
+        e.w32(THUNK + 0x30, POLY)
+        try:
+            eax = e.call(THUNK + 0x20, ebx=0, budget=20_000_000)
+            outs.append('ok:%x' % (eax & 0xffffffff))
+        except emu.Fault:
+            outs.append('fault')
+        except emu.Hang:
+            outs.append('hang')
+        e.w32(0xCEA64, (e.u32(0xCEA64) + 0x64) & 0xffffffff)
+        if not outs[-1].startswith('ok'):
+            break
+    text = ' '.join('%x,%x;%s' % (cnt, grad, ';'.join('%x@%x/%x/%x' % (o * 16 if o < 0xF0 else o, x, y, z & 0xffffffff)
+                                                          for o, (x, y, z, _t) in zip(offs, vs)))
+                    for cnt, grad, vs, offs in polys)
+    digs = '%08x %08x %08x %08x %08x %08x %08x %08x' % (
+        fnv(e.read(*HEADS)), fnv(e.read(*SURF)), fnv(e.read(*CODE)),
+        fnv(b''.join(e.read(a, 4) for a in GLOB)), fnv(e.read(*TOP)), fnv(e.read(*SCRATCH)),
+        fnv(e.read(*PROJ)), fnv(e.read(*RING)))
+    print('%d %x p | %x %x | 0 | %s | %s | %s' % (n, seed, heads, width, text, ' '.join(outs), digs))
 
 
 def polys_text(polys):

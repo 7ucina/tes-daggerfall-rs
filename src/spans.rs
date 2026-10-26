@@ -20,7 +20,11 @@
 //! the pool at [CEA60] (the reset puts it after the row heads) and take
 //! the surface at [CEA64] - the polygon's, allocated after the walk.
 //! Spans past the row's width would meet the sentinel (start x = the width)
-//! and go round it for ever: the clipper keeps them inside.
+//! and go round it for ever: the clipper keeps them inside. A row above
+//! the heads (a negative row) takes the sentinel itself for its head; an
+//! insert there rewrites the sentinel's next and the lists become cycles
+//! the original goes round for ever: the port stops after 100000h visits
+//! (`Machine::bound_stop`; such lines compare the result only).
 //!
 //! Both are register-level transliterations: each label of the original
 //! is a state, each compare its signed or 16-bit form, so the trims and
@@ -49,6 +53,14 @@ pub const LEFT_STEP: u32 = 0x15_BA3C;
 pub const RIGHT_STEP: u32 = 0x15_BA42;
 pub const DEPTH_STEP: u32 = 0x15_BA48;
 
+/// 158420's projected vertices (x at +0, row at +4, depth at +8 from
+/// each vertex's offset), the ring it copies a polygon's into (16 bytes
+/// each), and the static table of vertex-pointer lists by vertex count
+/// (each the ring's pointers three times round).
+pub const PROJECTED: u32 = 0xD_1AC0;
+pub const RING: u32 = 0x15_8EA0;
+pub const LISTS: u32 = 0x15_9294;
+
 /// Write the two reciprocal tables (part of 4FDB8, XnGine's init).
 pub fn reciprocals(m: &mut Machine) {
     for i in 0..0x400u32 {
@@ -56,6 +68,60 @@ pub fn reciprocals(m: &mut Machine) {
         m.w32(RECIP16 + 4 * i, a);
         m.w32(RECIP32 + 4 * i, b);
     }
+}
+
+/// 158420 for a polygon whose vertices are already projected (EBX's
+/// high byte 0; the other branch projects and clips them, 158678, not
+/// ported): the polygon record at `poly` (byte +0 the vertex count, then
+/// from +8 one vertex offset every 8 bytes) is copied into the ring, the
+/// topmost vertex found (the last of equal rows), [15B984] set to the
+/// count and the walker run from it. EAX: the pool's start before less
+/// after (minus 10h a span). None where the original faults.
+pub fn polygon(m: &mut Machine, poly: u32) -> Option<u32> {
+    let n = m.r8(poly) as u32;
+    let mut esi = poly.wrapping_add(8);
+    m.w8(EDGES, n as u8);
+    let copy = |m: &mut Machine, v: u32, at: u32| -> u32 {
+        let x = m.r32(v.wrapping_add(PROJECTED));
+        m.w32(at, x);
+        let z = m.r32(v.wrapping_add(PROJECTED + 8));
+        m.w32(at.wrapping_add(8), z);
+        let y = m.r32(v.wrapping_add(PROJECTED + 4));
+        m.w32(at.wrapping_add(4), y);
+        y
+    };
+    let v = m.r32(esi);
+    let mut eax = copy(m, v, RING);
+    let mut at = RING;
+    let mut ecx = n.wrapping_add(0x3FF);
+    let mut edx: u32 = 0;
+    loop {
+        if m.faulted() {
+            return None;
+        }
+        esi = esi.wrapping_add(8);
+        at = at.wrapping_add(0x10);
+        let v = m.r32(esi);
+        let y = copy(m, v, at);
+        if y as i32 <= eax as i32 {
+            eax = y;
+            edx = (edx & !0xFF) | ((ecx >> 8) & 0xFF);
+        }
+        let ch = ((ecx >> 8) as u8).wrapping_add(4) as u32;
+        let cl = (ecx as u8).wrapping_sub(1) as u32;
+        ecx = (ecx & 0xFFFF_0000) | (ch << 8) | cl;
+        if cl == 0 {
+            break;
+        }
+    }
+    ecx >>= 10;
+    let list = edx.wrapping_add(m.r32(ecx.wrapping_mul(4).wrapping_add(LISTS)));
+    let old = m.r32(POOL);
+    if m.faulted() {
+        return None;
+    }
+    walk(m, eax, list)?;
+    Some(old.wrapping_sub(m.r32(POOL)))
 }
 
 fn lt(a: u32, b: u32) -> bool {
@@ -196,8 +262,18 @@ fn insert(m: &mut Machine, head: u32, start: u32, end: u32, depth: u32) {
     let (mut esi, mut ebp, mut ebx, mut ecx) = (head, start, end, depth);
     let (mut edi, mut eax, mut edx) = (0u32, 0u32, 0u32);
     let mut l = L::Next;
+    let mut visits = 0u32;
     loop {
         if m.faulted() {
+            return;
+        }
+        // a row list made into a cycle (a row above the heads takes the
+        // sentinel for its head and an insert rewrites the sentinel's
+        // next): the original goes round for ever - a modelled stop, the
+        // line compares the result only
+        visits += 1;
+        if visits > 0x10_0000 {
+            m.bound_stop();
             return;
         }
         match l {
@@ -354,7 +430,6 @@ fn insert(m: &mut Machine, head: u32, start: u32, end: u32, depth: u32) {
                     .wrapping_mul(m.r32(eax.wrapping_add(0x5C)))
                     .wrapping_add(m.r32(esi.wrapping_add(8)));
                 let a = edx;
-                edx = edx.wrapping_sub(ecx);
                 if !lt(a, ecx) {
                     return;
                 }
