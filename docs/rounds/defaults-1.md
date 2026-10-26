@@ -10,7 +10,35 @@ Measured with `ENGINE_DEFAULTS` over turns.rs and every engine_* test
 (`target/inv/run.sh NAME`, distinct addresses answered by default):
 
 - **before (master cd10434): 75**
-- **after: see the end of this note**
+- **after (this round alone, on cd10434): 63** - gone: 1DF7F 20057
+  278E4 3CCA3 4B9A1 4BA0F 5A72F 676A4 6A654 72AA0 86D37 8A9A3 8B3EA;
+  new: 40C87 (only engine_passing's own guards test reaches it).
+- **after merging master (wholeframe-6/-7: 72360, 34F3F, 26565): 59.**
+  Of this round's groups only 28940, 3C6F1, 78C79, 9D986 and A0040
+  remain (below).
+
+## turns.rs
+
+8B3EA's reset of the walks' tally [195B84] was the last difference in
+the pass-out block and (with wholeframe-7's 26565) the rest block: on
+the merged tree all 384 turns match, and MATCHING is now
+`[64, 64, 64, 32, 32, 32, 64, 32]` (raised here, at the coordinator's
+request).
+
+## Mutants
+
+src/passing.rs: 46 mutants, 43 caught, 3 missed, all equivalent:
+- the spell points' clamp `< 0` as `< 1`, and an attribute's `< 1` as
+  `< 2`: each only differs where the value is already what the clamp
+  writes (0, 1);
+- dropping the drained word's `-= 1 - attribute` after the clamp: the
+  attribute was just set to 1, so it subtracts 0.
+
+The first sweep's other gaps (the tally and the deletion queue never
+seeded, the entity always the player object, no poison landing on an
+edge) were closed in the generator. The Engine route arms in
+enginetime.rs are checked by tests/engine_passing.rs (each address run
+for real, not counted, and its effect), not swept.
 
 ## Ported (src/passing.rs), routed in src/enginetime.rs
 
@@ -57,10 +85,7 @@ tests/engine_passing.rs checks each route in the Engine.
 
 ## Left (not ported here)
 
-- **26565** the random encounters while time passes: 2675D/266C7 (the
-  spawns) aren't ported.
-- **34F3F** the sun and moon positions: 351B6/C8167 and XnGine's
-  137000/137725 calls.
+- **26565** and **34F3F**: ported by wholeframe-7 and -6.
 - **9D986** the journey's "Days left" screen (drawing, 7CA1F, CDD81).
 - **28940** the automap files pruned from disk (DOS find/delete).
 - **78C79** the monster pictures reloaded on a load (12FCE/13260, 78B8A).
