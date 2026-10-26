@@ -126,6 +126,8 @@ pub mod terrain;
 pub mod xninit;
 pub mod flatdraw;
 pub mod flatpoly;
+pub mod travelmap;
+pub mod xnline;
 mod boot_table;
 pub mod options;
 pub mod itemmaker;
