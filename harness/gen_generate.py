@@ -273,6 +273,10 @@ def case(n):
             # buttons are hit there
             for _ in range(r.choice([1, 2, 4])):
                 x, y = inside(r.randrange(0x23, 0x28))
+                if r.random() < 0.4:
+                    # just inside the left or right edge (a shift one off
+                    # lands on it)
+                    x = r.choice([127, 191, 128])
                 script.insert(r.randrange(len(script) + 1), (1, (x + 0x77) & 0xffff, (y - 0x35) & 0xffff))
         arg = '%x %x %s' % (first, last, ' '.join('%x,%x,%x' % s for s in script))
         res, ret = run(0x90fa1, eax=first, edx=last)
