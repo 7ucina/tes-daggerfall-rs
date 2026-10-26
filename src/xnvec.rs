@@ -94,3 +94,37 @@ pub fn angles(m: &mut Machine, x: u32, y: u32, z: u32) -> (u32, u32) {
     };
     (crate::view::arcsine(m, v), yaw)
 }
+
+/// `a` times the table dword `t` (signed), the product >> 28 (imul then
+/// shld edx, eax, 4): a 4.28 sine or cosine applied.
+fn times(a: u32, t: u32) -> u32 {
+    (((a as i32 as i64) * (t as i32 as i64)) >> 28) as u32
+}
+
+/// CE6D4(v, angle): `v` times the sine at `angle` (the table at 150200,
+/// the angle unmasked: any index reads where it lands).
+pub fn by_sine(m: &mut Machine, v: u32, angle: u32) -> Option<u32> {
+    m.guard(|m| times(v, m.r32(angle.wrapping_mul(4).wrapping_add(0x15_0200))))
+}
+
+/// What CE70D adds, as (x, y, z): `len` by the sine and the cosine of the
+/// yaw (x and z) and by the sine of the pitch (y), both & 7FFh.
+pub fn ahead_by(m: &Machine, pitch: u32, yaw: u32, len: u32) -> [u32; 3] {
+    let y = yaw & 0x7FF;
+    [
+        times(m.r32(0x15_0200 + y * 4), len),
+        times(m.r32(0x15_0200 + (pitch & 0x7FF) * 4), len),
+        times(m.r32(0x15_0A00 + y * 4), len),
+    ]
+}
+
+/// CE70D(pitch, yaw, len, p): the point at `p` moved `len` along the
+/// headings (`ahead_by`), +8 first, then +0, then +4.
+pub fn ahead(m: &mut Machine, pitch: u32, yaw: u32, len: u32, p: u32) -> Option<()> {
+    m.guard(|m| {
+        let [dx, dy, dz] = ahead_by(m, pitch, yaw, len);
+        m.w32(p.wrapping_add(8), m.r32(p.wrapping_add(8)).wrapping_add(dz));
+        m.w32(p, m.r32(p).wrapping_add(dx));
+        m.w32(p.wrapping_add(4), m.r32(p.wrapping_add(4)).wrapping_add(dy));
+    })
+}

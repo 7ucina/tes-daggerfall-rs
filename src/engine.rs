@@ -290,6 +290,11 @@ impl Defaults {
         if let Some(r) = crate::enginemove::answer(self, m, addr, args) {
             return r;
         }
+        // the rarely reached ones: armour, a door, quest events, a break
+        // (enginerare.rs)
+        if let Some(r) = crate::enginerare::answer(self, m, addr, args) {
+            return r;
+        }
         // sound.c, the sample cache, SOS's songs and the digital calls
         // (engineaudio.rs)
         if let Some(r) = crate::engineaudio::route(m, self, addr, args) {
@@ -961,6 +966,10 @@ impl FrameHooks for Defaults {
     }
     fn call_out(&mut self, m: &mut Machine, addr: u32, args: &[u32], out: &mut [u32]) -> u32 {
         out.fill(0);
+        if addr == 0xC_E70D {
+            crate::enginerare::ahead(m, args, out);
+            return 0;
+        }
         self.answer(m, addr, args)
     }
     /// No stale stack: a front end has none to model (0).

@@ -981,3 +981,10 @@ pub fn frame(m: &mut Machine, h: &mut impl WalkHooks) -> Option<()> {
     }
     Some(())
 }
+
+/// 82609(w): the floor kind `w` can be climbed onto (0, or 251..264, as
+/// signed dwords): 1, else 0.
+pub fn climbable(w: u32) -> u32 {
+    let w = w as i32;
+    (w == 0 || (w > 0xFA && w < 0x109)) as u32
+}

@@ -5,6 +5,7 @@
 pub mod ai;
 pub mod archive;
 pub mod area;
+pub mod armour;
 pub mod arrive;
 pub mod attack;
 pub mod bank;
@@ -38,6 +39,7 @@ pub mod engineaudio;
 pub mod enginecast;
 pub mod enginedraw;
 pub mod enginemove;
+pub mod enginerare;
 pub mod enginetime;
 pub mod enter;
 pub mod frame;
