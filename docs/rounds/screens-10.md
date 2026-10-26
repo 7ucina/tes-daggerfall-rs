@@ -125,6 +125,14 @@ equivalent:
 - The state left 4D4h after a pick: a pick takes the popup down
   ([1940D4] bit 2), so the last check sets 4D3h anyway.
 
+## Checks
+
+After merging master (the Engine's 3D view, casting): quick.sh on frame,
+frame2, mainloop, framemisc, icons, options, itemmaker, spellframe and
+the seven engine tests - vectors the same, all pass. gen_framemisc,
+gen_frame, gen_frame2 and gen_mainloop byte-identical with LEAKCHECK=1;
+frame, framemisc and engine_modal pass under LEAKCHECK=1. Clippy clean.
+
 ## Left
 
 - Still reached by address in the frame: the spellmaker 37014, the court
