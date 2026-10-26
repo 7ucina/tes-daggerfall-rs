@@ -23,6 +23,12 @@ import dos  # noqa: E402
 import emu  # noqa: E402
 from fill import fill, fnv  # noqa: E402
 
+# PART 'screen' (gen_hudscreen.py, tests/hud.rs's screen test): XnGine's
+# 144ED8, 144F68 and 144FB4 run for real on a 320 x 200 screen (pitch
+# 140h, the whole screen as the clip rectangle) that starts as the case's
+# random picture, so the screen digest is the drawn frame
+PART = globals().get('PART', '')
+
 DG = (0x170000, 0x1B4000 - 0x170000)
 SCRATCH = (0x3A0000, 0x10000)
 SCREEN = (0x3B0000, 0x12000)
@@ -57,9 +63,10 @@ def main():
         calls.append('c808d %x %x %x %x' % (m.reg('eax'), m.reg('edx'), m.reg('ebx'), m.reg('ecx')))
         m.set_reg('eax', answer['heading'])
 
-    e.stub(0x144ed8, draw(0x144ed8, 2))
-    e.stub(0x144f68, draw(0x144f68, 1))
-    e.stub(0x144fb4, draw(0x144fb4, 1))
+    if PART != 'screen':
+        e.stub(0x144ed8, draw(0x144ed8, 2))
+        e.stub(0x144f68, draw(0x144f68, 1))
+        e.stub(0x144fb4, draw(0x144fb4, 1))
     e.stub(0xc808d, heading)
     for n in range(count + 200):
         aim = n >= count
@@ -114,7 +121,13 @@ def build(e, seed, ui, st, aim=False):
     """The case's world (tests/hud.rs builds the same)."""
     wide, row, size, hand, state, up, needles, heading, spin, spin_at, ticks, target = ui
     e.write(SCRATCH[0], bytes(fill(seed, SCRATCH[1])))
-    e.write(SCREEN[0], bytes(SCREEN[1]))
+    if PART == 'screen':
+        e.write(SCREEN[0], bytes(fill(seed ^ 0x3D3D, SCREEN[1])))
+        e.w32(0x142930, 0x140)
+        for i, v in enumerate((0, 0, 320, 200)):
+            e.w32(0x142940 + 4 * i, v)
+    else:
+        e.write(SCREEN[0], bytes(SCREEN[1]))
     for i in range(200):
         e.w32(0x142950 + 4 * i, 0x140 * i)
     e.w32(0x143550, SCREEN[0])
@@ -129,7 +142,17 @@ def build(e, seed, ui, st, aim=False):
     p = ICONS
     for _ in range(4):
         e.w16(p + 0xa, e.u16(p + 0xa) & 0x3ff)
+        if PART == 'screen':
+            # pictures the size and place of the game's: on the screen,
+            # at most 63 x 63 (tests/hud.rs's screen test does the same)
+            e.w16(p, e.u16(p) % 0x140)
+            e.w16(p + 2, e.u16(p + 2) % 0xc8)
+            e.w16(p + 4, e.u16(p + 4) & 0x3f)
+            e.w16(p + 6, e.u16(p + 6) & 0x3f)
         p += e.u16(p + 0xa) + 0xc
+    if PART == 'screen':
+        e.w16(FACE + 4, e.u16(FACE + 4) & 0x3f)
+        e.w16(FACE + 6, e.u16(FACE + 6) & 0x3f)
     e.w32(0x195b78, FACE)
     for i, b in enumerate(BARS):
         e.w32(0x195c7c + 4 * i, b)
