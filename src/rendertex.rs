@@ -543,6 +543,147 @@ fn lit(m: &mut Machine, surf: u32, span: u32, dst: u32, count: u32, x: u32) {
     m.w8(off.wrapping_add(0x15_5880), 0x8A);
 }
 
+/// 156A94: a textured span lit by the surface's generated light routine
+/// (+14h): the light worked out at the start and end of every 16-pixel
+/// run (and at the remainder's last pixel), the texture drawn by the
+/// texture's own pixel routine (+44h, pixcomp.rs) with the light stepped
+/// per pixel pair. Unlike the unlit drawers the coordinate has u in its
+/// high word and v in its low; the run's steps are u's << 12 over v's >> 4.
+/// The remainder's steps come from the exact coordinates at its last
+/// pixel (depth + (n - 1) x +5Ch) times 0FFFFh / n (147980); the routine
+/// is entered at its start with a `ret` patched over pixel n's first byte
+/// (offsets 156A00), the byte put back to 0Fh after.
+fn tex_lit(m: &mut Machine, surf: u32, span: u32, dst: u32, count: u32, x: u32) {
+    let at = |o: u32| surf.wrapping_add(o);
+    let code = |m: &Machine, a: u32| m.r32(a);
+    let mut depth = m.r32(span.wrapping_add(8));
+    let pix = m.r32(at(0x44));
+    let lr = m.r32(at(0x14));
+    m.w32(0x15_6A40, pix);
+    m.w32(0x15_6A44, lr);
+    let rz = recip(m, 0x15_6AB7, depth);
+    let xt = m.r32(x.wrapping_mul(4).wrapping_add(code(m, 0x15_6AC4)));
+    m.w32(0x15_6A60, xt);
+    if m.faulted() {
+        return;
+    }
+    let l0 = light(m, m.r32(0x15_6A44), m.r32(0x15_6AC9), xt, rz);
+    if m.faulted() {
+        return;
+    }
+    m.w32(0x15_6A48, l0);
+    let row = m.r32(ROW);
+    let u0 = x
+        .wrapping_mul(m.r32(at(0x24)))
+        .wrapping_add(row.wrapping_mul(m.r32(at(0x28))).wrapping_add(m.r32(at(0x2C))));
+    m.w32(0x15_6A54, u0);
+    m.w32(0x15_6A5C, imul_hi(u0, rz));
+    let v0 = row
+        .wrapping_mul(m.r32(at(0x34)))
+        .wrapping_add(m.r32(at(0x38)))
+        .wrapping_add(x.wrapping_mul(m.r32(at(0x30))));
+    m.w32(0x15_6A50, v0);
+    m.w32(0x15_6A58, imul_hi(v0, rz));
+    if m.faulted() {
+        return;
+    }
+    let mut edi = dst;
+    let mut rem = count;
+    if (count as i32) >= 16 {
+        m.w32(0x15_6B8E, m.r32(at(0x58)));
+        m.w32(0x15_6B88, m.r32(at(0x54)));
+        m.w32(0x15_6B7E, m.r32(at(0x50)));
+        m.w32(0x15_6BF4, m.r32(at(0x18)));
+        let end = (count & !0xF).wrapping_add(edi);
+        for _ in 0..3 {
+            m.w32(0x15_6C10, end);
+        }
+        let mut esi = m.r32(0x15_6A48);
+        if m.faulted() {
+            return;
+        }
+        loop {
+            m.w32(0x15_6A60, m.r32(0x15_6A60).wrapping_add(m.r32(0x15_6B74)));
+            m.w32(0x15_6A54, m.r32(0x15_6A54).wrapping_add(m.r32(0x15_6B7E)));
+            m.w32(0x15_6A50, m.r32(0x15_6A50).wrapping_add(m.r32(0x15_6B88)));
+            depth = depth.wrapping_add(m.r32(0x15_6B8E));
+            let rz = recip(m, 0x15_6B9F, depth);
+            let l1 = light(m, m.r32(0x15_6A44), m.r32(0x15_6BAE), m.r32(0x15_6A60), rz);
+            if m.faulted() {
+                return;
+            }
+            let hu = imul_hi(rz, m.r32(0x15_6A54));
+            let old_u = m.r32(0x15_6A5C);
+            m.w32(0x15_6A5C, hu);
+            let du = hu.wrapping_sub(old_u);
+            let hv = imul_hi(rz, m.r32(0x15_6A50));
+            let old_v = m.r32(0x15_6A58);
+            m.w32(0x15_6A58, hv);
+            let dv = hv.wrapping_sub(old_v);
+            let coord = ((old_u << 16) | (old_v & 0xFFFF)).wrapping_add(m.r32(0x15_6BF4));
+            let step = ((du << 12) & 0xFFFF_0000) | (((dv as i32) >> 4) as u32 & 0xFFFF);
+            let lstep = ((l1.wrapping_sub(esi) as i32) >> 3) as u32;
+            if m.faulted() {
+                return;
+            }
+            crate::pixcomp::run(m, m.r32(0x15_6A40), coord, step, esi, lstep, edi);
+            if m.faulted() {
+                return;
+            }
+            edi = edi.wrapping_add(16);
+            esi = l1;
+            if edi == m.r32(0x15_6C10) {
+                break;
+            }
+        }
+        m.w32(0x15_6A48, esi);
+        rem = count & 0xF;
+        if rem == 0 {
+            return;
+        }
+    }
+    // 156C2B: the remainder
+    let d = rem.wrapping_sub(1).wrapping_mul(m.r32(at(0x5C))).wrapping_add(depth);
+    let rz = recip(m, 0x15_6C40, d);
+    let xr = m.r32(rem.wrapping_mul(4).wrapping_add(code(m, 0x15_6C4C)));
+    let xe = m.r32(0x15_6A60).wrapping_add(xr);
+    if m.faulted() {
+        return;
+    }
+    let le = light(m, m.r32(0x15_6A44), m.r32(0x15_6C59), xe, rz);
+    if m.faulted() {
+        return;
+    }
+    m.w32(0x15_6A4C, le);
+    let hu = imul_hi(m.r32(at(0x24)).wrapping_mul(rem).wrapping_add(m.r32(0x15_6A54)), rz);
+    let hv = imul_hi(m.r32(at(0x30)).wrapping_mul(rem).wrapping_add(m.r32(0x15_6A50)), rz);
+    let old_u = m.r32(0x15_6A5C);
+    let old_v = m.r32(0x15_6A58);
+    let ru = m.r32(rem.wrapping_mul(4).wrapping_add(code(m, 0x15_6C9C)));
+    let rv = m.r32(rem.wrapping_mul(4).wrapping_add(code(m, 0x15_6CA4)));
+    let su = hu.wrapping_sub(old_u).wrapping_mul(ru);
+    let sv = ((hv.wrapping_sub(old_v).wrapping_mul(rv) as i32) >> 16) as u32;
+    let step = (su & 0xFFFF_0000) | (sv & 0xFFFF);
+    let off = m.r32(rem.wrapping_mul(4).wrapping_add(code(m, 0x15_6CB7)));
+    let coord = ((old_u << 16) | (old_v & 0xFFFF)).wrapping_add(m.r32(at(0x18)));
+    let esi = m.r32(0x15_6A48);
+    let lstep = ((m.r32(0x15_6A4C).wrapping_sub(esi) as i32) >> 3) as u32;
+    let routine = m.r32(0x15_6A40);
+    let patch = off.wrapping_add(routine);
+    if m.faulted() {
+        return;
+    }
+    m.w8(patch, 0xC3);
+    if m.faulted() {
+        return;
+    }
+    crate::pixcomp::run(m, routine, coord, step, esi, lstep, edi);
+    if m.faulted() {
+        return;
+    }
+    m.w8(patch, 0x0F);
+}
+
 /// The 16-pixel drawers' prologue on a surface's first span: its per-run
 /// steps doubled, +3Ch moved past the prologue.
 fn double_steps(m: &mut Machine, surf: u32, next: u32) {
@@ -571,6 +712,14 @@ pub fn draw_span(m: &mut Machine, drawer: u32, surf: u32, span: u32, dst: u32, c
         }
         0x15_66C4 => persp(m, &S16, surf, span, dst, count, x),
         0x15_5920 => lit(m, surf, span, dst, count, x),
+        0x15_6A80 => {
+            // the first span: the steps doubled, +18h's halves swapped
+            double_steps(m, surf, 0x15_6A94);
+            let a = surf.wrapping_add(0x18);
+            m.w32(a, m.r32(a).rotate_left(16));
+            tex_lit(m, surf, span, dst, count, x)
+        }
+        0x15_6A94 => tex_lit(m, surf, span, dst, count, x),
         _ => return false,
     }
     true

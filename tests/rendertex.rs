@@ -26,6 +26,11 @@ const GEN: (u32, usize) = (0x1B0_0000, 0x400);
 const TEMPLATES: (u32, usize) = (0x13_6900, 0x500);
 const SQRT_SITES: [u32; 6] = [0x13_6C67, 0x13_6CD2, 0x13_6CF3, 0x13_6D85, 0x13_6DA0, 0x13_6DBB];
 const MAX_SITES: [u32; 6] = [0x13_6C78, 0x13_6C7F, 0x13_6D04, 0x13_6D0B, 0x13_6DCC, 0x13_6DD3];
+// block 4: the lit textured drawer, its pixel routine from the compiler
+const POOLDST: (u32, usize) = (0x1B1_0000, 0x800);
+const PIXTMPL: (u32, usize) = (0x15_C300, 0x1A2);
+const SLOT: u32 = PAGE.0 + 0xC00;
+const TEX_ROWS: [u32; 3] = [0x15_6AC9, 0x15_6BAE, 0x15_6C59];
 const FIELDS: [u32; 16] = [0x18, 0x24, 0x28, 0x2C, 0x30, 0x34, 0x38, 0x40, 0x4C, 0x50, 0x54, 0x58, 0x5C, 0x14, 0x44, 0x10];
 
 fn put(m: &mut Machine, a: u32, b: &[u8]) {
@@ -72,7 +77,7 @@ fn matches_original() {
     let mut base = daggerfall::boot::boot(&img, &["Z.CFG"], &["PATH=C:\\"]).unwrap().m;
     setup(&mut base);
     let mut m = Machine::new(&img);
-    let (mut cases, mut faults, mut long, mut short, mut lits) = (0, 0, 0, 0, 0);
+    let (mut cases, mut faults, mut long, mut short, mut lits, mut texlits) = (0, 0, 0, 0, 0, 0);
     for line in common::vectors("rendertex.txt").lines() {
         let p: Vec<&str> = line.split(" | ").collect();
         m.mem.copy_from_slice(&base.mem);
@@ -99,6 +104,8 @@ fn matches_original() {
         let (dst, count, x) = (call[0], call[1], call[2]);
         // block 2: the lit drawer, its light routine made first
         let lit: Option<Vec<u32>> = p.get(7).map(|l| l.split(' ').map(hex).collect());
+        // block 4: the texture's slot, record and the pool, then the compiler
+        let tex: Option<Vec<u32>> = if p.len() == 11 { Some(p[8].split(' ').map(hex).collect()) } else { None };
         if let Some(l) = &lit {
             put(&mut m, LIGHTS, &fill((seed ^ 0x2B2B_2B2B) as u64, 0x10000));
             put(&mut m, GEN.0, &fill((seed ^ 0x4D4D_4D4D) as u64, GEN.1));
@@ -106,16 +113,28 @@ fn matches_original() {
                 m.w32(0x15_8C28 + 4 * i as u32, l[1 + i]);
             }
             m.w32(0x13_6909, l[17]);
-            for (a, v) in [0x15_5944, 0x15_599B, 0x15_5A4B].iter().zip(&l[18..21]) {
+            let rows = if tex.is_some() { TEX_ROWS } else { [0x15_5944, 0x15_599B, 0x15_5A4B] };
+            for (a, v) in rows.iter().zip(&l[18..21]) {
                 m.w32(*a, *v);
             }
             lits += 1;
         }
         let res = common::run(&mut m, |m| {
+            if let Some(t) = &tex {
+                put(m, POOLDST.0, &fill((seed ^ 0x6E6E_6E6E) as u64, POOLDST.1));
+                m.w32(daggerfall::pixcomp::POOL, t[1]);
+                m.w32(daggerfall::pixcomp::COUNT, t[0]);
+                m.w32(SLOT + 2, t[2]);
+                m.w32(t[2].wrapping_add(0xE), t[3]);
+                let rout = daggerfall::pixcomp::compile(m, SLOT, t[4]);
+                m.w32(PAGE.0 + 0x44, rout);
+            }
             if let Some(l) = &lit {
                 assert_eq!(make_light(m, l[0], PAGE.0), 8);
             }
-            assert!(draw_span(m, drawer, PAGE.0, PAGE.0 + 0x800, dst, count, x), "drawer {drawer:x}");
+            if tex.is_none() || m.r32(PAGE.0 + 0x44) != 0 {
+                assert!(draw_span(m, drawer, PAGE.0, PAGE.0 + 0x800, dst, count, x), "drawer {drawer:x}");
+            }
             if m.faulted() { None } else { Some(()) }
         });
         match p[5] {
@@ -147,12 +166,24 @@ fn matches_original() {
         assert_eq!(ds, p[6], "state, case {case}: {}", p[1]);
         if lit.is_some() {
             let gs = format!("{} {}", digest(&m, GEN), digest(&m, TEMPLATES));
-            assert_eq!(gs, p[8], "light routine, case {case}");
+            assert_eq!(gs, p[if tex.is_some() { 9 } else { 8 }], "light routine, case {case}");
+        }
+        if tex.is_some() {
+            let ts = format!(
+                "{} {} {:x} {:x} {:x}",
+                digest(&m, POOLDST),
+                digest(&m, PIXTMPL),
+                m.r32(daggerfall::pixcomp::COUNT),
+                m.r8(daggerfall::pixcomp::REFUSE),
+                m.r32(PAGE.0 + 0x44)
+            );
+            assert_eq!(ts, p[10], "pixel routine, case {case}");
+            texlits += 1;
         }
         long += (count as i32 >= 8) as u32;
         short += (count & 7 != 0) as u32;
         cases += 1;
     }
-    assert!(cases >= 2900 && lits >= 590, "{cases} cases, {lits} lit");
+    assert!(cases >= 2900 && lits >= 590 && texlits >= 200, "{cases} cases, {lits} lit, {texlits} textured lit");
     assert!(faults > 10 && long > 500 && short > 500, "{faults} faults, {long} long, {short} with a remainder");
 }
