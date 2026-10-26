@@ -276,12 +276,11 @@ impl crate::walk::WalkHooks for Defaults {
     fn call(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32 {
         self.answer(m, addr, args)
     }
-    /// 81343 (the screen's steering regions, not ported): the cursor is
-    /// in the middle region (4: no steering), so only the keys walk.
-    fn region(&mut self, _m: &mut Machine, _x: u32, _y: u32) -> (u32, u32, u32) {
-        *self.answered.entry(0x8_1343).or_insert(0) += 1;
-        (4, 0, 0)
-    }
+    // 81343 (the steering regions), 804C8 (their cursor) and 80A72 (a
+    // click) run the ports (walk::region/cursor/click, the trait's
+    // defaults): the mouse steers. Their XnGine calls (the cursor's
+    // 144E84/144FB4, the mouse's 12B47E) and the pick 13F4B, 74024 and
+    // 5BCDE come back through `call` (a pick answers nothing: no hit).
 }
 
 impl crate::collide::CollideHooks for Defaults {
@@ -376,6 +375,9 @@ impl Engine {
         if m.exit_code.is_some() {
             return Err(format!("Z.CFG: {:?}", h.errors));
         }
+        // the steering regions from the view's size (intrface.c's init
+        // calls 8036E; the booted view is 320x200 at 0, 0)
+        crate::walk::set_regions(m);
         // the disk tables and the files (the start-up's scan, not ported)
         m.w32(0x1A_49FC, DIRS_AREA);
         m.w32(0x1A_49F8, DIRS_AREA);

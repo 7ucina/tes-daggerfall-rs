@@ -925,3 +925,368 @@ pub fn draw_span(m: &mut Machine, drawer: u32, surf: u32, span: u32, dst: u32, c
     }
     true
 }
+
+// --- The set-up drawers (12A009's entries 0, 1, 4 and 12A7A0) ---------------
+//
+// A surface's first span goes through a set-up drawer: it gathers the
+// surface's lights (15BC42 or 15BC9C), picks the real drawer from a table
+// by the result (0: none lit, 4: a constant shade, 8: a generated light
+// routine), stores it in +3Ch, adjusts +40h, and jumps to it with the
+// span loop's registers (render.rs `span` re-dispatches on +3Ch).
+
+/// The high dword of a signed 32 x 32 product (`imul` one-operand: EDX).
+fn hi(a: u32, b: u32) -> u32 {
+    (((a as i32 as i64) * (b as i32 as i64)) >> 32) as u32
+}
+
+/// `idiv` of EDX:EAX = 1:0 by `d` (2^32 / d, rounding toward zero), with
+/// the game's divide-error handler: a zero divisor or a quotient that
+/// doesn't fit (|d| <= 1) gives EAX = 0.
+fn one_over(d: u32) -> u32 {
+    let d = d as i32 as i64;
+    if d == 0 {
+        return 0;
+    }
+    let q = (1i64 << 32) / d;
+    if q > i32::MAX as i64 || q < i32::MIN as i64 { 0 } else { q as u32 }
+}
+
+/// 13749E: a vector (EAX, EDX, EBX) through a 3 x 3 fixed-point matrix
+/// at ECX: each component x 16 times a row, the high dwords summed.
+pub fn transform(m: &Machine, x: u32, y: u32, z: u32, mat: u32) -> (u32, u32, u32) {
+    let (x, y, z) = (x.wrapping_mul(16), y.wrapping_mul(16), z.wrapping_mul(16));
+    let at = |i: u32| m.r32(mat.wrapping_add(4 * i));
+    let r0 = hi(x, at(0)).wrapping_add(hi(y, at(1))).wrapping_add(hi(z, at(2)));
+    let r1 = hi(x, at(3)).wrapping_add(hi(y, at(4))).wrapping_add(hi(z, at(5)));
+    let r2 = hi(z, at(8)).wrapping_add(hi(x, at(6))).wrapping_add(hi(y, at(7)));
+    (r0, r1, r2)
+}
+
+/// What a light callback leaves: carry clear (go on), carry set (stop:
+/// the gathering gives 0), or the third point light made (the gathering
+/// gives the 3-light maker's 8).
+enum Lit {
+    Go,
+    Stop,
+    Three,
+}
+
+/// 15BF75, a point light (list entry `e`: position +4..+0Ch, strength
+/// +10h, reach +14h): the surface's distance from it along its normal
+/// (+48h) past the face's plane (+14h) gives the falloff [158C28 + k] and
+/// 40000000h / d [158C34 + k]; the light's offset from the object, through
+/// the object's matrix (13749E), >> 8 to [158C40/4C/58 + k]. k (EBP) goes
+/// up by 4; the third light goes straight to the 3-light maker.
+fn point(m: &mut Machine, surf: u32, e: u32, k: &mut u32) -> Lit {
+    let nrm = m.r32(surf.wrapping_add(0x48));
+    let (n0, n1, n2) = (m.r32(nrm), m.r32(nrm.wrapping_add(4)), m.r32(nrm.wrapping_add(8)));
+    let a = n0.wrapping_mul(m.r32(e.wrapping_add(4)));
+    let b = n1.wrapping_mul(m.r32(e.wrapping_add(8)));
+    let c = n2.wrapping_mul(m.r32(e.wrapping_add(0xC)));
+    let face = m.r32(surf);
+    let t = a.wrapping_add(c).wrapping_add(b);
+    let p = m.r32(face.wrapping_add(0x14));
+    // sub; jle: t <= p, signed
+    if (t as i32) <= (p as i32) {
+        return Lit::Go;
+    }
+    let dist = t.wrapping_sub(p);
+    let sq = hi(dist, dist);
+    let reach = m.r32(e.wrapping_add(0x14));
+    if (sq as i32) >= (reach as i32) {
+        return Lit::Go;
+    }
+    // div ecx (EDX 0); the handler's EAX 0 on a zero divisor
+    let q = if sq == 0 { 0 } else { reach / sq };
+    let v = q.wrapping_mul(m.r32(e.wrapping_add(0x10)));
+    if (v as i32) <= 0x100 {
+        return Lit::Go;
+    }
+    m.w32(0x15_8C28u32.wrapping_add(*k), v);
+    let f = if sq == 0 { 0 } else { 0x4000_0000 / sq };
+    if (f as i32) <= 0x80 {
+        return Lit::Go;
+    }
+    m.w32(0x15_8C34u32.wrapping_add(*k), f);
+    let nrm = m.r32(surf.wrapping_add(0x48));
+    let s = dist.wrapping_neg() << 16;
+    let x = hi(m.r32(nrm), s).wrapping_sub(m.r32(e.wrapping_add(4)));
+    let y = hi(m.r32(nrm.wrapping_add(4)), s).wrapping_sub(m.r32(e.wrapping_add(8)));
+    let z = hi(m.r32(nrm.wrapping_add(8)), s).wrapping_sub(m.r32(e.wrapping_add(0xC)));
+    let obj = m.r32(surf.wrapping_add(4));
+    let x = x.wrapping_sub(m.r32(obj.wrapping_add(0x14)));
+    let y = y.wrapping_sub(m.r32(obj.wrapping_add(0x18)));
+    let z = z.wrapping_sub(m.r32(obj.wrapping_add(0x1C)));
+    let mat = m.r32(obj.wrapping_add(8)).wrapping_add(0x1C20);
+    let (x, y, z) = transform(m, x, y, z, mat);
+    m.w32(0x15_8C40u32.wrapping_add(*k), ((x as i32) >> 8) as u32);
+    m.w32(0x15_8C4Cu32.wrapping_add(*k), ((y as i32) >> 8) as u32);
+    m.w32(0x15_8C58u32.wrapping_add(*k), ((z as i32) >> 8) as u32);
+    *k = k.wrapping_add(4);
+    if *k == 0xC { Lit::Three } else { Lit::Go }
+}
+
+/// 15C046 (15BC42's directional light: the normal through +48h) and
+/// 15C08C (15BC9C's: the surface's own +50h/+54h/+58h): a light facing
+/// the surface (the dot product negative) adds to the shade [158C64]; a
+/// shade reaching [13691D] stops the gathering (EBP 0, carry set).
+fn directional(m: &mut Machine, surf: u32, e: u32, k: &mut u32, own: bool) -> Lit {
+    let (a, b, c) = if own {
+        (m.r32(e.wrapping_add(4)).wrapping_mul(m.r32(surf.wrapping_add(0x50))),
+         m.r32(e.wrapping_add(8)).wrapping_mul(m.r32(surf.wrapping_add(0x54))),
+         m.r32(e.wrapping_add(0xC)).wrapping_mul(m.r32(surf.wrapping_add(0x58))))
+    } else {
+        let n = m.r32(surf.wrapping_add(0x48));
+        (m.r32(e.wrapping_add(4)).wrapping_mul(m.r32(n)),
+         m.r32(e.wrapping_add(8)).wrapping_mul(m.r32(n.wrapping_add(4))),
+         m.r32(e.wrapping_add(0xC)).wrapping_mul(m.r32(n.wrapping_add(8))))
+    };
+    let t = a.wrapping_add(b);
+    // add eax, ebx; jge: the true sum's sign
+    if (t as i32 as i64) + (c as i32 as i64) >= 0 {
+        return Lit::Go;
+    }
+    let s = t.wrapping_add(c);
+    let add = if own {
+        // 15C0A7: imul, sar 15
+        ((s.wrapping_mul(m.r32(e.wrapping_add(0x10))) as i32) >> 15) as u32 & 0xFFFF_FF00
+    } else {
+        // 15C063: neg, imul, shr 15
+        (s.wrapping_neg().wrapping_mul(m.r32(e.wrapping_add(0x10))) >> 15) & 0xFFFF_FF00
+    };
+    let shade = m.r32(0x15_8C64).wrapping_add(add);
+    m.w32(0x15_8C64, shade);
+    // sub; jg: [13691D] > shade, signed
+    if (m.r32(0x13_691D) as i32) > (shade as i32) {
+        return Lit::Go;
+    }
+    *k = 0;
+    Lit::Stop
+}
+
+/// The light list's walk shared by 15BC42 and 15BC9C: each entry (18h
+/// bytes, its light object first, -1 ending the list) through the
+/// callback table `table` by the light's kind (+18h). The carry a bare
+/// `ret` callback leaves is the previous `add esi, 18h`'s. The end:
+/// 158C18[k] - 15BCE8 (no point light: the shade to +14h, 4) or the
+/// maker for k / 4 lights (8). None where the walk meets a callback that
+/// isn't one of the game's (a kind outside the tables: not modelled).
+fn gather_walk(m: &mut Machine, surf: u32, mut e: u32, table: u32) -> Option<u32> {
+    let mut k = 0u32;
+    let mut carry = false;
+    loop {
+        let light = m.r32(e);
+        if m.faulted() {
+            return Some(0);
+        }
+        if light == 0xFFFF_FFFF {
+            break;
+        }
+        // `inc eax` (the -1 test) then [eax + 17h]: the kind is at +18h
+        let kind = m.r32(light.wrapping_add(0x18));
+        let target = m.r32(kind.wrapping_add(table));
+        if m.faulted() {
+            return Some(0);
+        }
+        let r = match target {
+            0x15_C045 | 0x15_C08A | 0x15_C08B => {
+                if carry { Lit::Stop } else { Lit::Go }
+            }
+            0x15_BF75 => point(m, surf, e, &mut k),
+            0x15_C046 => directional(m, surf, e, &mut k, false),
+            0x15_C08C => directional(m, surf, e, &mut k, true),
+            _ => return None,
+        };
+        if m.faulted() {
+            return Some(0);
+        }
+        match r {
+            Lit::Stop => return Some(0),
+            Lit::Three => return Some(make_light(m, 3, surf)),
+            Lit::Go => {}
+        }
+        let (n, c) = e.overflowing_add(0x18);
+        e = n;
+        carry = c;
+    }
+    Some(match k {
+        0 => {
+            let shade = m.r32(0x15_8C64);
+            m.w32(surf.wrapping_add(0x14), shade);
+            4
+        }
+        4 => make_light(m, 1, surf),
+        8 => make_light(m, 2, surf),
+        _ => make_light(m, 3, surf),
+    })
+}
+
+/// 15BC42: the object's +39h bit 1 set, +60h = 2^32 / +5Ch, the shade
+/// from the face's +1 byte (x 100h + 186A0h; 0 if it reaches [13691D]),
+/// then the object's light list (its +4) through 158C0C's callbacks.
+fn gather_face(m: &mut Machine, surf: u32) -> Option<u32> {
+    let obj = m.r32(surf.wrapping_add(4));
+    let d = m.r32(surf.wrapping_add(0x5C));
+    let f = obj.wrapping_add(0x39);
+    m.w8(f, m.r8(f) | 2);
+    m.w32(surf.wrapping_add(0x60), one_over(d));
+    let face = m.r32(surf);
+    let shade = ((m.r8(face.wrapping_add(1)) as u32) << 8).wrapping_add(0x18_6A0);
+    if m.faulted() || shade >= m.r32(0x13_691D) {
+        return Some(0);
+    }
+    m.w32(0x15_8C64, shade);
+    let list = m.r32(m.r32(surf.wrapping_add(4)).wrapping_add(4));
+    gather_walk(m, surf, list, 0x15_8C0C)
+}
+
+/// 15BC9C: +60h = 2^32 / +5Ch, the shade [136911] (0 from 3F00h on) plus
+/// [136915], then the surface's own light list (+14h) through 158C00's.
+fn gather_own(m: &mut Machine, surf: u32) -> Option<u32> {
+    let d = m.r32(surf.wrapping_add(0x5C));
+    m.w32(surf.wrapping_add(0x60), one_over(d));
+    let base = m.r32(0x13_6911);
+    if m.faulted() || base >= 0x3F00 {
+        return Some(0);
+    }
+    m.w32(0x15_8C64, base.wrapping_add(m.r32(0x13_6915)));
+    let list = m.r32(surf.wrapping_add(0x14));
+    gather_walk(m, surf, list, 0x15_8C00)
+}
+
+/// 15BAC0: the face's two texture vectors (EDX: +0..+8 and +0Ch..+14h)
+/// through the object's matrix (ECX) to +50h/+24h (>> 3), +28h, +2Ch and
+/// +54h/+30h, +34h, +38h. Each vector's first component is patched into
+/// two `mov eax, imm` (15BAE8/15BB0C, 15BB4D/15BB6E) the later rows run.
+fn tex_vectors(m: &mut Machine, surf: u32, v: u32, mat: u32) {
+    let at = |m: &Machine, i: u32| m.r32(mat.wrapping_add(4 * i));
+    let s = |o: u32| surf.wrapping_add(o);
+    for (base, sites, outs) in [
+        (v, [0x15_BAE8u32, 0x15_BB0C], [0x50u32, 0x24, 0x28, 0x2C]),
+        (v.wrapping_add(0xC), [0x15_BB4D, 0x15_BB6E], [0x54, 0x30, 0x34, 0x38]),
+    ] {
+        let a0 = m.r32(base);
+        let a1 = m.r32(base.wrapping_add(4));
+        m.w32(sites[0], a0);
+        m.w32(sites[1], a0);
+        let a2 = m.r32(base.wrapping_add(8));
+        let r0 = hi(a0, at(m, 0)).wrapping_add(hi(a1, at(m, 1))).wrapping_add(hi(a2, at(m, 2)));
+        m.w32(s(outs[0]), r0);
+        m.w32(s(outs[1]), ((r0 as i32) >> 3) as u32);
+        let x = m.r32(sites[0]);
+        let r1 = hi(x, at(m, 3)).wrapping_add(hi(a1, at(m, 4))).wrapping_add(hi(a2, at(m, 5)));
+        m.w32(s(outs[2]), r1);
+        let x = m.r32(sites[1]);
+        let r2 = hi(x, at(m, 6)).wrapping_add(hi(a1, at(m, 7))).wrapping_add(hi(a2, at(m, 8)));
+        m.w32(s(outs[3]), r2);
+    }
+}
+
+/// Run a set-up drawer's state work on `surf` (its first span); true if
+/// `drawer` is one (render.rs `span` then dispatches on the new +3Ch, as
+/// its `jmp` does), false otherwise. A light kind outside the game's
+/// tables stops the machine (not modelled).
+pub fn setup_drawer(m: &mut Machine, drawer: u32, surf: u32) -> bool {
+    let s = |o: u32| surf.wrapping_add(o);
+    // the picked drawer to +3Ch; false where the gathering wasn't modelled
+    let pick = |m: &mut Machine, r: Option<u32>, table: u32| -> bool {
+        match r {
+            Some(r) => {
+                let next = m.r32(r.wrapping_add(table));
+                if !m.faulted() {
+                    m.w32(s(0x3C), next);
+                }
+                true
+            }
+            None => {
+                m.bound_stop();
+                false
+            }
+        }
+    };
+    match drawer {
+        // 12A700 / 12A7A0: the light's drawer from 12A01D; +40h becomes the
+        // colour 149980[+40h's +1 byte]
+        0x12_A700 | 0x12_A7A0 => {
+            let r = if drawer == 0x12_A700 { gather_face(m, surf) } else { gather_own(m, surf) };
+            if m.faulted() || !pick(m, r, 0x12_A01D) || m.faulted() {
+                return true;
+            }
+            let p = m.r32(s(0x40));
+            let c = m.r32(0x14_9980u32.wrapping_add(4 * m.r8(p.wrapping_add(1)) as u32));
+            if !m.faulted() {
+                m.w32(s(0x40), c);
+            }
+        }
+        // 12A740: +40h to the texture (its record +0Ch, +0Eh on); the
+        // drawer from 12A041; the 16-pixel steps (+24h, +30h, +5Ch << 4)
+        0x12_A740 => {
+            let b = m.r32(s(0x40));
+            let rec = m.r32(b.wrapping_add(0xC));
+            let t = rec.wrapping_add(m.r32(rec.wrapping_add(0xE)));
+            if m.faulted() {
+                return true;
+            }
+            m.w32(s(0x40), t);
+            let r = gather_own(m, surf);
+            if m.faulted() || !pick(m, r, 0x12_A041) || m.faulted() {
+                return true;
+            }
+            let (a, d, b) = (m.r32(s(0x24)), m.r32(s(0x30)), m.r32(s(0x5C)));
+            m.w32(s(0x50), a << 4);
+            m.w32(s(0x54), d << 4);
+            m.w32(s(0x58), b << 4);
+        }
+        // 15BB8C: the texture record's pixel routine (+0Ah) to +44h, its
+        // first dword to +4Ch, its texels to +40h; the drawer from 12A029
+        // (0Ch further on with |+5Ch| < 2^18: the 16-pixel ones); the
+        // texture vectors (15BAC0); +18h the face's +0Ch less the start
+        // coordinate (the u and v sums' halves)
+        0x15_BB8C => {
+            let p = m.r32(s(0x40));
+            let rec = m.r32(p.wrapping_add(0xC));
+            let first = m.r32(rec);
+            let pix = m.r32(rec.wrapping_add(0xA));
+            let tex = rec.wrapping_add(m.r32(rec.wrapping_add(0xE)));
+            if m.faulted() {
+                return true;
+            }
+            m.w32(s(0x44), pix);
+            m.w32(s(0x4C), first);
+            m.w32(s(0x40), tex);
+            let r = gather_face(m, surf);
+            if m.faulted() {
+                return true;
+            }
+            let r = r.map(|r| {
+                let ad = (m.r32(s(0x5C)) as i32).wrapping_abs() as u32;
+                if ad >> 18 == 0 { r.wrapping_add(0xC) } else { r }
+            });
+            if !pick(m, r, 0x12_A029) || m.faulted() {
+                return true;
+            }
+            let v = m.r32(m.r32(surf).wrapping_add(0x1C));
+            let mat = m.r32(m.r32(s(4)).wrapping_add(8));
+            if m.faulted() {
+                return true;
+            }
+            tex_vectors(m, surf, v, mat);
+            if m.faulted() {
+                return true;
+            }
+            let w = m.r32(s(0x20));
+            let e18 = m.r32(s(0x18)).wrapping_mul(0x18_6A0);
+            let e1c = m.r32(s(0x1C)).wrapping_mul(0x18_6A0);
+            let mul = |a: u32, b: u32| (a as i32 as i64).wrapping_mul(b as i32 as i64) as u64;
+            let u = mul(m.r32(s(0x24)), e18).wrapping_add(mul(m.r32(s(0x28)), e1c)).wrapping_add(mul(m.r32(s(0x2C)), w));
+            let t = mul(m.r32(s(0x30)), e18).wrapping_add(mul(m.r32(s(0x34)), e1c)).wrapping_add(mul(m.r32(s(0x38)), w));
+            let c = ((t >> 10) as u32 & 0xFFFF_0000) | ((u >> 26) as u32 & 0xFFFF);
+            let base = m.r32(m.r32(surf).wrapping_add(0xC));
+            if !m.faulted() {
+                m.w32(s(0x18), base.wrapping_sub(c));
+            }
+        }
+        _ => return false,
+    }
+    true
+}

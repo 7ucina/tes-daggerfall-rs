@@ -14,8 +14,171 @@ use crate::motion::{STEP, WALKING};
 pub trait WalkHooks {
     fn call(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32;
     /// 81343(x, y): the steering region under the cursor - its direction
-    /// (0..8) and its corner (x, y): screen layout, a hook.
-    fn region(&mut self, m: &mut Machine, x: u32, y: u32) -> (u32, u32, u32);
+    /// (0..8) and its corner (x, y). Default: the port, [`region`].
+    fn region(&mut self, m: &mut Machine, x: u32, y: u32) -> (u32, u32, u32) {
+        region(m, x, y)
+    }
+    /// 804C8(dir): the cursor for a steering region. Default: the port,
+    /// [`cursor`].
+    fn cursor(&mut self, m: &mut Machine, dir: u32)
+    where
+        Self: Sized,
+    {
+        cursor(m, self, dir)
+    }
+    /// 80A72(kind): a click in the view (0 the button, 1 the key's).
+    /// Default: the port, [`click`].
+    fn click(&mut self, m: &mut Machine, kind: u32)
+    where
+        Self: Sized,
+    {
+        click(m, self, kind)
+    }
+}
+
+/// The steering regions' edges (rows at [1A5B1C]/[1A5B1E], columns at
+/// [1A5B20]/[1A5B22]) and the outer corners ([142940] x, [142944] y).
+const ROWS: u32 = 0x1A_5B1C;
+const COLS: u32 = 0x1A_5B20;
+
+/// 81343(x, y): the steering region under the cursor: the row 0/3/6 by y
+/// against [1A5B1C] and [1A5B1E] (signed words), the column +0/+1/+2 by x
+/// against [1A5B20] and [1A5B22]; each axis's corner the region's start (the
+/// first row's and column's from [142944]/[142940]). Returns (region,
+/// corner x, corner y).
+pub fn region(m: &Machine, x: u32, y: u32) -> (u32, u32, u32) {
+    let w = |a: u32| m.r16(a) as i16 as i32;
+    let (x, y) = (x as i32, y as i32);
+    let (mut d, ry) = if w(ROWS) > y {
+        (0, w(0x14_2944))
+    } else if w(ROWS + 2) > y {
+        (3, w(ROWS))
+    } else {
+        (6, w(ROWS + 2))
+    };
+    let rx = if w(COLS) > x {
+        w(0x14_2940)
+    } else if w(COLS + 2) > x {
+        d += 1;
+        w(COLS)
+    } else {
+        d += 2;
+        w(COLS + 2)
+    };
+    (d, rx as u32, ry as u32)
+}
+
+/// 8036E: the steering regions from the view's size ([1789FD] width,
+/// [1789FF] height, signed words) and its corner ([142940] x, [142944] y):
+/// a third of each ([1A5B28]/[1A5B2A]), the row edges at a third and two
+/// thirds down ([1A5B1C]/[1A5B1E]) and the column edges across
+/// ([1A5B20]/[1A5B22]) - signed divisions, words stored.
+pub fn set_regions(m: &mut Machine) {
+    let w = |m: &Machine, a: u32| m.r16(a) as i16 as i32;
+    let (vw, vh) = (w(m, 0x17_89FD) / 3, w(m, 0x17_89FF) / 3);
+    let (cx, cy) = (w(m, 0x14_2940), w(m, 0x14_2944));
+    m.w16(0x1A_5B28, vw as u16);
+    m.w16(0x1A_5B2A, vh as u16);
+    m.w16(ROWS, vh.wrapping_add(cy) as u16);
+    m.w16(ROWS + 2, (vh * 2).wrapping_add(cy) as u16);
+    m.w16(COLS, vw.wrapping_add(cx) as u16);
+    m.w16(COLS + 2, cx.wrapping_add(vw * 2) as u16);
+}
+
+/// The cursor's position (XnGine's, signed words).
+const CURSOR_XY: u32 = 0x12_AC04;
+
+/// 8059B: the arrow: XnGine saves what's under it (144E84, the 10x10 save
+/// at 1A5A68), the position kept ([1A5B14], [1A5ACC]), the arrow drawn
+/// (144FB4 with the picture at [195BE4]), the mouse's motion read
+/// (12B47E into [195F64]/[195F66]) and dropped.
+pub fn arrow(m: &mut Machine, h: &mut impl WalkHooks) {
+    let (x, y) = (m.r16(CURSOR_XY) as i16 as u32, m.r16(CURSOR_XY + 2) as i16 as u32);
+    h.call(m, 0x14_4E84, &[x, y, 0xA, 0xA, 0x1A_5A68, 0]);
+    m.w32(0x1A_5B14, m.r16(CURSOR_XY) as i16 as u32);
+    m.w32(0x1A_5ACC, m.r16(CURSOR_XY + 2) as i16 as u32);
+    let (x, y) = (m.r16(CURSOR_XY) as i16 as u32, m.r16(CURSOR_XY + 2) as i16 as u32);
+    let pic = m.r32(0x19_5BE4);
+    h.call(m, 0x14_4FB4, &[x, y, 0xA, 0xA, pic]);
+    h.call(m, 0x12_B47E, &[0x19_5F64, 0x19_5F66]);
+    m.w16(0x19_5F66, 0);
+    m.w16(0x19_5F64, m.r16(0x19_5F66));
+}
+
+/// 804C8(dir): the cursor for a steering region. Nothing while [1940D5]
+/// bit 2; the arrow (8059B) with a screen up ([196272]) or [1940D4] bit 2;
+/// in mouse-look ([195E7A] 1) nothing, or the arrow with [195E7F]; else
+/// the region's picture: the list at [1A5B18] walked `dir` (its low word)
+/// records on (each +0Ah's size plus a 0Ch header), drawn at the cursor
+/// (144FB4 with its +4/+6 size and its data at +0Ch).
+pub fn cursor(m: &mut Machine, h: &mut impl WalkHooks, dir: u32) {
+    if m.r8(0x19_40D5) & 4 != 0 {
+        return;
+    }
+    if m.r8(0x19_6272) != 0 || m.r8(0x19_40D4) & 4 != 0 {
+        return arrow(m, h);
+    }
+    if m.r8(0x19_5E7A) == 1 {
+        if m.r8(0x19_5E7F) != 0 {
+            arrow(m, h);
+        }
+        return;
+    }
+    let mut p = m.r32(0x1A_5B18);
+    let mut c = dir;
+    loop {
+        c = c.wrapping_sub(1);
+        if c as u16 == 0xFFFF {
+            break;
+        }
+        p = p.wrapping_add(m.r16(p + 0xA) as u32).wrapping_add(0xC);
+        if m.faulted() {
+            return;
+        }
+    }
+    let (w, ht) = (m.r16(p + 4) as u32, m.r16(p + 6) as u32);
+    let (x, y) = (m.r16(CURSOR_XY) as i16 as u32, m.r16(CURSOR_XY + 2) as i16 as u32);
+    h.call(m, 0x14_4FB4, &[x, y, w, ht, p.wrapping_add(0xC)]);
+}
+
+/// The pick's 12h-byte result (the original's is a local of 80A72; here a
+/// scratch block no digest covers). 13F4B fills it: +0 bit 0 a hit, +4
+/// what was hit.
+pub const CLICK_BUF: u32 = 0x3E_0300;
+
+/// 80A72(kind): a click in the view, when clicks are on ([187CA8]). The
+/// button's (0): the pick (13F4B) at the cursor in mouse-look with
+/// [195E7F], else 6 right and down of it (the arrow's point). The key's
+/// (1): the cursor moved to the view's centre (XnGine's [CEA30]/[CEA34])
+/// and the pick there. A hit (+0 bit 0): 74024 on what was hit (+4);
+/// else a held spell ([195B40]) let go (5BCDE) and cleared. The pick is
+/// a hook here (`call(0x13F4B, [x, y])`, filling [`CLICK_BUF`]); so are
+/// 74024 (`[+4]`) and 5BCDE.
+pub fn click(m: &mut Machine, h: &mut impl WalkHooks, kind: u32) {
+    if m.r8(0x18_7CA8) == 0 {
+        return;
+    }
+    let (x, y) = if kind == 0 {
+        let (x, y) = (m.r16(CURSOR_XY) as i16 as i32, m.r16(CURSOR_XY + 2) as i16 as i32);
+        if m.r8(0x19_5E7A) == 1 && m.r8(0x19_5E7F) != 0 {
+            (x, y)
+        } else {
+            (x.wrapping_add(6), y.wrapping_add(6))
+        }
+    } else {
+        m.w16(CURSOR_XY, m.r16(0xC_EA30));
+        m.w16(CURSOR_XY + 2, m.r16(0xC_EA34));
+        (m.r16(0xC_EA30) as i16 as i32, m.r16(0xC_EA34) as i16 as i32)
+    };
+    h.call(m, 0x1_3F4B, &[x as u32, y as u32]);
+    if m.r32(CLICK_BUF) & 1 != 0 {
+        let what = m.r32(CLICK_BUF + 4);
+        h.call(m, 0x7_4024, &[what]);
+    } else if m.r32(0x19_5B40) != 0 {
+        let held = m.r32(0x19_5B40);
+        h.call(m, 0x5_BCDE, &[held]);
+        m.w32(0x19_5B40, 0);
+    }
 }
 
 /// The camera (the player's moving object).
@@ -308,7 +471,7 @@ pub fn steer(m: &mut Machine, h: &mut impl WalkHooks, dir: u32) -> Option<()> {
             m.w32(SIDE, 0);
             m.w32(TURN, 0);
             if m.r8(BUTTONS) & 1 != 0 {
-                h.call(m, 0x8_0A72, &[0]);
+                h.click(m, 0);
             }
         }
         5 => {
@@ -574,7 +737,7 @@ pub fn frame(m: &mut Machine, h: &mut impl WalkHooks) -> Option<()> {
     }
     let (cx, cy) = (m.r16(CURSOR_X) as i16 as u32, m.r16(CURSOR_Y) as i16 as u32);
     let (mut dir, rx, ry) = h.region(m, cx, cy);
-    h.call(m, 0x8_04C8, &[dir as u16 as i16 as u32]);
+    h.cursor(m, dir as u16 as i16 as u32);
     if m.r8(0x19_6272) != 0 {
         return Some(());
     }
@@ -799,13 +962,13 @@ pub fn frame(m: &mut Machine, h: &mut impl WalkHooks) -> Option<()> {
     }
     if m.r8(0x19_5E7A) == 1 && m.r8(0x19_6272) == 0 {
         if m.r8(0x19_5E7F) != 0 && m.r8(BUTTONS) & 1 != 0 && m.r8(LAST_BUTTONS) & 1 == 0 {
-            h.call(m, 0x8_0A72, &[0]);
+            h.click(m, 0);
         }
         if crate::input::pressed(m, 0x12) != 0 {
-            h.call(m, 0x8_0A72, &[1]);
+            h.click(m, 1);
         }
     } else if m.r8(0x19_6272) == 0 && m.r8(BUTTONS) & 2 != 0 && m.r8(0x19_40D6) & 0x40 == 0 {
-        h.call(m, 0x8_0A72, &[0]);
+        h.click(m, 0);
     }
     let carry = m.r32(CARRY);
     ride_sound(m, h, carry);
