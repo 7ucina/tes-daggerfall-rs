@@ -399,11 +399,22 @@ impl Engine {
     /// start position (4F4B7), with the character the booted data holds.
     /// No FACTION.TXT, no world updates, the clock as 4ED36 left it.
     pub fn scene(img: &Image) -> Result<Engine, String> {
+        Engine::scene_at(img, None)
+    }
+
+    /// `scene` started elsewhere (scene.py's `start`): the region, the
+    /// index into its locations and b'd' (a dungeon) or b't' (outdoors).
+    pub fn scene_at(img: &Image, start: Option<(u8, u32, u8)>) -> Result<Engine, String> {
         let b = boot::boot(img, &["Z.CFG"], &["PATH=C:\\"]).ok_or("boot")?;
         let mut e = Engine { m: b.m, h: Defaults::default() };
         e.prepare()?;
         let (m, h) = (&mut e.m, &mut e.h);
         m.guard(|m| newgame::finish_character(m, h)).flatten().ok_or("character")?;
+        if let Some((region, location, kind)) = start {
+            m.w8(0x1A_5C2B, region);
+            m.w32(0x1A_5BDC, location);
+            m.w8(0x19_5C50, kind);
+        }
         m.guard(|m| newgame::start_position(m, h)).flatten().ok_or_else(|| format!("start position {:?}", h.errors))?;
         if m.exit_code.is_some() {
             return Err(format!("start: game ended {:?}", h.errors));
