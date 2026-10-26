@@ -26,6 +26,10 @@ pub fn answer(d: &mut Defaults, m: &mut Machine, addr: u32, args: &[u32]) -> Opt
         }
     };
     let r = match addr {
+        // 82609(w): a wall's texture climbable (walk.rs); C7FD9: XnGine's
+        // distance across (attack::across)
+        0x8_2609 => Some(crate::walk::climbable(a(0)) as u32),
+        0xC_7FD9 => Some(crate::attack::across(a(0), a(1), a(2), a(3))),
         // 23C72(a, b): the line of sight
         0x2_3C72 => crate::collide::sight(m, d, a(0), a(1)),
         // 2455D(o): the floor under o over the whole world
@@ -77,6 +81,12 @@ pub fn answer(d: &mut Defaults, m: &mut Machine, addr: u32, args: &[u32]) -> Opt
         0x7_3B3E => {
             let mut b = crate::frame::ByCall::new(d);
             crate::attack::arrow_flight(m, &mut b, a(0))
+        }
+        // 99922(door, closing): a door started moving (a creature walking
+        // into a shut one, collide.rs): nonzero when it moves
+        0x9_9922 => {
+            let mut b = crate::frame::ByCall::new(d);
+            Some(crate::attack::set_moving(m, &mut b, a(0), a(1)))
         }
         0x7_4024 => {
             let mut b = crate::frame::ByCall::new(d);
