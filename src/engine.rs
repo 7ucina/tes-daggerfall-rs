@@ -229,6 +229,8 @@ pub struct Defaults {
     /// Which of 13F4B's three stale words `stale` gives next (the swing's
     /// pick buffer, then the two dwords held there).
     pick_stale: u8,
+    /// 12B136's reads this turn (`mouse_read`).
+    mouse_reads: u32,
 }
 
 /// 733AD's pick buffer (the original's a local on its stack): the
@@ -291,6 +293,10 @@ impl Defaults {
         // sound.c, the sample cache, SOS's songs and the digital calls
         // (engineaudio.rs)
         if let Some(r) = crate::engineaudio::route(m, self, addr, args) {
+            return r;
+        }
+        // time passing's and the save's ported callees (enginetime.rs)
+        if let Some(r) = crate::enginetime::route(m, self, addr, args) {
             return r;
         }
         // the HUD's and the screens' pictures, the font, the message lines
@@ -362,12 +368,15 @@ impl Defaults {
             }
             // through the frame's hook sets (frame::ByCall): damage dealt
             // (damage.rs), a hit's flash (missile.rs), the sound channels
-            // and the music (sound.rs). Not 72360 (a moment's fatigue,
-            // rest::tick_fatigue): routed, the travel map's journey
-            // exhausts the player and the Engine's turn faults
-            // (wholeframe-5.md)
+            // and the music (sound.rs), a moment's fatigue 72360
+            // (rest::tick_fatigue)
             let mut by = crate::frame::ByCall::new(self);
             match addr {
+                // 26565: a minute's encounter roll and its spawns (spawn.rs)
+                0x2_6565 => {
+                    let _ = crate::spawn::roll(m, &mut by, a(0), a(1));
+                    return 0;
+                }
                 0x2_E914 => return crate::damage::apply_damage(m, &mut by, a(0), a(1) as i32, a(2)).unwrap_or(0) as u32,
                 0x2_F490 => {
                     let _ = crate::missile::flash(m, &mut by, a(0), a(1), a(2));
@@ -397,8 +406,44 @@ impl Defaults {
                     crate::sound::replay_music(m, &mut by);
                     return 0;
                 }
+                0x7_2360 => {
+                    let _ = crate::rest::tick_fatigue(m, &mut by);
+                    return 0;
+                }
+                // 717EC, the rest key: the rest screen set up (its frame,
+                // 7193D, is frame.rs's)
+                0x7_17EC => {
+                    crate::rest::start_rest(m, &mut by);
+                    return 0;
+                }
                 _ => {}
             }
+        }
+        // 6CB53: a file loaded onto the heap, for real (the rest screen's
+        // pictures among others)
+        if addr == 0x6_CB53 {
+            let a = |i: usize| args.get(i).copied().unwrap_or(0);
+            return disk::load_file(m, self, a(0), a(1)).unwrap_or(0);
+        }
+        // 12B136, the mouse driver's read: a held button let go without a
+        // front end (the waits for a click's release end), the next
+        // frame's input with one (`mouse_read`)
+        if addr == 0x12_B136 {
+            self.mouse_read(m);
+            return 0;
+        }
+        // 7CA85: text centred on x with a shadow (screen.rs; the rest
+        // screen's hours)
+        if addr == 0x7_CA85 {
+            let a = |i: usize| args.get(i).copied().unwrap_or(0);
+            let _ = crate::screen::text_centred_in(m, a(0), a(1) as i32, a(2) as i32, a(3) as u8, a(4) as u8);
+            return 0;
+        }
+        // 143914: the clip rectangle's rows filled with a colour
+        // (screen::clear; the rest screen clears the view with it)
+        if addr == 0x14_3914 {
+            let _ = crate::screen::clear(m, args.first().copied().unwrap_or(0));
+            return 0;
         }
         // 4A6B5: TEXT.RSC's record into 190FE4, for real (text.rs; the
         // start's "You pass a stack of firewood" among others)
@@ -669,6 +714,15 @@ impl Defaults {
                 let _ = crate::msgbox::open(m, &mut Screens(self), text, kind);
                 return 0;
             }
+            // 3F09F, TEXT.RSC's record in the box: likewise shown for real
+            // under a feed (msgbox.rs; the frame's hooks log the id alone,
+            // and a kind not given is 1, as 3EC2A's)
+            0x3_F09F if self.feed.is_some() => {
+                let id = args.first().copied().unwrap_or(0);
+                let kind = args.get(1).copied().unwrap_or(1);
+                let _ = crate::msgbox::open_record(m, &mut Screens(self), id, kind);
+                return 0;
+            }
             // the travel map: its opening 9A993 (kind) and its buttons'
             // handlers (the frame 9AC43 is FrameHooks::screen's)
             0x9_A993 => return crate::travelbuttons::open(m, &mut Screens(self), args.first().copied().unwrap_or(0)).unwrap_or(0),
@@ -684,6 +738,11 @@ impl Defaults {
             0x5_ABE6 => {
                 let a = |i: usize| args.get(i).copied().unwrap_or(0);
                 crate::enginecast::cast(self, m, a(0), a(1), a(2));
+                return 0;
+            }
+            // 5A72F: a minute of a creature's effects (enginecast.rs)
+            0x5_A72F => {
+                crate::enginecast::tick(self, m, args.first().copied().unwrap_or(0));
                 return 0;
             }
             0x8_5163 => return crate::model::lookup(m, self, args.first().copied().unwrap_or(0)).unwrap_or(0),
@@ -738,13 +797,6 @@ impl Defaults {
                 }
                 _ => 0,
             },
-            // 1DF7F (it only calls 1DD39): load the region's tables, for
-            // real (an area load after a region change: a save's load
-            // sets the region to FFh first, so it always changes region)
-            0x1_DF7F => {
-                let _ = map::load_region(m, self, args[0]);
-                0
-            }
             // 25BDD: a random encounter's creature (encounter.rs) - the
             // dungeon's two tables of creatures for its random-monster
             // markers (263D0); a constant 40h made them all ASCR0149
@@ -923,9 +975,10 @@ impl crate::xnmodel::PrepHooks for Defaults {
 }
 
 impl RegionHooks for Defaults {
+    /// 86314: the region's area left for real (enter.rs: the automap
+    /// saved, 86D37, the location table freed).
     fn leave_area(&mut self, m: &mut Machine) {
-        *self.answered.entry(0x8_6D37).or_insert(0) += 1;
-        let _ = m;
+        let _ = crate::enter::leave_region(m, self);
     }
     /// The region's tables, really read (1DD39).
     fn load_region(&mut self, m: &mut Machine, region: u32) {
@@ -1112,6 +1165,7 @@ impl Engine {
     pub fn turn(&mut self, inp: &Input) -> Option<()> {
         let m = &mut self.m;
         apply_input(m, inp);
+        self.h.mouse_reads = 0;
         let h = &mut self.h;
         let r = m.guard(|m| mainloop::iteration(m, h)).flatten();
         if let Some(msg) = m.unhooked_fatal.take() {
@@ -1577,14 +1631,17 @@ impl Defaults {
         m.w8(input::KEYS + code, 0);
     }
 
-    /// 12B136, the mouse read while its buttons are down (the callers loop
-    /// on [12AC00]): the next frame's input, or let go without a feed.
+    /// 12B136, the mouse driver's read: with a feed, a held button takes
+    /// the next frame's input; without, the turn's first read finds the
+    /// buttons as the turn holds them and a later one (a wait for the
+    /// click's release) finds them let go.
     fn mouse_read(&mut self, m: &mut Machine) {
         if self.feed.is_some() && m.r8(MOUSE) != 0 {
             self.present(m);
-        } else {
+        } else if self.mouse_reads != 0 {
             m.w8(MOUSE, 0);
         }
+        self.mouse_reads += 1;
     }
 }
 
