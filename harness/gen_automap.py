@@ -129,8 +129,9 @@ def event(r):
     """The next frame's input: a mouse (on a button now and then), an
     arrow key, escape."""
     k = r.random()
-    if k < 0.45:
-        x0, y0, x1, y1 = r.choice(BUTTONS)
+    if k < 0.6:
+        # the note and map-click buttons more often (they need a pick)
+        x0, y0, x1, y1 = r.choice(BUTTONS + [BUTTONS[10], BUTTONS[11]] * 3)
         x, y = r.randrange(x0 + 1, x1), r.randrange(y0 + 1, y1)
     else:
         x, y = r.randrange(0, 320), r.randrange(0, 200)
