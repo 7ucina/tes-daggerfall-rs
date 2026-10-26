@@ -58,7 +58,7 @@ def item(p, o):
     b = o + 0x47
     if r.random() < 0.2:
         p.append((b + 0x20, 2, 3))
-        p.append((b + 0x22, 2, r.choice([0x12, 0x12, 0x11, 0x13])))
+        p.append((b + 0x22, 2, r.choice([0x12, 0x12, 0x11, 0x13, 0x112, 0xFF12])))
     else:
         p.append((b + 0x20, 2, r.choice([3, 2, 4, word16()])))
         p.append((b + 0x22, 2, r.choice([0x12, 0, word16()])))
@@ -78,7 +78,7 @@ def obj_at():
 
 def strengths(p):
     p.append((REPAIR, 4, r.choice([0, 1, 5, 0x10, 0xFFFF, 0x10000, 0x8000, r.getrandbits(32), r.randrange(0x40)])))
-    p.append((CHEAT, 4, r.choice([0, 0, 0, 1, 0x100])))
+    p.append((CHEAT, 4, r.choice([0, 0, 0, 1, 0x100, 0x10000])))
 
 
 def tree(p, n):
@@ -123,6 +123,7 @@ for n in range(N):
     if k < 0.15:
         o = obj_at()
         strengths(pokes)
+        pokes.append((o + 0x17, 2, r.choice([0, 1, 0xFFFF, r.getrandbits(16)])))
         pokes.append((CLOCK, 4, r.choice([0, 0x1F, 0x20, 0xFFFFFFE0, 0x80000000, r.getrandbits(32)])))
         op, addr, args = 'show %x' % o, 0x7E31C, (o,)
     elif k < 0.45:
