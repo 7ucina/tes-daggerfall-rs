@@ -23,6 +23,22 @@ fn answer(e: &mut Engine, addr: u32, args: &[u32]) -> u32 {
     r
 }
 
+/// 72360, a moment's fatigue (rest::tick_fatigue): 11 points (64ths) off
+/// in play, nothing while resting (mode 10h).
+#[test]
+fn a_moment_tires() {
+    let Some(mut e) = new_game() else { return };
+    let p = e.m.r32(0x19_5BE0);
+    e.m.w8(0x19_6274, 0);
+    let before = e.m.r16(p + 0x9B);
+    answer(&mut e, 0x7_2360, &[]);
+    assert_eq!(e.defaulted().get(&0x7_2360), None, "72360 runs for real");
+    assert_eq!(e.m.r16(p + 0x9B), before - 11, "a moment's fatigue");
+    e.m.w8(0x19_6274, 0x10);
+    answer(&mut e, 0x7_2360, &[]);
+    assert_eq!(e.m.r16(p + 0x9B), before - 11, "none while resting");
+}
+
 /// 4AB2F(minutes): the game's clock (minutes) moves on by them.
 #[test]
 fn minutes_pass() {

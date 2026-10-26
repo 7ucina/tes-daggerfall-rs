@@ -570,8 +570,39 @@ pub fn weather_fall(m: &mut Machine, h: &mut impl SkyHooks) {
 /// The Engine's routes: the fog 50C23 (fog.rs), the sky 3478D, the rain's
 /// speeds C9C70 (pace.rs), the rain and snow 3533F and XnGine's rain C9A89
 /// and snow C9CB9 (weather.rs). Some(EAX) when `addr` is one.
+/// 34F3F: a minute of the sky: the view turned as the player looks
+/// (137000/137725, the pitch to 11 bits here too), the sun on its orbit
+/// (351B6: 1000 out, a turn every 9C4h minutes) and its phase [198580]
+/// (the day, to 5 bits), the moon opposite (-1000 out, a turn every DACh
+/// minutes) and its phase [198588] (from 1680h minutes on).
+pub fn minute(m: &mut Machine) {
+    let y = yaw(m);
+    let p = pitch(m) & 0x7FF;
+    turn_view(m, y, p);
+    let c = m.r32(MINUTES);
+    orbit(m, SUN_AT, 1000, c % 0x9C4, 0x9C4);
+    m.w32(0x19_8580, (c / 0x5A0) & 0x1F);
+    orbit(m, MOON_AT, (-1000i32) as u32, c % 0xDAC, 0xDAC);
+    m.w32(0x19_8588, (c.wrapping_add(0x1680) / 0x5A0) & 0x1F);
+}
+
+/// 351B6: the point `t` of `period` minutes round an orbit `dist` out:
+/// the angle (t x 800h / period, signed) gives x (the sine table x 2000h)
+/// at +0, minus y (the cosine table's) at +4, the distance at +8.
+fn orbit(m: &mut Machine, at: u32, dist: u32, t: u32, period: u32) {
+    let a = ((t << 11) as i32 / period as i32) as u32;
+    m.w32(at.wrapping_add(8), dist);
+    m.w32(at, fixmul(0x2000, m.r32(SINES.wrapping_add(a.wrapping_mul(4)))));
+    let y = fixmul(0x2000, m.r32(COSINES.wrapping_add(a.wrapping_mul(4))));
+    m.w32(at.wrapping_add(4), y.wrapping_neg());
+}
+
 pub fn route(m: &mut Machine, h: &mut impl SkyHooks, addr: u32) -> Option<u32> {
     match addr {
+        0x3_4F3F => {
+            minute(m);
+            Some(0)
+        }
         0x5_0C23 => {
             crate::fog::light(m);
             Some(0)
