@@ -411,7 +411,7 @@ pub(crate) fn itoa(m: &mut Machine, v: i32, buf: u32) -> u32 {
 }
 
 /// A0D8F utoa (base 10).
-fn utoa(m: &mut Machine, v: u32, buf: u32) -> u32 {
+pub fn utoa(m: &mut Machine, v: u32, buf: u32) -> u32 {
     let s = v.to_string();
     for (i, b) in s.bytes().chain([0]).enumerate() {
         m.w8(buf + i as u32, b);
