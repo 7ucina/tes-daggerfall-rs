@@ -60,6 +60,10 @@ didn't finish" run.
 - The rule is in docs/HARNESS.md under "Self-modifying code".
 
 **Cost.** One uc_ctl call per host write, ~4–9 µs on the loaded machine.
+gen_bank (stub-heavy) took 44–46 s before and 36–61 s after: the
+difference is within the load's noise. Without the hook, the scene's
+frame is ~3 s again (it was ~17 s under smc.py). steprun runs about 50k
+instructions/s.
 
 **For the parallel rounds:** render.txt, rendertex.txt and the screens'
 vectors do not change. Renderer part 5 and screens part 5 can keep
