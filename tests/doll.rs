@@ -110,10 +110,6 @@ fn matches_original() {
         for (i, &(at, size)) in REGIONS.iter().enumerate() {
             put(&mut m, at, &fill(seed ^ (i as u64 + 1), size as usize));
         }
-        // the faults' top of memory, which the per-case restore leaves
-        put(&mut m, 0x1FF_0000, &fill(seed ^ 0x7f7f, 0x10000));
-        // 135D00's record: only its header and rows are written below
-        put(&mut m, RECBUF, &[0; 0x10000]);
         for i in 0..200 {
             m.w32(0x14_2950 + 4 * i, 320 * i);
         }

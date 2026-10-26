@@ -32,11 +32,12 @@ session never turns either queue on).
   one to four queued objects (the case's and a moved copy) and 0..3 flats,
   12A870 run for real - the queue walk, 140284 and the polygon pass, the
   background fill, the span loop, the flats - and the screen digested.
-  The drawer table is solid colours, span ends and one stubbed drawer
-  (12A700, logged as the hook); the surface pool's shade tables point at
+  The drawer table is solid colours and span ends (12A700 was stubbed
+  here until the set-up drawers ran for real in the port; they need
+  surfaces this set-up doesn't build, so it's out); the surface pool's shade tables point at
   one table (the polygon pass leaves +14h to the set-up drawers, R25's).
-  Most polygons are turned to face the eye. Outcomes: 169 ok 0, 16 ok 1
-  (refused), 14 faults, 1 hang (the original never leaves the span loop;
+  Most polygons are turned to face the eye. Outcomes: 171 ok 0, 6 ok 1
+  (refused), 22 faults, 1 hang (the original never leaves the span loop;
   the port's loop has no budget, so the test skips that line); 42 frames
   reach the picture lookup, 104 run the flats' walk.
 - **flats.txt** (harness/gen_flats.py, boot session, 1000 cases): 12A814

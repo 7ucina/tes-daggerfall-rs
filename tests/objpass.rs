@@ -103,7 +103,7 @@ fn frame_view(m: &mut Machine, seed: u32) {
 
 /// gen_poly's 135D00 stub (the carry from the second call on when
 /// `fail`); 140284 isn't reached through the hooks here. In a frame,
-/// gen_poly's 6A319 and 12A700 stubs (the hook's log).
+/// gen_poly's 6A319 and 154E20 stubs (the hook's log).
 struct Rec {
     calls: Vec<String>,
     fail: bool,

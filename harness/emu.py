@@ -200,6 +200,9 @@ class Emu:
         # stubs and RET_MAGIC through one native hook (stubhook.py: a code
         # hook per stub made every instruction check them all)
         self._stubhook = stubhook.install(self, self._stub, RET_MAGIC)
+        if os.environ.get('SMC'):
+            import smc
+            smc.install(self)
         if self._stubhook is None:
             self.uc.hook_add(UC_HOOK_CODE, self._code, begin=RET_MAGIC, end=RET_MAGIC)
         else:

@@ -86,6 +86,9 @@ impl daggerfall::render::RenderHooks for NoHooks {
     fn call(&mut self, _: &mut Machine, addr: u32, _: &[u32]) -> u32 {
         panic!("set-up drawer reached the hook at {addr:x}");
     }
+    fn picture(&mut self, _: &mut Machine, _: u32, _: u32) -> Option<u32> {
+        panic!("set-up drawer reached the picture lookup");
+    }
 }
 
 /// A block-6 line: the surface, its records (the line's ordered writes),
