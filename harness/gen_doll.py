@@ -99,10 +99,6 @@ def case(n, aim):
     e.write(0x1E00000, bytes(0x200000))
     for i, (a, size) in enumerate(REGIONS):
         e.write(a, bytes(fill(seed ^ (i + 1), size)))
-    # the faults' top of memory, which the per-case restore leaves
-    e.write(0x1ff0000, bytes(fill(seed ^ 0x7f7f, 0x10000)))
-    # 135D00's record: only its header and rows are written below
-    e.write(RECBUF, bytes(0x10000))
     writes = []
 
     def w(a, size, v):
