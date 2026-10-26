@@ -52,8 +52,7 @@ fn weather(m: &mut Machine) {
     crate::calendar::roll_weather(m, k);
 }
 
-/// FACTION.TXT's loader's fatal box through the archive hooks' box.
-/// texture memory's hooks with XnGine's span buffer 15C200 run for real.
+/// Texture memory's hooks, with XnGine's span buffer 15C200 run for real.
 struct Tex<'a, H>(&'a mut H);
 
 impl<H: GameInitHooks> texture::TexHooks for Tex<'_, H> {
@@ -66,6 +65,7 @@ impl<H: GameInitHooks> texture::TexHooks for Tex<'_, H> {
     }
 }
 
+/// FACTION.TXT's loader's fatal box through the archive hooks' box.
 struct Faction<'a, H>(&'a mut H);
 
 impl<H: GameInitHooks> crate::factiontxt::FactionLoadHooks for Faction<'_, H> {

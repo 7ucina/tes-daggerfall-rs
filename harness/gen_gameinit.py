@@ -13,7 +13,7 @@ Lines (init | plants | answers | outcome | log | digests):
 - plants: ADDR:HEX bytes written on both sides before 4ED36 ([46C] the
   clock srand and [195C40] take, [185208] texture memory's size,
   [153404] XnGine's driver number, [1962AA] the error-being-reported flag
-  the fatal boxes return on);
+  the fatal boxes return on, [196281] the flag 7EEAF clears);
 - answers: the sound start-up 68A1D's result, the carry 153500's
   driver call gives, 1 when dagger.grd is made under the hard-disk
   root (in both DOS models), and XnGine's PIT count CE8B2 answers;
@@ -183,6 +183,9 @@ def case(k):
         ps.append((0x153404, r.choice([1, 2, 1, 5, 0xFFFFFFFF]).to_bytes(4, 'little')))
     if r.random() < 0.15:
         ps.append((0x1962AA, bytes([1])))
+    if r.random() < 0.3:
+        # 7EEAF's flag, which it clears
+        ps.append((0x196281, bytes([r.choice([1, 0xFF])])))
     pl = plant(ps)
     ANSWER['sound'] = 0 if r.random() < 0.25 else r.choice([1, 1, 2, 0xFFFFFFFF])
     ANSWER['carry'] = r.choice([0, 1])

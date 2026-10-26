@@ -148,6 +148,11 @@ const FLATS: u32 = 0x19_18D4;
 const FLAT_COUNT: u32 = 0x19_5C90;
 const WORK_LINE: u32 = 0x19_03A4;
 
+/// The flat record [195C90] counts to.
+fn rec(m: &Machine) -> u32 {
+    FLATS.wrapping_add(m.r32(FLAT_COUNT).wrapping_mul(0x28))
+}
+
 /// 503AD: FLATS.CFG read into the work buffer [195C44] and parsed: per
 /// flat its archive and record (one word, archive << 7 | record), its name,
 /// the flags ('?' first: 2; a '2' after it: 1), two bytes and a word.
@@ -160,26 +165,29 @@ pub fn flats(h: &mut impl GameInitHooks, m: &mut Machine) -> Option<()> {
             break;
         }
         let b = number(m, &mut p);
-        let n = m.r32(FLAT_COUNT);
-        let rec = FLATS.wrapping_add(n.wrapping_mul(0x28));
-        m.w16(rec, (a << 7 | b) as u16);
-        line(m, &mut p, rec.wrapping_add(9));
+        // the record is found again from the count at each store (a long
+        // line copied to 1903A4 can run over the count)
+        m.w16(rec(m), (a << 7 | b) as u16);
+        let name = rec(m).wrapping_add(9);
+        line(m, &mut p, name);
         line(m, &mut p, WORK_LINE);
         let k = if m.r8(WORK_LINE) == 0x3F {
-            m.w8(rec + 6, m.r8(rec + 6) | 2);
+            let f = rec(m).wrapping_add(6);
+            m.w8(f, m.r8(f) | 2);
             1
         } else {
             0
         };
         if m.r8(WORK_LINE + k) == 0x32 {
-            m.w8(rec + 6, m.r8(rec + 6) | 1);
+            let f = rec(m).wrapping_add(6);
+            m.w8(f, m.r8(f) | 1);
         }
         let v = number(m, &mut p);
-        m.w8(rec + 7, v as u8);
+        m.w8(rec(m).wrapping_add(7), v as u8);
         let v = number(m, &mut p);
-        m.w8(rec + 8, v as u8);
+        m.w8(rec(m).wrapping_add(8), v as u8);
         let v = number(m, &mut p);
-        m.w16(rec + 4, v as u16);
+        m.w16(rec(m).wrapping_add(4), v as u16);
         m.w32(FLAT_COUNT, m.r32(FLAT_COUNT).wrapping_add(1));
         if m.faulted() {
             break;
