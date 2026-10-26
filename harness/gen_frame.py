@@ -909,7 +909,7 @@ def modes_writes(r, player):
         return r.choice([OPTN_AT, OPTN_AT, OPTN_AT, MODE_PIC])
     kind = r.choice(['talk', 'maker', 'icons', 'repair', 'daedra', 'menu', 'popup', 'panel', 'ticker',
                      'levelup', 'timers', 'training', 'pictures', 'spellmaker', 'court', 'pending',
-                     'levelup', 'spellmaker', 'spellmaker'])
+                     'levelup', 'spellmaker', 'spellmaker', 'quest'])
     MODE_KIND[0] = kind
     text = r.choice([b'Hello', b'A line\rand another\rthird', b'', b'x' * 60, b'Wide text in the panel here'])
     w = [(MODE_TEXT + i, 1, c) for i, c in enumerate(text + b'\0')]
@@ -1009,6 +1009,44 @@ def modes_writes(r, player):
             at = r.choice([((x0 + x1) // 2, (y0 + y1) // 2), (r.randrange(320), r.choice([0x22, 0x42, 0x62]))])
             mouse += [(0x12ac04, 2, at[0]), (0x12ac06, 2, at[1]), (0x12ac00, 1, [0, 1, 2]),
                       (0x196279, 1, [0, 0, 1]), (0x142309, 1, [0, 0, 0, 1])]
+            # aimed (drawn after the above): a click that reaches the
+            # adapter's hooks - an effect's row (its menu 7D62B), Add
+            # Effect (the list 7D24F), Buy with no spellbook (the notice
+            # 3EC2A), a setting dragged and let go (the cursor 12B49E),
+            # New Spell right-clicked with the library allowed (the pick
+            # 39C09). The font's height [12DA44] set (no font is loaded:
+            # 0 left no row clickable).
+            aim = r.choice([None, 'slot', 'slot', 'slot', 'add', 'buy', 'buy', 'drag', 'lib', 'fault'])
+            MODE_KIND[0] = 'spellmaker/%s' % aim
+
+            def button(handler):
+                i = [e.u32(0x17b23f + 12 * k + 8) for k in range(0x12)].index(handler)
+                x0, y0, x1, y1 = bt[i]
+                return [(0x12ac04, 2, (x0 + x1) // 2), (0x12ac06, 2, (y0 + y1) // 2)]
+            if aim:
+                w += [(0x12da44, 2, 9), (0x178a0a, 4, rec), (0x19962e, 1, 0), (0x1940d4, 1, 0),
+                      (rec, 1, r.randrange(0x20)), (rec + 1, 1, 0xff)]
+                click = [(0x196279, 1, 0), (0x142309, 1, 0)]
+            if aim == 'slot':
+                mouse += [(0x12ac06, 2, 0x1e + r.randrange(1, 9)), (0x12ac00, 1, 1)] + click
+            elif aim == 'add':
+                w += [(rec + 4, 1, 0xff)]
+                mouse += button(0x383cc) + [(0x12ac00, 1, 1)] + click
+            elif aim == 'buy':
+                w += [(rec + 0x2f, 1, ord('A')), (rec + 0x30, 1, 0), (rec + 8, 2, 0), (rec + 0xa, 2, 0),
+                      (rec + 0xc, 2, 0), (player + 0x3f, 4, 0), (0x195aa0, 4, player),
+                      (e.u32(0x195be0) + 0x85, 4, r.choice([0, 1000]))]
+                mouse += button(0x37e07) + [(0x12ac00, 1, 1)] + click
+            elif aim == 'drag':
+                w += [(0x19962e, 1, 1), (0x1940d5, 1, 4), (0x195f54, 2, r.randrange(320)),
+                      (0x195f52, 2, r.randrange(200))]
+                mouse += [(0x12ac00, 1, 0)] + click
+            elif aim == 'fault':
+                # the record at the top of memory: a fault inside 37014
+                w += [(0x178a0a, 4, r.choice([0x1fffff0, 0x1ffffd8]))]
+            elif aim == 'lib':
+                w += [(0x195ae8, 1, 1)]
+                mouse += button(0x38067) + [(0x12ac00, 1, 2)] + click
         fw += [(0x196274, 1, 2), (0x19626f, 1, [0, 0, 2])] + mouse
     elif kind == 'pending':
         # a spell effect's step (8B080): Recall's (1), or a routine on the
@@ -1030,6 +1068,14 @@ def modes_writes(r, player):
             mouse += [(0x12ac04, 2, (px + r.randrange(4, 40)) & 0xffff), (0x12ac06, 2, (py + r.randrange(4, 40)) & 0xffff),
                       (0x12ac00, 1, [0, 1, 1]), (0x196279, 1, 0)]
         fw += [(0x196274, 1, [0, 0, 8])] + mouse
+    elif kind == 'quest':
+        # a picked quest started (4C242): a real one (or none on disk)
+        # with the quests' list at the top of memory - its object made
+        # there faults inside the start
+        name = r.choice([b'00B00Y00.QBN', b'$CUREVAM.QBN', b'NOSUCH00.QBN'])
+        w += [(0x1961f5 + i, 1, c) for i, c in enumerate(name + b'\0')]
+        w += [(0x195a00, 4, r.choice([0x1ffffe0, 0x1fffff8]))]
+        fw += mouse
     else:
         # (the court's picture at the top of memory now and then: a fault
         # inside its step)
@@ -1197,6 +1243,11 @@ for n in range(count + AIMS + NMODES):
     if modes:
         mw, mode_fw = modes_writes(r, player)
         w += mw
+        # the player's and the creatures' 27 equipment slots (block +
+        # 16Fh) cleared: as the pool's words 67C04, 2F9EE and the hit
+        # 2D62F followed them as objects and faulted before the modes'
+        # screens were reached
+        w += [(o + 0x47 + 0x16f + 4 * i, 4, 0) for o in [player] + crs for i in range(27)]
     w = [(a, s, v & ((1 << (8 * s)) - 1)) for a, s, v in w]
     for a, s, v in w:
         e.write(a, v.to_bytes(s, 'little'))
