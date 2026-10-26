@@ -14,6 +14,7 @@ const VEHICLE: u32 = 0x19_5A98;
 struct Rec {
     answers: VecDeque<u32>,
     log: Vec<String>,
+    names: bool,
 }
 
 impl WalkHooks for Rec {
@@ -29,6 +30,11 @@ impl WalkHooks for Rec {
             parts.push(format!("{v:x}"));
         }
         common::log(m, &mut self.log, parts.join(" "));
+        // gen_walk's aimed frames: a move answering bit 4 met named objects
+        if addr == 0x2_34EB && self.names && v & 0x10 != 0 {
+            m.w32(0x19_5CD8, 0x3E_0200);
+            m.w32(0x19_5CD4, 0x3E_0220);
+        }
         v
     }
     /// 81343: the region and its corner from the case's answers, logged
@@ -65,7 +71,7 @@ fn matches_original() {
         }
         let args: Vec<u32> = if p[3] == "-" { vec![] } else { p[3].split(' ').map(hex).collect() };
         let answers = if p[4] == "-" { VecDeque::new() } else { p[4].split(' ').map(hex).collect() };
-        let mut h = Rec { answers, log: vec![] };
+        let mut h = Rec { answers, log: vec![], names: op == "framea" };
         let got: Option<u32> = match op {
             "step" => common::run(m, |m| Some(walk::step(m, &mut h, args[0]))),
             "rise" => common::run(m, |m| Some(walk::rise(m, &mut h, args[0]))),
@@ -87,7 +93,7 @@ fn matches_original() {
             }),
             "steer" => common::run(m, |m| walk::steer(m, &mut h, args[0]).map(|()| 0)),
             "speed" => common::run(m, |m| walk::speed(m, &mut h, args[1], args[2], args[3]).map(|()| 0)),
-            "frame" => common::run(m, |m| walk::frame(m, &mut h).map(|()| 0)),
+            "frame" | "framea" => common::run(m, |m| walk::frame(m, &mut h).map(|()| 0)),
             o => panic!("{o}"),
         };
         let (res, rcalls) = p[5].split_once(' ').unwrap();
@@ -112,5 +118,5 @@ fn matches_original() {
         }
         cases += 1;
     }
-    assert!(cases >= 4600, "{cases} cases");
+    assert!(cases >= 5800, "{cases} cases");
 }

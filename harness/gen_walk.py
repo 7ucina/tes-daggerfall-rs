@@ -40,8 +40,21 @@ def answer():
     return answers.pop(0) if answers else 0
 
 
+NAMES = [False]
+
+
+def stub_234eb(m):
+    v = answer()
+    calls.append('234eb %x %x %x %x %x' % (m.reg('eax'), m.reg('edx'), m.reg('ebx'), m.reg('ecx'), v))
+    if NAMES[0] and v & 0x10:
+        # (the aimed frames) a move that met named objects
+        e.w32(0x195cd8, 0x3e0200)
+        e.w32(0x195cd4, 0x3e0220)
+    m.set_reg('eax', v)
+
+
+e.stub(0x234eb, stub_234eb)
 for addr, tag, regs, ret in [
-    (0x234eb, '234eb', ('eax', 'edx', 'ebx', 'ecx'), answer),
     (0x69938, '69938', ('eax', 'edx', 'ebx'), None),
     (0x69ab8, '69ab8', ('eax', 'edx', 'ebx'), answer),
     (0x696a3, '696a3', ('eax',), None),
@@ -77,7 +90,7 @@ for addr, regs, ret in [
 MOVES = [0, 1, 2, 3, 4, 5, 6, 7, 8, 0xa, 0x12, 0x16, 0x17, 0x21]
 
 
-def case(n, r, aim=False, walk=False):
+def case(n, r, aim=False, walk=False, walk_aim=False):
     pw.restore()
     w = []
 
@@ -205,7 +218,50 @@ def case(n, r, aim=False, walk=False):
         answers.clear()
         answers.extend([pick(0, 0, 0, 0, 1), r.randrange(9), pick(0, 0x6b, r.randrange(0x140)),
                         pick(0, 0x30, r.randrange(0xc8))])
-        answers.extend(pick(0, 0, 0, 1, 2, 4, 5, 0xa, 0x10, 0xfb, 0x100, r.getrandbits(32)) for _ in range(12))
+        if walk_aim:
+            op = 'framea'
+            ticks, mins = e.u32(0x46c), e.u32(0x195bf4)
+            st(0x196d64, 2, pick(2, 2, 3, 0x12, 6))
+            st(0x1a5b30, 2, pick(0, 0, 0, 1))
+            st(0x1a5ae4, 4, pick((ticks - 0xe) & 0xffffffff, (ticks - 0xf) & 0xffffffff, ticks))
+            st(0x1a5b00, 4, pick((mins - 1) & 0xffffffff, (mins - 2) & 0xffffffff))
+            st(body + 0x89, 1, pick(0, 0, 0, 1, 8))
+            st(body + 0x40, 2, pick(0, 0, 0, 0x200))
+            st(body + 0x109, 2, pick(0x5f, 0x60, 0x32, 0, 0x64))
+            st(0x1940db, 1, pick(0, 0x20, 0, 4))
+            st(0x1940d7, 1, pick(0xff, 0x10, 0x20, 0))
+            st(0x1940d6, 1, pick(0, 0x40))
+            st(0x19628e, 1, pick(0, 1))
+            st(0x195cd4, 4, pick(0, 0x3e0220))
+            st(0x1a5af4, 4, pick(0, 0x40, 0xffffffc0))
+            st(0x196277, 1, pick(1, 1, 0))
+            st(0x19627d, 1, pick(0, 0, 1))
+            st(0x12ac00, 1, pick(3, 3, 2, 0, 1))
+            st(0x196279, 1, pick(1, 0, 2, 3))
+            st(0x195e7a, 1, pick(0, 1, 2))
+            st(0x195e7f, 1, pick(0, 0, 1))
+            st(0x195f64, 2, pick(2, 3, 0xfffe, 0xfffd, 0))
+            st(0x195ab0, 4, pick(55, 100, 1))
+            fl = (e.u32(cam + 0xb) - 0x64) & 0xffffffff
+            st(0x195c74, 4, pick(fl, (fl - 1) & 0xffffffff, (fl + 0x1) & 0xffffffff, (fl + 0x1d) & 0xffffffff))
+            water = (e.u32(cam + 0xb) - pick(0x32, 0x33, 0x4c, 0x4d, 0x100)) & 0xffffffff
+            st(0x12de00, 4, pick(water, water, 10000))
+            st(0x196d60, 4, pick((e.u32(cam + 0xb) + 0x400) & 0xffffffff, (e.u32(cam + 0xb) + 0x401) & 0xffffffff))
+            f = pick(0x11800, 0x11801, 0x14000, 0x13fff, 0x16800, 0x30000, 0xffffff00, 0)
+            st(0x195ab8, 4, f)
+            st(0x3e0200, 4, 0x6c6c6157)
+            st(0x3e0220, 4, 0x726f6f44)
+            pitch = pick(0xff00, 0xfeff, 0x100, 0x101, 0xfeff)
+            st(cam + 1, 2, pitch)
+            st(0x3e021d, 1, 0x41)
+            st(0x195f66, 2, pick(0, 0, 1))
+            fl2 = (e.u32(cam + 0xb) - 0x63) & 0xffffffff
+            if r.random() < 0.3:
+                st(0x195c74, 4, fl2)
+            v = pick(1, 2, 0xfa, 0xfb, 0x12, 5, 4)
+            answers.extend([v] * 12)
+        else:
+            answers.extend(pick(0, 0, 0, 1, 2, 4, 5, 0xa, 0x10, 0xfb, 0x100, r.getrandbits(32)) for _ in range(12))
         ans = ' '.join('%x' % a for a in answers)
         args = []
         addr = 0x81425
@@ -277,3 +333,9 @@ for k in range(400):
 rw = random.Random(seed * 1000 + 2)
 for k in range(1200):
     case(count + 400 + k, rw, walk=True)
+# the aimed frames: their own stream (climbing, jumping, swimming, the
+# fall's damage, the met objects' names, the mouse-look edges)
+NAMES[0] = True
+rv = random.Random(seed * 1000 + 3)
+for k in range(1200):
+    case(count + 1600 + k, rv, walk=True, walk_aim=True)

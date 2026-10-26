@@ -177,6 +177,15 @@ impl Defaults {
                 return 0;
             }
             0x9_A6D0 => return crate::objcode::place_player(m, args[0], args[1]),
+            // 9A663: how many markers of a kind - new game's dungeon start
+            // asks it for kind 6 (a default 0 left the player at the kind-8
+            // marker, not the original's kind-6 start)
+            0x9_A663 => return crate::objcode::count(m, args[0], args[1]),
+            // 81425: the player walks (walk.rs; main's loop calls it)
+            0x8_1425 => {
+                let _ = crate::walk::frame(m, self);
+                return 0;
+            }
             _ => {}
         }
         *self.answered.entry(addr).or_insert(0) += 1;
@@ -211,6 +220,18 @@ impl Defaults {
                 }
                 id
             }
+            // 234EB (collision.c, moving with collisions - not ported): a
+            // flat floor at the object's height. The move goes through in x
+            // and z, the height stays, and the player stands on the ground
+            // ([196277] 1, as a move onto a floor leaves it); nothing is met
+            0x2_34EB => {
+                if let (Some(&o), Some(&mv)) = (args.first(), args.get(2)) {
+                    m.w32(o + 7, m.r32(mv));
+                    m.w32(o + 0xF, m.r32(mv + 8));
+                    m.w8(0x19_6277, 1);
+                }
+                0
+            }
             // a model's size (CE808): nonzero, so models are kept
             0xC_E808 => 0x100,
             // 25BDD: the light level a light table is built for
@@ -218,6 +239,18 @@ impl Defaults {
             // everything else: 0
             _ => 0,
         }
+    }
+}
+
+impl crate::walk::WalkHooks for Defaults {
+    fn call(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32 {
+        self.answer(m, addr, args)
+    }
+    /// 81343 (the screen's steering regions, not ported): the cursor is
+    /// in the middle region (4: no steering), so only the keys walk.
+    fn region(&mut self, _m: &mut Machine, _x: u32, _y: u32) -> (u32, u32, u32) {
+        *self.answered.entry(0x8_1343).or_insert(0) += 1;
+        (4, 0, 0)
     }
 }
 
