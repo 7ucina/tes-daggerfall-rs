@@ -579,6 +579,10 @@ fn rest_frame_body(m: &mut Machine, h: &mut impl RestHooks) -> Option<()> {
         return Some(());
     }
     h.call(m, 0x14_3914, &[0]);
+    // a drawing call that faulted (run for real) stopped the original
+    if m.stopped() {
+        return None;
+    }
     crate::hud::draw(m, &mut Hud(h))?;
     m.w8(0x19_629E, 1);
     m.w8(COLOUR, 0x92);
@@ -600,6 +604,9 @@ fn rest_frame_body(m: &mut Machine, h: &mut impl RestHooks) -> Option<()> {
     match m.r8(STATE) {
         0 => {
             draw(m, h);
+            if m.stopped() {
+                return None;
+            }
             if m.faulted() {
                 return Some(());
             }
@@ -658,10 +665,16 @@ fn rest_frame_body(m: &mut Machine, h: &mut impl RestHooks) -> Option<()> {
         }
         2 => {
             draw(m, h);
+            if m.stopped() {
+                return None;
+            }
             if m.faulted() {
                 return Some(());
             }
             show_hours(m, h);
+            if m.stopped() {
+                return None;
+            }
             if clicked(m, 0x8C, 0x4C, 0xB3, 0x55) {
                 end_rest(m, h);
             }
@@ -681,10 +694,16 @@ fn rest_frame_body(m: &mut Machine, h: &mut impl RestHooks) -> Option<()> {
         }
         3 => {
             draw(m, h);
+            if m.stopped() {
+                return None;
+            }
             if m.faulted() {
                 return Some(());
             }
             show_hours(m, h);
+            if m.stopped() {
+                return None;
+            }
             if clicked(m, 0x8C, 0x4C, 0xB3, 0x55) {
                 end_rest(m, h);
             } else if hour_due(m) {

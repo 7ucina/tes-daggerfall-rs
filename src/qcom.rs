@@ -76,9 +76,10 @@ pub trait QcomHooks {
     /// (EAX, EDX, EBX, ECX in order); its EAX.
     fn call(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32;
     /// 20057: the terrain at world (x, z) (travel time's per-step
-    /// question; a test may answer it without logging).
+    /// question): map.rs's lookup by default (it needs the region tables:
+    /// CLIMATE); a test may answer it without logging.
     fn terrain(&mut self, m: &mut Machine, x: u32, z: u32) -> u32 {
-        self.call(m, 0x2_0057, &[x, z])
+        crate::map::terrain_at(m, x, z)
     }
     /// 1DD39: load region `region`'s location table (map.rs), through
     /// `Enter`. Tests whose generator stubs it pass it to `call`.
