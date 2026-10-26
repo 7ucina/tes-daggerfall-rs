@@ -283,14 +283,16 @@ def aimed(r):
     # at a time), a frame after
     out.append(header(2, 1, 64, 32, 1, 0xE) + b'\x7d' + struct.pack('<H', 0xF9FD) +
                bytes((i * 5) & 0xFF for i in range(0xF9FD)) + k1(64, 32))
-    # sound headers with lead-ins 1, 2, 0, 1 between frames; FEh at the end
+    # sound headers with lead-ins between frames; FEh at the end
+    # (each header straight after a frame: decoded in the same step, its
+    # lead-in still counting)
     body = bytearray()
-    for n in (1, 2, 0, 1, 3, 1):
+    for n in (3, 0, 1, 2, 1, 0, 3, 1):
         body += b'\x7c' + struct.pack('<HB', n, r.getrandbits(8)) + struct.pack('<H', 0x100) + bytes(0x100)
-        body += k1(32, 8) + k1(32, 8)
-    out.append(header(2, 30, 32, 8, 1, 0xE) + bytes(body) + b'\xfe' + bytes(0x40))
+        body += k1(32, 8)
+    out.append(header(2, 30, 32, 8, 1, 0xE) + k1(32, 8) + bytes(body) + b'\xfe' + bytes(0x40))
     # a delta frame of one-byte packets across the mark (one at it)
-    out.append(header(2, 2, 64, 32, 1, 0xE) + filler(0xE97F) + ones(r, 64, 32, 2) + k1(64, 32))
+    out.append(header(2, 2, 64, 32, 1, 0xE) + filler(0xF57F) + ones(r, 64, 32, 2) + k1(64, 32))
     # a delta frame starting past the mark
     out.append(header(2, 2, 64, 32, 1, 0xE) + filler(0xF97F) + ones(r, 64, 32, 2) + k1(64, 32))
     # a whole frame crossing the buffer's end: row 10 at end - width,
