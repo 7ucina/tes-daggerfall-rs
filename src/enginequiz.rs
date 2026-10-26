@@ -213,3 +213,115 @@ pub fn generate(m: &mut Machine, h: &mut Defaults, script: &[(u8, u16, u16)], na
     let mut g = Gen { h, script: script.iter().copied().collect(), name: name.bytes().collect(), field: 0 };
     m.guard(|m| crate::generate::generate(m, &mut g)).flatten()
 }
+
+/// intro.c's new game (intro.rs, 3A3CE) in the Engine: the main menu,
+/// the province, the sex, the class (the questionnaire on `quiz`, or the
+/// list and the custom class by address), the background (245EF, its
+/// questions answered by `answers` when shown) and generate.c's screens
+/// (9063D on `screens` with `name`). Input from the front end's feed when
+/// one is set, else `mouse` (buttons, x, y), `keys` (the menus' keys, one
+/// a frame) and `boxes` (each yes/no box's answer: 1 the first button, 2
+/// the second). The start's own steps (50220, 4F4B7, 4BCFA) are left to
+/// the Engine's set-up; the films and the load screen go to `Defaults`.
+pub struct Intro<'a> {
+    pub h: &'a mut Defaults,
+    pub mouse: VecDeque<(u8, u16, u16)>,
+    pub keys: VecDeque<u8>,
+    pub boxes: VecDeque<u8>,
+    pub quiz: Vec<u8>,
+    pub answers: Vec<u16>,
+    pub screens: Vec<(u8, u16, u16)>,
+    pub name: String,
+}
+
+impl crate::archive::ArchiveHooks for Intro<'_> {
+    fn error(&mut self, m: &mut Machine, msg: u32) {
+        crate::archive::ArchiveHooks::error(self.h, m, msg);
+    }
+}
+
+impl Intro<'_> {
+    /// A box waiting for its answer ([196271] 0) takes the next one.
+    fn answer_box(&mut self, m: &mut Machine) {
+        if self.h.feed.is_none() && m.r8(crate::intro::ANSWER) == 0 {
+            if let Some(a) = self.boxes.pop_front() {
+                m.w8(crate::intro::ANSWER, a);
+            }
+        }
+    }
+}
+
+impl crate::intro::IntroHooks for Intro<'_> {
+    fn load_file(&mut self, m: &mut Machine, name: u32, dest: u32) -> Option<u32> {
+        disk::load_file(m, self, name, dest)
+    }
+    /// The screen is the front end's to show.
+    fn flip(&mut self, _m: &mut Machine, _file: u32, _line: u32) {}
+    fn vga_clear(&mut self, _m: &mut Machine, _line: u32) {}
+    fn mouse(&mut self, m: &mut Machine) -> bool {
+        if let Some(feed) = self.h.feed.as_mut() {
+            let inp = feed(m);
+            apply(m, &inp);
+            return true;
+        }
+        match self.mouse.pop_front() {
+            Some((b, x, y)) => {
+                m.w8(MOUSE, b);
+                m.w16(MOUSE + 4, x);
+                m.w16(MOUSE + 6, y);
+                true
+            }
+            None => false,
+        }
+    }
+    fn cursor(&mut self, _m: &mut Machine, _x: i32, _y: i32) {}
+    fn key(&mut self, m: &mut Machine) -> u8 {
+        if self.h.feed.is_some() {
+            return crate::textfield::last_key(m);
+        }
+        self.keys.pop_front().unwrap_or(0)
+    }
+    fn palette(&mut self, m: &mut Machine, pal: u32) {
+        let _ = crate::enginedraw::answer(m, &mut self.h.dac, 0xC_D367, &[pal]);
+    }
+    fn colours(&mut self, m: &mut Machine, rgb: u32, first: u32, n: u32) {
+        let _ = crate::enginedraw::answer(m, &mut self.h.dac, 0xC_D33A, &[rgb, first, n]);
+    }
+    fn clear(&mut self, m: &mut Machine) {
+        let _ = crate::screen::clear(m, 0);
+    }
+    fn call(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> Option<u32> {
+        match addr {
+            0x5_1026 => {
+                let mut q = Quiz::new(self.h, &self.quiz);
+                let v = question::run(m, &mut q)?;
+                self.quiz = q.answers.into_iter().collect();
+                Some(v)
+            }
+            0x9_063D => {
+                let script = std::mem::take(&mut self.screens);
+                let mut g = Gen { h: self.h, script: script.into(), name: self.name.bytes().collect(), field: 0 };
+                let v = crate::generate::generate(m, &mut g)?;
+                self.screens = g.script.into_iter().collect();
+                Some(v)
+            }
+            0x2_45EF => {
+                let answers = std::mem::take(&mut self.answers);
+                let mut k = crate::engine::Creating { h: self.h, answers: answers.into() };
+                crate::character::questionnaire(m, &mut k, args[0] as i32, args[1] as u16 == 0)?;
+                self.answers = k.answers.into_iter().collect();
+                Some(0)
+            }
+            // a box's answer: the next scripted one (the box itself drawn
+            // by `Defaults`)
+            0x3_F09F | 0x4_25F2 => {
+                let v = self.h.answer(m, addr, args);
+                self.answer_box(m);
+                Some(v)
+            }
+            // the start's own steps: the Engine's set-up runs them
+            0x5_0220 | 0x4_F4B7 | 0x4_BCFA => Some(0),
+            _ => Some(self.h.answer(m, addr, args)),
+        }
+    }
+}
