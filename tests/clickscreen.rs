@@ -123,6 +123,11 @@ fn matches_original() {
                     clickscreen::open(m, &mut h, TEXTS);
                     Some(())
                 });
+            } else if let Some(at) = wr.strip_prefix("start:") {
+                let _ = common::run(&mut m, |m| {
+                    ticker::start(m, hex(at));
+                    Some(())
+                });
             } else if let Some(size) = wr.strip_prefix("block:") {
                 daggerfall::heap::alloc(&mut m, hex(size), 0x17_02CC, 0x30);
             } else {

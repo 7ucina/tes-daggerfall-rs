@@ -140,14 +140,16 @@ def case(n, aim=False):
     if op in SCREENS:
         opener, mode, _, _, run = SCREENS[op]
         w(0x195be8, 4, r.choice([0, 0x97979797]))
-        w(0x196274, 1, r.choice([0, 0, mode ^ 1, r.getrandbits(8)]))
+        # (aimed: now and then up with no picture loaded, 0 or freed)
+        bare = aim and r.random() < 0.3
+        w(0x196274, 1, mode if bare else r.choice([0, 0, mode ^ 1, r.getrandbits(8)]))
         w(0x196272, 1, r.getrandbits(8))
         if op == 'menu':
             title = TEXTS + 0x1000
             k = r.choice([0, 5, 12, 20, 30, r.randrange(60)])
             e.write(title, printable(k) + b'\0')
             writes.append('text:%x:%s' % (title, e.read(title, k + 1).hex()))
-        if r.random() < 0.75:
+        if not bare and r.random() < 0.75:
             arg = r.choice([1, 0x10000, TEXTS + 0x1000]) if op != 'menu' else TEXTS + 0x1000
             mouse_was = e.u8(0x12ac00)
             try:
@@ -164,7 +166,7 @@ def case(n, aim=False):
                 pic = e.u32(0x195be8)
                 if PICS <= pic < PICS + 0x40000:
                     for k in (0, 1, 3):
-                        w(pic + 2 * k, 2, r.choice([e.u16(pic + 2 * k), r.getrandbits(16) | 0x8000]))
+                        w(pic + 2 * k, 2, r.choice([e.u16(pic + 2 * k), r.getrandbits(16) | 0x8000, r.randrange(0xff80, 0x10000)]))
         b = r.choice(BUTTONS[op])
         x0, y0, x1, y1 = (int.from_bytes(b[i:i + 2], 'little', signed=True) for i in (0, 2, 4, 6))
         if r.random() < 0.75:
@@ -176,6 +178,10 @@ def case(n, aim=False):
     elif op == 'popup':
         run = 0x75101
         w(0x195afc, 4, r.choice([0, 0, AT[0x176a1a]]))
+        if aim and r.random() < 0.4:
+            # wider than the screen: the popup's x below 0 (a signed word)
+            w(0x195afc, 4, AT[0x176a1a])
+            w(AT[0x176a1a] + 4, 2, r.randrange(0x142, 0x200))
         w(0x1940d8, 1, r.getrandbits(8))
         w(0x1940d4, 1, r.getrandbits(8) & 0xfb)
         cnt = r.choice([0, 1, 3, 5, 8, 9, 12, 20, r.randrange(40)])
@@ -199,9 +205,12 @@ def case(n, aim=False):
         w(0x195ae4, 4, r.choice([0, PICKED, PICKED, PICKED]))
         w(0x1a4c9c, 1, r.choice([0, 1]))
         w(0x196118, 4, 0)
-        if r.random() < 0.2:
+        w(0x195adc, 4, r.choice([0, 0x74c10, r.getrandbits(32)]))
+        if aim and r.random() < 0.5:
+            w(KEYS + 1, 1, 1)
+        if r.random() < (0.5 if aim else 0.2):
             w(0x195b7c, 4, 0x3817f)
-            w(0x195f30, 2, r.choice([0, 1, 5, r.getrandbits(16)]) if aim else r.randrange(10))
+            w(0x195f30, 2, r.choice([0, 1, 5, r.getrandbits(16), r.randrange(0xfff0, 0x10000)]) if aim else r.randrange(10))
         else:
             w(0x195b7c, 4, r.choice([0, 0x56811]))
         g = [e.u16(0x195ff8 + 5 + 2 * k) for k in range(16)]
@@ -231,7 +240,7 @@ def case(n, aim=False):
         x = r.choice([0x140, 0x13f, r.randrange(0x141), r.randrange(-12, 4), r.randrange(-0x300, 0x500),
                       0, -1, -2, 0x140 - 4 * 0x50, 0x140 - 4 * 0x51, 0x140 - 4 * 0x50 - 1])
         if aim:
-            x = r.choice([0x7fffffff, -0x80000000, r.randrange(-0x10000, 0x10000), 0x144, 0x14c])
+            x = r.choice([0x7fffffff, -0x80000000, r.randrange(-0x10000, 0x10000), 0x141, 0x142, 0x143, 0x144, 0x14c])
         w(0x196470, 4, x)
         owned = r.choice([0, 0, 0x97979797, 'block'])
         if owned == 'block':
@@ -240,6 +249,16 @@ def case(n, aim=False):
             writes.append('block:%x' % size)
         w(0x178e54, 4, owned)
         w(0x1940da, 1, r.getrandbits(8))
+        # the checker's note of the copy's value (kept only while
+        # [188AAD] is 1); the line buffer's old bytes
+        w(0x188aad, 1, r.choice([0, 1]))
+        e.write(0x1903a4, bytes(fill(seed ^ 5, 0x60)))
+        writes.append('text:1903a4:%s' % e.read(0x1903a4, 0x60).hex())
+        if r.random() < 0.3:
+            # started first (13D2D, run for real)
+            start = r.choice([TEXTS, TEXTS + r.randrange(k + 1)])
+            e.call(0x13d2d, eax=start)
+            writes.append('start:%x' % start)
     try:
         e.call(run, budget=200_000_000)
         result = 'ok'
