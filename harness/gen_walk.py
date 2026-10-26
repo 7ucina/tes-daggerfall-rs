@@ -41,6 +41,12 @@ def answer():
 
 
 NAMES = [False]
+# (the edge frames, op frameb) 234EB moves the object to the target it is
+# given, as a world with nothing in the way would: rise and step then move
+THROUGH = [False]
+# (the steering frames, op framec) 81343, 804C8 and 80A72 run for real, with
+# XnGine's cursor and mouse calls and the pick stubbed
+REAL = [False]
 
 
 def stub_234eb(m):
@@ -50,6 +56,10 @@ def stub_234eb(m):
         # (the aimed frames) a move that met named objects
         e.w32(0x195cd8, 0x3e0200)
         e.w32(0x195cd4, 0x3e0220)
+    if THROUGH[0]:
+        obj, to = m.reg('eax'), m.reg('ebx')
+        for off, k in ((7, 0), (0xb, 4), (0xf, 8)):
+            m.write(obj + off, m.read(to + k, 4))
     m.set_reg('eax', v)
 
 
@@ -59,7 +69,6 @@ for addr, tag, regs, ret in [
     (0x69ab8, '69ab8', ('eax', 'edx', 'ebx'), answer),
     (0x696a3, '696a3', ('eax',), None),
     (0x696f9, '696f9', ('eax',), answer),
-    (0x80a72, '80a72', ('eax',), None),
 ]:
     e.record(addr, tag, calls, regs=regs, ret=ret)
 
@@ -69,6 +78,8 @@ def pick(*vals):
 
 
 def stub_81343(m):
+    if REAL[0]:
+        return emu.PASS
     d, rx, ry = answer(), answer(), answer()
     m.write(m.reg('ebx'), (rx & 0xffffffff).to_bytes(4, 'little'))
     m.write(m.reg('ecx'), (ry & 0xffffffff).to_bytes(4, 'little'))
@@ -77,8 +88,48 @@ def stub_81343(m):
 
 
 e.stub(0x81343, stub_81343)
-for addr, regs, ret in [
-    (0x804c8, ('eax',), None), (0x5da1d, (), answer), (0x12b136, (), None), (0x7eed8, (), None),
+for addr in (0x804c8, 0x80a72):
+    e.record(addr, '%x' % addr, calls, regs=('eax',), unless=lambda ret: REAL[0])
+
+
+def _stack(m, k):
+    return m.u32(m.reg('esp') + 4 + 4 * k)
+
+
+def stub_xn(tag, nstack):
+    """XnGine's cursor calls (framec only; else the real routine): regs and
+    stack arguments logged, the stack arguments popped (callee-cleans)."""
+    def fn(m):
+        if not REAL[0]:
+            return emu.PASS
+        parts = [tag] + ['%x' % m.reg(r) for r in ('eax', 'edx', 'ebx', 'ecx')]
+        parts += ['%x' % _stack(m, k) for k in range(nstack)]
+        calls.append(' '.join(parts))
+        m.pop_args = 4 * nstack
+    return fn
+
+
+e.stub(0x144e84, stub_xn('144e84', 2))
+e.stub(0x144fb4, stub_xn('144fb4', 1))
+
+
+def stub_simple(tag, regs, pick_buf=False):
+    def fn(m):
+        if not REAL[0]:
+            return emu.PASS
+        calls.append(' '.join([tag] + ['%x' % m.reg(r) for r in regs]))
+        if pick_buf:
+            # the pick's result from the case's planted words at 3E0310
+            buf = m.reg('ebx')
+            m.write(buf, m.read(0x3e0310, 8))
+    return fn
+
+
+e.stub(0x12b47e, stub_simple('12b47e', ('eax', 'edx')))
+e.stub(0x13f4b, stub_simple('13f4b', ('eax', 'edx'), pick_buf=True))
+e.stub(0x74024, stub_simple('74024', ('edx',)))
+e.stub(0x5bcde, stub_simple('5bcde', ('eax',)))
+for addr, regs, ret in [ (0x5da1d, (), answer), (0x12b136, (), None), (0x7eed8, (), None),
     (0x152d00, (), None), (0x64589, ('eax', 'edx'), None), (0x657b2, ('eax',), answer),
     (0x82609, ('eax',), answer), (0xc7fd9, ('eax', 'edx', 'ebx', 'ecx'), answer), (0x7cba1, ('eax',), None),
     (0x3d01c, ('eax', 'edx'), None), (0x824c1, (), answer), (0x7242f, ('eax',), None),
@@ -90,7 +141,7 @@ for addr, regs, ret in [
 MOVES = [0, 1, 2, 3, 4, 5, 6, 7, 8, 0xa, 0x12, 0x16, 0x17, 0x21]
 
 
-def case(n, r, aim=False, walk=False, walk_aim=False):
+def case(n, r, aim=False, walk=False, walk_aim=False, extra=None, dry=False):
     pw.restore()
     w = []
 
@@ -219,7 +270,7 @@ def case(n, r, aim=False, walk=False, walk_aim=False):
         answers.extend([pick(0, 0, 0, 0, 1), r.randrange(9), pick(0, 0x6b, r.randrange(0x140)),
                         pick(0, 0x30, r.randrange(0xc8))])
         if walk_aim:
-            op = 'framea'
+            op = 'frameb' if THROUGH[0] else 'framea'
             ticks, mins = e.u32(0x46c), e.u32(0x195bf4)
             st(0x196d64, 2, pick(2, 2, 3, 0x12, 6))
             st(0x1a5b30, 2, pick(0, 0, 0, 1))
@@ -262,6 +313,10 @@ def case(n, r, aim=False, walk=False, walk_aim=False):
             answers.extend([v] * 12)
         else:
             answers.extend(pick(0, 0, 0, 1, 2, 4, 5, 0xa, 0x10, 0xfb, 0x100, r.getrandbits(32)) for _ in range(12))
+        if REAL[0]:
+            op = 'framec'
+        if extra:
+            extra(st, cam, body)
         ans = ' '.join('%x' % a for a in answers)
         args = []
         addr = 0x81425
@@ -274,9 +329,12 @@ def case(n, r, aim=False, walk=False, walk_aim=False):
             res = 'fault'
         except emu.Hang:
             res = 'hang'
-        print('%d %s | %s | %s | %s | %s | %s %s | %s | %x' % (
+        if dry:
+            return res
+        tail = ' | %x' % e.u32(0x12ac04) if op == 'framec' else ''   # the cursor (XnGine's)
+        print('%d %s | %s | %s | %s | %s | %s %s | %s | %x%s' % (
             n, op, objs, ' '.join(w), '-', ans or '-', res,
-            ' ; '.join(calls) or '-', pw.digests(), e.u32(0xc5400)))
+            ' ; '.join(calls) or '-', pw.digests(), e.u32(0xc5400), tail))
         return
     answers.clear()
     answers.extend(pick(0, 0, 1, 2, 0xa, r.getrandbits(32)) for _ in range(3))
@@ -339,3 +397,276 @@ NAMES[0] = True
 rv = random.Random(seed * 1000 + 3)
 for k in range(1200):
     case(count + 1600 + k, rv, walk=True, walk_aim=True)
+# the edge frames (movement-2): their own stream. Each case is drawn from its
+# own seed, run once dry with probes at 81425's compares, and printed when
+# it lands on the edge it aims at (else its last attempt). The climbing
+# rolls and the splash are the frame's first rand() draws, so the planted
+# seed [1889F0] decides them: found by search.
+from unicorn import UC_HOOK_CODE  # noqa: E402
+from unicorn.x86_const import UC_X86_REG_EAX, UC_X86_REG_EDX, UC_X86_REG_EBP  # noqa: E402
+
+PROBE = {}
+
+
+def _probe(uc, addr, size, data):
+    rd = lambda a: int.from_bytes(uc.mem_read(a, 4), 'little')  # noqa: E731
+    eax, edx, ebp = uc.reg_read(UC_X86_REG_EAX), uc.reg_read(UC_X86_REG_EDX), uc.reg_read(UC_X86_REG_EBP)
+    if addr == 0x818a5:
+        PROBE['r1'] = eax
+    elif addr == 0x818bb:
+        PROBE['r2'] = (eax, rd(ebp - 0x20))
+    elif addr == 0x81ad6:
+        PROBE['held'] = (edx, rd(rd(0x195aa4) + 0xb))
+    elif addr == 0x81b45:
+        PROBE['wt'] = eax
+    elif addr == 0x81a19:
+        PROBE['boots'] = 1
+    elif addr == 0x81ca3:
+        # y - 63h against the floor, and whether the rise moved y off y0
+        # ([ebp-2Ch]): at the edge the mutant puts y back to y0
+        PROBE['fl'] = (eax, rd(0x195c74), (eax + 0x63) & 0xffffffff != rd(ebp - 0x2c))
+    elif addr == 0x81ece:
+        PROBE['sp'] = eax
+
+
+for a in (0x818a5, 0x818bb, 0x81ad6, 0x81b45, 0x81a19, 0x81ca3, 0x81ece):
+    e.uc.hook_add(UC_HOOK_CODE, _probe, begin=a, end=a)
+e.uc.ctl_flush_tb()
+
+
+def draws(s, k):
+    out = []
+    for _ in range(k):
+        s = (s * 0x41C64E6D + 0x3039) & 0xffffffff
+        out.append((s >> 16) & 0x7fff)
+    return out
+
+
+def seed_for(rr, ok):
+    while True:
+        s = rr.getrandbits(32)
+        if ok(draws(s, 2)):
+            return s
+
+
+def key(st, action, down):
+    st(0x142308 + e.u8(0x195eb0 + action), 1, 1 if down else 0)
+
+
+def setup(target, rr, s32):
+    """The overrides for one aimed frame (applied after the frame's draws)."""
+    def extra(st, cam, body):
+        y = e.u32(cam + 0xb)
+        st(0x195db8, 4, 0)
+        st(0x196272, 1, 0)
+        st(0x1940da, 1, 0)
+        st(0x1940d5, 1, 0)
+        st(0x1a5b30, 2, 0)
+        key(st, 0x16, False)
+        st(body + 0x40, 2, 0)
+        st(body + 0x89, 1, 0)
+        answers[0] = 0
+        if target in ('r1', 'r2', 'r2b'):
+            st(0x1a5ae4, 4, (e.u32(0x46c) - 0xf) & 0xffffffff)
+            st(0x1a5b00, 4, (e.u32(0x195bf4) - 2) & 0xffffffff)
+            st(body + 0x8b, 1, rr.choice([0, 1]))
+            st(body + 0x109, 2, 0x32)
+            st(body + 0x43, 1, 6 if target == 'r2b' else 0)
+            st(0x12de00, 4, 10000)
+            answers[4:] = [2] * 12
+            if target == 'r1':
+                s = seed_for(rr, lambda d: 1 + d[0] % 100 == 0x60)
+            elif target == 'r2':
+                s = seed_for(rr, lambda d: 1 + d[0] % 100 > 0x5f and 1 + d[1] % 100 == 0x32)
+            else:
+                s = seed_for(rr, lambda d: 1 + d[0] % 100 > 0x5f and 1 + d[1] % 100 == 0x32 + 0x1f)
+            st(0x1889f0, 4, s)
+        elif target in ('held', 'wt'):
+            st(0x19627d, 1, 1)
+            st(0x12de00, 4, (y - 0x100) & 0xffffffff)
+            st(0x195c74, 4, (y - 0x200) & 0xffffffff)
+            st(0x1789fa, 1, 1)
+            st(0x196d60, 4, (y + 0x400) & 0xffffffff)
+            key(st, 6, target == 'held')
+            key(st, 7, False)
+            st(body + 0x8b, 1, 0)
+            if target == 'wt':
+                answers[4:] = [0xfa] * 12
+            else:
+                answers[4:] = [rr.choice([0, 2, 4])] * 12
+        elif target in ('boots', 'fl'):
+            key(st, 8, True)
+            st(0x196277, 1, 1)
+            st(body + 0x8b, 1, rr.choice([0, 1]))
+            st(0x3e0104, 2, 2)
+            st(0x195ab8, 4, 0)
+            st(0x12de00, 4, 10000)
+            base = rr.choice([0x2000, 0x1800, -0x2000, -0x1800]) if target == 'boots' else rr.choice([-0x2000, -0x1800, -0x3000])
+            st(0x195a8c, 4, base & 0xffffffff)
+            answers[4:] = [rr.choice([0, 4])] * 12
+            if target == 'fl' and s32 is not None:
+                st(0x195c74, 4, s32)
+        else:  # 'sp': the splash's rand() at exactly 100
+            st(0x12de00, 4, (y - 0x100) & 0xffffffff)
+            st(0x1a5ae4, 4, e.u32(0x46c))
+            answers[4:] = [rr.choice([0, 4])] * 12
+            st(0x1889f0, 4, seed_for(rr, lambda d: d[0] == 100))
+    return extra
+
+
+def landed(target):
+    p = PROBE
+    if target == 'r1':
+        return p.get('r1') == 0x60
+    if target in ('r2', 'r2b'):
+        v = p.get('r2')
+        return v is not None and (v[0] == v[1] if target == 'r2' else v[0] == v[1] + 1)
+    if target == 'held':
+        v = p.get('held')
+        return v is not None and v[0] == v[1]
+    if target == 'wt':
+        return p.get('wt') == 0xfa
+    if target == 'boots':
+        return p.get('boots') == 1 and e.u32(0x195ab8) != 0
+    if target == 'fl':
+        v = p.get('fl')
+        return v is not None and v[0] == v[1] and v[2]
+    return p.get('sp') == 100
+
+
+THROUGH[0] = True
+TARGETS = ['r1', 'r2', 'r2b', 'held', 'wt', 'boots', 'fl', 'sp']
+EDGE = 160
+for k in range(EDGE):
+    target = TARGETS[k % len(TARGETS)]
+    n = count + 2800 + k
+    for j in range(80):
+        base_seed = (seed * 1000 + 4) * 100000 + k * 100 + j
+        fl = None
+        good = False
+        for _ in range(3 if target == 'fl' else 1):
+            PROBE.clear()
+            r = random.Random(base_seed)
+            case(n, random.Random(base_seed + 1), walk=True, walk_aim=True,
+                 extra=setup(target, random.Random(base_seed + 2), fl), dry=True)
+            good = landed(target)
+            if good or target != 'fl' or 'fl' not in PROBE:
+                break
+            fl = PROBE['fl'][0]
+        if good:
+            break
+    r = random.Random(base_seed)
+    case(n, random.Random(base_seed + 1), walk=True, walk_aim=True,
+         extra=setup(target, random.Random(base_seed + 2), fl))
+    print('edge %s %s' % (target, 'landed' if good else 'missed'), file=sys.stderr)
+# the steering frames (movement-2): their own stream; 81343, 804C8 and 80A72
+# run for real (op framec): the regions' edges with the cursor on and
+# beside them, the cursor list walked, the arrow's modes, clicks with and
+# without a hit or a held spell, and the key's click at the view's centre.
+THROUGH[0] = False
+REAL[0] = True
+
+
+
+def steering(rr, middle=False):
+    def extra(st, cam, body):
+        def pk(*v):
+            return rr.choice(v)
+        b = [pk(0x30, 0x40, 0), pk(0x8c, 0x90, 0x30), pk(0x6b, 0x50, 0), pk(0xd4, 0xe0, 0x6b)]
+        for a, v in zip((0x1a5b1c, 0x1a5b1e, 0x1a5b20, 0x1a5b22), b):
+            st(a, 2, v)
+        st(0x142940, 2, pk(0, 0x10, 0xfff0, rr.randrange(0x10000)))
+        st(0x142944, 2, pk(0, 0x10, 0xfff0, rr.randrange(0x10000)))
+        st(0x12ac04, 2, pk(b[2] - 1, b[2], b[3] - 1, b[3], rr.randrange(0x140), 0xfffa, 0x8000))
+        st(0x12ac06, 2, pk(b[0] - 1, b[0], b[1] - 1, b[1], rr.randrange(0xc8), 0xfffa, 0x8000))
+        # the cursor pictures: nine records (+4 w, +6 h, +0Ah the data's size)
+        p = 0x3e0400
+        st(0x1a5b18, 4, p)
+        for _ in range(9):
+            sz = pk(0, 1, 0x10, 0x64, rr.randrange(0x80))
+            st(p + 4, 2, rr.randrange(0x40))
+            st(p + 6, 2, rr.randrange(0x40))
+            st(p + 0xa, 2, sz)
+            p += sz + 0xc
+        st(0x195be4, 4, pk(0x3e0700, rr.getrandbits(32)))
+        st(0x1940d5, 1, pk(0, 0, 0, 4, 6))
+        st(0x196272, 1, pk(0, 0, 0, 0, 1))
+        st(0x1940d4, 1, pk(0, 0, 0, 4, 0x24))
+        st(0x195e7a, 1, pk(0, 0, 1, 2))
+        st(0x195e7f, 1, pk(0, 1))
+        st(0x195f64, 2, pk(0, 3, 0xfffd))
+        st(0x195f66, 2, pk(0, 2, 0xfffe))
+        # the clicks: on, the buttons pressed anew or held, the key's click
+        st(0x187ca8, 1, pk(1, 1, 1, 0))
+        st(0x12ac00, 1, pk(0, 1, 2, 3, 3))
+        st(0x196279, 1, pk(0, 0, 1, 2))
+        st(0x1940d6, 1, pk(0, 0, 0x40))
+        key(st, 0x12, rr.random() < 0.3)
+        key(st, 0x16, False)
+        st(0xcea30, 2, pk(0xa0, 0x9f, rr.randrange(0x10000)))
+        st(0xcea34, 2, pk(0x64, 0x50, rr.randrange(0x10000)))
+        st(0x195b40, 4, pk(0, 0, 0x3e0500))
+        st(0x3e0310, 4, pk(0, 1, 3, 2, rr.getrandbits(32)))
+        st(0x3e0314, 4, pk(0, 0x3e0600, rr.getrandbits(32)))
+        st(0x195db8, 4, 0)
+        st(0x1940da, 1, 0)
+        answers[:] = [0] + [rr.choice([0, 1, 2, 4])] * 12
+        if middle:
+            # the middle region (steer's click with button 1), mouse-look on
+            # and off, clicks on as other values, the key's click
+            for a, v in zip((0x1a5b1c, 0x1a5b1e, 0x1a5b20, 0x1a5b22), (0x30, 0x8c, 0x6b, 0xd4)):
+                st(a, 2, v)
+            st(0x12ac04, 2, pk(0x80, 0x6b, 0xd3))
+            st(0x12ac06, 2, pk(0x60, 0x30, 0x8b))
+            st(0x12ac00, 1, pk(1, 1, 3))
+            st(0x195e7a, 1, pk(1, 1, 0))
+            st(0x195e7f, 1, pk(0, 0, 1))
+            st(0x196272, 1, 0)
+            st(0x1940d5, 1, 0)
+            st(0x1940d4, 1, 0)
+            st(0x187ca8, 1, pk(1, 2, 0x80, 0xff, 0))
+            st(0x196277, 1, 1)
+            st(body + 0x89, 1, 0)
+            st(0x1a5b32, 2, 0xffff)
+            key(st, 0x12, rr.random() < 0.4)
+    return extra
+
+
+STEER = 200
+for k in range(STEER):
+    base_seed = (seed * 1000 + 5) * 100000 + k
+    r = random.Random(base_seed)
+    case(count + 2800 + EDGE + k, random.Random(base_seed + 1), walk=True, extra=steering(random.Random(base_seed + 2)))
+# the steering frames' aimed part: its own stream
+STEER2 = 80
+for k in range(STEER2):
+    base_seed = (seed * 1000 + 6) * 100000 + k
+    r = random.Random(base_seed)
+    case(count + 2800 + EDGE + STEER + k, random.Random(base_seed + 1), walk=True,
+         extra=steering(random.Random(base_seed + 2), middle=True))
+# 8036E (the steering regions from the view's size): its own stream
+REAL[0] = False
+rg = random.Random(seed * 1000 + 7)
+for k in range(100):
+    pw.restore()
+    w = []
+    world = pw.world()          # the objects every line makes (as tests/walk.rs)
+    pw.player()
+    e.w32(CAMERA, pw.child(world, 0x47))
+    e.w32(VEHICLE, pw.child(world, 0x47))
+
+    def st(a, width, v):
+        v &= (1 << (8 * width)) - 1
+        e.write(a, v.to_bytes(width, 'little'))
+        w.append('%x:%d:%x' % (a, width, v))
+    for a in (0x1789fd, 0x1789ff):
+        st(a, 2, rg.choice([0x140, 0xc8, 0x92, 0, 1, 2, 3, 5, 0xfffd, 0xfffe, 0x8000, 0x7fff, rg.randrange(0x10000)]))
+    for a in (0x142940, 0x142944):
+        st(a, 2, rg.choice([0, 0x10, 0xfff0, 0x7fff, 0x8000, rg.randrange(0x10000)]))
+    calls.clear()
+    try:
+        res = '%x' % e.call(0x8036e, budget=1_000_000)
+    except emu.Fault:
+        res = 'fault'
+    print('%d regions | - | %s | - | - | %s %s | %s | %x' % (
+        count + 2800 + EDGE + STEER + STEER2 + k, ' '.join(w), res, ' ; '.join(calls) or '-', pw.digests(), e.u32(0xc5400)))
