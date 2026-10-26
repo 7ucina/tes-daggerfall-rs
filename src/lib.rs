@@ -82,6 +82,7 @@ pub mod rumour;
 pub mod save;
 pub mod screen;
 pub mod image;
+pub mod doll;
 pub mod spell;
 pub mod sound;
 pub mod spellbook;
