@@ -79,13 +79,12 @@ const BUFFERS: [(u32, u32); 6] = [
 ];
 const NAMES: [&str; 6] = ["scr", "work", "a", "b", "ground", "pal"];
 
-fn put(e: &mut Engine, at: u32, b: &[u8]) {
-    e.m.mem[at as usize..at as usize + b.len()].copy_from_slice(b);
-}
-
 /// gen_sky.py's `setup`.
 fn setup(e: &mut Engine, c: &[u32]) {
     let m = &mut e.m;
+    let cam = m.r32(0x19_5AA4);
+    m.w32(cam + 7, m.r32(cam + 7).wrapping_add(c[26]));
+    m.w32(cam + 0xF, m.r32(cam + 0xF).wrapping_add(c[27]));
     m.w8(0x17_89FA, c[0] as u8);
     m.w32(0x19_5BF4, c[1]);
     m.w32(0x19_59B8, c[2]);
@@ -113,13 +112,18 @@ fn setup(e: &mut Engine, c: &[u32]) {
         m.w32(base + 4 * (i as u32 % 3), v);
     }
     m.w32(0x12_B500, CASE_PAL);
-    let seed = c[24] as u64;
-    put(e, CASE_PAL, &common::fill(seed, 0x300));
-    for (i, &(p, n)) in BUFFERS.iter().enumerate() {
-        let at = e.m.r32(p);
-        put(e, at, &common::fill(seed + i as u64 + 1, n as usize));
-    }
+    refill(&mut e.m, c[24] as u64);
     e.h.dac = vec![0; 768];
+}
+
+/// gen_sky.py's `refill`: the palette last sent and the buffers.
+fn refill(m: &mut Machine, seed: u64) {
+    let at = CASE_PAL as usize;
+    m.mem[at..at + 0x300].copy_from_slice(&common::fill(seed, 0x300));
+    for (i, &(p, n)) in BUFFERS.iter().enumerate() {
+        let at = m.r32(p) as usize;
+        m.mem[at..at + n as usize].copy_from_slice(&common::fill(seed + i as u64 + 1, n as usize));
+    }
 }
 
 fn digests(e: &Engine) -> String {
@@ -174,7 +178,11 @@ fn sky_matches_the_original() {
                 .guard(|m| {
                     daggerfall::sky::rain_speeds(m);
                     daggerfall::fog::fog(m);
-                    let r = daggerfall::sky::sky(m, &mut hk);
+                    let mut r = daggerfall::sky::sky(m, &mut hk);
+                    if c[28] != 0 && r.is_some() && !m.faulted() {
+                        refill(m, c[24] as u64 + 100);
+                        r = daggerfall::sky::sky(m, &mut hk);
+                    }
                     hk.log.clear();
                     daggerfall::sky::weather_fall(m, &mut hk);
                     r
