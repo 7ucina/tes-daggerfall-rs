@@ -435,3 +435,26 @@ pub fn close(m: &mut Machine, h: &mut impl SheetOpenHooks) -> Option<u32> {
     }
     Some(1)
 }
+
+/// The info screen's picture: [195BE8], 97979797h when freed.
+pub const INFO_PIC: u32 = 0x19_5BE8;
+
+/// 4F3F6 (init.c): the character shown on the sheet's background. The
+/// player's flags [1940D8] get bit 8; 6A54B(0); INFO00I0.IMG loaded
+/// (6CB53) into [195BE8], shaded on (CB552), the paper doll at 0, 0
+/// (58E15), the screen shown (143914(0)); the picture freed (A0024,
+/// init.c line F6h) unless 0 or already 97979797h, then marked so.
+pub fn info_screen(m: &mut Machine, call: &mut impl FnMut(&mut Machine, u32, &[u32]) -> u32) {
+    m.w8(0x19_40D8, m.r8(0x19_40D8) | 8);
+    call(m, 0x6_A54B, &[0]);
+    let pic = call(m, 0x6_CB53, &[0x17_5207, 0]);
+    m.w32(INFO_PIC, pic);
+    call(m, 0xC_B552, &[m.r32(INFO_PIC)]);
+    call(m, 0x5_8E15, &[0, 0]);
+    call(m, 0x14_3914, &[0]);
+    let pic = m.r32(INFO_PIC);
+    if pic != 0 && pic != 0x9797_9797 {
+        call(m, 0xA_0024, &[pic, 0x17_5040, 0xF6]);
+        m.w32(INFO_PIC, 0x9797_9797);
+    }
+}
