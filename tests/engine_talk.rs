@@ -154,3 +154,29 @@ fn talking_to_a_creature_opens_the_conversation() {
         assert_eq!(e.defaulted().get(&a), None, "{a:X} runs for real");
     }
 }
+
+/// A person (kind 8) talked to: 15674 asks 59973 (person.rs) for its
+/// block - the name 8B48B gives, the faction its +47h word names - and
+/// the conversation opens on it.
+#[test]
+fn talking_to_a_person_reads_its_block() {
+    let Some(mut e) = new_game() else { return };
+    let person = meet_creature(&mut e);
+    let group = factions(&e.m)
+        .into_iter()
+        .find(|&f| matches!(e.m.r8(f), 2 | 7 | 9) && e.m.r8(f + 0x36) != 4)
+        .expect("a social group");
+    e.m.w16(group + 0x1D, 50);
+    let id = e.m.r16(group + 0x21);
+    e.m.w8(person, 8);
+    e.m.w16(person + 0x47, id);
+    let mut h = std::mem::take(&mut e.h);
+    h.answer(&mut e.m, 0x7_56C6, &[person]);
+    e.h = h;
+    let block = daggerfall::person::BLOCK;
+    assert_eq!(e.m.r32(daggerfall::talk::TALKED_TO), person, "the person talked to");
+    assert_eq!(e.m.r16(block + 0x227), id, "the person's faction");
+    assert!(!cstr(&e.m, block).is_empty(), "the person's name");
+    assert_eq!(e.m.r8(MODE), 0xC, "the conversation opens");
+    assert_eq!(e.defaulted().get(&0x5_9973), None, "59973 runs for real");
+}
