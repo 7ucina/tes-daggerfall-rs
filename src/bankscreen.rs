@@ -189,3 +189,116 @@ pub fn frame(m: &mut Machine, h: &mut impl BankScreenHooks) -> Option<()> {
     }
     Some(())
 }
+
+/// What the bank's opening and closing reach by address: 12B136 (the
+/// mouse read, while its buttons are down), 6CB53 (a file loaded: its
+/// name and 0; the block returned), 8E3F7 (the world walked with 6B7EE,
+/// the knightly targets listed), 6B987 (the ships offered, bank.rs), and
+/// the spin 6B51E on the key [142309], standing for the keyboard
+/// interrupt letting it go.
+pub trait BankOpenHooks {
+    fn call(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32;
+}
+
+const MODE: u32 = 0x19_6274;
+const PREV_MODE: u32 = 0x19_626F;
+const SHOWN: u32 = 0x19_6272;
+const PAUSED: u32 = 0x18_7CA8;
+const MOUSE: u32 = 0x12_AC00;
+const KEY: u32 = 0x14_2309;
+const FREED: u32 = 0x9797_9797;
+/// The spin on the key 6B510 waits out.
+pub const SPIN_CLOSE: u32 = 0x6_B51E;
+/// The knightly targets 6B7EE lists (14h each, [1A41F3] of them): the
+/// object (+0) whose record's +34h 6CB02 puts back from +10h.
+const TARGETS: u32 = 0x1A_3FAC;
+const TARGET_COUNT: u32 = 0x1A_41F3;
+
+/// 6B376: 1 at once while a box is up over the bank ([19626F] 0Fh under
+/// mode 8). With `forced` (a dword) set it opens: once the mouse's
+/// buttons are let go, [1A41E4] 0, BANK00I0, BANK01I0, BANK01I1 and
+/// BANK01I2.IMG loaded, the view at (33h, 2Dh) D8h x 48h (12A2D0), shown
+/// 1, mode 0Fh, not paused, the page, the offers' counts and the first
+/// row cleared, [1A41E0] 5DCh, the screen saved into a new block, the
+/// region's record ([195A04] + 47h + 0Dh x region) noted, the targets
+/// listed (8E3F7 with 6B7EE) and the ships offered (6B987). Then whether
+/// the mode is 0Fh.
+pub fn open(m: &mut Machine, h: &mut impl BankOpenHooks, forced: u32) -> Option<u32> {
+    if m.r8(MODE) == 8 && m.r8(PREV_MODE) == 0xF {
+        return Some(1);
+    }
+    if forced != 0 {
+        while m.r8(MOUSE) != 0 {
+            h.call(m, 0x12_B136, &[]);
+        }
+        m.w32(0x1A_41E4, 0);
+        for (name, at) in [(0x17_5C90, BACKGROUND), (0x17_5C9D, PAGE_PIC), (0x17_5CAA, ARROWS_ON), (0x17_5CB7, ARROWS_OFF)] {
+            let p = h.call(m, 0x6_CB53, &[name, 0]);
+            m.w32(at, p);
+        }
+        crate::xninit::set_view(m, 0x33, 0x2D, 0xD8, 0x48);
+        m.w8(SHOWN, 1);
+        m.w8(MODE, 0xF);
+        m.w8(PAUSED, 0);
+        for a in [0x1A_41F2, 0x1A_41F1, 0x1A_41F0, 0x1A_41F3] {
+            m.w8(a, 0);
+        }
+        m.w32(0x1A_413C, 0);
+        m.w32(0x1A_41E0, 0x5DC);
+        let saved = crate::heap::alloc(m, 0xFA00, BANK_C, 0x59);
+        m.w32(SAVED, saved);
+        memcpy_at(m, m.r32(SAVED), m.r32(screen::SCREEN), 0xFA00, BANK_C, 0x5A, 4);
+        if m.faulted() {
+            return None;
+        }
+        let region = m.r8(0x19_6268) as u32;
+        m.w32(0x1A_41EC, m.r32(0x19_5A04).wrapping_add(0x47).wrapping_add(region * 0xD));
+        let world = m.r32(0x19_5AC4);
+        h.call(m, 0x8_E3F7, &[world, 0x6_B7EE]);
+        h.call(m, 0x6_B987, &[]);
+    }
+    Some((m.r8(MODE) == 0xF) as u32)
+}
+
+/// 6CB02: each listed target's object (+0, at its +5) gets its record's
+/// +34h back from the list's +10h.
+pub fn restore_targets(m: &mut Machine) {
+    for i in 0..m.r8(TARGET_COUNT) as u32 {
+        let e = TARGETS + i * 0x14;
+        let o = m.r32(m.r32(e).wrapping_add(5));
+        m.w32(o.wrapping_add(0x34), m.r32(e + 0x10));
+    }
+}
+
+/// 6B510: once the key [142309] is let go, the view back to (A0h, 64h)
+/// A0h x 64h with [195BF8] bit 0 (the large view) or (A0h, 4Dh) A0h x 4Dh,
+/// the saved screen and the four pictures freed (lines 6Eh..72h), the
+/// numbers' buffer cleared (800h), the targets put back (6CB02), mode 0,
+/// shown 0, paused.
+pub fn close(m: &mut Machine, h: &mut impl BankOpenHooks) -> Option<()> {
+    if m.r8(KEY) != 0 {
+        h.call(m, SPIN_CLOSE, &[]);
+        if m.r8(KEY) != 0 {
+            return None;
+        }
+    }
+    let large = m.r16(m.r32(0x19_5BF8)) & 1 != 0;
+    let (x, y) = if large { (0xA0, 0x64) } else { (0xA0, 0x4D) };
+    crate::xninit::set_view(m, x, y, x, y);
+    for (at, line) in [(SAVED, 0x6E), (BACKGROUND, 0x6F), (PAGE_PIC, 0x70), (ARROWS_ON, 0x71), (ARROWS_OFF, 0x72)] {
+        let p = m.r32(at);
+        if p != 0 && p != FREED {
+            crate::heap::release(m, p, BANK_C, line);
+            m.w32(at, FREED);
+        }
+    }
+    crate::cstring::memset_at(m, NUMBER, 0, 0x800, BANK_C, 0x74, 0x800);
+    if m.faulted() {
+        return None;
+    }
+    restore_targets(m);
+    m.w8(MODE, 0);
+    m.w8(SHOWN, 0);
+    m.w8(PAUSED, 1);
+    if m.faulted() { None } else { Some(()) }
+}
