@@ -28,7 +28,8 @@ Lines:
 then most places are in front of the camera (+z), on and about the sides;
 `or`: the headings' or [C5404] before the call; then the counts of
 lights [13690D], objects [13F76C] and flats [154C48] (mostly 0). `q`: the doors' list
-1AA604 (40h bytes), the deletion count [195D68] and queue 1A51E8 (40h).
+1AA604 (40h bytes), the deletion count [195D68] and queue 1A51E8 (40h),
+and the surfaces queued from [CEA64] (up to 10h).
 Every eighth case (KIND 100) is the moving doors 99A37 instead: up to four
 doors (+2Eh's bits, +2Bh's start about [46Ch] less 0, 1, 23, 24 ticks...,
 no model at +47h) in the list's 16 slots at 1AA604; EAX `-`. The sounds
@@ -70,6 +71,7 @@ VIEW, HEADING_OR, QUEUE = 0x136E24, 0xC5404, 0x1A51E8
 # the queues' counts (the session's are past their limits: nothing would
 # be queued)
 LIGHTS, OBJECTS, FLATS_ON = 0x13690D, 0x13F76C, 0x154C48
+SURFACES = 0xCEA64
 CAMERA_OBJ, WORLD = 0x195AA4, 0x195AC4
 # the creature script's ops past which the run is bounded (xnanim::STEPS)
 STEPS = 10_000
@@ -381,6 +383,7 @@ def main():
             e.w32(MOVING + 4 * i, slots[i])
         calls.clear()
         s.log.clear()
+        surf0 = e.u32(SURFACES)
         eax = None
         try:
             if doors:
@@ -404,6 +407,8 @@ def main():
         xn = bytearray(e.read(XN, XN_END - XN))
         xn[0xC0BA8 - XN:0xC0BAC - XN] = bytes(4)
         q = e.read(MOVING, 0x40) + e.read(QUEUED, 4) + e.read(QUEUE, 0x40)
+        # the surfaces queued (outside XnGine's state: in the arena)
+        q += e.read(surf0, min((e.u32(SURFACES) - surf0) & U, 0x64 * 0x10))
         print('%s | %s xn %08x buf %08x q %08x | calls %s' % (
             head, out, fnv(bytes(xn)), fnv(e.read(BUF, BUF_LEN)), fnv(q), ';'.join(calls)), flush=True)
 
@@ -411,10 +416,11 @@ def main():
 def seed_for(rng):
     """rand()'s seed: half the time one whose next rand() is at most 64h
     (85DE4's chance)."""
-    want = rng.randrange(2)
+    want = rng.randrange(4)
     while True:
         v = rng.randrange(1 << 32)
-        if not want or ((v * 0x41C64E6D + 0x3039) & U) >> 16 & 0x7FFF <= 0x64:
+        r = ((v * 0x41C64E6D + 0x3039) & U) >> 16 & 0x7FFF
+        if want == 0 or (want == 1 and r == 0x64) or (want > 1 and r <= 0x64):
             return v
 
 

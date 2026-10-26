@@ -78,12 +78,15 @@ impl daggerfall::xnmodel::PrepHooks for Hooks<'_> {
     }
 }
 
-fn state(m: &Machine) -> String {
+fn state(m: &Machine, surf0: u32) -> String {
     let mut xn = m.mem[0xC_0000..0x16_0000].to_vec();
     xn[0xBA8..0xBAC].fill(0);
     let mut q = m.mem[0x1A_A604..0x1A_A644].to_vec();
     q.extend_from_slice(&m.mem[0x19_5D68..0x19_5D6C]);
     q.extend_from_slice(&m.mem[0x1A_51E8..0x1A_5228]);
+    // the surfaces queued (outside XnGine's state: in the arena)
+    let n = m.r32(0xC_EA64).wrapping_sub(surf0).min(0x64 * 0x10) as usize;
+    q.extend_from_slice(&m.mem[surf0 as usize..surf0 as usize + n]);
     format!(
         "xn {:08x} buf {:08x} q {:08x}",
         common::fnv(&xn),
@@ -146,6 +149,7 @@ fn objects_match_the_original() {
         }
         let doors = f[1] == "100";
         let light = f[1] == "101";
+        let surf0 = m.r32(0xC_EA64);
         let mut h = Hooks { d: &mut e.h, r73: g[7], calls: Vec::new() };
         let r = m.guard(|m| {
             if doors {
@@ -165,10 +169,10 @@ fn objects_match_the_original() {
             _ if exited => "exit".to_string(),
             Some(eax) if !m.faulted() => {
                 let eax = eax.map_or("-".to_string(), |v| format!("{v:08x}"));
-                format!("ok | eax {eax} {} | calls {calls}", state(m))
+                format!("ok | eax {eax} {} | calls {calls}", state(m, surf0))
             }
-            _ if m.bounded() => format!("bound {} | calls {calls}", state(m)),
-            _ => format!("fault {} | calls {calls}", state(m)),
+            _ if m.bounded() => format!("bound {} | calls {calls}", state(m, surf0)),
+            _ => format!("fault {} | calls {calls}", state(m, surf0)),
         };
         let want = f[5..].join(" | ");
         let want = if want.starts_with("exit") {
