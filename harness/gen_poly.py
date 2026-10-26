@@ -501,16 +501,25 @@ OBJ_REGIONS = [(0x136540, 0x200), (0x136E00, 0x48), (0x13F740, 0x50), (0x137190,
 SENTINEL = 0xF39E0
 
 
-def plant_cover(e, depth, start, end, first, rows, grad):
+def plant_cover(e, depth, start, end, first, rows, grad, step=3, lead=None):
     """Spans covering rows first..first+rows-1 from start to end (one per
-    row, then the sentinel), all of one surface with gradient `grad`."""
+    row, then the sentinel), all of one surface with gradient `grad`; the
+    depth rises by `step` a row (param 8 when not 3). `lead` (params 9:
+    start | end << 16 and 10: its depth) puts one more span before each."""
     e.w32(COVER_SURF + 0x5C, grad)
     for y in range(first, first + rows):
         sp = COVER + 16 * y
         e.w32(0xF39F0 + 16 * y, sp)
+        if lead is not None:
+            ld = 0x3A6000 + 16 * y
+            e.w32(0xF39F0 + 16 * y, ld)
+            e.w32(ld, sp)
+            e.w32(ld + 4, lead[0])
+            e.w32(ld + 8, lead[1])
+            e.w32(ld + 0xC, COVER_SURF)
         e.w32(sp, SENTINEL)
         e.write(sp + 4, (end & 0xffff).to_bytes(2, 'little') + (start & 0xffff).to_bytes(2, 'little'))
-        e.w32(sp + 8, (depth + y * 3) & 0xffffffff)
+        e.w32(sp + 8, (depth + y * step) & 0xffffffff)
         e.w32(sp + 0xC, COVER_SURF)
 
 
@@ -527,20 +536,25 @@ def obj_main():
     # the view globals): the test, which boots without it, loads them
     print('init %s | %s | %s' % (' '.join('%x' % v for v in proj), ' '.join('%x' % v for v in drawers),
                                  ' '.join(e.read(a, k).hex() for a, k in OBJ_REGIONS)))
-    for n in range(count):
+    for n in range(count + 240 + 160):
+        if n == count:
+            # the aim blocks: their own streams, the earlier lines unchanged
+            r = random.Random(seed0 * 1000 + 8)
+        if n == count + 240:
+            r = random.Random(seed0 * 1000 + 9)
         snap.restore()
         e.uc.ctl_flush_tb()
         seed = r.getrandbits(32)
-        obj_one(e, r, n, seed, proj)
+        obj_one(e, r, n, seed, proj, 0 if n < count else 1 if n < count + 240 else 2)
 
 
-def obj_one(e, r, n, seed, proj):
+def obj_one(e, r, n, seed, proj, aim=False):
     c = Case(e)
     heads, width = 200, 0x140
     prepare(e, c, seed, heads, width, proj, r, 0)
     log = []
     try:
-        out = obj_case(e, c, r, log)
+        out = obj_case(e, c, r, log, aim)
     except emu.Fault:
         out = 'fault'
     except emu.Hang:
@@ -560,7 +574,153 @@ def obj_one(e, r, n, seed, proj):
         ' ; '.join(log) or '-', digs))
 
 
-def obj_case(e, c, r, log):
+def obj_aim(e, c, r):
+    """The aim block's edges: a dry run of 140981 (the object's square and
+    1/z, its writes put back) places the clip rectangle, the view's size
+    and the cover spans exactly on the square's edges and 1/z; or a frame
+    count with its top bit set."""
+    def plant(depth, start, end, first, rows, grad, step):
+        c.writes.append((8, step))
+        for a, v in zip(range(2, 8), (depth, start, end, first, rows, grad)):
+            c.writes.append((a, v & 0xffffffff))
+        plant_cover(e, depth & 0xffffffff, start, end, first, rows, grad & 0xffffffff, step)
+    kind = r.choice(['clip', 'clip', 'size', 'span', 'span', 'span', 'frames'])
+    sq = None
+    if kind != 'frames':
+        keep = e.read(0x13FDC5, 16)
+        try:
+            # mov esi, [model]; mov edi, [object]; jmp 140981
+            t = THUNK + 0x60
+            e.write(t, b'\x8b\x35' + (t + 0x20).to_bytes(4, 'little') + b'\x8b\x3d'
+                    + (t + 0x24).to_bytes(4, 'little') + b'\xe9'
+                    + ((0x140981 - (t + 17)) & 0xffffffff).to_bytes(4, 'little'))
+            e.w32(t + 0x20, e.u32(OBJ))
+            e.w32(t + 0x24, OBJ)
+            e.call(t, budget=200_000)
+            if not carry(e):
+                sq = [s32(e.reg(x)) for x in ('eax', 'edx', 'ebx', 'ecx', 'edi')]
+        except (emu.Fault, emu.Hang):
+            pass
+        e.write(0x13FDC5, keep)
+    if sq is None:
+        c.w(MODEL + 0x10, r.choice([0x80000000, 0xFFFFFFFF, 0x80000001, 0xFFFFFFFE]))
+        c.w(OBJ + 0x38, r.choice([0, 1, 2, 0x7f, 0xff]))
+        return
+    l, t, rr, b, w = sq
+    if kind == 'clip':
+        d = r.choice([0, 1, 2])
+        edge = r.choice(['r=l', 'l=r', 'b=t', 't=b', 'cl', 'cr', 'ct', 'cb'])
+        a, v = {'r=l': (0x142948, l + min(d, 1)), 'l=r': (0x142940, rr - min(d, 1)),
+                'b=t': (0x14294C, t + min(d, 1)), 't=b': (0x142944, b - min(d, 1)),
+                'cl': (0x142940, l + d), 'cr': (0x142948, rr - d),
+                'ct': (0x142944, t + d), 'cb': (0x14294C, b - d)}[edge]
+        c.w(a, v)
+    cl, ct, cr, cb = (s32(e.u32(0x142940 + 4 * k)) for k in range(4))
+    L, T, R, B = max(l, cl), max(t, ct), min(rr, cr), min(b, cb)
+    if kind == 'size':
+        c.w(0x142934, (B - T + r.choice([0, 1])) & 0xffffffff)
+        c.w(0x142930, (R - L + r.choice([0, 1])) & 0xffffffff)
+    if T < 0 or B > 200 or B <= T or L >= R:
+        return
+    if kind == 'span':
+        start = r.choice([L, L, L + 1, L - 1, max(L - 3, 0)])
+        end = r.choice([R, R, R - 1, R + 1, L])
+        depth = r.choice([w, w, w - 1, w + 1, w | 0x80000000, w + 0x10, 0x80000000])
+        grad = r.choice([0, 0, r.randrange(1, 0x40), 0xffffffff])
+        plant(depth, start & 0xffff, end & 0xffff, T, B - T, grad, r.choice([0, 0, 3]))
+    else:
+        plant(w + 0x100000, max(L - 1, 0), R + 1, T, B - T, 0, 0)
+
+
+def dry_square(e):
+    """140981 on the object (a thunk loads ESI and EDI), its writes put
+    back: [left, top, right, bottom, 1/z] or None (behind the near plane,
+    or a fault)."""
+    keep = e.read(0x13FDC5, 16)
+    sq = None
+    try:
+        t = THUNK + 0x60
+        e.write(t, b'\x8b\x35' + (t + 0x20).to_bytes(4, 'little') + b'\x8b\x3d'
+                + (t + 0x24).to_bytes(4, 'little') + b'\xe9'
+                + ((0x140981 - (t + 17)) & 0xffffffff).to_bytes(4, 'little'))
+        e.w32(t + 0x20, e.u32(OBJ))
+        e.w32(t + 0x24, OBJ)
+        e.call(t, budget=200_000)
+        if not carry(e):
+            sq = [s32(e.reg(x)) for x in ('eax', 'edx', 'ebx', 'ecx', 'edi')]
+    except (emu.Fault, emu.Hang):
+        pass
+    e.write(0x13FDC5, keep)
+    return sq
+
+
+def obj_aim2(e, c, r):
+    """The second aim block: each edge 140910 tests, met exactly - a clip
+    side on the square's opposite side, the clamp's left and top equal to
+    the square's (a span starting there whose depth is 1/z less one
+    gradient step; the top row left open), the view's width equal to the
+    square's, and a span ending exactly at the square's left before the
+    one that covers it."""
+    def plant(depth, start, end, first, rows, grad, step, lead=None):
+        c.writes.append((8, step))
+        if lead is not None:
+            c.writes.append((9, lead[0]))
+            c.writes.append((10, lead[1]))
+        for a, v in zip(range(2, 8), (depth, start, end, first, rows, grad)):
+            c.writes.append((a, v & 0xffffffff))
+        plant_cover(e, depth & 0xffffffff, start, end, first, rows, grad & 0xffffffff, step, lead)
+    # an object whose square lies inside the view: in front, near the
+    # middle, a modest radius, the standard centre and scales
+    for a, v in ((0xCEA30, 0xA0), (0xCEA34, 0x64), (0xCEA38, 0xC8), (0xCEA40, 0xB4)):
+        c.w(a, v)
+    near = s32(e.u32(NEAR))
+    vz = r.randrange(near + 0x2000, near + 0x20000)
+    vx, vy = r.randrange(-vz // 3, vz // 3), r.randrange(-vz // 4, vz // 4)
+    R = [[s32(e.u32(0x136E00 + 4 * (3 * i + j))) / float(1 << 28) for j in range(3)] for i in range(3)]
+    cam = [s32(e.u32(0xC23C4 + 4 * k)) for k in range(3)]
+    for k in range(3):
+        c.w(OBJ + 0x20 + 4 * k, cam[k] + int(round(sum(R[i][k] * (vx, vy, vz)[i] for i in range(3)) / 256)))
+    c.w(e.u32(OBJ) + 0xC, vz // r.choice([6, 8, 12, 16, 24]))
+    sq = dry_square(e)
+    if sq is None:
+        return
+    l, t, rr, b, w = sq
+    if not (0 <= l < rr <= 0x140 and 0 <= t < b <= 200):
+        return
+    hide = (w + 0x100000) & 0xffffffff
+    kind = r.choice(['e0', 'e1', 'e2', 'e3', 'cl', 'cl', 'ct', 'ct', 'cols', 'lead', 'lead'])
+    if kind[0] == 'e':
+        a, v = [(0x142948, l), (0x142940, rr), (0x14294C, t), (0x142944, b)][int(kind[1])]
+        c.w(a, v)
+        plant(hide, 0, 0x140, t, b - t, 0, 0)
+        return
+    # the rest want the square wholly inside the clip rectangle
+    c.w(0x142940, 0)
+    c.w(0x142944, 0)
+    c.w(0x142948, 0x140)
+    c.w(0x14294C, 200)
+    if kind == 'cl':
+        c.w(0x142940, l)
+        g = r.randrange(1, 0x40)
+        plant(w - g, l, rr + 1, t, b - t, g, 0)
+    elif kind == 'ct':
+        # the clamp moves the top down to ct (row ct left open, the rows
+        # under it covered): one row lower would find it hidden
+        d = r.randrange(1, 4)
+        c.w(0x142944, t + d)
+        if b - t - d >= 2:
+            plant(hide, 0, 0x140, t + d + 1, b - t - d - 1, 0, 0)
+    elif kind == 'cols':
+        c.w(0x142934, 0x1000)
+        c.w(0x142930, rr - l)
+        plant(hide, 0, 0x140, t, b - t, 0, 0)
+    elif l >= 1:
+        k = r.randrange(1, min(l, 4) + 1)
+        lead = (l | ((l - k) << 16), r.choice([0, (w - 0x100000) & 0xffffffff, w - 1]))
+        plant(hide, l, rr + 1, t, b - t, 0, 0, lead)
+
+
+def obj_case(e, c, r, log, aim=False):
     near = s32(e.u32(NEAR))
     plain = r.random() < 0.6           # identity matrices, zero headings
     # the view: camera, its matrix and the derived one (4.28)
@@ -606,7 +766,7 @@ def obj_case(e, c, r, log):
     nv = r.choice([3, 4, 6, 8, r.randrange(3, 16)])
     spn = max(rad, 0x40)
     verts = [(r.randrange(-spn, spn), r.randrange(-spn, spn), r.randrange(-spn, spn)) for _ in range(nv)]
-    np_ = r.choice([1, 3, 5, 5, 6, 8, r.randrange(1, 12)])
+    np_ = r.choice([1, 3, 5, 5, 6, 8, r.randrange(1, 12)]) if not aim else r.choice([5, 6, 8, 9])
     polys = []
     for _ in range(np_):
         k = r.choice([3, 3, 4, r.randrange(3, min(nv, 8) + 1)])
@@ -669,7 +829,7 @@ def obj_case(e, c, r, log):
         c.w(b + 0x14, r.choice([r.randrange(0, 0x4000), r.randrange(0, 0x400000), 0]))
         c.w(b + 0x18, r.choice([8, 8, 0, 1, 7, 9]))
     # cover spans over some rows: nearer (hidden) or farther (visible)
-    if r.random() < 0.5:
+    if not aim and r.random() < 0.5:
         z_est = vz & 0xffffffff
         wv = ((0x100 << 32) // z_est) & 0xffffffff if 0x100 < z_est < 0x80000000 else 0
         depth = r.choice([wv + r.randrange(1, 0x1000), wv * 2, wv, wv - 1, wv // 2, r.getrandbits(32)]) & 0xffffffff
@@ -681,6 +841,10 @@ def obj_case(e, c, r, log):
         for a, v in zip(range(2, 8), (depth, start, end, first, rows, grad)):
             c.writes.append((a, v))
         plant_cover(e, depth, start, end, first, rows, grad)
+    if aim == 1:
+        obj_aim(e, c, r)
+    elif aim == 2:
+        obj_aim2(e, c, r)
     for i in range(4):
         c.w(RECS + 0x20 * i + 0x10, 4 * r.randrange(16))
     fail = r.random() < 0.08

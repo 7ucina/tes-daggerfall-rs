@@ -58,16 +58,24 @@ fn digests(m: &Machine) -> String {
 
 /// gen_poly's plant_cover: one span per row over rows first.., then the
 /// sentinel, all of one surface.
-fn plant_cover(m: &mut Machine, p: &[u32; 6]) {
+fn plant_cover(m: &mut Machine, p: &[u32; 6], step: u32, lead: Option<(u32, u32)>) {
     let [depth, start, end, first, rows, grad] = *p;
     m.w32(COVER_SURF + 0x5C, grad);
     for y in first..first + rows {
         let sp = COVER + 16 * y;
         m.w32(0xF_39F0 + 16 * y, sp);
+        if let Some((ends, d)) = lead {
+            let ld = 0x3A_6000 + 16 * y;
+            m.w32(0xF_39F0 + 16 * y, ld);
+            m.w32(ld, sp);
+            m.w32(ld + 4, ends);
+            m.w32(ld + 8, d);
+            m.w32(ld + 0xC, COVER_SURF);
+        }
         m.w32(sp, SENTINEL);
         m.w16(sp + 4, end as u16);
         m.w16(sp + 6, start as u16);
-        m.w32(sp + 8, depth.wrapping_add(y * 3));
+        m.w32(sp + 8, depth.wrapping_add(y.wrapping_mul(step)));
         m.w32(sp + 0xC, COVER_SURF);
     }
 }
@@ -135,16 +143,21 @@ fn matches_original() {
         let mut fail = false;
         let mut cover = [0u32; 6];
         let mut covered = false;
+        let mut step = 3;
+        let mut lead = (None, 0);
         for w in p[2].split(' ') {
             let (a, v) = w.split_once('=').unwrap();
             let (a, v) = (hex(a), hex(v));
             match a {
                 1 => fail = v != 0,
+                8 => step = v,
+                9 => lead.0 = Some(v),
+                10 => lead.1 = v,
                 2..=7 => {
                     cover[a as usize - 2] = v;
                     if a == 7 {
                         covered = true;
-                        plant_cover(&mut m, &cover);
+                        plant_cover(&mut m, &cover, step, lead.0.map(|e| (e, lead.1)));
                     }
                 }
                 _ => m.w32(a, v),
