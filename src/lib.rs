@@ -96,6 +96,7 @@ pub mod dungeonblock;
 pub mod trade;
 pub mod travel;
 pub mod world;
+pub mod poly;
 pub mod render;
 pub mod pixcomp;
 pub mod rendertex;
