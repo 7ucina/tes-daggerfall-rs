@@ -438,6 +438,12 @@ fn per_turn_routines_run() {
     answer(&mut e, 0x3_FCBD, &[]);
     assert_eq!(e.m.r32(0x19_9670), 0, "the far person dropped");
     e.m.w32(0x19_96F4, 0);
+    // 4259C(1): forced with a screen up: the sheet shown regardless
+    e.m.w8(0x12_B508, 0);
+    e.m.w8(0x19_6274, 7);
+    answer(&mut e, 0x4_259C, &[1]);
+    assert_eq!(e.m.r8(0x12_B508), 0x92, "the sheet forced");
+    e.m.w8(0x19_6274, 0);
     for a in [0x2_6476, 0x3_FCBD, 0x3_FC4B, 0x4_259C, 0x4_4E89, 0x4_BAE2, 0x5_DA1D, 0x6_85EC, 0x7_EED8] {
         if a == 0x3_FC4B {
             answer(&mut e, a, &[]);
