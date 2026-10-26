@@ -64,9 +64,11 @@ INV = pow(0x41C64E6D, -1, 1 << 32)
 
 
 def aimed_seed():
-    """A seed whose (j+1)-th rand() is below 30 (the sounds' least bound):
-    a draw's state walked back j+1 steps."""
-    s = (r.randrange(0x1E) << 16 | r.getrandbits(16)) | (r.getrandbits(1) << 31)
+    """A seed whose (j+1)-th rand() is below 30 (the sounds' least bound),
+    or on a bound's either side: a draw's state walked back j+1 steps."""
+    v = r.randrange(0x1E) if r.random() < 0.5 else \
+        r.choice([0x1D, 0x1E, 0x1F, 0x31, 0x32, 0x33, 0x4F, 0x50, 0x51, 0x63, 0x64, 0x65])
+    s = (v << 16 | r.getrandbits(16)) | (r.getrandbits(1) << 31)
     for _ in range(r.choice([1, 1, 2, 2, 3, 4])):
         s = ((s - 0x3039) * INV) & 0xFFFFFFFF
     return s
@@ -75,7 +77,11 @@ def aimed_seed():
 def case(p):
     k = r.random()
     p.append((SEED, 4, aimed_seed() if k < 0.6 else r.getrandbits(32) if k < 0.9 else r.randrange(0x10000)))
-    p.append((AREA, 1, r.choice([1, 1, 1, 2, 3, 3, 0, 4, r.getrandbits(8)])))
+    area = r.choice([1, 1, 1, 2, 3, 3, 0, 4, r.getrandbits(8)])
+    p.append((AREA, 1, area))
+    if area == 2 and r.random() < 0.4:   # a building's first draw at its bound
+        s = (r.choice([0x63, 0x64]) << 16 | r.getrandbits(16)) | (r.getrandbits(1) << 31)
+        p[0] = (SEED, 4, ((s - 0x3039) * INV) & 0xFFFFFFFF)
     cam = ptr(0x13)
     p.append((CAMERA, 4, cam))
     world = ptr(0x1D)
