@@ -86,9 +86,10 @@ for n in range(N):
         chain.append([kind, flags, idx, 0])
     first = CHAIN if chain else r.choice([0, 0, 0x96969696, TOP - 4])
     btab = BUF + 0x700 if r.random() < 0.9 else r.choice([TOP - 0x20, r.getrandbits(32)])
-    bkinds = [r.choice([0xB, 0xE, 0x10, 0x11, 0x12, 0x13, r.randrange(0x20)]) for _ in range(8)]
+    bkinds = [r.choice([0xB, 0xB, 0xC, 0xE, 0x10, 0x11, 0x12, 0x13, r.randrange(0x20)]) for _ in range(8)]
     level = r.choice([r.randrange(1, 25), 0, 1, 2, 3, 5, 6, 16, 17, 0x13, 0x14, 0xFF])
-    climate = r.choice([r.randrange(0x100), 0xE8, r.randrange(0x40)])
+    # the climates of every class (1FFF1: 2 is 34h ADh E3h, 4 A9h E5h, 5 65h E6h E7h)
+    climate = r.choice([r.randrange(0x100), 0xE8, r.randrange(0x40), 0x34, 0xAD, 0xA9, 0xE5, 0x65, 0xE6, 0x35])
     night = r.choice([0, 0, 1, r.getrandbits(32)])
     setw = r.choice([0, 4, r.getrandbits(16)])
     town = r.choice([0, 0, 1, r.randrange(0x100)])

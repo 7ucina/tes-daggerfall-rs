@@ -21,6 +21,9 @@ Bounds (xnpick.rs stops at the same points): a point outside the view
 SPAN_LIMIT+1-th visit in a call (a row made into a cycle); a kind past
 the routines' table (155579's call: the dword none of the five).
 
+Then COUNT / 5 aimed cases (`aimed`: the compares' edges, negative
+points).
+
 Line: n seed | x y | writes | outcome (result, fault, bound) | calls |
 digests: 120280.., the ring, the clipper's globals, the globals
 154C40.., the span page, the flats page."""
@@ -194,6 +197,10 @@ def one(e, r, n, seed):
             c.w(prev, SPANS[0] + 0x20)  # a cycle
         else:
             c.w(prev, sentinel)
+    run(e, r, n, seed, c, x, y, headers)
+
+
+def run(e, r, n, seed, c, x, y, headers):
     log = []
 
     def header(m):
@@ -213,6 +220,72 @@ def one(e, r, n, seed):
         n, seed, x, y, ' '.join('%x=%x' % (a, v) for a, v in c.writes), out, ' ; '.join(log) or '-', digs))
 
 
+def aimed(e, r, n, seed):
+    """The compares' edges, with an identity heading and the scales the
+    flat's depth (so the point unprojected is the point and the corners
+    are the flat's position less and plus 4 x the half sizes): the point
+    on a corner's x or y or one inside; the flat's depth (+80h) >> 8 a
+    power of two t with the low byte 80h (its rounding), against a span
+    of gradient 0 whose depth gives exactly t; a view whose left and top
+    are negative, the point and the spans negative (the signed compares
+    and x's high half)."""
+    for i, (a, k) in enumerate((HEADS, OUTS, RINGS, CLIPG, GLOBS, SPANS, FLATS)):
+        e.write(a, bytes(fill(seed ^ (0x1111 * (i + 1)), k)))
+    c = Case(e)
+    neg = r.random() < 0.4
+    left, top = (-r.randrange(1, 0x40), -r.randrange(1, 0x20)) if neg else (0, 0)
+    for i, v in enumerate((left, top, 0x140, 0xA0)):
+        c.w(VIEWR + 4 * i, v)
+    t = 1 << r.randrange(6, 10)
+    z = (t << 8) - 0x80 + r.choice([0, 0, r.randrange(-0x40, 0x40)])
+    c.w(CX, 0)
+    c.w(CY, 0)
+    c.w(SX, z)
+    c.w(SY, z)
+    x = r.randrange(left, 0x40) if neg else r.randrange(0x10, 0x130)
+    y = r.randrange(top, 0x10) if neg else r.randrange(0x10, 0x90)
+    for i, v in enumerate([1, 0, 0, 0, 1, 0, 0, 0, 1]):
+        c.w(HEADING + 4 * i, v * 0x40000000)
+    c.w(NEAR, 0x100)
+    c.w(FAR, 0x100000)
+    c.w(NO_FLATS - 2, e.u32(NO_FLATS - 2) & 0xFF00FFFF)
+    nflats = r.choice([1, 1, 0])
+    c.w(QUEUED, nflats)
+    headers = []
+    if nflats:
+        f, rec = FLATS[0], FLATS[0] + 0xC00
+        c.w(ENTRIES + 8, 0)
+        c.w(ENTRIES + 0xC, f)
+        c.w(f, r.getrandbits(32))
+        c.w(f + 0x14, 0)
+        c.w(f + 0x44, 1)
+        hw, hh = r.randrange(1, 8), r.randrange(1, 8)
+        c.w(rec + 4, ((2 * hh) << 16) | (2 * hw))
+        dx = r.choice([4 * hw, -4 * hw, 4 * hw - 1, 1 - 4 * hw, 0])
+        dy = r.choice([4 * hh, -4 * hh, 4 * hh - 1, 1 - 4 * hh, 0])
+        c.w(f + 0x50, x + dx)
+        c.w(f + 0x54, y + dy)
+        c.w(f + 0x58, z)
+        headers.append(rec)
+    sentinel = SPANS[0]
+    c.w(sentinel, sentinel)
+    head = (HEADS[0] + 0x10 + 0x10 * y) & 0xFFFFFFFF
+    if r.random() < 0.85:
+        s, surf = SPANS[0] + 0x20, SPANS[0] + 0x1000
+        c.w(head, s)
+        lo, hi = x - r.randrange(3), x + r.randrange(3)
+        if r.random() < 0.3:
+            lo, hi = x + 1, x + 2  # just right of the point
+        c.w(s + 4, ((lo & 0xFFFF) << 16) | (hi & 0xFFFF))
+        c.w(s + 8, (1 << 32) // t if r.random() < 0.8 else r.randrange(0x100, 0x100000))
+        c.w(s + 0xC, surf)
+        c.w(surf + 0x5C, 0 if r.random() < 0.7 else sgn(r, 8))
+        c.w(s, sentinel)
+    else:
+        c.w(head, sentinel)
+    run(e, r, n, seed, c, x & 0xFFFFFFFF, y & 0xFFFFFFFF, headers)
+
+
 def main():
     e = emu.Emu(sys.argv[1])
     r = random.Random(int(sys.argv[2]) if len(sys.argv) > 2 else 1)
@@ -224,6 +297,11 @@ def main():
     for n in range(count):
         leakcheck.case(e)
         one(e, r, n, r.getrandbits(32))
+    # the aimed block on its own stream
+    r = random.Random(r.getrandbits(32) ^ 0xA1)
+    for n in range(count, count + count // 5):
+        leakcheck.case(e)
+        aimed(e, r, n, r.getrandbits(32))
 
 
 main()

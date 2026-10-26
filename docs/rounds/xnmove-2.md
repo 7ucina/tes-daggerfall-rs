@@ -86,3 +86,27 @@ flats.
   sets) now runs `ai::act` through the frame's AI hooks.
 - 6310D: nothing reaches it by address - the frame's creature AI
   (`ai::frame`, run for real by frame.rs) calls `ai::noise` itself.
+
+## Mutants
+
+- `src/encounter.rs`: 69 mutants, all caught in the end. The first
+  sweep missed the streets' tables of climate classes 2, 4 and 5 and a
+  building of kind 0Bh (classes only a few climates give: 34h/ADh/E3h,
+  A9h/E5h, 65h/E6h-E8h), a low location pointer and the south edge's
+  top bit: the generator now weights those climates and kinds, draws
+  low location pointers and full 24-bit edges.
+- `src/xnpick.rs`: 48 mutants, all caught in the end. The first sweep
+  missed eight - the flat's edges as exact ties, its depth's rounding
+  and the flat/span depth tie, the signed compares for negative points
+  and x's high half: an aimed block (300 cases on its own stream: an
+  identity heading and scales equal to the flat's depth, so the point
+  and the corners are placed exactly; spans of the depth giving the
+  flat's exactly; views with negative left and top) catches them.
+- Engine routes (enginemove.rs: 12A608, 13F4B, 62700, the pick's
+  arguments): 4 of 4 caught. `flatpoly::by_kind` (the refactor out of
+  154E20) is covered by flatpoly's own vectors, unchanged.
+
+## Vectors
+
+- encounter.txt: 1500 cases; xnpick.txt: 1800 (1500 random, 300
+  aimed; 174 faults and 166 bounds in the random block).
