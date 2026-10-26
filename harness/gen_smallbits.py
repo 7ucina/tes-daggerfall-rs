@@ -1,0 +1,155 @@
+"""Small routines the Engine answered by default (src/smallbits.rs,
+tests/smallbits.rs): the left-behind notice 3C4DE, an action's binding
+held 42F0F, the joystick's axis split 42E8C, haggling's counter offer
+687C5, a recipe's ingredients all
+chosen 9046D and XnGine's table marks CDC99. gen_smallbits.py FALL.EXE
+[seed] [count].
+
+Stubbed and logged: 3C6F1 (its answer planned per case, given as the
+case's argument), 3F09F (eax edx), 3EC2A (eax edx), 8C4E4 (eax). Each case puts DGROUP
+and the work areas back, then writes its state (logged as writes); a
+sixth of them aim a pointer near the top of memory.
+
+Line: op n seed | args | writes | result eax | calls | digests: DGROUP,
+the item area, the table area, the top page, 12B500.."""
+import os
+import random
+import struct
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+import emu  # noqa: E402
+import leakcheck  # noqa: E402
+from fill import fill, fnv  # noqa: E402
+
+e = emu.Emu(sys.argv[1])
+r = random.Random(int(sys.argv[2]) if len(sys.argv) > 2 else 1)
+count = int(sys.argv[3]) if len(sys.argv) > 3 else 1500
+
+ITEMS, TABLE, TOP = 0x302000, 0x310000, 0x1fff000
+calls = []
+planned = [0]
+e.record(0x3c6f1, '3c6f1', calls, regs=(), ret=lambda: planned[0])
+e.record(0x3f09f, '3f09f', calls, regs=('eax', 'edx'))
+e.record(0x3ec2a, '3ec2a', calls, regs=('eax', 'edx'))
+e.record(0x8c4e4, '8c4e4', calls, regs=('eax',))
+DG = (0x170000, 0x40000)
+KEEP = [DG, (0x132f00, 0x100), (0x142300, 0x100), (0x152a00, 0x40), (0x12ac00, 0x10), (0x12b500, 0x10)]
+BASE = [(a, e.read(a, k)) for a, k in KEEP]
+OPS = {'left': 0x3c4de, 'binding': 0x42f0f, 'axis': 0x42e8c, 'recipe': 0x9046d, 'marks': 0xcdc99, 'offer': 0x687c5}
+EDGE = [0, 1, 0xf, 0x10, 0x11, 0xfff, 0x1000, 0x7fffff, 0x800000, 0x7fffffff, 0x80000000, 0xffffffff,
+        0xfffffff0, 0xffffffef, 0xff800000]
+
+
+def case(n, aim):
+    leakcheck.case(e)
+    del calls[:]
+    seed = r.getrandbits(32)
+    for a, b in BASE:
+        e.write(a, b)
+    for a, k, s in ((ITEMS, 0x4000, 1), (TABLE, 0x4000, 2), (TOP, 0x1000, 3)):
+        e.write(a, bytes(fill(seed ^ s, k)))
+    writes = []
+
+    def w(a, size, v):
+        writes.append('%x:%d:%x' % (a, size, v & ((1 << (8 * size)) - 1)))
+        e.write(a, (v & ((1 << (8 * size)) - 1)).to_bytes(size, 'little'))
+
+    op = r.choice(list(OPS))
+    arg = 0
+    if op == 'left':
+        planned[0] = r.choice([0, 0, ITEMS, r.getrandbits(32)])
+        arg = planned[0]
+    elif op == 'binding':
+        arg = r.choice([r.randrange(0x40), r.randrange(0x40), r.randrange(0x100)])
+        if aim:
+            arg = r.choice([0x1fff000 - 0x195eb0 + r.randrange(0x1000), 0xffffffff, r.getrandbits(32)])
+        else:
+            b = r.choice([r.randrange(200), 199, 200, 201, 202, 203, 204, 205, 206, 207, 208, 211,
+                          212, 213, 255, r.randrange(200, 256)])
+            w(0x195eb0 + arg, 1, b)
+            if b < 200:
+                w(0x142308 + b, 1, r.choice([0, 1, 0x80, r.getrandbits(8)]))
+        for a in (0x152a30, 0x152a31):
+            w(a, 1, r.choice([0, 1, r.getrandbits(8)]))
+        w(0x12ac00, 1, r.getrandbits(8))
+        for a in (0x152a20, 0x152a24):
+            w(a, 4, r.choice(EDGE + [r.getrandbits(32)]))
+    elif op == 'axis':
+        arg = r.choice(EDGE + [r.getrandbits(32), r.randrange(-0x2000, 0x2000) & 0xffffffff])
+    elif op == 'recipe':
+        row = r.choice([r.randrange(0x30), r.randrange(0x100)])
+        w(ITEMS + 0x31, 1, row)
+        arg = ITEMS
+        base = 0x180b3a + row * 0x6d
+        kinds = []
+        for i in range(0x40):
+            k = e.read(base + i, 1)[0]
+            if k == 0xfe:
+                break
+            kinds.append((e.read(base + i + 0xa, 1)[0], k))
+        # the chosen items: some of the recipe's, some others
+        n_ch = r.choice([0, 1, 2, 5, 8, 32, r.randrange(40)])
+        if r.random() < 0.1:
+            n_ch = r.choice([0xffffffff, 0x80000000, 0x10000])
+        w(0x1aa3e4, 4, n_ch)
+        for k in range(min(n_ch, 40)):
+            o = ITEMS + 0x100 + 0x80 * k
+            w(0x1a9bdc + 4 * k, 4, o if not (aim and k == 0) else TOP + 0xfc0 + r.randrange(0x40))
+            if kinds and r.random() < 0.8:
+                g, kd = r.choice(kinds)
+                w(o + 0x67, 2, g if g < 0x80 else g | 0xff00)
+                w(o + 0x69, 2, kd if kd < 0x80 else kd | 0xff00)
+            if r.random() < 0.2:
+                w(o + 0x67, 2, r.getrandbits(16))
+        if r.random() < 0.3 and kinds:
+            # all of the recipe's present, in a scrambled order
+            ks = kinds[:]
+            r.shuffle(ks)
+            w(0x1aa3e4, 4, len(ks))
+            for k, (g, kd) in enumerate(ks):
+                o = ITEMS + 0x100 + 0x80 * k
+                w(0x1a9bdc + 4 * k, 4, o)
+                w(o + 0x67, 2, g if g < 0x80 else g | 0xff00)
+                w(o + 0x69, 2, kd if kd < 0x80 else kd | 0xff00)
+        if aim and r.random() < 0.5:
+            arg = TOP + 0xfc0 + r.randrange(0x40)
+    elif op == 'offer':
+        buf = ITEMS + 0x200 if not aim else TOP + 0xfe0 + r.randrange(0x20)
+        w(0x195c44, 4, (buf - 0xd6d8) & 0xffffffff)
+        price = r.choice([0.0, 12.7, -3.5, 99.99, 1e10, -1e10, 2147483647.9, -2147483648.5, 2147483648.0,
+                          r.uniform(-1e6, 1e6), r.uniform(0, 5000)])
+        bits = struct.unpack('<Q', struct.pack('<d', price))[0]
+        if r.random() < 0.1:
+            bits = r.getrandbits(64)
+        w(0x1a3ab4, 4, bits & 0xffffffff)
+        w(0x1a3ab8, 4, bits >> 32)
+    else:
+        arg = r.choice([r.randrange(8), r.randrange(0x40), r.getrandbits(32)])
+        slot = 0x132f6c + 4 * (arg & 0x3f)
+        if arg < 0x40:
+            t = r.choice([0, TABLE, TABLE + 0x100, TOP + r.randrange(0xffe)])
+            if not aim and t >= TOP:
+                t = TABLE
+            w(slot, 4, t)
+            # a table near the top: its count (0: the `loop` runs on until a
+            # write faults) walks past the top; one below the stack keeps
+            # its walk clear of the stack (3F0000 down)
+            if t >= TOP:
+                w(t, 2, r.choice([0, 1, 0x40, 0xffff, 0x8000]))
+            elif t:
+                w(t, 2, r.choice([1, 2, 3, 10, 0x20, r.randrange(1, 0x40)]))
+    try:
+        v = e.call(OPS[op], eax=arg)
+        res = '%x' % (v & 0xffffffff) if op not in ('left', 'axis', 'offer') else 'ok'
+    except emu.Fault:
+        res = 'fault'
+    dig = [fnv(e.read(*DG)), fnv(e.read(ITEMS, 0x4000)), fnv(e.read(TABLE, 0x4000)), fnv(e.read(TOP, 0x1000)), fnv(e.read(0x12b500, 0x10))]
+    print('%s %d %x | %x | %s | %s | %s | %s' % (
+        op, n, seed, arg, ' '.join(writes) or '-', res, ' ; '.join(calls) or '-',
+        ' '.join('%08x' % v for v in dig)), flush=True)
+
+
+for n in range(count):
+    case(n, r.random() < 1 / 6)

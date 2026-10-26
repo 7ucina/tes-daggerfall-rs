@@ -1,0 +1,60 @@
+//! The last of the Engine's routines answered by default that are ported
+//! or small (defaults-8): the quest interpreter on a guild hall 29958
+//! (qcom.rs), an object's tree deleted 8DA91 (object.rs), the inventory
+//! window's item pictures and marks 93A6A / 93DCB (invwin.rs), the
+//! encounter's creature pick 25BDD (encounter.rs, run before the count
+//! now), and smallbits.rs's left-behind notice 3C4DE, binding held 42F0F
+//! (with 42E8C), recipe ready 9046D and table marks CDC99. What they reach
+//! beyond goes back to `Defaults::answer`.
+
+use crate::engine::Defaults;
+use crate::frame::ByCall;
+use crate::machine::Machine;
+use crate::smallbits::{self, SmallHooks};
+
+/// The routines ported here, by address; None for the rest.
+pub fn route(m: &mut Machine, d: &mut Defaults, addr: u32, args: &[u32]) -> Option<u32> {
+    let a = |i: usize| args.get(i).copied().unwrap_or(0);
+    let r = match addr {
+        0x2_9958 => {
+            let _ = crate::qcom::run(m, d, a(0));
+            0
+        }
+        0x8_DA91 => crate::object::delete_tree(m, a(0)).unwrap_or(0),
+        0x9_3A6A => {
+            let _ = crate::invwin::item_picture(m, &mut crate::building::ByCall(&mut ByCall::new(d)), a(0), a(1), a(2));
+            0
+        }
+        0x9_3DCB => {
+            let _ = crate::invwin::mark(m, &mut crate::building::ByCall(&mut ByCall::new(d)), a(0), a(1), a(2), a(3));
+            0
+        }
+        0x2_5BDD => crate::encounter::creature(m, a(0)).unwrap_or(0),
+        0x3_C4DE => {
+            smallbits::left_notice(m, &mut Small(d));
+            0
+        }
+        0x4_2F0F => smallbits::binding_held(m, a(0)),
+        0x4_2E8C => {
+            smallbits::axis_split(m, a(0));
+            0
+        }
+        0x9_046D => smallbits::recipe_ready(m, a(0)),
+        0xC_DC99 => smallbits::mark_table(m, a(0)),
+        0x6_87C5 => {
+            let _ = smallbits::counter_offer(m, &mut Small(d));
+            0
+        }
+        _ => return None,
+    };
+    Some(r)
+}
+
+/// smallbits.rs's calls by address.
+struct Small<'a>(&'a mut Defaults);
+
+impl SmallHooks for Small<'_> {
+    fn call(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32 {
+        self.0.answer(m, addr, args)
+    }
+}

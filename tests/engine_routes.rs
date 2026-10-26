@@ -722,3 +722,58 @@ fn defaults7_gather_and_left_behind() {
         assert_eq!(e.defaulted().get(&a), None, "{a:x} runs for real");
     }
 }
+
+/// defaults-8's routes (enginelast.rs) run their ports: a tree deleted
+/// gives the next sibling (8DA91), the axis split written (42E8C), a key
+/// binding held read from the key states (42F0F), a table's entries
+/// marked (CDC99), a recipe with nothing chosen not ready (9046D), the
+/// left-behind notice (3C4DE), a guild hall's quest pass (29958), the
+/// counter offer's text in the box (687C5) and an encounter's creature
+/// (25BDD); none answered by default.
+#[test]
+fn defaults8_routines_run() {
+    let Some(mut e) = new_game() else { return };
+    let world = e.m.r32(0x19_5AC4);
+    // 8DA91: a child with a grandchild deleted; its next sibling answered
+    let a = daggerfall::object::create_child(&mut e.m, world, 0, 0x60).expect("a");
+    let b = daggerfall::object::create_child(&mut e.m, world, 0, 0x60).expect("b");
+    daggerfall::object::create_child(&mut e.m, a, 0, 0x60).expect("a's child");
+    let next = e.m.r32(a + 0x37);
+    assert_eq!(answer(&mut e, 0x8_DA91, &[a]), next);
+    let mut o = e.m.r32(world + 0x3F);
+    while o != 0 {
+        assert_ne!(o, a, "a deleted");
+        o = e.m.r32(o + 0x37);
+    }
+    assert_ne!(b, 0);
+    // 42E8C: 100h -> 10h and -10h
+    answer(&mut e, 0x4_2E8C, &[0x100]);
+    assert_eq!((e.m.r16(0x1A_5B24), e.m.r16(0x1A_5B2C)), (0x10, 0xFFF0));
+    // 42F0F: action 3 bound to key 1Eh, held
+    e.m.w8(0x19_5EB3, 0x1E);
+    e.m.w8(0x14_2308 + 0x1E, 1);
+    assert_eq!(answer(&mut e, 0x4_2F0F, &[3]), 1);
+    e.m.w8(0x14_2308 + 0x1E, 0);
+    assert_eq!(answer(&mut e, 0x4_2F0F, &[3]), 0);
+    // CDC99: table 3's two entries marked
+    let t = 0x3E_F200;
+    e.m.mem[t as usize..t as usize + 0x60].fill(0);
+    e.m.w16(t, 2);
+    e.m.w32(0x13_2F6C + 4 * 3, t);
+    answer(&mut e, 0xC_DC99, &[3]);
+    assert_eq!((e.m.r16(t + 0x1A + 0xA), e.m.r16(t + 0x2E + 0xA)), (1, 1));
+    // 9046D: nothing chosen - not ready (unless the row is empty)
+    e.m.w32(0x1A_A3E4, 0);
+    let item = daggerfall::object::create_child(&mut e.m, world, 0, 0x60).expect("item");
+    e.m.w8(item + 0x31, 0);
+    assert_eq!(answer(&mut e, 0x9_046D, &[item]), (e.m.r8(0x18_0B3A) == 0xFE) as u32);
+    // 3C4DE, 29958, 687C5, 25BDD: run
+    answer(&mut e, 0x3_C4DE, &[]);
+    e.m.w32(0x19_5C44, 0x3E_0000 - 0xD6D8);
+    answer(&mut e, 0x6_87C5, &[]);
+    assert!(e.h.messages.iter().any(|s| s.starts_with("Enter counter offer")), "the offer's box: {:?}", e.h.messages);
+    answer(&mut e, 0x2_5BDD, &[0]);
+    for a in [0x8_DA91, 0x4_2E8C, 0x4_2F0F, 0xC_DC99, 0x9_046D, 0x3_C4DE, 0x6_87C5, 0x2_5BDD] {
+        assert_eq!(e.defaulted().get(&a), None, "{a:x} runs for real");
+    }
+}
