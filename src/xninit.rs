@@ -1327,3 +1327,67 @@ pub fn select_font(h: &mut impl XnHooks, m: &mut Machine, slot: u32) -> Option<(
     m.w32(0x12_DA44, w);
     Some(())
 }
+
+/// 12B326: the mouse pointer's 16 x 16 picture (12AE10) clipped to the
+/// screen at the mouse [12AC04/06] less the hot spot into 12AD10, its
+/// rows end to end; the clipped size at 12AF14/16 (words), its place at
+/// 12AC08/0C. Kept: y takes the hot spot's x ([12AF18]) too.
+fn clip_pointer(m: &mut Machine) {
+    let (mut w, mut h) = (0x10u16, 0x10u16);
+    let mut skip = 0u32;
+    let mut x = (m.r16(0x12_AC04) as i16 as i32).wrapping_sub(m.r16(0x12_AF18) as i16 as i32) as u32;
+    if (x as i32) < 0 {
+        x = x.wrapping_neg();
+        skip = x;
+        w = w.wrapping_sub(x as u16);
+        x = 0;
+    }
+    m.w32(0x12_AC08, x);
+    if x >= m.r32(0x14_2930).wrapping_sub(0x10) {
+        w = m.r32(0x14_2930).wrapping_sub(x) as u16;
+    }
+    let mut y = (m.r16(0x12_AC06) as i16 as i32).wrapping_sub(m.r16(0x12_AF18) as i16 as i32) as u32;
+    if (y as i32) < 0 {
+        y = y.wrapping_neg();
+        h = h.wrapping_sub(y as u16);
+        skip = skip.wrapping_add(y << 4);
+        y = 0;
+    }
+    m.w32(0x12_AC0C, y);
+    if y >= m.r32(0x14_2934).wrapping_sub(0x10) {
+        h = m.r32(0x14_2934).wrapping_sub(y) as u16;
+    }
+    m.w16(0x12_AF14, w);
+    m.w16(0x12_AF16, h);
+    let (w, h) = (w as i16 as i32, h as i16 as i32);
+    if w > 0 && h > 0 {
+        let mut src = 0x12_AE10u32.wrapping_add(skip);
+        let mut dst = 0x12_AD10u32;
+        for _ in 0..h {
+            for i in 0..w as u32 {
+                let v = m.r8(src.wrapping_add(i));
+                m.w8(dst, v);
+                dst = dst.wrapping_add(1);
+            }
+            src = src.wrapping_add(0x10);
+        }
+    }
+}
+
+/// 12B3ED: the mouse pointer shown, unless already ([147964] bit 0, set
+/// here): clipped (12B326), the screen under it kept at 12AC10 (144E9C,
+/// its place also at 12AF1C/20) and the pointer drawn, 0 transparent
+/// (144FC8).
+pub fn show_pointer(m: &mut Machine) -> Option<()> {
+    if m.r16(0x14_7964) & 1 != 0 {
+        return Some(());
+    }
+    m.w16(0x14_7964, m.r16(0x14_7964) | 1);
+    m.guard(clip_pointer)?;
+    let (x, y) = (m.r32(0x12_AC08), m.r32(0x12_AC0C));
+    m.w32(0x12_AF1C, x);
+    m.w32(0x12_AF20, y);
+    let (w, h) = (m.r16(0x12_AF14), m.r16(0x12_AF16));
+    crate::screen::read_back(m, x as i32, y as i32, w as i32, h as i32, 0x12_AC10, 0)?;
+    crate::screen::picture(m, x as i32, y as i32, w as i16 as i32, h as i16 as i32, 0x12_AD10)
+}
