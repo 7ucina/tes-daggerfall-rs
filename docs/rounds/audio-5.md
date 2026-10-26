@@ -1,0 +1,92 @@
+# Audio round 5: the game audible
+
+Status: the Engine plays the game's music and sound effects through the
+ported sound.c, objlib.c's sample cache, sosez.c and HMI SOS, and
+dagger-view (feature `audio`) turns them into sound.
+
+## Ported bit-exact
+
+- **src/sosez.rs** `load_song` (11870): a song by name from MIDI.BSA
+  ([1A3F44]) into a heap buffer behind a cleared 20h-byte caller struct,
+  loaded by A021C; the buffer at [18DC34]/[1A3F48], its size at [1A3F4C];
+  -1 (and the buffer freed) when A021C refuses.
+- **src/sos.rs** (additions): `stop` (A2857, with 9E61A `timer_remove`,
+  AC0ED `all_off`, A067D `rewind`), `unload` (A0517), `done` (A2941),
+  `song_volume` (A1A2B), `master_volume` (A1D3C). `SosHooks::free` (A5FED)
+  is new, by address unless overridden. Kept: A2857 writes the slot-song
+  entry for timer slot -1 too ([18B6B8], the last accumulator), A067D reads
+  the song's flags before checking it exists.
+- **src/samples.rs**: objlib.c's cache, 85A51 (a sample by id: the 256
+  slots, the first slot with no data taken - its scan unbounded, kept)
+  and 85BB2 (the trim: past 5FFFFh held, least recently loaded first
+  until 40000h).
+- **src/sound.rs** (additions): the play-by-id wrappers 69938, 6998C,
+  699D8 (from a point, through a local object at `POINT`, the channel's
+  source cleared again), 69A62 (-1: looping on channel 3) and 69AB8 (-2:
+  forced); 85A51 by address.
+
+### Vectors
+
+- **harness/gen_sosez.py / tests/sosez.rs**: sound.c's 6974E (play by
+  name), 697E3, 698EC and 698AF under the original with 11016's start state
+  (as gen_audioopl), timer interrupts between, 180 ops over three runs
+  (the last a stop: once stopped, a 6974E's own 697E3 sizes channel 0 and
+  faults - the game only stops at its shut-down). Per op: the messages to
+  the driver (and lengths), the allocations (A10A8 from A00AF/A5F87, size
+  and result: the port answers from the record and checks the size), the
+  frees (A117E) and a state digest (timer, song table, locks, channel
+  records, sosez/sound.c words, the current song with its note list and
+  table). All match.
+- **harness/gen_sfxcache.py / tests/sfxcache.rs**: 900 ops over three
+  sessions: 85A51 and the five wrappers with SOS's digital calls and
+  DPMI's lock stubbed, the game clock stepped. Per op: result, calls,
+  DGROUP below 1B4000 and the cached data. The port's allocations go to the
+  ported heap (same boot, same 12E04): all match, trims included.
+
+## The Engine (src/engineaudio.rs)
+
+Always routed (music off - [1A3F5D] 0, as the harness's sessions and
+tests/turns.rs - each returns as the original): 6974E/697E3/698EC/698AF/
+6987B, 68C06, 696A3/696F9, the wrappers and 85A51. Before, these answered
+0 by default.
+
+`Options::sound` (off by default) reads HMIMDRV.386, MELODIC.BNK and
+DRUM.BNK; game init's 68A1D then runs `engineaudio::start`. **Not
+bit-exact**: it leaves what 68A1D, 1149A and 11016 leave for the sequencer
+and sound.c (MIDI A009h in device slot 0 with heap channel records, the
+ported driver's init, sosez's resets and the banks, SOS's timer with the
+BIOS chain's slot, 18DC64, the master volume, MIDI.BSA, the channels free,
+sound on) without HMISET.CFG, the drivers' own loading, the digital
+driver's 90 Hz timer slot or the game's 140 Hz one (69B0E, CDDA8): so a
+timer interrupt is one song tick, as in gen_audioopl.
+
+`Engine::audio_ticks(n)` raises SOS's timer interrupts (`audio_rate`: the
+PIT's rate, 120 Hz with a song); the OPL writes collect in
+`Defaults::audio.opl` stamped with their interrupt. SOS's digital calls
+become `Voice`s (the sample's bytes, rate, volume pair, pan, looping); a
+voice is done when its length has played by the timer's count.
+
+**tests/engine_audio.rs**: a new game with sound plays its song through
+the Engine's own path (music::choose -> 6974E -> 697E3/11870/A27A0) and its
+OPL writes over 2000 interrupts match gen_audioopl's per-500 digests for
+that song; a sound by id (6998C) reaches the front end as a voice with
+DAGGER.SND's bytes, done once played through.
+
+## The front end (view, feature `audio`)
+
+view/src/audio.rs: `Taker` raises a turn's worth of interrupts (55 ms)
+and takes the OPL writes and voices; `Mixer` feeds the writes to
+**nuked-opl3** 0.1 (a pure-Rust port of Nuked-OPL3, LGPL-2.1-or-later -
+optional, so the default build and the tests don't link it) at 44.1 kHz
+and mixes the voices (8-bit unsigned, linear volume, pan split). Live:
+a thread pipes the stream to `aplay` or `pw-play` (no ALSA headers on
+this machine for cpal; a pipe needs none). Headless: `--shot ... --wav
+OUT.wav`.
+
+## Not done
+
+- 68A1D/11016/1149A as the original runs them (the drivers' loading).
+- The digital driver itself (HMIDRV.386, DMA): voices are mixed by the
+  front end, not emulated.
+- 68B1B (sound shut-down), 85CFC (the cache's release).
+- The 140 Hz game timer slot (69B0E/CDDA8).

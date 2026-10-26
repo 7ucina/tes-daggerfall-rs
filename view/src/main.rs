@@ -11,10 +11,14 @@
 //! tick; the frames a message box shows inside a turn take the window's
 //! input the same way (the engine's feed), and the cursor is passed on.
 //!   dagger-view [--class N] [--name NAME] [--turns N] [--press SCAN,...] [--shot OUT.ppm]
+//!               [--wav OUT.wav] [--mute]
 //! (DAGGER_EXE: FALL.EXE.) --class makes the character through
 //! creation (standard class N); --shot runs N turns headless (the n-th
 //! --press key held on turn n) and writes the frame instead of opening a
-//! window.
+//! window. Built with the "audio" feature the game has sound (the Engine's
+//! OPL writes through an OPL3 emulator, its voices mixed: audio.rs),
+//! played through aplay or pw-play, or with --shot written to --wav;
+//! --mute turns it off.
 use std::num::NonZeroU32;
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
@@ -28,6 +32,9 @@ use winit::event::{ElementState, KeyEvent, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::keyboard::{KeyCode, PhysicalKey};
 use winit::window::{Window, WindowId};
+
+#[cfg(feature = "audio")]
+mod audio;
 
 const W: usize = 320;
 const H: usize = 200;
@@ -191,10 +198,33 @@ fn run_game(mut engine: Engine, link: Link) {
         publish(&feed_link, m);
         next_input(&feed_link, &mut feed_next)
     }));
+    #[cfg(feature = "audio")]
+    let mut sound = engine.h.audio.is_some().then(|| {
+        let (tx, rx) = std::sync::mpsc::channel::<audio::Batch>();
+        std::thread::spawn(move || {
+            let Some(mut player) = audio::Player::spawn() else {
+                eprintln!("no aplay or pw-play: no sound");
+                return;
+            };
+            let mut mixer = audio::Mixer::default();
+            for b in rx {
+                if !player.play(&mixer.render(&b)) {
+                    return;
+                }
+            }
+        });
+        (audio::Taker::default(), tx)
+    });
     let mut next = Instant::now();
     loop {
         let inp = next_input(&link, &mut next);
         let ok = engine.turn(&inp).is_some();
+        #[cfg(feature = "audio")]
+        if let Some((taker, tx)) = sound.as_mut() {
+            if let Some(b) = taker.take(&mut engine, TICK.as_secs_f64()) {
+                let _ = tx.send(b);
+            }
+        }
         for msg in engine.h.messages.drain(..).filter(|s| !s.is_empty()) {
             println!("{msg}");
         }
@@ -321,7 +351,8 @@ fn write_ppm(path: &str, frame: &[u8; W * H], pal: &[u32; 256]) -> std::io::Resu
 /// random); --name the character's name.
 fn options(opt: &dyn Fn(&str) -> Option<String>) -> Options {
     let creation = opt("--class").and_then(|s| s.parse().ok()).map(|class| Creation { class, answers: None });
-    Options { creation, name: opt("--name").unwrap_or_default(), ..Options::default() }
+    let sound = cfg!(feature = "audio") && opt("--mute").is_none() && !std::env::args().any(|a| a == "--mute");
+    Options { creation, name: opt("--name").unwrap_or_default(), sound, ..Options::default() }
 }
 
 fn main() {
@@ -347,11 +378,17 @@ fn main() {
         // --press SCAN[,SCAN...] (hex): the n-th key held for turn n
         let press: Vec<u8> =
             opt("--press").map(|s| s.split(',').filter_map(|k| u8::from_str_radix(k, 16).ok()).collect()).unwrap_or_default();
+        #[cfg(feature = "audio")]
+        let (mut taker, mut mixer, mut pcm) = (audio::Taker::default(), audio::Mixer::default(), Vec::new());
         for t in 0..turns {
             let inp = Input { keys: press.get(t as usize).copied().into_iter().collect(), ..Input::default() };
             if engine.turn(&inp).is_none() {
                 eprintln!("the game stopped: exit {:?}, {:?}", engine.m.exit_code, engine.h.errors);
                 break;
+            }
+            #[cfg(feature = "audio")]
+            if let Some(b) = taker.take(&mut engine, TICK.as_secs_f64()) {
+                pcm.extend(mixer.render(&b));
             }
             for msg in engine.h.messages.drain(..).filter(|s| !s.is_empty()) {
                 println!("{msg}");
@@ -361,6 +398,12 @@ fn main() {
         show(&engine.m, &mut frame);
         let pal = dac_palette(&engine.h.dac).unwrap_or(pal);
         write_ppm(&shot, &frame, &pal).expect("write the shot");
+        #[cfg(feature = "audio")]
+        if let Some(wav) = opt("--wav") {
+            audio::write_wav(&wav, &pcm).expect("write the sound");
+            let peak = pcm.iter().map(|s| s.unsigned_abs()).max().unwrap_or(0);
+            println!("sound: {} samples, peak {peak}", pcm.len() / 2);
+        }
         println!("{:?}", engine.state());
         return;
     }
