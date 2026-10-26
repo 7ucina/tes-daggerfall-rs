@@ -251,6 +251,13 @@ fn sensitivity(h: &mut impl XnHooks, m: &mut Machine, r: Regs, eax: u32, edx: u3
     m.w8(eax, a.ebx as u8);
 }
 
+/// CE8A0 for callers: `r` is the caller's registers (pushad keeps them;
+/// harness/dos.py's int 33h leaves EBX/ECX as they came, so the bytes
+/// stored are the caller's BL and CL).
+pub fn mouse_get(h: &mut impl XnHooks, m: &mut Machine, r: Regs, x: u32, y: u32) {
+    sensitivity(h, m, r, x, y);
+}
+
 /// 149F0C: lock the region `at`, `n` bytes (DPMI 0600h); a failure exits.
 fn lock(h: &mut impl XnHooks, m: &mut Machine, r: Regs, at: u32, n: u32) -> Option<()> {
     let a = int(h, m, 0x31, Regs { eax: 0x600, ebx: at >> 16, ecx: at & 0xFFFF, esi: n >> 16, edi: n & 0xFFFF, ..r });
