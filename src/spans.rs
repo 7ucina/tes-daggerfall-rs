@@ -193,7 +193,7 @@ pub fn walk(m: &mut Machine, top: u32, list: u32) -> Option<()> {
             L::Row => {
                 // 15BA18
                 let (x1, x0) = (ebx >> 21, ebp >> 21);
-                if !(x1 as i32 <= x0 as i32) {
+                if x1 as i32 > x0 as i32 {
                     insert(m, esi, x0, x1, ecx);
                     if m.faulted() {
                         return None;
