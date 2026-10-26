@@ -88,6 +88,11 @@ pub struct Creation {
     /// a question (1 a, 2 b, 3 c): its class replaces `class`. None: the
     /// class is chosen directly.
     pub quiz: Option<Vec<u8>>,
+    /// generate.c's screens (9063D: name, face, roll, skills, reflexes,
+    /// summary) run on these mouse states (buttons, x, y) or the front
+    /// end's feed, after the background questionnaire; the name typed is
+    /// `Options::name`. None: the class's attributes as they are.
+    pub screens: Option<Vec<(u8, u16, u16)>>,
 }
 
 /// Where and how to start. Unset fields come from Z.CFG (region,
@@ -1291,7 +1296,7 @@ impl Engine {
         // the world, the player's objects, the character
         m.guard(newgame::new_world).flatten().ok_or("new world")?;
         if let Some(c) = &opts.creation {
-            self.create_character(c)?;
+            self.create_character(c, &opts.name)?;
         } else {
             let p = m.r32(PLAYER);
             for (i, a) in opts.character.attributes.iter().enumerate() {
@@ -1303,10 +1308,13 @@ impl Engine {
         }
         let m = &mut self.m;
         let p = m.r32(PLAYER);
-        for (i, b) in opts.name.bytes().take(0x1F).chain([0]).enumerate() {
-            m.w8(p + i as u32, b);
+        // generate.c's screens name the character and finish it themselves
+        if opts.creation.as_ref().is_none_or(|c| c.screens.is_none()) {
+            for (i, b) in opts.name.bytes().take(0x1F).chain([0]).enumerate() {
+                m.w8(p + i as u32, b);
+            }
+            finish_generation(m);
         }
-        finish_generation(m);
         let (m, h) = (&mut self.m, &mut self.h);
         m.guard(|m| newgame::finish_character(m, h)).flatten().ok_or("character")?;
         self.boot_world()?;
@@ -1496,7 +1504,7 @@ impl Engine {
     /// (the attribute roll that follows on the original's screen is not
     /// ported), level 1, then the background questionnaire (245EF:
     /// biography, BIO.DAT, its effects on reputations, skills and items).
-    fn create_character(&mut self, c: &Creation) -> Result<(), String> {
+    fn create_character(&mut self, c: &Creation, name: &str) -> Result<(), String> {
         if c.class > 17 {
             return Err(format!("class {} (standard classes are 0..17)", c.class));
         }
@@ -1526,6 +1534,12 @@ impl Engine {
             .ok_or_else(|| format!("questionnaire {:?}", k.h.errors))?;
         if m.exit_code.is_some() {
             return Err(format!("creation: game ended {:?}", k.h.errors));
+        }
+        if let Some(script) = &c.screens {
+            crate::enginequiz::generate(m, &mut self.h, script, name).ok_or("generate.c's screens")?;
+            if m.exit_code.is_some() {
+                return Err(format!("generate: game ended {:?}", self.h.errors));
+            }
         }
         Ok(())
     }

@@ -932,6 +932,11 @@ pub fn start_generation(m: &mut Machine, h: &mut impl CustomHooks) {
 /// for trading) - and the bonus pool, 6..14. Not while the button that
 /// opened it is held; on the final review it only ends the screen.
 pub fn roll_attributes(m: &mut Machine, h: &mut impl CustomHooks) {
+    roll_attributes_with(m, &mut |m, n| h.sound(m, n));
+}
+
+/// `roll_attributes` with its sound played by `sound`.
+pub fn roll_attributes_with(m: &mut Machine, sound: &mut dyn FnMut(&mut Machine, u32)) {
     if m.r8(0x19_6279) != 0 {
         return;
     }
@@ -951,7 +956,7 @@ pub fn roll_attributes(m: &mut Machine, h: &mut impl CustomHooks) {
     }
     let pool = range(m, 6, 0xE).unwrap_or(6);
     m.w16(POINTS, pool as u16);
-    h.sound(m, 0xDC);
+    sound(m, 0xDC);
 }
 
 /// 9190C: spend (button 1Eh) or take back a bonus point on the selected
