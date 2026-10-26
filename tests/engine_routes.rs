@@ -412,7 +412,14 @@ fn defaults4_routines_run() {
     answer(&mut e, 0x9_D986, &[3 * 0x5A0 + 7]);
     let shown: Vec<u8> = (0..13).map(|i| e.m.r8(0x19_03A4 + i)).collect();
     assert_eq!(&shown, b"Days left: 3\0");
-    for a in [0x15_2D00, 0x4_F3F6, 0x7_CA1F, 0x7_EE38, 0x9_D986] {
+    // 12B3ED: the pointer shown once ([147964] bit 0), its place kept
+    e.m.w16(0x14_7964, 0);
+    e.m.w16(0x12_AC04, 100);
+    e.m.w16(0x12_AC06, 50);
+    answer(&mut e, 0x12_B3ED, &[]);
+    assert_eq!(e.m.r16(0x14_7964) & 1, 1);
+    assert_eq!(e.m.r32(0x12_AF1C), 100u32.wrapping_sub(e.m.r16(0x12_AF18) as i16 as u32));
+    for a in [0x15_2D00, 0x4_F3F6, 0x7_CA1F, 0x7_EE38, 0x9_D986, 0x12_B3ED] {
         assert_eq!(e.defaulted().get(&a), None, "{a:x} runs for real");
     }
 }

@@ -414,6 +414,12 @@ impl Defaults {
                     });
                     return 0;
                 }
+                // 12B3ED: the mouse pointer shown (xninit.rs; the text
+                // field shows it)
+                0x12_B3ED => {
+                    let _ = crate::xninit::show_pointer(m);
+                    return 0;
+                }
                 // 7EE38: the save's thumbnail of the screen (options.rs)
                 0x7_EE38 => {
                     let _ = crate::options::thumbnail(m);
