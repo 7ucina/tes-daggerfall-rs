@@ -84,6 +84,7 @@ pub mod objcode;
 pub mod politics;
 pub mod qinit;
 pub mod qmisc;
+pub mod panel;
 pub mod pick;
 pub mod picture;
 pub mod picklist;
