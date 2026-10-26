@@ -916,9 +916,10 @@ impl crate::xnmodel::PrepHooks for Defaults {
 }
 
 impl RegionHooks for Defaults {
+    /// 86314: the region's area left for real (enter.rs: the automap
+    /// saved, 86D37, the location table freed).
     fn leave_area(&mut self, m: &mut Machine) {
-        *self.answered.entry(0x8_6D37).or_insert(0) += 1;
-        let _ = m;
+        let _ = crate::enter::leave_region(m, self);
     }
     /// The region's tables, really read (1DD39).
     fn load_region(&mut self, m: &mut Machine, region: u32) {
