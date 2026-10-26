@@ -299,6 +299,10 @@ for n in range(count, count + EXTRA):
             a = b + 0x100 + 0x57 * (cnt & 0x7FFF)
             w(ops, a, '<H', 0x4E)
             w(ops, a + 0x1C, '<I', r.choice([1, 5, 0x100, 0x10005, 0x10001]))
+            if cnt and cnt < 0x8000:  # and the last counted one
+                a -= 0x57
+                w(ops, a, '<H', 0x4E)
+                w(ops, a + 0x1C, '<I', r.choice([0x10005, 0x10001, 0x10100, 5]))
     for i, f in enumerate(FAC):
         w(ops, f, '<B', r.choice([4, 4, 4, 2, 0]))
         w(ops, f + 0x21, '<H', r.choice([0, 1, 1, 5, 5, 0x100, 0x100, 0x8000, r.randrange(0x10000)]))
