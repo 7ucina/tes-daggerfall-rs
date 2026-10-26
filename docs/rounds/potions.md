@@ -94,3 +94,11 @@ and chosen on a click, escape closing it; each interface route's effect.
 - 8F31F stays by address in frame.rs (Engine-only routing): routing it in
   the frame needs gen_frame to let it run and regenerating frame, frame2
   and mainloop.
+
+## Checks (after merging master, 1d5e489)
+
+- quick.sh: potionmaker, uisupport, turns, potion and all 20 engine_*
+  tests pass; potionmaker and uisupport regenerate byte-identical.
+- Both generators are byte-identical with LEAKCHECK=1; `TESTS="potionmaker
+  uisupport engine_potion" LEAKCHECK=1 tools/test_all.sh`: 0 failed.
+- `cargo clippy --release --all-targets`: clean.
