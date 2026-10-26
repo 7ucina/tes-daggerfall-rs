@@ -57,6 +57,7 @@ fn setup(m: &mut Machine) {
     }
     for i in 0..0x100u32 {
         m.w32(0x14_7980 + 4 * i, 0xFFFF / i.max(1));
+        m.w32(0x14_8980 + 4 * i, 0xFFFF_FFFF / i.max(1));
     }
     for i in 0..0x400u32 {
         m.w32(0x12_0AC0 + 4 * i, i * 0x20000 / 100);

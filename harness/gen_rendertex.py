@@ -74,6 +74,8 @@ def setup(e):
     # (120AC0: i x 20000h / 100), squares x 100h (125EC0), the falloff
     for i in range(0x100):
         e.w32(0x147980 + 4 * i, 0xFFFF // max(i, 1))
+        # 0FFFFFFFFh / i (148980): the 64 x 64 drawers' remainder
+        e.w32(0x148980 + 4 * i, 0xFFFFFFFF // max(i, 1))
     for i in range(0x400):
         e.w32(0x120AC0 + 4 * i, i * 0x20000 // 100)
     for i in range(0x1000):
