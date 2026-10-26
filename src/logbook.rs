@@ -185,3 +185,93 @@ pub fn frame(m: &mut Machine, h: &mut impl LogHooks) -> Option<()> {
     }
     Some(())
 }
+
+/// What opening and leaving the logbook reach outside the port.
+pub trait LogOpenHooks {
+    /// 42F0F: whether action `a`'s key is down.
+    fn key(&mut self, m: &mut Machine, a: u32) -> u32;
+    /// 6CB53(name, 0): a picture file loaded; its memory.
+    fn load(&mut self, m: &mut Machine, name: u32) -> u32;
+    /// 6ABA8: the entries gathered from the quests' logs.
+    fn gather(&mut self, m: &mut Machine);
+    /// 69938: a sound.
+    fn sound(&mut self, m: &mut Machine, sound: u32, source: u32, volume: u32);
+    /// The keyboard interrupt letting go of the key [142309] that 6A852
+    /// waits on (the hook clears it).
+    fn release_key(&mut self, m: &mut Machine);
+    /// 6B0ED: back from the copy page.
+    fn back(&mut self, m: &mut Machine);
+    /// 3B1F3(1): the character sheet opened again (the logbook was
+    /// opened from it).
+    fn sheet(&mut self, m: &mut Machine);
+}
+
+/// The game's mode byte (0Eh while the logbook is up) and the previous one.
+const GAME_MODE: u32 = 0x19_6274;
+const LAST_MODE: u32 = 0x19_626F;
+/// The copy page is shown (1A3FA4).
+const COPY_PAGE: u32 = 0x1A_3FA4;
+const FREED: u32 = 0x9797_9797;
+
+/// 6A683: open the logbook: 1 at once from the inventory's view of it
+/// (the last mode 0Eh, the mode 8). Asked for (`forced`, a dword, or in
+/// the game, mode 0, by action 18h): the mode 0Eh, LGBK00I0.IMG loaded,
+/// the first entry and the copy page 0, the creatures stopped, the
+/// entries gathered (6ABA8) and sound EDh. 1 while the mode is 0Eh.
+pub fn open(m: &mut Machine, h: &mut impl LogOpenHooks, forced: u32) -> Option<u32> {
+    if m.r8(LAST_MODE) == 0xE && m.r8(GAME_MODE) == 8 {
+        return Some(1);
+    }
+    if forced != 0 || (m.r8(GAME_MODE) == 0 && h.key(m, 0x18) != 0) {
+        m.w8(GAME_MODE, 0xE);
+        m.w8(0x19_6272, 1);
+        let p = h.load(m, 0x17_5C79);
+        m.w32(BACKGROUND, p);
+        m.w32(FIRST, 0);
+        m.w32(COPY_PAGE, m.r32(FIRST));
+        m.w8(0x18_7CA8, 0);
+        h.gather(m);
+        let source = m.r32(0x19_5AA4);
+        h.sound(m, 0xED, source, 0x64);
+    }
+    if m.stopped() {
+        return None;
+    }
+    Some((m.r8(GAME_MODE) == 0xE) as u32)
+}
+
+/// 6A852: a key in the logbook: once it is let go, back from the copy
+/// page (6B0ED; 0) or the logbook closed: the mode ended, the
+/// background freed (A0024, line 50h; marked 97979797h), then the sheet
+/// reopened when the logbook came from it ([1940D8] bit 20h, cleared),
+/// else the creatures moving again. 1 when closed.
+pub fn key(m: &mut Machine, h: &mut impl LogOpenHooks) -> Option<u32> {
+    m.w32(0x19_5D94, 0);
+    if m.r8(0x14_2309) != 0 {
+        h.release_key(m);
+    }
+    if m.r32(COPY_PAGE) != 0 {
+        h.back(m);
+        return if m.stopped() { None } else { Some(0) };
+    }
+    m.w8(GAME_MODE, 0);
+    m.w8(0x19_6272, 0);
+    let p = m.r32(BACKGROUND);
+    if p != 0 && p != FREED {
+        crate::heap::release(m, p, LOGBOOK_C, 0x50);
+        if m.stopped() {
+            return None;
+        }
+        m.w32(BACKGROUND, FREED);
+    }
+    if m.r8(0x19_40D8) & 0x20 != 0 {
+        m.w8(0x19_40D8, m.r8(0x19_40D8) & 0xDF);
+        h.sheet(m);
+    } else {
+        m.w8(0x18_7CA8, 1);
+    }
+    if m.stopped() {
+        return None;
+    }
+    Some(1)
+}

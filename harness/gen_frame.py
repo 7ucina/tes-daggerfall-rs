@@ -14,7 +14,8 @@ frame then takes its own writes (the input: ticks, the frame's length,
 the keys and modes) and runs 1025B.
 
 What runs for real is what the port runs (src/frame.rs): 1025B, 10585,
-10B11, 10EA6, the guards 40F7F/40C87, real time 4AB52 (time passing,
+10B11, 10EA6, the screens' frames 3B59E, 59C84, 6A75C and 6B6BB (their
+opening, closing and loading stubbed), the guards 40F7F/40C87, real time 4AB52 (time passing,
 its callees stubbed as harness/timestubs.py does), the sweep of the
 objects about the player 7DC28 (src/sweep.rs), the creatures 61E9B,
 303F1, 70496, 8DD46, the weapon 72E85 with the swing 733AD and what it
@@ -113,7 +114,13 @@ ARGS = {
     0x12a608: 2, 0x135de4: 2, 0x7e31c: 1,
     # 1025B's other systems
     0x26476: 0, 0x3533f: 0, 0x78235: 0, 0xcdb7a: 3, 0x4bae2: 0, 0x44e89: 0, 0x8f31f: 0, 0x37014: 0,
-    0x3b59e: 0, 0x92903: 0, 0x4193c: 0, 0x56004: 0, 0x59c84: 0, 0x6a75c: 0, 0x6b6bb: 0, 0x685ec: 0,
+    0x92903: 0, 0x4193c: 0, 0x56004: 0, 0x685ec: 0,
+    # the four screens' frames run for real (src/frame.rs: the character
+    # sheet 3B59E, the book reader 59C84, the logbook 6A75C, the bank
+    # 6B6BB): what they open (answering 0: not open), close, load and draw
+    # outside the ports
+    0x3b1f3: 1, 0x3b436: 0, 0x59e2b: 0, 0x5a1c8: 1, 0x6a683: 1, 0x6a852: 0, 0x6b376: 1, 0x6b510: 0,
+    0x6c29b: 2,
     0x2118b: 0, 0x3cfb9: 0, 0x9ac43: 0, 0x8b080: 0, 0x75968: 0, 0x75bf2: 0, 0x76826: 0,
     0x75101: 0, 0x5d876: 0, 0x433da: 0, 0x2f992: 0, 0x14ea8: 0, 0x3ca57: 0, 0x7cd98: 0, 0x13c56: 0,
     0x76af4: 0, 0x30d02: 0, 0x4c242: 0,
