@@ -302,6 +302,10 @@ impl Defaults {
         if let Some(r) = crate::enginetime::route(m, self, addr, args) {
             return r;
         }
+        // the frame's and the walk's per-turn routines (engineturn.rs)
+        if let Some(r) = crate::engineturn::route(m, self, addr, args) {
+            return r;
+        }
         // the HUD's and the screens' pictures, the font, the message lines
         // (enginedraw.rs); a message line's text kept for the front end too
         if addr == 0x7_CBA1 {
