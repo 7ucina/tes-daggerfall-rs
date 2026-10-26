@@ -370,3 +370,57 @@ fn a_record_box_is_shown_under_a_feed() {
     answer(&mut e, 0x3_F09F, &[0x42F, 1]);
     assert!(frames.get() > 0, "the box's frames were fed");
 }
+
+/// 99922(door, closing), a door started (attack::set_moving): an object
+/// not already moving joins the moving list [1AA604] and the route says
+/// it moves; a closing one is stamped with the ticks | 40000000h when
+/// open (+2Eh bit 7).
+#[test]
+fn a_door_starts_moving() {
+    let Some(mut e) = new_game() else { return };
+    let world = e.m.r32(0x19_5AC4);
+    let d = e.m.r32(world + 0x3F);
+    e.m.w8(d + 0x2E, 0x80);
+    let moving = |m: &daggerfall::machine::Machine| (0..64).map(|i| m.r32(0x1A_A604 + 4 * i)).take_while(|&o| o != 0).collect::<Vec<_>>();
+    assert!(!moving(&e.m).contains(&d));
+    assert_ne!(answer(&mut e, 0x9_9922, &[d, 1]), 0, "it moves");
+    assert!(moving(&e.m).contains(&d), "{:x?}", moving(&e.m));
+    assert_eq!(e.m.r32(d + 0x2B) >> 30, 1, "stamped closing");
+}
+
+/// 82609 (walk::climbable: the wall-climb test's texture word) and C7FD9
+/// (attack::across) run for real: by default both answered 0, every wall
+/// unclimbable.
+#[test]
+fn walls_and_distances_answer() {
+    let Some(mut e) = new_game() else { return };
+    assert_eq!(answer(&mut e, 0x8_2609, &[0x100]), 1);
+    assert_eq!(answer(&mut e, 0x8_2609, &[0x10]), 0);
+    assert_eq!(answer(&mut e, 0xC_7FD9, &[0, 0, 10, 4]), 12);
+}
+
+/// CB381 and CB39A (xnhand.rs, a swing's frame picked and drawn) run
+/// for real: a one-pixel frame at row 5 (offset 3 more), x 7, through the
+/// light table, lands on the screen; frame 1 is reached through +4Ah.
+#[test]
+fn a_swing_frame_is_drawn() {
+    let Some(mut e) = new_game() else { return };
+    let at = 0x38_0000;
+    for (k, v) in [(0u32, 1u16), (2, 1), (6, 7), (8, 5), (0xC, 0x0E)] {
+        e.m.w16(at + k, v);
+    }
+    // one literal byte, 3Ch
+    e.m.w8(at + 0xE, 0);
+    e.m.w8(at + 0xF, 0x3C);
+    let page = e.m.r32(0x19_5B80) & 0xFFFF_FF00;
+    let want = e.m.r8(page | 0x3C);
+    let scr = e.m.r32(0x14_3550);
+    let row = e.m.r32(0x14_2950 + 4 * 8);
+    e.m.w8(scr + row + 7, want ^ 0xFF);
+    answer(&mut e, 0xC_B39A, &[at, 0, 3, 0]);
+    assert_eq!(e.m.r8(scr + row + 7), want, "the pixel drawn at row 5 + 3, x 7");
+    let rec = 0x38_1000;
+    e.m.w16(rec + 0xA, 0x10);
+    e.m.w16(rec + 0xC + 0x10 + 0x4A, 0x20);
+    assert_eq!(answer(&mut e, 0xC_B381, &[rec, 1]), rec + 0xC + 0x10 + 0x20);
+}

@@ -159,6 +159,7 @@ pub mod weather;
 pub mod compass;
 pub mod ongoing;
 pub mod xnpick;
+pub mod xnhand;
 pub mod samples;
 pub mod sos;
 pub mod sosez;
