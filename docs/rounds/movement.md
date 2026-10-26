@@ -47,7 +47,8 @@
 - 7E097, 77A23, 9A6D0, 9A663 and 81425 run the ported routines; each
   turn adds 8 to XnGine's timer count (about 140 Hz).
 - Stand-ins (documented defaults): 234EB is a flat floor (x, z go through,
-  the height stays, [196277] = 1), 81343 answers the middle region.
+  the height stays, [196277] = 1). (81343's middle-region stand-in is gone:
+  movement-2 ported the steering; see docs/rounds/movement-2.md.)
 - A new game starts at (3590654, -25, 11189641): the original's x, z
   (harness/scene.py on the save-loop round's branch); its y there is -5 -
   the floor height 2455D (collision, not ported) is the difference.

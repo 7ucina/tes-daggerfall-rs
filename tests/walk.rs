@@ -17,6 +17,9 @@ struct Rec {
     names: bool,
     /// gen_walk's edge frames (frameb): 234EB moves the object to its target
     through: bool,
+    /// gen_walk's steering frames (framec): 81343, 804C8 and 80A72 run the
+    /// ports; else they're answered as gen_walk's stubs answer them
+    real: bool,
 }
 
 impl WalkHooks for Rec {
@@ -37,6 +40,13 @@ impl WalkHooks for Rec {
             m.w32(0x19_5CD8, 0x3E_0200);
             m.w32(0x19_5CD4, 0x3E_0220);
         }
+        // the pick (13F4B, a stub in gen_walk): its result from the case's
+        // planted words at 3E0310
+        if addr == 0x1_3F4B {
+            let (a, b) = (m.r32(0x3E_0310), m.r32(0x3E_0314));
+            m.w32(walk::CLICK_BUF, a);
+            m.w32(walk::CLICK_BUF + 4, b);
+        }
         if addr == 0x2_34EB && self.through {
             let (obj, to) = (args[0], args[2]);
             for (off, k) in [(7, 0), (0xB, 4), (0xF, 8)] {
@@ -49,11 +59,26 @@ impl WalkHooks for Rec {
     /// 81343: the region and its corner from the case's answers, logged
     /// as gen_walk logs its stub.
     fn region(&mut self, m: &mut Machine, x: u32, y: u32) -> (u32, u32, u32) {
+        if self.real {
+            return walk::region(m, x, y);
+        }
         let d = self.answers.pop_front().unwrap_or(0);
         let rx = self.answers.pop_front().unwrap_or(0);
         let ry = self.answers.pop_front().unwrap_or(0);
         common::log(m, &mut self.log, format!("81343 {x:x} {y:x} {d:x} {rx:x} {ry:x}"));
         (d, rx, ry)
+    }
+    fn cursor(&mut self, m: &mut Machine, dir: u32) {
+        if self.real {
+            return walk::cursor(m, self, dir);
+        }
+        common::log(m, &mut self.log, format!("804c8 {dir:x}"));
+    }
+    fn click(&mut self, m: &mut Machine, kind: u32) {
+        if self.real {
+            return walk::click(m, self, kind);
+        }
+        common::log(m, &mut self.log, format!("80a72 {kind:x}"));
     }
 }
 
@@ -80,7 +105,7 @@ fn matches_original() {
         }
         let args: Vec<u32> = if p[3] == "-" { vec![] } else { p[3].split(' ').map(hex).collect() };
         let answers = if p[4] == "-" { VecDeque::new() } else { p[4].split(' ').map(hex).collect() };
-        let mut h = Rec { answers, log: vec![], names: op == "framea" || op == "frameb", through: op == "frameb" };
+        let mut h = Rec { answers, log: vec![], names: op == "framea" || op == "frameb", through: op == "frameb", real: op == "framec" };
         let got: Option<u32> = match op {
             "step" => common::run(m, |m| Some(walk::step(m, &mut h, args[0]))),
             "rise" => common::run(m, |m| Some(walk::rise(m, &mut h, args[0]))),
@@ -102,7 +127,11 @@ fn matches_original() {
             }),
             "steer" => common::run(m, |m| walk::steer(m, &mut h, args[0]).map(|()| 0)),
             "speed" => common::run(m, |m| walk::speed(m, &mut h, args[1], args[2], args[3]).map(|()| 0)),
-            "frame" | "framea" | "frameb" => common::run(m, |m| walk::frame(m, &mut h).map(|()| 0)),
+            "regions" => common::run(m, |m| {
+                walk::set_regions(m);
+                Some(0)
+            }),
+            "frame" | "framea" | "frameb" | "framec" => common::run(m, |m| walk::frame(m, &mut h).map(|()| 0)),
             o => panic!("{o}"),
         };
         let (res, rcalls) = p[5].split_once(' ').unwrap();
@@ -124,6 +153,9 @@ fn matches_original() {
         if res != "hang" && (res != "fault" || pw.m.latched()) {
             assert_eq!(pw.digests(), p[6], "{n} {op}: digests");
             assert_eq!(format!("{:x}", pw.m.r32(0xC_5400)), p[7], "{n} {op}: XnGine's lean");
+            if op == "framec" {
+                assert_eq!(format!("{:x}", pw.m.r32(0x12_AC04)), p[8], "{n} {op}: the cursor");
+            }
         }
         cases += 1;
     }
