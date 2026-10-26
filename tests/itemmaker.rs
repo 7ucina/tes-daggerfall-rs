@@ -1,8 +1,8 @@
 //! The item maker's frame 56004 against the original
 //! (harness/gen_itemmaker.py): ITEM00I0.IMG shaded on, the category's tab,
 //! the gold, the item's name, cost and points and the chosen
-//! enchantments' lists drawn with the game's fonts; the pick list's
-//! answer, escape and the buttons; the whole screen, DGROUP, the colours,
+//! enchantments' lists drawn with the game's fonts; the pick list run for
+//! real (392AD, clickscreen.rs), escape and the buttons; the whole screen, DGROUP, the colours,
 //! the scan codes, the heap, the mouse and the font's state compared.
 use daggerfall::item::ItemHooks;
 use daggerfall::itemmaker::{self, MakerHooks};
@@ -16,6 +16,9 @@ const TABS: u32 = 0x1E2_0000;
 const SPELLS: u32 = 0x1E2_8000;
 const SHADE: u32 = 0x1E3_0000;
 const FONTBASE: u32 = 0x1E4_0000;
+/// The pick list's picture (PICK00I0.IMG, loaded already) and strings.
+const PICK: u32 = 0x1EA_0000;
+const PTEXTS: u32 = 0x1EB_0000;
 const PLAYER: u32 = 0x1E6_0000;
 const POBJ: u32 = 0x1E6_1000;
 const ITEM: u32 = 0x1E6_2000;
@@ -41,7 +44,16 @@ fn cstr(m: &Machine, at: u32) -> String {
 
 struct Rec {
     calls: Vec<String>,
-    pick: u32,
+}
+
+/// The pick list's opening (7D24F): its picture is loaded already, so it
+/// reaches nothing by address.
+struct Opening;
+
+impl daggerfall::building::BuildingHooks for Opening {
+    fn call(&mut self, _: &mut Machine, addr: u32, _: &[u32]) -> u32 {
+        panic!("7D24F reached {addr:x}");
+    }
 }
 
 impl ItemHooks for Rec {
@@ -75,10 +87,6 @@ impl MakerHooks for Rec {
                 m.w8(0x12_AC00, 0);
                 0
             }
-            0x3_92AD => {
-                common::log(m, &mut self.calls, format!("392ad {:x}", self.pick));
-                self.pick
-            }
             _ => {
                 let mut s = format!("{addr:x}");
                 for a in args {
@@ -98,6 +106,7 @@ fn matches_original() {
     let fonts: Vec<Vec<u8>> = (0..5).map(|i| std::fs::read(dir.join(format!("FONT{i:04}.FNT"))).unwrap()).collect();
     let background = std::fs::read(dir.join("ITEM00I0.IMG")).unwrap();
     let tabs = std::fs::read(dir.join("ITEM01I0.IMG")).unwrap();
+    let pick_pic = std::fs::read(dir.join("PICK00I0.IMG")).unwrap();
     let base = daggerfall::boot::boot(&img, &["Z.CFG"], &["PATH=C:\\"]).unwrap().m;
     let mut m = Machine::new(&img);
     m.mem.copy_from_slice(&base.mem);
@@ -107,7 +116,7 @@ fn matches_original() {
         common::fresh_case(&mut m);
         let f: Vec<&str> = line.split(" | ").collect();
         let a: Vec<u32> = f[0].split(' ').skip(1).map(hex).collect();
-        let (n, seed, pick) = (a[0], a[1] as u64, a[2]);
+        let (n, seed) = (a[0], a[1] as u64);
         put(&mut m, SCREEN, &common::fill(seed ^ 1, 64000));
         put(&mut m, 0x1FF_0000, &common::fill(seed ^ 0x7f7f, 0x10000));
         put(&mut m, KEYS, &[0; 0x100]);
@@ -120,6 +129,9 @@ fn matches_original() {
         put(&mut m, PLAYER, &common::fill(seed ^ 5, 0x200));
         put(&mut m, POBJ, &[0; 0x100]);
         put(&mut m, ITEM, &common::fill(seed ^ 6, 0x100));
+        put(&mut m, PICK, &pick_pic);
+        put(&mut m, PICK + pick_pic.len() as u32, &vec![0; 0x1_0000 - pick_pic.len()]);
+        put(&mut m, PTEXTS, &[0; 0x1000]);
         for i in 0..200 {
             m.w32(0x14_2950 + 4 * i, 320 * i);
         }
@@ -133,13 +145,23 @@ fn matches_original() {
             put(&mut m, fa, font);
             m.w32(daggerfall::screen::FONTS + 4 * i as u32, fa);
         }
-        let mut h = Rec { calls: Vec::new(), pick };
+        let mut h = Rec { calls: Vec::new() };
         for wr in f[1].split(' ') {
             if let Some(kind) = wr.strip_prefix("open:") {
                 // the maker opened first (55E35 with a kind), its calls not
                 // logged
                 common::run(&mut m, |m| Some(itemmaker::open(m, &mut h, hex(kind))));
                 h.calls.clear();
+                continue;
+            }
+            if let Some(t) = wr.strip_prefix("popup:") {
+                // the pick list opened (7D24F)
+                let b: Vec<u8> = (0..t.len()).step_by(2).map(|i| u8::from_str_radix(&t[i..i + 2], 16).unwrap()).collect();
+                put(&mut m, PTEXTS, &b);
+                let _ = common::run(&mut m, |m| {
+                    daggerfall::clickscreen::open(m, &mut Opening, PTEXTS);
+                    Some(())
+                });
                 continue;
             }
             let p: Vec<&str> = wr.split(':').collect();

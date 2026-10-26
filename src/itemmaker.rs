@@ -2,9 +2,9 @@
 //! 562A1 and closing 561D8): ITEM00I0.IMG shaded onto the screen (CB552),
 //! the chosen category's tab from ITEM01I0.IMG, the gold, the item's name,
 //! its cost and points, the two lists of chosen enchantments (positive on
-//! the left, negative on the right), and the clicks. The item lists (95D2C,
-//! 934F6), the pick list (392AD) and the buttons' handlers are hooks; the
-//! enchantment rules are item.rs's.
+//! the left, negative on the right), the pick list (392AD, clickscreen.rs)
+//! and the clicks. The item lists (95D2C, 934F6) and the buttons' handlers
+//! are hooks; the enchantment rules are item.rs's.
 use crate::heap::mc_site;
 use crate::item::{self, ItemHooks};
 use crate::machine::Machine;
@@ -14,9 +14,8 @@ use crate::{charsheet, cstring, heap, input, money};
 
 /// What the screen reaches by address: 6CB53 (a file loaded: its name
 /// and 0; the block returned), 135E90, 95D2C (the item list, its cell
-/// table), 934F6 (an item's cell: the object, the row, the table), 392AD
-/// (the open pick list run: the entry chosen or negative), the pick
-/// list's handler [195B7C] (the entry's byte), 12B136 (the mouse read),
+/// table), 934F6 (an item's cell: the object, the row, the table), the
+/// pick list's handler [195B7C] (the entry's byte), 12B136 (the mouse read),
 /// 97101 (the object), 4F3F6, 69938 (sound, source, volume), a button's
 /// handler (its number), and the spins on escape (56073, 560F0, 561E6),
 /// each standing for the keyboard interrupt letting the key go.
@@ -293,7 +292,7 @@ fn frame_body(m: &mut Machine, h: &mut impl MakerHooks) -> Option<()> {
     screen::font_select(m, 3);
     let mut pick = 0u32;
     if m.r8(FLAGS_D4) & 4 != 0 {
-        pick = h.call(m, 0x3_92AD, &[]);
+        pick = crate::clickscreen::run(m)?;
         if s16(pick) as i32 > -1 {
             key_wait(m, h, SPIN_PICKED)?;
             while m.r8(MOUSE) != 0 {

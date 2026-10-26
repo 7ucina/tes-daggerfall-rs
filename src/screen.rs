@@ -399,11 +399,16 @@ fn glyph(m: &mut Machine, x: i32, y: i32, bits: u32, w: i32, eax: u32) {
     let n = w as u8;
     // a height of 0 counts its rows down from 0: 2^32 of them, walking down
     // the screen and the bits on past the font until a write or a read
-    // faults; bounded at ROW_LIMIT rows a call (harness/bound.py `count`
-    // stops the original at the same row)
+    // faults; bounded at ROW_LIMIT rows a call (harness/bound.py `count`,
+    // restarted at each call, stops the original at the same row). A call,
+    // not a run: a long text paged through a box draws more rows than that
+    // in one run
     let mut left = rows as u32;
+    let mut drawn = 0u32;
     loop {
-        if m.count_bound(ROW_LIMIT) {
+        drawn += 1;
+        if drawn > ROW_LIMIT {
+            m.bound_stop();
             return;
         }
         eax = (eax & 0xFFFF_0000) | m.r16(bits) as u32;
