@@ -112,8 +112,8 @@ fn setup_line(m: &mut Machine, p: &[&str], case: &str, seed: u32) {
     put(m, LIGHTS, &fill((seed ^ 0x2B2B_2B2B) as u64, 0x10000));
     put(m, GEN.0, &fill((seed ^ 0x4D4D_4D4D) as u64, GEN.1));
     put(m, AREA.0, &fill((seed ^ 0x1919_1919) as u64, AREA.1));
-    for i in 0..16 {
-        m.w32(0x15_8C28 + 4 * i as u32, l[i]);
+    for (i, v) in l[..16].iter().enumerate() {
+        m.w32(0x15_8C28 + 4 * i as u32, *v);
     }
     m.w32(0x13_6909, l[16]);
     for (a, v) in [0x15_5944u32, 0x15_599B, 0x15_5A4B].iter().chain(TEX_ROWS.iter()).zip(l[17..20].iter().cycle()) {
