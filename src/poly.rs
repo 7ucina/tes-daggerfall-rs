@@ -381,10 +381,17 @@ fn pass(m: &mut Machine, plane: u8) {
 /// true (the carry) if anything is left inside, false if all of it is
 /// outside one plane. None where the original faults.
 pub fn clip(m: &mut Machine) -> Option<bool> {
+    clip_ebp(m, 0).map(|c| c.0)
+}
+
+/// 158678 with EBP as it leaves it: `ebp` on entry, or the last plane
+/// it clipped against (each pass sets EBP to its plane's bit).
+pub fn clip_ebp(m: &mut Machine, mut ebp: u32) -> Option<(bool, u32)> {
     for (plane, clear) in [(0x10u8, 0xFFu8), (0x20, 0xFF), (1, 0xFE), (4, 0xFA), (2, 0xF8), (8, 0xF0)] {
         if m.r8(FLAGS + 1) & plane == 0 {
             continue;
         }
+        ebp = plane as u32;
         m.w32(FUNC, routine(plane));
         pass(m, plane);
         if m.faulted() {
@@ -395,13 +402,13 @@ pub fn clip(m: &mut Machine) -> Option<bool> {
             m.w8(FLAGS + 1, or);
         }
         if m.r8(FLAGS + 1) & 0x7F == 0 {
-            return Some(true);
+            return Some((true, ebp));
         }
         if m.r8(FLAGS) & 0x7F != 0 {
-            return Some(false);
+            return Some((false, ebp));
         }
     }
-    Some(true)
+    Some((true, ebp))
 }
 
 /// The projection 1404FA and 158420 share: 1/z as (100h << 32) / z, then
