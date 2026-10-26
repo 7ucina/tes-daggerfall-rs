@@ -313,7 +313,17 @@ fn main() {
     let pal = palette(&exe);
     if let Some(shot) = opt("--shot") {
         let img = Image::load(&exe).expect("FALL.EXE (set DAGGER_EXE)");
-        let mut engine = Engine::new_game(&img, &opts).unwrap_or_else(|s| panic!("new game: {s}"));
+        // --start REGION,LOCATION,t|d (hex region and location): the shot
+        // starts there (Engine::scene_at) instead of a new game's dungeon
+        let start = opt("--start").map(|s| {
+            let p: Vec<&str> = s.split(',').collect();
+            let hex = |i: usize| u32::from_str_radix(p.get(i).copied().unwrap_or("0"), 16).unwrap_or(0);
+            (hex(0) as u8, hex(1), p.get(2).and_then(|k| k.bytes().next()).unwrap_or(b't'))
+        });
+        let mut engine = match start {
+            Some(at) => Engine::scene_at(&img, Some(at)).unwrap_or_else(|s| panic!("start: {s}")),
+            None => Engine::new_game(&img, &opts).unwrap_or_else(|s| panic!("new game: {s}")),
+        };
         let turns: u32 = opt("--turns").and_then(|s| s.parse().ok()).unwrap_or(10);
         // --press SCAN[,SCAN...] (hex): the n-th key held for turn n
         let press: Vec<u8> =

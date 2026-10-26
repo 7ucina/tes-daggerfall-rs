@@ -504,6 +504,37 @@ impl<H: FrameHooks> crate::icons::IconsHooks for ByCall<'_, H> {
     }
 }
 
+/// The travel map's frame: its callees by address.
+impl<H: FrameHooks> crate::travelmap::MapHooks for ByCall<'_, H> {
+    fn open(&mut self, m: &mut Machine, forced: u32) -> u32 {
+        self.call(m, 0x9_A993, &[forced])
+    }
+    fn message(&mut self, m: &mut Machine, id: u32, arg: u32) {
+        self.call(m, 0x3_F09F, &[id, arg]);
+    }
+    fn question(&mut self, m: &mut Machine, id: u32) {
+        self.call(m, 0x7_DDC9, &[id]);
+    }
+    fn plan(&mut self, m: &mut Machine) {
+        self.call(m, 0x9_CC3F, &[]);
+    }
+    fn button(&mut self, m: &mut Machine, handler: u32, n: u32) {
+        self.call(m, handler, &[n]);
+    }
+    fn sound(&mut self, m: &mut Machine, sound: u32, source: u32, volume: u32) {
+        self.call(m, 0x6_9938, &[sound, source, volume]);
+    }
+    fn flush(&mut self, m: &mut Machine) {
+        self.call(m, 0x14_2790, &[]);
+    }
+    fn field(&mut self, m: &mut Machine, buf: u32, n: u32) {
+        self.call(m, 0x8_C566, &[buf, n]);
+    }
+    fn message_box(&mut self, m: &mut Machine, s: u32, kind: u32) {
+        self.call(m, 0x3_EC2A, &[s, kind]);
+    }
+}
+
 impl<H: FrameHooks> crate::damage::ScreenHooks for ByCall<'_, H> {
     fn screen(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32 {
         self.call(m, addr, args)
@@ -848,6 +879,7 @@ fn screen(m: &mut Machine, h: &mut impl FrameHooks, addr: u32) -> Option<()> {
         0x4_193C => crate::spellbook::frame(m, &mut b),
         0x4_33DA => crate::options::frame(m, &mut b),
         0x5_6004 => crate::itemmaker::frame(m, &mut b),
+        0x9_AC43 => crate::travelmap::frame(m, &mut b),
         0x5_D876 => crate::icons::frame(m, &mut b),
         0x7_5968 => clickscreen::frame(m, &mut b, clickscreen::Screen::Repair),
         0x7_5BF2 => clickscreen::frame(m, &mut b, clickscreen::Screen::Daedra),
@@ -1279,9 +1311,8 @@ pub fn frame(m: &mut Machine, h: &mut impl FrameHooks) -> Option<()> {
     let mut b = ByCall::new(h);
     let r = crate::framemisc::level_up(m, &mut b);
     done(b.failed, r)?;
-    for a in [0x9_AC43, 0x8_B080] {
-        h.call(m, a, &[]);
-    }
+    screen(m, h, 0x9_AC43)?;
+    h.call(m, 0x8_B080, &[]);
     {
         let mut b = ByCall::new(h);
         let r = crate::tavern::frame(m, &mut b);
