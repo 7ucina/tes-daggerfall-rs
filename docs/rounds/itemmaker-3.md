@@ -59,7 +59,27 @@ too. 39E5F goes to `spellmaker::library_names_by_id`.
 
 ## Mutants
 
-(see below)
+`src/enchanting.rs`: 99 mutants. The first sweep missed 22 (3 didn't
+build and 1 didn't apply: lines holding `=>`, rewritten with `@@`), most
+of them in 57F8B's presets, which the first vectors barely reached. The
+generator now aims at them (above), and the re-sweep leaves 7, each
+equivalent or out of reach:
+
+- 57147's slot sign-extended (`s16(slot)`): every caller passes a
+  sign-extended slot already.
+- a parameter compared as a word or a byte: the lists are never longer
+  than 255.
+- 576FF's stand-in type 100 vs 99: 58890 only looks for 19h and 0Eh, and
+  its toggle is symmetric.
+- 57266's soul byte sign- or zero-extended: creature ids stop at 48h.
+- 57342's souls numbered 1000 vs 1001: no byte equals either, and 58890
+  ignores both.
+- 57F8B's positive spell table searched 27h vs 26h bytes: its byte at 26h
+  is 0, which no soul's spell list holds.
+- 57F8B's clamp `n > 5` vs `n > 4`: its body sets 5 either way.
+
+Engine routes (`src/engine.rs`): 3 mutants, all caught (39E5F's route
+after `engine_enchant` gained a spell enchantment).
 
 ## Left
 

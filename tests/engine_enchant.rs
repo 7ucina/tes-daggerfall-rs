@@ -53,10 +53,21 @@ fn an_item_is_enchanted() {
     answer(&mut e, enchanting::POSITIVE_SUB, &[1]);
     assert_eq!((e.m.r16(item::PAIRS + 4), e.m.r16(item::PAIRS + 6)), (3, 1));
 
+    // type 0 ("cast when used"): its parameters are spells, named from
+    // SPELLS.STD (39E5F) into the work buffer
+    answer(&mut e, 0x5_6B40, &[]);
+    answer(&mut e, enchanting::POSITIVE_TYPE, &[0]);
+    assert_eq!(e.m.r32(itemmaker::PICKED), enchanting::POSITIVE_SUB, "the spells listed");
+    let (work, first) = (e.m.r32(0x19_5C44), e.m.r32(enchanting::NAMES));
+    assert!(first >= work && first < work + 0x1_0000, "a spell's name in the work buffer: {first:x}");
+    answer(&mut e, enchanting::POSITIVE_SUB, &[0]);
+    let spell = e.m.r8(e.m.r32(0x18_5875)) as u16;
+
     answer(&mut e, 0x5_6EF0, &[]);
     assert_eq!((e.m.r16(blk + 0x43), e.m.r16(blk + 0x45)), (8, 0xFFFF), "the first enchantment");
     assert_eq!((e.m.r16(blk + 0x47), e.m.r16(blk + 0x49)), (3, 1), "the second");
-    assert_eq!(e.m.r16(blk + 0x4B), 0xFFFF, "the rest empty");
+    assert_eq!((e.m.r16(blk + 0x4B), e.m.r16(blk + 0x4D)), (0, spell), "the third: the spell's id");
+    assert_eq!(e.m.r16(blk + 0x4F), 0xFFFF, "the rest empty");
     assert_ne!(e.m.r8(blk + 0x2A) & 0x20, 0, "made");
     assert_eq!(e.m.r32(itemmaker::ITEM), 0, "given and the maker reset");
     assert_eq!(e.m.r8(item::SIDE), 0xFF);

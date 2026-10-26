@@ -142,7 +142,7 @@ def case(n, aim=False):
     for s in range(0x1b):
         w(pb + 0x16f + 4 * s, 4, r.choice(items) if items and r.random() < 0.2 else 0)
     for o in souls:
-        w(o, 1, r.choice([0x14, 0x14, 0x14, 2, 0x34]))
+        w(o, 1, 0x14 if many else r.choice([0x14, 0x14, 0x14, 2, 0x34]))
         # (creature ids in the names' table 1830E6: 0..48h; past it the
         # pointers lead outside what both sides set)
         w(o + 0x1b, 2, r.choice([0, 1, 2, 3, 5, 0xb, r.randrange(0x49)]))
@@ -225,6 +225,8 @@ def case(n, aim=False):
             w(TEXTS + 0x20 * j + c, 1, ch)
     w(SPELLNAMES + 4 * k, 4, 0)
     op = r.choice(list(OPS))
+    if many and r.random() < 0.7:
+        op = 'ntype'
     addr, arg = OPS[op]
     # (types and parameters within the game's tables, as above)
     if op in ('psub', 'nsub'):
@@ -235,10 +237,16 @@ def case(n, aim=False):
             if slot < 10:
                 w(0x1998e0 + 4 * slot, 2, 0)
             arg = r.choice([arg, r.randrange(0x40), r.randrange(8)])
+            if arg < 0x40 and r.random() < 0.5:
+                # a soul with presets, and room for them (soul 29: five,
+                # one of type 0Eh)
+                w(0x190fe4 + arg, 1, r.choice([29, 29] + SOUL_IDS))
+                for i in r.sample(range(10), r.randrange(4, 10)):
+                    w(0x190ce4 + i, 1, 0xff)
     elif op == 'ptype':
         arg = r.choice([r.randrange(0xf)] * 6 + [0, 3, 0xb, 0xc])
     elif op == 'ntype':
-        arg = r.choice([r.randrange(0xb)] * 6 + [0, 8, 9])
+        arg = 0 if many else r.choice([r.randrange(0xb)] * 6 + [0, 8, 9])
     elif op == 'item':
         arg = r.choice([9, 10, 11, 12, 9, r.randrange(0x20)])
     if aim:
