@@ -267,6 +267,7 @@ fn matches_original() {
         assert_eq!(got, f[1..].join(" | "), "{}", &line[..line.len().min(400)]);
     }
     eprintln!("{seen:?}");
+    assert!(seen.len() >= 5, "{seen:?}");
 }
 
 fn put_name(m: &mut Machine, s: &str) {

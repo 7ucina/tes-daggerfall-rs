@@ -178,6 +178,12 @@ fn dec16(m: &mut Machine, a: u32) -> u16 {
     v
 }
 
+/// A movie is up (opened, not yet ended): for a front end choosing what
+/// to show.
+pub fn playing(m: &Machine) -> bool {
+    m.r8(DONE) == 0 && m.r16(HANDLE) != 0
+}
+
 /// C1CDC: the timer's tick (60 Hz): a tick off the frame's wait, and off
 /// the sound's lead-in while it counts.
 pub fn tick(m: &mut Machine) {

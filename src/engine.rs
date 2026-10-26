@@ -848,6 +848,18 @@ impl Defaults {
                 let a = |i: usize| args.get(i).copied().unwrap_or(0);
                 return crate::pflc::play(m, &mut Movie(self), a(0), MOVIE_REC, a(1), a(2)).unwrap_or(0);
             }
+            // C1500, XnGine's VID player, and intro.c's movies (the intro
+            // 3A325, the new game's 3AF3F): played for real under a feed
+            // (vid.rs)
+            0xC_1500 if self.feed.is_some() => {
+                let a = |i: usize| args.get(i).copied().unwrap_or(0);
+                return crate::vid::play(m, &mut Vid::new(self), a(0), a(1), a(2), a(3)).unwrap_or(0);
+            }
+            0x3_A325 | 0x3_AF3F if self.feed.is_some() => {
+                let mut v = Vid::new(self);
+                let _ = if addr == 0x3_A325 { crate::vid::intro(m, &mut v) } else { crate::vid::new_game(m, &mut v) };
+                return 0;
+            }
             0x3_F09F if self.feed.is_some() => {
                 let id = args.first().copied().unwrap_or(0);
                 let kind = args.get(1).copied().unwrap_or(1);
@@ -1311,6 +1323,18 @@ impl Engine {
     /// One turn of main's loop with `inp` held: about one BIOS tick passes.
     /// None where the game stopped (a fault in the ported core, or the
     /// game ended: `Engine::m.exit_code`).
+    /// The intro (3A325: ANIM0001.VID from the CD's ARENA2) played through
+    /// the front end's feed (`Defaults::feed`; none: nothing played). A
+    /// click or a key skips it. None where the game stopped.
+    pub fn intro(&mut self) -> Option<()> {
+        if self.h.feed.is_none() {
+            return Some(());
+        }
+        let m = &mut self.m;
+        let r = crate::vid::intro(m, &mut Vid::new(&mut self.h));
+        if m.latched() { None } else { r }
+    }
+
     pub fn turn(&mut self, inp: &Input) -> Option<()> {
         let m = &mut self.m;
         apply_input(m, inp);
@@ -1832,6 +1856,96 @@ impl crate::pflc::FlcHooks for Movie<'_> {
     fn fatal(&mut self, m: &mut Machine, name: u32) {
         let s = cstr(m, name);
         self.0.errors.push(format!("movie {s} not found"));
+    }
+}
+
+/// A VID movie's hooks in the Engine: the file read through the DOS model
+/// (a name not found is taken from the CD's ARENA2 - the original plays
+/// its movies with that directory current),
+/// the palette to the Engine's DAC, each screen shown a frame fed to the
+/// front end (a BIOS tick) and the 60 Hz timer's ticks in it (C1CDC),
+/// the last key read
+/// through XnGine's tables; SOS's call when a sound block has played
+/// (C1D00) made once the block's length has passed at its rate, the next
+/// block handed to the sound as SOS would. The rest goes to
+/// `Defaults::answer`.
+pub struct Vid<'a> {
+    d: &'a mut Defaults,
+    /// The sound block playing: its length and rate, the ticks it has had.
+    block: Option<(u32, u32, u32)>,
+    /// A frame was fed since the last mouse read (the read finds its
+    /// input; a read after another feeds the next frame).
+    fed: bool,
+    /// The 60 Hz timer's phase: a fed frame is a BIOS tick (18.2 Hz), so
+    /// 600/182 of its ticks pass a frame.
+    phase: u32,
+}
+
+impl<'a> Vid<'a> {
+    pub fn new(d: &'a mut Defaults) -> Vid<'a> {
+        Vid { d, block: None, fed: false, phase: 0 }
+    }
+}
+
+impl crate::vid::VidHooks for Vid<'_> {
+    fn int(&mut self, m: &mut Machine, r: &mut crate::xninit::Regs) {
+        let (ah, name) = ((r.eax >> 8) & 0xFF, cstr(m, r.edx));
+        crate::xninit::model_int(m, 0x21, r);
+        if ah == 0x3D && r.cf {
+            let base = name.rsplit(['\\', ':']).next().unwrap_or("");
+            if let Ok(h) = m.dos.open(&format!("C:\\ARENA2\\{base}")) {
+                r.cf = false;
+                r.eax = h as u32;
+            }
+        }
+    }
+    fn dac(&mut self, m: &mut Machine, pal: u32) {
+        crate::enginedraw::set_dac(m, &mut self.d.dac, pal, 0, 0x100);
+    }
+    fn call(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32 {
+        match addr {
+            0x9_94F0 | 0x9_957D | 0x6_9B0E | 0x6_9B53 => 0,
+            0x12_B136 => {
+                if !std::mem::replace(&mut self.fed, false) {
+                    self.d.present(m);
+                }
+                0
+            }
+            0x14_395C => {
+                self.d.present(m);
+                self.fed = true;
+                self.phase += 600;
+                let mut n = 0;
+                while self.phase >= 182 {
+                    self.phase -= 182;
+                    crate::vid::tick(m);
+                    n += 1;
+                }
+                if let Some((len, rate, t)) = self.block.as_mut() {
+                    *t += n;
+                    // the block's ticks at 60 Hz: len / rate seconds
+                    if u64::from(*t) * u64::from((*rate).max(1)) >= u64::from(*len) * 60 {
+                        self.block = None;
+                        // one already waiting: the player restarts the
+                        // sound itself (C1D6E) at its next frame
+                        let waiting = m.r8(0xC_1123) == 1;
+                        crate::vid::block_end(m, crate::vid::SAMPLE);
+                        if !waiting {
+                            let digi = m.r32(0x18_DD60);
+                            self.call(m, 0xA_2504, &[digi, crate::vid::SAMPLE]);
+                        }
+                    }
+                }
+                0
+            }
+            0x14_27A8 => crate::textfield::last_key(m) as u32,
+            0xA_2504 => {
+                let s = args.get(1).copied().unwrap_or(0);
+                self.block = Some((m.r32(s.wrapping_add(0xC)), m.r32(s.wrapping_add(0x34)), 0));
+                self.d.answer(m, addr, args)
+            }
+            _ => self.d.answer(m, addr, args),
+        }
     }
 }
 
