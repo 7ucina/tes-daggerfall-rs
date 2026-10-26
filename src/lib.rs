@@ -103,6 +103,7 @@ pub mod screen;
 pub mod image;
 pub mod doll;
 pub mod spell;
+pub mod sky;
 pub mod sound;
 pub mod spellbook;
 pub mod spellmaker;

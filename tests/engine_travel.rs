@@ -90,7 +90,10 @@ fn a_journey_on_the_travel_map() {
     click(&mut e, bx, by);
     assert_eq!(e.m.r8(MODE), 0, "the map is closed");
     let game: Vec<u8> = (0..768).map(|i| e.m.r8(e.m.r32(0x19_97F4) + i) & 0x3F).collect();
-    assert_eq!(e.h.dac, game, "the game's palette back on the DAC");
+    // the sky's own entries (1..1Fh from its SKYnn.DAT, FFh the hour's
+    // colour: sky.rs's CD33A calls) are the sky's on the original too
+    let not_sky = |p: &[u8]| -> Vec<u8> { p.iter().enumerate().filter(|(i, _)| !(3..0x60).contains(i) && *i < 0x2FD).map(|(_, &v)| v).collect() };
+    assert_eq!(not_sky(&e.h.dac), not_sky(&game), "the game's palette back on the DAC");
     assert!(e.m.r32(MINUTES) > start_minutes, "time passed on the journey");
     let world = e.m.r32(e.m.r32(WORLD) + 0x1B) & 0xFFFF;
     assert_ne!(world, start_world, "the player is somewhere else");
