@@ -2,8 +2,9 @@
 use daggerfall::archive::{self, ArchiveHooks};
 use daggerfall::disk;
 use daggerfall::machine::Machine;
-use daggerfall::model::{self, ModelHooks};
+use daggerfall::model;
 use daggerfall::object;
+use daggerfall::xnmodel::PrepHooks;
 mod common;
 use common::{fnv, hex};
 
@@ -36,10 +37,12 @@ impl ArchiveHooks for Rec {
     }
 }
 
-impl ModelHooks for Rec {
-    fn prepare(&mut self, _: &mut Machine, data: u32) -> Option<()> {
-        self.calls.push(format!("P {data:x}"));
-        Some(())
+impl PrepHooks for Rec {
+    fn shutdown(&mut self, _: &mut Machine, addr: u32) {
+        self.calls.push(format!("C {addr:x}"));
+    }
+    fn dos_print(&mut self, _: &mut Machine, msg: u32) {
+        self.calls.push(format!("M {msg:x}"));
     }
 }
 
@@ -103,7 +106,7 @@ fn matches_original() {
         let mut objs = Vec::new();
         let mut end = None;
         if common::run(&mut m, |m| model::init(m, size)).is_none() {
-            end = Some(if m.exit_code == Some(10) { "exit" } else { "fault" });
+            end = Some(if m.exit_code.is_some() { "exit" } else { "fault" });
         }
         for op in p[2].split(';') {
             if end.is_some() {
@@ -160,6 +163,11 @@ fn matches_original() {
             match got {
                 Some(s) => res.push(s),
                 None if m.exit_code == Some(10) => end = Some("exit"),
+                // 13FE15's DOS exit (its message, then AX=4C00h)
+                None if m.exit_code == Some(0) => {
+                    h.calls.push("X 0".into());
+                    end = Some("exit")
+                }
                 // the lookup walking a loop the full eviction closed
                 None if m.bounded() => end = Some("hang"),
                 None => end = Some("fault"),
