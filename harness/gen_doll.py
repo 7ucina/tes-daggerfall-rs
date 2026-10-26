@@ -93,6 +93,10 @@ def case(n, aim):
     leakcheck.fresh(e, d)
     seed = r.getrandbits(32)
     case_seed[0] = seed
+    # the whole working area starts clear: CD291's unclipped rows and its
+    # FFh pixels (the background at the same offset) reach between the
+    # regions, and the picture's record is only partly written
+    e.write(0x1E00000, bytes(0x200000))
     for i, (a, size) in enumerate(REGIONS):
         e.write(a, bytes(fill(seed ^ (i + 1), size)))
     # the faults' top of memory, which the per-case restore leaves
