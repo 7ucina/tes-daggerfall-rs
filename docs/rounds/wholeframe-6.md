@@ -95,6 +95,6 @@ building, a fight to the death, resting and save/load, route fatigue
   engine_modal, engine_move, engine_talk, engine_typing, sky, frame -
   turns and skyminute regenerate the same, all ok. The other engine_*
   tests, boxrun and frame also pass.
-- LEAKCHECK: gen_skyminute byte-identical with it on; turns, skyminute,
+- LEAKCHECK: gen_skyminute and gen_turns byte-identical with it on; turns, skyminute,
   engine_routes and engine_travel under it: 0 failed.
 - cargo clippy --release --all-targets: clean.
