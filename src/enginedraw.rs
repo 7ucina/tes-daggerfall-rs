@@ -28,6 +28,38 @@ pub fn to_dac(m: &mut Machine, dac: &mut Vec<u8>, p: u32) {
     dac.extend((0..768).map(|i| m.r8(p.wrapping_add(i)) & 0x3F));
 }
 
+/// 12D8BD: the palette faded from [12B500]'s to `p`'s over `steps`
+/// (EDX) retraces: each of the 768 values kept as 16.16 at 12BB78 with
+/// its step (the difference over `steps`, `idiv`) at 12C778; each step
+/// the 256 entries sent (the values' bits 16..23) then stepped; then
+/// 12D851(p). The retrace waits are the hardware's (the harness's IN
+/// alternates them); only the last palette sent stays on the DAC. A
+/// `steps` of 0 does nothing.
+pub fn fade(m: &mut Machine, dac: &mut Vec<u8>, p: u32, steps: u32) {
+    if steps == 0 {
+        return;
+    }
+    let cur = m.r32(SENT);
+    for i in 0..0x300u32 {
+        let to = (m.r8(p.wrapping_add(i)) as i32) << 16;
+        let from = (m.r8(cur.wrapping_add(i)) as i32) << 16;
+        m.w32(0x12_BB78 + 4 * i, from as u32);
+        m.w32(0x12_C778 + 4 * i, to.wrapping_sub(from).wrapping_div(steps as i32) as u32);
+    }
+    let mut left = steps;
+    loop {
+        for i in 0..0x300u32 {
+            let v = m.r32(0x12_BB78 + 4 * i).wrapping_add(m.r32(0x12_C778 + 4 * i));
+            m.w32(0x12_BB78 + 4 * i, v);
+        }
+        left = left.wrapping_sub(1);
+        if left == 0 {
+            break;
+        }
+    }
+    to_dac(m, dac, p);
+}
+
 /// CD33A: `n` (a word) entries from index `at` of the palette at `p`,
 /// each value shifted right 2. (A count of 0 would `loop` round the 32
 /// bits until the reads fault; no caller passes one.)
@@ -93,6 +125,11 @@ pub fn answer(m: &mut Machine, dac: &mut Vec<u8>, addr: u32, args: &[u32]) -> Op
         0x7_CC66 => {
             let _ = crate::msgline::draw(m);
             Some(0)
+        }
+        // 12D8BD: a fade to the palette at EAX (EAX kept)
+        0x12_D8BD => {
+            fade(m, dac, a(0) as u32, a(1) as u32);
+            Some(a(0) as u32)
         }
         // 12D851 leaves EAX's low byte the last index sent (FFh)
         0x12_D851 => {

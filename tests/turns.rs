@@ -23,9 +23,10 @@ const SCREEN: u32 = 0x14_3550;
 /// whole screen - the `poke` lines after their set-up; resting outdoors
 /// "until healed"; passing out in Privateer's Hold, fed; a fight by a
 /// random monster's marker, the weapon readied; a fall to the death,
-/// the dying's countdown to its end): the leading turns whose screen and
+/// the dying's countdown to its end, the dying's end 2FA97 and the
+/// death/load screen 50E3F, stopped at the intro's 3A3CE): the leading turns whose screen and
 /// DGROUP match the original's.
-const MATCHING: [usize; 11] = [64, 64, 64, 32, 32, 32, 64, 32, 64, 38, 64];
+const MATCHING: [usize; 11] = [64, 64, 64, 32, 32, 32, 64, 32, 64, 39, 64];
 const RESIDUE: std::ops::Range<usize> = 0x1B_53D8..0x1B_5520;
 
 /// DGROUP (170000..1B6000) with the residue zeroed, its digest.
@@ -80,6 +81,12 @@ fn turns_match_the_original() {
             }));
             continue;
         }
+        // the block's turns stop at the routine's call (the turn reaching
+        // it compared there: `bound ADDR`)
+        if let Some(a) = line.strip_prefix("stop ") {
+            e.h.stop_at = Some(common::hex(a));
+            continue;
+        }
         if let Some(p) = line.strip_prefix("poke ") {
             let v: Vec<u32> = p.split(' ').map(common::hex).collect();
             for i in 0..v[1] {
@@ -127,6 +134,12 @@ fn turns_match_the_original() {
         let got = match r {
             Some(()) => format!(
                 "ok | screen {:08x} dg {:08x}",
+                common::fnv(screen),
+                dgroup(&m.mem)
+            ),
+            None if m.bounded() && e.h.stop_at.is_some() => format!(
+                "bound {:x} | screen {:08x} dg {:08x}",
+                e.h.stop_at.unwrap(),
                 common::fnv(screen),
                 dgroup(&m.mem)
             ),
