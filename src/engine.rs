@@ -316,18 +316,6 @@ impl Defaults {
                 let _ = crate::clickscreen::popup_frame(m, &mut Screens(self));
                 return 0;
             }
-            // 2118B: a step of the court, for real (crime.rs; its hooks by
-            // address through the frame's adapter)
-            0x2_118B => {
-                let _ = m.guard(|m| crate::crime::court_step(m, &mut crate::frame::ByCall::new(self)));
-                return 0;
-            }
-            // 4C242: start the quest a guild's pick chose, for real
-            // (qinit.rs; its hooks by address through the frame's adapter)
-            0x4_C242 => {
-                let _ = m.guard(|m| crate::qinit::start_picked(m, &mut crate::frame::ByCall::new(self)));
-                return 0;
-            }
             // 15674(obj): start talking (talk.rs: refusals, disposition,
             // the language fee or the conversation 14AE8, which puts the
             // game in mode 0Ch for the screen below); 756C6(npc): plain

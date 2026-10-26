@@ -12,9 +12,9 @@
 //! the animation state 62700, the building record 7DF35 and leaving the
 //! region's area 86314. Everything else - the renderer, sound, input,
 //! the engine and the unported systems - goes to `FrameHooks::call` by
-//! address, and so do three ported frames whose callees the frame's
-//! cases do not model: the spellmaker 37014, the court 2118B and starting
-//! a picked quest 4C242 (docs/rounds/screens-11.md). The screens' frames
+//! address. The spellmaker's frame 37014, the court's step 2118B and
+//! starting a picked quest 4C242 run as their ports, their hooks by
+//! address (docs/rounds/routing-3.md). The screens' frames
 //! run as their ports (the character sheet, book reader, logbook, bank,
 //! spellbook, options, item maker, magic-item list, click.c's screens and
 //! popup, the conversation), and so do the small per-frame routines of

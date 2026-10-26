@@ -419,10 +419,10 @@ e.stub(0xa0040, vga)
 
 
 def vga_copy(m):
-    """The checked memcpy only where it copies to the VGA page (crime.c's
-    pictures to a screen [143550] left at A0000h: in this flat layout game
-    code, the memcpy's own): as vga()."""
-    if m.reg('eax') != 0xA0000:
+    """The checked memcpy only where the court (2118B, below) copies to the
+    VGA page (crime.c's pictures to a screen [143550] left at A0000h: in
+    this flat layout game code, the memcpy's own): as vga()."""
+    if m.reg('eax') != 0xA0000 or inside[0] != 0x2118b:
         return emu.PASS
     args = [m.reg(x) for x in REGS] + [m.stack_arg(0), m.stack_arg(1)]
     calls.append(' '.join('%x' % v for v in [0xa1023] + args))
@@ -756,6 +756,10 @@ INSIDE = {
               0x7d62b: (4, 3, 12), 0x1b470: (2, 0, 0), 0xa0024: (3, 0, 0), 0x8da91: (1, 0, 0)},
     0x4c242: {},
 }
+# ... and what the ports run for real that the frame stubs: qinit.rs's
+# load reads the quest file with disk::load_file (6CB53 and the path
+# its finder builds, 6D13E, as REAL_FROM does for 78566)
+INSIDE_REAL = {0x4c242: {0x6cb53, 0x6d13e}}
 inside = [None]
 inside_rets = set()
 
@@ -777,6 +781,8 @@ def inside_stub(addr):
 
     def fn(m):
         c = inside[0]
+        if c is not None and addr in INSIDE_REAL.get(c, ()):
+            return emu.PASS
         if c is not None and addr in INSIDE[c]:
             nr, ns, pop = INSIDE[c][addr]
             args = [m.reg(x) for x in REGS[:nr]] + [m.stack_arg(i) for i in range(ns)]
@@ -790,7 +796,7 @@ def inside_stub(addr):
 
 for a_ in INSIDE:
     e.uc.hook_add(UC_HOOK_CODE_, inside_entry, begin=a_, end=a_)
-for a_ in sorted({k for d_ in INSIDE.values() for k in d_}):
+for a_ in sorted({k for d_ in list(INSIDE.values()) + list(INSIDE_REAL.values()) for k in d_}):
     inside_stub(a_)
 LINKS2 = 80 if PART == 2 else 0
 AIMS = {'main': 100, 1: 40, 2: 120}.get(PART, 0) + LINKS2

@@ -76,7 +76,12 @@ fn cstr(m: &Machine, mut a: u32) -> String {
 }
 
 /// A picture file's nonzero bytes on the screen where it says: (same, of).
+/// A file of 64000 bytes is a whole screen, headerless.
 fn on_screen(shown: &[u8], pic: &[u8]) -> (usize, usize) {
+    if pic.len() == 64000 {
+        let drawn: Vec<usize> = (0..64000).filter(|&i| pic[i] != 0).collect();
+        return (drawn.iter().filter(|&&i| shown[i] == pic[i]).count(), drawn.len());
+    }
     let w16 = |i: usize| u16::from_le_bytes([pic[i], pic[i + 1]]) as usize;
     let (x0, y0, w, h) = (w16(0), w16(2), w16(4), w16(6));
     let (mut same, mut drawn) = (0, 0);
@@ -105,7 +110,9 @@ fn talking_to_a_creature_opens_the_conversation() {
     // of no faction (a disposition of 0: not refused)
     e.m.w16(block + 0x227, 0);
     let mut h = std::mem::take(&mut e.h);
-    h.answer(&mut e.m, 0x1_5674, &[creature]);
+    // 756C6, plain talk: no quest event takes it (a creature makes no
+    // offer), so 15674 starts the talk
+    h.answer(&mut e.m, 0x7_56C6, &[creature]);
     e.h = h;
     assert_eq!(e.m.r32(daggerfall::talk::TALKED_TO), creature, "the person talked to");
     assert_eq!(e.m.r8(MODE), 0xC, "the conversation opens");
@@ -113,15 +120,16 @@ fn talking_to_a_creature_opens_the_conversation() {
     assert_eq!(e.m.r8(MODE), 0xC, "the conversation stays up");
     let at = e.m.r32(SCREEN) as usize;
     let shown = e.m.mem[at..at + 64000].to_vec();
-    let name = cstr(&e.m, 0x17_03C9);
+    let name = cstr(&e.m, 0x17_03C9).to_uppercase();
     let exe = daggerfall::exe::Image::path();
     let pic = std::fs::read(exe.parent().unwrap().join("ARENA2").join(&name)).unwrap_or_else(|x| panic!("{name}: {x}"));
     let (same, drawn) = on_screen(&shown, &pic);
-    assert!(drawn > 0 && same * 10 >= drawn * 9, "{name} on the screen: {same} of {drawn}");
+    // the face, the log and the lists drawn over it
+    assert!(drawn > 0 && same * 10 >= drawn * 8, "{name} on the screen: {same} of {drawn}");
     e.turn(&Input { keys: vec![0x01], ..Input::default() }).expect("escape");
     e.turn(&Input::default()).expect("a turn after");
     assert_eq!(e.m.r8(MODE), 0, "escape ends the conversation");
-    for a in [0x1_5674, 0x1_4EA8] {
+    for a in [0x7_56C6, 0x1_5674, 0x1_4EA8] {
         assert_eq!(e.defaulted().get(&a), None, "{a:X} runs for real");
     }
 }
