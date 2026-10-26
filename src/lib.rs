@@ -145,4 +145,5 @@ pub mod fog;
 pub mod pace;
 pub mod ambient;
 pub mod weapon;
+pub mod ongoing;
 pub mod xnpick;

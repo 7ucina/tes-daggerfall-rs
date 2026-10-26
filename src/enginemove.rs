@@ -97,8 +97,12 @@ pub fn answer(d: &mut Defaults, m: &mut Machine, addr: u32, args: &[u32]) -> Opt
             Some(crate::ai::act(m, &mut b, a(0), a(2)))
         }
         // 13F4B(x, y, &out): what is under the screen point (pick.rs),
-        // through XnGine's pick of the last frame's S-buffer (12A608)
-        0x1_3F4B => crate::pick::pick(m, &mut Picking(d), a(0), a(1), a(2)),
+        // through XnGine's pick of the last frame's S-buffer (12A608);
+        // the click's (walk.rs: x, y only) into its buffer
+        0x1_3F4B => {
+            let out = if args.len() > 2 { a(2) } else { crate::walk::CLICK_BUF };
+            crate::pick::pick(m, &mut Picking(d), a(0), a(1), out)
+        }
         // 12A608(x, y): the record the last frame drew at the point
         0x12_A608 => crate::xnpick::pick(m, &mut Picking(d), a(0), a(1)),
         // C2000(from, x, y, z, out): the direction

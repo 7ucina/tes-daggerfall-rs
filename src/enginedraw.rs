@@ -42,6 +42,18 @@ pub fn answer(m: &mut Machine, dac: &mut Vec<u8>, addr: u32, args: &[u32]) -> Op
             let _ = crate::screen::picture(m, a(0), a(1), a(2), a(3), a(4) as u32);
             Some(0)
         }
+        // 144E84: the screen read back into a buffer (the arrow's 10x10
+        // save under it at 1A5A68, a box's background)
+        0x14_4E84 => {
+            let _ = crate::screen::read_back(m, a(0), a(1), a(2), a(3), a(4) as u32, a(5));
+            Some(0)
+        }
+        // 80637: the arrow's save put back where it was
+        0x8_0637 => {
+            let (x, y) = (m.r32(0x1A_5B14) as i32, m.r32(0x1A_5ACC) as i32);
+            let _ = crate::screen::picture(m, x, y, 0xA, 0xA, 0x1A_5A68);
+            Some(0)
+        }
         0x12_DB50 => {
             crate::screen::font_select(m, a(0) as u32);
             Some(0)
