@@ -68,6 +68,7 @@ def case(n, aim=False):
     e.write(SCREEN, bytes(fill(seed ^ 2, 0x10000)))
     e.write(SHADES, bytes(fill(seed ^ 3, 0x1800)))
     e.write(TEXTS, bytes(0x4000))
+    e.write(0x1FFE000, bytes(0x2000))
     for i in range(200):
         e.w32(0x142950 + 4 * i, 320 * i)
     e.w32(0x142930, 320)

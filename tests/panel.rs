@@ -49,6 +49,7 @@ fn matches_original() {
         put(&mut m, SCREEN, &common::fill(seed ^ 2, 0x1_0000));
         put(&mut m, SHADES, &common::fill(seed ^ 3, 0x1800));
         put(&mut m, TEXTS, &[0; 0x4000]);
+        put(&mut m, 0x1FF_E000, &[0; 0x2000]);
         for i in 0..200 {
             m.w32(0x14_2950 + 4 * i, 320 * i);
         }
