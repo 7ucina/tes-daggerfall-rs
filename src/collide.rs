@@ -155,6 +155,11 @@ fn ended(m: &Machine) -> bool {
     m.exit_code.is_some() || m.stopped()
 }
 
+/// A move's result, or None when the game ended inside it (the fatal box).
+fn not_ended(m: &Machine, r: Option<u32>) -> Option<u32> {
+    if m.exit_code.is_some() { None } else { r }
+}
+
 // ---------------------------------------------------------------------
 // XnGine's terrain and vectors
 
@@ -880,7 +885,7 @@ fn copy3(m: &mut Machine, dst: u32, src: u32, line: u32) {
 /// `angles` copied first when given; else the headings left at 196B34).
 /// The flags.
 pub fn missile(m: &mut Machine, h: &mut impl CollideHooks, o: u32, to: u32, angles: u32) -> Option<u32> {
-    m.guard(|m| {
+    let r = m.guard(|m| {
         set_flags(m, flags(m) & 0xFFFC);
         m.w32(FLOOR, m.r32(o + 0xB));
         if m.r8(AREA) == 1 {
@@ -909,7 +914,8 @@ pub fn missile(m: &mut Machine, h: &mut impl CollideHooks, o: u32, to: u32, angl
             or_flag(m, 8);
             8
         }
-    })
+    });
+    not_ended(m, r)
 }
 
 /// The move record `mv` handed the movers: +0 x, y, z wanted, +0Ch the
@@ -1300,7 +1306,7 @@ fn fall(m: &mut Machine, h: &mut impl CollideHooks, o: u32, mv: u32) -> u32 {
 /// a wall met on a move that changes the position is slid along once
 /// (1 when the slide hits again or when there's no wall's record).
 pub fn creature_move(m: &mut Machine, h: &mut impl CollideHooks, o: u32, mv: u32) -> Option<u32> {
-    m.guard(|m| {
+    let r = m.guard(|m| {
         let wall = m.r32(WALL_OBJ);
         let stood = m.r32(STOOD_ON);
         broad_about(m, h, o, mv);
@@ -1336,7 +1342,8 @@ pub fn creature_move(m: &mut Machine, h: &mut impl CollideHooks, o: u32, mv: u32
         m.w32(WALL_OBJ, wall);
         m.w32(STOOD_ON, stood);
         if r & 10 == 0 || was & 4 == 0 { 0 } else { 1 }
-    })
+    });
+    not_ended(m, r)
 }
 
 /// 2257C's slide: like `slide`, but with one face the pick stays 0 and
@@ -1381,7 +1388,7 @@ fn slide_pick(m: &mut Machine, o: u32, mv: u32) {
 /// position is slid along (the slide's slant noted at [195F5A], 9DEAC)
 /// and stepped again. 0, 1 or the flags.
 pub fn walk_move(m: &mut Machine, h: &mut impl CollideHooks, o: u32, mv: u32) -> Option<u32> {
-    m.guard(|m| {
+    let r = m.guard(|m| {
         m.w32(WALL_OBJ, 0);
         m.w32(STOOD_ON, 0);
         m.w16(SLIDE, 10000);
@@ -1466,24 +1473,26 @@ pub fn walk_move(m: &mut Machine, h: &mut impl CollideHooks, o: u32, mv: u32) ->
             return 0;
         }
         if r & 10 == 0 || was & 4 == 0 { 0 } else { 1 }
-    })
+    });
+    not_ended(m, r)
 }
 
 /// 234AE(o): what stands under `o`: its floor's object by the floor visit
 /// over the objects about it (21D97, [195CB8] cleared first).
 pub fn under(m: &mut Machine, h: &mut impl CollideHooks, o: u32) -> Option<u32> {
-    m.guard(|m| {
+    let r = m.guard(|m| {
         m.w32(STOOD_ON, 0);
         about(m, h, o, Visit::Floor);
         m.r32(STOOD_ON)
-    })
+    });
+    not_ended(m, r)
 }
 
 /// 23C72(a, b): a clear line of sight between objects `a` and `b` (their
 /// points 28h higher): the sight visit over the objects about `a`, with
 /// [195CD0] the search 8E5C4 meanwhile and 8E4A8 after. 1 when clear.
 pub fn sight(m: &mut Machine, h: &mut impl CollideHooks, a: u32, b: u32) -> Option<u32> {
-    m.guard(|m| {
+    let r = m.guard(|m| {
         m.w8(SEEN, 0);
         copy3(m, SEG_A, a + 7, 0x39B);
         copy3(m, SEG_B, b + 7, 0x39C);
@@ -1493,14 +1502,15 @@ pub fn sight(m: &mut Machine, h: &mut impl CollideHooks, a: u32, b: u32) -> Opti
         about(m, h, a, Visit::Sight);
         m.w32(WALKER, PRE_ORDER_OPEN);
         (m.r8(SEEN) ^ 1) as i8 as i32 as u32
-    })
+    });
+    not_ended(m, r)
 }
 
 /// 2455D(o): the floor under `o` over the whole world (the segment 14h
 /// above it to 28h below, the floor visit on the world's children,
 /// post-order), from 100000 down: its height.
 pub fn floor_under(m: &mut Machine, h: &mut impl CollideHooks, o: u32) -> Option<u32> {
-    m.guard(|m| {
+    let r = m.guard(|m| {
         copy3(m, SEG_A, o + 7, 0x477);
         copy3(m, SEG_B, o + 7, 0x478);
         add(m, SEG_A + 4, 0xFFFF_FFEC);
@@ -1512,6 +1522,7 @@ pub fn floor_under(m: &mut Machine, h: &mut impl CollideHooks, o: u32) -> Option
             0
         });
         m.r32(FLOOR)
-    })
+    });
+    not_ended(m, r)
 }
 

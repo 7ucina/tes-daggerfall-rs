@@ -47,6 +47,7 @@ CELLS = 0x1940E4
 CREATURES = 0x190504
 COUNT = 0x195B14
 AIMS = 400
+AIMS2 = 300
 
 OPS = ['height', 'unit', 'place', 'shift', 'near', 'spot', 'missile', 'walk', 'walk', 'walk',
        'creature', 'creature', 'under', 'sight', 'floor']
@@ -88,10 +89,13 @@ def main():
     e.fatal_box('X', calls, regs=('eax',))
     pw.restore()
     scratch0 = e.read(*SCRATCH)
-    for n in range(count + AIMS):
-        aim = 0 if n < count else 1
+    for n in range(count + AIMS + AIMS2):
+        aim = 0 if n < count else 1 if n < count + AIMS else 2
         if n == count:
             r = random.Random(int(sys.argv[3]) * 1000 + 1 if len(sys.argv) > 3 else 1001)
+        if n == count + AIMS:
+            # aim block 2, its own stream after the earlier lines
+            r = random.Random(int(sys.argv[3]) * 1000 + 2 if len(sys.argv) > 3 else 1002)
         pw.restore()
         e.write(SCRATCH[0], scratch0)
         seed = r.getrandbits(32)
@@ -206,6 +210,9 @@ def queue(r, recs, n, zeros=0.3):
 
 def case(r, aim):
     op = r.choice(OPS)
+    if aim == 2:
+        op = r.choice(['walk', 'walk', 'creature', 'creature', 'missile', 'under', 'floor', 'sight', 'height',
+                       'height', 'unit'])
     objs, w, ans = [], [], {}
 
     def obj(parent=-1, size=0x80):
@@ -227,6 +234,10 @@ def case(r, aim):
                           r.getrandbits(32) - (1 << 31)])
             if big:
                 v = r.choice([0x7fffffff, -0x80000000, 0x40000000, 0x7fff0000, 0, 1, 2])
+            if aim == 2:
+                # one axis 8000h..FFFFh (14BC34's first bit), or all 0 (BSR
+                # of 0 leaving the caller's ECX)
+                v = r.randrange(0x8000, 0x10000) * r.choice([1, -1]) if i == 0 and r.random() < 0.7 else 0
             w.append((VEC + 4 * i, 4, v & 0xffffffff))
         return op, [], objs, w, ans
 
@@ -343,15 +354,78 @@ def case(r, aim):
         return op, [('o', mover, 0), r.choice([ANG, 0])], objs, w, ans
     if op == 'sight':
         return op, [('o', mover, 0), ('o', r.choice(things + [cam]), 0)], objs, w, ans
+    if aim == 2:
+        aim2(r, op, mover, things, objs, w, ans, obj, wr, recs, [holder] + blocks, base)
     return op, [('o', mover, 0)], objs, w, ans
+
+
+def aim2(r, op, mover, things, objs, w, ans, obj, wr, recs, parents, base):
+    """Aim block 2: the broad list past 80h (a 38h object counting 88h..
+    90h entries, the sphere answering 0) with and without [1962AA]; faults:
+    a parent, a 2Bh list or a hit record past memory."""
+    x = r.random()
+    if x < 0.35 and op in ('walk', 'creature'):
+        ne = r.choice([0x88, 0x90, 0x81, 0x80])
+        k = obj(r.choice(parents), 0x2600)
+        wr(k, 0, 1, 0x38)
+        wr(k, 0x15, 2, 0)
+        for j, off in enumerate((7, 0xb, 0xf)):
+            wr(k, off, 4, base[j] & 0xffffffff)
+        wr(k, 0x1b, 2, ne)
+        for j in range(ne):
+            wr(k, 0x47 + 0x42 * j + 4, 4, MODELS)
+        ans[0x14aa92] = []
+        w.append((0x1962aa, 1, r.choice([0, 1])))
+    elif x < 0.5:
+        k = r.choice(things)
+        wr(k, 0, 1, 0x2b)
+        wr(k, 0x15, 2, 0)
+        wr(k, 0x47, 1, 2)
+        wr(k, 0x4c, 4, r.choice([0x7ffff000, 0x1fffff00]))
+    elif x < 0.65:
+        bad = r.choice([0x7ffffff0, 0x1fffffe0])
+        for a in (0x14a300, 0x14aa92, 0x14b1c7):
+            v = ans.get(a, [])
+            if v:
+                v[r.randrange(len(v))] = bad
+    elif x < 0.75:
+        wr(mover, 0x43, 4, r.choice([0x7fffff00, 0x1ffffff0]))
+    elif op in ('walk', 'creature'):
+        # a 12h mover bumping a shut door (20h, its model listed): 99922
+        # asked when the mover may open it (+241h bit 7, or its class's flag)
+        wr(mover, 0, 1, 0x12)
+        wr(mover, 0x47 + 0x1fa, 1, r.choice([0x80, 0, 0]))
+        wr(mover, 0x47 + 0x43, 1, r.randrange(18))
+        k = obj(r.choice(parents), 0x80)
+        wr(k, 0, 1, 0x20)
+        wr(k, 0x15, 2, r.choice([0, 0x40, 0x100, 0]))
+        wr(k, 0x17, 2, r.choice([0, 0, 5]))
+        for j, off in enumerate((7, 0xb, 0xf)):
+            wr(k, off, 4, base[j] & 0xffffffff)
+        wr(k, 0x47, 4, MODELS)
+        w.append((0x196d64, 2, 4))
+        ans[0x14aa92] = [0] * 4 + ans.get(0x14aa92, [])
+    else:
+        # a face exactly at the floor kept so far (100000 below): [190BE4]
+        # set or not
+        w.append((recs[0], 4, 1))
+        w.append((recs[0] + 8, 4, 100000))
+        w.append((0x190be4, 4, r.choice([0, 1])))
+        ans[0x14a300] = [recs[0]] * 2 + ans.get(0x14a300, [])
 
 
 def terrain(r, w, aim):
     """XnGine's terrain: the map at MAP ([C28BC]), the levels' heights at
-    C29B8 (128 dwords), the z origin [C23D4]."""
+    C29B8 (128 dwords), the z origin [C23D4]. Aim block 2: heights large
+    enough to overflow 14C021's division (quotient past 32 bits)."""
     w.append((0xc28bc, 4, MAP))
+    big = aim == 2 and r.random() < 0.5
     for i in range(128):
-        w.append((0xc29b8 + 4 * i, 4, r.choice([i * 4, i * 4, r.randrange(0x400), -r.randrange(0x400) & 0xffffffff])))
+        if big:
+            v = r.choice([0x7fffff, -0x800000, 0x400000, 0, 0x7fffffff, -0x7fffffff, i * 4])
+        else:
+            v = r.choice([i * 4, i * 4, r.randrange(0x400), -r.randrange(0x400)])
+        w.append((0xc29b8 + 4 * i, 4, v & 0xffffffff))
     w.append((0xc23d4, 4, r.choice([0x10000, r.getrandbits(32), 0])))
 
 
