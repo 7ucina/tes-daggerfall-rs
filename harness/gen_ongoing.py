@@ -190,7 +190,7 @@ for n in range(N):
         poke(d + 0x2B, 4, RECS)
     for i in range(6):
         b = RECS + 0x1A * i
-        poke(b + 0x18, 1, r.choice([0xF, 0xF, 0xE, 0, r.getrandbits(8)]))
+        poke(b + 0x18, 1, r.choice([0xF, 0xF, 0xE, 0xE, 0xE, 0, r.getrandbits(8)]))
         poke(b + 0xF, 1, r.choice([2, 2, 0, 3]))
         poke(b + 2, 4, (minutes + r.choice([0, 1, 0x3C, 0x3D, 0x5A0, -5, r.getrandbits(16)])) & 0xFFFFFFFF)
     poke(0x195AC4, 4, WORLD)
@@ -229,10 +229,44 @@ for n in range(N):
         kind = r.choice([1, 3, 5, 6, 8, 0x10, 0x11, 0x15, 0, 2, 4, 7, 0x12, r.getrandbits(32)])
         arg = r.choice([0, 1, 2, 7, 8, 10, 11, 6, 3, 0xFFFFFFFF, r.getrandbits(32)])
         op, args = 'effect', (block, kind, arg)
+        if block == 0:   # the condition word an item's block has at +2Ch
+            poke(0x2C, 2, r.choice([0, 1, 0x40, r.getrandbits(16)]))
     elif k < 0.78:
         op, args = 'notice', ()
+        if r.random() < 0.5 and cam + 0x13 <= TOP:   # inside the town's rectangle
+            wx, wz = r.randrange(0x4000), r.randrange(0x4000)
+            poke(WORLD + 7, 4, wx)
+            poke(WORLD + 0xF, 4, wz)
+            poke(cam + 7, 4, wx + r.choice([1, 0x800, 0x3000]))
+            poke(cam + 0xF, 4, wz + r.choice([1, 0x800, 0x3000]))
+            poke(WORLD + 0x1B, 2, 0)
+            poke(0x1789FA, 1, 1)
+            if d + 0x23 <= TOP:
+                poke(d + 0x20, 1, r.choice([4, 8, 0xF]))
+                poke(d + 0x21, 1, r.choice([4, 8, 0xF]))
+                poke(d + 0x22, 1, r.choice([0, 3, 4, 8, 9, 10]))
     elif k < 0.93:
         op, args = 'step', ()
+        if cam + 0x13 <= TOP:
+            x, z = r.randrange(0x8000), r.randrange(0x8000)
+            poke(cam + 7, 4, x)
+            poke(cam + 0xF, 4, z)
+            if r.random() < 0.4:   # the footstep's distance exactly at 100
+                dx = r.choice([99, 100, 101])
+                poke(0x1A4FBC, 4, x - dx)
+                poke(0x1A4FC4, 4, z)
+            if r.random() < 0.4:   # the camera at the floor
+                fl = r.choice([r.randrange(-0x200, 0x200), -0x7FFFFF00, 0x7FFFFF00])
+                poke(0x12DE00, 4, fl & 0xFFFFFFFF)
+                poke(cam + 0xB, 4, (fl + r.choice([-1, 0, 1, 0x80000000])) & 0xFFFFFFFF)
+            if r.random() < 0.3:
+                poke(0x196277, 1, 1)
+                poke(0x19627D, 1, 0)
+                poke(0x1962A0, 1, 0)
+                if p + 0x42 <= TOP:
+                    poke(p + 0x40, 2, r.choice([0, 0x200, 0x400, 0x600, 0x1FF]))
+                if blk + 5 <= TOP:
+                    poke(blk + 4, 1, r.choice([3, 4, 5]))
     else:
         op, args = 'trail', ()
     for a, size, v in pokes:
