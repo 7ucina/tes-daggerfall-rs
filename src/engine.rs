@@ -202,6 +202,18 @@ impl Defaults {
                 let _ = crate::walk::frame(m, self);
                 return 0;
             }
+            // the screens' opening and closing (the frame draws them for
+            // real): the character sheet and the logbook
+            0x3_B1F3 => return crate::charsheet::open(m, self, args.first().copied().unwrap_or(0)).unwrap_or(0),
+            0x3_B436 => return crate::charsheet::close(m, self).unwrap_or(0),
+            0x6_A683 => return crate::logbook::open(m, self, args.first().copied().unwrap_or(0)).unwrap_or(0),
+            0x6_A852 => {
+                let _ = crate::logbook::key(m, self);
+                return 0;
+            }
+            // 85163: a 3D model through the model cache (model.rs, with
+            // XnGine's preparation xnmodel.rs): read from ARCH3D.BSA
+            0x8_5163 => return crate::model::lookup(m, self, args.first().copied().unwrap_or(0)).unwrap_or(0),
             _ => {}
         }
         *self.answered.entry(addr).or_insert(0) += 1;
@@ -237,8 +249,9 @@ impl Defaults {
                 id
             }
             // 234EB: the object moves with collisions (collide.rs, with
-            // XnGine's model tests in modeltest.rs). Until the model cache
-            // (85407/13FE15) fills the models' references (+47h), nothing
+            // XnGine's model tests in modeltest.rs). Until the dungeon's
+            // models' references (+47h) are filled (the cache, 85163 above,
+            // answers what the builders ask of it), nothing
             // is in reach in a dungeon, which 234EB reads as nowhere to
             // stand and refuses the move (10h): there the old stand-in, a
             // flat floor at the object's height, moves it in x and z
@@ -309,6 +322,18 @@ impl FrameHooks for Defaults {
 impl ArchiveHooks for Defaults {
     fn error(&mut self, m: &mut Machine, msg: u32) {
         self.errors.push(format!("archive: {}", cstr(m, msg)));
+    }
+}
+
+/// 13FE15's exits (a model that isn't one): the shut-downs answer as any
+/// routine; the DOS message is kept as an error.
+impl crate::xnmodel::PrepHooks for Defaults {
+    fn shutdown(&mut self, m: &mut Machine, addr: u32) {
+        self.answer(m, addr, &[]);
+    }
+    fn dos_print(&mut self, m: &mut Machine, msg: u32) {
+        let text = cstr(m, msg);
+        self.errors.push(format!("dos: {}", text.split('$').next().unwrap_or("")));
     }
 }
 
@@ -849,5 +874,56 @@ impl Engine {
         e.put_save_files(5, &files)?;
         e.load(5)?;
         Ok(e)
+    }
+}
+
+// ---- the screens the port opens itself (the frame draws them for real) ----
+
+impl crate::charsheet::SheetOpenHooks for Defaults {
+    /// 42F0F: the action's key, for real (input.rs).
+    fn key(&mut self, m: &mut Machine, a: u32) -> u32 {
+        input::down(m, a)
+    }
+    /// 6CB53: the picture file loaded for real onto the heap (0 if it
+    /// failed; the fatal box ends the game as the original's does).
+    fn load(&mut self, m: &mut Machine, name: u32) -> u32 {
+        disk::load_file(m, self, name, 0).unwrap_or(0)
+    }
+    fn sound(&mut self, m: &mut Machine, sound: u32, source: u32, volume: u32) {
+        self.answer(m, 0x6_9938, &[sound, source, volume]);
+    }
+    fn notice(&mut self, m: &mut Machine, text: u32, flag: u32) {
+        self.answer(m, 0x3_EC2A, &[text, flag]);
+    }
+    /// The key let go: a front end's keys are read afresh each turn.
+    fn release_key(&mut self, m: &mut Machine) {
+        m.w8(0x14_2309, 0);
+    }
+}
+
+impl crate::logbook::LogOpenHooks for Defaults {
+    fn key(&mut self, m: &mut Machine, a: u32) -> u32 {
+        input::down(m, a)
+    }
+    fn load(&mut self, m: &mut Machine, name: u32) -> u32 {
+        crate::charsheet::SheetOpenHooks::load(self, m, name)
+    }
+    /// 6ABA8 (the quests' log gathered): by default, none.
+    fn gather(&mut self, m: &mut Machine) {
+        self.answer(m, 0x6_ABA8, &[]);
+    }
+    fn sound(&mut self, m: &mut Machine, sound: u32, source: u32, volume: u32) {
+        self.answer(m, 0x6_9938, &[sound, source, volume]);
+    }
+    fn release_key(&mut self, m: &mut Machine) {
+        m.w8(0x14_2309, 0);
+    }
+    /// 6B0ED (back from the copy page): by default.
+    fn back(&mut self, m: &mut Machine) {
+        self.answer(m, 0x6_B0ED, &[]);
+    }
+    /// 3B1F3(1): the sheet reopened, for real.
+    fn sheet(&mut self, m: &mut Machine) {
+        let _ = crate::charsheet::open(m, self, 1);
     }
 }

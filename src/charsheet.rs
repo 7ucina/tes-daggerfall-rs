@@ -285,3 +285,153 @@ pub fn skills(m: &mut Machine, h: &mut impl SheetHooks, first: u32, six: u32) ->
     m.w16(BOX_WIDTH, 0x136);
     Some(())
 }
+
+/// What opening and closing the sheet reach outside the port.
+pub trait SheetOpenHooks {
+    /// 42F0F: whether action `a`'s key is down.
+    fn key(&mut self, m: &mut Machine, a: u32) -> u32;
+    /// 6CB53(name, 0): a picture file loaded; its memory.
+    fn load(&mut self, m: &mut Machine, name: u32) -> u32;
+    /// 69938: a sound.
+    fn sound(&mut self, m: &mut Machine, sound: u32, source: u32, volume: u32);
+    /// 3EC2A(text, flag): the message box.
+    fn notice(&mut self, m: &mut Machine, text: u32, flag: u32);
+    /// The keyboard interrupt letting go of the key [142309] that 3B436
+    /// waits on (the hook clears it).
+    fn release_key(&mut self, m: &mut Machine);
+}
+
+/// The game's mode byte (3 while the sheet is up) and the previous one.
+const GAME_MODE: u32 = 0x19_6274;
+const LAST_MODE: u32 = 0x19_626F;
+/// The points' frame picture.
+const FRAME_PIC: u32 = 0x19_9638;
+const FREED: u32 = 0x9797_9797;
+
+/// 3C5A4: the points' picture beside attribute button `n`: its row
+/// [190D6A] is the button's top plus 1, and the four arrow buttons'
+/// tops (17B604, 17B608, 17B610, 17B614) follow it at 0, 6, 0Dh, 13h.
+pub fn points_at(m: &mut Machine, n: u32) {
+    let y = m.r16(BUTTONS.wrapping_add(2).wrapping_add(n.wrapping_mul(0xC))).wrapping_add(1);
+    m.w16(POINTS_Y, y);
+    for (at, d) in [(0x17_B604, 0), (0x17_B608, 6), (0x17_B610, 0xD), (0x17_B614, 0x13)] {
+        m.w16(at, y.wrapping_add(d));
+    }
+}
+
+/// 3B1F3: open the sheet. 0 while creatures are about ([195D7C] > 0);
+/// 1 at once from the inventory's view of it (the last mode 3, the mode
+/// 8). Asked for (`forced`, a word, or in the game, mode 0, by action
+/// 24h with no creatures): the mode 3, INFO00I0, CUST08I0 and CUST09I0
+/// loaded, the points' frame centred; while points are being spent, the
+/// level's health added (endurance / 10 + 7D6AE(die / 2, die) - 5, at
+/// least 1) with sound 16Ch; `forced` 32h starts spending 30 points,
+/// else 4..6 are drawn; the attributes kept (190D8C) to undo, the
+/// points' picture beside button 0Dh. 1 while the mode is 3.
+pub fn open(m: &mut Machine, h: &mut impl SheetOpenHooks, forced: u32) -> Option<u32> {
+    if m.r32(0x19_5D7C) as i32 > 0 {
+        return Some(0);
+    }
+    if m.r8(LAST_MODE) == 3 && m.r8(GAME_MODE) == 8 {
+        return Some(1);
+    }
+    let asked = forced as u16 != 0 || (m.r8(GAME_MODE) == 0 && h.key(m, 0x24) != 0 && m.r32(0x19_5D7C) == 0);
+    if asked {
+        m.w8(GAME_MODE, 3);
+        let p = h.load(m, 0x17_0C40);
+        m.w32(BACKGROUND, p);
+        let p = h.load(m, 0x17_0C4D);
+        m.w32(FRAME_PIC, p);
+        let p = h.load(m, 0x17_0C5A);
+        m.w32(POINTS_PIC, p);
+        m.w8(0x19_6272, 1);
+        let f = m.r32(FRAME_PIC);
+        let w = m.r16(f.wrapping_add(4));
+        m.w16(0x19_5F40, 0xA0u16.wrapping_sub(w >> 1));
+        let f = m.r32(FRAME_PIC);
+        let ht = m.r16(f.wrapping_add(6));
+        m.w16(0x19_5F3E, 0x64u16.wrapping_sub(ht >> 1));
+        m.w16(0x19_5F42, m.r16(m.r32(FRAME_PIC).wrapping_add(4)));
+        m.w16(0x19_5F3C, m.r16(m.r32(FRAME_PIC).wrapping_add(6)));
+        if m.r8(MODE) & 4 != 0 {
+            let end = m.r16(m.r32(PLAYER).wrapping_add(0x28)) as i16 as i32 / 10;
+            let die = m.r8(m.r32(CLASS).wrapping_add(0x34)) as i32;
+            let mut v = crate::random::range(m, die >> 1, die)?.wrapping_add(end).wrapping_sub(5);
+            if v < 1 {
+                v = 1;
+            }
+            let pl = m.r32(PLAYER).wrapping_add(0x7E);
+            m.w16(pl, m.r16(pl).wrapping_add(v as u16));
+            let pl = m.r32(PLAYER).wrapping_add(0x5C);
+            m.w32(pl, m.r32(pl).wrapping_add(v as u32));
+            let source = m.r32(SOUND_SOURCE);
+            h.sound(m, 0x16C, source, 0x64);
+        }
+        if forced as u16 as i16 == 0x32 {
+            m.w8(MODE, m.r8(MODE) | 4);
+            m.w16(POINTS_LEFT, 0x1E);
+        } else {
+            let n = crate::random::range(m, 4, 6)?;
+            m.w16(POINTS_LEFT, n as u16);
+        }
+        m.w32(0x19_0BE4, 0);
+        let src = m.r32(PLAYER).wrapping_add(0x30);
+        crate::cstring::memcpy_at(m, 0x19_0D8C, src, 0x10, CHAR_C, 0x61, 4);
+        if m.stopped() {
+            return None;
+        }
+        points_at(m, 0xD);
+        m.w8(0x19_626C, 0);
+        m.w8(0x18_7CA8, 0);
+    }
+    if m.stopped() {
+        return None;
+    }
+    Some((m.r8(GAME_MODE) == 3) as u32)
+}
+
+/// 3B436: close the sheet: refused (the box [184225], 1; 0) while
+/// points are being spent, some are left and the eight attributes sum
+/// under 800; else, the key let go, the raised-skill flags cleared, the
+/// creatures moving, the spending and the mode ended and the three
+/// pictures freed (A0024, lines 80h..82h; marked 97979797h). 1.
+pub fn close(m: &mut Machine, h: &mut impl SheetOpenHooks) -> Option<u32> {
+    if m.r8(MODE) & 4 != 0 && m.r16(POINTS_LEFT) != 0 {
+        let mut sum = 0i32;
+        for i in 0..8 {
+            let at = m.r32(PLAYER).wrapping_add(0x20 + 2 * i);
+            sum = sum.wrapping_add(m.r16(at) as i16 as i32);
+        }
+        if sum < 0x320 {
+            let text = m.r32(0x18_4225);
+            h.notice(m, text, 1);
+            return if m.stopped() { None } else { Some(0) };
+        }
+    }
+    if m.r8(0x14_2309) != 0 {
+        h.release_key(m);
+    }
+    let pl = m.r32(PLAYER);
+    m.w32(pl.wrapping_add(0x54), 0);
+    let pl = m.r32(PLAYER);
+    let v = m.r32(pl.wrapping_add(0x54));
+    m.w32(m.r32(PLAYER).wrapping_add(0x50), v);
+    m.w8(0x18_7CA8, 1);
+    m.w8(MODE, m.r8(MODE) & 0xFB);
+    m.w8(GAME_MODE, 0);
+    for (at, line) in [(BACKGROUND, 0x80), (FRAME_PIC, 0x81), (POINTS_PIC, 0x82)] {
+        let p = m.r32(at);
+        if p != 0 && p != FREED {
+            crate::heap::release(m, p, CHAR_C, line);
+            if m.stopped() {
+                return None;
+            }
+            m.w32(at, FREED);
+        }
+    }
+    m.w8(0x19_6272, 0);
+    if m.stopped() {
+        return None;
+    }
+    Some(1)
+}
