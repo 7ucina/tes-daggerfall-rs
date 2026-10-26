@@ -202,6 +202,15 @@ impl Defaults {
                 let _ = crate::walk::frame(m, self);
                 return 0;
             }
+            // the screens' opening and closing (the frame draws them for
+            // real): the character sheet and the logbook
+            0x3_B1F3 => return crate::charsheet::open(m, self, args.first().copied().unwrap_or(0)).unwrap_or(0),
+            0x3_B436 => return crate::charsheet::close(m, self).unwrap_or(0),
+            0x6_A683 => return crate::logbook::open(m, self, args.first().copied().unwrap_or(0)).unwrap_or(0),
+            0x6_A852 => {
+                let _ = crate::logbook::key(m, self);
+                return 0;
+            }
             _ => {}
         }
         *self.answered.entry(addr).or_insert(0) += 1;
@@ -849,5 +858,56 @@ impl Engine {
         e.put_save_files(5, &files)?;
         e.load(5)?;
         Ok(e)
+    }
+}
+
+// ---- the screens the port opens itself (the frame draws them for real) ----
+
+impl crate::charsheet::SheetOpenHooks for Defaults {
+    /// 42F0F: the action's key, for real (input.rs).
+    fn key(&mut self, m: &mut Machine, a: u32) -> u32 {
+        input::down(m, a)
+    }
+    /// 6CB53: the picture file loaded for real onto the heap (0 if it
+    /// failed; the fatal box ends the game as the original's does).
+    fn load(&mut self, m: &mut Machine, name: u32) -> u32 {
+        disk::load_file(m, self, name, 0).unwrap_or(0)
+    }
+    fn sound(&mut self, m: &mut Machine, sound: u32, source: u32, volume: u32) {
+        self.answer(m, 0x6_9938, &[sound, source, volume]);
+    }
+    fn notice(&mut self, m: &mut Machine, text: u32, flag: u32) {
+        self.answer(m, 0x3_EC2A, &[text, flag]);
+    }
+    /// The key let go: a front end's keys are read afresh each turn.
+    fn release_key(&mut self, m: &mut Machine) {
+        m.w8(0x14_2309, 0);
+    }
+}
+
+impl crate::logbook::LogOpenHooks for Defaults {
+    fn key(&mut self, m: &mut Machine, a: u32) -> u32 {
+        input::down(m, a)
+    }
+    fn load(&mut self, m: &mut Machine, name: u32) -> u32 {
+        crate::charsheet::SheetOpenHooks::load(self, m, name)
+    }
+    /// 6ABA8 (the quests' log gathered): by default, none.
+    fn gather(&mut self, m: &mut Machine) {
+        self.answer(m, 0x6_ABA8, &[]);
+    }
+    fn sound(&mut self, m: &mut Machine, sound: u32, source: u32, volume: u32) {
+        self.answer(m, 0x6_9938, &[sound, source, volume]);
+    }
+    fn release_key(&mut self, m: &mut Machine) {
+        m.w8(0x14_2309, 0);
+    }
+    /// 6B0ED (back from the copy page): by default.
+    fn back(&mut self, m: &mut Machine) {
+        self.answer(m, 0x6_B0ED, &[]);
+    }
+    /// 3B1F3(1): the sheet reopened, for real.
+    fn sheet(&mut self, m: &mut Machine) {
+        let _ = crate::charsheet::open(m, self, 1);
     }
 }
