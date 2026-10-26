@@ -202,6 +202,9 @@ impl Defaults {
                 let _ = crate::walk::frame(m, self);
                 return 0;
             }
+            // 85163: a 3D model through the model cache (model.rs, with
+            // XnGine's preparation xnmodel.rs): read from ARCH3D.BSA
+            0x8_5163 => return crate::model::lookup(m, self, args.first().copied().unwrap_or(0)).unwrap_or(0),
             _ => {}
         }
         *self.answered.entry(addr).or_insert(0) += 1;
@@ -237,8 +240,9 @@ impl Defaults {
                 id
             }
             // 234EB: the object moves with collisions (collide.rs, with
-            // XnGine's model tests in modeltest.rs). Until the model cache
-            // (85407/13FE15) fills the models' references (+47h), nothing
+            // XnGine's model tests in modeltest.rs). Until the dungeon's
+            // models' references (+47h) are filled (the cache, 85163 above,
+            // answers what the builders ask of it), nothing
             // is in reach in a dungeon, which 234EB reads as nowhere to
             // stand and refuses the move (10h): there the old stand-in, a
             // flat floor at the object's height, moves it in x and z
@@ -309,6 +313,18 @@ impl FrameHooks for Defaults {
 impl ArchiveHooks for Defaults {
     fn error(&mut self, m: &mut Machine, msg: u32) {
         self.errors.push(format!("archive: {}", cstr(m, msg)));
+    }
+}
+
+/// 13FE15's exits (a model that isn't one): the shut-downs answer as any
+/// routine; the DOS message is kept as an error.
+impl crate::xnmodel::PrepHooks for Defaults {
+    fn shutdown(&mut self, m: &mut Machine, addr: u32) {
+        self.answer(m, addr, &[]);
+    }
+    fn dos_print(&mut self, m: &mut Machine, msg: u32) {
+        let text = cstr(m, msg);
+        self.errors.push(format!("dos: {}", text.split('$').next().unwrap_or("")));
     }
 }
 

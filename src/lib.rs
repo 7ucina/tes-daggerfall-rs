@@ -60,6 +60,7 @@ pub mod music;
 pub mod opl3drv;
 pub mod map;
 pub mod model;
+pub mod xnmodel;
 pub mod magicitem;
 pub mod missile;
 pub mod money;

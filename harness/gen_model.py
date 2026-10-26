@@ -19,7 +19,10 @@ calls 850EF(SIZE); then ops:
   a             85612 on the root      x  85666 on the root
   f             85141
 Each op's result (hex; "exit" when the fatal box ended the game, "fault"
-at a fault, "hang" out of budget: the case stops). Stubbed: 13FE15 (P data) and the fatal box (E msg).
+at a fault, "hang" out of budget: the case stops). 13FE15 (XnGine's
+preparation of the loaded model, src/xnmodel.rs) runs. Stubbed: the fatal
+box (E msg), and 13FE15's exits: the shut-downs (C addr) and DOS's int 21h
+AH=9 (M edx) and AH=4Ch (the run ends: "exit").
 
 Line: case | setup | ops | results | calls | digests"""
 import os
@@ -63,8 +66,24 @@ SIZES = {e.u32(dirp + 8 * i): e.u32(dirp + 8 * i + 4) for i in range(nrec)}
 snap = dos.Snapshot(e, d)
 
 calls = []
-e.record(0x13fe15, 'P', calls, regs=('eax',))
 e.fatal_box('E', calls)
+for a in (0x142764, 0x152BA8, 0x12A230, 0x143700, 0x149EF8):
+    e.stub(a, lambda m, a=a: calls.append('C %x' % a))   # in order with DOS's lines
+orig21 = d._int21
+
+
+def int21(ah, al, eax):
+    if ah == 9:
+        calls.append('M %x' % e.reg('edx'))
+    elif ah == 0x4C:
+        calls.append('X %x' % al)
+        e.exited = al
+        e.uc.emu_stop()
+    else:
+        orig21(ah, al, eax)
+
+
+d._int21 = int21
 
 
 def u(x):
@@ -185,6 +204,8 @@ def case(n):
         # a link written into a node the full eviction cleared can close a
         # loop: the lookup walks it for ever (the port's bound)
         res.append('hang')
+    if os.environ.get('MODEL_CALLS'):
+        print(n, calls, file=sys.stderr)
     dig = [fnv(e.read(ROOT_NODES, NODE_BYTES))] + [fnv(e.read(a, w)) for a, w in GLOBALS]
     blk, sz = e.u32(0x1A944C + 4), size
     dig.append(fnv(e.read(blk, min(sz, 0x2000000 - blk))) if 0x100000 <= blk < 0x2000000 else 0)
