@@ -121,7 +121,7 @@ ARGS = {
     # outside the ports
     0x3b1f3: 1, 0x3b436: 0, 0x59e2b: 0, 0x5a1c8: 1, 0x6a683: 1, 0x6a852: 0, 0x6b376: 1, 0x6b510: 0,
     0x6c29b: 2,
-    0x9ac43: 0, 0x8b080: 0,
+    0x8b080: 0,
     # the spellmaker's frame 37014 and the court's step 2118B stay stubs:
     # the cases reach their modes (2, 15h) with their set-up not theirs
     # (the court's answered inside the links, 20C87 being one of Via's;
@@ -140,6 +140,9 @@ ARGS = {
     # 3CFB9, 3CA57, 76AF4 and 30D02 (src/framemisc.rs): the spellbook's
     # opening (answering 0: not open); the rest below
     0x417c8: 1,
+    # the travel map's frame 9AC43 runs for real (src/travelmap.rs): its
+    # opening (answering 0: not open)
+    0x9a993: 1,
     # the rest screen 7193D's (and 7212B's)
     0x143914: 1, 0x8c4e4: 1, 0x6d13e: 1, 0xc1500: 4, 0x4ff2e: 0, 0x66b7a: 0, 0x66c5b: 0,
 }
