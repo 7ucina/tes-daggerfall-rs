@@ -150,3 +150,4 @@ pub mod ambient;
 pub mod weapon;
 pub mod ongoing;
 pub mod xnpick;
+pub mod water;
