@@ -1,7 +1,10 @@
 //! Routines the Engine answers with their ports when the game reaches
 //! them by address (src/engine.rs `Defaults::answer`): minutes passing
 //! 4AB2F (time.rs), the chosen item used 94FA8 (invuse.rs), and the
-//! spellmaker's spin on its closing key 37740 (the key let go).
+//! spellmaker's spin on its closing key 37740 (the key let go); a step
+//! of the trail 76DB9, the arrow 8059B / 80637, the ongoing effects 67D4F
+//! with a condition's bonus (67A1D), the room notice 80051 (8BD50) and the
+//! swing's pick buffer.
 mod common;
 
 use daggerfall::engine::{Engine, Input, Options};
@@ -66,4 +69,101 @@ fn the_engine_runs_the_frames_screens_itself() {
         assert!(e.h.screen(&mut e.m, a), "{a:X}");
     }
     assert!(!e.h.screen(&mut e.m, 0x3_7014));
+}
+
+/// 76DB9 by address: the camera's place into the trail at its index, the
+/// index on (wholeframe-3: ambient.rs).
+#[test]
+fn the_trail_steps() {
+    let Some(mut e) = new_game() else { return };
+    e.m.w32(0x1A_4FB8, 5);
+    e.m.w8(0x19_6277, 0);
+    let cam = e.m.r32(0x19_5AA4);
+    answer(&mut e, 0x7_6DB9, &[]);
+    assert_eq!(e.m.r32(0x1A_4CA0 + 5 * 0xC), e.m.r32(cam + 7));
+    assert_eq!(e.m.r32(0x1A_4CA0 + 5 * 0xC + 8), e.m.r32(cam + 0xF));
+    assert_eq!(e.m.r32(0x1A_4FB8), 6);
+}
+
+/// 8059B: what is under the arrow saved (10x10 at 1A5A68) before it is
+/// drawn; 80637 puts the save back.
+#[test]
+fn the_arrow_saves_and_restores_under_it() {
+    let Some(mut e) = new_game() else { return };
+    let scr = e.m.r32(0x14_3550);
+    e.m.w16(0x12_AC04, 40);
+    e.m.w16(0x12_AC06, 30);
+    for y in 0..10 {
+        for x in 0..10 {
+            e.m.w8(scr + (30 + y) * 320 + 40 + x, (y * 10 + x + 1) as u8);
+        }
+    }
+    answer(&mut e, 0x8_059B, &[]);
+    assert_eq!(e.m.r8(0x1A_5A68), 1, "the save's first byte");
+    assert_eq!(e.m.r8(0x1A_5A68 + 99), 100, "the save's last byte");
+    assert_eq!((e.m.r32(0x1A_5B14), e.m.r32(0x1A_5ACC)), (40, 30));
+    for y in 0..10 {
+        for x in 0..10 {
+            e.m.w8(scr + (30 + y) * 320 + 40 + x, 0);
+        }
+    }
+    answer(&mut e, 0x8_0637, &[]);
+    assert_eq!(e.m.r8(scr + 30 * 320 + 40), 1, "put back");
+    assert_eq!(e.m.r8(scr + 39 * 320 + 49), 100, "put back");
+}
+
+/// 67D4F with an equipped item of a condition's bonus (kind 3, argument 4:
+/// the day counters at 0): 67A1D's 4Bh goes into the health's +8Fh.
+#[test]
+fn an_items_condition_bonus_counts() {
+    let Some(mut e) = new_game() else { return };
+    let player = e.m.r32(0x19_5AA0);
+    let item = daggerfall::object::create_child(&mut e.m, player, 0, 0x70).expect("an item");
+    let block = item + 0x47;
+    e.m.w16(block + 0x43, 3);
+    e.m.w16(block + 0x45, 4);
+    e.m.w16(block + 0x47, 0xFFFF);
+    let rec = e.m.r32(0x19_5BE0);
+    e.m.w32(rec + 0x16F, item);
+    e.m.w8(0x19_5F24, 0);
+    let before = e.m.r16(rec + 0x8F);
+    answer(&mut e, 0x6_7D4F, &[]);
+    assert_eq!(e.m.r16(rec + 0x8F), before.wrapping_add(0x4B), "the bonus");
+    assert_eq!(e.m.r32(0x19_5AA8), item, "the item's enchantments ran");
+}
+
+/// 80051 run out: a rented tavern room is noted, its name through 8BD50
+/// (names.rs) and the hours left.
+#[test]
+fn a_rented_room_is_noted() {
+    let Some(mut e) = new_game() else { return };
+    let now = e.m.r32(daggerfall::calendar::CLOCK);
+    let loc = e.m.r32(0x19_5BDC);
+    let rec = 0x3E_0400;
+    e.m.mem[rec as usize..rec as usize + 0x1A].fill(0);
+    e.m.w8(rec + 0x18, 0xF);
+    e.m.w8(rec + 0xF, 2);
+    e.m.w32(rec + 2, now + 120);
+    e.m.w16(loc + 0x29, 1);
+    e.m.w32(loc + 0x2B, rec);
+    e.m.w32(0x1A_59D4, 0);
+    e.h.messages.clear();
+    answer(&mut e, 0x8_0051, &[]);
+    assert_eq!(e.m.r32(0x1A_59D4), 0xFFFF_FFFF, "the countdown is spent");
+    let msg = e.h.messages.last().cloned().unwrap_or_default();
+    assert!(msg.starts_with("You have a room at ") && msg.ends_with(" for 3 hours."), "{msg:?}");
+    assert!(msg.len() > "You have a room at  for 3 hours.".len(), "the inn is named: {msg:?}");
+}
+
+/// The swing's pick buffer (13F4B's stale words, FrameHooks::stale): the
+/// click's buffer, then the two dwords held there.
+#[test]
+fn the_swings_pick_has_a_buffer() {
+    use daggerfall::frame::FrameHooks;
+    let Some(mut e) = new_game() else { return };
+    let buf = daggerfall::walk::CLICK_BUF;
+    e.m.w32(buf, 0x1234);
+    e.m.w32(buf + 4, 0x5678);
+    let got: Vec<u32> = (0..3).map(|_| e.h.stale(&mut e.m, 0x1_3F4B)).collect();
+    assert_eq!(got, vec![buf, 0x1234, 0x5678]);
 }
