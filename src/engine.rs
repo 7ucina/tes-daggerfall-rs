@@ -365,6 +365,11 @@ impl Defaults {
                 crate::ambient::trail_step(m);
                 return 0;
             }
+            // the area's chance sounds 78235 (ambient.rs)
+            0x7_8235 => {
+                crate::ambient::chances(m, self);
+                return 0;
+            }
             // the player's ongoing effects 67D4F and the room notice 80051
             // (ongoing.rs)
             0x6_7D4F => {
