@@ -119,3 +119,5 @@ pub mod xninit;
 pub mod flatdraw;
 pub mod flatpoly;
 mod boot_table;
+pub mod options;
+pub mod itemmaker;
