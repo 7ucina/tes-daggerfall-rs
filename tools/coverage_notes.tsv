@@ -527,3 +527,32 @@ B293A	dead	-	docs/rounds/final-7-dead.txt	only from dead B2823 B288F (library)
 B2B42	dead	-	docs/rounds/final-7-dead.txt	no reference (library)
 B2EBB	dead	-	docs/rounds/final-7-dead.txt	no reference (library)
 B98D0	dead	-	docs/rounds/final-7-dead.txt	no reference (library)
+
+# --- ported library routines cited (final-7): each test's generator runs the original routine (tools/trace_reach.py, target/final7 traces)
+9E81D	inline	sos::irq	audioseq	one timer interrupt: gen_audioseq raises IRQ 8 (audiodpmi.raise_irq), the trace shows 9E81D running
+A07FC	inline	sos::tick	audioseq	the song's tick, run from 9E81D under gen_audioseq
+A8661	inline	sos::fade	audioseq	the song's fade, run from the tick under gen_audioseq (and audioopl, sosez, soundinit)
+A1649	inline	character::powi	progress	pow's integer power, run from sheet.c's skill advance 3D2B6 under gen_progress
+A2EFC	inline	stdio::mode_flags	crt	fopen's mode string, run under gen_crt's file calls (and archive, config, gameinit...)
+A2FB0	inline	stdio::open_on	crt	fopen's open, run under gen_crt
+A3280	inline	stdio::close_stream	crt	fclose's work, run under gen_crt
+AC7F6	inline	stdio::alloc_file	crt	a FILE for a new stream, run under gen_crt
+AC89E	inline	stdio::release_file	crt	a FILE released, run under gen_crt
+ACD0E	inline	stdio::tell	crt	ftell's position, run under gen_crt
+AB48F	inline	crt::log_printf	crt	the runtime's message print, run under gen_crt (and archive)
+B8C2E	inline	crt::localtime_r	crt	localtime, run under gen_crt's ctime/mktime cases
+BA26B	inline	crt::rule_day	crt	the DST rule's day, run under gen_crt
+A3AF4	inline	boot::split_args	boot	argv's splitter, run by the C start-up under gen_boot
+A9763	inline	xninit::after_setvect	xninit	run under gen_xninit's set-up (and gameinit, setups...)
+B3141	inline	heap::unlink_heap	heap	run under gen_heap's frees
+B3180	inline	heap::release_empty	heap	run under gen_heap's frees
+B37B7	inline	cstring::strncpy	qinit	strncpy, run under gen_qinit (and dungeonblock, viewobj...)
+B3913	inline	fcvt::format	printf	the float formatter behind [18D8C0], run under gen_printf's %e/%f/%g cases
+B84B0	inline	fcvt::exponent	printf	run under gen_printf's float cases
+B8557	inline	fcvt::lay_out	printf	run under gen_printf's float cases
+B8625	inline	fcvt::cvt	printf	run under gen_printf's float cases
+B9DF6	inline	fcvt::scaled	printf	run under gen_printf's float cases
+B9E37	inline	fcvt::scale	printf	run under gen_printf's float cases
+B9F1E	inline	fcvt::digits	printf	run under gen_printf's float cases
+BAAD2	inline	fcvt::power	printf	run under gen_printf's float cases
+BAB0C	inline	fcvt::round_u64	printf	run under gen_printf's float cases
