@@ -401,8 +401,10 @@ impl<H: FrameHooks> crate::charsheet::SheetHooks for ByCall<'_, H> {
     fn sound(&mut self, m: &mut Machine, sound: u32, source: u32, volume: u32) {
         ByCall::call(self, m, 0x6_9938, &[sound, source, volume]);
     }
-    fn button(&mut self, m: &mut Machine, handler: u32, _: u32) {
-        ByCall::call(self, m, handler, &[]);
+    /// The handler with its button's number in EAX (3C8B2, the attribute
+    /// arrows, reads it).
+    fn button(&mut self, m: &mut Machine, handler: u32, n: u32) {
+        ByCall::call(self, m, handler, &[n]);
     }
     fn palette(&mut self, m: &mut Machine, n: u32) {
         ByCall::call(self, m, 0xC_DD81, &[n]);
@@ -634,6 +636,28 @@ impl<H: FrameHooks> crate::talk::TalkHooks for ByCall<'_, H> {
 impl<H: FrameHooks> crate::talkscreen::TalkScreenHooks for ByCall<'_, H> {
     fn screen(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32 {
         self.call(m, addr, args)
+    }
+}
+
+/// The library pick's own calls (39C09) by address.
+impl<H: FrameHooks> crate::spellmaker::PickHooks for ByCall<'_, H> {
+    fn popup(&mut self, m: &mut Machine, list: u32) {
+        self.call(m, 0x7_D3CA, &[list]);
+    }
+    fn input(&mut self, m: &mut Machine) {
+        self.call(m, 0x4_25F2, &[]);
+    }
+    fn mouse(&mut self, m: &mut Machine) {
+        self.call(m, 0x12_B136, &[]);
+    }
+    fn answer(&mut self, m: &mut Machine) -> u32 {
+        self.call(m, 0x7_D5D9, &[])
+    }
+    fn pointer(&mut self, m: &mut Machine, x: u32, y: u32) {
+        self.call(m, 0x12_B2D3, &[x, y]);
+    }
+    fn present(&mut self, m: &mut Machine, args: [u32; 4]) {
+        self.call(m, 0xA_1023, &[args[0], args[1], args[2], args[3], 0x618, 4]);
     }
 }
 

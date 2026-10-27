@@ -1,5 +1,7 @@
-//! The debug checker 6A319 against the original (harness/gen_checker.py).
-use daggerfall::checker::{self, CheckHooks};
+//! The debug checker 6A319 (jmem.rs) against the original
+//! (harness/gen_checker.py: object trees and block lists aimed at each
+//! check, the fatal box ending the game or not).
+use daggerfall::jmem::{self, JmemHooks};
 use daggerfall::machine::{MEM_TOP, Machine};
 mod common;
 use common::hex;
@@ -15,20 +17,19 @@ struct Hooks {
     calls: Vec<String>,
 }
 
-impl CheckHooks for Hooks {
+impl JmemHooks for Hooks {
     fn call(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32 {
         let s = match addr {
             0xA_29BA => format!("heap {:x}", args[0]),
             0xC_E8D5 => format!("xn {:x}", args[0]),
-            0xA_148C => format!("printf {:x} {:x}", args[0], args[1]),
-            0x5_0069 => format!("fatal {:x}", args[0]),
             _ => panic!("unexpected call {addr:x}"),
         };
         common::log(m, &mut self.calls, s);
-        if addr == 0x5_0069 && self.stop {
-            m.fatal_box(|_| {});
-        }
         if addr == 0xA_29BA { self.answer } else { 0 }
+    }
+    fn fatal(&mut self, m: &mut Machine, msg: u32) -> bool {
+        common::log(m, &mut self.calls, format!("fatal {msg:x}"));
+        self.stop && m.fatal_box(|_| {})
     }
 }
 
@@ -61,7 +62,7 @@ fn matches_original() {
         }
         let op: Vec<u32> = f[0].split(' ').map(hex).collect();
         let mut h = Hooks { answer: op[1], stop: op[2] != 0, calls: Vec::new() };
-        let r = common::run(&mut m, |m| checker::check(m, &mut h, op[0]));
+        let r = common::run(&mut m, |m| jmem::check(m, &mut h, op[0]));
         let res = if m.exit_code.is_some() {
             "exit"
         } else if r.is_some() {

@@ -374,6 +374,11 @@ impl Defaults {
         if let Some(r) = crate::engineequip::route(m, self, addr, args) {
             return r;
         }
+        // the shut-down, the clean exit, main's tables and palette step
+        // (enginestart.rs)
+        if let Some(r) = crate::enginestart::route(m, self, addr, args) {
+            return r;
+        }
         // world leftovers: the night's spawns, pools and the sky's buffers
         // freed, haggling's offer settled (engineworld.rs)
         if let Some(r) = crate::engineworld::route(m, self, addr, args) {
@@ -417,13 +422,6 @@ impl Defaults {
                 0x12_A2D0 => {
                     crate::xninit::set_view(m, a(0), a(1), a(2), a(3));
                     return 0;
-                }
-                // 6A319: the debug checker (checker.rs): the marker
-                // [18DBFC] = its code, and while the switch [187CAD] is
-                // set the heap, the objects' ids and the memory blocks
-                0x6_A319 => {
-                    let _ = crate::checker::check(m, self, a(0));
-                    return a(0);
                 }
                 0x12_A274 => {
                     crate::xninit::set_focal(m, a(0), a(1));
@@ -1436,6 +1434,12 @@ impl Engine {
 
     fn setup(&mut self, opts: &Options) -> Result<(), String> {
         self.prepare()?;
+        // main's steps after the game's init (10125..10133): the palette
+        // to the DAC (4FF11) and its tables (4BA70); the intro 3A325 is the
+        // front end's (`Engine::intro`)
+        let (m, h) = (&mut self.m, &mut self.h);
+        h.answer(m, 0x4_FF11, &[]);
+        crate::shutdown::main_tables(m);
         let m = &mut self.m;
         if let Some(r) = opts.region {
             m.w8(0x1A_5C2B, r);
@@ -2255,12 +2259,6 @@ impl crate::automap::AutomapHooks for Screens<'_> {
     }
     /// The buffer as the last pick left it.
     fn stale_pick(&mut self, _: &mut Machine, _: u32) {}
-}
-
-impl crate::checker::CheckHooks for Defaults {
-    fn call(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32 {
-        self.answer(m, addr, args)
-    }
 }
 
 impl crate::savescreen::SaveScreenHooks for Screens<'_> {

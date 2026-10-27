@@ -1030,3 +1030,82 @@ pub fn practice(m: &mut Machine, record: u32, n: u32) {
         }
     }
 }
+
+/// What the library pick 39C09 reaches beyond the spellmaker's hooks.
+pub trait PickHooks: SpellmakerHooks {
+    /// 7D3CA: the list popup opened on the names at `list`.
+    fn popup(&mut self, m: &mut Machine, list: u32);
+    /// 425F2: a frame's input.
+    fn input(&mut self, m: &mut Machine);
+    /// 12B136: the mouse read.
+    fn mouse(&mut self, m: &mut Machine);
+    /// 7D5D9: the popup's answer: a row, -1 (FFFFh) still choosing, -2
+    /// cancelled (a word).
+    fn answer(&mut self, m: &mut Machine) -> u32;
+    /// 12B2D3(x, y): the pointer drawn.
+    fn pointer(&mut self, m: &mut Machine, x: u32, y: u32);
+    /// A1023(dst, src, n, file) (line 618h on the stack): the screen
+    /// copied to the VGA page.
+    fn present(&mut self, m: &mut Machine, args: [u32; 4]);
+}
+
+/// The VGA page and the screen copy's size A1023 is given.
+const VGA: u32 = 0xA_0000;
+const SCREEN_PTR: u32 = 0x14_3550;
+/// [1940D4] bit 0: a pick list is up.
+const LISTING: u32 = 0x19_40D4;
+
+/// 39C09: the player picks a spell from the library: its names listed
+/// (39D24, none: 0), font 4, the popup opened on them (7D3CA) and run a
+/// frame at a time (425F2, 12B136, 7D5D9) - still choosing (-1): the
+/// pointer drawn at the mouse (12B2D3) and the screen copied to the VGA
+/// page (A1023), again; cancelled (-2): 0; a row n: the work buffer's
+/// n-th named record (counting from the first named; the walk does not
+/// stop at 80h, nor short of the top of memory).
+pub fn pick_library(m: &mut Machine, h: &mut impl PickHooks) -> Option<u32> {
+    let list = library_names(m, h, 0)?;
+    if list == 0 {
+        return Some(0);
+    }
+    h.font(m, 4);
+    h.popup(m, list);
+    let buf = m.r32(WORK);
+    m.w8(LISTING, m.r8(LISTING) | 1);
+    let named = |m: &Machine, i: u32| m.r8(buf.wrapping_add((i as u16 as i16 as i32 as u32).wrapping_mul(0x59)).wrapping_add(0x2F)) != 0;
+    loop {
+        h.input(m);
+        h.mouse(m);
+        let n = h.answer(m) as u16 as i16;
+        if m.stopped() {
+            return None;
+        }
+        if n > -1 {
+            let mut i: u32 = 0;
+            while !named(m, i) {
+                if m.faulted() {
+                    return None;
+                }
+                i = i.wrapping_add(1);
+            }
+            let mut left = n as u16;
+            while left != 0 {
+                i = i.wrapping_add(1);
+                while !named(m, i) {
+                    if m.faulted() {
+                        return None;
+                    }
+                    i = i.wrapping_add(1);
+                }
+                left = left.wrapping_sub(1);
+            }
+            return Some(buf.wrapping_add((i as u16 as i16 as i32 as u32).wrapping_mul(0x59)));
+        }
+        if n == -2 {
+            return Some(0);
+        }
+        let (x, y) = (m.r16(0x12_AC04) as i16 as i32 as u32, m.r16(0x12_AC06) as i16 as i32 as u32);
+        h.pointer(m, x, y);
+        let screen = m.r32(SCREEN_PTR);
+        h.present(m, [VGA, screen, 0xFA00, SPELLS_C]);
+    }
+}

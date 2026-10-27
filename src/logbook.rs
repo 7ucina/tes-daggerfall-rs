@@ -369,3 +369,50 @@ fn copy_page(m: &mut Machine, h: &mut impl GatherHooks) -> Option<()> {
     m.w8(buf.wrapping_add(1), 0);
     Some(())
 }
+
+
+/// 6AED1(quest, message, slot): a quest's line noted in the logbook (the
+/// block at [1959B0] + 47h: 20h quest-number words, then 14h-byte entries
+/// of ten message words at +40h, ten clock dwords per entry at +2C0h (28h
+/// apart) and a 20h-byte place name per entry at +7C0h). The entries of
+/// quests no longer running are forgotten first (6B2E2), then again in the
+/// walk (4BB64, each emptied with A0040); the quest's own entry is found,
+/// else the first empty one taken and cleared (none free: entry -1, the
+/// bytes just before the first cleared). The message goes to `slot` (mod
+/// 10 above 9), with the clock [195BF4], and the place [195BDC] copied
+/// (A0AD9, 20h).
+pub fn add_entry(m: &mut Machine, quest: u32, message: u32, slot: u32) {
+    let quest = quest as u8 as u32;
+    let ids = m.r32(0x19_59B0).wrapping_add(0x47);
+    let mut found: u32 = 0xFFFF_FFFF;
+    let mut fresh = true;
+    crate::qinit::logbook_tidy(m);
+    for i in 0..0x20u32 {
+        let at = ids.wrapping_add(2 * i);
+        if m.r16(at) != 0 && crate::quests::find(m, m.r16(at) as i16 as i32 as u32) == 0 {
+            m.w16(at, 0);
+            crate::cstring::memset_at(m, ids.wrapping_add(0x40 + 0x14 * i), 0, 0x14, LOGBOOK_C, 0x12D, 0x14);
+        }
+        if m.r16(at) == 0 && found == 0xFFFF_FFFF {
+            found = i;
+            continue;
+        }
+        if quest as u16 == m.r16(at) {
+            fresh = false;
+            found = i;
+            break;
+        }
+    }
+    if fresh {
+        let entry = ids.wrapping_add(0x40).wrapping_add(found.wrapping_mul(0x14));
+        crate::cstring::memset_at(m, entry, 0, 0x14, LOGBOOK_C, 0x13F, 0x14);
+    }
+    m.w16(ids.wrapping_add(found.wrapping_mul(2)), quest as u16);
+    let slot = if slot as i32 > 9 { (slot as i32 % 10) as u32 } else { slot };
+    let word = ids.wrapping_add(found.wrapping_mul(0x14)).wrapping_add(slot.wrapping_mul(2)).wrapping_add(0x40);
+    m.w16(word, message as u16);
+    let clock = ids.wrapping_add(found.wrapping_mul(0x28)).wrapping_add(slot.wrapping_mul(4)).wrapping_add(0x2C0);
+    m.w32(clock, m.r32(0x19_5BF4));
+    let place = ids.wrapping_add(0x7C0).wrapping_add(found.wrapping_shl(5));
+    crate::cstring::strcpy_at(m, place, m.r32(0x19_5BDC), 0x20, LOGBOOK_C, 0x145);
+}

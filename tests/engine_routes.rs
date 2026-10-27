@@ -1032,6 +1032,30 @@ fn house_routes_run() {
     assert_eq!(e.m.r8(0x19_40DB) & 0x20, 0, "824C1 ended the climb");
 }
 
+/// startup's routes: the tables 4BA70 (set by the new game's start-up
+/// too), the pool release 69F39, and the clean exit 4FF57, which shuts
+/// everything down (the region tables freed) and ends the game.
+#[test]
+fn startup_routines_run() {
+    let Some(mut e) = new_game() else { return };
+    assert_eq!(e.m.r16(0x19_9788), 0x13, "4BA70 ran at the start-up");
+    assert_eq!(e.m.r16(0x19_979A), 8);
+    e.m.w16(0x19_979A, 0);
+    answer(&mut e, 0x4_BA70, &[]);
+    assert_eq!(e.m.r16(0x19_979A), 8);
+    // 69F39 on the model pool: its block freed
+    let pool = daggerfall::model::POOL;
+    assert_ne!(e.m.r32(pool + 4), 0x9797_9797);
+    answer(&mut e, 0x6_9F39, &[pool]);
+    assert_eq!(e.m.r32(pool + 4), 0x9797_9797);
+    // 4FF57: the region tables freed, exit 0
+    assert_ne!(e.m.r32(daggerfall::map::POLITIC), 0x9797_9797, "POLITIC.PAK loaded");
+    answer(&mut e, 0x4_FF57, &[0]);
+    assert_eq!(e.m.exit_code, Some(0));
+    assert_eq!(e.m.r32(daggerfall::map::POLITIC), 0x9797_9797, "the region tables freed");
+    assert_eq!(e.m.r32(0x19_5C44), 0x9797_9797, "the work block freed");
+}
+
 /// world-2's routes (engineworld.rs): the night's spawns 26508 (its
 /// rolls drawn, the creatures through spawn.rs), the sky's buffers 3503D
 /// and a pool 69F39 freed and marked, haggling's offer 686DA settled
@@ -1110,6 +1134,74 @@ fn file_routines_run() {
     assert_eq!(answer(&mut e, 0xA_00CB, &[t, back, 2]), 2, "read from it");
     answer(&mut e, 0x9_DEA7, &[t]);
     for a in [0x6_CE0D, 0xA_0B42, 0xA_006E, 0xA_00CB, 0x9_DEA7, 0x6_CDAB, 0xA_3917, 0x6_CD6E] {
+        assert_eq!(e.defaulted().get(&a), None, "{a:x} runs for real");
+    }
+}
+
+/// defaults-9's routes: each address runs its port in the Engine.
+#[test]
+fn defaults9_routines_run() {
+    let Some(mut e) = new_game() else { return };
+    let world = e.m.r32(0x19_5AC4);
+    // 82487: the riding sound's word set to -1
+    e.m.w32(0x1A_5AD0, 5);
+    answer(&mut e, 0x8_2487, &[]);
+    assert_eq!(e.m.r32(0x1A_5AD0), 0xFFFF_FFFF);
+    // 4B796: an everywhere-holiday's day told
+    let i = (0..0x35u32).find(|&i| e.m.r8(0x17_CA8E + i) == 0xFF).expect("an everywhere holiday");
+    let day = e.m.r16(0x17_CA24 + 2 * i) as u32;
+    e.m.w32(0x19_5BF4, (day - 1) * 1440 + 5);
+    e.m.w8(0x12_B508, 0);
+    answer(&mut e, 0x4_B796, &[]);
+    assert_eq!(e.m.r8(0x12_B508), 0x92, "the holiday told");
+    // 3C8B2: button 15h raises attribute 2 by a point left
+    let p = e.m.r32(0x19_5BE0);
+    e.m.w8(0x19_40D9, e.m.r8(0x19_40D9) | 4);
+    e.m.w32(0x46C, 100);
+    e.m.w32(0x19_0BE4, 0);
+    e.m.w8(0x19_626C, 2);
+    e.m.w16(p + 0x34, 50);
+    e.m.w16(p + 0x24, 50);
+    e.m.w16(0x19_0D64, 3);
+    answer(&mut e, 0x3_C8B2, &[0x15]);
+    assert_eq!((e.m.r16(p + 0x34), e.m.r16(p + 0x24), e.m.r16(0x19_0D64)), (51, 51, 2));
+    e.m.w8(0x19_40D9, e.m.r8(0x19_40D9) & !4);
+    // 6AED1: quest 7's line noted in a fresh logbook
+    let lb = 0x3E_E000;
+    e.m.mem[lb as usize..lb as usize + 0x1000].fill(0);
+    let old = e.m.r32(0x19_59B0);
+    e.m.w32(0x19_59B0, lb);
+    answer(&mut e, 0x6_AED1, &[7, 0x1234, 2]);
+    assert_eq!((e.m.r16(lb + 0x47), e.m.r16(lb + 0x47 + 0x40 + 4)), (7, 0x1234));
+    e.m.w32(0x19_59B0, old);
+    // 97101: an item given leaves no owner
+    let o = daggerfall::object::create_child(&mut e.m, world, 0, 0x6B).expect("an item");
+    e.m.w32(o + 0x2F, 0x1234);
+    e.m.w16(o + 0x47 + 0x43, 0);
+    answer(&mut e, 0x9_7101, &[o]);
+    assert_eq!(e.m.r32(o + 0x2F), 0, "no owner");
+    // 60430: a magic item made into an item block
+    let item = daggerfall::object::create_child(&mut e.m, world, 0, 0x100).expect("a block");
+    let before = e.m.mem[item as usize..item as usize + 0x80].to_vec();
+    answer(&mut e, 0x6_0430, &[item, 0xFFFF_FFFF]);
+    assert_ne!(e.m.mem[item as usize..item as usize + 0x80].to_vec(), before, "the item made");
+    // ... and the chosen ones by their number: two give two names
+    let name = |m: &daggerfall::machine::Machine, a: u32| (0..0x20).map(|i| m.r8(a + i)).take_while(|&b| b != 0).collect::<Vec<u8>>();
+    answer(&mut e, 0x6_0430, &[item, 0]);
+    let first = name(&e.m, item);
+    answer(&mut e, 0x6_0430, &[item, 1]);
+    assert_ne!(name(&e.m, item), first, "magic items 0 and 1");
+    // A0024: a block freed
+    let b = daggerfall::heap::alloc(&mut e.m, 0x40, 0x17_0C67, 1);
+    assert_ne!(b, 0);
+    answer(&mut e, 0xA_0024, &[b, 0x17_0C67, 2]);
+    assert_eq!(daggerfall::heap::alloc(&mut e.m, 0x40, 0x17_0C67, 3), b, "the block freed and taken again");
+    // 3C0D3: the other skills listed for the box
+    let list = e.m.r32(0x19_5C44) + 0xD6D8;
+    e.m.w8(list, 0);
+    answer(&mut e, 0x3_C0D3, &[]);
+    assert_ne!(e.m.r8(list), 0, "the list built");
+    for a in [0x8_2487, 0x4_B796, 0x3_C8B2, 0x6_AED1, 0x9_7101, 0x6_0430, 0xA_0024, 0x3_C0D3] {
         assert_eq!(e.defaulted().get(&a), None, "{a:x} runs for real");
     }
 }

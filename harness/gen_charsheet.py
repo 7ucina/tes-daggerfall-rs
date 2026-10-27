@@ -110,7 +110,8 @@ REGIONS = [(SCREEN, 0x10000), (BACK, 0x10000), (WORK, 0x18000), (MASK - 0x2000, 
            (ITEMS, 0x1000), (SHEETSHADE, 0x2000), (CLASS, 0x100), (POBJ, 0x1000)]
 
 
-def case(n, aim=False, skills=False):
+def case(n, aim=False, skills=False, op=None):
+    op = op or ('skills' if skills else 'frame')
     del calls[:]
     loads[0] = 0
     esp[0] = 0
@@ -247,6 +248,29 @@ def case(n, aim=False, skills=False):
             w(0x1940d9, 1, e.u8(0x1940d9) | 4)
             w(0x195b5c, 4, 0x1fffff0 + r.randrange(0, 0x10))
     first = six = 0
+    if op == 'others':
+        # the class's twelve: mostly real numbers, hand-to-hand often
+        for k in range(0x10, 0x1c):
+            w(CLASS + k, 1, r.choice([r.randrange(0x23)] * 16 + [0x1e] * 3 + [r.getrandbits(8)]))
+        w(0x199644, 1, r.choice([0, 1]))
+        # the raised flags: low and high bits (only the low word colours)
+        w(PLAYER + 0x50, 4, r.choice([0, 0xffffffff, 0xffff, 0xffff0000, r.getrandbits(32)]))
+        w(PLAYER + 0x54, 4, r.choice([0, 0xffffffff, 0xffff, r.getrandbits(32)]))
+    if op == 'arrow':
+        first = r.choice([0x15, 0x15, 0x16, 0x14, 0, r.getrandbits(32)])
+        w(0x1940d9, 1, (r.getrandbits(8) & ~4) | (4 if r.random() < 0.85 else 0))
+        last = r.getrandbits(32)
+        w(0x190be4, 4, last)
+        w(0x46c, 4, (last + r.choice([0, 1, 5, 6, 7, 100, 0x80000000, r.getrandbits(32)])) & 0xffffffff)
+        at = r.choice([r.randrange(8), r.randrange(8), r.getrandbits(8)])
+        w(0x19626c, 1, at)
+        mx = r.choice([0x63, 0x64, 0x65, 0x32, 0x7fff, 0x8000, 0xff00, r.getrandbits(16)])
+        w(PLAYER + 0x30 + 2 * at, 2, mx)
+        w(PLAYER + 0x20 + 2 * at, 2, r.getrandbits(16))
+        w(0x190d8c + 2 * at, 2, r.choice([mx, mx - 1, mx + 1, 0x8000, r.getrandbits(16)]) & 0xffff)
+        w(0x190d64, 2, r.choice([0, 1, 6, 0xffff, 0x8000, r.getrandbits(16)]))
+        if aim:
+            w(0x195be0, 4, 0x1fffff0 + r.randrange(0, 0x10))
     if skills:
         # the class's skills: mostly real numbers, hand-to-hand (1Eh) often
         for k in range(0x10, 0x20):
@@ -261,7 +285,11 @@ def case(n, aim=False, skills=False):
     w(0x12ac00, 1, r.choice([0, 1]))
     w(0x196279, 1, 1)
     try:
-        if skills:
+        if op == 'others':
+            e.call(0x3c0d3, budget=60_000_000)
+        elif op == 'arrow':
+            e.call(0x3c8b2, eax=first, budget=60_000_000)
+        elif skills:
             e.call(0x3bdb0, eax=first, edx=six, budget=60_000_000)
         else:
             e.call(0x3b59e, budget=60_000_000)
@@ -273,8 +301,11 @@ def case(n, aim=False, skills=False):
     dig = [fnv(e.read(SCREEN, 64000)), fnv(e.read(0x170000, 0x40000)), fnv(e.read(0x12b500, 0x10)),
            fnv(e.read(0x1000000, d.arena - 0x1000000)), fnv(e.read(DOLLB, 0x6200)), fnv(e.read(BACK, 0x10000)),
            fnv(e.read(MASK - 0x2000, 0x8400)), fnv(e.read(WORK + 0xd6d8, 0x400))]
+    if op in ('others', 'arrow'):
+        # defaults-9's stream: the player block too (the arrows' words)
+        dig.append(fnv(e.read(PLAYER, 0x300)))
     print('charsheet %d %x %x %s %x %x | %s | %s %s | %s | %s | %s' % (
-        n, seed, esp[0], 'skills' if skills else 'frame', first, six, ' '.join(writes), name.hex(), cname.hex(),
+        n, seed, esp[0], op, first, six, ' '.join(writes), name.hex(), cname.hex(),
         ' ; '.join(calls) or '-', result,
         ' '.join('%08x' % v for v in dig)), flush=True)
 
@@ -289,3 +320,8 @@ for n in range(count, count + 40):
 r = random.Random((int(sys.argv[3]) if len(sys.argv) > 3 else 1) * 1000 + 2)
 for n in range(count + 40, count + 160):
     case(n, False, True)
+# defaults-9: the "other skills" list 3C0D3 and the attribute arrows
+# 3C8B2 (their own stream)
+r = random.Random((int(sys.argv[3]) if len(sys.argv) > 3 else 1) * 1000 + 3)
+for n in range(count + 160, count + 320):
+    case(n, r.random() < 0.15, False, r.choice(['others', 'arrow', 'arrow']))

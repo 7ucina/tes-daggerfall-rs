@@ -1,4 +1,5 @@
-"""The debug checker 6A319 (src/checker.rs, tests/checker.rs): the
+"""The debug checker 6A319 (src/jmem.rs, tests/checker.rs; gen_jmem has
+its own cases): the
 switch [187CAD] on or off, XnGine's check flag [18DC24], the world tree
 [1959A8] and the partners' tree [195AC4] of objects with ids (+1Fh),
 some repeated, some with partners (+33h); the quest maps' tree
@@ -8,7 +9,7 @@ blocks' list [195E1C] (signature, links, sizes, bounds [1A9B34]), each
 sometimes broken.
 
 Stubbed, logged: A29BA (the heap check: its pointer; answers 0 or 1),
-CE8D5 (XnGine's check: the mark), A148C (printf: format, tag), 50069
+CE8D5 (XnGine's check: the mark), 50069
 (the fatal box: its text; returns, so the checks go on, or ends the
 game).
 
@@ -56,11 +57,6 @@ def xn(m):
     calls.append('xn %x' % m.reg('eax'))
 
 
-def printf(m):
-    sp = m.reg('esp')
-    calls.append('printf %x %x' % (m.u32(sp + 4), m.u32(sp + 8)))
-
-
 def fatal(m):
     calls.append('fatal %x' % m.reg('eax'))
     if heap['stop']:   # the box as the game shows it: the switch off, the game ended
@@ -72,7 +68,6 @@ def fatal(m):
 
 e.stub(0xA29BA, heapchk)
 e.stub(0xCE8D5, xn)
-e.stub(0xA148C, printf)
 e.stub(0x50069, fatal)
 
 
