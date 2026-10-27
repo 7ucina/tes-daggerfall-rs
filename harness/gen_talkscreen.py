@@ -14,6 +14,8 @@ the news's factions, a world block of building records, a topic list; the
 mode (0Ch mostly), the redraw flag, the page, category, tone, the list's
 window and choice, the answers flag, the arrows' keys, escape, enter, the
 mouse (often on a button or its edges), [196279], [1940D4] and the refusal.
+Then 30 cases (their own stream) each clicking one of talk.c's own
+buttons for sure.
 
 Stubbed and logged: 8B48B (a name, NAME), 69938, 12B136 (the buttons let
 go: [12AC00] cleared), the buttons' handlers talk.c doesn't keep (15F1E,
@@ -121,7 +123,7 @@ def printable(n, high=False):
     return bytes(r.choice([r.randrange(lo, hi), r.randrange(0x61, 0x7b), 0x20]) for _ in range(n))
 
 
-def case(n, aim=False):
+def case(n, aim=False, button=None):
     del calls[:]
     leakcheck.fresh(e, d)
     hit[0] = 0
@@ -310,6 +312,19 @@ def case(n, aim=False):
             b = BUTTONS[r.choice([0x10, 0x11])]
             w(0x12ac04, 2, near(b[0], b[2]))
             w(0x12ac06, 2, near(b[1], b[3]))
+    if button is not None:
+        # a click on button `button`, inside it, taken (no refusal, no
+        # escape, not held, [1940D4] bit 2 clear, the conversation's mode)
+        b = BUTTONS[button]
+        w(0x19626f, 1, 0)
+        w(0x196274, 1, 0xc)
+        w(0x1966ba, 1, 0)
+        w(KEYS + 1, 1, 0)
+        w(0x196279, 1, 0)
+        w(0x12ac00, 1, 1)
+        w(0x1940d4, 1, r.getrandbits(8) & 0xfb)
+        w(0x12ac04, 2, (b[0] + b[2]) // 2)
+        w(0x12ac06, 2, (b[1] + b[3]) // 2)
     try:
         e.call(0x14ea8)
         res = 'ok'
@@ -329,3 +344,8 @@ def case(n, aim=False):
 
 for n in range(count):
     print(case(n, aim=n >= count - count // 5))
+# then talk.c's own handlers, each clicked for sure (15E1E and 15EB8, the
+# categories 0 and 3, are rare in the random cases), on a stream of their own
+r = random.Random((int(sys.argv[3]) if len(sys.argv) > 3 else 1) * 1000 + 1)
+for k, i in enumerate([0, 1, 2, 3, 4, 5, 6, 7, 8, 0xb, 0xc, 0xd, 0xe, 0x10, 0x11] * 2):
+    print(case(count + k, button=i))

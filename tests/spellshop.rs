@@ -93,7 +93,7 @@ impl ShopHooks for Rec {
                 let _ = daggerfall::screen::text_centred_in(m, arg(0), arg(1) as i32, arg(2) as i32, arg(3) as u8, arg(4) as u8);
             }
             0x3_F09F => self.log("B", &[arg(0), arg(1)]),
-            0x6_FD5B | 0x6_FD7A | 0x6_FD9C | 0x4_1D27 => self.calls.push(format!("H {addr:x}")),
+            0x4_1D27 => self.calls.push(format!("H {addr:x}")),
             _ => panic!("unexpected call {addr:x}"),
         }
         0

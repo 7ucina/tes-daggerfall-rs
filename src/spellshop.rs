@@ -163,7 +163,9 @@ pub fn frame(m: &mut Machine, h: &mut impl ShopHooks) -> Option<()> {
                 && my < s16(m.r16(b + 6))
             {
                 let handler = m.r32(b + 8);
-                h.call(m, handler, &[]);
+                if !help_button(m, h, handler) {
+                    h.call(m, handler, &[]);
+                }
                 if m.stopped() {
                     return None;
                 }
@@ -258,6 +260,19 @@ pub fn page(m: &mut Machine, h: &mut impl ShopHooks, spell: u32) -> Option<()> {
     }
     h.call(m, 0x7_CA1F, &[s, 0x61, 0xAC, 0x91, 0x9C]);
     if m.stopped() { None } else { Some(()) }
+}
+
+/// 6FD5B / 6FD7A / 6FD9C: the help buttons of effects 0 / 1 / 2 (6FD03);
+/// false for any other handler.
+pub fn help_button(m: &mut Machine, h: &mut impl ShopHooks, handler: u32) -> bool {
+    let slot = match handler {
+        0x6_FD5B => 0,
+        0x6_FD7A => 1,
+        0x6_FD9C => 2,
+        _ => return false,
+    };
+    effect_help(m, h, slot);
+    true
 }
 
 /// 6FD03(slot): the help on the browsed spell's effect in `slot`
