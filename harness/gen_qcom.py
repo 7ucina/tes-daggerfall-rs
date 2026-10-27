@@ -138,6 +138,12 @@ def stale(m):
 
 e.stub(0x306c5, stale)
 
+# the chance rolls at 295BE's and 29670's compares (EAX, EDX: the roll % 100)
+# for aimed2's ties; ties holds (op index, address, format) of the chance
+ties, rolls = [], []
+e.stub(0x2961e, lambda m: rolls.append(m.reg('eax') & 0xFFFFFFFF) or emu.PASS)
+e.stub(0x29711, lambda m: rolls.append(m.reg('edx') & 0xFFFFFFFF) or emu.PASS)
+
 
 def apply(ops):
     for op in ops:
@@ -314,11 +320,17 @@ def aimed2(ops):
         # the case's first roll (its seed's next rand % 100) as the chance
         # itself half the time: the tie
         roll = ((((seed * 0x41C64E6D + 0x3039) & 0xFFFFFFFF) >> 16) & 0x7FFF) % 100
-        chance = roll if rb.random() < 0.5 else rb.choice([-1, 0, 50, 99, 100, 200, roll - 1, roll + 1])
+        tie = rb.random() < 0.5
+        chance = roll if tie else rb.choice([-1, 0, 50, 99, 100, 200, roll - 1, roll + 1])
         if ty == 0x9:
             w(ops, a + 0x38, '<h', chance)
         else:
             w(ops, a + 0x3A, '<i', chance)
+        if tie:
+            # the earlier actions draw too, so the seed's first roll is
+            # seldom the one compared: a probe run reads the roll at the
+            # compare and the case is run again with the chance set to it
+            ties.append((len(ops) - 1, a + (0x38 if ty == 0x9 else 0x3A), '<h' if ty == 0x9 else '<i'))
         # +16h: a record whose byte +4 counts the creatures (295BE) or
         # whose +0Ah names the creature (29670), +20h the creature
         rec = TASKREC + 4 * rb.randrange(32)
@@ -336,7 +348,7 @@ def aimed2(ops):
     else:  # 46h: slots 2-4's items carried by the player
         car = rb.choice(OBJS)
         # no carrier at all now and then: a walk that runs out matches it
-        w(ops, 0x195AA0, '<I', car if rb.random() < 0.85 else 0)
+        w(ops, 0x195AA0, '<I', car if rb.random() < 0.7 else 0)
         w(ops, car + 0x43, '<I', 0)
         for k in range(2, 5):
             s = a + 15 * k
@@ -531,10 +543,28 @@ for n in range(count + AIM + AIM2):
     w(ops, qo + 0x37, '<I', 0)
     ops.append('w %x %s' % (qo + 0x4D, (r.choice(['s', 'S']) + '%07d' % r.choice([1, 2, 3, 9])).encode().hex()))
     w(ops, 0x12AC00, '<B', 0)
+    ties.clear()
     if count + AIM > n >= count:
         aimed(ops)
     elif n >= count + AIM:
         aimed2(ops)
+    if ties:
+        k, at, fmt = ties[0]
+        rolls.clear()
+        snap.restore()
+        for a, size in BUFS:
+            e.write(a, bytes(size))
+        e.write(GAP[0], bytes(GAP[1]))
+        apply(ops)
+        e.w32(emu.RAND_SEED, seed)
+        answers.seed(n)
+        try:
+            e.call(0x29958, eax=QB, budget=20_000_000)
+        except (emu.Fault, emu.Hang):
+            pass
+        if rolls:
+            ops[k] = 'w %x %s' % (at, struct.pack(fmt, rolls[0]).hex())
+        answers.seed(n)
     snap.restore()
     for a, size in BUFS:
         e.write(a, bytes(size))

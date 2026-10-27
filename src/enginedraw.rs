@@ -28,6 +28,20 @@ pub fn to_dac(m: &mut Machine, dac: &mut Vec<u8>, p: u32) {
     dac.extend((0..768).map(|i| m.r8(p.wrapping_add(i)) & 0x3F));
 }
 
+/// 4FF2E: the game's palette ([1997F4]) to the DAC (12D851, `send`), then
+/// [1940D7] bit 0 set.
+pub fn palette_back(m: &mut Machine, send: &mut dyn FnMut(&mut Machine, u32)) {
+    let p = m.r32(GAME_PALETTE);
+    send(m, p);
+    m.w8(0x19_40D7, m.r8(0x19_40D7) | 1);
+}
+
+/// 4FF11: main's palette step, which only calls 4FF2E (`palette_back`);
+/// the Engine answers it as 4FF2E (enginestart.rs).
+pub fn palette_step(m: &mut Machine, send: &mut dyn FnMut(&mut Machine, u32)) {
+    palette_back(m, send);
+}
+
 /// CD367: the 8-bit palette at `p` (300h bytes) shifted to six bits in
 /// place; the routine then jumps to 12D851 with `p` (`to_dac`, which
 /// `answer` runs after it).
@@ -164,9 +178,7 @@ pub fn answer(m: &mut Machine, dac: &mut Vec<u8>, addr: u32, args: &[u32]) -> Op
             Some(0)
         }
         0x4_FF2E => {
-            let p = m.r32(GAME_PALETTE);
-            to_dac(m, dac, p);
-            m.w8(0x19_40D7, m.r8(0x19_40D7) | 1);
+            palette_back(m, &mut |m, p| to_dac(m, dac, p));
             Some(0)
         }
         _ => None,
