@@ -140,6 +140,7 @@ fn matches_original() {
             "r" => relink(m, &mut h).map(|_| None),
             "s" => person_spoken(m, hex(op[1])).map(Some),
             "f" => faction_event(m, &mut h, hex(op[1]), hex(op[2]), hex(op[3])).map(Some),
+            "o" => daggerfall::building::offer(m, hex(op[1])).map(|_| None),
             _ => Some(Some(add_name(m, NAMES, hex(op[1])))),
         });
         if p[3] == "exit" {
@@ -168,5 +169,5 @@ fn matches_original() {
     }
     // the hangs: relinks growing the tree they walk (gen_quests.py)
     assert!(hangs < 30, "{hangs} hangs");
-    assert_eq!(cases + hangs, 3600);
+    assert_eq!(cases + hangs, 3900);
 }

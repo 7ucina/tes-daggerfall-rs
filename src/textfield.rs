@@ -237,3 +237,73 @@ pub fn frame(m: &mut Machine, h: &mut impl crate::picture::PictureHooks) -> Opti
         }
     })
 }
+
+/// 8C2D7: the editor's own loop (the town map's and the automap's find):
+/// the mouse hidden (12B2EB), the keys flushed (142790), `buf` the
+/// field's buffer, its text kept as it was (A0AD9 into 190B44 at line
+/// 38h), its length and its room `room` as words. Then until a key
+/// answers: with no key typed, a frame - the box `x`, `y`, `w`, `h` (as
+/// signed words) cleared in colour 0 (144D00), the cursor's place noted,
+/// its line (1531F0) in colour 0Ch while the BIOS clock's bit 5 is set,
+/// the colour put back, the text drawn at `x`, `y` (5A54A), the frame's
+/// end (CDD81(1), CD308, CD31A); a key is applied (8C6E9, `edit`):
+/// escape puts the text back (A0AD9 at line 53h) and answers 0, enter
+/// the text's number. None at a fault.
+#[allow(clippy::too_many_arguments)]
+pub fn editor(
+    m: &mut Machine,
+    h: &mut impl crate::picture::PictureHooks,
+    buf: u32,
+    x: u32,
+    y: u32,
+    w: u32,
+    ht: u32,
+    room: u32,
+) -> Option<u32> {
+    let sx = |v: u32| v as u16 as i16 as i32;
+    h.call(m, 0x12_B2EB, &[]);
+    flush(m);
+    m.w32(BUFFER, buf);
+    crate::cstring::strcpy_at(m, BEFORE, m.r32(BUFFER), 0xA0, FILE, 0x38);
+    m.w16(LENGTH, crate::cstring::strlen(m, m.r32(BUFFER)) as u16);
+    m.w16(ROOM, room as u16);
+    loop {
+        if m.faulted() {
+            return None;
+        }
+        let c = key(m);
+        if c == 0 {
+            let kept = m.r8(COLOUR);
+            m.w8(COLOUR, 0);
+            h.call(m, 0x14_4D00, &[sx(x) as u32, sx(y) as u32, sx(w) as u32, sx(ht) as u32]);
+            m.w8(COLOUR, 0xC);
+            let wd = width_to(m, m.r32(BUFFER), len(m));
+            m.w16(CURSOR_X, (x as u16).wrapping_add(wd as u16));
+            m.w16(CURSOR_Y, y as u16);
+            if m.r8(CLOCK) & 0x20 != 0 {
+                let cx = m.r16(CURSOR_X) as i16 as i32;
+                let cy = m.r16(CURSOR_Y) as i16 as i32;
+                let bottom = m.r16(CURSOR_Y).wrapping_add(m.r16(FONT_HEIGHT)).wrapping_sub(1) as i16 as i32;
+                crate::xnline::line(m, cx, cy, cx, bottom)?;
+            }
+            m.w8(COLOUR, kept);
+            crate::screen::text(m, sx(x), sx(y), m.r32(BUFFER))?;
+            h.call(m, 0xC_DD81, &[1]);
+            h.call(m, 0xC_D308, &[]);
+            h.call(m, 0xC_D31A, &[]);
+            continue;
+        }
+        let r = edit(m, h, c);
+        if m.faulted() {
+            return None;
+        }
+        match r {
+            GOING_ON => {}
+            ESCAPED => {
+                crate::cstring::strcpy_at(m, m.r32(BUFFER), BEFORE, 4, FILE, 0x53);
+                return if m.faulted() { None } else { Some(0) };
+            }
+            n => return Some(n),
+        }
+    }
+}

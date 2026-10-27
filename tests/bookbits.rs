@@ -83,7 +83,7 @@ fn matches_original() {
         let got = common::run(&mut m, |m| match head[0] {
             "pic" => daggerfall::book::picture(m, &mut h, arg),
             "jump" => daggerfall::book::jump(m, &mut h),
-            "spname" => daggerfall::spellmaker::name_entry(m, &mut h),
+            "spname" => daggerfall::spellmaker::name_entry(m, &mut h).map(|_| ()),
             op => panic!("op {op}"),
         });
         let res = match got {

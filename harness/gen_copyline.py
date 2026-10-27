@@ -114,3 +114,45 @@ for n in range(count):
         n, seed, ' '.join('%x:%s' % (a_, b_.hex()) for a_, b_ in pokes), data.hex() if plant else '-',
         ','.join(calls) or '-', res, e.u32(0xC0BA8), files,
         fnv(e.read(WORK, WORKN)), fnv(e.read(0x170000, 0x453D8) + e.read(0x1B5520, 0xAE0))))
+
+
+# quests-4: custom.c's class save 5559C on a stream of its own: the name
+# at 195C94 (empty: nothing written), the class block [195BEC] (now and
+# then running past the top of memory), the hard-disk path (now and then
+# one that won't open), a file of that name planted or not. Line:
+# saveclass n seed | pokes | planted | calls | result | [C0BA8] | digests
+# as above.
+NAMES = [b'', b'', b'MYCLASS.CFG', b'CLASS00.CFG', b'a', b'X' * 8 + b'.' + b'Y' * 3, b'odd name.txt']
+r = random.Random(seed0 ^ 0x5559c)
+for n in range(count // 4):
+    snap.restore()
+    leakcheck.case(e)
+    calls.clear()
+    seed = r.getrandbits(32)
+    e.write(WORK, fill(seed, WORKN))
+    pokes = []
+    hd = r.choice([HD, HD, HD, b'q:\\nowhere\\'])
+    pokes.append((0x1917E4, hd + b'\0'))
+    name = r.choice(NAMES)
+    pokes.append((0x195C94, name + b'\0'))
+    block = r.choice([WORK + r.randrange(0x1000), WORK, emu.MEM_TOP - r.randrange(1, 0x4A)])
+    pokes.append((0x195BEC, w32(block)))
+    for a_, b_ in pokes:
+        e.write(a_, b_)
+    plant = name != b'' and r.random() < 0.3
+    data = bytes(r.randrange(256) for _ in range(r.randrange(0, 0x100))) if plant else b''
+    if plant:
+        d.files[d.key(HD.decode() + name.decode())] = bytearray(data)
+    e.exited = None
+    try:
+        e.call(0x5559C, budget=10_000_000)
+        res = 'ok'
+    except emu.GameExit as x:
+        res = 'exit %d' % x.args[0]
+    except emu.Fault:
+        res = 'fault'
+    files = ' '.join('%s:%x:%08x' % (k, len(v), fnv(bytes(v))) for k, v in sorted(d.files.items())) or '-'
+    print('saveclass %d %x | %s | %s | %s | %s | %x | %s %08x %08x' % (
+        n, seed, ' '.join('%x:%s' % (a_, b_.hex()) for a_, b_ in pokes), data.hex() if plant else '-',
+        ','.join(calls) or '-', res, e.u32(0xC0BA8), files,
+        fnv(e.read(WORK, WORKN)), fnv(e.read(0x170000, 0x453D8) + e.read(0x1B5520, 0xAE0))))

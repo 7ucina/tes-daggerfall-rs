@@ -61,7 +61,7 @@ ANSWER_KEYS = (0x1e, 0x30, 0x2e)
 SEED = 0x1889f0
 # what the Engine answers by default in creation (no state changed): the
 # same here
-DEFAULTED = [0x3f358, 0x3f181, 0x5559c]
+DEFAULTED = [0x3f358, 0x3f181]
 
 stage = []          # (name, return address)
 rets = set()

@@ -2,7 +2,9 @@
 tests/smallbits.rs): the left-behind notice 3C4DE, an action's binding
 held 42F0F, the joystick's axis split 42E8C, haggling's counter offer
 687C5, the number field 8C4E4, a recipe's ingredients all
-chosen 9046D and XnGine's table marks CDC99. gen_smallbits.py FALL.EXE
+chosen 9046D and XnGine's table marks CDC99; then streams of their own
+for the holiday notice 4B796 / riding sound 82487, the logbook entry
+6AED1 and quests-4's 405EB, 4A8B6, 4AA47. gen_smallbits.py FALL.EXE
 [seed] [count].
 
 Stubbed and logged: 3C6F1 (its answer planned per case, given as the
@@ -303,3 +305,58 @@ def case3(n):
 
 for n in range(count // 5):
     case3(count + count // 5 + n)
+
+
+# quests-4's small ones, a stream of their own: the town people's range
+# 405EB ([1996F0] from the world's +1Bh word), parse.c's building stub
+# 4A8B6 (always 0) and holiday name 4AA47(clock, region) - their EAX the
+# result (405EB's: 'ok')
+r4 = random.Random(0x405eb ^ (int(sys.argv[2]) if len(sys.argv) > 2 else 1))
+
+
+def case4(n):
+    leakcheck.case(e)
+    del calls[:]
+    seed = r4.getrandbits(32)
+    for a, b in BASE:
+        e.write(a, b)
+    for a, k, s in ((ITEMS, 0x4000, 1), (TABLE, 0x4000, 2), (TOP, 0x1000, 3)):
+        e.write(a, bytes(fill(seed ^ s, k)))
+    writes = []
+
+    def w(a, size, v):
+        writes.append('%x:%d:%x' % (a, size, v & ((1 << (8 * size)) - 1)))
+        e.write(a, (v & ((1 << (8 * size)) - 1)).to_bytes(size, 'little'))
+
+    op = r4.choice(['range', 'zero', 'holname', 'holname'])
+    args = [r4.getrandbits(32), r4.getrandbits(32)]
+    if op == 'range':
+        # (now and then the world's word past the top of memory: the read faults)
+        world = r4.choice([ITEMS + r4.randrange(0x100), TABLE, TOP + 0xfd0 + r4.randrange(0x30)])
+        w(0x195ac4, 4, world)
+        if world + 0x1d <= TOP + 0x1000:
+            w(world + 0x1b, 2, r4.choice([0xffff, 0xffff, 0, 1, 0x7fff, 0xfffe, r4.getrandbits(16)]))
+    elif op == 'holname':
+        i = r4.randrange(0x35)
+        if r4.random() < 0.6:
+            reg = HOL_REGS[i]
+            region = (reg - 1) & 0xff if reg != 0xff else r4.getrandbits(8)
+            yd = HOL_DAYS[i] + r4.choice([0, 0, -1, 1])
+            t = (r4.randrange(0x200) * 518400 + ((yd - 1) & 0xffff) * 1440 + r4.randrange(1440)) & 0xffffffff
+        else:
+            region = r4.choice([r4.getrandbits(8), 0xff, r4.getrandbits(32)])
+            t = r4.choice([r4.getrandbits(32), 0, 0x163 * 1440, 0x164 * 1440])
+        args = [t, region]
+    try:
+        v = e.call({'range': 0x405eb, 'zero': 0x4a8b6, 'holname': 0x4aa47}[op], eax=args[0], edx=args[1])
+        res = 'ok' if op == 'range' else '%x' % v
+    except emu.Fault:
+        res = 'fault'
+    dig = [fnv(e.read(*DG)), fnv(e.read(ITEMS, 0x4000)), fnv(e.read(TABLE, 0x4000)), fnv(e.read(TOP, 0x1000)), fnv(e.read(0x12b500, 0x10)), fnv(e.read(0x142300, 0x100))]
+    print('%s %d %x | %x %x | %s | %s | %s | %s' % (
+        op, n, seed, args[0], args[1], ' '.join(writes) or '-', res, ' ; '.join(calls) or '-',
+        ' '.join('%08x' % v for v in dig)), flush=True)
+
+
+for n in range(count // 5):
+    case4(count + 2 * (count // 5) + n)

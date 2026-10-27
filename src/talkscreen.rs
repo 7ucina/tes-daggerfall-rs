@@ -168,12 +168,13 @@ fn frame_body(m: &mut Machine, h: &mut impl TalkScreenHooks) -> Option<()> {
 /// - 160D0 / 1612F: the list scrolled;
 /// - 16192 / 161C1: the log 4 rows back while [196580] is below 0 / on
 ///   while its widest + 6 + [196580] is over 64h (signed) - a redraw
-///   only when it moves.
-///
-/// (The news arrows 161FA / 16228 stay with `screen`: the vectors don't
-/// reach the news.)
+///   only when it moves;
+/// - 161FA / 16228 (buttons 10h / 11h): the log's first line shown
+///   [1965B4] back while not 0 / on while below its line count [1965A8]
+///   - 12h (signed).
 pub fn button(m: &mut Machine, handler: u32, i: u32) -> bool {
     const LOG: u32 = 0x19_6580;
+    const FIRST_LINE: u32 = 0x19_65B4;
     match handler {
         0x1_5CF9 | 0x1_5BCA => {
             let page = (handler == 0x1_5BCA) as u32;
@@ -220,6 +221,16 @@ pub fn button(m: &mut Machine, handler: u32, i: u32) -> bool {
                 m.w8(REDRAW, 1);
             }
             return true;
+        }
+        0x1_61FA => {
+            if m.r32(FIRST_LINE) != 0 {
+                m.w32(FIRST_LINE, m.r32(FIRST_LINE).wrapping_sub(1));
+            }
+        }
+        0x1_6228 => {
+            if (m.r32(FIRST_LINE) as i32) < m.r32(0x19_65A8).wrapping_sub(0x12) as i32 {
+                m.w32(FIRST_LINE, m.r32(FIRST_LINE).wrapping_add(1));
+            }
         }
         _ => return false,
     }

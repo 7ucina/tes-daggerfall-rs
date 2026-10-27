@@ -56,7 +56,7 @@ KEYS = 0x142308
 BUTTONS = [struct.unpack('<4hI', e.read(0x179b78 + 0xc * i, 0xc)) for i in range(0x13)]
 # talkscreen::button's handlers run for real; the rest are logged
 OWN = {0x15cf9, 0x15bca, 0x15e1e, 0x15e58, 0x15e88, 0x15eb8, 0x15ee8, 0x160d0, 0x1612f,
-       0x16192, 0x161c1}
+       0x16192, 0x161c1, 0x161fa, 0x16228}
 HANDLERS = sorted({b[4] for b in BUTTONS} - OWN)
 # the button loop's calls (the frame's own calls of 160D0, 1612F and 15F4E
 # run them for real)
@@ -296,6 +296,20 @@ def case(n, aim=False):
             w(0x1965b8, 4, r.choice([0, 5, 0x7fffffff, 0x80000005, 0xfffffff8]))
             w(KEYS + r.choice([0x50, 0x48, 0x49, 0x51]), 1, 1)
             w(0x1966b1, 1, r.choice([1, 2]))
+        else:
+            # the log's first-line arrows (buttons 10h / 11h: 161FA, 16228)
+            # clicked with the first line at their edges
+            lines = r.choice([0, 0x11, 0x12, 0x13, 0x20, 0x80000011, r.randrange(0x40)])
+            w(0x1965a8, 4, lines)
+            w(0x1965b4, 4, r.choice([0, 1, (lines - 0x13) & 0xffffffff, (lines - 0x12) & 0xffffffff,
+                                     (lines - 0x11) & 0xffffffff, 0xffffffff, 0x7fffffff]))
+            w(0x19626f, 1, 0)
+            w(0x196274, 1, 0xc)
+            w(0x12ac00, 1, 1)
+            w(KEYS + 1, 1, 0)
+            b = BUTTONS[r.choice([0x10, 0x11])]
+            w(0x12ac04, 2, near(b[0], b[2]))
+            w(0x12ac06, 2, near(b[1], b[3]))
     try:
         e.call(0x14ea8)
         res = 'ok'
