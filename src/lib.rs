@@ -12,6 +12,7 @@ pub mod automap;
 pub mod townmap;
 pub mod bank;
 pub mod bankscreen;
+pub mod bankview;
 pub mod book;
 pub mod boot;
 pub mod building;
