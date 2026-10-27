@@ -28,6 +28,10 @@ impl crate::jmem::JmemHooks for ByAddr<'_> {
             d.answer(m, 0x5_0069, &[msg]);
         })
     }
+    // CE8D5: the vectors checked for real, its box shown here
+    fn xn_check(&mut self, m: &mut Machine, _code: u32) -> bool {
+        crate::xninit::vectors_check(m).is_some_and(|msg| self.fatal(m, msg))
+    }
 }
 
 /// The routines ported here, by address; None for the rest.

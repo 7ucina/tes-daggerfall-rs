@@ -13,6 +13,8 @@ direction, the ticks, the sounds' handles.
 
 Stubbed (the answers drawn per case, listed in the line): 234EB (moving
 with collisions), 69938, 69AB8, 696A3, 696F9 (sounds), 80A72 (a click).
+The last block calls climbing's end 824C1 itself (op climbend; it runs
+there, a stub elsewhere).
 
 Line: case op | objects | writes addr:width:value | args | answers |
 result calls | digests: DGROUP, the arena, its top | XnGine's lean
@@ -47,6 +49,8 @@ THROUGH = [False]
 # (the steering frames, op framec) 81343, 804C8 and 80A72 run for real, with
 # XnGine's cursor and mouse calls and the pick stubbed
 REAL = [False]
+# (the climbing ends, op climbend) 824C1 called itself runs for real
+CLIMB = [False]
 
 
 def stub_234eb(m):
@@ -135,7 +139,8 @@ for addr, regs, ret in [ (0x5da1d, (), answer), (0x12b136, (), None), (0x7eed8, 
     (0x3d01c, ('eax', 'edx'), None), (0x824c1, (), answer), (0x7242f, ('eax',), None),
     (0x4a3ec, ('eax',), answer), (0x2e914, ('eax', 'edx', 'ebx'), None),
 ]:
-    e.record(addr, '%x' % addr, calls, regs=regs, ret=ret)
+    e.record(addr, '%x' % addr, calls, regs=regs, ret=ret,
+             unless=(lambda ra: CLIMB[0]) if addr == 0x824c1 else None)
 
 # the movement actions and the scan codes bound to them (keyboard codes)
 MOVES = [0, 1, 2, 3, 4, 5, 6, 7, 8, 0xa, 0x12, 0x16, 0x17, 0x21]
@@ -670,3 +675,41 @@ for k in range(100):
         res = 'fault'
     print('%d regions | - | %s | - | - | %s %s | %s | %x' % (
         count + 2800 + EDGE + STEER + STEER2 + k, ' '.join(w), res, ' ; '.join(calls) or '-', pw.digests(), e.u32(0xc5400)))
+# 824C1 (climbing ends) called itself: its own stream, after the regions
+CLIMB[0] = True
+NAMES[0] = False            # 234EB's answer only answers here
+rc =random.Random(seed * 1000 + 8)
+for k in range(150):
+    pw.restore()
+    w = []
+    world = pw.world()
+    pw.player()
+    cam = pw.child(world, 0x47)
+    e.w32(CAMERA, cam)
+    e.w32(VEHICLE, pw.child(world, 0x47))
+
+    def st(a, width, v):
+        v &= (1 << (8 * width)) - 1
+        e.write(a, v.to_bytes(width, 'little'))
+        w.append('%x:%d:%x' % (a, width, v))
+    for off in (7, 0xb, 0xf):
+        st(cam + off, 4, rc.choice([0, 0x4000, 0x1f3c000, 1, 0x7fffffff, 0x80000000, 0xffffffff,
+                                    rc.randrange(0x4000, 0x1f3c000), rc.getrandbits(32)]))
+    for off in (1, 3, 5):
+        st(cam + off, 2, rc.choice([0, 0x200, 0x400, 0x7ff, 0x800, 0xfff8, rc.randrange(0x10000)]))
+    st(0x1a5b08, 4, rc.choice([0, 0, 0x200, 0x400, 0x600, 0x7ff, 0xfffffe00, rc.getrandbits(32)]))
+    for a in (0x1a5a64, 0x1a5a60):
+        st(a, 4, rc.choice([0, 0x1f, 0x10, 0xffffffe1, rc.randrange(0x20), rc.getrandbits(32)]))
+    st(0x1940db, 1, rc.choice([0, 4, 0x20, 0x24, 0xdb, 0xff, rc.randrange(256)]))
+    st(0x196d64, 1, rc.choice([0, 4, 0xfb, rc.randrange(256)]))
+    answers.clear()
+    answers.append(rc.choice([0, 1, 2, 0x10, 0x11, rc.getrandbits(32)]))
+    ans = '%x' % answers[0]
+    calls.clear()
+    try:
+        res = '%x' % e.call(0x824c1, budget=1_000_000)
+    except emu.Fault:
+        res = 'fault'
+    print('%d climbend | - | %s | - | %s | %s %s | %s | %x' % (
+        count + 2800 + EDGE + STEER + STEER2 + 100 + k, ' '.join(w), ans, res, ' ; '.join(calls) or '-',
+        pw.digests(), e.u32(0xc5400)))

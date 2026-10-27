@@ -10,8 +10,15 @@ use crate::machine::Machine;
 use crate::object::{find_by_id, post_order};
 
 pub trait JmemHooks {
-    /// A29BA (the video buffer's check), CE8D5 (XnGine's mark), by address.
+    /// A29BA (the video buffer's check), by address.
     fn call(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32;
+    /// CE8D5(code) (XnGine's interrupt vectors checked, xninit.rs
+    /// `vectors_check`; it shows its own fatal box): true when that box
+    /// ended the game. By address unless the caller runs the port.
+    fn xn_check(&mut self, m: &mut Machine, code: u32) -> bool {
+        self.call(m, 0xC_E8D5, &[code]);
+        false
+    }
     /// The fatal box 50069 with `msg`: true when the game has ended (the
     /// caller stops).
     fn fatal(&mut self, m: &mut Machine, msg: u32) -> bool;
@@ -101,8 +108,8 @@ pub fn check(m: &mut Machine, h: &mut impl JmemHooks, code: u32) -> Option<()> {
         return None;
     }
     // 10AF6(code) does nothing
-    if m.r32(0x18_DC24) != 0 {
-        h.call(m, 0xC_E8D5, &[code]);
+    if m.r32(0x18_DC24) != 0 && h.xn_check(m, code) {
+        return None;
     }
     let mut ended = false;
     post_order(m, m.r32(QUEST_MAPS), &mut |m, o| {

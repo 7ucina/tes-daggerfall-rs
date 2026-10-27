@@ -1660,3 +1660,52 @@ fn final8d_routes_run() {
         assert_eq!(e.defaulted().get(&a), None, "{a:x} runs for real");
     }
 }
+
+/// last-1's route: jmem.c's check (6A319) with the checks on and XnGine's
+/// flag [18DC24] set runs XnGine's vector check CE8D5 for real - a changed
+/// vector found ([CDE2F] its offset) and the kept copy at CDE4F put back
+/// over all 256, its box shown (the game ended: [1962AA] clear).
+#[test]
+fn last1_routes_run() {
+    let Some(mut e) = new_game() else { return };
+    let (kept, changed) = (0xC_DE4F, 0xC_DE2F);
+    for i in 0..0x100u32 {
+        e.m.w32(4 * i, 0x1000 + i);
+        e.m.w32(kept + 4 * i, 0x1000 + i);
+    }
+    e.m.w32(changed, 0);
+    e.m.w32(0x18_DC24, 1);
+    e.m.w8(0x19_62AA, 0);
+    // vectors 0, 1 and 8 may differ: nothing found
+    for v in [0, 1, 8] {
+        e.m.w32(4 * v, 7);
+    }
+    e.m.w8(0x18_7CAD, 1);
+    answer(&mut e, 0x6_A319, &[0x55]);
+    assert_eq!(e.m.r32(changed), 0, "the let-differ vectors pass");
+    assert_eq!(e.m.r32(0), 7, "nothing put back");
+    assert_eq!(e.m.exit_code, None, "no box");
+    // vector 21h changed: found, all put back, the box ends the game - and
+    // the check with it: the pool's first block, its header broken, is
+    // never looked at (its fault would note line 12Ch)
+    e.m.w32(4 * 0x21, 0xDEAD);
+    e.m.w8(0x18_7CAD, 1);
+    let pool = 0x1FF_F000;
+    for k in 0..0x100 {
+        e.m.w8(pool + k, 0);
+    }
+    e.m.w32(0x19_5E1C, pool);
+    // (the quests' list empty: [195A00] at zeroes, so the walk before the
+    // pool's reads no vectors)
+    e.m.w32(0x19_5A00, pool + 0x40);
+    e.m.w32(0x19_59A8, 0);
+    let boxes = e.h.errors.len();
+    answer(&mut e, 0x6_A319, &[0x55]);
+    assert_eq!(e.m.r32(daggerfall::heap::MC_LINE), 0x118, "the check ended at the box");
+    assert_eq!(e.h.errors.len(), boxes + 1, "one box: {:?}", &e.h.errors[boxes..]);
+    assert_eq!(e.m.r32(changed), 4 * 0x21, "the changed vector's offset");
+    assert_eq!(e.m.r32(4 * 0x21), 0x1021, "the copy put back");
+    assert_eq!(e.m.r32(0), 0x1000, "over all 256");
+    assert_eq!(e.m.exit_code, Some(10), "the box ended the game");
+    assert_eq!(e.defaulted().get(&0xC_E8D5), None, "CE8D5 runs for real");
+}
