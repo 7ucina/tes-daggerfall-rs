@@ -5,7 +5,8 @@
 //! the spell shop's run 6F59F only when the front end feeds input (their
 //! loops wait on it); the shop's opening, frame, closing, page and help
 //! buttons (spellshop.rs) always, with the spells for sale (6FDBE,
-//! guildsvc.rs) and the one picked bought (6F9EF, trade.rs). What they
+//! guildsvc.rs) and the one picked bought (6F9EF, trade.rs); the bank's
+//! 3D view 6C29B (bankview.rs). What they
 //! reach beyond goes back to `Defaults::answer`.
 
 use crate::engine::Defaults;
@@ -17,6 +18,13 @@ use crate::spellshop::{self, ShopHooks};
 pub fn route(m: &mut Machine, d: &mut Defaults, addr: u32, args: &[u32]) -> Option<u32> {
     let a = |i: usize| args.get(i).copied().unwrap_or(0);
     let r = match addr {
+        // 6C29B: the bank's 3D view of the offer (bankview.rs); the
+        // original's centre locals, with no house or ship among the
+        // records, hold the stack's leftovers: 0 here
+        0x6_C29B => {
+            let _ = crate::bankview::view(m, d, a(0), a(1), (0, 0, 0));
+            0
+        }
         0x1_F4E6 => {
             services::nothing();
             0
