@@ -32,6 +32,16 @@
 
 `MATCHING = [64, 64, 64, 32, 32, 32, 64, 32, 64, 39, 64, 32, 48, 24, 56]`.
 
+## Checks
+
+- `quick.sh turns engine_routes engine`: turns.txt regenerated
+  byte-identical with all 15 blocks (564 s); the three tests pass.
+- Mutants on the `feed_view` rule (src/engine.rs `mouse_read`): 3 of 3
+  caught (the first read's index, the rule dropped, the rule widened to
+  every read).
+- The shop block regenerates byte-identical under `LEAKCHECK=1`;
+  `LEAKCHECK=1` turns and engine_routes: 0 failed. Clippy: clean.
+
 ## Left: buying in the shop
 
 - Inside, 13F4B's picks over a whole turn round (110 turns of 4Bh, the
