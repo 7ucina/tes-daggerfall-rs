@@ -264,7 +264,7 @@ def case(n, aim=False, skills=False, op=None):
         w(0x46c, 4, (last + r.choice([0, 1, 5, 6, 7, 100, 0x80000000, r.getrandbits(32)])) & 0xffffffff)
         at = r.choice([r.randrange(8), r.randrange(8), r.getrandbits(8)])
         w(0x19626c, 1, at)
-        mx = r.choice([0x63, 0x64, 0x65, 0x32, 0x7fff, 0x8000, r.getrandbits(16)])
+        mx = r.choice([0x63, 0x64, 0x65, 0x32, 0x7fff, 0x8000, 0xff00, r.getrandbits(16)])
         w(PLAYER + 0x30 + 2 * at, 2, mx)
         w(PLAYER + 0x20 + 2 * at, 2, r.getrandbits(16))
         w(0x190d8c + 2 * at, 2, r.choice([mx, mx - 1, mx + 1, 0x8000, r.getrandbits(16)]) & 0xffff)
@@ -301,6 +301,9 @@ def case(n, aim=False, skills=False, op=None):
     dig = [fnv(e.read(SCREEN, 64000)), fnv(e.read(0x170000, 0x40000)), fnv(e.read(0x12b500, 0x10)),
            fnv(e.read(0x1000000, d.arena - 0x1000000)), fnv(e.read(DOLLB, 0x6200)), fnv(e.read(BACK, 0x10000)),
            fnv(e.read(MASK - 0x2000, 0x8400)), fnv(e.read(WORK + 0xd6d8, 0x400))]
+    if op in ('others', 'arrow'):
+        # defaults-9's stream: the player block too (the arrows' words)
+        dig.append(fnv(e.read(PLAYER, 0x300)))
     print('charsheet %d %x %x %s %x %x | %s | %s %s | %s | %s | %s' % (
         n, seed, esp[0], op, first, six, ' '.join(writes), name.hex(), cname.hex(),
         ' ; '.join(calls) or '-', result,
@@ -320,5 +323,5 @@ for n in range(count + 40, count + 160):
 # defaults-9: the "other skills" list 3C0D3 and the attribute arrows
 # 3C8B2 (their own stream)
 r = random.Random((int(sys.argv[3]) if len(sys.argv) > 3 else 1) * 1000 + 3)
-for n in range(count + 160, count + 280):
-    case(n, r.random() < 0.15, False, r.choice(['others', 'arrow']))
+for n in range(count + 160, count + 320):
+    case(n, r.random() < 0.15, False, r.choice(['others', 'arrow', 'arrow']))

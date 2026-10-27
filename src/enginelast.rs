@@ -83,6 +83,14 @@ pub fn route(m: &mut Machine, d: &mut Defaults, addr: u32, args: &[u32]) -> Opti
             crate::charsheet::arrow(m, a(0));
             0
         }
+        // the spell library's pick 39C09 (spellmaker.rs), under a feed only
+        // (it loops until the popup answers); the VGA page copy A1023 it
+        // makes each frame is the frame shown to the front end
+        0x3_9C09 if d.feed.is_some() => crate::spellmaker::pick_library(m, &mut ByCall::new(d)).unwrap_or(0),
+        0xA_1023 if a(0) == 0xA_0000 => {
+            d.present(m);
+            0
+        }
         // a quest's line noted in the logbook 6AED1 (logbook.rs)
         0x6_AED1 => {
             crate::logbook::add_entry(m, a(0), a(1), a(2));

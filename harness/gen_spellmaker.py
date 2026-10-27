@@ -95,7 +95,18 @@ def main():
     e.record(0x3ec2a, 'N', calls, regs=('eax', 'edx'))
     e.record(0x69938, 'D', calls, regs=('eax', 'edx', 'ebx'))
     e.record(0x7d24f, 'L', calls, regs=('eax',))
-    e.record(0x39c09, 'P', calls, regs=(), ret=lambda: pick[0])
+    pickreal = [False]
+    e.record(0x39c09, 'P', calls, regs=(), ret=lambda: pick[0], unless=lambda ra: pickreal[0])
+    # the library pick itself (39C09, the 'pickrun' stream): its popup,
+    # input, mouse, answer, pointer and screen copy, only while it runs
+    answers = []
+    real = lambda ra: not pickreal[0]  # noqa: E731
+    e.record(0x7d3ca, 'Q', calls, regs=('eax',), unless=real)
+    e.record(0x425f2, 'W', calls, regs=(), unless=real)
+    e.record(0x12b136, 'O', calls, regs=(), unless=real)
+    e.record(0x7d5d9, 'A', calls, regs=(), ret=lambda: answers.pop(0) if answers else 0xfffe, unless=real)
+    e.record(0x12b2d3, 'V', calls, regs=('eax', 'edx'), unless=real)
+    e.record(0xa1023, 'S', calls, regs=('eax', 'edx', 'ebx', 'ecx'), pop=8, unless=real)
     e.record(0x3f181, 'H', calls, regs=('eax',))
     e.record(0xcb552, 'G', calls, regs=('eax',))
     e.record(0x3f358, 'R', calls, regs=())
@@ -226,6 +237,60 @@ def main():
             '-' if book is None else ','.join(map(str, book)) or 'empty',
             lseed, density, idrange, wseed, ids.hex() or '-', out, eax & 0xffffffff,
             ' ; '.join(calls) or '-', digs, ' '.join('%x' % v for v in page), ' '.join('%x' % v for v in fs)))
+    # defaults-9: the library pick 39C09 itself, on its own stream: the
+    # popup answers -1 (still choosing: the pointer drawn, the screen
+    # copied) a few times, then a row or -2; out of answers, -2. Rows stay
+    # under 200h: past 7FFFh named records the walk's word index wraps
+    # below the work buffer, into memory (stack, code) the two sides don't
+    # share
+    r = random.Random((int(sys.argv[3]) if len(sys.argv) > 3 else 1) * 1000 + 39)
+    pickreal[0] = True
+    for n in range(count, count + count // 10):
+        snap.restore()
+        seed = r.getrandbits(32)
+        rec = bytes(fill(r.getrandbits(32), 0x59))
+        lseed, wseed = r.getrandbits(32), r.getrandbits(32)
+        density = r.choice([0, 0x40, 0xc0, 0xc0, 0xff, 0xff])
+        idrange = r.choice([4, 12, 256])
+        page = [0, 0, 0, 0, 0, 0, 1, r.randrange(320), r.randrange(200), 0, 0]
+        fs = [2, 0, 0, 0xffff, r.choice([0, 1, 4, 0xff]), 8, 0xffff, 0x38228, 0]
+        script = [0xffff] * r.choice([0, 0, 1, 2, 5]) + [r.choice([0, 1, 2, 5, 0x20, 0x7f, 0x80, 0x100, 0xfffe, 0xfffe,
+                                                                 r.randrange(0x200)])]
+        if r.random() < 0.1:
+            script = script[:-1]
+        answers[:] = script
+        frame_state[:] = fs
+        e.w32(emu.RAND_SEED, seed)
+        e.w8(0x12ac00, 0)
+        e.w8(0x195ae8, 1)
+        e.w16(0x195f30, 0)
+        e.w8(0x142309, 0)
+        e.write(REC, rec)
+        e.w32(0x178a0a, REC)
+        put_page(e, page)
+        put_frame(e, fs)
+        build(e, seed, 0, None, lseed, density, idrange, wseed, b'')
+        e.write(WORK[0] + 0x7d00, bytes(costed[k % len(costed)] for k in range(0x40)))
+        calls.clear()
+        try:
+            eax = e.call(0x39c09, budget=40_000_000)
+            out = 'exit' if any(c.startswith('E') for c in calls) else 'ok'
+        except emu.GameExit:
+            out, eax = 'exit', 0
+        except emu.Hang:
+            out, eax = 'hang', 0
+        except emu.Fault:
+            out, eax = 'fault', 0
+        digs = '%08x %08x %x %08x %08x' % (fnv(e.read(*DG)), fnv(e.read(0x1000000, d.arena - 0x1000000)),
+                                           d.arena, fnv(e.read(WORK[0], WORK[1] + GAP[1])), fnv(e.read(*LIB)))
+        if out == 'ok':
+            e.write(READBACK, bytes(0x2c80))
+            e.call(0x6cb53, eax=0x170b69, edx=READBACK)
+            digs += ' %08x' % fnv(e.read(READBACK, 0x2c80))
+        print('%d %s %x %x %x %x %x %x %x | %s | %s | %x %x %x %x | %s | %s %x | %s | %s | %s | %s | %s' % (
+            n, 'pickrun', 0, seed, 0, 1, 0, 0, 0, rec.hex(), '-', lseed, density, idrange, wseed, '-', out,
+            eax & 0xffffffff, ' ; '.join(calls) or '-', digs, ' '.join('%x' % v for v in page),
+            ' '.join('%x' % v for v in fs), ' '.join('%x' % v for v in script) or '-'))
 
 
 def put_frame(e, fs):

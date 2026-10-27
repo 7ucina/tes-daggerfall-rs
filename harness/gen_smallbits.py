@@ -286,6 +286,8 @@ def case3(n):
     writes.append('name:%s' % (name.hex() or '-'))
     w(0x195bdc, 4, place if r3.random() < 0.9 else TOP + 0xff0 + r3.randrange(0x10))
     w(0x195bf4, 4, r3.getrandbits(32))
+    # the memory checker on: the checked calls' values noted
+    w(0x188aad, 1, r3.choice([0, 0, 1]))
     if r3.random() < 0.08:
         w(0x1959b0, 4, TOP + r3.randrange(0x1000))
     try:

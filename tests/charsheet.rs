@@ -231,8 +231,13 @@ fn matches_original() {
         .iter()
         .map(|b| format!("{:08x}", fnv(b)))
         .collect();
+        let mut dig = dig;
+        if op == "others" || op == "arrow" {
+            // defaults-9's stream: the player block too
+            dig.push(format!("{:08x}", fnv(&m.mem[PLAYER as usize..PLAYER as usize + 0x300])));
+        }
         assert_eq!(dig.join(" "), f[5], "digests, case {n}: {}", f[0]);
         cases += 1;
     }
-    assert_eq!(cases, 680);
+    assert_eq!(cases, 720);
 }

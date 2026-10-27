@@ -639,6 +639,28 @@ impl<H: FrameHooks> crate::talkscreen::TalkScreenHooks for ByCall<'_, H> {
     }
 }
 
+/// The library pick's own calls (39C09) by address.
+impl<H: FrameHooks> crate::spellmaker::PickHooks for ByCall<'_, H> {
+    fn popup(&mut self, m: &mut Machine, list: u32) {
+        self.call(m, 0x7_D3CA, &[list]);
+    }
+    fn input(&mut self, m: &mut Machine) {
+        self.call(m, 0x4_25F2, &[]);
+    }
+    fn mouse(&mut self, m: &mut Machine) {
+        self.call(m, 0x12_B136, &[]);
+    }
+    fn answer(&mut self, m: &mut Machine) -> u32 {
+        self.call(m, 0x7_D5D9, &[])
+    }
+    fn pointer(&mut self, m: &mut Machine, x: u32, y: u32) {
+        self.call(m, 0x12_B2D3, &[x, y]);
+    }
+    fn present(&mut self, m: &mut Machine, args: [u32; 4]) {
+        self.call(m, 0xA_1023, &[args[0], args[1], args[2], args[3], 0x618, 4]);
+    }
+}
+
 /// The spellmaker's hooks by address (its frame 37014 runs for real), the
 /// registers in order as gen_spellmaker.py logs them: 7CA1F's colour and
 /// CE31C's stack argument, 7D62B's three, are not passed.
