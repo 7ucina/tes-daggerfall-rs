@@ -54,6 +54,12 @@ pub fn route(m: &mut Machine, d: &mut Defaults, addr: u32, args: &[u32]) -> Opti
         // its fifth (stack) argument, the texts, only when the caller
         // passes it
         0x7_EC8F if args.len() >= 5 => uisupport::hot_texts(m, &mut By(d), a(0), a(1), a(2), a(3), a(4)),
+        // its one four-argument caller, the spellmaker's tips (37014 at
+        // 3763B, through frame.rs's `tips`): the boxes 17B23F, and the
+        // texts its stack argument pushes, 1845D0 ("Fire based ...")
+        0x7_EC8F if args.len() == 4 && a(3) == 0x17_B23F => {
+            uisupport::hot_texts(m, &mut By(d), a(0), a(1), a(2), a(3), 0x18_45D0)
+        }
         0x5_D2DE => uisupport::icon_click(m, &mut By(d), a(0)),
         0x8_0727 => uisupport::scale_view(m),
         0x4_5E45 => return Some(uisupport::find_entry(m, a(0))),

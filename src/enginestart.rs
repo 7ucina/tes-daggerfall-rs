@@ -48,6 +48,28 @@ pub fn route(m: &mut Machine, d: &mut Defaults, addr: u32, args: &[u32]) -> Opti
             let _ = crate::jmem::check(m, &mut ByAddr(d), a(0));
             return Some(a(0));
         }
+        // the shut-down's calls with ports (hwlibs round): leaving the
+        // region's area (enter.rs), sound.c's shut-down (soundinit.rs, a
+        // no-op with sound off), the checker's call-site note (config.rs)
+        // and printf to stdout (stdio.rs; the original's pushes laid out
+        // where sprintf_args lays them)
+        0x8_6314 => {
+            let _ = crate::enter::leave_region(m, d);
+        }
+        0x6_8B1B => crate::soundinit::stop(m, d),
+        0x9_DA1C => crate::config::note_at(m, a(1), a(0)),
+        // the C runtime's heap walk and checks (heap.rs; the checks with
+        // the checker off, as the shipped game has it): 6A54B's heap check
+        // walks to the end instead of spinning on a stand-in's 0
+        0xA_2A76 => return Some(crate::heap::nheap_walk(m, a(0))),
+        0xA_2A2B => return crate::heap::heap_chk(m),
+        0xA_29BA => return crate::heap::block_chk(m),
+        0x9_DAEE => {
+            for (i, &v) in args.iter().skip(1).enumerate() {
+                m.w32(crate::printf::SCRATCH_VA + 4 * i as u32, v);
+            }
+            return Some(crate::stdio::printf(m, a(0), crate::printf::SCRATCH_VA).unwrap_or(0));
+        }
         _ => return None,
     }
     Some(0)

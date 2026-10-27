@@ -83,6 +83,27 @@ pub fn route(m: &mut Machine, d: &mut Defaults, addr: u32, args: &[u32]) -> Opti
             crate::heap::release(m, a(0), a(1), a(2));
             0
         }
+        // audit-3's ported-but-unrouted: the yes/no question 7DDC9
+        // (damage.rs's state, then the box 3F09F(id, 5); without a front
+        // end feeding the box, answered yes as the travel map's has been),
+        // the bank's screen 6BA50 (bankscreen.rs) and an item window
+        // opened 922F6 (invwin.rs)
+        0x7_DDC9 => {
+            let id = crate::damage::question(m, a(0));
+            d.answer(m, 0x3_F09F, &[id, 5]);
+            if d.feed.is_none() {
+                m.w8(0x19_6271, 1);
+            }
+            0
+        }
+        0x6_BA50 => {
+            let _ = m.guard(|m| crate::bankscreen::draw(m, &mut ByCall::new(d)));
+            0
+        }
+        0x9_22F6 => {
+            let _ = crate::invwin::open_over(m, &mut crate::building::ByCall(&mut ByCall::new(d)), a(0), a(1), a(2));
+            0
+        }
         // the sheet's "other skills" list 3C0D3 and the attribute arrows
         // 3C8B2 (charsheet.rs; the button number in EAX)
         0x3_C0D3 => {
