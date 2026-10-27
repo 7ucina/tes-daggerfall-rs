@@ -377,6 +377,12 @@ impl Defaults {
         if let Some(r) = crate::engineworld::route(m, self, addr, args) {
             return r;
         }
+        // the services' leftovers: the tavern's room key, haggling's
+        // offers, the bank's loops and the guild hall's menu (fed)
+        // (engineservices.rs)
+        if let Some(r) = crate::engineservices::route(m, self, addr, args) {
+            return r;
+        }
         // the HUD's and the screens' pictures, the font, the message lines
         // (enginedraw.rs); a message line's text kept for the front end too
         if addr == 0x7_CBA1 {
