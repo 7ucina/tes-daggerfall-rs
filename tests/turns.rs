@@ -25,10 +25,10 @@ const SCREEN: u32 = 0x14_3550;
 /// random monster's marker, the weapon readied; a fall to the death,
 /// the dying's countdown to its end, the dying's end 2FA97 and the
 /// death/load screen 50E3F, stopped at the intro's 3A3CE; a fight by the
-/// seventh marker; a house's door clicked in the town - the Engine
-/// differs from its first turn, docs/rounds/wholeframe-10.md): the leading turns whose screen and
+/// seventh marker; a house's door clicked in the town, its people
+/// stepping aside and walking about): the leading turns whose screen and
 /// DGROUP match the original's.
-const MATCHING: [usize; 12] = [64, 64, 64, 32, 32, 32, 64, 32, 64, 39, 64, 0];
+const MATCHING: [usize; 12] = [64, 64, 64, 32, 32, 32, 64, 32, 64, 39, 64, 32];
 const RESIDUE: std::ops::Range<usize> = 0x1B_53D8..0x1B_5520;
 
 /// DGROUP (170000..1B6000) with the residue zeroed, its digest.
