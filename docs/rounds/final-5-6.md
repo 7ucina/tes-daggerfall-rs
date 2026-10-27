@@ -18,7 +18,9 @@ Vectors: the clock over edge values; the palette at random places and
 near the top of memory (the shift faults part way: fault lines compare the
 memory as it stood); the vectors the same, only 0/1/8 changed, or others
 changed too (the box). The 12D851 tail call and the box are logged and
-compared. CE8D5 stays answered by address where jmem.rs's check calls it
+compared. Mutation check: 10 mutants, all 10 caught. One of them, the scan stopping before
+vector FFh, was missed at first; the generator now also changes the last
+vector alone. The vectors are byte-identical under LEAKCHECK=1. CE8D5 stays answered by address where jmem.rs's check calls it
 (the Engine's routing is final round 4's).
 
 ## Stubbed, with evidence (tools/coverage_notes.tsv)

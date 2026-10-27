@@ -73,7 +73,9 @@ for n in range(N):
         xors = []
         if kind != 'same':
             xors += r.sample([0, 1, 8], r.randrange(1, 4))
-        if kind == 'other':
+        if kind == 'other' and r.random() < 0.25:
+            xors.append(0xFF)                   # the last vector alone
+        elif kind == 'other':
             xors += r.sample([i for i in range(0x100) if i not in (0, 1, 8)], r.choice([1, 1, 2, 5]))
         xors = [(i, 1 << r.randrange(32)) for i in xors]
         for i, x in xors:
