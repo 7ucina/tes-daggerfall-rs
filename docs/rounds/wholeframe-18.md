@@ -68,8 +68,15 @@ still closes as before. Only block 17 uses it.
 
 ## Checks
 
-- tests/turns.rs: all 17 blocks hold; MATCHING ends in 116.
-- Mutants: see the commit.
+- tests/turns.rs: all 17 blocks hold; MATCHING ends in 116 (910 turns,
+  0 differing).
+- After merging master: `tools/quick.sh turns engine_routes engine` ok
+  (turns regenerates identical); `TESTS="turns engine_routes engine"
+  LEAKCHECK=1 tools/test_all.sh` ok; block 17 regenerates byte-identical
+  with `LEAKCHECK=1`; `cargo clippy --release --all-targets` clean.
+- Mutants (tools/mutate.py, turns): 8 of 8 caught - menu_action's close,
+  its call and [1A4C98]; the CE31C route's argument count, stride and
+  height; the 74C10 route; the 769ED route in engine.rs.
 
 Scratch (not committed): tests/zz_buy*.rs (building lists, the door
 ring scan, the clerk/door/shelf click grids, shots with PAL.PAL).
