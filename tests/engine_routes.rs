@@ -810,6 +810,16 @@ fn uisupport3_routines_run() {
     e.m.w8(0x19_629D, 1);
     assert_eq!(answer(&mut e, 0x7_6E98, &[t]), 0);
     e.m.w8(0x19_629D, 0);
+    // ... and something at the camera's own spot, facing the camera's
+    // bearing to it, is in front
+    let cam = e.m.r32(0x19_5AA4);
+    for k in [7u32, 0xB, 0xF] {
+        e.m.w32(t + k, e.m.r32(cam + k));
+    }
+    let (cx, cz) = (e.m.r32(cam + 7), e.m.r32(cam + 0xF));
+    let b = daggerfall::text::heading(&e.m, cx, cz, cx, cz).expect("a bearing");
+    e.m.w16(t + 3, b as u16);
+    assert_eq!(answer(&mut e, 0x7_6E98, &[t]), 1, "in front");
     // 7DE82: the text printed into [195C44] + D6D8h, [12B508] 92h
     let txt = t + 0x400;
     for (i, c) in b"Hi\0".iter().enumerate() {
