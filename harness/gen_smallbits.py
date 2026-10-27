@@ -4,7 +4,8 @@ held 42F0F, the joystick's axis split 42E8C, haggling's counter offer
 687C5, the number field 8C4E4, a recipe's ingredients all
 chosen 9046D and XnGine's table marks CDC99; then streams of their own
 for the holiday notice 4B796 / riding sound 82487, the logbook entry
-6AED1 and quests-4's 405EB, 4A8B6, 4AA47. gen_smallbits.py FALL.EXE
+6AED1, quests-4's 405EB, 4A8B6, 4AA47 and quests-5's 4AA47 on a written
+holiday list. gen_smallbits.py FALL.EXE
 [seed] [count].
 
 Stubbed and logged: 3C6F1 (its answer planned per case, given as the
@@ -360,3 +361,48 @@ def case4(n):
 
 for n in range(count // 5):
     case4(count + 2 * (count // 5) + n)
+
+
+# quests-5: 4AA47 on a holiday list of its own (written into the region
+# bytes 17CA8E and days 17CA24 - the shipped list starts with its end,
+# FFh, so it always answers 0): the region compared whole against the
+# byte + 1 (a region of FFFFFFFFh meets a 0 byte), on a stream of its own
+r5 = random.Random(0x4aa47 ^ (int(sys.argv[2]) if len(sys.argv) > 2 else 1))
+
+
+def case5(n):
+    leakcheck.case(e)
+    del calls[:]
+    seed = r5.getrandbits(32)
+    for a, b in BASE:
+        e.write(a, b)
+    for a, k, s in ((ITEMS, 0x4000, 1), (TABLE, 0x4000, 2), (TOP, 0x1000, 3)):
+        e.write(a, bytes(fill(seed ^ s, k)))
+    writes = []
+
+    def w(a, size, v):
+        writes.append('%x:%d:%x' % (a, size, v & ((1 << (8 * size)) - 1)))
+        e.write(a, (v & ((1 << (8 * size)) - 1)).to_bytes(size, 'little'))
+
+    region = r5.choice([0xffffffff, 0xffffffff, 0x1ff, 0xff, 0x100, r5.getrandbits(8), r5.getrandbits(32)])
+    yd = r5.randrange(1, 0x170)
+    t = (r5.randrange(0x200) * 518400 + (yd - 1) * 1440 + r5.randrange(1440)) & 0xffffffff
+    k = r5.randrange(1, 7)
+    for j in range(k):
+        w(0x17ca8e + j, 1, r5.choice([0, (region + 1) & 0xff, r5.getrandbits(8), 0xfe]))
+        w(0x17ca24 + 2 * j, 2, r5.choice([yd, yd - 1, yd + 1, 0, 0x8000, r5.getrandbits(16)]))
+    if r5.random() < 0.8:
+        w(0x17ca8e + k, 1, 0xff)
+    args = [t, region]
+    try:
+        res = '%x' % e.call(0x4aa47, eax=t, edx=region)
+    except emu.Fault:
+        res = 'fault'
+    dig = [fnv(e.read(*DG)), fnv(e.read(ITEMS, 0x4000)), fnv(e.read(TABLE, 0x4000)), fnv(e.read(TOP, 0x1000)), fnv(e.read(0x12b500, 0x10)), fnv(e.read(0x142300, 0x100))]
+    print('%s %d %x | %x %x | %s | %s | %s | %s' % (
+        'holname', n, seed, args[0], args[1], ' '.join(writes) or '-', res, ' ; '.join(calls) or '-',
+        ' '.join('%08x' % v for v in dig)), flush=True)
+
+
+for n in range(count // 5):
+    case5(count + 3 * (count // 5) + n)
