@@ -41,7 +41,7 @@ const TAVERN_C: u32 = 0x17_0569;
 const TRADE_C: u32 = 0x17_5A30;
 const GUILDS_C: u32 = 0x17_5EAA;
 const INVEN_C: u32 = 0x17_704C;
-/// Room-key due: the rent (or 7FFFFFFFh) the stashed key carries.
+/// Room-key due: the time (or 7FFFFFFFh) the stashed key carries.
 pub const DUE: u32 = 0x19_0BE4;
 /// The haggle's doubles: the low end, the price, the near ends, the step,
 /// the last offer and the merchant.
@@ -102,8 +102,8 @@ pub fn nothing() {}
 /// are walked for the one whose +14h is the parent's +1Fh (the last such
 /// kept); its kind (+18h) 0Fh or 1 sets [190BE4] 7FFFFFFFh, then kind 1
 /// of the player's own room ([195BE0] +74h) is 1; otherwise [190BE4] the
-/// record's rent (+2), and 1 when it is unpaid (+0Fh bit 2) and more than
-/// the gold [195BF4] (unsigned). 0 every other way.
+/// record's time (+2), and 1 when it is marked (+0Fh bit 2) and later than
+/// the clock [195BF4] (unsigned). 0 every other way.
 pub fn room_key_due(m: &mut Machine, obj: u32) -> u32 {
     let parent = m.r32(obj.wrapping_add(0x43));
     if m.r8(parent) != 0x2B {
@@ -149,8 +149,8 @@ pub fn room_key_due(m: &mut Machine, obj: u32) -> u32 {
             return 1;
         }
     }
-    let rent = m.r32(found.wrapping_add(2));
-    m.w32(DUE, rent);
+    let time = m.r32(found.wrapping_add(2));
+    m.w32(DUE, time);
     if m.r8(found.wrapping_add(0xF)) & 2 != 0 && m.r32(found.wrapping_add(2)) > m.r32(0x19_5BF4) {
         1
     } else {
@@ -161,7 +161,7 @@ pub fn room_key_due(m: &mut Machine, obj: u32) -> u32 {
 /// 1F6E2(obj): an object of kind 2 whose room key is due (1FBF5) gets a
 /// key in the stash container [1959A8] (8DCE3, size 6Bh): kind 3Ah, its
 /// name copied (+7, 0Ch bytes, tavern.c's checked memcpy line 13Dh), +1Bh
-/// word and +1Fh as the object's, +27h the parent's +1Fh, +2Bh the rent
+/// word and +1Fh as the object's, +27h the parent's +1Fh, +2Bh the time
 /// [190BE4], and its block (+47h, 6Bh bytes, line 142h). None where the
 /// pool is exhausted (the original's box) or a read faults.
 pub fn stash_room_key(m: &mut Machine, obj: u32) -> Option<()> {

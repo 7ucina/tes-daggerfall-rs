@@ -123,6 +123,8 @@ pub mod image;
 pub mod doll;
 pub mod spell;
 pub mod services;
+pub mod engineservices;
+pub mod spellshop;
 pub mod sky;
 pub mod sound;
 pub mod spawn;
