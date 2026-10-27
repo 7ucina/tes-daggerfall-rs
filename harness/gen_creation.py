@@ -15,7 +15,8 @@ each stage (the stage the innermost of 51026, 245EF, 9063D running):
           class offered) taken (0);
   gen     12B136 the next state, the BIOS ticks [46C] + 7; the name's
           field (8C566, 8C5C9) filled with the name at once, Enter;
-  story   (245EF, the questions not shown: none read).
+  story   (245EF) 24AB1 the next answer into [190D66] when the questions
+          are shown (butn02's second button), 0 when none.
 The cursor (12B2D3), the mouse hidden or shown in the questionnaire and
 generate.c (12B2EB, 12B3ED), the flips to and clears of the VGA page
 A0000h (A1023, A0040: the game's code in this memory layout) and the
@@ -27,7 +28,7 @@ The files from the CD's directory ([191834] "C:\\ARENA2\\": the model's
 C:\\ is ESdagger; pick03i0.img and map100i0.img are only there).
 
 Line: creation n seed | province sex | intro mouse / keys / boxes / quiz
-/ screens / name | result | digests: the player's block (260h), the class
+/ screens / name / the background's answers (shown) | result | digests: the player's block (260h), the class
 (100h), the rand seed, DGROUP, the heap
 """
 import os
@@ -136,6 +137,14 @@ def box(opened):
     return fn
 
 
+def choose(m):
+    # 24AB1, the player's click on an answer: Creating's next scripted
+    # answer (0 when none) into [190D66]
+    if now() != 'story':
+        return emu.PASS
+    m.w16(0x190d66, q['story'].pop(0) if q['story'] else 0)
+
+
 def nothing(m):
     m.set_reg('eax', 0)
 
@@ -195,6 +204,7 @@ e.stub(0x12b2d3, nothing)
 e.stub(0x12b2eb, in_screens)
 e.stub(0x12b3ed, in_screens)
 e.stub(0x3b0b4, offered)
+e.stub(0x24ab1, choose)
 e.stub(0x8c566, field_open)
 e.stub(0x8c5c9, field_frame)
 e.stub(0xa1023, vga)
@@ -277,15 +287,20 @@ def case(n):
     sex = r.choice([1, 2])
     x, y = PROVINCES[prov]
     mouse = [(0, 10, 10), (1, x, y), (0, x, y), IDLE, IDLE] + [IDLE] * 3
-    mouse += [(1, 160, 140), (0, 160, 140), IDLE, IDLE, (1, 160, 80), (0, 160, 80), IDLE]
+    # the questionnaire's button, then the background's: the first answers
+    # at random, the second shows the questions (answered by the script)
+    shown = r.random() < 0.5
+    by = 150 if shown else 80
+    mouse += [(1, 160, 140), (0, 160, 140), IDLE, IDLE, (1, 160, by), (0, 160, by), IDLE]
     q.clear()
     q.update(mouse=list(mouse), keys=[ord('s')], boxes=[1, sex],
              quiz=[r.choice([1, 2, 3]) for _ in range(r.choice([10, 10, 12]))],
+             story=[r.choice([0, 0, 1, 2, 3]) for _ in range(12)] if shown else [],
              screens=screens(), name=r.choice([b'Ysolde', b'Bob', b'Cyrodiil Man', b'A' * 0x24]))
-    script = '%s / %s / %s / %s / %s / %s' % (
+    script = '%s / %s / %s / %s / %s / %s / %s' % (
         ' '.join('%x,%x,%x' % s for s in mouse), ' '.join('%x' % k for k in q['keys']),
         ' '.join('%x' % b for b in q['boxes']), ''.join('%d' % a for a in q['quiz']),
-        ' '.join('%x,%x,%x' % s for s in q['screens']), q['name'].hex())
+        ' '.join('%x,%x,%x' % s for s in q['screens']), q['name'].hex(), ''.join('%d' % a for a in q['story']))
     try:
         e.call(0x3a3ce, budget=400_000_000)
         res = 'ok'

@@ -104,7 +104,7 @@ fn creation_matches_the_original() {
                 keys: s[1].split(' ').filter(|t| !t.is_empty()).map(|t| hex(t) as u8).collect(),
                 boxes: s[2].split(' ').filter(|t| !t.is_empty()).map(|t| hex(t) as u8).collect(),
                 quiz: s[3].bytes().map(|b| b - b'0').collect(),
-                answers: Vec::new(),
+                answers: s[6].bytes().map(|b| (b - b'0') as u16).collect(),
                 screens: states(s[4]),
                 name: String::from_utf8_lossy(&name).into_owned(),
             };
