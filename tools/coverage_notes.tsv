@@ -899,3 +899,75 @@ BB1C2	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses A0B22
 BB1EA	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses A0B22 A0FED A196C A7218 A8D97 A95AE A98B4 (tools/lib_guards.tsv)
 BB21C	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses AD130 (tools/lib_guards.tsv)
 BB24F	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses 18929C 18D9B0 6A648 A3515 B8EA7 (tools/lib_guards.tsv)
+# final-7b: the libraries' exercised routines cited (each checked against its test's trace, docs/rounds/final-7b.md)
+9DA3A	inline	crt::site	crt	the checker's current operation ([188AAC]) for A915F's report site, and for B7622's handler, under gen_crt's checked calls
+9DA64	inline	crt::site	crt	the operation's name (at most 13h characters) into 1AA6A8 for A915F, under gen_crt
+A363C	inline	crt::site	crt	9DA64's far strlen of the operation's name, under gen_crt
+A3655	inline	crt::site	crt	9DA64's far copy of the operation's name into 1AA6A8, under gen_crt
+A8E21	inline	crt::site	crt	the call site's file name past its last backslash, for A915F, under gen_crt
+A9110	inline	crt::site	crt	"after" / "within" / "at" for A915F's report, under gen_crt
+A9134	inline	crt::site	crt	"FILE(line)" or "startup" sprintf'd for A915F, under gen_crt
+9DBF9	inline	crt::handle	crt	the game's empty report handler, which main installs at [189330] (crt::handle's 9DBF9 arm), under gen_crt
+ADE60	inline	crt::handle	crt	the runtime's default report handler at [189330] (B7622: crt::handle's ADE60 arm), under gen_crt
+AC3EC	inline	crt::handle	crt	B7622's test of [188ACB] (the checker on) after printing, under gen_crt
+AC3F3	inline	crt::handle	crt	the setne tail AC3EC and AC402 share: AC402 is B7622's test of [188ACE], under gen_crt
+B8EB5	inline	crt::handle	crt	B7622's printf("%s\n") of the report to stdout, under gen_crt
+AAE83	inline	crt::log_header	crt	fopen of the checker's log for writing in AAEAD, under gen_crt
+B700B	inline	crt::log_header	crt	AAEAD's build line through AB48F, under gen_crt
+A4590	inline	crt::log_header	crt	the runtime's strcpy: AAEAD's "none" for the zone and frequency (AB1A9), under gen_crt; elsewhere it copies the drivers' names inside SOS's stubbed driver loads
+B702B	inline	crt::log_line	crt	fprintf to the log (vfprintf A368F) from AB48F and AB521, under gen_crt
+B8C7F	inline	crt::ctime	crt	localtime into the static tm at 1AD4C0 for ctime B6FF9 (the log header's time), under gen_crt
+BA350	inline	crt::is_dst	crt	BA378's comparison of the two rule days (BA26B each), under gen_crt's daylight-saving cases
+AD899	inline	printf::strnlen	printf	the wide (16-bit) string length for %ls, from printf's AD9FF, under gen_printf
+AD9F8	inline	printf::convert	printf	the float conversions' call through [18D8C0] (B3913: fcvt::format), from AD9FF under gen_printf
+ADE48	inline	printf::convert	printf	strupr of the work buffer for %X/%E/%G (AD9FF at ADCCD, ADD4C), under gen_printf
+B39F0	inline	fcvt::format	printf	%g's trailing zeros trimmed in B3913, under gen_printf
+B85BA	inline	fcvt::cvt	printf	B8625's right-justified field, a 0 before a bare point, under gen_printf
+B9D36	inline	fcvt::cvt	printf	B8625's "inf"/"nan", signed, under gen_printf
+B9DBA	inline	fcvt::cvt	printf	floor of %g's log10 in B8625 (modf BAAB8, one less below zero), under gen_printf
+BAAB8	inline	fcvt::digits	printf	modf, from B9F1E's digits and B9DBA's floor, under gen_printf
+BAB77	inline	fcvt::digits	printf	B9F1E's n digits of the integer, zero-padded, under gen_printf
+BAC98	inline	fcvt::digits	printf	frexp's exponent for B9F1E's decimal estimate, under gen_printf
+BABE1	inline	fcvt::power	printf	BAAD2's power-of-ten table at BABE6 (its address by BAC96's pop of the return address), under gen_printf
+BAC96	inline	fcvt::power	printf	pops BABE1's return address: the table BABE6 that follows the call, under gen_printf
+A19A8	inline	character::powi	progress	pow's general path (exp of y*ln x), which A1516's range test at A15AA takes for 3D2B6's 1.04^0: a level of 0 gives exp(0) = 1.0 exactly, as powi's n = 0 does; under gen_progress
+A19D8	inline	character::powi	progress	A19A8's exp (2^x with f2xm1, fscale): 1.0 for 3D2B6's level 0, as powi's n = 0; under gen_progress
+9E180	inline	sos::irq	audioseq	the timer IRQ's entry A3BE1 (outside any listed routine) loads the data selector through it before 9E81D, every interrupt gen_audioseq raises
+9DEA7	inline	clib::close	soundinit	close(h): a jump to A3917, from sosez's file loader 1198A (soundinit::load_file), under gen_soundinit
+9E8C0	stubbed	sos::irq	soundinit	slot 15's BIOS chain (entered at its pushes 9E8BB, which 9E1A1 installs): A3E28 passes the interrupt on to the vector 9E1A1 replaced; the port hands the slot to SosHooks::call, which tests/soundinit.rs and the Engine answer with nothing (the original's 18B40E-18B418 inside gen_soundinit's masked range)
+A3E28	stubbed	sos::irq	soundinit	9E8C0's far return into the timer vector 9E1A1 replaced (with [18B418] set), stubbed with 9E8C0
+AB753	stubbed	sound::play_music	soundinit	_msize, inside A277F (a buffer's size for DPMI's lock 994F0), which the port answers by address (0): the size goes only to the lock, which keeps no state the tests compare
+A3440	stubbed	sound::play_music	soundinit	AB753's test of the checker's options, inside A277F (answered by address, as AB753)
+B7273	stubbed	sound::play_music	soundinit	AB753's size from the block's header, inside A277F (answered by address, as AB753)
+A330C	stubbed	soundinit::init	soundinit	int386 for DPMI's lock 994F0 and unlock 9957D (int 31h 0600h/0601h), which the port answers by address
+A3327	stubbed	soundinit::init	soundinit	segread for A330C's int386, inside DPMI's lock and unlock (answered by address)
+A2EAC	stubbed	soundinit::init	soundinit	int386x for A330C, inside DPMI's lock and unlock (answered by address)
+AC418	stubbed	soundinit::init	soundinit	A2EAC's register block loaded and stored round the interrupt, inside DPMI's lock and unlock (answered by address)
+AC450	stubbed	soundinit::init	soundinit	AC418's interrupt through its table at AC4F6, inside DPMI's lock and unlock (answered by address)
+A3E97	stubbed	soundinit::init	soundinit	the driver system's code and data locked (twenty A64D9 calls), inside 9E8FF (stubbed: one of SOS's two driver systems started)
+A45C4	stubbed	soundinit::init	soundinit	the other driver system's regions locked (A64D9), inside 9E9C2 (stubbed: started)
+A64D9	stubbed	soundinit::init	soundinit	DPMI 0600h (lock a linear region), inside 9E8FF's A3E97, 9E9C2's A45C4 and the MIDI driver load 9EC82's A5BD8, all answered by address
+A5BD8	stubbed	soundinit::init	soundinit	the MIDI driver HMIMDRV.386 read into a DPMI block with its own selectors, inside 9EC82, which the port stands in for by address (tests/soundinit.rs and engineaudio.rs: a DPMI block of 38B0h, the channel records, the ported OPL3 driver's init)
+A5F02	stubbed	soundinit::init	soundinit	the loaded driver's entry far-called (function 1) and its 1Bh far pointers copied into SOS's table, inside 9EC82 (stood in for by address, as A5BD8)
+A6553	stubbed	soundinit::init	soundinit	DPMI 0501h for the driver's block, inside 9EC82's A5BD8 (stood in for by address: heap::dpmi_alloc of 38B0h)
+A6635	stubbed	soundinit::init	soundinit	the driver block's descriptors (int 31h), inside 9EC82's A5BD8 (stood in for by address)
+B2B52	stubbed	soundinit::init	soundinit	the driver file read (int 21h 3Fh), inside 9EC82's A5BD8 (stood in for by address)
+A4209	stubbed	soundinit::shutdown	soundinit	the driver system's regions unlocked (twenty A6516 calls), inside 9E95B (stubbed: shut down)
+A4873	stubbed	soundinit::shutdown	soundinit	the other driver system's regions unlocked (A6516), inside 9EC0A (stubbed: shut down)
+A6516	stubbed	soundinit::shutdown	soundinit	DPMI 0601h (unlock a linear region), inside 9E95B's A4209, 9EC0A's A4873 and the driver unload 9F253's A5E0E
+A5E0E	stubbed	soundinit::shutdown	soundinit	the driver's block unlocked and freed, inside 9F253 (stubbed: a driver unloaded; the Engine lets the MIDI slot go)
+A65FF	stubbed	soundinit::shutdown	soundinit	DPMI 0502h (free the driver's block), inside 9F253's A5E0E
+A1352	inline	travelbuttons::pixel	travelbuttons	the pixel inside the clip rectangle that XnGine's A134C calls, under gen_travelbuttons
+B3355	stubbed	heap::grow	text	B3669's arm for extenders other than DOS/4G (the free bytes at the heap's end through the data segment's limit, lsl), run only under gen_text's unbooted image (extender 0): heap::grow stops there (bound_stop), which tests/text.rs takes only where the original's line is a fault or names an unported code; a booted session is DOS/4G, whose arm adds 8 instead (grow_size)
+B836B	stubbed	heap::grow	text	B3525's arm for extenders other than DOS/4G (the program's block resized through int 21h 4Ah/EDh), run only under gen_text's unbooted image (extender 0): heap::grow stops there (bound_stop), which tests/text.rs takes only where the original's line is a fault or names an unported code; a booted session grows through DPMI (B3476)
+A18C3	inline	itemgen::make_item	itemgen	the message before 5DE74's fatal box at an index from 120h (5DFA4): a checked call that, with the memory checker off, only enters and leaves its operation (A34B8, A351E) and returns 0 - nothing the port's fatal path (Machine::fatal_box) leaves different; under gen_itemgen's full run
+9DB10	stubbed	config::exit	config	the default (a lone `ret`) of exit's hooks [1889E0], [1889E4] and [1889E8], which nothing writes: called only from exit 9DB11 and 9DB29 inside it, so stubbed with 9DB11 (answered by address; a run stops there)
+9DB29	stubbed	config::exit	config	exit's tail: two hooks, then 9E143's jump into the termination 9E168 (the finalisers A39E7, int 21h 4Ch); called only from exit 9DB11, so stubbed with it
+A39E7	stubbed	config::exit	config	the runtime's finalisers (__FiniRtns: the 6-byte records 18DACA-18DADC by priority), run only by the termination 9E168, which exit's 9DB29 jumps into through 9E143: stubbed with exit 9DB11
+A169F	stubbed	config::exit	config	a finaliser in A39E7's records (18DACC), run only at exit: a jump to the x87 teardown AA1AD; stubbed with exit 9DB11
+AA1AD	stubbed	config::exit	config	the x87 teardown, entered only from the finaliser A169F at exit; stubbed with exit 9DB11
+B8E88	stubbed	config::exit	config	a finaliser in A39E7's records (18DAD8), run only at exit: the program marked ending ([188AC3] bit 80h) and, with the memory checker on, its report AD25B; stubbed with exit 9DB11
+A367D	unreachable	-	docs/rounds/final-7b.md	every path crosses 189084 9DAC0 (tools/lib_guards.tsv): the default of a hook called only inside the memory checker's AD25B
+A3A36	unreachable	-	docs/rounds/final-7b.md	every path crosses 1893E1 (tools/lib_guards.tsv): the default of the x87 emulator's hook
+B131D	unreachable	-	docs/rounds/final-7b.md	every path crosses B0B2D (tools/lib_guards.tsv): a mixer in SOS's table B0AB9, which only the unreachable A6D15 reads
+B0A5B	unreachable	-	docs/rounds/final-7b.md	=B0A5B (tools/lib_guards.tsv): a mixer in SOS's table AEB75, which only the unreachable A6D15 reads
