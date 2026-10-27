@@ -1014,6 +1014,30 @@ fn equipmisc_routines_run() {
     }
 }
 
+/// startup's routes: the tables 4BA70 (set by the new game's start-up
+/// too), the pool release 69F39, and the clean exit 4FF57, which shuts
+/// everything down (the region tables freed) and ends the game.
+#[test]
+fn startup_routines_run() {
+    let Some(mut e) = new_game() else { return };
+    assert_eq!(e.m.r16(0x19_9788), 0x13, "4BA70 ran at the start-up");
+    assert_eq!(e.m.r16(0x19_979A), 8);
+    e.m.w16(0x19_979A, 0);
+    answer(&mut e, 0x4_BA70, &[]);
+    assert_eq!(e.m.r16(0x19_979A), 8);
+    // 69F39 on the model pool: its block freed
+    let pool = daggerfall::model::POOL;
+    assert_ne!(e.m.r32(pool + 4), 0x9797_9797);
+    answer(&mut e, 0x6_9F39, &[pool]);
+    assert_eq!(e.m.r32(pool + 4), 0x9797_9797);
+    // 4FF57: the region tables freed, exit 0
+    assert_ne!(e.m.r32(daggerfall::map::POLITIC), 0x9797_9797, "POLITIC.PAK loaded");
+    answer(&mut e, 0x4_FF57, &[0]);
+    assert_eq!(e.m.exit_code, Some(0));
+    assert_eq!(e.m.r32(daggerfall::map::POLITIC), 0x9797_9797, "the region tables freed");
+    assert_eq!(e.m.r32(0x19_5C44), 0x9797_9797, "the work block freed");
+}
+
 /// The services' leftovers (engineservices.rs): the cell byte 96959, the
 /// room key 1FBF5, an offer weighed 68845 (the price and the low end a
 /// step closer, the step worked out again), the reflexes' numbers 98BE8,

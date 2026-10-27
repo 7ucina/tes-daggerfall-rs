@@ -372,6 +372,11 @@ impl Defaults {
         if let Some(r) = crate::engineequip::route(m, self, addr, args) {
             return r;
         }
+        // the shut-down, the clean exit, main's tables and palette step
+        // (enginestart.rs)
+        if let Some(r) = crate::enginestart::route(m, self, addr, args) {
+            return r;
+        }
         // the services' leftovers: the tavern's room key, haggling's
         // offers, the bank's loops and the guild hall's menu (fed)
         // (engineservices.rs)
@@ -1433,6 +1438,12 @@ impl Engine {
 
     fn setup(&mut self, opts: &Options) -> Result<(), String> {
         self.prepare()?;
+        // main's steps after the game's init (10125..10133): the palette
+        // to the DAC (4FF11) and its tables (4BA70); the intro 3A325 is the
+        // front end's (`Engine::intro`)
+        let (m, h) = (&mut self.m, &mut self.h);
+        h.answer(m, 0x4_FF11, &[]);
+        crate::shutdown::main_tables(m);
         let m = &mut self.m;
         if let Some(r) = opts.region {
             m.w8(0x1A_5C2B, r);
