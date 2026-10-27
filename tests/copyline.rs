@@ -59,13 +59,22 @@ fn matches_original() {
             let (at, b) = poke.split_once(':').unwrap();
             put(&mut m, hex(at), &unhex(b));
         }
+        let save = a[0] == "saveclass";
         if p[2] != "-" {
-            let f = m.dos.create(HD).unwrap();
+            // copyfile.dat, or the class file named at 195C94 (saveclass)
+            let path = if save {
+                let name = p[1].split(' ').find_map(|k| k.strip_prefix("195c94:")).unwrap();
+                let name = unhex(name);
+                format!("c:\\dagger\\arena2\\{}", String::from_utf8_lossy(&name[..name.len() - 1]))
+            } else {
+                HD.to_string()
+            };
+            let f = m.dos.create(&path).unwrap();
             m.dos.write(f, &unhex(p[2])).unwrap();
             m.dos.close(f).unwrap();
         }
         let mut h = Rec { log: Vec::new() };
-        let r = common::run(&mut m, |m| logbook::copy_button(m, &mut h));
+        let r = common::run(&mut m, |m| if save { daggerfall::custom::save_class(m) } else { logbook::copy_button(m, &mut h) });
         let res = match (r, m.exit_code) {
             (Some(_), _) => "ok".to_string(),
             (None, Some(c)) => format!("exit {c}"),

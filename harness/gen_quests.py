@@ -41,6 +41,7 @@ e, d, _, _ = dos.boot(sys.argv[1], sys.argv[2], ['Z.CFG'])
 r = random.Random(int(sys.argv[3]) if len(sys.argv) > 3 else 1)
 count = int(sys.argv[4]) if len(sys.argv) > 4 else 3000
 EXTRA = int(sys.argv[5]) if len(sys.argv) > 5 else 600
+OFFERS = int(sys.argv[6]) if len(sys.argv) > 6 else 300
 log, answers, fatal = [], random.Random(0), [0]
 e.call(0x8d8cc)
 world = e.u32(0x195AC4)
@@ -230,6 +231,8 @@ def run(n, ops, op):
             res = e.call(0x2C406, eax=int(p[1], 16), budget=5_000_000)
         elif p[0] == 'f':
             res = e.call(0x31843, eax=int(p[1], 16), edx=int(p[2], 16), ebx=int(p[3], 16), budget=5_000_000)
+        elif p[0] == 'o':
+            res = e.call(0x4CB5D, eax=int(p[1], 16), budget=50_000_000)
         else:
             res = e.call(0x4C4A0, eax=NAMES, edx=int(p[1], 16), budget=5_000_000)
         res = 'exit' if fatal[0] else 'ok %x' % res
@@ -325,3 +328,24 @@ for n in range(count, count + EXTRA):
                 w(ops, rec + 0x19, '<H', r.choice([1, 5, 0x100, 0]))
         op = 'f %x %x %x' % (r.choice(KINDS), a, b)
     run(n, ops, op)
+
+# A third stream, its own seed: a person's own quest offer 4CB5D (the
+# faction of its +47h word, of type 4 and not 197h: an 'R' file; else an
+# 'A'/'K' one unless [1789FA] is 3) over the real quest-file listing, the
+# file rolled into [1961F5] (digested with the image).
+r = random.Random(int(sys.argv[3]) + 2000 if len(sys.argv) > 3 else 2001)
+for n in range(count + EXTRA, count + EXTRA + OFFERS):
+    ops, kinds = session(n)
+    pick_case(ops)  # the listing's roots, the player flags, the dice
+    ids = [r.choice([0x197, 0x197, 1, 5, 0x100, r.randrange(1, 0x8000)]) for _ in FAC]
+    for i, f in enumerate(FAC):
+        w(ops, f, '<B', r.choice([4, 4, 4, 2, 0]))
+        w(ops, f + 0x21, '<H', ids[i])
+        w(ops, f + 0x50, '<I', FAC[i + 1] if i + 1 < len(FAC) else 0)
+        w(ops, f + 0x54, '<I', 0)
+    w(ops, 0x19672C, '<I', r.choice([FAC[0], FAC[0], FAC[0], 0]))
+    w(ops, 0x1789FA, '<B', r.choice([0, 0, 3, 1, 2]))
+    w(ops, PLAYER_OBJ + 0x47 + 0x81, '<B', r.choice([0, 1, 2, 3, 5, 9, 0xFF, r.randrange(256)]))
+    npc = r.choice(EVENTS)
+    w(ops, npc + 0x47, '<H', r.choice(ids + ids + [0, 0xFFFF, r.randrange(0x10000)]))
+    run(n, ops, 'o %x' % r.choice([npc, npc, npc, 0]))

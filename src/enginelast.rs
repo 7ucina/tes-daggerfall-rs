@@ -30,6 +30,12 @@ pub fn route(m: &mut Machine, d: &mut Defaults, addr: u32, args: &[u32]) -> Opti
             0
         }
         0x2_5BDD => crate::encounter::creature(m, a(0)).unwrap_or(0),
+        // 4CB5D: a person's own quest offer, a file rolled into [1961F5]
+        // (building.rs, quests.rs's 4C274)
+        0x4_CB5D => {
+            let _ = crate::building::offer(m, a(0));
+            0
+        }
         0x3_C4DE => {
             smallbits::left_notice(m, &mut Small(d));
             0
@@ -143,11 +149,28 @@ pub fn route(m: &mut Machine, d: &mut Defaults, addr: u32, args: &[u32]) -> Opti
             let _ = crate::logbook::copy_append(m, d, a(0));
             0
         }
-        // the spellmaker's name entry 37856 (spellmaker.rs)
-        0x3_7856 => {
-            let _ = crate::spellmaker::name_entry(m, &mut Small(d));
+        // quests-4: the town people's range 405EB (arrive.rs), parse.c's
+        // building stub 4A8B6 (always 0) and holiday name 4AA47 (calendar.rs)
+        0x4_05EB => {
+            crate::arrive::people_range(m);
             0
         }
+        0x4_A8B6 => crate::text::no_building(),
+        0x4_AA47 => crate::calendar::holiday_name(m, a(0), a(1)),
+        // inpstr.c's editor loop 8C2D7 (textfield.rs; the town map's and
+        // automap's find), under a feed only (it loops until a key answers)
+        0x8_C2D7 if d.feed.is_some() => {
+            crate::textfield::editor(m, d, a(0), a(1), a(2), a(3), a(4), a(5)).unwrap_or(0)
+        }
+        // the custom class saved 5559C (custom.rs: the file side on the DOS
+        // model)
+        0x5_559C => {
+            let _ = crate::custom::save_class(m);
+            0
+        }
+        // the spellmaker's name entry 37856 (spellmaker.rs): the box's EAX
+        // (%sp's text)
+        0x3_7856 => crate::spellmaker::name_entry(m, &mut Small(d)).unwrap_or(0),
         _ => return None,
     };
     Some(r)

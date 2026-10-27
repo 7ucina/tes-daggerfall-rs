@@ -367,6 +367,26 @@ fn person_body(m: &mut Machine, h: &mut impl BuildingHooks, npc: u32) -> Option<
     Some(())
 }
 
+/// 4CB5D: a person's own offer (`npc` 0: none): its faction (192EE of the
+/// signed word at +47h) of type 4 other than 197h rolls a quest file (4C274
+/// 'R', 0, '0', 'C'), any other one of 'A', 'K', '0', 'C' unless [1789FA]
+/// is 3 (the region's quests done), at the player's level (+81h).
+pub fn offer(m: &mut Machine, npc: u32) -> Option<()> {
+    if npc == 0 {
+        return Some(());
+    }
+    // (192EE sign-extends the id itself)
+    let f = faction::find(m, m.r16(npc + 0x47) as u32);
+    let level = m.r8(m.r32(PLAYER) + 0x81);
+    if m.r8(f) == 4 && m.r16(f + 0x21) != 0x197 {
+        crate::quests::pick(m, [0x52, 0, 0x30, 0x43], level).map(|_| ())
+    } else if m.r8(0x17_89FA) != 3 {
+        crate::quests::pick(m, [0x41, 0x4B, 0x30, 0x43], level).map(|_| ())
+    } else {
+        Some(())
+    }
+}
+
 /// Does faction `f` (or its parent, +58h) have id `id`.
 fn of_faction(m: &Machine, f: u32, id: u16) -> bool {
     m.r16(f + 0x21) == id || (m.r32(f + 0x58) != 0 && m.r16(m.r32(f + 0x58) + 0x21) == id)

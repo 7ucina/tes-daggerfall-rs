@@ -158,8 +158,12 @@ fn matches_original() {
         }
         m.w32(0x19_0BE4, over[over.len() - 2]); // %qdt's clock lies in 190B44's buffer
         let mut h = Rec { keeper: Vec::new(), quest: Vec::new(), answer };
-        let (got, out) = if head[0] == "b" {
-            let r = building_name(&mut m, &mut h, hex(p[1]));
+        let (got, out) = if head[0] == "b" || head[0] == "h" {
+            let r = if head[0] == "h" {
+                daggerfall::text::code_handler(&mut m, &mut h, hex(p[1]))
+            } else {
+                building_name(&mut m, &mut h, hex(p[1]))
+            };
             let out = r.filter(|&r| r >= 1000).map(|r| {
                 let s = &m.mem[r as usize..r as usize + 0x100];
                 s[..s.iter().position(|&c| c == 0).unwrap_or(0x100)].to_vec()

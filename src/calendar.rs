@@ -63,6 +63,12 @@ fn year_day(t: u32) -> i16 {
     ((t % YEAR) / DAY + 1) as u16 as i16
 }
 
+/// 4AA47: the name (the pointer table at 17CAC3) of holiday_index's
+/// holiday for clock `t` and `region`.
+pub fn holiday_name(m: &Machine, t: u32, region: u32) -> u32 {
+    m.r32(0x17_CAC3u32.wrapping_add(4 * holiday_index(m, t, region)))
+}
+
 /// 4A8DB: the index of the last holiday of `region` (0-based region; the
 /// table stores region + 1) on or before today's day of the year,
 /// searching from the start of the list; 0 if none - indistinguishable

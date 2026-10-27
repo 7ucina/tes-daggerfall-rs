@@ -30,9 +30,9 @@
 //! (1664A, ported as talk::hint) through TextHooks::hint, so only hooks
 //! with a conversation have them (src/text_talk_ported.txt, gen_talk.py).
 //! Still unported: %sp (37856), which opens the spellmaker's name entry
-//! (8C566's text field on XnGine 142790, then the message box 3EC2A) -
-//! presentation only (spellmaker::name_entry ports it for the button).
-//! Any other gives None. A handler returning a pointer
+//! (8C566's text field on XnGine 142790, then the message box 3EC2A,
+//! whose EAX is the text: spellmaker::name_entry returns it). Any other
+//! gives None. A handler returning a pointer
 //! below 1000 goes to the fatal error box (None: the game ended).
 
 use crate::calendar::{date_string, holiday_index};
@@ -83,6 +83,11 @@ pub trait TextHooks {
     fn dir_stale(&mut self, m: &mut Machine) -> u16 {
         m.r16(DIR_SIZE)
     }
+}
+
+/// 4A8B6(id): the building record of `id` - a stub that always answers 0.
+pub fn no_building() -> u32 {
+    0
 }
 
 fn ok(m: &Machine, a: u32, n: u32) -> Option<()> {
@@ -563,6 +568,12 @@ fn leader(m: &mut Machine, at: u32, twice: bool, seed_of: impl FnOnce(&Machine) 
 }
 
 /// A handler by its address; None if not ported.
+/// The %code handler at `at` run on its own (as 4633F calls it): its
+/// text's address; None where it faults or the port lacks it.
+pub fn code_handler(m: &mut Machine, h: &mut impl TextHooks, at: u32) -> Option<u32> {
+    handler(m, h, at)
+}
+
 fn handler(m: &mut Machine, h: &mut impl TextHooks, at: u32) -> Option<u32> {
     let blank = m.r32(BLANK);
     let p = m.r32(PLAYER);
@@ -914,7 +925,7 @@ fn handler(m: &mut Machine, h: &mut impl TextHooks, at: u32) -> Option<u32> {
             record(m, h, i.wrapping_add(0x209E))?
         }
         // %nh: today's holiday's name, %nhd: its date
-        0x4_86C2 => m.r32(0x17_CAC3u32.wrapping_add(4 * holiday_index(m, m.r32(CLOCK), m.r8(0x19_6268) as u32))),
+        0x4_86C2 => crate::calendar::holiday_name(m, m.r32(CLOCK), m.r8(0x19_6268) as u32),
         0x4_86F2 => {
             let i = holiday_index(m, m.r32(CLOCK), m.r8(0x19_6268) as u32);
             let day = m.r16(0x17_CA24u32.wrapping_add(2 * i)) as i16 as i32;
@@ -952,9 +963,10 @@ fn handler(m: &mut Machine, h: &mut impl TextHooks, at: u32) -> Option<u32> {
         // 0, so low memory's +1F and +1B (kept)
         0x4_6A7F | 0x4_6F78 => {
             let saved = rand(m);
-            let w = m.r32(0x1F);
+            let b = no_building();
+            let w = m.r32(b + 0x1F);
             srand(m, (w & 0xFFFF) ^ (w >> 16));
-            let k = building_kind(m, m.r16(0x1B) as u32);
+            let k = building_kind(m, m.r16(b + 0x1B) as u32);
             let gender = m.r8(k.wrapping_add(6)) & 1;
             let set = m.r8(0x18_41E3 + m.r8(0x19_6268) as u32);
             let r = names::make_name(m, set, gender)?;
@@ -1092,7 +1104,8 @@ fn handler(m: &mut Machine, h: &mut impl TextHooks, at: u32) -> Option<u32> {
         // player's (the block's first word, CE3E3), else the seeded name
         // (4A07F) of the gender at [190D20]; %2hn, %3hn the second and
         // third heroes ([190CD8]/[190D21], [190CDC]/[190D22]), always
-        // seeded
+        // seeded. (49F68's entry in the '3' table is named "1hn" - the
+        // original's slip - so no text reaches it: "%3hn" matches nothing.)
         0x4_9DD4 => {
             let seed = m.r32(0x19_0CD4);
             if seed == 0 {
