@@ -1013,3 +1013,40 @@ fn equipmisc_routines_run() {
         assert_eq!(e.defaulted().get(&a), None, "{a:x} runs for real");
     }
 }
+
+/// world-2's routes (engineworld.rs): the night's spawns 26508 (its
+/// rolls drawn, the creatures through spawn.rs), the sky's buffers 3503D
+/// and a pool 69F39 freed and marked, haggling's offer 686DA settled
+/// against the player's gold and the mode popped.
+#[test]
+fn world2_routines_run() {
+    let Some(mut e) = new_game() else { return };
+    let seed = e.m.r32(daggerfall::random::SEED);
+    answer(&mut e, 0x2_6508, &[0]);
+    assert_eq!(e.defaulted().get(&0x2_6508), None, "26508 runs for real");
+    assert_eq!(e.defaulted().get(&0x2_66C7), None, "its spawns run spawn.rs");
+    assert_ne!(e.m.r32(daggerfall::random::SEED), seed, "its rolls drawn");
+    for (at, v) in [(0x19_8500u32, 0x30_0000u32), (0x19_8504, 0), (0x19_70E0, 0x9797_9797), (0x19_70E4, 0x30_1000)] {
+        e.m.w32(at, v);
+    }
+    answer(&mut e, 0x3_503D, &[]);
+    let got: Vec<u32> = [0x19_8500u32, 0x19_8504, 0x19_70E0, 0x19_70E4].iter().map(|&a| e.m.r32(a)).collect();
+    assert_eq!(got, [0x9797_9797, 0, 0x9797_9797, 0x9797_9797], "the set buffers freed");
+    let pool = 0x30_2000;
+    e.m.w32(pool + 4, 0x30_4000);
+    answer(&mut e, 0x6_9F39, &[pool]);
+    assert_eq!(e.m.r32(pool + 4), 0x9797_9797, "the pool's block freed");
+    let rec = 0x30_3000;
+    e.m.w32(0x19_5BE0, rec);
+    e.m.w32(rec + 0x85, 100);
+    for (v, want) in [(100u32, 100u32), (101, 0), (0xFFFF_FFFF, 0xFFFF_FFFF)] {
+        e.m.w16(daggerfall::msgbox::DEPTH, 2);
+        answer(&mut e, 0x6_86DA, &[v]);
+        assert_eq!(e.m.r32(0x19_5B0C), want, "offer {v:x} against 100 gold");
+        assert_eq!(e.m.r16(daggerfall::msgbox::DEPTH), 1, "the mode popped");
+    }
+    // last: the live object pool's block freed (8D9B9)
+    assert_ne!(e.m.r32(0x19_5E1C), 0x9797_9797);
+    answer(&mut e, 0x8_D9B9, &[]);
+    assert_eq!(e.m.r32(0x19_5E1C), 0x9797_9797, "the object pool freed");
+}

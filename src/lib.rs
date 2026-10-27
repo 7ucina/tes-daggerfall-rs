@@ -157,6 +157,7 @@ pub mod travelbuttons;
 pub mod travelmap;
 pub mod turnmisc;
 pub mod engineturn;
+pub mod engineworld;
 pub mod enginelast;
 pub mod smallbits;
 pub mod xnline;
