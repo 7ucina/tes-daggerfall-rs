@@ -190,6 +190,45 @@ pub fn black_out(m: &mut Machine, h: &mut (impl crate::time::TimeHooks + ScreenH
     Some(())
 }
 
+/// 2FA97: the dying's end (the player dead, [195D7C] run out): the
+/// palette faded to the black at 196DC4 over 32h retraces (12D8BD), the
+/// VGA page cleared (a call) and the screen [143550] (a call where it's
+/// the VGA page), the game's palette (4FF2E), the death movie
+/// ANIM0012.VID's path made (6D13E) and played (C1500) once the mouse is
+/// let go (12B136 read while [12AC00]), the clears and the palette again,
+/// [195D48] = 10000 (main's loop leaves for the death/load screen) and
+/// [19629B] = 0, and the mouse let go again.
+pub fn death_ending(m: &mut Machine, h: &mut impl ScreenHooks) {
+    h.screen(m, 0x12_D8BD, &[0x19_6DC4, 0x32]);
+    clears(m, h, 0x36B);
+    h.screen(m, 0x4_FF2E, &[]);
+    let movie = h.screen(m, 0x6_D13E, &[0x17_09FB]);
+    while m.r8(0x12_AC00) != 0 {
+        h.screen(m, 0x12_B136, &[]);
+    }
+    h.screen(m, 0xC_1500, &[movie, 0, 0, 1]);
+    clears(m, h, 0x373);
+    h.screen(m, 0x4_FF2E, &[]);
+    m.w32(0x19_5D48, 10000);
+    m.w8(0x19_629B, 0);
+    while m.r8(0x12_AC00) != 0 {
+        h.screen(m, 0x12_B136, &[]);
+    }
+}
+
+/// damage.c's pair of clears at `line`: the VGA page (a call), then the
+/// screen [143550] at `line` + 1 (checked memset; a call where it's the
+/// VGA page).
+fn clears(m: &mut Machine, h: &mut impl ScreenHooks, line: u32) {
+    h.screen(m, 0xA_0040, &[VGA, 0, 0xFA00, DAMAGE_C, line, 4]);
+    let screen = m.r32(0x14_3550);
+    if screen == VGA {
+        h.screen(m, 0xA_0040, &[screen, 0, 0xFA00, DAMAGE_C, line + 1, 4]);
+    } else {
+        crate::cstring::memset_at(m, screen, 0, 0xFA00, DAMAGE_C, line + 1, 4);
+    }
+}
+
 /// 10F9A: start the screen shake: [18DC00] half of `amount` (rounded
 /// toward zero) made even upward, a random phase, the step 0 of 3Ch.
 pub fn shake(m: &mut Machine, amount: i32) {

@@ -29,6 +29,14 @@ How a routine gets ported and checked. Read this before starting a round.
   layout: a write there (a screen flip, a clear) overwrites code. Stub
   such copies in the generator and make them a hook in the port (see
   custom.rs `flip`, gen_qcom's VGA memset).
+- **The VGA status port.** XnGine's palette routines (12D851, the fade
+  12D8BD) wait on IN 3DAh's vertical-retrace bit 3, first for it to go,
+  then to come. Unicorn answers an unhooked IN with 0, so they spin for
+  ever. A generator that runs them hooks IN (UC_HOOK_INSN) and toggles
+  the bit on each read of 3DAh (gen_turns.py's `vga_in`, gen_fade.py):
+  every wait passes on its next read. The port never waits (the
+  retrace is the hardware's), and keeps only the DAC's final palette
+  (`Defaults::dac`).
 - **Self-modifying code.** XnGine patches its own instructions (loop
   bounds, drawer immediates) and generates drawers into the arena.
   Unicorn runs a *guest* store to translated code exactly: QEMU's precise
