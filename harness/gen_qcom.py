@@ -253,6 +253,10 @@ def aimed2(ops):
     w(ops, a + 6 + 7, '<i', -1)          # slot 0: always
     w(ops, a + 0x51, '<H', 0xFFFF)       # no message when marked done
     o1, o2, o3, o4, o5, o6, o7, o8 = rb.sample(OBJS, 8)
+    # the player's parent (WHO + 43h, past WHO's buffer, so no case clears
+    # it): written by every case here, the world unless 2Bh sets it below
+    # (placing near the player makes a child of it)
+    w(ops, WHO + 0x43, '<I', world)
     bid = rb.randrange(0x10000)
 
     def building(o, kind=None, bit=None):

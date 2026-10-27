@@ -81,3 +81,16 @@ tables), 14395C (the screen shown): stubbed on both sides by design.
 - XnGine: C010F, C2D81, C7F07, CD20E, 12B49E, 142764/143700/149EF8/
   152BA8/12A230 (the picture loader's helpers), CE3FD/CE4C4/CE4E0/CE77F/
   CDD49/C2068/C0100/C31AE (named inline in game ports; not checked here).
+
+## Mutation check
+
+`src/qhelp.rs` against tests/qcom.rs: 38 mutants, 35 caught after the
+aimed cases. Of the first sweep's 5 misses, 2 are equivalent (292C5's
+`t == 0` early return: 7DF35 of 0 is 0, so nothing is locked either way;
+297BA's `p == FILL` before reading +33h: the fill reads as a non-zero twin
+and is caught by the second check). 3 remain missed even with aimed2's
+ties, fill-valued twins and missing carrier: 295BE's `roll >` vs `>=` (the
+case's roll isn't the seed's first draw once the earlier actions draw),
+297BA's twin-equals-fill test and its final carrier compare. The qcom.rs
+route mutants (types 9/11h/57h dropped) didn't build as written (`?` on
+`()`); 2Bh and 46h's route mutants were caught.
