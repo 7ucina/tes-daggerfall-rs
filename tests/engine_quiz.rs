@@ -8,7 +8,7 @@ mod common;
 use daggerfall::engine::{Creation, Engine, Options};
 
 fn start(img: &daggerfall::exe::Image, quiz: Vec<u8>) -> Result<Engine, String> {
-    let opts = Options { creation: Some(Creation { class: 0, answers: Some(vec![0; 12]), quiz: Some(quiz), screens: None }), ..Options::default() };
+    let opts = Options { creation: Some(Creation { class: 0, answers: Some(vec![0; 12]), quiz: Some(quiz), screens: None, intro: None }), ..Options::default() };
     Engine::new_game(img, &opts)
 }
 

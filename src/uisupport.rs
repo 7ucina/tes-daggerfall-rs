@@ -11,6 +11,11 @@ use crate::machine::Machine;
 /// record, 5).
 pub trait SupportHooks {
     fn call(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32;
+    /// The word 77960 returns when no branch sets it (its stack slot
+    /// ebp-14h, left by whatever ran there before).
+    fn stale(&mut self, _m: &mut Machine) -> u32 {
+        0
+    }
 }
 
 /// The message line's text, its time and the text shown.
@@ -139,4 +144,310 @@ pub fn guild_box(m: &mut Machine, h: &mut impl SupportHooks, n: u32) {
     m.w8(crate::screen::COLOUR, 0x92);
     let file = m.r32(0x19_9764);
     h.call(m, 0x3_EDF4, &[file, n as u16 as i16 as i32 as u32, 5]);
+}
+
+/// The mouse's position (XnGine's words).
+const MOUSE_X: u32 = 0x12_AC04;
+const MOUSE_Y: u32 = 0x12_AC06;
+
+/// The pointer inside a hot box of words x0, y0, x1, y1 (signed, open at
+/// every edge).
+fn inside(m: &Machine, t: u32) -> bool {
+    let (x, y) = (m.r16(MOUSE_X) as i16, m.r16(MOUSE_Y) as i16);
+    x > m.r16(t) as i16
+        && x < m.r16(t.wrapping_add(4)) as i16
+        && y > m.r16(t.wrapping_add(2)) as i16
+        && y < m.r16(t.wrapping_add(6)) as i16
+}
+
+/// The list popup's picture, its place and the list window.
+const POPUP_PIC: u32 = 0x19_5AFC;
+const POPUP_X: u32 = 0x19_5F40;
+const POPUP_Y: u32 = 0x19_5F3E;
+const POPUP_W: u32 = 0x19_5F42;
+const POPUP_H: u32 = 0x19_5F3C;
+const LIST: u32 = 0x19_5FF8;
+
+/// 7D3CA: the list popup set up: its picture (the file 176A1A, loaded
+/// once into [195AFC]) centred and kept at [195F40] x, [195F3E] y,
+/// [195F42] w, [195F3C] h; the list window 195FF8 opened inside it
+/// (8CA9A) and filled with `list`'s strings up to a 0 (8CCC8); [1940D4]
+/// bit 2 set.
+pub fn popup(m: &mut Machine, h: &mut impl SupportHooks, mut list: u32) {
+    if m.r32(POPUP_PIC) == 0 {
+        let p = h.call(m, 0x6_CB53, &[0x17_6A1A, 0]);
+        m.w32(POPUP_PIC, p);
+    }
+    let pic = m.r32(POPUP_PIC);
+    let x = 0xA0u32.wrapping_sub(m.r16(pic.wrapping_add(4)) as u32 >> 1) as u16;
+    m.w16(POPUP_X, x);
+    let y = 0x64u32.wrapping_sub(m.r16(pic.wrapping_add(6)) as u32 >> 1) as u16;
+    m.w16(POPUP_Y, y);
+    let w = m.r16(pic.wrapping_add(4));
+    m.w16(POPUP_W, w);
+    let hh = m.r16(pic.wrapping_add(6));
+    m.w16(POPUP_H, hh);
+    let (x, y) = (m.r16(POPUP_X), m.r16(POPUP_Y));
+    let at = |v: u16, d: u16| v.wrapping_add(d) as i16 as i32 as u32;
+    h.call(
+        m,
+        0x8_CA9A,
+        &[
+            LIST,
+            at(x, 0x19),
+            at(y, 0x1A),
+            0x8C,
+            0x49,
+            at(x, 0xB3),
+            at(y, 0xB),
+            8,
+            9,
+            at(x, 0xB3),
+            at(y, 0x6D),
+            8,
+            9,
+            at(x, 0xB3),
+            at(y, 0x16),
+            9,
+            0x53,
+            0x92,
+            0x92,
+            0xF4,
+            0x72,
+            0,
+        ],
+    );
+    while m.r32(list) != 0 {
+        if m.faulted() {
+            return;
+        }
+        let s = m.r32(list);
+        list = list.wrapping_add(4);
+        h.call(m, 0x8_CCC8, &[LIST, s, 0]);
+    }
+    m.w8(0x19_40D4, m.r8(0x19_40D4) | 4);
+}
+
+/// 7D5D9: the list popup shown (its picture's pixels, +0Ch, by 144F68)
+/// and run (7D53F); its answer.
+pub fn popup_run(m: &mut Machine, h: &mut impl SupportHooks) -> u32 {
+    let w = |m: &Machine, a: u32| m.r16(a) as i16 as i32 as u32;
+    let pixels = m.r32(POPUP_PIC).wrapping_add(0xC);
+    let (x, y, ww, hh) = (w(m, POPUP_X), w(m, POPUP_Y), w(m, POPUP_W), w(m, POPUP_H));
+    h.call(m, 0x14_4F68, &[x, y, ww, hh, pixels]);
+    h.call(m, 0x7_D53F, &[LIST])
+}
+
+/// 7E350: of the building record `rec` (0: the one the camera stands in,
+/// 7DF35), its byte +8 when flagged (+0Fh bit 0) and its dword +2 is past
+/// [195BF4]; 0 otherwise.
+pub fn building_byte(m: &mut Machine, rec: u32) -> u32 {
+    let b = if rec == 0 { crate::encounter::building(m, m.r32(CAMERA)) } else { rec };
+    if b == 0 {
+        return 0;
+    }
+    if m.r8(b.wrapping_add(0xF)) & 1 != 0 && m.r32(b.wrapping_add(2)) > m.r32(0x19_5BF4) {
+        m.r8(b.wrapping_add(8)) as u32
+    } else {
+        0
+    }
+}
+
+/// 7E441: the nearest marker's byte: up the camera's parents (+43h) to a
+/// kind 1 or one flagged +15h bit 0; if that is a 2Bh block, its first
+/// 2Bh child's marker list (+47h: count byte +2, list +0Dh of 10h each:
+/// x, y, z, value) searched for the one nearest the camera (C7FD9 across,
+/// then C7FF4 with the height): its value's low byte (the second with
+/// `which` 2).
+pub fn nearest_marker(m: &mut Machine, which: u32) -> u32 {
+    let cam = m.r32(CAMERA);
+    let mut p = m.r32(cam.wrapping_add(0x43));
+    while m.r8(p) != 1 && m.r16(p.wrapping_add(0x15)) & 1 == 0 {
+        if m.faulted() {
+            return 0;
+        }
+        p = m.r32(p.wrapping_add(0x43));
+    }
+    if m.r8(p) != 0x2B {
+        return 0;
+    }
+    let d = |m: &Machine, k: u32| m.r32(cam.wrapping_add(k)).wrapping_sub(m.r32(p.wrapping_add(k)));
+    let (dx, dy, dz) = (d(m, 7), d(m, 0xB), d(m, 0xF));
+    let shift = if which == 2 { 8 } else { 0 };
+    let mut c = m.r32(p.wrapping_add(0x3F));
+    while m.r8(c) != 0x2B {
+        if m.faulted() {
+            return 0;
+        }
+        c = m.r32(c.wrapping_add(0x37));
+    }
+    let b = c.wrapping_add(0x47);
+    let mut q = m.r32(b.wrapping_add(0xD));
+    let mut best = 0x186A0i32;
+    let mut res = 0;
+    let mut i = 0i32;
+    while (m.r8(b.wrapping_add(2)) as i32) > i {
+        if m.faulted() {
+            return 0;
+        }
+        let a = crate::attack::across(dx, dz, m.r32(q), m.r32(q.wrapping_add(8)));
+        let v = crate::attack::with_height(m.r32(q.wrapping_add(4)).wrapping_sub(dy), a) as i32;
+        if v < best {
+            best = v;
+            res = (m.r32(q.wrapping_add(0xC)) as i32 >> shift) as u32 & 0xFF;
+        }
+        i += 1;
+        q = q.wrapping_add(0x10);
+    }
+    res
+}
+
+/// 7EC8F: of `count` hot boxes (0Ch apart from `boxes`), each the pointer
+/// is in has its string from `texts` drawn centred at (x, y) (7CA1F,
+/// colours 91h and 9Ch).
+pub fn hot_texts(m: &mut Machine, h: &mut impl SupportHooks, x: u32, y: u32, count: u32, boxes: u32, texts: u32) {
+    let mut i = 0u32;
+    while (i as i32) < count as i32 {
+        if m.faulted() {
+            return;
+        }
+        if inside(m, boxes.wrapping_add(i.wrapping_mul(0xC))) {
+            let s = m.r32(texts.wrapping_add(i << 2));
+            h.call(m, 0x7_CA1F, &[s, x as u16 as i16 as i32 as u32, y as u16 as i16 as i32 as u32, 0x91, 0x9C]);
+        }
+        i += 1;
+    }
+}
+
+/// The icons' hot boxes (the routine at +8) and the one pressed.
+pub const ICONS: u32 = 0x18_5C58;
+const PRESSED: u32 = 0x19_9D70;
+
+/// 5D2DE: the icons' clicks (unless [195E7A] is 1 with [195E7F] 0): over
+/// the 11 hot boxes at 185C58, a press (`up` 0) on one remembers it in
+/// [199D70]; a let-go (`up` nonzero) on the one remembered plays sound
+/// CBh, runs its routine with [196279] and forgets it (FFh).
+pub fn icon_click(m: &mut Machine, h: &mut impl SupportHooks, up: u32) {
+    if m.r8(0x19_5E7A) == 1 && m.r8(0x19_5E7F) == 0 {
+        return;
+    }
+    for i in 0..0xBu32 {
+        let t = ICONS + i * 0xC;
+        if !inside(m, t) {
+            continue;
+        }
+        if up != 0 && m.r8(PRESSED) as u32 == i {
+            let cam = m.r32(CAMERA);
+            h.call(m, 0x6_9938, &[0xCB, cam, 0x64]);
+            let f = m.r32(t + 8);
+            let a = m.r8(0x19_6279) as u32;
+            h.call(m, f, &[a]);
+            m.w8(PRESSED, 0xFF);
+            return;
+        }
+        if up == 0 {
+            m.w8(PRESSED, i as u8);
+        }
+    }
+}
+
+/// 80727: [C5400] 8; [1A5AF4] minus [1A5B2C] * 64 * [1A5AFC] * [195AB0]
+/// / 1000 / 256; [178A01] scaled by [1A5B2E] / 256 (each division toward
+/// 0).
+pub fn scale_view(m: &mut Machine) {
+    m.w32(0xC_5400, 8);
+    let a = ((m.r16(0x1A_5B2C) as i16 as i32) << 6).wrapping_mul(m.r32(0x1A_5AFC) as i32);
+    let q = (m.r32(0x19_5AB0) as i32).wrapping_mul(a) / 1000;
+    m.w32(0x1A_5AF4, (q / 256).wrapping_neg() as u32);
+    let v = (m.r16(0x1A_5B2E) as i16 as i32).wrapping_mul(m.r16(0x17_8A01) as i16 as i32);
+    m.w16(0x17_8A01, (v / 256) as u16);
+}
+
+/// 45E45: of the [196A8C] entries of 6 bytes at [196A90], the first whose
+/// word +4 is `id`'s; 0 when none.
+pub fn find_entry(m: &mut Machine, id: u32) -> u32 {
+    let mut t = m.r32(0x19_6A90);
+    let mut i = 0i32;
+    while i < m.r32(0x19_6A8C) as i32 {
+        if m.faulted() {
+            return 0;
+        }
+        if id as u16 == m.r16(t.wrapping_add(4)) {
+            return t;
+        }
+        i += 1;
+        t = t.wrapping_add(6);
+    }
+    0
+}
+
+/// 46114: a walk's visit: a kind 20h object at height (+0Bh) -1300 to
+/// -1200 nearer (C7FD9 across) to the point (298h, 7F3h) off the player
+/// object ([195AC4]) than [199718] becomes the nearest ([199714]).
+pub fn nearer_20(m: &mut Machine, o: u32) {
+    if m.r8(o) != 0x20 {
+        return;
+    }
+    let y = m.r32(o.wrapping_add(0xB)) as i32;
+    if !(-1300..=-1200).contains(&y) {
+        return;
+    }
+    let p = m.r32(0x19_5AC4);
+    let z1 = m.r32(p.wrapping_add(0xF)).wrapping_add(0x7F3);
+    let x1 = m.r32(p.wrapping_add(7)).wrapping_add(0x298);
+    let d = crate::attack::across(m.r32(o.wrapping_add(7)), m.r32(o.wrapping_add(0xF)), x1, z1);
+    if (d as i32) < m.r32(0x19_9718) as i32 {
+        m.w32(0x19_9714, o);
+        m.w32(0x19_9718, d);
+    }
+}
+
+/// 77960: an object placed by the place kind [1789FA]: 1 by 76FF2 when
+/// the player object's +1Bh word is FFFFh, else 7716B; 2 by 77412; 3 by
+/// 777B8; other kinds leave the answer unset (`stale`). A 0 answer zeroes
+/// the object's position.
+pub fn place(m: &mut Machine, h: &mut impl SupportHooks, o: u32, a: u32, b: u32) -> u32 {
+    let r = match m.r8(0x17_89FA) {
+        1 => {
+            if m.r16(m.r32(0x19_5AC4).wrapping_add(0x1B)) == 0xFFFF {
+                h.call(m, 0x7_6FF2, &[o])
+            } else {
+                h.call(m, 0x7_716B, &[o, a, b])
+            }
+        }
+        2 => h.call(m, 0x7_7412, &[o]),
+        3 => h.call(m, 0x7_77B8, &[o, a, b]),
+        _ => h.stale(m),
+    };
+    if r == 0 {
+        m.w32(o.wrapping_add(0xF), 0);
+        m.w32(o.wrapping_add(0xB), 0);
+        m.w32(o.wrapping_add(7), 0);
+    }
+    r
+}
+
+/// 7567B(_, o): a container clicked: [1940D4] bit 1 cleared, its first
+/// content (+3Fh) flagged +15h bit 0, its window opened (922F6, 3, 7).
+pub fn open_container(m: &mut Machine, h: &mut impl SupportHooks, _a: u32, o: u32) {
+    m.w8(0x19_40D4, m.r8(0x19_40D4) & 0xFD);
+    let c = m.r32(o.wrapping_add(0x3F));
+    if c != 0 {
+        m.w8(c.wrapping_add(0x15), m.r8(c.wrapping_add(0x15)) | 1);
+    }
+    h.call(m, 0x9_22F6, &[o, 3, 7]);
+}
+
+/// 757C9: a walk's visit counting kind 2 objects in [190BE4].
+pub fn count_items(m: &mut Machine, o: u32) {
+    if m.r8(o) == 2 {
+        m.w32(0x19_0BE4, m.r32(0x19_0BE4).wrapping_add(1));
+    }
+}
+
+/// 76503: a click passed on (7653C) unless the mode [196276] is past 3.
+pub fn click_low_modes(m: &mut Machine, h: &mut impl SupportHooks, a: u32, b: u32) {
+    if m.r8(0x19_6276) <= 3 {
+        h.call(m, 0x7_653C, &[a, b]);
+    }
 }
