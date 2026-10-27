@@ -238,5 +238,6 @@ fn matches_original() {
         cases += 1;
     }
     assert!(skipped * 20 <= cases, "{skipped} cases ran an unported text handler");
-    assert_eq!(cases + skipped, 700);
+    // 700 random cases, then 30 clicking talk.c's own buttons
+    assert_eq!(cases + skipped, 730);
 }

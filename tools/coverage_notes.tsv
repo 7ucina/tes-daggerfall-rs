@@ -377,3 +377,60 @@ CDCB8	dead	-	docs/rounds/final-5-6.md	only from 41455 (dead: no reference, no fi
 CE790	dead	-	docs/rounds/final-5-6.md	only from 209F3 (dead song.c: no reference, no fixup targets it)
 12640	dead	-	docs/rounds/final-5-6.md	profile.c: rawrefs' one hit 65E37 is the immediate inside 65E35's mov word [eax+26h], 1; no fixup targets it, no call; in none of the 496 traces
 12768	dead	-	docs/rounds/final-5-6.md	profile.c: rawrefs' one hit 6D4A2 is push 127h's opcode and immediate (68 27 01 00); no fixup targets it, no call; in none of the 496 traces
+# --- final round 1 (citations): routines the original runs under a comparing test, ported inside a caller or as themselves but not yet tested (docs/rounds/final-1.md); each checked running in its TEST trace
+2FE02	inline	qacts::clear_carried_marks	turns	30F39's visitor: a carried item's quest mark (+26h) and its +16h bit 7 cleared
+76A15	inline	screenbits::click_75b3f	turns	click.c's wrapper: only runs 75B3F (engineui's arm)
+984E0	inline	invwin::price_identify	invwin	ported as itself, run by invwin's action 4
+7A23E	inline	save::relink_creature	saveload	ported as itself, run by relink_creatures (kinds 3, 12h, 2Ch)
+2C4FA	inline	qcom::clocks	qcom	ported as itself (a quest's clocks)
+2C9C2	inline	qcom::expire	qcom	ported as itself (a clock run out)
+2CAB0	inline	qcom::clear_by_symbol	qcom	ported as itself, run by clocks
+C0100	inline	xninit::init	xninit	the BIOS ticks [46Ch] to the flat animations' seed [C0030]
+C010F	inline	creature::create	creature	a creature's animation state (+2C1h) cleared
+C0CCC	inline	xninit::load	xninit	DOS close of EBX (int 21h AH 3Eh)
+C0D28	inline	vid::play_in	vid	a file there? (DOS open, close)
+C1B9A	inline	vid::open_in	vid	the stream's first FA00h bytes read
+153718	inline	vid::play_in	vid	the movie's name copied (strcpy)
+C2068	inline	xnvec::angles	viewobj	C2088's angles stored
+C2088	inline	xnvec::angles	viewobj	ported as itself (the angles of a vector)
+C02E9	inline	xnanim::random	viewobj	ported as itself (an animation's random step)
+C0307	inline	xnanim::next	viewobj	ported as itself (the seed's next)
+C2D81	inline	xnworld::cell	view	the location id at x, z (C2D8F's EDI)
+C31AE	inline	xninit::world	xninit	the seek to [C27F9] and the 400h-byte table read into C23E9
+C3DA8	inline	xnworld::kinds	xnworld	a bare ret in the cell kinds' table
+C3E69	inline	xnworld::kinds	xnworld	a bare ret in the cell kinds' table
+C7F07	inline	view::route	view	a model's own headings, words at +2/+4/+6
+CAE07	inline	spell::cost_formula	spell	the jump to cost formula kind - 1 (3937B..3988A)
+CAE0E	inline	effect::apply	linkframe	the effect type's handler through the table at CAF40
+CD20E	inline	spellbook::icon	spellframe	a spell icon of the sheet at [195B88]
+CD308	inline	textfield::editor	turns	waits for the retrace's start (IN 3DAh): no effect on memory, a hook answered with nothing
+CD31A	inline	textfield::editor	turns	waits for the retrace's end (IN 3DAh): no effect on memory, a hook answered with nothing
+CDD49	inline	travelmap::zoom	travelmap	a pixel drawn 4 x 4
+CE3FD	inline	text::expand_body	text	letters and digits (isalnum)
+CE4C4	inline	effect::remove_type	effect	the slot holding a type, 1-based, or 0
+CE4E0	inline	effect::remove_type	frame	slots 0 and 1 (slot 1 twice) empty
+CE77F	inline	links::movement	linkmove	the count of a record's nonzero bytes
+CE87B	inline	optscreens::assign	optscreens	the first key down (the first nonzero byte, repe scasb)
+12D94E	inline	enginedraw::fade	fade	one palette entry to the DAC (3C8h/3C9h): only the last palette sent stays, which to_dac keeps
+12F9E0	inline	water::run	water	the unrolled water run (15h bytes a pixel) cut short by the patched ret
+137486	inline	automap::draw	automap	13749E through pointers: the eye through the view matrix (poly::transform)
+1374FC	inline	automap::draw	automap	137514 through pointers: the light through the transpose (poly::transform_t)
+1376C8	inline	sky::project	sky	1376E1 through it
+13EC22	inline	terrain::plane	terrain	ported as itself (the second triangle's plane)
+13ED23	inline	terrain::polygon	terrain	the first triangle, all corners inside: projected
+13EDCD	inline	terrain::polygon	terrain	the second triangle, all corners inside: projected
+13EE77	inline	terrain::polygon	terrain	the first triangle, a corner outside: clipped
+13EF27	inline	terrain::polygon	terrain	the second triangle, a corner outside: clipped
+140A28	inline	poly::polygons	poly	the unrolled run of the vertices' done-flag stores, up to the patched ret
+14501C	inline	screen::transparent	screen	the transparent copy's unrolled row (16 bytes a pixel, byte 0 left out), cut by the patched ret
+14B1E0	inline	modeltest::body	modeltest	a creature's box against the geometry
+14BD94	inline	modeltest::length	modeltest	ported as itself (a vector's length), run by body
+14CAEA	inline	modeltest::box_band	modeltest	ported as itself, run by body
+14D300	inline	render::draw	render	the empty post-span routine: render::draw skips it (POST_NONE)
+153204	inline	xnline::line_to	travelmap	the line clipped (1532D4) and drawn
+1553D8	inline	flatpoly::rotate	flatpoly	ported as itself (x, y through the heading's columns)
+15830C	inline	flatpoly::corner	flatpoly	a corner's outcode, folded into [158210]/[158211]
+158978	inline	poly::intersect	poly	the y = z plane's crossing
+158A04	inline	poly::intersect	poly	the y = -z plane's crossing
+158A90	inline	poly::intersect	poly	the near plane's crossing
+15D1B7	inline	modeltest::product	modeltest	the sum's low dword >> shift

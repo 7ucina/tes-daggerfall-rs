@@ -86,7 +86,7 @@ pub fn route(m: &mut Machine, d: &mut Defaults, addr: u32, args: &[u32]) -> Opti
             0
         }
         0x6_FD5B | 0x6_FD7A | 0x6_FD9C => {
-            spellshop::effect_help(m, &mut By(d), (addr - 0x6_FD5B) / 0x1F);
+            spellshop::help_button(m, &mut By(d), addr);
             0
         }
         // the spells for sale listed (guildsvc.rs) and the one picked bought
