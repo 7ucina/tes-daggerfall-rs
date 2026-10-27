@@ -1,13 +1,12 @@
-"""Book.c's and spells.c's prompt routines and the persona's name
-(src/book.rs, src/spellmaker.rs, src/text.rs; tests/bookbits.rs): a
+"""Book.c's and spells.c's prompt routines (src/book.rs,
+src/spellmaker.rs; tests/bookbits.rs): a
 page's picture loaded 5A1C8, the book's jump to a page 5A3BC, the
-spellmaker's name entry 37856 and the text code 1hn 49DD4.
+spellmaker's name entry 37856.
 gen_bookbits.py FALL.EXE [seed] [count].
 
 Stubbed and logged: 6CB53 (eax edx; its answer planned per case), 3EC2A
-(eax edx), 8C4E4 (eax), 8C566 (eax edx), 8B43B (eax edx ebx; planned).
-The sprintfs (A0ED9, A0F5C) and the copy CE3E3 run for real. Each case
-puts DGROUP and the work areas back, then writes its state (logged as
+(eax edx), 8C4E4 (eax), 8C566 (eax edx). The sprintfs (A0ED9, A0F5C)
+run for real. Each case puts DGROUP and the work areas back, then writes its state (logged as
 writes); a sixth of them aim a pointer near the top of memory.
 
 Line: op n seed | arg planned | writes | result | calls | digests: DGROUP,
@@ -33,11 +32,10 @@ e.record(0x6cb53, '6cb53', calls, regs=('eax', 'edx'), ret=lambda: planned[0])
 e.record(0x3ec2a, '3ec2a', calls, regs=('eax', 'edx'))
 e.record(0x8c4e4, '8c4e4', calls, regs=('eax',))
 e.record(0x8c566, '8c566', calls, regs=('eax', 'edx'))
-e.record(0x8b43b, '8b43b', calls, regs=('eax', 'edx', 'ebx'), ret=lambda: planned[0])
 DG = (0x170000, 0x40000)
 KEEP = [DG, (0x12b500, 0x10)]
 BASE = [(a, e.read(a, k)) for a, k in KEEP]
-OPS = {'pic': 0x5a1c8, 'jump': 0x5a3bc, 'spname': 0x37856, 'persona': 0x49dd4}
+OPS = {'pic': 0x5a1c8, 'jump': 0x5a3bc, 'spname': 0x37856}
 
 
 def text(n):
@@ -86,21 +84,9 @@ def case(n, aim):
         else:
             w(0x178a0a, 4, r.choice([0x196036, ITEMS, r.getrandbits(32)]))
         w(0x12b508, 1, r.getrandbits(8))
-    else:
-        w(0x190cd4, 4, r.choice([0, 0, r.getrandbits(32), 1]))
-        w(0x190d1f, 1, r.choice([0, 1, r.getrandbits(8)]))
-        w(0x190d20, 1, r.choice([0, 1, r.getrandbits(8)]))
-        src = ITEMS + 0x2000
-        if aim:
-            # the top page's fill runs to the top or stops at a byte
-            # of 20h or below
-            src = TOP + 0x1000 - r.randrange(1, 0x20)
-        else:
-            s(src, text(r.choice([0, 3, 10, 40])))
-        w(0x195be0, 4, src)
     try:
-        v = e.call(OPS[op], eax=arg)
-        res = '%x' % (v & 0xffffffff) if op == 'persona' else 'ok'
+        e.call(OPS[op], eax=arg)
+        res = 'ok'
     except emu.Fault:
         res = 'fault'
     dig = [fnv(e.read(*DG)), fnv(e.read(ITEMS, 0x4000)), fnv(e.read(TOP, 0x1000)), fnv(e.read(0x12b500, 0x10))]

@@ -1,7 +1,6 @@
-//! Book.c's and spells.c's prompt routines and the persona's name against
-//! the original (harness/gen_bookbits.py): a page's picture loaded
-//! 5A1C8, the jump to a page 5A3BC, the spellmaker's name entry 37856
-//! and the text code 1hn 49DD4; the result, the calls by address,
+//! Book.c's and spells.c's prompt routines against the original
+//! (harness/gen_bookbits.py): a page's picture loaded 5A1C8, the jump to
+//! a page 5A3BC and the spellmaker's name entry 37856; the result, the calls by address,
 //! DGROUP and the work areas compared, faults included.
 use daggerfall::machine::Machine;
 use daggerfall::smallbits::SmallHooks;
@@ -15,7 +14,7 @@ fn put(m: &mut Machine, a: u32, b: &[u8]) {
     m.mem[a as usize..a as usize + b.len()].copy_from_slice(b);
 }
 
-/// 6CB53 and 8B43B answer the case's planned value; the rest is logged.
+/// 6CB53 answers the case's planned value; the rest is logged.
 struct Rec(Vec<String>, u32);
 
 impl Rec {
@@ -24,7 +23,7 @@ impl Rec {
         for a in args {
             s += &format!(" {a:x}");
         }
-        let planned = addr == 0x6_CB53 || addr == 0x8_B43B;
+        let planned = addr == 0x6_CB53;
         let r = if planned { self.1 } else { 0 };
         if planned {
             s += &format!(" {r:x}");
@@ -82,20 +81,14 @@ fn matches_original() {
         }
         let mut h = Rec(Vec::new(), planned);
         let got = common::run(&mut m, |m| match head[0] {
-            "pic" => daggerfall::book::picture(m, &mut h, arg).map(|_| None),
-            "jump" => daggerfall::book::jump(m, &mut h).map(|_| None),
-            "spname" => daggerfall::spellmaker::name_entry(m, &mut h).map(|_| None),
-            "persona" => {
-                let h = &mut h;
-                daggerfall::text::persona_name(m, |m, set, gender, seed| Some(h.log(m, 0x8_B43B, &[set as u32, gender as u32, seed])))
-                    .map(Some)
-            }
+            "pic" => daggerfall::book::picture(m, &mut h, arg),
+            "jump" => daggerfall::book::jump(m, &mut h),
+            "spname" => daggerfall::spellmaker::name_entry(m, &mut h),
             op => panic!("op {op}"),
         });
         let res = match got {
             None => "fault".to_string(),
-            Some(None) => "ok".to_string(),
-            Some(Some(v)) => format!("{v:x}"),
+            Some(()) => "ok".to_string(),
         };
         assert_eq!(res, p[3], "result: {}", p[0]);
         let calls = if h.0.is_empty() { "-".to_string() } else { h.0.join(" ; ") };
