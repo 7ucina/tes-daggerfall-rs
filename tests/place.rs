@@ -1,8 +1,8 @@
 //! The place dispatch's placers and the message box against the original
 //! (harness/gen_place.py): 76FF2 ahead of the camera, 7716B near it or at
 //! the ring, 77412 at a marker, 76E98 in front of the camera, 7DE82 the
-//! message box, and the inventory's tab buttons; the calls by address, the answer, DGROUP, the objects and
-//! the top of memory compared, faults included.
+//! message box, and the inventory's tab buttons; the calls by address, the answer, DGROUP, the objects,
+//! the top of memory and 12B500.. compared, faults included.
 use daggerfall::machine::Machine;
 use daggerfall::uisupport::{self, SupportHooks};
 mod common;
@@ -42,7 +42,7 @@ impl SupportHooks for Rec {
 #[test]
 fn matches_original() {
     let Some(mut m) = common::machine() else { return };
-    let keep: Vec<(usize, Vec<u8>)> = [(0x17_0000usize, 0x4_0000usize), (0x1A_4CA0, 0x320)]
+    let keep: Vec<(usize, Vec<u8>)> = [(0x17_0000usize, 0x4_0000usize), (0x1A_4CA0, 0x320), (0x12_B500, 0x10)]
         .iter()
         .map(|&(a, k)| (a, m.mem[a..a + k].to_vec()))
         .collect();
@@ -99,6 +99,7 @@ fn matches_original() {
             fnv(&m.mem[0x17_0000..0x1B_0000]),
             fnv(&m.mem[OBJ as usize..OBJ as usize + 0x4000]),
             fnv(&m.mem[TOP as usize..TOP as usize + 0x1000]),
+            fnv(&m.mem[0x12_B500..0x12_B510]),
         ];
         let want: Vec<&str> = p[6].split(' ').collect();
         for (i, (g, w)) in dig.iter().zip(want.iter()).enumerate() {

@@ -13,7 +13,7 @@ C7FD9, C808D, 62EF7, 9DEAC, 9A663 / 9A0A0 and the sprintf run for real.
 
 Line: op n seed | args | writes | answers | result | calls | digests:
 DGROUP (the ring, the scratch flat and the random seed in it), the
-objects, the top of memory."""
+objects, the top of memory, 12B500..12B510."""
 import os
 import random
 import sys
@@ -50,7 +50,7 @@ stub(0x23c72, 2, ret=True)
 stub(0x8c4e4, 1)
 stub(0x3ec2a, 2)
 
-KEEP = [(0x170000, 0x40000), (0x1a4ca0, 0x320)]
+KEEP = [(0x170000, 0x40000), (0x1a4ca0, 0x320), (0x12b500, 0x10)]
 BASE = [(a, e.read(a, k)) for a, k in KEEP]
 OPS = {'ahead': 0x76ff2, 'near': 0x7716b, 'marker': 0x77412, 'front': 0x76e98, 'box': 0x7de82}
 # (appended so the earlier ops' streams stay as they were: drawn apart)
@@ -94,7 +94,7 @@ def case(n, aim):
     w(0x19629d, 1, r.choice([0, 0, 0, 1]))
     w(0x195ce0, 4, r.randrange(0x8000))
     w(0x195ce4, 4, r.randrange(0x8000))
-    nring = r.choice([0, 19, 20, 32, 0x7fffffff, r.randrange(40)])
+    nring = r.choice([0, 19, 20, 32, 0x7fffffff, 0x80000000, 0xffffffff, r.randrange(40)])
     w(0x1a4fb8, 4, nring)
     for i in range(0x20):
         for k in range(3):
@@ -124,14 +124,46 @@ def case(n, aim):
         regs = [o if not aim else TOP + 0xff8]
     elif op == 'near':
         lo = r.choice([0, 0, 0x80, 0x100, r.randrange(0x1000)])
-        regs = [o if not aim else TOP + 0xff8, lo, lo + r.choice([0, 1, 0x200, 0xb98, r.randrange(0x1000)])]
+        hi = lo + r.choice([0, 1, 0x200, 0xb98, r.randrange(0x1000)])
+        regs = [o if not aim else TOP + 0xff8, lo, hi]
+        if r.random() < 0.3:
+            # every ring point exactly lo or hi (or one past) across from
+            # the camera: the bounds' ties
+            lo_, hi_ = (0x80, 0xc18) if lo == 0 else (lo, hi)
+            d = r.choice([lo_, hi_, lo_ + 1, hi_ - 1])
+            cx = int.from_bytes(e.read(cam + 7, 4), 'little')
+            cz = int.from_bytes(e.read(cam + 0xf, 4), 'little')
+            w(0x1a4fb8, 4, 32)
+            # (no spot found in the 50 tries: every answer 0)
+            answers[:] = [0] * 6
+            for i in range(0x20):
+                w(RING + 0xc * i, 4, (cx + d) & 0xffffffff)
+                w(RING + 0xc * i + 8, 4, cz)
     elif op == 'marker':
         regs = [o if not aim else TOP + 0xff8]
+        if objs and r.random() < 0.3:
+            # the markers level with the camera, 50h (or 51h) across
+            cx, cy, cz = (int.from_bytes(e.read(cam + k, 4), 'little') for k in (7, 0xb, 0xf))
+            d = r.choice([0x50, 0x50, 0x51])
+            for p in objs:
+                w(p + 7, 4, (cx + d) & 0xffffffff)
+                w(p + 0xb, 4, cy)
+                w(p + 0xf, 4, cz)
     elif op == 'front':
         for k in (3,):
             w(o + k, 2, r.getrandbits(16))
         for k in (7, 0xf):
             w(o + k, 4, coord())
+        if r.random() < 0.4:
+            # its heading exactly 190h (or one less) from the camera's
+            # bearing to it (C808D run here for the bearing)
+            cx, cz = (int.from_bytes(e.read(cam + k, 4), 'little') for k in (7, 0xf))
+            ox, oz = (int.from_bytes(e.read(o + k, 4), 'little') for k in (7, 0xf))
+            try:
+                b = e.call(0xc808d, eax=cx, edx=cz, ebx=ox, ecx=oz)
+            except emu.Fault:
+                b = 0
+            w(o + 3, 2, (b + r.choice([0x190, -0x190, 0x18f, -0x18f])) & 0x7ff)
         regs = [o if not aim else TOP + 0xff8]
     elif op in TABS:
         w(0x195d44, 4, r.getrandbits(32))
@@ -150,7 +182,8 @@ def case(n, aim):
         res = 'ok %x' % v if op not in ('box',) and op not in TABS else 'ok'
     except emu.Fault:
         res = 'fault'
-    dig = [fnv(e.read(0x170000, 0x40000)), fnv(e.read(OBJ, 0x4000)), fnv(e.read(TOP, 0x1000))]
+    dig = [fnv(e.read(0x170000, 0x40000)), fnv(e.read(OBJ, 0x4000)), fnv(e.read(TOP, 0x1000)),
+           fnv(e.read(0x12b500, 0x10))]
     print('%s %d %x | %s | %s | %s | %s | %s | %s' % (
         op, n, seed, ' '.join('%x' % a for a in regs), ' '.join(writes), ans, res,
         ' ; '.join(calls) or '-', ' '.join('%08x' % v for v in dig)), flush=True)
