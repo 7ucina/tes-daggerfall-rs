@@ -25,6 +25,29 @@ pub fn answer(d: &mut Defaults, m: &mut Machine, addr: u32, args: &[u32]) -> Opt
         0x3_1843 => crate::quests::faction_event(m, d, a(0), a(1), a(2)),
         // 40C87(now): the guards sent (guards.rs)
         0x4_0C87 => crate::guards::send(m, &mut ByCall::new(d), a(0)).map(|_| 0),
+        // 4083A(person, x, z): a spot a person may be moved to (guards.rs;
+        // the town's people kept about, 3FCBD, ask it when the camera has
+        // moved away from them - its creature check writes the camera
+        // into the creature list's slot past the last)
+        0x4_083A => Some(crate::guards::free_spot(m, &mut ByCall::new(d), a(0), a(1), a(2))),
+        // 401F1(person): a person too far from the camera steps aside -
+        // moved to a free spot about it (guards.rs; 3FCBD's)
+        0x4_01F1 => crate::guards::step_aside(m, &mut ByCall::new(d), a(0)).map(|_| 0),
+        // 410D7(person): its look for a new kind (guards.rs; rand draws)
+        0x4_10D7 => {
+            crate::guards::dress(m, a(0));
+            Some(0)
+        }
+        // CE6E2(angle, radius, &x, &z): XnGine's point along the angle - z
+        // (the cosine's product) written first, then x; EAX the sine's
+        // product's low dword (ai::polar)
+        0xC_E6E2 => {
+            let (x, z) = crate::ai::polar(m, a(0), a(1));
+            m.w32(a(3), z);
+            m.w32(a(2), x);
+            let t = m.r32(0x15_0200 + 4 * (a(0) & 0x7FF));
+            Some((t as i32 as i64).wrapping_mul(a(1) as i32 as i64) as u32)
+        }
         // 96F95(item): an item breaks (inventory.rs, through damage.rs's
         // break hooks)
         0x9_6F95 => {
