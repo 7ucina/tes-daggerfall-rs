@@ -33,9 +33,14 @@ const SCREEN: u32 = 0x14_3550;
 /// general store entered by its front door, its welcome box closed, and
 /// left by the door again; the same store walked into through its
 /// vestibule's inner door and the first quest's giver behind the shelf
-/// clicked): the leading turns whose screen and
-/// DGROUP match the original's.
-const MATCHING: [usize; 17] = [64, 64, 64, 32, 32, 32, 64, 32, 64, 39, 64, 32, 48, 24, 56, 83, 116];
+/// clicked; in Privateer's Hold the automap opened twice, its frames fed
+/// the arrows and escape (`feed seq`), walking between; the house of
+/// block 13 entered and its own automap opened twice so; fed, a quick
+/// save to slot 0, then the fall to the death, the death/load screen and
+/// main's restart into intro.c's 3A3CE: its main menu's L, the load
+/// screen loading slot 0, and the saved game played on): the leading
+/// turns whose screen and DGROUP match the original's.
+const MATCHING: [usize; 20] = [64, 64, 64, 32, 32, 32, 64, 32, 64, 39, 64, 32, 48, 24, 56, 83, 116, 16, 17, 60];
 const RESIDUE: std::ops::Range<usize> = 0x1B_53D8..0x1B_5520;
 
 /// DGROUP (170000..1B6000) with the residue zeroed, its digest.
@@ -101,6 +106,38 @@ fn turns_match_the_original() {
                     _ => Vec::new(),
                 };
                 Input { keys, ..Input::default() }
+            }));
+            continue;
+        }
+        // `feed seq A;B;..`: the k-th frame takes the k-th entry's input,
+        // the list repeating: the keys (hex scan codes joined by ',', '-'
+        // for none), then '/B@X,Y' (buttons B held, the cursor at X, Y)
+        // and '*N' (N frames) where given; each turn's first mouse read
+        // finds its buttons, as `feed view` (gen_turns's `seq_frames`)
+        if let Some(list) = line.strip_prefix("feed seq ") {
+            let mut seq: Vec<Input> = Vec::new();
+            for t in list.split(';') {
+                let (t, n) = t.split_once('*').unwrap_or((t, "1"));
+                let (k, mouse) = t.split_once('/').unwrap_or((t, ""));
+                let keys = if k == "-" { Vec::new() } else { k.split(',').map(|c| common::hex(c) as u8).collect() };
+                let mut inp = Input { keys, ..Input::default() };
+                if let Some((b, xy)) = mouse.split_once('@') {
+                    let b: u8 = b.parse().unwrap();
+                    let (x, y) = xy.split_once(',').unwrap();
+                    inp.left = b & 1 != 0;
+                    inp.right = b & 2 != 0;
+                    inp.at = Some((x.parse().unwrap(), y.parse().unwrap()));
+                }
+                for _ in 0..n.parse::<usize>().unwrap() {
+                    seq.push(inp.clone());
+                }
+            }
+            e.h.feed_view = true;
+            let mut k = 0usize;
+            e.h.feed = Some(Box::new(move |_| {
+                k += 1;
+                assert!(k < 100_000, "a modal loop ran 100000 frames");
+                seq[(k - 1) % seq.len()].clone()
             }));
             continue;
         }

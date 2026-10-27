@@ -1392,6 +1392,28 @@ pub fn show_pointer(m: &mut Machine) -> Option<()> {
     crate::screen::picture(m, x as i32, y as i32, w as i16 as i32, h as i16 as i32, 0x12_AD10)
 }
 
+/// 12B2EB: the mouse pointer hidden, if shown ([147964] bit 0, cleared
+/// here): the screen kept under it (12AC10) put back where it was drawn
+/// ([12AF1C/20], the clipped size at 12AF14/16: 144EF0).
+pub fn hide_pointer(m: &mut Machine) -> Option<()> {
+    if m.r16(0x14_7964) & 1 == 0 {
+        return Some(());
+    }
+    m.w16(0x14_7964, m.r16(0x14_7964) & 0xFFFE);
+    let (x, y) = (m.r32(0x12_AF1C), m.r32(0x12_AF20));
+    let (w, h) = (m.r16(0x12_AF14), m.r16(0x12_AF16));
+    crate::screen::blit_stride(m, x as i32, y as i32, w as i32, h as i32, 0x12_AC10, 0)
+}
+
+/// 12B2D3: the mouse pointer moved to (x, y) ([12AC04/06]): hidden
+/// (12B2EB) and shown again there (12B3ED).
+pub fn move_pointer(m: &mut Machine, x: u32, y: u32) -> Option<()> {
+    m.w16(0x12_AC04, x as u16);
+    m.w16(0x12_AC06, y as u16);
+    hide_pointer(m)?;
+    show_pointer(m)
+}
+
 /// C9F08: the BIOS clock, [46Ch].
 pub fn bios_clock(m: &Machine) -> u32 {
     m.r32(0x46C)
