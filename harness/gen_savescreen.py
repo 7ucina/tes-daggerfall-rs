@@ -23,7 +23,8 @@ set-up (8C566) and sprintf.
 Line: savescreen n seed addr eax edx ebx ecx | writes | images names
 answer | mouse | keys | calls | result | digests: the screen, DGROUP, the
 colours, the scan codes and their latches, the heap, the font's state,
-XnGine's pen, the thumbnails and the names (with the box's text).
+XnGine's pen, the thumbnails and the names (with the box's text), and
+the mouse's state (12AC00: the buttons, enter's act flag, x and y).
 """
 import os
 import random
@@ -257,7 +258,7 @@ def case(n, aim=None):
     dig = [fnv(e.read(SCREEN, 64000)), fnv(e.read(0x170000, 0x40000)), fnv(e.read(0x12b500, 0x10)),
            fnv(e.read(KEYS, 0x100)), fnv(e.read(LATCH, 0x100)), fnv(e.read(0x1000000, d.arena - 0x1000000)),
            fnv(e.read(0x12da00, 0x100)), fnv(e.read(0x142928, 8)), fnv(e.read(THUMBS, 6 * 4000)),
-           fnv(e.read(NAMES, 0xd800))]
+           fnv(e.read(NAMES, 0xd800)), fnv(e.read(0x12ac00, 8))]
     print('savescreen %d %x %x %x %x %x %x | %s | %x %x %x | %s | %s | %s | %s | %s' % (
         n, seed, addr, eax, edx, ebx, ecx, ' '.join(writes), state['images'], state['names'], state['answer'],
         ' '.join('%x,%x,%x' % (b, x & 0xffff, y & 0xffff) for b, x, y in mouse_script) or '-',

@@ -235,6 +235,7 @@ fn matches_original() {
             fnv(&m.mem[0x14_2928..0x14_2930]),
             fnv(&m.mem[THUMBS as usize..THUMBS as usize + 6 * 4000]),
             fnv(&m.mem[NAMES as usize..NAMES as usize + 0xD800]),
+            fnv(&m.mem[0x12_AC00..0x12_AC08]),
         ];
         let want: Vec<&str> = f[7].split(' ').collect();
         assert_eq!(want.len(), dig.len(), "digests, case {n}");
