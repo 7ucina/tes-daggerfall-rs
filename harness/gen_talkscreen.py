@@ -16,9 +16,10 @@ window and choice, the answers flag, the arrows' keys, escape, enter, the
 mouse (often on a button or its edges), [196279], [1940D4] and the refusal.
 
 Stubbed and logged: 8B48B (a name, NAME), 69938, 12B136 (the buttons let
-go: [12AC00] cleared), the buttons' handlers when called from the frame's
-button loop (directly - 160D0, 1612F, 15F4E - they run for real), the
-quest symbol 2CE9E. The spins on escape (15F5C, 14FCE) are code hooks that
+go: [12AC00] cleared), the buttons' handlers talk.c doesn't keep (15F1E,
+15F4E, 17348, 1625D) when called from the frame's button loop (directly -
+15F4E - it runs for real; the rest of the handlers, talkscreen::button,
+always run), the quest symbol 2CE9E. The spins on escape (15F5C, 14FCE) are code hooks that
 let it go and log "spin addr". 50069 ends the game ('exit').
 
 Line: talkscreen n seed font flag | writes | calls | result | digests: the
@@ -53,7 +54,10 @@ FACES = os.path.join(ARENA2, 'TFAC00I0.RCI')
 NFACES = os.path.getsize(FACES) // 0x1000
 KEYS = 0x142308
 BUTTONS = [struct.unpack('<4hI', e.read(0x179b78 + 0xc * i, 0xc)) for i in range(0x13)]
-HANDLERS = sorted({b[4] for b in BUTTONS})
+# talkscreen::button's handlers run for real; the rest are logged
+OWN = {0x15cf9, 0x15bca, 0x15e1e, 0x15e58, 0x15e88, 0x15eb8, 0x15ee8, 0x160d0, 0x1612f,
+       0x16192, 0x161c1}
+HANDLERS = sorted({b[4] for b in BUTTONS} - OWN)
 # the button loop's calls (the frame's own calls of 160D0, 1612F and 15F4E
 # run them for real)
 LOOP_RETS = (0x150bc, 0x15167)

@@ -7,7 +7,9 @@ tests/boxopen.rs): gen_boxopen.py FALL.EXE GAME_DIR [seed] [count].
   eight characters at +6, opened by 6CD6E into [195D6C] for 3D412, then
   closed and the handle put back);
 - named: 3EEE0, the same for a bare name (copied into a quest record of
-  its own on the stack).
+  its own on the stack);
+- up: 3F181, 3F09F's box only put up (its loop left to the caller's
+  frames) - a block of count/4 cases after the rest.
 A box whose text runs past the box ([199650]) is shown a page at a time
 (3E942: each page's own loop over the screen kept at [147954], then the
 last page's). The records are real ones without expander codes (TEXT.RSC
@@ -207,11 +209,13 @@ def case(n, r):
     kind = r.choice([1, 1, 1, 2, 4, 5, 5, 5, 0, 3, 0x105, 0x10005, 0xffff0005])
     w(0x196279, 1, r.choice([0, 0, 1]))
     op = r.choice(['record', 'record', 'quest', 'named'])
-    if op == 'record':
+    if UP[0]:
+        op = 'up'
+    if op in ('record', 'up'):
         rid = r.choice([r.choice(RSC)[0], r.choice(RSC)[0], r.choice(RSC_LONG), r.choice(RSC_LONG),
                         r.choice(RSC_LONG), r.choice(RSC_MISSING)])
         args = dict(eax=rid, edx=kind)
-        addr = 0x3f09f
+        addr = 0x3f09f if op == 'record' else 0x3f181
     else:
         name, ids, missing = r.choice(QRCS)
         rid = r.choice([r.choice(ids), r.choice(ids), r.choice(missing)])
@@ -256,5 +260,9 @@ def case(n, r):
         ' '.join('%08x' % v for v in dig)), flush=True)
 
 
+UP = [0]
 for n in range(count):
+    case(n, r)
+UP[0] = 1
+for n in range(count, count + count // 4):
     case(n, r)

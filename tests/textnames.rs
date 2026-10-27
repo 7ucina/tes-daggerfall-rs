@@ -80,12 +80,22 @@ fn world(m: &mut Machine, n: u64, over: &[u32]) -> u32 {
         }
     };
     set(m, 0x19_5BE0, 4);
+    for i in 0..9 {
+        set(m, BUFS + i, 1);
+    }
     set(m, BUFS + 0x43, 1);
     set(m, BUFS + 0x74, 4);
     set(m, 0x19_5AA0, 4);
     put(m, OBJ, &[0; 0x100]);
-    for (a, w) in [(0x19_0C78, 1), (0x19_6267, 1), (0x19_6268, 1), (0x19_40D7, 1), (0x19_5A84, 4), (0x19_5F5C, 2),
-                   (0x19_671C, 4), (0x19_670C, 4)] {
+    for (a, w) in [(0x19_0C78, 1), (0x19_6267, 1), (0x19_6268, 1), (0x19_40D7, 1), (0x19_5A84, 4), (0x19_5F5C, 2)] {
+        set(m, a, w);
+    }
+    for k in 0..3 {
+        set(m, 0x19_0CD4 + 4 * k, 4);
+        set(m, 0x19_0D20 + k, 1);
+    }
+    set(m, 0x19_0D1F, 1);
+    for (a, w) in [(0x19_671C, 4), (0x19_670C, 4)] {
         set(m, a, w);
     }
     put(m, FAC0, &common::fill(n + 7000, 0x5C));

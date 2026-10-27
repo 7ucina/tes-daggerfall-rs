@@ -89,7 +89,15 @@ while len(OCTANT) < 64:
         OCTANT.append((ddx, ddz))
 
 
+# the digit codes parse.c keeps past the tables (%12m.., the heroes'
+# pronouns %1g1..%3g3): a block of their own after the rest
+DIGITS = [0]
+DIGIT_CODES = ['12m', '12f', '36m', '36f', '1g1', '1g2', '1g3', '2g1', '2g2', '2g3', '3g1', '3g2', '3g3']
+
+
 def word(text):
+    if DIGITS[0]:
+        return '%' + r.choice(DIGIT_CODES)
     return r.choice(['%' + r.choice(ported)] * 6 + ['%' + r.choice(AIMED)] * 4 + ['%' + r.choice(unported)] +
                     ['%' + r.choice(['rt', 't', 'tgm', 'lt1', 'lt2'])] +
                     ['%' + r.choice(['qq', 'xyz', 'Q', 'Z', 'K', 'W', '0', '5', '9', 'zab12', 'z',
@@ -102,7 +110,9 @@ def word(text):
 # whole here (their handlers write tables), the port stops at the first
 DGROUP = (0x170000, 0x46000)
 image = e.read(*DGROUP)
-for n in range(int(sys.argv[3]) if len(sys.argv) > 3 else 3000):
+N = int(sys.argv[3]) if len(sys.argv) > 3 else 3000
+for n in range(N + N // 10):
+    DIGITS[0] = n >= N
     leakcheck.fresh(e)
     e.write(DGROUP[0], image)
     for k in range(16):
@@ -311,6 +321,11 @@ for n in range(int(sys.argv[3]) if len(sys.argv) > 3 else 3000):
     factree.build(e, spec)
     for i in range(len(ids)):
         put(factree.BASE + factree.SIZE * i + 3, 4, struct.unpack('<I', bytes([0x41 + i % 26, 0x61 + i % 7, 0x62, 0]))[0])
+    if DIGITS[0]:  # the digit codes' numbers and the heroes' genders
+        for k in range(4):
+            put(0x190bf4 + 4 * k, 4, r.choice([0, r.randrange(100), r.getrandbits(32)]))
+        for k in range(3):
+            put(0x190d20 + k, 1, r.choice([0, 1]))
     over += [len(aim)] + [x for t in aim for x in t]
     text = ''.join(r.choice('abc XY.,') for _ in range(r.randrange(0, 4)))
     tmpl = ''.join(r.choice([word('n%d' % k) for k in range(3)] + [r.choice('Hello, there! ') * r.randrange(1, 3)])
