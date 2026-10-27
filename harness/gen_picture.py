@@ -310,7 +310,7 @@ def case(e, d, snap, r, n, aim=0):
 def bound_loops(e):
     """Stop the original where the port's count_bound gives up: one count
     per call over the loop heads and the heap walks, each site checking its
-    own limit (Machine's one count is shared the same way)."""
+    own limit (texture::LOOPS: the port shares its count the same way)."""
     from unicorn import UC_HOOK_CODE
     n = [0]
 

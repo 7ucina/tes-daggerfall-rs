@@ -515,6 +515,16 @@ impl crate::intro::IntroHooks for Restart<'_> {
             0x5_0220 => crate::newgame::finish_character(m, self.0).map(|_| 0),
             0x4_F4B7 => crate::newgame::start_position(m, self.0).map(|_| 0),
             0x4_BCFA => crate::qcom::load_starts(m, self.0).map(|_| 0),
+            // a frame's input and the box's frame (the yes/no boxes'
+            // answers), for real
+            0x4_25F2 => {
+                self.0.frame_input(m);
+                Some(0)
+            }
+            0x3_F358 => {
+                self.0.box_frame(m);
+                Some(0)
+            }
             _ => Some(self.0.answer(m, addr, args)),
         }
     }
@@ -523,7 +533,8 @@ impl crate::intro::IntroHooks for Restart<'_> {
 /// generate.c's screens (9063D) reached from `Restart`: each mouse read a
 /// frame fed, the pointer hidden, shown and moved for real (xninit.rs),
 /// the name typed into the text field for real (textfield.rs 8C566,
-/// 8C5C9); the rest by address through `Defaults`.
+/// 8C5C9), the frame's input 425F2 and the box's frame 3F358 for real;
+/// the rest by address through `Defaults`.
 pub struct RestartGen<'a>(pub &'a mut Defaults);
 
 impl crate::archive::ArchiveHooks for RestartGen<'_> {
@@ -560,11 +571,11 @@ impl crate::generate::GenerateHooks for RestartGen<'_> {
         let _ = crate::xninit::show_pointer(m);
     }
     fn frame(&mut self, m: &mut Machine) -> Option<()> {
-        self.0.answer(m, 0x4_25F2, &[]);
+        self.0.frame_input(m);
         Some(())
     }
     fn present(&mut self, m: &mut Machine) {
-        self.0.answer(m, 0x3_F358, &[]);
+        self.0.box_frame(m);
     }
     fn message(&mut self, m: &mut Machine, id: u32, kind: u32) {
         self.0.answer(m, 0x3_F09F, &[id, kind]);

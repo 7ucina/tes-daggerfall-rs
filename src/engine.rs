@@ -1105,6 +1105,12 @@ impl Defaults {
                 let _ = m.guard(|m| crate::intro::new_game(m, &mut crate::enginequiz::Restart(self)));
                 return 0;
             }
+            // 2CE9E, a quest symbol's text, for real (quest.rs): a new
+            // game's tutorial expands its symbols in its messages
+            0x2_CE9E => {
+                let a = |i: usize| args.get(i).copied().unwrap_or(0);
+                return crate::quest::symbol(m, self, a(0), a(1), a(2)).unwrap_or(0);
+            }
             0x3_F09F if self.feed.is_some() => {
                 let id = args.first().copied().unwrap_or(0);
                 let kind = args.get(1).copied().unwrap_or(1);
@@ -1931,7 +1937,7 @@ impl Engine {
 // ---- the world updates main runs before its loop (10133..10178) ----
 
 impl crate::text::TextHooks for Defaults {
-    /// 2CE9E (a quest symbol's text): by default (no quests run at boot).
+    /// 2CE9E (a quest symbol's text): as `answer` routes it.
     fn quest_symbol(&mut self, m: &mut Machine, name: u32, kind: u32, other: u32) -> Option<u32> {
         Some(self.answer(m, 0x2_CE9E, &[name, kind, other]))
     }
@@ -2126,6 +2132,17 @@ impl Defaults {
         }
     }
 
+    /// 425F2, a frame's input, for real (input.rs: the box buttons' keys
+    /// and clicks among it), as main's loop runs it.
+    pub(crate) fn frame_input(&mut self, m: &mut Machine) {
+        let _ = input::frame_input(m, &mut mainloop::Via { h: self });
+    }
+
+    /// 3F358, the message box's frame, for real (msgbox.rs).
+    pub(crate) fn box_frame(&mut self, m: &mut Machine) {
+        let _ = crate::msgbox::frame(m, &mut Screens(self));
+    }
+
     /// A spin while scan code `code` is down (the keyboard interrupt lets
     /// it go): frames fed until it is let go; without a feed, at once.
     fn let_go(&mut self, m: &mut Machine, code: u32) {
@@ -2219,6 +2236,9 @@ impl<'a> Vid<'a> {
 }
 
 impl crate::vid::VidHooks for Vid<'_> {
+    fn plays(&mut self) -> bool {
+        !self.d.stubbed.contains(&0xC_1500)
+    }
     fn int(&mut self, m: &mut Machine, r: &mut crate::xninit::Regs) {
         let (ah, name) = ((r.eax >> 8) & 0xFF, cstr(m, r.edx));
         crate::xninit::model_int(m, 0x21, r);

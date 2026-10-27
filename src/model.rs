@@ -141,7 +141,7 @@ pub fn lookup(m: &mut Machine, hooks: &mut impl ModelHooks, id: u32) -> Option<u
             return Some(m.r32(n + 0x10));
         }
         p = m.r32(link);
-        if m.count_bound(COUNT * 0x80) {
+        if m.count_bound(0x8_5163, COUNT * 0x80) {
             return None;
         }
     }
@@ -324,7 +324,7 @@ pub fn remove(m: &mut Machine, hooks: &mut impl ArchiveHooks, parent: u32, n: u3
     while m.r32(s) != 0 {
         up = s;
         s = m.r32(s);
-        if m.count_bound(COUNT * 0x80) {
+        if m.count_bound(0x8_579F, COUNT * 0x80) {
             return None;
         }
     }

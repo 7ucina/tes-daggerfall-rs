@@ -345,7 +345,7 @@ pub fn random_with(m: &mut Machine, area: u32, mut pick: impl FnMut(&mut Machine
     // a place fitting no location draws for ever in the original; the
     // port gives up at the run's DRAW_LIMIT+1-th draw, where the
     // generators stop the original too (harness/bound.py count)
-    if m.count_bound(DRAW_LIMIT) {
+    if m.count_bound(0x8_7E68, DRAW_LIMIT) {
         return None;
     }
     memset_at(m, area, 0, 0x14, MAPLOGIC_C, 0x3DF, 4);

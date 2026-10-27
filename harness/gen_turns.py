@@ -426,6 +426,43 @@ def restart_script(e):
     return [((0x1D, 0x30), 0, 0, 0)] + [((), 0, 0, 0)] * 3 + [((0x48,), 0, 0, 0)] * 56
 
 
+def leave(e):
+    # a character (as `character`), main's loop left at the first turn's
+    # end ([195D7C] negative: the death/load screen 50E3F, then main's
+    # restart into intro.c's 3A3CE)
+    return character(e) + [(0x195D7C, 4, 0xFFFFFFFF)]
+
+
+def click(x, y, n=1):
+    """`feed seq` entries: the left button pressed at (x, y) and let go,
+    n times."""
+    return ['-/1@%d,%d;-/0@%d,%d' % (x, y, x, y)] * n
+
+
+def hold(x, y, n):
+    """`feed seq` entries: the left button held at (x, y) n frames, let go
+    (a step every six ticks: 9190C, 91817)."""
+    return ['-/1@%d,%d*%d;-/0@%d,%d' % (x, y, n, x, y)]
+
+
+# the creation the restart reaches, a frame an entry: the main menu's S;
+# the province clicked (2: its box's Y); the sex box's M; the class from
+# the list (its button), the first one (Enter) and its box's Y; the
+# background's questions not shown (butn02's first button), its box
+# closed (Enter); generate.c: the name "ann" typed, Enter; the face kept
+# (OK); the first attribute given the bonus points (its + held 120
+# frames), OK; each skill group's points (+ held 60), OK; the reflexes as
+# they are, OK; the summary, OK; the new game's first box closed (Enter);
+# then nothing
+OK = (280, 180)
+CREATION_FEED = 'seq ' + ';'.join(
+    ['1f'] + click(109, 54) + ['-', '15', '-', '32', '-'] + click(160, 80) + ['-', '1c', '-', '15', '-']
+    + click(160, 80) + ['-', '1c', '-'] + ['1e', '-', '31', '-', '31', '-', '1c', '-'] + click(*OK)
+    + click(20, 30) + hold(50, 24, 120) + click(*OK)
+    + hold(234, 35, 60) + hold(234, 84, 60) + hold(234, 133, 60) + click(*OK)
+    + click(*OK) + click(*OK) + ['1c', '-'] * 6 + ['-*400'])
+
+
 def walk_script(e):
     return [((0x48,), 0, 0, 0)]
 
@@ -451,7 +488,8 @@ STARTS = [(None, None, None), ((17, 179, 't'), None, None), ((23, 0, 't'), None,
           ((17, 1231, 't'), 116, buy, buy_script, 'view yes'),
           (None, 16, character, automap_script, AUTOMAP_FEED),
           ((23, 0, 't'), 17, house, house_map_script, AUTOMAP_FEED),
-          (None, 60, fall, restart_script, 'seq 1c;-;1c;-;26;-')]
+          (None, 60, fall, restart_script, 'seq 1c;-;1c;-;26;-'),
+          (None, 50, leave, walk_script, os.environ.get('TURN_SEQ', CREATION_FEED))]
 # DGROUP's C runtime start-up stack: residue of the DOS start-up the
 # Engine doesn't run (nothing reads it), zeroed in the digest
 RESIDUE = (0x1B53D8, 0x1B5520)
@@ -545,9 +583,10 @@ SAVE_CODE = (0x7B222, 0x7B9A0)
 # automap.c and the town map (26904..297BA: their loops show their frames,
 # the Engine's routes of them take the feed there too)
 AUTOMAP_CODE = (0x26904, 0x297BA)
-# intro.c (3A325..3B1D6: the new game 3A3CE, its yes/no box 3B0B4) and
-# support.c's key menu 7CF6D: each mouse read there is a frame
-INTRO_CODE = ((0x3A325, 0x3B1D6), (0x7CF6D, 0x7D068))
+# intro.c (3A325..3B1D6: the new game 3A3CE, its yes/no box 3B0B4),
+# support.c's key menu 7CF6D and generate.c (9063D..92349): each mouse
+# read there is a frame
+INTRO_CODE = ((0x3A325, 0x3B1D6), (0x7CF6D, 0x7D068), (0x9063D, 0x92349))
 
 
 def seq_frames(text):
@@ -640,7 +679,7 @@ def block(s, count, first, pokes=None, script=None, feed=False, stop=None):
 
         def watch(uc, access, addr, size, value, data):
             esp = uc.reg_read(UC_X86_REG_ESP)
-            st = ' '.join('%x' % int.from_bytes(uc.mem_read(esp + 4 * i, 4), 'little') for i in range(16))
+            st = ' '.join('%x' % int.from_bytes(uc.mem_read(esp + 4 * i, 4), 'little') for i in range(int(os.environ.get('TURN_WATCH_DEPTH', 16))))
             print('  write %x=%x size %d eip %x stack %s' % (addr, value, size, uc.reg_read(UC_X86_REG_EIP), st), file=sys.stderr)
         e.uc.hook_add(UC_HOOK_MEM_WRITE, watch, begin=wa, end=wa + wn - 1)
         e.uc.ctl_flush_tb()   # translations made before the hook don't call it
@@ -657,7 +696,12 @@ def block(s, count, first, pokes=None, script=None, feed=False, stop=None):
         if fed['yes'] and frames['k'] % 4 == 1:
             keys = (0x15,)
         if os.environ.get('TURN_FRAMES'):   # a debugging aid: each frame fed, its caller and input
-            print('  frame %d from %x: %s %d %s' % (frames['k'], m.u32(m.reg('esp')), keys, buttons, at), file=sys.stderr)
+            print('  frame %d from %x: %s %d %s ticks %x' % (frames['k'], m.u32(m.reg('esp')), keys, buttons, at, m.u32(0x46C)), file=sys.stderr)
+        if os.environ.get('TURN_DGEVERY') and frames['k'] % int(os.environ['TURN_DGEVERY']) == 0:
+            # a debugging aid: DGROUP before every N-th frame's input, to
+            # TURN_PNG.fK.dg
+            with open('%s.f%d.dg' % (os.environ['TURN_PNG'], frames['k']), 'wb') as f:
+                f.write(m.read(DG, DG_END - DG))
         frames['k'] += 1
         apply(m, keys, buttons, 0, 0, at)
 

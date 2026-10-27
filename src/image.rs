@@ -447,7 +447,7 @@ pub(crate) fn coded_row(m: &mut Machine, src: u32, dst: u32) -> Option<()> {
         return Some(());
     }
     loop {
-        if m.count_bound(SEGMENTS) {
+        if m.count_bound(0xC_8029, SEGMENTS) {
             return None;
         }
         let ax = m.r16(s);
@@ -531,7 +531,7 @@ fn cif_mirror_body(m: &mut Machine, pic: u32, frame: u32, dy: u32) -> Option<()>
         // row counter's (nonzero only once a height of 0 has wrapped)
         let hi = rows & 0xFFFF_0000;
         loop {
-            if m.count_bound(SEGMENTS) {
+            if m.count_bound(0xC_DBD8, SEGMENTS) {
                 return None;
             }
             let b = m.r8(esi);

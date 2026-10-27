@@ -83,8 +83,8 @@ pub const POOL_COUNT: u32 = pixcomp::COUNT;
 /// FFFFFFFFh, and a run that overshoots the width goes on until the width
 /// left wraps to 0 exactly. A real call needs at most 1812h (measured over
 /// gen_picture's random cases); the limit is ten times that. The count is
-/// Machine's one per run, shared with the texture heap's walks
-/// (texture::WALK_LIMIT, counted per block): a load's heap walks count too.
+/// one per run that the texture heap's walks share (texture::LOOPS,
+/// WALK_LIMIT, counted per block): a load's heap walks count too.
 pub const LOOP_LIMIT: u32 = 0x1_0000;
 /// The DOS path translator XnGine calls before an open, when set.
 pub const TRANSLATE: u32 = 0x1A_4A04;
@@ -165,7 +165,7 @@ fn decode_rows(m: &mut Machine, mut src: u32, mut dst: u32, width: u32, height: 
         let row = dst;
         let mut left = width;
         loop {
-            if m.count_bound(LOOP_LIMIT) {
+            if m.count_bound(crate::texture::LOOPS, LOOP_LIMIT) {
                 return None;
             }
             let zeros = m.r8(src) as u32;
@@ -221,7 +221,7 @@ pub fn scan(m: &mut Machine, hdr: u32) -> Option<()> {
     let f = m.r16(hdr.wrapping_add(8)) & 0xFEFF;
     m.w16(hdr.wrapping_add(8), f);
     loop {
-        if m.count_bound(LOOP_LIMIT) {
+        if m.count_bound(crate::texture::LOOPS, LOOP_LIMIT) {
             return None;
         }
         // repne scasb over the row's width; ECX is what's left after the

@@ -312,7 +312,7 @@ fn frame_in(m: &mut Machine, h: &mut impl FlcHooks, p: u32) -> Option<()> {
             break;
         }
         // past the file's end the search never ends
-        if m.count_bound(0x10000) {
+        if m.count_bound(0x5_247B, 0x10000) {
             return None;
         }
         clib::lseek(m, hd, m.r32(LOCAL).wrapping_sub(6), 1);
@@ -513,7 +513,7 @@ fn film_in(m: &mut Machine, h: &mut impl FlcHooks, name: u32, p: u32) -> Option<
     m.w8(p.wrapping_add(0x2A), 0xFF);
     while m.r8(MOUSE) != 0 {
         h.mouse(m);
-        if m.stopped() || m.count_bound(0x10_0000) {
+        if m.stopped() || m.count_bound(0x5_1B3E, 0x10_0000) {
             return None;
         }
     }
@@ -560,7 +560,7 @@ fn film_in(m: &mut Machine, h: &mut impl FlcHooks, name: u32, p: u32) -> Option<
                 if interrupted(m) {
                     return film_end(m, h, p, 1);
                 }
-                if m.count_bound(0x10_0000) {
+                if m.count_bound(0x5_1B3E, 0x10_0000) {
                     return None;
                 }
             }
@@ -682,7 +682,7 @@ fn play_in(m: &mut Machine, h: &mut impl FlcHooks, name: u32, p: u32, text: u32,
                 if held >= m.r16(p.wrapping_add(8)) as i32 {
                     break;
                 }
-                if m.count_bound(0x10_0000) {
+                if m.count_bound(0x5_1DCF, 0x10_0000) {
                     return None;
                 }
             }

@@ -65,6 +65,10 @@ const HDR: u32 = 0x16;
 /// Blocks a walk visits before the port calls the list endless (a heap of
 /// 3 MB holds at most ~140,000 blocks).
 pub const WALK_LIMIT: u32 = 0x10_0000;
+/// The one count (Machine::count_bound) these walks and the picture
+/// loader's loops (picture.rs) share, each checking its own limit, as
+/// gen_picture.py's bound_loops counts them.
+pub const LOOPS: u32 = 0x13_5D00;
 
 /// What the heap reaches outside itself: 15C200 (after 136026's mallocs),
 /// 15C2F0 (after 135E39's reset), 15C260 (after 1360CC's frees), and the
@@ -157,7 +161,7 @@ pub fn recount(m: &mut Machine) {
     let mut b = m.r32(HEAD);
     let mut n = 0u32;
     while b != 0 {
-        if m.count_bound(WALK_LIMIT) {
+        if m.count_bound(LOOPS, WALK_LIMIT) {
             return;
         }
         if !used(m, b) {
@@ -176,7 +180,7 @@ pub fn victim(m: &mut Machine) -> u32 {
     let mut found = 0;
     let mut b = m.r32(HEAD);
     loop {
-        if m.count_bound(WALK_LIMIT) {
+        if m.count_bound(LOOPS, WALK_LIMIT) {
             return 0;
         }
         if used(m, b) && oldest > m.r32(b + 0x12) {
@@ -199,7 +203,7 @@ pub fn victim(m: &mut Machine) -> u32 {
 pub fn alloc(m: &mut Machine, n: u32) -> u32 {
     let mut b = m.r32(HEAD);
     while b != 0 {
-        if m.count_bound(WALK_LIMIT) {
+        if m.count_bound(LOOPS, WALK_LIMIT) {
             return 0;
         }
         if !used(m, b) {

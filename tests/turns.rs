@@ -38,9 +38,13 @@ const SCREEN: u32 = 0x14_3550;
 /// block 13 entered and its own automap opened twice so; fed, a quick
 /// save to slot 0, then the fall to the death, the death/load screen and
 /// main's restart into intro.c's 3A3CE: its main menu's L, the load
-/// screen loading slot 0, and the saved game played on): the leading
-/// turns whose screen and DGROUP match the original's.
-const MATCHING: [usize; 20] = [64, 64, 64, 32, 32, 32, 64, 32, 64, 39, 64, 32, 48, 24, 56, 83, 116, 16, 17, 60];
+/// screen loading slot 0, and the saved game played on; and a whole new
+/// game: main's restart into 3A3CE fed a character's creation (the main
+/// menu's S, the province, the class, the background, generate.c's name,
+/// face, points and summary), the start quests, then the tutorial's
+/// boxes and walking on): the leading turns whose screen and DGROUP
+/// match the original's.
+const MATCHING: [usize; 21] = [64, 64, 64, 32, 32, 32, 64, 32, 64, 39, 64, 32, 48, 24, 56, 83, 116, 16, 17, 60, 50];
 const RESIDUE: std::ops::Range<usize> = 0x1B_53D8..0x1B_5520;
 
 /// DGROUP (170000..1B6000) with the residue zeroed, its digest.
@@ -134,10 +138,29 @@ fn turns_match_the_original() {
             }
             e.h.feed_view = true;
             let mut k = 0usize;
-            e.h.feed = Some(Box::new(move |_| {
+            let frames = std::env::var_os("TURN_FRAMES").is_some();
+            // TURN_DGEVERY=N: DGROUP before every N-th frame's input, to
+            // TURN_PNG.fK.dg (a debugging aid, as gen_turns's)
+            let every: Option<usize> = std::env::var("TURN_DGEVERY").ok().map(|v| v.parse().unwrap());
+            let png = png.clone();
+            e.h.feed = Some(Box::new(move |m| {
+                if let (Some(n), Some(p)) = (every, &png) {
+                    if k % n == 0 {
+                        std::fs::write(format!("{p}.f{k}.dg"), &m.mem[0x17_0000..0x1B_6000]).unwrap();
+                    }
+                }
                 k += 1;
                 assert!(k < 100_000, "a modal loop ran 100000 frames");
-                seq[(k - 1) % seq.len()].clone()
+                let inp = seq[(k - 1) % seq.len()].clone();
+                // TURN_FRAMES: each frame fed, its input and the ticks (a
+                // debugging aid, as gen_turns's)
+                if frames {
+                    eprintln!("  frame {} {:x?} {} {:?} ticks {:x}", k - 1, inp.keys, inp.left as u8, inp.at, m.r32(0x46C));
+                    if std::env::var("TURN_BT").ok() == Some((k - 1).to_string()) {
+                        eprintln!("{}", std::backtrace::Backtrace::force_capture());
+                    }
+                }
+                inp
             }));
             continue;
         }
