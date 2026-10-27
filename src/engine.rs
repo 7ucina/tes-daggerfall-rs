@@ -2061,13 +2061,13 @@ impl Defaults {
 }
 
 /// The record 51DCF's caller keeps on its stack.
-const MOVIE_REC: u32 = crate::disk::SCRATCH + 0xC100;
+pub(crate) const MOVIE_REC: u32 = crate::disk::SCRATCH + 0xC100;
 
 /// A movie's hooks in the Engine: the file opened where 6D13E says, the
 /// palette read back from and sent to the Engine's DAC, each mouse read a
 /// frame fed to the front end (its input a BIOS tick on), the text read
 /// for real.
-struct Movie<'a>(&'a mut Defaults);
+pub(crate) struct Movie<'a>(pub(crate) &'a mut Defaults);
 
 impl crate::pflc::FlcHooks for Movie<'_> {
     fn open(&mut self, m: &mut Machine, name: u32) -> u32 {

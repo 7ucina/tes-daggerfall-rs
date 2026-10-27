@@ -106,9 +106,20 @@ impl QuestionHooks for Quiz<'_> {
     fn sound(&mut self, m: &mut Machine, n: u32) {
         self.h.answer(m, 0x6_998C, &[n]);
     }
-    /// The films (pflc.c) are not ported: by address.
+    /// The films (pflc.rs's 51B3E) played for real when the front end
+    /// feeds the frames (the caller's cleared 2Ch block, flags 10h, the
+    /// Engine's scratch); without a feed, by address.
     fn film(&mut self, m: &mut Machine, name: u32) {
-        self.h.answer(m, 0x5_1B3E, &[name]);
+        if self.h.feed.is_none() {
+            self.h.answer(m, 0x5_1B3E, &[name]);
+            return;
+        }
+        let rec = crate::engine::MOVIE_REC;
+        for i in 0..0x2C {
+            m.w8(rec + i, 0);
+        }
+        m.w16(rec, 0x10);
+        let _ = crate::pflc::film(m, &mut crate::engine::Movie(self.h), name, rec);
     }
     /// The class offered is taken.
     fn confirm(&mut self, _m: &mut Machine, _id: u32) -> u32 {

@@ -71,6 +71,9 @@ pub trait FlcHooks {
     fn text(&mut self, m: &mut Machine, s: u32, x: i32, y: i32, fg: u8, shadow: u8) {
         let _ = screen::text_centred_in(m, s, x, y, fg, shadow);
     }
+    /// CE92C: XnGine's wait for every key to be let go (with its handler
+    /// installed, [142306]); nothing where none is held.
+    fn keys_up(&mut self, _m: &mut Machine) {}
 }
 
 fn sx16(v: u32) -> i32 {
@@ -469,18 +472,121 @@ pub fn lines(m: &mut Machine, h: &mut impl FlcHooks, s: u32) -> Option<u32> {
 /// (144FB4) first; the screen to the VGA (but a whole-screen one's last
 /// frame only while passes remain).
 pub fn show(m: &mut Machine, h: &mut impl FlcHooks, p: u32) -> Option<()> {
-    m.guard(|m| {
-        let r = |m: &Machine, o: u32| sx16(m.r16(p.wrapping_add(o)) as u32);
-        if r(m, 0x12) != 0x140 || r(m, 0x14) != 0xC8 {
-            screen::picture(m, r(m, 0xE), r(m, 0x10), r(m, 0x12), r(m, 0x14), fb(m, p))?;
-            h.present(m, 0x71);
-        } else if m.r16(p.wrapping_add(6)) != 0 {
-            h.present(m, 0x75);
-        } else if m.r8(p.wrapping_add(0x2B)) > 1 {
-            h.present(m, 0x76);
+    m.guard(|m| show_in(m, h, p))?
+}
+
+fn show_in(m: &mut Machine, h: &mut impl FlcHooks, p: u32) -> Option<()> {
+    let r = |m: &Machine, o: u32| sx16(m.r16(p.wrapping_add(o)) as u32);
+    if r(m, 0x12) != 0x140 || r(m, 0x14) != 0xC8 {
+        screen::picture(m, r(m, 0xE), r(m, 0x10), r(m, 0x12), r(m, 0x14), fb(m, p))?;
+        h.present(m, 0x71);
+    } else if m.r16(p.wrapping_add(6)) != 0 {
+        h.present(m, 0x75);
+    } else if m.r8(p.wrapping_add(0x2B)) > 1 {
+        h.present(m, 0x76);
+    }
+    Some(())
+}
+
+/// A key down ([142307], the last scan code) or a mouse button.
+fn interrupted(m: &Machine) -> bool {
+    m.r8(0x14_2307) != 0 || m.r8(MOUSE) & 3 != 0
+}
+
+/// 51B3E: the questionnaire's film `name` with the record `p` (its caller
+/// clears it and sets the flags 10h): 1 where it doesn't open; the
+/// button's release waited for, the keys' (CE92C); a movie of over 100h
+/// frames plays 10h fewer (kept). Each frame stepped (523C1: a stop ends
+/// the pass) and shown (51CF9), then held its ticks; a key or a button
+/// ends it (closed, the keys waited for: 1). At a pass's end: no passes
+/// left ([+2Bh] 0) ends it the same way (1); counted passes down to 0
+/// end it with 0 (+2Ah FFh first); else the file back at the second
+/// frame. Passes of 0 play one frame fewer than the movie has.
+pub fn film(m: &mut Machine, h: &mut impl FlcHooks, name: u32, p: u32) -> Option<u32> {
+    m.guard(|m| film_in(m, h, name, p))?
+}
+
+fn film_in(m: &mut Machine, h: &mut impl FlcHooks, name: u32, p: u32) -> Option<u32> {
+    if open_in(m, h, name, p)? == 0 {
+        return Some(1);
+    }
+    m.w8(p.wrapping_add(0x2A), 0xFF);
+    while m.r8(MOUSE) != 0 {
+        h.mouse(m);
+        if m.stopped() || m.count_bound(0x10_0000) {
+            return None;
         }
-        Some(())
-    })?
+    }
+    h.keys_up(m);
+    if m.stopped() {
+        return None;
+    }
+    if m.r16(p.wrapping_add(4)) > 0x100 {
+        m.w16(p.wrapping_add(4), m.r16(p.wrapping_add(4)).wrapping_sub(0x10));
+    }
+    loop {
+        let left = m.r16(p.wrapping_add(6)).wrapping_add(m.r16(p.wrapping_add(4)));
+        m.w16(p.wrapping_add(6), left);
+        if m.r8(p.wrapping_add(0x2B)) == 0 {
+            m.w16(p.wrapping_add(6), m.r16(p.wrapping_add(6)).wrapping_sub(1));
+        }
+        loop {
+            let n = m.r16(p.wrapping_add(6));
+            m.w16(p.wrapping_add(6), n.wrapping_sub(1));
+            if n == 0 {
+                break;
+            }
+            let start = m.r32(TICKS);
+            if step_in(m, h, p)? != 0 {
+                break;
+            }
+            show_in(m, h, p)?;
+            h.mouse(m);
+            if m.stopped() {
+                return None;
+            }
+            if interrupted(m) {
+                return film_end(m, h, p, 1);
+            }
+            loop {
+                let held = m.r32(TICKS).wrapping_sub(start) as i32;
+                if held >= m.r16(p.wrapping_add(8)) as i32 {
+                    break;
+                }
+                h.mouse(m);
+                if m.stopped() {
+                    return None;
+                }
+                if interrupted(m) {
+                    return film_end(m, h, p, 1);
+                }
+                if m.count_bound(0x10_0000) {
+                    return None;
+                }
+            }
+        }
+        let passes = m.r8(p.wrapping_add(0x2B));
+        if passes == 0 {
+            return film_end(m, h, p, 1);
+        }
+        if passes != 0xFF {
+            m.w8(p.wrapping_add(0x2B), passes - 1);
+            if passes - 1 == 0 {
+                m.w8(p.wrapping_add(0x2A), 0xFF);
+                return film_end(m, h, p, 0);
+            }
+        }
+        let first = m.r32(p.wrapping_add(0xA));
+        clib::lseek(m, handle(m, p), first, 0);
+        m.w16(p.wrapping_add(6), 0);
+    }
+}
+
+/// The film's end (522B7, CE92C): `v`.
+fn film_end(m: &mut Machine, h: &mut impl FlcHooks, p: u32, v: u32) -> Option<u32> {
+    close_in(m, h, p)?;
+    h.keys_up(m);
+    if m.stopped() { None } else { Some(v) }
 }
 
 /// 51DCF: play the movie `name` with the record `p` and the text `text`
