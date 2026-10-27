@@ -32,10 +32,15 @@ const BLOCKS_SIZE: u32 = 0x1A_9B34;
 const SIGNATURE: u32 = 0x6969_6969;
 const TAG_FORMAT: u32 = 0x17_5B79;
 
+/// Stopped, or the game ended (the fatal box).
+fn ended(m: &Machine) -> bool {
+    m.stopped() || m.exit_code.is_some()
+}
+
 /// The fatal box with `text` (50069); false when it ends the game.
 fn fatal(m: &mut Machine, h: &mut impl CheckHooks, text: u32) -> bool {
     h.call(m, 0x5_0069, &[text]);
-    !m.stopped()
+    !ended(m)
 }
 
 /// 6A319(mark): see the module.
@@ -51,7 +56,7 @@ pub fn check(m: &mut Machine, h: &mut impl CheckHooks, mark: u32) -> Option<()> 
     // 10AF6(mark) does nothing
     if m.r32(XN_CHECK) != 0 {
         h.call(m, 0xC_E8D5, &[mark]);
-        if m.stopped() {
+        if ended(m) {
             return None;
         }
     }
@@ -82,7 +87,7 @@ fn ids_unique(m: &mut Machine, h: &mut impl CheckHooks, o: u32) -> Option<()> {
         return None;
     }
     m.w32(o.wrapping_add(0x1F), id);
-    (!m.stopped()).then_some(())
+    (!ended(m)).then_some(())
 }
 
 /// 6A28A(o): a kind-0Eh object's records (word +47h+18h of them, 18h
@@ -103,7 +108,7 @@ fn same_maps(m: &mut Machine, h: &mut impl CheckHooks, o: u32) -> Option<()> {
         i += 1;
         r = r.wrapping_add(0x18);
     }
-    (!m.stopped()).then_some(())
+    (!ended(m)).then_some(())
 }
 
 /// 309E8(p, i): the section `i` of the record at `p`: `p` plus its
@@ -154,7 +159,7 @@ fn blocks(m: &mut Machine, h: &mut impl CheckHooks) -> Option<()> {
         if b != 0 && m.r32(b.wrapping_add(8)) != prev && !bad_block(m, h, 0x147, prev, 0x17_5BFA) {
             return None;
         }
-        if m.stopped() {
+        if ended(m) {
             return None;
         }
     }

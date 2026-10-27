@@ -10,6 +10,8 @@ const WORDS: [u32; 5] = [0x18_DBFC, 0x1A_9B14, 0x1A_9B18, 0x18_8A9B, 0x18_8A9F];
 
 struct Hooks {
     answer: u32,
+    /// The fatal box ends the game (the switch cleared, unless [1962AA]).
+    stop: bool,
     calls: Vec<String>,
 }
 
@@ -23,6 +25,9 @@ impl CheckHooks for Hooks {
             _ => panic!("unexpected call {addr:x}"),
         };
         common::log(m, &mut self.calls, s);
+        if addr == 0x5_0069 && self.stop {
+            m.fatal_box(|_| {});
+        }
         if addr == 0xA_29BA { self.answer } else { 0 }
     }
 }
@@ -43,6 +48,7 @@ fn matches_original() {
     for line in common::vectors("checker.txt").lines() {
         let f: Vec<&str> = line.split(" | ").collect();
         common::fresh_case(&mut m);
+        m.exit_code = None;
         m.mem[BUF as usize..(BUF + SIZE) as usize].fill(0);
         m.mem[(MEM_TOP - 0x200) as usize..MEM_TOP as usize].fill(0);
         for p in f[1].split(',').filter(|p| !p.is_empty()) {
@@ -54,14 +60,20 @@ fn matches_original() {
             }
         }
         let op: Vec<u32> = f[0].split(' ').map(hex).collect();
-        let mut h = Hooks { answer: op[1], calls: Vec::new() };
+        let mut h = Hooks { answer: op[1], stop: op[2] != 0, calls: Vec::new() };
         let r = common::run(&mut m, |m| checker::check(m, &mut h, op[0]));
-        let res = if r.is_some() { "ok" } else { "fault" };
+        let res = if m.exit_code.is_some() {
+            "exit"
+        } else if r.is_some() {
+            "ok"
+        } else {
+            "fault"
+        };
         let c = if h.calls.is_empty() { "-".to_string() } else { h.calls.join(";") };
         let got = format!("{c} | {res} | {:08x}", digest(&m));
         assert_eq!(got, f[2..].join(" | "), "{line}");
         *seen.entry(res).or_insert(0) += 1;
     }
     eprintln!("{seen:?}");
-    assert!(seen.len() >= 2, "{seen:?}");
+    assert!(seen.len() >= 3, "{seen:?}");
 }

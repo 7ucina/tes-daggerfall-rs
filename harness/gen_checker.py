@@ -9,16 +9,18 @@ sometimes broken.
 
 Stubbed, logged: A29BA (the heap check: its pointer; answers 0 or 1),
 CE8D5 (XnGine's check: the mark), A148C (printf: format, tag), 50069
-(the fatal box: its text; returns, so the checks go on).
+(the fatal box: its text; returns, so the checks go on, or ends the
+game).
 
 Usage: gen_checker.py FALL.EXE [seed] [n]
 
 Lines:
-  mark answer | pokes | calls | result | digest
-- answer: what A29BA answers.
+  mark answer stop | pokes | calls | result | digest
+- answer: what A29BA answers; stop: 1, the fatal box ends the game
+  (the switch cleared; unless [1962AA] is set), as 50069 does.
 - pokes: `addr:size:value` (hex) written before the call, in order.
 - calls: the stubs' calls (`;` separated), or `-`.
-- result: ok, or fault.
+- result: ok, fault, or exit (the box ended the game).
 - digest: fnv of the buffer 300000..308000, the top 200h bytes and the
   words [18DBFC], [1A9B14], [1A9B18], [188A9B], [188A9F] after."""
 import os
@@ -41,7 +43,7 @@ BLOCKS, BLOCKS_SIZE = 0x195E1C, 0x1A9B34
 WORDS = (MARK, 0x1A9B14, 0x1A9B18, 0x188A9B, 0x188A9F)
 
 calls = []
-heap = {'answer': 0}
+heap = {'answer': 0, 'stop': 0}
 
 
 def heapchk(m):
@@ -61,6 +63,11 @@ def printf(m):
 
 def fatal(m):
     calls.append('fatal %x' % m.reg('eax'))
+    if heap['stop']:   # the box as the game shows it: the switch off, the game ended
+        m.w32(SWITCH, 0)
+        if m.u8(0x1962AA) == 0:
+            m.exited = 10
+            m.uc.emu_stop()
 
 
 e.stub(0xA29BA, heapchk)
@@ -77,9 +84,10 @@ def fnv(b):
 
 
 SLOT = 0x60
-OBJ_AREA = (BUF, BUF + 0x4000)   # objects, 60h apart
-REC_AREA = BUF + 0x4000          # kind-0Eh records
-BLK_AREA = BUF + 0x5000          # memory blocks
+OBJ_AREA = (BUF + 0x1000, BUF + 0x5000)   # objects, 60h apart
+REC_LOW = BUF                     # kind-0Eh records below the objects (a
+REC_HIGH = BUF + 0x5000           # negative section offset) or above
+BLK_AREA = BUF + 0x6000           # memory blocks
 
 
 def tree(p, objs, ids):
@@ -127,22 +135,25 @@ def objects(p):
         else:
             p.append((o + 0x33, 4, 0))
     # kind-0Eh map objects with records
-    rec = REC_AREA
+    recs = [REC_LOW, REC_HIGH]
     for o in maps[1:]:
-        if r.random() < 0.6:
+        if r.random() < 0.6 and recs[1] + 0x18 * 7 <= BLK_AREA:
             p.append((o, 1, 0xE))
             b = o + 0x47
             n = r.choice([0, 1, 2, 3, r.randrange(0, 6), 0xFFFF])
             p.append((b + 0x18, 2, n))
+            w = 0 if r.random() < 0.4 and recs[0] + 0x18 * 7 <= OBJ_AREA[0] else 1
+            rec = recs[w]
             off = (rec - b) & 0xFFFF
             if rec - b > 0x7FFF:
                 off = 0x7FF0
             p.append((b + 0x24 + 8, 2, off))
             start = (b + (off if off < 0x8000 else off - 0x10000)) & 0xFFFFFFFF
-            for k in range(min(n, 6) if n != 0xFFFF else 0):
+            # the records counted, and one past them (not looked at)
+            for k in range(min(n, 5) + 1 if n != 0xFFFF else 0):
                 ptr = r.choice([0, 0] + objs) if objs else 0
                 p.append((start + k * 0x18 + 0x10, 4, ptr))
-            rec += 0x18 * 6
+            recs[w] += 0x18 * 7
     if head:
         p.append((head + 0x3F, 4, roots['maps']))
     p.append((WORLD, 4, roots['world']))
@@ -178,7 +189,11 @@ def blocks(p):
     if r.random() < 0.05 and addrs:
         head = TOP - r.randrange(4, 0x20)
     p.append((BLOCKS, 4, head))
-    p.append((BLOCKS_SIZE, 4, r.choice([size_limit, a - lo, a - lo - 0x12, 0x10])))
+    # the region's end exactly at the last block, or just past
+    sizes_ = [size_limit, a - lo, a - lo - 0x12, 0x10]
+    if addrs:
+        sizes_ += [addrs[-1] - lo, addrs[-1] - lo - 1]
+    p.append((BLOCKS_SIZE, 4, r.choice(sizes_)))
 
 
 for n in range(N):
@@ -193,6 +208,8 @@ for n in range(N):
     pokes.append((SWITCH, 4, 0 if r.random() < 0.1 else r.choice([1, 0x100, 0xFFFFFFFF])))
     pokes.append((XN, 4, r.choice([0, 0, 1])))
     heap['answer'] = r.choice([0, 0, 0, 1])
+    heap['stop'] = int(r.random() < 0.3)
+    pokes.append((0x1962AA, 1, r.choice([0, 0, 1])))
     pokes.append((0x143550, 4, r.getrandbits(32)))
     objects(pokes)
     blocks(pokes)
@@ -204,7 +221,9 @@ for n in range(N):
         res = 'ok'
     except emu.Fault:
         res = 'fault'
+    except emu.GameExit:
+        res = 'exit'
     words = b''.join(e.read(w, 4) for w in WORDS)
     d = fnv(e.read(BUF, SIZE) + e.read(TOP - 0x200, 0x200) + words)
-    print('%x %x | %s | %s | %s | %08x' % (mark, heap['answer'], ','.join('%x:%x:%x' % (a, s, v & ((1 << 8 * s) - 1)) for a, s, v in pokes),
+    print('%x %x %x | %s | %s | %s | %08x' % (mark, heap['answer'], heap['stop'], ','.join('%x:%x:%x' % (a, s, v & ((1 << 8 * s) - 1)) for a, s, v in pokes),
                                        ';'.join(calls) or '-', res, d), flush=True)
