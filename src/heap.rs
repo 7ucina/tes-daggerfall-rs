@@ -321,8 +321,25 @@ fn grow_size(m: &Machine, size: u32) -> Option<u32> {
     if t2 == 0 { None } else { Some(t2) }
 }
 
-/// B3476: add a miniheap big enough for `size`. False when it can't.
+/// B3525: grow the heap for `size`. DOS/4G (extender 1, flavour 0) and
+/// kind 9 add a DPMI miniheap (B3476); the others extend the program's
+/// own block through DOS (B836B, int 21h 4Ah/EDh), which is not modelled:
+/// a booted session is DOS/4G (src/boot_table.rs), and an unbooted image
+/// (extender 0, as gen_text.py runs the text handlers on) stops there.
 fn grow(m: &mut Machine, size: u32) -> bool {
+    let ext = m.r8(EXTENDER);
+    if ext == 1 && m.r8(EXTENDER_SUB) == 0 || ext == 9 {
+        return grow_dpmi(m, size);
+    }
+    if m.r32(GROWABLE) == 0 || m.r32(MEM_END) == 0xFFFF_FFFE || grow_size(m, size).is_none() {
+        return false;
+    }
+    m.bound_stop();
+    false
+}
+
+/// B3476: add a miniheap big enough for `size`. False when it can't.
+fn grow_dpmi(m: &mut Machine, size: u32) -> bool {
     if m.r32(GROWABLE) == 0 || m.r32(MEM_END) == 0xFFFF_FFFE {
         return false;
     }

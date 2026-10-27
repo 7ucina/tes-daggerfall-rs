@@ -165,7 +165,7 @@ impl daggerfall::picture::PictureHooks for Ed<'_> {
     }
 }
 
-/// One editor line (gen_typing.py's second stream); a mismatch's message.
+/// One editor line (gen_typing.py's second and third streams); a mismatch's message.
 fn editor(e: &mut Engine, mem: &[u8], top: u32, line: &str) -> Option<String> {
     let f: Vec<&str> = line.split(" | ").collect();
     let w: Vec<&str> = f[1].split(' ').collect();
@@ -185,6 +185,11 @@ fn editor(e: &mut Engine, mem: &[u8], top: u32, line: &str) -> Option<String> {
     m.w8(0x12_B508, v[6] as u8);
     m.w8(0x46C, (m.r8(0x46C) & !0x20) | (v[7] as u8) << 5);
     m.w32(0x14_2388, v[8]);
+    // the third stream's memory checker noting byte
+    let mc = w.get(13) == Some(&"mc");
+    if mc {
+        m.w8(0x18_8AAD, hex(w[14]) as u8);
+    }
     // escape's scan code: the one the unshifted key table gives 1Bh for
     let tables = m.r32(0x14_2393);
     let esc = (0..0x80).find(|&k| m.r8(tables + k) == 0x1B).unwrap() as u8 + 1;
@@ -202,7 +207,7 @@ fn editor(e: &mut Engine, mem: &[u8], top: u32, line: &str) -> Option<String> {
     for &(a, k) in STATE.iter() {
         st.extend_from_slice(&m.mem[a as usize..(a + k) as usize]);
     }
-    let got = format!(
+    let mut got = format!(
         "{outcome} | {} | scr {:08x} text {:08x} kept {:08x} st {:08x}",
         if hk.calls.is_empty() { "-".to_string() } else { hk.calls.join(",") },
         common::fnv(&m.mem[scr..scr + 64000]),
@@ -210,6 +215,9 @@ fn editor(e: &mut Engine, mem: &[u8], top: u32, line: &str) -> Option<String> {
         common::fnv(&m.mem[0x19_0B44..0x19_0BE4]),
         common::fnv(&st)
     );
+    if mc {
+        got += &format!(" mc {:08x}", common::fnv(&m.mem[0x18_8AB0..0x18_8AC0]));
+    }
     let want = f[2..].join(" | ");
     if got != want { Some(format!("{}: want {want}, got {got}", f[0])) } else { None }
 }
