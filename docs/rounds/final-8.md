@@ -81,3 +81,7 @@ Two more points for whoever continues:
   with `1c;-;31;-` repeating. As written, it runs out and the sequence
   wraps around.
 - The block takes about 20 minutes to generate.
+
+**Landed since**: block (d) is block 20; see final-8d.md. The causes above
+turned out to be the shared bound count and the movies played under a
+stubbed C1500.

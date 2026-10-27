@@ -23,6 +23,9 @@ pub fn answer(d: &mut Defaults, m: &mut Machine, addr: u32, args: &[u32]) -> Opt
         0x2_C406 => crate::quests::person_spoken(m, a(0)),
         // 31843(kind, a, b): a faction's person's quest event (quests.rs)
         0x3_1843 => crate::quests::faction_event(m, d, a(0), a(1), a(2)),
+        // 4BCA6: the current quest ended, its objects dropped (quests.rs;
+        // qcom's end action - the tutorial's)
+        0x4_BCA6 => crate::quests::end_current(m, d).map(|_| 0),
         // 40C87(now): the guards sent (guards.rs)
         0x4_0C87 => crate::guards::send(m, &mut ByCall::new(d), a(0)).map(|_| 0),
         // 4083A(person, x, z): a spot a person may be moved to (guards.rs;

@@ -1630,3 +1630,33 @@ fn final2_routes_run() {
         assert_eq!(e.defaulted().get(&a), None, "{a:x} runs for real");
     }
 }
+
+/// Final 8d's routes, by effect: 2CE9E (a quest symbol's text, the
+/// tutorial's messages) and 4BCA6 (the current quest ended, qcom's end
+/// action) run for real.
+#[test]
+fn final8d_routes_run() {
+    let Some(mut e) = new_game() else { return };
+    let t = 0x1FF_F000;
+    // 2CE9E with no current quest: the text "BLANK" (its pointer), not 0
+    e.m.w32(0x19_9764, 0);
+    let blank = e.m.r32(0x18_467C);
+    assert_ne!(blank, 0);
+    assert_eq!(answer(&mut e, 0x2_CE9E, &[0x2520, 1, 0]), blank, "the symbol's text");
+    // 4BCA6: a started quest ended - its number noted, running cleared
+    for (i, b) in b"S0000001.QBN\0".iter().enumerate() {
+        e.m.w8(t + i as u32, *b);
+    }
+    let q = answer(&mut e, 0x4_BDB7, &[t]);
+    assert_ne!(q, 0, "the quest started");
+    e.m.w32(0x19_9764, q);
+    e.m.w32(daggerfall::quests::RUNNING_FLAG, 1);
+    e.m.w32(daggerfall::quests::ENDED, 0xFFFF);
+    let number = e.m.r16(q) as i16 as i32 as u32;
+    answer(&mut e, 0x4_BCA6, &[q]);
+    assert_eq!(e.m.r32(daggerfall::quests::ENDED), number, "its number noted");
+    assert_eq!(e.m.r32(daggerfall::quests::RUNNING_FLAG), 0, "running cleared");
+    for a in [0x2_CE9E, 0x4_BCA6] {
+        assert_eq!(e.defaulted().get(&a), None, "{a:x} runs for real");
+    }
+}

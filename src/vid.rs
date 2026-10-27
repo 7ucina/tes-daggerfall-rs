@@ -135,6 +135,11 @@ pub trait VidHooks {
     /// SOS's sample started (EAX the handle) / stopped; the intro's 4FF2E,
     /// and A0040 when it clears the VGA's A0000h.
     fn call(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32;
+    /// Whether intro.c's movies call the player C1500 for real (false: a
+    /// caller that stubs it, as gen_turns does, answering 0 at once).
+    fn plays(&mut self) -> bool {
+        true
+    }
 }
 
 fn int21(h: &mut impl VidHooks, m: &mut Machine, eax: u32, ebx: u32, ecx: u32, edx: u32) -> Regs {
@@ -901,7 +906,9 @@ fn wait_release(h: &mut impl VidHooks, m: &mut Machine) {
 fn movie(h: &mut impl VidHooks, m: &mut Machine, file: u32, x: u32) -> Option<()> {
     wait_release(h, m);
     let p = crate::disk::path(m, file)?;
-    play_in(h, m, p, x, 0, 1)?;
+    if h.plays() {
+        play_in(h, m, p, x, 0, 1)?;
+    }
     Some(())
 }
 
