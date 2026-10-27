@@ -240,7 +240,8 @@ def main():
     # defaults-9: the library pick 39C09 itself, on its own stream: the
     # popup answers -1 (still choosing: the pointer drawn, the screen
     # copied) a few times, then a row or -2; out of answers, -2. Rows stay
-    # under 200h: past 7FFFh named records the walk's word index wraps
+    # under 100h (inside the work buffer's own records): further, the walk
+    # crosses the zeroed gap and its word index wraps
     # below the work buffer, into memory (stack, code) the two sides don't
     # share
     r = random.Random((int(sys.argv[3]) if len(sys.argv) > 3 else 1) * 1000 + 39)
@@ -252,10 +253,11 @@ def main():
         lseed, wseed = r.getrandbits(32), r.getrandbits(32)
         density = r.choice([0, 0x40, 0xc0, 0xc0, 0xff, 0xff])
         idrange = r.choice([4, 12, 256])
-        page = [0, 0, 0, 0, 0, 0, 1, r.randrange(320), r.randrange(200), 0, 0]
+        page = [0, 0, 0, 0, 0, 0, 1, r.choice([r.randrange(320), 0xffe0]), r.choice([r.randrange(200), 0xfff8]), 0, 0]
         fs = [2, 0, 0, 0xffff, r.choice([0, 1, 4, 0xff]), 8, 0xffff, 0x38228, 0]
-        script = [0xffff] * r.choice([0, 0, 1, 2, 5]) + [r.choice([0, 1, 2, 5, 0x20, 0x7f, 0x80, 0x100, 0xfffe, 0xfffe,
-                                                                 r.randrange(0x200)])]
+        # (other negative words keep it choosing, as -1 does)
+        script = [r.choice([0xffff, 0xffff, 0xffff, 0x8000, 0xfff0])] * r.choice([0, 0, 1, 2, 5]) + [r.choice([0, 1, 2, 5, 0x20, 0x7f, 0x80, 0x100, 0xfffe, 0xfffe,
+                                                                 r.randrange(0x100)])]
         if r.random() < 0.1:
             script = script[:-1]
         answers[:] = script

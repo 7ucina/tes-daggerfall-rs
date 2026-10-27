@@ -1061,12 +1061,22 @@ fn defaults9_routines_run() {
     let before = e.m.mem[item as usize..item as usize + 0x80].to_vec();
     answer(&mut e, 0x6_0430, &[item, 0xFFFF_FFFF]);
     assert_ne!(e.m.mem[item as usize..item as usize + 0x80].to_vec(), before, "the item made");
+    // ... and the chosen ones by their number: two give two names
+    let name = |m: &daggerfall::machine::Machine, a: u32| (0..0x20).map(|i| m.r8(a + i)).take_while(|&b| b != 0).collect::<Vec<u8>>();
+    answer(&mut e, 0x6_0430, &[item, 0]);
+    let first = name(&e.m, item);
+    answer(&mut e, 0x6_0430, &[item, 1]);
+    assert_ne!(name(&e.m, item), first, "magic items 0 and 1");
     // A0024: a block freed
     let b = daggerfall::heap::alloc(&mut e.m, 0x40, 0x17_0C67, 1);
     assert_ne!(b, 0);
     answer(&mut e, 0xA_0024, &[b, 0x17_0C67, 2]);
-    // 3C0D3: the other skills shown in the box
+    assert_eq!(daggerfall::heap::alloc(&mut e.m, 0x40, 0x17_0C67, 3), b, "the block freed and taken again");
+    // 3C0D3: the other skills listed for the box
+    let list = e.m.r32(0x19_5C44) + 0xD6D8;
+    e.m.w8(list, 0);
     answer(&mut e, 0x3_C0D3, &[]);
+    assert_ne!(e.m.r8(list), 0, "the list built");
     for a in [0x8_2487, 0x4_B796, 0x3_C8B2, 0x6_AED1, 0x9_7101, 0x6_0430, 0xA_0024, 0x3_C0D3] {
         assert_eq!(e.defaulted().get(&a), None, "{a:x} runs for real");
     }
