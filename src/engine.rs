@@ -897,6 +897,22 @@ impl Defaults {
                 let _ = crate::talkscreen::frame(m, &mut Screens(self));
                 return 0;
             }
+            // the conversation's buttons reached by address (converse.rs):
+            // the end 15F4E, a click on the list 17348 (its number), ask
+            // 1625D
+            0x1_5F4E => {
+                let _ = crate::converse::end(m, &mut Screens(self));
+                return 0;
+            }
+            0x1_7348 => {
+                let k = args.first().copied().unwrap_or(0);
+                let _ = crate::converse::click_list(m, &mut Screens(self), k);
+                return 0;
+            }
+            0x1_625D => {
+                let _ = crate::converse::ask(m, &mut Screens(self));
+                return 0;
+            }
             // 37740: the spellmaker's spin on its closing key (37732),
             // reached from its frame (frame.rs runs 37014 for real)
             0x3_7740 => {
@@ -1036,6 +1052,13 @@ impl Defaults {
                 let id = args.first().copied().unwrap_or(0);
                 let kind = args.get(1).copied().unwrap_or(1);
                 let _ = crate::msgbox::open_record(m, &mut Screens(self), id, kind);
+                return 0;
+            }
+            // 3F181: the same box only put up (its frames the caller's)
+            0x3_F181 if self.feed.is_some() => {
+                let id = args.first().copied().unwrap_or(0);
+                let kind = args.get(1).copied().unwrap_or(1);
+                let _ = crate::msgbox::put_up_record(m, &mut Screens(self), id, kind);
                 return 0;
             }
             // 3EDF4 (quest q's message) and 3EEE0 (the quest file named's):

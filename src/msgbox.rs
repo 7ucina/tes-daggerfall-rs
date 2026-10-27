@@ -844,6 +844,31 @@ fn kind_flags(m: &mut Machine, kind: u32) -> u32 {
     }
 }
 
+/// 3F181: as 3F09F, but the box is only put up (the mode pushed and made
+/// 8, the buttons held noted, the mouse read): its loop (3F25E) is left to
+/// the caller's frames. None where the original faults.
+pub fn put_up_record(m: &mut Machine, h: &mut impl ModalHooks, id: u32, kind: u32) -> Option<()> {
+    m.guard(|m| {
+        if m.r8(KIND) != 0 {
+            return Some(());
+        }
+        h.call(m, 0x8_0637, &[]);
+        save_screen(m, 0x356)?;
+        screen::font_select(m, 4);
+        let flags = kind_flags(m, kind);
+        if record_box(m, h, id, BLOCK, flags)? {
+            m.w8(KIND, kind as u8);
+            push_mode(m);
+            m.w8(MODE, 8);
+            m.w8(SHOWN, 1);
+            m.w8(HELD, m.r8(MOUSE));
+            h.call(m, 0x12_B136, &[]);
+        }
+        Some(())
+    })
+    .flatten()
+}
+
 /// 3F09F: the message box of TEXT.RSC's record `id`, kind `kind` (a word),
 /// unless one is open: 80637, the screen saved, the record's box (3E8A8)
 /// into [199654]; one that fitted (a long one was paged through and is

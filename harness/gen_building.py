@@ -43,7 +43,7 @@ OPS = ['shop', 'shop', 'house', 'house', 'enter', 'restock', 'putback', 'visited
        'talk', 'talk', 'talk', 'person', 'first', 'screen', 'door', 'door', 'activate']
 # stubbed callees: the registers they take
 STUBS = {0x7d24f: 1, 0x92349: 0, 0x5f75b: 2, 0x60430: 2, 0x6077f: 2, 0x59b7b: 1,
-         0x12b136: 0, 0x6cb53: 2, 0x4bdb7: 1, 0x59973: 1, 0x31843: 3, 0x2c406: 1, 0x4cb5d: 1,
+         0x12b136: 0, 0x6cb53: 2, 0x4bdb7: 1, 0x59973: 1, 0x31843: 3, 0x2c406: 1,
          0x15674: 1, 0x6dc35: 1, 0x7cba1: 1,
          0x873de: 0, 0x3f09f: 2, 0x64589: 2,
          0x75e08: 2, 0x75ea2: 2, 0x75f48: 2,

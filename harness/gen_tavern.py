@@ -37,7 +37,7 @@ OPS = ['frame'] * 8 + ['open', 'close', 'room', 'rent', 'rent', 'rent', 'pay', '
                        'talk', 'rented', 'left', 'extend', 'book', 'use', 'first', 'nth', 'nth', 'random',
                        'random', 'grid']
 STUBS = {0x12b136: 0, 0x42f0f: 1, 0x6cb53: 2, 0x142790: 0, 0x8c4e4: 1, 0x3f09f: 2, 0x3ec2a: 2, 0x7d3ca: 1,
-         0x7d5d9: 0, 0x144f68: 4, 0x69938: 3, 0x12db50: 1, 0x59973: 1, 0x31843: 3, 0x2c406: 1, 0x4cb5d: 1,
+         0x7d5d9: 0, 0x144f68: 4, 0x69938: 3, 0x12db50: 1, 0x59973: 1, 0x31843: 3, 0x2c406: 1,
          0x15674: 1}
 REGS = ('eax', 'edx', 'ebx', 'ecx')
 ANSWERED = (0x42f0f, 0x6cb53, 0x7d5d9)
