@@ -328,6 +328,38 @@ def store_script(e):
             + [((), 0, 0, 0, head), ((), 2, 0, 0, head), ((), 0, 0, 0, head)] + [((), 0, 0, 0)] * 8)
 
 
+def buy(e):
+    # a character (as `character`) in Daggerfall (17, 1231) before the
+    # door of a shop that sells (building record 116CB44, kind 5): the
+    # camera and the player's object at x 679EBCh, z 8F133Dh, all three
+    # turned to heading 480h; the open spell on it (as `shop`), and the
+    # first quest given ([1997AE]: the shop's clerk is of faction 1FEh,
+    # whom 751DB's 4CD80 would otherwise send off on it)
+    out = character(e)
+    for o in (e.u32(CAMERA), e.u32(PLAYER_OBJECT), e.u32(VEHICLE)):
+        out.append((o + 3, 2, 0x480))
+    c = e.u32(CAMERA)
+    dx, dz = 0x679EBC - e.u32(c + 7), 0x8F133D - e.u32(c + 0xF)
+    for o in (c, e.u32(PLAYER_OBJECT)):
+        out.append((o + 7, 4, (e.u32(o + 7) + dx) & 0xFFFFFFFF))
+        out.append((o + 0xF, 4, (e.u32(o + 0xF) + dz) & 0xFFFFFFFF))
+    p = e.u32(PLAYER)
+    return out + [(p + 0x89, 1, e.u8(p + 0x89) | 0x40), (0x1997AE, 1, 1)]
+
+
+def buy_script(e):
+    # the door clicked (as `shop`'s), inside turned right (11 turns) and
+    # walked to the counter (8 steps); the clerk (16E0536, serving)
+    # clicked (751DB: the selling menu), its second button (769ED: 76A15,
+    # the trade window), an item of the player's picked, the sell button
+    def click(at, b=1):
+        return [((), 0, 0, 0, at), ((), b, 0, 0, at), ((), 0, 0, 0, at)]
+    wait = [((), 0, 0, 0)]
+    return (click((2, 2), 2) + wait + [((0x4d,), 0, 0, 0)] * 11 + [((0x48,), 0, 0, 0)] * 8 + wait
+            + click((160, 72), 2) + wait * 2 + click((160, 73)) + wait * 2 + click((175, 60)) + wait * 2
+            + click((242, 140)) + wait * 4)
+
+
 def save_script(e):
     # control and B (input.c's quick save: 7B222 saving) in the first
     # turn; its frames fed (Enter acts on slot 0, its name box taken by
@@ -359,7 +391,8 @@ STARTS = [(None, None, None), ((17, 179, 't'), None, None), ((23, 0, 't'), None,
           ((23, 0, 't'), 48, house, house_script),
           ((23, 0, 't'), 24, character, save_script, True),
           ((23, 0, 't'), 56, shop, shop_script, 'view'),
-          ((23, 0, 't'), 83, shop, store_script, 'view')]
+          ((23, 0, 't'), 83, shop, store_script, 'view'),
+          ((17, 1231, 't'), 46, buy, buy_script, 'view')]
 # DGROUP's C runtime start-up stack: residue of the DOS start-up the
 # Engine doesn't run (nothing reads it), zeroed in the digest
 RESIDUE = (0x1B53D8, 0x1B5520)

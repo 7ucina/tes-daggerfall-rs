@@ -35,7 +35,7 @@ const SCREEN: u32 = 0x14_3550;
 /// vestibule's inner door and the first quest's giver behind the shelf
 /// clicked): the leading turns whose screen and
 /// DGROUP match the original's.
-const MATCHING: [usize; 16] = [64, 64, 64, 32, 32, 32, 64, 32, 64, 39, 64, 32, 48, 24, 56, 83];
+const MATCHING: [usize; 17] = [64, 64, 64, 32, 32, 32, 64, 32, 64, 39, 64, 32, 48, 24, 56, 83, 46];
 const RESIDUE: std::ops::Range<usize> = 0x1B_53D8..0x1B_5520;
 
 /// DGROUP (170000..1B6000) with the residue zeroed, its digest.
