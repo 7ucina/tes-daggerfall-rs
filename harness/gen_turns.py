@@ -16,7 +16,11 @@ swinging; then a fall to the death, fed, through the dying's end 2FA97
 and the death/load screen 50E3F to the intro's 3A3CE, where it stops;
 the fight by the seventh marker; a house's door in the town clicked;
 then 48 turns entering a house in the town by its front door under the
-open spell, turning to the door inside and leaving by it, walking)
+open spell, turning to the door inside and leaving by it, walking;
+then 24 in the town, fed: a quick save (control and B) to slot 0 through
+the save screen 7B222 and its name box, then escape, the options
+screen's load button and slot 0 loaded back - the save screen's own
+frames fed too, `SAVE_CODE`)
 and runs its turns in a row on it, each turn's input written first exactly as
 the Engine's apply_input writes it (the scan table, the mouse buttons and
 motion, a BIOS tick, eight of XnGine's timer counts). Only what stands for
@@ -270,6 +274,16 @@ def house_script(e):
             + [((), 0, 0, 0)] * 6 + [((0x48,), 0, 0, 0)] * 12)
 
 
+def save_script(e):
+    # control and B (input.c's quick save: 7B222 saving) in the first
+    # turn; its frames fed (Enter acts on slot 0, its name box taken by
+    # Enter); escape (the options screen), its load button clicked (43783:
+    # 7B222 loading, Enter loads slot 0), then waiting
+    at = (160, 52)
+    return ([((0x1D, 0x30), 0, 0, 0)] + [((), 0, 0, 0)] * 3 + [((1,), 0, 0, 0), ((), 0, 0, 0)]
+            + [((), 0, 0, 0, at), ((), 1, 0, 0, at), ((), 0, 0, 0, at)] + [((), 0, 0, 0)] * 15)
+
+
 def walk_script(e):
     return [((0x48,), 0, 0, 0)]
 
@@ -288,7 +302,8 @@ STARTS = [(None, None, None), ((17, 179, 't'), None, None), ((23, 0, 't'), None,
           ((17, 179, 't'), None, character, rest_script), (None, 32, exhausted, idle_script, True),
           (None, None, fight, fight_script), (None, 39, fall, walk_script, True, 0x3a3ce),
           (None, None, fight7, fight_script), ((23, 0, 't'), 32, door, door_script),
-          ((23, 0, 't'), 48, house, house_script)]
+          ((23, 0, 't'), 48, house, house_script),
+          ((23, 0, 't'), 24, character, save_script, True)]
 # DGROUP's C runtime start-up stack: residue of the DOS start-up the
 # Engine doesn't run (nothing reads it), zeroed in the digest
 RESIDUE = (0x1B53D8, 0x1B5520)
@@ -303,16 +318,18 @@ MODIFIERS = {0x1D: 8, 0x2A: 1, 0x36: 2, 0x38: 4}
 
 def apply(e, keys, buttons, dx, dy, at=None):
     # what the handler does for the keys let go, then for those pressed
-    # (as Engine::turn's apply_input)
-    was = [e.read(KEYS + c, 1)[0] != 0 for c in range(0xC8)]
+    # (as Engine::turn's apply_input). Its scan table is 80h bytes (a
+    # code's bit 7 is the release): the shift bits [142388], the key
+    # tables' pointer [142393] and the tables follow it
+    was = [e.read(KEYS + c, 1)[0] != 0 for c in range(0x80)]
     for down in (False, True):
-        for c in range(0xC8):
+        for c in range(0x80):
             if (c in keys) == down and was[c] != down:
                 bit = MODIFIERS.get(c, 0)
                 sh = e.u32(SHIFTS)
                 e.w32(SHIFTS, sh | bit if down else sh & ~bit & 0xFFFFFFFF)
                 e.w8(LAST_KEY, c if down else 0)
-    for c in range(0xC8):
+    for c in range(0x80):
         e.w8(KEYS + c, int(c in keys))
     e.w8(BUTTONS, buttons & 1)
     e.w8(BUTTONS + 1, buttons >> 1 & 1)
@@ -374,6 +391,9 @@ def spins(e):
 # tests/turns.rs gives it): the k-th frame shown in a modal loop takes
 # Enter held when k is even, nothing when odd
 BOX_CODE = (0x3E800, 0x3FA00)
+# loadsave.c's save and load screen 7B222 (its own loop shows its frames:
+# the Engine's route of it takes the feed there too)
+SAVE_CODE = (0x7B222, 0x7B9A0)
 
 
 def block(s, count, first, pokes=None, script=None, feed=False, stop=None):
@@ -468,7 +488,8 @@ def block(s, count, first, pokes=None, script=None, feed=False, stop=None):
     # CDD81, the frame shown: in a fed block, inside the message box's code
     # the next frame's input taken (the Engine's ModalHooks)
     def shown(m):
-        if feed and BOX_CODE[0] <= m.u32(m.reg('esp')) < BOX_CODE[1]:
+        ret = m.u32(m.reg('esp'))
+        if feed and (BOX_CODE[0] <= ret < BOX_CODE[1] or SAVE_CODE[0] <= ret < SAVE_CODE[1]):
             present(m)
         m.set_reg('eax', 0)
 

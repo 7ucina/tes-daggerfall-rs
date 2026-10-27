@@ -70,10 +70,16 @@ fn quest_links(m: &mut Machine, h: &mut impl JmemHooks, o: u32) -> bool {
     false
 }
 
-/// A pool block's fault: the note at `line`, the debug print of the
-/// block's tag (+12h, of `tagged`) and the box. True when the game ended.
-fn block_fault(m: &mut Machine, h: &mut impl JmemHooks, line: u32, msg: u32) -> Option<bool> {
+/// A pool block's fault: the note at `line`, the debug print of a
+/// block's tag (its byte +12h, read first: the block before for most
+/// checks, this one for the link's) and the box. True when the game
+/// ended; None where the tag's read faults.
+fn block_fault(m: &mut Machine, h: &mut impl JmemHooks, line: u32, tagged: u32, msg: u32) -> Option<bool> {
     mc_site(m, JMEM_C, line);
+    m.r8(tagged.wrapping_add(0x12));
+    if m.faulted() {
+        return None;
+    }
     crate::object::debug_print(m)?;
     Some(h.fatal(m, msg))
 }
@@ -119,6 +125,7 @@ pub fn check(m: &mut Machine, h: &mut impl JmemHooks, code: u32) -> Option<()> {
         return None;
     }
     let mut b = m.r32(POOL);
+    let mut prev = b;
     let mut steps = 0;
     while b != 0 {
         steps += 1;
@@ -126,24 +133,24 @@ pub fn check(m: &mut Machine, h: &mut impl JmemHooks, code: u32) -> Option<()> {
             m.bound_stop();
             return None;
         }
-        if m.r32(b) != HEADER && block_fault(m, h, 0x12C, 0x17_5B91)? {
+        if m.r32(b) != HEADER && block_fault(m, h, 0x12C, prev, 0x17_5B91)? {
             return None;
         }
         let next = m.r32(b + 4);
-        if next != 0 && b.wrapping_add(0x12).wrapping_add(m.r32(b + 0xC)) != next && block_fault(m, h, 0x132, 0x17_5BA8)? {
+        if next != 0 && b.wrapping_add(0x12).wrapping_add(m.r32(b + 0xC)) != next && block_fault(m, h, 0x132, b, 0x17_5BA8)? {
             return None;
         }
         let size = m.r32(b + 0xC);
-        if (size == 0 || size as i32 > m.r32(POOL_SIZE) as i32) && block_fault(m, h, 0x138, 0x17_5BC1)? {
+        if (size == 0 || size as i32 > m.r32(POOL_SIZE) as i32) && block_fault(m, h, 0x138, prev, 0x17_5BC1)? {
             return None;
         }
         let pool = m.r32(POOL);
-        if (b < pool || (pool.wrapping_add(m.r32(POOL_SIZE)) as i32) < b as i32) && block_fault(m, h, 0x13E, 0x17_5BDC)? {
+        if (b < pool || (pool.wrapping_add(m.r32(POOL_SIZE)) as i32) < b as i32) && block_fault(m, h, 0x13E, prev, 0x17_5BDC)? {
             return None;
         }
-        let prev = b;
+        prev = b;
         b = m.r32(b + 4);
-        if b != 0 && m.r32(b + 8) != prev && block_fault(m, h, 0x147, 0x17_5BFA)? {
+        if b != 0 && m.r32(b + 8) != prev && block_fault(m, h, 0x147, prev, 0x17_5BFA)? {
             return None;
         }
         if m.faulted() {

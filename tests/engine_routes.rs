@@ -1014,6 +1014,24 @@ fn equipmisc_routines_run() {
     }
 }
 
+/// The house block's routes (wholeframe-12) the turns don't tell apart:
+/// 3D01C counts a skill's uses as the port does with its own two
+/// arguments, and 824C1 ends climbing ([1940DB] bit 5 cleared).
+#[test]
+fn house_routes_run() {
+    let Some(mut e) = new_game() else { return };
+    let before = e.m.mem.clone();
+    answer(&mut e, 0x3_D01C, &[5, 3]);
+    let routed = e.m.mem.clone();
+    assert!(routed != before, "3D01C counted the uses");
+    e.m.mem.copy_from_slice(&before);
+    daggerfall::character::add_skill_uses(&mut e.m, 5, 3);
+    assert!(e.m.mem == routed, "3D01C as add_skill_uses(5, 3)");
+    e.m.w8(0x19_40DB, e.m.r8(0x19_40DB) | 0x20);
+    answer(&mut e, 0x8_24C1, &[]);
+    assert_eq!(e.m.r8(0x19_40DB) & 0x20, 0, "824C1 ended the climb");
+}
+
 /// startup's routes: the tables 4BA70 (set by the new game's start-up
 /// too), the pool release 69F39, and the clean exit 4FF57, which shuts
 /// everything down (the region tables freed) and ends the game.

@@ -168,9 +168,11 @@ const MOUSE: u32 = 0x12_AC00;
 fn apply_input(m: &mut Machine, inp: &Input) {
     // XnGine's keyboard handler (142840) as each key's change reaches it:
     // the keys let go, then those pressed, each noting its scan code (0
-    // let go) in [142307] and its shift, control or alt bit in [142388]
+    // let go) in [142307] and its shift, control or alt bit in [142388].
+    // Its scan table is 80h bytes (a code's bit 7 is the release): the
+    // shift bits, the key tables' pointer [142393] and the tables follow
     for down in [false, true] {
-        for c in 0..0xC8u32 {
+        for c in 0..0x80u32 {
             let now = inp.keys.contains(&(c as u8));
             if now == down && (m.r8(input::KEYS + c) != 0) != down {
                 let bit = match c {
@@ -186,7 +188,7 @@ fn apply_input(m: &mut Machine, inp: &Input) {
             }
         }
     }
-    for c in 0..0xC8u32 {
+    for c in 0..0x80u32 {
         m.w8(input::KEYS + c, inp.keys.contains(&(c as u8)) as u8);
     }
     m.w8(input::BUTTONS, inp.left as u8);
@@ -426,13 +428,6 @@ impl Defaults {
                 0x12_A2D0 => {
                     crate::xninit::set_view(m, a(0), a(1), a(2), a(3));
                     return 0;
-                }
-                // 6A319: the profiling marker [18DBFC] = its code; the
-                // memory checks it runs while [187CAD] is set stay a
-                // default
-                0x6_A319 if m.r32(0x18_7CAD) == 0 => {
-                    m.w32(0x18_DBFC, a(0));
-                    return a(0);
                 }
                 0x12_A274 => {
                     crate::xninit::set_focal(m, a(0), a(1));
@@ -990,6 +985,13 @@ impl Defaults {
             }
             0x5_9E2B => {
                 let _ = crate::book::close(m, &mut Screens(self));
+                return 0;
+            }
+            // 7B222, the save and load screen (savescreen.rs): its loop
+            // waits for a key or a click, so only under a feed
+            0x7_B222 if self.feed.is_some() => {
+                let save = args.first().copied().unwrap_or(0);
+                let _ = crate::savescreen::run(m, &mut Screens(self), save);
                 return 0;
             }
             // 3EC2A, the message box: shown for real when the front end
@@ -2263,6 +2265,32 @@ impl crate::automap::AutomapHooks for Screens<'_> {
     }
     /// The buffer as the last pick left it.
     fn stale_pick(&mut self, _: &mut Machine, _: u32) {}
+}
+
+impl crate::savescreen::SaveScreenHooks for Screens<'_> {
+    fn call(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32 {
+        let a = |i: usize| args.get(i).copied().unwrap_or(0);
+        match addr {
+            // CDD81: the screen's frame shown, the next input taken
+            0xC_DD81 => {
+                self.0.present(m);
+                0
+            }
+            0x12_B136 => {
+                self.0.mouse_read(m);
+                0
+            }
+            0x6_CB53 => self.load_file(m, a(0)),
+            // the C runtime's open, read and close, on the DOS model
+            0x9_DC59 => crate::clib::open(m, a(0), a(1), 0),
+            0xA_00CB => crate::clib::read(m, a(0), a(1), a(2)),
+            0x9_DEA7 => crate::clib::close(m, a(0)),
+            // the game saved and loaded (save.rs)
+            0x7_A638 => crate::save::save_game(m, self.0, a(0), a(1)).unwrap_or(0),
+            0x7_A983 => crate::save::load_game(m, self.0, a(0)).unwrap_or(0),
+            _ => self.0.answer(m, addr, args),
+        }
+    }
 }
 
 impl crate::options::OptionsHooks for Screens<'_> {
