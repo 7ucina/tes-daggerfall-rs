@@ -321,8 +321,25 @@ fn grow_size(m: &Machine, size: u32) -> Option<u32> {
     if t2 == 0 { None } else { Some(t2) }
 }
 
-/// B3476: add a miniheap big enough for `size`. False when it can't.
+/// B3525: grow the heap for `size`. DOS/4G (extender 1, flavour 0) and
+/// kind 9 add a DPMI miniheap (B3476); the others extend the program's
+/// own block through DOS (B836B, int 21h 4Ah/EDh), which is not modelled:
+/// a booted session is DOS/4G (src/boot_table.rs), and an unbooted image
+/// (extender 0, as gen_text.py runs the text handlers on) stops there.
 fn grow(m: &mut Machine, size: u32) -> bool {
+    let ext = m.r8(EXTENDER);
+    if ext == 1 && m.r8(EXTENDER_SUB) == 0 || ext == 9 {
+        return grow_dpmi(m, size);
+    }
+    if m.r32(GROWABLE) == 0 || m.r32(MEM_END) == 0xFFFF_FFFE || grow_size(m, size).is_none() {
+        return false;
+    }
+    m.bound_stop();
+    false
+}
+
+/// B3476: add a miniheap big enough for `size`. False when it can't.
+fn grow_dpmi(m: &mut Machine, size: u32) -> bool {
     if m.r32(GROWABLE) == 0 || m.r32(MEM_END) == 0xFFFF_FFFE {
         return false;
     }
@@ -441,6 +458,23 @@ pub fn mc_site(m: &mut Machine, file: u32, line: u32) {
     m.w32(MC_LINE, line);
 }
 
+/// A0ED9(line, file) by address (stack, ret 8), in full: with a
+/// checker's hook in [18D754] not already running ([18D758] clear), the
+/// hook A8DB9(0) first (`hook`); then the site (`mc_site`), and with the
+/// checker on ([188ACB]) and not nested ([188ACC]) the site kept again at
+/// [188AA4] / [188AA8] and the depth [188AAD] up one.
+pub fn site_call(m: &mut Machine, line: u32, file: u32, hook: impl FnOnce(&mut Machine)) {
+    if m.r32(MC_HOOK) != 0 && m.r32(MC_HOOK_BUSY) == 0 {
+        hook(m);
+    }
+    mc_site(m, file, line);
+    if m.r8(MC_ENABLED) != 0 && m.r8(MC_NEST) == 0 {
+        m.w32(0x18_8AA4, file);
+        m.w32(0x18_8AA8, line);
+        m.w8(0x18_8AAD, m.r8(0x18_8AAD).wrapping_add(1));
+    }
+}
+
 /// A0F39(value, line, file) (stack, ret 0Ch): the call-site note the
 /// runtime's checked memset/memcpy/sprintf wrappers make before the real
 /// routine (e.g. A0040 memset, A1023 memcpy). The value is kept only at
@@ -478,4 +512,90 @@ pub fn alloc(m: &mut Machine, size: u32, file: u32, line: u32) -> u32 {
 pub fn release(m: &mut Machine, ptr: u32, file: u32, line: u32) {
     mc_site(m, file, line);
     checked_free(m, ptr);
+}
+
+/// _heapwalk's answers.
+pub const HEAP_OK: u32 = 0;
+pub const HEAP_EMPTY: u32 = 1;
+pub const HEAP_BADNODE: u32 = 3;
+pub const HEAP_END: u32 = 4;
+
+/// A2A84 _heapwalk over the heaps from `heap`: `entry` (+0 the block,
+/// +4 its selector, +6 its size, +0Ah 1 while free) moves to the next
+/// block. An entry of 0 starts at `heap`'s first block; a block whose
+/// length doesn't move forward is a bad node; the end of the last heap
+/// clears the entry.
+pub fn heap_walk(m: &mut Machine, entry: u32, heap: u32) -> u32 {
+    if heap == 0 {
+        return HEAP_EMPTY;
+    }
+    let p = m.r32(entry);
+    let (mut h, mut cur);
+    if p == 0 {
+        h = heap;
+        cur = heap.wrapping_add(0x2C);
+    } else {
+        // the heap holding p (or the last one)
+        h = m.r32(HEAP_FIRST);
+        loop {
+            let next = m.r32(h.wrapping_add(8));
+            if next == 0 || (h <= p && p < next) {
+                break;
+            }
+            h = next;
+        }
+        let end = (m.r32(p) & !1).wrapping_add(p);
+        if end <= p {
+            return HEAP_BADNODE;
+        }
+        cur = end;
+    }
+    while m.r32(cur) == 0xFFFF_FFFF {
+        let next = m.r32(h.wrapping_add(8));
+        if next == 0 {
+            m.w16(entry + 4, 0);
+            m.w32(entry + 0xA, 0);
+            m.w32(entry + 6, 0);
+            m.w32(entry, 0);
+            return HEAP_END;
+        }
+        h = next;
+        cur = next.wrapping_add(0x2C);
+    }
+    m.w32(entry + 0xA, 1);
+    m.w16(entry + 4, crate::xninit::SEL_DATA as u16);
+    m.w32(entry, cur);
+    m.w32(entry + 6, m.r32(cur) & !1);
+    if m.r8(cur) & 1 != 0 {
+        m.w32(entry + 0xA, 0);
+    }
+    HEAP_OK
+}
+
+/// A2A76 _nheapwalk: _heapwalk over the near heap [18D75C].
+pub fn nheap_walk(m: &mut Machine, entry: u32) -> u32 {
+    let heap = m.r32(HEAP_FIRST);
+    heap_walk(m, entry, heap)
+}
+
+/// A2A2B _heapchk with the checker off: the operation noted (2) and
+/// nothing checked, 0. None with the checker on (its check isn't ported).
+pub fn heap_chk(m: &mut Machine) -> Option<u32> {
+    if m.r8(MC_ENABLED) != 0 {
+        return None;
+    }
+    mc_enter(m, 2);
+    mc_leave(m);
+    Some(0)
+}
+
+/// A29BA (the checker's check of one block) with the checker off: the
+/// operation noted (3), 0. None with the checker on.
+pub fn block_chk(m: &mut Machine) -> Option<u32> {
+    if m.r8(MC_ENABLED) != 0 {
+        return None;
+    }
+    mc_enter(m, 3);
+    mc_leave(m);
+    Some(0)
 }

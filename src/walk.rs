@@ -714,6 +714,38 @@ const MINUTES: u32 = 0x19_5BF4;
 const FLOOR_OBJ: u32 = 0x19_5CB8;
 const WALL_OBJ: u32 = 0x19_5C70;
 
+/// 824C1: climbing tried to end: a step of 400h along the camera's
+/// heading turned by [1A5B08] (CE6E2) in 32ths, the carried fractions
+/// (1A5A64 x, 1A5A60 z) added and kept, the move 187C86 (x and z the
+/// whole units, toward zero; y the camera's less 20h; its three angles)
+/// with the climbing (187BB8), crouching (187C12) or standing (187B6E)
+/// box; [196D64] bit 2 set, climbing ([1940DB] bit 5) cleared, and the
+/// move made (234EB(camera, 0, 187C86, 1)): its answer.
+pub fn climb_end(m: &mut Machine, h: &mut impl WalkHooks) -> u32 {
+    const MOVE: u32 = 0x18_7C86;
+    let c = m.r32(CAMERA);
+    let angle = (m.r16(c + 3) as i16 as u32).wrapping_add(m.r32(0x1A_5B08)) & 0x7FF;
+    let (dx, dz) = crate::ai::polar(m, angle, 0x400);
+    let x = dx.wrapping_add(m.r32(c + 7) << 5).wrapping_add(m.r32(0x1A_5A64));
+    let z = dz.wrapping_add(m.r32(c + 0xF) << 5).wrapping_add(m.r32(0x1A_5A60));
+    m.w32(0x1A_5A64, x & 0x1F);
+    m.w32(0x1A_5A60, z & 0x1F);
+    m.w32(MOVE, (x as i32 / 32) as u32);
+    m.w32(MOVE + 4, m.r32(c + 0xB).wrapping_sub(0x20));
+    m.w32(MOVE + 8, (z as i32 / 32) as u32);
+    for k in 0..3 {
+        m.w32(MOVE + 0xC + 4 * k, m.r16(c + 1 + 2 * k) as i16 as u32);
+    }
+    let boxed = if m.r8(0x19_40DB) & 4 == 0 { 0x18_7B6E } else { 0x18_7C12 };
+    m.w32(MOVE + 0x18, boxed);
+    if m.r8(0x19_40DB) & 0x20 != 0 {
+        m.w32(MOVE + 0x18, 0x18_7BB8);
+    }
+    m.w8(STATE, m.r8(STATE) | 4);
+    m.w8(0x19_40DB, m.r8(0x19_40DB) & 0xDF);
+    h.call(m, 0x2_34EB, &[c, 0, MOVE, 1])
+}
+
 /// 81425: the player walks for a frame (main's loop runs it before the
 /// input). A wait ([195DB8]) counts down instead. Else: the turn's
 /// longest from [195E7B], the mouse turns (81096) and the keys (812A0),

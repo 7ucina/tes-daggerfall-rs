@@ -3,8 +3,10 @@
 //! tone and page pictures from TALK02I0.IMG and TALK03I0.IMG, the list of
 //! the page shown and the question it asks, the heading 16F74) and the
 //! list's scrolling (160D0 up, 1612F down). The lists, the log's layout
-//! and the ending are converse.rs's; the person's name (8B48B), the
-//! buttons' handlers, the sound and the spins on escape are hooks.
+//! and the ending are converse.rs's; talk.c's own small button handlers
+//! are `button`'s. The person's name (8B48B), the other handlers (copy
+//! 15F1E, end 15F4E, the list 17348, ask 1625D), the sound and the spins
+//! on escape are hooks.
 //!
 //! Globals (besides converse.rs's):
 //!   1966B3  byte   redraw: the screen drawn afresh (15176) next frame
@@ -145,11 +147,96 @@ fn frame_body(m: &mut Machine, h: &mut impl TalkScreenHooks) -> Option<()> {
             let src = m.r32(SOURCE);
             h.screen(m, 0x6_9938, &[0xCB, src, 0x6E]);
             let handler = m.r32(BUTTONS.wrapping_add(i * 0xC).wrapping_add(8));
-            h.screen(m, handler, &[i]);
+            if !button(m, handler, i) {
+                h.screen(m, handler, &[i]);
+            }
             dropped(m)?;
         }
     }
     Some(())
+}
+
+/// 15CF9 / 15BCA / 15E1E / 15E58 / 15E88 / 15EB8 / 15EE8 / 16192 / 161C1 / 161FA / 16228:
+/// talk.c's own button handlers (number `i`), with the scrolls 160D0 /
+/// 1612F; false for one reached by address (15F1E copy, 15F4E end, 17348
+/// the list, 1625D ask). Each asks a redraw ([1966B3]):
+/// - 15CF9 / 15BCA: page 0 / 1, the list's window from the top
+///   ([1965F4] 0, [1965F0] 0Dh), the log scrolled home ([196580]), the
+///   choice [1965E8] 0 / 1;
+/// - 15E1E, 15E58, 15E88, 15EB8: category 0..3 ([1966B1]), the log home
+///   (15E1E also chooses row 1);
+/// - 15EE8: the tone `i` - 6 ([1966B2]), its reaction (19067) at [1965BC];
+/// - 160D0 / 1612F: the list scrolled;
+/// - 16192 / 161C1: the log 4 rows back while [196580] is below 0 / on
+///   while its widest + 6 + [196580] is over 64h (signed) - a redraw
+///   only when it moves;
+/// - 161FA / 16228 (buttons 10h / 11h): the log's first line shown
+///   [1965B4] back while not 0 / on while below its line count [1965A8]
+///   - 12h (signed).
+pub fn button(m: &mut Machine, handler: u32, i: u32) -> bool {
+    const LOG: u32 = 0x19_6580;
+    const FIRST_LINE: u32 = 0x19_65B4;
+    match handler {
+        0x1_5CF9 | 0x1_5BCA => {
+            let page = (handler == 0x1_5BCA) as u32;
+            m.w32(FIRST_SHOWN, 0);
+            m.w32(LAST_SHOWN, 0xD);
+            m.w32(LOG, 0);
+            m.w32(CHOSEN, page);
+            m.w8(PAGE, page as u8);
+        }
+        0x1_5E1E => {
+            m.w32(CHOSEN, 1);
+            m.w32(LOG, 0);
+            m.w8(CATEGORY, 0);
+        }
+        0x1_5E58 | 0x1_5E88 | 0x1_5EB8 => {
+            m.w32(LOG, 0);
+            m.w8(CATEGORY, ((handler - 0x1_5E28) / 0x30) as u8);
+        }
+        0x1_5EE8 => {
+            m.w8(TONE, (i as u8).wrapping_sub(6));
+            let r = converse::reaction(m);
+            m.w32(0x19_65BC, r);
+        }
+        0x1_60D0 => {
+            scroll_up(m);
+            return true;
+        }
+        0x1_612F => {
+            scroll_down(m);
+            return true;
+        }
+        // (these two ask the redraw only when the log moves)
+        0x1_6192 => {
+            if (m.r32(LOG) as i32) < 0 {
+                m.w32(LOG, m.r32(LOG).wrapping_add(4));
+                m.w8(REDRAW, 1);
+            }
+            return true;
+        }
+        0x1_61C1 => {
+            let v = m.r32(WIDEST).wrapping_add(6).wrapping_add(m.r32(LOG));
+            if v as i32 > 0x64 {
+                m.w32(LOG, m.r32(LOG).wrapping_sub(4));
+                m.w8(REDRAW, 1);
+            }
+            return true;
+        }
+        0x1_61FA => {
+            if m.r32(FIRST_LINE) != 0 {
+                m.w32(FIRST_LINE, m.r32(FIRST_LINE).wrapping_sub(1));
+            }
+        }
+        0x1_6228 => {
+            if (m.r32(FIRST_LINE) as i32) < m.r32(0x19_65A8).wrapping_sub(0x12) as i32 {
+                m.w32(FIRST_LINE, m.r32(FIRST_LINE).wrapping_add(1));
+            }
+        }
+        _ => return false,
+    }
+    m.w8(REDRAW, 1);
+    true
 }
 
 /// The scrolls' condition: not while the "where is" answers are up.

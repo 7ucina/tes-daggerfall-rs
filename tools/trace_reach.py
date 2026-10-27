@@ -5,6 +5,7 @@ address per line (appended as found, so forked workers' finds land too).
 Usage: trace_reach.py OUT harness/gen_NAME.py ARGS...
 (e.g. trace_reach.py /tmp/r.txt harness/gen_turns.py re/game/FALL.EXE re/game 1 64)
 The generator's own output is thrown away."""
+import bisect
 import os
 import runpy
 import sys
@@ -22,12 +23,24 @@ from unicorn import UC_HOOK_BLOCK  # noqa: E402
 
 seen = set()
 sink = open(out, 'a', buffering=1)
+starts = sorted(funcs)
 
 
-def block(uc, addr, size, user):
-    if addr in funcs and addr not in seen:
-        seen.add(addr)
-        sink.write('%X\n' % addr)
+def block(uc, addr, size, em):
+    # every routine start inside the block: a Watcom routine is often
+    # entered a few bytes early, at its register pushes (the SOS timer's
+    # A07F7 falls into A07FC in one block), so its listed start is no
+    # block start. A stubbed routine's first block starts before its stub
+    # (a code hook at its address) takes over, so it would look run: skip
+    # whatever the generator stubs (a stub that sometimes lets the
+    # routine run is missed - an undercount, never a false "ran")
+    i = bisect.bisect_left(starts, addr)
+    while i < len(starts) and starts[i] < addr + size:
+        f = starts[i]
+        i += 1
+        if f not in seen and f not in em.hooks:
+            seen.add(f)
+            sink.write('%X\n' % f)
 
 
 init = emu.Emu.__init__
@@ -35,7 +48,7 @@ init = emu.Emu.__init__
 
 def hooked(self, *a, **k):
     init(self, *a, **k)
-    self.uc.hook_add(UC_HOOK_BLOCK, block, begin=0x10000, end=0x170000)
+    self.uc.hook_add(UC_HOOK_BLOCK, block, self, begin=0x10000, end=0x170000)
 
 
 emu.Emu.__init__ = hooked

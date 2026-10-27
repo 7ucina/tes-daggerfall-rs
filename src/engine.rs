@@ -168,9 +168,11 @@ const MOUSE: u32 = 0x12_AC00;
 fn apply_input(m: &mut Machine, inp: &Input) {
     // XnGine's keyboard handler (142840) as each key's change reaches it:
     // the keys let go, then those pressed, each noting its scan code (0
-    // let go) in [142307] and its shift, control or alt bit in [142388]
+    // let go) in [142307] and its shift, control or alt bit in [142388].
+    // Its scan table is 80h bytes (a code's bit 7 is the release): the
+    // shift bits, the key tables' pointer [142393] and the tables follow
     for down in [false, true] {
-        for c in 0..0xC8u32 {
+        for c in 0..0x80u32 {
             let now = inp.keys.contains(&(c as u8));
             if now == down && (m.r8(input::KEYS + c) != 0) != down {
                 let bit = match c {
@@ -186,7 +188,7 @@ fn apply_input(m: &mut Machine, inp: &Input) {
             }
         }
     }
-    for c in 0..0xC8u32 {
+    for c in 0..0x80u32 {
         m.w8(input::KEYS + c, inp.keys.contains(&(c as u8)) as u8);
     }
     m.w8(input::BUTTONS, inp.left as u8);
@@ -247,6 +249,10 @@ pub struct Defaults {
     /// are not shown (their text goes to `messages`) and the waits for a
     /// key or button let go take it as let go at once.
     pub feed: Option<Feed>,
+    /// With a feed, each turn's first mouse read (12B136) still finds the
+    /// turn's own buttons - a click in the view, not a frame's
+    /// (tests/turns.rs's `feed view`).
+    pub feed_view: bool,
     /// Sound on (Options::sound): the OPL3 driver, the OPL writes and the
     /// voices for the front end (engineaudio.rs). None: sound off, as the
     /// harness's sessions have it.
@@ -256,9 +262,6 @@ pub struct Defaults {
     pick_stale: u8,
     /// 12B136's reads this turn (`mouse_read`).
     mouse_reads: u32,
-    /// The info screen 4F3F6 left unshown (harness/scene.py stubs it for
-    /// the whole session: the scene's sessions run without it).
-    skip_info: bool,
     /// A routine whose call stops the turn there (`Machine::bound_stop`;
     /// Engine::turn gives None, the machine `bounded`): tests/turns.rs's
     /// `stop` line, where the original's next step isn't ported.
@@ -267,6 +270,9 @@ pub struct Defaults {
     /// plays the video player C1500 for real): tests/turns.rs's, as
     /// harness/gen_turns.py stubs them on the original's side.
     pub stubbed: Vec<u32>,
+    /// The set-up's own restart: its 3A3CE answered 0 (the set-up made
+    /// the character itself), not the intro run on the feed.
+    in_setup: bool,
 }
 
 /// 733AD's pick buffer (the original's a local on its stack): the
@@ -372,6 +378,32 @@ impl Defaults {
         if let Some(r) = crate::engineequip::route(m, self, addr, args) {
             return r;
         }
+        // the shut-down, the clean exit, main's tables and palette step
+        // (enginestart.rs)
+        if let Some(r) = crate::enginestart::route(m, self, addr, args) {
+            return r;
+        }
+        // the services' leftovers: the tavern's room key, haggling's
+        // offers, the bank's loops and the guild hall's menu (fed)
+        // (engineservices.rs)
+        if let Some(r) = crate::engineservices::route(m, self, addr, args) {
+            return r;
+        }
+        // world leftovers: the night's spawns, pools and the sky's buffers
+        // freed, haggling's offer settled (engineworld.rs)
+        if let Some(r) = crate::engineworld::route(m, self, addr, args) {
+            return r;
+        }
+        // kludge.c: the new game's kit and the debug pick list
+        // (enginekludge.rs)
+        if let Some(r) = crate::enginekludge::route(m, self, addr, args) {
+            return r;
+        }
+        // the screens' leftovers: sheet.c's buttons, the biography, the
+        // icons' and click.c's small routines (enginesheet.rs)
+        if let Some(r) = crate::enginesheet::route(m, self, addr, args) {
+            return r;
+        }
         // the HUD's and the screens' pictures, the font, the message lines
         // (enginedraw.rs); a message line's text kept for the front end too
         if addr == 0x7_CBA1 {
@@ -410,13 +442,6 @@ impl Defaults {
                 0x12_A2D0 => {
                     crate::xninit::set_view(m, a(0), a(1), a(2), a(3));
                     return 0;
-                }
-                // 6A319: the profiling marker [18DBFC] = its code; the
-                // memory checks it runs while [187CAD] is set stay a
-                // default
-                0x6_A319 if m.r32(0x18_7CAD) == 0 => {
-                    m.w32(0x18_DBFC, a(0));
-                    return a(0);
                 }
                 0x12_A274 => {
                     crate::xninit::set_focal(m, a(0), a(1));
@@ -487,6 +512,18 @@ impl Defaults {
                     crate::joystick::axes(m);
                     return 0;
                 }
+                // libs: the file routines hooks reach by address (the
+                // controls file, the enchanting dump, the stock files):
+                // opens 6CD6E (data, where 6D13E says), 6CDAB (hard disk)
+                // and 6CE0D (created there), read A00CB, write A0B42, lseek
+                // A006E and close 9DEA7 / A3917 - on the DOS model
+                0x6_CD6E => return disk::open(m, a(0)).unwrap_or(u32::MAX),
+                0x6_CDAB => return disk::open_hd(m, a(0)).unwrap_or(u32::MAX),
+                0x6_CE0D => return crate::rumour::create_hd(m, a(0)).unwrap_or(u32::MAX),
+                0xA_00CB => return crate::clib::read(m, a(0), a(1), a(2)),
+                0xA_0B42 => return crate::clib::write(m, a(0), a(1), a(2)),
+                0xA_006E => return crate::clib::lseek(m, a(0), a(1), a(2)),
+                0x9_DEA7 | 0xA_3917 => return crate::clib::close(m, a(0)),
                 // 9D986: the journey's "Days left" over the map (travel.rs;
                 // its text 7CA1F and the frame CDD81 through here)
                 0x9_D986 => {
@@ -523,6 +560,16 @@ impl Defaults {
                     let _ = crate::xninit::show_pointer(m);
                     return 0;
                 }
+                // 12B2EB / 12B2D3: the pointer hidden, moved (xninit.rs;
+                // the automap's frames)
+                0x12_B2EB => {
+                    let _ = crate::xninit::hide_pointer(m);
+                    return 0;
+                }
+                0x12_B2D3 => {
+                    let _ = crate::xninit::move_pointer(m, a(0), a(1));
+                    return 0;
+                }
                 // 7EE38: the save's thumbnail of the screen (options.rs)
                 0x7_EE38 => {
                     let _ = crate::options::thumbnail(m);
@@ -541,7 +588,7 @@ impl Defaults {
                 }
                 // 4F3F6: the character on the sheet's background (its
                 // picture loaded, shaded on and freed for real)
-                0x4_F3F6 if !self.skip_info => {
+                0x4_F3F6 => {
                     crate::charsheet::info_screen(m, &mut |m: &mut Machine, a, args: &[u32]| match a {
                         0x6_CB53 => disk::load_file(m, self, args[0], args[1]).unwrap_or(0),
                         0xC_B552 => {
@@ -845,6 +892,27 @@ impl Defaults {
                 let _ = crate::clickscreen::popup_frame(m, &mut Screens(self));
                 return 0;
             }
+            // the screens' closes (their buttons' handlers, screenbits.rs,
+            // reach them by address)
+            0x7_5A75 | 0x7_5CFF | 0x7_6952 => {
+                let s = match addr {
+                    0x7_5A75 => crate::clickscreen::Screen::Repair,
+                    0x7_5CFF => crate::clickscreen::Screen::Daedra,
+                    _ => crate::clickscreen::Screen::Menu,
+                };
+                let _ = crate::clickscreen::close(m, &mut Screens(self), s);
+                return 0;
+            }
+            // the generic menu's second button (the shop's sale)
+            0x7_69ED => {
+                let _ = crate::clickscreen::menu_action(m, &mut Screens(self));
+                return 0;
+            }
+            // its first, Talk (lastports.rs): the menu closed, then 756C6
+            0x7_69C6 => {
+                let _ = m.guard(|m| crate::lastports::talk_button(m, &mut Screens(self)));
+                return 0;
+            }
             // 15674(obj): start talking (talk.rs: refusals, disposition,
             // the language fee or the conversation 14AE8, which puts the
             // game in mode 0Ch for the screen below); 756C6(npc): plain
@@ -868,6 +936,22 @@ impl Defaults {
             // 14EA8: the conversation screen (talkscreen.rs)
             0x1_4EA8 => {
                 let _ = crate::talkscreen::frame(m, &mut Screens(self));
+                return 0;
+            }
+            // the conversation's buttons reached by address (converse.rs):
+            // the end 15F4E, a click on the list 17348 (its number), ask
+            // 1625D
+            0x1_5F4E => {
+                let _ = crate::converse::end(m, &mut Screens(self));
+                return 0;
+            }
+            0x1_7348 => {
+                let k = args.first().copied().unwrap_or(0);
+                let _ = crate::converse::click_list(m, &mut Screens(self), k);
+                return 0;
+            }
+            0x1_625D => {
+                let _ = crate::converse::ask(m, &mut Screens(self));
                 return 0;
             }
             // 37740: the spellmaker's spin on its closing key (37732),
@@ -964,6 +1048,23 @@ impl Defaults {
                 let _ = crate::book::close(m, &mut Screens(self));
                 return 0;
             }
+            // a page's picture 5A1C8 (loaded for real) and the jump to a
+            // page 5A3BC (book.rs)
+            0x5_A1C8 => {
+                let _ = crate::book::picture(m, &mut Screens(self), args.first().copied().unwrap_or(0));
+                return 0;
+            }
+            0x5_A3BC => {
+                let _ = crate::book::jump(m, &mut Screens(self));
+                return 0;
+            }
+            // 7B222, the save and load screen (savescreen.rs): its loop
+            // waits for a key or a click, so only under a feed
+            0x7_B222 if self.feed.is_some() => {
+                let save = args.first().copied().unwrap_or(0);
+                let _ = crate::savescreen::run(m, &mut Screens(self), save);
+                return 0;
+            }
             // 3EC2A, the message box: shown for real when the front end
             // feeds the frames inside a turn (its text kept either way;
             // a caller that gives only the text gives kind 1)
@@ -998,10 +1099,29 @@ impl Defaults {
                 let _ = if addr == 0x3_A325 { crate::vid::intro(m, &mut v) } else { crate::vid::new_game(m, &mut v) };
                 return 0;
             }
+            // 3A3CE: main's restart into intro.c's new game (intro.rs),
+            // its frames fed (enginequiz.rs `Restart`)
+            0x3_A3CE if self.feed.is_some() && !self.in_setup => {
+                let _ = m.guard(|m| crate::intro::new_game(m, &mut crate::enginequiz::Restart(self)));
+                return 0;
+            }
             0x3_F09F if self.feed.is_some() => {
                 let id = args.first().copied().unwrap_or(0);
                 let kind = args.get(1).copied().unwrap_or(1);
                 let _ = crate::msgbox::open_record(m, &mut Screens(self), id, kind);
+                return 0;
+            }
+            // 3F181: the same box only put up (its frames the caller's: no
+            // input taken, so with or without a feed)
+            0x3_F181 => {
+                let id = args.first().copied().unwrap_or(0);
+                let kind = args.get(1).copied().unwrap_or(1);
+                let _ = crate::msgbox::put_up_record(m, &mut Screens(self), id, kind);
+                return 0;
+            }
+            // 880F8: the location a map item reveals (area.rs)
+            0x8_80F8 => {
+                let _ = crate::area::map_location(m, self, args.first().copied().unwrap_or(0));
                 return 0;
             }
             // 3EDF4 (quest q's message) and 3EEE0 (the quest file named's):
@@ -1364,9 +1484,6 @@ impl Engine {
         let mut e = Engine { m: b.m, h: Defaults::default() };
         e.prepare()?;
         let (m, h) = (&mut e.m, &mut e.h);
-        // scene.py stubs the info screen 4F3F6 for the whole session (the
-        // set-up's and any later call, e.g. 50E3F's after a death)
-        h.skip_info = true;
         m.guard(|m| newgame::finish_character(m, h)).flatten().ok_or("character")?;
         if let Some((region, location, kind)) = start {
             m.w8(0x1A_5C2B, region);
@@ -1410,6 +1527,12 @@ impl Engine {
 
     fn setup(&mut self, opts: &Options) -> Result<(), String> {
         self.prepare()?;
+        // main's steps after the game's init (10125..10133): the palette
+        // to the DAC (4FF11) and its tables (4BA70); the intro 3A325 is the
+        // front end's (`Engine::intro`)
+        let (m, h) = (&mut self.m, &mut self.h);
+        h.answer(m, 0x4_FF11, &[]);
+        crate::shutdown::main_tables(m);
         let m = &mut self.m;
         if let Some(r) = opts.region {
             m.w8(0x1A_5C2B, r);
@@ -1454,8 +1577,18 @@ impl Engine {
         // [195998] too; the intro's screens set it in the original)
         m.w32(CLOCK, 0x7_EC2A);
         m.w32(0x19_5998, 0x7_EC2A);
+        // the intro's last step, the start quests (4BCFA, "_*.qbn"), run
+        // here once the world is up
+        if opts.creation.as_ref().is_some_and(|c| c.intro.is_some()) {
+            m.guard(|m| crate::qcom::load_starts(m, h)).flatten().ok_or_else(|| format!("start quests {:?}", h.errors))?;
+            if m.exit_code.is_some() {
+                return Err(format!("start quests: game ended {:?}", h.errors));
+            }
+        }
         // the restart main runs before its loop
+        h.in_setup = true;
         mainloop::restart(m, h, 0);
+        h.in_setup = false;
         // the first frame's step until 7E097 counts the timer
         m.w32(FRAME_MS, 55);
         Ok(())
@@ -2007,7 +2140,7 @@ impl Defaults {
     /// buttons as the turn holds them and a later one (a wait for the
     /// click's release) finds them let go.
     pub(crate) fn mouse_read(&mut self, m: &mut Machine) {
-        if self.feed.is_some() && m.r8(MOUSE) != 0 {
+        if self.feed.is_some() && m.r8(MOUSE) != 0 && !(self.feed_view && self.mouse_reads == 0) {
             self.present(m);
         } else if self.mouse_reads != 0 {
             m.w8(MOUSE, 0);
@@ -2017,13 +2150,13 @@ impl Defaults {
 }
 
 /// The record 51DCF's caller keeps on its stack.
-const MOVIE_REC: u32 = crate::disk::SCRATCH + 0xC100;
+pub(crate) const MOVIE_REC: u32 = crate::disk::SCRATCH + 0xC100;
 
 /// A movie's hooks in the Engine: the file opened where 6D13E says, the
 /// palette read back from and sent to the Engine's DAC, each mouse read a
 /// frame fed to the front end (its input a BIOS tick on), the text read
 /// for real.
-struct Movie<'a>(&'a mut Defaults);
+pub(crate) struct Movie<'a>(pub(crate) &'a mut Defaults);
 
 impl crate::pflc::FlcHooks for Movie<'_> {
     fn open(&mut self, m: &mut Machine, name: u32) -> u32 {
@@ -2231,6 +2364,32 @@ impl crate::automap::AutomapHooks for Screens<'_> {
     fn stale_pick(&mut self, _: &mut Machine, _: u32) {}
 }
 
+impl crate::savescreen::SaveScreenHooks for Screens<'_> {
+    fn call(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32 {
+        let a = |i: usize| args.get(i).copied().unwrap_or(0);
+        match addr {
+            // CDD81: the screen's frame shown, the next input taken
+            0xC_DD81 => {
+                self.0.present(m);
+                0
+            }
+            0x12_B136 => {
+                self.0.mouse_read(m);
+                0
+            }
+            0x6_CB53 => self.load_file(m, a(0)),
+            // the C runtime's open, read and close, on the DOS model
+            0x9_DC59 => crate::clib::open(m, a(0), a(1), 0),
+            0xA_00CB => crate::clib::read(m, a(0), a(1), a(2)),
+            0x9_DEA7 => crate::clib::close(m, a(0)),
+            // the game saved and loaded (save.rs)
+            0x7_A638 => crate::save::save_game(m, self.0, a(0), a(1)).unwrap_or(0),
+            0x7_A983 => crate::save::load_game(m, self.0, a(0)).unwrap_or(0),
+            _ => self.0.answer(m, addr, args),
+        }
+    }
+}
+
 impl crate::options::OptionsHooks for Screens<'_> {
     fn call(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32 {
         match addr {
@@ -2393,6 +2552,17 @@ impl crate::talkscreen::TalkScreenHooks for Screens<'_> {
             }
             _ => self.0.answer(m, addr, args),
         }
+    }
+}
+
+/// The Talk button's calls: the menu's close 76952 for real.
+impl crate::lastports::LastHooks for Screens<'_> {
+    fn call(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32 {
+        if addr == 0x7_6952 {
+            let _ = crate::clickscreen::close(m, self, crate::clickscreen::Screen::Menu);
+            return 0;
+        }
+        self.0.answer(m, addr, args)
     }
 }
 

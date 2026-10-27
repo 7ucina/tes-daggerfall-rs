@@ -80,12 +80,22 @@ fn world(m: &mut Machine, n: u64, over: &[u32]) -> u32 {
         }
     };
     set(m, 0x19_5BE0, 4);
+    for i in 0..9 {
+        set(m, BUFS + i, 1);
+    }
     set(m, BUFS + 0x43, 1);
     set(m, BUFS + 0x74, 4);
     set(m, 0x19_5AA0, 4);
     put(m, OBJ, &[0; 0x100]);
-    for (a, w) in [(0x19_0C78, 1), (0x19_6267, 1), (0x19_6268, 1), (0x19_40D7, 1), (0x19_5A84, 4), (0x19_5F5C, 2),
-                   (0x19_671C, 4), (0x19_670C, 4)] {
+    for (a, w) in [(0x19_0C78, 1), (0x19_6267, 1), (0x19_6268, 1), (0x19_40D7, 1), (0x19_5A84, 4), (0x19_5F5C, 2)] {
+        set(m, a, w);
+    }
+    for k in 0..3 {
+        set(m, 0x19_0CD4 + 4 * k, 4);
+        set(m, 0x19_0D20 + k, 1);
+    }
+    set(m, 0x19_0D1F, 1);
+    for (a, w) in [(0x19_671C, 4), (0x19_670C, 4)] {
         set(m, a, w);
     }
     put(m, FAC0, &common::fill(n + 7000, 0x5C));
@@ -148,8 +158,12 @@ fn matches_original() {
         }
         m.w32(0x19_0BE4, over[over.len() - 2]); // %qdt's clock lies in 190B44's buffer
         let mut h = Rec { keeper: Vec::new(), quest: Vec::new(), answer };
-        let (got, out) = if head[0] == "b" {
-            let r = building_name(&mut m, &mut h, hex(p[1]));
+        let (got, out) = if head[0] == "b" || head[0] == "h" {
+            let r = if head[0] == "h" {
+                daggerfall::text::code_handler(&mut m, &mut h, hex(p[1]))
+            } else {
+                building_name(&mut m, &mut h, hex(p[1]))
+            };
             let out = r.filter(|&r| r >= 1000).map(|r| {
                 let s = &m.mem[r as usize..r as usize + 0x100];
                 s[..s.iter().position(|&c| c == 0).unwrap_or(0x100)].to_vec()

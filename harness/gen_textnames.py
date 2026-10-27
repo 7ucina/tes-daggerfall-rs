@@ -2,7 +2,9 @@
 generator 8BD50, on a booted session with the disk tables listing
 NAMEGEN.DAT (tests/textnames.rs). Templates mix the session codes
 (src/text_session.txt), the sprintf ones and plain text; 'b' cases call
-8BD50 directly on a crafted building record. The quest lookup 2CE9E and
+8BD50 directly on a crafted building record, 'h' cases a hero's name's
+handler (49DD4, 49EAF, 49F68: no text reaches 49F68, its table entry being
+named "1hn"). The quest lookup 2CE9E and
 the building keeper 342E3 are stubbed.
 
 Each case starts from the session's DGROUP (restored); a fault starts a
@@ -90,6 +92,9 @@ for ch in range(0x61, 0x7b):
         a = arr + 9 * k
         codes.setdefault('%x' % e.u32(a + 5), []).append(e.read(a, 5).split(b'\0')[0].decode())
 session_codes = sorted(c for f in SESSION for c in codes.get(f, []) if c)
+# parse.c's heroes' names %1hn..%3hn (49DD4/49EAF/49F68) and pronouns
+# %1g1..%3g3 sit past the letter tables
+session_codes += ['1hn', '2hn', '3hn'] + ['%dg%d' % (i, j) for i in (1, 2, 3) for j in (1, 2, 3)]
 sprintf_codes = ['dat', 'tim', 'po', 'wdm', 'dbp', 'qdt']
 
 
@@ -104,6 +109,9 @@ def world(n):
         over.append(v)
     player = BUFS
     put(0x195be0, 4, player)
+    # the name's first word (%1hn's copy stops at a byte of 20h or below)
+    for i, b in enumerate(r.choice([b'Jo Brisk\0', b'Fargoth\x15\0', b'Ann\x21\x01xxxx', b'Lia\x20\x30abcd'])):
+        put(player + i, 1, b)
     put(player + 0x43, 1, r.randrange(10))
     put(player + 0x74, 4, r.choice([0x1234, 0x55, 0x10055]))
     put(0x195aa0, 4, OBJ)
@@ -114,6 +122,10 @@ def world(n):
     put(0x1940d7, 1, r.choice([0, 4, 0xfb]))
     put(0x195a84, 4, r.choice([0, 0, BUFS + 0x400]))
     put(0x195f5c, 2, 0)  # (4A6B5's text records are not ported)
+    for k in range(3):  # the heroes' seeds (%1hn's 0: the player's name) and genders
+        put(0x190cd4 + 4 * k, 4, r.choice([0, r.getrandbits(32)]))
+        put(0x190d20 + k, 1, r.choice([0, 1]))
+    put(0x190d1f, 1, r.randrange(8))
     for at in (0x19671c, 0x19670c):
         f = r.choice([FAC0, FAC1, BUFS + 0x800])
         put(at, 4, f)
@@ -191,7 +203,15 @@ for n in range(count):
     quest.clear()
     keeper.clear()
     hit[0] = 0
-    if r.random() < 0.3:
+    k = r.random()
+    if k < 0.08:
+        # the heroes' names' handlers called directly: no text reaches
+        # 49F68 (its '3' table entry is named "1hn", so "%3hn" matches
+        # nothing) - an 'h' line, compared like a 'b' one
+        kind = 'h'
+        call = (r.choice([0x49dd4, 0x49eaf, 0x49f68, 0x49f68]), dict())
+        arg = '%x' % call[0]
+    elif k < 0.3:
         kind, arg = 'b', '-'
         call = (0x8bd50, dict(eax=r.choice([REC, REC, 0])))
         arg = '%x' % call[1]['eax']
@@ -213,7 +233,7 @@ for n in range(count):
     try:
         got = e.call(call[0], **call[1])
         res = '%x' % got
-        if kind == 'b':
+        if kind in 'bh':
             out = e.read(got, 0x100).split(b'\0')[0] if got >= 1000 else b''
         else:
             out = e.read(DST, got - DST) if DST <= got < DST + 0x400 else b''

@@ -28,6 +28,11 @@ Then 51DCF whole (a stream of its own): a movie played with its text
 escape / space, the copies to the VGA (A1023 to A0000h) recorded, the
 lines drawn in the game's fonts (7CA85).
 
+Then the questionnaire's film 51B3E (a stream of its own): a movie on a
+record cleared with the flags 10h (or random flags and passes), the
+mouse script as above, a key down at [142307] or not; XnGine's wait for
+the keys to be let go CE92C recorded.
+
 Line: flc n seed kind ... | pokes | calls | result | digests.
 """
 import os
@@ -200,6 +205,7 @@ e.record(0x9dea7, 'c', calls, regs=('eax',))
 e.record(0x12d887, 'd', calls, regs=('eax',))
 e.record(0xcd33a, 'p', calls, regs=('eax', 'edx', 'ebx'))
 e.fatal_box('F', calls)
+e.record(0xce92c, 'k', calls, regs=())
 
 
 def a1023(m):
@@ -454,6 +460,42 @@ def play_case(n, r):
         tail_digests()), flush=True)
 
 
+def film_case(n, r):
+    fresh()
+    seed = r.getrandbits(32)
+    fi = r.randrange(len(REAL), len(FILES)) if r.random() < .75 else r.randrange(len(REAL))
+    name, h, data = FILES[fi]
+    e.call(0xa006e, eax=h, edx=0, ebx=0)
+    setup_screen(seed)
+    script = [r.choice([0, 0, 0, 0, 0, 1, 2]) for _ in range(r.randrange(0, 200))]
+    if r.random() < .5:
+        # long enough for a pass or two to run out
+        script = [0] * r.choice([400, 3000])
+    CUR['script'] = list(script)
+    pokes = []
+
+    def poke(sz, a, v):
+        pokes.append((sz, a, v & {1: 0xff, 2: 0xffff, 4: 0xffffffff}[sz]))
+    e.write(REC, bytes(0x2c))
+    poke(2, REC, r.choice([0x10, 0x10, 0, 0x80, r.getrandbits(16) & 0xffb8]))
+    poke(1, REC + 0x2b, r.choice([0, 0, 1, 2, 0xff]))
+    poke(1, 0x142307, r.choice([0, 0, 0, 0, 0, 0x1c]))
+    poke(1, 0x12ac00, r.choice([0, 0, 0, 1, 2]))
+    poke(4, 0x46c, r.getrandbits(32))
+    for sz, a, v in pokes:
+        {1: e.w8, 2: e.w16, 4: e.w32}[sz](a, v)
+    CUR['h'] = h if r.random() < .95 else 0
+    calls.clear()
+    e.write(NAME, name.encode() + b'\0')
+    res, v = run(lambda: e.call(0x51b3e, eax=NAME, edx=REC, budget=400_000_000))
+    e.flush_logs()
+    print('flc %d %x film %d %x %s | %s | %s | %s %s | %08x %08x ; %s' % (
+        n, seed, fi, CUR['h'], ''.join('%d' % b for b in script) or '-',
+        ' '.join('%x:%x:%x' % p for p in pokes), ' ; '.join(calls) or '-',
+        res, '%x' % v if v is not None else '-', fnv(e.read(SCREEN, 64000)), fnv(e.read(REC, 0x2c)),
+        tail_digests()), flush=True)
+
+
 r = random.Random(seed0)
 n = 0
 for _ in range(count):
@@ -466,4 +508,8 @@ for _ in range(count * 2):
 rp = random.Random(seed0 * 7919 + 2)
 for _ in range(count // 4):
     play_case(n, rp)
+    n += 1
+rf = random.Random(seed0 * 7919 + 3)
+for _ in range(count // 4):
+    film_case(n, rf)
     n += 1

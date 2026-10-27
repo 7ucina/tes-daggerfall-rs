@@ -7,7 +7,9 @@
 //! - A27A0 / 9E2BB: the song's timer slot; 9E81D: one timer interrupt;
 //! - A07FC: a tick (the note-off list, A8661's fade, each track's events);
 //! - A77EB: an event; AB7B7 / ABBD8 / ABC2C / ABE82 the channel lock and
-//!   the controller-cache replays; A7416 / A74BB / A751F the lock list.
+//!   the controller-cache replays; A7416 / A74BB / A751F the lock list;
+//!   B1437 / B1521 the song-level jump (FEh 15h/16h: every song loops
+//!   through one).
 //!
 //! Kept as the original has them: 67h and 68h both clear bit 0 of a mask
 //! (the shift count is the controller's bit 20h); an 80h event and any
@@ -49,7 +51,7 @@ pub trait SosHooks {
     fn alloc(&mut self, m: &mut Machine, size: u32) -> u32;
     /// Anything else, by address: a timer callback other than the tick,
     /// the song's callbacks (+11Eh, +122h, +126h, +12Ah), A2857 (stop),
-    /// B1437 (song jumps), A1A2B (a song's volume), A55A2, A3C53 (the PIT),
+    /// A1A2B (a song's volume), A55A2, A3C53 (the PIT),
     /// A3D54 / A3D80.
     fn call(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32;
     /// A5FED: memory A5F87 gave back (its size as allocated); by address
@@ -887,12 +889,79 @@ fn marker(m: &mut Machine, h: &mut impl SosHooks, song: u32, t: u32, d1: u32) ->
             }
             let p = m.r32(t + 0x5B);
             let to = m.r16(p.wrapping_add(2)) as i16 as i32 as u32;
-            h.call(m, 0xB_1437, &[song, to]);
+            song_jump(m, h, song, to);
             m.w32(song + 0xCA, m.r32(t + 0x4F));
             0
         }
         _ => 1,
     }
+}
+
+/// B1437: the song to label `to`: each track with a channel record
+/// (+21h bit 10h) that has the label (B1521) is put back into the active
+/// list (A7593, +E6h counting it) and locks its channel again (B0h 69h 1,
+/// its pointer kept round it). 1 when the song isn't playing (+20h bit
+/// 15).
+pub fn song_jump(m: &mut Machine, h: &mut impl SosHooks, song: u32, to: u32) -> u32 {
+    if m.r16(song + 0x20) & 0x8000 == 0 {
+        return 1;
+    }
+    let mut p = m.r32(song + 0xE8);
+    let mut i = 0u32;
+    while sx16(m, song + 0xE4) > i {
+        let t = m.r32(p);
+        p = p.wrapping_add(4);
+        i += 1;
+        if m.r8(t + 0x21) & 0x10 == 0 || track_jump(m, h, t, to) != 0 {
+            continue;
+        }
+        if m.r16(t + 0x20) & 0x8000 != 0 || m.r8(t + 0x21) & 0x10 == 0 {
+            continue;
+        }
+        activate(m, song, t);
+        m.w16(song + 0xE6, m.r16(song + 0xE6).wrapping_add(1));
+        let at = m.r32(t + 0x5B);
+        event(m, h, song, t, 0xB0, 0x69, 1, 0, 0);
+        m.w32(t + 0x5B, at);
+    }
+    0
+}
+
+/// B1521: the track to its label `to` (+63h: a count byte, then 6-byte
+/// entries, a word label and the offset of the event past it): notes off
+/// (B0h 6Ch), the controller list there replayed unless muted, the delta
+/// after it read, [18BA98] set. 1 when the track has no such label.
+fn track_jump(m: &mut Machine, h: &mut impl SosHooks, t: u32, to: u32) -> u32 {
+    let mut q = m.r32(t + 0x63);
+    if q == 0 {
+        return 1;
+    }
+    let n = m.r8(q) as u32;
+    q = q.wrapping_add(1);
+    let mut i = 0;
+    while i < n && sx16(m, q) != to {
+        q = q.wrapping_add(6);
+        i += 1;
+    }
+    if i == n {
+        return 1;
+    }
+    m.w32(t + 0x5B, m.r32(q.wrapping_add(2)).wrapping_add(4));
+    let ch = m.r16(t + 0x7B) as u32 | 0xB0;
+    event(m, h, m.r32(t + 0x43), t, ch as u16 as i16 as i32 as u32, 0x6C, 0, 0, 0);
+    if !muted(m, t) {
+        replay(m, h, t);
+    }
+    let p = m.r32(t + 0x5B);
+    m.w32(t + 0x5B, p.wrapping_add(m.r8(p) as u32 + 1));
+    let p = m.r32(t + 0x5B);
+    m.w32(t + 0x4F, m.r32(p));
+    m.w32(t + 0x5B, p.wrapping_add(4));
+    let p = m.r32(t + 0x5B);
+    let n = varlen(m, p, t + 0x53);
+    m.w32(t + 0x5B, p.wrapping_add(n));
+    m.w32(0x18_BA98, 1);
+    0
 }
 
 /// A branch or loop's callback: None when unset or it returned nonzero

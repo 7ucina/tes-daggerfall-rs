@@ -51,7 +51,15 @@ fn typing_matches_the_original() {
     let top = e.m.dpmi_top;
     let mut bad = Vec::new();
     let mut n = 0;
+    let mut editors = 0;
     for line in common::vectors("typing.txt").lines() {
+        if line.starts_with("editor ") {
+            editors += 1;
+            if let Some(b) = editor(&mut e, &mem, top, line) {
+                bad.push(b);
+            }
+            continue;
+        }
         let f: Vec<&str> = line.split(" | ").collect();
         let w: Vec<&str> = f[1].split(' ').collect();
         e.m.mem.copy_from_slice(&mem);
@@ -124,6 +132,92 @@ fn typing_matches_the_original() {
         }
         n += 1;
     }
-    assert!(n > 0, "no cases");
+    assert!(n > 0 && editors > 0, "no cases");
     assert!(bad.is_empty(), "{} of {n} differ:\n{}", bad.len(), bad.join("\n"));
+}
+
+/// The editor's loop 8C2D7's calls: logged, doing nothing; the frame's
+/// end CD31A plants the next key (none left: escape's).
+struct Ed<'a> {
+    h: &'a mut Defaults,
+    calls: Vec<String>,
+    keys: Vec<u8>,
+    esc: u8,
+}
+
+impl daggerfall::picture::PictureHooks for Ed<'_> {
+    fn call(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32 {
+        match addr {
+            0x12_B2EB | 0x12_B3ED | 0x14_4D00 | 0xC_DD81 | 0xC_D308 | 0xC_D31A => {
+                self.calls.push(match addr {
+                    0x14_4D00 => format!("144d00 {:x} {:x} {:x} {:x}", args[0], args[1], args[2], args[3]),
+                    0xC_DD81 => format!("cdd81 {:x}", args[0]),
+                    _ => format!("{addr:x}"),
+                });
+                if addr == 0xC_D31A {
+                    let k = if self.keys.is_empty() { self.esc } else { self.keys.remove(0) };
+                    m.w8(0x14_2307, k);
+                }
+                0
+            }
+            _ => self.h.answer(m, addr, args),
+        }
+    }
+}
+
+/// One editor line (gen_typing.py's second and third streams); a mismatch's message.
+fn editor(e: &mut Engine, mem: &[u8], top: u32, line: &str) -> Option<String> {
+    let f: Vec<&str> = line.split(" | ").collect();
+    let w: Vec<&str> = f[1].split(' ').collect();
+    e.m.mem.copy_from_slice(mem);
+    e.m.dpmi_top = top;
+    let text: Vec<u8> = (0..w[0].len() / 2).map(|i| hex(&w[0][2 * i..2 * i + 2]) as u8).collect();
+    let v: Vec<u32> = w[1..11].iter().map(|s| hex(s)).collect();
+    let (x, y, wd, ht, room) = (v[0], v[1], v[2], v[3], v[4]);
+    let keys: Vec<u8> = if w[12] == "-" { Vec::new() } else { w[12].split(',').map(|k| hex(k) as u8).collect() };
+    let m = &mut e.m;
+    let scr = m.r32(0x14_3550) as usize;
+    m.mem[scr..scr + 64000].copy_from_slice(&common::fill(v[9] as u64, 64000));
+    let at = CASE_TEXT as usize;
+    m.mem[at..at + 0x100].fill(0);
+    m.mem[at..at + text.len()].copy_from_slice(&text);
+    m.w8(0x1A_9AB0, v[5] as u8);
+    m.w8(0x12_B508, v[6] as u8);
+    m.w8(0x46C, (m.r8(0x46C) & !0x20) | (v[7] as u8) << 5);
+    m.w32(0x14_2388, v[8]);
+    // the third stream's memory checker noting byte
+    let mc = w.get(13) == Some(&"mc");
+    if mc {
+        m.w8(0x18_8AAD, hex(w[14]) as u8);
+    }
+    // escape's scan code: the one the unshifted key table gives 1Bh for
+    let tables = m.r32(0x14_2393);
+    let esc = (0..0x80).find(|&k| m.r8(tables + k) == 0x1B).unwrap() as u8 + 1;
+    let mut keys = keys.into_iter();
+    m.w8(0x14_2307, keys.next().unwrap_or(0));
+    let Engine { m, h, .. } = e;
+    let mut hk = Ed { h, calls: Vec::new(), keys: keys.collect(), esc };
+    let r = m.guard(|m| daggerfall::textfield::editor(m, &mut hk, CASE_TEXT, x, y, wd, ht, room)).flatten();
+    let m = &e.m;
+    let outcome = match r {
+        Some(r) if !m.faulted() => format!("ok {r:x}"),
+        _ => "fault -".to_string(),
+    };
+    let mut st = Vec::new();
+    for &(a, k) in STATE.iter() {
+        st.extend_from_slice(&m.mem[a as usize..(a + k) as usize]);
+    }
+    let mut got = format!(
+        "{outcome} | {} | scr {:08x} text {:08x} kept {:08x} st {:08x}",
+        if hk.calls.is_empty() { "-".to_string() } else { hk.calls.join(",") },
+        common::fnv(&m.mem[scr..scr + 64000]),
+        common::fnv(&m.mem[at..at + 0x100]),
+        common::fnv(&m.mem[0x19_0B44..0x19_0BE4]),
+        common::fnv(&st)
+    );
+    if mc {
+        got += &format!(" mc {:08x}", common::fnv(&m.mem[0x18_8AB0..0x18_8AC0]));
+    }
+    let want = f[2..].join(" | ");
+    if got != want { Some(format!("{}: want {want}, got {got}", f[0])) } else { None }
 }

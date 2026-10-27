@@ -25,6 +25,14 @@ struct Rec {
 impl BuildingHooks for Rec {
     fn call(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32 {
         let mut s = format!("{addr:x}");
+        // A2A76's entry is the caller's stack local: not logged (the
+        // generator records no registers for it)
+        // A0ED9's line and file are pushed constants (6A54B: push 175AD4h,
+        // push 15Dh), which the generator's register log doesn't see
+        if addr == 0xA_0ED9 {
+            assert_eq!(args, [0x15D, 0x17_5AD4]);
+        }
+        let args = if addr == 0xA_2A76 || addr == 0xA_0ED9 { &[][..] } else { args };
         for a in args {
             s += &format!(" {a:x}");
         }

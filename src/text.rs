@@ -29,9 +29,10 @@
 //! open (gen_textrsc.py). %hnt and %hnt2 give the conversation's answer
 //! (1664A, ported as talk::hint) through TextHooks::hint, so only hooks
 //! with a conversation have them (src/text_talk_ported.txt, gen_talk.py).
-//! Still unported: %sp (37856), which opens the spellmaker's name entry
-//! (8C566's text field on XnGine 142790, then the message box 3EC2A) -
-//! presentation only. Any other gives None. A handler returning a pointer
+//! %sp (37856) opens the spellmaker's name entry (8C566's text field,
+//! then the message box 3EC2A, whose EAX is the text:
+//! spellmaker::name_entry) through TextHooks::spell_name, so only hooks
+//! with the box have it. Any other gives None. A handler returning a pointer
 //! below 1000 goes to the fatal error box (None: the game ended).
 
 use crate::calendar::{date_string, holiday_index};
@@ -74,6 +75,12 @@ pub trait TextHooks {
     fn hint(&mut self, _m: &mut Machine, _alt: u32) -> Option<u32> {
         None
     }
+    /// 37856 (%sp): the spellmaker's name entry (spellmaker::name_entry:
+    /// 8C566's text field, then the box 3EC2A, whose EAX is the text);
+    /// None by default: hooks without the box leave the code unported.
+    fn spell_name(&mut self, _m: &mut Machine) -> Option<u32> {
+        None
+    }
     /// 3D412's directory size is read (2 bytes) into a stack local
     /// [ebp-18h]: where the read gives less, the original takes whatever
     /// that slot held - stale stack the port doesn't keep. This is the
@@ -82,6 +89,11 @@ pub trait TextHooks {
     fn dir_stale(&mut self, m: &mut Machine) -> u16 {
         m.r16(DIR_SIZE)
     }
+}
+
+/// 4A8B6(id): the building record of `id` - a stub that always answers 0.
+pub fn no_building() -> u32 {
+    0
 }
 
 fn ok(m: &Machine, a: u32, n: u32) -> Option<()> {
@@ -401,6 +413,37 @@ pub(crate) fn plus(m: &mut Machine, v: i32, buf: u32) -> u32 {
     buf
 }
 
+/// 4A07F: a hero's name: the name `seed` gives (8B43B) in the name set of
+/// the region at [190D1F] (signed), of `gender` (a byte).
+fn hero_name(m: &mut Machine, seed: u32, gender: u8) -> Option<u32> {
+    let region = m.r8(0x19_0D1F) as i8 as i32 as u32;
+    let set = m.r8(0x18_41E3u32.wrapping_add(region));
+    names::seeded_name(m, set, gender, seed)
+}
+
+/// A hero's word: the dword at `table` + 4 x the gender byte at `at`
+/// (signed).
+fn hero_word(m: &Machine, table: u32, at: u32) -> u32 {
+    let g = m.r8(at) as i8 as i32 as u32;
+    m.r32(table.wrapping_add(g.wrapping_mul(4)))
+}
+
+/// CE3E3: the word at `src` (up to a byte of 20h or below) copied to `dst`
+/// with a NUL; returns its length.
+fn copy_word(m: &mut Machine, dst: u32, src: u32) -> u32 {
+    let mut n = 0u32;
+    loop {
+        let c = m.r8(src.wrapping_add(n));
+        if c <= 0x20 {
+            break;
+        }
+        m.w8(dst.wrapping_add(n), c);
+        n += 1;
+    }
+    m.w8(dst.wrapping_add(n), 0);
+    n
+}
+
 /// A0DD9 itoa (base 10, signed) into `buf`; returns buf.
 pub(crate) fn itoa(m: &mut Machine, v: i32, buf: u32) -> u32 {
     let s = v.to_string();
@@ -531,6 +574,12 @@ fn leader(m: &mut Machine, at: u32, twice: bool, seed_of: impl FnOnce(&Machine) 
 }
 
 /// A handler by its address; None if not ported.
+/// The %code handler at `at` run on its own (as 4633F calls it): its
+/// text's address; None where it faults or the port lacks it.
+pub fn code_handler(m: &mut Machine, h: &mut impl TextHooks, at: u32) -> Option<u32> {
+    handler(m, h, at)
+}
+
 fn handler(m: &mut Machine, h: &mut impl TextHooks, at: u32) -> Option<u32> {
     let blank = m.r32(BLANK);
     let p = m.r32(PLAYER);
@@ -882,7 +931,7 @@ fn handler(m: &mut Machine, h: &mut impl TextHooks, at: u32) -> Option<u32> {
             record(m, h, i.wrapping_add(0x209E))?
         }
         // %nh: today's holiday's name, %nhd: its date
-        0x4_86C2 => m.r32(0x17_CAC3u32.wrapping_add(4 * holiday_index(m, m.r32(CLOCK), m.r8(0x19_6268) as u32))),
+        0x4_86C2 => crate::calendar::holiday_name(m, m.r32(CLOCK), m.r8(0x19_6268) as u32),
         0x4_86F2 => {
             let i = holiday_index(m, m.r32(CLOCK), m.r8(0x19_6268) as u32);
             let day = m.r16(0x17_CA24u32.wrapping_add(2 * i)) as i16 as i32;
@@ -920,9 +969,10 @@ fn handler(m: &mut Machine, h: &mut impl TextHooks, at: u32) -> Option<u32> {
         // 0, so low memory's +1F and +1B (kept)
         0x4_6A7F | 0x4_6F78 => {
             let saved = rand(m);
-            let w = m.r32(0x1F);
+            let b = no_building();
+            let w = m.r32(b + 0x1F);
             srand(m, (w & 0xFFFF) ^ (w >> 16));
-            let k = building_kind(m, m.r16(0x1B) as u32);
+            let k = building_kind(m, m.r16(b + 0x1B) as u32);
             let gender = m.r8(k.wrapping_add(6)) & 1;
             let set = m.r8(0x18_41E3 + m.r8(0x19_6268) as u32);
             let r = names::make_name(m, set, gender)?;
@@ -1051,6 +1101,40 @@ fn handler(m: &mut Machine, h: &mut impl TextHooks, at: u32) -> Option<u32> {
         0x4_6B93 => itoa(m, class_byte(m, 0x20), WORK),
         0x4_6BD6 => itoa(m, class_byte(m, 0x21), WORK),
         0x4_A021 => comment(m, h)?,
+        // %12m, %12f, %36m, %36f: the numbers kept at 190BF4..190C00
+        0x4_9D0C => itoa(m, m.r32(0x19_0BF4) as i32, WORK),
+        0x4_9D3E => itoa(m, m.r32(0x19_0BF8) as i32, WORK),
+        0x4_9D70 => itoa(m, m.r32(0x19_0BFC) as i32, WORK),
+        0x4_9DA2 => itoa(m, m.r32(0x19_0C00) as i32, WORK),
+        // %1hn: the first hero's name - with no seed kept ([190CD4]) the
+        // player's (the block's first word, CE3E3), else the seeded name
+        // (4A07F) of the gender at [190D20]; %2hn, %3hn the second and
+        // third heroes ([190CD8]/[190D21], [190CDC]/[190D22]), always
+        // seeded. (49F68's entry in the '3' table is named "1hn" - the
+        // original's slip - so no text reaches it: "%3hn" matches nothing.)
+        0x4_9DD4 => {
+            let seed = m.r32(0x19_0CD4);
+            if seed == 0 {
+                let p = m.r32(PLAYER);
+                copy_word(m, WORK, p);
+                WORK
+            } else {
+                hero_name(m, seed, m.r8(0x19_0D20))?
+            }
+        }
+        0x4_9EAF => hero_name(m, m.r32(0x19_0CD8), m.r8(0x19_0D21))?,
+        0x4_9F68 => hero_name(m, m.r32(0x19_0CDC), m.r8(0x19_0D22))?,
+        // %1g1..%3g3: the heroes' pronouns (17D01E, 17D02A, 17D036: three
+        // forms by gender, the gender byte signed)
+        0x4_9E25 => hero_word(m, 0x17_D01E, 0x19_0D20),
+        0x4_9E53 => hero_word(m, 0x17_D02A, 0x19_0D20),
+        0x4_9E81 => hero_word(m, 0x17_D036, 0x19_0D20),
+        0x4_9EDE => hero_word(m, 0x17_D01E, 0x19_0D21),
+        0x4_9F0C => hero_word(m, 0x17_D02A, 0x19_0D21),
+        0x4_9F3A => hero_word(m, 0x17_D036, 0x19_0D21),
+        0x4_9F97 => hero_word(m, 0x17_D01E, 0x19_0D22),
+        0x4_9FC5 => hero_word(m, 0x17_D02A, 0x19_0D22),
+        0x4_9FF3 => hero_word(m, 0x17_D036, 0x19_0D22),
         // %mpw: a magic item's powers: its TEXT.RSC record (+69 from
         // 21FCh) when +2A has bit 800h, else listed (58B76)
         0x4_8663 => {
@@ -1061,6 +1145,8 @@ fn handler(m: &mut Machine, h: &mut impl TextHooks, at: u32) -> Option<u32> {
                 item_powers(m, item)?
             }
         }
+        // %sp: the spellmaker's name entry, through the hooks
+        0x3_7856 => h.spell_name(m)?,
         // the player's first name
         0x4_8987 => {
             let mut i = 0;

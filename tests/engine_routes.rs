@@ -1013,3 +1013,620 @@ fn equipmisc_routines_run() {
         assert_eq!(e.defaulted().get(&a), None, "{a:x} runs for real");
     }
 }
+
+/// The house block's routes (wholeframe-12) the turns don't tell apart:
+/// 3D01C counts a skill's uses as the port does with its own two
+/// arguments, and 824C1 ends climbing ([1940DB] bit 5 cleared).
+#[test]
+fn house_routes_run() {
+    let Some(mut e) = new_game() else { return };
+    let before = e.m.mem.clone();
+    answer(&mut e, 0x3_D01C, &[5, 3]);
+    let routed = e.m.mem.clone();
+    assert!(routed != before, "3D01C counted the uses");
+    e.m.mem.copy_from_slice(&before);
+    daggerfall::character::add_skill_uses(&mut e.m, 5, 3);
+    assert!(e.m.mem == routed, "3D01C as add_skill_uses(5, 3)");
+    e.m.w8(0x19_40DB, e.m.r8(0x19_40DB) | 0x20);
+    answer(&mut e, 0x8_24C1, &[]);
+    assert_eq!(e.m.r8(0x19_40DB) & 0x20, 0, "824C1 ended the climb");
+}
+
+/// startup's routes: the tables 4BA70 (set by the new game's start-up
+/// too), the pool release 69F39, and the clean exit 4FF57, which shuts
+/// everything down (the region tables freed) and ends the game.
+#[test]
+fn startup_routines_run() {
+    let Some(mut e) = new_game() else { return };
+    assert_eq!(e.m.r16(0x19_9788), 0x13, "4BA70 ran at the start-up");
+    assert_eq!(e.m.r16(0x19_979A), 8);
+    e.m.w16(0x19_979A, 0);
+    answer(&mut e, 0x4_BA70, &[]);
+    assert_eq!(e.m.r16(0x19_979A), 8);
+    // 69F39 on the model pool: its block freed
+    let pool = daggerfall::model::POOL;
+    assert_ne!(e.m.r32(pool + 4), 0x9797_9797);
+    answer(&mut e, 0x6_9F39, &[pool]);
+    assert_eq!(e.m.r32(pool + 4), 0x9797_9797);
+    // 4FF57: the region tables freed, exit 0
+    assert_ne!(e.m.r32(daggerfall::map::POLITIC), 0x9797_9797, "POLITIC.PAK loaded");
+    e.m.w32(daggerfall::map::LOCATION_COUNT, 5);
+    answer(&mut e, 0x4_FF57, &[0]);
+    assert_eq!(e.m.exit_code, Some(0));
+    assert_eq!(e.m.r32(daggerfall::map::POLITIC), 0x9797_9797, "the region tables freed");
+    assert_eq!(e.m.r32(0x19_5C44), 0x9797_9797, "the work block freed");
+    // the shut-down's ported calls (hwlibs): the region's area left
+    // (86314: its location table gone), sound.c's shut-down 68B1B
+    assert_eq!(e.m.r32(daggerfall::map::LOCATION_COUNT), 0, "86314 cleared the location count");
+    // printf (9DAEE) to stdout: "%d.\n" of 1234 is 6 characters; the
+    // checker's call-site note 9DA1C
+    let fmt = 0x3E_F800u32;
+    for (i, b) in b"%d.\n\0".iter().enumerate() {
+        e.m.w8(fmt + i as u32, *b);
+    }
+    assert_eq!(answer(&mut e, 0x9_DAEE, &[fmt, 1234]), 6, "printf's count");
+    answer(&mut e, 0x9_DA1C, &[0x5A, 0x17_0000]);
+    assert_eq!(e.m.r32(daggerfall::heap::MC_FILE), 0x17_0000, "9DA1C's file");
+    assert_eq!(e.m.r32(daggerfall::heap::MC_LINE), 0x5A, "9DA1C's line");
+    assert_eq!(e.m.r8(daggerfall::heap::MC_OP), 0xB, "9DA1C's operation");
+    for a in [0x8_6314, 0x6_8B1B, 0x9_DAEE, 0x9_DA1C] {
+        assert_eq!(e.defaulted().get(&a), None, "{a:x} runs for real");
+    }
+}
+
+/// The C runtime's heap walk and checks (heap.rs, hwlibs round): with the
+/// heap check on ([187CAD]), 6A54B walks the game's heap to its end (4)
+/// rather than spinning on a stand-in's 0 to the bound.
+#[test]
+fn heap_walk_runs() {
+    let Some(mut e) = new_game() else { return };
+    e.m.w32(0x18_7CAD, 1);
+    let entry = daggerfall::turnmisc::WALK_ENTRY;
+    // a stale entry (pointing at a zero length: a bad node) that 6A54B
+    // clears before walking
+    e.m.w32(entry, entry + 0x100);
+    e.m.w32(entry + 0x100, 0);
+    answer(&mut e, 0x6_A54B, &[0]);
+    assert!(!e.m.stopped(), "no bound: the walk ended");
+    assert_eq!(e.m.r32(entry), 0, "the walk at the heap's end clears the entry");
+    // a walk from the heap's first block finds a block (0), its size set
+    e.m.w32(entry, 0);
+    assert_eq!(answer(&mut e, 0xA_2A76, &[entry]), 0);
+    let first = e.m.r32(daggerfall::heap::HEAP_FIRST) + 0x2C;
+    assert_eq!(e.m.r32(entry), first, "the heap's first block");
+    assert_eq!(e.m.r16(entry + 4), 0x10, "its selector");
+    assert_eq!(e.m.r32(entry + 6), e.m.r32(first) & !1, "its size");
+    assert_eq!(answer(&mut e, 0xA_2A2B, &[]), 0);
+    assert_eq!(answer(&mut e, 0xA_29BA, &[0]), 0);
+    for a in [0xA_2A76, 0xA_2A2B, 0xA_29BA] {
+        assert_eq!(e.defaulted().get(&a), None, "{a:x} runs for real");
+    }
+}
+
+/// The services' leftovers (engineservices.rs): the cell byte 96959, the
+/// room key 1FBF5, an offer weighed 68845 (the price and the low end a
+/// step closer, the step worked out again), the reflexes' numbers 98BE8,
+/// a rectangle onto the screen 932C9, a join 705D9; with a feed the
+/// bank's yes/no 6C9E2 answered by it.
+#[test]
+fn services_routines_run() {
+    let Some(mut e) = new_game() else { return };
+    let buf = 0x3E_F600u32;
+    e.m.mem[buf as usize..buf as usize + 0x400].fill(0);
+    // 96959: x 2Ch, y 7 is buf + 2 * 7Dh + 3
+    e.m.w32(0x19_5B74, buf);
+    e.m.w8(buf + 2 * 0x7D + 3, 0x5A);
+    assert_eq!(answer(&mut e, 0x9_6959, &[0x2C, 7]), 0x5A);
+    // 1FBF5: a parent not '+' is never due
+    let world = e.m.r32(0x19_5AC4);
+    let parent = daggerfall::object::create_child(&mut e.m, world, 0, 0x60).expect("parent");
+    e.m.w8(parent, 0x2A);
+    let obj = daggerfall::object::create_child(&mut e.m, parent, 0, 0x6B).expect("obj");
+    assert_eq!(answer(&mut e, 0x1_FBF5, &[obj]), 0);
+    // ... and one in a '+' parent whose record is the player's own room is
+    e.m.w8(parent, 0x2B);
+    e.m.w32(parent + 0x1F, 0x1234);
+    e.m.w8(obj + 0x26, 0);
+    e.m.w32(obj + 0x1F, e.m.r32(world + 0x1F) ^ 0x1_0000);
+    let (loc, recs) = (0x3E_FA00u32, 0x3E_FB00u32);
+    e.m.mem[loc as usize..loc as usize + 0x200].fill(0);
+    e.m.w32(0x19_5BDC, loc);
+    e.m.w16(loc + 0x29, 1);
+    e.m.w32(loc + 0x2B, recs);
+    e.m.w32(recs + 0x14, 0x1234);
+    e.m.w8(recs + 0x18, 1);
+    let pb = e.m.r32(0x19_5BE0);
+    e.m.w32(pb + 0x74, 0x1234);
+    assert_eq!(answer(&mut e, 0x1_FBF5, &[obj]), 1, "the player's own room's key is due");
+    // 68845: low 100, price 200, step 10: an offer of 150 moves them to
+    // 110 and 190 and is not taken
+    let put = |m: &mut daggerfall::machine::Machine, a: u32, v: f64| {
+        m.w32(a, v.to_bits() as u32);
+        m.w32(a + 4, (v.to_bits() >> 32) as u32);
+    };
+    let get = |m: &daggerfall::machine::Machine, a: u32| f64::from_bits(m.r32(a) as u64 | (m.r32(a + 4) as u64) << 32);
+    put(&mut e.m, 0x1A_3AAC, 100.0);
+    put(&mut e.m, 0x1A_3AB4, 200.0);
+    put(&mut e.m, 0x1A_3AD4, 10.0);
+    e.m.w32(0x1A_3ADC, 0);
+    let merchant = daggerfall::object::create_child(&mut e.m, world, 0, 0x200).expect("merchant");
+    e.m.w32(0x1A_3AE0, merchant + 0x47);
+    assert_eq!(answer(&mut e, 0x6_8845, &[150]), 0);
+    assert_eq!((get(&e.m, 0x1A_3AAC), get(&e.m, 0x1A_3AB4)), (110.0, 190.0));
+    assert_ne!(get(&e.m, 0x1A_3AD4), 10.0, "the step worked out again");
+    // 6899B alone: the step worked out from the price and the low end
+    put(&mut e.m, 0x1A_3AD4, 12345.0);
+    answer(&mut e, 0x6_899B, &[]);
+    assert_ne!(get(&e.m, 0x1A_3AD4), 12345.0, "6899B ran");
+    // the same offer again: 0, nothing moved
+    assert_eq!(answer(&mut e, 0x6_8845, &[150]), 0);
+    assert_eq!(get(&e.m, 0x1A_3AB4), 190.0);
+    // 98BE8: each reflex byte 50: "10" last written at 190FE4
+    let pb = e.m.r32(0x19_5BE0);
+    for i in 0..7 {
+        e.m.w8(pb + 0x44 + i, 50);
+    }
+    e.m.w32(0x19_0FE4, 0);
+    answer(&mut e, 0x9_8BE8, &[]);
+    assert_eq!((e.m.r8(0x19_0FE4), e.m.r8(0x19_0FE5), e.m.r8(0x19_0FE6)), (b'1', b'0', 0));
+    // 932C9: rectangle 0 copied from a buffer onto the screen
+    let t = 0x18_8425u32;
+    let (x0, y0) = (e.m.r16(t) as i16 as i32, e.m.r16(t + 2) as i16 as i32);
+    let scr = e.m.r32(0x14_3550);
+    let from = 0x3C_0000u32;
+    let at = (y0 * 0x140 + x0) as u32;
+    e.m.w8(from + at, 0xC3);
+    e.m.w8(scr + at, 0);
+    answer(&mut e, 0x9_32C9, &[0, from]);
+    assert_eq!(e.m.r8(scr + at), 0xC3);
+    // 705D9: a membership of faction 6Ch made
+    answer(&mut e, 0x7_05D9, &[]);
+    let block = e.m.r32(0x1A_4A14);
+    assert_eq!(e.m.r16(block + 3), 0x6C);
+    for a in [0x9_6959, 0x1_FBF5, 0x6_8845, 0x6_899B, 0x9_8BE8, 0x9_32C9, 0x7_05D9] {
+        assert_eq!(e.defaulted().get(&a), None, "{a:x} runs for real");
+    }
+    // 6C9E2 with a feed: its question 7DDC9 shows the yes/no box (kind 5,
+    // its buttons' keys Y 15h and N 31h), answered by the key fed
+    let n = std::rc::Rc::new(std::cell::Cell::new(0));
+    let key = std::rc::Rc::new(std::cell::Cell::new(0x15u8));
+    let (seen, k) = (n.clone(), key.clone());
+    e.h.feed = Some(Box::new(move |_| {
+        seen.set(seen.get() + 1);
+        Input { keys: vec![k.get()], ..Input::default() }
+    }));
+    e.m.w8(0x19_6271, 0);
+    assert_eq!(answer(&mut e, 0x6_C9E2, &[0x40]), 1, "yes");
+    assert!(n.get() >= 1, "the box's frames fed");
+    // (Y let go first: the key table keeps it down otherwise)
+    key.set(0x31);
+    e.m.w8(daggerfall::input::KEYS + 0x15, 0);
+    assert_eq!(answer(&mut e, 0x6_C9E2, &[0x40]), 0, "no");
+}
+
+/// The spell shop's routines (engineservices.rs → spellshop.rs): opened
+/// it loads its two pictures and lists the spells for sale (6FDBE,
+/// guildsvc.rs: none without a spellbook, so it closes again); closing
+/// puts the mode back and answers 1; an effect's help button on an empty
+/// slot shows nothing.
+#[test]
+fn spell_shop_routines_run() {
+    let Some(mut e) = new_game() else { return };
+    e.m.w8(0x19_6274, 0);
+    e.m.w32(0x19_5BE8, 0);
+    answer(&mut e, 0x6_F73A, &[]);
+    assert_eq!(e.m.r8(0x19_6274), 0, "nothing for sale: closed again");
+    assert_eq!(e.m.r32(0x19_5BE8), 0x9797_9797, "the background freed");
+    e.m.w8(0x19_6274, 5);
+    assert_eq!(answer(&mut e, 0x6_F92F, &[]), 1);
+    assert_eq!(e.m.r8(0x19_6274), 0);
+    let rec = 0x3E_F800u32;
+    e.m.mem[rec as usize..rec as usize + 0x60].fill(0xFF);
+    e.m.w32(0x17_8A0A, rec);
+    let flags = e.m.r8(0x19_40D5);
+    answer(&mut e, 0x6_FD7A, &[]);
+    assert_eq!(e.m.r8(0x19_40D5), flags, "an empty slot: no help");
+    e.m.w8(rec + 2, 3);
+    answer(&mut e, 0x6_FD7A, &[]);
+    assert_eq!(e.m.r8(0x19_40D5) & 1, 1, "slot 1's help shown");
+    for a in [0x6_F73A, 0x6_F92F, 0x6_FD7A, 0x6_FDBE] {
+        assert_eq!(e.defaulted().get(&a), None, "{a:x} runs for real");
+    }
+}
+
+/// world-2's routes (engineworld.rs): the night's spawns 26508 (its
+/// rolls drawn, the creatures through spawn.rs), the sky's buffers 3503D
+/// and a pool 69F39 freed and marked, haggling's offer 686DA settled
+/// against the player's gold and the mode popped.
+#[test]
+fn world2_routines_run() {
+    let Some(mut e) = new_game() else { return };
+    let seed = e.m.r32(daggerfall::random::SEED);
+    // the creatures made in the object pool (deleted again here: the
+    // dungeon has no room 77960 accepts for them)
+    let (base, size) = (e.m.r32(0x19_5E1C) as usize, e.m.r32(0x19_5E24) as usize);
+    let pool = e.m.mem[base..base + size].to_vec();
+    answer(&mut e, 0x2_6508, &[0]);
+    assert_ne!(e.m.mem[base..base + size].to_vec(), pool, "the night's creatures made");
+    assert_eq!(e.defaulted().get(&0x2_6508), None, "26508 runs for real");
+    assert_eq!(e.defaulted().get(&0x2_66C7), None, "its spawns run spawn.rs");
+    assert_ne!(e.m.r32(daggerfall::random::SEED), seed, "its rolls drawn");
+    for (at, v) in [(0x19_8500u32, 0x30_0000u32), (0x19_8504, 0), (0x19_70E0, 0x9797_9797), (0x19_70E4, 0x30_1000)] {
+        e.m.w32(at, v);
+    }
+    answer(&mut e, 0x3_503D, &[]);
+    let got: Vec<u32> = [0x19_8500u32, 0x19_8504, 0x19_70E0, 0x19_70E4].iter().map(|&a| e.m.r32(a)).collect();
+    assert_eq!(got, [0x9797_9797, 0, 0x9797_9797, 0x9797_9797], "the set buffers freed");
+    let pool = 0x30_2000;
+    e.m.w32(pool + 4, 0x30_4000);
+    answer(&mut e, 0x6_9F39, &[pool]);
+    assert_eq!(e.m.r32(pool + 4), 0x9797_9797, "the pool's block freed");
+    let rec = 0x30_3000;
+    e.m.w32(0x19_5BE0, rec);
+    e.m.w32(rec + 0x85, 100);
+    for (v, want) in [(100u32, 100u32), (101, 0), (0xFFFF_FFFF, 0xFFFF_FFFF)] {
+        e.m.w16(daggerfall::msgbox::DEPTH, 2);
+        answer(&mut e, 0x6_86DA, &[v]);
+        assert_eq!(e.m.r32(0x19_5B0C), want, "offer {v:x} against 100 gold");
+        assert_eq!(e.m.r16(daggerfall::msgbox::DEPTH), 1, "the mode popped");
+    }
+    // last: the live object pool's block freed (8D9B9)
+    assert_ne!(e.m.r32(0x19_5E1C), 0x9797_9797);
+    answer(&mut e, 0x8_D9B9, &[]);
+    assert_eq!(e.m.r32(0x19_5E1C), 0x9797_9797, "the object pool freed");
+}
+
+/// libs: the file routines hooks reach by address run on the DOS model -
+/// a file created on the hard disk (6CE0D), written (A0B42), wound back
+/// (A006E), read (A00CB), closed (9DEA7), opened again (6CDAB) and closed
+/// (A3917).
+#[test]
+fn file_routines_run() {
+    let Some(mut e) = new_game() else { return };
+    let at = daggerfall::disk::SCRATCH + 0xE000;
+    let (name, data, back) = (at, at + 0x40, at + 0x80);
+    for (i, b) in b"LIBS.TMP\0".iter().enumerate() {
+        e.m.w8(name + i as u32, *b);
+    }
+    for i in 0..10u32 {
+        e.m.w8(data + i, 0x30 + i as u8);
+    }
+    let h = answer(&mut e, 0x6_CE0D, &[name]);
+    assert!((h as i32) >= 5, "a handle: {h:x}");
+    assert_eq!(answer(&mut e, 0xA_0B42, &[h, data, 10]), 10, "written");
+    assert_eq!(answer(&mut e, 0xA_006E, &[h, 3, 0]), 3, "wound to 3");
+    assert_eq!(answer(&mut e, 0xA_00CB, &[h, back, 4]), 4, "read");
+    assert_eq!((0..4).map(|i| e.m.r8(back + i)).collect::<Vec<_>>(), b"3456", "the bytes from 3");
+    assert_eq!(answer(&mut e, 0x9_DEA7, &[h]), 0, "closed");
+    let g = answer(&mut e, 0x6_CDAB, &[name]);
+    assert!((g as i32) >= 5, "opened again: {g:x}");
+    assert_eq!(answer(&mut e, 0xA_00CB, &[g, back, 20]), 10, "all ten bytes");
+    assert_eq!(answer(&mut e, 0xA_3917, &[g]), 0, "closed");
+    assert_eq!(answer(&mut e, 0xA_00CB, &[g, back, 4]), u32::MAX, "a closed handle reads nothing");
+    // 6CD6E: a data file where 6D13E says (ARENA2)
+    for (i, b) in b"TEXT.RSC\0".iter().enumerate() {
+        e.m.w8(name + i as u32, *b);
+    }
+    let t = answer(&mut e, 0x6_CD6E, &[name]);
+    assert!((t as i32) >= 5, "TEXT.RSC opened: {t:x}");
+    assert_eq!(answer(&mut e, 0xA_00CB, &[t, back, 2]), 2, "read from it");
+    answer(&mut e, 0x9_DEA7, &[t]);
+    for a in [0x6_CE0D, 0xA_0B42, 0xA_006E, 0xA_00CB, 0x9_DEA7, 0x6_CDAB, 0xA_3917, 0x6_CD6E] {
+        assert_eq!(e.defaulted().get(&a), None, "{a:x} runs for real");
+    }
+}
+
+/// defaults-9's routes: each address runs its port in the Engine.
+#[test]
+fn defaults9_routines_run() {
+    let Some(mut e) = new_game() else { return };
+    let world = e.m.r32(0x19_5AC4);
+    // 82487: the riding sound's word set to -1
+    e.m.w32(0x1A_5AD0, 5);
+    answer(&mut e, 0x8_2487, &[]);
+    assert_eq!(e.m.r32(0x1A_5AD0), 0xFFFF_FFFF);
+    // 4B796: an everywhere-holiday's day told
+    let i = (0..0x35u32).find(|&i| e.m.r8(0x17_CA8E + i) == 0xFF).expect("an everywhere holiday");
+    let day = e.m.r16(0x17_CA24 + 2 * i) as u32;
+    e.m.w32(0x19_5BF4, (day - 1) * 1440 + 5);
+    e.m.w8(0x12_B508, 0);
+    answer(&mut e, 0x4_B796, &[]);
+    assert_eq!(e.m.r8(0x12_B508), 0x92, "the holiday told");
+    // 3C8B2: button 15h raises attribute 2 by a point left
+    let p = e.m.r32(0x19_5BE0);
+    e.m.w8(0x19_40D9, e.m.r8(0x19_40D9) | 4);
+    e.m.w32(0x46C, 100);
+    e.m.w32(0x19_0BE4, 0);
+    e.m.w8(0x19_626C, 2);
+    e.m.w16(p + 0x34, 50);
+    e.m.w16(p + 0x24, 50);
+    e.m.w16(0x19_0D64, 3);
+    answer(&mut e, 0x3_C8B2, &[0x15]);
+    assert_eq!((e.m.r16(p + 0x34), e.m.r16(p + 0x24), e.m.r16(0x19_0D64)), (51, 51, 2));
+    e.m.w8(0x19_40D9, e.m.r8(0x19_40D9) & !4);
+    // 6AED1: quest 7's line noted in a fresh logbook
+    let lb = 0x3E_E000;
+    e.m.mem[lb as usize..lb as usize + 0x1000].fill(0);
+    let old = e.m.r32(0x19_59B0);
+    e.m.w32(0x19_59B0, lb);
+    answer(&mut e, 0x6_AED1, &[7, 0x1234, 2]);
+    assert_eq!((e.m.r16(lb + 0x47), e.m.r16(lb + 0x47 + 0x40 + 4)), (7, 0x1234));
+    e.m.w32(0x19_59B0, old);
+    // 97101: an item given leaves no owner
+    let o = daggerfall::object::create_child(&mut e.m, world, 0, 0x6B).expect("an item");
+    e.m.w32(o + 0x2F, 0x1234);
+    e.m.w16(o + 0x47 + 0x43, 0);
+    answer(&mut e, 0x9_7101, &[o]);
+    assert_eq!(e.m.r32(o + 0x2F), 0, "no owner");
+    // 60430: a magic item made into an item block
+    let item = daggerfall::object::create_child(&mut e.m, world, 0, 0x100).expect("a block");
+    let before = e.m.mem[item as usize..item as usize + 0x80].to_vec();
+    answer(&mut e, 0x6_0430, &[item, 0xFFFF_FFFF]);
+    assert_ne!(e.m.mem[item as usize..item as usize + 0x80].to_vec(), before, "the item made");
+    // ... and the chosen ones by their number: two give two names
+    let name = |m: &daggerfall::machine::Machine, a: u32| (0..0x20).map(|i| m.r8(a + i)).take_while(|&b| b != 0).collect::<Vec<u8>>();
+    answer(&mut e, 0x6_0430, &[item, 0]);
+    let first = name(&e.m, item);
+    answer(&mut e, 0x6_0430, &[item, 1]);
+    assert_ne!(name(&e.m, item), first, "magic items 0 and 1");
+    // A0024: a block freed
+    let b = daggerfall::heap::alloc(&mut e.m, 0x40, 0x17_0C67, 1);
+    assert_ne!(b, 0);
+    answer(&mut e, 0xA_0024, &[b, 0x17_0C67, 2]);
+    assert_eq!(daggerfall::heap::alloc(&mut e.m, 0x40, 0x17_0C67, 3), b, "the block freed and taken again");
+    // 3C0D3: the other skills listed for the box
+    let list = e.m.r32(0x19_5C44) + 0xD6D8;
+    e.m.w8(list, 0);
+    answer(&mut e, 0x3_C0D3, &[]);
+    assert_ne!(e.m.r8(list), 0, "the list built");
+    for a in [0x8_2487, 0x4_B796, 0x3_C8B2, 0x6_AED1, 0x9_7101, 0x6_0430, 0xA_0024, 0x3_C0D3] {
+        assert_eq!(e.defaulted().get(&a), None, "{a:x} runs for real");
+    }
+}
+
+/// talk's copy to the logbook: the button 15F1E (copying on) appends the
+/// text at [147954] + 95000 to copyfile.dat under the hard disk (6B130):
+/// the text, its NUL, a space and a NUL; with copying off nothing is
+/// written; 6B130 called directly appends again (the install's own
+/// copyfile.dat is under them, its length well under the 8000h trim).
+#[test]
+fn copy_to_logbook_runs() {
+    let Some(mut e) = new_game() else { return };
+    let work = 0x28_0000;
+    e.m.w32(0x14_7954, work);
+    let text = b"Ask about the Oracle";
+    for (i, b) in text.iter().enumerate() {
+        e.m.w8(work + 95000 + i as u32, *b);
+    }
+    e.m.w8(work + 95000 + text.len() as u32, 0);
+    let name = |e: &Engine| {
+        e.m.dos.written_files().into_iter().find(|(k, _)| k.ends_with("COPYFILE.DAT")).map(|(_, v)| v.to_vec())
+    };
+    let mut add = text.to_vec();
+    add.extend_from_slice(b"\0 \0");
+    e.m.w8(0x19_66BB, 0);
+    let before = name(&e);
+    answer(&mut e, 0x1_5F1E, &[]);
+    assert_eq!(name(&e), before, "copying off: nothing written");
+    e.m.w8(0x19_66BB, 1);
+    answer(&mut e, 0x1_5F1E, &[]);
+    let once = name(&e).expect("copyfile.dat written");
+    assert!(once.ends_with(&add), "the text appended");
+    answer(&mut e, 0x6_B130, &[work + 95000]);
+    let twice = name(&e).unwrap();
+    assert_eq!(twice.len(), once.len() + add.len(), "appended again");
+    assert!(twice.ends_with(&add));
+    for a in [0x1_5F1E, 0x6_B130] {
+        assert_eq!(e.defaulted().get(&a), None, "{a:x} runs for real");
+    }
+}
+
+/// kludge.c and the screens' leftovers run for real: the debug pick
+/// list's key 8 (45B41's toggle of [1940D6] bit 1) through CAE1C, the
+/// spell check 45EB1, the trainer's offer 3C9C1 too soon after the last
+/// (message FB7h: the offer's mode untouched), the logbook's page buttons
+/// 6AB2B / 6AB67 and the biography's line count 2581C.
+#[test]
+fn kludge_and_screen_leftovers_run() {
+    let Some(mut e) = new_game() else { return };
+    let d6 = e.m.r8(0x19_40D6);
+    answer(&mut e, 0xC_AE1C, &[8]);
+    assert_eq!(e.m.r8(0x19_40D6), d6 ^ 1, "45B41's toggle");
+    let p = 0x28_0000;
+    for i in 0..0x20 {
+        e.m.w8(p + i, 0);
+    }
+    assert_eq!(answer(&mut e, 0x4_5EB1, &[p]), 0, "no race spell");
+    let player = e.m.r32(0x19_5BE0);
+    e.m.w32(player + 0x209, e.m.r32(0x19_5BF4));
+    e.m.w8(0x19_6274, 0);
+    answer(&mut e, 0x3_C9C1, &[0x18_6F37]);
+    assert_eq!(e.m.r8(0x19_6274), 0, "too soon: no offer");
+    e.m.w32(0x1A_3FA0, 1);
+    e.m.w32(0x1A_3FA8, 3);
+    answer(&mut e, 0x6_AB2B, &[]);
+    assert_eq!(e.m.r32(0x1A_3FA0), 0, "a page back");
+    for _ in 0..3 {
+        answer(&mut e, 0x6_AB67, &[]);
+    }
+    assert_eq!(e.m.r32(0x1A_3FA0), 2, "on to the last page");
+    let text = 0x28_1000;
+    for (i, b) in b"ab\0\0cde\0".iter().enumerate() {
+        e.m.w8(text + i as u32, *b);
+    }
+    e.m.w32(0x19_6D6C, text);
+    e.m.w32(0x19_6D70, text + 8);
+    assert_eq!(answer(&mut e, 0x2_581C, &[]), 3, "three lines");
+    for a in [0xC_AE1C, 0x4_5EB1, 0x3_C9C1, 0x6_AB2B, 0x6_AB67, 0x2_581C] {
+        assert_eq!(e.defaulted().get(&a), None, "{a:x} runs for real");
+    }
+}
+
+/// audit-3's ported-but-unrouted routines: the yes/no question 7DDC9
+/// (answered yes without a front end), the bank's screen 6BA50, an item
+/// window opened 922F6 and the spellmaker's four-argument hot boxes 7EC8F
+/// (its stack texts 1845D0) run their ports.
+#[test]
+fn audit3_routes_run() {
+    let Some(mut e) = new_game() else { return };
+    let t = 0x1FF_F000;
+    // 7DDC9: the box's state set, and with no feed the answer yes
+    e.m.w8(0x19_6271, 0);
+    e.m.w8(0x12_B508, 0);
+    e.m.w8(0x19_6033, 0);
+    answer(&mut e, 0x7_DDC9, &[0x1E1]);
+    assert_eq!(e.m.r8(0x19_6271), 1, "answered yes");
+    assert_eq!(e.m.r8(0x12_B508), 0x92);
+    assert_eq!(e.m.r8(0x19_6033), 0x15);
+    // 6BA50: the screen as the bank found it, copied from [1A4144]
+    for i in 0..0xFA00u32 {
+        e.m.w8(t - 0x10_0000 + i, 0x5A);
+    }
+    e.m.w32(daggerfall::bankscreen::SAVED, t - 0x10_0000);
+    // an empty background record, and page 3 (nothing more drawn)
+    for i in 0..0xCu32 {
+        e.m.w8(t + 0x400 + i, 0);
+    }
+    e.m.w32(daggerfall::bankscreen::BACKGROUND, t + 0x400);
+    e.m.w8(daggerfall::bank::PAGE, 3);
+    let scr = e.m.r32(daggerfall::screen::SCREEN);
+    e.m.w8(scr + 0x123, 0);
+    answer(&mut e, 0x6_BA50, &[]);
+    assert_eq!(e.m.r8(scr + 0x123), 0x5A, "the saved screen copied back");
+    // 922F6: the pile noted (the window refused while [195D7C] is set,
+    // so its contents are deleted - here none)
+    e.m.w32(t + 0x3F, 0);
+    e.m.w32(0x19_5D7C, 1);
+    e.m.w32(daggerfall::invwin::PILE, 0);
+    answer(&mut e, 0x9_22F6, &[t, 1, 4]);
+    assert_eq!(e.m.r32(daggerfall::invwin::PILE), t, "the pile noted");
+    assert_eq!(e.m.r32(daggerfall::invwin::PILE_ROOT), t);
+    e.m.w32(0x19_5D7C, 0);
+    // 7EC8F from the spellmaker: the pointer inside the first box draws
+    // that box's text
+    let boxes = 0x17_B23F;
+    let (x1, y1) = (e.m.r16(boxes), e.m.r16(boxes + 2));
+    e.m.w16(0x12_AC04, x1.wrapping_add(1));
+    e.m.w16(0x12_AC06, y1.wrapping_add(1));
+    let before = e.m.mem[scr as usize..scr as usize + 64000].to_vec();
+    answer(&mut e, 0x7_EC8F, &[5, 0x16, 0x12, boxes]);
+    let four = e.m.mem[scr as usize..scr as usize + 64000].to_vec();
+    assert_ne!(four, before, "the tip drawn");
+    // the same as the five-argument call with the texts 1845D0
+    e.m.mem[scr as usize..scr as usize + 64000].copy_from_slice(&before);
+    answer(&mut e, 0x7_EC8F, &[5, 0x16, 0x12, boxes, 0x18_45D0]);
+    assert_eq!(&e.m.mem[scr as usize..scr as usize + 64000], &four[..], "1845D0's first text");
+    for a in [0x7_DDC9, 0x6_BA50, 0x9_22F6, 0x7_EC8F] {
+        assert_eq!(e.defaulted().get(&a), None, "{a:x} runs for real");
+    }
+}
+
+/// final-4: the last ported-but-unrouted routines, each run for real:
+/// a notice put up 3F181 without a feed, a screen's close 75A75 /
+/// 75CFF / 76952, an object's children deleted 8DA1C, a quest's message
+/// 4A748, a quest file started 4BDB7, the loader's stack-word question
+/// 78566, the checker's site note A0ED9 and XnGine's retrace waits
+/// CD308 / CD31A.
+#[test]
+fn final4_routes_run() {
+    let Some(mut e) = new_game() else { return };
+    let t = 0x1FF_F000;
+    // 3F181: the box up (its kind noted, the box's mode 8)
+    e.m.w8(daggerfall::msgbox::KIND, 0);
+    answer(&mut e, 0x3_F181, &[0x133, 4]);
+    assert_eq!(e.m.r8(daggerfall::msgbox::KIND), 4, "the notice is up");
+    assert_eq!(e.m.r8(daggerfall::msgbox::MODE), 8);
+    e.m.w8(daggerfall::msgbox::KIND, 0);
+    e.m.w8(daggerfall::msgbox::MODE, 0);
+    // the closes: the screen's mode and shown flag cleared, its picture
+    // freed
+    for a in [0x7_5A75, 0x7_5CFF, 0x7_6952] {
+        e.m.w8(0x14_2309, 0);
+        e.m.w8(0x12_AC00, 0);
+        e.m.w8(0x19_6274, 9);
+        e.m.w8(0x19_6272, 1);
+        let pic = daggerfall::heap::alloc(&mut e.m, 0x40, 0, 0);
+        e.m.w32(daggerfall::clickscreen::PICTURE, pic);
+        answer(&mut e, a, &[]);
+        assert_eq!(e.m.r8(0x19_6274), 0, "{a:x}: the screen down");
+        assert_eq!(e.m.r8(0x19_6272), 0, "{a:x}");
+        assert_eq!(e.m.r32(daggerfall::clickscreen::PICTURE), 0x9797_9797, "{a:x}: the picture freed");
+    }
+    // 8DA1C: a container's two children deleted, the container kept
+    let player = e.m.r32(0x19_5AA0);
+    let bag = daggerfall::object::create_child(&mut e.m, player, 0, 0x70).unwrap();
+    daggerfall::object::create_child(&mut e.m, bag, 0, 0x70).unwrap();
+    daggerfall::object::create_child(&mut e.m, bag, 0, 0x70).unwrap();
+    assert_ne!(e.m.r32(bag + 0x3F), 0);
+    answer(&mut e, 0x8_DA1C, &[bag]);
+    assert_eq!(e.m.r32(bag + 0x3F), 0, "the children gone");
+    assert_eq!(e.m.r32(bag + 0x43), player, "the container kept");
+    // 4A748: the quest noted ([199764]) even where its file is missing
+    for i in 0..0x10u32 {
+        e.m.w8(t + i, 0);
+    }
+    e.m.w16(t + 4, 0x7FFF);
+    answer(&mut e, 0x4_A748, &[t, 0x3E8]);
+    assert_eq!(e.m.r32(0x19_9764), t, "the message's quest noted");
+    // 4BDB7: a quest file started - its block back with the file's name
+    for (i, b) in b"S0000001.QBN\0".iter().enumerate() {
+        e.m.w8(t + 0x100 + i as u32, *b);
+    }
+    let q = answer(&mut e, 0x4_BDB7, &[t + 0x100]);
+    assert_ne!(q, 0, "the quest started");
+    let name: Vec<u8> = (0..8).map(|i| e.m.r8(q + 6 + i)).collect();
+    assert_eq!(&name, b"S0000001");
+    // 78566 asked with no arguments: the frame's stack word (0)
+    assert_eq!(answer(&mut e, 0x7_8566, &[]), 0);
+    // A0ED9: the site noted
+    answer(&mut e, 0xA_0ED9, &[0x15D, 0x17_5AD4]);
+    assert_eq!(e.m.r32(daggerfall::heap::MC_FILE), 0x17_5AD4);
+    assert_eq!(e.m.r32(daggerfall::heap::MC_LINE), 0x15D);
+    // the retrace waits come straight back
+    answer(&mut e, 0xC_D308, &[]);
+    answer(&mut e, 0xC_D31A, &[]);
+    for a in [0x3_F181, 0x7_5A75, 0x7_5CFF, 0x7_6952, 0x8_DA1C, 0x4_A748, 0x4_BDB7, 0x7_8566, 0xA_0ED9, 0xC_D308, 0xC_D31A] {
+        assert_eq!(e.defaulted().get(&a), None, "{a:x} runs for real");
+    }
+}
+
+/// final-2's routes (lastports.rs): the setting page's number box 7CAEB,
+/// the list popup 7D62B (the spellmaker's one-argument call filled in), a
+/// recipe's ingredients 90572 and the menu's Talk button 769C6.
+#[test]
+fn final2_routes_run() {
+    let Some(mut e) = new_game() else { return };
+    let t = 0x1FF_F000;
+    // 7CAEB: the number drawn in the box (91h / 9Ch supplied)
+    let scr = e.m.r32(daggerfall::screen::SCREEN);
+    let before = e.m.mem[scr as usize..scr as usize + 64000].to_vec();
+    answer(&mut e, 0x7_CAEB, &[0x40, 0x5E, 0x57, 0x6D, 42]);
+    assert_ne!(&e.m.mem[scr as usize..scr as usize + 64000], &before[..], "the number drawn");
+    // 7D62B(6ACh): 390D3's colours
+    e.m.w8(0x12_AC00, 0);
+    answer(&mut e, 0x7_D62B, &[0x6AC]);
+    assert_eq!(e.m.r8(0x12_B508), 0x92);
+    let set = [e.m.r8(0x19_608F), e.m.r8(0x19_6090), e.m.r8(0x19_6033), e.m.r8(0x19_6034)];
+    assert_eq!(set, [0xB, 0xA, 0x65, 0x64]);
+    // 90572: recipe 0's name pointer, no ingredients carried
+    e.m.w8(t + 0x31, 0);
+    e.m.w32(0x1A_A3E4, 0);
+    answer(&mut e, 0x9_0572, &[t]);
+    assert_eq!(e.m.r32(0x1A_A3E8), 0x18_0B3A + 0x43);
+    // 769C6: the menu closed (its picture already freed), then the talk
+    // with [1A4C84] begun: its id noted in [195A84]
+    e.m.w32(daggerfall::clickscreen::PICTURE, 0x9797_9797);
+    e.m.w8(0x19_6274, 5);
+    e.m.w8(0x19_6272, 1);
+    for i in 0..0x80u32 {
+        e.m.w8(t + 0x100 + i, 0);
+    }
+    e.m.w32(0x1A_4C84, t + 0x100);
+    e.m.w32(0x19_5A84, 0xDEAD_BEEF);
+    answer(&mut e, 0x7_69C6, &[]);
+    assert_eq!((e.m.r8(0x19_6274), e.m.r8(0x19_6272)), (0, 0), "the menu closed");
+    assert_ne!(e.m.r32(0x19_5A84), 0xDEAD_BEEF, "756C6 ran");
+    for a in [0x7_CAEB, 0x7_CA85, 0x7_D62B, 0x9_0572, 0x7_69C6, 0x7_6952, 0x7_56C6] {
+        assert_eq!(e.defaulted().get(&a), None, "{a:x} runs for real");
+    }
+}

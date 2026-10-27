@@ -1,114 +1,128 @@
-# Status (2026-10-26, master 9e64f77)
+# Status (2026-10-27, master f6a83a6)
 
 A bit-exact Rust port of Daggerfall's FALL.EXE, checked routine by
 routine against the original running under unicorn (docs/HARNESS.md).
-Measurement details: docs/rounds/audit-2.md (this audit),
-audit-coverage.md and reach.md (the earlier ones).
+Measurement details: docs/rounds/audit-4.md (this audit), audit-3.md,
+audit-2.md, audit-coverage.md and reach.md.
 
 ## Done
 
-- **Routines.** Of the game's 3056 routines (673 KB, the libraries
-  included), 2022 are ported; 1978 of them (532 KB, **79.0%**) sit under a
-  differential test (70.7% at the reach audit). XnGine (the engine, 358
-  routines, 81 KB): 280 ported, 273 under a test (54.9% of bytes; most of
-  its remaining "hooked" bytes are three unrolled runs ported inline).
-  `tools/coverage.py --classes` reproduces this.
-- **Reachability.** 117 game routines (22 KB) are dead (profile.c,
-  kludge.c's debug character, note.c's notebook, small clusters). Traced
-  under tools/trace_reach.py, the original's play (12 turn blocks, whole
-  character creations, init, new game, frames) ran 1189 routines, all but
-  one 2-byte stub inside the static reach set; only 49 game routines (7.6
-  KB), 60 library routines (5.6 KB) and 42 small XnGine helpers (4 KB) of
-  them are unported.
-- **Tests.** 231 generators, 231 vector files, 240 test files, 95K lines
-  of Rust in 188 modules. Every merge runs tools/gate.sh (cached regen,
+- **Routines.** Game code (libraries apart, 2298 routines, 574 KB):
+  **93.9% tested** (91.6% at audit-3), 4.5% confirmed dead, 0.5%
+  modelled/stubbed with evidence, 0.1% run under a test but not cited,
+  **0.9% (57 routines, 5.4 KB) left**. With the libraries: 2291 of 3056
+  routines, 85.0% of bytes. XnGine (358 routines, 81 KB): 57.0% tested,
+  40.3% run under tests (29.8 KB of it the three unrolled runs ported
+  inline), 1.9% left. `tools/coverage.py --classes --traces DIR`
+  reproduces this (DIR from tools/trace_reach.py per generator).
+- **Reachability.** 139 game routines (26 KB) confirmed dead from raw
+  references. All 248 generators traced to completion: 2674 routines run
+  under some differential test, none of them dead.
+- **Tests.** 248 generators and vector files, 257 test files, 101K lines
+  of Rust in 207 modules. Every merge runs tools/gate.sh (cached regen,
   all tests, LEAKCHECK on touched tests, faultcheck on changed vectors,
   clippy for the crate and the viewer).
 - **Whole turns.** tests/turns.rs runs the original's main loop and
-  `Engine::turn` side by side and compares the 320x200 screen and DGROUP
-  every turn: **583 turns in 12 blocks** all match (Privateer's Hold,
-  outdoors, a town, rain, snow, the compass view, resting, passing out,
-  a fight, a fall to the death through the death ending, a second fight
-  with doors, a door in town).
-- **Character creation** end to end: 24 whole creations (menu, province,
-  sex, questionnaire or class list, background, name/face/attributes/
-  skills) match the original's character block, DGROUP and screen.
-- **3D view.** Dungeons, outdoors, towns, Daggerfall city, five climates,
-  flooded dungeons: 101 view cases pixel-exact with XnGine's state.
-- **Screens.** Character sheet, spellbook, pick lists, logbook, bank,
-  book reader, travel map (fast travel end to end), message boxes,
-  options and its sub-screens, item maker (an item enchanted end to end),
-  potion maker, click screens, conversation, magic items, rumours, the
-  panel, dungeon automap and town map, the intro and FLC/VID movies.
-- **Audio.** HMI SOS's sequencer and the OPL3 driver (all 24 songs match
-  the original's OPL writes), sound set-up with HMISET.CFG and the 140 Hz
-  slot; dagger-view plays music and effects (feature `audio`).
-- **Engine stand-ins.** 36 addresses answered by default in the Engine's
-  tests; 30 are hardware, by design, feed-only boxes, creation's
-  front-end steps or the automap's (audit-2.md); 6 are unowned.
+  `Engine::turn` side by side and compares the full 320x200 screen (the
+  3D view's middle rows included since sceneband) and DGROUP every turn:
+  **910 turns in 17 blocks** all match - Privateer's Hold, outdoors, a
+  town, rain, snow, the compass, resting, passing out, two fights, a fall
+  to the death through the death ending, a door in town, a house entered
+  and left, save then load, a store entered and left, a quest-giver
+  clicked, and buying a book with a haggle in Daggerfall city.
+- **Character creation** end to end, custom classes included: 36 whole
+  creations match the original's character block, DGROUP and screen.
+- **3D view, screens, services, audio, movies:** as audit-3 listed, plus
+  the bank's 3D view, the spell shop pixel-exact, the potion maker in the
+  frame, the book's pages, the questionnaire's film, the town map, the
+  conversation's buttons, logbook copy, the heap walk, the shut-down.
 
-## Remaining work, as rounds
+## What "done" means for the whole port
 
-Reachable but unported game code (hooked + unported, libraries and XnGine
-excluded): **339 routines, 46.8 KB** (103 KB at the reach audit). Sizes
-are bytes of the original. Running now: custom classes (custom.c 52DC3/
-53494/537B6, 4.3 KB), quests and start-up, building/save-load turn blocks.
+1. **Every reachable routine is accounted for**: tested (ported and run
+   under a differential test, cited), or `modelled`/`stubbed` in
+   tools/coverage_notes.tsv with evidence, or `dead` from raw references.
+   coverage.py's `ported`, `exercised`, `hooked` and every `none-*` class
+   empty for game code and XnGine; for the libraries, every routine a
+   game path reaches is tested and the rest are noted unreachable.
+2. **Zero unowned Engine defaults**: the ENGINE_DEFAULTS inventory over
+   turns.rs and every engine_* test lists only addresses noted `stubbed`
+   (hardware/extender, by design on both sides) or shown only when a
+   front end feeds input.
+3. **The playable path is on ports**: dagger-view's intro, character
+   creation, a new game, walking, fighting, talking, trading, travel,
+   resting and save/load run without a by-address stand-in other than
+   the stubbed hardware; tests/turns.rs covers each with whole-turn parity.
+4. **Clean checks**: the full LEAKCHECK suite passes, faultcheck finds no
+   uncompared fault line, clippy is clean, every round's mutation
+   survivors are equivalent or documented unreachable.
 
-1. **The six unowned Engine stand-ins:** 4B796 (room notice's callee),
-   60430 (guild stock's), 82487, A0024 (a library call from the inventory
-   free), A2504 (SOS start sample, from the VID player), 97101
-   (enchanting's).
-2. **Spellmaker lists and spell screens** (spells.c 3946E, 3978C, 39C09,
-   39635, 395AA: 1.8 KB, they ran in traced play), sheet.c 3C0D3/3C8B2
-   (2.2 KB), logbook.c 6AED1/6B130 (1.1 KB).
-3. **Guilds and services:** guilds.c 6FAD4/7110F/6F7B5 (2.3 KB), the
-   bank's 3D view 6C29B (704), trade.c 68845 (472), tavern 1FBF5, inven.c
-   (405).
-4. **Start-up and saves:** init.c 4F5F3 (1989), main.c 10010 (587, ran),
-   loadsave.c 7B75C/7B222 (1.3 KB), jmem.c (1.0 KB), args.c.
-5. **Quests and text remainder** (after the running round): parse.c
-   (1.1 KB), qinit.c 33EE7 (1.1 KB), maplogic.c 880F8 (703), quests.c
-   4BCFA (ran), talk.c (810), text.c 3F181 (ran).
-6. **World leftovers:** monster.c 6243B/622EB (1.1 KB), damage.c
-   3009A/30275 (1.1 KB), people.c 41455 (541), camera.c 13AB6 (516),
-   sky.c (490), object.c (650), disease.c (346), mplace.c 2631D (ran).
-7. **UI leftovers:** intrface.c (1.3 KB), career.c 255B7 (925), support.c,
-   click.c, icons.c, inpstr.c 8C2D7 (395); automap.c's 7 hooked helpers
-   (1.5 KB: 290DD, 297BA, 28ED1 ...).
-8. **The libraries** (C runtime and SOS): 62 hooked, 295 reachable
-   unported (29.5 KB, an upper bound); 60 of them (5.6 KB) ran in traced
-   play: port those first.
-9. **XnGine's small helpers that ran:** 13ED23..13EF27, 158978..158A90,
-   CD53C (1598, the hurt sieve's caller) and others (4 KB).
-10. **Probably dead, to confirm:** note.c's 20 table-reached routines
-    (2.3 KB: the notebook has no entry point), kludge.c's 10 (debug
-    character), xxdef.c (library).
+## Remaining work, as final rounds
 
-## Known debts (from docs/rounds/*.md)
+Sizes are bytes of the original. Lists are exact (audit-4.md).
+
+1. **Citations** (no new ports; ~1.4 KB game, 33 KB XnGine): cite the 7
+   exercised game routines (76A15, 2FE02, talk.c 15CF9/15E88/15EE8/16192/
+   161FA) and the 45 exercised XnGine ones (incl. the unrolled runs
+   12F9E0/14501C/140A28, 14B1E0); name tests for the 7 ported-untested
+   game routines (984E0, 7A23E, 62CB6, 2C4FA, 2C9C2, 2CAB0, 7CD64) and 7
+   XnGine ones (13EC22, 14BD94, 14CAEA, 1553D8, C02E9, C0307, C2088); cite
+   the hooked-but-ported talk.c 15BCA/15E1E/15E58/15EB8/161C1/16228,
+   guilds.c 6FD5B/6FD7A/6FD9C, init.c 4FF11 (each then run unstubbed
+   under its generator).
+2. **Last game ports** (~1.7 KB): custom.c 53F1D/53F61/53FE9/54371/54393/
+   543B5, talk.c 164CD, loadsave.c+ 7CAEB, potions.c+ 90572, runspell.c
+   5B6AE, support.c 7D62B, archive.c+ 13438, click.c+ 769C6 (the menu's
+   Talk button), spells.c 390AD.
+3. **Automap helpers** (1.3 KB, the helpers round in flight): automap.c+
+   290DD/292C5/295BE/29670/297BA, and the Engine's 12B2D3/12B2EB/26904.
+4. **Engine routes, unowned defaults** (all ported already): 3F181 from
+   generate::frame, 4A748 from rumour::quest_rumour, 4BDB7 from
+   building::talk_body, 75A75/8DA1C from clickscreen::menu_action's route,
+   78566 from qinit::init_, A0ED9 from turnmisc::heap_check; port and
+   route XnGine CD308/CD31A.
+5. **XnGine leftovers** (~0.9 KB): hooked 12B2D3, 12B2EB, 12B49E, 12D887,
+   14395C, C9F08, CD367, CE8D5, CE918, CE92C; none-reached 12B196,
+   15FC93, C0520, C32E6, CE758, CDCB8, CE790 - port, or note stubbed/dead.
+6. **Extender and abort paths, decided** (~0.9 KB): int.c 99490/9960A,
+   jmem.c 6A606, qcom.c+ 2BBBC, sound.c+ 69E3C, the shut-down's remaining
+   calls (12A230, 142764, 143700, 149EF8, 152BA8, C0580): note each
+   `stubbed` with evidence or port; profile.c 12640/12768: confirm dead.
+7. **Libraries** (98.5 KB, 53.5% not yet accounted): cite the 27 ported
+   (4.8 KB, printf/archive helpers) and 65 exercised; decide the 11
+   hooked (2.5 KB) and 158 reachable-but-never-run (16.3 KB): port what a
+   game path reaches, note the rest; mark the 214 never-reached (23 KB)
+   and 44 table-only with rawrefs evidence.
+8. **Playable-path blocks still missing** in tests/turns.rs: an
+   interior/dungeon automap, a building's automap, the death screen's
+   restart through 3A3CE, a whole-session block from dagger-view's intro
+   through creation into the first turns.
+
+## Known debts (still open, from docs/rounds/*.md)
 
 - **Audio:** the digital driver HMIDRV.386 isn't emulated (the front end
-  mixes voices); the OPL2 driver and 85CFC aren't ported; song paths no
-  vector reaches (controllers 6Ah-6Ch/77h, sysex, end of track, channel
-  stealing, the fade); hmiset/soundinit survivors (defaults-3.md).
+  mixes voices; A2504 stays a stand-in); the OPL2 driver and 85CFC aren't
+  ported; song paths no vector reaches (controllers 6Ah-6Ch/77h, sysex,
+  end of track, channel stealing, the fade); hmiset/soundinit survivors.
 - **Coverage gaps in tests:** view.rs survivors needing models 262h/20h
-  or flats in flight; no interior view case; a building's automap;
-  weather windows of zero width/height (the ICEBP divide resume); the
-  Intro adapter's second-pass write-backs (chargen-4.md).
-- **Harness:** ICEBP step-over after the game's #DE handler; unicorn write
-  hooks miss writes by arena-generated drawer code; harness/dos.py looks
-  file handles up in all of EBX where DOS uses BX (gen_vid masks it).
-- **Turn blocks not yet written:** entering a building, save then load
-  (running).
+  or flats in flight; no interior view case; a building's automap; the
+  automap's town cases still stub 27A10; weather windows of zero size
+  (the ICEBP divide resume); the Intro adapter's second-pass write-backs;
+  the custom-class adapter's drawing hooks (checked only via
+  tests/customclass); pflc's >100h-frame trim; heap growth through DOS
+  for never-booted images is a stop, not modelled (quests-5).
+- **Harness:** ICEBP step-over after the game's #DE handler; unicorn
+  write hooks miss writes by arena-generated drawer code.
+- **Tools:** trace_reach.py can't see a routine a stub sometimes lets run
+  (an undercount); a full trace takes ~3 h at 5 jobs.
 - **Engine conveniences:** dagger-view's audio uses aplay/pw-play;
   `Options::sound` off by default; `--create` untried interactively.
 
-## Checks at this audit (audit-2.md)
+## Checks at this audit (audit-4.md)
 
-- **Full LEAKCHECK suite:** 241 binaries, 0 failed (1585 s).
-- **faultcheck on all vectors:** 141 files with fault lines; 139 fail
-  when their fault-line state is perturbed, 0 pass. sosdigi has no state
-  to compare (its routines fault on their first read); xninit's values
-  are short addresses, checked by hand. typing and xninit now compare
-  state on their fault lines (they didn't before).
-- **Engine inventory run:** turns.rs + 25 engine_* binaries all pass; 36
-  addresses logged.
+- **LEAKCHECK=1 tools/test_all.sh:** 258 binaries, 0 failed (1124 s)
+  (audit-3: 251, 1230 s).
+- **faultcheck on all vectors:** 154 files with fault lines; 152 fail
+  when a digest is perturbed (compared); sosdigi and xninit carry no
+  digests, as at audit-3 (148/146).
+- **Engine defaults run:** turns + 24 engine_* tests, 25 binaries pass.

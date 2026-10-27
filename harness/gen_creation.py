@@ -85,7 +85,7 @@ def popped(uc, a, size, _):
         stage.pop()
 
 
-for addr, name in ((0x51026, 'quiz'), (0x245ef, 'story'), (0x9063d, 'gen')):
+for addr, name in ((0x51026, 'quiz'), (0x245ef, 'story'), (0x9063d, 'gen'), (0x52dc3, 'custom')):
     e.uc.hook_add(emu.UC_HOOK_CODE, push(name), begin=addr, end=addr)
 
 
@@ -117,7 +117,7 @@ def mouse(m):
     m.w8(MOUSE, b)
     m.w16(MOUSE + 4, x)
     m.w16(MOUSE + 6, y)
-    if s == 'gen':
+    if s in ('gen', 'custom'):
         m.w32(0x46c, (m.u32(0x46c) + 7) & 0xffffffff)
 
 
@@ -150,7 +150,7 @@ def nothing(m):
 
 
 def in_screens(m):
-    if now() in ('quiz', 'gen'):
+    if now() in ('quiz', 'gen', 'custom'):
         return nothing(m)
     return emu.PASS
 
@@ -165,15 +165,16 @@ field = [0]
 
 
 def field_open(m):
-    if now() != 'gen':
+    if now() not in ('gen', 'custom'):
         return emu.PASS
     field[0] = m.reg('eax')
 
 
 def field_frame(m):
-    if now() != 'gen':
+    if now() not in ('gen', 'custom'):
         return emu.PASS
-    for i, b in enumerate(q['name'][:0x1f] + b'\0'):
+    # the custom class's name field takes 0Eh, generate.c's 1Fh
+    for i, b in enumerate(q['name'][:0xe if now() == 'custom' else 0x1f] + b'\0'):
         m.w8(field[0] + i, b)
     m.set_reg('eax', 1)
 
@@ -252,7 +253,44 @@ def screens():
     return s
 
 
-def case(n):
+CUSTOM = 12
+LIST_ROW0 = (150, 65)
+
+
+def custom_screens():
+    """custom.c's screens (52DC3): the name (button 1, its field filled at
+    once), each of the 12 skills from the list (the first row offered, or
+    another), the attributes perhaps traded and the hit points perhaps
+    stepped, now and then the reputations page or an advantage page
+    visited, then OK; some cases leave things undone so the checks before
+    acceptance refuse, then fix them."""
+    s = [IDLE, (1, 100, 8), (0, 100, 8)]
+    for k in range(12):
+        bx, by = 120, 35 + [0, 10, 20, 49, 59, 69, 98, 108, 118, 128, 138, 148][k]
+        row = r.choice([0, 0, 0, 1, 2, 9])
+        s += [(1, bx, by), (1, LIST_ROW0[0], 62 + 7 * row + 3), (0, LIST_ROW0[0], 62 + 7 * row + 3)]
+    if r.random() < 0.5:
+        # an attribute selected, raised and lowered alike (the points owed
+        # back to 0)
+        a = r.randrange(8)
+        s += [(1, 20, 30 + 22 * a), (0, 20, 30 + 22 * a)]
+        for _ in range(r.choice([1, 2])):
+            s += [(1, 50, 26 + 22 * a), (0, 50, 26 + 22 * a), IDLE]
+            s += [(1, 50, 39 + 22 * a), (0, 50, 39 + 22 * a), IDLE]
+    if r.random() < 0.3:
+        s += [(1, 256, 50), (0, 256, 50), IDLE, (1, 256, 61), (0, 256, 61), IDLE]
+    if r.random() < 0.3:
+        # the reputations page and back by its own button (balanced as left)
+        s += [(1, 280, 155), (0, 280, 155), IDLE, (1, 185, 177), (0, 185, 177), IDLE]
+    if r.random() < 0.3:
+        # the advantages page, its pick menu cancelled (right button), back
+        s += [(1, 280, 108), (0, 280, 108), IDLE, (1, 120, 15), (0, 120, 15), (2, 150, 65), (0, 150, 65),
+              IDLE, (1, 80, 185), (0, 80, 185), IDLE]
+    s += [(1, 280, 180), (0, 280, 180), IDLE]
+    return s
+
+
+def case(n, custom=False):
     del calls[:]
     del stage[:]
     stopped[0] = False
@@ -304,7 +342,20 @@ def case(n):
     # at random, the second shows the questions (answered by the script)
     shown = r.random() < 0.5
     by = 150 if shown else 80
-    mouse += [(1, 160, 140), (0, 160, 140), IDLE, IDLE, (1, 160, by), (0, 160, by), IDLE]
+    if custom:
+        # the class list (the two-button choice's upper one), the custom
+        # class (entry 12h, the last of 19): the scroll bar's foot puts
+        # rows 9.. in view, then the row 9 down (7 pixels a row, the
+        # list's top at 62) - a button counts as let go at once (12AC02
+        # is 1 on both sides) - then the custom class's own screens
+        mouse += [(1, 160, 80), (0, 160, 80), IDLE, IDLE, (1, 243, 139), (0, 243, 139), IDLE,
+                  (1, 150, 128), (0, 150, 128)]
+        mouse += custom_screens()
+        mouse += [IDLE, IDLE, (1, 160, by), (0, 160, by), IDLE]
+    else:
+        mouse += [(1, 160, 140), (0, 160, 140), IDLE, IDLE, (1, 160, by), (0, 160, by), IDLE]
+    if custom:
+        e.w8(0x12ac02, 1)
     q.clear()
     q.update(mouse=list(mouse), keys=[ord('s')], boxes=list(boxes),
              quiz=[r.choice([1, 2, 3]) for _ in range(r.choice([10, 10, 12]))],
@@ -335,9 +386,12 @@ def case(n):
     dig = [fnv(e.read(player, PSIZE)), fnv(e.read(CLASSREC, 0x100)), e.u32(SEED),
            fnv(e.read(SCREEN, 64000)), fnv(e.read(WORK, 0x10400)),
            fnv(e.read(0x170000, 0x44000)), fnv(e.read(0x1000000, d.arena - 0x1000000))]
-    return 'creation %d %x | %x %x | %s | %s | %s' % (
-        n, seed, prov, sex, script, res, ' '.join('%08x' % v for v in dig))
+    return 'creation %d %x%s | %x %x | %s | %s | %s' % (
+        n, seed, ' custom' if custom else '', prov, sex, script, res, ' '.join('%08x' % v for v in dig))
 
 
 for n in range(count):
     print(case(n))
+# then the custom class's creations (the draws above unchanged)
+for n in range(count, count + CUSTOM):
+    print(case(n, custom=True))

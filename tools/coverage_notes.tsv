@@ -1,0 +1,972 @@
+# Routines tools/coverage.py can't see as ported from the doc convention
+# (a doc comment opening with the routine's address), with the evidence.
+# Tab-separated: ADDR  KIND  PORT  TEST  WHY
+#   KIND  inline    ported inside a tested caller's port (a visitor, a
+#                   wrapper, a table entry); PORT is the function that does
+#                   its work, TEST a test whose generator runs the original
+#                   with this routine for real (tools/trace_reach.py shows
+#                   it running there) and compares the port against it
+#         modelled  the C runtime's start-up and the like, modelled as a
+#                   whole by PORT and checked by TEST
+#         stubbed   a hardware/extender call stubbed the same way on both
+#                   sides; PORT is where the port stubs it, TEST checks it
+#         dead      no reference anywhere in the image, or only from other
+#                   dead routines (tools/rawrefs.py); PORT and TEST are '-'
+#                   or TEST names a listing in docs/ showing it
+#         unreachable  referenced, but every path to it crosses a branch the
+#                   shipped game never takes (tools/libguards.py, guards in
+#                   tools/lib_guards.tsv); PORT '-', TEST the listing
+# coverage.py fails if a TEST file, a `fn` in it, or a PORT `fn` is missing.
+# Evidence for the inline/modelled entries: docs/rounds/audit-3.md.
+
+# --- library start-up and inline library routines (docs/rounds/libs.md); each test traced running it
+9DEB4	modelled	boot::boot	boot	_cstart_ entry (libs.md): dos.boot runs the C start-up, gen_boot compares DGROUP and the DPMI arena after it
+9DF2C	modelled	boot::boot	boot	_cstart_: DOS version, extender, PSP, stack (libs.md)
+A394C	modelled	boot::boot	boot	C start-up: the stack set-up (libs.md)
+A8D1C	modelled	boot::boot	boot	C start-up: stack left (libs.md)
+ADE7C	modelled	boot::boot	boot	C start-up: a default word (libs.md)
+A399C	modelled	boot::boot	boot	C start-up: the file-handle table (libs.md)
+A3A37	modelled	boot::boot	boot	C start-up: argv, its splitter A3AF4 is boot::split_args (libs.md)
+9DB3F	modelled	boot::boot	boot	C start-up: the break handler's vectors saved and set (libs.md)
+BAF6D	modelled	boot::boot	boot	C start-up: the break handler's vectors (libs.md)
+9DBC8	modelled	boot::boot	boot	C start-up: the break handler's table at 1892F4 (libs.md)
+9DBFE	modelled	boot::boot	boot	C start-up: the message handler [189330] set (libs.md)
+A35B4	modelled	boot::boot	boot	the memory checker's state cleared (libs.md)
+BB1A0	modelled	boot::boot	boot	the memory checker's state: DS/SS saved (libs.md)
+B7207	modelled	boot::boot	boot	the memory checker's state cleared (libs.md)
+B71D0	modelled	boot::boot	boot	the memory checker's state cleared (libs.md)
+AD028	modelled	boot::boot	boot	the memory checker's start-up (libs.md)
+ACE73	modelled	boot::boot	boot	the memory checker's start-up (libs.md)
+ACE37	modelled	boot::boot	boot	the memory checker's start-up (libs.md)
+B7455	modelled	boot::boot	boot	the memory checker's start-up (libs.md)
+A349C	modelled	boot::boot	boot	the memory checker's start-up (libs.md)
+BB27E	modelled	boot::boot	boot	the memory checker's start-up (libs.md)
+A33C9	modelled	boot::boot	boot	the checker's "on?" test (libs.md)
+A3477	modelled	boot::boot	boot	the checker's "on?" test (libs.md)
+A34B0	modelled	boot::boot	boot	a shared epilogue of the checker's tests (libs.md)
+B33A3	modelled	boot::boot	boot	the near heap's DPMI blocks (libs.md)
+B3525	modelled	boot::boot	boot	the near heap's DPMI blocks (libs.md)
+B80BD	inline	heap::malloc	heap	the checker's malloc core, inside heap::malloc (B8191) (libs.md)
+B81A5	inline	heap::free	heap	the checker's free core, inside heap::free (B828B) (libs.md)
+B819D	inline	heap::free	heap	the checker's free core helper (libs.md)
+A3078	inline	stdio::fopen	config	inside fopen A3093 (libs.md)
+A317F	inline	stdio::vfscanf	config	fscanf's frame for AA307 (libs.md)
+A31F6	inline	stdio::fclose	config	close the stream, release its record, inside fclose A31C7 (libs.md)
+B73B9	inline	stdio::filbuf	config	_filbuf ACB1C's DOS read (libs.md)
+B727C	inline	stdio::tell	config	inside the file position ACD0E (libs.md)
+AD875	inline	printf::convert	printf	inside AD9FF's conversion (libs.md)
+A3580	inline	cstring::memcpy_mc	cstring	the checker's enter around the checked mem routines (libs.md)
+A3594	inline	cstring::memcpy_mc	cstring	the checker's leave around the checked mem routines (libs.md)
+A988B	inline	cstring::strncpy_at	dungeonblock	the checker step of the checked strncpy A14E8 (libs.md); runs under gen_dungeonblock
+A3828	inline	clib::set_errno	fileio	errno's address, inside A3805 (libs.md)
+ADE76	inline	clib::set_errno	fileio	errno's address (libs.md)
+ADE70	inline	clib::set_errno	fileio	_doserrno's address (libs.md)
+A9878	inline	clib::find_result	audiodrv	DOS-error path: the DOS error to errno (libs.md); runs under gen_audiodrv
+9DC1F	inline	random::rand	random	the seed's address, inside rand/srand 9DC25/9DC49 (libs.md)
+B36E0	inline	heap::nmalloc	gameinit	__nmemneed inside _nmalloc A95CE, always "no" (libs.md); runs under gen_gameinit
+A1272	inline	xninit::keyboard_handler	xninit	_dos_getvect for XnGine's keyboard handler (libs.md)
+A12A6	inline	xninit::keyboard_handler	xninit	_dos_setvect for XnGine's keyboard handler (libs.md)
+A970F	inline	xninit::keyboard_handler	xninit	the int 21h behind _dos_setvect (libs.md)
+A1416	inline	clib::dos_findfirst	disktables	copies the DTA only under extender type 9; the game's is 1, so it returns at once (libs.md); runs under gen_disktables
+A1439	inline	clib::dos_findfirst	disktables	the DTA copy back, a no-op under extender type 1 (libs.md); runs under gen_disktables
+A1516	inline	character::powi	progress	pow with the game's only (integral) exponent, 1.04^level in 3D2B6 (libs.md)
+A166C	inline	character::powi	progress	pow's entry for 3D2B6's 1.04^level (libs.md)
+A167C	inline	turnmisc::chop	turnmisc	x87 FISTP chop, ported inline where used (libs.md)
+9DB11	stubbed	config::exit	config	exit(code): the port reports it through its exit hooks, the harness stops a run there (libs.md)
+
+# --- visitors and wrappers ported inside their callers (docs/rounds/world-2.md, quests-2.md)
+2631D	inline	arrive::lights	arrive	263D0's visit, done inside the port of 263D0 (world-2)
+62FBE	inline	creature::free_anim_slot	creature	63003's marks, done inside its port (world-2)
+2FB8B	inline	damage::wake_all	attack	2FBCC's visit (kind 12h with +24h = 99 woken), the closure in wake_all (world-2)
+8EB25	inline	enter::walk_all	enter	8EB52's visit, which visits nothing (world-2)
+8ECEE	inline	object::total_size	saveload	8ED15's visit, the block sizes summed (world-2); runs under gen_saveload
+8E3A7	inline	object::post_order	object	8E3F7's twin walk (world-2)
+8E649	inline	object::find_item	object	its walk's visitor, in find_item's closure (world-2)
+8E721	inline	object::find_kind	object	its walk's visitor, in find_kind's closure (world-2)
+8E7AE	inline	object::count_kind	object	its walk's visitor, in count_kind's closure (world-2)
+8E8E9	inline	object::find_by_id	object	its walk's visitor, in find_by_id's closure (world-2)
+8EDB8	inline	object::find_quest_object	saveload	its walk's visitor, in find_quest_object's closure (world-2); runs under gen_saveload
+8EAA7	inline	enter::delete_class	enter	8EAF1's visit, in delete_class (world-2)
+2FEBC	inline	qacts::cast_on_people	qcom	the person-id visitor of the cast on the quest's people (quests-2)
+
+# --- dead code: tools/rawrefs.py raw-reference scan (audit-3)
+1167F	dead	-	docs/rounds/audit-3.md	no reference anywhere in the image (sosez.c)
+120EB	dead	-	docs/rounds/audit-3.md	referenced only from other dead routines (profile.c)
+12203	dead	-	docs/rounds/audit-3.md	no reference anywhere in the image (profile.c)
+122F1	dead	-	docs/rounds/audit-3.md	referenced only from other dead routines (profile.c)
+124BF	dead	-	docs/rounds/audit-3.md	referenced only from other dead routines (profile.c)
+1270C	dead	-	docs/rounds/audit-3.md	no reference anywhere in the image (profile.c)
+127EB	dead	-	docs/rounds/audit-3.md	no reference anywhere in the image (profile.c)
+128A2	dead	-	docs/rounds/audit-3.md	no reference anywhere in the image (profile.c)
+1296A	dead	-	docs/rounds/audit-3.md	no reference anywhere in the image (profile.c)
+12A76	dead	-	docs/rounds/audit-3.md	no reference anywhere in the image (profile.c)
+12BBB	dead	-	docs/rounds/audit-3.md	no reference anywhere in the image (profile.c)
+14048	dead	-	docs/rounds/audit-3.md	no reference anywhere in the image (engsupp.c)
+1449D	dead	-	docs/rounds/audit-3.md	no reference anywhere in the image (engsupp.c)
+1647E	dead	-	docs/rounds/audit-3.md	no reference anywhere in the image (talk.c)
+16507	dead	-	docs/rounds/audit-3.md	no reference anywhere in the image (talk.c)
+16907	dead	-	docs/rounds/audit-3.md	no reference anywhere in the image (talk.c)
+1B2ED	dead	-	docs/rounds/audit-3.md	no reference anywhere in the image (talk.c+)
+1B36A	dead	-	docs/rounds/audit-3.md	no reference anywhere in the image (talk.c+)
+1C7D6	dead	-	docs/rounds/audit-3.md	no reference anywhere in the image (faction.c)
+1C8DE	dead	-	docs/rounds/audit-3.md	no reference anywhere in the image (faction.c)
+1F7B3	dead	-	docs/rounds/audit-3.md	referenced only from other dead routines (tavern.c)
+1F89F	dead	-	docs/rounds/audit-3.md	no reference anywhere in the image (tavern.c)
+1F958	dead	-	docs/rounds/audit-3.md	no reference anywhere in the image (tavern.c)
+1FA3A	dead	-	docs/rounds/audit-3.md	referenced only from other dead routines (tavern.c)
+1FAB2	dead	-	docs/rounds/audit-3.md	referenced only from other dead routines (tavern.c)
+1FB3F	dead	-	docs/rounds/audit-3.md	referenced only from other dead routines (tavern.c)
+209F3	dead	-	docs/rounds/audit-3.md	no reference anywhere in the image (song.c)
+2956B	dead	-	docs/rounds/audit-3.md	no reference anywhere in the image (automap.c+)
+2CBA6	dead	-	docs/rounds/audit-3.md	no reference anywhere in the image (qcom.c+)
+2F62C	dead	-	docs/rounds/audit-3.md	no reference anywhere in the image (damage.c; world-2)
+2FD75	dead	-	docs/rounds/audit-3.md	no reference anywhere in the image (damage.c+)
+2FDB0	dead	-	docs/rounds/audit-3.md	no reference anywhere in the image (damage.c+)
+35A64	dead	-	docs/rounds/audit-3.md	no reference anywhere in the image (sky.c)
+3D6FF	dead	-	docs/rounds/audit-3.md	no reference anywhere in the image (text.c)
+3E653	dead	-	docs/rounds/audit-3.md	no reference anywhere in the image (text.c)
+3E6B1	dead	-	docs/rounds/audit-3.md	referenced only from other dead routines (text.c)
+3EFF9	dead	-	docs/rounds/audit-3.md	no reference anywhere in the image (text.c)
+3F052	dead	-	docs/rounds/audit-3.md	no reference anywhere in the image (text.c)
+4062E	dead	-	docs/rounds/audit-3.md	no reference anywhere in the image (text.c+)
+41455	dead	-	docs/rounds/audit-3.md	no reference anywhere in the image (people.c; world-2)
+42E0C	dead	-	docs/rounds/audit-3.md	no reference anywhere in the image (keys.c)
+44E20	dead	-	docs/rounds/audit-3.md	no reference anywhere in the image (kludge.c)
+44E52	dead	-	docs/rounds/audit-3.md	no reference anywhere in the image (kludge.c)
+44F85	dead	-	docs/rounds/audit-3.md	no reference anywhere in the image (kludge.c)
+4504D	dead	-	docs/rounds/audit-3.md	referenced only from other dead routines (kludge.c)
+4596E	dead	-	docs/rounds/audit-3.md	referenced only from other dead routines (kludge.c)
+45AED	dead	-	docs/rounds/audit-3.md	referenced only from other dead routines (kludge.c)
+45C9D	dead	-	docs/rounds/audit-3.md	no reference anywhere in the image (kludge.c)
+45CF5	dead	-	docs/rounds/audit-3.md	no reference anywhere in the image (kludge.c)
+47B2F	dead	-	docs/rounds/audit-3.md	no reference anywhere in the image (parse.c)
+49950	dead	-	docs/rounds/audit-3.md	no reference anywhere in the image (parse.c)
+4B25B	dead	-	docs/rounds/audit-3.md	no reference anywhere in the image (tamriel.c+)
+4CB2F	dead	-	docs/rounds/audit-3.md	no reference anywhere in the image (quests.c+)
+4CD10	dead	-	docs/rounds/audit-3.md	no reference anywhere in the image (quests.c+)
+4D1E6	dead	-	docs/rounds/audit-3.md	referenced only from other dead routines (note.c)
+4D402	dead	-	docs/rounds/audit-3.md	no reference anywhere in the image (note.c)
+4D904	dead	-	docs/rounds/audit-3.md	note.c: in the handler table 185148, which only the dead 4D402 names
+4DA4A	dead	-	docs/rounds/audit-3.md	referenced only from other dead routines (note.c)
+4DABF	dead	-	docs/rounds/audit-3.md	referenced only from other dead routines (note.c)
+4DD12	dead	-	docs/rounds/audit-3.md	referenced only from other dead routines (note.c)
+4DF27	dead	-	docs/rounds/audit-3.md	referenced only from other dead routines (note.c)
+4E02D	dead	-	docs/rounds/audit-3.md	referenced only from other dead routines (note.c)
+4E108	dead	-	docs/rounds/audit-3.md	note.c: in the handler table 185148, which only the dead 4D402 names
+4E173	dead	-	docs/rounds/audit-3.md	note.c: in the handler table 185148, which only the dead 4D402 names
+4E18B	dead	-	docs/rounds/audit-3.md	note.c: in the handler table 185148, which only the dead 4D402 names
+4E1BC	dead	-	docs/rounds/audit-3.md	note.c: in the handler table 185148, which only the dead 4D402 names
+4E227	dead	-	docs/rounds/audit-3.md	note.c: in the handler table 185148, which only the dead 4D402 names
+4E2AB	dead	-	docs/rounds/audit-3.md	referenced only from other dead routines (note.c)
+4E30F	dead	-	docs/rounds/audit-3.md	note.c: in the handler table 185148, which only the dead 4D402 names
+4E360	dead	-	docs/rounds/audit-3.md	note.c: in the handler table 185148, which only the dead 4D402 names
+4E466	dead	-	docs/rounds/audit-3.md	note.c: in the handler table 185148, which only the dead 4D402 names
+4E48B	dead	-	docs/rounds/audit-3.md	note.c: in the handler table 185148, which only the dead 4D402 names
+4E4E1	dead	-	docs/rounds/audit-3.md	note.c: in the handler table 185148, which only the dead 4D402 names
+4E508	dead	-	docs/rounds/audit-3.md	note.c: in the handler table 185148, which only the dead 4D402 names
+4E5C7	dead	-	docs/rounds/audit-3.md	note.c: in the handler table 185148, which only the dead 4D402 names
+4E612	dead	-	docs/rounds/audit-3.md	note.c: in the handler table 185148, which only the dead 4D402 names
+4E729	dead	-	docs/rounds/audit-3.md	note.c: in the handler table 185148, which only the dead 4D402 names
+4E77D	dead	-	docs/rounds/audit-3.md	note.c: in the handler table 185148, which only the dead 4D402 names
+4E7B6	dead	-	docs/rounds/audit-3.md	note.c: in the handler table 185148, which only the dead 4D402 names
+4E80C	dead	-	docs/rounds/audit-3.md	note.c: in the handler table 185148, which only the dead 4D402 names
+4E86A	dead	-	docs/rounds/audit-3.md	note.c: in the handler table 185148, which only the dead 4D402 names
+4E8C8	dead	-	docs/rounds/audit-3.md	referenced only from other dead routines (note.c)
+4E917	dead	-	docs/rounds/audit-3.md	referenced only from other dead routines (note.c)
+4E9B4	dead	-	docs/rounds/audit-3.md	referenced only from other dead routines (note.c)
+4EA3C	dead	-	docs/rounds/audit-3.md	referenced only from other dead routines (note.c)
+4EAF4	dead	-	docs/rounds/audit-3.md	note.c: in the handler table 185148, which only the dead 4D402 names
+4EB71	dead	-	docs/rounds/audit-3.md	referenced only from other dead routines (note.c)
+4EBAC	dead	-	docs/rounds/audit-3.md	referenced only from other dead routines (note.c)
+4EC16	dead	-	docs/rounds/audit-3.md	referenced only from other dead routines (note.c)
+4EC7A	dead	-	docs/rounds/audit-3.md	referenced only from other dead routines (note.c+)
+4ECAE	dead	-	docs/rounds/audit-3.md	no reference anywhere in the image (init.c)
+50A25	dead	-	docs/rounds/audit-3.md	no reference anywhere in the image (init.c)
+54B27	dead	-	docs/rounds/audit-3.md	no reference anywhere in the image (custom.c)
+5852D	dead	-	docs/rounds/audit-3.md	no reference anywhere in the image (itemmakr.c)
+585D6	dead	-	docs/rounds/audit-3.md	referenced only from other dead routines (itemmakr.c)
+5A2BE	dead	-	docs/rounds/audit-3.md	no reference anywhere in the image (book.c)
+5A6A3	dead	-	docs/rounds/audit-3.md	no reference anywhere in the image (book.c+)
+5A6ED	dead	-	docs/rounds/audit-3.md	no reference anywhere in the image (book.c+)
+5F0A0	dead	-	docs/rounds/audit-3.md	no reference anywhere in the image (equip.c)
+5FFE5	dead	-	docs/rounds/audit-3.md	no reference anywhere in the image (equip.c)
+6007C	dead	-	docs/rounds/audit-3.md	no reference anywhere in the image (equip.c)
+60184	dead	-	docs/rounds/audit-3.md	no reference anywhere in the image (equip.c)
+6228A	dead	-	docs/rounds/audit-3.md	no reference anywhere in the image (equip.c+)
+622EB	dead	-	docs/rounds/audit-3.md	no reference anywhere in the image (monster.c; world-2)
+6243B	dead	-	docs/rounds/audit-3.md	referenced only from the dead 622EB (monster.c; world-2)
+684E9	dead	-	docs/rounds/audit-3.md	no reference anywhere in the image (trade.c; world-2)
+7C908	dead	-	docs/rounds/audit-3.md	no reference anywhere in the image (loadsave.c+)
+7C965	dead	-	docs/rounds/audit-3.md	no reference anywhere in the image (loadsave.c+)
+7C9C2	dead	-	docs/rounds/audit-3.md	no reference anywhere in the image (loadsave.c+)
+7CF09	dead	-	docs/rounds/audit-3.md	no reference anywhere in the image (support.c)
+7DEFC	dead	-	docs/rounds/audit-3.md	no reference anywhere in the image (support.c)
+7E00E	dead	-	docs/rounds/audit-3.md	no reference anywhere in the image (support.c)
+7EC28	dead	-	docs/rounds/audit-3.md	no reference anywhere in the image (support.c)
+7F093	dead	-	docs/rounds/audit-3.md	referenced only from other dead routines (support.c)
+7F0C9	dead	-	docs/rounds/audit-3.md	no reference anywhere in the image (support.c)
+7F0F3	dead	-	docs/rounds/audit-3.md	referenced only from other dead routines (support.c)
+7F6A4	dead	-	docs/rounds/audit-3.md	no reference anywhere in the image (support.c)
+7F7EA	dead	-	docs/rounds/audit-3.md	no reference anywhere in the image (support.c)
+7F896	dead	-	docs/rounds/audit-3.md	no reference anywhere in the image (support.c)
+8066F	dead	-	docs/rounds/audit-3.md	referenced only from other dead routines (intrface.c)
+806DD	dead	-	docs/rounds/audit-3.md	no reference anywhere in the image (intrface.c)
+80FAB	dead	-	docs/rounds/audit-3.md	no reference anywhere in the image (intrface.c)
+80FCD	dead	-	docs/rounds/audit-3.md	no reference anywhere in the image (intrface.c)
+82657	dead	-	docs/rounds/audit-3.md	referenced only from other dead routines (intrface.c+)
+8269B	dead	-	docs/rounds/audit-3.md	referenced only from other dead routines (intrface.c+)
+82750	dead	-	docs/rounds/audit-3.md	no reference anywhere in the image (intrface.c+)
+8896D	dead	-	docs/rounds/audit-3.md	no reference anywhere in the image (maplogic.c)
+88B98	dead	-	docs/rounds/audit-3.md	no reference anywhere in the image (maplogic.c+)
+8A858	dead	-	docs/rounds/audit-3.md	no reference anywhere in the image (spfx.c)
+8AC0E	dead	-	docs/rounds/audit-3.md	no reference anywhere in the image (spfx.c)
+8C286	dead	-	docs/rounds/audit-3.md	no reference anywhere in the image (names.c+)
+8E2CC	dead	-	docs/rounds/audit-3.md	referenced only from other dead routines (object.c)
+8ED52	dead	-	docs/rounds/audit-3.md	referenced only from other dead routines (object.c+)
+8ED87	dead	-	docs/rounds/audit-3.md	no reference anywhere in the image (object.c+)
+95EDB	dead	-	docs/rounds/audit-3.md	no reference anywhere in the image (inven.c)
+98573	dead	-	docs/rounds/audit-3.md	no reference anywhere in the image (inven.c)
+99C1B	dead	-	docs/rounds/audit-3.md	no reference anywhere in the image (color.c+)
+9CD32	dead	-	docs/rounds/audit-3.md	no reference anywhere in the image (travel.c)
+9D960	dead	-	docs/rounds/audit-3.md	no reference anywhere in the image (travel.c)
+
+# --- hardware and extender calls stubbed on both sides (docs/rounds/hwlibs.md); PORT is the port's
+# call site (answered by address), TEST the test whose generator stubs it and compares the call
+12B47E	stubbed	walk::arrow	walk	int 33h 0Bh, the mouse's motion counters: the Engine's apply_input writes the turn's motion itself (gen_walk, gen_turns stub it)
+13A52	stubbed	mainloop::iteration	turns	the screenshot key: 13AB6 writes a PCX to disk; the front end has dagger-view --shot (gen_turns stubs it)
+13AB6	stubbed	mainloop::iteration	turns	the screenshot's PCX writer, reached only from 13A52 (stubbed)
+152B00	stubbed	gameinit::init	gameinit	the joystick's probe (game port 201h, a BIOS-tick wait) and its int 1Ch hook; the Engine's joystick input is input.rs's
+152C40	stubbed	optscreens::calibrate	optscreens	the joystick's centre: four BIOS ticks of 152BDC's port readings averaged; no game port in the port
+2B5EF	stubbed	mainloop::iteration	turns	qcom.c's debug window (a developer's key); stubbed on both sides (gen_turns, gen_frame)
+C7F00	stubbed	mainloop::iteration	turns	int 2Fh 1680h, the time slice given up under Windows/DPMI: no effect on the game
+CDD81	stubbed	frame::show	frame	the frame shown: 14395C copies the page to the VGA on the retrace; the front end shows the Engine's screen (and takes a feed's input there)
+CE88D	stubbed	shutdown::shutdown	shutdown	int 33h 1Ah, the mouse driver's sensitivity; the front end's mouse is its own
+CE8B2	stubbed	setups::timer_start	setups	the PIT's channel-0 count (ports 43h/40h); the Engine's timers are apply_input's
+CE8C4	stubbed	mainloop::restart	frame	the real-mode interrupt table (1 KB at 0) copied to CDE4F; no real-mode table in the port's flat memory
+7EF20	stubbed	shutdown::shutdown	shutdown	DPMI 0101h, the DOS memory block [1A5A54] freed (flag [196281] cleared) just before exit
+7EF86	stubbed	turnmisc::mouse_poll	turnmisc	DPMI 0300h, a real-mode int 33h through the transfer buffer at 1A5A1E; the front end's mouse is the Engine's input
+12A230	stubbed	shutdown::shutdown	shutdown	XnGine's shut-down: its renderer, model and world buffers freed (136A98, 1360CC, C2D62, 149F98) just before exit
+142764	stubbed	shutdown::xn_done	shutdown	XnGine's keyboard handler: int 9's vector put back (A12A6)
+143700	stubbed	shutdown::xn_done	shutdown	XnGine's video: the driver's close, its buffer freed, the BIOS text mode set again (int 10h)
+149EF8	stubbed	shutdown::quit_all	shutdown	XnGine's last buffer [147958] freed just before exit
+152BA8	stubbed	shutdown::shutdown	shutdown	the joystick's int 1Ch vector put back (A12A6)
+C0580	stubbed	shutdown::xn_done	shutdown	the critical-error vector (int 24h) put back and its handler's memory unlocked (9957D, DPMI)
+# HMI SOS's drivers and timer hardware: the drivers (HMIDRV.386, HMIMDRV) aren't emulated - the
+# Engine's front end mixes and synthesises (engineaudio.rs); gen_soundinit / gen_sfxcache stub them
+9E8FF	stubbed	soundinit::init	soundinit	one of SOS's two driver systems started (soundinit.rs's header)
+9E95B	stubbed	soundinit::shutdown	soundinit	one of SOS's two driver systems shut down
+9E9C2	stubbed	soundinit::init	soundinit	the other of SOS's two driver systems started
+9EC0A	stubbed	soundinit::shutdown	soundinit	the other of SOS's two driver systems shut down
+9F253	stubbed	soundinit::shutdown	soundinit	a driver unloaded (each driver's unload; the Engine lets the MIDI slot go)
+9F4DE	stubbed	soundinit::init	soundinit	the digital driver loaded (HMIDRV.386); the front end's mixer stands in for it
+9F9A7	stubbed	soundinit::init	soundinit	a driver unloaded (each driver's unload)
+9FEE5	stubbed	soundinit::init	soundinit	a bank handed to the MIDI driver
+A1ED5	stubbed	sound::update	sfxcache	a digital voice's volume, to the driver; the front end's Voice takes it
+A20BF	stubbed	sound::update	sfxcache	a digital voice's pan, to the driver; the front end's Voice takes it
+A277F	stubbed	sound::play_music	audiosfx	a buffer's size for a DPMI lock
+A3C53	stubbed	soundinit::timer_init	soundinit	the PIT programmed (ports 43h/40h)
+A3C99	stubbed	soundinit::timer_init	soundinit	the timer's interrupt vector taken
+A3DAC	stubbed	soundinit::timer_uninit	soundinit	the timer's interrupt vector put back
+A3D54	stubbed	soundinit::timer_init	soundinit	the PIC's IRQ mask (port 21h) read and set
+A3D80	stubbed	soundinit::timer_uninit	soundinit	the PIC's IRQ mask (port 21h) set back
+# --- audit-3 round 1: game routines the original runs under a comparing test, ported inside a caller (docs/rounds/audit3-followup.md); each checked running in its TEST trace
+10010	modelled	boot::boot	boot	main's start-up up to the first frame, run by dos.boot; its loop is mainloop.rs
+10AF6	inline	jmem::check	jmem	does nothing; called from 6A319
+10FF4	inline	crime::serve	crime	the shake stopped, inside 217E7's port
+12DA5	inline	hmiset::hex	hmiset	a digit's place in "0123456789ABCDEF", inside 12D3B
+164AB	inline	converse::ask	talk	always 0; inside 1625D
+164EF	inline	talk::fee_step	talk	empty; called from 15A50
+16B5A	inline	talkscreen::draw	talkscreen	the face, drawn inside 15176's port
+20C55	inline	crime::open_case	crime	20C87's tree-walk callback
+24BD9	inline	character::questionnaire	creation	the background answered at random, inside 245EF
+252C7	inline	character::biography_line	career	empty; called from 24C88
+252E2	inline	character::biography_line	career	empty; called from 24C88
+275F7	inline	keep::automap_object	arrive	27515's tree-walk callback
+28DDB	inline	automap::screen	automap	28DFD's tree-walk callback (+16h bit 2 cleared)
+28DFD	inline	automap::screen	automap	the flags back, inside 26904's close
+28ED1	inline	keep::mark_seen	arrive	28F56's tree-walk callback
+2EBDE	inline	damage::die	effect	2ECBE's tree-walk callback (the empty soul gem found)
+2EC79	inline	damage::die	blow	2ECBE's tree-walk callback (position copied)
+3081B	inline	quests::end_current	qinit	inside 4BCA6's port
+3988A	inline	spell::cost_formula	death	formula 7 of the table at CAF24 (3937B..3988A's last)
+3D3F0	inline	shutdown::quit_all	shutdown	TEXT.RSC's handle closed, inside 5003D
+405EB	inline	arrive::people	arrive	the range people keep, inside 3FC4B
+420AF	inline	spellbook::press	shelf	effect help, slot 0 (4204E)
+420CE	inline	spellbook::press	shelf	effect help, slot 1 (4204E)
+420F0	inline	spellbook::press	shelf	effect help, slot 2 (4204E)
+43818	inline	optscreens::run	optscreens	slider (437F1..4384D)
+4384D	inline	optscreens::run	optscreens	slider (437F1..4384D)
+43978	inline	optscreens::run	optscreens	a button answering 0
+443C9	inline	optscreens::run	optscreens	the joystick screen's button
+443F2	inline	optscreens::run	optscreens	the joystick screen's button
+4451D	inline	optscreens::run	optscreens	the joystick screen's button
+4456A	inline	optscreens::run	optscreens	the joystick screen's button
+44593	inline	optscreens::run	optscreens	the joystick screen's button answering 1
+44EE0	inline	effect::apply	effect	type 33h's text box (1D739)
+4A1A2	inline	text::expand_body	text	the digits after a code, as a number
+4A8B6	inline	text::handler	textnames	a name seeded from the building
+4AA47	inline	text::handler	text	the holiday's name (17CAC3 by 4A8DB), the 486C2 arm
+4B54F	inline	calendar::lock_shop	saveload	4B5CF's tree-walk callback
+4B595	inline	calendar::lock_shop	saveload	4B5CF's tree-walk callback
+4C874	inline	qcom::run	qcom	quest action 2Dh, does nothing
+4C8CF	inline	qcom::run	qcom	quest action 2Fh, does nothing
+4FF2E	inline	enginedraw::answer	creation	the game's palette back
+53B22	inline	customclass::handler	customclass	the name button (53A89)
+53D77	inline	custom::pick_skill	customclass	skill list slot 11 (53B51..53D77)
+53EFE	inline	customclass::handler	customclass	an attribute button (ATTRS)
+53F3F	inline	customclass::handler	customclass	an attribute button (ATTRS)
+53F83	inline	customclass::handler	customclass	an attribute button (ATTRS)
+53FA5	inline	customclass::handler	customclass	an attribute button (ATTRS)
+53FC7	inline	customclass::handler	customclass	an attribute button (ATTRS)
+54352	inline	customclass::handler	customclass	a reputation group button (GROUPS)
+543D7	inline	customclass::handler	customclass	a reputation group button (GROUPS)
+5A54A	inline	panel::frame	panel	a line of text drawn (5A54A), inside 7CD98
+5B206	inline	spellbook::recast	spellbook	5B24C's tree-walk callback
+75E7B	inline	building::activate	building	passes the click on (7653C)
+7606C	inline	building::activate	building	does nothing
+7A191	inline	save::relink_creatures	saveload	inside 7A1FE
+7A3D0	inline	save::drop_doubles	saveload	7A4B3's callback
+7A42B	inline	save::drop_doubles	saveload	7A4B3's callback
+7ED48	inline	hud::compass	hud	the rose turned, inside 5D151
+7F2E6	inline	money::wealth	bankscreen	7F349's tree-walk callback (letters' values)
+7F558	inline	money::wealth	bank	only calls 7F349
+7F5D9	inline	money::lose_all	crime	7F638's tree-walk callback (letters deleted)
+7F671	inline	setups::timer_start	arrowfly	XnGine's PIT count, inside 7E066
+7F87E	inline	effect::apply	effect	does nothing
+80637	inline	enginedraw::answer	turns	the arrow's save put back
+807AD	inline	walk::steer	turns	a direction handler of CAE00 (80727..80A22)
+807F2	inline	walk::steer	turns	a direction handler of CAE00 (80727..80A22)
+80872	inline	walk::steer	turns	a direction handler of CAE00 (80727..80A22)
+808DD	inline	walk::steer	walk	a direction handler of CAE00 (80727..80A22)
+80929	inline	walk::steer	turns	a direction handler of CAE00 (80727..80A22)
+8098C	inline	walk::steer	walk	a direction handler of CAE00 (80727..80A22)
+809DC	inline	walk::steer	walk	a direction handler of CAE00 (80727..80A22)
+80A22	inline	walk::steer	effect	a direction handler of CAE00 (80727..80A22)
+86041	inline	sweep::place_picture	sweep	inside 8591A
+8B054	inline	effect::works	effect	sets the routine the pick goes to
+8D88B	inline	rest::in_rect	frame	the rectangle's swap, inside 8D800
+8F11D	inline	potion::recipe_list	potion	inside 8F1B2
+8FBE8	inline	potion::has_ingredients	potion	inside 8FC3A
+9114E	inline	generate::button	creation	a face button
+91657	inline	generate::button	generate	does nothing
+9166F	inline	generate::button	generate	a skill slot button
+917F0	inline	generate::button	creation	an attribute button (select_rolled_attribute)
+919FE	inline	generate::button	generate	a reflex button
+91A4B	inline	generate::button	creation	a reflex button
+9219A	inline	invwin::settle_lent	invwin	96AB4's callback (an item given)
+93ECD	inline	invwin::dispatch	place	a button with no effect
+994F0	inline	soundinit::init	audiodrv	DPMI's lock (no state the tests compare beyond the call)
+9957D	inline	soundinit::shutdown	sosez	DPMI's unlock
+99CB9	inline	keep::lights	keep	99D0D tree-walk callback (light objects marked)
+9C27F	inline	travelbuttons::cancel	travelbuttons	only calls 9C229
+B7622	inline	crt::handle	archive	the runtime's ADE60 print path
+# --- final rounds 5 and 6: XnGine's leftovers, the extender and abort paths (docs/rounds/final-5-6.md)
+12B49E	stubbed	spellmaker::frame	spellmaker	int 33h 4, the mouse driver's cursor put at (CX, DX); gen_spellmaker/gen_frame stub it, the port's hook `cursor`
+12D887	stubbed	pflc::palette_chunk	flc	the VGA DAC's 256 entries read through ports 3C7h/3C9h (insb): no DAC to read; gen_flc logs it, the port's hook `dac_read`
+14395C	stubbed	vid::play	vid	the video driver's present through [142923]'s table (the screen to the VGA); gen_vid logs it, vid.rs calls it by address
+CE918	stubbed	xninit::init	xninit	a busy wait on the BIOS clock [46Ch] (a timer interrupt moves it); harness/xninit.py and the port's `wait` move the clock on instead
+CE92C	stubbed	pflc::film	flc	a spin while XnGine's keyboard handler ([142306]) holds any key at 1 in 142307..142386: only an interrupt ends it; gen_flc logs it, the port's hook `keys_up`
+12B196	stubbed	vid::play	vid	int 33h 3/0Bh (the mouse driver's buttons and motion), reached only from the mouse read 12B136, which every generator stubs (gen_vid, gen_frame, gen_flc) and the port calls by address
+CE758	stubbed	mainloop::iteration	turns	the VGA DAC read through ports 3C7h/3C9h, reached only from the screenshot's PCX writer 13AB6 (stubbed)
+15FC93	stubbed	shutdown::xn_done	shutdown	DPMI 0101h (the DOS memory block [15FA00] freed), reached only from XnGine's video shut-down 143700 (stubbed)
+C32E6	stubbed	shutdown::shutdown	shutdown	the world table [C27F5] freed (A117E), reached only from C2D62 when [C28CC] is set, inside XnGine's shut-down 12A230 (stubbed)
+C0520	stubbed	engine::prepare	turns	the critical-error handler (int 24h, DPMI-locked by 994F0) installed in main's extender prefix 10071; harness/scene.py and the Engine both start after it (its undo C0580 is stubbed too)
+99490	stubbed	engine::prepare	turns	int.c: DPMI 0500h (free memory information) into the buffer, from main's prefix through 69E3C (and dead 4ECAE); scene.py and the Engine start after it
+9960A	stubbed	engine::prepare	turns	int.c+: int 31h AX=FF30h (an extender-specific call, CL 0) at main's prefix 1006C; scene.py and the Engine start after it
+69E3C	stubbed	engine::prepare	turns	sound.c+: the free DPMI memory (99490) turned into the sizes at 1A3F90..1A3F9C, at main's prefix 10051, before anything reads them; scene.py and the Engine start after it
+6A606	stubbed	engine::prepare	turns	jmem.c: the break (Ctrl-C) handler main installs at 1005C (9DB3F): XnGine's video closed, the message, a key waited on, exit; only a break signal runs it
+2BBBC	stubbed	mainloop::iteration	turns	qcom.c+: a page of qcom's debug window, reached only from 2B5EF (stubbed, a developer's key)
+CDCB8	dead	-	docs/rounds/final-5-6.md	only from 41455 (dead: no reference, no fixup targets it)
+CE790	dead	-	docs/rounds/final-5-6.md	only from 209F3 (dead song.c: no reference, no fixup targets it)
+12640	dead	-	docs/rounds/final-5-6.md	profile.c: rawrefs' one hit 65E37 is the immediate inside 65E35's mov word [eax+26h], 1; no fixup targets it, no call; in none of the 496 traces
+12768	dead	-	docs/rounds/final-5-6.md	profile.c: rawrefs' one hit 6D4A2 is push 127h's opcode and immediate (68 27 01 00); no fixup targets it, no call; in none of the 496 traces
+# --- final round 1 (citations): routines the original runs under a comparing test, ported inside a caller or as themselves but not yet tested (docs/rounds/final-1.md); each checked running in its TEST trace
+2FE02	inline	qacts::clear_carried_marks	turns	30F39's visitor: a carried item's quest mark (+26h) and its +16h bit 7 cleared
+76A15	inline	screenbits::click_75b3f	turns	click.c's wrapper: only runs 75B3F (engineui's arm)
+984E0	inline	invwin::price_identify	invwin	ported as itself, run by invwin's action 4
+7A23E	inline	save::relink_creature	saveload	ported as itself, run by relink_creatures (kinds 3, 12h, 2Ch)
+2C4FA	inline	qcom::clocks	qcom	ported as itself (a quest's clocks)
+2C9C2	inline	qcom::expire	qcom	ported as itself (a clock run out)
+2CAB0	inline	qcom::clear_by_symbol	qcom	ported as itself, run by clocks
+C0100	inline	xninit::init	xninit	the BIOS ticks [46Ch] to the flat animations' seed [C0030]
+C010F	inline	creature::create	creature	a creature's animation state (+2C1h) cleared
+C0CCC	inline	xninit::load	xninit	DOS close of EBX (int 21h AH 3Eh)
+C0D28	inline	vid::play_in	vid	a file there? (DOS open, close)
+C1B9A	inline	vid::open_in	vid	the stream's first FA00h bytes read
+153718	inline	vid::play_in	vid	the movie's name copied (strcpy)
+C2068	inline	xnvec::angles	viewobj	C2088's angles stored
+C2088	inline	xnvec::angles	viewobj	ported as itself (the angles of a vector)
+C02E9	inline	xnanim::random	viewobj	ported as itself (an animation's random step)
+C0307	inline	xnanim::next	viewobj	ported as itself (the seed's next)
+C2D81	inline	xnworld::cell	view	the location id at x, z (C2D8F's EDI)
+C31AE	inline	xninit::world	xninit	the seek to [C27F9] and the 400h-byte table read into C23E9
+C3DA8	inline	xnworld::kinds	xnworld	a bare ret in the cell kinds' table
+C3E69	inline	xnworld::kinds	xnworld	a bare ret in the cell kinds' table
+C7F07	inline	view::route	view	a model's own headings, words at +2/+4/+6
+CAE07	inline	spell::cost_formula	spell	the jump to cost formula kind - 1 (3937B..3988A)
+CAE0E	inline	effect::apply	linkframe	the effect type's handler through the table at CAF40
+CD20E	inline	spellbook::icon	spellframe	a spell icon of the sheet at [195B88]
+CD308	inline	textfield::editor	turns	waits for the retrace's start (IN 3DAh): no effect on memory, a hook answered with nothing
+CD31A	inline	textfield::editor	turns	waits for the retrace's end (IN 3DAh): no effect on memory, a hook answered with nothing
+CDD49	inline	travelmap::zoom	travelmap	a pixel drawn 4 x 4
+CE3FD	inline	text::expand_body	text	letters and digits (isalnum)
+CE4C4	inline	effect::remove_type	effect	the slot holding a type, 1-based, or 0
+CE4E0	inline	effect::remove_type	frame	slots 0 and 1 (slot 1 twice) empty
+CE77F	inline	links::movement	linkmove	the count of a record's nonzero bytes
+CE87B	inline	optscreens::assign	optscreens	the first key down (the first nonzero byte, repe scasb)
+12D94E	inline	enginedraw::fade	fade	one palette entry to the DAC (3C8h/3C9h): only the last palette sent stays, which to_dac keeps
+12F9E0	inline	water::run	water	the unrolled water run (15h bytes a pixel) cut short by the patched ret
+137486	inline	automap::draw	automap	13749E through pointers: the eye through the view matrix (poly::transform)
+1374FC	inline	automap::draw	automap	137514 through pointers: the light through the transpose (poly::transform_t)
+1376C8	inline	sky::project	sky	1376E1 through it
+13EC22	inline	terrain::plane	terrain	ported as itself (the second triangle's plane)
+13ED23	inline	terrain::polygon	terrain	the first triangle, all corners inside: projected
+13EDCD	inline	terrain::polygon	terrain	the second triangle, all corners inside: projected
+13EE77	inline	terrain::polygon	terrain	the first triangle, a corner outside: clipped
+13EF27	inline	terrain::polygon	terrain	the second triangle, a corner outside: clipped
+140A28	inline	poly::polygons	poly	the unrolled run of the vertices' done-flag stores, up to the patched ret
+14501C	inline	screen::transparent	screen	the transparent copy's unrolled row (16 bytes a pixel, byte 0 left out), cut by the patched ret
+14B1E0	inline	modeltest::body	modeltest	a creature's box against the geometry
+14BD94	inline	modeltest::length	modeltest	ported as itself (a vector's length), run by body
+14CAEA	inline	modeltest::box_band	modeltest	ported as itself, run by body
+14D300	inline	render::draw	render	the empty post-span routine: render::draw skips it (POST_NONE)
+153204	inline	xnline::line_to	travelmap	the line clipped (1532D4) and drawn
+1553D8	inline	flatpoly::rotate	flatpoly	ported as itself (x, y through the heading's columns)
+15830C	inline	flatpoly::corner	flatpoly	a corner's outcode, folded into [158210]/[158211]
+158978	inline	poly::intersect	poly	the y = z plane's crossing
+158A04	inline	poly::intersect	poly	the y = -z plane's crossing
+158A90	inline	poly::intersect	poly	the near plane's crossing
+15D1B7	inline	modeltest::product	modeltest	the sum's low dword >> shift
+
+# --- ported library routines cited (final-7): each test's generator runs the original routine (tools/trace_reach.py, target/final7 traces)
+9E81D	inline	sos::irq	audioseq	one timer interrupt: gen_audioseq raises IRQ 8 (audiodpmi.raise_irq), the trace shows 9E81D running
+A07FC	inline	sos::tick	audioseq	the song's tick, run from 9E81D under gen_audioseq
+A8661	inline	sos::fade	audioseq	the song's fade, run from the tick under gen_audioseq (and audioopl, sosez, soundinit)
+A1649	inline	character::powi	progress	pow's integer power, run from sheet.c's skill advance 3D2B6 under gen_progress
+A2EFC	inline	stdio::mode_flags	crt	fopen's mode string, run under gen_crt's file calls (and archive, config, gameinit...)
+A2FB0	inline	stdio::open_on	crt	fopen's open, run under gen_crt
+A3280	inline	stdio::close_stream	crt	fclose's work, run under gen_crt
+AC7F6	inline	stdio::alloc_file	crt	a FILE for a new stream, run under gen_crt
+AC89E	inline	stdio::release_file	crt	a FILE released, run under gen_crt
+ACD0E	inline	stdio::tell	crt	ftell's position, run under gen_crt
+AB48F	inline	crt::log_printf	crt	the runtime's message print, run under gen_crt (and archive)
+B8C2E	inline	crt::localtime_r	crt	localtime, run under gen_crt's ctime/mktime cases
+BA26B	inline	crt::rule_day	crt	the DST rule's day, run under gen_crt
+A3AF4	inline	boot::split_args	boot	argv's splitter, run by the C start-up under gen_boot
+A9763	inline	xninit::after_setvect	xninit	run under gen_xninit's set-up (and gameinit, setups...)
+B3141	inline	heap::unlink_heap	heap	run under gen_heap's frees
+B3180	inline	heap::release_empty	heap	run under gen_heap's frees
+B37B7	inline	cstring::strncpy	qinit	strncpy, run under gen_qinit (and dungeonblock, viewobj...)
+B3913	inline	fcvt::format	printf	the float formatter behind [18D8C0], run under gen_printf's %e/%f/%g cases
+B84B0	inline	fcvt::exponent	printf	run under gen_printf's float cases
+B8557	inline	fcvt::lay_out	printf	run under gen_printf's float cases
+B8625	inline	fcvt::cvt	printf	run under gen_printf's float cases
+B9DF6	inline	fcvt::scaled	printf	run under gen_printf's float cases
+B9E37	inline	fcvt::scale	printf	run under gen_printf's float cases
+B9F1E	inline	fcvt::digits	printf	run under gen_printf's float cases
+BAAD2	inline	fcvt::power	printf	run under gen_printf's float cases
+BAB0C	inline	fcvt::round_u64	printf	run under gen_printf's float cases
+
+
+# --- library dead code: tools/rawrefs.py --lib (final-7; listing in docs/rounds/final-7-dead.txt)
+9DE42	dead	-	docs/rounds/final-7-dead.txt	no reference (library)
+9E7B8	dead	-	docs/rounds/final-7-dead.txt	only from dead A1BB0 B2755 (library)
+9FF27	dead	-	docs/rounds/final-7-dead.txt	no reference (library)
+9FFF5	dead	-	docs/rounds/final-7-dead.txt	only from dead 9FF27 (library)
+A09F8	dead	-	docs/rounds/final-7-dead.txt	no reference (library)
+A0A54	dead	-	docs/rounds/final-7-dead.txt	no reference (library)
+A199E	dead	-	docs/rounds/final-7-dead.txt	no reference (library)
+A1BB0	dead	-	docs/rounds/final-7-dead.txt	no reference (library)
+A1DB7	dead	-	docs/rounds/final-7-dead.txt	no reference (library)
+A1E5F	dead	-	docs/rounds/final-7-dead.txt	no reference (library)
+A1F61	dead	-	docs/rounds/final-7-dead.txt	no reference (library)
+A1FD7	dead	-	docs/rounds/final-7-dead.txt	no reference (library)
+A204D	dead	-	docs/rounds/final-7-dead.txt	no reference (library)
+A2149	dead	-	docs/rounds/final-7-dead.txt	no reference (library)
+A21BE	dead	-	docs/rounds/final-7-dead.txt	no reference (library)
+A2245	dead	-	docs/rounds/final-7-dead.txt	no reference (library)
+A22BB	dead	-	docs/rounds/final-7-dead.txt	no reference (library)
+A2331	dead	-	docs/rounds/final-7-dead.txt	no reference (library)
+A2395	dead	-	docs/rounds/final-7-dead.txt	no reference (library)
+A2423	dead	-	docs/rounds/final-7-dead.txt	no reference (library)
+A26FE	dead	-	docs/rounds/final-7-dead.txt	no reference (library)
+A4C3B	dead	-	docs/rounds/final-7-dead.txt	no reference (library)
+A53A8	dead	-	docs/rounds/final-7-dead.txt	no reference (library)
+A5A77	dead	-	docs/rounds/final-7-dead.txt	no reference (library)
+A5A88	dead	-	docs/rounds/final-7-dead.txt	no reference (library)
+A5AA3	dead	-	docs/rounds/final-7-dead.txt	no reference (library)
+A5ABE	dead	-	docs/rounds/final-7-dead.txt	no reference (library)
+A5AD9	dead	-	docs/rounds/final-7-dead.txt	no reference (library)
+A5AF4	dead	-	docs/rounds/final-7-dead.txt	no reference (library)
+A5B0F	dead	-	docs/rounds/final-7-dead.txt	no reference (library)
+A5B29	dead	-	docs/rounds/final-7-dead.txt	no reference (library)
+A5BAB	dead	-	docs/rounds/final-7-dead.txt	no reference (library)
+A5F6B	dead	-	docs/rounds/final-7-dead.txt	only from dead A5B29 (library)
+A603A	dead	-	docs/rounds/final-7-dead.txt	no reference (library)
+A605A	dead	-	docs/rounds/final-7-dead.txt	no reference (library)
+A67AC	dead	-	docs/rounds/final-7-dead.txt	only from dead AE075 AE46E AE6B2 (library)
+A67CF	dead	-	docs/rounds/final-7-dead.txt	only from dead AE8CA (library)
+A6813	dead	-	docs/rounds/final-7-dead.txt	only from dead AE075 AE2F3 AE46E AE6B2 (library)
+A686C	dead	-	docs/rounds/final-7-dead.txt	only from dead AEA50 (library)
+A69FE	dead	-	docs/rounds/final-7-dead.txt	only from dead AE075 AE46E AE6B2 (library)
+A6A3D	dead	-	docs/rounds/final-7-dead.txt	only from dead AE075 AE46E AE6B2 (library)
+A6A87	dead	-	docs/rounds/final-7-dead.txt	only from dead AE075 AE46E AE6B2 (library)
+A8E12	dead	-	docs/rounds/final-7-dead.txt	no reference (library)
+AB598	dead	-	docs/rounds/final-7-dead.txt	no reference (library)
+AC484	dead	-	docs/rounds/final-7-dead.txt	no reference (library)
+ACE1C	dead	-	docs/rounds/final-7-dead.txt	no reference (library)
+ADEA1	dead	-	docs/rounds/final-7-dead.txt	no reference (library)
+ADFEE	dead	-	docs/rounds/final-7-dead.txt	no reference (library)
+AE075	dead	-	docs/rounds/final-7-dead.txt	no reference (library)
+AE2F3	dead	-	docs/rounds/final-7-dead.txt	no reference (library)
+AE46E	dead	-	docs/rounds/final-7-dead.txt	no reference (library)
+AE6B2	dead	-	docs/rounds/final-7-dead.txt	no reference (library)
+AE8CA	dead	-	docs/rounds/final-7-dead.txt	no reference (library)
+AEA50	dead	-	docs/rounds/final-7-dead.txt	no reference (library)
+AEB38	dead	-	docs/rounds/final-7-dead.txt	no reference (library)
+B1638	dead	-	docs/rounds/final-7-dead.txt	no reference (library)
+B16B1	dead	-	docs/rounds/final-7-dead.txt	no reference (library)
+B1762	dead	-	docs/rounds/final-7-dead.txt	no reference (library)
+B17BE	dead	-	docs/rounds/final-7-dead.txt	no reference (library)
+B181A	dead	-	docs/rounds/final-7-dead.txt	no reference (library)
+B1FF9	dead	-	docs/rounds/final-7-dead.txt	no reference (library)
+B20B8	dead	-	docs/rounds/final-7-dead.txt	no reference (library)
+B2255	dead	-	docs/rounds/final-7-dead.txt	no reference (library)
+B252B	dead	-	docs/rounds/final-7-dead.txt	only from dead B263B (library)
+B25A5	dead	-	docs/rounds/final-7-dead.txt	only from dead B26B3 (library)
+B263B	dead	-	docs/rounds/final-7-dead.txt	no reference (library)
+B26B3	dead	-	docs/rounds/final-7-dead.txt	no reference (library)
+B2755	dead	-	docs/rounds/final-7-dead.txt	no reference (library)
+B2823	dead	-	docs/rounds/final-7-dead.txt	no reference (library)
+B288F	dead	-	docs/rounds/final-7-dead.txt	no reference (library)
+B293A	dead	-	docs/rounds/final-7-dead.txt	only from dead B2823 B288F (library)
+B2EBB	dead	-	docs/rounds/final-7-dead.txt	no reference (library)
+B98D0	dead	-	docs/rounds/final-7-dead.txt	no reference (library)
+
+# --- library routines the game never reaches in play (final-7): tools/libguards.py over the
+# traces, guards in tools/lib_guards.tsv, listing in docs/rounds/final-7-unreachable.txt
+9FB84	stubbed	soundinit::init	soundinit	only inside or handed out by the stubbed 9F4DE (the digital driver loaded (HMIDRV.386); the front end's mixe); stubbed with it on both sides (tools/libguards.py)
+9FC79	stubbed	soundinit::init	soundinit	only inside or handed out by the stubbed 9F4DE (the digital driver loaded (HMIDRV.386); the front end's mixe); stubbed with it on both sides (tools/libguards.py)
+9FD98	stubbed	soundinit::init	soundinit	only inside or handed out by the stubbed 9F9A7 (a driver unloaded (each driver's unload)); stubbed with it on both sides (tools/libguards.py)
+A1E9C	stubbed	soundinit::init	soundinit	only inside or handed out by the stubbed 9F4DE (the digital driver loaded (HMIDRV.386); the front end's mixe); stubbed with it on both sides (tools/libguards.py)
+A2EC5	stubbed	turnmisc::mouse_poll	turnmisc	only inside or handed out by the stubbed 7EF86 (DPMI 0300h, a real-mode int 33h through the transfer buffer); stubbed with it on both sides (tools/libguards.py)
+A4B4F	stubbed	soundinit::init	soundinit	only inside or handed out by the stubbed 9E9C2 (the other of SOS's two driver systems started); stubbed with it on both sides (tools/libguards.py)
+A4B94	stubbed	soundinit::init	soundinit	only inside or handed out by the stubbed 9E9C2 (the other of SOS's two driver systems started); stubbed with it on both sides (tools/libguards.py)
+A4BAF	stubbed	soundinit::init	soundinit	only inside or handed out by the stubbed 9E9C2 (the other of SOS's two driver systems started); stubbed with it on both sides (tools/libguards.py)
+A4BCA	stubbed	soundinit::init	soundinit	only inside or handed out by the stubbed 9E9C2 (the other of SOS's two driver systems started); stubbed with it on both sides (tools/libguards.py)
+A4BE5	stubbed	soundinit::init	soundinit	only inside or handed out by the stubbed 9E9C2 (the other of SOS's two driver systems started); stubbed with it on both sides (tools/libguards.py)
+A4C5C	stubbed	soundinit::init	soundinit	only inside or handed out by the stubbed 9E9C2 (the other of SOS's two driver systems started); stubbed with it on both sides (tools/libguards.py)
+A50DB	stubbed	soundinit::init	soundinit	only inside or handed out by the stubbed 9E9C2 (the other of SOS's two driver systems started); stubbed with it on both sides (tools/libguards.py)
+A518A	stubbed	soundinit::init	soundinit	only inside or handed out by the stubbed 9E9C2 (the other of SOS's two driver systems started); stubbed with it on both sides (tools/libguards.py)
+A51B8	stubbed	soundinit::init	soundinit	only inside or handed out by the stubbed 9E9C2 (the other of SOS's two driver systems started); stubbed with it on both sides (tools/libguards.py)
+A521D	stubbed	soundinit::init	soundinit	only inside or handed out by the stubbed 9E9C2 (the other of SOS's two driver systems started); stubbed with it on both sides (tools/libguards.py)
+A59F0	stubbed	soundinit::init	soundinit	only inside or handed out by the stubbed 9E9C2 (the other of SOS's two driver systems started); stubbed with it on both sides (tools/libguards.py)
+A5A0B	stubbed	soundinit::init	soundinit	only inside or handed out by the stubbed 9E9C2 (the other of SOS's two driver systems started); stubbed with it on both sides (tools/libguards.py)
+A5A26	stubbed	soundinit::init	soundinit	only inside or handed out by the stubbed 9E9C2 (the other of SOS's two driver systems started); stubbed with it on both sides (tools/libguards.py)
+A5A41	stubbed	soundinit::init	soundinit	only inside or handed out by the stubbed 9E9C2 (the other of SOS's two driver systems started); stubbed with it on both sides (tools/libguards.py)
+A5A5C	stubbed	soundinit::init	soundinit	only inside or handed out by the stubbed 9E9C2 (the other of SOS's two driver systems started); stubbed with it on both sides (tools/libguards.py)
+A6166	stubbed	soundinit::init	soundinit	only inside or handed out by the stubbed 9F4DE (the digital driver loaded (HMIDRV.386); the front end's mixe); stubbed with it on both sides (tools/libguards.py)
+A634D	stubbed	soundinit::init	soundinit	only inside or handed out by the stubbed 9F4DE, 9F9A7 (the digital driver loaded (HMIDRV.386); the front end's mixe); stubbed with it on both sides (tools/libguards.py)
+A643D	stubbed	soundinit::init	soundinit	only inside or handed out by the stubbed 9F4DE (the digital driver loaded (HMIDRV.386); the front end's mixe); stubbed with it on both sides (tools/libguards.py)
+A6692	stubbed	soundinit::init	soundinit	only inside or handed out by the stubbed 9F4DE (the digital driver loaded (HMIDRV.386); the front end's mixe); stubbed with it on both sides (tools/libguards.py)
+A66C8	stubbed	soundinit::init	soundinit	only inside or handed out by the stubbed 9F4DE, 9F9A7 (the digital driver loaded (HMIDRV.386); the front end's mixe); stubbed with it on both sides (tools/libguards.py)
+A672D	stubbed	soundinit::init	soundinit	only inside or handed out by the stubbed 9F4DE (the digital driver loaded (HMIDRV.386); the front end's mixe); stubbed with it on both sides (tools/libguards.py)
+A6789	stubbed	soundinit::init	soundinit	only inside or handed out by the stubbed 9F9A7 (a driver unloaded (each driver's unload)); stubbed with it on both sides (tools/libguards.py)
+A689C	stubbed	soundinit::init	soundinit	only inside or handed out by the stubbed 9F9A7 (a driver unloaded (each driver's unload)); stubbed with it on both sides (tools/libguards.py)
+A68BF	stubbed	soundinit::init	soundinit	only inside or handed out by the stubbed 9F4DE (the digital driver loaded (HMIDRV.386); the front end's mixe); stubbed with it on both sides (tools/libguards.py)
+A68F4	stubbed	soundinit::init	soundinit	only inside or handed out by the stubbed 9F4DE (the digital driver loaded (HMIDRV.386); the front end's mixe); stubbed with it on both sides (tools/libguards.py)
+A691D	stubbed	soundinit::init	soundinit	only inside or handed out by the stubbed 9F4DE (the digital driver loaded (HMIDRV.386); the front end's mixe); stubbed with it on both sides (tools/libguards.py)
+A6943	stubbed	soundinit::init	soundinit	only inside or handed out by the stubbed 9F4DE (the digital driver loaded (HMIDRV.386); the front end's mixe); stubbed with it on both sides (tools/libguards.py)
+A6AE8	stubbed	soundinit::init	soundinit	only inside or handed out by the stubbed 9F4DE, 9F9A7 (the digital driver loaded (HMIDRV.386); the front end's mixe); stubbed with it on both sides (tools/libguards.py)
+A6B05	stubbed	soundinit::init	soundinit	only inside or handed out by the stubbed 9F4DE, 9F9A7 (the digital driver loaded (HMIDRV.386); the front end's mixe); stubbed with it on both sides (tools/libguards.py)
+A6B46	stubbed	soundinit::init	soundinit	only inside or handed out by the stubbed 9F4DE, 9F9A7 (the digital driver loaded (HMIDRV.386); the front end's mixe); stubbed with it on both sides (tools/libguards.py)
+A6B74	stubbed	soundinit::init	soundinit	only inside or handed out by the stubbed 9F4DE (the digital driver loaded (HMIDRV.386); the front end's mixe); stubbed with it on both sides (tools/libguards.py)
+A6BE0	stubbed	soundinit::init	soundinit	only inside or handed out by the stubbed 9F9A7 (a driver unloaded (each driver's unload)); stubbed with it on both sides (tools/libguards.py)
+A6C2D	stubbed	soundinit::init	soundinit	only inside or handed out by the stubbed 9F4DE (the digital driver loaded (HMIDRV.386); the front end's mixe); stubbed with it on both sides (tools/libguards.py)
+A6C8D	stubbed	soundinit::init	soundinit	only inside or handed out by the stubbed 9F4DE (the digital driver loaded (HMIDRV.386); the front end's mixe); stubbed with it on both sides (tools/libguards.py)
+A6CBC	stubbed	turnmisc::mouse_poll	turnmisc	only inside or handed out by the stubbed 7EF86, 9F4DE, 9F9A7 (DPMI 0300h, a real-mode int 33h through the transfer buffer); stubbed with it on both sides (tools/libguards.py)
+B189C	stubbed	soundinit::init	soundinit	only inside or handed out by the stubbed 9E9C2 (the other of SOS's two driver systems started); stubbed with it on both sides (tools/libguards.py)
+B19DB	stubbed	soundinit::init	soundinit	only inside or handed out by the stubbed 9E9C2 (the other of SOS's two driver systems started); stubbed with it on both sides (tools/libguards.py)
+B1A04	stubbed	soundinit::init	soundinit	only inside or handed out by the stubbed 9E9C2 (the other of SOS's two driver systems started); stubbed with it on both sides (tools/libguards.py)
+B1AE9	stubbed	soundinit::init	soundinit	only inside or handed out by the stubbed 9E9C2 (the other of SOS's two driver systems started); stubbed with it on both sides (tools/libguards.py)
+B1C9B	stubbed	soundinit::init	soundinit	only inside or handed out by the stubbed 9E9C2 (the other of SOS's two driver systems started); stubbed with it on both sides (tools/libguards.py)
+9DA40	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses 18929C 6A648 (tools/lib_guards.tsv)
+9DA46	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses 18929C 6A648 (tools/lib_guards.tsv)
+9DB97	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses =9DB97 (tools/lib_guards.tsv)
+9DBBA	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses =9DBBA (tools/lib_guards.tsv)
+9DBDD	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses 9DB7E B8EA7 (tools/lib_guards.tsv)
+9DBEB	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses BAFB4 (tools/lib_guards.tsv)
+9DBF2	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses BAF8F (tools/lib_guards.tsv)
+9E145	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses 18D8C0 A0BFB (tools/lib_guards.tsv)
+9E191	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses >A3E97 >A4209 (tools/lib_guards.tsv)
+9E4AF	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses DB2755 (tools/lib_guards.tsv)
+9E8DA	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses >A3E97 >A4209 (tools/lib_guards.tsv)
+9E8EF	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses >A3E97 >A4209 (tools/lib_guards.tsv)
+9E99D	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses >A3E97 >A4209 (tools/lib_guards.tsv)
+9E9B2	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses >A45C4 >A4873 (tools/lib_guards.tsv)
+9EC5D	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses >A45C4 >A4873 (tools/lib_guards.tsv)
+9EC72	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses >A45C4 >A4873 (tools/lib_guards.tsv)
+9F4B9	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses >A45C4 >A4873 (tools/lib_guards.tsv)
+9F4CE	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses >A3E97 >A4209 (tools/lib_guards.tsv)
+9FE11	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses DADEA1 DADFEE DAE075 DAE2F3 DAE46E DAE6B2 DAE8CA DAEA50 DAEB38 S9F4DE (tools/lib_guards.tsv)
+9FE34	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses DADEA1 DADFEE DAE075 DAE2F3 DAE46E DAE6B2 DAE8CA DAEA50 DAEB38 S9F4DE (tools/lib_guards.tsv)
+9FE57	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses DADEA1 DADFEE DAE075 DAE2F3 DAE46E DAE6B2 DAE8CA DAEA50 DAEB38 S9F4DE (tools/lib_guards.tsv)
+9FE7A	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses DADEA1 DADFEE DAE075 DAE2F3 DAE46E DAE6B2 DAE8CA DAEA50 DAEB38 S9F4DE (tools/lib_guards.tsv)
+9FE9D	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses DADEA1 DADFEE DAE075 DAE2F3 DAE46E DAE6B2 DAE8CA DAEA50 DAEB38 S9F4DE (tools/lib_guards.tsv)
+9FEC0	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses >A3E97 >A4209 (tools/lib_guards.tsv)
+9FED5	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses >A45C4 >A4873 (tools/lib_guards.tsv)
+A0014	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses >A45C4 >A4873 (tools/lib_guards.tsv)
+A01DE	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses D1167F (tools/lib_guards.tsv)
+A020C	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses >A45C4 >A4873 (tools/lib_guards.tsv)
+A0AC9	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses >A45C4 >A4873 (tools/lib_guards.tsv)
+A138E	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses D4E48B (tools/lib_guards.tsv)
+A1394	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses D4E48B (tools/lib_guards.tsv)
+A145C	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses A11CB AB784 B8221 (tools/lib_guards.tsv)
+A17DC	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses D4E5C7 (tools/lib_guards.tsv)
+A18A0	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses 18929C 6A648 A1924 (tools/lib_guards.tsv)
+A19A6	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses D684E9 (tools/lib_guards.tsv)
+A1A0A	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses D684E9 (tools/lib_guards.tsv)
+A1A1B	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses >A45C4 >A4873 (tools/lib_guards.tsv)
+A1E35	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses >A45C4 >A4873 (tools/lib_guards.tsv)
+A1E4A	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses >A3E97 >A4209 (tools/lib_guards.tsv)
+A24DF	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses >A3E97 >A4209 (tools/lib_guards.tsv)
+A24F4	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses >A3E97 >A4209 (tools/lib_guards.tsv)
+A276F	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses >A3E97 >A4209 (tools/lib_guards.tsv)
+A2790	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses >A45C4 >A4873 (tools/lib_guards.tsv)
+A29AA	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses >A45C4 >A4873 (tools/lib_guards.tsv)
+A2B21	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses 18929C 6A648 (tools/lib_guards.tsv)
+A320B	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses A32F3 (tools/lib_guards.tsv)
+A3217	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses A32F3 (tools/lib_guards.tsv)
+A3350	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses A3515 (tools/lib_guards.tsv)
+A338E	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses A3552 (tools/lib_guards.tsv)
+A3714	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses A29D3 A2A47 (tools/lib_guards.tsv)
+A3800	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses A1538 A19CD (tools/lib_guards.tsv)
+A3811	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses A1538 A19CD (tools/lib_guards.tsv)
+A383B	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses AD168 (tools/lib_guards.tsv)
+A3E87	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses >A3E97 >A4209 (tools/lib_guards.tsv)
+A4580	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses >A3E97 >A4209 (tools/lib_guards.tsv)
+A45B4	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses >A45C4 >A4873 (tools/lib_guards.tsv)
+A4B27	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses >A45C4 >A4873 (tools/lib_guards.tsv)
+A4B3C	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses >A45C4 >A4873 (tools/lib_guards.tsv)
+A4C13	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses >A45C4 >A4873 (tools/lib_guards.tsv)
+A4C28	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses >A45C4 >A4873 (tools/lib_guards.tsv)
+A5238	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses A72BC (tools/lib_guards.tsv)
+A526A	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses =A526A (tools/lib_guards.tsv)
+A545A	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses A05C0 (tools/lib_guards.tsv)
+A55A2	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses A72BC (tools/lib_guards.tsv)
+A59DD	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses >A45C4 >A4873 (tools/lib_guards.tsv)
+A5BC8	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses >A45C4 >A4873 (tools/lib_guards.tsv)
+A5EBA	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses >A45C4 >A4873 (tools/lib_guards.tsv)
+A5F77	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses >A3E97 >A4209 (tools/lib_guards.tsv)
+A607A	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses >A3E97 >A4209 (tools/lib_guards.tsv)
+A608F	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses >A45C4 >A4873 (tools/lib_guards.tsv)
+A6141	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses >A45C4 >A4873 (tools/lib_guards.tsv)
+A6156	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses >A3E97 >A4209 (tools/lib_guards.tsv)
+A6418	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses >A3E97 >A4209 (tools/lib_guards.tsv)
+A642D	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses >A3E97 >A4209 (tools/lib_guards.tsv)
+A64C8	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses >A3E97 >A4209 (tools/lib_guards.tsv)
+A6994	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses DAE8CA DAEA50 S9F4DE (tools/lib_guards.tsv)
+A69C9	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses DAE8CA DAEA50 S9F9A7 (tools/lib_guards.tsv)
+A6D15	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses DADEA1 DADFEE DAE075 DAE2F3 DAE46E DAE6B2 DAE8CA DAEA50 DAEB38 S9F4DE (tools/lib_guards.tsv)
+A723F	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses >A45C4 >A4873 (tools/lib_guards.tsv)
+A7633	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses >A45C4 >A4873 (tools/lib_guards.tsv)
+A7648	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses >A45C4 >A4873 (tools/lib_guards.tsv)
+A77C6	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses >A45C4 >A4873 (tools/lib_guards.tsv)
+A77DB	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses >A45C4 >A4873 (tools/lib_guards.tsv)
+A881D	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses >A45C4 >A4873 (tools/lib_guards.tsv)
+A8832	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses >A45C4 >A4873 (tools/lib_guards.tsv)
+A88BD	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses >A45C4 >A4873 (tools/lib_guards.tsv)
+A8909	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses A0B22 A0FED A196C A7218 A8D97 A95AE A98B4 (tools/lib_guards.tsv)
+A8928	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses A0B22 A0FED A196C A7218 A8D97 A95AE A98B4 (tools/lib_guards.tsv)
+A89E8	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses A0B22 A0FED A196C A7218 A8D97 A95AE A98B4 (tools/lib_guards.tsv)
+A8D5F	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses A0BFB (tools/lib_guards.tsv)
+A8DB9	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses A0EF8 A34D7 A357A (tools/lib_guards.tsv)
+A8E46	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses A1121 AD168 B8135 (tools/lib_guards.tsv)
+A8EB0	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses A1121 AD168 B8135 (tools/lib_guards.tsv)
+A8F9C	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses A1205 B81F4 B825B (tools/lib_guards.tsv)
+A9075	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses A0B22 A0F9E A0FED A196C A29F6 A7218 A8D97 A95AE A98B4 B81E7 (tools/lib_guards.tsv)
+A90DC	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses A1121 A11CB AB784 AD168 B8135 B8221 (tools/lib_guards.tsv)
+A91B4	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses A0B22 A0FB3 A0FED A11CB A196C A2A0B A2A5C A7218 A8D97 A95AE A98B4 AB784 B8221 B8EA7 (tools/lib_guards.tsv)
+A9222	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses A0B22 A0FB3 A0FED A1121 A11CB A1205 A196C A2A0B A2A5C A7218 A8D97 A95AE A98B4 AB784 AD168 B8135 B81F4 B8221 B825B B8EA7 (tools/lib_guards.tsv)
+A9249	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses A0B22 A0FB3 A0FED A1121 A11CB A1205 A196C A2A0B A2A5C A7218 A8D97 A95AE A98B4 AB784 AD168 B8135 B81F4 B8221 B825B B8EA7 (tools/lib_guards.tsv)
+A9290	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses A1121 AD168 B8135 (tools/lib_guards.tsv)
+A92AB	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses A1121 AD168 B8135 (tools/lib_guards.tsv)
+A92C9	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses A0B22 A0FB3 A0FED A11CB A196C A2A0B A2A5C A7218 A8D97 A95AE A98B4 AB784 B8221 B8EA7 (tools/lib_guards.tsv)
+A930B	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses A0B22 A0FB3 A0FED A11CB A196C A2A0B A2A5C A7218 A8D97 A95AE A98B4 AB784 B8221 B8EA7 (tools/lib_guards.tsv)
+A9329	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses A0B22 A0FB3 A0FED A11CB A196C A2A0B A2A5C A7218 A8D97 A95AE A98B4 AB784 B8221 B8EA7 (tools/lib_guards.tsv)
+A93EA	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses A11CB AB784 B8221 (tools/lib_guards.tsv)
+A973A	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses AD209 (tools/lib_guards.tsv)
+A978C	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses A3515 (tools/lib_guards.tsv)
+A98D6	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses A1538 (tools/lib_guards.tsv)
+A9960	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses =A9960 (tools/lib_guards.tsv)
+A9A77	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses A15F0 (tools/lib_guards.tsv)
+AA227	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses AA217 (tools/lib_guards.tsv)
+AA262	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses AA1C8 AA217 (tools/lib_guards.tsv)
+AA636	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses AA4A1 (tools/lib_guards.tsv)
+AA808	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses AA496 (tools/lib_guards.tsv)
+AA84B	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses AA496 (tools/lib_guards.tsv)
+AA931	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses AA47E (tools/lib_guards.tsv)
+AB463	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses B8EA7 (tools/lib_guards.tsv)
+AB5C1	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses 18929C 6A648 B8EA7 (tools/lib_guards.tsv)
+AB6D8	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses A19CD (tools/lib_guards.tsv)
+AB7A7	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses >A45C4 >A4873 (tools/lib_guards.tsv)
+AC1BB	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses >A45C4 >A4873 (tools/lib_guards.tsv)
+AC1CB	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses A2A5C B8EA7 (tools/lib_guards.tsv)
+AC1F0	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses A2A5C B8EA7 (tools/lib_guards.tsv)
+AC21A	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses A2A5C B8EA7 (tools/lib_guards.tsv)
+AC347	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses A2A5C B8EA7 (tools/lib_guards.tsv)
+AC3FA	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses 18929C 6A648 B763A (tools/lib_guards.tsv)
+AC402	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses B7643 (tools/lib_guards.tsv)
+AC40B	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses 18929C 6A648 B8EA7 (tools/lib_guards.tsv)
+AC8F5	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses A3067 (tools/lib_guards.tsv)
+AC937	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses A3067 (tools/lib_guards.tsv)
+ACC49	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses A32F3 (tools/lib_guards.tsv)
+ACD3E	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses A32FA (tools/lib_guards.tsv)
+ACD56	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses 18929C 18D9B0 6A648 A3515 B8EA7 (tools/lib_guards.tsv)
+ACD8C	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses 18929C 18D9B0 6A648 A3515 B8EA7 (tools/lib_guards.tsv)
+AD25B	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses B8EA7 (tools/lib_guards.tsv)
+ADE8C	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses >A3E97 >A4209 (tools/lib_guards.tsv)
+AEB0E	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses >A3E97 >A4209 (tools/lib_guards.tsv)
+AEB23	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses >A3E97 >A4209 (tools/lib_guards.tsv)
+AEB62	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses >A3E97 >A4209 (tools/lib_guards.tsv)
+B1427	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses >A45C4 >A4873 (tools/lib_guards.tsv)
+B1877	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses >A45C4 >A4873 (tools/lib_guards.tsv)
+B188C	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses >A45C4 >A4873 (tools/lib_guards.tsv)
+B1E5D	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses A72BC (tools/lib_guards.tsv)
+B239C	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses >A45C4 >A4873 (tools/lib_guards.tsv)
+B23B1	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses >A45C4 >A4873 (tools/lib_guards.tsv)
+B2506	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses >A45C4 >A4873 (tools/lib_guards.tsv)
+B251B	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses >A45C4 >A4873 (tools/lib_guards.tsv)
+B2612	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses >A45C4 >A4873 (tools/lib_guards.tsv)
+B2627	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses >A45C4 >A4873 (tools/lib_guards.tsv)
+B272C	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses >A45C4 >A4873 (tools/lib_guards.tsv)
+B2741	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses >A45C4 >A4873 (tools/lib_guards.tsv)
+B2B42	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses >A45C4 >A4873 (tools/lib_guards.tsv)
+B2B83	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses A0B22 A0FED A11CB A196C A7218 A8D97 A95AE A98B4 AB784 B8221 (tools/lib_guards.tsv)
+B2B97	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses A0B22 A0FED A11CB A196C A7218 A8D97 A95AE A98B4 AB784 B8221 (tools/lib_guards.tsv)
+B2BA3	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses A0B22 A0FED A11CB A196C A7218 A8D97 A95AE A98B4 AB784 B8221 (tools/lib_guards.tsv)
+B2C07	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses 18D8C0 A0BFB (tools/lib_guards.tsv)
+B2C70	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses A1121 A1205 AD168 B8135 B81F4 B825B (tools/lib_guards.tsv)
+B2C8A	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses AD168 (tools/lib_guards.tsv)
+B2D01	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses AD168 (tools/lib_guards.tsv)
+B2D92	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses B8EA7 (tools/lib_guards.tsv)
+B2DA6	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses A1121 AD168 B8135 (tools/lib_guards.tsv)
+B2DE3	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses A1205 B81F4 B825B (tools/lib_guards.tsv)
+B2E2D	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses A0B22 A0F9E A0FED A11CB A196C A29F6 A7218 A8D97 A95AE A98B4 AB784 B81E7 B8221 (tools/lib_guards.tsv)
+B2E59	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses A0B22 A0F9E A0FED A196C A29F6 A7218 A8D97 A95AE A98B4 B81E7 (tools/lib_guards.tsv)
+B2E6E	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses A2A5C B8EA7 (tools/lib_guards.tsv)
+B2E6F	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses A2A5C B8EA7 (tools/lib_guards.tsv)
+B2E7D	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses A2A5C B8EA7 (tools/lib_guards.tsv)
+B2EA1	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses AD1B1 (tools/lib_guards.tsv)
+B2ED8	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses A0B22 A0FB3 A0FED A11CB A196C A2A0B A2A5C A7218 A8D97 A95AE A98B4 AB784 B8221 B8EA7 (tools/lib_guards.tsv)
+B2EFD	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses A11CB AB784 B8221 (tools/lib_guards.tsv)
+B382E	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses A19CD (tools/lib_guards.tsv)
+B3838	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses A1538 A19CD (tools/lib_guards.tsv)
+B3A46	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses 18D8C0 (tools/lib_guards.tsv)
+B3E64	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses =B3D00-B6D00 (tools/lib_guards.tsv)
+B4006	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses =B3D00-B6D00 (tools/lib_guards.tsv)
+B4058	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses =B3D00-B6D00 (tools/lib_guards.tsv)
+B4074	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses =B3D00-B6D00 (tools/lib_guards.tsv)
+B41C1	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses =B3D00-B6D00 (tools/lib_guards.tsv)
+B49CA	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses =B3D00-B6D00 (tools/lib_guards.tsv)
+B5057	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses =B3D00-B6D00 (tools/lib_guards.tsv)
+B557A	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses =B3D00-B6D00 (tools/lib_guards.tsv)
+B5588	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses =B3D00-B6D00 (tools/lib_guards.tsv)
+B55B2	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses =B3D00-B6D00 (tools/lib_guards.tsv)
+B55E2	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses =B3D00-B6D00 (tools/lib_guards.tsv)
+B574E	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses =B3D00-B6D00 (tools/lib_guards.tsv)
+B57E7	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses =B3D00-B6D00 (tools/lib_guards.tsv)
+B5811	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses =B3D00-B6D00 (tools/lib_guards.tsv)
+B59BC	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses =B3D00-B6D00 (tools/lib_guards.tsv)
+B59E6	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses =B3D00-B6D00 (tools/lib_guards.tsv)
+B5B37	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses =B3D00-B6D00 (tools/lib_guards.tsv)
+B5B3C	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses =B3D00-B6D00 (tools/lib_guards.tsv)
+B5BA6	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses =B3D00-B6D00 (tools/lib_guards.tsv)
+B5BB7	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses =B3D00-B6D00 (tools/lib_guards.tsv)
+B5BEC	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses =B3D00-B6D00 (tools/lib_guards.tsv)
+B5C6C	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses =B3D00-B6D00 (tools/lib_guards.tsv)
+B5CEB	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses =B3D00-B6D00 (tools/lib_guards.tsv)
+B5DB2	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses =B3D00-B6D00 (tools/lib_guards.tsv)
+B5E77	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses =B3D00-B6D00 (tools/lib_guards.tsv)
+B6004	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses =B3D00-B6D00 (tools/lib_guards.tsv)
+B60BA	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses =B3D00-B6D00 (tools/lib_guards.tsv)
+B621D	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses =B3D00-B6D00 (tools/lib_guards.tsv)
+B6283	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses =B3D00-B6D00 (tools/lib_guards.tsv)
+B62FE	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses =B3D00-B6D00 (tools/lib_guards.tsv)
+B6405	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses =B3D00-B6D00 (tools/lib_guards.tsv)
+B6448	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses =B3D00-B6D00 (tools/lib_guards.tsv)
+B66E0	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses =B3D00-B6D00 (tools/lib_guards.tsv)
+B68EE	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses =B3D00-B6D00 (tools/lib_guards.tsv)
+B6924	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses =B3D00-B6D00 (tools/lib_guards.tsv)
+B6BE4	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses =B3D00-B6D00 (tools/lib_guards.tsv)
+B6C36	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses =B3D00-B6D00 (tools/lib_guards.tsv)
+B6D48	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses AA205 AA20E (tools/lib_guards.tsv)
+B6DCA	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses AA47E (tools/lib_guards.tsv)
+B705C	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses 18929C 18D9B0 6A648 B8EA7 (tools/lib_guards.tsv)
+B7094	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses 18929C 18D9B0 6A648 B8EA7 (tools/lib_guards.tsv)
+B71A5	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses 18929C 6A648 B8EA7 (tools/lib_guards.tsv)
+B7368	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses B7054 (tools/lib_guards.tsv)
+B736D	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses ACB3F (tools/lib_guards.tsv)
+B739C	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses ACB6D (tools/lib_guards.tsv)
+B7454	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses 18D7C4 (tools/lib_guards.tsv)
+B74DB	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses B7489 (tools/lib_guards.tsv)
+B751E	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses B7489 (tools/lib_guards.tsv)
+B757A	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses B7489 (tools/lib_guards.tsv)
+B7690	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses 18D814 (tools/lib_guards.tsv)
+B7691	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses 18D8C0 A0BFB (tools/lib_guards.tsv)
+B76B7	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses AD168 (tools/lib_guards.tsv)
+B76F2	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses AD168 AD1B1 (tools/lib_guards.tsv)
+B7700	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses AD168 (tools/lib_guards.tsv)
+B773F	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses B8EA7 (tools/lib_guards.tsv)
+B7752	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses A1121 AD168 B8135 (tools/lib_guards.tsv)
+B77C3	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses A1121 AD168 B8135 (tools/lib_guards.tsv)
+B789A	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses A1121 AD168 B8135 (tools/lib_guards.tsv)
+B7937	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses A1121 AD168 B8135 (tools/lib_guards.tsv)
+B797A	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses A1121 AD168 B8135 (tools/lib_guards.tsv)
+B7AE0	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses A1205 B81F4 B825B (tools/lib_guards.tsv)
+B7B40	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses A1205 B81F4 B825B (tools/lib_guards.tsv)
+B7F02	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses A1205 B81F4 B825B (tools/lib_guards.tsv)
+B7F42	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses A1205 B81F4 B825B (tools/lib_guards.tsv)
+B7F9D	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses A0B22 A0F9E A0FED A11CB A196C A29F6 A7218 A8D97 A95AE A98B4 AB784 B81E7 B8221 (tools/lib_guards.tsv)
+B801A	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses A0B22 A0F9E A0FED A196C A29F6 A7218 A8D97 A95AE A98B4 B81E7 (tools/lib_guards.tsv)
+B805D	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses A2A5C B8EA7 (tools/lib_guards.tsv)
+B807C	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses A2A5C B8EA7 (tools/lib_guards.tsv)
+B80BC	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses 18D858 (tools/lib_guards.tsv)
+B8433	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses A1538 A19CD (tools/lib_guards.tsv)
+B847B	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses A1538 A19CD (tools/lib_guards.tsv)
+B8849	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses =B8849-BAA60 (tools/lib_guards.tsv)
+B8C8C	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses 18D9B0 (tools/lib_guards.tsv)
+B8E33	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses 18D9B0 (tools/lib_guards.tsv)
+B8E55	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses B74BF (tools/lib_guards.tsv)
+B8EB4	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses 18D9B0 (tools/lib_guards.tsv)
+B8ECA	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses AD168 (tools/lib_guards.tsv)
+B8F38	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses B8EA7 (tools/lib_guards.tsv)
+B8F5D	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses A0B22 A0F9E A0FED A11CB A196C A29F6 A2A5C A7218 A8D97 A95AE A98B4 AB784 B81E7 B8221 B8EA7 (tools/lib_guards.tsv)
+B9073	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses A0B22 A0F9E A0FED A11CB A196C A29F6 A7218 A8D97 A95AE A98B4 AB784 B81E7 B8221 (tools/lib_guards.tsv)
+B9172	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses A0B22 A0F9E A0FED A11CB A196C A29F6 A2A5C A7218 A8D97 A95AE A98B4 AB784 AD168 B81E7 B8221 B8EA7 (tools/lib_guards.tsv)
+B91F6	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses A0B22 A0F9E A0FED A11CB A196C A29F6 A2A5C A7218 A8D97 A95AE A98B4 AB784 B81E7 B8221 B8EA7 (tools/lib_guards.tsv)
+B9292	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses A1121 AD168 B8135 (tools/lib_guards.tsv)
+B92C7	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses A1121 AD168 B8135 (tools/lib_guards.tsv)
+B9324	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses A0B22 A0F9E A0FED A1121 A11CB A1205 A196C A29F6 A7218 A8D97 A95AE A98B4 AB784 AD168 B8135 B81E7 B81F4 B8221 B825B (tools/lib_guards.tsv)
+B94C7	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses AD168 (tools/lib_guards.tsv)
+B94EF	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses A1121 AD168 B8135 (tools/lib_guards.tsv)
+B9529	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses A1205 B81F4 B825B (tools/lib_guards.tsv)
+B9531	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses B8EA7 (tools/lib_guards.tsv)
+B9579	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses A0B22 A0F9E A0FED A1121 A11CB A1205 A196C A29F6 A2A5C A7218 A8D97 A95AE A98B4 AB784 AD168 B8135 B81E7 B81F4 B8221 B825B B8EA7 DB98D0 (tools/lib_guards.tsv)
+B9580	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses A1121 AD168 B8135 (tools/lib_guards.tsv)
+B9643	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses A1121 AD168 B8135 (tools/lib_guards.tsv)
+B9757	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses A1205 B81F4 B825B (tools/lib_guards.tsv)
+B97AE	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses A1205 B81F4 B825B (tools/lib_guards.tsv)
+B989B	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses A0B22 A0F9E A0FED A11CB A1205 A196C A29F6 A2A5C A7218 A8D97 A95AE A98B4 AB784 B81E7 B81F4 B8221 B825B B8EA7 (tools/lib_guards.tsv)
+B9909	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses A0B22 A0F9E A0FED A11CB A1205 A196C A29F6 A2A5C A7218 A8D97 A95AE A98B4 AB784 B81E7 B81F4 B8221 B825B B8EA7 DB98D0 (tools/lib_guards.tsv)
+B996C	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses A1121 A1205 AD168 B8135 B81F4 B825B (tools/lib_guards.tsv)
+B99E7	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses A1121 A1205 AD168 B8135 B81F4 B825B (tools/lib_guards.tsv)
+B9A2E	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses AD168 (tools/lib_guards.tsv)
+B9AB0	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses B8EA7 (tools/lib_guards.tsv)
+B9AEB	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses A1121 AD168 B8135 (tools/lib_guards.tsv)
+B9B40	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses A1205 B81F4 B825B (tools/lib_guards.tsv)
+B9B97	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses A1205 B81F4 B825B (tools/lib_guards.tsv)
+B9C34	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses A0B22 A0F9E A0FED A1121 A11CB A1205 A196C A29F6 A2A5C A7218 A8D97 A95AE A98B4 AB784 AD168 B8135 B81E7 B81F4 B8221 B825B B8EA7 (tools/lib_guards.tsv)
+B9C68	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses A1121 AD168 B8135 (tools/lib_guards.tsv)
+B9D12	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses 18D9B0 (tools/lib_guards.tsv)
+B9D17	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses A1538 A19CD (tools/lib_guards.tsv)
+BA194	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses =B8849-BAA60 (tools/lib_guards.tsv)
+BA1DF	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses =B8849-BAA60 (tools/lib_guards.tsv)
+BA7AD	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses =B8849-BAA60 (tools/lib_guards.tsv)
+BA7D3	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses =B8849-BAA60 (tools/lib_guards.tsv)
+BA8E9	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses =B8849-BAA60 (tools/lib_guards.tsv)
+BAA6A	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses A1121 AD168 B8135 (tools/lib_guards.tsv)
+BAA81	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses A1205 B81F4 B825B B8EA7 (tools/lib_guards.tsv)
+BAA91	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses AD168 (tools/lib_guards.tsv)
+BAAB3	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses 18DA90 (tools/lib_guards.tsv)
+BAAB4	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses 18D9B0 (tools/lib_guards.tsv)
+BAD07	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses A1121 AD168 B8135 (tools/lib_guards.tsv)
+BAD19	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses A1205 B81F4 B825B B8EA7 (tools/lib_guards.tsv)
+BAD25	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses A1121 AD168 B8135 (tools/lib_guards.tsv)
+BAE0E	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses 18929C 6A648 (tools/lib_guards.tsv)
+BAE22	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses 9DB7E B8EA7 (tools/lib_guards.tsv)
+BAE4A	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses =BAE4A (tools/lib_guards.tsv)
+BAE72	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses =BAE72 (tools/lib_guards.tsv)
+BAFC0	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses A1929 (tools/lib_guards.tsv)
+BAFCC	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses A1929 (tools/lib_guards.tsv)
+BB008	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses A1929 (tools/lib_guards.tsv)
+BB0BF	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses A1929 (tools/lib_guards.tsv)
+BB1AF	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses 18929C 18D9B0 6A648 A3515 B8EA7 (tools/lib_guards.tsv)
+BB1B5	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses A0B22 A0FED A1929 A196C A7218 A8D97 A95AE A98B4 (tools/lib_guards.tsv)
+BB1C2	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses A0B22 A0FED A196C A7218 A8D97 A95AE A98B4 (tools/lib_guards.tsv)
+BB1EA	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses A0B22 A0FED A196C A7218 A8D97 A95AE A98B4 (tools/lib_guards.tsv)
+BB21C	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses AD130 (tools/lib_guards.tsv)
+BB24F	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses 18929C 18D9B0 6A648 A3515 B8EA7 (tools/lib_guards.tsv)
+# final-7b: the libraries' exercised routines cited (each checked against its test's trace, docs/rounds/final-7b.md)
+9DA3A	inline	crt::site	crt	the checker's current operation ([188AAC]) for A915F's report site, and for B7622's handler, under gen_crt's checked calls
+9DA64	inline	crt::site	crt	the operation's name (at most 13h characters) into 1AA6A8 for A915F, under gen_crt
+A363C	inline	crt::site	crt	9DA64's far strlen of the operation's name, under gen_crt
+A3655	inline	crt::site	crt	9DA64's far copy of the operation's name into 1AA6A8, under gen_crt
+A8E21	inline	crt::site	crt	the call site's file name past its last backslash, for A915F, under gen_crt
+A9110	inline	crt::site	crt	"after" / "within" / "at" for A915F's report, under gen_crt
+A9134	inline	crt::site	crt	"FILE(line)" or "startup" sprintf'd for A915F, under gen_crt
+9DBF9	inline	crt::handle	crt	the game's empty report handler, which main installs at [189330] (crt::handle's 9DBF9 arm), under gen_crt
+ADE60	inline	crt::handle	crt	the runtime's default report handler at [189330] (B7622: crt::handle's ADE60 arm), under gen_crt
+AC3EC	inline	crt::handle	crt	B7622's test of [188ACB] (the checker on) after printing, under gen_crt
+AC3F3	inline	crt::handle	crt	the setne tail AC3EC and AC402 share: AC402 is B7622's test of [188ACE], under gen_crt
+B8EB5	inline	crt::handle	crt	B7622's printf("%s\n") of the report to stdout, under gen_crt
+AAE83	inline	crt::log_header	crt	fopen of the checker's log for writing in AAEAD, under gen_crt
+B700B	inline	crt::log_header	crt	AAEAD's build line through AB48F, under gen_crt
+A4590	inline	crt::log_header	crt	the runtime's strcpy: AAEAD's "none" for the zone and frequency (AB1A9), under gen_crt; elsewhere it copies the drivers' names inside SOS's stubbed driver loads
+B702B	inline	crt::log_line	crt	fprintf to the log (vfprintf A368F) from AB48F and AB521, under gen_crt
+B8C7F	inline	crt::ctime	crt	localtime into the static tm at 1AD4C0 for ctime B6FF9 (the log header's time), under gen_crt
+BA350	inline	crt::is_dst	crt	BA378's comparison of the two rule days (BA26B each), under gen_crt's daylight-saving cases
+AD899	inline	printf::strnlen	printf	the wide (16-bit) string length for %ls, from printf's AD9FF, under gen_printf
+AD9F8	inline	printf::convert	printf	the float conversions' call through [18D8C0] (B3913: fcvt::format), from AD9FF under gen_printf
+ADE48	inline	printf::convert	printf	strupr of the work buffer for %X/%E/%G (AD9FF at ADCCD, ADD4C), under gen_printf
+B39F0	inline	fcvt::format	printf	%g's trailing zeros trimmed in B3913, under gen_printf
+B85BA	inline	fcvt::cvt	printf	B8625's right-justified field, a 0 before a bare point, under gen_printf
+B9D36	inline	fcvt::cvt	printf	B8625's "inf"/"nan", signed, under gen_printf
+B9DBA	inline	fcvt::cvt	printf	floor of %g's log10 in B8625 (modf BAAB8, one less below zero), under gen_printf
+BAAB8	inline	fcvt::digits	printf	modf, from B9F1E's digits and B9DBA's floor, under gen_printf
+BAB77	inline	fcvt::digits	printf	B9F1E's n digits of the integer, zero-padded, under gen_printf
+BAC98	inline	fcvt::digits	printf	frexp's exponent for B9F1E's decimal estimate, under gen_printf
+BABE1	inline	fcvt::power	printf	BAAD2's power-of-ten table at BABE6 (its address by BAC96's pop of the return address), under gen_printf
+BAC96	inline	fcvt::power	printf	pops BABE1's return address: the table BABE6 that follows the call, under gen_printf
+A19A8	inline	character::powi	progress	pow's general path (exp of y*ln x), which A1516's range test at A15AA takes for 3D2B6's 1.04^0: a level of 0 gives exp(0) = 1.0 exactly, as powi's n = 0 does; under gen_progress
+A19D8	inline	character::powi	progress	A19A8's exp (2^x with f2xm1, fscale): 1.0 for 3D2B6's level 0, as powi's n = 0; under gen_progress
+9E180	inline	sos::irq	audioseq	the timer IRQ's entry A3BE1 (outside any listed routine) loads the data selector through it before 9E81D, every interrupt gen_audioseq raises
+9DEA7	inline	clib::close	soundinit	close(h): a jump to A3917, from sosez's file loader 1198A (soundinit::load_file), under gen_soundinit
+9E8C0	stubbed	sos::irq	soundinit	slot 15's BIOS chain (entered at its pushes 9E8BB, which 9E1A1 installs): A3E28 passes the interrupt on to the vector 9E1A1 replaced; the port hands the slot to SosHooks::call, which tests/soundinit.rs and the Engine answer with nothing (the original's 18B40E-18B418 inside gen_soundinit's masked range)
+A3E28	stubbed	sos::irq	soundinit	9E8C0's far return into the timer vector 9E1A1 replaced (with [18B418] set), stubbed with 9E8C0
+AB753	stubbed	sound::play_music	soundinit	_msize, inside A277F (a buffer's size for DPMI's lock 994F0), which the port answers by address (0): the size goes only to the lock, which keeps no state the tests compare
+A3440	stubbed	sound::play_music	soundinit	AB753's test of the checker's options, inside A277F (answered by address, as AB753)
+B7273	stubbed	sound::play_music	soundinit	AB753's size from the block's header, inside A277F (answered by address, as AB753)
+A330C	stubbed	soundinit::init	soundinit	int386 for DPMI's lock 994F0 and unlock 9957D (int 31h 0600h/0601h), which the port answers by address
+A3327	stubbed	soundinit::init	soundinit	segread for A330C's int386, inside DPMI's lock and unlock (answered by address)
+A2EAC	stubbed	soundinit::init	soundinit	int386x for A330C, inside DPMI's lock and unlock (answered by address)
+AC418	stubbed	soundinit::init	soundinit	A2EAC's register block loaded and stored round the interrupt, inside DPMI's lock and unlock (answered by address)
+AC450	stubbed	soundinit::init	soundinit	AC418's interrupt through its table at AC4F6, inside DPMI's lock and unlock (answered by address)
+A3E97	stubbed	soundinit::init	soundinit	the driver system's code and data locked (twenty A64D9 calls), inside 9E8FF (stubbed: one of SOS's two driver systems started)
+A45C4	stubbed	soundinit::init	soundinit	the other driver system's regions locked (A64D9), inside 9E9C2 (stubbed: started)
+A64D9	stubbed	soundinit::init	soundinit	DPMI 0600h (lock a linear region), inside 9E8FF's A3E97, 9E9C2's A45C4 and the MIDI driver load 9EC82's A5BD8, all answered by address
+A5BD8	stubbed	soundinit::init	soundinit	the MIDI driver HMIMDRV.386 read into a DPMI block with its own selectors, inside 9EC82, which the port stands in for by address (tests/soundinit.rs and engineaudio.rs: a DPMI block of 38B0h, the channel records, the ported OPL3 driver's init)
+A5F02	stubbed	soundinit::init	soundinit	the loaded driver's entry far-called (function 1) and its 1Bh far pointers copied into SOS's table, inside 9EC82 (stood in for by address, as A5BD8)
+A6553	stubbed	soundinit::init	soundinit	DPMI 0501h for the driver's block, inside 9EC82's A5BD8 (stood in for by address: heap::dpmi_alloc of 38B0h)
+A6635	stubbed	soundinit::init	soundinit	the driver block's descriptors (int 31h), inside 9EC82's A5BD8 (stood in for by address)
+B2B52	stubbed	soundinit::init	soundinit	the driver file read (int 21h 3Fh), inside 9EC82's A5BD8 (stood in for by address)
+A4209	stubbed	soundinit::shutdown	soundinit	the driver system's regions unlocked (twenty A6516 calls), inside 9E95B (stubbed: shut down)
+A4873	stubbed	soundinit::shutdown	soundinit	the other driver system's regions unlocked (A6516), inside 9EC0A (stubbed: shut down)
+A6516	stubbed	soundinit::shutdown	soundinit	DPMI 0601h (unlock a linear region), inside 9E95B's A4209, 9EC0A's A4873 and the driver unload 9F253's A5E0E
+A5E0E	stubbed	soundinit::shutdown	soundinit	the driver's block unlocked and freed, inside 9F253 (stubbed: a driver unloaded; the Engine lets the MIDI slot go)
+A65FF	stubbed	soundinit::shutdown	soundinit	DPMI 0502h (free the driver's block), inside 9F253's A5E0E
+A1352	inline	travelbuttons::pixel	travelbuttons	the pixel inside the clip rectangle that XnGine's A134C calls, under gen_travelbuttons
+B3355	stubbed	heap::grow	text	B3669's arm for extenders other than DOS/4G (the free bytes at the heap's end through the data segment's limit, lsl), run only under gen_text's unbooted image (extender 0): heap::grow stops there (bound_stop), which tests/text.rs takes only where the original's line is a fault or names an unported code; a booted session is DOS/4G, whose arm adds 8 instead (grow_size)
+B836B	stubbed	heap::grow	text	B3525's arm for extenders other than DOS/4G (the program's block resized through int 21h 4Ah/EDh), run only under gen_text's unbooted image (extender 0): heap::grow stops there (bound_stop), which tests/text.rs takes only where the original's line is a fault or names an unported code; a booted session grows through DPMI (B3476)
+A18C3	inline	itemgen::make_item	itemgen	the message before 5DE74's fatal box at an index from 120h (5DFA4): a checked call that, with the memory checker off, only enters and leaves its operation (A34B8, A351E) and returns 0 - nothing the port's fatal path (Machine::fatal_box) leaves different; under gen_itemgen's full run
+9DB10	stubbed	config::exit	config	the default (a lone `ret`) of exit's hooks [1889E0], [1889E4] and [1889E8], which nothing writes: called only from exit 9DB11 and 9DB29 inside it, so stubbed with 9DB11 (answered by address; a run stops there)
+9DB29	stubbed	config::exit	config	exit's tail: two hooks, then 9E143's jump into the termination 9E168 (the finalisers A39E7, int 21h 4Ch); called only from exit 9DB11, so stubbed with it
+A39E7	stubbed	config::exit	config	the runtime's finalisers (__FiniRtns: the 6-byte records 18DACA-18DADC by priority), run only by the termination 9E168, which exit's 9DB29 jumps into through 9E143: stubbed with exit 9DB11
+A169F	stubbed	config::exit	config	a finaliser in A39E7's records (18DACC), run only at exit: a jump to the x87 teardown AA1AD; stubbed with exit 9DB11
+AA1AD	stubbed	config::exit	config	the x87 teardown, entered only from the finaliser A169F at exit; stubbed with exit 9DB11
+B8E88	stubbed	config::exit	config	a finaliser in A39E7's records (18DAD8), run only at exit: the program marked ending ([188AC3] bit 80h) and, with the memory checker on, its report AD25B; stubbed with exit 9DB11
+A367D	unreachable	-	docs/rounds/final-7b.md	every path crosses 189084 9DAC0 (tools/lib_guards.tsv): the default of a hook called only inside the memory checker's AD25B
+A3A36	unreachable	-	docs/rounds/final-7b.md	every path crosses 1893E1 (tools/lib_guards.tsv): the default of the x87 emulator's hook
+B131D	unreachable	-	docs/rounds/final-7b.md	every path crosses B0B2D (tools/lib_guards.tsv): a mixer in SOS's table B0AB9, which only the unreachable A6D15 reads
+B0A5B	unreachable	-	docs/rounds/final-7b.md	=B0A5B (tools/lib_guards.tsv): a mixer in SOS's table AEB75, which only the unreachable A6D15 reads
+A6CB3	unreachable	-	docs/rounds/final-7b.md	every path crosses A80F1 (tools/lib_guards.tsv): `mov ax, ds` for A77EB's sysex arm, which no song reaches

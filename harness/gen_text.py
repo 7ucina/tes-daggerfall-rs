@@ -14,6 +14,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
+import dos  # noqa: E402
 import emu  # noqa: E402
 import leakcheck  # noqa: E402
 import factree  # noqa: E402
@@ -30,6 +31,11 @@ PORTED = set(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..',
                                'text_ported.txt')).read().split())
 
 e = emu.Emu(sys.argv[1])
+# DOS with only the standard handles open (the port's Machine::new): a
+# record read (4A6B5, %mpw's bit-800 powers) seeks and reads on
+# [RSC_HANDLE], which this session never opened. Without it the int 21h
+# faulted where the port's clib gave the DOS error.
+dos.Dos(e, os.path.dirname(os.path.abspath(sys.argv[1])))
 r = random.Random(int(sys.argv[2]) if len(sys.argv) > 2 else 1)
 codes = {}
 for ch in range(0x61, 0x7b):
@@ -59,6 +65,34 @@ def qstub(m):
 
 
 e.stub(0x2ce9e, qstub)
+
+
+# %sp (37856, run for real): its text field (8C566) and the box (3EC2A,
+# answered with QSTR, the text %sp gives) logged with the quest calls
+def fieldstub(m):
+    quest.append('f%x,%x' % (m.reg('eax'), m.reg('edx')))
+
+
+def boxstub(m):
+    quest.append('b%x,%x' % (m.reg('eax'), m.reg('edx')))
+    m.set_reg('eax', QSTR)
+
+
+e.stub(0x8c566, fieldstub)
+e.stub(0x3ec2a, boxstub)
+
+# 3D412's stale directory-size word (a TEXT.RSC read on a handle the
+# session hasn't opened gives less than 2 bytes): captured at 3D43A, as
+# gen_attack does, and written at a line's end (' | dstale:W,..')
+DSTALE = []
+
+
+def _dir_stale(uc, a, size, _):
+    ebp = uc.reg_read(emu.UC_X86_REG_EBP)
+    DSTALE.append(int.from_bytes(uc.mem_read(ebp - 0x18, 2), 'little'))
+
+
+e.uc.hook_add(emu.UC_HOOK_CODE, _dir_stale, begin=0x3D43A, end=0x3D43A)
 # the fatal error box (a handler with no text, 4633F's 1231 path): an "exit"
 # line. Unstubbed, the real box ended at the DOS exit and read as "fault".
 e.fatal_box('E', [])
@@ -89,7 +123,15 @@ while len(OCTANT) < 64:
         OCTANT.append((ddx, ddz))
 
 
+# the digit codes parse.c keeps past the tables (%12m.., the heroes'
+# pronouns %1g1..%3g3): a block of their own after the rest
+DIGITS = [0]
+DIGIT_CODES = ['12m', '12f', '36m', '36f', '1g1', '1g2', '1g3', '2g1', '2g2', '2g3', '3g1', '3g2', '3g3']
+
+
 def word(text):
+    if DIGITS[0]:
+        return '%' + r.choice(DIGIT_CODES)
     return r.choice(['%' + r.choice(ported)] * 6 + ['%' + r.choice(AIMED)] * 4 + ['%' + r.choice(unported)] +
                     ['%' + r.choice(['rt', 't', 'tgm', 'lt1', 'lt2'])] +
                     ['%' + r.choice(['qq', 'xyz', 'Q', 'Z', 'K', 'W', '0', '5', '9', 'zab12', 'z',
@@ -102,7 +144,9 @@ def word(text):
 # whole here (their handlers write tables), the port stops at the first
 DGROUP = (0x170000, 0x46000)
 image = e.read(*DGROUP)
-for n in range(int(sys.argv[3]) if len(sys.argv) > 3 else 3000):
+N = int(sys.argv[3]) if len(sys.argv) > 3 else 3000
+for n in range(N + N // 10):
+    DIGITS[0] = n >= N
     leakcheck.fresh(e)
     e.write(DGROUP[0], image)
     for k in range(16):
@@ -311,6 +355,11 @@ for n in range(int(sys.argv[3]) if len(sys.argv) > 3 else 3000):
     factree.build(e, spec)
     for i in range(len(ids)):
         put(factree.BASE + factree.SIZE * i + 3, 4, struct.unpack('<I', bytes([0x41 + i % 26, 0x61 + i % 7, 0x62, 0]))[0])
+    if DIGITS[0]:  # the digit codes' numbers and the heroes' genders
+        for k in range(4):
+            put(0x190bf4 + 4 * k, 4, r.choice([0, r.randrange(100), r.getrandbits(32)]))
+        for k in range(3):
+            put(0x190d20 + k, 1, r.choice([0, 1]))
     over += [len(aim)] + [x for t in aim for x in t]
     text = ''.join(r.choice('abc XY.,') for _ in range(r.randrange(0, 4)))
     tmpl = ''.join(r.choice([word('n%d' % k) for k in range(3)] + [r.choice('Hello, there! ') * r.randrange(1, 3)])
@@ -335,13 +384,15 @@ for n in range(int(sys.argv[3]) if len(sys.argv) > 3 else 3000):
     seed = r.getrandbits(32)
     e.w32(emu.RAND_SEED, seed)
     quest.clear()
+    DSTALE.clear()
     try:
         res = '%x' % e.call(0x4633f, eax=SRC, edx=DST)
-    except (emu.Fault, emu.Hang):
+    except (emu.Fault, emu.Hang) as ex:
         res = 'fault'
     except emu.GameExit:
         res = 'exit'
     print('%d %s %x | %s | %s | %s %08x %08x %08x %s %x %x %x %08x | %s' % (
         n, flag, seed, tmpl.encode().hex(), ' '.join('%x' % v for v in over), res,
         fnv(e.read(DST, 0x2000)), fnv(e.read(*WORK)), fnv(e.read(*MC)), ';'.join(quest) or '-',
-        e.u32(emu.RAND_SEED), e.u32(0x19972c), e.u32(0x199734), fnv(e.read(*POWERS)), spec))
+        e.u32(emu.RAND_SEED), e.u32(0x19972c), e.u32(0x199734), fnv(e.read(*POWERS)), spec)
+        + (' | dstale:' + ','.join('%x' % v for v in DSTALE) if DSTALE else ''))

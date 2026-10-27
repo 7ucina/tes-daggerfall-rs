@@ -93,6 +93,19 @@ pub fn close(m: &mut Machine, h: &mut impl BuildingHooks, s: Screen) -> Option<(
     Some(())
 }
 
+/// What the generic menu's second button runs ([1A4C98]; building.rs's
+/// talk sets it).
+pub const MENU_ACTION: u32 = 0x1A_4C98;
+
+/// 769ED: the menu's second button: the menu closed, then its action
+/// (the shop's 76A15, the selling window).
+pub fn menu_action(m: &mut Machine, h: &mut impl BuildingHooks) -> Option<()> {
+    close(m, h, Screen::Menu)?;
+    let f = m.r32(MENU_ACTION);
+    h.call(m, f, &[]);
+    Some(())
+}
+
 /// 75968 / 75BF2 / 76826: the screen's frame. None where the original
 /// faults.
 pub fn frame(m: &mut Machine, h: &mut impl BuildingHooks, s: Screen) -> Option<()> {

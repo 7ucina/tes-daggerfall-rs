@@ -1,4 +1,4 @@
-//! The frame's text panel 7CD98 against the original
+//! The frame's text panel 7CD98 (and 7CD64 showing a text) against the original
 //! (harness/gen_panel.py): the lines measured, the box darkened through
 //! the shade table, the lines drawn, the click letting it go; the screen
 //! and the 64K before it, DGROUP, the colours, the font's state and the
@@ -71,6 +71,7 @@ fn matches_original() {
                     daggerfall::screen::font_select(&mut m, hex(p[1]));
                 }
                 "bytes" => put(&mut m, hex(p[1]), &bytes(p[2])),
+                "show" => panel::show(&mut m, hex(p[1])),
                 _ => {
                     let (a, size, v) = (hex(p[0]), hex(p[1]), hex(p[2]));
                     for k in 0..size {

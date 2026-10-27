@@ -64,6 +64,10 @@ const PERSON: u32 = 0x19_5AF4;
 const RELINKING: u32 = 0x19_6282;
 /// The find_t 4C274 keeps on its stack (the port's stand-in).
 const FIND: u32 = 0x3E_C000;
+/// 4BCFA's own find_t (the port's stand-in), its pattern and format.
+const START_FIND: u32 = 0x3E_C080;
+const STARTS: u32 = 0x17_4F50; // "_*.qbn"
+const FMT_PATH: u32 = 0x17_4F57; // "%s%s"
 const ACTION: u32 = 0x57;
 
 /// 4BB64: the block of running quest `id`, or 0; a find is also kept in
@@ -471,6 +475,23 @@ pub fn pick(m: &mut Machine, letters: [u8; 4], level: u8) -> Option<u32> {
     }
     strcpy_at(m, PICKED, at, 0xD, QUESTS_C, 0x16D);
     Some(1)
+}
+
+/// 4BCFA: a new game's start quests: every "_*.qbn" of the hard disk's
+/// data directory (the CD's when it has none) loaded by 4BDB7, in the
+/// directory's order. None where a load stops the game.
+pub fn load_starts<H: crate::qinit::QinitHooks + QcomHooks>(m: &mut Machine, h: &mut H) -> Option<()> {
+    sprintf_at(m, QUESTS_C, 0x8E, PATH, FMT_PATH, &[HD_ROOT, STARTS])?;
+    let mut r = clib::dos_findfirst(m, PATH, 0, START_FIND);
+    if r != 0 {
+        sprintf_at(m, QUESTS_C, 0x92, PATH, FMT_PATH, &[CD_ROOT, STARTS])?;
+        r = clib::dos_findfirst(m, PATH, 0, START_FIND);
+    }
+    while r == 0 {
+        crate::qinit::load(m, h, START_FIND + 0x1E)?;
+        r = clib::dos_findnext(m, START_FIND);
+    }
+    Some(())
 }
 
 /// 4C526, 4C588's search: a world person (kind 8) whose +47h is [190BE4].

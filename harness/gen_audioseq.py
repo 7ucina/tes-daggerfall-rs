@@ -5,7 +5,10 @@ together as OPL writes).
 
 Same run as gen_audioopl (a fresh boot per song; sosez.c's init 11016
 with MIDI device A009h; master volume 7Fh; MIDI.BSA; the song loaded by
-11870 and started by A27A0; IRQ0 raised `ticks` times), with a code hook
+11870 and started by A27A0; IRQ0 raised `ticks` times - for the songs
+in JUMPS more, past their first song-level jump (B1437 from A77EB's FEh
+15h, B1521 each track to its label: every song loops through one;
+harness/probe_sysex.py gives when)), with a code hook
 at the driver's message entry (selector 30h, 1001000h + 68Bh) reading
 each message's three bytes through its far pointer.
 
@@ -36,6 +39,15 @@ from unicorn import UC_HOOK_CODE, UC_HOOK_INSN  # noqa: E402
 from unicorn.x86_const import UC_X86_INS_IN, UC_X86_INS_OUT, UC_X86_REG_ESP  # noqa: E402
 
 ticks = int(sys.argv[4]) if len(sys.argv) > 4 else 2000
+# each song's first song-level jump (harness/probe_sysex.py's tick): run
+# on to the 500 after it and a block more
+JUMPS = {
+    'D1FM.HMI': 27000, 'FM_DNGN1.HMI': 7500, 'FM_DNGN3.HMI': 15000, 'FDAY___D.HMI': 15500,
+    'FM_SUNNY.HMI': 6500, 'FM_RAIN.HMI': 10000, 'FMOVER_S.HMI': 10500, 'FSNEAK2.HMI': 16000,
+    'FGOOD.HMI': 11500, 'FBAD.HMI': 11500, 'FM_SQR_2.HMI': 5000, '11FM.HMI': 14500, 'FCURSE.HMI': 13500,
+    'FPALAC.HMI': 12000, 'FM_NITE3.HMI': 15500, '23FM.HMI': 8500, '17FM.HMI': 8500, '06FM.HMI': 9500,
+    'D7FM.HMI': 24500, '30FM.HMI': 13000, 'D1.HMI': 27000, 'DUNGEON.HMI': 26500, 'SUNNYDAY.HMI': 6500,
+    'TAVERN.HMI': 4500}
 SONGS = ['D1FM.HMI', 'FM_DNGN1.HMI', 'FM_DNGN3.HMI', 'FDAY___D.HMI', 'FM_SUNNY.HMI', 'FM_RAIN.HMI',
          'FMOVER_S.HMI', 'FSNEAK2.HMI', 'FGOOD.HMI', 'FBAD.HMI', 'FM_SQR_2.HMI', '11FM.HMI', 'FCURSE.HMI',
          'FPALAC.HMI', 'FM_NITE3.HMI', '23FM.HMI', '17FM.HMI', '06FM.HMI', 'D7FM.HMI', '30FM.HMI',
@@ -98,7 +110,7 @@ for song in SONGS:
     loaded = fnv(state_now())
     before = list(msgs)
     blocks = []
-    for i in range(ticks):
+    for i in range(max(ticks, JUMPS.get(song, 0))):
         tick[0] = i
         n = len(msgs)
         audiodpmi.raise_irq(e, st, 8)

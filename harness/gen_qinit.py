@@ -22,7 +22,11 @@ class word is logged on entry. Everything else runs for real.
 Then the quest file loader 4BDB7 on every 12th real quest in ARENA2 by
 name (every 3rd of them through 4C242, the start of a picked file), and on
 a few names it refuses (empty, N0C00Y01.QBN, a missing file, a quest
-already running). The clocks 2C589 and the offer 4C075 run for real
+already running); then a new game's start 4BCFA, every "_*.qbn" of
+ARENA2 loaded (its result 0, the blocks in the heap's digest), and the
+location a map item reveals 880F8 (maplogic.c: one of the region's
+locations rolled, read by 1E3D3 into a frame at MAPBUF, the line's
+result). The clocks 2C589 and the offer 4C075 run for real
 (their screens and the terrain stubbed, below). Its other callees are
 stubbed: the quest message 4A748 (L; 1D766
 runs for real, appending to RUMOR.DAT), message 3F09F (S),
@@ -46,6 +50,7 @@ from fill import fill, fnv  # noqa: E402
 from regionworld import RegionWorld  # noqa: E402
 
 NAME, FILES_AREA, DIRS_AREA = 0x3F0000, 0x360000, 0x368000
+MAPBUF = 0x3F0100  # 880F8's frame
 BOOK, TEX, MSG = 0x330000, 0x370000, 0x372000
 QB, QBSIZE = 0x340000, 0x800
 QITEMS, TEXT = 0x34C000, 0x34E000
@@ -60,7 +65,7 @@ r = random.Random(int(sys.argv[3]) if len(sys.argv) > 3 else 1)
 count = int(sys.argv[4]) if len(sys.argv) > 4 else 600
 ARENA2 = os.path.join(sys.argv[2], 'ARENA2')
 REAL = sorted(f for f in os.listdir(ARENA2) if f.upper().endswith('.QBN'))[::4]
-EDGE = ['', 'n0c00y01.qbn', 'NOSUCH00.QBN', 'running', REAL[1].lower(), 'running']
+EDGE = ['', 'n0c00y01.qbn', 'NOSUCH00.QBN', 'running', REAL[1].lower(), 'running', 'starts', 'starts', 'starts'] + ['map'] * 8
 # the logbook (32 quest numbers at +47, entries at +87), the loader's
 # region source (+12 of [195A9C])
 LOG = 0x3B0000
@@ -660,6 +665,15 @@ for n in (range(MAIN + AIM + AIM2 + AIM3 + AIM4) if PART == 'main' else range(QC
         name = (real[:4].lower() + real[4:8]).encode()
         toks += [(0x195a00, 4, root), (root + 0x3F, 4, qo), (qb + 6, 4, int.from_bytes(name[:4], 'little')),
                  (qb + 10, 4, int.from_bytes(name[4:8], 'little'))]
+    if real == 'map':
+        # 880F8: the frame starts dirty; some of the first locations get
+        # +7 bits 40h/80h (taken by the roll's count or not)
+        toks += [(MAPBUF + 4 * k, 4, r.getrandbits(32)) for k in range(5)]
+        locs = e.u32(0x196a9c)
+        for i in range(min(e.u32(0x196a28), 48)):
+            if i == 0 or r.random() < 0.3:
+                at = locs + 0x11 * i + 7
+                toks.append((at, 1, (e.u8(at) & 0x3F) | r.choice([0, 0x40, 0x80, 0xC0])))
     if here is not None:
         toks.append((world + 0x1B, 2, here))
     if aim3 is not None:
@@ -705,6 +719,8 @@ for n in (range(MAIN + AIM + AIM2 + AIM3 + AIM4) if PART == 'main' else range(QC
     calls.clear()
     stales.clear()
     via = 'pick' if real is not None and n % 3 == 0 else 'load'
+    if real in ('starts', 'map'):
+        via = real
     try:
         if qc is not None:
             e.call(0x29958, eax=qa)
@@ -713,7 +729,13 @@ for n in (range(MAIN + AIM + AIM2 + AIM3 + AIM4) if PART == 'main' else range(QC
             res = '%x' % e.call(0x332f7, eax=qa)
         else:
             e.write(NAME, real.encode() + b'\0')
-            if via == 'pick':
+            if via == 'starts':
+                e.call(0x4bcfa)
+                qa = 0
+            elif via == 'map':
+                e.call(0x880f8, eax=MAPBUF)
+                qa = MAPBUF
+            elif via == 'pick':
                 e.write(0x1961f5, real.encode() + b'\0')
                 e.call(0x4c242)
                 qa = e.u32(0x199764) if any(c.startswith('L ') for c in calls) else 0
@@ -722,7 +744,7 @@ for n in (range(MAIN + AIM + AIM2 + AIM3 + AIM4) if PART == 'main' else range(QC
             res = '%x' % qa
             # the name as the case gives it (DOS names ignore case)
             on_disk = [f for f in os.listdir(ARENA2) if f.upper() == real.upper()]
-            qsize = os.path.getsize(os.path.join(ARENA2, on_disk[0])) if qa else 0
+            qsize = os.path.getsize(os.path.join(ARENA2, on_disk[0])) if qa and via != 'map' else 0x14 if qa else 0
     except emu.GameExit:
         res = 'exit'  # the fatal error box 50069 ended the game
         if real is not None:
