@@ -32,13 +32,20 @@ def block(uc, addr, size, em):
     # A07F7 falls into A07FC in one block), so its listed start is no
     # block start. A stubbed routine's first block starts before its stub
     # (a code hook at its address) takes over, so it would look run: skip
-    # whatever the generator stubs (a stub that sometimes lets the
-    # routine run is missed - an undercount, never a false "ran")
+    # whatever the generator stubs. A stub that sometimes lets the routine
+    # run (`record ... unless`) shows as a block past its first: the stub
+    # taking over never gets there
     i = bisect.bisect_left(starts, addr)
     while i < len(starts) and starts[i] < addr + size:
         f = starts[i]
         i += 1
         if f not in seen and f not in em.hooks:
+            seen.add(f)
+            sink.write('%X\n' % f)
+    j = bisect.bisect_right(starts, addr) - 1
+    if j >= 0:
+        f = starts[j]
+        if f < addr and f in em.hooks and f not in seen:
             seen.add(f)
             sink.write('%X\n' % f)
 

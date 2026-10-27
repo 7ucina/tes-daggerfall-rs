@@ -55,16 +55,31 @@ fn matches_original() {
         // the generator's changes: c the channel record's bit cleared, z
         // no label table (and the byte at 0 set to 2), nN the table's
         // count (the entries past the first copies of it), lJ:X label J
-        // set to X
+        // set to X, 0:f every channel record taken at priority 0, pV a
+        // track's priority, qV its queue link
         for md in p[10].split(' ').filter(|x| *x != "-") {
             let (i, what) = md.split_once(':').unwrap();
             let t = tracks[hex(i) as usize];
             match what {
                 "c" => m.w8(t + 0x21, m.r8(t + 0x21) & 0xEF),
+                "f" => {
+                    let base = m.r32(0x18_C03C);
+                    m.w8(0x30_0100, 0);
+                    for j in 0..m.r8(base) as u32 {
+                        let rec = base + 1 + 0x24 * j;
+                        if m.r8(rec + 1) & 0x80 == 0 {
+                            m.w32(rec + 0x20, 0x30_0100);
+                        }
+                        m.w8(rec + 1, m.r8(rec + 1) | 0x80);
+                        m.w32(rec + 0x10, 0);
+                    }
+                }
                 "z" => {
                     m.w32(t + 0x63, 0);
                     m.w8(0, 2);
                 }
+                p if p.starts_with('p') => m.w16(t + 0x77, hex(&p[1..]) as u16),
+                q if q.starts_with('q') => m.w32(t + 0x95, hex(&q[1..])),
                 n if n.starts_with('n') => {
                     let q = m.r32(t + 0x63);
                     m.w8(q, hex(&n[1..]) as u8);

@@ -199,8 +199,6 @@ pub trait LogOpenHooks {
     /// The keyboard interrupt letting go of the key [142309] that 6A852
     /// waits on (the hook clears it).
     fn release_key(&mut self, m: &mut Machine);
-    /// 6B0ED: back from the copy page.
-    fn back(&mut self, m: &mut Machine);
     /// 3B1F3(1): the character sheet opened again (the logbook was
     /// opened from it).
     fn sheet(&mut self, m: &mut Machine);
@@ -240,6 +238,16 @@ pub fn open(m: &mut Machine, h: &mut impl LogOpenHooks, forced: u32) -> Option<u
     Some((m.r8(GAME_MODE) == 0xE) as u32)
 }
 
+/// 6B0ED: back from the copy page: [1A3FA4]'s low bit flipped, the
+/// first entry 0, the entries gathered again (6ABA8) and sound EDh.
+pub fn back(m: &mut Machine, h: &mut impl LogOpenHooks) {
+    m.w8(COPY_PAGE, m.r8(COPY_PAGE) ^ 1);
+    m.w32(FIRST, 0);
+    h.gather(m);
+    let source = m.r32(0x19_5AA4);
+    h.sound(m, 0xED, source, 0x64);
+}
+
 /// 6A852: a key in the logbook: once it is let go, back from the copy
 /// page (6B0ED; 0) or the logbook closed: the mode ended, the
 /// background freed (A0024, line 50h; marked 97979797h), then the sheet
@@ -251,7 +259,7 @@ pub fn key(m: &mut Machine, h: &mut impl LogOpenHooks) -> Option<u32> {
         h.release_key(m);
     }
     if m.r32(COPY_PAGE) != 0 {
-        h.back(m);
+        back(m, h);
         return if m.stopped() { None } else { Some(0) };
     }
     m.w8(GAME_MODE, 0);

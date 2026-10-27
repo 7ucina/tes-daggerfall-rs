@@ -7,7 +7,10 @@ Usage: gen_palstep.py FALL.EXE [seed] [n]
 
 Lines: ADDR P F | [1940D7] | the 12D851 calls (EAX each)
 - ADDR: 4ff11 or 4ff2e; P: [1997F4], the game's palette; F: [1940D7]
-  before."""
+  before.
+Then 40 lines of main's tables 4BA70 (shutdown.rs `main_tables`), the ten
+words at 199788 planted at random first: 4ba70 PLANTED 0 | the 20
+bytes after | - (bytes in hex)."""
 import os
 import random
 import sys
@@ -33,3 +36,13 @@ for n in range(N):
     e.w8(0x1940D7, f)
     e.call(addr)
     print('%x %x %x | %x | %s' % (addr, p, f, e.u8(0x1940D7), ' '.join(calls) or '-'))
+
+# main's tables 4BA70: its own stream, after the palette's cases
+rt = random.Random((int(sys.argv[2]) if len(sys.argv) > 2 else 1) * 1000 + 1)
+for n in range(40):
+    leakcheck.case(e)
+    del calls[:]
+    planted = bytes(rt.choice([0, 0xFF, rt.randrange(256)]) for _ in range(20))
+    e.write(0x199788, planted)
+    e.call(0x4BA70)
+    print('4ba70 %s 0 | %s | %s' % (planted.hex(), e.read(0x199788, 20).hex(), ' '.join(calls) or '-'))

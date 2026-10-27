@@ -1,6 +1,6 @@
 //! Walking against the original (harness/gen_walk.py): the speed and
 //! steering 81EF4/CAE00, a step 820AF, up or down 8227A, gravity 80CF9,
-//! the lean 80EA4/80F2F, the hooves 82376.
+//! the lean 80EA4/80F2F, the hooves 82376, climbing's end 824C1.
 use std::collections::VecDeque;
 
 use daggerfall::machine::Machine;
@@ -127,6 +127,7 @@ fn matches_original() {
             }),
             "steer" => common::run(m, |m| walk::steer(m, &mut h, args[0]).map(|()| 0)),
             "speed" => common::run(m, |m| walk::speed(m, &mut h, args[1], args[2], args[3]).map(|()| 0)),
+            "climbend" => common::run(m, |m| Some(walk::climb_end(m, &mut h))),
             "regions" => common::run(m, |m| {
                 walk::set_regions(m);
                 Some(0)
@@ -144,8 +145,8 @@ fn matches_original() {
             "exit" => assert!(got.is_none() && pw.m.exit_code == Some(10), "{n} {op}: exit"),
             _ => {
                 assert!(got.is_some(), "{n} {op}: the port stops");
-                // only the steps (820AF, 8227A) return a value
-                if op == "step" || op == "rise" {
+                // only the steps (820AF, 8227A) and 824C1 return a value
+                if op == "step" || op == "rise" || op == "climbend" {
                     assert_eq!(format!("{:x}", got.unwrap()), res, "{n} {op}: result");
                 }
             }

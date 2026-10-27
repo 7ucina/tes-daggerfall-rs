@@ -15,9 +15,9 @@ height; logged with it); 69938 and 3EC2A are logged; the wait for the key to be 
 random draws 7D6AE, the copy A1023, 3C5A4 and the free A0024 run for real.
 The logbook's ops (logopen, logkey): its modes, `forced` (a dword), the
 copy page [1A3FA4], [1940D8] bit 20h (opened from the sheet) and the
-background; 6ABA8 (the entries gathered) and 6B0ED (back from the copy
-page) are logged, as is 3B1F3 when 6A852 calls it; its key wait (6A86A)
-as 3B436's.
+background; 6ABA8 (the entries gathered) is logged, as is 3B1F3 when
+6A852 calls it; 6B0ED (back from the copy page) runs for real; its key
+wait (6A86A) as 3B436's.
 
 Line: screenopen n seed op forced | writes (addr:size:value) | answers |
 calls | result eax | digests: DGROUP, the heap, the player block, the
@@ -77,7 +77,6 @@ e.fatal_box('E', calls)
 e.uc.hook_add(UC_HOOK_CODE, release, begin=0x3b4af, end=0x3b4af)
 e.uc.hook_add(UC_HOOK_CODE, release, begin=0x6a86a, end=0x6a86a)
 e.record(0x6aba8, '6aba8', calls, regs=())
-e.record(0x6b0ed, '6b0ed', calls, regs=())
 
 
 def sheet(m):

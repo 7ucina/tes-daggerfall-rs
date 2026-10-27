@@ -2110,10 +2110,6 @@ impl crate::logbook::LogOpenHooks for Defaults {
     fn release_key(&mut self, m: &mut Machine) {
         m.w8(0x14_2309, 0);
     }
-    /// 6B0ED (back from the copy page): by default.
-    fn back(&mut self, m: &mut Machine) {
-        self.answer(m, 0x6_B0ED, &[]);
-    }
     /// 3B1F3(1): the sheet reopened, for real.
     fn sheet(&mut self, m: &mut Machine) {
         let _ = crate::charsheet::open(m, self, 1);
