@@ -18,6 +18,7 @@ pub mod building;
 pub mod calendar;
 pub mod character;
 pub mod charsheet;
+pub mod checker;
 pub mod click;
 pub mod clickscreen;
 pub mod collide;
