@@ -418,9 +418,8 @@ pub fn run(m: &mut Machine, h: &mut impl ClassHooks) -> Option<()> {
         m.w32(TABLE, table);
         if m.r8(0x19_6274) != 8 {
             let b = m.r8(MOUSE_BUTTONS);
-            if m.r16(PAGE) == 0 && b != 0 && b != m.r8(HELD) {
-                click(m, h, n)?;
-            } else if b & 1 != 0 {
+            // a fresh click on the main page, else the left button held
+            if (m.r16(PAGE) == 0 && b != 0 && b != m.r8(HELD)) || b & 1 != 0 {
                 click(m, h, n)?;
             }
         }
