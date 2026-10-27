@@ -171,3 +171,67 @@ def case(n, aim):
 
 for n in range(count):
     case(n, r.random() < 1 / 6)
+
+
+# defaults-9's two, on their own stream (the first lines unchanged):
+# today's holiday told 4B796 and the riding sound let go 82487
+e.record(0x696f9, '696f9', calls, regs=('eax',), ret=lambda: planned[0])
+e.record(0x696a3, '696a3', calls, regs=('eax',))
+r2 = random.Random(0xd9 ^ (int(sys.argv[2]) if len(sys.argv) > 2 else 1))
+HOL_DAYS = [e.read(0x17ca24 + 2 * i, 2) for i in range(0x35)]
+HOL_DAYS = [int.from_bytes(b, 'little') for b in HOL_DAYS]
+HOL_REGS = [e.read(0x17ca8e + i, 1)[0] for i in range(0x35)]
+
+
+def case2(n):
+    leakcheck.case(e)
+    del calls[:]
+    seed = r2.getrandbits(32)
+    for a, b in BASE:
+        e.write(a, b)
+    for a, k, s in ((ITEMS, 0x4000, 1), (TABLE, 0x4000, 2), (TOP, 0x1000, 3)):
+        e.write(a, bytes(fill(seed ^ s, k)))
+    writes = []
+
+    def w(a, size, v):
+        writes.append('%x:%d:%x' % (a, size, v & ((1 << (8 * size)) - 1)))
+        e.write(a, (v & ((1 << (8 * size)) - 1)).to_bytes(size, 'little'))
+
+    op = r2.choice(['holiday', 'holiday', 'ride'])
+    arg = 0
+    if op == 'holiday':
+        i = r2.randrange(0x35)
+        reg = HOL_REGS[i]
+        day = HOL_DAYS[i]
+        k = r2.random()
+        if k < 0.5:
+            # a holiday's day, in its region (or any, for an everywhere one)
+            region = (reg - 1) & 0xff if reg != 0xff else r2.getrandbits(8)
+            if r2.random() < 0.2:
+                region = r2.getrandbits(8)
+            yd = day + r2.choice([0, 0, 0, -1, 1])
+            t = (r2.randrange(0x200) * 518400 + ((yd - 1) & 0xffff) * 1440 + r2.randrange(1440)) & 0xffffffff
+        else:
+            region = r2.choice([r2.getrandbits(8), 0xff, 0xfe, 0])
+            t = r2.choice([r2.getrandbits(32), r2.getrandbits(24), 0, 0xffffffff, 0x163 * 1440, 0x164 * 1440,
+                           0x162 * 1440 + 1439])
+        w(0x195bf4, 4, t)
+        w(0x196268, 1, region)
+        w(0x12b508, 1, r2.getrandbits(8))
+    else:
+        planned[0] = r2.choice([0, 0, 1, r2.getrandbits(32)])
+        arg = planned[0]
+        w(0x1a5ad0, 4, r2.getrandbits(32))
+    try:
+        e.call(0x4b796 if op == 'holiday' else 0x82487)
+        res = 'ok'
+    except emu.Fault:
+        res = 'fault'
+    dig = [fnv(e.read(*DG)), fnv(e.read(ITEMS, 0x4000)), fnv(e.read(TABLE, 0x4000)), fnv(e.read(TOP, 0x1000)), fnv(e.read(0x12b500, 0x10)), fnv(e.read(0x142300, 0x100))]
+    print('%s %d %x | %x | %s | %s | %s | %s' % (
+        op, n, seed, arg, ' '.join(writes) or '-', res, ' ; '.join(calls) or '-',
+        ' '.join('%08x' % v for v in dig)), flush=True)
+
+
+for n in range(count // 5):
+    case2(count + n)

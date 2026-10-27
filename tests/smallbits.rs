@@ -1,6 +1,7 @@
 //! The Engine's last small defaults against the original
 //! (harness/gen_smallbits.py): the left-behind notice 3C4DE, an action's
-//! binding held 42F0F, the axis split 42E8C, the counter offer 687C5, the number field 8C4E4, a recipe ready 9046D and
+//! binding held 42F0F, today's holiday told 4B796, the riding sound let
+//! go 82487, the axis split 42E8C, the counter offer 687C5, the number field 8C4E4, a recipe ready 9046D and
 //! XnGine's table marks CDC99; the result, the calls by address, DGROUP
 //! and the work areas compared, faults included.
 use daggerfall::machine::Machine;
@@ -25,8 +26,9 @@ impl SmallHooks for Rec {
         for a in args {
             s += &format!(" {a:x}");
         }
-        let r = if addr == 0x3_C6F1 { self.1 } else { 0 };
-        if addr == 0x3_C6F1 {
+        let planned = addr == 0x3_C6F1 || addr == 0x6_96F9;
+        let r = if planned { self.1 } else { 0 };
+        if planned {
             s += &format!(" {r:x}");
         }
         common::log(m, &mut self.0, s);
@@ -91,6 +93,14 @@ fn matches_original() {
                     smallbits::counter_offer(m, &mut h)?;
                     None
                 }
+                "holiday" => {
+                    smallbits::holiday_notice(m, &mut h);
+                    None
+                }
+                "ride" => {
+                    smallbits::ride_sound_release(m, &mut h);
+                    None
+                }
                 op => panic!("op {op}"),
             };
             Some(v)
@@ -117,5 +127,5 @@ fn matches_original() {
         }
         cases += 1;
     }
-    assert_eq!(cases, 1500);
+    assert_eq!(cases, 1800);
 }
