@@ -20,7 +20,9 @@ open spell, turning to the door inside and leaving by it, walking;
 then 24 in the town, fed: a quick save (control and B) to slot 0 through
 the save screen 7B222 and its name box, then escape, the options
 screen's load button and slot 0 loaded back - the save screen's own
-frames fed too, `SAVE_CODE`)
+frames fed too, `SAVE_CODE`; then 56 in the town, fed with the view's
+clicks kept (`feed view`): a general store's front door clicked (its
+welcome box fed), turning to the door inside and leaving by it, walking)
 and runs its turns in a row on it, each turn's input written first exactly as
 the Engine's apply_input writes it (the scan table, the mouse buttons and
 motion, a BIOS tick, eight of XnGine's timer counts). Only what stands for
@@ -56,6 +58,9 @@ Lines:
                                - a modal loop's, a spin's, a held button's
                                wait - take Enter on the even ones and
                                nothing on the odd: the Engine's feed)
+  feed view                   (as `feed`, but each turn's first mouse read
+                               finds the turn's buttons - a click in the
+                               view - not the next frame: `feed_view`)
   turn N | keys.. buttons dx dy [x,y] | ok | screen <digest> dg <digest>
                               (x,y: the cursor put there, where given)
 `dg`: DGROUP 170000..1B6000, the C runtime's start-up stack 1B53D8..1B5520
@@ -274,6 +279,37 @@ def house_script(e):
             + [((), 0, 0, 0)] * 6 + [((0x48,), 0, 0, 0)] * 12)
 
 
+def shop(e):
+    # a character (as `character`) in the town (23, 0) before a general
+    # store's front door (building record 1099EC2, kind 9: the camera and
+    # the player's object 310h east and 1210h north of the start, all
+    # three turned to heading 740h; SHOP_DX/SHOP_DZ/SHOP_HD, hex, override),
+    # the open spell on it as `house` (a shop shut by the hours stays shut)
+    out = character(e)
+    hd = int(os.environ.get('SHOP_HD', '740'), 16)
+    dx = int(os.environ.get('SHOP_DX', '310'), 16)
+    dz = int(os.environ.get('SHOP_DZ', '1210'), 16)
+    for o in (e.u32(CAMERA), e.u32(PLAYER_OBJECT), e.u32(VEHICLE)):
+        out.append((o + 3, 2, hd))
+    for o in (e.u32(CAMERA), e.u32(PLAYER_OBJECT)):
+        out.append((o + 7, 4, (e.u32(o + 7) + dx) & 0xFFFFFFFF))
+        out.append((o + 0xF, 4, (e.u32(o + 0xF) + dz) & 0xFFFFFFFF))
+    p = e.u32(PLAYER)
+    return out + [(p + 0x89, 1, e.u8(p + 0x89) | 0x40)]
+
+
+def shop_script(e):
+    # the door clicked (the right button; the pick 6 right and down of the
+    # cursor; the welcome box's frames fed), waiting inside, turned left
+    # (40 turns) to the inside of the front door, it clicked (its face at
+    # (205, 40)), waiting outside, walking
+    at, out = (90, 26), (205, 40)
+    return ([((), 0, 0, 0, at), ((), 2, 0, 0, at), ((), 0, 0, 0, at), ((), 0, 0, 0)]
+            + [((0x4b,), 0, 0, 0)] * 40
+            + [((), 0, 0, 0, out), ((), 2, 0, 0, out), ((), 0, 0, 0, out)]
+            + [((), 0, 0, 0)] * 3 + [((0x48,), 0, 0, 0)] * 6)
+
+
 def save_script(e):
     # control and B (input.c's quick save: 7B222 saving) in the first
     # turn; its frames fed (Enter acts on slot 0, its name box taken by
@@ -303,7 +339,8 @@ STARTS = [(None, None, None), ((17, 179, 't'), None, None), ((23, 0, 't'), None,
           (None, None, fight, fight_script), (None, 39, fall, walk_script, True, 0x3a3ce),
           (None, None, fight7, fight_script), ((23, 0, 't'), 32, door, door_script),
           ((23, 0, 't'), 48, house, house_script),
-          ((23, 0, 't'), 24, character, save_script, True)]
+          ((23, 0, 't'), 24, character, save_script, True),
+          ((23, 0, 't'), 56, shop, shop_script, 'view')]
 # DGROUP's C runtime start-up stack: residue of the DOS start-up the
 # Engine doesn't run (nothing reads it), zeroed in the digest
 RESIDUE = (0x1B53D8, 0x1B5520)
@@ -401,8 +438,11 @@ def block(s, count, first, pokes=None, script=None, feed=False, stop=None):
     set-up's digest, as `poke` lines); files (TURN_PNG) numbered from
     `first`, as tests/turns.rs numbers them. `stop`: a routine whose entry
     ends the block (a `stop` line; the turn reaching it `bound ADDR`,
-    compared there)."""
+    compared there). `feed`: True feeds the frames inside the turns (a
+    `feed` line); 'view' as well, but each turn's first mouse read finds
+    the turn's buttons (a click in the view, not a frame's: `feed view`)."""
     e = s.e
+    fed = {'on': bool(feed), 'view': feed == 'view'}
     if os.environ.get('TURN_TRACE'):   # a debugging aid: registers and stack at each entry to ADDR (hex)
         from unicorn import UC_HOOK_CODE as HOOK_CODE
         from unicorn.x86_const import UC_X86_REG_EAX, UC_X86_REG_EDX, UC_X86_REG_EBX, UC_X86_REG_ECX, UC_X86_REG_ESP
@@ -476,7 +516,7 @@ def block(s, count, first, pokes=None, script=None, feed=False, stop=None):
     reads = {'n': 0}
 
     def mouse_read(m):
-        if feed and m.u8(MOUSE):
+        if fed["on"] and m.u8(MOUSE) and not (fed['view'] and reads['n'] == 0):
             present(m)
         elif reads['n']:
             m.w8(MOUSE, 0)
@@ -489,7 +529,7 @@ def block(s, count, first, pokes=None, script=None, feed=False, stop=None):
     # the next frame's input taken (the Engine's ModalHooks)
     def shown(m):
         ret = m.u32(m.reg('esp'))
-        if feed and (BOX_CODE[0] <= ret < BOX_CODE[1] or SAVE_CODE[0] <= ret < SAVE_CODE[1]):
+        if fed["on"] and (BOX_CODE[0] <= ret < BOX_CODE[1] or SAVE_CODE[0] <= ret < SAVE_CODE[1]):
             present(m)
         m.set_reg('eax', 0)
 
@@ -544,7 +584,7 @@ def block(s, count, first, pokes=None, script=None, feed=False, stop=None):
     # do without a front end's feed
     def let_go(uc, addr, size, key):
         if e.u8(key):
-            if feed:
+            if fed["on"]:
                 present(e)
             e.w8(key, 0)
 
@@ -562,7 +602,7 @@ def block(s, count, first, pokes=None, script=None, feed=False, stop=None):
         e.write(a, v.to_bytes(size, 'little'))
         print('poke %x %x %x' % (a, size, v), flush=True)
     if feed:
-        print('feed', flush=True)
+        print('feed view' if fed['view'] else 'feed', flush=True)
     if stop is not None:
         print('stop %x' % stop, flush=True)
     script = script(e) if script else SCRIPT

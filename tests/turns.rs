@@ -29,9 +29,11 @@ const SCREEN: u32 = 0x14_3550;
 /// stepping aside and walking about; a house entered by its front door
 /// under the open spell, walked in, and left by the door again; fed, a
 /// quick save to slot 0 named in its box, then the options screen's load
-/// button and slot 0 loaded back): the leading turns whose screen and
+/// button and slot 0 loaded back; fed with the view's clicks kept, a
+/// general store entered by its front door, its welcome box closed, and
+/// left by the door again): the leading turns whose screen and
 /// DGROUP match the original's.
-const MATCHING: [usize; 14] = [64, 64, 64, 32, 32, 32, 64, 32, 64, 39, 64, 32, 48, 24];
+const MATCHING: [usize; 15] = [64, 64, 64, 32, 32, 32, 64, 32, 64, 39, 64, 32, 48, 24, 56];
 const RESIDUE: std::ops::Range<usize> = 0x1B_53D8..0x1B_5520;
 
 /// DGROUP (170000..1B6000) with the residue zeroed, its digest.
@@ -80,7 +82,10 @@ fn turns_match_the_original() {
         // a fed block: the frames shown inside a turn (a modal loop's)
         // take Enter held on the even ones, nothing on the odd, as
         // gen_turns's `present` does
-        if line == "feed" {
+        // `feed view`: as `feed`, but each turn's first mouse read finds
+        // the turn's buttons (a click in the view), as gen_turns's 'view'
+        if line == "feed" || line == "feed view" {
+            e.h.feed_view = line == "feed view";
             let mut k = 0u32;
             e.h.feed = Some(Box::new(move |_| {
                 k += 1;
