@@ -377,6 +377,12 @@ impl Defaults {
         if let Some(r) = crate::enginestart::route(m, self, addr, args) {
             return r;
         }
+        // the services' leftovers: the tavern's room key, haggling's
+        // offers, the bank's loops and the guild hall's menu (fed)
+        // (engineservices.rs)
+        if let Some(r) = crate::engineservices::route(m, self, addr, args) {
+            return r;
+        }
         // world leftovers: the night's spawns, pools and the sky's buffers
         // freed, haggling's offer settled (engineworld.rs)
         if let Some(r) = crate::engineworld::route(m, self, addr, args) {
