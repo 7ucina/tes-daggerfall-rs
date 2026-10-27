@@ -31,7 +31,8 @@
 //! with a conversation have them (src/text_talk_ported.txt, gen_talk.py).
 //! Still unported: %sp (37856), which opens the spellmaker's name entry
 //! (8C566's text field on XnGine 142790, then the message box 3EC2A) -
-//! presentation only. Any other gives None. A handler returning a pointer
+//! presentation only (spellmaker::name_entry ports it for the button).
+//! Any other gives None. A handler returning a pointer
 //! below 1000 goes to the fatal error box (None: the game ended).
 
 use crate::calendar::{date_string, holiday_index};
@@ -399,6 +400,37 @@ pub(crate) fn plus(m: &mut Machine, v: i32, buf: u32) -> u32 {
         itoa(m, v, buf);
     }
     buf
+}
+
+/// 4A07F: a hero's name: the name `seed` gives (8B43B) in the name set of
+/// the region at [190D1F] (signed), of `gender` (a byte).
+fn hero_name(m: &mut Machine, seed: u32, gender: u8) -> Option<u32> {
+    let region = m.r8(0x19_0D1F) as i8 as i32 as u32;
+    let set = m.r8(0x18_41E3u32.wrapping_add(region));
+    names::seeded_name(m, set, gender, seed)
+}
+
+/// A hero's word: the dword at `table` + 4 x the gender byte at `at`
+/// (signed).
+fn hero_word(m: &Machine, table: u32, at: u32) -> u32 {
+    let g = m.r8(at) as i8 as i32 as u32;
+    m.r32(table.wrapping_add(g.wrapping_mul(4)))
+}
+
+/// CE3E3: the word at `src` (up to a byte of 20h or below) copied to `dst`
+/// with a NUL; returns its length.
+fn copy_word(m: &mut Machine, dst: u32, src: u32) -> u32 {
+    let mut n = 0u32;
+    loop {
+        let c = m.r8(src.wrapping_add(n));
+        if c <= 0x20 {
+            break;
+        }
+        m.w8(dst.wrapping_add(n), c);
+        n += 1;
+    }
+    m.w8(dst.wrapping_add(n), 0);
+    n
 }
 
 /// A0DD9 itoa (base 10, signed) into `buf`; returns buf.
@@ -1051,6 +1083,39 @@ fn handler(m: &mut Machine, h: &mut impl TextHooks, at: u32) -> Option<u32> {
         0x4_6B93 => itoa(m, class_byte(m, 0x20), WORK),
         0x4_6BD6 => itoa(m, class_byte(m, 0x21), WORK),
         0x4_A021 => comment(m, h)?,
+        // %12m, %12f, %36m, %36f: the numbers kept at 190BF4..190C00
+        0x4_9D0C => itoa(m, m.r32(0x19_0BF4) as i32, WORK),
+        0x4_9D3E => itoa(m, m.r32(0x19_0BF8) as i32, WORK),
+        0x4_9D70 => itoa(m, m.r32(0x19_0BFC) as i32, WORK),
+        0x4_9DA2 => itoa(m, m.r32(0x19_0C00) as i32, WORK),
+        // %1hn: the first hero's name - with no seed kept ([190CD4]) the
+        // player's (the block's first word, CE3E3), else the seeded name
+        // (4A07F) of the gender at [190D20]; %2hn, %3hn the second and
+        // third heroes ([190CD8]/[190D21], [190CDC]/[190D22]), always
+        // seeded
+        0x4_9DD4 => {
+            let seed = m.r32(0x19_0CD4);
+            if seed == 0 {
+                let p = m.r32(PLAYER);
+                copy_word(m, WORK, p);
+                WORK
+            } else {
+                hero_name(m, seed, m.r8(0x19_0D20))?
+            }
+        }
+        0x4_9EAF => hero_name(m, m.r32(0x19_0CD8), m.r8(0x19_0D21))?,
+        0x4_9F68 => hero_name(m, m.r32(0x19_0CDC), m.r8(0x19_0D22))?,
+        // %1g1..%3g3: the heroes' pronouns (17D01E, 17D02A, 17D036: three
+        // forms by gender, the gender byte signed)
+        0x4_9E25 => hero_word(m, 0x17_D01E, 0x19_0D20),
+        0x4_9E53 => hero_word(m, 0x17_D02A, 0x19_0D20),
+        0x4_9E81 => hero_word(m, 0x17_D036, 0x19_0D20),
+        0x4_9EDE => hero_word(m, 0x17_D01E, 0x19_0D21),
+        0x4_9F0C => hero_word(m, 0x17_D02A, 0x19_0D21),
+        0x4_9F3A => hero_word(m, 0x17_D036, 0x19_0D21),
+        0x4_9F97 => hero_word(m, 0x17_D01E, 0x19_0D22),
+        0x4_9FC5 => hero_word(m, 0x17_D02A, 0x19_0D22),
+        0x4_9FF3 => hero_word(m, 0x17_D036, 0x19_0D22),
         // %mpw: a magic item's powers: its TEXT.RSC record (+69 from
         // 21FCh) when +2A has bit 800h, else listed (58B76)
         0x4_8663 => {

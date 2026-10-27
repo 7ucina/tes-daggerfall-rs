@@ -279,6 +279,12 @@ impl<H: QcomHooks> crate::qinit::QinitHooks for Loader<'_, H> {
     }
 }
 
+/// 4BCFA, a new game's start quests (quests.rs `load_starts`), with the
+/// loader's unported callees passed on to `h.call` as above.
+pub fn load_starts(m: &mut Machine, h: &mut impl QcomHooks) -> Option<()> {
+    crate::quests::load_starts(m, &mut Loader(h))
+}
+
 /// 3077F: delete quest object `o` (its quest-map marker cleared first when
 /// it belongs to the area [196A8C] shows); its partner (+33h) is deleted
 /// too when `both`, else unlinked from it.

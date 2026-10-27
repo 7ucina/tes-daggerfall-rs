@@ -91,7 +91,7 @@ pub trait QuestionHooks: TextHooks {
     fn clear(&mut self, m: &mut Machine);
     /// 6998C: play sound `n`.
     fn sound(&mut self, m: &mut Machine, n: u32);
-    /// 51B3E: play the film named at `name` (the parameters a cleared
+    /// 51B3E (pflc::film): play the film named at `name` (the parameters a cleared
     /// 2Ch block led by the word 10h).
     fn film(&mut self, m: &mut Machine, name: u32);
     /// 3B0B4: text `id` in a box asking yes or no (the picture 0; 4, 5,

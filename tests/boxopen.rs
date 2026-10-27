@@ -185,6 +185,7 @@ fn matches_original() {
         let mut h = Rec { calls: Vec::new(), events, typed, frames: 0 };
         let got = common::run(&mut m, |m| match op {
             "record" => msgbox::open_record(m, &mut h, id, kind),
+            "up" => msgbox::put_up_record(m, &mut h, id, kind),
             "quest" => msgbox::open_quest(m, &mut h, QUEST, id, kind),
             _ => msgbox::open_named(m, &mut h, QNAME, id, kind),
         });
@@ -211,5 +212,5 @@ fn matches_original() {
         }
         cases += 1;
     }
-    assert_eq!(cases, 600);
+    assert_eq!(cases, 750);
 }

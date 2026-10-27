@@ -173,6 +173,44 @@ pub fn town(m: &mut Machine, h: &mut impl ArchiveHooks, area: u32, n: u32) -> Op
     Some(())
 }
 
+/// 880F8 (maplogic.c): the location a map item reveals, read into `area`
+/// (cleared first): the r-th (r rolled below their number) of the
+/// region's locations whose +7 byte has neither 40h nor 80h - the count
+/// down stops on the first entry it leaves at 0, flagged or not, so a
+/// roll of 0 takes the first entry when it is flagged and nothing
+/// otherwise. With none unflagged, the roll is made but 1E3D3 reads
+/// location number [196A28] (the loop's end).
+pub fn map_location(m: &mut Machine, h: &mut impl ArchiveHooks, area: u32) -> Option<()> {
+    const MAPLOGIC_C: u32 = 0x17_6C94;
+    let flagged = |m: &Machine, rec: u32| m.r8(rec + 7) & 0xC0 != 0;
+    memset_at(m, area, 0, 0x14, MAPLOGIC_C, 0x454, 4);
+    let count = m.r32(LOCATION_COUNT) as i32;
+    let mut free = 0;
+    let mut rec = m.r32(LOCATIONS);
+    for _ in 0..count.max(0) {
+        if !flagged(m, rec) {
+            free += 1;
+        }
+        rec = rec.wrapping_add(0x11);
+    }
+    if free == 0 {
+        rem0(rand(m) as i32, count);
+        return town(m, h, area, count.max(0) as u32);
+    }
+    let mut left = rem0(rand(m) as i32, free);
+    let mut rec = m.r32(LOCATIONS);
+    for i in 0..count {
+        if !flagged(m, rec) {
+            left -= 1;
+        }
+        if left == 0 {
+            return town(m, h, area, i as u32);
+        }
+        rec = rec.wrapping_add(0x11);
+    }
+    Some(())
+}
+
 /// 1E502: read into `area` the `n`th location of kind `kind` (the type
 /// in bits 25..29 of +4); with fewer, nothing is read.
 pub fn town_of_kind(m: &mut Machine, h: &mut impl ArchiveHooks, area: u32, kind: u32, n: u32) -> Option<()> {

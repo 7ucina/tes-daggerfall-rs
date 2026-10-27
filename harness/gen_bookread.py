@@ -12,8 +12,10 @@ others past its end or random), the page shown [199D5C] and the pages
 [199D60], a pending jump ([190D68], [196274], [195B8C]), the keys Page
 Up / Page Down (their scan bytes at 142308 and the edges' latches at
 190484), the input (the mouse on the four buttons at 185BE4 or anywhere,
-a button held, [196279], a key). The picture loader 5A1C8, the close
-59E2B, the sound 69938 and the buttons' handlers are recorded; the copy
+a button held, [196279], a key). The picture loader 5A1C8 and the jump
+button 5A3BC run for real (their load 6CB53, box 3EC2A and number field
+8C4E4 recorded); the close 59E2B, the sound 69938 and the other
+buttons' handlers are recorded; the copy
 A1023, lseek A006E / read A00CB (the DOS model), the text 59F24 / 5A13D,
 the fonts 12DB50 and the drawers 7CA1F / 7CA85 run for real.
 
@@ -69,12 +71,18 @@ for i in range(6):
 print('handles %s' % ' '.join('%x' % b[0] for b in BOOKS), flush=True)
 
 calls = []
-e.record(0x5a1c8, '5a1c8', calls, regs=('eax',))
+# a page's picture 5A1C8 and the jump button 5A3BC run for real: the
+# load 6CB53 (answering PICTURE), the box 3EC2A and the number field
+# 8C4E4 recorded
+PICTURE = 0x1E52000
+e.record(0x6cb53, '6cb53', calls, regs=('eax', 'edx'), ret=lambda: PICTURE)
+e.record(0x3ec2a, '3ec2a', calls, regs=('eax', 'edx'))
+e.record(0x8c4e4, '8c4e4', calls, regs=('eax',))
 e.record(0x59e2b, '59e2b', calls, regs=())
 e.record(0x69938, '69938', calls, regs=('eax', 'edx', 'ebx'))
 # Page Up / Page Down call two of the handlers (5A337, 5A375) themselves:
 # those calls run for real; a button's (returning to 59E1C) is recorded
-for a in sorted(set(HANDLERS) - {0x59e2b}):
+for a in sorted(set(HANDLERS) - {0x59e2b, 0x5a3bc}):
     e.record(a, 'h%x' % a, calls, regs=(), unless=lambda ret: ret != 0x59e1c)
 e.fatal_box('E', calls)
 
