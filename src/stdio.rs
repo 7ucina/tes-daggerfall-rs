@@ -588,18 +588,30 @@ pub fn fclose(m: &mut Machine, fp: u32) -> Option<u32> {
     Some(EOF)
 }
 
-/// fscanf's state (A317F's frame): the stream, the field width (-1 =
+/// The scanf engine's state (A317F's frame, A16D1's for a string): the
+/// stream, or the string's next character (sscanf), the field width (-1 =
 /// none) and flags: 01 assign, 02 end of input, 04 far, 08 near, 10 short,
 /// 20 long, 40 long double.
 struct Scan {
     fp: u32,
+    text: Option<u32>,
     width: u32,
     flags: u8,
 }
 
 impl Scan {
-    /// A3129: the next character; end of input sets flag 02.
+    /// A3129 / A16A4: the next character; end of input sets flag 02. For a
+    /// string (A16A4) its NUL is the end of input; the pointer stays on it.
     fn getc(&mut self, m: &mut Machine) -> Option<u32> {
+        if let Some(p) = self.text {
+            let c = m.r8(p) as u32;
+            if c == 0 {
+                self.flags |= 2;
+                return Some(EOF);
+            }
+            self.text = Some(p.wrapping_add(1));
+            return Some(c);
+        }
         let fp = self.fp;
         let p = m.r32(fp + PTR);
         let c = if (m.r32(fp + CNT) as i32) > 0
@@ -618,8 +630,13 @@ impl Scan {
         Some(c)
     }
 
-    /// A3177.
+    /// A3177 / A16CD: put `c` back. A16CD, a string's, steps back one
+    /// character whatever `c` (the engine never puts back EOF).
     fn ungetc(&mut self, m: &mut Machine, c: u32) {
+        if let Some(p) = self.text {
+            self.text = Some(p.wrapping_sub(1));
+            return;
+        }
         ungetc(m, c, self.fp);
     }
 
@@ -696,8 +713,9 @@ impl Scan {
     }
 
     /// AA6BC %s: blanks skipped, then characters up to a blank, the end
-    /// of input or the width; the count includes the blanks skipped. A
-    /// field width is spent twice per character (here and in AAE2E).
+    /// of input or the width; the count includes the blanks skipped. The
+    /// first character spends the width here, the rest in AAE2E; the one
+    /// that ends the field is put back unless it was the end of input.
     fn string(&mut self, m: &mut Machine, va: &mut u32) -> Option<u32> {
         let size = if self.flags & 0x20 != 0 { 2 } else { 1 };
         let mut dst = 0;
@@ -717,30 +735,30 @@ impl Scan {
         if self.flags & 2 != 0 {
             n = 0;
         } else {
-            loop {
+            'field: {
                 let w = self.width;
                 self.width = w.wrapping_sub(1);
-                if w == 0 {
-                    self.ungetc(m, c);
-                    break;
-                }
-                n += 1;
-                if self.flags & 1 != 0 {
-                    if size == 1 {
-                        m.w8(dst, c as u8);
-                    } else {
-                        m.w16(dst, c as u16);
+                if w != 0 {
+                    loop {
+                        n += 1;
+                        if self.flags & 1 != 0 {
+                            if size == 1 {
+                                m.w8(dst, c as u8);
+                            } else {
+                                m.w16(dst, c as u16);
+                            }
+                            dst = dst.wrapping_add(size);
+                        }
+                        c = self.getc_width(m)?;
+                        if c == EOF {
+                            break 'field;
+                        }
+                        if is_space(m, c) {
+                            break;
+                        }
                     }
-                    dst = dst.wrapping_add(size);
                 }
-                c = self.getc_width(m)?;
-                if c == EOF {
-                    break;
-                }
-                if is_space(m, c) {
-                    self.ungetc(m, c);
-                    break;
-                }
+                self.ungetc(m, c);
             }
         }
         if self.flags & 1 != 0 && (n as i32) > 0 {
@@ -752,13 +770,149 @@ impl Scan {
         }
         Some(n)
     }
+
+    /// AAC0F %d %i %o %u %x %X %p: an integer in `base` (0: by its prefix,
+    /// 0x for 16, 0 for 8, else 10), a sign taken when `signed` (all but
+    /// %u). Blanks are skipped outside the width; the first character
+    /// spends it, the rest go through AAE2E. A 0x/0X prefix (base 0 or 16)
+    /// counts two characters and no digit, so "0x" alone fails; the digits
+    /// wrap. The character that ends the field is put back (with a width
+    /// of 0, the first one), but not the end of input or of the width
+    /// (EOF). The count: digits plus blanks, sign and prefix, 0 for none
+    /// (nothing stored); a short stores 16 bits, anything else 32. (The
+    /// ':' segment branch needs flag 80h, which the format parser never
+    /// leaves set.)
+    fn integer(&mut self, m: &mut Machine, va: &mut u32, base: u32, signed: bool) -> Option<u32> {
+        let mut extra = 0u32;
+        let mut digits = 0u32;
+        let mut acc = 0u32;
+        let mut sign = b'+' as u32;
+        let mut c;
+        loop {
+            c = self.getc(m)?;
+            if !is_space(m, c) {
+                break;
+            }
+            extra = extra.wrapping_add(1);
+        }
+        'field: {
+            if self.flags & 2 != 0 {
+                break 'field;
+            }
+            let w = self.width;
+            self.width = w.wrapping_sub(1);
+            if w != 0 {
+                if signed && (c == b'+' as u32 || c == b'-' as u32) {
+                    sign = c;
+                    extra = extra.wrapping_add(1);
+                    c = self.getc_width(m)?;
+                    if c == EOF {
+                        break 'field;
+                    }
+                }
+                let mut base = base;
+                if base == 0 || base == 16 {
+                    if c == b'0' as u32 {
+                        digits = 1;
+                        c = self.getc_width(m)?;
+                        if c == EOF {
+                            break 'field;
+                        }
+                        if c == b'x' as u32 || c == b'X' as u32 {
+                            extra = extra.wrapping_add(2);
+                            c = self.getc_width(m)?;
+                            digits = 0;
+                            if c == EOF {
+                                break 'field;
+                            }
+                            base = 16;
+                        } else if base == 0 {
+                            base = 8;
+                        }
+                    } else if base == 0 {
+                        base = 10;
+                    }
+                }
+                loop {
+                    let v = digit_value(c);
+                    if v as i32 >= base as i32 {
+                        break;
+                    }
+                    acc = acc.wrapping_mul(base).wrapping_add(v);
+                    digits += 1;
+                    c = self.getc_width(m)?;
+                    if c == EOF {
+                        break 'field;
+                    }
+                }
+            }
+            self.ungetc(m, c);
+        }
+        if sign == b'-' as u32 {
+            acc = acc.wrapping_neg();
+        }
+        if (digits as i32) <= 0 {
+            return Some(digits);
+        }
+        let n = digits.wrapping_add(extra);
+        if self.flags & 1 != 0 {
+            let dst = m.r32(*va);
+            *va += if self.flags & 4 != 0 { 8 } else { 4 };
+            if self.flags & 0x10 != 0 {
+                m.w16(dst, acc as u16);
+            } else {
+                m.w32(dst, acc);
+            }
+        }
+        Some(n)
+    }
+
+    /// AA7AA %n: the characters read so far stored (16 bits for h, else
+    /// 32) unless starred; not counted as assigned.
+    fn count(&mut self, m: &mut Machine, va: &mut u32, chars: u32) {
+        if self.flags & 1 == 0 {
+            return;
+        }
+        let dst = m.r32(*va);
+        *va += if self.flags & 4 != 0 { 8 } else { 4 };
+        if self.flags & 0x10 != 0 {
+            m.w16(dst, chars as u16);
+        } else {
+            m.w32(dst, chars);
+        }
+    }
+}
+
+/// AAE07: a character's value as a digit (letters either case), 16 for
+/// none.
+fn digit_value(c: u32) -> u32 {
+    let c = c as i32;
+    if (0x30..=0x39).contains(&c) {
+        return (c - 0x30) as u32;
+    }
+    let l = crate::cstring::tolower(c as u32) as i32;
+    if (0x61..=0x66).contains(&l) { (l - 0x57) as u32 } else { 0x10 }
 }
 
 /// AA307 with A3129/A3177: the scanf engine over a stream; `va` addresses
 /// the pointer arguments. The fields assigned, or -1 when the input ended
-/// before any. Conversions other than %s and %% give None.
+/// before any. %e %f %g %[ %c and %n give None.
 pub fn vfscanf(m: &mut Machine, fp: u32, fmt: u32, va: u32) -> Option<u32> {
-    let mut s = Scan { fp, width: 0, flags: 0 };
+    scan(m, Scan { fp, text: None, width: 0, flags: 0 }, fmt, va)
+}
+
+/// A16D1 vsscanf: the engine over the string at `text` (A16A4/A16CD).
+pub fn vsscanf(m: &mut Machine, text: u32, fmt: u32, va: u32) -> Option<u32> {
+    scan(m, Scan { fp: 0, text: Some(text), width: 0, flags: 0 }, fmt, va)
+}
+
+/// A16F8 sscanf(text, fmt, ...): `va` addresses the arguments after fmt.
+pub fn sscanf(m: &mut Machine, text: u32, fmt: u32, va: u32) -> Option<u32> {
+    vsscanf(m, text, fmt, va)
+}
+
+/// AA307 itself, over either source.
+fn scan(m: &mut Machine, mut s: Scan, fmt: u32, va: u32) -> Option<u32> {
     let mut va = va;
     let mut p = fmt;
     let mut assigned = 0u32;
@@ -808,22 +962,39 @@ pub fn vfscanf(m: &mut Machine, fp: u32, fmt: u32, va: u32) -> Option<u32> {
                     }
                     chars = chars.wrapping_add(1);
                 }
-                b'd' | b'i' | b'o' | b'u' | b'x' | b'X' | b'p' | b'e' | b'E' | b'f' | b'g' | b'G' | b'['
-                | b'c' | b'n' => return None,
+                b'd' | b'i' | b'o' | b'u' | b'x' | b'X' | b'p' => {
+                    let (base, signed) = match conv {
+                        b'd' => (10, true),
+                        b'i' => (0, true),
+                        b'o' => (8, true),
+                        b'u' => (10, false),
+                        _ => (16, true),
+                    };
+                    let r = s.integer(m, &mut va, base, signed)?;
+                    if (r as i32) <= 0 {
+                        break;
+                    }
+                    chars = chars.wrapping_add(r);
+                    if s.flags & 1 != 0 {
+                        assigned += 1;
+                    }
+                }
+                b'n' => s.count(m, &mut va, chars),
+                b'e' | b'E' | b'f' | b'g' | b'G' | b'[' | b'c' => return None,
                 _ => {}
             }
         }
         if s.flags & 2 != 0 {
+            // a %n right after the end of input still gets its count
             if m.r8(p) == b'%' {
                 let q = s.spec(m, p + 1);
                 if m.r8(q) == b'n' {
-                    return None; // AA7AA %n
+                    s.count(m, &mut va, chars);
                 }
             }
             break;
         }
     }
-    let _ = chars;
     if assigned == 0 && s.flags & 2 != 0 { Some(EOF) } else { Some(assigned) }
 }
 

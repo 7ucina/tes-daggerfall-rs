@@ -3,7 +3,7 @@
 //! checks the game's memory - XnGine's video buffer (A29BA, by address),
 //! the quest maps' objects (6A1FD), the quest blocks' links (6A28A) and the
 //! pool's block chain from [195E1C] - with the fatal box on each fault it
-//! finds. (69F39, the pool's release, is shutdown.rs's `pool_done`.)
+//! finds. (69F39, the pool's release, is worldbits.rs's `pool_done`.)
 
 use crate::heap::mc_site;
 use crate::machine::Machine;

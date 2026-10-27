@@ -1,9 +1,9 @@
 //! init.c's shut-down: 4F5F3 frees what the game's start-up made (the
 //! archives closed, the blocks freed, each pointer left at 97979797h), and
 //! 5003D around it (the TEXT.RSC handle closed first, XnGine's shut-downs
-//! after). With them the small frees they call: jmem.c's 69F39, the
-//! interface's 80446, text.c's 3F699, sky.c's 3503D and objlib.c's sample
-//! pool 85CFC.
+//! after). With them the small frees they call: the interface's 80446,
+//! text.c's 3F699 and objlib.c's sample pool 85CFC (the sky's 3503D and
+//! the object pool 8D9B9/69F39 are worldbits.rs's).
 //!
 //! Reached by address (`ShutdownHooks::call`): XnGine's shut-downs
 //! (152BA8, 12A230, 143700, 142764, C0580, 149EF8), the mouse's
@@ -21,6 +21,7 @@ use crate::map;
 use crate::model;
 use crate::setups;
 use crate::weapon::{self, WeaponHooks};
+use crate::worldbits::{self, WorldHooks};
 
 pub trait ShutdownHooks {
     fn call(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32;
@@ -29,10 +30,8 @@ pub trait ShutdownHooks {
 /// A freed pointer.
 pub const FREED: u32 = 0x9797_9797;
 const INIT_C: u32 = 0x17_5040;
-const JMEM_C: u32 = 0x17_5AD4;
 const INTRFACE_C: u32 = 0x17_6A7C;
 const TEXT_C: u32 = 0x17_0D55;
-const SKY_C: u32 = 0x17_0A86;
 const OBJLIB_C: u32 = 0x17_6C20;
 
 /// The archives 4F5F3 closes, in order.
@@ -62,11 +61,6 @@ pub fn free_at(m: &mut Machine, at: u32, file: u32, line: u32) {
     }
 }
 
-/// 69F39: a pool's block (+4) back to the heap (jmem.c line 54h).
-pub fn pool_done(m: &mut Machine, pool: u32) {
-    free_at(m, pool + 4, JMEM_C, 0x54);
-}
-
 /// 80446: the interface's two blocks.
 pub fn free_interface(m: &mut Machine) {
     free_at(m, 0x1A_5B18, INTRFACE_C, 0x43);
@@ -77,13 +71,6 @@ pub fn free_interface(m: &mut Machine) {
 pub fn free_text(m: &mut Machine) {
     free_at(m, 0x19_9648, TEXT_C, 0x3D1);
     free_at(m, 0x19_964C, TEXT_C, 0x3D2);
-}
-
-/// 3503D: the sky's four blocks.
-pub fn free_sky(m: &mut Machine) {
-    for (k, at) in [0x19_8500, 0x19_8504, 0x19_70E0, 0x19_70E4].into_iter().enumerate() {
-        free_at(m, at, SKY_C, 0x170 + k as u32);
-    }
 }
 
 const SAMPLES: u32 = 0x1A_8430;
@@ -118,6 +105,15 @@ impl WeaponHooks for Frees {
     }
 }
 
+/// worldbits.rs's frees (the sky's buffers, the object pool) for real.
+impl WorldHooks for Frees {
+    fn call(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32 {
+        debug_assert_eq!(addr, 0xA_0024);
+        release(m, args[0], args[1], args[2]);
+        0
+    }
+}
+
 /// 4F5F3: the game's start-up undone.
 pub fn shutdown(m: &mut Machine, h: &mut impl ShutdownHooks) {
     h.call(m, 0x15_2BA8, &[]);
@@ -134,7 +130,7 @@ pub fn shutdown(m: &mut Machine, h: &mut impl ShutdownHooks) {
     map::free_tables(m);
     h.call(m, 0x8_6314, &[]);
     model::done(m);
-    pool_done(m, 0x19_5E18);
+    worldbits::objects_done(m, &mut Frees);
     free_interface(m);
     h.call(m, 0x7_EF20, &[]);
     for (k, at) in BLOCKS.into_iter().enumerate() {
@@ -146,7 +142,7 @@ pub fn shutdown(m: &mut Machine, h: &mut impl ShutdownHooks) {
     for k in 0..5 {
         free_at(m, FIVE + 4 * k, INIT_C, 0x168);
     }
-    free_sky(m);
+    worldbits::sky_free(m, &mut Frees);
     factiontxt::free_factions(m);
     h.call(m, 0x6_8B1B, &[]);
     free_samples(m, h);

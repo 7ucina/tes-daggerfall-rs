@@ -29,9 +29,9 @@
 **src/shutdown.rs** (tests/shutdown.rs, harness/gen_shutdown.py):
 - 4F5F3: the archives closed (12F27), the 7Fh creature pictures, the 29
   start-up blocks and the five at 195D04 freed and left at 97979797h, the
-  region tables 1FEBD, the model pool 85141, the pool at 195E18 (8D9B9 ->
-  69F39), the interface's blocks 80446, the hands' pictures 73EDB, the
-  casting animations 50B02, text.c's 3F699, the sky's 3503D, the factions
+  region tables 1FEBD, the model pool 85141, the object pool 8D9B9 and the sky's 3503D
+  (worldbits.rs's, world-2's ports), the interface's blocks 80446, the
+  hands' pictures 73EDB, the casting animations 50B02, text.c's 3F699, the factions
   1BB95, objlib's sample slots 85CFC and the disk tables 6D622. By
   address: XnGine's shut-downs 152BA8/12A230, the mouse CE88D, the region
   leave 86314, the DPMI calls 7EF20/9957D, the sound's 68B1B.
@@ -64,7 +64,8 @@ cycles makes the original walk for good: `bound_stop` after
 CHAIN_STEPS.
 
 **Engine (src/enginestart.rs)**: 4F5F3, 5003D, 4FF57 (ends the game),
-4BA70, 4FF11 (to 4FF2E) and 69F39 run their ports; the Engine's new game
+4BA70, 4FF11 (to 4FF2E) and 6A319 run their ports (69F39 is
+engineworld.rs's since master's world-2); the Engine's new game
 runs 4FF11 and 4BA70 after 4ED36 (`setup`).
 
 ## Mutation check
