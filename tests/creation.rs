@@ -102,6 +102,9 @@ fn creation_matches_the_original() {
         let s: Vec<&str> = f[2].split(" / ").collect();
         let name = (0..s[5].len() / 2).map(|i| u8::from_str_radix(&s[5][2 * i..2 * i + 2], 16).unwrap()).collect::<Vec<u8>>();
         let mut h = Defaults::default();
+        // gen_creation stubs the films and the new game's kit 3B1D6
+        // (kludge.rs, which the Engine otherwise runs)
+        h.stubbed.push(0x3_B1D6);
         let left;
         m.exit_code = None;
         let done = {
