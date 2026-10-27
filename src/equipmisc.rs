@@ -102,7 +102,7 @@ pub fn ingredient(m: &mut Machine, o: u32) -> Option<()> {
             return None;
         }
         tries += 1;
-        if tries > 0x10_0000 {
+        if tries > 0x1000 {
             // (the original spins for good on a table of zeros)
             m.bound_stop();
             return None;
@@ -485,6 +485,9 @@ pub fn transport_menu(m: &mut Machine, h: &mut impl EquipHooks) {
             m.r16(pic.wrapping_add(6)) as u32,
             pic.wrapping_add(0xC),
         ];
+        if m.faulted() {
+            return;
+        }
         h.call(m, 0x14_4F68, &args);
         for i in 0..4u32 {
             if on & (1 << i) == 0 {
@@ -494,6 +497,9 @@ pub fn transport_menu(m: &mut Machine, h: &mut impl EquipHooks) {
                 let b = BUTTONS + i * 0xC;
                 let x = m.r16(b) as i16 as i32 as u32;
                 let y = m.r16(b + 2) as i16 as i32 as u32;
+                if m.faulted() {
+                    return;
+                }
                 h.call(m, 0x14_4F68, &[x, y, w, 9, src]);
             }
         }

@@ -32,6 +32,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import emu  # noqa: E402
 from unicorn import UC_HOOK_CODE  # noqa: E402
 from poolworld import PoolWorld  # noqa: E402
+import bound  # noqa: E402
 
 pw = PoolWorld(sys.argv[1], sys.argv[2])
 e = pw.e
@@ -48,6 +49,8 @@ script = {'pics': [], 'rec': b'', 'mouse': [], 'sight': [], 'flags': [], 'frames
 for a, tag in ((0x60430, 'MAG'), (0x6077f, 'ART'), (0x5f75b, 'BOOK')):
     e.record(a, tag, calls, regs=('eax', 'edx'))
 e.fatal_box('X', calls, regs=())
+# 61326's re-roll: the port gives up after 1000h (per call)
+bound.count(e, 0x61355, 0x1000, reset_at=0x61326)
 
 
 def rec(addr, tag, regs, ret=None, extra=None):
@@ -130,7 +133,7 @@ OPS = ['guild', 'recharge', 'ingredient', 'content', 'maps', 'painting', 'show',
        'choose', 'ship', 'onship', 'menu', 'dungeon', 'row', 'crowded', 'fits']
 
 
-def case(n, op):
+def case(n, op, aim=None):
     pw.restore()
     calls.clear()
     writes = []
@@ -303,6 +306,33 @@ def case(n, op):
         ','.join('%x' % v for v in script['sight']), ','.join('%x' % v for v in script['flags']),
         script['rec'].hex(), ','.join('%x.%x.%x' % s for s in script['mouse']) or '-',
         ','.join('%x' % v for v in script['pics']) or '-')
+    if aim is not None:
+        # the aimed block: a pointer the routine reads put at the top of
+        # memory (the read past it faults), or the ingredient table all 0
+        TOP = 0x2000000
+        if op in ('guild', 'recharge', 'maps'):
+            k = aim.choice(['dung', 'dung', 'cam'])
+            if k == 'dung':
+                w(0x195a9c, 4, TOP - 0x19 - aim.choice([0, 0, 1, 2]))
+            else:
+                w(0x195aa4, 4, TOP - aim.choice([7, 0xb, 0xf, 0x11]))
+        elif op == 'ingredient':
+            for i in range(0x2b):
+                w(0x187966 + 4 * i, 4, 0)
+        elif op == 'show':
+            w(0x195c44, 4, TOP - aim.choice([4, 6, 8, 0xa, 0xc, 0x10]))
+            w(0x195dc4, 2, aim.choice([0, 8, 1]))
+        elif op == 'menu':
+            w(0x1789fa, 1, 1)
+            script['pics'][0] = TOP - aim.choice([2, 4, 6, 8])
+        elif op in ('row', 'dungeon', 'crowded', 'fits'):
+            w(0x195aa4, 4, TOP - aim.choice([7, 0xb, 0xf, 0x11]))
+        elif op == 'invload':
+            w(0x195d38, 4, aim.choice([1, 0x40000000, 0xffffffff]))
+        scr = 'sight:%s flags:%s rec:%s mouse:%s pics:%s' % (
+            ','.join('%x' % v for v in script['sight']), ','.join('%x' % v for v in script['flags']),
+            script['rec'].hex(), ','.join('%x.%x.%x' % s for s in script['mouse']) or '-',
+            ','.join('%x' % v for v in script['pics']) or '-')
     try:
         v = e.call(addr, budget=100_000_000, **regs)
         res = 'ok %x' % v
@@ -326,3 +356,11 @@ def case(n, op):
 
 for n in range(count):
     case(n, r.choice(OPS))
+
+# Aimed block (its own stream, seed * 1000 + 1): faults at the top of
+# memory and the ingredient table's endless re-roll (a bound line).
+AIM = 300
+ra = random.Random((int(sys.argv[3]) if len(sys.argv) > 3 else 1) * 1000 + 1)
+AIMED = ['guild', 'recharge', 'maps', 'ingredient', 'show', 'menu', 'row', 'dungeon', 'crowded', 'fits', 'invload']
+for n in range(count, count + AIM):
+    case(n, ra.choice(AIMED), ra)

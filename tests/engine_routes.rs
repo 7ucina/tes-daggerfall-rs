@@ -926,3 +926,80 @@ fn uisupport3_routines_run() {
         assert_eq!(e.defaulted().get(&a), None, "{a:x} runs for real");
     }
 }
+
+/// equipmisc.rs's routes: each runs its port in the Engine.
+#[test]
+fn equipmisc_routines_run() {
+    let Some(mut e) = new_game() else { return };
+    let world = e.m.r32(0x19_5AC4);
+    let count = |e: &Engine, p: u32| {
+        let (mut n, mut o) = (0, e.m.r32(p + 0x3F));
+        while o != 0 {
+            n += 1;
+            o = e.m.r32(o + 0x37);
+        }
+        n
+    };
+    let level = e.m.r8(e.m.r32(0x19_5A9C) + 0x19) as u32;
+    // 5F1BD: (level / 2 + 1) magic items, the 1Bh/0 item, as many letters
+    let shelf = daggerfall::object::create_child(&mut e.m, world, 0, 0x60).expect("shelf");
+    answer(&mut e, 0x5_F1BD, &[shelf, 0, 1, 1]);
+    assert_eq!(count(&e, shelf), 2 * (level / 2 + 1) + 1, "guild stock");
+    // 5F401 alone
+    let shelf = daggerfall::object::create_child(&mut e.m, world, 0, 0x60).expect("shelf");
+    answer(&mut e, 0x5_F401, &[shelf]);
+    assert_eq!(count(&e, shelf), level / 2 + 1, "recharges");
+    // 61398: (level + 1) maps, each holding its record
+    let shelf = daggerfall::object::create_child(&mut e.m, world, 0, 0x60).expect("shelf");
+    answer(&mut e, 0x6_1398, &[shelf]);
+    assert_eq!(count(&e, shelf), level + 1, "maps");
+    let first = e.m.r32(shelf + 0x3F);
+    assert_eq!(e.m.r8(e.m.r32(first + 0x3F)), 0x1F, "a map's record");
+    // 61326 and 60100: one child each
+    let o = daggerfall::object::create_child(&mut e.m, world, 0, 0x60).expect("o");
+    answer(&mut e, 0x6_1326, &[o]);
+    assert_eq!(e.m.r8(e.m.r32(o + 0x3F)), 0x14, "an ingredient");
+    let o = daggerfall::object::create_child(&mut e.m, world, 0, 0x60).expect("o");
+    answer(&mut e, 0x6_0100, &[o]);
+    assert_eq!(e.m.r8(e.m.r32(o + 0x3F)), 2, "a random item");
+    // 98B20: a ship's world kind
+    let k = e.m.r32(world + 0x1F);
+    e.m.w32(world + 0x1F, 0x3E1 << 16);
+    assert_eq!(answer(&mut e, 0x9_8B20, &[]), 1);
+    e.m.w32(world + 0x1F, k);
+    assert_eq!(answer(&mut e, 0x9_8B20, &[]), 0);
+    // 98941(0): on foot
+    let pb = e.m.r32(0x19_5BE0);
+    e.m.w8(pb + 0x41, 0xFF);
+    answer(&mut e, 0x9_8941, &[0]);
+    assert_eq!(e.m.r8(pb + 0x41), 0xF9, "on foot");
+    // 92476: a picture freed, then the mark
+    e.m.w32(0x1A_A41C, 0x97979797);
+    e.m.w32(0x19_5D38, 0);
+    answer(&mut e, 0x9_2476, &[]);
+    assert_eq!(e.m.r32(0x1A_A41C), 0x97979797);
+    // 773BE: a kind-12h thing right on top of the object: crowded
+    let o = daggerfall::object::create_child(&mut e.m, world, 0, 0x60).expect("o");
+    let t = daggerfall::object::create_child(&mut e.m, world, 0, 0x60).expect("t");
+    e.m.w8(t, 0x12);
+    for k in [7, 0xB, 0xF] {
+        let v = e.m.r32(o + k);
+        e.m.w32(t + k, v);
+    }
+    assert_eq!(answer(&mut e, 0x7_73BE, &[o]), 1, "crowded");
+    e.m.w8(t, 2);
+    // 77639: a row out of range answers 0
+    assert_eq!(answer(&mut e, 0x7_7639, &[o, 9, 0, 0x100]), 0);
+    // 76F3D: the saved values put back
+    e.m.w8(0x19_6277, 0x5A);
+    e.m.w32(0x19_5C74, 0x1234_5678);
+    answer(&mut e, 0x7_6F3D, &[o]);
+    assert_eq!((e.m.r8(0x19_6277), e.m.r32(0x19_5C74)), (0x5A, 0x1234_5678));
+    // 777B8: with no ring and no map, nothing placed
+    e.m.w32(0x1A_4FB8, 0);
+    let _ = answer(&mut e, 0x7_77B8, &[o, 0, 0x100]);
+    for a in [0x5_F1BD, 0x5_F401, 0x6_1398, 0x6_1326, 0x6_0100, 0x9_8B20, 0x9_8941, 0x9_2476, 0x7_73BE, 0x7_7639, 0x7_6F3D,
+              0x7_77B8] {
+        assert_eq!(e.defaulted().get(&a), None, "{a:x} runs for real");
+    }
+}

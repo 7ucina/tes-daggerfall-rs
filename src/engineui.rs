@@ -58,10 +58,10 @@ pub fn route(m: &mut Machine, d: &mut Defaults, addr: u32, args: &[u32]) -> Opti
         0x8_0727 => uisupport::scale_view(m),
         0x4_5E45 => return Some(uisupport::find_entry(m, a(0))),
         0x4_6114 => uisupport::nearer_20(m, a(0)),
-        // 77960, the place dispatch, runs for kinds 1 and 2 (their placers
-        // ported); kind 3's 777B8 isn't, and its default 0 would zero the
-        // position, so that kind (and the stale others) stays by address
-        0x7_7960 if matches!(m.r8(0x17_89FA), 1 | 2) => {
+        // 77960, the place dispatch, runs for kinds 1 to 3 (their placers
+        // ported; 777B8 in engineequip.rs); the stale other kinds stay by
+        // address
+        0x7_7960 if matches!(m.r8(0x17_89FA), 1..=3) => {
             return Some(uisupport::place(m, &mut By(d), a(0), a(1), a(2)));
         }
         0x7_6FF2 => return Some(uisupport::place_ahead(m, &mut By(d), a(0))),
