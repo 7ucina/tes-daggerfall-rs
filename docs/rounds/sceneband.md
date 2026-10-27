@@ -44,6 +44,32 @@ character's face in the HUD's corner.
 
 ## Vectors
 
-Every generator that builds the scene was regenerated (see below for the
-results): view, viewparts, viewobj, xnworld, sky, skyminute, water,
-arrowfly, typing, bankview, automap, townmap, scene, turns.
+Every generator that builds the scene was regenerated. Eleven changed:
+scene, view, viewparts, viewobj, xnworld, water, arrowfly, townmap,
+bankview, automap and turns (726 of turns' 962 lines). sky, skyminute and
+typing came out identical: they don't digest the rows the face covered.
+
+All of those tests pass on the port with no port change beyond dropping
+`skip_info`. All 15 turns blocks keep their full counts. No port
+divergence was hiding under the band: the 3D view rows it covered match
+on both sides, now that they are compared.
+
+## Checks
+
+- Tests: the 14 scene tests and all 25 `engine_*` tests pass, before and
+  after merging master.
+- LEAKCHECK: the 10 scene test binaries pass under it (0 failed). The
+  scene, viewparts, viewobj, bankview, water and view generators are
+  byte-identical with it on (FULL=1).
+- Clippy: clean.
+- Mutation: no new port code. The only change is the removed
+  `skip_info`, and the turns and view vectors catch its return: with
+  4F3F6 skipped, the face goes missing again.
+
+## The shopkeeper (not done)
+
+With the band gone, wholeframe-16's in-store click grid (12 turns left, 8
+steps, a 144-point grid run as real turns) still picks only the store's
+interior model (kind 2Bh); no person is picked and no talk starts. So the
+band was not what stopped the pick. That needs its own round, starting
+from wholeframe-16.md's notes on 12A608.
