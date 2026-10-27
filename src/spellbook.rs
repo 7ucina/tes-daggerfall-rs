@@ -10,7 +10,7 @@
 //! own effect-23h spells and drops the attributes back to their maximums
 //! when no spell is on them). The screen, the input and the casting
 //! itself are hooks (`BookHooks`, `IconHooks`). 5B6AE (a resistance sum)
-//! has no caller anywhere in the program: dead code, not ported.
+//! has no caller anywhere in the program: dead code (lastports.rs).
 
 use crate::cstring::{memcpy_at, strcpy_at, strlen};
 use crate::disease::{ScheduleHooks, shapechange};

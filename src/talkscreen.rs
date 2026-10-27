@@ -156,9 +156,10 @@ fn frame_body(m: &mut Machine, h: &mut impl TalkScreenHooks) -> Option<()> {
     Some(())
 }
 
-/// talk.c's own button handlers (number `i`); false for one reached by
-/// address (15F1E copy, 15F4E end, 17348 the list, 1625D ask). Each asks a
-/// redraw ([1966B3]):
+/// 15CF9 / 15BCA / 15E1E / 15E58 / 15E88 / 15EB8 / 15EE8 / 16192 / 161C1 / 161FA / 16228:
+/// talk.c's own button handlers (number `i`), with the scrolls 160D0 /
+/// 1612F; false for one reached by address (15F1E copy, 15F4E end, 17348
+/// the list, 1625D ask). Each asks a redraw ([1966B3]):
 /// - 15CF9 / 15BCA: page 0 / 1, the list's window from the top
 ///   ([1965F4] 0, [1965F0] 0Dh), the log scrolled home ([196580]), the
 ///   choice [1965E8] 0 / 1;

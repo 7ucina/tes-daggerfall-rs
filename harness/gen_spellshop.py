@@ -17,8 +17,9 @@ Stubbed and logged ("tag regs..." hex): 6CB53 (L: the case's next
 picture: a header and random pixels at PICS), 6FDBE (G: the case's
 answer), 7D53F (K: the case's next pick), 6F9EF (Z), 425F2 (N: the
 case's next mouse state and escape), 81425 (W), CDD81 (V: the
-FRAMES-th stops the run, a bound line), 3F09F (B), and the buttons'
-handlers 6FD5B, 6FD7A, 6FD9C, 41D27 (H: the handler).
+FRAMES-th stops the run, a bound line), 3F09F (B), and the
+buttons' handler 41D27 (H: the handler); the effects' help buttons 6FD5B,
+6FD7A, 6FD9C run for real (6FD03, its 3F09F logged).
 
 Line: case n op args | writes | script | result | calls | digests:
 DGROUP, the arena, its top, the screen copy, the work area, 12B500..."""
@@ -95,8 +96,7 @@ rec(0x425f2, 'N', (), extra=mouse)
 rec(0x81425, 'W', ())
 rec(0xcdd81, 'V', ('eax',), extra=frame)
 rec(0x3f09f, 'B', ('eax', 'edx'))
-for h in (0x6fd5b, 0x6fd7a, 0x6fd9c, 0x41d27):
-    rec(h, 'H %x' % h, ())
+rec(0x41d27, 'H 41d27', ())
 e.fatal_box('X', calls, regs=())
 
 OPS = ['run', 'run', 'run', 'frame', 'frame', 'page', 'page', 'help', 'close', 'open']

@@ -897,6 +897,11 @@ impl Defaults {
                 let _ = crate::clickscreen::menu_action(m, &mut Screens(self));
                 return 0;
             }
+            // its first, Talk (lastports.rs): the menu closed, then 756C6
+            0x7_69C6 => {
+                let _ = m.guard(|m| crate::lastports::talk_button(m, &mut Screens(self)));
+                return 0;
+            }
             // 15674(obj): start talking (talk.rs: refusals, disposition,
             // the language fee or the conversation 14AE8, which puts the
             // game in mode 0Ch for the screen below); 756C6(npc): plain
@@ -2535,6 +2540,17 @@ impl crate::talkscreen::TalkScreenHooks for Screens<'_> {
             }
             _ => self.0.answer(m, addr, args),
         }
+    }
+}
+
+/// The Talk button's calls: the menu's close 76952 for real.
+impl crate::lastports::LastHooks for Screens<'_> {
+    fn call(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32 {
+        if addr == 0x7_6952 {
+            let _ = crate::clickscreen::close(m, self, crate::clickscreen::Screen::Menu);
+            return 0;
+        }
+        self.0.answer(m, addr, args)
     }
 }
 

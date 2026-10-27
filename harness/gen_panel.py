@@ -10,7 +10,8 @@ colour [12B508] random; then the panel's text [1A59E8] (0 now and then):
 lines of words, carriage-return separated (some empty, some wider than
 the screen, some with bytes past 7Fh or line feeds), up to 22 lines (past
 19 the box starts above the row table's first entry); the shown state
-[196272] and the one before [196275], the mouse [12AC00] and [196279].
+[196272] and the one before [196275], the mouse [12AC00] and [196279];
+every fifth case then shows the text through 7CD64 (`show:TEXT`).
 Aimed cases at the end (their own stream): the text or the shade table
 at the top of memory.
 
@@ -106,6 +107,11 @@ def case(n, aim=False):
     w(0x196275, 1, r.getrandbits(8))
     w(0x12ac00, 1, r.choice([0, 0, 1, 2, 3]))
     w(0x196279, 1, r.choice([0, 1, 1, 2, 3]))
+    if n % 5 == 4:
+        # every fifth case shows its text through 7CD64 (nothing in the
+        # game calls it): the shown state kept, then 2, the text set
+        writes.append('show:%x' % at)
+        e.call(0x7cd64, budget=10_000, eax=at)
     try:
         e.call(0x7cd98, budget=50_000_000)
         result = 'ok'
