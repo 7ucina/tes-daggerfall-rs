@@ -18,7 +18,9 @@ frames (12B3ED, the mouse shown, noted rather than run).
 Line: case N | TEXT(hex) N X Y LEN ROOM DIGITS COLOUR BLINK SHIFT FILL
       frames K:L:R:H:E,... | ok | answers A,... mouse M | <digests>
 (K the last key's scan code, L R H E the left, right, home and end scan
-entries; `| fault ...` where the original faults). Digests: the screen,
+entries; `| fault | ...` with the same fields, the state as the fault
+left it, where the original faults; `| hang ...` where it runs out of
+budget). Digests: the screen,
 CASE_TEXT's 100h bytes, the kept text 190B44 (A0h), and the field's and
 XnGine's state (STATE)."""
 import os
@@ -94,18 +96,22 @@ def main():
             '-' if room is None else '%x' % room, digits, colour, blink, shift, fseed,
             ','.join(':'.join('%x' % v for v in f) for f in frames))
         answers = []
+        outcome = 'ok'
         try:
             for f in frames:
                 e.w8(0x142307, f[0])
                 for a, v in zip((0x142353, 0x142355, 0x14234F, 0x142357), f[1:]):
                     e.w8(a, v)
                 answers.append('%x' % (e.call(0x8C5C9, budget=BUDGET) & 0xFFFFFFFF))
-        except (emu.Fault, emu.Hang) as x:
-            print('%s | %s %s' % (head, 'fault' if isinstance(x, emu.Fault) else 'hang', x), flush=True)
+        except emu.Hang as x:
+            print('%s | hang %s' % (head, x), flush=True)
             continue
+        except emu.Fault:
+            # the state as the fault left it, compared like an ok case's
+            outcome = 'fault'
         st = b''.join(e.read(a, k) for a, k in STATE)
-        print('%s | ok | answers %s mouse %d | scr %08x text %08x kept %08x st %08x' % (
-            head, ','.join(answers), len(mouse), fnv(s.screen()), fnv(e.read(CASE_TEXT, 0x100)),
+        print('%s | %s | answers %s mouse %d | scr %08x text %08x kept %08x st %08x' % (
+            head, outcome, ','.join(answers), len(mouse), fnv(s.screen()), fnv(e.read(CASE_TEXT, 0x100)),
             fnv(e.read(0x190B44, 0xA0)), fnv(st)), flush=True)
 
 
