@@ -1332,3 +1332,40 @@ fn defaults9_routines_run() {
         assert_eq!(e.defaulted().get(&a), None, "{a:x} runs for real");
     }
 }
+
+/// talk's copy to the logbook: the button 15F1E (copying on) appends the
+/// text at [147954] + 95000 to copyfile.dat under the hard disk (6B130):
+/// the text, its NUL, a space and a NUL; with copying off nothing is
+/// written; 6B130 called directly appends again (the install's own
+/// copyfile.dat is under them, its length well under the 8000h trim).
+#[test]
+fn copy_to_logbook_runs() {
+    let Some(mut e) = new_game() else { return };
+    let work = 0x28_0000;
+    e.m.w32(0x14_7954, work);
+    let text = b"Ask about the Oracle";
+    for (i, b) in text.iter().enumerate() {
+        e.m.w8(work + 95000 + i as u32, *b);
+    }
+    e.m.w8(work + 95000 + text.len() as u32, 0);
+    let name = |e: &Engine| {
+        e.m.dos.written_files().into_iter().find(|(k, _)| k.ends_with("COPYFILE.DAT")).map(|(_, v)| v.to_vec())
+    };
+    let mut add = text.to_vec();
+    add.extend_from_slice(b"\0 \0");
+    e.m.w8(0x19_66BB, 0);
+    let before = name(&e);
+    answer(&mut e, 0x1_5F1E, &[]);
+    assert_eq!(name(&e), before, "copying off: nothing written");
+    e.m.w8(0x19_66BB, 1);
+    answer(&mut e, 0x1_5F1E, &[]);
+    let once = name(&e).expect("copyfile.dat written");
+    assert!(once.ends_with(&add), "the text appended");
+    answer(&mut e, 0x6_B130, &[work + 95000]);
+    let twice = name(&e).unwrap();
+    assert_eq!(twice.len(), once.len() + add.len(), "appended again");
+    assert!(twice.ends_with(&add));
+    for a in [0x1_5F1E, 0x6_B130] {
+        assert_eq!(e.defaulted().get(&a), None, "{a:x} runs for real");
+    }
+}

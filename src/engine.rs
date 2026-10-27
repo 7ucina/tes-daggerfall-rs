@@ -249,6 +249,10 @@ pub struct Defaults {
     /// are not shown (their text goes to `messages`) and the waits for a
     /// key or button let go take it as let go at once.
     pub feed: Option<Feed>,
+    /// With a feed, each turn's first mouse read (12B136) still finds the
+    /// turn's own buttons - a click in the view, not a frame's
+    /// (tests/turns.rs's `feed view`).
+    pub feed_view: bool,
     /// Sound on (Options::sound): the OPL3 driver, the OPL writes and the
     /// voices for the front end (engineaudio.rs). None: sound off, as the
     /// harness's sessions have it.
@@ -2043,7 +2047,7 @@ impl Defaults {
     /// buttons as the turn holds them and a later one (a wait for the
     /// click's release) finds them let go.
     pub(crate) fn mouse_read(&mut self, m: &mut Machine) {
-        if self.feed.is_some() && m.r8(MOUSE) != 0 {
+        if self.feed.is_some() && m.r8(MOUSE) != 0 && !(self.feed_view && self.mouse_reads == 0) {
             self.present(m);
         } else if self.mouse_reads != 0 {
             m.w8(MOUSE, 0);
