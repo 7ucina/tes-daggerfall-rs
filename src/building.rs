@@ -608,6 +608,65 @@ fn door_body(m: &mut Machine, h: &mut impl BuildingHooks, pick: u32) -> Option<u
     Some(0)
 }
 
+/// 873DE: leaving a house by its front door: the building record of the
+/// camera's parent (7DF35); the objects under 196120 deleted (8DA1C); the
+/// door left unlocked (7E3CD with 0, 0); a flat of the house's kind 6
+/// (9A6D0 on the parent's first child); the camera stepped out (C810C on
+/// [195C88]) and moved under the world (8DD46); a kind-18h building's
+/// world flagged too (9A6D0); 76CF7; outdoors (1789FA 1), [1940D5] bit 1,
+/// [1A4A1D], [195A9C] and [1A4A14] cleared; sounds off (69D36); and a
+/// place waiting to be noted on the map ([1A41E4], with [1A41DC]) noted
+/// (287BD) and cleared. None where the original faults.
+pub fn leave_house(m: &mut Machine, h: &mut impl BuildingHooks) -> Option<()> {
+    let parent = m.r32(m.r32(CAMERA) + 0x43);
+    let rec = building_record(m, parent);
+    crate::object::delete_children(m, 0x19_6120)?;
+    crate::keep::lock_door(m, rec, 0, 0);
+    let first = m.r32(m.r32(m.r32(CAMERA) + 0x43) + 0x3F);
+    h.call(m, 0x9_A6D0, &[first, 6]);
+    door_step(m, m.r32(0x19_5C88));
+    let world = m.r32(0x19_5AC4);
+    move_to(m, world, m.r32(CAMERA));
+    if m.r8(rec.wrapping_add(0x18)) == 0x18 {
+        h.call(m, 0x9_A6D0, &[m.r32(0x19_5AC4), 6]);
+    }
+    h.call(m, 0x7_6CF7, &[]);
+    m.w8(0x17_89FA, 1);
+    m.w8(0x19_40D5, m.r8(0x19_40D5) | 2);
+    m.w8(0x1A_4A1D, 0);
+    m.w32(0x19_5A9C, 0);
+    m.w32(0x1A_4A14, 0);
+    h.call(m, 0x6_9D36, &[]);
+    if m.r32(0x1A_41E4) != 0 {
+        let (obj, r) = (m.r32(0x1A_41E4), m.r32(0x1A_41DC));
+        crate::keep::mark_place(m, &mut ByCall(h), obj, r)?;
+        m.w32(0x1A_41E4, 0);
+    }
+    if m.faulted() {
+        None
+    } else {
+        Some(())
+    }
+}
+
+/// C810C (XnGine): the camera stepped back out of door `d`: the heading
+/// matrix of the door's object's angles (+2C, +30, +34 of [d+4];
+/// 137000, into [147954]), the door's vector ([d+48]) through it
+/// (13749E), and the camera's x and z less (each * 80h + 80h) >> 8.
+pub fn door_step(m: &mut Machine, d: u32) {
+    let o = m.r32(d.wrapping_add(4));
+    let mat = m.r32(0x14_7954);
+    let (a, b, c) = (m.r32(o + 0x2C), m.r32(o + 0x30), m.r32(o + 0x34));
+    crate::objpass::heading_matrix(m, a, b, c, mat);
+    let v = m.r32(d.wrapping_add(0x48));
+    let (x, y, z) = (m.r32(v), m.r32(v + 4), m.r32(v + 8));
+    let (rx, _, rz) = crate::modeltest::turn(m, x, y, z, mat);
+    let cam = m.r32(CAMERA);
+    let step = |v: u32| ((v.wrapping_mul(0x80).wrapping_add(0x80)) as i32 >> 8) as u32;
+    m.w32(cam + 7, m.r32(cam + 7).wrapping_sub(step(rx)));
+    m.w32(cam + 0xF, m.r32(cam + 0xF).wrapping_sub(step(rz)));
+}
+
 /// 74024: activate: a missile held for release ([195B40]) is let go
 /// instead (type 3 at the camera, 5C6A2 and 7D7BA; else 5BCDE). Otherwise
 /// within reach (80h) the object's sound (64589, 2) and a door (7461D);
