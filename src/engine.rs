@@ -262,9 +262,6 @@ pub struct Defaults {
     pick_stale: u8,
     /// 12B136's reads this turn (`mouse_read`).
     mouse_reads: u32,
-    /// The info screen 4F3F6 left unshown (harness/scene.py stubs it for
-    /// the whole session: the scene's sessions run without it).
-    skip_info: bool,
     /// A routine whose call stops the turn there (`Machine::bound_stop`;
     /// Engine::turn gives None, the machine `bounded`): tests/turns.rs's
     /// `stop` line, where the original's next step isn't ported.
@@ -568,7 +565,7 @@ impl Defaults {
                 }
                 // 4F3F6: the character on the sheet's background (its
                 // picture loaded, shaded on and freed for real)
-                0x4_F3F6 if !self.skip_info => {
+                0x4_F3F6 => {
                     crate::charsheet::info_screen(m, &mut |m: &mut Machine, a, args: &[u32]| match a {
                         0x6_CB53 => disk::load_file(m, self, args[0], args[1]).unwrap_or(0),
                         0xC_B552 => {
@@ -1426,9 +1423,6 @@ impl Engine {
         let mut e = Engine { m: b.m, h: Defaults::default() };
         e.prepare()?;
         let (m, h) = (&mut e.m, &mut e.h);
-        // scene.py stubs the info screen 4F3F6 for the whole session (the
-        // set-up's and any later call, e.g. 50E3F's after a death)
-        h.skip_info = true;
         m.guard(|m| newgame::finish_character(m, h)).flatten().ok_or("character")?;
         if let Some((region, location, kind)) = start {
             m.w8(0x1A_5C2B, region);

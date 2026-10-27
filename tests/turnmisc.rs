@@ -25,6 +25,9 @@ struct Rec {
 impl BuildingHooks for Rec {
     fn call(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32 {
         let mut s = format!("{addr:x}");
+        // A2A76's entry is the caller's stack local: not logged (the
+        // generator records no registers for it)
+        let args = if addr == 0xA_2A76 { &[][..] } else { args };
         for a in args {
             s += &format!(" {a:x}");
         }
