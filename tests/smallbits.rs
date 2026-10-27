@@ -1,6 +1,7 @@
 //! The Engine's last small defaults against the original
 //! (harness/gen_smallbits.py): the left-behind notice 3C4DE, an action's
-//! binding held 42F0F, the axis split 42E8C, the counter offer 687C5, the number field 8C4E4, a recipe ready 9046D and
+//! binding held 42F0F, today's holiday told 4B796, the riding sound let
+//! go 82487, a quest's logbook line 6AED1, the axis split 42E8C, the counter offer 687C5, the number field 8C4E4, a recipe ready 9046D and
 //! XnGine's table marks CDC99; the result, the calls by address, DGROUP
 //! and the work areas compared, faults included.
 use daggerfall::machine::Machine;
@@ -25,8 +26,9 @@ impl SmallHooks for Rec {
         for a in args {
             s += &format!(" {a:x}");
         }
-        let r = if addr == 0x3_C6F1 { self.1 } else { 0 };
-        if addr == 0x3_C6F1 {
+        let planned = addr == 0x3_C6F1 || addr == 0x6_96F9;
+        let r = if planned { self.1 } else { 0 };
+        if planned {
             s += &format!(" {r:x}");
         }
         common::log(m, &mut self.0, s);
@@ -62,13 +64,25 @@ fn matches_original() {
             put(&mut m, a, &fill(seed ^ s, k));
         }
         for wr in p[2].split(' ').filter(|s| !s.is_empty() && *s != "-") {
+            if let Some(name) = wr.strip_prefix("name:") {
+                // the place name at ITEMS + 3000h, 0-terminated
+                let b: Vec<u8> = if name == "-" {
+                    Vec::new()
+                } else {
+                    (0..name.len() / 2).map(|i| u8::from_str_radix(&name[2 * i..2 * i + 2], 16).unwrap()).collect()
+                };
+                put(&mut m, ITEMS + 0x3000, &b);
+                m.w8(ITEMS + 0x3000 + b.len() as u32, 0);
+                continue;
+            }
             let f: Vec<&str> = wr.split(':').collect();
             let (wa, size, v) = (hex(f[0]), f[1].parse::<u32>().unwrap(), hex(f[2]));
             for k in 0..size {
                 m.w8(wa + k, (v >> (8 * k)) as u8);
             }
         }
-        let arg = hex(p[1]);
+        let args: Vec<u32> = p[1].split(' ').map(hex).collect();
+        let arg = args[0];
         let mut h = Rec(Vec::new(), arg);
         let got = common::run(&mut m, |m| {
             let v = match head[0] {
@@ -89,6 +103,18 @@ fn matches_original() {
                 }
                 "offer" => {
                     smallbits::counter_offer(m, &mut h)?;
+                    None
+                }
+                "holiday" => {
+                    smallbits::holiday_notice(m, &mut h);
+                    None
+                }
+                "ride" => {
+                    smallbits::ride_sound_release(m, &mut h);
+                    None
+                }
+                "logadd" => {
+                    daggerfall::logbook::add_entry(m, args[0], args[1], args[2]);
                     None
                 }
                 op => panic!("op {op}"),
@@ -117,5 +143,5 @@ fn matches_original() {
         }
         cases += 1;
     }
-    assert_eq!(cases, 1500);
+    assert_eq!(cases, 2100);
 }

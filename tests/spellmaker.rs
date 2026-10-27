@@ -21,6 +21,31 @@ struct Rec {
     calls: Vec<String>,
     pick: u32,
     list: u32,
+    /// 7D5D9's answers (the pickrun lines' last field); out of them, -2.
+    answers: Vec<u32>,
+}
+
+impl PickHooks for Rec {
+    fn popup(&mut self, m: &mut Machine, list: u32) {
+        common::log(m, &mut self.calls, format!("Q {list:x}"));
+    }
+    fn input(&mut self, m: &mut Machine) {
+        common::log(m, &mut self.calls, "W".into());
+    }
+    fn mouse(&mut self, m: &mut Machine) {
+        common::log(m, &mut self.calls, "O".into());
+    }
+    fn answer(&mut self, m: &mut Machine) -> u32 {
+        let a = if self.answers.is_empty() { 0xFFFE } else { self.answers.remove(0) };
+        common::log(m, &mut self.calls, format!("A {a:x}"));
+        a
+    }
+    fn pointer(&mut self, m: &mut Machine, x: u32, y: u32) {
+        common::log(m, &mut self.calls, format!("V {x:x} {y:x}"));
+    }
+    fn present(&mut self, m: &mut Machine, a: [u32; 4]) {
+        common::log(m, &mut self.calls, format!("S {:x} {:x} {:x} {:x}", a[0], a[1], a[2], a[3]));
+    }
 }
 
 impl ArchiveHooks for Rec {
@@ -191,6 +216,7 @@ fn run(m: &mut Machine, h: &mut Rec, name: &str, arg: u32) -> Option<Option<u32>
         "inbook" => v(in_book(m, arg as u8)),
         "libnames" => library_names(m, h, arg).map(Some),
         "libids" => library_names_by_id(m, h, arg).map(Some),
+        "pickrun" => pick_library(m, h).map(Some),
         "buy" => done(buy(m, h)),
         "new" => done(new_spell(m, h)),
         "page" => done(setting_page(m, h)),
@@ -282,7 +308,11 @@ fn matches_original() {
             m.w8(WORK_AREA.0 + 0x7D00 + k as u32, costed[k % costed.len()]);
         }
         let pk = hex(head[8]);
-        let mut h = Rec { calls: Vec::new(), pick: if pk == 0 { 0 } else { WORK_AREA.0 + pk * 0x59 }, list: fs[6] };
+        let answers = match p.get(10) {
+            Some(&"-") | None => Vec::new(),
+            Some(s) => s.split(' ').map(hex).collect(),
+        };
+        let mut h = Rec { calls: Vec::new(), pick: if pk == 0 { 0 } else { WORK_AREA.0 + pk * 0x59 }, list: fs[6], answers };
         let res = common::run(&mut m, |m| run(m, &mut h, name, arg));
         let (out, eax) = p[5].split_once(' ').unwrap();
         match out {
@@ -334,7 +364,7 @@ fn matches_original() {
         }
         cases += 1;
     }
-    assert_eq!(cases, 3000);
+    assert_eq!(cases, 3300);
     assert!(
         bought > 15 && saved > 50 && listed > 50 && pages > 200 && frames > 100,
         "{bought} bought, {saved} saved, {listed} lists, {pages} setting pages, {frames} frames"
