@@ -4,7 +4,7 @@ Usage: python3 -I tools/faultcheck.py [vector-name ...]   (default: all)
 
 For each vector file with fault lines (a ' | ' field whose first word is
 `fault` or `F`), every 8-hex-digit token (a digest) in that field and
-the fields after it has its last digit changed, the test that reads the
+the fields after it (or a longer run of hex digits, raw bytes) has its last digit changed, the test that reads the
 file runs against the edited file, and the file is put back. A test that
 still passes doesn't compare the state on its fault lines. Files whose
 fault lines carry no digest token are reported as `no-digests` (the
@@ -19,7 +19,9 @@ import subprocess
 import sys
 
 VEC = 'tests/vectors'
-HEX8 = re.compile(r'\b[0-9a-f]{8}\b')
+# an 8-digit digest, or a longer run of hex (raw bytes printed as hex):
+# either way its last digit is changed
+HEX8 = re.compile(r'\b[0-9a-f]{8,}\b')
 LABELS = ('fault', 'F')
 
 
