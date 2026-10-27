@@ -158,7 +158,11 @@ Mutation check (src/sos.rs, tests songjump and audioseq): 21 mutants,
 20 caught. The survivor drops B1437's second test of +21h bit 10h
 (after B1521): equivalent, as nothing B1521 runs clears that bit (only
 A724F sets it on a track, and no write in src/sos.rs clears it on one).
-Without the synthetic cases 10 of the 21 survived.
+Without the synthetic cases 10 of the 21 survived. B1521's null-table
+check (`q == 0: 1`) survived until the no-table cases also set the
+byte at linear 0 to 2 on both sides: without the check B1521 reads a
+count there (2 entries, labels from the bytes after it), and the
+mutant is caught (rerun on its own, 1 of 1).
 
 ## The guards, re-examined
 
