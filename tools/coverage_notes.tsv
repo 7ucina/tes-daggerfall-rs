@@ -970,3 +970,8 @@ A3A36	unreachable	-	docs/rounds/final-7b.md	every path crosses 1893E1 (tools/lib
 B131D	unreachable	-	docs/rounds/final-7b.md	every path crosses B0B2D (tools/lib_guards.tsv): a mixer in SOS's table B0AB9, which only the unreachable A6D15 reads
 B0A5B	unreachable	-	docs/rounds/final-7b.md	=B0A5B (tools/lib_guards.tsv): a mixer in SOS's table AEB75, which only the unreachable A6D15 reads
 A6CB3	unreachable	-	docs/rounds/final-7b.md	every path crosses A80F1 (tools/lib_guards.tsv): `mov ax, ds` for A77EB's sysex arm, which no song reaches
+C2D62	stubbed	shutdown::shutdown	shutdown	XnGine's world table freed (A117E, C0CCC, C32E6) when [C28CC] is set; its one call is inside XnGine's shut-down 12A230 (12A23B), which is stubbed (target/f9 call scan: no other call, no fixup)
+136A98	stubbed	shutdown::shutdown	shutdown	the renderer's two buffers ([136919], [136905]) freed (A117E); its one call is inside XnGine's shut-down 12A230 (12A231), which is stubbed (no other call, no fixup)
+149F98	stubbed	shutdown::shutdown	shutdown	the exception vector XnGine took back (DPMI 0203h with [149D84]:[149D80]) when [149D86] is set; its one call is inside XnGine's shut-down 12A230 (12A240), which is stubbed (no other call, no fixup)
+A2D9E	unreachable	-	docs/rounds/final-7-unreachable.txt	the memory checker's crash report (xxdef.c); every path crosses 18929C 6A648 (tools/lib_guards.tsv: abnormal termination): its calls are 6A648, in the break handler 6A606, and through [18929C], its initial value (the one fixup), which main replaces by 6A606 at 1005C
+A2B64	unreachable	-	docs/rounds/final-7-unreachable.txt	the memory checker's counts printed (A148C, A2B21); called only from A2D9E (A2E54), so every path crosses 18929C 6A648 (tools/lib_guards.tsv)
