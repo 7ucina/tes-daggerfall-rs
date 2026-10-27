@@ -772,6 +772,11 @@ impl Defaults {
                 let _ = crate::automap::screen(m, &mut Screens(self));
                 return 0;
             }
+            // 28940: the old map files pruned (townmap.rs)
+            0x2_8940 => {
+                let _ = crate::townmap::prune(m);
+                return 0;
+            }
             0x3_B1F3 => return crate::charsheet::open(m, self, args.first().copied().unwrap_or(0)).unwrap_or(0),
             0x3_B436 => return crate::charsheet::close(m, self).unwrap_or(0),
             0x6_A683 => return crate::logbook::open(m, self, args.first().copied().unwrap_or(0)).unwrap_or(0),
@@ -2177,7 +2182,22 @@ impl crate::automap::AutomapHooks for Screens<'_> {
         self.0
     }
     fn call(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32 {
-        crate::msgbox::ModalHooks::call(self, m, addr, args)
+        match addr {
+            // the town map (townmap.rs): the screen, its pan and click
+            0x2_7A10 => {
+                let _ = crate::townmap::screen(m, self);
+                0
+            }
+            0x2_814E => {
+                crate::townmap::pan(m, args.first().copied().unwrap_or(0));
+                0
+            }
+            0x2_8547 => {
+                crate::townmap::click(m, self);
+                0
+            }
+            _ => crate::msgbox::ModalHooks::call(self, m, addr, args),
+        }
     }
     fn release_key(&mut self, m: &mut Machine) {
         self.0.let_go(m, 1);

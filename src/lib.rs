@@ -9,6 +9,7 @@ pub mod armour;
 pub mod arrive;
 pub mod attack;
 pub mod automap;
+pub mod townmap;
 pub mod bank;
 pub mod bankscreen;
 pub mod book;
