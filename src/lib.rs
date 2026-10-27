@@ -122,6 +122,7 @@ pub mod screen;
 pub mod image;
 pub mod doll;
 pub mod spell;
+pub mod services;
 pub mod sky;
 pub mod sound;
 pub mod spawn;
