@@ -172,6 +172,15 @@ def wander(n):
             x, y = r.randrange(46, 57), r.randrange(20, 194)
             s += [(1, x, y)] * r.choice([1, 3, 8]) + [(0, x, y)]
             continue
+        elif k < 0.92:
+            # a hit points button held past its 20-frame repeat, or the
+            # right button held over frames (no fresh click on the main
+            # page), perhaps left held at the end
+            x, y = inside(TABLES[0][0], r.choice([26, 27, r.randrange(28)]))
+            s += [(r.choice([1, 1, 2]), x, y)] * r.choice([2, 22, 25, 45])
+            if r.random() < 0.7:
+                s.append((0, x, y))
+            continue
         else:
             x, y = r.randrange(320), r.randrange(200)
         s += press(x, y, r.choice([1, 1, 2, 5]))
@@ -233,7 +242,7 @@ def case(n):
     # name, hit points, attributes, specials' counts
     sk = r.sample(range(0x23), 12)
     for i in range(12):
-        w(CLASSREC + 0x10 + i, 1, r.choice([sk[i], sk[i], 0xff, r.randrange(0x23, 0x100)]))
+        w(CLASSREC + 0x10 + i, 1, r.choice([sk[i], sk[i], 0xff, r.randrange(0x23, 0x100), 0x23, 0x22]))
     w(CLASSREC + 0x1c, 1, r.choice([0, 0x41]))
     w(CLASSREC + 0x34, 1, r.choice([8, 4, 30, r.getrandbits(8)]))
     for i in range(8):
@@ -255,6 +264,9 @@ def case(n):
     w(0x190d66, 2, r.choice([0, 2, 2, r.getrandbits(16)]))
     w(0x190d68, 2, r.choice([0x73, 0x50, 0xa2, r.randrange(200)]))
     w(0x190d84, 2, r.choice([0xffff, 0, 3]))
+    # the far end of what the close clears (190DE4.., 200h bytes)
+    w(0x190fe0, 4, r.getrandbits(32))
+    w(0x190d86, 2, r.choice([0, 0, 1, 0x14]))
     attr = r.randrange(8)
     e.call(0x53e83, eax=attr)
     for a in (0x190d70, 0x190d6a, 0x185646, 0x18564a, 0x185652, 0x185656):

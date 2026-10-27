@@ -231,9 +231,6 @@ fn matches_original() {
                 }
             }
         }
-        if std::env::var_os("CASE_TRACE").is_some() {
-            eprintln!("case {n} {kind}");
-        }
         let mut h = Rec::default();
         m.exit_code = None;
         let arg = f[2];
