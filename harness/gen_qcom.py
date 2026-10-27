@@ -307,10 +307,14 @@ def aimed2(ops):
         w(ops, a + 0x2B, '<I', gap)
         w(ops, a + 0x53, '<I', (clock - gap + rb.choice([0, 0, 1, -1, 100])) & 0xFFFFFFFF)
         # the chance (295BE a word at +38h, 29670 a dword at +3Ah)
+        # the case's first roll (its seed's next rand % 100) as the chance
+        # itself half the time: the tie
+        roll = ((((seed * 0x41C64E6D + 0x3039) & 0xFFFFFFFF) >> 16) & 0x7FFF) % 100
+        chance = roll if rb.random() < 0.5 else rb.choice([-1, 0, 50, 99, 100, 200, roll - 1, roll + 1])
         if ty == 0x9:
-            w(ops, a + 0x38, '<h', rb.choice([-1, 0, 50, 99, 100, 200]))
+            w(ops, a + 0x38, '<h', chance)
         else:
-            w(ops, a + 0x3A, '<i', rb.choice([-1, 0, 50, 99, 100, 200]))
+            w(ops, a + 0x3A, '<i', chance)
         # +16h: a record whose byte +4 counts the creatures (295BE) or
         # whose +0Ah names the creature (29670), +20h the creature
         rec = TASKREC + 4 * rb.randrange(32)
@@ -327,7 +331,8 @@ def aimed2(ops):
         w(ops, 0x187CA8, '<B', rb.choice([0, 1]))
     else:  # 46h: slots 2-4's items carried by the player
         car = rb.choice(OBJS)
-        w(ops, 0x195AA0, '<I', car)
+        # no carrier at all now and then: a walk that runs out matches it
+        w(ops, 0x195AA0, '<I', car if rb.random() < 0.85 else 0)
         w(ops, car + 0x43, '<I', 0)
         for k in range(2, 5):
             s = a + 15 * k
@@ -336,7 +341,7 @@ def aimed2(ops):
             w(ops, s + 0x11, '<I', it if rb.random() < 0.95 else 0x96969696)
             if it:
                 tw = rb.choice([x for x in OBJS if x not in (car, it)])
-                w(ops, it + 0x33, '<I', rb.choice([tw, tw, tw, 0]))
+                w(ops, it + 0x33, '<I', rb.choice([tw, tw, tw, 0, 0x96969696]))
                 # the twin under the carrier, under something else, or loose
                 par = rb.choice([car, car, car, rb.choice(OBJS), 0])
                 w(ops, tw + 0x43, '<I', par if par != tw else 0)
