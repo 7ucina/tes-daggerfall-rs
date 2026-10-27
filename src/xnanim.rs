@@ -110,7 +110,7 @@ fn tick(m: &mut Machine, a: u32) -> bool {
 /// C01EB: the script from `at`; where it ended.
 fn run(m: &mut Machine, a: u32, mut at: u32) -> u32 {
     loop {
-        if m.count_bound(STEPS) || m.stopped() {
+        if m.count_bound(0xC_01EB, STEPS) || m.stopped() {
             return at;
         }
         let op = m.r8(at) as i8;

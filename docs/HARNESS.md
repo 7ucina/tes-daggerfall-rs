@@ -237,7 +237,7 @@ How a routine gets ported and checked. Read this before starting a round.
     (`install(e, addr, limit)`: `addr` reached with `limit` nested visits
     active, by ESP; `revisit(e, addr, key, reset_at)`: `addr` reached with
     a key value met before in this run; `count(e, addr, limit)`: `addr`'s
-    limit+1-th visit in the run, the port's `Machine::count_bound`;
+    limit+1-th visit in the run, the port's `Machine::count_bound(addr, limit)`, which counts each site on its own as the hooks do;
     `text(e)`: the text routines' bounds, for every generator running
     them), Emu.call raises emu.Bound and
     the line is `bound`; the port calls `Machine::bound_stop()` there,

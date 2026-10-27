@@ -1,7 +1,7 @@
 //! The original's flat address space: the image's objects at their bases,
 //! so data addresses in the port are the original's addresses.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 
 use crate::dos::{Dos, root_for};
 use crate::exe::Image;
@@ -43,9 +43,9 @@ pub struct Machine {
     /// Active levels of the text expander (text.rs `expand`), bounded at
     /// text::EXPAND_DEPTH; cleared when the outermost guard ends.
     text_nest: Cell<u32>,
-    /// Visits of a counted endless loop (`count_bound`) in this run;
-    /// cleared when the outermost guard ends.
-    visits: Cell<u32>,
+    /// Visits of each counted endless loop (`count_bound`) in this run,
+    /// by the loop's address; cleared when the outermost guard ends.
+    visits: RefCell<Vec<(u32, u32)>>,
     /// Set when the game has ended (the fatal error box 50069 exits with
     /// code 10); the routine that got there returns None.
     pub exit_code: Option<u32>,
@@ -61,7 +61,7 @@ impl Machine {
             mem[o.base as usize..o.base as usize + o.data.len()].copy_from_slice(&o.data);
         }
         let root = image.path.as_deref().and_then(root_for);
-        Machine { mem, dpmi_top: 0, dos: Dos::new(root), fault: Cell::new(false), guards: Cell::new(0), stopped: Cell::new(false), journal: Vec::new(), stopped_top: Cell::new(0), last_latched: Cell::new(false), bounding: Cell::new(false), last_bounded: Cell::new(false), nest: Cell::new(0), text_nest: Cell::new(0), visits: Cell::new(0), exit_code: None, unhooked_fatal: None }
+        Machine { mem, dpmi_top: 0, dos: Dos::new(root), fault: Cell::new(false), guards: Cell::new(0), stopped: Cell::new(false), journal: Vec::new(), stopped_top: Cell::new(0), last_latched: Cell::new(false), bounding: Cell::new(false), last_bounded: Cell::new(false), nest: Cell::new(0), text_nest: Cell::new(0), visits: RefCell::new(Vec::new()), exit_code: None, unhooked_fatal: None }
     }
 
     /// The bytes at `a..a+n`, or None (noting a fault) past MEM_TOP.
@@ -125,13 +125,25 @@ impl Machine {
         d
     }
 
-    /// One more visit of a loop the port bounds by count (the original
-    /// draws for ever: qinit's place picker, harness/bound.py `count`):
-    /// past `limit` visits in this run it stops the run (`bound_stop`)
-    /// and returns true - the caller returns None.
-    pub fn count_bound(&self, limit: u32) -> bool {
-        let v = self.visits.get() + 1;
-        self.visits.set(v);
+    /// One more visit of the loop at `site` (the original's address that
+    /// harness/bound.py `count` hooks) that the port bounds by count (the
+    /// original draws for ever: qinit's place picker): past `limit` visits
+    /// of that loop in this run it stops the run (`bound_stop`) and
+    /// returns true - the caller returns None. Each loop counts on its
+    /// own, as bound.py's hooks do.
+    pub fn count_bound(&self, site: u32, limit: u32) -> bool {
+        let mut visits = self.visits.borrow_mut();
+        let v = match visits.iter_mut().find(|(a, _)| *a == site) {
+            Some((_, n)) => {
+                *n += 1;
+                *n
+            }
+            None => {
+                visits.push((site, 1));
+                1
+            }
+        };
+        drop(visits);
         if v > limit {
             self.bound_stop();
             true
@@ -189,7 +201,7 @@ impl Machine {
             self.last_latched.set(self.stopped.get() && !bounded);
             self.nest.set(0);
             self.text_nest.set(0);
-            self.visits.set(0);
+            self.visits.borrow_mut().clear();
         }
         if self.guards.get() == 0 && self.stopped.replace(false) {
             // back to the memory at the original's fault
