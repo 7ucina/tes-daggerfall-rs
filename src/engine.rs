@@ -357,10 +357,19 @@ impl Defaults {
         if let Some(r) = crate::engineui::route(m, self, addr, args) {
             return r;
         }
+        // the quest and text routines quests-2 ported (enginequest.rs)
+        if let Some(r) = crate::enginequest::route(m, self, addr, args) {
+            return r;
+        }
         // the last small ones: a guild hall's quest pass, a tree deleted,
         // the item pictures, an encounter's creature (25BDD: the dungeon's
         // random-monster markers' tables), a binding held... (enginelast.rs)
         if let Some(r) = crate::enginelast::route(m, self, addr, args) {
+            return r;
+        }
+        // equip.c's and inven.c's last: shops' stock, paintings, the
+        // inventory's pictures, the transport menu; 777B8 (engineequip.rs)
+        if let Some(r) = crate::engineequip::route(m, self, addr, args) {
             return r;
         }
         // the HUD's and the screens' pictures, the font, the message lines
@@ -1977,7 +1986,7 @@ impl crate::logbook::LogOpenHooks for Defaults {
 impl Defaults {
     /// A frame shown inside a turn (CDD81 in a modal loop): the front end
     /// sees it and answers the next frame's input. Without a feed, nothing.
-    fn present(&mut self, m: &mut Machine) {
+    pub(crate) fn present(&mut self, m: &mut Machine) {
         if let Some(f) = self.feed.as_mut() {
             let inp = f(m);
             apply_input(m, &inp);
@@ -1997,7 +2006,7 @@ impl Defaults {
     /// the next frame's input; without, the turn's first read finds the
     /// buttons as the turn holds them and a later one (a wait for the
     /// click's release) finds them let go.
-    fn mouse_read(&mut self, m: &mut Machine) {
+    pub(crate) fn mouse_read(&mut self, m: &mut Machine) {
         if self.feed.is_some() && m.r8(MOUSE) != 0 {
             self.present(m);
         } else if self.mouse_reads != 0 {

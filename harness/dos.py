@@ -175,6 +175,9 @@ class Dos:
     def _int21(self, ah, al, eax):
         e = self.e
         edx, ebx, ecx = e.reg('edx'), e.reg('ebx'), e.reg('ecx')
+        # a handle is BX alone: DOS (and DOS/4G's int 21h) reads no more of
+        # EBX, and the VID player's own calls leave junk in its upper half
+        bx = ebx & 0xFFFF
         if ah == 0x30:              # DOS version 6.22; ebx untouched (not Phar Lap)
             e.set_reg('eax', 0x1606)
         elif eax & 0xFFFF == 0xFF00:  # DOS/4G present
@@ -205,8 +208,8 @@ class Dos:
             if ah == 0x35:
                 e.set_reg('ebx', 0)
         elif ah == 0x44:            # ioctl
-            if al == 0 and ebx in self.handles:
-                dev = 0x80D3 if ebx < 5 else 0x0002
+            if al == 0 and bx in self.handles:
+                dev = 0x80D3 if bx < 5 else 0x0002
                 e.set_reg('edx', dev)
                 self._ret(True)
             else:
@@ -214,10 +217,10 @@ class Dos:
         elif ah in (0x3C, 0x3D, 0x5B):
             self._open(self.cstr(edx), create=ah != 0x3D, mode=al)
         elif ah == 0x3E:
-            ok = self.handles.pop(ebx, None) is not None
+            ok = self.handles.pop(bx, None) is not None
             self._ret(ok, None if ok else 6)
         elif ah == 0x3F:
-            f = self.handles.get(ebx)
+            f = self.handles.get(bx)
             if f is None:
                 return self._ret(False, 6)
             b = f.data[f.pos:f.pos + ecx]
@@ -225,7 +228,7 @@ class Dos:
             f.pos += len(b)
             self._ret(True, len(b))
         elif ah == 0x40:
-            f = self.handles.get(ebx)
+            f = self.handles.get(bx)
             if f is None:
                 return self._ret(False, 6)
             b = e.read(edx, ecx)
@@ -239,7 +242,7 @@ class Dos:
                 self.files[f.name] = data
             self._ret(True, ecx)
         elif ah == 0x42:
-            f = self.handles.get(ebx)
+            f = self.handles.get(bx)
             if f is None:
                 return self._ret(False, 6)
             if al > 2:

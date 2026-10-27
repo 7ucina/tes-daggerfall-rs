@@ -105,6 +105,8 @@ fn matches_original() {
         for &(a, s) in &BUFS {
             m.mem[a as usize..a as usize + s].fill(0);
         }
+        // gen_qcom's GAP: cleared per case
+        m.mem[0x31_0100..0x33_0000].fill(0);
         for op in p[1].split(" ; ") {
             let w: Vec<&str> = op.split(' ').collect();
             let at = hex(w[1]) as usize;
@@ -155,7 +157,7 @@ fn matches_original() {
         }
         cases += 1;
     }
-    assert_eq!(cases, 1500);
+    assert_eq!(cases, 1800);   // 1500 random, 300 aimed (gen_qcom.aimed)
     eprintln!("fault lines compared: {faults}");
     assert!(faults > 0, "no fault line latched");
 }

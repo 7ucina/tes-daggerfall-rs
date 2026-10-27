@@ -59,7 +59,7 @@ fn matches_original() {
     let top = m.dpmi_top;
     let arena = m.mem[0x100_0000..top as usize].to_vec();
     let root = img.path.as_deref().and_then(root_for);
-    let (mut cases, mut kinds, mut unported) = (0, [0; 4], 0);
+    let (mut cases, mut kinds, mut unported) = (0, [0; 5], 0);
     for line in common::vectors("textrsc.txt").lines() {
         common::leak_case(&mut m);
         let p: Vec<&str> = line.split(" | ").collect();
@@ -130,6 +130,10 @@ fn matches_original() {
                 put(&mut m, SRC, &[unhex(g[6]), vec![0]].concat());
                 common::run(&mut m, |m| text::expand(m, &mut h, SRC, DST))
             }
+            "into" => {
+                m.w32(text::RSC_HANDLE, hex(g[3]));
+                common::run(&mut m, |m| text::text_record_into(m, &mut h, hex(g[4]), 0x19_1400))
+            }
             _ => {
                 m.w32(text::RSC_HANDLE, hex(g[3]));
                 let n: u64 = a[1].parse().unwrap();
@@ -140,7 +144,7 @@ fn matches_original() {
                 common::run(&mut m, |m| daggerfall::names::building_name(m, &mut h, REC))
             }
         };
-        kinds[["syn", "real", "t", "b"].iter().position(|k| *k == a[0]).unwrap()] += 1;
+        kinds[["syn", "real", "t", "b", "into"].iter().position(|k| *k == a[0]).unwrap()] += 1;
         cases += 1;
         let r: Vec<&str> = p[3].split(' ').collect();
         if a[2] == "U" && res.is_none() {
@@ -184,5 +188,6 @@ fn matches_original() {
     }
     assert!(kinds.iter().all(|&k| k > 0), "{kinds:?}");
     assert!(unported * 10 < cases, "{unported} of {cases} unported");
-    assert_eq!(cases, 1040);   // 1000 random, 40 aimed (gen_textrsc aim block 1)
+    // 1000 random, 40 aimed (gen_textrsc aim block 1), 200 of 4A82A (aim block 2)
+    assert_eq!(cases, 1240);
 }
