@@ -1,0 +1,449 @@
+# tools/libguards.py LISTING TRACES -v (final-7): library routines no game path reaches in play.
+# Each row: the cuts every path to it crosses - a guard's site in tools/lib_guards.tsv, Sxxxxx
+# inside a stubbed routine, Dxxxxx only from a dead one, =span a group no path reaches at all;
+# 'reachable' rows are still open (docs/rounds/final-7.md). The guards' evidence follows the rows.
+9DA40 unreachable 18929C 6A648
+9DA46 unreachable 18929C 6A648
+9DB97 unreachable =9DB97
+9DBBA unreachable =9DBBA
+9DBDD unreachable 9DB7E B8EA7
+9DBEB unreachable BAFB4
+9DBF2 unreachable BAF8F
+9E145 unreachable 18D8C0 A0BFB
+9E191 unreachable >A3E97 >A4209
+9E4AF unreachable DB2755
+9E8DA unreachable >A3E97 >A4209
+9E8EF unreachable >A3E97 >A4209
+9E99D unreachable >A3E97 >A4209
+9E9B2 unreachable >A45C4 >A4873
+9EC5D unreachable >A45C4 >A4873
+9EC72 unreachable >A45C4 >A4873
+9F4B9 unreachable >A45C4 >A4873
+9F4CE unreachable >A3E97 >A4209
+9FB84 unreachable S9F4DE
+9FC79 unreachable S9F4DE
+9FD98 unreachable S9F9A7
+9FE11 unreachable DADEA1 DADFEE DAE075 DAE2F3 DAE46E DAE6B2 DAE8CA DAEA50 DAEB38 S9F4DE
+9FE34 unreachable DADEA1 DADFEE DAE075 DAE2F3 DAE46E DAE6B2 DAE8CA DAEA50 DAEB38 S9F4DE
+9FE57 unreachable DADEA1 DADFEE DAE075 DAE2F3 DAE46E DAE6B2 DAE8CA DAEA50 DAEB38 S9F4DE
+9FE7A unreachable DADEA1 DADFEE DAE075 DAE2F3 DAE46E DAE6B2 DAE8CA DAEA50 DAEB38 S9F4DE
+9FE9D unreachable DADEA1 DADFEE DAE075 DAE2F3 DAE46E DAE6B2 DAE8CA DAEA50 DAEB38 S9F4DE
+9FEC0 unreachable >A3E97 >A4209
+9FED5 unreachable >A45C4 >A4873
+A0014 unreachable >A45C4 >A4873
+A01DE unreachable D1167F
+A020C unreachable >A45C4 >A4873
+A0AC9 unreachable >A45C4 >A4873
+A138E unreachable D4E48B
+A1394 unreachable D4E48B
+A145C unreachable A11CB AB784 B8221
+A17DC unreachable D4E5C7
+A18A0 unreachable 18929C 6A648 A1924
+A19A6 unreachable D684E9
+A1A0A unreachable D684E9
+A1A1B unreachable >A45C4 >A4873
+A1E35 unreachable >A45C4 >A4873
+A1E4A unreachable >A3E97 >A4209
+A1E9C unreachable S9F4DE
+A24DF unreachable >A3E97 >A4209
+A24F4 unreachable >A3E97 >A4209
+A276F unreachable >A3E97 >A4209
+A2790 unreachable >A45C4 >A4873
+A29AA unreachable >A45C4 >A4873
+A2B21 unreachable 18929C 6A648
+A2EC5 unreachable S7EF86
+A320B unreachable A32F3
+A3217 unreachable A32F3
+A3350 unreachable A3515
+A338E unreachable A3552
+A367D reachable 10010@9DAC0
+A3714 unreachable A29D3 A2A47
+A3800 unreachable A1538 A19CD
+A3811 unreachable A1538 A19CD
+A383B unreachable AD168
+A3A36 reachable 9DBC8@1893E1
+A3E87 unreachable >A3E97 >A4209
+A4580 unreachable >A3E97 >A4209
+A45B4 unreachable >A45C4 >A4873
+A4B27 unreachable >A45C4 >A4873
+A4B3C unreachable >A45C4 >A4873
+A4B4F unreachable S9E9C2
+A4B94 unreachable S9E9C2
+A4BAF unreachable S9E9C2
+A4BCA unreachable S9E9C2
+A4BE5 unreachable S9E9C2
+A4C13 unreachable >A45C4 >A4873
+A4C28 unreachable >A45C4 >A4873
+A4C5C unreachable S9E9C2
+A50DB unreachable S9E9C2
+A518A unreachable S9E9C2
+A51B8 unreachable S9E9C2
+A521D unreachable S9E9C2
+A5238 unreachable A72BC
+A526A unreachable =A526A
+A545A unreachable A05C0
+A55A2 unreachable A72BC
+A59DD unreachable >A45C4 >A4873
+A59F0 unreachable S9E9C2
+A5A0B unreachable S9E9C2
+A5A26 unreachable S9E9C2
+A5A41 unreachable S9E9C2
+A5A5C unreachable S9E9C2
+A5BC8 unreachable >A45C4 >A4873
+A5EBA unreachable >A45C4 >A4873
+A5F77 unreachable >A3E97 >A4209
+A607A unreachable >A3E97 >A4209
+A608F unreachable >A45C4 >A4873
+A6141 unreachable >A45C4 >A4873
+A6156 unreachable >A3E97 >A4209
+A6166 unreachable S9F4DE
+A634D unreachable S9F4DE S9F9A7
+A6418 unreachable >A3E97 >A4209
+A642D unreachable >A3E97 >A4209
+A643D unreachable S9F4DE
+A64C8 unreachable >A3E97 >A4209
+A6692 unreachable S9F4DE
+A66C8 unreachable S9F4DE S9F9A7
+A672D unreachable S9F4DE
+A6789 unreachable S9F9A7
+A689C unreachable S9F9A7
+A68BF unreachable S9F4DE
+A68F4 unreachable S9F4DE
+A691D unreachable S9F4DE
+A6943 unreachable S9F4DE
+A6994 unreachable DAE8CA DAEA50 S9F4DE
+A69C9 unreachable DAE8CA DAEA50 S9F9A7
+A6AE8 unreachable S9F4DE S9F9A7
+A6B05 unreachable S9F4DE S9F9A7
+A6B46 unreachable S9F4DE S9F9A7
+A6B74 unreachable S9F4DE
+A6BE0 unreachable S9F9A7
+A6C2D unreachable S9F4DE
+A6C8D unreachable S9F4DE
+A6CB3 reachable A77EB@A80F1
+A6CBC unreachable S7EF86 S9F4DE S9F9A7
+A6D15 unreachable DADEA1 DADFEE DAE075 DAE2F3 DAE46E DAE6B2 DAE8CA DAEA50 DAEB38 S9F4DE
+A723F unreachable >A45C4 >A4873
+A7633 unreachable >A45C4 >A4873
+A7648 unreachable >A45C4 >A4873
+A77C6 unreachable >A45C4 >A4873
+A77DB unreachable >A45C4 >A4873
+A881D unreachable >A45C4 >A4873
+A8832 unreachable >A45C4 >A4873
+A88BD unreachable >A45C4 >A4873
+A8909 unreachable A0B22 A0FED A196C A7218 A8D97 A95AE A98B4
+A8928 unreachable A0B22 A0FED A196C A7218 A8D97 A95AE A98B4
+A89E8 unreachable A0B22 A0FED A196C A7218 A8D97 A95AE A98B4
+A8D5F unreachable A0BFB
+A8DB9 unreachable A0EF8 A34D7 A357A
+A8E46 unreachable A1121 AD168 B8135
+A8EB0 unreachable A1121 AD168 B8135
+A8F9C unreachable A1205 B81F4 B825B
+A9075 unreachable A0B22 A0F9E A0FED A196C A29F6 A7218 A8D97 A95AE A98B4 B81E7
+A90DC unreachable A1121 A11CB AB784 AD168 B8135 B8221
+A91B4 unreachable A0B22 A0FB3 A0FED A11CB A196C A2A0B A2A5C A7218 A8D97 A95AE A98B4 AB784 B8221 B8EA7
+A9222 unreachable A0B22 A0FB3 A0FED A1121 A11CB A1205 A196C A2A0B A2A5C A7218 A8D97 A95AE A98B4 AB784 AD168 B8135 B81F4 B8221 B825B B8EA7
+A9249 unreachable A0B22 A0FB3 A0FED A1121 A11CB A1205 A196C A2A0B A2A5C A7218 A8D97 A95AE A98B4 AB784 AD168 B8135 B81F4 B8221 B825B B8EA7
+A9290 unreachable A1121 AD168 B8135
+A92AB unreachable A1121 AD168 B8135
+A92C9 unreachable A0B22 A0FB3 A0FED A11CB A196C A2A0B A2A5C A7218 A8D97 A95AE A98B4 AB784 B8221 B8EA7
+A930B unreachable A0B22 A0FB3 A0FED A11CB A196C A2A0B A2A5C A7218 A8D97 A95AE A98B4 AB784 B8221 B8EA7
+A9329 unreachable A0B22 A0FB3 A0FED A11CB A196C A2A0B A2A5C A7218 A8D97 A95AE A98B4 AB784 B8221 B8EA7
+A93EA unreachable A11CB AB784 B8221
+A973A unreachable AD209
+A978C unreachable A3515
+A98D6 unreachable A1538
+A9960 unreachable =A9960
+A9A77 unreachable A15F0
+AA227 unreachable AA217
+AA262 unreachable AA1C8 AA217
+AA636 unreachable AA4A1
+AA808 unreachable AA496
+AA84B unreachable AA496
+AA931 unreachable AA47E
+AB463 unreachable B8EA7
+AB5C1 unreachable 18929C 6A648 B8EA7
+AB6D8 unreachable A19CD
+AB7A7 unreachable >A45C4 >A4873
+AC1BB unreachable >A45C4 >A4873
+AC1CB unreachable A2A5C B8EA7
+AC1F0 unreachable A2A5C B8EA7
+AC21A unreachable A2A5C B8EA7
+AC347 unreachable A2A5C B8EA7
+AC3FA unreachable 18929C 6A648 B763A
+AC402 unreachable B7643
+AC40B unreachable 18929C 6A648 B8EA7
+AC8F5 unreachable A3067
+AC937 unreachable A3067
+ACC49 unreachable A32F3
+ACD3E unreachable A32FA
+ACD56 unreachable 18929C 18D9B0 6A648 A3515 B8EA7
+ACD8C unreachable 18929C 18D9B0 6A648 A3515 B8EA7
+AD25B unreachable B8EA7
+ADE8C unreachable >A3E97 >A4209
+AEB0E unreachable >A3E97 >A4209
+AEB23 unreachable >A3E97 >A4209
+AEB62 unreachable >A3E97 >A4209
+B0A5B noroute
+B131D reachable A3E97@B0B2D
+B1427 unreachable >A45C4 >A4873
+B1437 unreachable A8598 A8634 DB1638
+B1521 unreachable A8598 A8634 DB1638 DB16B1
+B1877 unreachable >A45C4 >A4873
+B188C unreachable >A45C4 >A4873
+B189C unreachable S9E9C2
+B19DB unreachable S9E9C2
+B1A04 unreachable S9E9C2
+B1AE9 unreachable S9E9C2
+B1C9B unreachable S9E9C2
+B1E5D unreachable A72BC
+B239C unreachable >A45C4 >A4873
+B23B1 unreachable >A45C4 >A4873
+B2506 unreachable >A45C4 >A4873
+B251B unreachable >A45C4 >A4873
+B2612 unreachable >A45C4 >A4873
+B2627 unreachable >A45C4 >A4873
+B272C unreachable >A45C4 >A4873
+B2741 unreachable >A45C4 >A4873
+B2B42 unreachable >A45C4 >A4873
+B2B83 unreachable A0B22 A0FED A11CB A196C A7218 A8D97 A95AE A98B4 AB784 B8221
+B2B97 unreachable A0B22 A0FED A11CB A196C A7218 A8D97 A95AE A98B4 AB784 B8221
+B2BA3 unreachable A0B22 A0FED A11CB A196C A7218 A8D97 A95AE A98B4 AB784 B8221
+B2C07 unreachable 18D8C0 A0BFB
+B2C70 unreachable A1121 A1205 AD168 B8135 B81F4 B825B
+B2C8A unreachable AD168
+B2D01 unreachable AD168
+B2D92 unreachable B8EA7
+B2DA6 unreachable A1121 AD168 B8135
+B2DE3 unreachable A1205 B81F4 B825B
+B2E2D unreachable A0B22 A0F9E A0FED A11CB A196C A29F6 A7218 A8D97 A95AE A98B4 AB784 B81E7 B8221
+B2E59 unreachable A0B22 A0F9E A0FED A196C A29F6 A7218 A8D97 A95AE A98B4 B81E7
+B2E6E unreachable A2A5C B8EA7
+B2E6F unreachable A2A5C B8EA7
+B2E7D unreachable A2A5C B8EA7
+B2EA1 unreachable AD1B1
+B2ED8 unreachable A0B22 A0FB3 A0FED A11CB A196C A2A0B A2A5C A7218 A8D97 A95AE A98B4 AB784 B8221 B8EA7
+B2EFD unreachable A11CB AB784 B8221
+B382E unreachable A19CD
+B3838 unreachable A1538 A19CD
+B3A46 unreachable 18D8C0
+B3E64 unreachable =B3D00-B6D00
+B4006 unreachable =B3D00-B6D00
+B4058 unreachable =B3D00-B6D00
+B4074 unreachable =B3D00-B6D00
+B41C1 unreachable =B3D00-B6D00
+B49CA unreachable =B3D00-B6D00
+B5057 unreachable =B3D00-B6D00
+B557A unreachable =B3D00-B6D00
+B5588 unreachable =B3D00-B6D00
+B55B2 unreachable =B3D00-B6D00
+B55E2 unreachable =B3D00-B6D00
+B574E unreachable =B3D00-B6D00
+B57E7 unreachable =B3D00-B6D00
+B5811 unreachable =B3D00-B6D00
+B59BC unreachable =B3D00-B6D00
+B59E6 unreachable =B3D00-B6D00
+B5B37 unreachable =B3D00-B6D00
+B5B3C unreachable =B3D00-B6D00
+B5BA6 unreachable =B3D00-B6D00
+B5BB7 unreachable =B3D00-B6D00
+B5BEC unreachable =B3D00-B6D00
+B5C6C unreachable =B3D00-B6D00
+B5CEB unreachable =B3D00-B6D00
+B5DB2 unreachable =B3D00-B6D00
+B5E77 unreachable =B3D00-B6D00
+B6004 unreachable =B3D00-B6D00
+B60BA unreachable =B3D00-B6D00
+B621D unreachable =B3D00-B6D00
+B6283 unreachable =B3D00-B6D00
+B62FE unreachable =B3D00-B6D00
+B6405 unreachable =B3D00-B6D00
+B6448 unreachable =B3D00-B6D00
+B66E0 unreachable =B3D00-B6D00
+B68EE unreachable =B3D00-B6D00
+B6924 unreachable =B3D00-B6D00
+B6BE4 unreachable =B3D00-B6D00
+B6C36 unreachable =B3D00-B6D00
+B6D48 unreachable AA205 AA20E
+B6DCA unreachable AA47E
+B705C unreachable 18929C 18D9B0 6A648 B8EA7
+B7094 unreachable 18929C 18D9B0 6A648 B8EA7
+B71A5 unreachable 18929C 6A648 B8EA7
+B7368 unreachable B7054
+B736D unreachable ACB3F
+B739C unreachable ACB6D
+B7454 unreachable 18D7C4
+B74DB unreachable B7489
+B751E unreachable B7489
+B757A unreachable B7489
+B7690 unreachable 18D814
+B7691 unreachable 18D8C0 A0BFB
+B76B7 unreachable AD168
+B76F2 unreachable AD168 AD1B1
+B7700 unreachable AD168
+B773F unreachable B8EA7
+B7752 unreachable A1121 AD168 B8135
+B77C3 unreachable A1121 AD168 B8135
+B789A unreachable A1121 AD168 B8135
+B7937 unreachable A1121 AD168 B8135
+B797A unreachable A1121 AD168 B8135
+B7AE0 unreachable A1205 B81F4 B825B
+B7B40 unreachable A1205 B81F4 B825B
+B7F02 unreachable A1205 B81F4 B825B
+B7F42 unreachable A1205 B81F4 B825B
+B7F9D unreachable A0B22 A0F9E A0FED A11CB A196C A29F6 A7218 A8D97 A95AE A98B4 AB784 B81E7 B8221
+B801A unreachable A0B22 A0F9E A0FED A196C A29F6 A7218 A8D97 A95AE A98B4 B81E7
+B805D unreachable A2A5C B8EA7
+B807C unreachable A2A5C B8EA7
+B80BC unreachable 18D858
+B8433 unreachable A1538 A19CD
+B847B unreachable A1538 A19CD
+B8849 unreachable =B8849-BAA60
+B8C8C unreachable 18D9B0
+B8E33 unreachable 18D9B0
+B8E55 unreachable B74BF
+B8EB4 unreachable 18D9B0
+B8ECA unreachable AD168
+B8F38 unreachable B8EA7
+B8F5D unreachable A0B22 A0F9E A0FED A11CB A196C A29F6 A2A5C A7218 A8D97 A95AE A98B4 AB784 B81E7 B8221 B8EA7
+B9073 unreachable A0B22 A0F9E A0FED A11CB A196C A29F6 A7218 A8D97 A95AE A98B4 AB784 B81E7 B8221
+B9172 unreachable A0B22 A0F9E A0FED A11CB A196C A29F6 A2A5C A7218 A8D97 A95AE A98B4 AB784 AD168 B81E7 B8221 B8EA7
+B91F6 unreachable A0B22 A0F9E A0FED A11CB A196C A29F6 A2A5C A7218 A8D97 A95AE A98B4 AB784 B81E7 B8221 B8EA7
+B9292 unreachable A1121 AD168 B8135
+B92C7 unreachable A1121 AD168 B8135
+B9324 unreachable A0B22 A0F9E A0FED A1121 A11CB A1205 A196C A29F6 A7218 A8D97 A95AE A98B4 AB784 AD168 B8135 B81E7 B81F4 B8221 B825B
+B94C7 unreachable AD168
+B94EF unreachable A1121 AD168 B8135
+B9529 unreachable A1205 B81F4 B825B
+B9531 unreachable B8EA7
+B9579 unreachable A0B22 A0F9E A0FED A1121 A11CB A1205 A196C A29F6 A2A5C A7218 A8D97 A95AE A98B4 AB784 AD168 B8135 B81E7 B81F4 B8221 B825B B8EA7 DB98D0
+B9580 unreachable A1121 AD168 B8135
+B9643 unreachable A1121 AD168 B8135
+B9757 unreachable A1205 B81F4 B825B
+B97AE unreachable A1205 B81F4 B825B
+B989B unreachable A0B22 A0F9E A0FED A11CB A1205 A196C A29F6 A2A5C A7218 A8D97 A95AE A98B4 AB784 B81E7 B81F4 B8221 B825B B8EA7
+B9909 unreachable A0B22 A0F9E A0FED A11CB A1205 A196C A29F6 A2A5C A7218 A8D97 A95AE A98B4 AB784 B81E7 B81F4 B8221 B825B B8EA7 DB98D0
+B996C unreachable A1121 A1205 AD168 B8135 B81F4 B825B
+B99E7 unreachable A1121 A1205 AD168 B8135 B81F4 B825B
+B9A2E unreachable AD168
+B9AB0 unreachable B8EA7
+B9AEB unreachable A1121 AD168 B8135
+B9B40 unreachable A1205 B81F4 B825B
+B9B97 unreachable A1205 B81F4 B825B
+B9C34 unreachable A0B22 A0F9E A0FED A1121 A11CB A1205 A196C A29F6 A2A5C A7218 A8D97 A95AE A98B4 AB784 AD168 B8135 B81E7 B81F4 B8221 B825B B8EA7
+B9C68 unreachable A1121 AD168 B8135
+B9D12 unreachable 18D9B0
+B9D17 unreachable A1538 A19CD
+BA194 unreachable =B8849-BAA60
+BA1DF unreachable =B8849-BAA60
+BA7AD unreachable =B8849-BAA60
+BA7D3 unreachable =B8849-BAA60
+BA8E9 unreachable =B8849-BAA60
+BAA6A unreachable A1121 AD168 B8135
+BAA81 unreachable A1205 B81F4 B825B B8EA7
+BAA91 unreachable AD168
+BAAB3 unreachable 18DA90
+BAAB4 unreachable 18D9B0
+BAD07 unreachable A1121 AD168 B8135
+BAD19 unreachable A1205 B81F4 B825B B8EA7
+BAD25 unreachable A1121 AD168 B8135
+BAE0E unreachable 18929C 6A648
+BAE22 unreachable 9DB7E B8EA7
+BAE4A unreachable =BAE4A
+BAE72 unreachable =BAE72
+BAFC0 unreachable A1929
+BAFCC unreachable A1929
+BB008 unreachable A1929
+BB0BF unreachable A1929
+BB1AF unreachable 18929C 18D9B0 6A648 A3515 B8EA7
+BB1B5 unreachable A0B22 A0FED A1929 A196C A7218 A8D97 A95AE A98B4
+BB1C2 unreachable A0B22 A0FED A196C A7218 A8D97 A95AE A98B4
+BB1EA unreachable A0B22 A0FED A196C A7218 A8D97 A95AE A98B4
+BB21C unreachable AD130
+BB24F unreachable 18929C 18D9B0 6A648 A3515 B8EA7
+# noroute 1, reachable 4, unreachable 354
+# guard 6A648: abnormal termination: main installs jmem.c's abort 6A606 as the break handler (1005C, over [18929C]'s default A2D9E); A2D9E runs only from 6A606 (Ctrl-Break or a fatal abort, STATUS round 6)
+# guard 9DB7E: 9DB3F(0) (restore the break vectors): its callers pass 6A606 (main, 1005C) or [18929C] after testing it non-zero (AD113/AD239)
+# guard A05C0: SOS device type A005h, which the game's OPL setup never configures (hwlibs.md)
+# guard A0B22: memory checker on: [188ACB] (and [188AAC], set only while it is) is set only by AD028 from [188A42] bit 0, which B7455 sets only when getenv("MEMCHECK") (A12D1 on 17828C) finds the variable; the game never sets MEMCHECK
+# guard A0BFB: stack overflow: A8D1C's stack left below B0h, an abort (the game's stack is far larger, no generator comes near it)
+# guard A0EF8: [18D754] (a lock hook) is set only by A8E12, which nothing references (dead, docs/rounds/final-7-dead.txt), so it stays 0
+# guard A0F9E: memory checker on: [188ACB] (and [188AAC], set only while it is) is set only by AD028 from [188A42] bit 0, which B7455 sets only when getenv("MEMCHECK") (A12D1 on 17828C) finds the variable; the game never sets MEMCHECK
+# guard A0FB3: memory checker on: [188ACB] (and [188AAC], set only while it is) is set only by AD028 from [188A42] bit 0, which B7455 sets only when getenv("MEMCHECK") (A12D1 on 17828C) finds the variable; the game never sets MEMCHECK
+# guard A0FED: memory checker on: [188ACB] (and [188AAC], set only while it is) is set only by AD028 from [188A42] bit 0, which B7455 sets only when getenv("MEMCHECK") (A12D1 on 17828C) finds the variable; the game never sets MEMCHECK
+# guard A1121: memory checker on: [188ACB] (and [188AAC], set only while it is) is set only by AD028 from [188A42] bit 0, which B7455 sets only when getenv("MEMCHECK") (A12D1 on 17828C) finds the variable; the game never sets MEMCHECK
+# guard A11CB: memory checker on: [188ACB] (and [188AAC], set only while it is) is set only by AD028 from [188A42] bit 0, which B7455 sets only when getenv("MEMCHECK") (A12D1 on 17828C) finds the variable; the game never sets MEMCHECK
+# guard A1205: memory checker on: [188ACB] (and [188AAC], set only while it is) is set only by AD028 from [188A42] bit 0, which B7455 sets only when getenv("MEMCHECK") (A12D1 on 17828C) finds the variable; the game never sets MEMCHECK
+# guard A1538: pow's error/negative-exponent arms: the game's only pow (sheet.c 3D2B6, libs.md) is 1.04^level, base nonzero, level at least 1
+# guard A15F0: pow's error/negative-exponent arms: the game's only pow (sheet.c 3D2B6, libs.md) is 1.04^level, base nonzero, level at least 1
+# guard A1924: memory checker on: [188ACB] (and [188AAC], set only while it is) is set only by AD028 from [188A42] bit 0, which B7455 sets only when getenv("MEMCHECK") (A12D1 on 17828C) finds the variable; the game never sets MEMCHECK
+# guard A1929: memory checker on: [188ACB] (and [188AAC], set only while it is) is set only by AD028 from [188A42] bit 0, which B7455 sets only when getenv("MEMCHECK") (A12D1 on 17828C) finds the variable; the game never sets MEMCHECK
+# guard A196C: memory checker on: [188ACB] (and [188AAC], set only while it is) is set only by AD028 from [188A42] bit 0, which B7455 sets only when getenv("MEMCHECK") (A12D1 on 17828C) finds the variable; the game never sets MEMCHECK
+# guard A19CD: exp overflow (above A198E's 709.78) inside pow's general path: the game's only pow is 1.04^level (sheet.c 3D2B6, libs.md)
+# guard A29D3: memory checker on: [188ACB] (and [188AAC], set only while it is) is set only by AD028 from [188A42] bit 0, which B7455 sets only when getenv("MEMCHECK") (A12D1 on 17828C) finds the variable; the game never sets MEMCHECK
+# guard A29F6: memory checker on: [188ACB] (and [188AAC], set only while it is) is set only by AD028 from [188A42] bit 0, which B7455 sets only when getenv("MEMCHECK") (A12D1 on 17828C) finds the variable; the game never sets MEMCHECK
+# guard A2A0B: memory checker on: [188ACB] (and [188AAC], set only while it is) is set only by AD028 from [188A42] bit 0, which B7455 sets only when getenv("MEMCHECK") (A12D1 on 17828C) finds the variable; the game never sets MEMCHECK
+# guard A2A47: memory checker on: [188ACB] (and [188AAC], set only while it is) is set only by AD028 from [188A42] bit 0, which B7455 sets only when getenv("MEMCHECK") (A12D1 on 17828C) finds the variable; the game never sets MEMCHECK
+# guard A2A5C: memory checker on: [188ACB] (and [188AAC], set only while it is) is set only by AD028 from [188A42] bit 0, which B7455 sets only when getenv("MEMCHECK") (A12D1 on 17828C) finds the variable; the game never sets MEMCHECK
+# guard A3067: fopen in append mode: the image's only append mode string, "at" at 177814, is used only by the abort handler A2D9E (A2E3B, guarded at 18929C)
+# guard A32F3: closing a temporary file (+0Dh bit 3): nothing sets that bit - mode_flags/open_on (A2EFC/A2FB0) set +0Ch only, ACA33 +0Dh 20h/02h, A368F +0Dh bits 0 and 2, AC7F6 4003h, the std streams' initial flags are 1-3
+# guard A32FA: closing a temporary file (+0Dh bit 3): nothing sets that bit - mode_flags/open_on (A2EFC/A2FB0) set +0Ch only, ACA33 +0Dh 20h/02h, A368F +0Dh bits 0 and 2, AC7F6 4003h, the std streams' initial flags are 1-3
+# guard A34D7: [18D754] (a lock hook) is set only by A8E12, which nothing references (dead, docs/rounds/final-7-dead.txt), so it stays 0
+# guard A3515: memory checker on: [188ACB] (and [188AAC], set only while it is) is set only by AD028 from [188A42] bit 0, which B7455 sets only when getenv("MEMCHECK") (A12D1 on 17828C) finds the variable; the game never sets MEMCHECK
+# guard A3552: memory checker on: [188ACB] (and [188AAC], set only while it is) is set only by AD028 from [188A42] bit 0, which B7455 sets only when getenv("MEMCHECK") (A12D1 on 17828C) finds the variable; the game never sets MEMCHECK
+# guard A357A: [18D754] (a lock hook) is set only by A8E12, which nothing references (dead, docs/rounds/final-7-dead.txt), so it stays 0
+# guard A6CEB: memory checker on (MEMCHECK, see A0F9E): A6CBC reports only past A3477's [188ACB] test
+# guard A7218: memory checker on: [188ACB] (and [188AAC], set only while it is) is set only by AD028 from [188A42] bit 0, which B7455 sets only when getenv("MEMCHECK") (A12D1 on 17828C) finds the variable; the game never sets MEMCHECK
+# guard A72BC: SOS device type A005h, which the game's OPL setup never configures (hwlibs.md)
+# guard A8598: the FEh song-jump marker, which no song uses (hwlibs.md)
+# guard A8634: the FEh song-jump marker, which no song uses (hwlibs.md)
+# guard A8D97: memory checker on: [188ACB] (and [188AAC], set only while it is) is set only by AD028 from [188A42] bit 0, which B7455 sets only when getenv("MEMCHECK") (A12D1 on 17828C) finds the variable; the game never sets MEMCHECK
+# guard A95AE: memory checker on: [188ACB] (and [188AAC], set only while it is) is set only by AD028 from [188A42] bit 0, which B7455 sets only when getenv("MEMCHECK") (A12D1 on 17828C) finds the variable; the game never sets MEMCHECK
+# guard A98B4: memory checker on: [188ACB] (and [188AAC], set only while it is) is set only by AD028 from [188A42] bit 0, which B7455 sets only when getenv("MEMCHECK") (A12D1 on 17828C) finds the variable; the game never sets MEMCHECK
+# guard AA1C8: AA1AD's body runs only with [18D7BC] = 1: the x87 emulator: the start-up's FPU probe (AA02C: fninit, fnstcw) installs it (AA058: [18D7BC] = 1, [188A04] = 3) only when it finds no coprocessor; the game runs on an x87 (and the harness's Unicorn has one, both sides)
+# guard AA205: AA1AD's body runs only with [18D7BC] = 1: the x87 emulator: the start-up's FPU probe (AA02C: fninit, fnstcw) installs it (AA058: [18D7BC] = 1, [188A04] = 3) only when it finds no coprocessor; the game runs on an x87 (and the harness's Unicorn has one, both sides)
+# guard AA20E: AA1AD's body runs only with [18D7BC] = 1: the x87 emulator: the start-up's FPU probe (AA02C: fninit, fnstcw) installs it (AA058: [18D7BC] = 1, [188A04] = 3) only when it finds no coprocessor; the game runs on an x87 (and the harness's Unicorn has one, both sides)
+# guard AA217: AA1AD's body runs only with [18D7BC] = 1: the x87 emulator: the start-up's FPU probe (AA02C: fninit, fnstcw) installs it (AA058: [18D7BC] = 1, [188A04] = 3) only when it finds no coprocessor; the game runs on an x87 (and the harness's Unicorn has one, both sides)
+# guard AA47E: scanf's %e/%f/%g: the game's only scanf calls are sscanf A16F8 from 44DC0 with "%d" and fscanf A31A6 from 82811 with "%s %s" (hwlibs.md)
+# guard AA496: scanf's %[: the game's only scanf calls are sscanf A16F8 from 44DC0 with "%d" and fscanf A31A6 from 82811 with "%s %s" (hwlibs.md)
+# guard AA4A1: scanf's %c: the game's only scanf calls are sscanf A16F8 from 44DC0 with "%d" and fscanf A31A6 from 82811 with "%s %s" (hwlibs.md)
+# guard AB784: memory checker on: [188ACB] (and [188AAC], set only while it is) is set only by AD028 from [188A42] bit 0, which B7455 sets only when getenv("MEMCHECK") (A12D1 on 17828C) finds the variable; the game never sets MEMCHECK
+# guard ACB3F: a read from a device stream (+0Dh 20h): the game reads only disk files; stdin (189088) is named only by the runtime's own stream-table walks (AC7F6, B727C, B9D17)
+# guard ACB6D: a read from an unbuffered device stream (+0Ch 2400h): the game reads only disk files; stdin (189088) is named only by the runtime's own stream-table walks (AC7F6, B727C, B9D17)
+# guard AD130: memory checker on: [188ACB] (and [188AAC], set only while it is) is set only by AD028 from [188A42] bit 0, which B7455 sets only when getenv("MEMCHECK") (A12D1 on 17828C) finds the variable; the game never sets MEMCHECK
+# guard AD168: memory checker on: [188ACB] (and [188AAC], set only while it is) is set only by AD028 from [188A42] bit 0, which B7455 sets only when getenv("MEMCHECK") (A12D1 on 17828C) finds the variable; the game never sets MEMCHECK
+# guard AD1B1: memory checker on: [188ACB] (and [188AAC], set only while it is) is set only by AD028 from [188A42] bit 0, which B7455 sets only when getenv("MEMCHECK") (A12D1 on 17828C) finds the variable; the game never sets MEMCHECK
+# guard AD209: memory checker on: [188ACB] (and [188AAC], set only while it is) is set only by AD028 from [188A42] bit 0, which B7455 sets only when getenv("MEMCHECK") (A12D1 on 17828C) finds the variable; the game never sets MEMCHECK
+# guard B7054: fflush(NULL): B704C's only reference is AB574's jmp (AB593), which flushes the checker's log [1AD3D4] after testing it non-null (AB585), behind [188A43] bit 4 (MEMCHECK's options)
+# guard B7489: memory checker on: [188ACB] (and [188AAC], set only while it is) is set only by AD028 from [188A42] bit 0, which B7455 sets only when getenv("MEMCHECK") (A12D1 on 17828C) finds the variable; the game never sets MEMCHECK
+# guard B74BF: memory checker on: [188ACB] (and [188AAC], set only while it is) is set only by AD028 from [188A42] bit 0, which B7455 sets only when getenv("MEMCHECK") (A12D1 on 17828C) finds the variable; the game never sets MEMCHECK
+# guard B763A: memory checker on (MEMCHECK, see A0F9E): B7622 calls these only past AC3EC's [188ACB] test
+# guard B7643: memory checker on (MEMCHECK, see A0F9E): B7622 calls these only past AC3EC's [188ACB] test
+# guard B8135: memory checker on: [188ACB] (and [188AAC], set only while it is) is set only by AD028 from [188A42] bit 0, which B7455 sets only when getenv("MEMCHECK") (A12D1 on 17828C) finds the variable; the game never sets MEMCHECK
+# guard B81E7: memory checker on: [188ACB] (and [188AAC], set only while it is) is set only by AD028 from [188A42] bit 0, which B7455 sets only when getenv("MEMCHECK") (A12D1 on 17828C) finds the variable; the game never sets MEMCHECK
+# guard B81F4: memory checker on: [188ACB] (and [188AAC], set only while it is) is set only by AD028 from [188A42] bit 0, which B7455 sets only when getenv("MEMCHECK") (A12D1 on 17828C) finds the variable; the game never sets MEMCHECK
+# guard B8221: memory checker on: [188ACB] (and [188AAC], set only while it is) is set only by AD028 from [188A42] bit 0, which B7455 sets only when getenv("MEMCHECK") (A12D1 on 17828C) finds the variable; the game never sets MEMCHECK
+# guard B825B: memory checker on: [188ACB] (and [188AAC], set only while it is) is set only by AD028 from [188A42] bit 0, which B7455 sets only when getenv("MEMCHECK") (A12D1 on 17828C) finds the variable; the game never sets MEMCHECK
+# guard B8EA7: memory checker on: [188ACB] (and [188AAC], set only while it is) is set only by AD028 from [188A42] bit 0, which B7455 sets only when getenv("MEMCHECK") (A12D1 on 17828C) finds the variable; the game never sets MEMCHECK
+# guard BAF8F: DPMI 0202h (get an exception vector) failing (carry set): DOS/4GW doesn't fail it for the vectors in the table at 1892F4
+# guard BAFB4: DPMI 0203h (set an exception vector) failing (carry set): DOS/4GW doesn't fail it for the vectors in the table at 1892F4
+# guard 18929C: abnormal termination: main installs jmem.c's abort 6A606 as the break handler (1005C, over [18929C]'s default A2D9E); A2D9E runs only from 6A606 (Ctrl-Break or a fatal abort, STATUS round 6)
+# guard 18D7C4: a hook called only from the memory checker's routines (A3350, A89E8, A8EB0, A8F9C, AD028, BB0BF, B92C7), all behind [188ACB] (MEMCHECK, see A0F9E)
+# guard 18D814: a hook called only from the memory checker's routines (A3350, A89E8, A8EB0, A8F9C, AD028, BB0BF, B92C7), all behind [188ACB] (MEMCHECK, see A0F9E)
+# guard 18D858: a hook called only from the memory checker's routines (A3350, A89E8, A8EB0, A8F9C, AD028, BB0BF, B92C7), all behind [188ACB] (MEMCHECK, see A0F9E)
+# guard 18D8C0: the start-up writes B3913 (the float formatter) over [18D8C0]'s default B3A46 (boot_table.rs), so the not-linked default never runs
+# guard 18D9B0: a hook called only from the memory checker's routines (A3350, A89E8, A8EB0, A8F9C, AD028, BB0BF, B92C7), all behind [188ACB] (MEMCHECK, see A0F9E)
+# guard 18DA90: a hook called only from the memory checker's routines (A3350, A89E8, A8EB0, A8F9C, AD028, BB0BF, B92C7), all behind [188ACB] (MEMCHECK, see A0F9E)
+# guard =9DB97: called only from the processor-exception and break dispatcher BAF00-BAF3E (outside any listed routine), which BAF6D installs through DPMI 0203h (BAFA8) for the exceptions listed at 1892F4: it runs only on a processor exception or a break, which ends the game
+# guard =9DBBA: called only from the processor-exception and break dispatcher BAF00-BAF3E (outside any listed routine), which BAF6D installs through DPMI 0203h (BAFA8) for the exceptions listed at 1892F4: it runs only on a processor exception or a break, which ends the game
+# guard =BAE4A: called only from the processor-exception and break dispatcher BAF00-BAF3E (outside any listed routine), which BAF6D installs through DPMI 0203h (BAFA8) for the exceptions listed at 1892F4: it runs only on a processor exception or a break, which ends the game
+# guard =BAE72: called only from the processor-exception and break dispatcher BAF00-BAF3E (outside any listed routine), which BAF6D installs through DPMI 0203h (BAFA8) for the exceptions listed at 1892F4: it runs only on a processor exception or a break, which ends the game
+# guard =B3D00-B6D00: the x87 emulator: the start-up's FPU probe (AA02C: fninit, fnstcw) installs it (AA058: [18D7BC] = 1, [188A04] = 3) only when it finds no coprocessor; the game runs on an x87 (and the harness's Unicorn has one, both sides) (B3E64 decodes the x87 escapes, B4006-B6C36 its operations, entered from its own dispatch tables B3BD0/B3CD0)
+# guard =A9960: called only from A9A77's helper table at 18DAF8 (code at A9A81-A9E9x outside any listed routine); A9A77's only caller is pow's negative-exponent arm A15F0 (guarded)
+# guard =B8849-BAA60: scanf's float converter: B3A38 (outside any listed routine) calls B8849 (strtod) and the cluster B8849-BAA60 behind it; B3A38 is reached only through [18D8C4] (set by AA00C), which only AA931 (scanf's %e/%f/%g, guarded at AA47E) calls
+# guard =A526A: no real reference: its one raw match, at 9819F in 980DF, is the bytes of `push 0xA52` (a line number for A0ED9) and the call after it, through its register-push entry A5266
+# guard >9E9C2: the callbacks SOS's second driver system hands the loaded sample driver (far pointers stored at 18BB2C-18BBF0): only that driver calls them, and it is stubbed on both sides (9F4DE: the front end's mixer stands in)
+# guard >A3E97: SOS's DPMI memory lock (the sample driver): it loads each region's start and end (mov edx/eax, imm; sub) for A64D9; the addresses are only taken, never called
+# guard >A4209: SOS's DPMI memory lock (the MIDI driver): it loads each region's start and end (mov edx/eax, imm; sub) for A64D9; the addresses are only taken, never called
+# guard >A45C4: SOS's DPMI memory lock's unlock (the sample driver): it loads each region's start and end (mov edx/eax, imm; sub) for A64D9; the addresses are only taken, never called
+# guard >A4873: SOS's DPMI memory lock's unlock (the MIDI driver): it loads each region's start and end (mov edx/eax, imm; sub) for A64D9; the addresses are only taken, never called

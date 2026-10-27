@@ -1,0 +1,86 @@
+# Call sites the shipped game never takes (tools/libguards.py): SITE<TAB>WHY
+A0F9E	memory checker on: [188ACB] (and [188AAC], set only while it is) is set only by AD028 from [188A42] bit 0, which B7455 sets only when getenv("MEMCHECK") (A12D1 on 17828C) finds the variable; the game never sets MEMCHECK
+A0FB3	memory checker on: [188ACB] (and [188AAC], set only while it is) is set only by AD028 from [188A42] bit 0, which B7455 sets only when getenv("MEMCHECK") (A12D1 on 17828C) finds the variable; the game never sets MEMCHECK
+A0FED	memory checker on: [188ACB] (and [188AAC], set only while it is) is set only by AD028 from [188A42] bit 0, which B7455 sets only when getenv("MEMCHECK") (A12D1 on 17828C) finds the variable; the game never sets MEMCHECK
+A29D3	memory checker on: [188ACB] (and [188AAC], set only while it is) is set only by AD028 from [188A42] bit 0, which B7455 sets only when getenv("MEMCHECK") (A12D1 on 17828C) finds the variable; the game never sets MEMCHECK
+A29F6	memory checker on: [188ACB] (and [188AAC], set only while it is) is set only by AD028 from [188A42] bit 0, which B7455 sets only when getenv("MEMCHECK") (A12D1 on 17828C) finds the variable; the game never sets MEMCHECK
+A2A0B	memory checker on: [188ACB] (and [188AAC], set only while it is) is set only by AD028 from [188A42] bit 0, which B7455 sets only when getenv("MEMCHECK") (A12D1 on 17828C) finds the variable; the game never sets MEMCHECK
+A2A47	memory checker on: [188ACB] (and [188AAC], set only while it is) is set only by AD028 from [188A42] bit 0, which B7455 sets only when getenv("MEMCHECK") (A12D1 on 17828C) finds the variable; the game never sets MEMCHECK
+A2A5C	memory checker on: [188ACB] (and [188AAC], set only while it is) is set only by AD028 from [188A42] bit 0, which B7455 sets only when getenv("MEMCHECK") (A12D1 on 17828C) finds the variable; the game never sets MEMCHECK
+A0B22	memory checker on: [188ACB] (and [188AAC], set only while it is) is set only by AD028 from [188A42] bit 0, which B7455 sets only when getenv("MEMCHECK") (A12D1 on 17828C) finds the variable; the game never sets MEMCHECK
+A196C	memory checker on: [188ACB] (and [188AAC], set only while it is) is set only by AD028 from [188A42] bit 0, which B7455 sets only when getenv("MEMCHECK") (A12D1 on 17828C) finds the variable; the game never sets MEMCHECK
+A7218	memory checker on: [188ACB] (and [188AAC], set only while it is) is set only by AD028 from [188A42] bit 0, which B7455 sets only when getenv("MEMCHECK") (A12D1 on 17828C) finds the variable; the game never sets MEMCHECK
+A8D97	memory checker on: [188ACB] (and [188AAC], set only while it is) is set only by AD028 from [188A42] bit 0, which B7455 sets only when getenv("MEMCHECK") (A12D1 on 17828C) finds the variable; the game never sets MEMCHECK
+A95AE	memory checker on: [188ACB] (and [188AAC], set only while it is) is set only by AD028 from [188A42] bit 0, which B7455 sets only when getenv("MEMCHECK") (A12D1 on 17828C) finds the variable; the game never sets MEMCHECK
+A98B4	memory checker on: [188ACB] (and [188AAC], set only while it is) is set only by AD028 from [188A42] bit 0, which B7455 sets only when getenv("MEMCHECK") (A12D1 on 17828C) finds the variable; the game never sets MEMCHECK
+AB784	memory checker on: [188ACB] (and [188AAC], set only while it is) is set only by AD028 from [188A42] bit 0, which B7455 sets only when getenv("MEMCHECK") (A12D1 on 17828C) finds the variable; the game never sets MEMCHECK
+A1121	memory checker on: [188ACB] (and [188AAC], set only while it is) is set only by AD028 from [188A42] bit 0, which B7455 sets only when getenv("MEMCHECK") (A12D1 on 17828C) finds the variable; the game never sets MEMCHECK
+A11CB	memory checker on: [188ACB] (and [188AAC], set only while it is) is set only by AD028 from [188A42] bit 0, which B7455 sets only when getenv("MEMCHECK") (A12D1 on 17828C) finds the variable; the game never sets MEMCHECK
+A1205	memory checker on: [188ACB] (and [188AAC], set only while it is) is set only by AD028 from [188A42] bit 0, which B7455 sets only when getenv("MEMCHECK") (A12D1 on 17828C) finds the variable; the game never sets MEMCHECK
+B8135	memory checker on: [188ACB] (and [188AAC], set only while it is) is set only by AD028 from [188A42] bit 0, which B7455 sets only when getenv("MEMCHECK") (A12D1 on 17828C) finds the variable; the game never sets MEMCHECK
+B81E7	memory checker on: [188ACB] (and [188AAC], set only while it is) is set only by AD028 from [188A42] bit 0, which B7455 sets only when getenv("MEMCHECK") (A12D1 on 17828C) finds the variable; the game never sets MEMCHECK
+B81F4	memory checker on: [188ACB] (and [188AAC], set only while it is) is set only by AD028 from [188A42] bit 0, which B7455 sets only when getenv("MEMCHECK") (A12D1 on 17828C) finds the variable; the game never sets MEMCHECK
+B8221	memory checker on: [188ACB] (and [188AAC], set only while it is) is set only by AD028 from [188A42] bit 0, which B7455 sets only when getenv("MEMCHECK") (A12D1 on 17828C) finds the variable; the game never sets MEMCHECK
+B825B	memory checker on: [188ACB] (and [188AAC], set only while it is) is set only by AD028 from [188A42] bit 0, which B7455 sets only when getenv("MEMCHECK") (A12D1 on 17828C) finds the variable; the game never sets MEMCHECK
+A1924	memory checker on: [188ACB] (and [188AAC], set only while it is) is set only by AD028 from [188A42] bit 0, which B7455 sets only when getenv("MEMCHECK") (A12D1 on 17828C) finds the variable; the game never sets MEMCHECK
+A1929	memory checker on: [188ACB] (and [188AAC], set only while it is) is set only by AD028 from [188A42] bit 0, which B7455 sets only when getenv("MEMCHECK") (A12D1 on 17828C) finds the variable; the game never sets MEMCHECK
+A3515	memory checker on: [188ACB] (and [188AAC], set only while it is) is set only by AD028 from [188A42] bit 0, which B7455 sets only when getenv("MEMCHECK") (A12D1 on 17828C) finds the variable; the game never sets MEMCHECK
+A3552	memory checker on: [188ACB] (and [188AAC], set only while it is) is set only by AD028 from [188A42] bit 0, which B7455 sets only when getenv("MEMCHECK") (A12D1 on 17828C) finds the variable; the game never sets MEMCHECK
+A34D7	[18D754] (a lock hook) is set only by A8E12, which nothing references (dead, docs/rounds/final-7-dead.txt), so it stays 0
+A357A	[18D754] (a lock hook) is set only by A8E12, which nothing references (dead, docs/rounds/final-7-dead.txt), so it stays 0
+A0EF8	[18D754] (a lock hook) is set only by A8E12, which nothing references (dead, docs/rounds/final-7-dead.txt), so it stays 0
+A0BFB	stack overflow: A8D1C's stack left below B0h, an abort (the game's stack is far larger, no generator comes near it)
+A1538	pow's error/negative-exponent arms: the game's only pow (sheet.c 3D2B6, libs.md) is 1.04^level, base nonzero, level at least 1
+A15F0	pow's error/negative-exponent arms: the game's only pow (sheet.c 3D2B6, libs.md) is 1.04^level, base nonzero, level at least 1
+AD130	memory checker on: [188ACB] (and [188AAC], set only while it is) is set only by AD028 from [188A42] bit 0, which B7455 sets only when getenv("MEMCHECK") (A12D1 on 17828C) finds the variable; the game never sets MEMCHECK
+AD168	memory checker on: [188ACB] (and [188AAC], set only while it is) is set only by AD028 from [188A42] bit 0, which B7455 sets only when getenv("MEMCHECK") (A12D1 on 17828C) finds the variable; the game never sets MEMCHECK
+AD1B1	memory checker on: [188ACB] (and [188AAC], set only while it is) is set only by AD028 from [188A42] bit 0, which B7455 sets only when getenv("MEMCHECK") (A12D1 on 17828C) finds the variable; the game never sets MEMCHECK
+AD209	memory checker on: [188ACB] (and [188AAC], set only while it is) is set only by AD028 from [188A42] bit 0, which B7455 sets only when getenv("MEMCHECK") (A12D1 on 17828C) finds the variable; the game never sets MEMCHECK
+B8EA7	memory checker on: [188ACB] (and [188AAC], set only while it is) is set only by AD028 from [188A42] bit 0, which B7455 sets only when getenv("MEMCHECK") (A12D1 on 17828C) finds the variable; the game never sets MEMCHECK
+B7489	memory checker on: [188ACB] (and [188AAC], set only while it is) is set only by AD028 from [188A42] bit 0, which B7455 sets only when getenv("MEMCHECK") (A12D1 on 17828C) finds the variable; the game never sets MEMCHECK
+B74BF	memory checker on: [188ACB] (and [188AAC], set only while it is) is set only by AD028 from [188A42] bit 0, which B7455 sets only when getenv("MEMCHECK") (A12D1 on 17828C) finds the variable; the game never sets MEMCHECK
+18D7C4	a hook called only from the memory checker's routines (A3350, A89E8, A8EB0, A8F9C, AD028, BB0BF, B92C7), all behind [188ACB] (MEMCHECK, see A0F9E)
+18D814	a hook called only from the memory checker's routines (A3350, A89E8, A8EB0, A8F9C, AD028, BB0BF, B92C7), all behind [188ACB] (MEMCHECK, see A0F9E)
+18D858	a hook called only from the memory checker's routines (A3350, A89E8, A8EB0, A8F9C, AD028, BB0BF, B92C7), all behind [188ACB] (MEMCHECK, see A0F9E)
+18D9B0	a hook called only from the memory checker's routines (A3350, A89E8, A8EB0, A8F9C, AD028, BB0BF, B92C7), all behind [188ACB] (MEMCHECK, see A0F9E)
+18DA90	a hook called only from the memory checker's routines (A3350, A89E8, A8EB0, A8F9C, AD028, BB0BF, B92C7), all behind [188ACB] (MEMCHECK, see A0F9E)
+18929C	abnormal termination: main installs jmem.c's abort 6A606 as the break handler (1005C, over [18929C]'s default A2D9E); A2D9E runs only from 6A606 (Ctrl-Break or a fatal abort, STATUS round 6)
+6A648	abnormal termination: main installs jmem.c's abort 6A606 as the break handler (1005C, over [18929C]'s default A2D9E); A2D9E runs only from 6A606 (Ctrl-Break or a fatal abort, STATUS round 6)
+18D8C0	the start-up writes B3913 (the float formatter) over [18D8C0]'s default B3A46 (boot_table.rs), so the not-linked default never runs
+AA1C8	AA1AD's body runs only with [18D7BC] = 1: the x87 emulator: the start-up's FPU probe (AA02C: fninit, fnstcw) installs it (AA058: [18D7BC] = 1, [188A04] = 3) only when it finds no coprocessor; the game runs on an x87 (and the harness's Unicorn has one, both sides)
+AA205	AA1AD's body runs only with [18D7BC] = 1: the x87 emulator: the start-up's FPU probe (AA02C: fninit, fnstcw) installs it (AA058: [18D7BC] = 1, [188A04] = 3) only when it finds no coprocessor; the game runs on an x87 (and the harness's Unicorn has one, both sides)
+AA20E	AA1AD's body runs only with [18D7BC] = 1: the x87 emulator: the start-up's FPU probe (AA02C: fninit, fnstcw) installs it (AA058: [18D7BC] = 1, [188A04] = 3) only when it finds no coprocessor; the game runs on an x87 (and the harness's Unicorn has one, both sides)
+AA217	AA1AD's body runs only with [18D7BC] = 1: the x87 emulator: the start-up's FPU probe (AA02C: fninit, fnstcw) installs it (AA058: [18D7BC] = 1, [188A04] = 3) only when it finds no coprocessor; the game runs on an x87 (and the harness's Unicorn has one, both sides)
+B763A	memory checker on (MEMCHECK, see A0F9E): B7622 calls these only past AC3EC's [188ACB] test
+B7643	memory checker on (MEMCHECK, see A0F9E): B7622 calls these only past AC3EC's [188ACB] test
+B7054	fflush(NULL): B704C's only reference is AB574's jmp (AB593), which flushes the checker's log [1AD3D4] after testing it non-null (AB585), behind [188A43] bit 4 (MEMCHECK's options)
+9DB7E	9DB3F(0) (restore the break vectors): its callers pass 6A606 (main, 1005C) or [18929C] after testing it non-zero (AD113/AD239)
+BAF8F	DPMI 0202h (get an exception vector) failing (carry set): DOS/4GW doesn't fail it for the vectors in the table at 1892F4
+BAFB4	DPMI 0203h (set an exception vector) failing (carry set): DOS/4GW doesn't fail it for the vectors in the table at 1892F4
+A05C0	SOS device type A005h, which the game's OPL setup never configures (hwlibs.md)
+A72BC	SOS device type A005h, which the game's OPL setup never configures (hwlibs.md)
+A8598	the FEh song-jump marker, which no song uses (hwlibs.md)
+A8634	the FEh song-jump marker, which no song uses (hwlibs.md)
+AA47E	scanf's %e/%f/%g: the game's only scanf calls are sscanf A16F8 from 44DC0 with "%d" and fscanf A31A6 from 82811 with "%s %s" (hwlibs.md)
+AA496	scanf's %[: the game's only scanf calls are sscanf A16F8 from 44DC0 with "%d" and fscanf A31A6 from 82811 with "%s %s" (hwlibs.md)
+AA4A1	scanf's %c: the game's only scanf calls are sscanf A16F8 from 44DC0 with "%d" and fscanf A31A6 from 82811 with "%s %s" (hwlibs.md)
+A19CD	exp overflow (above A198E's 709.78) inside pow's general path: the game's only pow is 1.04^level (sheet.c 3D2B6, libs.md)
+A3067	fopen in append mode: the image's only append mode string, "at" at 177814, is used only by the abort handler A2D9E (A2E3B, guarded at 18929C)
+A32F3	closing a temporary file (+0Dh bit 3): nothing sets that bit - mode_flags/open_on (A2EFC/A2FB0) set +0Ch only, ACA33 +0Dh 20h/02h, A368F +0Dh bits 0 and 2, AC7F6 4003h, the std streams' initial flags are 1-3
+A32FA	closing a temporary file (+0Dh bit 3): nothing sets that bit - mode_flags/open_on (A2EFC/A2FB0) set +0Ch only, ACA33 +0Dh 20h/02h, A368F +0Dh bits 0 and 2, AC7F6 4003h, the std streams' initial flags are 1-3
+ACB3F	a read from a device stream (+0Dh 20h): the game reads only disk files; stdin (189088) is named only by the runtime's own stream-table walks (AC7F6, B727C, B9D17)
+ACB6D	a read from an unbuffered device stream (+0Ch 2400h): the game reads only disk files; stdin (189088) is named only by the runtime's own stream-table walks (AC7F6, B727C, B9D17)
+=9DB97	called only from the processor-exception and break dispatcher BAF00-BAF3E (outside any listed routine), which BAF6D installs through DPMI 0203h (BAFA8) for the exceptions listed at 1892F4: it runs only on a processor exception or a break, which ends the game
+=9DBBA	called only from the processor-exception and break dispatcher BAF00-BAF3E (outside any listed routine), which BAF6D installs through DPMI 0203h (BAFA8) for the exceptions listed at 1892F4: it runs only on a processor exception or a break, which ends the game
+=BAE4A	called only from the processor-exception and break dispatcher BAF00-BAF3E (outside any listed routine), which BAF6D installs through DPMI 0203h (BAFA8) for the exceptions listed at 1892F4: it runs only on a processor exception or a break, which ends the game
+=BAE72	called only from the processor-exception and break dispatcher BAF00-BAF3E (outside any listed routine), which BAF6D installs through DPMI 0203h (BAFA8) for the exceptions listed at 1892F4: it runs only on a processor exception or a break, which ends the game
+=B3D00-B6D00	the x87 emulator: the start-up's FPU probe (AA02C: fninit, fnstcw) installs it (AA058: [18D7BC] = 1, [188A04] = 3) only when it finds no coprocessor; the game runs on an x87 (and the harness's Unicorn has one, both sides) (B3E64 decodes the x87 escapes, B4006-B6C36 its operations, entered from its own dispatch tables B3BD0/B3CD0)
+=A9960	called only from A9A77's helper table at 18DAF8 (code at A9A81-A9E9x outside any listed routine); A9A77's only caller is pow's negative-exponent arm A15F0 (guarded)
+=B8849-BAA60	scanf's float converter: B3A38 (outside any listed routine) calls B8849 (strtod) and the cluster B8849-BAA60 behind it; B3A38 is reached only through [18D8C4] (set by AA00C), which only AA931 (scanf's %e/%f/%g, guarded at AA47E) calls
+A6CEB	memory checker on (MEMCHECK, see A0F9E): A6CBC reports only past A3477's [188ACB] test
+>A3E97	SOS's DPMI memory lock (the sample driver): it loads each region's start and end (mov edx/eax, imm; sub) for A64D9; the addresses are only taken, never called
+>A4209	SOS's DPMI memory lock (the MIDI driver): it loads each region's start and end (mov edx/eax, imm; sub) for A64D9; the addresses are only taken, never called
+>A45C4	SOS's DPMI memory lock's unlock (the sample driver): it loads each region's start and end (mov edx/eax, imm; sub) for A64D9; the addresses are only taken, never called
+>A4873	SOS's DPMI memory lock's unlock (the MIDI driver): it loads each region's start and end (mov edx/eax, imm; sub) for A64D9; the addresses are only taken, never called
+>9E9C2	the callbacks SOS's second driver system hands the loaded sample driver (far pointers stored at 18BB2C-18BBF0): only that driver calls them, and it is stubbed on both sides (9F4DE: the front end's mixer stands in)
+=A526A	no real reference: its one raw match, at 9819F in 980DF, is the bytes of `push 0xA52` (a line number for A0ED9) and the call after it, through its register-push entry A5266
