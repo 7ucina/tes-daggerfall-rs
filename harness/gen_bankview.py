@@ -17,10 +17,10 @@ or a ship's 19Fh, with a number that names a model in ARCH3D.BSA, or a
 number that doesn't; or another kind), a byte number, the rest random
 (the place +24h.. moderate, now and then large). With no house or ship
 among them the original's centre is three stack locals as the stack left
-them: logged at 6C3FD ("S x y z") and fed to the port.
+them: logged at 6C39A ("S x y z") and fed to the port.
 
 Lines:
-  case N | dist zin zout region cidx weather clock light count | RECS hex |
+  case N | dist zin zout region cidx weather clock light count refused | RECS hex |
     S x y z | <scene log: X the fatal box's text> | ok|fault|exit|hang |
     scr <digest> dg <digest> xn <digest> recs <digest>
   start REGION LOCATION t     (the blocks after the first)
@@ -89,12 +89,13 @@ def record(r, houses, ships, aimed):
 
 
 class Stale:
-    """6C3FD: the centre's three locals ([ebp-28h], -24h, -20h) as the
-    first loop leaves them (as the stack left them with no house)."""
+    """6C39A: the centre's three locals ([ebp-28h], -24h, -20h) before the
+    first loop sets them (as the stack left them: with no house among the
+    records they stay so)."""
     def __init__(self, e):
         self.e = e
         self.v = (0, 0, 0)
-        e.uc.hook_add(UC_HOOK_CODE, self.hit, begin=0x6c3fd, end=0x6c3fd)
+        e.uc.hook_add(UC_HOOK_CODE, self.hit, begin=0x6c39a, end=0x6c39a)
 
     def hit(self, uc, addr, size, _):
         bp = self.e.reg('ebp')
@@ -147,9 +148,13 @@ def block(s, rng, houses, ships, count, first):
         e.w8(0x195E2A + cidx, weather)
         e.w32(0x46C, clock)
         e.w32(0x136911, light)
+        # the frame refused earlier ([132F58]: the textures dropped and
+        # loaded again after this frame)
+        refused = 1 if rng.random() < 0.2 else 0
+        e.w8(0x132F58, refused)
         e.write(RECS, recs)
-        head = 'case %d | %x %d %d %d %d %d %x %x %d | %s' % (n, dist, zin, zout, region, cidx, weather, clock,
-                                                             light, cnt, recs.hex())
+        head = 'case %d | %x %d %d %d %d %d %x %x %d %d | %s' % (n, dist, zin, zout, region, cidx, weather, clock,
+                                                                light, cnt, refused, recs.hex())
         try:
             e.call(0x6c29b, eax=cnt, edx=RECS, budget=BUDGET)
             out = 'ok'

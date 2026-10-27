@@ -43,6 +43,7 @@ fn bank_view_matches_the_original() {
         m.w32(0x46C, common::hex(o[6]));
         m.w32(0x13_6911, common::hex(o[7]));
         let cnt: u32 = o[8].parse().unwrap();
+        m.w8(0x13_2F58, o[9].parse().unwrap());
         for (i, b) in recs.iter().enumerate() {
             m.w8(RECS + i as u32, *b);
         }
