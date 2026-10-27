@@ -1050,10 +1050,25 @@ fn startup_routines_run() {
     assert_eq!(e.m.r32(pool + 4), 0x9797_9797);
     // 4FF57: the region tables freed, exit 0
     assert_ne!(e.m.r32(daggerfall::map::POLITIC), 0x9797_9797, "POLITIC.PAK loaded");
+    e.m.w32(daggerfall::map::LOCATION_COUNT, 5);
     answer(&mut e, 0x4_FF57, &[0]);
     assert_eq!(e.m.exit_code, Some(0));
     assert_eq!(e.m.r32(daggerfall::map::POLITIC), 0x9797_9797, "the region tables freed");
     assert_eq!(e.m.r32(0x19_5C44), 0x9797_9797, "the work block freed");
+    // the shut-down's ported calls (hwlibs): the region's area left
+    // (86314: its location table gone), sound.c's shut-down 68B1B
+    assert_eq!(e.m.r32(daggerfall::map::LOCATION_COUNT), 0, "86314 cleared the location count");
+    // printf (9DAEE) to stdout: "%d.\n" of 1234 is 6 characters; the
+    // checker's call-site note 9DA1C
+    let fmt = 0x3E_F800u32;
+    for (i, b) in b"%d.\n\0".iter().enumerate() {
+        e.m.w8(fmt + i as u32, *b);
+    }
+    assert_eq!(answer(&mut e, 0x9_DAEE, &[fmt, 1234]), 6, "printf's count");
+    answer(&mut e, 0x9_DA1C, &[0x5A, 0x17_0000]);
+    for a in [0x8_6314, 0x6_8B1B, 0x9_DAEE, 0x9_DA1C] {
+        assert_eq!(e.defaulted().get(&a), None, "{a:x} runs for real");
+    }
 }
 
 /// The services' leftovers (engineservices.rs): the cell byte 96959, the

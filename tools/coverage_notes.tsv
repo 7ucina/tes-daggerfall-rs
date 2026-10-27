@@ -226,3 +226,25 @@ A167C	inline	turnmisc::chop	turnmisc	x87 FISTP chop, ported inline where used (l
 99C1B	dead	-	docs/rounds/audit-3.md	no reference anywhere in the image (color.c+)
 9CD32	dead	-	docs/rounds/audit-3.md	no reference anywhere in the image (travel.c)
 9D960	dead	-	docs/rounds/audit-3.md	no reference anywhere in the image (travel.c)
+
+# --- hardware and extender calls stubbed on both sides (docs/rounds/hwlibs.md); PORT is the port's
+# call site (answered by address), TEST the test whose generator stubs it and compares the call
+12B47E	stubbed	walk::arrow	walk	int 33h 0Bh, the mouse's motion counters: the Engine's apply_input writes the turn's motion itself (gen_walk, gen_turns stub it)
+13A52	stubbed	mainloop::iteration	turns	the screenshot key: 13AB6 writes a PCX to disk; the front end has dagger-view --shot (gen_turns stubs it)
+13AB6	stubbed	mainloop::iteration	turns	the screenshot's PCX writer, reached only from 13A52 (stubbed)
+152B00	stubbed	gameinit::init	gameinit	the joystick's probe (game port 201h, a BIOS-tick wait) and its int 1Ch hook; the Engine's joystick input is input.rs's
+152C40	stubbed	optscreens::calibrate	optscreens	the joystick's centre: four BIOS ticks of 152BDC's port readings averaged; no game port in the port
+2B5EF	stubbed	mainloop::iteration	turns	qcom.c's debug window (a developer's key); stubbed on both sides (gen_turns, gen_frame)
+C7F00	stubbed	mainloop::iteration	turns	int 2Fh 1680h, the time slice given up under Windows/DPMI: no effect on the game
+CDD81	stubbed	frame::show	frame	the frame shown: 14395C copies the page to the VGA on the retrace; the front end shows the Engine's screen (and takes a feed's input there)
+CE88D	stubbed	shutdown::shutdown	shutdown	int 33h 1Ah, the mouse driver's sensitivity; the front end's mouse is its own
+CE8B2	stubbed	setups::timer_start	setups	the PIT's channel-0 count (ports 43h/40h); the Engine's timers are apply_input's
+CE8C4	stubbed	mainloop::restart	frame	the real-mode interrupt table (1 KB at 0) copied to CDE4F; no real-mode table in the port's flat memory
+7EF20	stubbed	shutdown::shutdown	shutdown	DPMI 0101h, the DOS memory block [1A5A54] freed (flag [196281] cleared) just before exit
+7EF86	stubbed	turnmisc::mouse_poll	turnmisc	DPMI 0300h, a real-mode int 33h through the transfer buffer at 1A5A1E; the front end's mouse is the Engine's input
+12A230	stubbed	shutdown::shutdown	shutdown	XnGine's shut-down: its renderer, model and world buffers freed (136A98, 1360CC, C2D62, 149F98) just before exit
+142764	stubbed	shutdown::xn_done	shutdown	XnGine's keyboard handler: int 9's vector put back (A12A6)
+143700	stubbed	shutdown::xn_done	shutdown	XnGine's video: the driver's close, its buffer freed, the BIOS text mode set again (int 10h)
+149EF8	stubbed	shutdown::quit_all	shutdown	XnGine's last buffer [147958] freed just before exit
+152BA8	stubbed	shutdown::shutdown	shutdown	the joystick's int 1Ch vector put back (A12A6)
+C0580	stubbed	shutdown::xn_done	shutdown	the critical-error vector (int 24h) put back and its handler's memory unlocked (9957D, DPMI)
