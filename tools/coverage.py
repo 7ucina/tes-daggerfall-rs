@@ -68,7 +68,7 @@ for p in glob.glob(os.path.join(root, 'src/*_ported.txt')):
 # tools/coverage_notes.tsv: routines the doc convention can't show, each
 # with its evidence (see that file's header). Every entry names a test
 # that exists and a port function that exists, or the run fails.
-NOTE_KINDS = ('inline', 'modelled', 'stubbed', 'dead')
+NOTE_KINDS = ('inline', 'modelled', 'stubbed', 'dead', 'unreachable')
 notes = {}
 note_errors = []
 srcs_text = {p: open(p).read() for p in glob.glob(os.path.join(root, 'src/**/*.rs'), recursive=True)}
@@ -85,7 +85,7 @@ for n, line in enumerate(open(os.path.join(root, 'tools/coverage_notes.tsv')), 1
         note_errors.append('line %d: %s is not a function start' % (n, addr))
     if kind not in NOTE_KINDS:
         note_errors.append('line %d: kind %r' % (n, kind))
-    if kind != 'dead':
+    if kind not in ('dead', 'unreachable'):
         # the test: tests/NAME.rs, or NAME::fn inside it
         tname = test.split('::')[0]
         tpath = os.path.join(root, 'tests', tname + '.rs')
@@ -99,7 +99,8 @@ for n, line in enumerate(open(os.path.join(root, 'tools/coverage_notes.tsv')), 1
                    for p, t in srcs_text.items() if os.path.basename(p) == mod + '.rs'):
             note_errors.append('line %d: no fn %s in src/%s.rs' % (n, fn, mod))
     elif test != '-' and not os.path.exists(os.path.join(root, test)):
-        # a dead routine's evidence: '-' or a file showing it (a listing)
+        # a dead or unreachable routine's evidence: '-' or a file showing
+        # it (a listing)
         note_errors.append('line %d: no %s' % (n, test))
     notes[a] = (kind, port, test, why)
 if note_errors:
@@ -244,6 +245,10 @@ def classify():
              generator also stubs - see -v for the generator);
     dead     no reference anywhere in the image (or only from other dead
              routines), confirmed with tools/rawrefs.py;
+    unreachable referenced, but every path to it crosses a branch the
+             shipped game never takes (the memory checker's MEMCHECK, an
+             SOS device it never configures...): tools/libguards.py with
+             the guards in tools/lib_guards.tsv;
     none     named nowhere in src/ or harness/; split by whether the
              original reaches it from main 10010 through direct calls
              (calls through tables aren't followed, so 'unreached' is an
@@ -322,7 +327,7 @@ def classify():
         note = notes.get(a, ('',))[0]
         if a in tested or note == 'inline':
             cls[a] = 'tested'
-        elif note in ('modelled', 'stubbed', 'dead'):
+        elif note in ('modelled', 'stubbed', 'dead', 'unreachable'):
             cls[a] = note
         elif a in cited:
             cls[a] = 'ported'
@@ -346,7 +351,7 @@ def classify():
 if classes:
     cls = classify()
     names = ('tested', 'ported', 'modelled', 'stubbed', 'exercised', 'hooked', 'none-reached', 'none-table',
-             'none-linked', 'none-pointed', 'none-unreached', 'dead')
+             'none-linked', 'none-pointed', 'none-unreached', 'dead', 'unreachable')
     for part, keep in (('game (below C0000h)', lambda a: a < 0xc0000),
                        ('XnGine (C0000h on)', lambda a: a >= 0xc0000)):
         xs = [a for a in funcs if keep(a)]
