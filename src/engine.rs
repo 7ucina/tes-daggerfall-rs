@@ -879,6 +879,11 @@ impl Defaults {
                 let _ = crate::clickscreen::popup_frame(m, &mut Screens(self));
                 return 0;
             }
+            // the generic menu's second button (the shop's sale)
+            0x7_69ED => {
+                let _ = crate::clickscreen::menu_action(m, &mut Screens(self));
+                return 0;
+            }
             // 15674(obj): start talking (talk.rs: refusals, disposition,
             // the language fee or the conversation 14AE8, which puts the
             // game in mode 0Ch for the screen below); 756C6(npc): plain
