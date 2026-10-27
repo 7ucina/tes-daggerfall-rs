@@ -62,7 +62,7 @@ pub trait FrameHooks {
     fn stale(&mut self, m: &mut Machine, addr: u32) -> u32;
     /// The screen frames whose hooks are drawing and input (the spellbook
     /// 4193C, options 433DA, the item maker 56004, the magic-item list
-    /// 5D876): a front end with its own drawing and input runs the frame
+    /// 5D876, the potion maker 8F31F): a front end with its own drawing and input runs the frame
     /// at `addr` itself and answers true. The default (false) runs the
     /// port here, its hooks by address (`ByCall`).
     fn screen(&mut self, _m: &mut Machine, _addr: u32) -> bool {
@@ -296,6 +296,12 @@ impl<H: FrameHooks> crate::sweep::SweepHooks for ByCall<'_, H> {
     }
     fn collide(&mut self, m: &mut Machine, obj: u32, to: &Move) {
         AiHooks::collide(self, m, obj, to, 0);
+    }
+}
+
+impl<H: FrameHooks> crate::potionmaker::PotionHooks for ByCall<'_, H> {
+    fn call(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32 {
+        ByCall::call(self, m, addr, args)
     }
 }
 
@@ -900,6 +906,7 @@ fn screen(m: &mut Machine, h: &mut impl FrameHooks, addr: u32) -> Option<()> {
         0x7_5BF2 => clickscreen::frame(m, &mut b, clickscreen::Screen::Daedra),
         0x7_6826 => clickscreen::frame(m, &mut b, clickscreen::Screen::Menu),
         0x1_4EA8 => crate::talkscreen::frame(m, &mut b),
+        0x8_F31F => crate::potionmaker::frame(m, &mut b),
         _ => clickscreen::popup_frame(m, &mut b),
     };
     done(b.failed, r)
@@ -1296,9 +1303,8 @@ pub fn frame(m: &mut Machine, h: &mut impl FrameHooks) -> Option<()> {
     }
     h.call(m, 0x4_BAE2, &[]);
     m.w32(STAGE, 0x71);
-    for a in [0x4_4E89, 0x8_F31F] {
-        h.call(m, a, &[]);
-    }
+    h.call(m, 0x4_4E89, &[]);
+    screen(m, h, 0x8_F31F)?;
     let mut b = ByCall::new(h);
     let r = m.guard(|m| crate::spellmaker::frame(m, &mut b)).flatten();
     done(b.failed, r)?;

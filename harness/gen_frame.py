@@ -122,7 +122,7 @@ ARGS = {
     # a picture's record and showing the new object
     0x12a608: 2, 0x135de4: 2, 0x7e31c: 1,
     # 1025B's other systems
-    0x26476: 0, 0x3533f: 0, 0x78235: 0, 0xcdb7a: 3, 0x4bae2: 0, 0x44e89: 0, 0x8f31f: 0,
+    0x26476: 0, 0x3533f: 0, 0x78235: 0, 0xcdb7a: 3, 0x4bae2: 0, 0x44e89: 0,
     0x92903: 0, 0x685ec: 0,
     # the four screens' frames run for real (src/frame.rs: the character
     # sheet 3B59E, the book reader 59C84, the logbook 6A75C, the bank
@@ -337,7 +337,8 @@ def spin(uc, a, size, _):
 
 
 # (and click.c's 75A83, 75D0D, 76970, the conversation's 15F5C and 14FCE)
-for a_ in (0x4333b, 0x43500, 0x5d911, 0x56073, 0x560f0, 0x561e6, 0x37740, 0x75a83, 0x75d0d, 0x76970, 0x15f5c, 0x14fce):
+for a_ in (0x4333b, 0x43500, 0x5d911, 0x56073, 0x560f0, 0x561e6, 0x37740, 0x75a83, 0x75d0d, 0x76970, 0x15f5c, 0x14fce,
+           0x8fc87):
     e.uc.hook_add(UC_HOOK_CODE_, spin, begin=a_, end=a_)
 
 # The links' five ported callees run for real when the links call them
@@ -743,8 +744,10 @@ SCREEN_CODE = [(0x4330a, 0x4374c), (0x55e35, 0x562a1), (0x5d74a, 0x5da1d), (0x41
                (0x75968, 0x75a75), (0x75bf2, 0x75cff), (0x76826, 0x76952), (0x75101, 0x75172),
                (0x392ad, 0x3937b),
                # the conversation's frame and drawing (talkscreen.rs)
-               (0x14ea8, 0x15176), (0x15176, 0x1566f)]
-TALK_CODE = SCREEN_CODE[-2:]
+               (0x14ea8, 0x15176), (0x15176, 0x1566f),
+               # the potion maker's frame, open, close, walk and recipe (potionmaker.rs)
+               (0x8f246, 0x9046d)]
+TALK_CODE = SCREEN_CODE[-3:-1]
 
 
 def callers(m):
@@ -841,7 +844,19 @@ INSIDE = {
               0x7d62b: (4, 3, 12), 0x1b470: (2, 0, 0), 0xa0024: (3, 0, 0), 0x8da91: (1, 0, 0),
               0xcd33a: (3, 0, 0)},
     0x4c242: {},
+    # the potion maker's frame 8F31F (potionmaker.rs): its files, pictures,
+    # messages, the pick list, the sound, the recipe checked and made, the
+    # buttons' handlers (8FC79's own calls from 8F55F / 8F59B run for
+    # real), the items' namers (their first argument the chooser's stack
+    # buffer, the port's potion.rs SCRATCH: logged as that) and the fatal
+    # box (an item past the templates)
+    0x8f31f: {0x6cb53: (1, 0, 0), 0x135d00: (3, 0, 0), 0x3f09f: (1, 0, 0), 0x3ec2a: (1, 0, 0),
+              0x392ad: (0, 0, 0), 0x69938: (3, 0, 0), 0x9046d: (1, 0, 0), 0x90572: (1, 0, 0),
+              0x8f1b2: (1, 0, 0), 0x8eebc: (1, 0, 0), 0x8ee48: (1, 0, 0), 0x8ee7a: (1, 0, 0),
+              0x8fc79: (1, 0, 0), 0x60430: (2, 0, 0), 0x6077f: (2, 0, 0), 0x5f75b: (2, 0, 0),
+              0x50069: (1, 0, 0)},
 }
+POTION_SCRATCH = 0x3e8000
 # ... and what the ports run for real that the frame stubs: qinit.rs's
 # load reads the quest file with disk::load_file (6CB53 and the path
 # its finder builds, 6D13E, as REAL_FROM does for 78566)
@@ -870,8 +885,12 @@ def inside_stub(addr):
         if c is not None and addr in INSIDE_REAL.get(c, ()):
             return emu.PASS
         if c is not None and addr in INSIDE[c]:
+            if c == 0x8f31f and addr == 0x8fc79 and m.u32(m.reg('esp')) in (0x8f55f, 0x8f59b):
+                return emu.PASS
             nr, ns, pop = INSIDE[c][addr]
             args = [m.reg(x) for x in REGS[:nr]] + [m.stack_arg(i) for i in range(ns)]
+            if c == 0x8f31f and addr in (0x60430, 0x6077f, 0x5f75b):
+                args[0] = POTION_SCRATCH
             calls.append(' '.join('%x' % v for v in [addr] + args))
             m.set_reg('eax', answer(addr))
             m.pop_args = pop
@@ -892,7 +911,7 @@ MODE_PIC = HUDZ + 0x800
 MODE_SCREEN = HUDZ + 0x10000
 
 
-def modes_writes(r, player):
+def modes_writes(r, player, force=None):
     """PART 1's modes block: one of the modes the frame's ported screens
     and systems run in (the conversation 14EA8, the item maker 56004, the
     magic-item list 5D876, click.c's screens and popup, the text panel
@@ -910,6 +929,8 @@ def modes_writes(r, player):
     kind = r.choice(['talk', 'maker', 'icons', 'repair', 'daedra', 'menu', 'popup', 'panel', 'ticker',
                      'levelup', 'timers', 'training', 'pictures', 'spellmaker', 'court', 'pending',
                      'levelup', 'spellmaker', 'spellmaker', 'quest'])
+    if force:
+        kind = force
     MODE_KIND[0] = kind
     text = r.choice([b'Hello', b'A line\rand another\rthird', b'', b'x' * 60, b'Wide text in the panel here'])
     w = [(MODE_TEXT + i, 1, c) for i, c in enumerate(text + b'\0')]
@@ -1068,6 +1089,26 @@ def modes_writes(r, player):
             mouse += [(0x12ac04, 2, (px + r.randrange(4, 40)) & 0xffff), (0x12ac06, 2, (py + r.randrange(4, 40)) & 0xffff),
                       (0x12ac00, 1, [0, 1, 1]), (0x196279, 1, 0)]
         fw += [(0x196274, 1, [0, 0, 8])] + mouse
+    elif kind == 'potion':
+        # the potion maker up (mode 1, no box over it): its background, the
+        # potion's name, nothing chosen or the player's objects chosen, the
+        # mouse on a button (187FE0: x0 y0 x1 y1 handler), a slot or anywhere
+        w += [(0x195be8, 4, pic()), (0x1aa3e8, 4, MODE_TEXT), (0x12da44, 2, r.choice([0, 9])),
+              (0x136915, 4, HUDZ + 0x4000 - 0x1400)]
+        for i in range(8):
+            w += [(0x1a9bbc + 4 * i, 4, r.choice([0, 0, 0, player]))]
+        for a in range(0x1a9bb4, 0x1a9bbc):
+            w += [(a, 1, r.choice([0xfe, 0xfe, r.randrange(0x10)]))]
+        w += [(e.u32(0x195be0) + 0x85, 4, r.choice([0, 100, 100000]))]
+        bt = [(e.u16(0x187fe0 + 12 * i), e.u16(0x187fe2 + 12 * i), e.u16(0x187fe4 + 12 * i),
+               e.u16(0x187fe6 + 12 * i)) for i in range(5)]
+        x0, y0, x1, y1 = r.choice(bt)
+        at = r.choice([((x0 + x1) // 2, (y0 + y1) // 2), ((x0 + x1) // 2, (y0 + y1) // 2),
+                       (0xdd + r.randrange(0x70), 0x1e + r.randrange(0x98)),
+                       (0x10 + r.randrange(0xa8), 0x1e + r.randrange(0x98)), (r.randrange(320), r.randrange(200))])
+        mouse += [(0x12ac04, 2, at[0]), (0x12ac06, 2, at[1]), (0x12ac00, 1, [0, 1, 1, 2]),
+                  (0x196279, 1, [0, 0, 1]), (0x142309, 1, [0, 0, 0, 1])]
+        fw += [(0x196274, 1, 1), (0x19626f, 1, [0, 0, 0, 1])] + mouse
     elif kind == 'quest':
         # a picked quest started (4C242): a real one (or none on disk)
         # with the quests' list at the top of memory - its object made
@@ -1091,7 +1132,9 @@ AIMS = {'main': 100, 1: 40, 2: 120}.get(PART, 0) + LINKS2
 # PART 1's last block (its own stream): the modes the frame's ported
 # screens and systems wait for, one per case (MODES, modes_writes)
 NMODES = 240 if PART == 1 else 0
-for n in range(count + AIMS + NMODES):
+# ... then the potion maker's (8F31F), each its own stream likewise
+NPOTION = 60 if PART == 1 else 0
+for n in range(count + AIMS + NMODES + NPOTION):
     aimed = n >= count and PART == 'main'
     modes = PART == 1 and n >= count + AIMS
     links_aim = n >= count and PART == 1 and not modes
@@ -1104,7 +1147,9 @@ for n in range(count + AIMS + NMODES):
     if modes:
         # each case its own stream (so one can be rerun alone)
         r = random.Random((SEED * 1000 + 14) * 100000 + n - count - AIMS)
-    elif os.environ.get('FRAME_MODES_ONLY'):
+        if os.environ.get('FRAME_POTION_ONLY') and n - count - AIMS < NMODES:
+            continue
+    elif os.environ.get('FRAME_MODES_ONLY') or os.environ.get('FRAME_POTION_ONLY'):
         # (debugging the modes block alone: the cases before it skipped)
         continue
     if mon_aim or links2:
@@ -1241,7 +1286,7 @@ for n in range(count + AIMS + NMODES):
     mode_fw = []
     MODE_KIND[0] = None
     if modes:
-        mw, mode_fw = modes_writes(r, player)
+        mw, mode_fw = modes_writes(r, player, 'potion' if n - count - AIMS >= NMODES else None)
         w += mw
         # the player's and the creatures' 27 equipment slots (block +
         # 16Fh) cleared: as the pool's words 67C04, 2F9EE and the hit

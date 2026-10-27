@@ -772,6 +772,11 @@ impl Defaults {
                 let _ = crate::automap::screen(m, &mut Screens(self));
                 return 0;
             }
+            // 28940: the old map files pruned (townmap.rs)
+            0x2_8940 => {
+                let _ = crate::townmap::prune(m);
+                return 0;
+            }
             0x3_B1F3 => return crate::charsheet::open(m, self, args.first().copied().unwrap_or(0)).unwrap_or(0),
             0x3_B436 => return crate::charsheet::close(m, self).unwrap_or(0),
             0x6_A683 => return crate::logbook::open(m, self, args.first().copied().unwrap_or(0)).unwrap_or(0),
@@ -1220,7 +1225,8 @@ impl FrameHooks for Defaults {
     /// The screens drawn and fed by `Screens` (see `answer`).
     fn screen(&mut self, m: &mut Machine, addr: u32) -> bool {
         match addr {
-            0x4_193C | 0x4_33DA | 0x5_6004 | 0x5_D876 | 0x7_5968 | 0x7_5BF2 | 0x7_6826 | 0x7_5101 | 0x1_4EA8 => {
+            0x4_193C | 0x4_33DA | 0x5_6004 | 0x5_D876 | 0x7_5968 | 0x7_5BF2 | 0x7_6826 | 0x7_5101 | 0x1_4EA8
+            | 0x8_F31F => {
                 self.answer(m, addr, &[]);
                 true
             }
@@ -1310,6 +1316,21 @@ impl Engine {
     pub fn new_game(img: &Image, opts: &Options) -> Result<Engine, String> {
         let b = boot::boot(img, &["Z.CFG"], &["PATH=C:\\"]).ok_or("boot")?;
         let mut e = Engine { m: b.m, h: Defaults::default() };
+        if opts.sound {
+            let dir = Image::path().parent().map(|p| p.to_path_buf()).unwrap_or_default();
+            e.h.audio = Some(Box::new(crate::engineaudio::Audio::load(&dir)?));
+        }
+        e.setup(opts)?;
+        Ok(e)
+    }
+
+    /// `new_game` with the front end's input feeding creation's screens
+    /// (`Creation::intro` and the rest take their input from `feed` rather
+    /// than their scripts, as a modal loop inside a turn does); the feed
+    /// stays set afterwards.
+    pub fn new_game_fed(img: &Image, opts: &Options, feed: Feed) -> Result<Engine, String> {
+        let b = boot::boot(img, &["Z.CFG"], &["PATH=C:\\"]).ok_or("boot")?;
+        let mut e = Engine { m: b.m, h: Defaults { feed: Some(feed), ..Defaults::default() } };
         if opts.sound {
             let dir = Image::path().parent().map(|p| p.to_path_buf()).unwrap_or_default();
             e.h.audio = Some(Box::new(crate::engineaudio::Audio::load(&dir)?));
@@ -2177,7 +2198,22 @@ impl crate::automap::AutomapHooks for Screens<'_> {
         self.0
     }
     fn call(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32 {
-        crate::msgbox::ModalHooks::call(self, m, addr, args)
+        match addr {
+            // the town map (townmap.rs): the screen, its pan and click
+            0x2_7A10 => {
+                let _ = crate::townmap::screen(m, self);
+                0
+            }
+            0x2_814E => {
+                crate::townmap::pan(m, args.first().copied().unwrap_or(0));
+                0
+            }
+            0x2_8547 => {
+                crate::townmap::click(m, self);
+                0
+            }
+            _ => crate::msgbox::ModalHooks::call(self, m, addr, args),
+        }
     }
     fn release_key(&mut self, m: &mut Machine) {
         self.0.let_go(m, 1);
