@@ -106,6 +106,16 @@ pub fn route(m: &mut Machine, d: &mut Defaults, addr: u32, args: &[u32]) -> Opti
             crate::logbook::add_entry(m, a(0), a(1), a(2));
             0
         }
+        // talk's copy to the logbook: the button 15F1E and the append
+        // 6B130 to copyfile.dat on the DOS model (logbook.rs)
+        0x1_5F1E => {
+            let _ = crate::logbook::copy_button(m, d);
+            0
+        }
+        0x6_B130 => {
+            let _ = crate::logbook::copy_append(m, d, a(0));
+            0
+        }
         _ => return None,
     };
     Some(r)
