@@ -567,9 +567,6 @@ pub fn weather_fall(m: &mut Machine, h: &mut impl SkyHooks) {
     m.w16(WEATHER_BOTTOM, kept);
 }
 
-/// The Engine's routes: the fog 50C23 (fog.rs), the sky 3478D, the rain's
-/// speeds C9C70 (pace.rs), the rain and snow 3533F and XnGine's rain C9A89
-/// and snow C9CB9 (weather.rs). Some(EAX) when `addr` is one.
 /// 34F3F: a minute of the sky: the view turned as the player looks
 /// (137000/137725, the pitch to 11 bits here too), the sun on its orbit
 /// (351B6: 1000 out, a turn every 9C4h minutes) and its phase [198580]
@@ -597,6 +594,9 @@ fn orbit(m: &mut Machine, at: u32, dist: u32, t: u32, period: u32) {
     m.w32(at.wrapping_add(4), y.wrapping_neg());
 }
 
+/// The Engine's routes: the fog 50C23 (fog.rs), the sky 3478D, the rain's
+/// speeds C9C70 (pace.rs), the rain and snow 3533F and XnGine's rain C9A89
+/// and snow C9CB9 (weather.rs). Some(EAX) when `addr` is one.
 pub fn route(m: &mut Machine, h: &mut impl SkyHooks, addr: u32) -> Option<u32> {
     match addr {
         0x3_4F3F => {
