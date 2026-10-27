@@ -27,7 +27,7 @@ set now and then).
 
 Lines:
   case N | dx dz first eye pitch heading bob cheat redraw mseed mmask cy
-    initnote tail clock | notes HEX | pick P | hide O,V;... | text T |
+    initnote tail clock | notes HEX | pick P | hide O,V;... | ys O,V;... | text T |
     events E;... | <calls ...> | ok|fault|exit|hang |
     dg <digest> xn <digest> notes <digest> objs <digest>
   aimed                       (the aimed cases follow)
@@ -35,7 +35,9 @@ Lines:
 `cy` the camera's y set (or -), `initnote` a note shown from before
 ([196DAC] the first note's text), `tail` the notes' last byte (+7FFh),
 `clock` the BIOS clock [46C] (bit 3 blinks the pick), then XnGine's
-[C5404] and [136911] as set, `objs` the world's objects' headers (47h
+[C5404] and [136911] as set, the player's place [195CB8] (an object, or
+0), a seed for the objects' +2Fh (and kind 6's +24h) (`perturb`, 0 none)
+and whether [190DE8] is left at the notes' start, `objs` the world's objects' headers (47h
 bytes each, pre-order), `hide` objects
 whose +15h word is set to V (bits 200h/400h).
 
@@ -54,7 +56,7 @@ from unicorn import UC_HOOK_CODE  # noqa: E402
 BUDGET = 400_000_000
 # the automap object's marks of the blocks seen: +847h to its end (2800h)
 MARKS = 0x2800 - 0x847
-AIMED = 20
+AIMED = 40
 LIMIT = 4
 CAMERA = 0x195AA4
 KEYS = 0x142308
@@ -168,7 +170,8 @@ def aimed_event(r, aim, k):
     """An aimed case's frame input: the turn, slice, note and map-click
     buttons, clicked at their edges (one inside) now and then."""
     if aim == 'slice':
-        # every frame a slice button, inside
+        # every frame a slice button, inside (the camera at the slice's
+        # edge: some press tests it)
         x0, y0, x1, y1 = BUTTONS[r.choice([7, 8])]
         return 1, r.randrange(x0 + 1, x1), r.randrange(y0 + 1, y1), 0, 0
     if aim == 'notes':
@@ -212,6 +215,30 @@ def objects(e):
     return bytes(out)
 
 
+def world(e):
+    """The world's objects, pre-order (as `objects` walks them)."""
+    out = []
+
+    def walk(o, depth):
+        while o and depth < 16 and len(out) < 4000:
+            out.append(o)
+            walk(e.u32(o + 0x3f), depth + 1)
+            o = e.u32(o + 0x37)
+    walk(e.u32(0x195ac4), 0)
+    return out
+
+
+def perturb(e, seed):
+    """Each object's +2Fh dword from fill(seed) (6 bytes each), and a kind
+    6's +24h word from the next two when its byte +23h is FFh."""
+    objs = world(e)
+    f = fill(seed, 6 * len(objs))
+    for i, o in enumerate(objs):
+        e.w32(o + 0x2f, int.from_bytes(f[6 * i:6 * i + 4], 'little'))
+        if e.u8(o) == 6 and e.u8(o + 0x23) == 0xff:
+            e.w16(o + 0x24, int.from_bytes(f[6 * i + 4:6 * i + 6], 'little'))
+
+
 def kind6(e):
     """The world's kind-6 objects (pre-order, as found)."""
     out = []
@@ -246,14 +273,14 @@ def block(s, rng, count, first, aimed=False):
             heading = rng.randrange(0, 0x800)
             bob = rng.choice([0, 1])
             cheat = rng.choice([0, 1, 1])
-        aim = rng.choice(['turn', 'slice', 'notes', 'hide', 'blink']) if aimed else None
+        aim = rng.choice(['turn', 'slice', 'notes', 'hide', 'blink', 'arrow', 'edge']) if aimed else None
         if aim == 'turn':
             first_done = 1
             heading = rng.choice([rng.randrange(0x3E0, 0x420), rng.randrange(0x7E0, 0x800), rng.randrange(0, 0x20)])
         cam = e.u32(CAMERA)
         cy = None
         if aim == 'slice':
-            cy = (rng.choice([-0xC00, 0xC00]) + rng.choice([0, 0, -8, 8, -0x10, 0x10, rng.randrange(-0x20, 0x21)])) & 0xFFFFFFFF
+            cy = (rng.choice([-0xC00, 0xC00]) + rng.choice([0, 0, 0, 0, -8, 8, -0x10, 0x10])) & 0xFFFFFFFF
             e.w32(cam + 0xB, cy)
         e.w32(cam + 7, (e.u32(cam + 7) + dx) & 0xFFFFFFFF)
         e.w32(cam + 0xF, (e.u32(cam + 0xF) + dz) & 0xFFFFFFFF)
@@ -301,6 +328,26 @@ def block(s, rng, count, first, aimed=False):
                 v = e.u16(o + 0x15) | rng.choice([0x200, 0x400])
                 e.w16(o + 0x15, v)
                 hide.append((o, v))
+        # objects at the slice's reach (+0Bh at the camera's y +- 2BCh, or
+        # one off)
+        ys = []
+        if aim == 'edge':
+            camy = e.u32(cam + 0xB)
+            for o in rng.sample(objs, min(len(objs), 4)):
+                v = (camy + rng.choice([0x2BC, -0x2BC, 0x2BB, -0x2BD])) & 0xFFFFFFFF
+                e.w32(o + 0xB, v)
+                ys.append((o, v))
+        # the player's place in the dungeon ([195CB8]: the arrow's parent
+        # found from it), a stale note pointer [190DE8], the objects'
+        # cached +2Fh (and kind 6's +24h heading) as frames before left them
+        par = rng.choice(objs) if objs and (aim == 'arrow' or rng.random() < 0.3) else 0
+        e.w32(0x195CB8, par)
+        nat = 1 if n != first and rng.random() < 0.3 else 0
+        if nat:
+            e.w32(0x190DE8, e.u32(0x196DB4))
+        ohs = rng.getrandbits(32) if n != first and rng.random() < 0.5 else 0
+        if ohs:
+            perturb(e, ohs)
         if aim == 'blink':
             e.w32(0x46C, (e.u32(0x46C) & ~8 | rng.choice([0, 8])) & 0xFFFFFFFF)
         # XnGine's heading bits and light scale as a frame may leave them
@@ -316,10 +363,10 @@ def block(s, rng, count, first, aimed=False):
             e.w8(KEYS + c, 0)
         e.w8(0x12AC00, 0)
         xn0 = (e.u32(0xC5404), e.u32(0x136911))
-        head = 'case %d | %d %d %d %x %x %x %d %d %d %x %x %s %d %x %x %x %x | notes %s | pick %x | hide %s | text %s | events %s' % (
+        head = 'case %d | %d %d %d %x %x %x %d %d %d %x %x %s %d %x %x %x %x %x %x %d | notes %s | pick %x | hide %s | ys %s | text %s | events %s' % (
             n, dx, dz, first_done, eye, pitch, heading, bob, cheat, redraw, mseed, mmask,
-            '%x' % cy if cy is not None else '-', initnote, tail, clock, xn0[0], xn0[1], nb.hex() or '-', pick,
-            ';'.join('%x,%x' % h for h in hide) or '-',
+            '%x' % cy if cy is not None else '-', initnote, tail, clock, xn0[0], xn0[1], par, ohs, nat, nb.hex() or '-', pick,
+            ';'.join('%x,%x' % h for h in hide) or '-', ';'.join('%x,%x' % h for h in ys) or '-',
             run.text.decode() or '-', ';'.join('%d,%d,%d,%d,%d' % ev for ev in run.events) or '-')
         try:
             e.call(0x26904, budget=BUDGET)

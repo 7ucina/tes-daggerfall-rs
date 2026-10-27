@@ -1,13 +1,15 @@
 //! The town map 27A10 (src/townmap.rs) and the map files' pruning 28940
 //! against the original's (harness/gen_townmap.py): the town scene session
-//! (Engine::scene_at, region 23 location 0), the camera placed, the
+//! (Engine::scene_at, region 23 location 0, then Daggerfall city), the
+//! camera placed, the
 //! location's kind, the clocks and the notes file set as the case says,
 //! then the screen run whole with the Engine's routes for what it reaches
 //! (the automap's buttons through automap.rs, its pan and click here) but
 //! the stubs the generator logs (the cursor, the screenshot key, the
 //! sounds, the message, the editor). Every frame's screen digest (CDD81),
 //! the stubs' calls, DGROUP (without the C runtime's start-up stack), the
-//! notes buffer and the notes file written are compared.
+//! notes buffer, the notes file written, the text colour [12B508] and the
+//! memory checker's call site (147960..147970) are compared.
 mod common;
 
 use daggerfall::automap::AutomapHooks;
@@ -22,7 +24,6 @@ const KEYS: u32 = 0x14_2308;
 const NOTES: u32 = 0x19_5C44;
 const ARROWS: [u32; 4] = [0x4B, 0x4D, 0x48, 0x50];
 const LIMIT: u32 = 5;
-const START: Option<(u8, u32, u8)> = Some((23, 0, b't'));
 
 struct Run<'a> {
     d: &'a mut Defaults,
@@ -67,7 +68,8 @@ impl AutomapHooks for Run<'_> {
                 0
             }
             0x8_C2D7 => {
-                common::log(m, &mut self.calls, format!("E {:x}", a(0)));
+                let s = format!("E {:x} {:x} {:x} {:x} {:x} {:x}", a(0), a(1), a(2), a(3), a(4), a(5));
+                common::log(m, &mut self.calls, s);
                 for (i, &b) in self.text.iter().chain([0u8].iter()).enumerate() {
                     m.w8(a(0) + i as u32, b);
                 }
@@ -140,9 +142,15 @@ fn town_map_matches_the_original() {
     let Some(img) = common::image() else { return };
     let mut bad = Vec::new();
     let mut n = 0;
+    let mut start = None;
     for line in common::vectors("townmap.txt").lines() {
+        if let Some(s) = line.strip_prefix("start ") {
+            let w: Vec<&str> = s.split(' ').collect();
+            start = Some((w[0].parse::<u8>().unwrap(), w[1].parse::<u32>().unwrap(), w[2].as_bytes()[0]));
+            continue;
+        }
         let f: Vec<&str> = line.split(" | ").collect();
-        let mut e = Engine::scene_at(&img, START).expect("scene");
+        let mut e = Engine::scene_at(&img, start).expect("scene");
         let m = &mut e.m;
         if let Some(case) = f[0].strip_prefix("prune ") {
             let clock = common::hex(f[2].trim_start_matches("clock "));
@@ -198,7 +206,8 @@ fn town_map_matches_the_original() {
         for c in ARROWS.iter().chain([1].iter()) {
             m.w8(KEYS + c, 0);
         }
-        m.w8(0x12_AC00, 0);
+        m.w8(0x12_AC00, common::hex(o[5]) as u8);
+        m.w32(0x19_6D94, common::hex(o[6]));
         let mut run = Run {
             d: &mut e.h,
             calls: vec![],
@@ -212,12 +221,14 @@ fn town_map_matches_the_original() {
         let out = outcome(m, r);
         let nd = common::fnv(&m.mem[m.r32(NOTES) as usize..m.r32(NOTES) as usize + 50000]);
         let got = format!(
-            "{} | {} | dg {:08x} notes {:08x} file {}",
+            "{} | {} | dg {:08x} notes {:08x} file {} x {:02x}{}",
             run.calls.join(" "),
             out,
             dg(m),
             nd,
-            written(m, &name)
+            written(m, &name),
+            m.r8(0x12_B508),
+            m.mem[0x14_7960..0x14_7970].iter().map(|b| format!("{b:02x}")).collect::<String>()
         );
         let want = f[5..].join(" | ");
         if got != want {

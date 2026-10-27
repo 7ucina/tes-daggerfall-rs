@@ -1,5 +1,5 @@
-"""The town map 27A10 run whole on a town scene session (harness/scene.py,
-region 23 location 0), as the Engine runs it (src/townmap.rs,
+"""The town map 27A10 run whole on town scene sessions (harness/scene.py,
+region 23 location 0, then Daggerfall city), as the Engine runs it (src/townmap.rs,
 tests/townmap.rs): the notes file read and its clock written, the frames
 27E4F (the town's cells, the labels 286F6, the player blinking), the
 town's panel, the pans 2814E through the automap's buttons and the arrow
@@ -23,9 +23,10 @@ a few notes about the player's cell, the frames' input and the editor's
 text.
 
 Lines:
-  case N | x z kind clock blink | file NAME HEX|- | text T |
+  start REGION LOCATION t     (the scene of the cases after it)
+  case N | x z kind clock blink mouse picked | file NAME HEX|- | text T |
     events E;... | <calls ...> | ok|fault|exit|hang |
-    dg <digest> notes <digest> file <digest>|-
+    dg <digest> notes <digest> file <digest>|- x <[12B508], 147960..>
   prune N | NAME,HEX;... | clock C | <calls ...> | ok|... |
     dg <digest> files NAME,<digest>;...
 
@@ -58,7 +59,9 @@ MASKED_DG = ((0x1B53D8, 0x1B5520),)
 # the exit, the map
 BUTTONS = [(0x69, 0xab, 0x7d, 0xbd), (0x7e, 0xab, 0x92, 0xbd), (0x95, 0xab, 0xa9, 0xbd), (0xaa, 0xab, 0xbe, 0xbd),
            (0x119, 0xab, 0x13f, 0xbd), (0, 0, 0x13f, 0xaa)]
-START = (23, 0, 't')
+# a small town, then Daggerfall city (wider and taller than the map's
+# window: the cells' loops end at the window's edges)
+STARTS = [(23, 0, 't'), (17, 1231, 't')]
 
 
 def cstr(e, a):
@@ -87,7 +90,8 @@ class Run:
         e.uc.hook_add(UC_HOOK_CODE, self.release, begin=0x27d78, end=0x27d78)
 
     def editor(self, m):
-        self.calls.append('E %x' % m.reg('eax'))
+        self.calls.append('E %x %x %x %x %x %x' % (m.reg('eax'), m.reg('edx'), m.reg('ebx'), m.reg('ecx'),
+                                                 m.stack_arg(0), m.stack_arg(1)))
         m.write(m.reg('eax'), self.text + b'\0')
         m.pop_args = 8
 
@@ -154,6 +158,10 @@ def notes_file(r, e):
     for _ in range(r.choice([0, 1, 2, 3, 5])):
         x = (px + r.randrange(-30, 30)) & 0xffff
         y = (py + r.randrange(-18, 18)) & 0xffff
+        if r.random() < 0.15:
+            # a word whose low byte is 0 (the notes' ends are tested by byte
+            # in some walks, by word in others)
+            x = (x & 0xff00) or 0x100
         if x == 0 and y == 0:
             x = 1
         t = bytes(r.randrange(0x41, 0x7b) for _ in range(r.randrange(1, 14)))
@@ -164,6 +172,12 @@ def notes_file(r, e):
 def written(s, name):
     k = s.d.key(name)
     return bytes(s.d.files[k]) if k in s.d.files else None
+
+
+def others(e):
+    """What lies outside DGROUP: the text colour [12B508] and the memory
+    checker's call site (147960..147970)."""
+    return '%02x%s' % (e.u8(0x12B508), e.read(0x147960, 0x10).hex())
 
 
 def digests(e):
@@ -198,16 +212,26 @@ def block(s, rng, count, first):
         # the camera somewhere in the town's area (now and then on or past
         # its edges)
         wide, tall = e.u8(loc + 0x20) << 12, e.u8(loc + 0x21) << 12
-        if rng.random() < 0.1:
+        k = rng.random()
+        if k < 0.1:
             dx, dz = rng.choice([0, -5, wide, wide + 9, -0x40000]), rng.choice([0, tall, -0x40000, 7])
+        elif k < 0.4:
+            # the window's edges: the player's cell 25h from the left, 26h
+            # from the right, 14h (the cell under it 15h) from the top, 9
+            # from the bottom - one either side now and then
+            ex = rng.choice([0x25, 0x24, 0x26, (wide >> 6) - 1, (wide >> 6) - 2, rng.randrange(1, wide >> 6)])
+            ez = rng.choice([0x15, 0x14, 0x16, 0, 1, 2, (tall >> 6) - 0x0A, rng.randrange(1, tall >> 6)])
+            dx = (ex << 6) + rng.randrange(0, 0x40)
+            # y = tall/64 - (z >> 6) - 1: z's cell from the y wanted
+            dz = (((tall >> 6) - 1 - ez) << 6) + rng.randrange(0, 0x40)
         else:
             dx, dz = rng.randrange(1, wide), rng.randrange(1, tall)
         cx, cz = (e.u32(root + 7) + dx) & 0xffffffff, (e.u32(root + 0xf) + dz) & 0xffffffff
         e.w32(cam + 7, cx)
         e.w32(cam + 0xf, cz)
         kind = e.u8(loc + 0x22)
-        if rng.random() < 0.15:
-            kind = rng.choice([0, 3, 4, 5, 7, 8, 9, 0xC])
+        if rng.random() < 0.25:
+            kind = rng.choice([0, 3, 4, 4, 5, 7, 7, 8, 9, 0xA, 0xC])
         e.w8(loc + 0x22, kind)
         clock = rng.getrandbits(32)
         e.w32(0x195BF4, clock)
@@ -236,15 +260,20 @@ def block(s, rng, count, first):
         run_.events = [event(rng, labels) for _ in range(LIMIT)]
         for c in ARROWS + (1,):
             e.w8(KEYS + c, 0)
-        e.w8(0x12AC00, 0)
-        head = 'case %d | %x %x %x %x %x | file %s %s | text %s | events %s' % (
-            n, cx, cz, kind, clock, blink, name, data.hex() if data is not None else '-',
+        # the mouse and the pick as the last screen left them
+        mouse = rng.choice([0, 0, 1, 2, 3])
+        e.w8(0x12AC00, mouse)
+        picked = rng.choice([0, 0, 1, 2, 5])
+        e.w32(0x196D94, picked)
+        head = 'case %d | %x %x %x %x %x %x %x | file %s %s | text %s | events %s' % (
+            n, cx, cz, kind, clock, blink, mouse, picked, name, data.hex() if data is not None else '-',
             run_.text.decode() or '-', ';'.join('%d,%d,%d,%d,%d' % ev for ev in run_.events))
         out = run(e, 0x27A10)
         nd = fnv(e.read(e.u32(NOTES), 50000))
         w = written(s, name)
-        print('%s | %s | %s | dg %08x notes %08x file %s' % (head, ' '.join(run_.calls), out, digests(e), nd,
-                                                            '%08x' % fnv(w) if w is not None else '-'), flush=True)
+        print('%s | %s | %s | dg %08x notes %08x file %s x %s' % (
+            head, ' '.join(run_.calls), out, digests(e), nd, '%08x' % fnv(w) if w is not None else '-',
+            others(e)), flush=True)
     return first + count
 
 
@@ -278,9 +307,13 @@ def main():
     exe, game = sys.argv[1], sys.argv[2]
     seed = int(sys.argv[3]) if len(sys.argv) > 3 else 1
     count = int(sys.argv[4]) if len(sys.argv) > 4 else 60
-    sc = Scene(exe, game, start=START)
-    n = block(sc, random.Random(seed), count, 0)
-    prune(sc, random.Random(seed * 31 + 7), max(10, count // 4), n)
+    n = 0
+    for i, start in enumerate(STARTS):
+        print('start %d %d %s' % start, flush=True)
+        sc = Scene(exe, game, start=start)
+        n = block(sc, random.Random(seed + 1000 * i), count, n)
+        if i == 0:
+            n = prune(sc, random.Random(seed * 31 + 7), max(10, count // 4), n)
 
 
 if __name__ == '__main__':
