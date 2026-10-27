@@ -242,6 +242,11 @@ fn matches_original() {
                 dress(m, hex(op[1]));
                 Some(())
             }
+            "walk" => {
+                let (p, d, step) = (hex(op[1]), hex(op[2]), hex(op[3]));
+                spot = Some(wander(m, &mut h, p, d, step));
+                Some(())
+            }
             _ => Some(()),
         });
         let r: Vec<&str> = p[3].splitn(2, ' ').collect();
@@ -282,6 +287,6 @@ fn matches_original() {
         assert_eq!(format!("{ds} {:x}", m.r32(SEED)), p[4], "case {n}: {}", p[2]);
         cases += 1;
     }
-    assert_eq!(cases, 2200);
+    assert_eq!(cases, 2600);
     assert!(sent > 500);
 }
