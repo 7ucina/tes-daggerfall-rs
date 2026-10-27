@@ -451,3 +451,169 @@ pub fn click_low_modes(m: &mut Machine, h: &mut impl SupportHooks, a: u32, b: u3
         h.call(m, 0x7_653C, &[a, b]);
     }
 }
+
+/// The camera's position words (+7 x, +0Bh y, +0Fh z).
+fn at(m: &Machine, o: u32) -> (u32, u32, u32) {
+    (m.r32(o.wrapping_add(7)), m.r32(o.wrapping_add(0xB)), m.r32(o.wrapping_add(0xF)))
+}
+
+/// `o` put at the camera plus (dx, dz), on the ground there (14B45B).
+fn beside_camera(m: &mut Machine, h: &mut impl SupportHooks, o: u32, dx: u32, dz: u32) {
+    let (cx, _, _) = at(m, m.r32(CAMERA));
+    m.w32(o.wrapping_add(7), cx.wrapping_add(dx));
+    let (_, _, cz) = at(m, m.r32(CAMERA));
+    m.w32(o.wrapping_add(0xF), cz.wrapping_add(dz));
+    let (x, _, z) = at(m, o);
+    let y = h.call(m, 0x14_B45B, &[x, z]);
+    m.w32(o.wrapping_add(0xB), y);
+}
+
+/// 76FF2(o): `o` put 1EF..2EFh (7D6AE(1, 200h) + [CEA24] - 100h) out from
+/// the camera, its heading within 2Dh either way (the camera's +3 word +
+/// rand % 5Ah - 2Dh, 11 bits): 1. (A second way, a 50-try search, is
+/// never reached: its guard compares a counter just set to 0.)
+pub fn place_ahead(m: &mut Machine, h: &mut impl SupportHooks, o: u32) -> u32 {
+    let heading = m.r16(m.r32(CAMERA).wrapping_add(3)) as i16 as i32;
+    let r = crate::random::rand(m) as i32;
+    let angle = ((r % 0x5A).wrapping_add(heading).wrapping_sub(0x2D) as u32) & 0x7FF;
+    let d = crate::random::range(m, 1, 0x200).unwrap_or(1) as u32;
+    let d = d.wrapping_add(m.r32(0xC_EA24)).wrapping_sub(0x100);
+    let (dx, dz) = crate::ai::polar(m, angle, d);
+    beside_camera(m, h, o, dx, dz);
+    1
+}
+
+/// The ring's table (1A4CA0: x, y, z, 0Ch each) and its count.
+const RING: u32 = 0x1A_4CA0;
+const RING_COUNT: u32 = 0x1A_4FB8;
+
+/// 7716B(o, lo, hi): `o` put somewhere `lo`..`hi` (80h..C18h for `lo` 0)
+/// from the camera a person may stand (4083A, relative to the player
+/// object [195AC4]): 50 tries at random headings; then, with 20 or more
+/// in the ring [1A4FB8], 20 tries of its points (rand % 20h) strictly
+/// between `lo` and `hi` across (C7FD9) from the camera (4083A at the
+/// point itself). 1 placed, else 0.
+pub fn place_near(m: &mut Machine, h: &mut impl SupportHooks, o: u32, lo: u32, hi: u32) -> u32 {
+    let (lo, hi) = if lo == 0 { (0x80, 0xC18) } else { (lo, hi) };
+    for _ in 0..0x32 {
+        let d = crate::random::range(m, lo as i32, hi as i32).unwrap_or(lo as i32) as u32;
+        let angle = ((crate::random::rand(m) as i32) % 0x800) as u32;
+        let (dx, dz) = crate::ai::polar(m, angle, d);
+        beside_camera(m, h, o, dx, dz);
+        let p = m.r32(0x19_5AC4);
+        let (x, _, z) = at(m, o);
+        let (px, _, pz) = at(m, p);
+        if h.call(m, 0x4_083A, &[o, x.wrapping_sub(px), z.wrapping_sub(pz)]) != 0 {
+            return 1;
+        }
+    }
+    if (m.r32(RING_COUNT) as i32) < 0x14 {
+        return 0;
+    }
+    for _ in 0..0x14 {
+        let k = ((crate::random::rand(m) as i32) % 0x20) as u32;
+        let e = RING.wrapping_add(k * 0xC);
+        let (cx, _, cz) = at(m, m.r32(CAMERA));
+        let d = crate::attack::across(cx, cz, m.r32(e), m.r32(e + 8)) as i32;
+        if d <= lo as i32 || d >= hi as i32 {
+            continue;
+        }
+        m.w32(o.wrapping_add(7), m.r32(e));
+        m.w32(o.wrapping_add(0xB), m.r32(e + 4));
+        m.w32(o.wrapping_add(0xF), m.r32(e + 8));
+        let (x, _, z) = at(m, o);
+        if h.call(m, 0x4_083A, &[o, x, z]) != 0 {
+            return 1;
+        }
+    }
+    0
+}
+
+/// 76E98(o): 1 when `o` is in front of the camera: [19629D] clear, in
+/// sight (23C72 from the camera), and its heading (+3) within 190h of the
+/// camera's bearing to it (C808D, 62EF7).
+pub fn in_front(m: &mut Machine, h: &mut impl SupportHooks, o: u32) -> Option<u32> {
+    if m.r8(0x19_629D) != 0 {
+        return Some(0);
+    }
+    let cam = m.r32(CAMERA);
+    if h.call(m, 0x2_3C72, &[cam, o]) == 0 {
+        return Some(0);
+    }
+    let (cx, _, cz) = at(m, m.r32(CAMERA));
+    let (x, _, z) = at(m, o);
+    let b = crate::text::heading(m, cx, cz, x, z)?;
+    let mut side = 0;
+    let d = crate::attack::turn(m.r16(o.wrapping_add(3)) as i16 as i32 as u32, b, &mut side);
+    Some(((d as i32) < 0x190) as u32)
+}
+
+/// 77412(o): `o` put at a kind-6 marker of the camera's block (+43h's
+/// +3Fh): from a random one (rand % the count, 9A663 / 9A0A0) on, the
+/// first within 40h in height of the camera, over 50h across from it and
+/// not in front of it (76E98); then the first more than 40h off in
+/// height likewise; else the one it started from. 0 with no markers.
+pub fn place_at_marker(m: &mut Machine, h: &mut impl SupportHooks, o: u32) -> Option<u32> {
+    let root = |m: &Machine| m.r32(m.r32(m.r32(CAMERA).wrapping_add(0x43)).wrapping_add(0x3F));
+    let r0 = root(m);
+    let n = crate::objcode::count(m, r0, 6);
+    if n == 0 {
+        return Some(0);
+    }
+    let start = crate::random::rem0(crate::random::rand(m) as i32, n as i32) as u32;
+    let mut k = start;
+    for near in [true, false] {
+        for _ in 0..n as i32 {
+            let r0 = root(m);
+            let p = crate::objcode::nth(m, r0, 6, k);
+            let (_, cy, _) = at(m, m.r32(CAMERA));
+            let gap = (cy.wrapping_sub(m.r32(p.wrapping_add(0xB))) as i32).wrapping_abs();
+            let level = if near { gap < 0x40 } else { gap > 0x40 };
+            if level {
+                let (cx, _, cz) = at(m, m.r32(CAMERA));
+                let (px, _, pz) = at(m, p);
+                if crate::attack::across(cx, cz, px, pz) as i32 > 0x50 && in_front(m, h, o)? == 0 {
+                    let (px, py, pz) = at(m, p);
+                    m.w32(o.wrapping_add(7), px);
+                    m.w32(o.wrapping_add(0xF), pz);
+                    m.w32(o.wrapping_add(0xB), py);
+                    return Some(1);
+                }
+            }
+            k = crate::random::rem0(k.wrapping_add(1) as i32, n as i32) as u32;
+        }
+    }
+    let r0 = root(m);
+    let p = crate::objcode::nth(m, r0, 6, k);
+    let (px, py, pz) = at(m, p);
+    m.w32(o.wrapping_add(7), px);
+    m.w32(o.wrapping_add(0xF), pz);
+    m.w32(o.wrapping_add(0xB), py);
+    Some(1)
+}
+
+/// 97D5A / 97D7C / 97D9E / 97DC0: the inventory's tab buttons, each
+/// setting the tab [195D44] to 1..4 (`tab`). (93ECD, a button with no
+/// effect, does nothing.)
+pub fn inventory_tab(m: &mut Machine, tab: u32) {
+    m.w32(0x19_5D44, tab);
+}
+
+/// 7DE82(a, text): a message built and shown: [12B508] 92h; the call site
+/// (support.c, 262h) noted, "%s : ..." (176A27) printed with `text` into
+/// [195C44] + D6D8h, a NUL put past the one ending it (the string's
+/// length + 1), 8C4E4(a) and the box 3EC2A(the text, 2).
+pub fn message_box(m: &mut Machine, h: &mut impl SupportHooks, a: u32, text: u32) -> Option<()> {
+    m.w8(0x12_B508, 0x92);
+    let buf = m.r32(0x19_5C44).wrapping_add(0xD6D8);
+    crate::heap::mc_site(m, 0x17_6A10, 0x262);
+    crate::printf::sprintf_args(m, buf, 0x17_6A27, &[text])?;
+    let end = crate::cstring::strlen(m, buf).wrapping_add(buf);
+    m.w8(end.wrapping_add(1), 0);
+    if m.faulted() {
+        return None;
+    }
+    h.call(m, 0x8_C4E4, &[a]);
+    h.call(m, 0x3_EC2A, &[buf, 2]);
+    Some(())
+}
