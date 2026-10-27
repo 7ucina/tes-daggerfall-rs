@@ -1050,10 +1050,57 @@ fn startup_routines_run() {
     assert_eq!(e.m.r32(pool + 4), 0x9797_9797);
     // 4FF57: the region tables freed, exit 0
     assert_ne!(e.m.r32(daggerfall::map::POLITIC), 0x9797_9797, "POLITIC.PAK loaded");
+    e.m.w32(daggerfall::map::LOCATION_COUNT, 5);
     answer(&mut e, 0x4_FF57, &[0]);
     assert_eq!(e.m.exit_code, Some(0));
     assert_eq!(e.m.r32(daggerfall::map::POLITIC), 0x9797_9797, "the region tables freed");
     assert_eq!(e.m.r32(0x19_5C44), 0x9797_9797, "the work block freed");
+    // the shut-down's ported calls (hwlibs): the region's area left
+    // (86314: its location table gone), sound.c's shut-down 68B1B
+    assert_eq!(e.m.r32(daggerfall::map::LOCATION_COUNT), 0, "86314 cleared the location count");
+    // printf (9DAEE) to stdout: "%d.\n" of 1234 is 6 characters; the
+    // checker's call-site note 9DA1C
+    let fmt = 0x3E_F800u32;
+    for (i, b) in b"%d.\n\0".iter().enumerate() {
+        e.m.w8(fmt + i as u32, *b);
+    }
+    assert_eq!(answer(&mut e, 0x9_DAEE, &[fmt, 1234]), 6, "printf's count");
+    answer(&mut e, 0x9_DA1C, &[0x5A, 0x17_0000]);
+    assert_eq!(e.m.r32(daggerfall::heap::MC_FILE), 0x17_0000, "9DA1C's file");
+    assert_eq!(e.m.r32(daggerfall::heap::MC_LINE), 0x5A, "9DA1C's line");
+    assert_eq!(e.m.r8(daggerfall::heap::MC_OP), 0xB, "9DA1C's operation");
+    for a in [0x8_6314, 0x6_8B1B, 0x9_DAEE, 0x9_DA1C] {
+        assert_eq!(e.defaulted().get(&a), None, "{a:x} runs for real");
+    }
+}
+
+/// The C runtime's heap walk and checks (heap.rs, hwlibs round): with the
+/// heap check on ([187CAD]), 6A54B walks the game's heap to its end (4)
+/// rather than spinning on a stand-in's 0 to the bound.
+#[test]
+fn heap_walk_runs() {
+    let Some(mut e) = new_game() else { return };
+    e.m.w32(0x18_7CAD, 1);
+    let entry = daggerfall::turnmisc::WALK_ENTRY;
+    // a stale entry (pointing at a zero length: a bad node) that 6A54B
+    // clears before walking
+    e.m.w32(entry, entry + 0x100);
+    e.m.w32(entry + 0x100, 0);
+    answer(&mut e, 0x6_A54B, &[0]);
+    assert!(!e.m.stopped(), "no bound: the walk ended");
+    assert_eq!(e.m.r32(entry), 0, "the walk at the heap's end clears the entry");
+    // a walk from the heap's first block finds a block (0), its size set
+    e.m.w32(entry, 0);
+    assert_eq!(answer(&mut e, 0xA_2A76, &[entry]), 0);
+    let first = e.m.r32(daggerfall::heap::HEAP_FIRST) + 0x2C;
+    assert_eq!(e.m.r32(entry), first, "the heap's first block");
+    assert_eq!(e.m.r16(entry + 4), 0x10, "its selector");
+    assert_eq!(e.m.r32(entry + 6), e.m.r32(first) & !1, "its size");
+    assert_eq!(answer(&mut e, 0xA_2A2B, &[]), 0);
+    assert_eq!(answer(&mut e, 0xA_29BA, &[0]), 0);
+    for a in [0xA_2A76, 0xA_2A2B, 0xA_29BA] {
+        assert_eq!(e.defaulted().get(&a), None, "{a:x} runs for real");
+    }
 }
 
 /// The services' leftovers (engineservices.rs): the cell byte 96959, the
