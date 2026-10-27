@@ -60,6 +60,7 @@ pub mod hmiset;
 pub mod hud;
 pub mod icons;
 pub mod input;
+pub mod intro;
 pub mod inventory;
 pub mod invuse;
 pub mod invwin;

@@ -36,7 +36,7 @@ fn script() -> Vec<(u8, u16, u16)> {
 }
 
 fn start(img: &daggerfall::exe::Image, s: Vec<(u8, u16, u16)>) -> Result<Engine, String> {
-    let c = Creation { class: 3, answers: Some(vec![0; 12]), quiz: None, screens: Some(s) };
+    let c = Creation { class: 3, answers: Some(vec![0; 12]), quiz: None, screens: Some(s), intro: None };
     let opts = Options { creation: Some(c), name: "Ysolde".into(), ..Options::default() };
     Engine::new_game(img, &opts)
 }
