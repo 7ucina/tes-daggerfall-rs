@@ -172,6 +172,49 @@ pub fn route(m: &mut Machine, d: &mut Defaults, addr: u32, args: &[u32]) -> Opti
         // the spellmaker's name entry 37856 (spellmaker.rs): the box's EAX
         // (%sp's text)
         0x3_7856 => crate::spellmaker::name_entry(m, &mut Small(d)).unwrap_or(0),
+        // final-4: the ported-but-unrouted. A running quest's message
+        // 4A748 (text.rs; rumour.rs's quest rumour), a quest file started
+        // 4BDB7 (qinit.rs; building.rs's first quest), everything below
+        // an object deleted 8DA1C (object.rs; screenbits.rs's click)
+        0x4_A748 => {
+            let _ = crate::text::quest_message(m, d, a(0), a(1), 0);
+            0
+        }
+        0x4_BDB7 => crate::qcom::load(m, d, a(0)).unwrap_or(0),
+        0x8_DA1C => {
+            let _ = crate::object::delete_children(m, a(0));
+            0
+        }
+        // 78566(obj, kind): a creature made (creature.rs). Asked with no
+        // arguments it's the loader's question for the stack word 78566
+        // reads as its class index (qcom.rs's Loader): the frame's answer
+        // (FrameHooks::stale), as the frame's own creatures get
+        0x7_8566 => {
+            let stale = crate::frame::FrameHooks::stale(d, m, 0x7_8566);
+            if args.len() < 2 {
+                return Some(stale);
+            }
+            let _ = crate::creature::create(m, &mut ByCall::new(d), a(0), a(1), stale);
+            0
+        }
+        // A0ED9(line, file): the checker's call-site note in full (heap.rs),
+        // its hook A8DB9(0) by address
+        0xA_0ED9 => {
+            crate::heap::site_call(m, a(0), a(1), |m| {
+                d.answer(m, 0xA_8DB9, &[0]);
+            });
+            0
+        }
+        // XnGine's VGA retrace waits CD308 / CD31A (xnvga.rs): the
+        // Engine's status port has the bit each wants at once
+        0xC_D308 => {
+            crate::xnvga::wait_retrace(&mut || 8);
+            0
+        }
+        0xC_D31A => {
+            crate::xnvga::wait_display(&mut || 0);
+            0
+        }
         // final-2 (lastports.rs): the setting page's number boxes 7CAEB
         // (its one caller, 38911, pushes the colours 91h / 9Ch, which the
         // frame's hook leaves off), the list popup 7D62B (the spellmaker's

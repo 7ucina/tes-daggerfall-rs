@@ -185,7 +185,8 @@ pub fn bottom_click(m: &mut Machine, h: &mut impl BuildingHooks) -> u32 {
 /// port: a stand-in for its stack, next to sprintf_args's.
 pub const WALK_ENTRY: u32 = crate::printf::SCRATCH_VA + 0x400;
 
-/// 6A54B(site): with the heap check on ([187CAD]), a report (A0ED9),
+/// 6A54B(site): with the heap check on ([187CAD]), a report (A0ED9 with
+/// jmem.c's name 175AD4 and line 15Dh),
 /// the heap walked (A2A2B, then A2A76 on the entry - pointer and selector
 /// cleared first - until it answers); a bad heap (2, 3 or 5) is fatal
 /// (50069 "Invalid memory heap"). The original spins on an answer of 0;
@@ -194,7 +195,7 @@ pub fn heap_check(m: &mut Machine, h: &mut impl BuildingHooks, _site: u32) {
     if m.r32(0x18_7CAD) == 0 {
         return;
     }
-    h.call(m, 0xA_0ED9, &[]);
+    h.call(m, 0xA_0ED9, &[0x15D, 0x17_5AD4]);
     h.call(m, 0xA_2A2B, &[]);
     m.w16(WALK_ENTRY + 4, 0);
     m.w32(WALK_ENTRY, 0);

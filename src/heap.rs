@@ -458,6 +458,23 @@ pub fn mc_site(m: &mut Machine, file: u32, line: u32) {
     m.w32(MC_LINE, line);
 }
 
+/// A0ED9(line, file) by address (stack, ret 8), in full: with a
+/// checker's hook in [18D754] not already running ([18D758] clear), the
+/// hook A8DB9(0) first (`hook`); then the site (`mc_site`), and with the
+/// checker on ([188ACB]) and not nested ([188ACC]) the site kept again at
+/// [188AA4] / [188AA8] and the depth [188AAD] up one.
+pub fn site_call(m: &mut Machine, line: u32, file: u32, hook: impl FnOnce(&mut Machine)) {
+    if m.r32(MC_HOOK) != 0 && m.r32(MC_HOOK_BUSY) == 0 {
+        hook(m);
+    }
+    mc_site(m, file, line);
+    if m.r8(MC_ENABLED) != 0 && m.r8(MC_NEST) == 0 {
+        m.w32(0x18_8AA4, file);
+        m.w32(0x18_8AA8, line);
+        m.w8(0x18_8AAD, m.r8(0x18_8AAD).wrapping_add(1));
+    }
+}
+
 /// A0F39(value, line, file) (stack, ret 0Ch): the call-site note the
 /// runtime's checked memset/memcpy/sprintf wrappers make before the real
 /// routine (e.g. A0040 memset, A1023 memcpy). The value is kept only at

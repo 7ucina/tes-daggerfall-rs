@@ -105,6 +105,9 @@ fn creation_matches_the_original() {
         // gen_creation stubs the films and the new game's kit 3B1D6
         // (kludge.rs, which the Engine otherwise runs)
         h.stubbed.push(0x3_B1D6);
+        // and generate.c's notice 3F181 (its DEFAULTED: the box the Engine
+        // now puts up for real, which takes the rand state here)
+        h.stubbed.push(0x3_F181);
         let left;
         m.exit_code = None;
         let done = {

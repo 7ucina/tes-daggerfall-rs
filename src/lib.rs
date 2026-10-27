@@ -193,6 +193,7 @@ pub mod compass;
 pub mod ongoing;
 pub mod xnpick;
 pub mod xnhand;
+pub mod xnvga;
 pub mod samples;
 pub mod sos;
 pub mod enginequiz;

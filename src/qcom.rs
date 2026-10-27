@@ -285,6 +285,12 @@ pub fn load_starts(m: &mut Machine, h: &mut impl QcomHooks) -> Option<()> {
     crate::quests::load_starts(m, &mut Loader(h))
 }
 
+/// 4BDB7 by address (building.rs's first quest): the quest in file
+/// `name` started (qinit.rs `load`), its callees as above.
+pub fn load(m: &mut Machine, h: &mut impl QcomHooks, name: u32) -> Option<u32> {
+    crate::qinit::load(m, &mut Loader(h), name)
+}
+
 /// 3077F: delete quest object `o` (its quest-map marker cleared first when
 /// it belongs to the area [196A8C] shows); its partner (+33h) is deleted
 /// too when `both`, else unlinked from it.

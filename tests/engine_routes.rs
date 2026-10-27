@@ -1521,6 +1521,75 @@ fn audit3_routes_run() {
     }
 }
 
+/// final-4: the last ported-but-unrouted routines, each run for real:
+/// a notice put up 3F181 without a feed, a screen's close 75A75 /
+/// 75CFF / 76952, an object's children deleted 8DA1C, a quest's message
+/// 4A748, a quest file started 4BDB7, the loader's stack-word question
+/// 78566, the checker's site note A0ED9 and XnGine's retrace waits
+/// CD308 / CD31A.
+#[test]
+fn final4_routes_run() {
+    let Some(mut e) = new_game() else { return };
+    let t = 0x1FF_F000;
+    // 3F181: the box up (its kind noted, the box's mode 8)
+    e.m.w8(daggerfall::msgbox::KIND, 0);
+    answer(&mut e, 0x3_F181, &[0x133, 4]);
+    assert_eq!(e.m.r8(daggerfall::msgbox::KIND), 4, "the notice is up");
+    assert_eq!(e.m.r8(daggerfall::msgbox::MODE), 8);
+    e.m.w8(daggerfall::msgbox::KIND, 0);
+    e.m.w8(daggerfall::msgbox::MODE, 0);
+    // the closes: the screen's mode and shown flag cleared, its picture
+    // freed
+    for a in [0x7_5A75, 0x7_5CFF, 0x7_6952] {
+        e.m.w8(0x14_2309, 0);
+        e.m.w8(0x12_AC00, 0);
+        e.m.w8(0x19_6274, 9);
+        e.m.w8(0x19_6272, 1);
+        let pic = daggerfall::heap::alloc(&mut e.m, 0x40, 0, 0);
+        e.m.w32(daggerfall::clickscreen::PICTURE, pic);
+        answer(&mut e, a, &[]);
+        assert_eq!(e.m.r8(0x19_6274), 0, "{a:x}: the screen down");
+        assert_eq!(e.m.r8(0x19_6272), 0, "{a:x}");
+        assert_eq!(e.m.r32(daggerfall::clickscreen::PICTURE), 0x9797_9797, "{a:x}: the picture freed");
+    }
+    // 8DA1C: a container's two children deleted, the container kept
+    let player = e.m.r32(0x19_5AA0);
+    let bag = daggerfall::object::create_child(&mut e.m, player, 0, 0x70).unwrap();
+    daggerfall::object::create_child(&mut e.m, bag, 0, 0x70).unwrap();
+    daggerfall::object::create_child(&mut e.m, bag, 0, 0x70).unwrap();
+    assert_ne!(e.m.r32(bag + 0x3F), 0);
+    answer(&mut e, 0x8_DA1C, &[bag]);
+    assert_eq!(e.m.r32(bag + 0x3F), 0, "the children gone");
+    assert_eq!(e.m.r32(bag + 0x43), player, "the container kept");
+    // 4A748: the quest noted ([199764]) even where its file is missing
+    for i in 0..0x10u32 {
+        e.m.w8(t + i, 0);
+    }
+    e.m.w16(t + 4, 0x7FFF);
+    answer(&mut e, 0x4_A748, &[t, 0x3E8]);
+    assert_eq!(e.m.r32(0x19_9764), t, "the message's quest noted");
+    // 4BDB7: a quest file started - its block back with the file's name
+    for (i, b) in b"S0000001.QBN\0".iter().enumerate() {
+        e.m.w8(t + 0x100 + i as u32, *b);
+    }
+    let q = answer(&mut e, 0x4_BDB7, &[t + 0x100]);
+    assert_ne!(q, 0, "the quest started");
+    let name: Vec<u8> = (0..8).map(|i| e.m.r8(q + 6 + i)).collect();
+    assert_eq!(&name, b"S0000001");
+    // 78566 asked with no arguments: the frame's stack word (0)
+    assert_eq!(answer(&mut e, 0x7_8566, &[]), 0);
+    // A0ED9: the site noted
+    answer(&mut e, 0xA_0ED9, &[0x15D, 0x17_5AD4]);
+    assert_eq!(e.m.r32(daggerfall::heap::MC_FILE), 0x17_5AD4);
+    assert_eq!(e.m.r32(daggerfall::heap::MC_LINE), 0x15D);
+    // the retrace waits come straight back
+    answer(&mut e, 0xC_D308, &[]);
+    answer(&mut e, 0xC_D31A, &[]);
+    for a in [0x3_F181, 0x7_5A75, 0x7_5CFF, 0x7_6952, 0x8_DA1C, 0x4_A748, 0x4_BDB7, 0x7_8566, 0xA_0ED9, 0xC_D308, 0xC_D31A] {
+        assert_eq!(e.defaulted().get(&a), None, "{a:x} runs for real");
+    }
+}
+
 /// final-2's routes (lastports.rs): the setting page's number box 7CAEB,
 /// the list popup 7D62B (the spellmaker's one-argument call filled in), a
 /// recipe's ingredients 90572 and the menu's Talk button 769C6.
