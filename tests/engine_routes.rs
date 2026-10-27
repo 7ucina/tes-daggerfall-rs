@@ -1014,6 +1014,133 @@ fn equipmisc_routines_run() {
     }
 }
 
+/// The services' leftovers (engineservices.rs): the cell byte 96959, the
+/// room key 1FBF5, an offer weighed 68845 (the price and the low end a
+/// step closer, the step worked out again), the reflexes' numbers 98BE8,
+/// a rectangle onto the screen 932C9, a join 705D9; with a feed the
+/// bank's yes/no 6C9E2 answered by it.
+#[test]
+fn services_routines_run() {
+    let Some(mut e) = new_game() else { return };
+    let buf = 0x3E_F600u32;
+    e.m.mem[buf as usize..buf as usize + 0x400].fill(0);
+    // 96959: x 2Ch, y 7 is buf + 2 * 7Dh + 3
+    e.m.w32(0x19_5B74, buf);
+    e.m.w8(buf + 2 * 0x7D + 3, 0x5A);
+    assert_eq!(answer(&mut e, 0x9_6959, &[0x2C, 7]), 0x5A);
+    // 1FBF5: a parent not '+' is never due
+    let world = e.m.r32(0x19_5AC4);
+    let parent = daggerfall::object::create_child(&mut e.m, world, 0, 0x60).expect("parent");
+    e.m.w8(parent, 0x2A);
+    let obj = daggerfall::object::create_child(&mut e.m, parent, 0, 0x6B).expect("obj");
+    assert_eq!(answer(&mut e, 0x1_FBF5, &[obj]), 0);
+    // ... and one in a '+' parent whose record is the player's own room is
+    e.m.w8(parent, 0x2B);
+    e.m.w32(parent + 0x1F, 0x1234);
+    e.m.w8(obj + 0x26, 0);
+    e.m.w32(obj + 0x1F, e.m.r32(world + 0x1F) ^ 0x1_0000);
+    let (loc, recs) = (0x3E_FA00u32, 0x3E_FB00u32);
+    e.m.mem[loc as usize..loc as usize + 0x200].fill(0);
+    e.m.w32(0x19_5BDC, loc);
+    e.m.w16(loc + 0x29, 1);
+    e.m.w32(loc + 0x2B, recs);
+    e.m.w32(recs + 0x14, 0x1234);
+    e.m.w8(recs + 0x18, 1);
+    let pb = e.m.r32(0x19_5BE0);
+    e.m.w32(pb + 0x74, 0x1234);
+    assert_eq!(answer(&mut e, 0x1_FBF5, &[obj]), 1, "the player's own room's key is due");
+    // 68845: low 100, price 200, step 10: an offer of 150 moves them to
+    // 110 and 190 and is not taken
+    let put = |m: &mut daggerfall::machine::Machine, a: u32, v: f64| {
+        m.w32(a, v.to_bits() as u32);
+        m.w32(a + 4, (v.to_bits() >> 32) as u32);
+    };
+    let get = |m: &daggerfall::machine::Machine, a: u32| f64::from_bits(m.r32(a) as u64 | (m.r32(a + 4) as u64) << 32);
+    put(&mut e.m, 0x1A_3AAC, 100.0);
+    put(&mut e.m, 0x1A_3AB4, 200.0);
+    put(&mut e.m, 0x1A_3AD4, 10.0);
+    e.m.w32(0x1A_3ADC, 0);
+    let merchant = daggerfall::object::create_child(&mut e.m, world, 0, 0x200).expect("merchant");
+    e.m.w32(0x1A_3AE0, merchant + 0x47);
+    assert_eq!(answer(&mut e, 0x6_8845, &[150]), 0);
+    assert_eq!((get(&e.m, 0x1A_3AAC), get(&e.m, 0x1A_3AB4)), (110.0, 190.0));
+    assert_ne!(get(&e.m, 0x1A_3AD4), 10.0, "the step worked out again");
+    // 6899B alone: the step worked out from the price and the low end
+    put(&mut e.m, 0x1A_3AD4, 12345.0);
+    answer(&mut e, 0x6_899B, &[]);
+    assert_ne!(get(&e.m, 0x1A_3AD4), 12345.0, "6899B ran");
+    // the same offer again: 0, nothing moved
+    assert_eq!(answer(&mut e, 0x6_8845, &[150]), 0);
+    assert_eq!(get(&e.m, 0x1A_3AB4), 190.0);
+    // 98BE8: each reflex byte 50: "10" last written at 190FE4
+    let pb = e.m.r32(0x19_5BE0);
+    for i in 0..7 {
+        e.m.w8(pb + 0x44 + i, 50);
+    }
+    e.m.w32(0x19_0FE4, 0);
+    answer(&mut e, 0x9_8BE8, &[]);
+    assert_eq!((e.m.r8(0x19_0FE4), e.m.r8(0x19_0FE5), e.m.r8(0x19_0FE6)), (b'1', b'0', 0));
+    // 932C9: rectangle 0 copied from a buffer onto the screen
+    let t = 0x18_8425u32;
+    let (x0, y0) = (e.m.r16(t) as i16 as i32, e.m.r16(t + 2) as i16 as i32);
+    let scr = e.m.r32(0x14_3550);
+    let from = 0x3C_0000u32;
+    let at = (y0 * 0x140 + x0) as u32;
+    e.m.w8(from + at, 0xC3);
+    e.m.w8(scr + at, 0);
+    answer(&mut e, 0x9_32C9, &[0, from]);
+    assert_eq!(e.m.r8(scr + at), 0xC3);
+    // 705D9: a membership of faction 6Ch made
+    answer(&mut e, 0x7_05D9, &[]);
+    let block = e.m.r32(0x1A_4A14);
+    assert_eq!(e.m.r16(block + 3), 0x6C);
+    for a in [0x9_6959, 0x1_FBF5, 0x6_8845, 0x6_899B, 0x9_8BE8, 0x9_32C9, 0x7_05D9] {
+        assert_eq!(e.defaulted().get(&a), None, "{a:x} runs for real");
+    }
+    // 6C9E2 with a feed: the box's answer already yes, one frame shown
+    let n = std::rc::Rc::new(std::cell::Cell::new(0));
+    let seen = n.clone();
+    e.h.feed = Some(Box::new(move |_| {
+        seen.set(seen.get() + 1);
+        Input::default()
+    }));
+    e.m.w8(0x19_6271, 1);
+    assert_eq!(answer(&mut e, 0x6_C9E2, &[0x40]), 1);
+    assert_eq!(n.get(), 1, "one frame until the answer");
+    e.m.w8(0x19_6271, 2);
+    assert_eq!(answer(&mut e, 0x6_C9E2, &[0x40]), 0, "no");
+}
+
+/// The spell shop's routines (engineservices.rs → spellshop.rs): opened
+/// it loads its two pictures and lists the spells for sale (6FDBE,
+/// guildsvc.rs: none without a spellbook, so it closes again); closing
+/// puts the mode back and answers 1; an effect's help button on an empty
+/// slot shows nothing.
+#[test]
+fn spell_shop_routines_run() {
+    let Some(mut e) = new_game() else { return };
+    e.m.w8(0x19_6274, 0);
+    e.m.w32(0x19_5BE8, 0);
+    answer(&mut e, 0x6_F73A, &[]);
+    assert_eq!(e.m.r8(0x19_6274), 0, "nothing for sale: closed again");
+    assert_eq!(e.m.r32(0x19_5BE8), 0x9797_9797, "the background freed");
+    e.m.w8(0x19_6274, 5);
+    assert_eq!(answer(&mut e, 0x6_F92F, &[]), 1);
+    assert_eq!(e.m.r8(0x19_6274), 0);
+    let rec = 0x3E_F800u32;
+    e.m.mem[rec as usize..rec as usize + 0x60].fill(0xFF);
+    e.m.w32(0x17_8A0A, rec);
+    let flags = e.m.r8(0x19_40D5);
+    answer(&mut e, 0x6_FD7A, &[]);
+    assert_eq!(e.m.r8(0x19_40D5), flags, "an empty slot: no help");
+    e.m.w8(rec + 2, 3);
+    answer(&mut e, 0x6_FD7A, &[]);
+    assert_eq!(e.m.r8(0x19_40D5) & 1, 1, "slot 1's help shown");
+    for a in [0x6_F73A, 0x6_F92F, 0x6_FD7A, 0x6_FDBE] {
+        assert_eq!(e.defaulted().get(&a), None, "{a:x} runs for real");
+    }
+}
+
 /// world-2's routes (engineworld.rs): the night's spawns 26508 (its
 /// rolls drawn, the creatures through spawn.rs), the sky's buffers 3503D
 /// and a pool 69F39 freed and marked, haggling's offer 686DA settled
