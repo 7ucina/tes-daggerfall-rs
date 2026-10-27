@@ -2,7 +2,9 @@
 generator 8BD50, on a booted session with the disk tables listing
 NAMEGEN.DAT (tests/textnames.rs). Templates mix the session codes
 (src/text_session.txt), the sprintf ones and plain text; 'b' cases call
-8BD50 directly on a crafted building record. The quest lookup 2CE9E and
+8BD50 directly on a crafted building record, 'h' cases a hero's name's
+handler (49DD4, 49EAF, 49F68: no text reaches 49F68, its table entry being
+named "1hn"). The quest lookup 2CE9E and
 the building keeper 342E3 are stubbed.
 
 Each case starts from the session's DGROUP (restored); a fault starts a
@@ -201,7 +203,15 @@ for n in range(count):
     quest.clear()
     keeper.clear()
     hit[0] = 0
-    if r.random() < 0.3:
+    k = r.random()
+    if k < 0.08:
+        # the heroes' names' handlers called directly: no text reaches
+        # 49F68 (its '3' table entry is named "1hn", so "%3hn" matches
+        # nothing) - an 'h' line, compared like a 'b' one
+        kind = 'h'
+        call = (r.choice([0x49dd4, 0x49eaf, 0x49f68, 0x49f68]), dict())
+        arg = '%x' % call[0]
+    elif k < 0.3:
         kind, arg = 'b', '-'
         call = (0x8bd50, dict(eax=r.choice([REC, REC, 0])))
         arg = '%x' % call[1]['eax']
@@ -223,7 +233,7 @@ for n in range(count):
     try:
         got = e.call(call[0], **call[1])
         res = '%x' % got
-        if kind == 'b':
+        if kind in 'bh':
             out = e.read(got, 0x100).split(b'\0')[0] if got >= 1000 else b''
         else:
             out = e.read(DST, got - DST) if DST <= got < DST + 0x400 else b''

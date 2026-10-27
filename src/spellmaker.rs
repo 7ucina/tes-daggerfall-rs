@@ -162,8 +162,9 @@ const NAME_FMT: u32 = 0x17_0B1E;
 /// 2E8h, A0F5C) of the prompt [17D1F6] into [195C44] + D6D8h, a 0 one
 /// past its end; the text field (8C566) on the name of the spell the
 /// pointer [178A0A] holds (+2Fh), 18h long; the prompt in the box
-/// (3EC2A(text, 2)). None where it faults.
-pub fn name_entry(m: &mut Machine, h: &mut impl crate::smallbits::SmallHooks) -> Option<()> {
+/// (3EC2A(text, 2)), whose EAX it returns (%sp's text). None where it
+/// faults.
+pub fn name_entry(m: &mut Machine, h: &mut impl crate::smallbits::SmallHooks) -> Option<u32> {
     let buf = m.r32(WORK).wrapping_add(0xD6D8);
     crate::heap::mc_site(m, SPELLS_C, 0x2E8);
     let prompt = m.r32(0x17_D1F6);
@@ -175,8 +176,8 @@ pub fn name_entry(m: &mut Machine, h: &mut impl crate::smallbits::SmallHooks) ->
     }
     let name = m.r32(0x17_8A0A).wrapping_add(0x2F);
     h.call(m, 0x8_C566, &[name, 0x18]);
-    h.call(m, 0x3_EC2A, &[buf, 2]);
-    if m.faulted() { None } else { Some(()) }
+    let r = h.call(m, 0x3_EC2A, &[buf, 2]);
+    if m.faulted() { None } else { Some(r) }
 }
 
 /// Run handler `addr` of the spellmaker's tables with `arg` (the

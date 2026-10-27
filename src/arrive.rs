@@ -224,8 +224,7 @@ pub fn people(m: &mut Machine, h: &mut impl EnterHooks) -> Option<()> {
     if m.r32(PEOPLE_COUNT) == 0 && m.r32(PEOPLE_WANTED) == 0 {
         return Some(());
     }
-    let r = if m.r16(m.r32(WORLD) + 0x1B) == 0xFFFF { 1 } else { 0xC1C };
-    m.w32(PEOPLE_RANGE, r);
+    people_range(m);
     let mut i = m.r32(PEOPLE_COUNT) as i32;
     while i < m.r32(PEOPLE_WANTED) as i32 {
         let p = object::create_child(m, m.r32(WORLD), 0, 3)?;
@@ -233,6 +232,13 @@ pub fn people(m: &mut Machine, h: &mut impl EnterHooks) -> Option<()> {
         i += 1;
     }
     Some(())
+}
+
+/// 405EB: the range the town's people keep [1996F0]: 1 outside an area
+/// (the world's +1Bh word FFFFh), else C1Ch.
+pub fn people_range(m: &mut Machine) {
+    let r = if m.r16(m.r32(WORLD) + 0x1B) == 0xFFFF { 1 } else { 0xC1C };
+    m.w32(PEOPLE_RANGE, r);
 }
 
 /// 4C8EB: a quest's person (kind 8 with a faction word at +47h) of a

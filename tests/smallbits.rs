@@ -117,6 +117,12 @@ fn matches_original() {
                     daggerfall::logbook::add_entry(m, args[0], args[1], args[2]);
                     None
                 }
+                "range" => {
+                    daggerfall::arrive::people_range(m);
+                    None
+                }
+                "zero" => Some(daggerfall::text::no_building()),
+                "holname" => Some(daggerfall::calendar::holiday_name(m, args[0], args[1])),
                 op => panic!("op {op}"),
             };
             Some(v)
@@ -143,5 +149,5 @@ fn matches_original() {
         }
         cases += 1;
     }
-    assert_eq!(cases, 2100);
+    assert_eq!(cases, 2400);
 }

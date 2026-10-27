@@ -397,6 +397,20 @@ pub fn close_reputations(m: &mut Machine, h: &mut impl CustomHooks) {
     }
 }
 
+/// 5559C: the class saved when a file is named at 195C94: the file
+/// created on the hard disk (6CE0D), the class's 4Ah bytes at [195BEC]
+/// written (A0B42) and the handle closed (9DEA7) - a handle that failed
+/// goes on unchecked. None where it faults.
+pub fn save_class(m: &mut Machine) -> Option<()> {
+    if m.r8(0x19_5C94) == 0 {
+        return Some(());
+    }
+    let fd = crate::rumour::create_hd(m, 0x19_5C94)?;
+    crate::clib::write(m, fd, m.r32(0x19_5BEC), 0x4A);
+    crate::clib::close(m, fd);
+    if m.faulted() { None } else { Some(()) }
+}
+
 /// 539D2: accept the class — it needs a name (message 12Dh), all 12
 /// skills (12Ch), the attribute trades balanced (12Eh) and the dagger
 /// within 51h..A1h (132h, "too easy" / "too hard"); then it is saved and

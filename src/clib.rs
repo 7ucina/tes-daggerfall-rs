@@ -323,6 +323,12 @@ pub fn write(m: &mut Machine, h: u32, buf: u32, n: u32) -> u32 {
         }
     }
     if mode & 0x40 != 0 {
+        if buf as u64 + n as u64 > crate::machine::MEM_TOP as u64 {
+            // DOS reads the buffer past the top of memory: the original
+            // faults there (touch the top so the guard's fault latches)
+            m.r8(crate::machine::MEM_TOP);
+            return FAIL;
+        }
         let bytes = m.mem[buf as usize..(buf + n) as usize].to_vec();
         return match m.dos.write(h as u16, &bytes) {
             Ok(w) if w == n => n,
