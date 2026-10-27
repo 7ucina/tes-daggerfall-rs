@@ -221,7 +221,7 @@ pub fn write(
 
 /// 6CE0D: create (truncate) a file `name` under the hard-disk root for
 /// reading and writing; the handle.
-fn create_hd(m: &mut Machine, name: u32) -> Option<u32> {
+pub(crate) fn create_hd(m: &mut Machine, name: u32) -> Option<u32> {
     sprintf_at(m, disk::DISK_C, 0x95, disk::PATH, disk::FMT_2S, &[disk::HD_PATH, name])?;
     clib::remove(m, disk::PATH);
     Some(clib::open(m, disk::PATH, 0x222, 0x180))

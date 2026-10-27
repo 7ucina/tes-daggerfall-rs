@@ -138,8 +138,9 @@ fn expired_items_go() {
     assert_eq!(count(&e, 0x8_B3EA), 0);
 }
 
-/// The wrappers: 6A654 runs the checker (6A319, by address) with its
-/// count raised and back; 72AA0 the hands and a poll (6A54B, now its port
+/// The wrappers: 6A654 runs the checker (6A319, now its port in
+/// jmem.rs: the mark set, the checks finding nothing wrong) with its count
+/// raised and back; 72AA0 the hands and a poll (6A54B, now its port
 /// in engineturn.rs: with the heap check off, nothing by address).
 #[test]
 fn the_wrappers_pass_on() {
@@ -148,7 +149,9 @@ fn the_wrappers_pass_on() {
     let c = count(&e, 0x6_A319);
     answer(&mut e, 0x6_A654, &[7]);
     assert_eq!(e.m.r32(0x18_7CAD), checking);
-    assert_eq!(count(&e, 0x6_A319), c + 1);
+    assert_eq!(count(&e, 0x6_A319), c);
+    assert_eq!(e.m.r32(daggerfall::jmem::MARK), 7, "6A319's mark");
+    assert_eq!(e.m.exit_code, None, "no box");
     let (p, w) = (count(&e, 0x6_A54B), count(&e, 0xA_2A2B));
     answer(&mut e, 0x7_2AA0, &[]);
     assert_eq!(count(&e, 0x6_A54B), p);

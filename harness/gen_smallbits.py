@@ -171,3 +171,135 @@ def case(n, aim):
 
 for n in range(count):
     case(n, r.random() < 1 / 6)
+
+
+# defaults-9's two, on their own stream (the first lines unchanged):
+# today's holiday told 4B796 and the riding sound let go 82487
+e.record(0x696f9, '696f9', calls, regs=('eax',), ret=lambda: planned[0])
+e.record(0x696a3, '696a3', calls, regs=('eax',))
+r2 = random.Random(0xd9 ^ (int(sys.argv[2]) if len(sys.argv) > 2 else 1))
+HOL_DAYS = [e.read(0x17ca24 + 2 * i, 2) for i in range(0x35)]
+HOL_DAYS = [int.from_bytes(b, 'little') for b in HOL_DAYS]
+HOL_REGS = [e.read(0x17ca8e + i, 1)[0] for i in range(0x35)]
+
+
+def case2(n):
+    leakcheck.case(e)
+    del calls[:]
+    seed = r2.getrandbits(32)
+    for a, b in BASE:
+        e.write(a, b)
+    for a, k, s in ((ITEMS, 0x4000, 1), (TABLE, 0x4000, 2), (TOP, 0x1000, 3)):
+        e.write(a, bytes(fill(seed ^ s, k)))
+    writes = []
+
+    def w(a, size, v):
+        writes.append('%x:%d:%x' % (a, size, v & ((1 << (8 * size)) - 1)))
+        e.write(a, (v & ((1 << (8 * size)) - 1)).to_bytes(size, 'little'))
+
+    op = r2.choice(['holiday', 'holiday', 'ride'])
+    arg = 0
+    if op == 'holiday':
+        i = r2.randrange(0x35)
+        reg = HOL_REGS[i]
+        day = HOL_DAYS[i]
+        k = r2.random()
+        if k < 0.5:
+            # a holiday's day, in its region (or any, for an everywhere one)
+            region = (reg - 1) & 0xff if reg != 0xff else r2.getrandbits(8)
+            if r2.random() < 0.2:
+                region = r2.getrandbits(8)
+            yd = day + r2.choice([0, 0, 0, -1, 1])
+            t = (r2.randrange(0x200) * 518400 + ((yd - 1) & 0xffff) * 1440 + r2.randrange(1440)) & 0xffffffff
+        else:
+            region = r2.choice([r2.getrandbits(8), 0xff, 0xfe, 0])
+            t = r2.choice([r2.getrandbits(32), r2.getrandbits(24), 0, 0xffffffff, 0x163 * 1440, 0x164 * 1440,
+                           0x162 * 1440 + 1439])
+        w(0x195bf4, 4, t)
+        w(0x196268, 1, region)
+        w(0x12b508, 1, r2.getrandbits(8))
+    else:
+        planned[0] = r2.choice([0, 0, 1, r2.getrandbits(32)])
+        arg = planned[0]
+        w(0x1a5ad0, 4, r2.getrandbits(32))
+    try:
+        e.call(0x4b796 if op == 'holiday' else 0x82487)
+        res = 'ok'
+    except emu.Fault:
+        res = 'fault'
+    dig = [fnv(e.read(*DG)), fnv(e.read(ITEMS, 0x4000)), fnv(e.read(TABLE, 0x4000)), fnv(e.read(TOP, 0x1000)), fnv(e.read(0x12b500, 0x10)), fnv(e.read(0x142300, 0x100))]
+    print('%s %d %x | %x | %s | %s | %s | %s' % (
+        op, n, seed, arg, ' '.join(writes) or '-', res, ' ; '.join(calls) or '-',
+        ' '.join('%08x' % v for v in dig)), flush=True)
+
+
+for n in range(count // 5):
+    case2(count + n)
+
+
+# defaults-9's logbook entry 6AED1 (a quest's line noted), on a stream of
+# its own: the logbook block at ITEMS ([1959B0]), running quests planted
+# under [195A00]'s object in TABLE, the place name at ITEMS + 3000h
+r3 = random.Random(0x6aed1 ^ (int(sys.argv[2]) if len(sys.argv) > 2 else 1))
+
+
+def case3(n):
+    leakcheck.case(e)
+    del calls[:]
+    seed = r3.getrandbits(32)
+    for a, b in BASE:
+        e.write(a, b)
+    for a, k, s in ((ITEMS, 0x4000, 1), (TABLE, 0x4000, 2), (TOP, 0x1000, 3)):
+        e.write(a, bytes(fill(seed ^ s, k)))
+    writes = []
+
+    def w(a, size, v):
+        writes.append('%x:%d:%x' % (a, size, v & ((1 << (8 * size)) - 1)))
+        e.write(a, (v & ((1 << (8 * size)) - 1)).to_bytes(size, 'little'))
+
+    ids = ITEMS + 0x47
+    w(0x1959b0, 4, ITEMS)
+    root = TABLE
+    w(0x195a00, 4, root)
+    running = [r3.choice([r3.randrange(1, 0x100), r3.getrandbits(16)]) for _ in range(r3.randrange(6))]
+    prev = root + 0x3f
+    for k, q in enumerate(running):
+        o = TABLE + 0x100 + 0x80 * k
+        w(prev, 4, o)
+        w(o, 1, r3.choice([0xe, 0xe, 0xe, 0xd]))
+        w(o + 0x47, 2, q)
+        prev = o + 0x37
+    w(prev, 4, 0)
+    full = r3.random() < 0.15
+    for i in range(0x20):
+        v = r3.choice([0, 0, 0] + running * 2 + [r3.getrandbits(16)])
+        if full:
+            v = r3.choice(running or [1]) if running else 0
+        w(ids + 2 * i, 2, v)
+    quest = r3.choice(running + [r3.getrandbits(8), 0] if running else [r3.getrandbits(8), 0])
+    quest = r3.choice([quest & 0xff, quest & 0xff, r3.getrandbits(32)])
+    msg = r3.getrandbits(32)
+    slot = r3.choice([0, 3, 9, 10, 11, 19, 25, r3.randrange(10), 0xffffffff, 0x80000000])
+    place = ITEMS + 0x3000
+    name = bytes(r3.randrange(0x20, 0x7f) for _ in range(r3.choice([0, 5, 16, 0x1f, 0x20, 0x30])))
+    e.write(place, name + b'\0')
+    writes.append('name:%s' % (name.hex() or '-'))
+    w(0x195bdc, 4, place if r3.random() < 0.9 else TOP + 0xff0 + r3.randrange(0x10))
+    w(0x195bf4, 4, r3.getrandbits(32))
+    # the memory checker on: the checked calls' values noted
+    w(0x188aad, 1, r3.choice([0, 0, 1]))
+    if r3.random() < 0.08:
+        w(0x1959b0, 4, TOP + r3.randrange(0x1000))
+    try:
+        e.call(0x6aed1, eax=quest, edx=msg, ebx=slot)
+        res = 'ok'
+    except emu.Fault:
+        res = 'fault'
+    dig = [fnv(e.read(*DG)), fnv(e.read(ITEMS, 0x4000)), fnv(e.read(TABLE, 0x4000)), fnv(e.read(TOP, 0x1000)), fnv(e.read(0x12b500, 0x10)), fnv(e.read(0x142300, 0x100))]
+    print('logadd %d %x | %x %x %x | %s | %s | %s | %s' % (
+        n, seed, quest, msg, slot, ' '.join(writes) or '-', res, ' ; '.join(calls) or '-',
+        ' '.join('%08x' % v for v in dig)), flush=True)
+
+
+for n in range(count // 5):
+    case3(count + count // 5 + n)

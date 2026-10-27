@@ -188,3 +188,26 @@ pub fn mark_table(m: &mut Machine, n: u32) -> u32 {
         }
     }
 }
+
+/// 4B796: today's holiday told: the holiday falling today (4A98C, on the
+/// clock [195BF4] and the region byte [196268]); if any, [12B508] = 92h
+/// and its TEXT.RSC record 209Dh + n shown (3F09F, the word sign-extended,
+/// EDX 1).
+pub fn holiday_notice(m: &mut Machine, h: &mut impl SmallHooks) {
+    let n = crate::calendar::holiday_today(m, m.r32(0x19_5BF4), m.r8(0x19_6268) as u32);
+    if n != 0 {
+        m.w8(0x12_B508, 0x92);
+        let rec = n.wrapping_add(0x209D) as u16 as i16 as i32 as u32;
+        h.call(m, 0x3_F09F, &[rec, 1]);
+    }
+}
+
+/// 82487: the riding sound's channel let go: [1A5AD0] set to -1 first,
+/// then that -1 asked whether it has finished (696F9) and, if not,
+/// stopped (696A3) - the channel it held is never the one let go.
+pub fn ride_sound_release(m: &mut Machine, h: &mut impl SmallHooks) {
+    m.w32(0x1A_5AD0, 0xFFFF_FFFF);
+    if h.call(m, 0x6_96F9, &[0xFFFF_FFFF]) == 0 {
+        h.call(m, 0x6_96A3, &[0xFFFF_FFFF]);
+    }
+}
