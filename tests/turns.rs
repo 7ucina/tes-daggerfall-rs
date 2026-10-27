@@ -35,7 +35,7 @@ const SCREEN: u32 = 0x14_3550;
 /// vestibule's inner door and the first quest's giver behind the shelf
 /// clicked): the leading turns whose screen and
 /// DGROUP match the original's.
-const MATCHING: [usize; 17] = [64, 64, 64, 32, 32, 32, 64, 32, 64, 39, 64, 32, 48, 24, 56, 83, 46];
+const MATCHING: [usize; 17] = [64, 64, 64, 32, 32, 32, 64, 32, 64, 39, 64, 32, 48, 24, 56, 83, 116];
 const RESIDUE: std::ops::Range<usize> = 0x1B_53D8..0x1B_5520;
 
 /// DGROUP (170000..1B6000) with the residue zeroed, its digest.
@@ -86,13 +86,21 @@ fn turns_match_the_original() {
         // gen_turns's `present` does
         // `feed view`: as `feed`, but each turn's first mouse read finds
         // the turn's buttons (a click in the view), as gen_turns's 'view'
-        if line == "feed" || line == "feed view" {
-            e.h.feed_view = line == "feed view";
+        // `feed view yes`: as `feed view`, every other frame between the
+        // Enters taking Y (a yes/no box's answer)
+        if line == "feed" || line == "feed view" || line == "feed view yes" {
+            e.h.feed_view = line != "feed";
+            let yes = line == "feed view yes";
             let mut k = 0u32;
             e.h.feed = Some(Box::new(move |_| {
                 k += 1;
                 assert!(k < 100_000, "a modal loop ran 100000 frames");
-                Input { keys: if (k - 1) % 2 == 0 { vec![0x1C] } else { Vec::new() }, ..Input::default() }
+                let keys = match (k - 1) % 4 {
+                    0 | 2 => vec![0x1C],
+                    1 if yes => vec![0x15],
+                    _ => Vec::new(),
+                };
+                Input { keys, ..Input::default() }
             }));
             continue;
         }

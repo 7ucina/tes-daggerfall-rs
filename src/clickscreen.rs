@@ -93,19 +93,9 @@ pub fn close(m: &mut Machine, h: &mut impl BuildingHooks, s: Screen) -> Option<(
     Some(())
 }
 
-/// The person the generic menu is about ([1A4C84]) and what its second
-/// button runs ([1A4C98]); building.rs's talk sets them.
-pub const MENU_PERSON: u32 = 0x1A_4C84;
+/// What the generic menu's second button runs ([1A4C98]; building.rs's
+/// talk sets it).
 pub const MENU_ACTION: u32 = 0x1A_4C98;
-
-/// 769C6: the menu's first button: the menu closed (76952), then plain
-/// talk with its person (756C6).
-pub fn menu_talk(m: &mut Machine, h: &mut impl BuildingHooks) -> Option<()> {
-    close(m, h, Screen::Menu)?;
-    let npc = m.r32(MENU_PERSON);
-    h.call(m, 0x7_56C6, &[npc]);
-    Some(())
-}
 
 /// 769ED: the menu's second button: the menu closed, then its action
 /// (the shop's 76A15, the selling window).

@@ -44,6 +44,12 @@ pub fn route(m: &mut Machine, d: &mut Defaults, addr: u32, args: &[u32]) -> Opti
         // climbing 12h and running 3 reach it by address)
         // 873DE: leaving a house by its front door (building.rs)
         0x8_73DE => crate::building::leave_house(m, &mut ByCall::new(d)).map_or(0, |_| 0),
+        // 74C10: a shop's shelf put back as its stock, run when the trade
+        // window closes ([195ADC]; building.rs)
+        0x7_4C10 => {
+            crate::building::put_back(m);
+            0
+        }
         // 824C1: climbing ends with a step along the heading (walk.rs)
         0x8_24C1 => crate::walk::climb_end(m, d),
         0x3_D01C => {
