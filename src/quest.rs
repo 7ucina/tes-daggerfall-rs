@@ -353,6 +353,15 @@ impl<H: TextHooks> TextHooks for RealSymbols<H> {
     fn dir_stale(&mut self, m: &mut Machine) -> u16 {
         self.0.dir_stale(m)
     }
+    fn error(&mut self, m: &mut Machine, msg: u32) {
+        self.0.error(m, msg)
+    }
+    fn hint(&mut self, m: &mut Machine, alt: u32) -> Option<u32> {
+        self.0.hint(m, alt)
+    }
+    fn spell_name(&mut self, m: &mut Machine) -> Option<u32> {
+        self.0.spell_name(m)
+    }
 }
 
 // Notes for the next round: the command interpreter, qcom.c 29958

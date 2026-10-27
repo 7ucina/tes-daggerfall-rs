@@ -268,7 +268,10 @@ pub fn route(m: &mut Machine, h: &mut Defaults, addr: u32, args: &[u32]) -> Opti
                 }
                 0xA_1A2B => sos::song_volume(m, h, arg(0), arg(1)),
                 // A277F (a buffer's size, for a lock), DPMI's lock/unlock
-                0xA_277F | 0x9_94F0 | 0x9_957D => 0,
+                0xA_277F | 0x9_94F0 | 0x9_957D => {
+                    crate::engine::noop(addr);
+                    0
+                }
                 0xA_2504 | 0xA_2460 | 0xA_2687 | 0xA_20BF | 0xA_1ED5 => {
                     let a = h.audio.as_mut().unwrap();
                     digital(a, m, addr, args)
@@ -383,5 +386,8 @@ impl SampleHooks for Defaults {
     fn free(&mut self, m: &mut Machine, ptr: u32, file: u32, line: u32) {
         heap::release(m, ptr, file, line);
     }
-    fn lock(&mut self, _: &mut Machine, _: bool, _: u32, _: u32) {}
+    /// DPMI's lock and unlock (994F0, 9957D): nothing to keep in memory.
+    fn lock(&mut self, _: &mut Machine, unlock: bool, _: u32, _: u32) {
+        crate::engine::noop(if unlock { 0x9_957D } else { 0x9_94F0 });
+    }
 }

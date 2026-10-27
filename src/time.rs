@@ -69,6 +69,12 @@ pub trait TimeHooks {
 struct World<'a, H>(&'a mut H, bool);
 
 impl<H: TimeHooks> TextHooks for World<'_, H> {
+    fn hint(&mut self, m: &mut Machine, alt: u32) -> Option<u32> {
+        Some(self.0.call(m, 0x1_664A, &[alt]))
+    }
+    fn spell_name(&mut self, m: &mut Machine) -> Option<u32> {
+        Some(self.0.call(m, 0x3_7856, &[]))
+    }
     fn quest_symbol(&mut self, m: &mut Machine, name: u32, kind: u32, other: u32) -> Option<u32> {
         Some(self.0.call(m, 0x2_CE9E, &[name, kind, other]))
     }

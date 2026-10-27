@@ -154,6 +154,15 @@ impl<H: ActionHooks> TradeHooks for Trade<'_, H> {
 struct Text<'a, H>(&'a mut H);
 
 impl<H: ActionHooks> crate::text::TextHooks for Text<'_, H> {
+    fn hint(&mut self, m: &mut Machine, alt: u32) -> Option<u32> {
+        Some(self.0.call(m, 0x1_664A, &[alt]))
+    }
+    fn spell_name(&mut self, m: &mut Machine) -> Option<u32> {
+        Some(self.0.call(m, 0x3_7856, &[]))
+    }
+    fn error(&mut self, m: &mut Machine, msg: u32) {
+        self.0.call(m, 0x5_0069, &[msg]);
+    }
     fn quest_symbol(&mut self, m: &mut Machine, name: u32, kind: u32, other: u32) -> Option<u32> {
         Some(self.0.call(m, 0x2_CE9E, &[name, kind, other]))
     }

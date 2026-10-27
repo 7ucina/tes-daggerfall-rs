@@ -1709,3 +1709,50 @@ fn last1_routes_run() {
     assert_eq!(e.m.exit_code, Some(10), "the box ended the game");
     assert_eq!(e.defaulted().get(&0xC_E8D5), None, "CE8D5 runs for real");
 }
+
+fn c_string(e: &Engine, at: u32) -> Vec<u8> {
+    (at..).map(|a| e.m.r8(a)).take_while(|&b| b != 0).take(400).collect()
+}
+
+/// last-6's routes: hooks that did nothing. The conversation's answer
+/// 1664A (talk::hint) runs for real both by address and as the text
+/// expander's %hnt through the Engine's TextHooks - a topic already
+/// asked (+4 set) answers TEXT.RSC record 64h, expanded into 190FE4 - and
+/// XnGine's pointer moved in the creation screens is drawn (12B2D3:
+/// [12AC04/06] the place, [147964] bit 0 shown).
+#[test]
+fn last6_routes_run() {
+    use daggerfall::text::TextHooks;
+    let Some(mut e) = new_game() else { return };
+    let topic = 0x1FF_F000;
+    for i in 0..0x20 {
+        e.m.w8(topic + i, 0);
+    }
+    e.m.w16(topic + 4, 1);
+    e.m.w32(daggerfall::talk::TOPIC, topic);
+    e.m.w32(daggerfall::talk::ASKING, 2);
+    let work = daggerfall::text::WORK;
+    e.m.w8(work, 0);
+    let mut h = std::mem::take(&mut e.h);
+    let want = daggerfall::text::text_record(&mut e.m, &mut h, 0x64, 0, 0).map(|_| ());
+    e.h = h;
+    assert_eq!(want, Some(()), "record 64h expands");
+    let text = c_string(&e, work);
+    assert!(!text.is_empty(), "record 64h has text");
+    e.m.w8(work, 0);
+    assert_eq!(answer(&mut e, 0x1_664A, &[0]), work, "1664A says the answer into 190FE4");
+    assert_eq!(c_string(&e, work), text, "the answer's text");
+    e.m.w8(work, 0);
+    assert_eq!(e.h.hint(&mut e.m, 0), Some(work), "%hnt through the Engine's hooks");
+    assert_eq!(c_string(&e, work), text, "%hnt's text");
+    assert_eq!(e.defaulted().get(&0x1_664A), None, "1664A runs for real");
+    // the questionnaire's pointer: moved and drawn
+    let mut q = daggerfall::enginequiz::Quiz::new(&mut e.h, &[]);
+    e.m.w16(0x14_7964, 0);
+    daggerfall::question::QuestionHooks::show_mouse(&mut q, &mut e.m);
+    assert_eq!(e.m.r16(0x14_7964) & 1, 1, "the pointer shown");
+    daggerfall::question::QuestionHooks::cursor(&mut q, &mut e.m, 0x55, 0x33);
+    assert_eq!((e.m.r16(0x12_AC04), e.m.r16(0x12_AC06)), (0x55, 0x33), "moved there");
+    daggerfall::question::QuestionHooks::hide_mouse(&mut q, &mut e.m);
+    assert_eq!(e.m.r16(0x14_7964) & 1, 0, "the pointer hidden");
+}
