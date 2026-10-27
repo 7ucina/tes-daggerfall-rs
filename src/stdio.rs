@@ -778,10 +778,10 @@ impl Scan {
     /// counts two characters and no digit, so "0x" alone fails; the digits
     /// wrap. The character that ends the field is put back (with a width
     /// of 0, the first one), but not the end of input or of the width
-    /// (EOF). The count: digits plus
-    /// blanks, sign and prefix, 0 for none (nothing stored); a short
-    /// stores 16 bits, anything else 32. (The ':' segment branch needs
-    /// flag 80h, which the format parser never leaves set.)
+    /// (EOF). The count: digits plus blanks, sign and prefix, 0 for none
+    /// (nothing stored); a short stores 16 bits, anything else 32. (The
+    /// ':' segment branch needs flag 80h, which the format parser never
+    /// leaves set.)
     fn integer(&mut self, m: &mut Machine, va: &mut u32, base: u32, signed: bool) -> Option<u32> {
         let mut extra = 0u32;
         let mut digits = 0u32;
