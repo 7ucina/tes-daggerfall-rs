@@ -10,7 +10,7 @@
 //! screen is shown instead. The game runs on its own thread, a turn a
 //! tick; the frames a message box shows inside a turn take the window's
 //! input the same way (the engine's feed), and the cursor is passed on.
-//!   dagger-view [--class N] [--name NAME] [--turns N] [--press SCAN,...] [--shot OUT.ppm]
+//!   dagger-view [--intro] [--class N] [--name NAME] [--turns N] [--press SCAN,...] [--shot OUT.ppm]
 //!               [--wav OUT.wav] [--mute]
 //! (DAGGER_EXE: FALL.EXE.) --class makes the character through
 //! creation (standard class N); --shot runs N turns headless (the n-th
@@ -85,7 +85,7 @@ const SCREEN: u32 = 0x14_3550;
 /// placeholder plot.
 fn show(m: &Machine, out: &mut [u8; W * H]) {
     let at = m.r32(SCREEN) as usize;
-    if m.r8(MODE) != 0 && at != 0 && at + W * H <= m.mem.len() {
+    if (m.r8(MODE) != 0 || daggerfall::vid::playing(m)) && at != 0 && at + W * H <= m.mem.len() {
         out.copy_from_slice(&m.mem[at..at + W * H]);
     } else {
         plot(m, out);
@@ -191,13 +191,18 @@ fn next_input(link: &Link, next: &mut Instant) -> Input {
 /// The game's thread: a turn a tick with the input held, the frame
 /// published after each; the frames a modal loop shows inside a turn (a
 /// message box) go through the engine's feed the same way.
-fn run_game(mut engine: Engine, link: Link) {
+fn run_game(mut engine: Engine, link: Link, intro: bool) {
     let feed_link = link.clone();
     let mut feed_next = Instant::now();
     engine.h.feed = Some(Box::new(move |m| {
         publish(&feed_link, m);
         next_input(&feed_link, &mut feed_next)
     }));
+    // --intro: the intro movie (ANIM0001.VID from the CD's ARENA2) first;
+    // a click or a key skips it
+    if intro && engine.intro().is_none() {
+        eprintln!("the intro stopped: {:?}", engine.h.errors);
+    }
     #[cfg(feature = "audio")]
     let mut sound = engine.h.audio.is_some().then(|| {
         let (tx, rx) = std::sync::mpsc::channel::<audio::Batch>();
@@ -359,7 +364,7 @@ fn options(opt: &dyn Fn(&str) -> Option<String>) -> Options {
     }).collect());
     let class = opt("--class").and_then(|s| s.parse().ok());
     let creation = if class.is_some() || quiz.is_some() {
-        Some(Creation { class: class.unwrap_or(0), answers: None, quiz, screens: None })
+        Some(Creation { class: class.unwrap_or(0), answers: None, quiz, screens: None, intro: None })
     } else {
         None
     };
@@ -387,6 +392,28 @@ fn main() {
             None => Engine::new_game(&img, &opts).unwrap_or_else(|s| panic!("new game: {s}")),
         };
         let turns: u32 = opt("--turns").and_then(|s| s.parse().ok()).unwrap_or(10);
+        // --intro: the intro played instead, clicked away at frame --turns;
+        // the shot is that frame
+        if args.iter().any(|a| a == "--intro") {
+            let mut n = 0;
+            let held = Rc::new(std::cell::RefCell::new(Box::new([0u8; W * H])));
+            let into = held.clone();
+            engine.h.feed = Some(Box::new(move |m| {
+                n += 1;
+                if n == turns {
+                    show(m, &mut into.borrow_mut());
+                }
+                Input { left: n == turns, ..Input::default() }
+            }));
+            if engine.intro().is_none() {
+                eprintln!("the intro stopped: {:?}", engine.h.errors);
+            }
+            engine.h.feed = None;
+            let frame = held.borrow();
+            let pal = dac_palette(&engine.h.dac).unwrap_or(pal);
+            write_ppm(&shot, &frame, &pal).expect("write the shot");
+            return;
+        }
         // --press SCAN[,SCAN...] (hex): the n-th key held for turn n
         let press: Vec<u8> =
             opt("--press").map(|s| s.split(',').filter_map(|k| u8::from_str_radix(k, 16).ok()).collect()).unwrap_or_default();
@@ -421,10 +448,11 @@ fn main() {
     }
     let link: Link = Arc::new(Mutex::new(Shared { input: Input::default(), frame: Box::new([0; W * H]), pal: None, stopped: false }));
     let game = link.clone();
+    let intro = args.iter().any(|a| a == "--intro");
     std::thread::spawn(move || {
         let img = Image::load(&exe).expect("FALL.EXE (set DAGGER_EXE)");
         let engine = Engine::new_game(&img, &opts).unwrap_or_else(|s| panic!("new game: {s}"));
-        run_game(engine, game);
+        run_game(engine, game, intro);
     });
     let mut app = App { link, pal, window: None, surface: None, next: Instant::now() };
     let el = EventLoop::new().expect("event loop");
