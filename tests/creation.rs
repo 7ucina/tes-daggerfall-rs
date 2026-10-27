@@ -36,7 +36,9 @@ fn states(s: &str) -> Vec<(u8, u16, u16)> {
 
 #[test]
 fn creation_matches_the_original() {
-    let Some(img) = common::image() else { return };
+    if common::image().is_none() {
+        return;
+    }
     let dir = daggerfall::exe::Image::path().parent().unwrap().join("ARENA2");
     let cd = daggerfall::exe::Image::path().parent().unwrap().parent().unwrap().join("arena2");
     if !cd.join("PICK03I0.IMG").exists() {
