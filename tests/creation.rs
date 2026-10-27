@@ -3,8 +3,8 @@
 //! questionnaire, the background and generate.c's screens, run through
 //! the Engine's own adapter (enginequiz.rs `Intro`, as
 //! `Creation::intro` runs it) on the scripts the original ran - the
-//! player and the class records, the rand seed, DGROUP and the heap
-//! compared. The CD's ARENA2 must be there (the menu's and the map's
+//! player and the class records, the rand seed, the screen, the work
+//! buffer, DGROUP and the heap compared. The CD's ARENA2 must be there (the menu's and the map's
 //! pictures are only on the CD).
 use daggerfall::engine::Defaults;
 use daggerfall::enginequiz::Intro;
@@ -133,11 +133,13 @@ fn creation_matches_the_original() {
             fnv(&m.mem[player as usize..player as usize + PSIZE]),
             fnv(&m.mem[CLASSREC as usize..CLASSREC as usize + 0x100]),
             m.r32(SEED),
+            fnv(&m.mem[SCREEN as usize..SCREEN as usize + 64000]),
+            fnv(&m.mem[WORK as usize..WORK as usize + 0x1_0400]),
             fnv(&m.mem[0x17_0000..0x1B_4000]),
             fnv(&m.mem[0x100_0000..m.dpmi_top as usize]),
         ];
         let want: Vec<&str> = f[4].split(' ').collect();
-        for (i, what) in ["player", "class", "rand seed", "DGROUP", "heap"].iter().enumerate() {
+        for (i, what) in ["player", "class", "rand seed", "screen", "work buffer", "DGROUP", "heap"].iter().enumerate() {
             assert_eq!(format!("{:08x}", got[i]), want[i], "{what}, case {n}: {} (defaulted {defaulted:x?})", f[0]);
         }
         *counts.entry(result.to_string()).or_default() += 1;

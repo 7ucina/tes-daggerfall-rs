@@ -29,7 +29,7 @@ C:\\ is ESdagger; pick03i0.img and map100i0.img are only there).
 
 Line: creation n seed | province sex | intro mouse / keys / boxes / quiz
 / screens / name / the background's answers (shown) | result | digests: the player's block (260h), the class
-(100h), the rand seed, DGROUP, the heap
+(100h), the rand seed, the screen, the work buffer, DGROUP, the heap
 """
 import os
 import random
@@ -286,14 +286,27 @@ def case(n):
     prov = r.choice(sorted(k for k in PROVINCES if k))
     sex = r.choice([1, 2])
     x, y = PROVINCES[prov]
-    mouse = [(0, 10, 10), (1, x, y), (0, x, y), IDLE, IDLE] + [IDLE] * 3
+    mouse = [(0, 10, 10)]
+    boxes = []
+    # provinces refused in their boxes first (2), then this one taken; a
+    # box answered as it opens or (0 then) by a frame's input
+    picks = [r.choice(sorted(k for k in PROVINCES if k)) for _ in range(r.choice([0, 0, 1, 2]))] + [prov]
+    for k, p in enumerate(picks):
+        px, py = PROVINCES[p]
+        mouse += [(1, px, py), (0, px, py), IDLE, IDLE]
+        a = 1 if k == len(picks) - 1 else 2
+        boxes += [0, a] if r.random() < 0.3 else [a]
+        if boxes[-2:-1] == [0]:
+            mouse += [IDLE, IDLE]
+    boxes += [0, sex] if r.random() < 0.3 else [sex]
+    mouse += [IDLE] * 3
     # the questionnaire's button, then the background's: the first answers
     # at random, the second shows the questions (answered by the script)
     shown = r.random() < 0.5
     by = 150 if shown else 80
     mouse += [(1, 160, 140), (0, 160, 140), IDLE, IDLE, (1, 160, by), (0, 160, by), IDLE]
     q.clear()
-    q.update(mouse=list(mouse), keys=[ord('s')], boxes=[1, sex],
+    q.update(mouse=list(mouse), keys=[ord('s')], boxes=list(boxes),
              quiz=[r.choice([1, 2, 3]) for _ in range(r.choice([10, 10, 12]))],
              story=[r.choice([0, 0, 1, 2, 3]) for _ in range(12)] if shown else [],
              screens=screens(), name=r.choice([b'Ysolde', b'Bob', b'Cyrodiil Man', b'A' * 0x24]))
@@ -320,6 +333,7 @@ def case(n):
     if DEBUG:
         print('case', n, res, now(), 'left', {k: len(v) for k, v in q.items()}, calls[-8:], file=sys.stderr)
     dig = [fnv(e.read(player, PSIZE)), fnv(e.read(CLASSREC, 0x100)), e.u32(SEED),
+           fnv(e.read(SCREEN, 64000)), fnv(e.read(WORK, 0x10400)),
            fnv(e.read(0x170000, 0x44000)), fnv(e.read(0x1000000, d.arena - 0x1000000))]
     return 'creation %d %x | %x %x | %s | %s | %s' % (
         n, seed, prov, sex, script, res, ' '.join('%08x' % v for v in dig))

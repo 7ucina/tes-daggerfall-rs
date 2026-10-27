@@ -86,8 +86,28 @@ impl By<'_> {
                 m.w8(crate::input::KEYS + 1, 0);
                 0
             }
+            // the list popup's window (7D3CA, 7D5D9: the class list among
+            // them): set up, filled and run by picklist.rs
+            0x8_CA9A if args.len() >= 22 => {
+                let a = |i: usize| args[i];
+                let words: [u32; 13] = std::array::from_fn(|i| a(4 + i));
+                let bytes: [u8; 4] = std::array::from_fn(|i| a(17 + i) as u8);
+                crate::picklist::setup(m, self, a(0), [a(1), a(2), a(3)], words, bytes, a(21) as u8);
+                0
+            }
+            0x8_CCC8 if args.len() >= 3 => {
+                crate::picklist::add(m, args[0], args[1], args[2] as u16);
+                0
+            }
+            0x7_D53F if !args.is_empty() => crate::picklist::run(m, args[0]).unwrap_or(u32::MAX),
             _ => self.0.answer(m, addr, args),
         }
+    }
+}
+
+impl crate::picklist::PickHooks for By<'_> {
+    fn blit(&mut self, m: &mut Machine, x: u32, y: u32, w: u32, h: u32, pic: u32) {
+        self.0.answer(m, 0x14_4E84, &[x, y, w, h, pic, 0]);
     }
 }
 
