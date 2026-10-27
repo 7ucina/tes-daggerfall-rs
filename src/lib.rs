@@ -70,6 +70,8 @@ pub mod invuse;
 pub mod invwin;
 pub mod item;
 pub mod keep;
+pub mod kludge;
+pub mod enginekludge;
 pub mod leftbehind;
 pub mod logbook;
 pub mod itemgen;
