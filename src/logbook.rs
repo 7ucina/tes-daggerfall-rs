@@ -416,3 +416,107 @@ pub fn add_entry(m: &mut Machine, quest: u32, message: u32, slot: u32) {
     let place = ids.wrapping_add(0x7C0).wrapping_add(found.wrapping_shl(5));
     crate::cstring::strcpy_at(m, place, m.r32(0x19_5BDC), 0x20, LOGBOOK_C, 0x145);
 }
+
+/// The copy page's text (talk's "copy to the logbook" button 15F1E
+/// appends [147954] + 95000 when [1966BB] is set).
+const COPY_WORK: u32 = 0x14_7954;
+const COPY_ON: u32 = 0x19_66BB;
+
+/// 15F1E: talk's copy button: the conversation's text at [147954] +
+/// 95000 appended to copyfile.dat (6B130) when copying is on ([1966BB]).
+pub fn copy_button(m: &mut Machine, h: &mut impl crate::archive::ArchiveHooks) -> Option<()> {
+    if m.r8(COPY_ON) != 0 {
+        copy_append(m, h, m.r32(COPY_WORK).wrapping_add(95000))?;
+    }
+    Some(())
+}
+
+/// 6B130: the text at `text` appended to copyfile.dat under the hard disk
+/// (opened if it's there (6CE7E, 6CDAB), else created (6CE0D)), wound to
+/// its end. Each character goes out as it is but for a space once the
+/// line's width (5A442, summed) is past F0h: that space goes out as a NUL
+/// (the local byte, still 0) and the width starts again. Then the text's
+/// NUL, a space and a NUL; the file closed, and trimmed (6B24F) when it
+/// had been longer than 8000h.
+pub fn copy_append(m: &mut Machine, h: &mut impl crate::archive::ArchiveHooks, text: u32) -> Option<()> {
+    let name = m.r32(COPY_FILE);
+    let fd = if crate::disk::exists_hd(m, name)? != 0 {
+        crate::disk::open_hd(m, name)?
+    } else {
+        crate::rumour::create_hd(m, name)?
+    };
+    if fd == u32::MAX {
+        return Some(());
+    }
+    let old = crate::clib::lseek(m, fd, 0, 2);
+    let mut width = 0i32;
+    let mut p = text;
+    loop {
+        let c = m.r8(p);
+        if m.faulted() {
+            return None;
+        }
+        if c == 0 {
+            break;
+        }
+        width = width.wrapping_add(crate::text::char_width(m, c) as i32);
+        if width > 0xF0 && c == 0x20 {
+            write_local(m, fd, 0);
+            width = 0;
+        } else {
+            crate::clib::write(m, fd, p, 1);
+        }
+        if m.faulted() {
+            return None;
+        }
+        p = p.wrapping_add(1);
+    }
+    crate::clib::write(m, fd, p, 1);
+    write_local(m, fd, 0x20);
+    write_local(m, fd, 0);
+    crate::clib::close(m, fd);
+    if m.faulted() {
+        return None;
+    }
+    if old as i32 > 0x8000 {
+        copy_trim(m, h)?;
+    }
+    Some(())
+}
+
+/// Where the port keeps 6B130's one-byte stack local (the original's is on
+/// its stack; no compared state lives there).
+const COPY_LOCAL: u32 = crate::disk::SCRATCH + 0xA100;
+
+fn write_local(m: &mut Machine, fd: u32, b: u8) {
+    m.w8(COPY_LOCAL, b);
+    crate::clib::write(m, fd, COPY_LOCAL, 1);
+}
+
+/// 6B24F: copyfile.dat cut back to at most 8000h bytes: loaded (6CB53)
+/// into [147954] (its length at [C0BA8]), then while the length is past
+/// 8000h the first string goes - the rest moved down over it, always A000h
+/// bytes (the checked memcpy A1023, logbook.c line 191h) - and the length
+/// drops by the string and its NUL; the rest written back (6CD10).
+pub fn copy_trim(m: &mut Machine, h: &mut impl crate::archive::ArchiveHooks) -> Option<()> {
+    let work = m.r32(COPY_WORK);
+    crate::disk::load_file(m, h, m.r32(COPY_FILE), work)?;
+    while (m.r32(crate::disk::LOADED_LENGTH) as i32) > 0x8000 {
+        let buf = m.r32(COPY_WORK);
+        let mut q = buf;
+        while m.r8(q) != 0 {
+            q = q.wrapping_add(1);
+        }
+        if m.faulted() {
+            return None;
+        }
+        memcpy_at(m, buf, q.wrapping_add(1), 0xA000, LOGBOOK_C, 0x191, 4);
+        if m.faulted() {
+            return None;
+        }
+        let gone = q.wrapping_add(1).wrapping_sub(m.r32(COPY_WORK));
+        m.w32(crate::disk::LOADED_LENGTH, m.r32(crate::disk::LOADED_LENGTH).wrapping_sub(gone));
+    }
+    crate::disk::write_hd(m, m.r32(COPY_FILE), m.r32(COPY_WORK), m.r32(crate::disk::LOADED_LENGTH))?;
+    Some(())
+}
