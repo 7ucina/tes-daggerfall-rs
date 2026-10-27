@@ -1139,17 +1139,21 @@ fn services_routines_run() {
     for a in [0x9_6959, 0x1_FBF5, 0x6_8845, 0x6_899B, 0x9_8BE8, 0x9_32C9, 0x7_05D9] {
         assert_eq!(e.defaulted().get(&a), None, "{a:x} runs for real");
     }
-    // 6C9E2 with a feed: the box's answer already yes, one frame shown
+    // 6C9E2 with a feed: its question 7DDC9 shows the yes/no box (kind 5,
+    // its buttons' keys Y 15h and N 31h), answered by the key fed
     let n = std::rc::Rc::new(std::cell::Cell::new(0));
-    let seen = n.clone();
+    let key = std::rc::Rc::new(std::cell::Cell::new(0x15u8));
+    let (seen, k) = (n.clone(), key.clone());
     e.h.feed = Some(Box::new(move |_| {
         seen.set(seen.get() + 1);
-        Input::default()
+        Input { keys: vec![k.get()], ..Input::default() }
     }));
-    e.m.w8(0x19_6271, 1);
-    assert_eq!(answer(&mut e, 0x6_C9E2, &[0x40]), 1);
-    assert_eq!(n.get(), 1, "one frame until the answer");
-    e.m.w8(0x19_6271, 2);
+    e.m.w8(0x19_6271, 0);
+    assert_eq!(answer(&mut e, 0x6_C9E2, &[0x40]), 1, "yes");
+    assert!(n.get() >= 1, "the box's frames fed");
+    // (Y let go first: the key table keeps it down otherwise)
+    key.set(0x31);
+    e.m.w8(daggerfall::input::KEYS + 0x15, 0);
     assert_eq!(answer(&mut e, 0x6_C9E2, &[0x40]), 0, "no");
 }
 
@@ -1366,6 +1370,65 @@ fn copy_to_logbook_runs() {
     assert_eq!(twice.len(), once.len() + add.len(), "appended again");
     assert!(twice.ends_with(&add));
     for a in [0x1_5F1E, 0x6_B130] {
+        assert_eq!(e.defaulted().get(&a), None, "{a:x} runs for real");
+    }
+}
+
+/// audit-3's ported-but-unrouted routines: the yes/no question 7DDC9
+/// (answered yes without a front end), the bank's screen 6BA50, an item
+/// window opened 922F6 and the spellmaker's four-argument hot boxes 7EC8F
+/// (its stack texts 1845D0) run their ports.
+#[test]
+fn audit3_routes_run() {
+    let Some(mut e) = new_game() else { return };
+    let t = 0x1FF_F000;
+    // 7DDC9: the box's state set, and with no feed the answer yes
+    e.m.w8(0x19_6271, 0);
+    e.m.w8(0x12_B508, 0);
+    e.m.w8(0x19_6033, 0);
+    answer(&mut e, 0x7_DDC9, &[0x1E1]);
+    assert_eq!(e.m.r8(0x19_6271), 1, "answered yes");
+    assert_eq!(e.m.r8(0x12_B508), 0x92);
+    assert_eq!(e.m.r8(0x19_6033), 0x15);
+    // 6BA50: the screen as the bank found it, copied from [1A4144]
+    for i in 0..0xFA00u32 {
+        e.m.w8(t - 0x10_0000 + i, 0x5A);
+    }
+    e.m.w32(daggerfall::bankscreen::SAVED, t - 0x10_0000);
+    // an empty background record, and page 3 (nothing more drawn)
+    for i in 0..0xCu32 {
+        e.m.w8(t + 0x400 + i, 0);
+    }
+    e.m.w32(daggerfall::bankscreen::BACKGROUND, t + 0x400);
+    e.m.w8(daggerfall::bank::PAGE, 3);
+    let scr = e.m.r32(daggerfall::screen::SCREEN);
+    e.m.w8(scr + 0x123, 0);
+    answer(&mut e, 0x6_BA50, &[]);
+    assert_eq!(e.m.r8(scr + 0x123), 0x5A, "the saved screen copied back");
+    // 922F6: the pile noted (the window refused while [195D7C] is set,
+    // so its contents are deleted - here none)
+    e.m.w32(t + 0x3F, 0);
+    e.m.w32(0x19_5D7C, 1);
+    e.m.w32(daggerfall::invwin::PILE, 0);
+    answer(&mut e, 0x9_22F6, &[t, 1, 4]);
+    assert_eq!(e.m.r32(daggerfall::invwin::PILE), t, "the pile noted");
+    assert_eq!(e.m.r32(daggerfall::invwin::PILE_ROOT), t);
+    e.m.w32(0x19_5D7C, 0);
+    // 7EC8F from the spellmaker: the pointer inside the first box draws
+    // that box's text
+    let boxes = 0x17_B23F;
+    let (x1, y1) = (e.m.r16(boxes), e.m.r16(boxes + 2));
+    e.m.w16(0x12_AC04, x1.wrapping_add(1));
+    e.m.w16(0x12_AC06, y1.wrapping_add(1));
+    let before = e.m.mem[scr as usize..scr as usize + 64000].to_vec();
+    answer(&mut e, 0x7_EC8F, &[5, 0x16, 0x12, boxes]);
+    let four = e.m.mem[scr as usize..scr as usize + 64000].to_vec();
+    assert_ne!(four, before, "the tip drawn");
+    // the same as the five-argument call with the texts 1845D0
+    e.m.mem[scr as usize..scr as usize + 64000].copy_from_slice(&before);
+    answer(&mut e, 0x7_EC8F, &[5, 0x16, 0x12, boxes, 0x18_45D0]);
+    assert_eq!(&e.m.mem[scr as usize..scr as usize + 64000], &four[..], "1845D0's first text");
+    for a in [0x7_DDC9, 0x6_BA50, 0x9_22F6, 0x7_EC8F] {
         assert_eq!(e.defaulted().get(&a), None, "{a:x} runs for real");
     }
 }
