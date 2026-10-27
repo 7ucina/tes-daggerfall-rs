@@ -13,7 +13,10 @@ out the first minute - passing out, its box shown and closed through the
 frames fed inside the turn, `feed`; then `count` turns of a fight in
 Privateer's Hold: stood by a random-monster marker, the weapon readied,
 swinging; then a fall to the death, fed, through the dying's end 2FA97
-and the death/load screen 50E3F to the intro's 3A3CE, where it stops)
+and the death/load screen 50E3F to the intro's 3A3CE, where it stops;
+the fight by the seventh marker; a house's door in the town clicked;
+then 48 turns entering a house in the town by its front door under the
+open spell, turning to the door inside and leaving by it, walking)
 and runs its turns in a row on it, each turn's input written first exactly as
 the Engine's apply_input writes it (the scan table, the mouse buttons and
 motion, a BIOS tick, eight of XnGine's timer counts). Only what stands for
@@ -240,6 +243,33 @@ def door_script(e):
             + [((), 0, 0, 0)] * 13 + [((0x50,), 0, 0, 0)] * 16)
 
 
+def house(e):
+    # a character (as `character`) in the town (23, 0) before a house's
+    # front door (building 16E0934, record 1099C52: the camera and the
+    # player's object 300h east and 280h north of the start, all three
+    # turned to heading 200h), the open spell on it (the player's +89h
+    # bit 40h: the locked door lets it in, 86F50)
+    out = character(e)
+    for o in (e.u32(CAMERA), e.u32(PLAYER_OBJECT), e.u32(VEHICLE)):
+        out.append((o + 3, 2, 0x200))
+    for o in (e.u32(CAMERA), e.u32(PLAYER_OBJECT)):
+        out.append((o + 7, 4, (e.u32(o + 7) + 0x300) & 0xFFFFFFFF))
+        out.append((o + 0xF, 4, (e.u32(o + 0xF) + 0x280) & 0xFFFFFFFF))
+    p = e.u32(PLAYER)
+    return out + [(p + 0x89, 1, e.u8(p + 0x89) | 0x40)]
+
+
+def house_script(e):
+    # the door clicked (the right button; the pick 6 right and down of the
+    # cursor), waiting, turned left (20 turns) to the inside of the front
+    # door, it clicked (its face at (8, 28)), waiting outside, walking
+    at, out = (224, 68), (2, 22)
+    return ([((), 0, 0, 0, at), ((), 2, 0, 0, at), ((), 0, 0, 0, at)]
+            + [((), 0, 0, 0)] * 3 + [((0x4b,), 0, 0, 0)] * 20 + [((), 0, 0, 0)]
+            + [((), 0, 0, 0, out), ((), 2, 0, 0, out), ((), 0, 0, 0, out)]
+            + [((), 0, 0, 0)] * 6 + [((0x48,), 0, 0, 0)] * 12)
+
+
 def walk_script(e):
     return [((0x48,), 0, 0, 0)]
 
@@ -257,7 +287,8 @@ STARTS = [(None, None, None), ((17, 179, 't'), None, None), ((23, 0, 't'), None,
           ((17, 179, 't'), 32, rain), ((23, 0, 't'), 32, snow), (None, 32, whole),
           ((17, 179, 't'), None, character, rest_script), (None, 32, exhausted, idle_script, True),
           (None, None, fight, fight_script), (None, 39, fall, walk_script, True, 0x3a3ce),
-          (None, None, fight7, fight_script), ((23, 0, 't'), 32, door, door_script)]
+          (None, None, fight7, fight_script), ((23, 0, 't'), 32, door, door_script),
+          ((23, 0, 't'), 48, house, house_script)]
 # DGROUP's C runtime start-up stack: residue of the DOS start-up the
 # Engine doesn't run (nothing reads it), zeroed in the digest
 RESIDUE = (0x1B53D8, 0x1B5520)

@@ -94,6 +94,11 @@ fn creation_matches_the_original() {
         for a in [0x19_6271, 0x19_0D16, 0x12_AC00] {
             m.w8(a, 0);
         }
+        // the custom class's creations: a button counts as let go at once
+        // (the class list's and the skills' pick lists take a held click)
+        if head.get(3) == Some(&"custom") {
+            m.w8(0x12_AC02, 1);
+        }
         let s: Vec<&str> = f[2].split(" / ").collect();
         let name = (0..s[5].len() / 2).map(|i| u8::from_str_radix(&s[5][2 * i..2 * i + 2], 16).unwrap()).collect::<Vec<u8>>();
         let mut h = Defaults::default();

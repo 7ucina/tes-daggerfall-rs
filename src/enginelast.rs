@@ -40,6 +40,16 @@ pub fn route(m: &mut Machine, d: &mut Defaults, addr: u32, args: &[u32]) -> Opti
             0
         }
         0x9_046D => smallbits::recipe_ready(m, a(0)),
+        // 3D01C(skill, n): a skill's uses counted (character.rs; walk.rs's
+        // climbing 12h and running 3 reach it by address)
+        // 873DE: leaving a house by its front door (building.rs)
+        0x8_73DE => crate::building::leave_house(m, &mut ByCall::new(d)).map_or(0, |_| 0),
+        // 824C1: climbing ends with a step along the heading (walk.rs)
+        0x8_24C1 => crate::walk::climb_end(m, d),
+        0x3_D01C => {
+            crate::character::add_skill_uses(m, a(0) as i32, a(1) as i32);
+            0
+        }
         0xC_DC99 => smallbits::mark_table(m, a(0)),
         0x8_C4E4 => {
             smallbits::number_field(m, a(0));
