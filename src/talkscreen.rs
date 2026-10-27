@@ -169,6 +169,7 @@ fn frame_body(m: &mut Machine, h: &mut impl TalkScreenHooks) -> Option<()> {
 /// - 16192 / 161C1: the log 4 rows back while [196580] is below 0 / on
 ///   while its widest + 6 + [196580] is over 64h (signed) - a redraw
 ///   only when it moves.
+///
 /// (The news arrows 161FA / 16228 stay with `screen`: the vectors don't
 /// reach the news.)
 pub fn button(m: &mut Machine, handler: u32, i: u32) -> bool {
