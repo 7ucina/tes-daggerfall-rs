@@ -270,6 +270,9 @@ pub struct Defaults {
     /// plays the video player C1500 for real): tests/turns.rs's, as
     /// harness/gen_turns.py stubs them on the original's side.
     pub stubbed: Vec<u32>,
+    /// The set-up's own restart: its 3A3CE answered 0 (the set-up made
+    /// the character itself), not the intro run on the feed.
+    in_setup: bool,
 }
 
 /// 733AD's pick buffer (the original's a local on its stack): the
@@ -555,6 +558,16 @@ impl Defaults {
                 // field shows it)
                 0x12_B3ED => {
                     let _ = crate::xninit::show_pointer(m);
+                    return 0;
+                }
+                // 12B2EB / 12B2D3: the pointer hidden, moved (xninit.rs;
+                // the automap's frames)
+                0x12_B2EB => {
+                    let _ = crate::xninit::hide_pointer(m);
+                    return 0;
+                }
+                0x12_B2D3 => {
+                    let _ = crate::xninit::move_pointer(m, a(0), a(1));
                     return 0;
                 }
                 // 7EE38: the save's thumbnail of the screen (options.rs)
@@ -1070,6 +1083,12 @@ impl Defaults {
                 let _ = if addr == 0x3_A325 { crate::vid::intro(m, &mut v) } else { crate::vid::new_game(m, &mut v) };
                 return 0;
             }
+            // 3A3CE: main's restart into intro.c's new game (intro.rs),
+            // its frames fed (enginequiz.rs `Restart`)
+            0x3_A3CE if self.feed.is_some() && !self.in_setup => {
+                let _ = m.guard(|m| crate::intro::new_game(m, &mut crate::enginequiz::Restart(self)));
+                return 0;
+            }
             0x3_F09F if self.feed.is_some() => {
                 let id = args.first().copied().unwrap_or(0);
                 let kind = args.get(1).copied().unwrap_or(1);
@@ -1550,7 +1569,9 @@ impl Engine {
             }
         }
         // the restart main runs before its loop
+        h.in_setup = true;
         mainloop::restart(m, h, 0);
+        h.in_setup = false;
         // the first frame's step until 7E097 counts the timer
         m.w32(FRAME_MS, 55);
         Ok(())
