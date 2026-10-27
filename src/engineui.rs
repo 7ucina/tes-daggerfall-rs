@@ -5,7 +5,10 @@
 //! debug keys 45F25 / 45F8F, the guild box 7DE23, the list popup 7D3CA /
 //! 7D5D9, 7E350, 7E441, 7EC8F, the icons' clicks 5D2DE, 80727, 45E45,
 //! 46114, click.c's 7567B / 757C9 / 76503 and
-//! wrappers, the letters of credit 7F394 / 7F41F / 7F4DB / 7F558). What they reach beyond
+//! wrappers, the letters of credit 7F394 / 7F41F / 7F4DB / 7F558, the
+//! placers 76FF2 / 7716B / 77412 with 76E98 and 77960 for kinds 1 and 2,
+//! the message box 7DE82, the inventory's tabs 97D5A..97DC0 and 93ECD).
+//! What they reach beyond
 //! goes back to `Defaults::answer`; the message line's text is kept for
 //! the front end as before.
 
@@ -55,8 +58,24 @@ pub fn route(m: &mut Machine, d: &mut Defaults, addr: u32, args: &[u32]) -> Opti
         0x8_0727 => uisupport::scale_view(m),
         0x4_5E45 => return Some(uisupport::find_entry(m, a(0))),
         0x4_6114 => uisupport::nearer_20(m, a(0)),
-        // (77960, the place dispatch, stays by address: its four placers
-        // aren't ported, and their default 0 would zero every position)
+        // 77960, the place dispatch, runs for kinds 1 and 2 (their placers
+        // ported); kind 3's 777B8 isn't, and its default 0 would zero the
+        // position, so that kind (and the stale others) stays by address
+        0x7_7960 if matches!(m.r8(0x17_89FA), 1 | 2) => {
+            return Some(uisupport::place(m, &mut By(d), a(0), a(1), a(2)));
+        }
+        0x7_6FF2 => return Some(uisupport::place_ahead(m, &mut By(d), a(0))),
+        0x7_716B => return Some(uisupport::place_near(m, &mut By(d), a(0), a(1), a(2))),
+        0x7_7412 => return Some(uisupport::place_at_marker(m, &mut By(d), a(0)).unwrap_or(0)),
+        0x7_6E98 => return Some(uisupport::in_front(m, &mut By(d), a(0)).unwrap_or(0)),
+        0x7_DE82 => {
+            let _ = uisupport::message_box(m, &mut By(d), a(0), a(1));
+        }
+        0x9_7D5A => uisupport::inventory_tab(m, 1),
+        0x9_7D7C => uisupport::inventory_tab(m, 2),
+        0x9_7D9E => uisupport::inventory_tab(m, 3),
+        0x9_7DC0 => uisupport::inventory_tab(m, 4),
+        0x9_3ECD => {}
         0x7_567B => uisupport::open_container(m, &mut By(d), a(0), a(1)),
         0x7_57C9 => uisupport::count_items(m, a(0)),
         0x7_6503 => uisupport::click_low_modes(m, &mut By(d), a(0), a(1)),

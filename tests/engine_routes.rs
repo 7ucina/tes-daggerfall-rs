@@ -870,3 +870,59 @@ fn uisupport2_routines_run() {
     answer(&mut e, 0x7_EC8F, &[5, 0x16, 0, t]);
     assert!(e.defaulted().get(&0x7_EC8F).is_some(), "7EC8F without its texts is answered by default");
 }
+
+/// UI support part 3's routes: the inventory's tabs (97D5A..97DC0), the
+/// placers 76FF2 and 77960 for kind 1, 76E98, and 7DE82's box.
+#[test]
+fn uisupport3_routines_run() {
+    let Some(mut e) = new_game() else { return };
+    for (a, tab) in [(0x9_7D5A, 1), (0x9_7D7C, 2), (0x9_7D9E, 3), (0x9_7DC0, 4)] {
+        e.m.w32(0x19_5D44, 0);
+        answer(&mut e, a, &[]);
+        assert_eq!(e.m.r32(0x19_5D44), tab, "{a:x}'s tab");
+    }
+    let t = 0x1FF_F000;
+    // 76FF2: the object put near the camera (within 2EFh + [CEA24] across)
+    e.m.w32(0xC_EA24, 0x100);
+    for k in [7u32, 0xB, 0xF] {
+        e.m.w32(t + k, 0x1234_5678);
+    }
+    assert_eq!(answer(&mut e, 0x7_6FF2, &[t]), 1);
+    let cam = e.m.r32(0x19_5AA4);
+    let d = daggerfall::attack::across(e.m.r32(cam + 7), e.m.r32(cam + 0xF), e.m.r32(t + 7), e.m.r32(t + 0xF));
+    assert!(d <= 0x400, "placed near: {d:x}");
+    // 77960, kind 1 with the player's +1Bh FFFFh: 76FF2 through the port
+    e.m.w8(0x17_89FA, 1);
+    let p = e.m.r32(0x19_5AC4);
+    e.m.w16(p + 0x1B, 0xFFFF);
+    e.m.w32(t + 7, 0x1234_5678);
+    assert_eq!(answer(&mut e, 0x7_7960, &[t, 0, 0]), 1);
+    assert_ne!(e.m.r32(t + 7), 0x1234_5678, "moved");
+    // 76E98: nothing in front while [19629D] is set
+    e.m.w8(0x19_629D, 1);
+    assert_eq!(answer(&mut e, 0x7_6E98, &[t]), 0);
+    e.m.w8(0x19_629D, 0);
+    // ... and something at the camera's own spot, facing the camera's
+    // bearing to it, is in front
+    let cam = e.m.r32(0x19_5AA4);
+    for k in [7u32, 0xB, 0xF] {
+        e.m.w32(t + k, e.m.r32(cam + k));
+    }
+    let (cx, cz) = (e.m.r32(cam + 7), e.m.r32(cam + 0xF));
+    let b = daggerfall::text::heading(&e.m, cx, cz, cx, cz).expect("a bearing");
+    e.m.w16(t + 3, b as u16);
+    assert_eq!(answer(&mut e, 0x7_6E98, &[t]), 1, "in front");
+    // 7DE82: the text printed into [195C44] + D6D8h, [12B508] 92h
+    let txt = t + 0x400;
+    for (i, c) in b"Hi\0".iter().enumerate() {
+        e.m.w8(txt + i as u32, *c);
+    }
+    e.m.w8(0x12_B508, 0);
+    answer(&mut e, 0x7_DE82, &[0, txt]);
+    assert_eq!(e.m.r8(0x12_B508), 0x92);
+    let buf = e.m.r32(0x19_5C44) + 0xD6D8;
+    assert_eq!(e.m.r8(buf), b'H', "printed");
+    for a in [0x9_7D5A, 0x9_7DC0, 0x7_6FF2, 0x7_7960, 0x7_6E98, 0x7_DE82] {
+        assert_eq!(e.defaulted().get(&a), None, "{a:x} runs for real");
+    }
+}
