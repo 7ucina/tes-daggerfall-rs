@@ -16,7 +16,11 @@ swinging; then a fall to the death, fed, through the dying's end 2FA97
 and the death/load screen 50E3F to the intro's 3A3CE, where it stops;
 the fight by the seventh marker; a house's door in the town clicked;
 then 48 turns entering a house in the town by its front door under the
-open spell, turning to the door inside and leaving by it, walking)
+open spell, turning to the door inside and leaving by it, walking;
+then 24 in the town, fed: a quick save (control and B) to slot 0 through
+the save screen 7B222 and its name box, then escape, the options
+screen's load button and slot 0 loaded back - the save screen's own
+frames fed too, `SAVE_CODE`)
 and runs its turns in a row on it, each turn's input written first exactly as
 the Engine's apply_input writes it (the scan table, the mouse buttons and
 motion, a BIOS tick, eight of XnGine's timer counts). Only what stands for

@@ -27,9 +27,11 @@ const SCREEN: u32 = 0x14_3550;
 /// death/load screen 50E3F, stopped at the intro's 3A3CE; a fight by the
 /// seventh marker; a house's door clicked in the town, its people
 /// stepping aside and walking about; a house entered by its front door
-/// under the open spell, walked in, and left by the door again): the
-/// leading turns whose screen and DGROUP match the original's.
-const MATCHING: [usize; 13] = [64, 64, 64, 32, 32, 32, 64, 32, 64, 39, 64, 32, 48];
+/// under the open spell, walked in, and left by the door again; fed, a
+/// quick save to slot 0 named in its box, then the options screen's load
+/// button and slot 0 loaded back): the leading turns whose screen and
+/// DGROUP match the original's.
+const MATCHING: [usize; 14] = [64, 64, 64, 32, 32, 32, 64, 32, 64, 39, 64, 32, 48, 24];
 const RESIDUE: std::ops::Range<usize> = 0x1B_53D8..0x1B_5520;
 
 /// DGROUP (170000..1B6000) with the residue zeroed, its digest.
