@@ -12,7 +12,9 @@ attributes (the booted one's are all 0), `count` turns outdoors resting
 out the first minute - passing out, its box shown and closed through the
 frames fed inside the turn, `feed`; then `count` turns of a fight in
 Privateer's Hold: stood by a random-monster marker, the weapon readied,
-swinging) and runs its turns in a row on it, each turn's input written first exactly as
+swinging; then a fall to the death, fed, through the dying's end 2FA97
+and the death/load screen 50E3F to the intro's 3A3CE, where it stops)
+and runs its turns in a row on it, each turn's input written first exactly as
 the Engine's apply_input writes it (the scan table, the mouse buttons and
 motion, a BIOS tick, eight of XnGine's timer counts). Only what stands for
 hardware is stubbed on both sides - Engine::turn answers the same
@@ -20,7 +22,10 @@ addresses by default: 12B47E (the mouse driver's motion: the Engine's
 input writes it itself, as the turn's input here does), CDD81 (the
 palette to the DAC, waits on the retrace; in a fed block, inside the
 message box's code, the next frame's input taken), 13A52 (a screenshot),
-C7F00 (a DOS time slice), 2B5EF (qcom's debug window); and 12B136 (the
+C7F00 (a DOS time slice), 2B5EF (qcom's debug window), C1500 (the video
+player: the death movie), A0040 where it clears the VGA page (game code in
+this flat layout); IN 3DAh's retrace bit alternates read by read (the
+palette fade's waits); and 12B136 (the
 mouse driver's read) as the Engine's `mouse_read`: the turn's first read
 finds the buttons as held, a later one let go (a fed block: the next
 frame). A screen's spin on a key of the
@@ -37,6 +42,9 @@ Lines:
   poke ADDR SIZE VALUE        (hex: written after the set-up, both sides:
                                a forced weather, the view's size, the
                                character)
+  stop ADDR                   (the block ends at ADDR's entry: the turn
+                               reaching it `bound ADDR | screen .. dg ..`,
+                               compared there; the Engine's `stop_at`)
   feed                        (the frames shown inside the block's turns
                                - a modal loop's, a spin's, a held button's
                                wait - take Enter on the even ones and
@@ -54,8 +62,8 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import emu  # noqa: E402
 from fill import fnv  # noqa: E402
 from scene import Scene  # noqa: E402
-from unicorn import UC_HOOK_CODE, UcError  # noqa: E402
-from unicorn.x86_const import UC_X86_REG_EFLAGS  # noqa: E402
+from unicorn import UC_HOOK_CODE, UC_HOOK_INSN, UcError  # noqa: E402
+from unicorn.x86_const import UC_X86_INS_IN, UC_X86_REG_EFLAGS  # noqa: E402
 
 BUDGET = int(os.environ.get('TURN_BUDGET', 400_000_000))   # (TURN_BUDGET: a debugging aid)
 KEYS, BUTTONS, MOTION = 0x142308, 0x152A30, 0x152A20
@@ -199,6 +207,39 @@ def fall(e):
     return out
 
 
+VEHICLE = 0x195A98
+DOOR_HEADING = 0x150
+
+
+def door(e):
+    # a character (as `character`) in the town (23, 0), turned (the
+    # camera, the player's object, the view's +3) toward a house's door
+    # (its face's texture archive 4Ah: building::door 7461D; this house
+    # has no building record, so it says it has nothing of value)
+    out = character(e)
+    for o in (e.u32(CAMERA), e.u32(PLAYER_OBJECT), e.u32(VEHICLE)):
+        out.append((o + 3, 2, DOOR_HEADING))
+    # and moved 3D0h along that heading (x by XnGine's sine, z by its
+    # cosine: 1.0 = 1 << 28, at 150200h/150A00h; DOOR_D, hex, overrides),
+    # the door's face filling the view's left middle, within reach
+    d = int(os.environ.get('DOOR_D', '3D0'), 16)
+    sn = int.from_bytes(e.read(0x150200 + 4 * DOOR_HEADING, 4), 'little', signed=True)
+    cs = int.from_bytes(e.read(0x150A00 + 4 * DOOR_HEADING, 4), 'little', signed=True)
+    if d:
+        for o in (e.u32(CAMERA), e.u32(PLAYER_OBJECT)):
+            out.append((o + 7, 4, (e.u32(o + 7) + (d * sn >> 28)) & 0xFFFFFFFF))
+            out.append((o + 0xF, 4, (e.u32(o + 0xF) + (d * cs >> 28)) & 0xFFFFFFFF))
+    return out
+
+
+def door_script(e):
+    # the door clicked (the right button: a click in the view, the weapon
+    # sheathed; the pick 6 right and down of the cursor), then waiting
+    at = (96, 94)
+    return ([((), 0, 0, 0, at), ((), 2, 0, 0, at), ((), 0, 0, 0, at)]
+            + [((), 0, 0, 0)] * 13 + [((0x50,), 0, 0, 0)] * 16)
+
+
 def walk_script(e):
     return [((0x48,), 0, 0, 0)]
 
@@ -215,8 +256,8 @@ def idle_script(e):
 STARTS = [(None, None, None), ((17, 179, 't'), None, None), ((23, 0, 't'), None, None),
           ((17, 179, 't'), 32, rain), ((23, 0, 't'), 32, snow), (None, 32, whole),
           ((17, 179, 't'), None, character, rest_script), (None, 32, exhausted, idle_script, True),
-          (None, None, fight, fight_script), (None, 38, fall, walk_script),
-          (None, None, fight7, fight_script)]
+          (None, None, fight, fight_script), (None, 39, fall, walk_script, True, 0x3a3ce),
+          (None, None, fight7, fight_script), ((23, 0, 't'), 32, door, door_script)]
 # DGROUP's C runtime start-up stack: residue of the DOS start-up the
 # Engine doesn't run (nothing reads it), zeroed in the digest
 RESIDUE = (0x1B53D8, 0x1B5520)
@@ -271,7 +312,8 @@ def main():
             continue
         print('start z' if start is None else 'start %d %d %s' % start, flush=True)
         s = Scene(exe, game, start=start)
-        block(s, n, first, pokes, script[0] if script else None, len(script) > 1 and script[1])
+        block(s, n, first, pokes, script[0] if script else None, len(script) > 1 and script[1],
+              script[2] if len(script) > 2 else None)
         s.e.close()   # each session's ~1 GB freed before the next (MEMCAP)
         first += n
 
@@ -303,10 +345,12 @@ def spins(e):
 BOX_CODE = (0x3E800, 0x3FA00)
 
 
-def block(s, count, first, pokes=None, script=None, feed=False):
+def block(s, count, first, pokes=None, script=None, feed=False, stop=None):
     """`count` turns in a row on `s`, after `pokes` (written after the
     set-up's digest, as `poke` lines); files (TURN_PNG) numbered from
-    `first`, as tests/turns.rs numbers them."""
+    `first`, as tests/turns.rs numbers them. `stop`: a routine whose entry
+    ends the block (a `stop` line; the turn reaching it `bound ADDR`,
+    compared there)."""
     e = s.e
     if os.environ.get('TURN_TRACE'):   # a debugging aid: registers and stack at each entry to ADDR (hex)
         from unicorn import UC_HOOK_CODE as HOOK_CODE
@@ -398,6 +442,42 @@ def block(s, count, first, pokes=None, script=None, feed=False):
         m.set_reg('eax', 0)
 
     e.stub(0xcdd81, shown)
+
+    # IN 3DAh, the VGA status: its retrace bit 3 alternates read by read
+    # (XnGine's palette fade 12D8BD waits for it to go and then come, each
+    # step; without this it spins for ever), as the Engine's port of the
+    # fade, which doesn't wait, takes it
+    retrace = {'v': 0}
+
+    def vga_in(uc, port, size, _):
+        if port != 0x3DA:
+            return 0
+        retrace['v'] ^= 8
+        return retrace['v']
+
+    e.uc.hook_add(UC_HOOK_INSN, vga_in, None, 1, 0, UC_X86_INS_IN)
+
+    # A0040, the checked memset, where it clears the VGA page A0000h (the
+    # death's ending 2FA97): in this flat layout that's game code, so it's
+    # a call on both sides (as gen_frame's `vga`); C1500, the video player
+    # (the death's movie): stubbed on both sides
+    def vga(m):
+        if m.reg('eax') != 0xA0000:
+            return emu.PASS
+        m.pop_args = 8
+        m.set_reg('eax', 0xA0000)
+
+    e.stub(0xa0040, vga)
+    e.stub(0xc1500, lambda m: m.set_reg('eax', 0))
+    # `stop`: its entry ends the turn there (the Engine's `stop_at`): the
+    # fall block's 3A3CE, the intro's new-game/load screens main's restart
+    # runs after the death/load screen 50E3F (not ported yet)
+    stopped = {'at': None}
+    if stop is not None:
+        def at_stop(m):
+            stopped['at'] = stop
+            m.uc.emu_stop()
+        e.stub(stop, at_stop)
     state = {'head': 0}
 
     def at_head(uc, addr, size, _):
@@ -431,6 +511,8 @@ def block(s, count, first, pokes=None, script=None, feed=False):
         print('poke %x %x %x' % (a, size, v), flush=True)
     if feed:
         print('feed', flush=True)
+    if stop is not None:
+        print('stop %x' % stop, flush=True)
     script = script(e) if script else SCRIPT
     for n in range(count):
         keys, buttons, dx, dy, *at = script[n % len(script)]
@@ -452,6 +534,13 @@ def block(s, count, first, pokes=None, script=None, feed=False):
             e.uc.emu_start(0x101be, emu.RET_MAGIC, count=BUDGET)
         except UcError as x:
             print('%s | fault %s' % (head, e.fault or x), flush=True)
+            return
+        if stopped['at'] is not None:
+            print('%s | bound %x | screen %08x dg %08x' % (head, stopped['at'], fnv(s.screen()), fnv(dgroup(e))),
+                  flush=True)
+            if os.environ.get('TURN_PNG'):   # a debugging aid: DGROUP at the stop
+                with open('%s.%d.dg' % (os.environ['TURN_PNG'], first + n), 'wb') as f:
+                    f.write(e.read(DG, DG_END - DG))
             return
         if e.exited is not None:
             print('%s | exit %s' % (head, ' '.join(s.log)), flush=True)

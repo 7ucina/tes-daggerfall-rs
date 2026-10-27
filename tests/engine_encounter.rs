@@ -69,6 +69,13 @@ fn meeting_a_random_monster_keeps_the_game() {
             }
         }
         for _ in 0..6 {
+            // kept alive (health full, no dying's countdown [195D7C]): the
+            // creature's blows aren't this test's (a death
+            // runs the dying's end and the death/load screen, then the
+            // intro's 3A3CE, not ported, would make a new game)
+            let p = e.m.r32(0x19_5BE0);
+            e.m.w16(p + 0x7C, e.m.r16(p + 0x7E));
+            e.m.w32(0x19_5D7C, 0);
             e.turn(&Input::default()).unwrap_or_else(|| panic!("the game ended: {:?}", e.h.errors));
         }
         assert!(e.h.errors.is_empty(), "{:?}", e.h.errors);

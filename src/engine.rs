@@ -256,9 +256,13 @@ pub struct Defaults {
     pick_stale: u8,
     /// 12B136's reads this turn (`mouse_read`).
     mouse_reads: u32,
-    /// The info screen 4F3F6 left unshown (harness/scene.py stubs it: the
-    /// scene's character figures are set up without it).
+    /// The info screen 4F3F6 left unshown (harness/scene.py stubs it for
+    /// the whole session: the scene's sessions run without it).
     skip_info: bool,
+    /// A routine whose call stops the turn there (`Machine::bound_stop`;
+    /// Engine::turn gives None, the machine `bounded`): tests/turns.rs's
+    /// `stop` line, where the original's next step isn't ported.
+    pub stop_at: Option<u32>,
 }
 
 /// 733AD's pick buffer (the original's a local on its stack): the
@@ -307,6 +311,15 @@ impl Defaults {
     /// XnGine and answer 0 (nothing drawn, no sound, no collision); the
     /// exceptions are listed here.
     pub fn answer(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32 {
+        if self.stop_at == Some(addr) {
+            m.bound_stop();
+            return 0;
+        }
+        // past a fault (or a stop) the original made no more calls: none
+        // answered (a port's later calls would run on rolled-back state)
+        if m.stopped() {
+            return 0;
+        }
         // routines the core reaches by address that are ported: run, not
         // counted as defaulted (tests/motion.rs checks them); the view's
         // and the pictures' in view.rs
@@ -542,6 +555,12 @@ impl Defaults {
                     let _ = crate::missile::flash(m, &mut by, a(0), a(1), a(2));
                     return 0;
                 }
+                // 2FA97: the dying's end (the fade, the death movie, main's
+                // loop sent to the death/load screen)
+                0x2_FA97 => {
+                    crate::damage::death_ending(m, &mut by);
+                    return 0;
+                }
                 // 2F3FA: the player's hurt flash (XnGine's CD53C by address)
                 0x2_F3FA => {
                     crate::damage::hurt_flash(m, &mut by, a(0) as i32);
@@ -722,6 +741,9 @@ impl Defaults {
                 return 0;
             }
             0x9_A6D0 => return crate::objcode::place_player(m, args[0], args[1]),
+            // 50E3F: the world made new after the player's death (main's
+            // loop, [195D7C] negative); EAX its last clear's pointer
+            0x5_0E3F => return crate::newgame::reset_world(m, self).map_or(0, |_| 0x19_0504),
             // 9A663: how many markers of a kind - new game's dungeon start
             // asks it for kind 6 (a default 0 left the player at the kind-8
             // marker, not the original's kind-6 start)
@@ -1294,9 +1316,10 @@ impl Engine {
         let mut e = Engine { m: b.m, h: Defaults::default() };
         e.prepare()?;
         let (m, h) = (&mut e.m, &mut e.h);
+        // scene.py stubs the info screen 4F3F6 for the whole session (the
+        // set-up's and any later call, e.g. 50E3F's after a death)
         h.skip_info = true;
         m.guard(|m| newgame::finish_character(m, h)).flatten().ok_or("character")?;
-        h.skip_info = false;
         if let Some((region, location, kind)) = start {
             m.w8(0x1A_5C2B, region);
             m.w32(0x1A_5BDC, location);
