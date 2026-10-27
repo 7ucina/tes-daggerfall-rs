@@ -71,6 +71,8 @@ const CHANNELS: u32 = 0x1A_3AE8;
 const CAMERA: u32 = 0x30_0000;
 const SETTINGS: u32 = 0x30_0100;
 const OPTIONS: u32 = 0x30_0180;
+const SLOTS: u32 = 0x1A_842C;
+const HELD: u32 = 0x1A_9434;
 
 fn setup(m: &mut Machine, line: &str) {
     m.mem[NAME as usize..NAME as usize + 18].copy_from_slice(b"ARENA2\\DAGGER.SND\0");
@@ -141,6 +143,21 @@ fn matches_original() {
             "at" => sound::play_sound_at(m, &mut h, args[0], args[1], args[2], args[3], args[4]).unwrap(),
             "held" => sound::play_sound_kept(m, &mut h, args[0], args[1], true).unwrap(),
             "forced" => sound::play_sound_kept(m, &mut h, args[0], args[1], false).unwrap(),
+            // the aimed ops after each run (gen_sfxcache): the trim from a
+            // set total held; a hit only in slot 255 (slot K's entry moved)
+            "trim" => {
+                m.w32(HELD, args[0]);
+                samples::trim(m, &mut h);
+                0
+            }
+            "slot255" => {
+                let from = SLOTS + 0x10 * args[0];
+                let entry = m.mem[from as usize..from as usize + 0x10].to_vec();
+                let to = (SLOTS + 0x10 * 0xFF) as usize;
+                m.mem[to..to + 0x10].copy_from_slice(&entry);
+                m.w32(from + 4, 0xFFFF_FFFF);
+                samples::sample(m, &mut h, args[1]).unwrap()
+            }
             o => panic!("{o}"),
         };
         let at = format!("op {ops}: {}", p[0]);
@@ -150,5 +167,5 @@ fn matches_original() {
         assert_eq!(format!("{:08x}", cached(m)), p[5], "{at}: cached data");
         ops += 1;
     }
-    assert_eq!(ops, 900);
+    assert_eq!(ops, 912);
 }

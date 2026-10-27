@@ -1232,6 +1232,16 @@ fn spell_shop_routines_run() {
     for a in [0x6_F73A, 0x6_F92F, 0x6_FD7A, 0x6_FDBE] {
         assert_eq!(e.defaulted().get(&a), None, "{a:x} runs for real");
     }
+    // with a spellbook (an item, kind 2, 1Bh/0, made the player's first
+    // child) some spells are for sale: 6FDBE answers 1
+    let player = e.m.r32(0x19_5AA0);
+    let book = 0x3E_E800u32;
+    e.m.mem[book as usize..book as usize + 0x80].fill(0);
+    e.m.w8(book, 2);
+    e.m.w16(book + 0x67, 0x1B);
+    e.m.w32(book + 0x37, e.m.r32(player + 0x3F));
+    e.m.w32(player + 0x3F, book);
+    assert_eq!(answer(&mut e, 0x6_FDBE, &[]), 1, "spells for sale with a spellbook");
 }
 
 /// world-2's routes (engineworld.rs): the night's spawns 26508 (its
@@ -1658,5 +1668,48 @@ fn final8d_routes_run() {
     assert_eq!(e.m.r32(daggerfall::quests::RUNNING_FLAG), 0, "running cleared");
     for a in [0x2_CE9E, 0x4_BCA6] {
         assert_eq!(e.defaulted().get(&a), None, "{a:x} runs for real");
+    }
+}
+
+/// The routes last-4's sweep found unchecked, each answered for real (not
+/// the Engine's default): passing's walk handing a record to its two
+/// callbacks (8AC9B a drain's drift, 65C38 a disease's day:
+/// enginetime.rs's hooks), the quest helpers (enginequest.rs: 4A82A,
+/// 33EE7, 30F39, 8824A), the palette and font routines (enginedraw.rs:
+/// 12DB50, 12D8BD, 12D851, CD33A), main's palette step 4FF11 and the
+/// shut-down's 4F5F3 and 5003D (enginestart.rs).
+#[test]
+fn last4_routes_run() {
+    let Some(mut e) = new_game() else { return };
+    // a record object (kind 0Bh, +15h bit 8000h) alone in its list
+    let o = 0x3E_E000u32;
+    for cb in [0x8_AC9B, 0x6_5C38] {
+        e.m.mem[o as usize..o as usize + 0x100].fill(0);
+        e.m.w8(o, 0x0B);
+        e.m.w16(o + 0x15, 0x8000);
+        answer(&mut e, 0x8_A9A3, &[o, cb]);
+        assert_eq!(e.defaulted().get(&cb), None, "{cb:x} run by passing's hooks");
+    }
+    let buf = 0x3E_F000u32;
+    let pal = 0x3E_F400u32;
+    e.m.mem[buf as usize..buf as usize + 0x800].fill(0);
+    for (a, args) in [
+        (0x4_A82A, vec![0x3E8, buf]),
+        (0x3_0F39, vec![]),
+        (0x8_824A, vec![0, 0]),
+        (0x3_3EE7, vec![0, 0]),
+        (0x12_DB50, vec![0]),
+        (0x12_D8BD, vec![pal, 0]),
+        (0x12_D851, vec![pal]),
+        (0xC_D33A, vec![0, 0, 0]),
+        (0x4_FF11, vec![]),
+    ] {
+        answer(&mut e, a, &args);
+        assert_eq!(e.defaulted().get(&a), None, "{a:x} runs for real");
+    }
+    for a in [0x4_F5F3, 0x5_003D] {
+        let Some(mut q) = new_game() else { return };
+        answer(&mut q, a, &[]);
+        assert_eq!(q.defaulted().get(&a), None, "{a:x} runs for real");
     }
 }

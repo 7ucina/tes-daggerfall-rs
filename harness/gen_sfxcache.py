@@ -12,6 +12,10 @@ calls and DPMI's lock and unlock are stubbed and logged (A2460 answers
 "not done", A2504 handles count up); the cache's allocations, its reads
 and the checked copies run for real.
 
+After each run's ops, aimed ones (last-4.md): `trim HELD` (85BB2 from
+that total: down to exactly 40000h, from 5FFFFh and from 60000h) and
+`slot255 K ID` (slot K's entry moved to slot 255, then 85A51 of its id).
+
 Line: `run SEED | the objects' positions (addr:value)`, then per op: op args | the clock
 [1959AC] | result | calls | fnv of DGROUP
 below 1B4000 | fnv of the cached samples' data (slot order)."""
@@ -33,6 +37,7 @@ IDS = [struct.unpack('<I', snd[len(snd) - n * 8 + 8 * i:][:4])[0] for i in range
 CHANNELS, FREE = 0x1a3ae8, 0x12345678
 CAMERA, SETTINGS, OPTIONS = 0x300000, 0x300100, 0x300180
 OBJS = [0x300200 + 0x40 * i for i in range(6)]
+SLOTS, HELD = 0x1a842c, 0x1a9434
 
 
 def cached(e):
@@ -101,4 +106,34 @@ for run in range(3):
         print('%s %s | %x | %x | %s | %08x | %08x' % (op, ' '.join('%x' % a for a in args), e.u32(0x1959ac), res,
                                                    ','.join(log) or '-',
                                               fnv(e.read(0x170000, 0x44000)), cached(e)))
+    # aimed, after the run's ops: the trim from exactly 40000h plus the
+    # oldest samples' sizes (it stops at exactly 40000h), from 5FFFFh (no
+    # trim) and 60000h (a trim); a hit found only in slot 255 (its entry
+    # moved there: the scan reads slots 0..255)
+    clock = e.u32(0x1959ac)
+    old = sorted((e.u32(SLOTS + 0x10 * i), i) for i in range(0x100)
+                 if e.u32(SLOTS + 0x10 * i + 0xc) and (e.u32(SLOTS + 0x10 * i) ^ 0x80000000) < (clock ^ 0x80000000))
+    held = 0x40000
+    for _, i in old:
+        held += e.u32(SLOTS + 0x10 * i + 8)
+        if held >= 0x60000:
+            break
+    for op, args in [('trim', [held]), ('trim', [0x5ffff]), ('slot255', None), ('trim', [0x60000])]:
+        del log[:]
+        if op == 'slot255':
+            # the first slot still holding a sample after the trims
+            used = [i for i in range(0xff) if e.u32(SLOTS + 0x10 * i + 0xc)]
+            if not used:
+                continue
+            args = [used[0], e.u32(SLOTS + 0x10 * used[0] + 4)]
+        if op == 'trim':
+            e.w32(HELD, args[0])
+            res = e.call(0x85bb2)
+        else:
+            e.write(SLOTS + 0x10 * 0xff, e.read(SLOTS + 0x10 * args[0], 0x10))
+            e.w32(SLOTS + 0x10 * args[0] + 4, 0xffffffff)
+            res = e.call(0x85a51, eax=args[1])
+        print('%s %s | %x | %x | %s | %08x | %08x' % (op, ' '.join('%x' % a for a in args), e.u32(0x1959ac),
+                                                   res if op != 'trim' else 0, ','.join(log) or '-',
+                                                   fnv(e.read(0x170000, 0x44000)), cached(e)))
     e.close()

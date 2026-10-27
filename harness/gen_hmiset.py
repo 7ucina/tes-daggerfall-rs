@@ -8,7 +8,9 @@ real HMISET.CFG's and their near misses: lower case, prefixes, missing
 running past the file's end into the buffer's slack; then 1149A(path).
 After `count` such cases, count/2 aimed ones: files cut a byte or two
 from a '[', ']', '=' or key, LF-only lines with empty values, hex digits
-past 7Fh. The profile and both structs start as a pattern of the case
+past 7Fh. Then the SLACK cases: a file one letter short of a section's
+or key's name, the name's rest planted past the file's end in the
+buffer's slack (an extra field: ` | ADDR HEX`). The profile and both structs start as a pattern of the case
 number (pattern(): byte i = n*7 + i*13 + k, k 0/1/2), not zeros.
 The profile struct stands on 1149A's stack at STACK_TOP - 0Ch - 0BCh
 (the port is handed that address).
@@ -165,10 +167,24 @@ def pattern(n, k):
 
 
 count = int(sys.argv[4]) if len(sys.argv) > 4 else 600
-for n in range(count + count // 2):
+# last: files that end one letter short of a section's or key's name, the
+# rest of it planted in the buffer's slack past the file's end (the read
+# leaves the slack alone): the compares' `off` bounds decide whether that
+# letter matches (last-4.md). A first run finds the buffer's address.
+SLACK = [(pre + name[:len(name) - k], name[len(name) - k:] + rest)
+         for pre, name, rest in [(b'\r\n[', b'DIGITAL', b']\r\nDeviceID = 5\r\n'), (b'[', b'MIDI', b']\r\nDeviceID = 7\r\n'),
+                                 (b'\r\n[DIGITAL]\r\n', b'DeviceID', b' = 5\r\n'),
+                                 (b'\r\n[DIGITAL]\r\nDeviceID = 5\r\n', b'DevicePort', b' = 0x220\r\n'),
+                                 (b'[DIGITAL]\r\nDeviceID=1\r\n[MIDI]\r\n', b'DeviceID', b'=3\r\n')]
+         for k in range(5)]
+for n in range(count + count // 2 + len(SLACK)):
     snap.restore()
     seen.clear()
-    data = text(r) if n < count else aimed(r)
+    slack = None
+    if n >= count + count // 2:
+        data, slack = SLACK[n - count - count // 2]
+    else:
+        data = text(r) if n < count else aimed(r)
     path = 'hmiset.cfg'
     if n < count and r.random() < 0.04:
         path = r.choice(['nofile.cfg', 'HMISET.CF'])
@@ -178,10 +194,25 @@ for n in range(count + count // 2):
         d.files[d.key(path)] = bytearray(data)
     else:
         data = b''
-    e.write(NAME, path.encode() + b'\0')
-    e.write(FRAME, pattern(n, 0)[:0xB0])
-    e.write(0x18DC38, pattern(n, 1))
-    e.write(0x18DD64, pattern(n, 2)[:0x2E])
+    def plant():
+        e.write(NAME, path.encode() + b'\0')
+        e.write(FRAME, pattern(n, 0)[:0xB0])
+        e.write(0x18DC38, pattern(n, 1))
+        e.write(0x18DD64, pattern(n, 2)[:0x2E])
+    plant()
+    planted = ''
+    if slack:
+        try:
+            e.call(0x1149a, stack=(NAME,), budget=400_000_000)
+        except (emu.Bound, emu.Fault, emu.Hang):
+            pass
+        at = seen['buf'][0] + len(data)
+        snap.restore()
+        seen.clear()
+        d.files[d.key(path)] = bytearray(data)
+        plant()
+        e.write(at, slack)
+        planted = ' | %x %s' % (at, slack.hex())
     try:
         res = e.call(0x1149a, stack=(NAME,), budget=400_000_000)
         out = 'ok %x' % res
@@ -196,6 +227,6 @@ for n in range(count + count // 2):
     prof = ' '.join('%x' % e.u32(FRAME + o) for o in range(0x84, 0xAC, 4))
     pth = e.read(FRAME + 4, 0x80).split(b'\0')[0].decode('latin-1')
     bufd = '%08x' % fnv(e.read(buf, size)) if buf and size < 0x100000 else '-'
-    print('%d %s | %s | %s | %08x | %s %s | %s | %s' % (
+    print('%d %s | %s | %s | %08x | %s %s | %s | %s%s' % (
         n, path.replace(' ', '_'), out, alloc, fnv(dgroup(e)), prof, pth.replace(' ', '_'),
-        bufd, data.hex() or '-'))
+        bufd, data.hex() or '-', planted))

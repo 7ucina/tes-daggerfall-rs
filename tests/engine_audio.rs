@@ -82,3 +82,94 @@ fn a_sound_by_id_reaches_the_front_end() {
     assert_eq!(e.h.answer(&mut e.m, 0xA_2460, &[1, hd]), 1, "done");
     assert!(e.h.audio.as_ref().unwrap().voices.is_empty());
 }
+
+fn answer(e: &mut Engine, addr: u32, args: &[u32]) -> u32 {
+    let mut h = std::mem::take(&mut e.h);
+    let r = h.answer(&mut e.m, addr, args);
+    e.h = h;
+    r
+}
+
+/// Every sound route (engineaudio.rs) answered for real, none falling to
+/// the Engine's default: the start-up's driver calls, sound.c's and
+/// SOS's routines by address, the front end's digital voice through
+/// A2504 (start), A20BF (pan), A1ED5 (volume), A2460 (done) and A2687
+/// (stop); and with sound off SOS's sample queries on the absent digital
+/// driver's tables (0Ah).
+#[test]
+fn sound_routes_run() {
+    let Some(mut e) = engine() else { return };
+    let snd = std::fs::read(Image::path().parent().unwrap().join("ARENA2").join("DAGGER.SND")).unwrap();
+    let n = u16::from_le_bytes([snd[0], snd[1]]) as usize;
+    let dir = snd.len() - n * 8;
+    let id = u32::from_le_bytes(snd[dir..dir + 4].try_into().unwrap());
+    // the start-up's: the drivers, the banks, the timer and DPMI
+    for a in [0x9_EC82, 0x9_F4DE, 0x9_FEE5, 0xA_3C53, 0xA_3C99, 0xA_3DAC, 0xA_3D54, 0xA_3D80, 0x9_E8BB, 0x9_E8FF,
+              0x9_E9C2, 0x9_F9A7, 0x9_EC0A, 0x9_E95B, 0x9_94F0, 0x9_957D, 0xA_277F] {
+        assert_eq!(e.defaulted().get(&a), None, "{a:x} at the start");
+    }
+    let song = 0x1A_3F50;
+    let calls: [(u32, &[u32]); 20] = [
+        (0x6_998C, &[id]),
+        (0x6_9938, &[id, 0, 0x7F]),
+        (0x6_99D8, &[id, 0x1000, 0x40, 0x2000, 0x7F]),
+        (0x6_9A62, &[id, 0]),
+        (0x6_9AB8, &[id, 0]),
+        (0x6_96F9, &[0]),
+        (0x6_96A3, &[0]),
+        (0x8_5A51, &[id]),
+        (0x6_98AF, &[0x40]),
+        (0x6_987B, &[]),
+        (0x6_8C06, &[]),
+        (0x6_98EC, &[]),
+        (0xA_1D3C, &[0x7F]),
+        (0xA_1A2B, &[0, 0x7F]),
+        (0xA_2941, &[0]),
+        (0xA_277F, &[0, 0]),
+        (0x9_94F0, &[0, 0]),
+        (0x9_957D, &[0, 0]),
+        (0x6_97E3, &[]),
+        (0x6_974E, &[0]),
+    ];
+    for (a, args) in calls {
+        answer(&mut e, a, args);
+        assert_eq!(e.defaulted().get(&a), None, "{a:x} runs for real");
+    }
+    let hd = answer(&mut e, 0x1_1870, &[song]);
+    for a in [0xA_27A0, 0xA_2857, 0xA_0517] {
+        answer(&mut e, a, &[hd]);
+    }
+    for a in [0x1_1870, 0xA_27A0, 0xA_2857, 0xA_0517] {
+        assert_eq!(e.defaulted().get(&a), None, "{a:x} runs for real");
+    }
+    // the front end's voice: a structure (data, +0Ch length, +2Ch
+    // volume, +30h loop, +34h rate, +44h pan) started, panned, turned,
+    // stopped
+    let s = 0x3E_F000u32;
+    let data = 0x3E_F100u32;
+    e.m.mem[s as usize..s as usize + 0x50].fill(0);
+    e.m.w32(s, data);
+    e.m.w32(s + 0xC, 0x20);
+    e.m.w32(s + 0x2C, 0x1234);
+    e.m.w32(s + 0x34, 0x2B11);
+    e.m.w32(s + 0x44, 0x8000);
+    let before = e.h.audio.as_ref().unwrap().voices.len();
+    let v = answer(&mut e, 0xA_2504, &[1, s]);
+    let voices = |e: &Engine| e.h.audio.as_ref().unwrap().voices.iter().map(|x| (x.handle, x.pan, x.volume)).collect::<Vec<_>>();
+    assert_eq!(voices(&e).len(), before + 1, "a voice started");
+    assert_eq!(voices(&e).last().copied(), Some((v, 0x8000, 0x1234)));
+    answer(&mut e, 0xA_20BF, &[1, v, 0x100]);
+    answer(&mut e, 0xA_1ED5, &[1, v, 0x77]);
+    assert_eq!(voices(&e).last().copied(), Some((v, 0x100, 0x77)), "panned and turned");
+    assert_eq!(answer(&mut e, 0xA_2460, &[1, v]), 0, "still playing");
+    answer(&mut e, 0xA_2687, &[1, v]);
+    assert_eq!(voices(&e).len(), before, "stopped");
+    assert_eq!(answer(&mut e, 0xA_2460, &[1, v]), 1, "unknown: done");
+    // sound off: SOS's own sample queries, no digital driver
+    let img = common::image().unwrap();
+    let mut q = Engine::new_game(&img, &Options::default()).expect("new game");
+    for a in [0xA_2460, 0xA_2687] {
+        assert_eq!(answer(&mut q, a, &[1, 0]), 0xA, "{a:x} with no driver");
+        assert_eq!(q.defaulted().get(&a), None, "{a:x} runs for real");
+    }
+}
