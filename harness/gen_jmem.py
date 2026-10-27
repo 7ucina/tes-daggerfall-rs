@@ -151,7 +151,18 @@ def plant_case(p):
         p.w32(base + 4, r.choice([base - 0x100, base + size + 0x100]))
     elif fault < 0.36 and blocks > 1:
         p.w32(base + 0x12 + 0x20 + 8, base + 4)
-    elif fault < 0.40:
+    elif fault < 0.43:
+        # a size exactly the pool's (not past it)
+        p.w32(base + 0xC, size)
+    elif fault < 0.46:
+        # the next block exactly at the pool's end (still in it)
+        p.w32(base + 0xC, size - 0x12)
+        p.w32(base + 4, base + size)
+        p.w32(base + size, 0x69696969)
+        p.w32(base + size + 4, 0)
+        p.w32(base + size + 8, base)
+        p.w32(base + size + 0xC, 0x20)
+    elif fault < 0.50:
         # the last block points back at the first: a cycle
         p.w32(base + 4, base)
         p.w32(base + 0xC, 0xFFFFFFEE)
@@ -187,7 +198,7 @@ def case(k):
     e.write(SCRATCH, bytes(0x20000))
     p = Planter()
     plant_case(p)
-    p.w(0x187CAD, (1 if r.random() < 0.9 else 0).to_bytes(4, 'little'))
+    p.w(0x187CAD, (r.choice([1, 1, 1, 0x100, 0x10000]) if r.random() < 0.9 else 0).to_bytes(4, 'little'))
     p.w(0x1962AA, bytes([1 if r.random() < 0.8 else 0]))
     p.w32(0x18DC24, r.choice([0, 1]))
     p.w32(0x143550, r.getrandbits(32))

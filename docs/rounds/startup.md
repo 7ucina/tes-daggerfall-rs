@@ -66,3 +66,36 @@ CHAIN_STEPS.
 **Engine (src/enginestart.rs)**: 4F5F3, 5003D, 4FF57 (ends the game),
 4BA70, 4FF11 (to 4FF2E) and 69F39 run their ports; the Engine's new game
 runs 4FF11 and 4BA70 after 4ED36 (`setup`).
+
+## Mutation check
+
+- **shutdown.rs**: 48 mutants. The first sweep missed 13; aimed plants
+  (live blocks moved into the creature pictures - the last entry and the
+  one past it - and the hands' pictures, a sample slot already freed, the
+  sample count, the mouse's saved sensitivities, the flags 4FF57 clears,
+  bethesda.inf there or not) catch 9 of them. The 4 left are equivalent:
+  - the picture loop's free line 13Ah vs 13Bh and the clean exit's site
+    note 1B8h: the checker's site words are written again by the next
+    note before anything reads them;
+  - dropping 4FF57's debug print A148C: off in the shipped checker
+    (object.rs `debug_print`, nothing written);
+  - the region tables freed after 86314 instead of before: 86314 is by
+    address, and leaving the region's area doesn't touch POLITIC/CLIMATE.
+  One (9DAEE's build number as 0) wasn't applied: its text repeats.
+- **jmem.rs**: 30 mutants. The first sweep missed 4; the checks flag at
+  100h/10000h (a dword, not a byte), a block size exactly the pool's and
+  a next block exactly at the pool's end now catch 3. The one left is
+  equivalent: the pool's end compared unsigned instead of signed - the
+  game's addresses are below 2^31.
+- The Engine routes (enginestart.rs) are covered by
+  `engine_routes::startup_routines_run` (4BA70, 69F39, 4FF57); not swept.
+
+## Left
+
+- main's extender/runtime calls (69E3C/99490, 9DB3F, 9DBFE, 9960A,
+  C0520, 994F0, the signal and DPMI set-ups) stay by address: hardware on
+  both sides, nothing the game reads.
+- jmem.c's abort 6A606 (143700, the console, a spin on [142324], 68B1B,
+  A2D9E): by address.
+- 7EF20 (DPMI int 31h) and 9957D (DPMI unlock) inside the shut-down: by
+  address.
