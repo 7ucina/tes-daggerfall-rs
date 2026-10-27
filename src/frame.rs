@@ -401,8 +401,10 @@ impl<H: FrameHooks> crate::charsheet::SheetHooks for ByCall<'_, H> {
     fn sound(&mut self, m: &mut Machine, sound: u32, source: u32, volume: u32) {
         ByCall::call(self, m, 0x6_9938, &[sound, source, volume]);
     }
-    fn button(&mut self, m: &mut Machine, handler: u32, _: u32) {
-        ByCall::call(self, m, handler, &[]);
+    /// The handler with its button's number in EAX (3C8B2, the attribute
+    /// arrows, reads it).
+    fn button(&mut self, m: &mut Machine, handler: u32, n: u32) {
+        ByCall::call(self, m, handler, &[n]);
     }
     fn palette(&mut self, m: &mut Machine, n: u32) {
         ByCall::call(self, m, 0xC_DD81, &[n]);

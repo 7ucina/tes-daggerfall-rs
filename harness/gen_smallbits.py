@@ -235,3 +235,69 @@ def case2(n):
 
 for n in range(count // 5):
     case2(count + n)
+
+
+# defaults-9's logbook entry 6AED1 (a quest's line noted), on a stream of
+# its own: the logbook block at ITEMS ([1959B0]), running quests planted
+# under [195A00]'s object in TABLE, the place name at ITEMS + 3000h
+r3 = random.Random(0x6aed1 ^ (int(sys.argv[2]) if len(sys.argv) > 2 else 1))
+
+
+def case3(n):
+    leakcheck.case(e)
+    del calls[:]
+    seed = r3.getrandbits(32)
+    for a, b in BASE:
+        e.write(a, b)
+    for a, k, s in ((ITEMS, 0x4000, 1), (TABLE, 0x4000, 2), (TOP, 0x1000, 3)):
+        e.write(a, bytes(fill(seed ^ s, k)))
+    writes = []
+
+    def w(a, size, v):
+        writes.append('%x:%d:%x' % (a, size, v & ((1 << (8 * size)) - 1)))
+        e.write(a, (v & ((1 << (8 * size)) - 1)).to_bytes(size, 'little'))
+
+    ids = ITEMS + 0x47
+    w(0x1959b0, 4, ITEMS)
+    root = TABLE
+    w(0x195a00, 4, root)
+    running = [r3.choice([r3.randrange(1, 0x100), r3.getrandbits(16)]) for _ in range(r3.randrange(6))]
+    prev = root + 0x3f
+    for k, q in enumerate(running):
+        o = TABLE + 0x100 + 0x80 * k
+        w(prev, 4, o)
+        w(o, 1, r3.choice([0xe, 0xe, 0xe, 0xd]))
+        w(o + 0x47, 2, q)
+        prev = o + 0x37
+    w(prev, 4, 0)
+    full = r3.random() < 0.15
+    for i in range(0x20):
+        v = r3.choice([0, 0, 0] + running * 2 + [r3.getrandbits(16)])
+        if full:
+            v = r3.choice(running or [1]) if running else 0
+        w(ids + 2 * i, 2, v)
+    quest = r3.choice(running + [r3.getrandbits(8), 0] if running else [r3.getrandbits(8), 0])
+    quest = r3.choice([quest & 0xff, quest & 0xff, r3.getrandbits(32)])
+    msg = r3.getrandbits(32)
+    slot = r3.choice([0, 3, 9, 10, 11, 19, 25, r3.randrange(10), 0xffffffff, 0x80000000])
+    place = ITEMS + 0x3000
+    name = bytes(r3.randrange(0x20, 0x7f) for _ in range(r3.choice([0, 5, 16, 0x1f, 0x20, 0x30])))
+    e.write(place, name + b'\0')
+    writes.append('name:%s' % (name.hex() or '-'))
+    w(0x195bdc, 4, place if r3.random() < 0.9 else TOP + 0xff0 + r3.randrange(0x10))
+    w(0x195bf4, 4, r3.getrandbits(32))
+    if r3.random() < 0.08:
+        w(0x1959b0, 4, TOP + r3.randrange(0x1000))
+    try:
+        e.call(0x6aed1, eax=quest, edx=msg, ebx=slot)
+        res = 'ok'
+    except emu.Fault:
+        res = 'fault'
+    dig = [fnv(e.read(*DG)), fnv(e.read(ITEMS, 0x4000)), fnv(e.read(TABLE, 0x4000)), fnv(e.read(TOP, 0x1000)), fnv(e.read(0x12b500, 0x10)), fnv(e.read(0x142300, 0x100))]
+    print('logadd %d %x | %x %x %x | %s | %s | %s | %s' % (
+        n, seed, quest, msg, slot, ' '.join(writes) or '-', res, ' ; '.join(calls) or '-',
+        ' '.join('%08x' % v for v in dig)), flush=True)
+
+
+for n in range(count // 5):
+    case3(count + count // 5 + n)

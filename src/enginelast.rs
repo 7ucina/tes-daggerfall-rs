@@ -73,6 +73,21 @@ pub fn route(m: &mut Machine, d: &mut Defaults, addr: u32, args: &[u32]) -> Opti
             crate::heap::release(m, a(0), a(1), a(2));
             0
         }
+        // the sheet's "other skills" list 3C0D3 and the attribute arrows
+        // 3C8B2 (charsheet.rs; the button number in EAX)
+        0x3_C0D3 => {
+            let _ = crate::charsheet::other_skills(m, &mut ByCall::new(d));
+            0
+        }
+        0x3_C8B2 => {
+            crate::charsheet::arrow(m, a(0));
+            0
+        }
+        // a quest's line noted in the logbook 6AED1 (logbook.rs)
+        0x6_AED1 => {
+            crate::logbook::add_entry(m, a(0), a(1), a(2));
+            0
+        }
         _ => return None,
     };
     Some(r)

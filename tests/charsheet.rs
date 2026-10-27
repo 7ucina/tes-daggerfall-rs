@@ -1,6 +1,7 @@
 //! The character sheet's whole screen against the original
 //! (harness/gen_charsheet.py), and a skill button's list 3BDB0 (rows 3C010
-//! / 3C3A8) over it: the frame 3B59E with its background CB552,
+//! / 3C3A8) over it, the "other skills" list 3C0D3 and the attribute
+//! arrows 3C8B2: the frame 3B59E with its background CB552,
 //! the paper doll 58E15 (its files from ARENA2) and the texts 3B6CF /
 //! 3C81C drawn for real; the calls, the screen, DGROUP, the colours, the
 //! heap and the doll's buffers compared (not the doll's stack copy: the
@@ -202,6 +203,11 @@ fn matches_original() {
         let mut h = Rec { calls: Vec::new(), loads: 0, seed, dir: dir.clone(), esp };
         let got = common::run(&mut m, |m| match op {
             "skills" => charsheet::skills(m, &mut h, first, six),
+            "others" => charsheet::other_skills(m, &mut h),
+            "arrow" => {
+                charsheet::arrow(m, first);
+                Some(())
+            }
             _ => charsheet::frame(m, &mut h),
         });
         let result = match got {
@@ -228,5 +234,5 @@ fn matches_original() {
         assert_eq!(dig.join(" "), f[5], "digests, case {n}: {}", f[0]);
         cases += 1;
     }
-    assert_eq!(cases, 560);
+    assert_eq!(cases, 680);
 }
