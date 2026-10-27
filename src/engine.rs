@@ -1411,7 +1411,11 @@ impl RegionHooks for Defaults {
 }
 
 impl MapHooks for Defaults {
-    fn save_bits(&mut self, _m: &mut Machine, _region: u32) {}
+    /// 1DC12 for real (map.rs): the old region's discovery bits saved,
+    /// a rand() a location.
+    fn save_bits(&mut self, m: &mut Machine, region: u32) {
+        let _ = map::save_bits(m, self, region);
+    }
     fn location_id(&mut self, m: &mut Machine, x: u32, z: u32) -> u32 {
         self.answer(m, 0xC_2D81, &[x, z])
     }
@@ -2799,10 +2803,10 @@ impl crate::travelbuttons::ButtonHooks for Screens<'_> {
                 m.w8(0x19_6271, 1);
                 self.0.answer(m, addr, args)
             }
-            0xC_DD81 => {
-                self.0.present(m);
-                0
-            }
+            // CDD81 (the map closed, the journey's fades) is the palette
+            // shown, not a modal loop's frame: no input is taken there
+            // (gen_turns presents frames only in the boxes', the save
+            // screen's and the automap's loops)
             _ => self.0.answer(m, addr, args),
         }
     }

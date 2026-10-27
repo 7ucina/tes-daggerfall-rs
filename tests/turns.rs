@@ -42,9 +42,14 @@ const SCREEN: u32 = 0x14_3550;
 /// game: main's restart into 3A3CE fed a character's creation (the main
 /// menu's S, the province, the class, the background, generate.c's name,
 /// face, points and summary), the start quests, then the tutorial's
-/// boxes and walking on): the leading turns whose screen and DGROUP
-/// match the original's.
-const MATCHING: [usize; 21] = [64, 64, 64, 32, 32, 32, 64, 32, 64, 39, 64, 32, 48, 24, 56, 83, 116, 16, 17, 60, 50];
+/// boxes and walking on); a conversation in Daggerfall: the shop of the
+/// buying block entered, its clerk clicked and the menu's Talk button,
+/// the polite tone, "where is" a bank asked, a second heading's question,
+/// goodbye and walking off; and a journey on the travel map outdoors: the
+/// map's key, a region and a place clicked, the dialog's speed and
+/// nights set and its begin button, arriving and walking there: the
+/// leading turns whose screen and DGROUP match the original's.
+const MATCHING: [usize; 23] = [64, 64, 64, 32, 32, 32, 64, 32, 64, 39, 64, 32, 48, 24, 56, 83, 116, 16, 17, 60, 50, 84, 40];
 const RESIDUE: std::ops::Range<usize> = 0x1B_53D8..0x1B_5520;
 
 /// DGROUP (170000..1B6000) with the residue zeroed, its digest.
