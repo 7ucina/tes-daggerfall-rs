@@ -1022,7 +1022,12 @@ fn equipmisc_routines_run() {
 fn world2_routines_run() {
     let Some(mut e) = new_game() else { return };
     let seed = e.m.r32(daggerfall::random::SEED);
+    // the creatures made in the object pool (deleted again here: the
+    // dungeon has no room 77960 accepts for them)
+    let (base, size) = (e.m.r32(0x19_5E1C) as usize, e.m.r32(0x19_5E24) as usize);
+    let pool = e.m.mem[base..base + size].to_vec();
     answer(&mut e, 0x2_6508, &[0]);
+    assert_ne!(e.m.mem[base..base + size].to_vec(), pool, "the night's creatures made");
     assert_eq!(e.defaulted().get(&0x2_6508), None, "26508 runs for real");
     assert_eq!(e.defaulted().get(&0x2_66C7), None, "its spawns run spawn.rs");
     assert_ne!(e.m.r32(daggerfall::random::SEED), seed, "its rolls drawn");

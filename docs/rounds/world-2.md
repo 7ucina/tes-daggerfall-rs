@@ -48,3 +48,19 @@ offer paths fault). Stubbed and logged on both sides: 266C7, A0024,
   (the screenshot key), which is stubbed on both sides as hardware.
 - Unreached by any reference: sky.c 35A64, damage.c 2FD75/2FDB0, object.c
   8E2CC, 8ED52, 8ED87.
+
+## Engine
+
+src/engineworld.rs routes 26508, 3503D, 8D9B9, 69F39 and 686DA from
+`Defaults::answer`; the night's placed spawns 266C7 go to
+`spawn::spawn_placed` through the frame's hooks, everything else back to
+`Defaults::answer`. `engine_routes::world2_routines_run` checks each by
+its effect (the night's creatures made in the object pool, the buffers
+and pools freed and marked, the offer against the player's gold and the
+mode popped).
+
+## Mutation check
+
+- src/worldbits.rs (test worldbits): 26 mutants, all caught.
+- src/engineworld.rs (test engine_routes): 6 mutants, all caught (the
+  skipped spawn needed the object-pool check).
