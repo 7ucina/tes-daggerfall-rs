@@ -248,3 +248,21 @@ CE8C4	stubbed	mainloop::restart	frame	the real-mode interrupt table (1 KB at 0) 
 149EF8	stubbed	shutdown::quit_all	shutdown	XnGine's last buffer [147958] freed just before exit
 152BA8	stubbed	shutdown::shutdown	shutdown	the joystick's int 1Ch vector put back (A12A6)
 C0580	stubbed	shutdown::xn_done	shutdown	the critical-error vector (int 24h) put back and its handler's memory unlocked (9957D, DPMI)
+# HMI SOS's drivers and timer hardware: the drivers (HMIDRV.386, HMIMDRV) aren't emulated - the
+# Engine's front end mixes and synthesises (engineaudio.rs); gen_soundinit / gen_sfxcache stub them
+9E8FF	stubbed	soundinit::init	soundinit	one of SOS's two driver systems started (soundinit.rs's header)
+9E95B	stubbed	soundinit::shutdown	soundinit	one of SOS's two driver systems shut down
+9E9C2	stubbed	soundinit::init	soundinit	the other of SOS's two driver systems started
+9EC0A	stubbed	soundinit::shutdown	soundinit	the other of SOS's two driver systems shut down
+9F253	stubbed	soundinit::shutdown	soundinit	a driver unloaded (each driver's unload; the Engine lets the MIDI slot go)
+9F4DE	stubbed	soundinit::init	soundinit	the digital driver loaded (HMIDRV.386); the front end's mixer stands in for it
+9F9A7	stubbed	soundinit::init	soundinit	a driver unloaded (each driver's unload)
+9FEE5	stubbed	soundinit::init	soundinit	a bank handed to the MIDI driver
+A1ED5	stubbed	sound::update	sfxcache	a digital voice's volume, to the driver; the front end's Voice takes it
+A20BF	stubbed	sound::update	sfxcache	a digital voice's pan, to the driver; the front end's Voice takes it
+A277F	stubbed	sound::play_music	audiosfx	a buffer's size for a DPMI lock
+A3C53	stubbed	soundinit::timer_init	soundinit	the PIT programmed (ports 43h/40h)
+A3C99	stubbed	soundinit::timer_init	soundinit	the timer's interrupt vector taken
+A3DAC	stubbed	soundinit::timer_uninit	soundinit	the timer's interrupt vector put back
+A3D54	stubbed	soundinit::timer_init	soundinit	the PIC's IRQ mask (port 21h) read and set
+A3D80	stubbed	soundinit::timer_uninit	soundinit	the PIC's IRQ mask (port 21h) set back

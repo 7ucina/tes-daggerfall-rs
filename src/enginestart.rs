@@ -58,6 +58,12 @@ pub fn route(m: &mut Machine, d: &mut Defaults, addr: u32, args: &[u32]) -> Opti
         }
         0x6_8B1B => crate::soundinit::stop(m, d),
         0x9_DA1C => crate::config::note_at(m, a(1), a(0)),
+        // the C runtime's heap walk and checks (heap.rs; the checks with
+        // the checker off, as the shipped game has it): 6A54B's heap check
+        // walks to the end instead of spinning on a stand-in's 0
+        0xA_2A76 => return Some(crate::heap::nheap_walk(m, a(0))),
+        0xA_2A2B => return crate::heap::heap_chk(m),
+        0xA_29BA => return crate::heap::block_chk(m),
         0x9_DAEE => {
             for (i, &v) in args.iter().skip(1).enumerate() {
                 m.w32(crate::printf::SCRATCH_VA + 4 * i as u32, v);
