@@ -969,7 +969,7 @@ A367D	unreachable	-	docs/rounds/final-7b.md	every path crosses 189084 9DAC0 (too
 A3A36	unreachable	-	docs/rounds/final-7b.md	every path crosses 1893E1 (tools/lib_guards.tsv): the default of the x87 emulator's hook
 B131D	unreachable	-	docs/rounds/final-7b.md	every path crosses B0B2D (tools/lib_guards.tsv): a mixer in SOS's table B0AB9, which only the unreachable A6D15 reads
 B0A5B	unreachable	-	docs/rounds/final-7b.md	=B0A5B (tools/lib_guards.tsv): a mixer in SOS's table AEB75, which only the unreachable A6D15 reads
-A6CB3	unreachable	-	docs/rounds/final-7b.md	every path crosses A80F1 (tools/lib_guards.tsv): `mov ax, ds` for A77EB's sysex arm, which no song reaches
+A6CB3	inline	sos::event	sysex	`mov ax, ds`: the selector A77EB's sysex arm (A80F1) hands A609F with the buffer; DS is the flat data segment (base 0), so send_buf reads the buffer at its offset; gen_sysex puts sysex events in a playing track and the trace shows A6CB3 running
 C2D62	stubbed	shutdown::shutdown	shutdown	XnGine's world table freed (A117E, C0CCC, C32E6) when [C28CC] is set; its one call is inside XnGine's shut-down 12A230 (12A23B), which is stubbed (target/f9 call scan: no other call, no fixup)
 136A98	stubbed	shutdown::shutdown	shutdown	the renderer's two buffers ([136919], [136905]) freed (A117E); its one call is inside XnGine's shut-down 12A230 (12A231), which is stubbed (no other call, no fixup)
 149F98	stubbed	shutdown::shutdown	shutdown	the exception vector XnGine took back (DPMI 0203h with [149D84]:[149D80]) when [149D86] is set; its one call is inside XnGine's shut-down 12A230 (12A240), which is stubbed (no other call, no fixup)
