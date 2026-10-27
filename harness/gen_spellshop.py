@@ -7,14 +7,18 @@ FALL.EXE GAME_DIR [seed] [count].
 Run for real: the checker's alloc / copy / free, rand / srand, 8CF0E,
 3A0C0, 4A98C, itoa, 39224.
 
+Drawn for real, the whole screen compared: the picture copy 144F68, the
+fonts 12DB50 (the game's FONT0000..4 at FONTBASE, the font state reset
+by 12DB00), the texts 7CA1F and 7CA85, the spell icons CD20E (the sheet
+[195B88] random pixels at ICONS), the icon strips CE31C; the screen's
+row table 142950 and clip 142940 set as XnGine leaves them.
+
 Stubbed and logged ("tag regs..." hex): 6CB53 (L: the case's next
-picture), 6FDBE (G: the case's answer), 144F68 (P with its stack
-argument), 12DB50 (F), 7D53F (K: the case's next pick), 6F9EF (Z),
-425F2 (N: the case's next mouse state and escape), 81425 (W), CDD81 (V:
-the FRAMES-th stops the run, a bound line), CD20E (I), CE31C (E with
-its stack argument), 7CA1F (R: the text, the arguments, its stack
-argument), 7CA85 (C: likewise), 3F09F (B), and the buttons' handlers
-6FD5B, 6FD7A, 6FD9C, 41D27 (H: the handler).
+picture: a header and random pixels at PICS), 6FDBE (G: the case's
+answer), 7D53F (K: the case's next pick), 6F9EF (Z), 425F2 (N: the
+case's next mouse state and escape), 81425 (W), CDD81 (V: the
+FRAMES-th stops the run, a bound line), 3F09F (B), and the buttons'
+handlers 6FD5B, 6FD7A, 6FD9C, 41D27 (H: the handler).
 
 Line: case n op args | writes | script | result | calls | digests:
 DGROUP, the arena, its top, the screen copy, the work area, 12B500..."""
@@ -24,20 +28,28 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
+import bound  # noqa: E402
 import emu  # noqa: E402
-from fill import fnv  # noqa: E402
+from fill import fill, fnv  # noqa: E402
 from poolworld import PoolWorld  # noqa: E402
 
 pw = PoolWorld(sys.argv[1], sys.argv[2])
 e = pw.e
+# a glyph of height 0 draws rows on down memory: stopped at 20000 rows
+# of a call (src/screen.rs ROW_LIMIT, as gen_glyphs.py) - a bound line
+bound.count(e, 0x12dcf8, 20_000, reset_at=0x12dc44)
 r = random.Random(int(sys.argv[3]) if len(sys.argv) > 3 else 1)
 count = int(sys.argv[4]) if len(sys.argv) > 4 else 900
 
 FRAMES = 6
 WORK = 0x3A0000
 SPELLS = 0x3A8000
-PICS = 0x3B0000
 SCR = 0x3C0000
+# high memory, above the pool's arena: the fonts, the icon sheet, the
+# pictures (each a header and 320x200 pixels)
+FONTBASE, ICONS, PICS = 0x1E40000, 0x1E60000, 0x1E80000
+ARENA2 = os.path.join(sys.argv[2], 'ARENA2')
+FONTS = [open(os.path.join(ARENA2, 'FONT%04d.FNT' % i), 'rb').read() for i in range(5)]
 TOP = 0x2000000
 calls = []
 script = {'pics': [], 'picks': [], 'mouse': [], 'listed': 0, 'frames': 0}
@@ -75,25 +87,13 @@ def frame(m):
     return []
 
 
-def text(m):
-    a = m.reg('eax')
-    s = bytes(m.read(a, 0x10)).split(b'\0')[0] if a < TOP - 0x10 else b''
-    return [s.hex() or '-', '%x' % m.stack_arg(0)]
-
-
 rec(0x6cb53, 'L', ('eax', 'edx'), ret=lambda m: script['pics'].pop(0) if script['pics'] else 0)
 rec(0x6fdbe, 'G', (), ret=lambda m: script['listed'])
-rec(0x144f68, 'P', ('eax', 'edx', 'ebx', 'ecx'), extra=lambda m: ['%x' % m.stack_arg(0)], pop=4)
-rec(0x12db50, 'F', ('eax',))
 rec(0x7d53f, 'K', ('eax',), ret=lambda m: script['picks'].pop(0) if script['picks'] else 0xffffffff)
 rec(0x6f9ef, 'Z', ())
 rec(0x425f2, 'N', (), extra=mouse)
 rec(0x81425, 'W', ())
 rec(0xcdd81, 'V', ('eax',), extra=frame)
-rec(0xcd20e, 'I', ('eax', 'edx', 'ebx'))
-rec(0xce31c, 'E', ('eax', 'edx', 'ebx', 'ecx'), extra=lambda m: ['%x' % m.stack_arg(0)], pop=4)
-rec(0x7ca1f, 'R', ('edx', 'ebx', 'ecx'), extra=text, pop=4)
-rec(0x7ca85, 'C', ('edx', 'ebx', 'ecx'), extra=text, pop=4)
 rec(0x3f09f, 'B', ('eax', 'edx'))
 for h in (0x6fd5b, 0x6fd7a, 0x6fd9c, 0x41d27):
     rec(h, 'H %x' % h, ())
@@ -111,8 +111,17 @@ def case(n, op, aim=None):
     # the scratch areas outside what the snapshot restores, cleared
     e.write(SCR, bytes(0xfa00))
     e.write(WORK, bytes(0x10000))
-    e.write(PICS, bytes(0x2000))
     calls.clear()
+    # the screen as XnGine sets it up, the fonts, the icon sheet
+    for i in range(200):
+        e.w32(0x142950 + 4 * i, 320 * i)
+    e.w32(0x142930, 320)
+    for i, v in enumerate((0, 0, 319, 199)):
+        e.w32(0x142940 + 4 * i, v)
+    e.call(0x12DB00)
+    for i in range(5):
+        e.write(FONTBASE + i * 0x4000, FONTS[i])
+        e.w32(0x12DA54 + 4 * i, FONTBASE + i * 0x4000)
     writes = []
     rr = aim or r
 
@@ -170,12 +179,20 @@ def case(n, op, aim=None):
     w(0x178a0a, 4, SPELLS + 0x59 * rr.randrange(8))
     pics = []
     for i in range(2):
-        a = PICS + 0x1000 * i
+        a = PICS + 0x10000 * i
         for k, v in enumerate((rr.randrange(0x140), rr.randrange(0xc8), rr.randrange(0x140), rr.randrange(0xc8))):
             w(a + 2 * k, 2, v)
+        # its pixels (from a seed: both sides fill them alike)
+        ps = rr.getrandbits(32)
+        writes.append('fill:%x:%x:%x' % (a + 0xc, 0xfa00, ps))
+        e.write(a + 0xc, fill(ps, 0xfa00))
         pics.append(a)
-    w(0x195be8, 4, rr.choice([pics[0], 0, 0x97979797]))
-    w(0x195b58, 4, rr.choice([pics[1], 0, 0x97979797]))
+    ic = rr.getrandbits(32)
+    writes.append('fill:%x:%x:%x' % (ICONS, 0x6000, ic))
+    e.write(ICONS, fill(ic, 0x6000))
+    w(0x195b88, 4, ICONS)
+    w(0x195be8, 4, rr.choice([pics[0], pics[0], pics[0], 0, 0x97979797]))
+    w(0x195b58, 4, rr.choice([pics[1], pics[1], pics[1], 0, 0x97979797]))
     script['pics'] = pics[:]
     boxes = [tuple(e.u16(0x1874cd + 0xc * i + 2 * k) for k in range(4)) for i in range(5)]
     for _ in range(FRAMES):
@@ -232,8 +249,10 @@ def case(n, op, aim=None):
         res = 'ok %x' % v
     except emu.Bound:
         res = 'bound'
-    except emu.Fault:
+    except emu.Fault as x:
         res = 'fault'
+        if os.environ.get('SHOP_FAULTS'):   # a debugging aid: where it faulted
+            sys.stderr.write('%x %s %s\n' % (n, op, x))
     except emu.GameExit:
         res = 'exit'
     except emu.Hang:
