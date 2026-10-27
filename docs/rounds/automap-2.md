@@ -88,3 +88,6 @@ missed:
 - A building's automap (needs a scene inside a building).
 - The automap's town cases in gen_automap still stub 27A10 (the town map
   has its own test).
+- tests/turns.rs fails here at block 9's turn 38 (DGROUP differs at the
+  bound in 3A3CE, screen equal) with master's own src/engine.rs too - not
+  this round's change; the fall block's ratchet is 39 on master.
