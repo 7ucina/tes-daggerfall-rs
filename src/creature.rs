@@ -426,7 +426,7 @@ const MAPS: u32 = 0x18_0B3A;
 
 /// 614A9: a random record (7D6AE over 0 to one less than the records
 /// before the first ended one; the count has no bound).
-fn pick_map(m: &mut Machine) -> Option<u32> {
+pub(crate) fn pick_map(m: &mut Machine) -> Option<u32> {
     let mut n: u32 = 0;
     while m.r16(MAPS + 8 + n.wrapping_mul(0x6D)) != 0 {
         if m.faulted() {

@@ -363,6 +363,11 @@ impl Defaults {
         if let Some(r) = crate::enginelast::route(m, self, addr, args) {
             return r;
         }
+        // equip.c's and inven.c's last: shops' stock, paintings, the
+        // inventory's pictures, the transport menu; 777B8 (engineequip.rs)
+        if let Some(r) = crate::engineequip::route(m, self, addr, args) {
+            return r;
+        }
         // the HUD's and the screens' pictures, the font, the message lines
         // (enginedraw.rs); a message line's text kept for the front end too
         if addr == 0x7_CBA1 {
@@ -1977,7 +1982,7 @@ impl crate::logbook::LogOpenHooks for Defaults {
 impl Defaults {
     /// A frame shown inside a turn (CDD81 in a modal loop): the front end
     /// sees it and answers the next frame's input. Without a feed, nothing.
-    fn present(&mut self, m: &mut Machine) {
+    pub(crate) fn present(&mut self, m: &mut Machine) {
         if let Some(f) = self.feed.as_mut() {
             let inp = f(m);
             apply_input(m, &inp);
@@ -1997,7 +2002,7 @@ impl Defaults {
     /// the next frame's input; without, the turn's first read finds the
     /// buttons as the turn holds them and a later one (a wait for the
     /// click's release) finds them let go.
-    fn mouse_read(&mut self, m: &mut Machine) {
+    pub(crate) fn mouse_read(&mut self, m: &mut Machine) {
         if self.feed.is_some() && m.r8(MOUSE) != 0 {
             self.present(m);
         } else if self.mouse_reads != 0 {
