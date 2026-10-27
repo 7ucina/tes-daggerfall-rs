@@ -247,7 +247,7 @@ fn small(m: &Machine) -> bool {
 
 /// A134C (XnGine): a pixel at (x, y) in `colour` inside the clip
 /// rectangle, the pen left there.
-fn pixel(m: &mut Machine, x: i32, y: i32, colour: u8) {
+pub(crate) fn pixel(m: &mut Machine, x: i32, y: i32, colour: u8) {
     let c = |i: u32| m.r32(0x14_2940 + 4 * i) as i32;
     if x < c(0) || y < c(1) || x >= c(2) || y >= c(3) {
         return;

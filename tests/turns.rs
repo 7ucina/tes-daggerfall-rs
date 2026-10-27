@@ -23,9 +23,12 @@ const SCREEN: u32 = 0x14_3550;
 /// whole screen - the `poke` lines after their set-up; resting outdoors
 /// "until healed"; passing out in Privateer's Hold, fed; a fight by a
 /// random monster's marker, the weapon readied; a fall to the death,
-/// the dying's countdown to its end): the leading turns whose screen and
+/// the dying's countdown to its end, the dying's end 2FA97 and the
+/// death/load screen 50E3F, stopped at the intro's 3A3CE; a fight by the
+/// seventh marker; a house's door clicked in the town, its people
+/// stepping aside and walking about): the leading turns whose screen and
 /// DGROUP match the original's.
-const MATCHING: [usize; 11] = [64, 64, 64, 32, 32, 32, 64, 32, 64, 38, 64];
+const MATCHING: [usize; 12] = [64, 64, 64, 32, 32, 32, 64, 32, 64, 39, 64, 32];
 const RESIDUE: std::ops::Range<usize> = 0x1B_53D8..0x1B_5520;
 
 /// DGROUP (170000..1B6000) with the residue zeroed, its digest.
@@ -58,6 +61,9 @@ fn turns_match_the_original() {
                 eprintln!("defaulted in the turns: {:x?}", e.defaulted());
             }
             let mut s = Engine::scene_at(&img, start).expect("scene");
+            // gen_turns stubs the video player C1500 (the death's movie)
+            // on the original's side; a fed block would otherwise play it
+            s.h.stubbed.push(0xC_1500);
             if std::env::var_os("TURN_DEFAULTS").is_some() {
                 eprintln!("defaulted in the set-up: {:x?}", s.defaulted());
                 eprintln!("mouse 12AC00: {:02x?}", &s.m.mem[0x12_AC00..0x12_AC10]);
@@ -78,6 +84,12 @@ fn turns_match_the_original() {
                 assert!(k < 100_000, "a modal loop ran 100000 frames");
                 Input { keys: if (k - 1) % 2 == 0 { vec![0x1C] } else { Vec::new() }, ..Input::default() }
             }));
+            continue;
+        }
+        // the block's turns stop at the routine's call (the turn reaching
+        // it compared there: `bound ADDR`)
+        if let Some(a) = line.strip_prefix("stop ") {
+            e.h.stop_at = Some(common::hex(a));
             continue;
         }
         if let Some(p) = line.strip_prefix("poke ") {
@@ -127,6 +139,12 @@ fn turns_match_the_original() {
         let got = match r {
             Some(()) => format!(
                 "ok | screen {:08x} dg {:08x}",
+                common::fnv(screen),
+                dgroup(&m.mem)
+            ),
+            None if m.bounded() && e.h.stop_at.is_some() => format!(
+                "bound {:x} | screen {:08x} dg {:08x}",
+                e.h.stop_at.unwrap(),
                 common::fnv(screen),
                 dgroup(&m.mem)
             ),

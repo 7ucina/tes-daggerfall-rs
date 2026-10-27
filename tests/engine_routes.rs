@@ -723,6 +723,98 @@ fn defaults7_gather_and_left_behind() {
     }
 }
 
+/// defaults-8's routes (enginelast.rs) run their ports: a tree deleted
+/// gives the next sibling (8DA91), the axis split written (42E8C), a key
+/// binding held read from the key states (42F0F), a table's entries
+/// marked (CDC99), a recipe with nothing chosen not ready (9046D), the
+/// left-behind notice (3C4DE), a guild hall's quest pass (29958), the
+/// counter offer's text in the box (687C5) and an encounter's creature
+/// (25BDD), the quest pass's tasks cleared (29958), the number field
+/// (8C4E4) and a mark and an item picture drawn (93DCB, 93A6A); none
+/// answered by default.
+#[test]
+fn defaults8_routines_run() {
+    let Some(mut e) = new_game() else { return };
+    let world = e.m.r32(0x19_5AC4);
+    // 8DA91: a child with a grandchild deleted; its next sibling answered
+    let a = daggerfall::object::create_child(&mut e.m, world, 0, 0x60).expect("a");
+    let b = daggerfall::object::create_child(&mut e.m, world, 0, 0x60).expect("b");
+    daggerfall::object::create_child(&mut e.m, a, 0, 0x60).expect("a's child");
+    let next = e.m.r32(a + 0x37);
+    assert_eq!(answer(&mut e, 0x8_DA91, &[a]), next);
+    let mut o = e.m.r32(world + 0x3F);
+    while o != 0 {
+        assert_ne!(o, a, "a deleted");
+        o = e.m.r32(o + 0x37);
+    }
+    assert_ne!(b, 0);
+    // 42E8C: 100h -> 10h and -10h
+    answer(&mut e, 0x4_2E8C, &[0x100]);
+    assert_eq!((e.m.r16(0x1A_5B24), e.m.r16(0x1A_5B2C)), (0x10, 0xFFF0));
+    // 42F0F: action 3 bound to key 1Eh, held
+    e.m.w8(0x19_5EB3, 0x1E);
+    e.m.w8(0x14_2308 + 0x1E, 1);
+    assert_eq!(answer(&mut e, 0x4_2F0F, &[3]), 1);
+    e.m.w8(0x14_2308 + 0x1E, 0);
+    assert_eq!(answer(&mut e, 0x4_2F0F, &[3]), 0);
+    // CDC99: table 3's two entries marked
+    let t = 0x3E_F200;
+    e.m.mem[t as usize..t as usize + 0x60].fill(0);
+    e.m.w16(t, 2);
+    e.m.w32(0x13_2F6C + 4 * 3, t);
+    answer(&mut e, 0xC_DC99, &[3]);
+    assert_eq!((e.m.r16(t + 0x1A + 0xA), e.m.r16(t + 0x2E + 0xA)), (1, 1));
+    // 9046D: nothing chosen - not ready (unless the row is empty)
+    e.m.w32(0x1A_A3E4, 0);
+    let item = daggerfall::object::create_child(&mut e.m, world, 0, 0x60).expect("item");
+    e.m.w8(item + 0x31, 0);
+    assert_eq!(answer(&mut e, 0x9_046D, &[item]), (e.m.r8(0x18_0B3A) == 0xFE) as u32);
+    // 3C4DE: a notice either way
+    let before = e.h.messages.len();
+    answer(&mut e, 0x3_C4DE, &[]);
+    assert_eq!(e.h.messages.len(), before + 1, "the left-behind notice");
+    // 29958: a quest block of no actions: the pass's tasks cleared after
+    let q = 0x3E_F400;
+    e.m.mem[q as usize..q as usize + 0x200].fill(0);
+    for g in [0x19_5984, 0x19_5988, 0x19_598C, 0x19_5990] {
+        e.m.w32(g, 7);
+    }
+    answer(&mut e, 0x2_9958, &[q]);
+    assert_eq!(e.m.r32(0x19_9764), q, "the quest run");
+    assert_eq!([0x19_5984, 0x19_5988, 0x19_598C, 0x19_5990].map(|g| e.m.r32(g)), [0; 4]);
+    // 8C4E4: the number field holds 1234
+    answer(&mut e, 0x8_C4E4, &[1234]);
+    assert_eq!(&e.m.mem[0x1A_9AA0..0x1A_9AA5], b"1234\0");
+    assert_eq!(e.m.r16(0x1A_9AAC), 8);
+    // 93DCB: a mark drawn into its cell on the screen
+    let scr = e.m.r32(0x14_3550) as usize;
+    e.m.mem[scr..scr + 64000].fill(0);
+    let cells = 0x3E_F600;
+    for (i, v) in [20u16, 20, 80, 80].iter().enumerate() {
+        e.m.w16(cells + 2 * i as u32, *v);
+    }
+    answer(&mut e, 0x9_3DCB, &[0x17C, 5, cells, 0]);
+    assert!(e.m.mem[scr..scr + 64000].iter().any(|&b| b != 0), "the mark drawn");
+    // 93A6A: an item's picture (the same texture, by its block's +32h)
+    e.m.mem[scr..scr + 64000].fill(0);
+    let blk = 0x3E_F700;
+    e.m.w16(blk + 0x32, (0x17C << 7) | 5);
+    answer(&mut e, 0x9_3A6A, &[blk, cells, 0]);
+    assert!(e.m.mem[scr..scr + 64000].iter().any(|&b| b != 0), "the item drawn");
+    // 25BDD: the port's pick (the seed put back between)
+    let seed = e.m.r32(0x18_89F0);
+    let got = answer(&mut e, 0x2_5BDD, &[0]);
+    e.m.w32(0x18_89F0, seed);
+    assert_eq!(got, daggerfall::encounter::creature(&mut e.m, 0).unwrap_or(0));
+    // 687C5: the offer's text
+    e.m.w32(0x19_5C44, 0x3E_0000 - 0xD6D8);
+    answer(&mut e, 0x6_87C5, &[]);
+    assert!(e.h.messages.iter().any(|s| s.starts_with("Enter counter offer")), "the offer's box: {:?}", e.h.messages);
+    for a in [0x8_DA91, 0x4_2E8C, 0x4_2F0F, 0xC_DC99, 0x9_046D, 0x3_C4DE, 0x6_87C5, 0x2_5BDD, 0x2_9958, 0x8_C4E4, 0x9_3DCB, 0x9_3A6A] {
+        assert_eq!(e.defaulted().get(&a), None, "{a:x} runs for real");
+    }
+}
+
 /// uisupport-2's routes: the table entry 45E45, the item count 757C9, the
 /// view's scale 80727, the wealth 7F558 and a letter 7F4DB, the icons'
 /// press 5D2DE, a container opened 7567B and the hot boxes 7EC8F (only
@@ -777,4 +869,60 @@ fn uisupport2_routines_run() {
     // 7EC8F without its texts (four arguments) stays by address
     answer(&mut e, 0x7_EC8F, &[5, 0x16, 0, t]);
     assert!(e.defaulted().get(&0x7_EC8F).is_some(), "7EC8F without its texts is answered by default");
+}
+
+/// UI support part 3's routes: the inventory's tabs (97D5A..97DC0), the
+/// placers 76FF2 and 77960 for kind 1, 76E98, and 7DE82's box.
+#[test]
+fn uisupport3_routines_run() {
+    let Some(mut e) = new_game() else { return };
+    for (a, tab) in [(0x9_7D5A, 1), (0x9_7D7C, 2), (0x9_7D9E, 3), (0x9_7DC0, 4)] {
+        e.m.w32(0x19_5D44, 0);
+        answer(&mut e, a, &[]);
+        assert_eq!(e.m.r32(0x19_5D44), tab, "{a:x}'s tab");
+    }
+    let t = 0x1FF_F000;
+    // 76FF2: the object put near the camera (within 2EFh + [CEA24] across)
+    e.m.w32(0xC_EA24, 0x100);
+    for k in [7u32, 0xB, 0xF] {
+        e.m.w32(t + k, 0x1234_5678);
+    }
+    assert_eq!(answer(&mut e, 0x7_6FF2, &[t]), 1);
+    let cam = e.m.r32(0x19_5AA4);
+    let d = daggerfall::attack::across(e.m.r32(cam + 7), e.m.r32(cam + 0xF), e.m.r32(t + 7), e.m.r32(t + 0xF));
+    assert!(d <= 0x400, "placed near: {d:x}");
+    // 77960, kind 1 with the player's +1Bh FFFFh: 76FF2 through the port
+    e.m.w8(0x17_89FA, 1);
+    let p = e.m.r32(0x19_5AC4);
+    e.m.w16(p + 0x1B, 0xFFFF);
+    e.m.w32(t + 7, 0x1234_5678);
+    assert_eq!(answer(&mut e, 0x7_7960, &[t, 0, 0]), 1);
+    assert_ne!(e.m.r32(t + 7), 0x1234_5678, "moved");
+    // 76E98: nothing in front while [19629D] is set
+    e.m.w8(0x19_629D, 1);
+    assert_eq!(answer(&mut e, 0x7_6E98, &[t]), 0);
+    e.m.w8(0x19_629D, 0);
+    // ... and something at the camera's own spot, facing the camera's
+    // bearing to it, is in front
+    let cam = e.m.r32(0x19_5AA4);
+    for k in [7u32, 0xB, 0xF] {
+        e.m.w32(t + k, e.m.r32(cam + k));
+    }
+    let (cx, cz) = (e.m.r32(cam + 7), e.m.r32(cam + 0xF));
+    let b = daggerfall::text::heading(&e.m, cx, cz, cx, cz).expect("a bearing");
+    e.m.w16(t + 3, b as u16);
+    assert_eq!(answer(&mut e, 0x7_6E98, &[t]), 1, "in front");
+    // 7DE82: the text printed into [195C44] + D6D8h, [12B508] 92h
+    let txt = t + 0x400;
+    for (i, c) in b"Hi\0".iter().enumerate() {
+        e.m.w8(txt + i as u32, *c);
+    }
+    e.m.w8(0x12_B508, 0);
+    answer(&mut e, 0x7_DE82, &[0, txt]);
+    assert_eq!(e.m.r8(0x12_B508), 0x92);
+    let buf = e.m.r32(0x19_5C44) + 0xD6D8;
+    assert_eq!(e.m.r8(buf), b'H', "printed");
+    for a in [0x9_7D5A, 0x9_7DC0, 0x7_6FF2, 0x7_7960, 0x7_6E98, 0x7_DE82] {
+        assert_eq!(e.defaulted().get(&a), None, "{a:x} runs for real");
+    }
 }

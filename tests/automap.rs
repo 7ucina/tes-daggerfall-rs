@@ -110,6 +110,49 @@ fn digest(m: &Machine, a: u32, n: u32) -> u32 {
     common::fnv(&m.mem[a as usize..(a + n) as usize])
 }
 
+/// The world's objects' first 47h bytes (their headers), pre-order from
+/// [195AC4] (+3Fh the first child, +37h the next), as the generator walks
+/// them: 16 deep, at most 4000 headers.
+fn objects(m: &Machine) -> Vec<u8> {
+    fn walk(m: &Machine, mut o: u32, depth: u32, out: &mut Vec<u8>) {
+        while o != 0 && depth < 16 && out.len() < 0x47 * 4000 {
+            out.extend_from_slice(&m.mem[o as usize..o as usize + 0x47]);
+            walk(m, m.r32(o + 0x3F), depth + 1, out);
+            o = m.r32(o + 0x37);
+        }
+    }
+    let mut out = vec![];
+    walk(m, m.r32(0x19_5AC4), 0, &mut out);
+    out
+}
+
+/// The world's objects, pre-order (as `objects` walks them).
+fn world(m: &Machine) -> Vec<u32> {
+    fn walk(m: &Machine, mut o: u32, depth: u32, out: &mut Vec<u32>) {
+        while o != 0 && depth < 16 && out.len() < 4000 {
+            out.push(o);
+            walk(m, m.r32(o + 0x3F), depth + 1, out);
+            o = m.r32(o + 0x37);
+        }
+    }
+    let mut out = vec![];
+    walk(m, m.r32(0x19_5AC4), 0, &mut out);
+    out
+}
+
+/// Each object's +2Fh dword from fill(seed) (6 bytes each), and a kind
+/// 6's +24h word from the next two when its byte +23h is FFh.
+fn perturb(m: &mut Machine, seed: u32) {
+    let objs = world(m);
+    let f = common::fill(seed as u64, 6 * objs.len());
+    for (i, &o) in objs.iter().enumerate() {
+        m.w32(o + 0x2F, u32::from_le_bytes([f[6 * i], f[6 * i + 1], f[6 * i + 2], f[6 * i + 3]]));
+        if m.r8(o) == 6 && m.r8(o + 0x23) == 0xFF {
+            m.w16(o + 0x24, u16::from_le_bytes([f[6 * i + 4], f[6 * i + 5]]));
+        }
+    }
+}
+
 #[test]
 fn automap_matches_the_original() {
     let Some(img) = common::image() else { return };
@@ -144,8 +187,18 @@ fn automap_matches_the_original() {
                 })
                 .collect(),
         };
-        let text = f[5].trim_start_matches("text ");
-        let events: Vec<[u32; 5]> = match f[6].trim_start_matches("events ") {
+        let ys: Vec<(u32, u32)> = match f[5].trim_start_matches("ys ") {
+            "-" => vec![],
+            s => s
+                .split(';')
+                .map(|h| {
+                    let (o, v) = h.split_once(',').unwrap();
+                    (common::hex(o), common::hex(v))
+                })
+                .collect(),
+        };
+        let text = f[6].trim_start_matches("text ");
+        let events: Vec<[u32; 5]> = match f[7].trim_start_matches("events ") {
             "-" => vec![],
             s => s
                 .split(';')
@@ -196,11 +249,24 @@ fn automap_matches_the_original() {
         for &(o, v) in &hide {
             m.w16(o + 0x15, v);
         }
+        for &(o, v) in &ys {
+            m.w32(o + 0xB, v);
+        }
+        m.w32(0x19_5CB8, common::hex(o[17]));
+        if o[19] == "1" {
+            m.w32(0x19_0DE8, m.r32(0x19_6DB4));
+        }
+        let ohs = common::hex(o[18]);
+        if ohs != 0 {
+            perturb(m, ohs);
+        }
         m.w32(0x46C, clock);
         for c in ARROWS.iter().chain([1].iter()) {
             m.w8(KEYS + c, 0);
         }
         m.w8(0x12_AC00, 0);
+        m.w32(0xC_5404, common::hex(o[15]));
+        m.w32(0x13_6911, common::hex(o[16]));
         let mut run = Run {
             d: &mut e.h,
             calls: vec![],
@@ -208,7 +274,7 @@ fn automap_matches_the_original() {
             mouse: (0, 0, 0),
             text: if text == "-" { vec![] } else { text.as_bytes().to_vec() },
             frames: 0,
-            stale: f[7]
+            stale: f[8]
                 .split(' ')
                 .collect::<Vec<_>>()
                 .windows(2)
@@ -239,15 +305,17 @@ fn automap_matches_the_original() {
             std::fs::write(format!("{p}.{case}.mem"), &m.mem[0xC_0000..0x1B_6000]).unwrap();
         }
         let nd = if m.r32(0x19_6DB4) != 0 { digest(m, m.r32(0x19_6DB4), 0x800) } else { 0 };
+        let od = common::fnv(&objects(m));
         let got = format!(
-            "{} | {} | dg {:08x} xn {:08x} notes {:08x}",
+            "{} | {} | dg {:08x} xn {:08x} notes {:08x} objs {:08x}",
             run.calls.join(" "),
             out,
             dg,
             xn,
-            nd
+            nd,
+            od
         );
-        let want = f[7..].join(" | ");
+        let want = f[8..].join(" | ");
         if got != want {
             bad.push(format!("case {case}:\n  want {want}\n  got  {got}"));
         }

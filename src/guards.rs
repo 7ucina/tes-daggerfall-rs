@@ -205,6 +205,161 @@ fn fist(v: f64) -> i32 {
     if (-2147483648.0..2147483648.0).contains(&t) { t as i32 } else { i32::MIN }
 }
 
+/// 40794(x, z): the point (absolute) is open ground a person may walk
+/// to: on the ground about the camera (2021B not 0), on the map (relative
+/// to the world, signed) and its cells empty (404D9).
+fn walkable(m: &mut Machine, x: u32, z: u32) -> bool {
+    if ground_kind(m, x, z) == 0 {
+        return false;
+    }
+    let world = m.r32(WORLD);
+    let (x, z) = (x.wrapping_sub(m.r32(world + 7)), z.wrapping_sub(m.r32(world + 0xF)));
+    if (x as i32) < 0 || (z as i32) < 0 {
+        return false;
+    }
+    let r = m.r32(REGION);
+    if (x as i32) < (m.r8(r + 0x20) as i32) << 12 && (z as i32) < (m.r8(r + 0x21) as i32) << 12 {
+        open_cells(m, x, z)
+    } else {
+        false
+    }
+}
+
+/// The steps a person takes along each quarter of the compass (the
+/// heading >> 9): x and z words.
+const STEPS: u32 = 0x17_B657;
+/// The four headings a person stuck on a wall picks from.
+const HEADINGS: u32 = 0x17_B64F;
+/// The picture turn for a person seen from the side (heading class 5..7).
+const SIDE_LOOK: u32 = 0x17_B62F;
+/// How many of the area's people walk about this frame.
+const WALKING: u32 = 0x19_96EC;
+
+/// 3FDD2(person, distance): a person of the area walks about. Near the
+/// camera (`distance` under C0h) with no creatures about, the weapon
+/// sheathed, [19628E] clear, fewer than 3 walking already, the person
+/// not held (+19h bit 15) and the player's +43h byte under 9, it stands
+/// and faces the player (look 5; picture 18Fh moved by 10) - counted, 1.
+/// Else it walks: the low byte of its look (+1Bh) kept to bit 7, then
+/// each try: a step of (4Bh + 100 a retry) << 8 x the frame's ticks
+/// ([195AB0]) / 1000 along its heading (CE6E2). Near a cell's middle
+/// (both |coordinate & 3Fh - 20h| under 8) a roll (low byte not 0) asks
+/// whether the next cell along the heading is walkable (40794), else it
+/// is; a stuck person picks one of four headings and turns a quarter at
+/// a time (the step at 4B00h x ticks / 1000) until one is - more than 9
+/// turns put its heading back and give 0. The step's fractions carried in
+/// +2Bh (x's low byte, z's next) are added and it moves by the step / 256
+/// (signed), set to its cell's middle across the way it walks. Its look
+/// turns by how its heading (+80h) sits from the camera's bearing to it
+/// (C808D; past 4 in eighths, +16h bit 6 and the side table), it stands
+/// on the ground (14B45B); with nobody within 40h (406DC) it is done,
+/// else it turns a quarter and tries again (eight tries). 1. CE6E2's
+/// point goes to the two dwords at `step` (x, then z: the original's
+/// locals at EBP-44h/-40h).
+pub fn wander(m: &mut Machine, h: &mut (impl GuardHooks + ?Sized), p: u32, distance: u32, step: u32) -> u32 {
+    let mut tries = 0u32;
+    let mut reach: i32 = 0x4B;
+    if m.r32(CREATURE_COUNT) == 0
+        && (distance as i32) < 0xC0
+        && m.r8(0x19_40D6) & 0x40 == 0
+        && m.r8(0x19_628E) == 0
+        && (m.r32(WALKING) as i32) < 3
+        && m.r16(p + 0x19) & 0x8000 == 0
+        && m.r8(m.r32(0x19_5BE0) + 0x43) < 9
+    {
+        m.w32(WALKING, m.r32(WALKING).wrapping_add(1));
+        m.w16(p + 0x1B, (m.r16(p + 0x1B) & 0xFF80).wrapping_add(5));
+        if (m.r16(p + 0x1B) as u32) >> 7 == 0x18F {
+            m.w16(p + 0x1B, m.r16(p + 0x1B).wrapping_add(10));
+        }
+        return 1;
+    }
+    m.w8(p + 0x1B, m.r8(p + 0x1B) & 0x80);
+    let heading = |m: &Machine| m.r16(p + 3) as i16 as i32;
+    let turned = |m: &mut Machine| {
+        let v = (heading(m) + 0x200) % 0x800;
+        m.w16(p + 3, v as u16);
+    };
+    let ahead = |m: &mut Machine| -> bool {
+        let q = ((heading(m) >> 9) * 4) as u32;
+        let x = m.r32(p + 7).wrapping_add(m.r16(STEPS.wrapping_add(q)) as i16 as i32 as u32);
+        let z = (m.r16(STEPS.wrapping_add(q) + 2) as i16 as i32 as u32).wrapping_add(m.r32(p + 0xF));
+        walkable(m, x, z)
+    };
+    let (sx, sz) = (step, step.wrapping_add(4));
+    loop {
+        if m.faulted() {
+            return 0;
+        }
+        let ticks = m.r32(0x19_5AB0) as i32;
+        let radius = (reach << 8).wrapping_mul(ticks) / 1000;
+        h.polar(m, heading(m) as u32, radius as u32, sx, sz);
+        let ax = ((m.r32(p + 7) & 0x3F) as i32 - 0x20).wrapping_abs();
+        let az = ((m.r32(p + 0xF) & 0x3F) as i32 - 0x20).wrapping_abs();
+        let mut open = if ax < 8 && az < 8 {
+            if crate::random::rand(m) & 0xFF == 0 { false } else { ahead(m) }
+        } else {
+            true
+        };
+        let mut turns = 0i32;
+        let was = heading(m);
+        if !open {
+            let k = crate::random::rand(m) as i32 % 4;
+            m.w16(p + 3, m.r16(HEADINGS.wrapping_add((k * 2) as u32)));
+        }
+        while !open {
+            turned(m);
+            let r = (ticks.wrapping_mul(0x4B00)) / 1000;
+            h.polar(m, heading(m) as u32, r as u32, sx, sz);
+            open = ahead(m);
+            let old = turns;
+            turns += 1;
+            if old > 8 {
+                m.w16(p + 3, was as u16);
+                return 0;
+            }
+            if m.faulted() {
+                return 0;
+            }
+        }
+        let carry = m.r32(p + 0x2B);
+        let x = m.r32(sx).wrapping_add(carry & 0xFF);
+        let z = m.r32(sz).wrapping_add((carry & 0xFF00) >> 8);
+        m.w32(p + 7, m.r32(p + 7).wrapping_add(((x as i32) / 256) as u32));
+        m.w32(p + 0xF, m.r32(p + 0xF).wrapping_add(((z as i32) / 256) as u32));
+        m.w32(p + 0x2B, x & 0xFF);
+        m.w32(p + 0x2B, m.r32(p + 0x2B) | (z & 0xFF) << 8);
+        if heading(m) == 0x400 || m.r16(p + 3) == 0 {
+            m.w32(p + 7, (m.r32(p + 7) & 0xFFFF_FFC0).wrapping_add(0x20));
+        } else {
+            m.w32(p + 0xF, (m.r32(p + 0xF) & 0xFFFF_FFC0).wrapping_add(0x20));
+        }
+        let cam = m.r32(CAMERA);
+        let bearing = h.heading(m, m.r32(p + 7), m.r32(p + 0xF), m.r32(cam + 7), m.r32(cam + 0xF));
+        let facing = (heading(m) as u32).wrapping_add(0x80) & 0x7FF;
+        let mut look = (facing.wrapping_sub(bearing) & 0x7FF) >> 8;
+        if look as i32 > 4 {
+            m.w8(p + 0x16, m.r8(p + 0x16) | 0x40);
+            look = m.r8(SIDE_LOOK.wrapping_add(look)) as u32;
+        } else {
+            m.w8(p + 0x16, m.r8(p + 0x16) & 0xBF);
+        }
+        let y = h.ground(m, m.r32(p + 7), m.r32(p + 0xF));
+        m.w32(p + 0xB, y);
+        m.w16(p + 0x1B, m.r16(p + 0x1B).wrapping_add(look as u16));
+        if clear_of_people(m, p, 0x40) {
+            return 1;
+        }
+        turned(m);
+        tries += 1;
+        if tries >= 8 {
+            return 1;
+        }
+        reach += 100;
+        m.w16(p + 0x1B, m.r16(p + 0x1B).wrapping_sub(look as u16));
+    }
+}
+
 /// 4083A(person, x, z): a spot (relative to the world) a person may be
 /// moved to: on the map, on the ground about the camera (2021B not 0), its
 /// cells empty, no other person within 40h, no creature on it - and out
