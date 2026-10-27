@@ -24,7 +24,7 @@ use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use daggerfall::engine::{Creation, Engine, Input, Options};
+use daggerfall::engine::{Creation, Engine, Input, IntroScript, Options};
 use daggerfall::exe::Image;
 use daggerfall::machine::Machine;
 use winit::application::ApplicationHandler;
@@ -188,16 +188,22 @@ fn next_input(link: &Link, next: &mut Instant) -> Input {
     inp
 }
 
+/// The engine's feed: each frame a modal loop (or creation's screens)
+/// shows is published, and the window's input taken a tick later.
+fn feed(link: &Link) -> daggerfall::engine::Feed {
+    let feed_link = link.clone();
+    let mut feed_next = Instant::now();
+    Box::new(move |m| {
+        publish(&feed_link, m);
+        next_input(&feed_link, &mut feed_next)
+    })
+}
+
 /// The game's thread: a turn a tick with the input held, the frame
 /// published after each; the frames a modal loop shows inside a turn (a
 /// message box) go through the engine's feed the same way.
 fn run_game(mut engine: Engine, link: Link, intro: bool) {
-    let feed_link = link.clone();
-    let mut feed_next = Instant::now();
-    engine.h.feed = Some(Box::new(move |m| {
-        publish(&feed_link, m);
-        next_input(&feed_link, &mut feed_next)
-    }));
+    engine.h.feed = Some(feed(&link));
     // --intro: the intro movie (ANIM0001.VID from the CD's ARENA2) first;
     // a click or a key skips it
     if intro && engine.intro().is_none() {
@@ -342,6 +348,10 @@ impl ApplicationHandler for App {
     }
 }
 
+fn create() -> bool {
+    std::env::args().any(|a| a == "--create")
+}
+
 fn write_ppm(path: &str, frame: &[u8; W * H], pal: &[u32; 256]) -> std::io::Result<()> {
     let mut out = format!("P6\n{W} {H}\n255\n").into_bytes();
     for &i in frame.iter() {
@@ -354,7 +364,9 @@ fn write_ppm(path: &str, frame: &[u8; W * H], pal: &[u32; 256]) -> std::io::Resu
 /// The new game's options: --class N makes the character through
 /// creation's ported pieces (standard class N, the questionnaire at
 /// random); --quiz ABC... answers the class questionnaire (a, b or c a
-/// question; its class replaces --class); --name the character's name.
+/// question; its class replaces --class); --name the character's name;
+/// --create makes the character through intro.c's screens on the window's
+/// input (the background answered at random, the name from --name).
 fn options(opt: &dyn Fn(&str) -> Option<String>) -> Options {
     let quiz: Option<Vec<u8>> = opt("--quiz").map(|s| s.bytes().filter_map(|b| match b.to_ascii_lowercase() {
         b'a' => Some(1),
@@ -363,7 +375,17 @@ fn options(opt: &dyn Fn(&str) -> Option<String>) -> Options {
         _ => None,
     }).collect());
     let class = opt("--class").and_then(|s| s.parse().ok());
-    let creation = if class.is_some() || quiz.is_some() {
+    let creation = if create() {
+        // the whole of intro.c's new game on the window's input: the menu,
+        // the province, the sex, the class, generate.c's screens
+        Some(Creation {
+            class: 0,
+            answers: None,
+            quiz: Some(Vec::new()),
+            screens: Some(Vec::new()),
+            intro: Some(IntroScript::default()),
+        })
+    } else if class.is_some() || quiz.is_some() {
         Some(Creation { class: class.unwrap_or(0), answers: None, quiz, screens: None, intro: None })
     } else {
         None
@@ -451,7 +473,12 @@ fn main() {
     let intro = args.iter().any(|a| a == "--intro");
     std::thread::spawn(move || {
         let img = Image::load(&exe).expect("FALL.EXE (set DAGGER_EXE)");
-        let engine = Engine::new_game(&img, &opts).unwrap_or_else(|s| panic!("new game: {s}"));
+        let engine = if create() {
+            Engine::new_game_fed(&img, &opts, feed(&game))
+        } else {
+            Engine::new_game(&img, &opts)
+        }
+        .unwrap_or_else(|s| panic!("new game: {s}"));
         run_game(engine, game, intro);
     });
     let mut app = App { link, pal, window: None, surface: None, next: Instant::now() };
