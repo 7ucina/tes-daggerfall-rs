@@ -1520,3 +1520,44 @@ fn audit3_routes_run() {
         assert_eq!(e.defaulted().get(&a), None, "{a:x} runs for real");
     }
 }
+
+/// final-2's routes (lastports.rs): the setting page's number box 7CAEB,
+/// the list popup 7D62B (the spellmaker's one-argument call filled in), a
+/// recipe's ingredients 90572 and the menu's Talk button 769C6.
+#[test]
+fn final2_routes_run() {
+    let Some(mut e) = new_game() else { return };
+    let t = 0x1FF_F000;
+    // 7CAEB: the number drawn in the box (91h / 9Ch supplied)
+    let scr = e.m.r32(daggerfall::screen::SCREEN);
+    let before = e.m.mem[scr as usize..scr as usize + 64000].to_vec();
+    answer(&mut e, 0x7_CAEB, &[0x40, 0x5E, 0x57, 0x6D, 42]);
+    assert_ne!(&e.m.mem[scr as usize..scr as usize + 64000], &before[..], "the number drawn");
+    // 7D62B(6ACh): 390D3's colours
+    e.m.w8(0x12_AC00, 0);
+    answer(&mut e, 0x7_D62B, &[0x6AC]);
+    assert_eq!(e.m.r8(0x12_B508), 0x92);
+    let set = [e.m.r8(0x19_608F), e.m.r8(0x19_6090), e.m.r8(0x19_6033), e.m.r8(0x19_6034)];
+    assert_eq!(set, [0xB, 0xA, 0x65, 0x64]);
+    // 90572: recipe 0's name pointer, no ingredients carried
+    e.m.w8(t + 0x31, 0);
+    e.m.w32(0x1A_A3E4, 0);
+    answer(&mut e, 0x9_0572, &[t]);
+    assert_eq!(e.m.r32(0x1A_A3E8), 0x18_0B3A + 0x43);
+    // 769C6: the menu closed (its picture already freed), then the talk
+    // with [1A4C84] begun: its id noted in [195A84]
+    e.m.w32(daggerfall::clickscreen::PICTURE, 0x9797_9797);
+    e.m.w8(0x19_6274, 5);
+    e.m.w8(0x19_6272, 1);
+    for i in 0..0x80u32 {
+        e.m.w8(t + 0x100 + i, 0);
+    }
+    e.m.w32(0x1A_4C84, t + 0x100);
+    e.m.w32(0x19_5A84, 0xDEAD_BEEF);
+    answer(&mut e, 0x7_69C6, &[]);
+    assert_eq!((e.m.r8(0x19_6274), e.m.r8(0x19_6272)), (0, 0), "the menu closed");
+    assert_ne!(e.m.r32(0x19_5A84), 0xDEAD_BEEF, "756C6 ran");
+    for a in [0x7_CAEB, 0x7_CA85, 0x7_D62B, 0x9_0572, 0x7_69C6, 0x7_6952, 0x7_56C6] {
+        assert_eq!(e.defaulted().get(&a), None, "{a:x} runs for real");
+    }
+}
