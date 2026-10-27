@@ -2,7 +2,8 @@
 //! game's 16 movies and made-up ones opened (5209D), stepped frame by
 //! frame (523C1: the frame 5247B with every chunk kind it knows) and
 //! closed (522B7); the decoders on their own (527D6, 528FB, 529FA,
-//! 52B50) on random chunks; the screen, the frame buffer, the palette,
+//! 52B50) on random chunks; the movie played (51DCF) and the
+//! questionnaire's film (51B3E); the screen, the frame buffer, the palette,
 //! the record, DGROUP and the heap compared.
 use daggerfall::machine::{MEM_TOP, Machine};
 use daggerfall::pflc::{self, FlcHooks};
@@ -71,6 +72,9 @@ impl FlcHooks for Rec {
     }
     fn fatal(&mut self, m: &mut Machine, _: u32) {
         common::log(m, &mut self.calls, "F".into());
+    }
+    fn keys_up(&mut self, m: &mut Machine) {
+        common::log(m, &mut self.calls, "k".into());
     }
 }
 
@@ -185,7 +189,30 @@ fn flc_matches_original() {
         let a: Vec<&str> = f[0].split(' ').collect();
         let seed = hex(a[2]) as u64;
         let mut h = Rec { calls: Vec::new(), handle: 0, script: Default::default(), text: Vec::new() };
-        if a[3] == "play" {
+        if a[3] == "film" {
+            let fi: usize = a[4].parse().unwrap();
+            if a[6] != "-" {
+                h.script = a[6].bytes().map(|b| b - b'0').collect();
+            }
+            daggerfall::clib::lseek(&mut m, handles[fi], 0, 0);
+            setup_screen(&mut m, seed);
+            m.mem[REC as usize..REC as usize + 0x2C].fill(0);
+            pokes(&mut m, f[1]);
+            h.handle = hex(a[5]);
+            put(&mut m, NAME, format!("{}\0", names[fi]).as_bytes());
+            let got = common::run(&mut m, |m| pflc::film(m, &mut h, NAME, REC));
+            let res = result(&m, &got);
+            let calls = if h.calls.is_empty() { "-".to_string() } else { h.calls.join(" ; ") };
+            assert_eq!(calls, f[2], "calls: {}", f[0]);
+            assert_eq!(format!("{res} {}", got.map_or("-".into(), |v| format!("{v:x}"))), f[3], "result: {}", f[0]);
+            let digs = format!(
+                "{:08x} {:08x} ; {}",
+                fnv(&m.mem[SCREEN as usize..SCREEN as usize + 64000]),
+                fnv(&m.mem[REC as usize..REC as usize + 0x2C]),
+                tail(&m)
+            );
+            assert_eq!(digs, f[4], "digests: {}", f[0]);
+        } else if a[3] == "play" {
             let fi: usize = a[4].parse().unwrap();
             let (textid, skip) = (hex(a[5]), hex(a[6]));
             h.text = (0..a[7].len() / 2).map(|i| u8::from_str_radix(&a[7][2 * i..2 * i + 2], 16).unwrap()).collect();
@@ -324,6 +351,6 @@ fn flc_matches_original() {
         }
         cases += 1;
     }
-    assert_eq!(cases, 975, "{cases} cases");
+    assert_eq!(cases, 1050, "{cases} cases");
 }
 

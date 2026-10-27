@@ -259,6 +259,48 @@ const NAME: u32 = 0x19_03A4;
 /// The spin on the key 59E2B waits out.
 pub const SPIN_CLOSE: u32 = 0x5_9E39;
 
+/// "books\%s" for a picture's name; "%s : " and the field's codes (F8h,
+/// blanks, FCh) for the jump's prompt.
+const PICTURE_FMT: u32 = 0x17_57CE;
+const JUMP_FMT: u32 = 0x17_57D7;
+
+/// 5A1C8: the picture `name` (after F7h in a page) loaded: book.c's
+/// sprintf (A0ED9 at line DAh, A0F5C) of "books\name" into 1903A4 (the line being
+/// gathered), loaded by 6CB53(that, 0) into the next of the page's
+/// pictures (the count [199D5E] stepped, the slot by its old value
+/// sign-extended - no bound). None where it faults.
+pub fn picture(m: &mut Machine, h: &mut impl BookOpenHooks, name: u32) -> Option<()> {
+    crate::heap::mc_site(m, BOOK_C, 0xDA);
+    crate::printf::sprintf_args(m, NAME, PICTURE_FMT, &[name])?;
+    let p = h.call(m, 0x6_CB53, &[NAME, 0]);
+    let i = m.r16(PICTURE_COUNT);
+    m.w16(PICTURE_COUNT, i.wrapping_add(1));
+    m.w32(PICTURES.wrapping_add((i as i16 as i32 as u32).wrapping_shl(2)), p);
+    if m.faulted() { None } else { Some(()) }
+}
+
+/// 5A3BC: the second button, a jump to a page: [12B508] 92h; book.c's
+/// sprintf (line 10Ch) of the prompt [17D1E6] into [195C44] +
+/// D6D8h, a 0 one past its end, shown in the box (3EC2A(text, 2)); the
+/// number field (8C4E4) at the page shown + 1; [190D68] 4 (the frame
+/// takes the answer). None where it faults.
+pub fn jump(m: &mut Machine, h: &mut impl BookOpenHooks) -> Option<()> {
+    m.w8(screen::COLOUR, 0x92);
+    let buf = m.r32(WORK).wrapping_add(0xD6D8);
+    crate::heap::mc_site(m, BOOK_C, 0x10C);
+    let prompt = m.r32(0x17_D1E6);
+    crate::printf::sprintf_args(m, buf, JUMP_FMT, &[prompt])?;
+    let n = crate::cstring::strlen(m, buf);
+    m.w8(n.wrapping_add(buf).wrapping_add(1), 0);
+    if m.faulted() {
+        return None;
+    }
+    h.call(m, 0x3_EC2A, &[buf, 2]);
+    h.call(m, 0x8_C4E4, &[(sw(m, PAGE) as u32).wrapping_add(1)]);
+    m.w16(0x19_0D68, 4);
+    if m.faulted() { None } else { Some(()) }
+}
+
 /// 5A230: the pictures the pages named freed (line E4h; marked
 /// 97979797h), none left.
 pub fn free_pictures(m: &mut Machine) {

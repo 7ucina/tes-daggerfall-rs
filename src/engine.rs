@@ -1014,6 +1014,16 @@ impl Defaults {
                 let _ = crate::book::close(m, &mut Screens(self));
                 return 0;
             }
+            // a page's picture 5A1C8 (loaded for real) and the jump to a
+            // page 5A3BC (book.rs)
+            0x5_A1C8 => {
+                let _ = crate::book::picture(m, &mut Screens(self), args.first().copied().unwrap_or(0));
+                return 0;
+            }
+            0x5_A3BC => {
+                let _ = crate::book::jump(m, &mut Screens(self));
+                return 0;
+            }
             // 7B222, the save and load screen (savescreen.rs): its loop
             // waits for a key or a click, so only under a feed
             0x7_B222 if self.feed.is_some() => {
@@ -2097,13 +2107,13 @@ impl Defaults {
 }
 
 /// The record 51DCF's caller keeps on its stack.
-const MOVIE_REC: u32 = crate::disk::SCRATCH + 0xC100;
+pub(crate) const MOVIE_REC: u32 = crate::disk::SCRATCH + 0xC100;
 
 /// A movie's hooks in the Engine: the file opened where 6D13E says, the
 /// palette read back from and sent to the Engine's DAC, each mouse read a
 /// frame fed to the front end (its input a BIOS tick on), the text read
 /// for real.
-struct Movie<'a>(&'a mut Defaults);
+pub(crate) struct Movie<'a>(pub(crate) &'a mut Defaults);
 
 impl crate::pflc::FlcHooks for Movie<'_> {
     fn open(&mut self, m: &mut Machine, name: u32) -> u32 {

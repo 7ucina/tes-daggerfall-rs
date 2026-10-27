@@ -85,7 +85,7 @@ pub trait SpellmakerHooks: ArchiveHooks {
     /// 7D62B: a menu from TEXT.RSC record `id` (the answer comes in
     /// [196271] on a later frame).
     fn menu(&mut self, m: &mut Machine, id: u32);
-    /// A handler the port does not have (37856, the name entry), called
+    /// A handler reached by address (37856, the name entry: name_entry), called
     /// with `arg`.
     fn button(&mut self, m: &mut Machine, handler: u32, arg: u32);
 }
@@ -155,8 +155,33 @@ const BUTTON_TABLE: u32 = 0x17_B23F;
 const ELEMENT_BUTTONS: [u32; 5] = [0x3_78D1, 0x3_7934, 0x3_7997, 0x3_79FA, 0x3_7A5D];
 const TARGET_BUTTONS: [u32; 5] = [0x3_7B6A, 0x3_7BCE, 0x3_7C31, 0x3_7C94, 0x3_7CF7];
 
+/// "%s : " and the field's codes (F8h, blanks) for the name's prompt.
+const NAME_FMT: u32 = 0x17_0B1E;
+
+/// 37856: the name button (and %sp): spells.c's sprintf (A0ED9 at line
+/// 2E8h, A0F5C) of the prompt [17D1F6] into [195C44] + D6D8h, a 0 one
+/// past its end; the text field (8C566) on the name of the spell the
+/// pointer [178A0A] holds (+2Fh), 18h long; the prompt in the box
+/// (3EC2A(text, 2)). None where it faults.
+pub fn name_entry(m: &mut Machine, h: &mut impl crate::smallbits::SmallHooks) -> Option<()> {
+    let buf = m.r32(WORK).wrapping_add(0xD6D8);
+    crate::heap::mc_site(m, SPELLS_C, 0x2E8);
+    let prompt = m.r32(0x17_D1F6);
+    crate::printf::sprintf_args(m, buf, NAME_FMT, &[prompt])?;
+    let n = crate::cstring::strlen(m, buf);
+    m.w8(n.wrapping_add(buf).wrapping_add(1), 0);
+    if m.faulted() {
+        return None;
+    }
+    let name = m.r32(0x17_8A0A).wrapping_add(0x2F);
+    h.call(m, 0x8_C566, &[name, 0x18]);
+    h.call(m, 0x3_EC2A, &[buf, 2]);
+    if m.faulted() { None } else { Some(()) }
+}
+
 /// Run handler `addr` of the spellmaker's tables with `arg` (the
-/// original calls through the table; the port has all but 37856).
+/// original calls through the table; 37856 goes by address, through
+/// `button`, to name_entry).
 fn dispatch(m: &mut Machine, h: &mut impl SpellmakerHooks, addr: u32, arg: u32) -> Option<()> {
     if let Some(e) = ELEMENT_BUTTONS.iter().position(|&a| a == addr) {
         set_element(m, h, e as u8);

@@ -137,6 +137,11 @@ pub fn route(m: &mut Machine, d: &mut Defaults, addr: u32, args: &[u32]) -> Opti
             let _ = crate::logbook::copy_append(m, d, a(0));
             0
         }
+        // the spellmaker's name entry 37856 (spellmaker.rs)
+        0x3_7856 => {
+            let _ = crate::spellmaker::name_entry(m, &mut Small(d));
+            0
+        }
         _ => return None,
     };
     Some(r)

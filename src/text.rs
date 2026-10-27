@@ -31,7 +31,8 @@
 //! with a conversation have them (src/text_talk_ported.txt, gen_talk.py).
 //! Still unported: %sp (37856), which opens the spellmaker's name entry
 //! (8C566's text field on XnGine 142790, then the message box 3EC2A) -
-//! presentation only. Any other gives None. A handler returning a pointer
+//! presentation only (spellmaker::name_entry ports it for the button).
+//! Any other gives None. A handler returning a pointer
 //! below 1000 goes to the fatal error box (None: the game ended).
 
 use crate::calendar::{date_string, holiday_index};

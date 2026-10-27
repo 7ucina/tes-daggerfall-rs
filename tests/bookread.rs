@@ -2,7 +2,8 @@
 //! (harness/gen_bookread.py): the frame 59C84 with its real drawing - the
 //! background BOOK00I0.IMG, a page of a real book read through the DOS
 //! model (A006E / A00CB) and drawn (59F24, 5A13D) in the game's fonts,
-//! the page turns (5A337 / 5A375); the calls, the screen, DGROUP, the
+//! the page turns (5A337 / 5A375), a page's pictures (5A1C8) and the
+//! jump button (5A3BC); the calls, the screen, DGROUP, the
 //! colours, the heap and the work buffer compared.
 use daggerfall::book::{self, ReaderHooks};
 use daggerfall::machine::{MEM_TOP, Machine};
@@ -22,9 +23,28 @@ struct Rec {
     calls: Vec<String>,
 }
 
+/// The generator's answer to a picture's load 6CB53.
+const PICTURE: u32 = 0x1E5_2000;
+
+impl book::BookOpenHooks for Rec {
+    fn call(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32 {
+        let mut s = format!("{addr:x}");
+        for a in args {
+            s += &format!(" {a:x}");
+        }
+        let r = if addr == 0x6_CB53 { PICTURE } else { 0 };
+        if addr == 0x6_CB53 {
+            s += &format!(" {r:x}");
+        }
+        common::log(m, &mut self.calls, s);
+        r
+    }
+}
+
 impl ReaderHooks for Rec {
+    /// 5A1C8, for real.
     fn picture(&mut self, m: &mut Machine, name: u32) {
-        common::log(m, &mut self.calls, format!("5a1c8 {name:x}"));
+        let _ = book::picture(m, self, name);
     }
     fn close(&mut self, m: &mut Machine) {
         common::log(m, &mut self.calls, "59e2b".into());
@@ -34,6 +54,10 @@ impl ReaderHooks for Rec {
     }
     fn button(&mut self, m: &mut Machine, handler: u32, _: u32) {
         // 59E2B is a button's handler too: the generator's one stub
+        if handler == 0x5_A3BC {
+            let _ = book::jump(m, self);
+            return;
+        }
         let s = if handler == 0x5_9E2B { "59e2b".into() } else { format!("h{handler:x}") };
         common::log(m, &mut self.calls, s);
     }
