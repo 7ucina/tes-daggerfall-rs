@@ -146,6 +146,11 @@ How a routine gets ported and checked. Read this before starting a round.
 - One generator per routine group: `harness/gen_<name>.py FALL.EXE ...`
   printing one line per case to `tests/vectors/<name>.txt`; a test
   `tests/<name>.rs` replays them.
+- The CD's files: the VID movies are only in `ESdagger/arena2` (the
+  CD's ARENA2, beside the game's DAGGER directory), not in DAGGER's
+  ARENA2. Both DOS models reach them as `C:\ARENA2\...` (C:\ is the
+  install's parent). gen_vid exits without them; tests/vid.rs and
+  tests/engine_vid.rs skip.
 - Never store game bytes in vectors: numbers, digests (FNV-1a,
   `fill.fnv` = `common::fnv`), and seeds. Case memory is rebuilt from
   `fill(seed, n)` (splitmix64, = `common::fill`) plus overrides written
