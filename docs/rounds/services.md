@@ -66,6 +66,18 @@ Survivors:
   spellbook, so the route test can't tell; 6FDBE itself is covered by
   tests/guildsvc.rs.
 
+## Checks
+
+quick.sh passes on services, spellshop, turns, guildsvc, trade, bank,
+tavern and the Engine tests (engine, engine_routes, engine_modal,
+engine_move, engine_travel, engine_talk) on the tree with master merged.
+LEAKCHECK first caught a between-case leak: the screen copy (3C0000),
+the work area (3A0000) and the shop's pictures (3B0000) lie outside what
+the pool world's snapshot restores; both sides now clear them per case.
+Both generators are then byte-identical with LEAKCHECK=1, and the
+leak-checked run of services, spellshop and engine_routes has 0
+failures. Clippy is clean.
+
 ## Not done
 
 - The bank's 3D view of houses and ships 6C29B (704 bytes, XnGine view

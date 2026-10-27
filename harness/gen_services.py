@@ -145,6 +145,9 @@ def dbl(rr):
 
 def case(n, op, aim=None):
     pw.restore()
+    # the scratch areas outside what the snapshot restores, cleared
+    e.write(SCR, bytes(0xfa00))
+    e.write(WORK, bytes(0x10000))
     calls.clear()
     writes = []
     rr = aim or r

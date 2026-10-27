@@ -122,6 +122,9 @@ fn matches_original() {
         let op = head[2];
         let args: Vec<u32> = head[3..].iter().filter(|s| **s != "-").map(|s| hex(s)).collect();
         pw.restore();
+        pw.m.mem[SCR..SCR + 0xFA00].fill(0);
+        pw.m.mem[WORK..WORK + 0x1_0000].fill(0);
+        pw.m.mem[0x3B_0000..0x3B_2000].fill(0);
         pw.player();
         for wr in p[1].split(' ').filter(|s| !s.is_empty()) {
             let f: Vec<&str> = wr.split(':').collect();
