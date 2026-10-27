@@ -731,6 +731,15 @@ fn find_question(m: &mut Machine, h: &mut impl StoryHooks, n: i32) -> Option<()>
     None
 }
 
+/// 24BD9: a random answer: [190D66] = 7D6AE(0, [190D64] - 1), the answer
+/// count a signed word.
+fn random_answer(m: &mut Machine) -> Option<()> {
+    let n = m.r16(ANSWERS) as i16 as i32;
+    let pick = crate::random::range(m, 0, n - 1)?;
+    m.w16(ANSWER, pick as u16);
+    Some(())
+}
+
 /// 24C06: apply answer [190D66] to question `q` ([190CAC]): its line
 /// ("a.", "b."... among the answers), then each tab-led effect line after
 /// it (24C88).
@@ -792,13 +801,12 @@ fn questionnaire_inner(m: &mut Machine, h: &mut impl StoryHooks, mut class: i32,
         if m.faulted() {
             return None;
         }
-        let pick = if shown {
-            h.choose(m)
+        if shown {
+            let pick = h.choose(m);
+            m.w16(ANSWER, pick);
         } else {
-            let n = m.r16(ANSWERS) as i16 as i32;
-            range(m, 0, n - 1)? as u16
-        };
-        m.w16(ANSWER, pick);
+            random_answer(m)?;
+        }
         apply_answer(m, h, q as u32)?;
         if m.faulted() {
             return None;

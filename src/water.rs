@@ -140,8 +140,9 @@ fn row(m: &Machine, y: u32, inv: u32) -> u32 {
     ((((p >> 32) as u32).wrapping_add(0x80) as i32 >> 8) as u32).wrapping_add(m.r32(CENTRE_Y))
 }
 
-/// 12F9A0: the water from x `from` to `to` on the row at `edi` (its
-/// start less 100h).
+/// 12F9A0 / 12F9E0: the water from x `from` to `to` on the row at `edi`
+/// (its start less 100h); 12F9E0's unrolled run (15h bytes a pixel, cut by
+/// the patched `ret`) is the loop below.
 fn run(m: &mut Machine, edi: u32, from: u32, to: u32) {
     let count = to.wrapping_sub(from);
     if count as i32 <= 0 {

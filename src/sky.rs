@@ -138,8 +138,9 @@ fn fixmul(a: u32, b: u32) -> u32 {
     (lo >> 28) | (hi << 4)
 }
 
-/// 1376E1 (through 1376C8): (x, y) over z onto the screen (signed, under
-/// the divide-error handler).
+/// 1376C8 / 1376E1: (x, y) over z onto the screen (signed, under the
+/// divide-error handler); 1376C8 stores the two through its pointers
+/// (ECX, the stack's), which the callers here do with the pair.
 fn project(m: &Machine, x: u32, y: u32, z: u32) -> (u32, u32) {
     let (lo, hi) = imul(y, m.r32(SCALE_Y));
     let sy = crate::poly::idiv64(hi, lo, z);

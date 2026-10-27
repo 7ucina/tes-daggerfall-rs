@@ -624,12 +624,12 @@ pub fn run(m: &mut Machine, h: &mut impl QcomHooks, q: u32) -> Option<()> {
             }
             0x9 | 0x11 | 0x57 => {
                 if cond(m, a, 0) != 0 {
-                    let f = match ty {
-                        0x9 => 0x2_95BE,
-                        0x11 => 0x2_92C5,
-                        _ => 0x2_9670,
-                    };
-                    h.call(m, f, &[q, a]);
+                    // 295BE, 292C5, 29670 (qhelp.rs)
+                    match ty {
+                        0x9 => m.guard(|m| crate::qhelp::place_some(m, h, a)).flatten()?,
+                        0x11 => crate::qhelp::lock(m, a),
+                        _ => m.guard(|m| crate::qhelp::place_one(m, h, a)).flatten()?,
+                    }
                     mark(m, h, q, a);
                 }
             }
@@ -717,7 +717,7 @@ pub fn run(m: &mut Machine, h: &mut impl QcomHooks, q: u32) -> Option<()> {
                 }
             }
             0x2B => {
-                if cond(m, a, 0) != 0 && h.call(m, 0x2_90DD, &[q, a]) != 0 {
+                if cond(m, a, 0) != 0 && m.guard(|m| crate::qhelp::same_building(m, q, a)).flatten()? != 0 {
                     mark(m, h, q, a);
                 }
             }
@@ -947,7 +947,7 @@ pub fn run(m: &mut Machine, h: &mut impl QcomHooks, q: u32) -> Option<()> {
                 }
             }
             0x46 => {
-                if go(m) && h.call(m, 0x2_97BA, &[q, a]) != 0 {
+                if go(m) && m.guard(|m| crate::qhelp::all_carried(m, q, a)).flatten()? != 0 {
                     mark(m, h, q, a);
                 }
             }

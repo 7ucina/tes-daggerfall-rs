@@ -360,9 +360,10 @@ pub fn automap_object(m: &mut Machine) -> Option<()> {
     Some(())
 }
 
-/// 28F56: the automap object found or made (27515) if there is none,
-/// then each kind-6 or kind-22h object of the world whose id's bit is
-/// set in the automap's marks (+847h) flagged +15h bit 7.
+/// 28F56 / 28ED1: the automap object found or made (27515) if there is
+/// none, then (28ED1, the visit) each kind-6 or kind-22h object of the
+/// world whose id's bit is set in the automap's marks (+847h) flagged +15h
+/// bit 7.
 pub fn mark_seen(m: &mut Machine) -> Option<()> {
     if m.r32(AUTOMAP) == 0 {
         automap_object(m)?;

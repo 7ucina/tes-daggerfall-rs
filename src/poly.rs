@@ -192,8 +192,8 @@ fn lt(a: u32, b: u32) -> bool {
     (a as i32) < (b as i32)
 }
 
-/// The frustum outcode of a view-space vertex (every clipper copy and
-/// 1404FA have it inline): 10h nearer than [CEA20], 20h farther than
+/// 15830C: the frustum outcode of a view-space vertex (the flat corners'
+/// routine; every clipper copy and 1404FA have it inline): 10h nearer than [CEA20], 20h farther than
 /// [CEA24], 2 x > z, 4 y > z, 1 x < -z, 8 y < -z.
 pub fn outcode(m: &Machine, x: u32, y: u32, z: u32) -> u8 {
     let mut c = 0x3Fu8;
@@ -231,7 +231,8 @@ fn emit(m: &mut Machine, edi: u32, x: u32, y: u32, z: u32) -> u32 {
     edi.wrapping_add(0x10)
 }
 
-/// The plane routines (B inside, S outside, the new vertex at EDI): the
+/// 158864 / 1588F0 / 158978 / 158A04 / 158A90 / 158B1C: the plane routines
+/// (B inside, S outside, the new vertex at EDI): the
 /// intersection's fraction t = num / (2 den) as a 0.32 quotient, each
 /// coordinate B + high(2 (S - B) t). Returns the new EDI.
 pub fn intersect(m: &mut Machine, plane: u8, b: u32, s: u32, edi: u32) -> u32 {
@@ -544,7 +545,8 @@ pub fn vertices(m: &mut Machine, poly: u32) -> Option<u32> {
     }
 }
 
-/// 1403AF: the polygons of the model at `model` into the S-buffer and
+/// 1403AF / 140A28: the polygons of the model at `model` into the S-buffer
+/// (140A28, the unrolled per-vertex flag clear, inline at its start) and
 /// their surfaces. Some(carry): true when the picture lookup failed (the
 /// frame stops), false otherwise. None where the original faults.
 pub fn polygons(m: &mut Machine, h: &mut impl PolyHooks, model: u32) -> Option<bool> {

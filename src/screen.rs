@@ -235,7 +235,9 @@ pub fn read_back(m: &mut Machine, x: i32, y: i32, w: i32, h: i32, dst: u32, skip
     })
 }
 
-/// The transparent copy's body (144FC8 after the clip): byte 0 is left out.
+/// 14501C: the transparent copy's body (144FC8 after the clip; the
+/// unrolled run of sixteen bytes a pixel, cut by the patched `ret`): byte 0
+/// is left out.
 fn transparent(m: &mut Machine, c: Clipped) -> Option<()> {
     if c.w > UNROLLED {
         // the `ret` would land past the unrolled block
