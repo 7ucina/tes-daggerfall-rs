@@ -53,8 +53,26 @@ one hook line in `Defaults::answer`).
   records of the action's number, locations of its id. 1800 cases, all
   pass.
 - **gen_textrsc / tests/textrsc.rs:** aim block 2, 200 cases of 4A82A
-  (real ids and random ones; 25 end in the fatal box for a missing
-  record). The first 1040 lines are unchanged.
+  on real records without a % code (a missing record ends the game and
+  the 'real' cases cover it; an expansion's handlers read state only the
+  't' cases set, which under LEAKCHECK a case met from others). The
+  first 1040 lines are unchanged.
+
+## Mutation check
+
+- `src/qacts.rs`: 49 mutants on qcom, 38 caught at first. Of the 11
+  missed, three were real gaps (a placed object's children renamed,
+  hide/show on +16h bit 1, the kind check against non-people of the
+  quest) - the aimed block now covers them and they are caught. The
+  other eight are equivalent here: the ring's n == 1 path ends the same
+  either way; the caster's kind, +2Fh and copy length are freed unseen
+  (5ABE6 stubbed); 889DD always passes 8824A a flag of 0 (bit 31 vs 30);
+  4CE24's record kind, message and stride only reach the rumour, which
+  stops at 6CE7E in this harness (no RUMOR.DAT).
+- `text_record_into`: 5 mutants, 4 caught; the width passed to 3D412 is
+  unused with flags 0 (equivalent).
+- The two object bounds: both caught (the hang cases run on without them).
+- The Engine routes in enginequest.rs were not swept.
 
 ## Found on the way
 
