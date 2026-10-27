@@ -71,4 +71,14 @@ in shutdown.rs; the XnGine names cited). What was open:
 
 ## Checks
 
-CHECKS
+- `coverage.py --classes` after the round: no routine hooked, ported,
+  exercised or none-* in the game, the libraries or XnGine. Game and
+  libraries 2399 tested, 26 modelled, 103 stubbed, 214 dead, 314
+  unreachable; XnGine 331 tested, 25 stubbed, 2 dead.
+- Mutation: the routes 3 of 3; `palette_back`/`palette_step` 5 of 5
+  (tests/palstep.rs); qhelp.rs 6 of 8, 2 equivalent (above).
+- Master merged (already up to date, 06839e8). quick.sh passed on qcom,
+  palstep, turns, creation, intro and all 24 engine_* tests;
+  `TESTS="qcom palstep" LEAKCHECK=1 tools/test_all.sh` 2 binaries, 0
+  failed; gen_qcom and gen_palstep byte-identical with LEAKCHECK=1;
+  `cargo clippy --release --all-targets` exit 0, no warnings.
