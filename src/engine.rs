@@ -340,6 +340,12 @@ impl Defaults {
         if let Some(r) = crate::engineui::route(m, self, addr, args) {
             return r;
         }
+        // the last small ones: a guild hall's quest pass, a tree deleted,
+        // the item pictures, an encounter's creature (25BDD: the dungeon's
+        // random-monster markers' tables), a binding held... (enginelast.rs)
+        if let Some(r) = crate::enginelast::route(m, self, addr, args) {
+            return r;
+        }
         // the HUD's and the screens' pictures, the font, the message lines
         // (enginedraw.rs); a message line's text kept for the front end too
         if addr == 0x7_CBA1 {
@@ -958,6 +964,18 @@ impl Defaults {
                 let _ = crate::msgbox::open_record(m, &mut Screens(self), id, kind);
                 return 0;
             }
+            // 3EDF4 (quest q's message) and 3EEE0 (the quest file named's):
+            // the box shown for real under a feed, as 3F09F (msgbox.rs)
+            0x3_EDF4 if self.feed.is_some() => {
+                let a = |i: usize| args.get(i).copied().unwrap_or(0);
+                let _ = crate::msgbox::open_quest(m, &mut Screens(self), a(0), a(1), a(2));
+                return 0;
+            }
+            0x3_EEE0 if self.feed.is_some() => {
+                let a = |i: usize| args.get(i).copied().unwrap_or(0);
+                let _ = crate::msgbox::open_named(m, &mut Screens(self), a(0), a(1), a(2));
+                return 0;
+            }
             // the travel map: its opening 9A993 (kind) and its buttons'
             // handlers (the frame 9AC43 is FrameHooks::screen's)
             0x9_A993 => return crate::travelbuttons::open(m, &mut Screens(self), args.first().copied().unwrap_or(0)).unwrap_or(0),
@@ -1020,10 +1038,6 @@ impl Defaults {
                 }
                 id
             }
-            // 25BDD: a random encounter's creature (encounter.rs) - the
-            // dungeon's two tables of creatures for its random-monster
-            // markers (263D0); a constant 40h made them all ASCR0149
-            0x2_5BDD => crate::encounter::creature(m, args.first().copied().unwrap_or(0)).unwrap_or(0),
             // everything else: 0
             _ => 0,
         }
