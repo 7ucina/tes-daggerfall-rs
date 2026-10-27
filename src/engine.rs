@@ -1324,6 +1324,21 @@ impl Engine {
         Ok(e)
     }
 
+    /// `new_game` with the front end's input feeding creation's screens
+    /// (`Creation::intro` and the rest take their input from `feed` rather
+    /// than their scripts, as a modal loop inside a turn does); the feed
+    /// stays set afterwards.
+    pub fn new_game_fed(img: &Image, opts: &Options, feed: Feed) -> Result<Engine, String> {
+        let b = boot::boot(img, &["Z.CFG"], &["PATH=C:\\"]).ok_or("boot")?;
+        let mut e = Engine { m: b.m, h: Defaults { feed: Some(feed), ..Defaults::default() } };
+        if opts.sound {
+            let dir = Image::path().parent().map(|p| p.to_path_buf()).unwrap_or_default();
+            e.h.audio = Some(Box::new(crate::engineaudio::Audio::load(&dir)?));
+        }
+        e.setup(opts)?;
+        Ok(e)
+    }
+
     /// The session harness/scene.py builds (main's own set-up, the
     /// original's whole-frame vectors' start): Z.CFG, main's start-up
     /// (`init_game`), then only a new character's figures (50220) and the
