@@ -879,6 +879,17 @@ impl Defaults {
                 let _ = crate::clickscreen::popup_frame(m, &mut Screens(self));
                 return 0;
             }
+            // the screens' closes (their buttons' handlers, screenbits.rs,
+            // reach them by address)
+            0x7_5A75 | 0x7_5CFF | 0x7_6952 => {
+                let s = match addr {
+                    0x7_5A75 => crate::clickscreen::Screen::Repair,
+                    0x7_5CFF => crate::clickscreen::Screen::Daedra,
+                    _ => crate::clickscreen::Screen::Menu,
+                };
+                let _ = crate::clickscreen::close(m, &mut Screens(self), s);
+                return 0;
+            }
             // the generic menu's second button (the shop's sale)
             0x7_69ED => {
                 let _ = crate::clickscreen::menu_action(m, &mut Screens(self));
@@ -1076,8 +1087,9 @@ impl Defaults {
                 let _ = crate::msgbox::open_record(m, &mut Screens(self), id, kind);
                 return 0;
             }
-            // 3F181: the same box only put up (its frames the caller's)
-            0x3_F181 if self.feed.is_some() => {
+            // 3F181: the same box only put up (its frames the caller's: no
+            // input taken, so with or without a feed)
+            0x3_F181 => {
                 let id = args.first().copied().unwrap_or(0);
                 let kind = args.get(1).copied().unwrap_or(1);
                 let _ = crate::msgbox::put_up_record(m, &mut Screens(self), id, kind);
