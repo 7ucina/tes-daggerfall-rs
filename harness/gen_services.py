@@ -21,7 +21,8 @@ next done flag; on done the case's digits are written at 191020),
 ("spin 71203").
 
 Line: case n op args | writes | script | result | calls | digests:
-DGROUP, the arena, its top, the screen copy, the work area."""
+DGROUP, the arena, its top, the screen copy, the work area, the keys
+142300..."""
 import os
 import random
 import struct
@@ -70,6 +71,14 @@ def mouse(m):
     return []
 
 
+def kmouse(m):
+    st = script['mouse'].pop(0) if script['mouse'] else (0, 0, 0, 0, 0)
+    m.w8(0x12ac00, st[0])
+    m.w16(0x12ac04, st[1] & 0xFFFF)
+    m.w16(0x12ac06, st[2] & 0xFFFF)
+    return []
+
+
 def frame(m):
     a = script['answers'].pop(0) if script['answers'] else 0
     m.w8(0x196271, a)
@@ -94,7 +103,7 @@ def text(m):
 
 
 rec(0x7ddc9, 'Q', ('eax',))
-rec(0x12b136, 'K', (), extra=lambda m: mouse(m))
+rec(0x12b136, 'K', (), extra=kmouse)
 rec(0x6ba50, 'A', ())
 rec(0x3f358, 'T', ())
 rec(0x8059b, 'D', ())
@@ -238,6 +247,15 @@ def case(n, op, aim=None):
         offer = rr.choice([rr.randrange(3000), int(pv) if pv == pv and abs(pv) < 2e9 else 7,
                            rr.getrandbits(32), 0, 0xffffffff])
         w(0x1a3adc, 4, rr.choice([offer, rr.getrandbits(32), 0]))
+        if rr.random() < 0.4:
+            # whole numbers, the offer at an edge: the low end, the near
+            # ends, the price (the ties the compares part on)
+            lo, pr, st = rr.randrange(0, 500), rr.randrange(0, 1000), rr.choice([0, 1, 5, 10, rr.randrange(300)])
+            wd(0x1a3aac, float(lo))
+            wd(0x1a3ab4, float(pr))
+            wd(0x1a3ad4, float(st))
+            offer = rr.choice([lo, lo + st, pr - st, pr, lo + 1, pr - st - 1, lo + st + 1, lo - 1]) & 0xffffffff
+            w(0x1a3adc, 4, (offer + 1) & 0xffffffff)
         if op == 'weigh':
             args = [offer & 0xffffffff]
         if aim is not None:
@@ -254,6 +272,9 @@ def case(n, op, aim=None):
     elif op == 'amount':
         w(0x195c44, 4, WORK - 0xd6d8 if aim is None else TOP - 0xd6d8 - aim.choice([0, 1]))
         script['done'] = [rr.choice([0, 0, 1]) for _ in range(FRAMES)]
+        for i in range(0, 0x80, 4):
+            w(0x142308 + i, 4, rr.getrandbits(32) if rr.random() < 0.2 else 0)
+        w(0x142307, 1, rr.getrandbits(8))
         script['digits'] = rr.choice([b'0', b'12', b'-5', b'99999', b' 42', b'+7', b'', b'2147483648',
                                       bytes(rr.choice(b'0123456789') for _ in range(rr.randrange(1, 11)))])
     elif op == 'menu':
@@ -318,7 +339,8 @@ def case(n, op, aim=None):
     keep = op in ('keydue', 'weigh', 'yesno', 'amount', 'menu', 'cell')
     if res.startswith('ok') and not keep:
         res = 'ok'
-    dig = '%s %08x %08x' % (pw.digests(), fnv(e.read(SCR, 0xfa00)), fnv(e.read(WORK, 0x10000)))
+    dig = '%s %08x %08x %08x' % (pw.digests(), fnv(e.read(SCR, 0xfa00)), fnv(e.read(WORK, 0x10000)),
+                                 fnv(e.read(0x142300, 0x100)))
     print('case %x %s %s | %s | %s | %s | %s | %s' % (
         n, op, ' '.join('%x' % a for a in args) or '-', ' '.join(writes), scr, res,
         ' ; '.join(calls) or '-', dig if res != 'hang' else '-'), flush=True)

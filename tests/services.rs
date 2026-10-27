@@ -1,8 +1,8 @@
 //! What the services had left, against the original
 //! (harness/gen_services.py): each case on a pool-backed world restored
 //! first, its objects made and its writes made in the generator's order;
-//! the result, the calls by address, DGROUP, the arena, the screen copy
-//! and the work area compared, faults included.
+//! the result, the calls by address, DGROUP, the arena, the screen copy,
+//! the work area and the keys compared, faults included.
 use std::collections::VecDeque;
 
 use daggerfall::machine::Machine;
@@ -51,7 +51,10 @@ impl ServiceHooks for Rec {
             0x7_DDC9 => self.log("Q", &[arg(0)]),
             0x12_B136 => {
                 self.log("K", &[]);
-                self.mouse(m);
+                let st = self.mouse.pop_front().unwrap_or([0; 5]);
+                m.w8(0x12_AC00, st[0] as u8);
+                m.w16(0x12_AC04, st[1] as u16);
+                m.w16(0x12_AC06, st[2] as u16);
             }
             0x6_BA50 => self.log("A", &[]),
             0x3_F358 => self.log("T", &[]),
@@ -214,10 +217,11 @@ fn matches_original() {
         assert_eq!(res, p[3], "result: {line:.300}");
         assert_eq!(calls, p[4], "calls: {line:.600}");
         let dig = format!(
-            "{} {:08x} {:08x}",
+            "{} {:08x} {:08x} {:08x}",
             pw.digests(),
             fnv(&pw.m.mem[SCR..SCR + 0xFA00]),
-            fnv(&pw.m.mem[WORK..WORK + 0x1_0000])
+            fnv(&pw.m.mem[WORK..WORK + 0x1_0000]),
+            fnv(&pw.m.mem[0x14_2300..0x14_2400])
         );
         assert_eq!(dig, p[5], "digests: {line:.300}");
         cases += 1;

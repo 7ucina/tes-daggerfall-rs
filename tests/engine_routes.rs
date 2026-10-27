@@ -1034,6 +1034,21 @@ fn services_routines_run() {
     e.m.w8(parent, 0x2A);
     let obj = daggerfall::object::create_child(&mut e.m, parent, 0, 0x6B).expect("obj");
     assert_eq!(answer(&mut e, 0x1_FBF5, &[obj]), 0);
+    // ... and one in a '+' parent whose record is the player's own room is
+    e.m.w8(parent, 0x2B);
+    e.m.w32(parent + 0x1F, 0x1234);
+    e.m.w8(obj + 0x26, 0);
+    e.m.w32(obj + 0x1F, e.m.r32(world + 0x1F) ^ 0x1_0000);
+    let (loc, recs) = (0x3E_FA00u32, 0x3E_FB00u32);
+    e.m.mem[loc as usize..loc as usize + 0x200].fill(0);
+    e.m.w32(0x19_5BDC, loc);
+    e.m.w16(loc + 0x29, 1);
+    e.m.w32(loc + 0x2B, recs);
+    e.m.w32(recs + 0x14, 0x1234);
+    e.m.w8(recs + 0x18, 1);
+    let pb = e.m.r32(0x19_5BE0);
+    e.m.w32(pb + 0x74, 0x1234);
+    assert_eq!(answer(&mut e, 0x1_FBF5, &[obj]), 1, "the player's own room's key is due");
     // 68845: low 100, price 200, step 10: an offer of 150 moves them to
     // 110 and 190 and is not taken
     let put = |m: &mut daggerfall::machine::Machine, a: u32, v: f64| {
@@ -1050,6 +1065,10 @@ fn services_routines_run() {
     assert_eq!(answer(&mut e, 0x6_8845, &[150]), 0);
     assert_eq!((get(&e.m, 0x1A_3AAC), get(&e.m, 0x1A_3AB4)), (110.0, 190.0));
     assert_ne!(get(&e.m, 0x1A_3AD4), 10.0, "the step worked out again");
+    // 6899B alone: the step worked out from the price and the low end
+    put(&mut e.m, 0x1A_3AD4, 12345.0);
+    answer(&mut e, 0x6_899B, &[]);
+    assert_ne!(get(&e.m, 0x1A_3AD4), 12345.0, "6899B ran");
     // the same offer again: 0, nothing moved
     assert_eq!(answer(&mut e, 0x6_8845, &[150]), 0);
     assert_eq!(get(&e.m, 0x1A_3AB4), 190.0);
@@ -1101,6 +1120,7 @@ fn services_routines_run() {
 fn spell_shop_routines_run() {
     let Some(mut e) = new_game() else { return };
     e.m.w8(0x19_6274, 0);
+    e.m.w32(0x19_5BE8, 0);
     answer(&mut e, 0x6_F73A, &[]);
     assert_eq!(e.m.r8(0x19_6274), 0, "nothing for sale: closed again");
     assert_eq!(e.m.r32(0x19_5BE8), 0x9797_9797, "the background freed");

@@ -17,7 +17,7 @@ argument), 7CA85 (C: likewise), 3F09F (B), and the buttons' handlers
 6FD5B, 6FD7A, 6FD9C, 41D27 (H: the handler).
 
 Line: case n op args | writes | script | result | calls | digests:
-DGROUP, the arena, its top, the screen copy, the work area."""
+DGROUP, the arena, its top, the screen copy, the work area, 12B500..."""
 import os
 import random
 import sys
@@ -186,10 +186,26 @@ def case(n, op, aim=None):
     script['picks'] = [rr.choice([0xffffffff, 0xffffffff, 0xffffffff, 0, 2, 0xffff0003, 0x8000, 0x7fff])
                        for _ in range(FRAMES)]
     args = []
+    if rr.random() < 0.3:
+        # today the price holiday (2Bh: the table's 2Ah-th entry), its
+        # region or everywhere
+        day = e.u16(0x17ca24 + 2 * 0x2a)
+        reg = e.u8(0x17ca8e + 0x2a)
+        w(0x195bf4, 4, rr.randrange(0x40) * 0x7e900 + (day - 1) * 0x5a0 + rr.randrange(0x5a0))
+        if reg != 0xff:
+            w(0x196268, 1, reg - 1)
     if op == 'page':
         args = [SPELLS + 0x59 * rr.randrange(8)]
     elif op == 'help':
         args = [rr.choice([0, 1, 2, 3, 0xffff])]
+        rec = e.u32(0x178a0a)
+        # the byte before the record (slot -1's type) and the types and
+        # sub-types the whole byte range (help ids past 7FFFh sign-extend)
+        w(rec - 2, 1, rr.choice([0xff, rr.getrandbits(8)]))
+        w(rec - 1, 1, rr.getrandbits(8))
+        for k in range(6):
+            if rr.random() < 0.3:
+                w(rec + k, 1, rr.getrandbits(8))
     if aim is not None:
         k = aim.choice(['spell', 'icons', 'bg'])
         if k == 'spell':
@@ -220,7 +236,8 @@ def case(n, op, aim=None):
         res = 'hang'
     if res.startswith('ok') and op != 'close':
         res = 'ok'
-    dig = '%s %08x %08x' % (pw.digests(), fnv(e.read(SCR, 0xfa00)), fnv(e.read(WORK, 0x10000)))
+    dig = '%s %08x %08x %08x' % (pw.digests(), fnv(e.read(SCR, 0xfa00)), fnv(e.read(WORK, 0x10000)),
+                                 fnv(e.read(0x12b500, 0x10)))
     print('case %x %s %s | %s | %s | %s | %s | %s' % (
         n, op, ' '.join('%x' % a for a in args) or '-', ' '.join(writes), scr, res,
         ' ; '.join(calls) or '-', dig if res != 'hang' else '-'), flush=True)

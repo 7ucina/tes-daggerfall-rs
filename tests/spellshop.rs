@@ -184,10 +184,11 @@ fn matches_original() {
         assert_eq!(res, p[3], "result: {line:.300}");
         assert_eq!(calls, p[4], "calls: {line:.900}");
         let dig = format!(
-            "{} {:08x} {:08x}",
+            "{} {:08x} {:08x} {:08x}",
             pw.digests(),
             fnv(&pw.m.mem[SCR..SCR + 0xFA00]),
-            fnv(&pw.m.mem[WORK..WORK + 0x1_0000])
+            fnv(&pw.m.mem[WORK..WORK + 0x1_0000]),
+            fnv(&pw.m.mem[0x12_B500..0x12_B510])
         );
         assert_eq!(dig, p[5], "digests: {line:.300}");
         cases += 1;
