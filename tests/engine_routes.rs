@@ -1140,3 +1140,153 @@ fn spell_shop_routines_run() {
         assert_eq!(e.defaulted().get(&a), None, "{a:x} runs for real");
     }
 }
+
+/// world-2's routes (engineworld.rs): the night's spawns 26508 (its
+/// rolls drawn, the creatures through spawn.rs), the sky's buffers 3503D
+/// and a pool 69F39 freed and marked, haggling's offer 686DA settled
+/// against the player's gold and the mode popped.
+#[test]
+fn world2_routines_run() {
+    let Some(mut e) = new_game() else { return };
+    let seed = e.m.r32(daggerfall::random::SEED);
+    // the creatures made in the object pool (deleted again here: the
+    // dungeon has no room 77960 accepts for them)
+    let (base, size) = (e.m.r32(0x19_5E1C) as usize, e.m.r32(0x19_5E24) as usize);
+    let pool = e.m.mem[base..base + size].to_vec();
+    answer(&mut e, 0x2_6508, &[0]);
+    assert_ne!(e.m.mem[base..base + size].to_vec(), pool, "the night's creatures made");
+    assert_eq!(e.defaulted().get(&0x2_6508), None, "26508 runs for real");
+    assert_eq!(e.defaulted().get(&0x2_66C7), None, "its spawns run spawn.rs");
+    assert_ne!(e.m.r32(daggerfall::random::SEED), seed, "its rolls drawn");
+    for (at, v) in [(0x19_8500u32, 0x30_0000u32), (0x19_8504, 0), (0x19_70E0, 0x9797_9797), (0x19_70E4, 0x30_1000)] {
+        e.m.w32(at, v);
+    }
+    answer(&mut e, 0x3_503D, &[]);
+    let got: Vec<u32> = [0x19_8500u32, 0x19_8504, 0x19_70E0, 0x19_70E4].iter().map(|&a| e.m.r32(a)).collect();
+    assert_eq!(got, [0x9797_9797, 0, 0x9797_9797, 0x9797_9797], "the set buffers freed");
+    let pool = 0x30_2000;
+    e.m.w32(pool + 4, 0x30_4000);
+    answer(&mut e, 0x6_9F39, &[pool]);
+    assert_eq!(e.m.r32(pool + 4), 0x9797_9797, "the pool's block freed");
+    let rec = 0x30_3000;
+    e.m.w32(0x19_5BE0, rec);
+    e.m.w32(rec + 0x85, 100);
+    for (v, want) in [(100u32, 100u32), (101, 0), (0xFFFF_FFFF, 0xFFFF_FFFF)] {
+        e.m.w16(daggerfall::msgbox::DEPTH, 2);
+        answer(&mut e, 0x6_86DA, &[v]);
+        assert_eq!(e.m.r32(0x19_5B0C), want, "offer {v:x} against 100 gold");
+        assert_eq!(e.m.r16(daggerfall::msgbox::DEPTH), 1, "the mode popped");
+    }
+    // last: the live object pool's block freed (8D9B9)
+    assert_ne!(e.m.r32(0x19_5E1C), 0x9797_9797);
+    answer(&mut e, 0x8_D9B9, &[]);
+    assert_eq!(e.m.r32(0x19_5E1C), 0x9797_9797, "the object pool freed");
+}
+
+/// libs: the file routines hooks reach by address run on the DOS model -
+/// a file created on the hard disk (6CE0D), written (A0B42), wound back
+/// (A006E), read (A00CB), closed (9DEA7), opened again (6CDAB) and closed
+/// (A3917).
+#[test]
+fn file_routines_run() {
+    let Some(mut e) = new_game() else { return };
+    let at = daggerfall::disk::SCRATCH + 0xE000;
+    let (name, data, back) = (at, at + 0x40, at + 0x80);
+    for (i, b) in b"LIBS.TMP\0".iter().enumerate() {
+        e.m.w8(name + i as u32, *b);
+    }
+    for i in 0..10u32 {
+        e.m.w8(data + i, 0x30 + i as u8);
+    }
+    let h = answer(&mut e, 0x6_CE0D, &[name]);
+    assert!((h as i32) >= 5, "a handle: {h:x}");
+    assert_eq!(answer(&mut e, 0xA_0B42, &[h, data, 10]), 10, "written");
+    assert_eq!(answer(&mut e, 0xA_006E, &[h, 3, 0]), 3, "wound to 3");
+    assert_eq!(answer(&mut e, 0xA_00CB, &[h, back, 4]), 4, "read");
+    assert_eq!((0..4).map(|i| e.m.r8(back + i)).collect::<Vec<_>>(), b"3456", "the bytes from 3");
+    assert_eq!(answer(&mut e, 0x9_DEA7, &[h]), 0, "closed");
+    let g = answer(&mut e, 0x6_CDAB, &[name]);
+    assert!((g as i32) >= 5, "opened again: {g:x}");
+    assert_eq!(answer(&mut e, 0xA_00CB, &[g, back, 20]), 10, "all ten bytes");
+    assert_eq!(answer(&mut e, 0xA_3917, &[g]), 0, "closed");
+    assert_eq!(answer(&mut e, 0xA_00CB, &[g, back, 4]), u32::MAX, "a closed handle reads nothing");
+    // 6CD6E: a data file where 6D13E says (ARENA2)
+    for (i, b) in b"TEXT.RSC\0".iter().enumerate() {
+        e.m.w8(name + i as u32, *b);
+    }
+    let t = answer(&mut e, 0x6_CD6E, &[name]);
+    assert!((t as i32) >= 5, "TEXT.RSC opened: {t:x}");
+    assert_eq!(answer(&mut e, 0xA_00CB, &[t, back, 2]), 2, "read from it");
+    answer(&mut e, 0x9_DEA7, &[t]);
+    for a in [0x6_CE0D, 0xA_0B42, 0xA_006E, 0xA_00CB, 0x9_DEA7, 0x6_CDAB, 0xA_3917, 0x6_CD6E] {
+        assert_eq!(e.defaulted().get(&a), None, "{a:x} runs for real");
+    }
+}
+
+/// defaults-9's routes: each address runs its port in the Engine.
+#[test]
+fn defaults9_routines_run() {
+    let Some(mut e) = new_game() else { return };
+    let world = e.m.r32(0x19_5AC4);
+    // 82487: the riding sound's word set to -1
+    e.m.w32(0x1A_5AD0, 5);
+    answer(&mut e, 0x8_2487, &[]);
+    assert_eq!(e.m.r32(0x1A_5AD0), 0xFFFF_FFFF);
+    // 4B796: an everywhere-holiday's day told
+    let i = (0..0x35u32).find(|&i| e.m.r8(0x17_CA8E + i) == 0xFF).expect("an everywhere holiday");
+    let day = e.m.r16(0x17_CA24 + 2 * i) as u32;
+    e.m.w32(0x19_5BF4, (day - 1) * 1440 + 5);
+    e.m.w8(0x12_B508, 0);
+    answer(&mut e, 0x4_B796, &[]);
+    assert_eq!(e.m.r8(0x12_B508), 0x92, "the holiday told");
+    // 3C8B2: button 15h raises attribute 2 by a point left
+    let p = e.m.r32(0x19_5BE0);
+    e.m.w8(0x19_40D9, e.m.r8(0x19_40D9) | 4);
+    e.m.w32(0x46C, 100);
+    e.m.w32(0x19_0BE4, 0);
+    e.m.w8(0x19_626C, 2);
+    e.m.w16(p + 0x34, 50);
+    e.m.w16(p + 0x24, 50);
+    e.m.w16(0x19_0D64, 3);
+    answer(&mut e, 0x3_C8B2, &[0x15]);
+    assert_eq!((e.m.r16(p + 0x34), e.m.r16(p + 0x24), e.m.r16(0x19_0D64)), (51, 51, 2));
+    e.m.w8(0x19_40D9, e.m.r8(0x19_40D9) & !4);
+    // 6AED1: quest 7's line noted in a fresh logbook
+    let lb = 0x3E_E000;
+    e.m.mem[lb as usize..lb as usize + 0x1000].fill(0);
+    let old = e.m.r32(0x19_59B0);
+    e.m.w32(0x19_59B0, lb);
+    answer(&mut e, 0x6_AED1, &[7, 0x1234, 2]);
+    assert_eq!((e.m.r16(lb + 0x47), e.m.r16(lb + 0x47 + 0x40 + 4)), (7, 0x1234));
+    e.m.w32(0x19_59B0, old);
+    // 97101: an item given leaves no owner
+    let o = daggerfall::object::create_child(&mut e.m, world, 0, 0x6B).expect("an item");
+    e.m.w32(o + 0x2F, 0x1234);
+    e.m.w16(o + 0x47 + 0x43, 0);
+    answer(&mut e, 0x9_7101, &[o]);
+    assert_eq!(e.m.r32(o + 0x2F), 0, "no owner");
+    // 60430: a magic item made into an item block
+    let item = daggerfall::object::create_child(&mut e.m, world, 0, 0x100).expect("a block");
+    let before = e.m.mem[item as usize..item as usize + 0x80].to_vec();
+    answer(&mut e, 0x6_0430, &[item, 0xFFFF_FFFF]);
+    assert_ne!(e.m.mem[item as usize..item as usize + 0x80].to_vec(), before, "the item made");
+    // ... and the chosen ones by their number: two give two names
+    let name = |m: &daggerfall::machine::Machine, a: u32| (0..0x20).map(|i| m.r8(a + i)).take_while(|&b| b != 0).collect::<Vec<u8>>();
+    answer(&mut e, 0x6_0430, &[item, 0]);
+    let first = name(&e.m, item);
+    answer(&mut e, 0x6_0430, &[item, 1]);
+    assert_ne!(name(&e.m, item), first, "magic items 0 and 1");
+    // A0024: a block freed
+    let b = daggerfall::heap::alloc(&mut e.m, 0x40, 0x17_0C67, 1);
+    assert_ne!(b, 0);
+    answer(&mut e, 0xA_0024, &[b, 0x17_0C67, 2]);
+    assert_eq!(daggerfall::heap::alloc(&mut e.m, 0x40, 0x17_0C67, 3), b, "the block freed and taken again");
+    // 3C0D3: the other skills listed for the box
+    let list = e.m.r32(0x19_5C44) + 0xD6D8;
+    e.m.w8(list, 0);
+    answer(&mut e, 0x3_C0D3, &[]);
+    assert_ne!(e.m.r8(list), 0, "the list built");
+    for a in [0x8_2487, 0x4_B796, 0x3_C8B2, 0x6_AED1, 0x9_7101, 0x6_0430, 0xA_0024, 0x3_C0D3] {
+        assert_eq!(e.defaulted().get(&a), None, "{a:x} runs for real");
+    }
+}

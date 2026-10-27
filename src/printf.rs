@@ -367,8 +367,8 @@ fn convert(m: &mut Machine, sp: &mut Spec, args: &mut Args, work: &mut Vec<u8>) 
     Some((body, len))
 }
 
-/// AD7E7: flags, width, precision and size after a '%'; returns the
-/// position of the conversion character.
+/// AD6E7 / AD81A: flags (AD81A), width, precision and size after a '%';
+/// returns the position of the conversion character.
 fn parse(m: &Machine, mut p: u32, args: &mut Args, sp: &mut Spec) -> u32 {
     sp.prefix[0] = 0;
     sp.pad = b' ';

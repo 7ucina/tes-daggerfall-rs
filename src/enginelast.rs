@@ -59,6 +59,53 @@ pub fn route(m: &mut Machine, d: &mut Defaults, addr: u32, args: &[u32]) -> Opti
             let _ = smallbits::counter_offer(m, &mut Small(d));
             0
         }
+        // defaults-9: today's holiday told 4B796 and the riding sound let
+        // go 82487 (smallbits.rs); a magic item made 60430 (magicitem.rs,
+        // the spell costs for real), an item given 97101 (inventory.rs)
+        // and the game's free A0024 (heap.rs)
+        0x4_B796 => {
+            smallbits::holiday_notice(m, &mut Small(d));
+            0
+        }
+        0x8_2487 => {
+            smallbits::ride_sound_release(m, &mut Small(d));
+            0
+        }
+        0x6_0430 => {
+            let _ = crate::magicitem::magic_item(m, &mut crate::magicitem::RealItems(Costs), a(0), a(1));
+            0
+        }
+        0x9_7101 => {
+            let _ = crate::inventory::give_item_checked(m, a(0));
+            0
+        }
+        0xA_0024 => {
+            crate::heap::release(m, a(0), a(1), a(2));
+            0
+        }
+        // the sheet's "other skills" list 3C0D3 and the attribute arrows
+        // 3C8B2 (charsheet.rs; the button number in EAX)
+        0x3_C0D3 => {
+            let _ = crate::charsheet::other_skills(m, &mut ByCall::new(d));
+            0
+        }
+        0x3_C8B2 => {
+            crate::charsheet::arrow(m, a(0));
+            0
+        }
+        // the spell library's pick 39C09 (spellmaker.rs), under a feed only
+        // (it loops until the popup answers); the VGA page copy A1023 it
+        // makes each frame is the frame shown to the front end
+        0x3_9C09 if d.feed.is_some() => crate::spellmaker::pick_library(m, &mut ByCall::new(d)).unwrap_or(0),
+        0xA_1023 if a(0) == 0xA_0000 => {
+            d.present(m);
+            0
+        }
+        // a quest's line noted in the logbook 6AED1 (logbook.rs)
+        0x6_AED1 => {
+            crate::logbook::add_entry(m, a(0), a(1), a(2));
+            0
+        }
         _ => return None,
     };
     Some(r)
@@ -70,5 +117,14 @@ struct Small<'a>(&'a mut Defaults);
 impl SmallHooks for Small<'_> {
     fn call(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32 {
         self.0.answer(m, addr, args)
+    }
+}
+
+/// A magic item's enchantment points: 3A0C0, the spell's cost, for real.
+struct Costs;
+
+impl crate::item::ItemHooks for Costs {
+    fn spell_cost(&mut self, m: &mut Machine, spell: u32, caster: u32) -> u32 {
+        crate::spell::spell_cost(m, spell, caster).unwrap_or(0) as u32
     }
 }

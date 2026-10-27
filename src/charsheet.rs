@@ -286,6 +286,102 @@ pub fn skills(m: &mut Machine, h: &mut impl SheetHooks, first: u32, six: u32) ->
     Some(())
 }
 
+/// 3C0D3: the "other skills" button's list: every skill (0..22h) not
+/// among the class record's twelve at +10h (A1079), in two columns - the
+/// rows alternate "%s %d%% %s" formats 170CECh / 170CFDh (3C010's shape,
+/// the colour byte 60h when 3C3A8's flag has a bit in its low word, else
+/// 91h); with hand-to-hand among them its damage after, as 3BDB0; an odd
+/// count cuts the byte before the last too. The sheet is drawn again
+/// under it (CB552, the doll, font 4, 3B6CF), the palette set (CDD81 1)
+/// and the list shown in the message box (3EC2A, 1) at its current width.
+pub fn other_skills(m: &mut Machine, h: &mut impl SheetHooks) -> Option<()> {
+    let buf = m.r32(WORK).wrapping_add(LIST_AT);
+    m.w8(HAND_TO_HAND, 0);
+    m.w8(buf, 0);
+    let mut shown: u32 = 0;
+    for skill in 0..0x23u32 {
+        let class = m.r32(CLASS).wrapping_add(0x10);
+        if crate::character::memchr(m, class, skill as u8, 0xC) != 0 {
+            continue;
+        }
+        let flag = raised(m, skill);
+        let left = shown & 1 != 0;
+        if skill == 0x1E {
+            m.w8(HAND_TO_HAND, 1);
+        }
+        mc_site(m, CHAR_C, if left { 0x174 } else { 0x17B });
+        let name = m.r32(SKILL_NAMES.wrapping_add(skill * 4));
+        let value = sx(m.r16(m.r32(PLAYER).wrapping_add(0x9D).wrapping_add(skill * 6)));
+        let attribute = m.r8(SKILL_ATTRIBUTE.wrapping_add(skill)) as u32;
+        let short = m.r32(ATTRIBUTE_NAMES.wrapping_add(attribute * 4));
+        let fmt = if left { 0x17_0CEC } else { 0x17_0CFD };
+        sprintf_args(m, BUF, fmt, &[name, value, short])?;
+        m.w8(BUF + 1, if flag as u16 != 0 { 0x60 } else { 0x91 });
+        crate::cstring::strcat_at(m, buf, BUF, CHAR_C, if left { 0x176 } else { 0x17D }, 4);
+        shown = shown.wrapping_add(1);
+    }
+    if m.r8(HAND_TO_HAND) != 0 {
+        mc_site(m, CHAR_C, 0x185);
+        let v = sx(m.r16(m.r32(PLAYER).wrapping_add(0x151))) as i32;
+        sprintf_args(m, BUF, DAMAGE_FMT, &[(v / 10 + 1) as u32, (v / 5 + 1) as u32])?;
+        m.w8(BUF + 1, 0x60);
+        crate::cstring::strcat_at(m, buf, BUF, CHAR_C, 0x187, 4);
+    }
+    if shown & 1 != 0 {
+        let len = crate::cstring::strlen(m, buf);
+        m.w8(buf.wrapping_add(len).wrapping_sub(2), 0);
+    }
+    let len = crate::cstring::strlen(m, buf);
+    m.w8(buf.wrapping_add(len).wrapping_sub(1), 0);
+    shade_copy(m, m.r32(BACKGROUND))?;
+    h.doll(m, 0, 0);
+    screen::font_select(m, 4);
+    texts(m)?;
+    h.palette(m, 1);
+    h.notice(m, buf, 1);
+    Some(())
+}
+
+/// The BIOS tick count the attribute arrows pace themselves by.
+const TICKS: u32 = 0x46C;
+const ARROW_TICK: u32 = 0x19_0BE4;
+const ATTRIBUTE_AT: u32 = 0x19_626C;
+const ATTRIBUTE_FLOOR: u32 = 0x19_0D8C;
+
+/// 3C8B2(button): an attribute's arrow while points are being spent
+/// ([1940D9] bit 4), at most every six ticks: button 15h raises the
+/// attribute [19626C] (its value +20h and maximum +30h, words) by a point
+/// left (POINTS_LEFT) while the maximum is under 100; any other lowers it
+/// back while the maximum is above its floor at 190D8C, the point
+/// returned.
+pub fn arrow(m: &mut Machine, button: u32) {
+    if m.r8(MODE) & 4 == 0 {
+        return;
+    }
+    if m.r32(TICKS).wrapping_sub(m.r32(ARROW_TICK)) < 6 {
+        return;
+    }
+    m.w32(ARROW_TICK, m.r32(TICKS));
+    let at = |m: &Machine| m.r32(PLAYER).wrapping_add(m.r8(ATTRIBUTE_AT) as u32 * 2);
+    let bump = |m: &mut Machine, a: u32, d: u16| m.w16(a, m.r16(a).wrapping_add(d));
+    if button == 0x15 {
+        if m.r16(POINTS_LEFT) == 0 || m.r16(at(m).wrapping_add(0x30)) as i16 >= 0x64 {
+            return;
+        }
+        bump(m, POINTS_LEFT, 0xFFFF);
+        bump(m, at(m).wrapping_add(0x20), 1);
+        bump(m, at(m).wrapping_add(0x30), 1);
+    } else {
+        let floor = m.r16(ATTRIBUTE_FLOOR.wrapping_add(m.r8(ATTRIBUTE_AT) as u32 * 2)) as i16;
+        if m.r16(at(m).wrapping_add(0x30)) as i16 <= floor {
+            return;
+        }
+        bump(m, POINTS_LEFT, 1);
+        bump(m, at(m).wrapping_add(0x20), 0xFFFF);
+        bump(m, at(m).wrapping_add(0x30), 0xFFFF);
+    }
+}
+
 /// What opening and closing the sheet reach outside the port.
 pub trait SheetOpenHooks {
     /// 42F0F: whether action `a`'s key is down.
