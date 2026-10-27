@@ -171,6 +171,7 @@ pub mod engineturn;
 pub mod engineworld;
 pub mod enginelast;
 pub mod smallbits;
+pub mod lastports;
 pub mod xnline;
 mod boot_table;
 pub mod options;

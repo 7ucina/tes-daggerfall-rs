@@ -9,6 +9,7 @@
 
 use crate::engine::Defaults;
 use crate::frame::ByCall;
+use crate::lastports::{self, LastHooks};
 use crate::machine::Machine;
 use crate::smallbits::{self, SmallHooks};
 
@@ -214,6 +215,26 @@ pub fn route(m: &mut Machine, d: &mut Defaults, addr: u32, args: &[u32]) -> Opti
             crate::xnvga::wait_display(&mut || 0);
             0
         }
+        // final-2 (lastports.rs): the setting page's number boxes 7CAEB
+        // (its one caller, 38911, pushes the colours 91h / 9Ch, which the
+        // frame's hook leaves off), the list popup 7D62B (the spellmaker's
+        // effect slots' click 390D3 passes the id alone: its colours are
+        // B, A, 0 / 65h, 64h, 0) and a recipe's ingredients chosen 90572
+        // (8F89A, potion.rs, for real)
+        0x7_CAEB => {
+            let (c, s) = if args.len() < 7 { (0x91, 0x9C) } else { (a(5), a(6)) };
+            lastports::number_box(m, &mut Small(d), a(0), a(1), a(2), a(3), a(4), c, s);
+            0
+        }
+        0x7_D62B => {
+            let r = if args.len() == 1 && a(0) == 0x6AC { [0xB, 0xA, 0, 0x65, 0x64, 0] } else { [a(1), a(2), a(3), a(4), a(5), a(6)] };
+            lastports::list_popup(m, &mut Small(d), a(0), r[0], r[1], r[2], r[3], r[4], r[5]);
+            0
+        }
+        0x9_0572 => {
+            lastports::choose_recipe(m, &mut Recipe(d), a(0));
+            0
+        }
         _ => return None,
     };
     Some(r)
@@ -224,6 +245,25 @@ struct Small<'a>(&'a mut Defaults);
 
 impl SmallHooks for Small<'_> {
     fn call(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32 {
+        self.0.answer(m, addr, args)
+    }
+}
+
+impl LastHooks for Small<'_> {
+    fn call(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32 {
+        self.0.answer(m, addr, args)
+    }
+}
+
+/// 90572's choice 8F89A (potion.rs) for real.
+struct Recipe<'a>(&'a mut Defaults);
+
+impl LastHooks for Recipe<'_> {
+    fn call(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32 {
+        if addr == 0x8_F89A {
+            let _ = crate::potion::choose(m, &mut ByCall::new(self.0), args.first().copied().unwrap_or(0));
+            return 0;
+        }
         self.0.answer(m, addr, args)
     }
 }
