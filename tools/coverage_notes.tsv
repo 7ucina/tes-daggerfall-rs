@@ -357,3 +357,23 @@ A3D80	stubbed	soundinit::timer_uninit	soundinit	the PIC's IRQ mask (port 21h) se
 99CB9	inline	keep::lights	keep	99D0D tree-walk callback (light objects marked)
 9C27F	inline	travelbuttons::cancel	travelbuttons	only calls 9C229
 B7622	inline	crt::handle	archive	the runtime's ADE60 print path
+# --- final rounds 5 and 6: XnGine's leftovers, the extender and abort paths (docs/rounds/final-5-6.md)
+12B49E	stubbed	spellmaker::frame	spellmaker	int 33h 4, the mouse driver's cursor put at (CX, DX); gen_spellmaker/gen_frame stub it, the port's hook `cursor`
+12D887	stubbed	pflc::palette_chunk	flc	the VGA DAC's 256 entries read through ports 3C7h/3C9h (insb): no DAC to read; gen_flc logs it, the port's hook `dac_read`
+14395C	stubbed	vid::play	vid	the video driver's present through [142923]'s table (the screen to the VGA); gen_vid logs it, vid.rs calls it by address
+CE918	stubbed	xninit::init	xninit	a busy wait on the BIOS clock [46Ch] (a timer interrupt moves it); harness/xninit.py and the port's `wait` move the clock on instead
+CE92C	stubbed	pflc::film	flc	a spin while XnGine's keyboard handler ([142306]) holds any key at 1 in 142307..142386: only an interrupt ends it; gen_flc logs it, the port's hook `keys_up`
+12B196	stubbed	vid::play	vid	int 33h 3/0Bh (the mouse driver's buttons and motion), reached only from the mouse read 12B136, which every generator stubs (gen_vid, gen_frame, gen_flc) and the port calls by address
+CE758	stubbed	mainloop::iteration	turns	the VGA DAC read through ports 3C7h/3C9h, reached only from the screenshot's PCX writer 13AB6 (stubbed)
+15FC93	stubbed	shutdown::xn_done	shutdown	DPMI 0101h (the DOS memory block [15FA00] freed), reached only from XnGine's video shut-down 143700 (stubbed)
+C32E6	stubbed	shutdown::shutdown	shutdown	the world table [C27F5] freed (A117E), reached only from C2D62 when [C28CC] is set, inside XnGine's shut-down 12A230 (stubbed)
+C0520	stubbed	engine::prepare	turns	the critical-error handler (int 24h, DPMI-locked by 994F0) installed in main's extender prefix 10071; harness/scene.py and the Engine both start after it (its undo C0580 is stubbed too)
+99490	stubbed	engine::prepare	turns	int.c: DPMI 0500h (free memory information) into the buffer, from main's prefix through 69E3C (and dead 4ECAE); scene.py and the Engine start after it
+9960A	stubbed	engine::prepare	turns	int.c+: int 31h AX=FF30h (an extender-specific call, CL 0) at main's prefix 1006C; scene.py and the Engine start after it
+69E3C	stubbed	engine::prepare	turns	sound.c+: the free DPMI memory (99490) turned into the sizes at 1A3F90..1A3F9C, at main's prefix 10051, before anything reads them; scene.py and the Engine start after it
+6A606	stubbed	engine::prepare	turns	jmem.c: the break (Ctrl-C) handler main installs at 1005C (9DB3F): XnGine's video closed, the message, a key waited on, exit; only a break signal runs it
+2BBBC	stubbed	mainloop::iteration	turns	qcom.c+: a page of qcom's debug window, reached only from 2B5EF (stubbed, a developer's key)
+CDCB8	dead	-	docs/rounds/final-5-6.md	only from 41455 (dead: no reference, no fixup targets it)
+CE790	dead	-	docs/rounds/final-5-6.md	only from 209F3 (dead song.c: no reference, no fixup targets it)
+12640	dead	-	docs/rounds/final-5-6.md	profile.c: rawrefs' one hit 65E37 is the immediate inside 65E35's mov word [eax+26h], 1; no fixup targets it, no call; in none of the 496 traces
+12768	dead	-	docs/rounds/final-5-6.md	profile.c: rawrefs' one hit 6D4A2 is push 127h's opcode and immediate (68 27 01 00); no fixup targets it, no call; in none of the 496 traces
