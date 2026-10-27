@@ -90,6 +90,9 @@ for ch in range(0x61, 0x7b):
         a = arr + 9 * k
         codes.setdefault('%x' % e.u32(a + 5), []).append(e.read(a, 5).split(b'\0')[0].decode())
 session_codes = sorted(c for f in SESSION for c in codes.get(f, []) if c)
+# parse.c's heroes' names %1hn..%3hn (49DD4/49EAF/49F68) sit past the
+# letter tables
+session_codes += ['1hn', '2hn', '3hn']
 sprintf_codes = ['dat', 'tim', 'po', 'wdm', 'dbp', 'qdt']
 
 
@@ -114,6 +117,10 @@ def world(n):
     put(0x1940d7, 1, r.choice([0, 4, 0xfb]))
     put(0x195a84, 4, r.choice([0, 0, BUFS + 0x400]))
     put(0x195f5c, 2, 0)  # (4A6B5's text records are not ported)
+    for k in range(3):  # the heroes' seeds (%1hn's 0: the player's name) and genders
+        put(0x190cd4 + 4 * k, 4, r.choice([0, r.getrandbits(32)]))
+        put(0x190d20 + k, 1, r.choice([0, 1]))
+    put(0x190d1f, 1, r.randrange(8))
     for at in (0x19671c, 0x19670c):
         f = r.choice([FAC0, FAC1, BUFS + 0x800])
         put(at, 4, f)

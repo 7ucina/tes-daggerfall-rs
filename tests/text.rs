@@ -189,6 +189,6 @@ fn matches_original() {
         }
         cases += 1;
     }
-    assert_eq!(cases, 3000);
+    assert_eq!(cases, 3300);
     assert!(compared > 2000, "{compared}");
 }
