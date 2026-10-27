@@ -324,6 +324,10 @@ impl Defaults {
         if let Some(r) = crate::engineui::route(m, self, addr, args) {
             return r;
         }
+        // the quest and text routines quests-2 ported (enginequest.rs)
+        if let Some(r) = crate::enginequest::route(m, self, addr, args) {
+            return r;
+        }
         // the HUD's and the screens' pictures, the font, the message lines
         // (enginedraw.rs); a message line's text kept for the front end too
         if addr == 0x7_CBA1 {

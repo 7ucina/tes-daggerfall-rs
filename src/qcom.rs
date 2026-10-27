@@ -558,7 +558,7 @@ pub fn run(m: &mut Machine, h: &mut impl QcomHooks, q: u32) -> Option<()> {
         match ty {
             0 => {
                 if go(m) {
-                    h.call(m, 0x3_40A2, &[q, a]);
+                    m.guard(|m| crate::qacts::place_action(m, h, a)).flatten()?;
                     mark(m, h, q, a);
                 }
             }
@@ -588,7 +588,7 @@ pub fn run(m: &mut Machine, h: &mut impl QcomHooks, q: u32) -> Option<()> {
                             }
                             let msg = if failed != 0 { 0x3EF } else { 0x3EE };
                             crate::rumour::quest_rumour(m, &mut crate::rumour::ByCall(h), q, msg, 0, 8)?;
-                            h.call(m, 0x4_CE24, &[q, failed as u32]);
+                            m.guard(|m| crate::qacts::ending_rumour(m, h, q, failed as u32)).flatten()?;
                             crate::rumour::compact(m, &mut crate::rumour::ByCall(h))?;
                         }
                         h.call(m, 0x4_BCA6, &[q]);
@@ -641,19 +641,20 @@ pub fn run(m: &mut Machine, h: &mut impl QcomHooks, q: u32) -> Option<()> {
             }
             0x1E | 0x22 | 0x23 | 0x27 | 0x2D | 0x2E | 0x2F | 0x30 | 0x44 | 0x45 => {
                 if go(m) {
-                    let f = match ty {
-                        0x1E => 0x3_40F3,
-                        0x22 => 0x3_0275,
-                        0x23 => 0x3_009A,
-                        0x27 => 0x3_41E7,
-                        0x2D => 0x4_C874,
-                        0x2E => 0x4_C835,
-                        0x2F => 0x4_C8CF,
-                        0x30 => 0x4_C890,
-                        0x44 => 0x3_0F63,
-                        _ => 0x3_0FEF,
-                    };
-                    h.call(m, f, &[q, a]);
+                    // 340F3, 30275, 3009A, 341E7, 4C874, 4C835, 4C8CF,
+                    // 4C890, 30F63, 30FEF (qacts.rs)
+                    m.guard(|m| match ty {
+                        0x1E => crate::qacts::send_or_place(m, h, a),
+                        0x22 => Some(crate::qacts::random_task(m, a)),
+                        0x23 => Some(crate::qacts::next_task(m, a)),
+                        0x27 => crate::qacts::carry_to(m, q, a),
+                        0x2E => Some(crate::qacts::hide(m, a, false)),
+                        0x30 => Some(crate::qacts::hide(m, a, true)),
+                        0x44 => crate::qacts::person_flags(m, q, a),
+                        0x45 => crate::qacts::cast_on_people(m, h, a),
+                        _ => Some(()),
+                    })
+                    .flatten()?;
                     mark(m, h, q, a);
                 }
             }
@@ -685,7 +686,8 @@ pub fn run(m: &mut Machine, h: &mut impl QcomHooks, q: u32) -> Option<()> {
             }
             0x16 | 0x21 => {
                 if go(m) {
-                    h.call(m, 0x3_3764, &[a, d(m, 0x25)]);
+                    let at = d(m, 0x25);
+                    m.guard(|m| crate::qacts::place_creature(m, h, a, at)).flatten()?;
                     mark(m, h, q, a);
                 }
             }
@@ -720,7 +722,8 @@ pub fn run(m: &mut Machine, h: &mut impl QcomHooks, q: u32) -> Option<()> {
             }
             0x1B => {
                 if go(m) {
-                    h.call(m, 0x8_89DD, &[d(m, 0x2B), d(m, 0x3A)]);
+                    let (region, id) = (d(m, 0x2B), d(m, 0x3A));
+                    crate::qacts::reveal(m, h, region, id);
                     mark(m, h, q, a);
                 }
             }
