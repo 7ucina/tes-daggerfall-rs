@@ -59,8 +59,6 @@ BAF8F	DPMI 0202h (get an exception vector) failing (carry set): DOS/4GW doesn't 
 BAFB4	DPMI 0203h (set an exception vector) failing (carry set): DOS/4GW doesn't fail it for the vectors in the table at 1892F4
 A05C0	SOS device type A005h, which the game's OPL setup never configures (hwlibs.md)
 A72BC	SOS device type A005h, which the game's OPL setup never configures (hwlibs.md)
-A8598	the FEh song-jump marker, which no song uses (hwlibs.md)
-A8634	the FEh song-jump marker, which no song uses (hwlibs.md)
 AA47E	scanf's %e/%f/%g: the game's only scanf calls are sscanf A16F8 from 44DC0 with "%d" and fscanf A31A6 from 82811 with "%s %s" (hwlibs.md)
 AA496	scanf's %[: the game's only scanf calls are sscanf A16F8 from 44DC0 with "%d" and fscanf A31A6 from 82811 with "%s %s" (hwlibs.md)
 AA4A1	scanf's %c: the game's only scanf calls are sscanf A16F8 from 44DC0 with "%d" and fscanf A31A6 from 82811 with "%s %s" (hwlibs.md)
@@ -84,3 +82,9 @@ A6CEB	memory checker on (MEMCHECK, see A0F9E): A6CBC reports only past A3477's [
 >A4873	SOS's DPMI memory lock's unlock (the MIDI driver): it loads each region's start and end (mov edx/eax, imm; sub) for A64D9; the addresses are only taken, never called
 >9E9C2	the callbacks SOS's second driver system hands the loaded sample driver (far pointers stored at 18BB2C-18BBF0): only that driver calls them, and it is stubbed on both sides (9F4DE: the front end's mixer stands in)
 =A526A	no real reference: its one raw match, at 9819F in 980DF, is the bytes of `push 0xA52` (a line number for A0ED9) and the call after it, through its register-push entry A5266
+189084	[189084] is the runtime's hook A367D (a lone `ret`) by default: called only from AD25B at AD2D9, inside its memory-checker branch (AD272: [188ACB], MEMCHECK, see A0F9E); the one other code naming it is the setter 9DAB1 (outside any listed routine), which nothing references (no call, jump or pointer to it)
+9DAC0	not a table: the immediate of the setter 9DAB1's `mov edx, 0A367Dh` (its default for [189084]); 9DAB1 is code outside any listed routine and nothing references it
+1893E1	[1893E1] is the x87 emulator's hook, A3A36 (a lone `ret`) by default and never written: called only from B4074 at B409B inside the x87 emulator B3D00-B6D00 (see its guard: the game runs on an x87) and from A3834 (outside any listed routine), which nothing references
+B0B2D	SOS's mixer table B0AB9 (32 mixers by sample-format flags) is read only by A6D15 (A713E: [B0AB9 + flags*4] into [18D19C]), which is unreachable (docs/rounds/final-7-unreachable.txt); the lock routines that name addresses next to it (A3E97...) only take them as region bounds
+=B0A5B	SOS's mixer for sample-format flags 7Fh: entered only through A6D15's table of 128 mixers at AEB75 (A6FB5: [AEB75 + flags*4] into [18D19C]); A6D15, the digital mixer's set-up, is unreachable (docs/rounds/final-7-unreachable.txt)
+A80F1	A77EB's sysex arm (status F0h, A80D1): no song the game plays carries one - harness/probe_sysex.py plays each of gen_audioseq's 24 songs on the OPL3 device until it repeats (no track reaching a new event for 30000 ticks, past every song's first song-level jump): no F0h event (docs/rounds/final-7b.md)

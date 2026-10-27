@@ -1,8 +1,9 @@
 //! HMI SOS's sequencer (src/sos.rs) against the original
 //! (harness/gen_audioseq.py): per song, from the recorded start state
 //! (tests/sosrun), the channel records' 45 resets, the state after the
-//! load and start, then 2000 timer interrupts, the messages the device
-//! gets digested per 500.
+//! load and start, then 2000 timer interrupts (more for a song whose
+//! first song-level jump, B1437, comes later: past it), the messages the
+//! device gets digested per 500.
 use daggerfall::exe::Image;
 use daggerfall::sos;
 use std::cell::{Cell, RefCell};
@@ -52,7 +53,8 @@ fn matches_original() {
         assert_eq!(format!("{:08x}", fnv(&state(&m))), p[5], "{name}: the state after the start");
         let mut blocks = Vec::new();
         let mut from = msgs.borrow().len();
-        for i in 0..2000u32 {
+        let ticks = p[3].split(' ').count() as u32 * 500;
+        for i in 0..ticks {
             tick.set(i);
             sos::irq(&mut m, &mut h);
             if (i + 1) % 500 == 0 {
