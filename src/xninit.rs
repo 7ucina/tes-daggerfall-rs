@@ -1391,3 +1391,27 @@ pub fn show_pointer(m: &mut Machine) -> Option<()> {
     crate::screen::read_back(m, x as i32, y as i32, w as i32, h as i32, 0x12_AC10, 0)?;
     crate::screen::picture(m, x as i32, y as i32, w as i16 as i32, h as i16 as i32, 0x12_AD10)
 }
+
+/// C9F08: the BIOS clock, [46Ch].
+pub fn bios_clock(m: &Machine) -> u32 {
+    m.r32(0x46C)
+}
+
+/// The interrupt vectors as XnGine's start-up kept them, and the offset
+/// of the one found changed.
+const VECTORS_KEPT: u32 = 0xC_DE4F;
+const VECTOR_CHANGED: u32 = 0xC_DE2F;
+
+/// CE8D5 (jmem.c's check calls it, by address): the 256 interrupt vectors
+/// at 0 against the copy at CDE4F, vectors 0, 1 and 8 (the timer) let
+/// differ. Another that differs: its offset at [CDE2F], the copy put back
+/// over all 256, and the fatal box's message CDE12 returned (the routine
+/// calls 50069 with it last; the caller shows it). None when they match.
+pub fn vectors_check(m: &mut Machine) -> Option<u32> {
+    let changed = (0..0x100u32).find(|&i| !matches!(i, 0 | 1 | 8) && m.r32(4 * i) != m.r32(VECTORS_KEPT + 4 * i))?;
+    m.w32(VECTOR_CHANGED, 4 * changed);
+    for i in 0..0x100 {
+        m.w32(4 * i, m.r32(VECTORS_KEPT + 4 * i));
+    }
+    Some(0xC_DE12)
+}

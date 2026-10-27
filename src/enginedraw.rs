@@ -28,6 +28,15 @@ pub fn to_dac(m: &mut Machine, dac: &mut Vec<u8>, p: u32) {
     dac.extend((0..768).map(|i| m.r8(p.wrapping_add(i)) & 0x3F));
 }
 
+/// CD367: the 8-bit palette at `p` (300h bytes) shifted to six bits in
+/// place; the routine then jumps to 12D851 with `p` (`to_dac`, which
+/// `answer` runs after it).
+pub fn quarter(m: &mut Machine, p: u32) {
+    for i in 0..0x300 {
+        m.w8(p.wrapping_add(i), m.r8(p.wrapping_add(i)) >> 2);
+    }
+}
+
 /// 12D8BD: the palette faded from [12B500]'s to `p`'s over `steps`
 /// (EDX) retraces: each of the 768 values kept as 16.16 at 12BB78 with
 /// its step (the difference over `steps`, `idiv`) at 12C778; each step
@@ -145,9 +154,7 @@ pub fn answer(m: &mut Machine, dac: &mut Vec<u8>, addr: u32, args: &[u32]) -> Op
         }
         0xC_D367 => {
             let p = a(0) as u32;
-            for i in 0..0x300 {
-                m.w8(p.wrapping_add(i), m.r8(p.wrapping_add(i)) >> 2);
-            }
+            quarter(m, p);
             to_dac(m, dac, p);
             Some(p | 0xFF)
         }
