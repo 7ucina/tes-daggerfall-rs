@@ -33,6 +33,9 @@ pub fn answer(d: &mut Defaults, m: &mut Machine, addr: u32, args: &[u32]) -> Opt
         // 401F1(person): a person too far from the camera steps aside -
         // moved to a free spot about it (guards.rs; 3FCBD's)
         0x4_01F1 => crate::guards::step_aside(m, &mut ByCall::new(d), a(0)).map(|_| 0),
+        // 3FDD2(person, distance): a person walks about (guards.rs; the
+        // step's point in the Engine's scratch, the original's locals)
+        0x3_FDD2 => Some(crate::guards::wander(m, &mut ByCall::new(d), a(0), a(1), crate::disk::SCRATCH + 0xC300)),
         // 410D7(person): its look for a new kind (guards.rs; rand draws)
         0x4_10D7 => {
             crate::guards::dress(m, a(0));
