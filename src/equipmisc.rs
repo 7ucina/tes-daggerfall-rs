@@ -127,11 +127,11 @@ fn recharge_item(m: &mut Machine, h: &mut impl EquipHooks, parent: u32) -> Optio
     Some(())
 }
 
-/// 5F1BD(shelf, _, marked, letters): a guild shop's stock: (level / 2 +
-/// 1) magic items (60430 random), each +15h word or'ed with 20h and its
-/// item's flags bit 5 when `marked`; one 5E540 1Bh/0 item (+15h bit 5);
-/// with `letters` (level / 2 + 1) of 5F401's. The level is re-read each
-/// time round.
+/// 5F1BD(shelf, _, marked, letters): a guild shop's stock: the dungeon
+/// level / 2 + 1 magic items (60430 random), each +15h word or'ed with
+/// 20h and its item's flags bit 5 when `marked`; one 5E540 1Bh/0 item
+/// (+15h bit 5); with `letters` as many of 5F401's. The level is re-read
+/// each time round.
 pub fn guild_stock(m: &mut Machine, h: &mut impl EquipHooks, shelf: u32, marked: u32, letters: u32) -> Option<()> {
     let mark: u16 = if marked != 0 { 0x20 } else { 0 };
     let mut i = 0i32;
