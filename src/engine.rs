@@ -1061,6 +1061,11 @@ impl Defaults {
                 let _ = crate::msgbox::put_up_record(m, &mut Screens(self), id, kind);
                 return 0;
             }
+            // 880F8: the location a map item reveals (area.rs)
+            0x8_80F8 => {
+                let _ = crate::area::map_location(m, self, args.first().copied().unwrap_or(0));
+                return 0;
+            }
             // 3EDF4 (quest q's message) and 3EEE0 (the quest file named's):
             // the box shown for real under a feed, as 3F09F (msgbox.rs)
             0x3_EDF4 if self.feed.is_some() => {
@@ -1517,6 +1522,14 @@ impl Engine {
         // [195998] too; the intro's screens set it in the original)
         m.w32(CLOCK, 0x7_EC2A);
         m.w32(0x19_5998, 0x7_EC2A);
+        // the intro's last step, the start quests (4BCFA, "_*.qbn"), run
+        // here once the world is up
+        if opts.creation.as_ref().is_some_and(|c| c.intro.is_some()) {
+            m.guard(|m| crate::qcom::load_starts(m, h)).flatten().ok_or_else(|| format!("start quests {:?}", h.errors))?;
+            if m.exit_code.is_some() {
+                return Err(format!("start quests: game ended {:?}", h.errors));
+            }
+        }
         // the restart main runs before its loop
         mainloop::restart(m, h, 0);
         // the first frame's step until 7E097 counts the timer

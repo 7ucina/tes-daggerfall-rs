@@ -90,9 +90,9 @@ for ch in range(0x61, 0x7b):
         a = arr + 9 * k
         codes.setdefault('%x' % e.u32(a + 5), []).append(e.read(a, 5).split(b'\0')[0].decode())
 session_codes = sorted(c for f in SESSION for c in codes.get(f, []) if c)
-# parse.c's heroes' names %1hn..%3hn (49DD4/49EAF/49F68) sit past the
-# letter tables
-session_codes += ['1hn', '2hn', '3hn']
+# parse.c's heroes' names %1hn..%3hn (49DD4/49EAF/49F68) and pronouns
+# %1g1..%3g3 sit past the letter tables
+session_codes += ['1hn', '2hn', '3hn'] + ['%dg%d' % (i, j) for i in (1, 2, 3) for j in (1, 2, 3)]
 sprintf_codes = ['dat', 'tim', 'po', 'wdm', 'dbp', 'qdt']
 
 
@@ -107,6 +107,9 @@ def world(n):
         over.append(v)
     player = BUFS
     put(0x195be0, 4, player)
+    # the name's first word (%1hn's copy stops at a byte of 20h or below)
+    for i, b in enumerate(r.choice([b'Jo Brisk\0', b'Fargoth\x15\0', b'Ann\x21\x01xxxx', b'Lia\x20\x30abcd'])):
+        put(player + i, 1, b)
     put(player + 0x43, 1, r.randrange(10))
     put(player + 0x74, 4, r.choice([0x1234, 0x55, 0x10055]))
     put(0x195aa0, 4, OBJ)

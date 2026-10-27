@@ -80,6 +80,9 @@ fn world(m: &mut Machine, n: u64, over: &[u32]) -> u32 {
         }
     };
     set(m, 0x19_5BE0, 4);
+    for i in 0..9 {
+        set(m, BUFS + i, 1);
+    }
     set(m, BUFS + 0x43, 1);
     set(m, BUFS + 0x74, 4);
     set(m, 0x19_5AA0, 4);

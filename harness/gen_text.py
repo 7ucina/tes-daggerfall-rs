@@ -321,6 +321,11 @@ for n in range(N + N // 10):
     factree.build(e, spec)
     for i in range(len(ids)):
         put(factree.BASE + factree.SIZE * i + 3, 4, struct.unpack('<I', bytes([0x41 + i % 26, 0x61 + i % 7, 0x62, 0]))[0])
+    if DIGITS[0]:  # the digit codes' numbers and the heroes' genders
+        for k in range(4):
+            put(0x190bf4 + 4 * k, 4, r.choice([0, r.randrange(100), r.getrandbits(32)]))
+        for k in range(3):
+            put(0x190d20 + k, 1, r.choice([0, 1]))
     over += [len(aim)] + [x for t in aim for x in t]
     text = ''.join(r.choice('abc XY.,') for _ in range(r.randrange(0, 4)))
     tmpl = ''.join(r.choice([word('n%d' % k) for k in range(3)] + [r.choice('Hello, there! ') * r.randrange(1, 3)])

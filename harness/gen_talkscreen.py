@@ -56,7 +56,7 @@ KEYS = 0x142308
 BUTTONS = [struct.unpack('<4hI', e.read(0x179b78 + 0xc * i, 0xc)) for i in range(0x13)]
 # talkscreen::button's handlers run for real; the rest are logged
 OWN = {0x15cf9, 0x15bca, 0x15e1e, 0x15e58, 0x15e88, 0x15eb8, 0x15ee8, 0x160d0, 0x1612f,
-       0x16192, 0x161c1, 0x161fa, 0x16228}
+       0x16192, 0x161c1}
 HANDLERS = sorted({b[4] for b in BUTTONS} - OWN)
 # the button loop's calls (the frame's own calls of 160D0, 1612F and 15F4E
 # run them for real)

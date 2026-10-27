@@ -357,7 +357,7 @@ fn person_body(m: &mut Machine, h: &mut impl BuildingHooks, npc: u32) -> Option<
         return Some(());
     }
     if m.r8(npc) == 8 && m.r8(npc + 0x26) == 0 && m.r8(npc + 0x49) & 0x80 != 0 {
-        offer(m, npc)?;
+        h.call(m, 0x4_CB5D, &[npc]);
         m.w8(npc + 0x49, m.r8(npc + 0x49) & 0x7F);
         if m.r8(PICKED) != 0 {
             return Some(());
@@ -365,25 +365,6 @@ fn person_body(m: &mut Machine, h: &mut impl BuildingHooks, npc: u32) -> Option<
     }
     h.call(m, 0x1_5674, &[npc]);
     Some(())
-}
-
-/// 4CB5D: a person's own offer (`npc` 0: none): its faction (192EE of the
-/// signed word at +47h) of type 4 other than 197h rolls a quest file (4C274
-/// 'R', 0, '0', 'C'), any other one of 'A', 'K', '0', 'C' unless [1789FA]
-/// is 3 (the region's quests done), at the player's level (+81h).
-pub fn offer(m: &mut Machine, npc: u32) -> Option<()> {
-    if npc == 0 {
-        return Some(());
-    }
-    let f = faction::find(m, m.r16(npc + 0x47) as i16 as i32 as u32);
-    let level = m.r8(m.r32(PLAYER) + 0x81);
-    if m.r8(f) == 4 && m.r16(f + 0x21) != 0x197 {
-        crate::quests::pick(m, [0x52, 0, 0x30, 0x43], level).map(|_| ())
-    } else if m.r8(0x17_89FA) != 3 {
-        crate::quests::pick(m, [0x41, 0x4B, 0x30, 0x43], level).map(|_| ())
-    } else {
-        Some(())
-    }
 }
 
 /// Does faction `f` (or its parent, +58h) have id `id`.
