@@ -42,6 +42,9 @@ LETTERS = b'abcdefghijklmnopqrstuvwxyz ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.,-'
 # the arrows, home, end, and none
 KEYS = [0x1E, 0x30, 0x2E, 0x20, 0x12, 0x02, 0x03, 0x0B, 0x39, 0x0E, 0x1C, 0x01, 0x53, 0x4B, 0x4D,
         0x47, 0x4F, 0x0C, 0x34, 0x00, 0x00, 0x3B, 0x2A]
+# the editor's third stream: characters, backspace and delete
+EDIT_KEYS = [0x1E, 0x30, 0x2E, 0x20, 0x12, 0x02, 0x03, 0x0B, 0x39, 0x0C, 0x34, 0x0E, 0x0E, 0x0E, 0x53,
+             0x53]
 
 
 def case(rng):
@@ -120,13 +123,15 @@ def main():
 # Its calls are logged and do nothing (12B2EB the mouse hidden, 12B3ED
 # shown, 144D00 the box cleared, CDD81 / CD308 / CD31A the frame's end);
 # CD31A plants the next frame's last key (none left: escape's), so each
-# case ends. The cursor (1531F0, blinking on the BIOS clock's bit 5) and
+# case ends; the third stream's keys mostly end on enter instead. The cursor (1531F0, blinking on the BIOS clock's bit 5) and
 # the text (5A54A) are drawn for real.
 #
 # Line: editor N | TEXT(hex) X Y W H ROOM DIGITS COLOUR BLINK SHIFT FILL
-#       keys K,... | ok R | calls | <digests as above>
+#       keys K,... [mc M] | ok R | calls | <digests as above> [mc D]
+# (the third stream's: the checker's noting byte 188AAD and a digest of
+# 188AB0..188AC0)
 # (a fault: `| fault - | calls | ...`; a hang: `| hang ...`)
-def editor(s, rng, n, esc):
+def editor(s, rng, n, esc, edit=False):
     e = s.e
     k = rng.choice([0, 1, 3, 8, 20, 40])
     text = bytes(rng.choice(LETTERS) for _ in range(k)) + b'\0'
@@ -140,8 +145,16 @@ def editor(s, rng, n, esc):
     blink = int(rng.random() < 0.5)
     shift = rng.choice([0, 0, 1, 2, 3])
     fseed = rng.randrange(1 << 32)
-    nk = rng.choice([0, 1, 2, 4, 8, 15])
-    keys = [rng.choice([kk for kk in KEYS if kk not in (0x4B, 0x4D, 0x47, 0x4F)]) for _ in range(nk)]
+    if edit:
+        # typing and erasing, then (mostly) enter
+        nk = rng.choice([3, 6, 10, 16, 24])
+        keys = [rng.choice(EDIT_KEYS) for _ in range(nk)] + ([0x1C] if rng.random() < 0.8 else [])
+        # the memory checker's value noting on (188AADh = 1): A0AD9's
+        # size lands in 188ABAh, which only escape's put-back overwrites
+        mc = int(rng.random() < 0.5)
+    else:
+        nk = rng.choice([0, 1, 2, 4, 8, 15])
+        keys = [rng.choice([kk for kk in KEYS if kk not in (0x4B, 0x4D, 0x47, 0x4F)]) for _ in range(nk)]
     s.restore()
     calls = []
     feed = list(keys)
@@ -171,6 +184,9 @@ def editor(s, rng, n, esc):
     e.w8(0x142307, feed.pop(0) if feed else 0)
     head = 'editor %d | %s %x %x %x %x %x %x %x %x %x %x keys %s' % (
         n, text.hex(), x, y, wd, ht, room, digits, colour, blink, shift, fseed, ','.join('%x' % v for v in keys) or '-')
+    if edit:
+        e.w8(0x188AAD, mc)
+        head += ' mc %x' % mc
     try:
         r = e.call(0x8C2D7, eax=CASE_TEXT, edx=x, ebx=y, ecx=wd, stack=[ht, room], budget=BUDGET)
         outcome = 'ok %x' % (r & 0xFFFFFFFF)
@@ -182,7 +198,8 @@ def editor(s, rng, n, esc):
     st = b''.join(e.read(a, kk) for a, kk in STATE)
     print('%s | %s | %s | scr %08x text %08x kept %08x st %08x' % (
         head, outcome, ','.join(calls) or '-', fnv(s.screen()), fnv(e.read(CASE_TEXT, 0x100)),
-        fnv(e.read(0x190B44, 0xA0)), fnv(st)), flush=True)
+        fnv(e.read(0x190B44, 0xA0)), fnv(st)) + (' mc %08x' % fnv(e.read(0x188AB0, 0x10)) if edit else ''),
+          flush=True)
 
 
 def editors():
@@ -196,6 +213,11 @@ def editors():
     esc = next(k + 1 for k in range(0x80) if s.e.read(tables + k, 1)[0] == 0x1B)
     for n in range(count // 4):
         editor(s, rng, n, esc)
+    # a third stream (seed + 2000): edit-heavy key runs, most ending on
+    # enter rather than the planted escape
+    rng = random.Random(seed + 2000)
+    for n in range(count // 4, count // 2):
+        editor(s, rng, n, esc, True)
 
 
 if __name__ == '__main__':
