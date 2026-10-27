@@ -1369,3 +1369,44 @@ fn copy_to_logbook_runs() {
         assert_eq!(e.defaulted().get(&a), None, "{a:x} runs for real");
     }
 }
+
+/// kludge.c and the screens' leftovers run for real: the debug pick
+/// list's key 8 (45B41's toggle of [1940D6] bit 1) through CAE1C, the
+/// spell check 45EB1, the trainer's offer 3C9C1 too soon after the last
+/// (message FB7h: the offer's mode untouched), the logbook's page buttons
+/// 6AB2B / 6AB67 and the biography's line count 2581C.
+#[test]
+fn kludge_and_screen_leftovers_run() {
+    let Some(mut e) = new_game() else { return };
+    let d6 = e.m.r8(0x19_40D6);
+    answer(&mut e, 0xC_AE1C, &[8]);
+    assert_eq!(e.m.r8(0x19_40D6), d6 ^ 1, "45B41's toggle");
+    let p = 0x28_0000;
+    for i in 0..0x20 {
+        e.m.w8(p + i, 0);
+    }
+    assert_eq!(answer(&mut e, 0x4_5EB1, &[p]), 0, "no race spell");
+    let player = e.m.r32(0x19_5BE0);
+    e.m.w32(player + 0x209, e.m.r32(0x19_5BF4));
+    e.m.w8(0x19_6274, 0);
+    answer(&mut e, 0x3_C9C1, &[0x18_6F37]);
+    assert_eq!(e.m.r8(0x19_6274), 0, "too soon: no offer");
+    e.m.w32(0x1A_3FA0, 1);
+    e.m.w32(0x1A_3FA8, 3);
+    answer(&mut e, 0x6_AB2B, &[]);
+    assert_eq!(e.m.r32(0x1A_3FA0), 0, "a page back");
+    for _ in 0..3 {
+        answer(&mut e, 0x6_AB67, &[]);
+    }
+    assert_eq!(e.m.r32(0x1A_3FA0), 2, "on to the last page");
+    let text = 0x28_1000;
+    for (i, b) in b"ab\0\0cde\0".iter().enumerate() {
+        e.m.w8(text + i as u32, *b);
+    }
+    e.m.w32(0x19_6D6C, text);
+    e.m.w32(0x19_6D70, text + 8);
+    assert_eq!(answer(&mut e, 0x2_581C, &[]), 3, "three lines");
+    for a in [0xC_AE1C, 0x4_5EB1, 0x3_C9C1, 0x6_AB2B, 0x6_AB67, 0x2_581C] {
+        assert_eq!(e.defaulted().get(&a), None, "{a:x} runs for real");
+    }
+}

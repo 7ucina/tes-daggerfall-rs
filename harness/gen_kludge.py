@@ -82,6 +82,7 @@ def case(n, aim):
     arg = 0
     w(0x195be0, 4, ITEMS if not (aim and r.random() < 0.3) else TOP + r.randrange(0x1000))
     w(ITEMS + 0x40, 2, r.getrandbits(16))
+    w(0x1940d9, 1, r.getrandbits(8))
     for a in (0x1959e0, 0x1959d8, 0x1959dc, 0x195ac4):
         w(a, 4, r.choice([TABLE + 0x200, r.getrandbits(32)]))
     w(0x195aa0, 4, TABLE if not (aim and r.random() < 0.3) else TOP + r.randrange(0x1000))
