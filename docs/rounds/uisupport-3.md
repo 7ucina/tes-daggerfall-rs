@@ -61,6 +61,27 @@ address. `engine_routes::uisupport3_routines_run` covers the routes.
 interrupt (A2EAC, INT 31h 0300h via A2EC5) - hardware, no real mode in
 the emulator.
 
+## Mutation check
+
+| Code | Mutants | Caught | Survivors |
+|---|---|---|---|
+| `uisupport.rs` (placers, 76E98, 7DE82, tabs) | 39 | 37 | 2, equivalent |
+| `frame.rs` (8F31F through the screen dispatch) | 2 | 2 | - |
+| `engineui.rs` routes | 6 | 6 | - |
+
+- The first sweep missed 8; 6 were real gaps, closed with aimed cases in
+  `gen_place`: negative ring counts (signed compare), every ring point
+  exactly `lo` / `hi` across (with no spot found in the 50 tries, every
+  answer 0), the markers level with the camera 50h across, the heading
+  exactly 190h off the camera's bearing (C808D run by the generator), and
+  12B500.. (where 7DE82 writes 92h) compared and put back.
+- Equivalent: 76FF2's heading word sign-extended or not (the sum is
+  masked to 11 bits, and the extension differs by a multiple of 800h);
+  62EF7's arguments swapped (its distance is symmetric; the side it
+  returns is unused here).
+- 76E98's route needed a case in front of the camera
+  (`uisupport3_routines_run`).
+
 ## Not done
 
 - 777B8 and its helpers (above).

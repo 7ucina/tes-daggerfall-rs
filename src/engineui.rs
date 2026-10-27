@@ -5,7 +5,10 @@
 //! debug keys 45F25 / 45F8F, the guild box 7DE23, the list popup 7D3CA /
 //! 7D5D9, 7E350, 7E441, 7EC8F, the icons' clicks 5D2DE, 80727, 45E45,
 //! 46114, click.c's 7567B / 757C9 / 76503 and
-//! wrappers, the letters of credit 7F394 / 7F41F / 7F4DB / 7F558). What they reach beyond
+//! wrappers, the letters of credit 7F394 / 7F41F / 7F4DB / 7F558, the
+//! placers 76FF2 / 7716B / 77412 with 76E98 and 77960 for kinds 1 and 2,
+//! the message box 7DE82, the inventory's tabs 97D5A..97DC0 and 93ECD).
+//! What they reach beyond
 //! goes back to `Defaults::answer`; the message line's text is kept for
 //! the front end as before.
 
