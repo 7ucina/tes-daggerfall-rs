@@ -1,34 +1,12 @@
 9DE42 dead no reference
-9E191 dead no reference
 9E7B8 dead only from dead A1BB0 B2755
-9E8C0 dead no reference
-9E8DA dead no reference
-9E8EF dead no reference
-9E99D dead no reference
-9E9B2 dead no reference
-9EC5D dead no reference
-9EC72 dead no reference
-9F4B9 dead no reference
-9F4CE dead no reference
-9FE11 dead no reference
-9FE34 dead no reference
-9FE57 dead no reference
-9FE7A dead no reference
-9FE9D dead no reference
-9FEC0 dead no reference
-9FED5 dead no reference
 9FF27 dead no reference
-9FFF5 dead no reference
-A020C dead no reference
+9FFF5 dead only from dead 9FF27
 A09F8 dead no reference
 A0A54 dead no reference
-A0AC9 dead no reference
 A199E dead no reference
-A1A1B dead no reference
 A1BB0 dead no reference
 A1DB7 dead no reference
-A1E35 dead no reference
-A1E4A dead no reference
 A1E5F dead no reference
 A1F61 dead no reference
 A1FD7 dead no reference
@@ -40,39 +18,9 @@ A22BB dead no reference
 A2331 dead no reference
 A2395 dead no reference
 A2423 dead no reference
-A24DF dead no reference
-A24F4 dead no reference
 A26FE dead no reference
-A276F dead no reference
-A2790 dead no reference
-A29AA dead no reference
-A3E87 dead no reference
-A4580 dead no reference
-A45B4 dead no reference
-A4B27 dead no reference
-A4B3C dead no reference
-A4B4F dead no reference
-A4B94 dead no reference
-A4BAF dead no reference
-A4BCA dead no reference
-A4BE5 dead no reference
-A4C13 dead no reference
-A4C28 dead no reference
 A4C3B dead no reference
-A4C5C dead no reference
-A50DB dead no reference
-A518A dead no reference
-A51B8 dead no reference
-A521D dead no reference
-A5238 dead no reference
-A526A dead no reference
 A53A8 dead no reference
-A59DD dead no reference
-A59F0 dead no reference
-A5A0B dead no reference
-A5A26 dead no reference
-A5A41 dead no reference
-A5A5C dead no reference
 A5A77 dead no reference
 A5A88 dead no reference
 A5AA3 dead no reference
@@ -82,19 +30,9 @@ A5AF4 dead no reference
 A5B0F dead no reference
 A5B29 dead no reference
 A5BAB dead no reference
-A5BC8 dead no reference
-A5EBA dead no reference
 A5F6B dead only from dead A5B29
-A5F77 dead no reference
 A603A dead no reference
 A605A dead no reference
-A607A dead no reference
-A608F dead no reference
-A6141 dead no reference
-A6156 dead no reference
-A6418 dead no reference
-A642D dead no reference
-A64C8 dead no reference
 A67AC dead only from dead AE075 AE46E AE6B2
 A67CF dead only from dead AE8CA
 A6813 dead only from dead AE075 AE2F3 AE46E AE6B2
@@ -102,22 +40,10 @@ A686C dead only from dead AEA50
 A69FE dead only from dead AE075 AE46E AE6B2
 A6A3D dead only from dead AE075 AE46E AE6B2
 A6A87 dead only from dead AE075 AE46E AE6B2
-A6D15 dead only from dead 9FE11 9FE34 9FE57 9FE7A 9FE9D
-A723F dead no reference
-A7633 dead no reference
-A7648 dead no reference
-A77C6 dead no reference
-A77DB dead no reference
-A881D dead no reference
-A8832 dead no reference
-A88BD dead no reference
 A8E12 dead no reference
 AB598 dead no reference
-AB7A7 dead no reference
-AC1BB dead no reference
 AC484 dead no reference
 ACE1C dead no reference
-ADE8C dead no reference
 ADEA1 dead no reference
 ADFEE dead no reference
 AE075 dead no reference
@@ -126,43 +52,22 @@ AE46E dead no reference
 AE6B2 dead no reference
 AE8CA dead no reference
 AEA50 dead no reference
-AEB0E dead no reference
-AEB23 dead no reference
 AEB38 dead no reference
-AEB62 dead no reference
-B1427 dead no reference
 B1638 dead no reference
 B16B1 dead no reference
 B1762 dead no reference
 B17BE dead no reference
 B181A dead no reference
-B1877 dead no reference
-B188C dead no reference
-B189C dead only from dead A50DB A51B8
-B19DB dead only from dead A518A A51B8
-B1A04 dead only from dead A4C5C
-B1AE9 dead only from dead A4C5C
-B1C9B dead only from dead A4C5C
-B1E5D dead only from dead A5238
 B1FF9 dead no reference
 B20B8 dead no reference
 B2255 dead no reference
-B239C dead no reference
-B23B1 dead no reference
-B2506 dead no reference
-B251B dead no reference
 B252B dead only from dead B263B
 B25A5 dead only from dead B26B3
-B2612 dead no reference
-B2627 dead no reference
 B263B dead no reference
 B26B3 dead no reference
-B272C dead no reference
-B2741 dead no reference
 B2755 dead no reference
 B2823 dead no reference
 B288F dead no reference
 B293A dead only from dead B2823 B288F
-B2B42 dead no reference
 B2EBB dead no reference
 B98D0 dead no reference

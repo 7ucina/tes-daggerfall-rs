@@ -10,12 +10,30 @@
 9DBEB unreachable BAFB4
 9DBF2 unreachable BAF8F
 9E145 unreachable 18D8C0 A0BFB
+9E191 unreachable >A3E97 >A4209
 9E4AF unreachable DB2755
+9E8DA unreachable >A3E97 >A4209
+9E8EF unreachable >A3E97 >A4209
+9E99D unreachable >A3E97 >A4209
+9E9B2 unreachable >A45C4 >A4873
+9EC5D unreachable >A45C4 >A4873
+9EC72 unreachable >A45C4 >A4873
+9F4B9 unreachable >A45C4 >A4873
+9F4CE unreachable >A3E97 >A4209
 9FB84 unreachable S9F4DE
 9FC79 unreachable S9F4DE
 9FD98 unreachable S9F9A7
-A0014 unreachable =A0014
-A01DE unreachable D1167F DA526A
+9FE11 unreachable DADEA1 DADFEE DAE075 DAE2F3 DAE46E DAE6B2 DAE8CA DAEA50 DAEB38 S9F4DE
+9FE34 unreachable DADEA1 DADFEE DAE075 DAE2F3 DAE46E DAE6B2 DAE8CA DAEA50 DAEB38 S9F4DE
+9FE57 unreachable DADEA1 DADFEE DAE075 DAE2F3 DAE46E DAE6B2 DAE8CA DAEA50 DAEB38 S9F4DE
+9FE7A unreachable DADEA1 DADFEE DAE075 DAE2F3 DAE46E DAE6B2 DAE8CA DAEA50 DAEB38 S9F4DE
+9FE9D unreachable DADEA1 DADFEE DAE075 DAE2F3 DAE46E DAE6B2 DAE8CA DAEA50 DAEB38 S9F4DE
+9FEC0 unreachable >A3E97 >A4209
+9FED5 unreachable >A45C4 >A4873
+A0014 unreachable >A45C4 >A4873
+A01DE unreachable D1167F
+A020C unreachable >A45C4 >A4873
+A0AC9 unreachable >A45C4 >A4873
 A138E unreachable D4E48B
 A1394 unreachable D4E48B
 A145C unreachable A11CB AB784 B8221
@@ -23,7 +41,15 @@ A17DC unreachable D4E5C7
 A18A0 unreachable 18929C 6A648 A1924
 A19A6 unreachable D684E9
 A1A0A unreachable D684E9
+A1A1B unreachable >A45C4 >A4873
+A1E35 unreachable >A45C4 >A4873
+A1E4A unreachable >A3E97 >A4209
 A1E9C unreachable S9F4DE
+A24DF unreachable >A3E97 >A4209
+A24F4 unreachable >A3E97 >A4209
+A276F unreachable >A3E97 >A4209
+A2790 unreachable >A45C4 >A4873
+A29AA unreachable >A45C4 >A4873
 A2B21 unreachable 18929C 6A648
 A2EC5 unreachable S7EF86
 A320B unreachable A32F3
@@ -36,11 +62,46 @@ A3800 unreachable A1538 A19CD
 A3811 unreachable A1538 A19CD
 A383B unreachable AD168
 A3A36 reachable 9DBC8@1893E1
+A3E87 unreachable >A3E97 >A4209
+A4580 unreachable >A3E97 >A4209
+A45B4 unreachable >A45C4 >A4873
+A4B27 unreachable >A45C4 >A4873
+A4B3C unreachable >A45C4 >A4873
+A4B4F unreachable S9E9C2
+A4B94 unreachable S9E9C2
+A4BAF unreachable S9E9C2
+A4BCA unreachable S9E9C2
+A4BE5 unreachable S9E9C2
+A4C13 unreachable >A45C4 >A4873
+A4C28 unreachable >A45C4 >A4873
+A4C5C unreachable S9E9C2
+A50DB unreachable S9E9C2
+A518A unreachable S9E9C2
+A51B8 unreachable S9E9C2
+A521D unreachable S9E9C2
+A5238 unreachable A72BC
+A526A unreachable =A526A
 A545A unreachable A05C0
 A55A2 unreachable A72BC
+A59DD unreachable >A45C4 >A4873
+A59F0 unreachable S9E9C2
+A5A0B unreachable S9E9C2
+A5A26 unreachable S9E9C2
+A5A41 unreachable S9E9C2
+A5A5C unreachable S9E9C2
+A5BC8 unreachable >A45C4 >A4873
+A5EBA unreachable >A45C4 >A4873
+A5F77 unreachable >A3E97 >A4209
+A607A unreachable >A3E97 >A4209
+A608F unreachable >A45C4 >A4873
+A6141 unreachable >A45C4 >A4873
+A6156 unreachable >A3E97 >A4209
 A6166 unreachable S9F4DE
 A634D unreachable S9F4DE S9F9A7
+A6418 unreachable >A3E97 >A4209
+A642D unreachable >A3E97 >A4209
 A643D unreachable S9F4DE
+A64C8 unreachable >A3E97 >A4209
 A6692 unreachable S9F4DE
 A66C8 unreachable S9F4DE S9F9A7
 A672D unreachable S9F4DE
@@ -61,6 +122,15 @@ A6C2D unreachable S9F4DE
 A6C8D unreachable S9F4DE
 A6CB3 reachable A77EB@A80F1
 A6CBC unreachable S7EF86 S9F4DE S9F9A7
+A6D15 unreachable DADEA1 DADFEE DAE075 DAE2F3 DAE46E DAE6B2 DAE8CA DAEA50 DAEB38 S9F4DE
+A723F unreachable >A45C4 >A4873
+A7633 unreachable >A45C4 >A4873
+A7648 unreachable >A45C4 >A4873
+A77C6 unreachable >A45C4 >A4873
+A77DB unreachable >A45C4 >A4873
+A881D unreachable >A45C4 >A4873
+A8832 unreachable >A45C4 >A4873
+A88BD unreachable >A45C4 >A4873
 A8909 unreachable A0B22 A0FED A196C A7218 A8D97 A95AE A98B4
 A8928 unreachable A0B22 A0FED A196C A7218 A8D97 A95AE A98B4
 A89E8 unreachable A0B22 A0FED A196C A7218 A8D97 A95AE A98B4
@@ -94,6 +164,8 @@ AA931 unreachable AA47E
 AB463 unreachable B8EA7
 AB5C1 unreachable 18929C 6A648 B8EA7
 AB6D8 unreachable A19CD
+AB7A7 unreachable >A45C4 >A4873
+AC1BB unreachable >A45C4 >A4873
 AC1CB unreachable A2A5C B8EA7
 AC1F0 unreachable A2A5C B8EA7
 AC21A unreachable A2A5C B8EA7
@@ -108,10 +180,32 @@ ACD3E unreachable A32FA
 ACD56 unreachable 18929C 18D9B0 6A648 A3515 B8EA7
 ACD8C unreachable 18929C 18D9B0 6A648 A3515 B8EA7
 AD25B unreachable B8EA7
+ADE8C unreachable >A3E97 >A4209
+AEB0E unreachable >A3E97 >A4209
+AEB23 unreachable >A3E97 >A4209
+AEB62 unreachable >A3E97 >A4209
 B0A5B noroute
 B131D reachable A3E97@B0B2D
+B1427 unreachable >A45C4 >A4873
 B1437 unreachable A8598 A8634 DB1638
 B1521 unreachable A8598 A8634 DB1638 DB16B1
+B1877 unreachable >A45C4 >A4873
+B188C unreachable >A45C4 >A4873
+B189C unreachable S9E9C2
+B19DB unreachable S9E9C2
+B1A04 unreachable S9E9C2
+B1AE9 unreachable S9E9C2
+B1C9B unreachable S9E9C2
+B1E5D unreachable A72BC
+B239C unreachable >A45C4 >A4873
+B23B1 unreachable >A45C4 >A4873
+B2506 unreachable >A45C4 >A4873
+B251B unreachable >A45C4 >A4873
+B2612 unreachable >A45C4 >A4873
+B2627 unreachable >A45C4 >A4873
+B272C unreachable >A45C4 >A4873
+B2741 unreachable >A45C4 >A4873
+B2B42 unreachable >A45C4 >A4873
 B2B83 unreachable A0B22 A0FED A11CB A196C A7218 A8D97 A95AE A98B4 AB784 B8221
 B2B97 unreachable A0B22 A0FED A11CB A196C A7218 A8D97 A95AE A98B4 AB784 B8221
 B2BA3 unreachable A0B22 A0FED A11CB A196C A7218 A8D97 A95AE A98B4 AB784 B8221
@@ -267,7 +361,7 @@ BB1C2 unreachable A0B22 A0FED A196C A7218 A8D97 A95AE A98B4
 BB1EA unreachable A0B22 A0FED A196C A7218 A8D97 A95AE A98B4
 BB21C unreachable AD130
 BB24F unreachable 18929C 18D9B0 6A648 A3515 B8EA7
-# noroute 1, reachable 4, unreachable 260
+# noroute 1, reachable 4, unreachable 354
 # guard 6A648: abnormal termination: main installs jmem.c's abort 6A606 as the break handler (1005C, over [18929C]'s default A2D9E); A2D9E runs only from 6A606 (Ctrl-Break or a fatal abort, STATUS round 6)
 # guard 9DB7E: 9DB3F(0) (restore the break vectors): its callers pass 6A606 (main, 1005C) or [18929C] after testing it non-zero (AD113/AD239)
 # guard A05C0: SOS device type A005h, which the game's OPL setup never configures (hwlibs.md)
@@ -347,4 +441,9 @@ BB24F unreachable 18929C 18D9B0 6A648 A3515 B8EA7
 # guard =B3D00-B6D00: the x87 emulator: the start-up's FPU probe (AA02C: fninit, fnstcw) installs it (AA058: [18D7BC] = 1, [188A04] = 3) only when it finds no coprocessor; the game runs on an x87 (and the harness's Unicorn has one, both sides) (B3E64 decodes the x87 escapes, B4006-B6C36 its operations, entered from its own dispatch tables B3BD0/B3CD0)
 # guard =A9960: called only from A9A77's helper table at 18DAF8 (code at A9A81-A9E9x outside any listed routine); A9A77's only caller is pow's negative-exponent arm A15F0 (guarded)
 # guard =B8849-BAA60: scanf's float converter: B3A38 (outside any listed routine) calls B8849 (strtod) and the cluster B8849-BAA60 behind it; B3A38 is reached only through [18D8C4] (set by AA00C), which only AA931 (scanf's %e/%f/%g, guarded at AA47E) calls
-# guard =A0014: no real reference: its four 4-byte matches (59F9B, 5A0DA in 59F24, data at 17A399, 1861F7) are bytes inside other instructions and data, not pointers; it is a split routine's tail (pops and ret)
+# guard =A526A: no real reference: its one raw match, at 9819F in 980DF, is the bytes of `push 0xA52` (a line number for A0ED9) and the call after it, through its register-push entry A5266
+# guard >9E9C2: the callbacks SOS's second driver system hands the loaded sample driver (far pointers stored at 18BB2C-18BBF0): only that driver calls them, and it is stubbed on both sides (9F4DE: the front end's mixer stands in)
+# guard >A3E97: SOS's DPMI memory lock (the sample driver): it loads each region's start and end (mov edx/eax, imm; sub) for A64D9; the addresses are only taken, never called
+# guard >A4209: SOS's DPMI memory lock (the MIDI driver): it loads each region's start and end (mov edx/eax, imm; sub) for A64D9; the addresses are only taken, never called
+# guard >A45C4: SOS's DPMI memory lock's unlock (the sample driver): it loads each region's start and end (mov edx/eax, imm; sub) for A64D9; the addresses are only taken, never called
+# guard >A4873: SOS's DPMI memory lock's unlock (the MIDI driver): it loads each region's start and end (mov edx/eax, imm; sub) for A64D9; the addresses are only taken, never called

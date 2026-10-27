@@ -77,5 +77,10 @@ ACB6D	a read from an unbuffered device stream (+0Ch 2400h): the game reads only 
 =B3D00-B6D00	the x87 emulator: the start-up's FPU probe (AA02C: fninit, fnstcw) installs it (AA058: [18D7BC] = 1, [188A04] = 3) only when it finds no coprocessor; the game runs on an x87 (and the harness's Unicorn has one, both sides) (B3E64 decodes the x87 escapes, B4006-B6C36 its operations, entered from its own dispatch tables B3BD0/B3CD0)
 =A9960	called only from A9A77's helper table at 18DAF8 (code at A9A81-A9E9x outside any listed routine); A9A77's only caller is pow's negative-exponent arm A15F0 (guarded)
 =B8849-BAA60	scanf's float converter: B3A38 (outside any listed routine) calls B8849 (strtod) and the cluster B8849-BAA60 behind it; B3A38 is reached only through [18D8C4] (set by AA00C), which only AA931 (scanf's %e/%f/%g, guarded at AA47E) calls
-=A0014	no real reference: its four 4-byte matches (59F9B, 5A0DA in 59F24, data at 17A399, 1861F7) are bytes inside other instructions and data, not pointers; it is a split routine's tail (pops and ret)
 A6CEB	memory checker on (MEMCHECK, see A0F9E): A6CBC reports only past A3477's [188ACB] test
+>A3E97	SOS's DPMI memory lock (the sample driver): it loads each region's start and end (mov edx/eax, imm; sub) for A64D9; the addresses are only taken, never called
+>A4209	SOS's DPMI memory lock (the MIDI driver): it loads each region's start and end (mov edx/eax, imm; sub) for A64D9; the addresses are only taken, never called
+>A45C4	SOS's DPMI memory lock's unlock (the sample driver): it loads each region's start and end (mov edx/eax, imm; sub) for A64D9; the addresses are only taken, never called
+>A4873	SOS's DPMI memory lock's unlock (the MIDI driver): it loads each region's start and end (mov edx/eax, imm; sub) for A64D9; the addresses are only taken, never called
+>9E9C2	the callbacks SOS's second driver system hands the loaded sample driver (far pointers stored at 18BB2C-18BBF0): only that driver calls them, and it is stubbed on both sides (9F4DE: the front end's mixer stands in)
+=A526A	no real reference: its one raw match, at 9819F in 980DF, is the bytes of `push 0xA52` (a line number for A0ED9) and the call after it, through its register-push entry A5266

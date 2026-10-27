@@ -10,7 +10,8 @@ LISTING is `coverage.py --classes -v` output; prints, for each library
 routine in a none-* or hooked class that no trace runs:
   ADDR unreachable CUTS...   every path to it crosses these: a guard's
                             site, Sxxxxx inside a stubbed routine, Dxxxxx
-                            only from a dead one
+                            only from a dead one, >xxxxx only taken as
+                            an address by xxxxx
   ADDR reachable PATH...            a path from a root, no guard on it"""
 import bisect
 import collections
@@ -38,12 +39,16 @@ for p in glob.glob(os.path.join(sys.argv[2], '*.txt')):
 # SITE<TAB>WHY: a call site (or a data table's first pointer) never taken;
 # =LO[-HI]<TAB>WHY: routines no path reaches at all (entered only from code
 # outside any listed routine, a handler or a dispatch table's targets),
-# with why that code never runs
-guards, spans = {}, []
+# with why that code never runs; >ROUTINE<TAB>WHY: the addresses ROUTINE
+# loads with a mov (not its calls) are only taken, never called (the
+# bounds of a region it locks)
+guards, spans, movers = {}, [], {}
 for line in open(os.path.join(root, 'tools/lib_guards.tsv')):
     if line.strip() and not line.startswith('#'):
         site, why = line.rstrip('\n').split('\t')
-        if site.startswith('='):
+        if site.startswith('>'):
+            movers[int(site[1:], 16)] = why
+        elif site.startswith('='):
             lo, _, hi = site[1:].partition('-')
             spans.append((int(lo, 16), int(hi or lo, 16), site, why))
         else:
@@ -78,10 +83,22 @@ byid = {id(o.data): o for o in exe.objs}
 code = next(o for o in exe.objs if o.base == 0x10000)
 md = capstone.Cs(capstone.CS_ARCH_X86, capstone.CS_MODE_32)
 md.skipdata = True
+# a Watcom routine is often entered at its register pushes (50h-57h) just
+# before its listed start, and callers name that address (SOS's 9E8BB for
+# 9E8C0): each such earlier entry stands for the routine
+alias = {}
+for a in funcs:
+    e = a
+    while code.base < e <= code.base + len(code.data) and 0x50 <= code.data[e - 1 - code.base] <= 0x57 and a - e < 7:
+        e -= 1
+        alias.setdefault(e, a)
+for a in funcs:
+    alias[a] = a
 # edges: (from routine, site, to routine); a site is the instruction (or
 # for a data table, the table's first pointer)
 edges = collections.defaultdict(list)
 consts = collections.defaultdict(set)
+movsites = set()
 for a, n in funcs.items():
     if a < 0x10000 or a + n > code.base + len(code.data):
         continue
@@ -89,12 +106,14 @@ for a, n in funcs.items():
         for h in re.findall(r'0x([0-9a-f]{1,8})\b', i.op_str):
             v = int(h, 16)
             consts[a].add(v)
-            if v in funcs and v != a:
-                edges[a].append((i.address, v))
+            if v in alias and alias[v] != a:
+                edges[a].append((i.address, alias[v]))
+                if i.mnemonic == 'mov':
+                    movsites.add(i.address)
 # data tables: runs of pointers to routine starts outside any routine's
 # code; a table hangs off every routine that names an address in it (or
 # up to 100h before it), as tools/coverage.py has it
-ps = sorted((byid[b].base + at, t) for b, at, t in rec if b in byid and t in funcs)
+ps = sorted((byid[b].base + at, alias[t]) for b, at, t in rec if b in byid and t in alias)
 ps = [(p, t) for p, t in ps if owner(p) is None]
 tabs = []
 for p, t in ps:
@@ -115,6 +134,8 @@ def cut(a, site):
     (its callees with it)."""
     if site in guards:
         return guards[site]
+    if a in movers and site in movsites:
+        return movers[a]
     if cls[a][1] in ('dead', 'stubbed') and a not in ran:
         return '%s %X' % ('inside stubbed' if cls[a][1] == 'stubbed' else 'only from dead', a)
     return None
@@ -141,7 +162,13 @@ for a, (n, c, m) in cls.items():
     for site, t in edges.get(a, ()):
         if t in prev or not cut(a, site):
             continue
-        label = '%X' % site if site in guards else ('S' if c == 'stubbed' else 'D') + '%X' % a
+        if site in guards:
+            label = '%X' % site
+        elif a in movers and site in movsites:
+            # a stubbed routine's addresses go with it: its callees' notes
+            label = ('S' if c == 'stubbed' else '>') + '%X' % a
+        else:
+            label = ('S' if c == 'stubbed' else 'D') + '%X' % a
         seen = {t}
         todo = [t]
         while todo:
@@ -182,3 +209,5 @@ if '-v' in sys.argv:
         print('# guard %X: %s' % (s, guards[s]))
     for lo, hi, sp, why in spans:
         print('# guard %s: %s' % (sp, why))
+    for a in sorted(movers):
+        print('# guard >%X: %s' % (a, movers[a]))

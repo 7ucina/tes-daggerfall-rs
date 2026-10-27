@@ -38,15 +38,28 @@ for i in range(len(code) - 5):
         rel.setdefault(0x10000 + i + 5 + struct.unpack_from('<i', code, i + 1)[0], []).append(0x10000 + i)
 
 
+def entries(a):
+    """a, and the earlier entries a Watcom routine often has: its register
+    pushes (50h-57h) just before the listed start, which callers name
+    instead (SOS's 9E8BB for 9E8C0)."""
+    out = [a]
+    while a - 1 >= 0x10000 and 0x50 <= code[a - 1 - 0x10000] <= 0x57 and len(out) < 8:
+        a -= 1
+        out.append(a)
+    return out
+
+
 def refs_of(a):
     refs = []
-    k = struct.pack('<I', a)
-    for b, d in blob.items():
-        i = d.find(k)
-        while i >= 0:
-            refs.append(b + i)
-            i = d.find(k, i + 1)
-    return refs + rel.get(a, [])
+    for e in entries(a):
+        k = struct.pack('<I', e)
+        for b, d in blob.items():
+            i = d.find(k)
+            while i >= 0:
+                refs.append(b + i)
+                i = d.find(k, i + 1)
+        refs += rel.get(e, [])
+    return refs
 
 
 if LIBMODE:

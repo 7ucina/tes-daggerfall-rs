@@ -12,9 +12,9 @@ with this round's (below), library row:
 | | tested | ported | modelled | stubbed | exercised | hooked | none-* | dead | unreachable |
 |---|---|---|---|---|---|---|---|---|---|
 | audit-4 | 190 / 32,119 B | 27 / 4,831 | 25 / 2,935 | 17 / 3,703 | 65 / 7,042 | 11 / 2,487 | 424 / 45,407 | 0 | - |
-| final-7 | 217 / 36,950 B | 0 | 25 / 2,935 | 42 / 6,211 | 66 / 7,049 | 0 | 5 / 176 | 175 / 16,827 | 228 / 28,376 |
+| final-7 | 217 / 36,950 B | 0 | 25 / 2,935 | 62 / 9,468 | 67 / 7,070 | 0 | 5 / 176 | 73 / 9,695 | 309 / 32,230 |
 
-Accounted (tested, modelled, stubbed, dead, unreachable): 687 routines,
+Accounted (tested, modelled, stubbed, dead, unreachable): 686 routines,
 91.3 KB of 98.5 KB (audit-4: 232, 39 KB). No new ports were needed:
 every library path the game reaches in play already runs under a test.
 
@@ -42,20 +42,23 @@ the old traces stay valid; this round unites them with the new ones
 (`target/final7/union`, built from target/audit4/traces and
 target/final7/traces*).
 
-## Dead (175)
+## Dead (73)
 
-- **168 from raw references:** `tools/rawrefs.py --lib` lists the
-  libraries' never-reached routines and finds dead ones to a fixpoint:
-  no reference anywhere in the image, or references only from routines
-  already found dead. Listing: docs/rounds/final-7-dead.txt. The other 46
-  never-reached routines have live raw references (data tables, code
-  outside any listed routine) and are decided below.
-- **7 referenced only from dead routines** (tools/libguards.py): A138E,
-  A1394 and A17DC from note.c's 4E48B/4E5C7, A19A6 and A1A0A (exp) from
-  disease.c+ 684E9 (all dead at audit-3); 9E4AF from B2755 and A01DE
-  from sosez.c 1167F and A526A (dead above).
+`tools/rawrefs.py --lib` lists the libraries' never-reached routines and
+finds dead ones to a fixpoint: no reference anywhere in the image, or
+references only from routines already found dead. Listing:
+docs/rounds/final-7-dead.txt.
 
-## Unreachable in play (228) and stubbed with their callers (25)
+A routine's references count at its register-push entries too.
+Watcom routines are often entered at the one-byte pushes (50h-57h) just
+before their listed start, and their callers and SOS's lock ranges name
+that address: 9E8BB for 9E8C0, which runs under audioseq. Without this,
+168 routines looked dead. A check of every dead note in
+coverage_notes.tsv for references at such entries finds none besides
+9FFF5, whose one referrer 9FF27 is dead. So audit-3's game notes hold.
+The other 141 never-reached routines are decided below.
+
+## Unreachable in play (309) and stubbed with their callers (45)
 
 New tool: tools/libguards.py. It recomputes reachability from main 10010
 and from every routine a trace shows running. It follows direct calls
@@ -70,14 +73,20 @@ evidence. A routine that loses every path is listed with the cuts its
 paths cross (docs/rounds/final-7-unreachable.txt, the guards' evidence
 at its end):
 
-- cut only inside a stubbed routine: noted `stubbed`, with that
-  routine's port and test;
-- cut only from dead routines: noted `dead`;
+- cut only inside a stubbed routine (or handed out by one): noted
+  `stubbed`, with that routine's port and test;
 - otherwise: noted `unreachable`, a new note kind in coverage.py.
+
+It counts a register-push entry as its routine, as rawrefs does. It also
+cuts the addresses a `>ROUTINE` guard only takes: SOS's DPMI memory
+locks (A3E97, A4209 and the unlocks A45C4, A4873) load each code
+region's start and end for A64D9 but never call them. 9E9C2's far
+pointers (18BB2C on) are callbacks for the loaded sample driver, which
+is stubbed.
 
 The guards, by group:
 
-- **The memory checker** (most of the 228). It is on only when
+- **The memory checker** (most of the 309). It is on only when
   `getenv("MEMCHECK")` finds the variable:
   - B7455 calls A12D1 on "MEMCHECK" (17828C) and only then sets
     [188A42] bit 0;
@@ -119,8 +128,8 @@ The guards, by group:
   the FEh song-jump marker no song uses (hwlibs.md). The callees of the
   stubbed driver load and unload (9F4DE, 9F9A7) and of the mouse poll
   7EF86 are noted `stubbed` with them.
-- **A0014:** its four raw "references" are bytes inside other
-  instructions and data.
+- **A526A:** its one raw "reference" is the bytes of `push 0xA52` and
+  the call after it, at its register-push entry.
 
 ## Left
 
