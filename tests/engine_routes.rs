@@ -1709,3 +1709,47 @@ fn last1_routes_run() {
     assert_eq!(e.m.exit_code, Some(10), "the box ended the game");
     assert_eq!(e.defaulted().get(&0xC_E8D5), None, "CE8D5 runs for real");
 }
+
+/// last-5: 24AB1, the click on a background answer, under a feed
+/// (biography::click_answer): a click off every box takes nothing, a
+/// press on answer 2's box and its release take it (its sound plays
+/// through the Engine's sound route). Without a feed the default stands.
+#[test]
+fn last5_click_answer_runs() {
+    let Some(mut e) = new_game() else { return };
+    e.m.w16(0x19_0D64, 3);
+    let boxes = [[10u16, 10, 30, 30], [40, 40, 60, 60], [100, 100, 120, 120]];
+    for (i, b) in boxes.iter().enumerate() {
+        let at = 0x17_9F74 + (i as u32 + 1) * 0xC;
+        for (k, v) in b.iter().enumerate() {
+            e.m.w16(at + 2 * k as u32, *v);
+        }
+    }
+    // up; a click at (200, 150) on no box; one at (110, 105)
+    let script = [
+        (false, 200, 150),
+        (true, 200, 150),
+        (false, 200, 150),
+        (false, 110, 105),
+        (true, 110, 105),
+        (false, 110, 105),
+    ];
+    let frames = std::rc::Rc::new(std::cell::Cell::new(0usize));
+    let f = frames.clone();
+    e.h.feed = Some(Box::new(move |_| {
+        let n = f.get();
+        f.set(n + 1);
+        assert!(n < 1000, "the click never ended");
+        let (left, x, y) = script.get(n).copied().unwrap_or((false, 110, 105));
+        Input { left, at: Some((x, y)), ..Input::default() }
+    }));
+    answer(&mut e, 0x2_4AB1, &[]);
+    assert_eq!(e.m.r16(0x19_0D66), 2, "answer 2 taken");
+    assert_eq!(frames.get(), 6, "each mouse read a frame");
+    assert_eq!(e.defaulted().get(&0x2_4AB1), None, "24AB1 runs for real");
+    e.h.feed = None;
+    e.m.w16(0x19_0D66, 7);
+    answer(&mut e, 0x2_4AB1, &[]);
+    assert_eq!(e.m.r16(0x19_0D66), 7, "no feed: the default, nothing taken");
+    assert_eq!(e.defaulted().get(&0x2_4AB1), Some(&1), "no feed: by address");
+}

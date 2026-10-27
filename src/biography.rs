@@ -24,7 +24,16 @@ pub const LINES: u32 = 0x19_6D74;
 pub const TOP: u32 = 0x19_6D78;
 const PICTURE: u32 = 0x19_5BE8;
 const MOUSE: u32 = 0x12_AC00;
+const MOUSE_X: u32 = 0x12_AC04;
+const MOUSE_Y: u32 = 0x12_AC06;
 const HELD: u32 = 0x19_6279;
+/// The questionnaire's answer count and the answer taken (words).
+const ANSWERS: u32 = 0x19_0D64;
+const ANSWER: u32 = 0x19_0D66;
+/// The question's window, 0Ch an entry; the answers' boxes from the second.
+const ANSWER_BOXES: u32 = 0x17_9F74;
+/// The source the click sound is played from.
+const CAMERA: u32 = 0x19_5AA4;
 /// The buttons: x0, y0, x1, y1 (words) and the handler, 0Ch each.
 const BUTTONS: u32 = 0x17_A002;
 const PAGE: u32 = 0x15;
@@ -182,6 +191,48 @@ pub fn show(m: &mut Machine, h: &mut impl BioHooks) -> Option<()> {
             h.call(m, 0xA_0024, &[p, CAREER_C, line]);
             ok(m)?;
             m.w32(a, 0x9797_9797);
+        }
+    }
+    Some(())
+}
+
+/// 24AB1: the player's click on an answer. [190D66] -1; the mouse read
+/// (12B136) until its button is up; then until an answer is taken: read
+/// with the cursor moved to the mouse (12B2D3(x, y)) and a frame shown
+/// (CDD81(1)) until a button is down, read until it is let go, and each
+/// of the [190D64] answers (sign-extended; the window entry +1 at
+/// 179F74, 0Ch each: x0, y0, x1, y1) strictly holding the mouse takes
+/// it, its click sound (69938(CBh, [195AA4], 64h)) played; the last such
+/// answer is kept.
+pub fn click_answer(m: &mut Machine, h: &mut impl BioHooks) -> Option<()> {
+    m.w16(ANSWER, 0xFFFF);
+    while m.r8(MOUSE) != 0 {
+        h.call(m, 0x12_B136, &[]);
+        ok(m)?;
+    }
+    while m.r16(ANSWER) as i16 == -1 {
+        while m.r8(MOUSE) == 0 {
+            h.call(m, 0x12_B136, &[]);
+            let (x, y) = (m.r16(MOUSE_X) as i16, m.r16(MOUSE_Y) as i16);
+            h.call(m, 0x12_B2D3, &[x as u32, y as u32]);
+            h.call(m, 0xC_DD81, &[1]);
+            ok(m)?;
+        }
+        while m.r8(MOUSE) != 0 {
+            h.call(m, 0x12_B136, &[]);
+            ok(m)?;
+        }
+        let mut i = 0i32;
+        while (m.r16(ANSWERS) as i16 as i32) > i {
+            let e = ANSWER_BOXES + (i as u32).wrapping_add(1).wrapping_mul(0xC);
+            let (x, y) = (m.r16(MOUSE_X) as i16, m.r16(MOUSE_Y) as i16);
+            let w = |m: &Machine, k: u32| m.r16(e.wrapping_add(k)) as i16;
+            if x > w(m, 0) && x < w(m, 4) && y > w(m, 2) && y < w(m, 6) {
+                h.call(m, 0x6_9938, &[0xCB, m.r32(CAMERA), 0x64]);
+                m.w16(ANSWER, i as u16);
+            }
+            ok(m)?;
+            i += 1;
         }
     }
     Some(())

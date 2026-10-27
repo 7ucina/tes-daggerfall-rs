@@ -990,6 +990,8 @@ fn handler(m: &mut Machine, h: &mut impl TextHooks, at: u32) -> Option<u32> {
         // faction names (192EE + 3)
         0x4_74EF => faction_name(m, m.r16(m.r32(0x19_5A9C) + 0x12) as i16 as i32 as u32),
         0x4_8AE3 => faction_name(m, m.r16(m.r32(0x19_5B30) + 0x4C) as i16 as i32 as u32),
+        // list 15's second %prg: never reached, the parse below takes the
+        // first matching entry (48AE3)
         0x4_8D21 => {
             let r = m.r8(m.r32(0x19_671C) + 1) as u32;
             faction_name(m, m.r16(0x18_F090 + 0x50 * r) as i16 as i32 as u32)
