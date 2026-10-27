@@ -75,6 +75,7 @@ def case(n, aim):
     for a in (0x1a4c90, 0x1a4c88):
         w(a, 4, r.getrandbits(32))
     w(0x1a4c9d, 1, r.getrandbits(8))
+    w(0x1a4c9e, 3, r.getrandbits(24))
     w(0x195be0, 4, ITEMS + 0x100 if not (aim and r.random() < 0.5) else TOP + r.randrange(0x1000))
     log = ITEMS + 0x1000 if not aim else TOP + r.randrange(0x1000) - 0x47
     w(0x1959b0, 4, log)
