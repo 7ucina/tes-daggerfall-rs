@@ -266,3 +266,94 @@ A3C99	stubbed	soundinit::timer_init	soundinit	the timer's interrupt vector taken
 A3DAC	stubbed	soundinit::timer_uninit	soundinit	the timer's interrupt vector put back
 A3D54	stubbed	soundinit::timer_init	soundinit	the PIC's IRQ mask (port 21h) read and set
 A3D80	stubbed	soundinit::timer_uninit	soundinit	the PIC's IRQ mask (port 21h) set back
+# --- audit-3 round 1: game routines the original runs under a comparing test, ported inside a caller (docs/rounds/audit3-followup.md); each checked running in its TEST trace
+10010	modelled	boot::boot	boot	main's start-up up to the first frame, run by dos.boot; its loop is mainloop.rs
+10AF6	inline	jmem::check	jmem	does nothing; called from 6A319
+10FF4	inline	crime::serve	crime	the shake stopped, inside 217E7's port
+12DA5	inline	hmiset::hex	hmiset	a digit's place in "0123456789ABCDEF", inside 12D3B
+164AB	inline	converse::ask	talk	always 0; inside 1625D
+164EF	inline	talk::fee_step	talk	empty; called from 15A50
+16B5A	inline	talkscreen::draw	talkscreen	the face, drawn inside 15176's port
+20C55	inline	crime::open_case	crime	20C87's tree-walk callback
+24BD9	inline	character::questionnaire	creation	the background answered at random, inside 245EF
+252C7	inline	character::biography_line	career	empty; called from 24C88
+252E2	inline	character::biography_line	career	empty; called from 24C88
+275F7	inline	keep::automap_object	arrive	27515's tree-walk callback
+28DDB	inline	automap::screen	automap	28DFD's tree-walk callback (+16h bit 2 cleared)
+28DFD	inline	automap::screen	automap	the flags back, inside 26904's close
+28ED1	inline	keep::mark_seen	arrive	28F56's tree-walk callback
+2EBDE	inline	damage::die	effect	2ECBE's tree-walk callback (the empty soul gem found)
+2EC79	inline	damage::die	blow	2ECBE's tree-walk callback (position copied)
+3081B	inline	quests::end_current	qinit	inside 4BCA6's port
+3988A	inline	spell::cost_formula	death	formula 7 of the table at CAF24 (3937B..3988A's last)
+3D3F0	inline	shutdown::quit_all	shutdown	TEXT.RSC's handle closed, inside 5003D
+405EB	inline	arrive::people	arrive	the range people keep, inside 3FC4B
+420AF	inline	spellbook::press	shelf	effect help, slot 0 (4204E)
+420CE	inline	spellbook::press	shelf	effect help, slot 1 (4204E)
+420F0	inline	spellbook::press	shelf	effect help, slot 2 (4204E)
+43818	inline	optscreens::run	optscreens	slider (437F1..4384D)
+4384D	inline	optscreens::run	optscreens	slider (437F1..4384D)
+43978	inline	optscreens::run	optscreens	a button answering 0
+443C9	inline	optscreens::run	optscreens	the joystick screen's button
+443F2	inline	optscreens::run	optscreens	the joystick screen's button
+4451D	inline	optscreens::run	optscreens	the joystick screen's button
+4456A	inline	optscreens::run	optscreens	the joystick screen's button
+44593	inline	optscreens::run	optscreens	the joystick screen's button answering 1
+44EE0	inline	effect::apply	effect	type 33h's text box (1D739)
+4A1A2	inline	text::expand_body	text	the digits after a code, as a number
+4A8B6	inline	text::handler	textnames	a name seeded from the building
+4AA47	inline	text::handler	text	the holiday's name (17CAC3 by 4A8DB), the 486C2 arm
+4B54F	inline	calendar::lock_shop	saveload	4B5CF's tree-walk callback
+4B595	inline	calendar::lock_shop	saveload	4B5CF's tree-walk callback
+4C874	inline	qcom::run	qcom	quest action 2Dh, does nothing
+4C8CF	inline	qcom::run	qcom	quest action 2Fh, does nothing
+4FF2E	inline	enginedraw::answer	creation	the game's palette back
+53B22	inline	customclass::handler	customclass	the name button (53A89)
+53D77	inline	custom::pick_skill	customclass	skill list slot 11 (53B51..53D77)
+53EFE	inline	customclass::handler	customclass	an attribute button (ATTRS)
+53F3F	inline	customclass::handler	customclass	an attribute button (ATTRS)
+53F83	inline	customclass::handler	customclass	an attribute button (ATTRS)
+53FA5	inline	customclass::handler	customclass	an attribute button (ATTRS)
+53FC7	inline	customclass::handler	customclass	an attribute button (ATTRS)
+54352	inline	customclass::handler	customclass	a reputation group button (GROUPS)
+543D7	inline	customclass::handler	customclass	a reputation group button (GROUPS)
+5A54A	inline	panel::frame	panel	a line of text drawn (5A54A), inside 7CD98
+5B206	inline	spellbook::recast	spellbook	5B24C's tree-walk callback
+75E7B	inline	building::activate	building	passes the click on (7653C)
+7606C	inline	building::activate	building	does nothing
+7A191	inline	save::relink_creatures	saveload	inside 7A1FE
+7A3D0	inline	save::drop_doubles	saveload	7A4B3's callback
+7A42B	inline	save::drop_doubles	saveload	7A4B3's callback
+7ED48	inline	hud::compass	hud	the rose turned, inside 5D151
+7F2E6	inline	money::wealth	bankscreen	7F349's tree-walk callback (letters' values)
+7F558	inline	money::wealth	bank	only calls 7F349
+7F5D9	inline	money::lose_all	crime	7F638's tree-walk callback (letters deleted)
+7F671	inline	setups::timer_start	arrowfly	XnGine's PIT count, inside 7E066
+7F87E	inline	effect::apply	effect	does nothing
+80637	inline	enginedraw::answer	turns	the arrow's save put back
+807AD	inline	walk::steer	turns	a direction handler of CAE00 (80727..80A22)
+807F2	inline	walk::steer	turns	a direction handler of CAE00 (80727..80A22)
+80872	inline	walk::steer	turns	a direction handler of CAE00 (80727..80A22)
+808DD	inline	walk::steer	walk	a direction handler of CAE00 (80727..80A22)
+80929	inline	walk::steer	turns	a direction handler of CAE00 (80727..80A22)
+8098C	inline	walk::steer	walk	a direction handler of CAE00 (80727..80A22)
+809DC	inline	walk::steer	walk	a direction handler of CAE00 (80727..80A22)
+80A22	inline	walk::steer	effect	a direction handler of CAE00 (80727..80A22)
+86041	inline	sweep::place_picture	sweep	inside 8591A
+8B054	inline	effect::works	effect	sets the routine the pick goes to
+8D88B	inline	rest::in_rect	frame	the rectangle's swap, inside 8D800
+8F11D	inline	potion::recipe_list	potion	inside 8F1B2
+8FBE8	inline	potion::has_ingredients	potion	inside 8FC3A
+9114E	inline	generate::button	creation	a face button
+91657	inline	generate::button	generate	does nothing
+9166F	inline	generate::button	generate	a skill slot button
+917F0	inline	generate::button	creation	an attribute button (select_rolled_attribute)
+919FE	inline	generate::button	generate	a reflex button
+91A4B	inline	generate::button	creation	a reflex button
+9219A	inline	invwin::settle_lent	invwin	96AB4's callback (an item given)
+93ECD	inline	invwin::dispatch	place	a button with no effect
+994F0	inline	soundinit::init	audiodrv	DPMI's lock (no state the tests compare beyond the call)
+9957D	inline	soundinit::shutdown	sosez	DPMI's unlock
+99CB9	inline	keep::lights	keep	99D0D tree-walk callback (light objects marked)
+9C27F	inline	travelbuttons::cancel	travelbuttons	only calls 9C229
+B7622	inline	crt::handle	archive	the runtime's ADE60 print path
