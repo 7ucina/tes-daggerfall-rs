@@ -945,6 +945,12 @@ fn equipmisc_routines_run() {
     let shelf = daggerfall::object::create_child(&mut e.m, world, 0, 0x60).expect("shelf");
     answer(&mut e, 0x5_F1BD, &[shelf, 0, 1, 1]);
     assert_eq!(count(&e, shelf), 2 * (level / 2 + 1) + 1, "guild stock");
+    // marked (EBX) but no letters (ECX): the magic items' +15h bit 5
+    let shelf = daggerfall::object::create_child(&mut e.m, world, 0, 0x60).expect("shelf");
+    answer(&mut e, 0x5_F1BD, &[shelf, 0, 1, 0]);
+    assert_eq!(count(&e, shelf), level / 2 + 2, "guild stock, no letters");
+    let first = e.m.r32(shelf + 0x3F);
+    assert_eq!(e.m.r8(first + 0x15) & 0x20, 0x20, "marked");
     // 5F401 alone
     let shelf = daggerfall::object::create_child(&mut e.m, world, 0, 0x60).expect("shelf");
     answer(&mut e, 0x5_F401, &[shelf]);
@@ -974,7 +980,9 @@ fn equipmisc_routines_run() {
     answer(&mut e, 0x9_8941, &[0]);
     assert_eq!(e.m.r8(pb + 0x41), 0xF9, "on foot");
     // 92476: a picture freed, then the mark
-    e.m.w32(0x1A_A41C, 0x97979797);
+    let pic = daggerfall::heap::alloc(&mut e.m, 0x40, 0x17_704C, 1);
+    assert_ne!(pic, 0);
+    e.m.w32(0x1A_A41C, pic);
     e.m.w32(0x19_5D38, 0);
     answer(&mut e, 0x9_2476, &[]);
     assert_eq!(e.m.r32(0x1A_A41C), 0x97979797);
@@ -993,7 +1001,9 @@ fn equipmisc_routines_run() {
     // 76F3D: the saved values put back
     e.m.w8(0x19_6277, 0x5A);
     e.m.w32(0x19_5C74, 0x1234_5678);
+    e.m.w32(0x3E_F100 + 0x18, 0);
     answer(&mut e, 0x7_6F3D, &[o]);
+    assert_eq!(e.m.r32(0x3E_F100 + 0x18), 0x18_7B44, "the move built");
     assert_eq!((e.m.r8(0x19_6277), e.m.r32(0x19_5C74)), (0x5A, 0x1234_5678));
     // 777B8: with no ring and no map, nothing placed
     e.m.w32(0x1A_4FB8, 0);
