@@ -357,6 +357,10 @@ impl Defaults {
         if let Some(r) = crate::engineui::route(m, self, addr, args) {
             return r;
         }
+        // the quest and text routines quests-2 ported (enginequest.rs)
+        if let Some(r) = crate::enginequest::route(m, self, addr, args) {
+            return r;
+        }
         // the last small ones: a guild hall's quest pass, a tree deleted,
         // the item pictures, an encounter's creature (25BDD: the dungeon's
         // random-monster markers' tables), a binding held... (enginelast.rs)

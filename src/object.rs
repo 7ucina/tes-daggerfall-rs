@@ -225,15 +225,26 @@ pub fn free_storage(m: &mut Machine, p: u32) -> Option<()> {
     pool_release(m, p).map(|_| ())
 }
 
+/// 8DCE3's walk to the head of its list gives up past this many links.
+pub const CHAIN_STEPS: u32 = 0x10_0000;
+
 /// 8DCE3: a new child of `parent` (put after its first child, then the
 /// first child taken as the head of that list again).
 pub fn create_child(m: &mut Machine, parent: u32, template: u32, size: u32) -> Option<u32> {
     let p = new_object(m, m.r32(parent + 0x3F), template, size)?;
     m.w32(p + 0x43, parent);
     let mut q = p;
+    let mut steps = 0u32;
     while q != 0 {
         m.w32(parent + 0x3F, q);
         q = m.r32(q + 0x3B);
+        // a list whose +3Bh links go round: the original runs on forever
+        // (a hang line); the port stops here
+        steps += 1;
+        if steps > CHAIN_STEPS {
+            m.bound_stop();
+            return None;
+        }
     }
     Some(p)
 }
@@ -526,13 +537,26 @@ pub fn pre_order_until(m: &mut Machine, p: u32, f: Visit) {
 
 /// 8E55F: pre-order search: 1 as soon as a visit answers nonzero.
 pub fn search(m: &mut Machine, p: u32, f: Visit) -> u32 {
+    search_at(m, p, f, 0)
+}
+
+/// `search` at nesting `depth`: a tree whose child links go round nests
+/// without end (the original spins until its budget or stack runs out);
+/// past WALK_DEPTH the port stops as the other walks do.
+fn search_at(m: &mut Machine, p: u32, f: Visit, depth: u32) -> u32 {
+    if too_deep(m, depth) {
+        return 0;
+    }
     let mut o = p;
     while o != 0 {
         if f(m, o) != 0 {
             return 1;
         }
-        if search(m, m.r32(o + 0x3F), f) != 0 {
+        if search_at(m, m.r32(o + 0x3F), f, depth + 1) != 0 {
             return 1;
+        }
+        if m.faulted() {
+            return 0;
         }
         o = m.r32(o + 0x37);
     }

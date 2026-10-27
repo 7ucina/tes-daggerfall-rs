@@ -91,6 +91,11 @@ real = dos.host_bytes(os.path.join(sys.argv[2], 'ARENA2', 'TEXT.RSC'))
 size = struct.unpack_from('<h', real, 0)[0]
 real_ids = [struct.unpack_from('<H', real, 2 + 6 * i)[0] for i in range(size // 6)]
 real_ids = [i for i in real_ids if i != 0xFFFF]
+# the records with no % code (4A82A's cases: an expansion's handlers read
+# state only the 't' cases set, so a case would meet what others left)
+_ents = [struct.unpack_from('<HI', real, 2 + 6 * i) for i in range(size // 6)]
+plain_ids = [i for k, (i, o) in enumerate(_ents[:-1])
+             if i != 0xFFFF and b'%' not in real[o:_ents[k + 1][1]]]
 
 
 def font():
@@ -172,7 +177,10 @@ def case(n, aim=None):
     e.w8(0x196295, quiet)
     common = '%x %x %x' % (space, spacing, quiet)
     k = r.random()
-    if aim:
+    if aim == 'into':
+        k = 2.0
+        aim = None
+    elif aim:
         k = 0.7   # a text
     file = '-'
     if k < 0.65:
@@ -192,6 +200,17 @@ def case(n, aim=None):
         e.w32(0x195d6c, fd)
         args = '%s %x %x %x' % (common, want, flags, width)
         call = (0x3d412, dict(eax=want, edx=flags, ebx=width))
+    elif k == 2.0:
+        # aim block 2: 4A82A, a TEXT.RSC record copied into a buffer
+        # (191400h, inside the DGROUP digest)
+        kind = 'into'
+        old = r.choice([0, 7, 0x1234ABCD, 0xFFFF8000])
+        e.w32(0x195d6c, old)
+        # real ids only (a missing one ends the game; the 'real' cases
+        # cover that), and only plain records (plain_ids)
+        want = r.choice(plain_ids)
+        args = '%s %x %x' % (common, old, want)
+        call = (0x4a82a, dict(eax=want, edx=0x191400))
     elif k < 0.9:
         kind = 't'
         old = r.choice([0, 7, 0x12345678, 0x1234ABCD])
@@ -276,3 +295,8 @@ for n in range(count):
 r = random.Random((int(sys.argv[3]) if len(sys.argv) > 3 else 1) * 1000 + 1)
 for n in range(40):
     case(count + n, aim=r.randrange(33, 41))
+# Aim block 2 (its own stream, after aim block 1): 4A82A, a TEXT.RSC record
+# copied into a buffer, [195D6C] put back as a sign-extended word
+r = random.Random((int(sys.argv[3]) if len(sys.argv) > 3 else 1) * 1000 + 2)
+for n in range(200):
+    case(count + 40 + n, aim='into')

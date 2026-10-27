@@ -1549,6 +1549,20 @@ pub fn text_record(m: &mut Machine, h: &mut impl TextHooks, id: u32, flags: u32,
     Some(())
 }
 
+/// 4A82A: TEXT.RSC's record `id` (3D412, flags 0, width 0) copied into
+/// `buf` (the checker noting a size of 4) and freed, [195D6C] put back as
+/// a sign-extended word, which is also the answer. None where 3D412 gives
+/// None.
+pub fn text_record_into(m: &mut Machine, h: &mut impl TextHooks, id: u32, buf: u32) -> Option<u32> {
+    let saved = m.r16(RSC_HANDLE);
+    m.w32(RSC_HANDLE, m.r32(TEXT_RSC));
+    let p = load_record(m, h, sx16(id), 0, 0)?;
+    strcpy_at(m, buf, p, 4, PARSE_C, 0x7F2);
+    freed(m, p, PARSE_C, 0x7F3);
+    m.w32(RSC_HANDLE, sx16(saved as u32));
+    Some(sx16(saved as u32))
+}
+
 /// 3E7D7's file name (8 characters and a NUL).
 const QRC_NAME: u32 = 0x19_10E4;
 const FMT_QRC: u32 = 0x17_0DA7;
