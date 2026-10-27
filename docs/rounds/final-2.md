@@ -35,3 +35,10 @@ Raw references: the scratchpad's refs.py (4-byte values and E8/E9
 targets over the fixed-up image) found 769C6 at 187628 (MENU_BUTTONS
 entry 0), 390AD at 17B4AB, 53F1D/54371 in customclass's table, 164CD
 called from 15674, 90572 from 90426, and nothing for 13438 or 5B6AE.
+
+Checks: 24 mutants of lastports.rs, all caught but one, which was equivalent:
+7CAEB's x was cut to 16 bits, but the halved sum of two words already fits
+in a word. That cut is now dropped. tests/lastports.rs and
+engine_routes.rs's `final2_routes_run` pass with LEAKCHECK=1, the
+generator is byte-identical with LEAKCHECK on, and clippy and the view's
+clippy are clean.
