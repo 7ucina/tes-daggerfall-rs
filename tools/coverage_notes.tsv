@@ -730,8 +730,6 @@ AEB0E	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses >A3E9
 AEB23	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses >A3E97 >A4209 (tools/lib_guards.tsv)
 AEB62	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses >A3E97 >A4209 (tools/lib_guards.tsv)
 B1427	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses >A45C4 >A4873 (tools/lib_guards.tsv)
-B1437	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses A8598 A8634 DB1638 (tools/lib_guards.tsv)
-B1521	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses A8598 A8634 DB1638 DB16B1 (tools/lib_guards.tsv)
 B1877	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses >A45C4 >A4873 (tools/lib_guards.tsv)
 B188C	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses >A45C4 >A4873 (tools/lib_guards.tsv)
 B1E5D	unreachable	-	docs/rounds/final-7-unreachable.txt	every path crosses A72BC (tools/lib_guards.tsv)
@@ -971,3 +969,4 @@ A367D	unreachable	-	docs/rounds/final-7b.md	every path crosses 189084 9DAC0 (too
 A3A36	unreachable	-	docs/rounds/final-7b.md	every path crosses 1893E1 (tools/lib_guards.tsv): the default of the x87 emulator's hook
 B131D	unreachable	-	docs/rounds/final-7b.md	every path crosses B0B2D (tools/lib_guards.tsv): a mixer in SOS's table B0AB9, which only the unreachable A6D15 reads
 B0A5B	unreachable	-	docs/rounds/final-7b.md	=B0A5B (tools/lib_guards.tsv): a mixer in SOS's table AEB75, which only the unreachable A6D15 reads
+A6CB3	unreachable	-	docs/rounds/final-7b.md	every path crosses A80F1 (tools/lib_guards.tsv): `mov ax, ds` for A77EB's sysex arm, which no song reaches
