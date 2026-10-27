@@ -81,3 +81,12 @@ work and a test whose generator runs the routine for real
   through the shut-down 12A230, which is round 6's (extender and abort
   paths).
 - the libraries' exercised routines are round 7's.
+
+## Checks
+
+quick.sh ai panel talkscreen spellshop: ok (ai's vector unchanged; the
+other three regenerated). With LEAKCHECK=1 (FULL=1, uncached) all four
+generators are byte-identical to their vectors, and `TESTS="ai panel
+talkscreen spellshop" LEAKCHECK=1 tools/test_all.sh` passes. `cargo
+clippy --release --all-targets`: no warnings. The spellshop trace
+(900 cases) hit its 1800 s cap after 6FD5B, 6FD7A and 6FD9C had all run.
