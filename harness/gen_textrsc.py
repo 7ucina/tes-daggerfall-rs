@@ -91,6 +91,11 @@ real = dos.host_bytes(os.path.join(sys.argv[2], 'ARENA2', 'TEXT.RSC'))
 size = struct.unpack_from('<h', real, 0)[0]
 real_ids = [struct.unpack_from('<H', real, 2 + 6 * i)[0] for i in range(size // 6)]
 real_ids = [i for i in real_ids if i != 0xFFFF]
+# the records with no % code (4A82A's cases: an expansion's handlers read
+# state only the 't' cases set, so a case would meet what others left)
+_ents = [struct.unpack_from('<HI', real, 2 + 6 * i) for i in range(size // 6)]
+plain_ids = [i for k, (i, o) in enumerate(_ents[:-1])
+             if i != 0xFFFF and b'%' not in real[o:_ents[k + 1][1]]]
 
 
 def font():
@@ -201,7 +206,9 @@ def case(n, aim=None):
         kind = 'into'
         old = r.choice([0, 7, 0x1234ABCD, 0xFFFF8000])
         e.w32(0x195d6c, old)
-        want = r.choice(real_ids) if r.random() < 0.85 else r.getrandbits(16)
+        # real ids only (a missing one ends the game; the 'real' cases
+        # cover that), and only plain records (plain_ids)
+        want = r.choice(plain_ids)
         args = '%s %x %x' % (common, old, want)
         call = (0x4a82a, dict(eax=want, edx=0x191400))
     elif k < 0.9:

@@ -645,11 +645,19 @@ pub fn run(m: &mut Machine, h: &mut impl QcomHooks, q: u32) -> Option<()> {
                     // 4C890, 30F63, 30FEF (qacts.rs)
                     m.guard(|m| match ty {
                         0x1E => crate::qacts::send_or_place(m, h, a),
-                        0x22 => Some(crate::qacts::random_task(m, a)),
-                        0x23 => Some(crate::qacts::next_task(m, a)),
+                        0x22 => {
+                            crate::qacts::random_task(m, a);
+                            Some(())
+                        }
+                        0x23 => {
+                            crate::qacts::next_task(m, a);
+                            Some(())
+                        }
                         0x27 => crate::qacts::carry_to(m, q, a),
-                        0x2E => Some(crate::qacts::hide(m, a, false)),
-                        0x30 => Some(crate::qacts::hide(m, a, true)),
+                        0x2E | 0x30 => {
+                            crate::qacts::hide(m, a, ty == 0x30);
+                            Some(())
+                        }
                         0x44 => crate::qacts::person_flags(m, q, a),
                         0x45 => crate::qacts::cast_on_people(m, h, a),
                         _ => Some(()),

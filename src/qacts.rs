@@ -13,6 +13,7 @@
 //!     cleared);
 //!   - 889DD type 1Bh with 8824A (a map location revealed);
 //!   - 4CE24 type 6's ending rumour.
+//!
 //! Unported callees (77960, 78DDD, 876AD, 5ABE6, 88213, the region load
 //! 1DD39) go through `QcomHooks::call` by address.
 //!
