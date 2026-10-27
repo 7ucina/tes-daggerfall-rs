@@ -47,6 +47,49 @@ A3440, B7273 and AB753 now name `audiosfx` (A277F is stubbed in
 gen_audiosfx and gen_crime); A3327, A2EAC, AC418 and AC450 cite DPMI's
 lock 994F0 and unlock 9957D, which gen_soundinit's BYADDR list stubs.
 
+Every routine above now appears in a fresh trace_reach run of its
+generator (target-local traces: spellmaker, talk, itemmaker, death,
+effect, potionmaker, smallbits, bookread, screenopen, walk, picture,
+palstep, songjump).
+
+## Mutation checks
+
+| File | Mutants | Caught | Notes |
+|---|---|---|---|
+| src/jmem.rs (the route) | 4 | 3 | `return None` -> `return Some(())` survives: equivalent, the Engine's one caller (enginestart.rs 6A319) discards the result and only the Engine's `xn_check` can return true; dropping the return (falling through to the pool's check) is caught |
+| src/enginestart.rs (`xn_check`) | 2 | 2 | |
+| src/logbook.rs (`back`) | 6 | 5 | the copy page's flip as a dword (`w32(r32 ^ 1)`) survives: equivalent, xor 1 leaves the upper bytes as they were |
+| src/walk.rs (`climb_end`) | 16 | 15 | the heading's sign extension dropped survives: equivalent, the sum is masked to 7FFh |
+| src/picture.rs (`pool_free`) | 2 | 2 | |
+| src/shutdown.rs (`main_tables`) | 2 | 2 | |
+| src/sos.rs (`lock_push`) | 6 | 6 | three survived the first `0:f` cases (the list's empty head, the signed order, the link kept on insertion): the priorities (`pV`) and stale links (`qV`) the generator now plants catch them |
+
+tests/engine_routes.rs `last1_routes_run` also checks that the box ends
+the check: a broken pool block planted behind it is never looked at
+(the checker's site stays at line 118h, one box).
+
+## Engine defaults inventory
+
+`ENGINE_DEFAULTS=FILE` over tests/turns.rs and the 24 engine_* tests
+(25 binaries, all pass): **33 addresses, none unowned**. CE8D5 is gone.
+Three appear that audit-5's table doesn't list, each with an owner:
+
+- 50069, from `last1_routes_run` itself: the fatal box's text, which
+  the Engine keeps (`errors`) - noted stubbed above;
+- A2504, from engine_vid's three intro/movie tests (vid::start_sample):
+  noted stubbed above;
+- 3AF3F, the new game's intro film, from engine_intro's
+  `the_intro_makes_the_character` without a feed: run for real under a
+  feed (engine.rs), the same as creation's other front-end steps 3A3CE,
+  3F358 and 425F2.
+
 ## Checks
 
-(filled in below)
+- After merging master (last-3): `tools/quick.sh palstep screenopen
+  picture walk songjump engine_routes jmem checker` - every generator
+  regenerated the same, every test ok.
+- The five changed generators give the same bytes with LEAKCHECK=1;
+  `TESTS=... LEAKCHECK=1 tools/test_all.sh`: 8 binaries, 0 failed.
+- `cargo clippy --release --all-targets`: exit 0, no warnings.
+- `tools/coverage.py --classes`: exit 0 (every note's test and port
+  exist).
