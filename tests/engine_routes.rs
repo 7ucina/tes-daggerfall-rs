@@ -1013,3 +1013,61 @@ fn equipmisc_routines_run() {
         assert_eq!(e.defaulted().get(&a), None, "{a:x} runs for real");
     }
 }
+
+/// defaults-9's routes: each address runs its port in the Engine.
+#[test]
+fn defaults9_routines_run() {
+    let Some(mut e) = new_game() else { return };
+    let world = e.m.r32(0x19_5AC4);
+    // 82487: the riding sound's word set to -1
+    e.m.w32(0x1A_5AD0, 5);
+    answer(&mut e, 0x8_2487, &[]);
+    assert_eq!(e.m.r32(0x1A_5AD0), 0xFFFF_FFFF);
+    // 4B796: an everywhere-holiday's day told
+    let i = (0..0x35u32).find(|&i| e.m.r8(0x17_CA8E + i) == 0xFF).expect("an everywhere holiday");
+    let day = e.m.r16(0x17_CA24 + 2 * i) as u32;
+    e.m.w32(0x19_5BF4, (day - 1) * 1440 + 5);
+    e.m.w8(0x12_B508, 0);
+    answer(&mut e, 0x4_B796, &[]);
+    assert_eq!(e.m.r8(0x12_B508), 0x92, "the holiday told");
+    // 3C8B2: button 15h raises attribute 2 by a point left
+    let p = e.m.r32(0x19_5BE0);
+    e.m.w8(0x19_40D9, e.m.r8(0x19_40D9) | 4);
+    e.m.w32(0x46C, 100);
+    e.m.w32(0x19_0BE4, 0);
+    e.m.w8(0x19_626C, 2);
+    e.m.w16(p + 0x34, 50);
+    e.m.w16(p + 0x24, 50);
+    e.m.w16(0x19_0D64, 3);
+    answer(&mut e, 0x3_C8B2, &[0x15]);
+    assert_eq!((e.m.r16(p + 0x34), e.m.r16(p + 0x24), e.m.r16(0x19_0D64)), (51, 51, 2));
+    e.m.w8(0x19_40D9, e.m.r8(0x19_40D9) & !4);
+    // 6AED1: quest 7's line noted in a fresh logbook
+    let lb = 0x3E_E000;
+    e.m.mem[lb as usize..lb as usize + 0x1000].fill(0);
+    let old = e.m.r32(0x19_59B0);
+    e.m.w32(0x19_59B0, lb);
+    answer(&mut e, 0x6_AED1, &[7, 0x1234, 2]);
+    assert_eq!((e.m.r16(lb + 0x47), e.m.r16(lb + 0x47 + 0x40 + 4)), (7, 0x1234));
+    e.m.w32(0x19_59B0, old);
+    // 97101: an item given leaves no owner
+    let o = daggerfall::object::create_child(&mut e.m, world, 0, 0x6B).expect("an item");
+    e.m.w32(o + 0x2F, 0x1234);
+    e.m.w16(o + 0x47 + 0x43, 0);
+    answer(&mut e, 0x9_7101, &[o]);
+    assert_eq!(e.m.r32(o + 0x2F), 0, "no owner");
+    // 60430: a magic item made into an item block
+    let item = daggerfall::object::create_child(&mut e.m, world, 0, 0x100).expect("a block");
+    let before = e.m.mem[item as usize..item as usize + 0x80].to_vec();
+    answer(&mut e, 0x6_0430, &[item, 0xFFFF_FFFF]);
+    assert_ne!(e.m.mem[item as usize..item as usize + 0x80].to_vec(), before, "the item made");
+    // A0024: a block freed
+    let b = daggerfall::heap::alloc(&mut e.m, 0x40, 0x17_0C67, 1);
+    assert_ne!(b, 0);
+    answer(&mut e, 0xA_0024, &[b, 0x17_0C67, 2]);
+    // 3C0D3: the other skills shown in the box
+    answer(&mut e, 0x3_C0D3, &[]);
+    for a in [0x8_2487, 0x4_B796, 0x3_C8B2, 0x6_AED1, 0x9_7101, 0x6_0430, 0xA_0024, 0x3_C0D3] {
+        assert_eq!(e.defaulted().get(&a), None, "{a:x} runs for real");
+    }
+}
