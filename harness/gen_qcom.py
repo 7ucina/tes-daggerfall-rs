@@ -36,17 +36,23 @@ QB, TASKREC, LOC, FAC, CLS, WHO, BDC, LAST, MARK = (
     0x300000, 0x310000, 0x330000, 0x340000, 0x350000, 0x360000, 0x361000, 0x362000, 0x363000)
 BUFS = [(QB, 0x2000), (TASKREC, 0x100), (LOC, 0x400), (FAC, 0x100), (CLS, 0x100),
         (WHO, 0x40), (BDC, 0x40), (LAST, 0x40), (MARK, 0x40)]
-IMAGE = (0x10000, 0x1B4000 - 0x10000)  # the stack above is boot residue
+IMAGE = (0x10000, 0x1B4000 - 0x10000)
+GAP = (0x310100, 0x330000 - 0x310100)  # cleared per case, not digested  # the stack above is boot residue
 ACT, CLK, SEC9 = QB + 0x100, QB + 0x1000, QB + 0x1800
 FACID = 0x123
 
 # stubs: address -> registers read; returns per address
 STUBS = {
-    0x340A2: 2, 0x7212B: 0, 0x3EDF4: 3,
-    0x4CE24: 2, 0x4BCA6: 1, 0x295BE: 2, 0x29670: 2, 0x292C5: 2, 0x33764: 2, 0x6AED1: 3, 0x6B072: 2, 0x889DD: 2, 0x340F3: 2, 0x30275: 2, 0x3009A: 2, 0x341E7: 2,
-    0x290DD: 2, 0x4C874: 2, 0x4C835: 2, 0x4C8CF: 2, 0x4C890: 2,
+    0x7212B: 0, 0x3EDF4: 3,
+    0x4BCA6: 1, 0x295BE: 2, 0x29670: 2, 0x292C5: 2, 0x6AED1: 3, 0x6B072: 2,
+    0x290DD: 2,
     0x12B136: 0, 0x6D13E: 1, 0xC1500: 4, 0xA0040: 3, 0x4FF2E: 0,
-    0x69938: 3, 0x30F63: 2, 0x30FEF: 2, 0x297BA: 2,
+    0x69938: 3, 0x297BA: 2,
+    # the quest actions' own (qacts.rs: 340A2, 33764, 33EE7, 340F3, 341E7,
+    # 3009A, 30275, 4C835..4C8CF, 30F63, 30FEF, 889DD, 4CE24 run for real):
+    # the placement dispatch, a creature's outfit, the cast, the location
+    # revealed
+    0x78DDD: 1, 0x5ABE6: 3, 0x88213: 2,
     0x8661C: 2, 0x9B2E2: 1, 0x3F09F: 2, 0x7DE23: 1,
     # the item window 922F6 runs for real (invwin.rs): its drawing
     0x92349: 0,
@@ -102,7 +108,7 @@ def stub(addr, n):
         args = [m.reg(x) for x in REGS[:min(n, 4)]] + [m.stack_arg(i) for i in range(n - 4)]
         if addr == 0x45E45:
             ret = answers.choice([0, MARK])
-        elif addr in (0x290DD, 0x297BA, 0x8661C, 0x1EE84):
+        elif addr in (0x290DD, 0x297BA, 0x8661C, 0x1EE84, 0x77960):
             ret = answers.choice([0, 1, 1])
         elif addr == 0x6D13E:
             ret = answers.getrandbits(32)
@@ -148,7 +154,74 @@ NUMS = [-1, -2, 0, 1, 2, 3, 5, 9, 10, 50, 99, 100, 101, 0x8000, 360, 1439]
 TYPES = list(range(0x58)) + [6, 7, 0x10, 0x1F, 0x1D, 0x25, 0x34, 0x35, 0x43, 0x4D, 0x4F, 0x52, 0x54,
                              0x13, 0x39, 0x3E, 0x41, 0x50, 0x2A, 0x8]
 
-for n in range(count):
+# the aimed block (its own stream, after the random cases): one action of
+# the types qacts.rs runs, set up so their paths are reached - a site
+# record (+10h a quest object whose id the quest maps' root carries), the
+# twins, world people of the quest (kind 12h, +26h the quest's number,
+# +1Dh the person's), spell records of the action's number, locations of
+# its id
+AIM = int(sys.argv[5]) if len(sys.argv) > 5 else 300
+ra = random.Random((int(sys.argv[3]) if len(sys.argv) > 3 else 1) * 1000 + 1)
+SITE, SPELLREC = QB + 0x1C00, QB + 0x1900
+
+
+def aimed(ops):
+    ty = ra.choice([0, 0x16, 0x21, 0x1E, 0x1E, 0x27, 0x45, 0x45, 0x44, 0x1B, 0x22, 0x23, 0x2E, 0x30])
+    a = ACT
+    w(ops, QB + 0x20, '<h', 1)
+    w(ops, a, '<HH', ty, ra.choice([0, 0, 0, 2]))
+    w(ops, a + 6 + 7, '<i', -1)          # slot 0: always
+    w(ops, a + 0x51, '<H', 0xFFFF)       # no message when marked done
+    # the task records the ring and the roll set (slots 1-4); the fields
+    # below reuse slots 1-3's tails, so they are written after
+    for kk in range(1, 5):
+        w(ops, a + 6 + 15 * kk + 1, '<I', TASKREC + 4 * ra.randrange(64))
+        w(ops, a + 6 + 15 * kk + 7, '<i', ra.choice([-1, -2, 0, 1, 5]))
+    obj = ra.choice(OBJS)
+    w(ops, a + 0x20, '<I', obj)
+    w(ops, a + 0x25, '<I', ra.choice([SITE, SITE, SITE, 0]))
+    j, k = ra.choice(OBJS), ra.choice(OBJS)
+    w(ops, SITE + 0x10, '<I', j)
+    oid = ra.choice([0x10000 | ra.randrange(0x10000), ra.getrandbits(32)])
+    w(ops, j + 0x1F, '<I', oid)
+    w(ops, 0x1959A8, '<I', k)
+    w(ops, k + 0x1F, '<I', oid if ra.random() < 0.8 else ra.getrandbits(32))
+    w(ops, k + 0x37, '<I', 0)
+    w(ops, obj, '<B', ra.choice([2, 0x12, 0x41, 0, ra.randrange(256)]))
+    w(ops, obj + 0x33, '<I', ra.choice([0, 0, ra.choice([x for x in OBJS if x != obj])]))
+    w(ops, a + 0x1C, '<i', ra.choice([-1, -1, 0, 1]))
+    w(ops, a + 0x2F, '<I', ra.choice(OBJS + [ra.choice(OBJS)]))
+    # the quest's number (a byte people carry at +26h) and the people
+    qn = ra.randrange(256)
+    w(ops, QB, '<h', qn)
+    w(ops, 0x199764, '<I', QB)
+    pid = ra.randrange(0x10000)
+    w(ops, obj + 0x1D, '<H', pid)
+    for o in OBJS:
+        if o != obj and ra.random() < 0.6:
+            w(ops, o, '<B', 0x12)
+            w(ops, o + 0x26, '<B', qn if ra.random() < 0.8 else ra.randrange(256))
+            w(ops, o + 0x1D, '<H', pid if ra.random() < 0.7 else ra.randrange(0x10000))
+    # spell records of the action's number
+    num = ra.randrange(256)
+    w(ops, a + 0x2B, '<i', num)
+    w(ops, 0x195B04, '<I', SPELLREC)
+    hit = ra.randrange(8)
+    for i in range(8):
+        rec = SPELLREC + 0x59 * i
+        w(ops, rec + 0x2F, '<B', ra.choice([0, 1, 1]) if i != hit else 1)
+        w(ops, rec + 0x49, '<B', num if i == hit else ra.randrange(256))
+    # locations: one of the action's id among them (889DD)
+    lid = ra.randrange(1 << 20)
+    w(ops, a + 0x3A, '<i', lid)
+    nloc = ra.choice([0, 3, 10, 20])
+    w(ops, 0x196A28, '<i', nloc)
+    if nloc:
+        at = ra.randrange(nloc)
+        w(ops, LOC + 0x11 * at, '<I', lid | (ra.randrange(4096) << 20))
+
+
+for n in range(count + AIM):
     seed = r.getrandbits(32)
     answers.seed(n)
     ops = ['f %x %x %d' % (a, size, n * 16 + k) for k, (a, size) in enumerate(BUFS)]
@@ -329,9 +402,14 @@ for n in range(count):
     w(ops, qo + 0x37, '<I', 0)
     ops.append('w %x %s' % (qo + 0x4D, (r.choice(['s', 'S']) + '%07d' % r.choice([1, 2, 3, 9])).encode().hex()))
     w(ops, 0x12AC00, '<B', 0)
+    if n >= count:
+        aimed(ops)
     snap.restore()
     for a, size in BUFS:
         e.write(a, bytes(size))
+    # the gap after the task records: a clock's record index past the
+    # section reads there (clock_target), so no case may leave anything
+    e.write(GAP[0], bytes(GAP[1]))
     apply(ops)
     e.w32(emu.RAND_SEED, seed)
     log.clear()
