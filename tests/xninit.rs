@@ -243,10 +243,8 @@ fn matches_original() {
                     Some(())
                 });
                 assert_eq!(outcome(&m, &r), want_out, "{ctx}");
-                if want_out != "ok" {
-                    n += 1;
-                    continue;
-                }
+                // a fault's line carries the drawers as the fault left them
+                // (the writes before it kept), compared the same way
                 let v: Vec<String> = (0..5).map(|i| format!("{:x}", m.r32(0x12_A009 + 4 * i))).collect();
                 assert_eq!(format!("{} {:x}", v.join(" "), m.r32(0xC_EA48)), p[5], "{ctx}");
             }
