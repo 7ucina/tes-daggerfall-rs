@@ -100,6 +100,9 @@ def move(m):
     words = [m.u32(mv + k) for k in (0, 4, 8, 0xC, 0x10, 0x14, 0x18, 0x20, 0x24, 0x28)]
     f = script['flags'].pop(0) if script['flags'] else 0
     m.w16(0x196d64, f)
+    # (as the real routine does) the two values 76F3D puts back after
+    m.w8(0x196277, m.u8(0x196277) ^ 0x55)
+    m.w32(0x195c74, (m.u32(0x195c74) + 1) & 0xFFFFFFFF)
     return ['%x' % w for w in words] + ['%x' % f]
 
 
@@ -119,7 +122,8 @@ rec(0x8059b, 'D', ('eax',))
 rec(0x12b136, 'K', (), extra=lambda m: [mouse(m) or ''][:0])
 rec(0xcdd81, 'V', ('eax',), extra=lambda m: [frame(m) or ''][:0])
 rec(0x23c72, 'G', ('eax',), ret=sight,
-    extra=lambda m: ['stack' if m.reg('edx') >= 0x3e0000 else '%x' % m.reg('edx')])
+    extra=lambda m: ['stack %x %x %x' % tuple(m.u32(m.reg('edx') + k) for k in (7, 0xb, 0xf))
+                     if m.reg('edx') >= 0x3e0000 else '%x' % m.reg('edx')])
 rec(0x2257c, 'W', ('eax', 'edx', 'ecx'), extra=move)
 
 
@@ -133,7 +137,7 @@ OPS = ['guild', 'recharge', 'ingredient', 'content', 'maps', 'painting', 'show',
        'choose', 'ship', 'onship', 'menu', 'dungeon', 'row', 'crowded', 'fits']
 
 
-def case(n, op, aim=None):
+def case(n, op, aim=None, variant=None):
     pw.restore()
     calls.clear()
     writes = []
@@ -306,7 +310,7 @@ def case(n, op, aim=None):
         ','.join('%x' % v for v in script['sight']), ','.join('%x' % v for v in script['flags']),
         script['rec'].hex(), ','.join('%x.%x.%x' % s for s in script['mouse']) or '-',
         ','.join('%x' % v for v in script['pics']) or '-')
-    if aim is not None:
+    if aim is not None and variant is None:
         # the aimed block: a pointer the routine reads put at the top of
         # memory (the read past it faults), or the ingredient table all 0
         TOP = 0x2000000
@@ -329,6 +333,71 @@ def case(n, op, aim=None):
             w(0x195aa4, 4, TOP - aim.choice([7, 0xb, 0xf, 0x11]))
         elif op == 'invload':
             w(0x195d38, 4, aim.choice([1, 0x40000000, 0xffffffff]))
+    if variant is not None:
+        cam = e.u32(0x195aa4)
+        cx, cy, cz = (e.u32(cam + k) for k in (7, 0xb, 0xf))
+
+        def dist(x, z):
+            return e.call(0xc7fd9, eax=cx, edx=cz, ebx=x, ecx=z)
+        if variant == 'saved':
+            # the camera's record kept at 195FB1 (37h bytes) and the camera
+            for i in range(0x37):
+                w(0x195fb1 + i, 1, aim.getrandbits(8))
+            for i in range(0x37):
+                if i not in range(7, 0x13):
+                    w(cam + i, 1, aim.getrandbits(8))
+        elif variant == 'near':
+            # the object where the camera is (the things about it at 3Fh,
+            # 40h, 41h...; some of kind 13h), and one thing 3Fh across and
+            # 3 or 4 up (the height's quarter tips it to 40h)
+            for k in (7, 0xb, 0xf):
+                w(args[0] + k, 4, e.u32(cam + k))
+            world = e.u32(0x195ac4)
+            t = child(world, 0x60)
+            w(t, 1, 0x12)
+            w(t + 7, 4, (cx + 0x3f) & 0xffffffff)
+            w(t + 0xb, 4, (cy + aim.choice([3, 4, -3, -4])) & 0xffffffff)
+            w(t + 0xf, 4, cz)
+        elif variant == 'headings':
+            for k in (1, 3, 5):
+                w(args[0] + k, 2, aim.getrandbits(16))
+        elif variant in ('rowtie', 'row7', 'rowpos', 'ringtie'):
+            # the map object: the block's first child of kind 3Ch
+            mp = next(int(x.split(':')[3], 16) for x in writes if x.startswith('c:') and x.split(':')[2] == '240')
+            bx, bz = e.u32(mp + 7), e.u32(mp + 0xf)
+            if variant == 'row7':
+                for i in range(0x240):
+                    w(mp + 0x47 + i, 1, 1 if 7 * 64 <= i < 8 * 64 and aim.random() < 0.5 else 0)
+                w(cam + 0xb, 4, aim.choice([0, -0x100, -0x200]) & 0xffffffff)
+            elif variant == 'rowpos':
+                for i in range(0x240):
+                    w(mp + 0x47 + i, 1, 1 if i < 128 and aim.random() < 0.5 else 0)
+                w(cam + 0xb, 4, aim.choice([0x80, 0xff, 0x1, 0x7f]))
+            elif variant == 'ringtie':
+                for i in range(0x240):
+                    w(mp + 0x47 + i, 1, 0)
+                w(0x1a4fb8, 4, 0x20)
+                d = aim.choice([args[1], args[2], args[1] + 1, args[2] - 1])
+                for i in range(0x20):
+                    w(0x1a4ca0 + 0xc * i, 4, (cx + d) & 0xffffffff)
+                    w(0x1a4ca0 + 0xc * i + 8, 4, cz)
+            else:
+                # lo or hi exactly a marked cell's distance
+                row = args[1] if args[1] < 9 else 0
+                cells = [i for i in range(0x40) if e.u8(mp + 0x47 + (row << 6) + i)]
+                if cells:
+                    i = aim.choice(cells)
+                    d = dist((((i % 8) << 8) + bx + 0x80) & 0xffffffff, (((i // 8) << 8) + bz + 0x80) & 0xffffffff)
+                    if aim.random() < 0.5:
+                        args[2] = d
+                    else:
+                        args[3] = d
+                    args[2], args[3] = args[2], args[3]
+        if op == 'row':
+            regs = {'eax': args[0], 'edx': args[1], 'ebx': args[2], 'ecx': args[3]}
+        elif op == 'dungeon':
+            regs = {'eax': args[0], 'edx': args[1], 'ebx': args[2]}
+    if aim is not None:
         scr = 'sight:%s flags:%s rec:%s mouse:%s pics:%s' % (
             ','.join('%x' % v for v in script['sight']), ','.join('%x' % v for v in script['flags']),
             script['rec'].hex(), ','.join('%x.%x.%x' % s for s in script['mouse']) or '-',
@@ -364,3 +433,15 @@ ra = random.Random((int(sys.argv[3]) if len(sys.argv) > 3 else 1) * 1000 + 1)
 AIMED = ['guild', 'recharge', 'maps', 'ingredient', 'show', 'menu', 'row', 'dungeon', 'crowded', 'fits', 'invload']
 for n in range(count, count + AIM):
     case(n, ra.choice(AIMED), ra)
+
+# Second aimed block (seed * 1000 + 2): ties and states the first draws
+# miss: the camera's record at 195FB1, the object where the camera is
+# (the things about at 40h), its headings past 7FFFh, a row's lo / hi
+# exactly a marked cell's distance, only row 7 marked, the camera just
+# above the floor, the ring's points all at lo or hi.
+rb = random.Random((int(sys.argv[3]) if len(sys.argv) > 3 else 1) * 1000 + 2)
+VARIANTS = [('ship', 'saved'), ('choose', 'saved'), ('crowded', 'near'), ('fits', 'near'), ('fits', 'headings'),
+            ('dungeon', 'near'), ('row', 'rowtie'), ('dungeon', 'row7'), ('dungeon', 'rowpos'), ('dungeon', 'ringtie')]
+for n in range(count + AIM, count + 2 * AIM):
+    op, v = rb.choice(VARIANTS)
+    case(n, op, rb, v)

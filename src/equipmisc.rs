@@ -66,22 +66,14 @@ fn r8(m: &Machine, a: u32) -> u32 {
 /// An item object as the shops make them: a new 6Bh-byte child of
 /// `parent`, kind 2, with the world's kind's next id (8EB88) and the
 /// camera's place.
-fn new_item(m: &mut Machine, parent: u32, id_first: bool) -> Option<u32> {
+fn new_item(m: &mut Machine, parent: u32) -> Option<u32> {
     let o = create_child(m, parent, 0, 0x6B)?;
     m.w8(o, 2);
-    let at_camera = |m: &mut Machine| {
-        for k in [7, 0xB, 0xF] {
-            let v = m.r32(m.r32(CAMERA).wrapping_add(k));
-            m.w32(o + k, v);
-        }
-    };
-    if !id_first {
-        at_camera(m);
-    }
     let id = new_id(m, m.r32(m.r32(WORLD).wrapping_add(0x1F)) >> 16);
     m.w32(o + 0x1F, id);
-    if id_first {
-        at_camera(m);
+    for k in [7, 0xB, 0xF] {
+        let v = m.r32(m.r32(CAMERA).wrapping_add(k));
+        m.w32(o + k, v);
     }
     Some(o)
 }
@@ -92,7 +84,8 @@ fn half_level(m: &Machine) -> i32 {
 }
 
 /// 61326(o): a random ingredient (7D6AE 0..2Ah until its value at 187966
-/// isn't 0; no bound) as a new 0-byte child: kind 14h, +15h word 3, +1Bh
+/// isn't 0; the port gives up after 1000h re-rolls, a bound, where the
+/// original spins for good) as a new 0-byte child: kind 14h, +15h word 3, +1Bh
 /// the ingredient.
 pub fn ingredient(m: &mut Machine, o: u32) -> Option<()> {
     let mut k = range(m, 0, 0x2A)? as u32;
@@ -103,7 +96,6 @@ pub fn ingredient(m: &mut Machine, o: u32) -> Option<()> {
         }
         tries += 1;
         if tries > 0x1000 {
-            // (the original spins for good on a table of zeros)
             m.bound_stop();
             return None;
         }
@@ -120,7 +112,7 @@ pub fn ingredient(m: &mut Machine, o: u32) -> Option<()> {
 /// 1, then with a d100 below 25 a random ingredient (61326) and +6Bh its
 /// value + 5000, else +6Bh 5000.
 fn recharge_item(m: &mut Machine, h: &mut impl EquipHooks, parent: u32) -> Option<()> {
-    let o = new_item(m, parent, true)?;
+    let o = new_item(m, parent)?;
     m.w8(o + 0x15, m.r8(o + 0x15) | 0x20);
     item_of_kind(m, h, 0x1B, 1, o + 0x47)?;
     if range(m, 1, 100)? < 0x19 {
@@ -165,7 +157,7 @@ pub fn guild_stock(m: &mut Machine, h: &mut impl EquipHooks, shelf: u32, marked:
     if m.faulted() {
         return None;
     }
-    let o = new_item(m, shelf, true)?;
+    let o = new_item(m, shelf)?;
     m.w8(o + 0x15, m.r8(o + 0x15) | 0x20);
     item_of_kind(m, h, 0x1B, 0, o + 0x47)?;
     if letters != 0 {

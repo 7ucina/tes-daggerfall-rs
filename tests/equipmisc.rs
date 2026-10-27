@@ -129,7 +129,12 @@ impl SupportHooks for Rec {
             }
             0x2_3C72 => {
                 let v = self.sight.pop_front().unwrap_or(0);
-                let at = if arg(1) >= 0x3E_0000 { "stack".to_string() } else { format!("{:x}", arg(1)) };
+                let o = arg(1);
+                let at = if o >= 0x3E_0000 {
+                    format!("stack {:x} {:x} {:x}", m.r32(o + 7), m.r32(o + 0xB), m.r32(o + 0xF))
+                } else {
+                    format!("{o:x}")
+                };
                 self.calls.push(format!("G {:x} {at} {v:x}", arg(0)));
                 v
             }
@@ -142,6 +147,9 @@ impl SupportHooks for Rec {
                 }
                 s += &format!(" {f:x}");
                 m.w16(0x19_6D64, f as u16);
+                // (as the real routine does) the values 76F3D puts back
+                m.w8(0x19_6277, m.r8(0x19_6277) ^ 0x55);
+                m.w32(0x19_5C74, m.r32(0x19_5C74).wrapping_add(1));
                 self.calls.push(s);
                 0
             }
