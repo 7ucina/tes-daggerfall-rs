@@ -1,0 +1,228 @@
+# Routines tools/coverage.py can't see as ported from the doc convention
+# (a doc comment opening with the routine's address), with the evidence.
+# Tab-separated: ADDR  KIND  PORT  TEST  WHY
+#   KIND  inline    ported inside a tested caller's port (a visitor, a
+#                   wrapper, a table entry); PORT is the function that does
+#                   its work, TEST a test whose generator runs the original
+#                   with this routine for real (tools/trace_reach.py shows
+#                   it running there) and compares the port against it
+#         modelled  the C runtime's start-up and the like, modelled as a
+#                   whole by PORT and checked by TEST
+#         stubbed   a hardware/extender call stubbed the same way on both
+#                   sides; PORT is where the port stubs it, TEST checks it
+#         dead      no reference anywhere in the image, or only from other
+#                   dead routines (tools/rawrefs.py); PORT and TEST are '-'
+#                   or TEST names a listing in docs/ showing it
+# coverage.py fails if a TEST file, a `fn` in it, or a PORT `fn` is missing.
+# Evidence for the inline/modelled entries: docs/rounds/audit-3.md.
+
+# --- library start-up and inline library routines (docs/rounds/libs.md); each test traced running it
+9DEB4	modelled	boot::boot	boot	_cstart_ entry (libs.md): dos.boot runs the C start-up, gen_boot compares DGROUP and the DPMI arena after it
+9DF2C	modelled	boot::boot	boot	_cstart_: DOS version, extender, PSP, stack (libs.md)
+A394C	modelled	boot::boot	boot	C start-up: the stack set-up (libs.md)
+A8D1C	modelled	boot::boot	boot	C start-up: stack left (libs.md)
+ADE7C	modelled	boot::boot	boot	C start-up: a default word (libs.md)
+A399C	modelled	boot::boot	boot	C start-up: the file-handle table (libs.md)
+A3A37	modelled	boot::boot	boot	C start-up: argv, its splitter A3AF4 is boot::split_args (libs.md)
+9DB3F	modelled	boot::boot	boot	C start-up: the break handler's vectors saved and set (libs.md)
+BAF6D	modelled	boot::boot	boot	C start-up: the break handler's vectors (libs.md)
+9DBC8	modelled	boot::boot	boot	C start-up: the break handler's table at 1892F4 (libs.md)
+9DBFE	modelled	boot::boot	boot	C start-up: the message handler [189330] set (libs.md)
+A35B4	modelled	boot::boot	boot	the memory checker's state cleared (libs.md)
+BB1A0	modelled	boot::boot	boot	the memory checker's state: DS/SS saved (libs.md)
+B7207	modelled	boot::boot	boot	the memory checker's state cleared (libs.md)
+B71D0	modelled	boot::boot	boot	the memory checker's state cleared (libs.md)
+AD028	modelled	boot::boot	boot	the memory checker's start-up (libs.md)
+ACE73	modelled	boot::boot	boot	the memory checker's start-up (libs.md)
+ACE37	modelled	boot::boot	boot	the memory checker's start-up (libs.md)
+B7455	modelled	boot::boot	boot	the memory checker's start-up (libs.md)
+A349C	modelled	boot::boot	boot	the memory checker's start-up (libs.md)
+BB27E	modelled	boot::boot	boot	the memory checker's start-up (libs.md)
+A33C9	modelled	boot::boot	boot	the checker's "on?" test (libs.md)
+A3477	modelled	boot::boot	boot	the checker's "on?" test (libs.md)
+A34B0	modelled	boot::boot	boot	a shared epilogue of the checker's tests (libs.md)
+B33A3	modelled	boot::boot	boot	the near heap's DPMI blocks (libs.md)
+B3525	modelled	boot::boot	boot	the near heap's DPMI blocks (libs.md)
+B80BD	inline	heap::malloc	heap	the checker's malloc core, inside heap::malloc (B8191) (libs.md)
+B81A5	inline	heap::free	heap	the checker's free core, inside heap::free (B828B) (libs.md)
+B819D	inline	heap::free	heap	the checker's free core helper (libs.md)
+A3078	inline	stdio::fopen	config	inside fopen A3093 (libs.md)
+A317F	inline	stdio::vfscanf	config	fscanf's frame for AA307 (libs.md)
+A31F6	inline	stdio::fclose	config	close the stream, release its record, inside fclose A31C7 (libs.md)
+B73B9	inline	stdio::filbuf	config	_filbuf ACB1C's DOS read (libs.md)
+B727C	inline	stdio::tell	config	inside the file position ACD0E (libs.md)
+AD875	inline	printf::convert	printf	inside AD9FF's conversion (libs.md)
+A3580	inline	cstring::memcpy_mc	cstring	the checker's enter around the checked mem routines (libs.md)
+A3594	inline	cstring::memcpy_mc	cstring	the checker's leave around the checked mem routines (libs.md)
+A988B	inline	cstring::strncpy_at	dungeonblock	the checker step of the checked strncpy A14E8 (libs.md); runs under gen_dungeonblock
+A3828	inline	clib::set_errno	fileio	errno's address, inside A3805 (libs.md)
+ADE76	inline	clib::set_errno	fileio	errno's address (libs.md)
+ADE70	inline	clib::set_errno	fileio	_doserrno's address (libs.md)
+A9878	inline	clib::find_result	audiodrv	DOS-error path: the DOS error to errno (libs.md); runs under gen_audiodrv
+9DC1F	inline	random::rand	random	the seed's address, inside rand/srand 9DC25/9DC49 (libs.md)
+B36E0	inline	heap::nmalloc	gameinit	__nmemneed inside _nmalloc A95CE, always "no" (libs.md); runs under gen_gameinit
+A1272	inline	xninit::keyboard_handler	xninit	_dos_getvect for XnGine's keyboard handler (libs.md)
+A12A6	inline	xninit::keyboard_handler	xninit	_dos_setvect for XnGine's keyboard handler (libs.md)
+A970F	inline	xninit::keyboard_handler	xninit	the int 21h behind _dos_setvect (libs.md)
+A1416	inline	clib::dos_findfirst	disktables	copies the DTA only under extender type 9; the game's is 1, so it returns at once (libs.md); runs under gen_disktables
+A1439	inline	clib::dos_findfirst	disktables	the DTA copy back, a no-op under extender type 1 (libs.md); runs under gen_disktables
+A1516	inline	character::powi	progress	pow with the game's only (integral) exponent, 1.04^level in 3D2B6 (libs.md)
+A166C	inline	character::powi	progress	pow's entry for 3D2B6's 1.04^level (libs.md)
+A167C	inline	turnmisc::chop	turnmisc	x87 FISTP chop, ported inline where used (libs.md)
+9DB11	stubbed	config::exit	config	exit(code): the port reports it through its exit hooks, the harness stops a run there (libs.md)
+
+# --- visitors and wrappers ported inside their callers (docs/rounds/world-2.md, quests-2.md)
+2631D	inline	arrive::lights	arrive	263D0's visit, done inside the port of 263D0 (world-2)
+62FBE	inline	creature::free_anim_slot	creature	63003's marks, done inside its port (world-2)
+2FB8B	inline	damage::wake_all	attack	2FBCC's visit (kind 12h with +24h = 99 woken), the closure in wake_all (world-2)
+8EB25	inline	enter::walk_all	enter	8EB52's visit, which visits nothing (world-2)
+8ECEE	inline	object::total_size	saveload	8ED15's visit, the block sizes summed (world-2); runs under gen_saveload
+8E3A7	inline	object::post_order	object	8E3F7's twin walk (world-2)
+8E649	inline	object::find_item	object	its walk's visitor, in find_item's closure (world-2)
+8E721	inline	object::find_kind	object	its walk's visitor, in find_kind's closure (world-2)
+8E7AE	inline	object::count_kind	object	its walk's visitor, in count_kind's closure (world-2)
+8E8E9	inline	object::find_by_id	object	its walk's visitor, in find_by_id's closure (world-2)
+8EDB8	inline	object::find_quest_object	saveload	its walk's visitor, in find_quest_object's closure (world-2); runs under gen_saveload
+8EAA7	inline	enter::delete_class	enter	8EAF1's visit, in delete_class (world-2)
+2FEBC	inline	qacts::cast_on_people	qcom	the person-id visitor of the cast on the quest's people (quests-2)
+
+# --- dead code: tools/rawrefs.py raw-reference scan (audit-3)
+1167F	dead	-	docs/rounds/audit-3.md	no reference anywhere in the image (sosez.c)
+120EB	dead	-	docs/rounds/audit-3.md	referenced only from other dead routines (profile.c)
+12203	dead	-	docs/rounds/audit-3.md	no reference anywhere in the image (profile.c)
+122F1	dead	-	docs/rounds/audit-3.md	referenced only from other dead routines (profile.c)
+124BF	dead	-	docs/rounds/audit-3.md	referenced only from other dead routines (profile.c)
+1270C	dead	-	docs/rounds/audit-3.md	no reference anywhere in the image (profile.c)
+127EB	dead	-	docs/rounds/audit-3.md	no reference anywhere in the image (profile.c)
+128A2	dead	-	docs/rounds/audit-3.md	no reference anywhere in the image (profile.c)
+1296A	dead	-	docs/rounds/audit-3.md	no reference anywhere in the image (profile.c)
+12A76	dead	-	docs/rounds/audit-3.md	no reference anywhere in the image (profile.c)
+12BBB	dead	-	docs/rounds/audit-3.md	no reference anywhere in the image (profile.c)
+14048	dead	-	docs/rounds/audit-3.md	no reference anywhere in the image (engsupp.c)
+1449D	dead	-	docs/rounds/audit-3.md	no reference anywhere in the image (engsupp.c)
+1647E	dead	-	docs/rounds/audit-3.md	no reference anywhere in the image (talk.c)
+16507	dead	-	docs/rounds/audit-3.md	no reference anywhere in the image (talk.c)
+16907	dead	-	docs/rounds/audit-3.md	no reference anywhere in the image (talk.c)
+1B2ED	dead	-	docs/rounds/audit-3.md	no reference anywhere in the image (talk.c+)
+1B36A	dead	-	docs/rounds/audit-3.md	no reference anywhere in the image (talk.c+)
+1C7D6	dead	-	docs/rounds/audit-3.md	no reference anywhere in the image (faction.c)
+1C8DE	dead	-	docs/rounds/audit-3.md	no reference anywhere in the image (faction.c)
+1F7B3	dead	-	docs/rounds/audit-3.md	referenced only from other dead routines (tavern.c)
+1F89F	dead	-	docs/rounds/audit-3.md	no reference anywhere in the image (tavern.c)
+1F958	dead	-	docs/rounds/audit-3.md	no reference anywhere in the image (tavern.c)
+1FA3A	dead	-	docs/rounds/audit-3.md	referenced only from other dead routines (tavern.c)
+1FAB2	dead	-	docs/rounds/audit-3.md	referenced only from other dead routines (tavern.c)
+1FB3F	dead	-	docs/rounds/audit-3.md	referenced only from other dead routines (tavern.c)
+209F3	dead	-	docs/rounds/audit-3.md	no reference anywhere in the image (song.c)
+2956B	dead	-	docs/rounds/audit-3.md	no reference anywhere in the image (automap.c+)
+2CBA6	dead	-	docs/rounds/audit-3.md	no reference anywhere in the image (qcom.c+)
+2F62C	dead	-	docs/rounds/audit-3.md	no reference anywhere in the image (damage.c; world-2)
+2FD75	dead	-	docs/rounds/audit-3.md	no reference anywhere in the image (damage.c+)
+2FDB0	dead	-	docs/rounds/audit-3.md	no reference anywhere in the image (damage.c+)
+35A64	dead	-	docs/rounds/audit-3.md	no reference anywhere in the image (sky.c)
+3D6FF	dead	-	docs/rounds/audit-3.md	no reference anywhere in the image (text.c)
+3E653	dead	-	docs/rounds/audit-3.md	no reference anywhere in the image (text.c)
+3E6B1	dead	-	docs/rounds/audit-3.md	referenced only from other dead routines (text.c)
+3EFF9	dead	-	docs/rounds/audit-3.md	no reference anywhere in the image (text.c)
+3F052	dead	-	docs/rounds/audit-3.md	no reference anywhere in the image (text.c)
+4062E	dead	-	docs/rounds/audit-3.md	no reference anywhere in the image (text.c+)
+41455	dead	-	docs/rounds/audit-3.md	no reference anywhere in the image (people.c; world-2)
+42E0C	dead	-	docs/rounds/audit-3.md	no reference anywhere in the image (keys.c)
+44E20	dead	-	docs/rounds/audit-3.md	no reference anywhere in the image (kludge.c)
+44E52	dead	-	docs/rounds/audit-3.md	no reference anywhere in the image (kludge.c)
+44F85	dead	-	docs/rounds/audit-3.md	no reference anywhere in the image (kludge.c)
+4504D	dead	-	docs/rounds/audit-3.md	referenced only from other dead routines (kludge.c)
+4596E	dead	-	docs/rounds/audit-3.md	referenced only from other dead routines (kludge.c)
+45AED	dead	-	docs/rounds/audit-3.md	referenced only from other dead routines (kludge.c)
+45C9D	dead	-	docs/rounds/audit-3.md	no reference anywhere in the image (kludge.c)
+45CF5	dead	-	docs/rounds/audit-3.md	no reference anywhere in the image (kludge.c)
+47B2F	dead	-	docs/rounds/audit-3.md	no reference anywhere in the image (parse.c)
+49950	dead	-	docs/rounds/audit-3.md	no reference anywhere in the image (parse.c)
+4B25B	dead	-	docs/rounds/audit-3.md	no reference anywhere in the image (tamriel.c+)
+4CB2F	dead	-	docs/rounds/audit-3.md	no reference anywhere in the image (quests.c+)
+4CD10	dead	-	docs/rounds/audit-3.md	no reference anywhere in the image (quests.c+)
+4D1E6	dead	-	docs/rounds/audit-3.md	referenced only from other dead routines (note.c)
+4D402	dead	-	docs/rounds/audit-3.md	no reference anywhere in the image (note.c)
+4D904	dead	-	docs/rounds/audit-3.md	note.c: in the handler table 185148, which only the dead 4D402 names
+4DA4A	dead	-	docs/rounds/audit-3.md	referenced only from other dead routines (note.c)
+4DABF	dead	-	docs/rounds/audit-3.md	referenced only from other dead routines (note.c)
+4DD12	dead	-	docs/rounds/audit-3.md	referenced only from other dead routines (note.c)
+4DF27	dead	-	docs/rounds/audit-3.md	referenced only from other dead routines (note.c)
+4E02D	dead	-	docs/rounds/audit-3.md	referenced only from other dead routines (note.c)
+4E108	dead	-	docs/rounds/audit-3.md	note.c: in the handler table 185148, which only the dead 4D402 names
+4E173	dead	-	docs/rounds/audit-3.md	note.c: in the handler table 185148, which only the dead 4D402 names
+4E18B	dead	-	docs/rounds/audit-3.md	note.c: in the handler table 185148, which only the dead 4D402 names
+4E1BC	dead	-	docs/rounds/audit-3.md	note.c: in the handler table 185148, which only the dead 4D402 names
+4E227	dead	-	docs/rounds/audit-3.md	note.c: in the handler table 185148, which only the dead 4D402 names
+4E2AB	dead	-	docs/rounds/audit-3.md	referenced only from other dead routines (note.c)
+4E30F	dead	-	docs/rounds/audit-3.md	note.c: in the handler table 185148, which only the dead 4D402 names
+4E360	dead	-	docs/rounds/audit-3.md	note.c: in the handler table 185148, which only the dead 4D402 names
+4E466	dead	-	docs/rounds/audit-3.md	note.c: in the handler table 185148, which only the dead 4D402 names
+4E48B	dead	-	docs/rounds/audit-3.md	note.c: in the handler table 185148, which only the dead 4D402 names
+4E4E1	dead	-	docs/rounds/audit-3.md	note.c: in the handler table 185148, which only the dead 4D402 names
+4E508	dead	-	docs/rounds/audit-3.md	note.c: in the handler table 185148, which only the dead 4D402 names
+4E5C7	dead	-	docs/rounds/audit-3.md	note.c: in the handler table 185148, which only the dead 4D402 names
+4E612	dead	-	docs/rounds/audit-3.md	note.c: in the handler table 185148, which only the dead 4D402 names
+4E729	dead	-	docs/rounds/audit-3.md	note.c: in the handler table 185148, which only the dead 4D402 names
+4E77D	dead	-	docs/rounds/audit-3.md	note.c: in the handler table 185148, which only the dead 4D402 names
+4E7B6	dead	-	docs/rounds/audit-3.md	note.c: in the handler table 185148, which only the dead 4D402 names
+4E80C	dead	-	docs/rounds/audit-3.md	note.c: in the handler table 185148, which only the dead 4D402 names
+4E86A	dead	-	docs/rounds/audit-3.md	note.c: in the handler table 185148, which only the dead 4D402 names
+4E8C8	dead	-	docs/rounds/audit-3.md	referenced only from other dead routines (note.c)
+4E917	dead	-	docs/rounds/audit-3.md	referenced only from other dead routines (note.c)
+4E9B4	dead	-	docs/rounds/audit-3.md	referenced only from other dead routines (note.c)
+4EA3C	dead	-	docs/rounds/audit-3.md	referenced only from other dead routines (note.c)
+4EAF4	dead	-	docs/rounds/audit-3.md	note.c: in the handler table 185148, which only the dead 4D402 names
+4EB71	dead	-	docs/rounds/audit-3.md	referenced only from other dead routines (note.c)
+4EBAC	dead	-	docs/rounds/audit-3.md	referenced only from other dead routines (note.c)
+4EC16	dead	-	docs/rounds/audit-3.md	referenced only from other dead routines (note.c)
+4EC7A	dead	-	docs/rounds/audit-3.md	referenced only from other dead routines (note.c+)
+4ECAE	dead	-	docs/rounds/audit-3.md	no reference anywhere in the image (init.c)
+50A25	dead	-	docs/rounds/audit-3.md	no reference anywhere in the image (init.c)
+54B27	dead	-	docs/rounds/audit-3.md	no reference anywhere in the image (custom.c)
+5852D	dead	-	docs/rounds/audit-3.md	no reference anywhere in the image (itemmakr.c)
+585D6	dead	-	docs/rounds/audit-3.md	referenced only from other dead routines (itemmakr.c)
+5A2BE	dead	-	docs/rounds/audit-3.md	no reference anywhere in the image (book.c)
+5A6A3	dead	-	docs/rounds/audit-3.md	no reference anywhere in the image (book.c+)
+5A6ED	dead	-	docs/rounds/audit-3.md	no reference anywhere in the image (book.c+)
+5F0A0	dead	-	docs/rounds/audit-3.md	no reference anywhere in the image (equip.c)
+5FFE5	dead	-	docs/rounds/audit-3.md	no reference anywhere in the image (equip.c)
+6007C	dead	-	docs/rounds/audit-3.md	no reference anywhere in the image (equip.c)
+60184	dead	-	docs/rounds/audit-3.md	no reference anywhere in the image (equip.c)
+6228A	dead	-	docs/rounds/audit-3.md	no reference anywhere in the image (equip.c+)
+622EB	dead	-	docs/rounds/audit-3.md	no reference anywhere in the image (monster.c; world-2)
+6243B	dead	-	docs/rounds/audit-3.md	referenced only from the dead 622EB (monster.c; world-2)
+684E9	dead	-	docs/rounds/audit-3.md	no reference anywhere in the image (trade.c; world-2)
+7C908	dead	-	docs/rounds/audit-3.md	no reference anywhere in the image (loadsave.c+)
+7C965	dead	-	docs/rounds/audit-3.md	no reference anywhere in the image (loadsave.c+)
+7C9C2	dead	-	docs/rounds/audit-3.md	no reference anywhere in the image (loadsave.c+)
+7CF09	dead	-	docs/rounds/audit-3.md	no reference anywhere in the image (support.c)
+7DEFC	dead	-	docs/rounds/audit-3.md	no reference anywhere in the image (support.c)
+7E00E	dead	-	docs/rounds/audit-3.md	no reference anywhere in the image (support.c)
+7EC28	dead	-	docs/rounds/audit-3.md	no reference anywhere in the image (support.c)
+7F093	dead	-	docs/rounds/audit-3.md	referenced only from other dead routines (support.c)
+7F0C9	dead	-	docs/rounds/audit-3.md	no reference anywhere in the image (support.c)
+7F0F3	dead	-	docs/rounds/audit-3.md	referenced only from other dead routines (support.c)
+7F6A4	dead	-	docs/rounds/audit-3.md	no reference anywhere in the image (support.c)
+7F7EA	dead	-	docs/rounds/audit-3.md	no reference anywhere in the image (support.c)
+7F896	dead	-	docs/rounds/audit-3.md	no reference anywhere in the image (support.c)
+8066F	dead	-	docs/rounds/audit-3.md	referenced only from other dead routines (intrface.c)
+806DD	dead	-	docs/rounds/audit-3.md	no reference anywhere in the image (intrface.c)
+80FAB	dead	-	docs/rounds/audit-3.md	no reference anywhere in the image (intrface.c)
+80FCD	dead	-	docs/rounds/audit-3.md	no reference anywhere in the image (intrface.c)
+82657	dead	-	docs/rounds/audit-3.md	referenced only from other dead routines (intrface.c+)
+8269B	dead	-	docs/rounds/audit-3.md	referenced only from other dead routines (intrface.c+)
+82750	dead	-	docs/rounds/audit-3.md	no reference anywhere in the image (intrface.c+)
+8896D	dead	-	docs/rounds/audit-3.md	no reference anywhere in the image (maplogic.c)
+88B98	dead	-	docs/rounds/audit-3.md	no reference anywhere in the image (maplogic.c+)
+8A858	dead	-	docs/rounds/audit-3.md	no reference anywhere in the image (spfx.c)
+8AC0E	dead	-	docs/rounds/audit-3.md	no reference anywhere in the image (spfx.c)
+8C286	dead	-	docs/rounds/audit-3.md	no reference anywhere in the image (names.c+)
+8E2CC	dead	-	docs/rounds/audit-3.md	referenced only from other dead routines (object.c)
+8ED52	dead	-	docs/rounds/audit-3.md	referenced only from other dead routines (object.c+)
+8ED87	dead	-	docs/rounds/audit-3.md	no reference anywhere in the image (object.c+)
+95EDB	dead	-	docs/rounds/audit-3.md	no reference anywhere in the image (inven.c)
+98573	dead	-	docs/rounds/audit-3.md	no reference anywhere in the image (inven.c)
+99C1B	dead	-	docs/rounds/audit-3.md	no reference anywhere in the image (color.c+)
+9CD32	dead	-	docs/rounds/audit-3.md	no reference anywhere in the image (travel.c)
+9D960	dead	-	docs/rounds/audit-3.md	no reference anywhere in the image (travel.c)

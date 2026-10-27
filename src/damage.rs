@@ -259,7 +259,7 @@ pub fn hurt_flash(m: &mut Machine, h: &mut impl ScreenHooks, amount: i32) {
     shake(m, amount.clamp(4, 0x20).wrapping_shl(3));
 }
 
-/// XnGine's CD53C: the hurt flash's red sieve, colour F6h on every other
+/// CD53C (XnGine's): the hurt flash's red sieve, colour F6h on every other
 /// pixel of the clip's rows from [142944]: n = [14294C] - [142944] rows
 /// make n / 2 pairs, a row of the even columns of 140h then one of the
 /// odd; an odd n starts with an odd row. Kept: the pairs counted down to

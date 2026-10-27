@@ -7,7 +7,12 @@ addresses listed in src/*_ported.txt (handler tables) do.
 With --classes (needs DAGGER_EXE), every routine is put in one class
 instead (see classify() below): tested, ported-untested, hooked,
 unreferenced; totals by routine and by byte, then per module.
-Usage: coverage.py [--classes] [re/decomp/functions.tsv] [re/modules.txt]"""
+tools/coverage_notes.tsv adds what the doc convention can't show (inline
+ports, modelled start-up, stubbed hardware, dead code), each with a test;
+a doc comment opening with a span (`3937B..3988A:`) cites every routine
+inside it.
+Usage: coverage.py [--classes [-v [--why]] [--traces DIR]]
+                   [re/decomp/functions.tsv] [re/modules.txt]"""
 import bisect
 import glob
 import os
@@ -16,7 +21,8 @@ import sys
 
 root = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..')
 classes = '--classes' in sys.argv
-args = [a for a in sys.argv[1:] if not a.startswith('-')]
+traces_dir = sys.argv[sys.argv.index('--traces') + 1] if '--traces' in sys.argv else None
+args = [a for a in sys.argv[1:] if not a.startswith('-') and a != traces_dir]
 ftsv = args[0] if args else os.path.join(root, 're/decomp/functions.tsv')
 mtxt = args[1] if len(args) > 1 else os.path.join(root, 're/modules.txt')
 funcs = {}
@@ -45,12 +51,71 @@ for p in glob.glob(os.path.join(root, 'src/**/*.rs'), recursive=True):
             for h in re.findall(r'\b[0-9A-F]{5,6}\b', re.sub(r'\([^)]*\)', '', m.group(1))):
                 if int(h, 16) in funcs:
                     cited.add(int(h, 16))
+        # a doc comment opening with a span, `3937B..3988A: the cost
+        # formulas`: every routine wholly inside it is ported there
+        r = re.match(r'\s*///\s*([0-9A-F]{5,6})\.\.([0-9A-F]{5,6})\b', line)
+        if trait_depth is None and opening and r:
+            lo, hi = int(r.group(1), 16), int(r.group(2), 16)
+            for a, n in funcs.items():
+                if lo <= a and a + n <= hi:
+                    cited.add(a)
 # handler tables keep their ported addresses in src/*_ported.txt
 for p in glob.glob(os.path.join(root, 'src/*_ported.txt')):
     for line in open(p):
         for h in re.findall(r'\b([0-9A-Fa-f]{5,6})\b', line.split('#')[0]):
             if int(h, 16) in funcs:
                 cited.add(int(h, 16))
+# tools/coverage_notes.tsv: routines the doc convention can't show, each
+# with its evidence (see that file's header). Every entry names a test
+# that exists and a port function that exists, or the run fails.
+NOTE_KINDS = ('inline', 'modelled', 'stubbed', 'dead')
+notes = {}
+note_errors = []
+srcs_text = {p: open(p).read() for p in glob.glob(os.path.join(root, 'src/**/*.rs'), recursive=True)}
+for n, line in enumerate(open(os.path.join(root, 'tools/coverage_notes.tsv')), 1):
+    if not line.strip() or line.startswith('#'):
+        continue
+    f = line.rstrip('\n').split('\t')
+    if len(f) != 5:
+        note_errors.append('line %d: %d fields, want 5' % (n, len(f)))
+        continue
+    addr, kind, port, test, why = f
+    a = int(addr, 16)
+    if a not in funcs:
+        note_errors.append('line %d: %s is not a function start' % (n, addr))
+    if kind not in NOTE_KINDS:
+        note_errors.append('line %d: kind %r' % (n, kind))
+    if kind != 'dead':
+        # the test: tests/NAME.rs, or NAME::fn inside it
+        tname = test.split('::')[0]
+        tpath = os.path.join(root, 'tests', tname + '.rs')
+        if not os.path.exists(tpath):
+            note_errors.append('line %d: no tests/%s.rs' % (n, tname))
+        elif '::' in test and ('fn ' + test.split('::')[1] + '(') not in open(tpath).read():
+            note_errors.append('line %d: no fn %s in tests/%s.rs' % (n, test.split('::')[1], tname))
+        # the port: module::function, which must be defined in src/
+        mod, _, fn = port.partition('::')
+        if not any(('fn ' + fn + '(') in t or ('fn ' + fn + '<') in t
+                   for p, t in srcs_text.items() if os.path.basename(p) == mod + '.rs'):
+            note_errors.append('line %d: no fn %s in src/%s.rs' % (n, fn, mod))
+    elif test != '-' and not os.path.exists(os.path.join(root, test)):
+        # a dead routine's evidence: '-' or a file showing it (a listing)
+        note_errors.append('line %d: no %s' % (n, test))
+    notes[a] = (kind, port, test, why)
+if note_errors:
+    sys.exit('tools/coverage_notes.tsv:\n  ' + '\n  '.join(note_errors))
+# --traces DIR: which differential generator runs each routine in the
+# original (tools/trace_reach.py's output, one file per generator)
+ran_under = {}
+if traces_dir:
+    for p in sorted(glob.glob(os.path.join(traces_dir, '*.txt'))):
+        name = os.path.basename(p)[:-4]
+        if not os.path.exists(os.path.join(root, 'tests', name + '.rs')):
+            continue
+        for line in open(p):
+            line = line.strip()
+            if line:
+                ran_under.setdefault(int(line, 16), name)
 mods = []
 for line in open(mtxt):
     name, _, _, span = line.split()
@@ -166,6 +231,19 @@ def classify():
              known to run it (it may still run inside Engine tests);
     hooked   not ported, but the port or a generator names it (an answer
              arm, a hook, a stub): something stands in for it;
+    (tools/coverage_notes.tsv, each entry with its evidence:)
+    tested   also an 'inline' note: ported inside a tested caller's port;
+    modelled the C runtime's start-up and the like, modelled as a whole
+             (boot.rs) and checked by the named test;
+    stubbed  hardware or extender calls stubbed the same way on both sides;
+    exercised (with --traces DIR: DIR/NAME.txt from tools/trace_reach.py
+             per generator) not cited as a port, but the original runs it
+             under generator NAME whose tests/NAME.rs compares the port
+             against that run: the port reproduces whatever of its effects
+             that test compares (inside a caller's port, or as a stub the
+             generator also stubs - see -v for the generator);
+    dead     no reference anywhere in the image (or only from other dead
+             routines), confirmed with tools/rawrefs.py;
     none     named nowhere in src/ or harness/; split by whether the
              original reaches it from main 10010 through direct calls
              (calls through tables aren't followed, so 'unreached' is an
@@ -241,10 +319,15 @@ def classify():
     pointed = set().union(*(t[2] for t in tables(exe, starts_sorted)))
     cls = {}
     for a in funcs:
-        if a in tested:
+        note = notes.get(a, ('',))[0]
+        if a in tested or note == 'inline':
             cls[a] = 'tested'
+        elif note in ('modelled', 'stubbed', 'dead'):
+            cls[a] = note
         elif a in cited:
             cls[a] = 'ported'
+        elif a in ran_under:
+            cls[a] = 'exercised'
         elif a in named_h or a in named_s:
             cls[a] = 'hooked'
         elif a in reach_direct:
@@ -262,7 +345,8 @@ def classify():
 
 if classes:
     cls = classify()
-    names = ('tested', 'ported', 'hooked', 'none-reached', 'none-table', 'none-linked', 'none-pointed', 'none-unreached')
+    names = ('tested', 'ported', 'modelled', 'stubbed', 'exercised', 'hooked', 'none-reached', 'none-table',
+             'none-linked', 'none-pointed', 'none-unreached', 'dead')
     for part, keep in (('game (below C0000h)', lambda a: a < 0xc0000),
                        ('XnGine (C0000h on)', lambda a: a >= 0xc0000)):
         xs = [a for a in funcs if keep(a)]
@@ -284,7 +368,14 @@ if classes:
         print('%-14s %s' % (m, '  '.join('%4d/%-10d' % tuple(per[m][c]) for c in names)))
     if '-v' in sys.argv or os.environ.get('COVERAGE_LIST'):
         for a in sorted(cls):
-            print('%X\t%d\t%s\t%s' % (a, funcs[a], cls[a], module_of(a)))
+            row = '%X\t%d\t%s\t%s' % (a, funcs[a], cls[a], module_of(a))
+            # --why: a fifth column with the evidence (the note's test, the
+            # generator a routine ran under); without it the listing keeps
+            # the four columns tools/rawrefs.py reads
+            if '--why' in sys.argv:
+                why = notes[a][2] if a in notes else ran_under.get(a, '')
+                row += '\t' + why
+            print(row)
     sys.exit(0)
 
 game = [a for a in funcs if a < 0xc0000]

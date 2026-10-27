@@ -24,8 +24,12 @@ seen = set()
 sink = open(out, 'a', buffering=1)
 
 
-def block(uc, addr, size, user):
-    if addr in funcs and addr not in seen:
+def block(uc, addr, size, em):
+    # a stubbed routine's first block starts before its stub (a code hook
+    # at its address) takes over, so it would look run: skip whatever the
+    # generator stubs (a stub that sometimes lets the routine run is
+    # missed - an undercount, never a false "ran")
+    if addr in funcs and addr not in seen and addr not in em.hooks:
         seen.add(addr)
         sink.write('%X\n' % addr)
 
@@ -35,7 +39,7 @@ init = emu.Emu.__init__
 
 def hooked(self, *a, **k):
     init(self, *a, **k)
-    self.uc.hook_add(UC_HOOK_BLOCK, block, begin=0x10000, end=0x170000)
+    self.uc.hook_add(UC_HOOK_BLOCK, block, self, begin=0x10000, end=0x170000)
 
 
 emu.Emu.__init__ = hooked
