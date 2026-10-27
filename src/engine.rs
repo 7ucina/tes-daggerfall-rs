@@ -998,6 +998,16 @@ impl Defaults {
                 let _ = crate::book::close(m, &mut Screens(self));
                 return 0;
             }
+            // a page's picture 5A1C8 (loaded for real) and the jump to a
+            // page 5A3BC (book.rs)
+            0x5_A1C8 => {
+                let _ = crate::book::picture(m, &mut Screens(self), args.first().copied().unwrap_or(0));
+                return 0;
+            }
+            0x5_A3BC => {
+                let _ = crate::book::jump(m, &mut Screens(self));
+                return 0;
+            }
             // 7B222, the save and load screen (savescreen.rs): its loop
             // waits for a key or a click, so only under a feed
             0x7_B222 if self.feed.is_some() => {

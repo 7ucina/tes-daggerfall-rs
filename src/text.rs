@@ -31,7 +31,10 @@
 //! with a conversation have them (src/text_talk_ported.txt, gen_talk.py).
 //! Still unported: %sp (37856), which opens the spellmaker's name entry
 //! (8C566's text field on XnGine 142790, then the message box 3EC2A) -
-//! presentation only. Any other gives None. A handler returning a pointer
+//! presentation only (spellmaker::name_entry ports it for the button).
+//! The digit code 1hn (49DD4, persona_name) is ported but left out of
+//! text_ported.txt: the generators that may reach it keep flagging it U
+//! (tests/bookbits.rs checks it). Any other gives None. A handler returning a pointer
 //! below 1000 goes to the fatal error box (None: the game ended).
 
 use crate::calendar::{date_string, holiday_index};
@@ -530,6 +533,35 @@ fn leader(m: &mut Machine, at: u32, twice: bool, seed_of: impl FnOnce(&Machine) 
     Some(r)
 }
 
+/// 49DD4 (the digit code "1hn", reached past the letter tables): the
+/// persona's name (crime.rs's 20BBB): with no seed ([190CD4] 0, the
+/// player as the persona) the player's first word (CE3E3: the bytes
+/// above 20h of [195BE0]'s, then a 0) copied to 190FE4; else 4A07F: the
+/// name `seeded` gives (8B43B) in the region's set ([1841E3] at
+/// [190D1F] sign-extended) with the gender [190D20].
+pub fn persona_name(m: &mut Machine, seeded: impl FnOnce(&mut Machine, u8, u8, u32) -> Option<u32>) -> Option<u32> {
+    let seed = m.r32(0x19_0CD4);
+    if seed != 0 {
+        let set = m.r8(0x18_41E3u32.wrapping_add(m.r8(0x19_0D1F) as i8 as i32 as u32));
+        return seeded(m, set, m.r8(0x19_0D20), seed);
+    }
+    let (mut d, mut s) = (WORK, m.r32(0x19_5BE0));
+    loop {
+        let c = m.r8(s);
+        if m.faulted() {
+            return None;
+        }
+        if c <= 0x20 {
+            break;
+        }
+        m.w8(d, c);
+        d = d.wrapping_add(1);
+        s = s.wrapping_add(1);
+    }
+    m.w8(d, 0);
+    if m.faulted() { None } else { Some(WORK) }
+}
+
 /// A handler by its address; None if not ported.
 fn handler(m: &mut Machine, h: &mut impl TextHooks, at: u32) -> Option<u32> {
     let blank = m.r32(BLANK);
@@ -751,6 +783,7 @@ fn handler(m: &mut Machine, h: &mut impl TextHooks, at: u32) -> Option<u32> {
                 Ok((gender, seed)) => names::seeded_name(m, m.r8(0x18_41E3 + region), gender, seed)?,
             }
         }
+        0x4_9DD4 => persona_name(m, names::seeded_name)?,
         0x4_9577 => m.r32(REGIONS + 4 * m.r8(0x19_6269) as u32),
         0x4_6F24 => m.r32(REGIONS + 4 * m.r8(0x19_6268) as u32),
         0x4_9A0E => m.r32(REGIONS + 4 * m.r8(m.r32(0x19_5D28) + 7) as u32),
