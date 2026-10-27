@@ -131,10 +131,20 @@ The guards, by group:
 - **A526A:** its one raw "reference" is the bytes of `push 0xA52` and
   the call after it, at its register-push entry.
 
+## Retrace check
+
+The full retrace with the fixed tracer (`target/final7/trace_all.sh`)
+ran all 248 generators, with cases capped at 100 as at audit-4. Nine hit
+their time cap with partial traces: effect, diseaseday, qinit, frame,
+model, vid, creation, view, turns. Their audit-4 traces count too.
+Neither the new traces nor audit-4's run any of the 521 routines noted
+dead or unreachable in tools/coverage_notes.tsv. None of the five open
+routines below runs either.
+
 ## Left
 
-- **Five routines (176 bytes)** wait for the full retrace (running,
-  `target/final7/trace_audio.sh`):
+- **Five routines (176 bytes)** that no trace runs, even after the full
+  retrace and the audio one (`target/final7/trace_audio.sh`):
   - A6CB3 (`mov ax, ds; ret`, called by SOS's event handler A77EB);
   - the one-byte `ret` hooks A367D and A3A36;
   - the SOS mixer entries B131D and B0A5B, which are reached through
