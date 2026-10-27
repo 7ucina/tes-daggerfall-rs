@@ -374,6 +374,11 @@ impl Defaults {
         if let Some(r) = crate::engineequip::route(m, self, addr, args) {
             return r;
         }
+        // world leftovers: the night's spawns, pools and the sky's buffers
+        // freed, haggling's offer settled (engineworld.rs)
+        if let Some(r) = crate::engineworld::route(m, self, addr, args) {
+            return r;
+        }
         // the HUD's and the screens' pictures, the font, the message lines
         // (enginedraw.rs); a message line's text kept for the front end too
         if addr == 0x7_CBA1 {
@@ -489,6 +494,18 @@ impl Defaults {
                     crate::joystick::axes(m);
                     return 0;
                 }
+                // libs: the file routines hooks reach by address (the
+                // controls file, the enchanting dump, the stock files):
+                // opens 6CD6E (data, where 6D13E says), 6CDAB (hard disk)
+                // and 6CE0D (created there), read A00CB, write A0B42, lseek
+                // A006E and close 9DEA7 / A3917 - on the DOS model
+                0x6_CD6E => return disk::open(m, a(0)).unwrap_or(u32::MAX),
+                0x6_CDAB => return disk::open_hd(m, a(0)).unwrap_or(u32::MAX),
+                0x6_CE0D => return crate::rumour::create_hd(m, a(0)).unwrap_or(u32::MAX),
+                0xA_00CB => return crate::clib::read(m, a(0), a(1), a(2)),
+                0xA_0B42 => return crate::clib::write(m, a(0), a(1), a(2)),
+                0xA_006E => return crate::clib::lseek(m, a(0), a(1), a(2)),
+                0x9_DEA7 | 0xA_3917 => return crate::clib::close(m, a(0)),
                 // 9D986: the journey's "Days left" over the map (travel.rs;
                 // its text 7CA1F and the frame CDD81 through here)
                 0x9_D986 => {

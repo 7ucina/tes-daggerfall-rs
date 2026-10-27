@@ -79,8 +79,9 @@ fn typing_matches_the_original() {
         let frames: Vec<Vec<u32>> = w[12].split(',').map(|f| f.split(':').map(hex).collect()).collect();
         let Engine { m, h, .. } = &mut e;
         let mut hk = Mouse { h, shown: 0 };
+        // the answers so far are kept: a fault's line carries them too
+        let mut answers = Vec::new();
         let r = m.guard(|m| {
-            let mut answers = Vec::new();
             for fr in &frames {
                 m.w8(0x14_2307, fr[0] as u8);
                 for (a, &v) in [0x14_2353, 0x14_2355, 0x14_234F, 0x14_2357].iter().zip(&fr[1..]) {
@@ -88,18 +89,25 @@ fn typing_matches_the_original() {
                 }
                 answers.push(format!("{:x}", daggerfall::textfield::frame(m, &mut hk)?));
             }
-            Some(answers)
+            Some(())
         });
         let shown = hk.shown;
         let m = &e.m;
-        let got = match r.flatten() {
-            Some(answers) if !m.faulted() => {
+        // ok and a fault (memory as the fault left it) both carry the
+        // state; a hang only its outcome
+        let outcome = match r.flatten() {
+            Some(()) if !m.faulted() => Some("ok"),
+            _ if m.faulted() || m.latched() => Some("fault"),
+            _ => None,
+        };
+        let got = match outcome {
+            Some(o) => {
                 let mut st = Vec::new();
                 for &(a, k) in STATE.iter() {
                     st.extend_from_slice(&m.mem[a as usize..(a + k) as usize]);
                 }
                 format!(
-                    "ok | answers {} mouse {shown} | scr {:08x} text {:08x} kept {:08x} st {:08x}",
+                    "{o} | answers {} mouse {shown} | scr {:08x} text {:08x} kept {:08x} st {:08x}",
                     answers.join(","),
                     common::fnv(&m.mem[scr..scr + 64000]),
                     common::fnv(&m.mem[at..at + 0x100]),
@@ -107,10 +115,10 @@ fn typing_matches_the_original() {
                     common::fnv(&st)
                 )
             }
-            _ => "fault".to_string(),
+            None => "hang".to_string(),
         };
         let want = f[2..].join(" | ");
-        let want = if want.starts_with("fault") || want.starts_with("hang") { "fault".to_string() } else { want };
+        let want = if want.starts_with("hang") { "hang".to_string() } else { want };
         if got != want {
             bad.push(format!("{}: want {want}, got {got}", f[0]));
         }

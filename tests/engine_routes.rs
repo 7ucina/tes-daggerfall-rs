@@ -1031,3 +1031,85 @@ fn house_routes_run() {
     answer(&mut e, 0x8_24C1, &[]);
     assert_eq!(e.m.r8(0x19_40DB) & 0x20, 0, "824C1 ended the climb");
 }
+
+/// world-2's routes (engineworld.rs): the night's spawns 26508 (its
+/// rolls drawn, the creatures through spawn.rs), the sky's buffers 3503D
+/// and a pool 69F39 freed and marked, haggling's offer 686DA settled
+/// against the player's gold and the mode popped.
+#[test]
+fn world2_routines_run() {
+    let Some(mut e) = new_game() else { return };
+    let seed = e.m.r32(daggerfall::random::SEED);
+    // the creatures made in the object pool (deleted again here: the
+    // dungeon has no room 77960 accepts for them)
+    let (base, size) = (e.m.r32(0x19_5E1C) as usize, e.m.r32(0x19_5E24) as usize);
+    let pool = e.m.mem[base..base + size].to_vec();
+    answer(&mut e, 0x2_6508, &[0]);
+    assert_ne!(e.m.mem[base..base + size].to_vec(), pool, "the night's creatures made");
+    assert_eq!(e.defaulted().get(&0x2_6508), None, "26508 runs for real");
+    assert_eq!(e.defaulted().get(&0x2_66C7), None, "its spawns run spawn.rs");
+    assert_ne!(e.m.r32(daggerfall::random::SEED), seed, "its rolls drawn");
+    for (at, v) in [(0x19_8500u32, 0x30_0000u32), (0x19_8504, 0), (0x19_70E0, 0x9797_9797), (0x19_70E4, 0x30_1000)] {
+        e.m.w32(at, v);
+    }
+    answer(&mut e, 0x3_503D, &[]);
+    let got: Vec<u32> = [0x19_8500u32, 0x19_8504, 0x19_70E0, 0x19_70E4].iter().map(|&a| e.m.r32(a)).collect();
+    assert_eq!(got, [0x9797_9797, 0, 0x9797_9797, 0x9797_9797], "the set buffers freed");
+    let pool = 0x30_2000;
+    e.m.w32(pool + 4, 0x30_4000);
+    answer(&mut e, 0x6_9F39, &[pool]);
+    assert_eq!(e.m.r32(pool + 4), 0x9797_9797, "the pool's block freed");
+    let rec = 0x30_3000;
+    e.m.w32(0x19_5BE0, rec);
+    e.m.w32(rec + 0x85, 100);
+    for (v, want) in [(100u32, 100u32), (101, 0), (0xFFFF_FFFF, 0xFFFF_FFFF)] {
+        e.m.w16(daggerfall::msgbox::DEPTH, 2);
+        answer(&mut e, 0x6_86DA, &[v]);
+        assert_eq!(e.m.r32(0x19_5B0C), want, "offer {v:x} against 100 gold");
+        assert_eq!(e.m.r16(daggerfall::msgbox::DEPTH), 1, "the mode popped");
+    }
+    // last: the live object pool's block freed (8D9B9)
+    assert_ne!(e.m.r32(0x19_5E1C), 0x9797_9797);
+    answer(&mut e, 0x8_D9B9, &[]);
+    assert_eq!(e.m.r32(0x19_5E1C), 0x9797_9797, "the object pool freed");
+}
+
+/// libs: the file routines hooks reach by address run on the DOS model -
+/// a file created on the hard disk (6CE0D), written (A0B42), wound back
+/// (A006E), read (A00CB), closed (9DEA7), opened again (6CDAB) and closed
+/// (A3917).
+#[test]
+fn file_routines_run() {
+    let Some(mut e) = new_game() else { return };
+    let at = daggerfall::disk::SCRATCH + 0xE000;
+    let (name, data, back) = (at, at + 0x40, at + 0x80);
+    for (i, b) in b"LIBS.TMP\0".iter().enumerate() {
+        e.m.w8(name + i as u32, *b);
+    }
+    for i in 0..10u32 {
+        e.m.w8(data + i, 0x30 + i as u8);
+    }
+    let h = answer(&mut e, 0x6_CE0D, &[name]);
+    assert!((h as i32) >= 5, "a handle: {h:x}");
+    assert_eq!(answer(&mut e, 0xA_0B42, &[h, data, 10]), 10, "written");
+    assert_eq!(answer(&mut e, 0xA_006E, &[h, 3, 0]), 3, "wound to 3");
+    assert_eq!(answer(&mut e, 0xA_00CB, &[h, back, 4]), 4, "read");
+    assert_eq!((0..4).map(|i| e.m.r8(back + i)).collect::<Vec<_>>(), b"3456", "the bytes from 3");
+    assert_eq!(answer(&mut e, 0x9_DEA7, &[h]), 0, "closed");
+    let g = answer(&mut e, 0x6_CDAB, &[name]);
+    assert!((g as i32) >= 5, "opened again: {g:x}");
+    assert_eq!(answer(&mut e, 0xA_00CB, &[g, back, 20]), 10, "all ten bytes");
+    assert_eq!(answer(&mut e, 0xA_3917, &[g]), 0, "closed");
+    assert_eq!(answer(&mut e, 0xA_00CB, &[g, back, 4]), u32::MAX, "a closed handle reads nothing");
+    // 6CD6E: a data file where 6D13E says (ARENA2)
+    for (i, b) in b"TEXT.RSC\0".iter().enumerate() {
+        e.m.w8(name + i as u32, *b);
+    }
+    let t = answer(&mut e, 0x6_CD6E, &[name]);
+    assert!((t as i32) >= 5, "TEXT.RSC opened: {t:x}");
+    assert_eq!(answer(&mut e, 0xA_00CB, &[t, back, 2]), 2, "read from it");
+    answer(&mut e, 0x9_DEA7, &[t]);
+    for a in [0x6_CE0D, 0xA_0B42, 0xA_006E, 0xA_00CB, 0x9_DEA7, 0x6_CDAB, 0xA_3917, 0x6_CD6E] {
+        assert_eq!(e.defaulted().get(&a), None, "{a:x} runs for real");
+    }
+}
