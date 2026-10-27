@@ -489,13 +489,18 @@ for n in range(count + AIM, count + AIM + AIM2):
 # stand-still test's terms at their edges.
 STEP = emu.STACK_TOP - 8 - 0x44
 rr = random.Random((int(sys.argv[3]) if len(sys.argv) > 3 else 1) * 1000 + 3)
-AIM3 = int(sys.argv[7]) if len(sys.argv) > 7 else 400
+AIM3 = int(sys.argv[7]) if len(sys.argv) > 7 else 1600
 for n in range(count + AIM + AIM2, count + AIM + AIM2 + AIM3):
     snap.restore()
     for a, s in ((TEX, 0x100), (MSG, 0x100), (REGREC, 0x40)):
         e.write(a, bytes(s))
     e.write(BOOK, fill(n + 900000, 256 * 0x59))
     seed = rr.getrandbits(32)
+    if rr.random() < 0.2:
+        # the walker's first roll (rand(): the seed x 41C64E6Dh + 3039h,
+        # bits 16..30) with its low byte 80h: 0 to a byte mask, not 7Fh
+        while (((seed * 0x41C64E6D + 0x3039) & 0xFFFFFFFF) >> 16) & 0xFF != 0x80:
+            seed = (seed + 1) & 0xFFFFFFFF
     pb = PLAYER + 0x47
     w, h = rr.choice([1, 2, 3, 4]), rr.choice([1, 1, 2, 3, 4])
     wx, wz = rr.getrandbits(32), rr.getrandbits(32)
@@ -523,7 +528,7 @@ for n in range(count + AIM + AIM2, count + AIM + AIM2 + AIM3):
              (0x19627b, 1, rr.choice(list(range(0xDF, 0xEA)) + [0, rr.randrange(256)])),
              (0xc23d4, 4, c23d4), (0xc27ed, 4, c27ed), (0xc28c4, 4, KMAP),
              (0x195ab0, 4, rr.choice([0, 1, 4, 8, 0x10, 0x40, rr.getrandbits(32)])),
-             (0x1940d6, 1, rr.choice([0, 0, 0x40, rr.randrange(256)])), (0x19628e, 1, rr.choice([0, 0, 1])),
+             (0x1940d6, 1, rr.choice([0, 0, 0x40, rr.randrange(256)])), (0x19628e, 1, rr.choice([0, 0, 1, 2, 0x80])),
              (0x1996ec, 4, rr.choice([0, 1, 2, 3, 4, 0xFFFFFFFF])), (0x195b14, 4, ncre),
              (0x1996f4, 4, npeople), (emu.RAND_SEED, 4, seed)]
     setup += [(0xc2893 + 4 * i, 4, v) for i, v in enumerate(quarters)]
@@ -544,8 +549,18 @@ for n in range(count + AIM + AIM2, count + AIM + AIM2 + AIM3):
                   (p + 0x2B, 4, rr.choice([0, rr.randrange(0x10000), rr.getrandbits(32)])),
                   (p + 7, 4, px & 0xFFFFFFFF), (p + 0xB, 4, rr.randrange(0x400)), (p + 0xF, 4, pz & 0xFFFFFFFF)]
     setup += [(0x190504 + 4 * i, 4, c) for i, c in enumerate(rr.sample(POOL, ncre))]
+    at = rr.choice(POOL)
     for a, wd, v in setup:
         e.write(a, (v & ((1 << (8 * wd)) - 1)).to_bytes(wd, 'little'))
+    others = [x for x in people if x and x != at]
+    if others and rr.random() < 0.4:
+        # another of the area's people close by the walker (the retry
+        # turn, and 406DC's 40h at its edge)
+        q = rr.choice(others)
+        near = rr.choice([0x10, 0x30, 0x3F, 0x40, 0x41, 0x60, 0xAC])
+        for k, v in ((7, (e.u32(at + 7) + near) & 0xFFFFFFFF), (0xF, e.u32(at + 0xF))):
+            setup.append((q + k, 4, v))
+            e.w32(q + k, v)
     cseed, kseed = rr.getrandbits(32), rr.getrandbits(32)
     lo, hi = rr.choice([(0, 256), (4, 256), (0, 1), (40, 256), (0, 0x64), (256, 256)])
     mask = rr.choice([0x3F, 0x3F, 0x01, 0xC0, 0xFF])
@@ -554,7 +569,6 @@ for n in range(count + AIM + AIM2, count + AIM + AIM2 + AIM3):
     e.write(KMAP, kindmap(kseed, mask))
     scr = 'cells:%x:%x:%x kinds:%x:%x real:1 place:1' % (cseed, lo, hi, kseed, mask)
     calls.clear()
-    at = rr.choice(POOL)
     dist = rr.choice([0, 0x10, 0xBF, 0xC0, 0xC1, 0x400, 0xFFFFFFFF, rr.getrandbits(32)])
     op = 'walk %x %x %x' % (at, dist, STEP)
     try:

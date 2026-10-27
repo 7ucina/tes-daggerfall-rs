@@ -287,6 +287,6 @@ fn matches_original() {
         assert_eq!(format!("{ds} {:x}", m.r32(SEED)), p[4], "case {n}: {}", p[2]);
         cases += 1;
     }
-    assert_eq!(cases, 2600);
+    assert_eq!(cases, 3800);
     assert!(sent > 500);
 }
