@@ -2,8 +2,8 @@
 choice of foe 61CBC, deciding 615E0, closing in 63512 with its steps
 63846/63FCF/63ED8 and the compass 6379A, the animation state 62700/62855,
 turning 62229, noises 6310D/633BC, hearing 6328F, taking the player on
-631DD, picking spells 629F8/62B0A/62C15 (8EA20) and casting 62D57, the
-knock back 2F824, gravity 80CF9, falling 63B47, settling 2682B and
+631DD, picking spells 629F8/62B0A/62C15 and its twin 62CB6 (8EA20) and
+casting 62D57, the knock back 2F824, gravity 80CF9, falling 63B47, settling 2682B and
 XnGine's polar point CE6E2.
 
 A pool-backed world (harness/poolworld.py), made in this order every
@@ -169,6 +169,7 @@ HEAD = [0.2] * 9 + [0.69, 0.83, 0.64, 0.45, 0.1, 0.36, 0.75, 0.72, 0.9, 0.5]
 MODES = ['ranged', 'aimcast', 'strike', 'touch', 'ignore', 'held', 'nearp', 'generic']
 HEADN = 800
 
+anys = [0]
 for n in range(count):
     pw.restore()
     e.write(0, LOW)
@@ -274,7 +275,11 @@ for n in range(count):
         op, addr, args = 'takes', 0x631dd, [r.randrange(0x40)]
     elif k < 0.81:
         op, addr, args = r.choice(['aimed', 'touch', 'any']), 0, [r.randrange(4)]
-        addr = {'aimed': 0x629f8, 'touch': 0x62b0a, 'any': 0x62c15}[op]
+        # 'any' alternates 62C15 and its twin 62CB6 (the same code but for
+        # its jumps; neither has a caller): any_spell ports both
+        if op == 'any':
+            anys[0] += 1
+        addr = {'aimed': 0x629f8, 'touch': 0x62b0a, 'any': 0x62cb6 if anys[0] % 2 else 0x62c15}[op]
     elif k < 0.86:
         op, addr, args = 'cast', 0x62d57, [c0, r.choice([player, crs[1]])]
     elif k < 0.89:
