@@ -29,6 +29,7 @@ pub mod converse;
 pub mod creature;
 pub mod crime;
 pub mod custom;
+pub mod customclass;
 pub mod crt;
 pub mod cstring;
 pub mod damage;
