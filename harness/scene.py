@@ -13,7 +13,12 @@ What main does that the harness can't, and what stands in:
   too: stubbed, logged;
 - 68A1D (the sound start-up) returns 1 as it does with sound; 4ED36 ends
   with the "Unable to initialize the sound" box otherwise;
-- 4F3F6, the character screen 50220 shows, is stubbed;
+- 4F3F6, the character screen 50220 shows, runs for real: its paper doll
+  (58E15) is what copies the character's face into [195B78], the face the
+  HUD's 5CE17 draws every frame (stubbing it, as this harness once did,
+  left that 800h-byte buffer unfilled, and 5CE17 then copied 256 rows of
+  whatever followed it over the middle of the view: the band at rows
+  ~45..110 every scene frame showed, docs/rounds/sceneband.md);
 - main's own file check 9DC59 answers -1 under dos.py (main would call its
   exit helpers 9DA1C/9DAEE/9DB11; the harness goes on);
 - 4FF11, 4BA70 and 3A325 (the intro's screens and movies) and 3A3CE (the
@@ -63,7 +68,6 @@ class Scene:
         e.stub(0xce918, lambda m: e.w32(0x46c, (e.u32(0x46c) + m.reg('eax')) & 0xffffffff))
         e.record(0x152b00, 'TMR', self.log, regs=())
         e.record(0x68a1d, 'SND', self.log, regs=(), ret=lambda: 1)
-        e.record(0x4f3f6, 'CHR', self.log, regs=())
         e.call(0x827c3, eax=e.u32(argv + 4))
         r = e.call(0x9dc59) & 0xFFFFFFFF
         if r < 0x80000000:

@@ -479,3 +479,89 @@ pub fn release(m: &mut Machine, ptr: u32, file: u32, line: u32) {
     mc_site(m, file, line);
     checked_free(m, ptr);
 }
+
+/// _heapwalk's answers.
+pub const HEAP_OK: u32 = 0;
+pub const HEAP_EMPTY: u32 = 1;
+pub const HEAP_BADNODE: u32 = 3;
+pub const HEAP_END: u32 = 4;
+
+/// A2A84 _heapwalk over the heaps from `heap`: `entry` (+0 the block,
+/// +4 its selector, +6 its size, +0Ah 1 while free) moves to the next
+/// block. An entry of 0 starts at `heap`'s first block; a block whose
+/// length doesn't move forward is a bad node; the end of the last heap
+/// clears the entry.
+pub fn heap_walk(m: &mut Machine, entry: u32, heap: u32) -> u32 {
+    if heap == 0 {
+        return HEAP_EMPTY;
+    }
+    let p = m.r32(entry);
+    let (mut h, mut cur);
+    if p == 0 {
+        h = heap;
+        cur = heap.wrapping_add(0x2C);
+    } else {
+        // the heap holding p (or the last one)
+        h = m.r32(HEAP_FIRST);
+        loop {
+            let next = m.r32(h.wrapping_add(8));
+            if next == 0 || (h <= p && p < next) {
+                break;
+            }
+            h = next;
+        }
+        let end = (m.r32(p) & !1).wrapping_add(p);
+        if end <= p {
+            return HEAP_BADNODE;
+        }
+        cur = end;
+    }
+    while m.r32(cur) == 0xFFFF_FFFF {
+        let next = m.r32(h.wrapping_add(8));
+        if next == 0 {
+            m.w16(entry + 4, 0);
+            m.w32(entry + 0xA, 0);
+            m.w32(entry + 6, 0);
+            m.w32(entry, 0);
+            return HEAP_END;
+        }
+        h = next;
+        cur = next.wrapping_add(0x2C);
+    }
+    m.w32(entry + 0xA, 1);
+    m.w16(entry + 4, crate::xninit::SEL_DATA as u16);
+    m.w32(entry, cur);
+    m.w32(entry + 6, m.r32(cur) & !1);
+    if m.r8(cur) & 1 != 0 {
+        m.w32(entry + 0xA, 0);
+    }
+    HEAP_OK
+}
+
+/// A2A76 _nheapwalk: _heapwalk over the near heap [18D75C].
+pub fn nheap_walk(m: &mut Machine, entry: u32) -> u32 {
+    let heap = m.r32(HEAP_FIRST);
+    heap_walk(m, entry, heap)
+}
+
+/// A2A2B _heapchk with the checker off: the operation noted (2) and
+/// nothing checked, 0. None with the checker on (its check isn't ported).
+pub fn heap_chk(m: &mut Machine) -> Option<u32> {
+    if m.r8(MC_ENABLED) != 0 {
+        return None;
+    }
+    mc_enter(m, 2);
+    mc_leave(m);
+    Some(0)
+}
+
+/// A29BA (the checker's check of one block) with the checker off: the
+/// operation noted (3), 0. None with the checker on.
+pub fn block_chk(m: &mut Machine) -> Option<u32> {
+    if m.r8(MC_ENABLED) != 0 {
+        return None;
+    }
+    mc_enter(m, 3);
+    mc_leave(m);
+    Some(0)
+}
