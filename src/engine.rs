@@ -372,6 +372,11 @@ impl Defaults {
         if let Some(r) = crate::engineequip::route(m, self, addr, args) {
             return r;
         }
+        // world leftovers: the night's spawns, pools and the sky's buffers
+        // freed, haggling's offer settled (engineworld.rs)
+        if let Some(r) = crate::engineworld::route(m, self, addr, args) {
+            return r;
+        }
         // the HUD's and the screens' pictures, the font, the message lines
         // (enginedraw.rs); a message line's text kept for the front end too
         if addr == 0x7_CBA1 {
