@@ -263,6 +263,10 @@ pub struct Defaults {
     /// Engine::turn gives None, the machine `bounded`): tests/turns.rs's
     /// `stop` line, where the original's next step isn't ported.
     pub stop_at: Option<u32>,
+    /// Routines answered 0 even where the Engine would run them (a feed
+    /// plays the video player C1500 for real): tests/turns.rs's, as
+    /// harness/gen_turns.py stubs them on the original's side.
+    pub stubbed: Vec<u32>,
 }
 
 /// 733AD's pick buffer (the original's a local on its stack): the
@@ -317,7 +321,7 @@ impl Defaults {
         }
         // past a fault (or a stop) the original made no more calls: none
         // answered (a port's later calls would run on rolled-back state)
-        if m.stopped() {
+        if m.stopped() || self.stubbed.contains(&addr) {
             return 0;
         }
         // routines the core reaches by address that are ported: run, not

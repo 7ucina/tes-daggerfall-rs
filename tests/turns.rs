@@ -61,6 +61,9 @@ fn turns_match_the_original() {
                 eprintln!("defaulted in the turns: {:x?}", e.defaulted());
             }
             let mut s = Engine::scene_at(&img, start).expect("scene");
+            // gen_turns stubs the video player C1500 (the death's movie)
+            // on the original's side; a fed block would otherwise play it
+            s.h.stubbed.push(0xC_1500);
             if std::env::var_os("TURN_DEFAULTS").is_some() {
                 eprintln!("defaulted in the set-up: {:x?}", s.defaulted());
                 eprintln!("mouse 12AC00: {:02x?}", &s.m.mem[0x12_AC00..0x12_AC10]);
