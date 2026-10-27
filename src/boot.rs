@@ -40,6 +40,9 @@ pub fn boot(image: &Image, args: &[&str], env: &[&str]) -> Option<Booted> {
         return None;
     }
     let mut m = Machine::new(image);
+    // 9E041: the extender's kind, DOS/4G - before any heap call, which
+    // grows by DPMI under it (heap::grow; boot_table has it too)
+    m.w8(crate::heap::EXTENDER, 1);
     // 9E04E: the start-up stores DS into its own code
     m.w16(0x9_E189, 0x10);
 

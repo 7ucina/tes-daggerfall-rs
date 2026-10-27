@@ -338,6 +338,9 @@ impl<H: FrameHooks> crate::text::TextHooks for ByCall<'_, H> {
     fn building_npc(&mut self, m: &mut Machine, building: u32) -> u32 {
         ByCall::call(self, m, 0x3_42E3, &[building])
     }
+    fn spell_name(&mut self, m: &mut Machine) -> Option<u32> {
+        Some(ByCall::call(self, m, 0x3_7856, &[]))
+    }
 }
 
 impl<H: FrameHooks> crate::logbook::LogHooks for ByCall<'_, H> {

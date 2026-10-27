@@ -33,7 +33,19 @@ const SMALL: [(u32, u32); 9] = [
 const WORDS: [u32; 7] = [0x19_6D7C, 0x19_6D7E, 0x19_6D80, 0x19_6D82, 0x19_6D84, 0x19_0DC8, 0x19_0DCA];
 const DWORDS: [u32; 5] = [0x19_5D30, 0x19_5D2C, 0x19_0CAC, 0x19_0BEC, 0x19_5BF4];
 
-struct Rec(Vec<String>);
+struct Rec(Vec<String>, Vec<u16>);
+
+/// %sp's text field (8C566) and box (3EC2A) as gen_text stubs them: logged
+/// with the quest calls, the box answering QSTR.
+struct Box37856<'a>(&'a mut Vec<String>);
+
+impl daggerfall::smallbits::SmallHooks for Box37856<'_> {
+    fn call(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32 {
+        let tag = if addr == 0x8_C566 { 'f' } else { 'b' };
+        common::log(m, self.0, format!("{tag}{:x},{:x}", args[0], args[1]));
+        if addr == 0x3_EC2A { QSTR } else { 0 }
+    }
+}
 
 impl TextHooks for Rec {
     fn quest_symbol(&mut self, m: &mut Machine, name: u32, kind: u32, other: u32) -> Option<u32> {
@@ -42,6 +54,12 @@ impl TextHooks for Rec {
     }
     fn building_npc(&mut self, _: &mut Machine, _: u32) -> u32 {
         unreachable!("building names are not in these templates")
+    }
+    fn spell_name(&mut self, m: &mut Machine) -> Option<u32> {
+        daggerfall::spellmaker::name_entry(m, &mut Box37856(&mut self.0))
+    }
+    fn dir_stale(&mut self, m: &mut Machine) -> u16 {
+        if self.1.is_empty() { m.r16(daggerfall::text::DIR_SIZE) } else { self.1.remove(0) }
     }
 }
 
@@ -141,7 +159,13 @@ fn matches_original() {
         m.mem[SRC as usize..SRC as usize + tmpl.len() + 1].copy_from_slice(&[tmpl.as_slice(), &[0]].concat());
         m.mem[DST as usize..DST as usize + 0x2000].fill(0);
         m.w32(SEED, hex(head[2]));
-        let mut h = Rec(Vec::new());
+        // 3D412's stale directory-size words, where the original read TEXT.RSC
+        let dstale: Vec<u16> = p
+            .iter()
+            .find_map(|f| f.strip_prefix("dstale:"))
+            .map(|l| l.split(',').map(|x| hex(x) as u16).collect())
+            .unwrap_or_default();
+        let mut h = Rec(Vec::new(), dstale);
         let got = common::run(&mut m, |m| expand(m, &mut h, SRC, DST));
         let want: Vec<&str> = p[3].split(' ').collect();
         let text = String::from_utf8_lossy(&tmpl).into_owned();

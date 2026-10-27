@@ -29,10 +29,10 @@
 //! open (gen_textrsc.py). %hnt and %hnt2 give the conversation's answer
 //! (1664A, ported as talk::hint) through TextHooks::hint, so only hooks
 //! with a conversation have them (src/text_talk_ported.txt, gen_talk.py).
-//! Still unported: %sp (37856), which opens the spellmaker's name entry
-//! (8C566's text field on XnGine 142790, then the message box 3EC2A,
-//! whose EAX is the text: spellmaker::name_entry returns it). Any other
-//! gives None. A handler returning a pointer
+//! %sp (37856) opens the spellmaker's name entry (8C566's text field,
+//! then the message box 3EC2A, whose EAX is the text:
+//! spellmaker::name_entry) through TextHooks::spell_name, so only hooks
+//! with the box have it. Any other gives None. A handler returning a pointer
 //! below 1000 goes to the fatal error box (None: the game ended).
 
 use crate::calendar::{date_string, holiday_index};
@@ -73,6 +73,12 @@ pub trait TextHooks {
     /// into 190FE4 (talk::hint, `alt` its second answer); None by default:
     /// hooks without a conversation leave the code unported.
     fn hint(&mut self, _m: &mut Machine, _alt: u32) -> Option<u32> {
+        None
+    }
+    /// 37856 (%sp): the spellmaker's name entry (spellmaker::name_entry:
+    /// 8C566's text field, then the box 3EC2A, whose EAX is the text);
+    /// None by default: hooks without the box leave the code unported.
+    fn spell_name(&mut self, _m: &mut Machine) -> Option<u32> {
         None
     }
     /// 3D412's directory size is read (2 bytes) into a stack local
@@ -1139,6 +1145,8 @@ fn handler(m: &mut Machine, h: &mut impl TextHooks, at: u32) -> Option<u32> {
                 item_powers(m, item)?
             }
         }
+        // %sp: the spellmaker's name entry, through the hooks
+        0x3_7856 => h.spell_name(m)?,
         // the player's first name
         0x4_8987 => {
             let mut i = 0;
