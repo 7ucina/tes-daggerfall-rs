@@ -59,7 +59,7 @@ fn pointers(f: &[u8]) -> Vec<u32> {
                 continue;
             }
             let star = f.get(i + 1) == Some(&b'*');
-            while i < f.len() && !b"diouxXps".contains(&f[i]) {
+            while i < f.len() && !b"diouxXpsn".contains(&f[i]) {
                 i += 1;
             }
             if !star {

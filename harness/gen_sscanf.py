@@ -2,10 +2,9 @@
 scanf engine AA307 and its integer conversion AAC0F/AAE07) on a booted
 machine (tests/sscanf.rs): random inputs of digits, signs, 0x prefixes,
 hex letters, blanks and punctuation against random formats of %d %i %o %u
-%x %X %p %s %% with widths, * and h/l, blanks and literals.
+%x %X %p %s %n %% with widths, * and h/l, blanks and literals.
 
-The case's region R..R+N is fill(case, N); the input sits at R+10h (a
-string's EOF steps its pointer back, so an empty input reads R+0Fh), the
+The case's region R..R+N is fill(case, N); the input sits at R+10h, the
 format at R+200h, the k-th pointer argument is R+400h+8k, and the pointer
 table (what the port's va addresses) at R+700h on both sides.
 
@@ -22,7 +21,7 @@ from fill import fill, fnv  # noqa: E402
 
 R, N = 0x300000, 0x800
 TEXT, FMT, OUT, TABLE = R + 0x10, R + 0x200, R + 0x400, R + 0x700
-CONVS = 'diouxXps'
+CONVS = 'diouxXpsn'
 
 e, d, _, _ = dos.boot(sys.argv[1], sys.argv[2], ['Z.CFG'])
 r = random.Random(int(sys.argv[3]) if len(sys.argv) > 3 else 1)

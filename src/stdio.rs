@@ -866,6 +866,21 @@ impl Scan {
         }
         Some(n)
     }
+
+    /// AA7AA %n: the characters read so far stored (16 bits for h, else
+    /// 32) unless starred; not counted as assigned.
+    fn count(&mut self, m: &mut Machine, va: &mut u32, chars: u32) {
+        if self.flags & 1 == 0 {
+            return;
+        }
+        let dst = m.r32(*va);
+        *va += if self.flags & 4 != 0 { 8 } else { 4 };
+        if self.flags & 0x10 != 0 {
+            m.w16(dst, chars as u16);
+        } else {
+            m.w32(dst, chars);
+        }
+    }
 }
 
 /// AAE07: a character's value as a digit (letters either case), 16 for
@@ -964,21 +979,22 @@ fn scan(m: &mut Machine, mut s: Scan, fmt: u32, va: u32) -> Option<u32> {
                         assigned += 1;
                     }
                 }
-                b'e' | b'E' | b'f' | b'g' | b'G' | b'[' | b'c' | b'n' => return None,
+                b'n' => s.count(m, &mut va, chars),
+                b'e' | b'E' | b'f' | b'g' | b'G' | b'[' | b'c' => return None,
                 _ => {}
             }
         }
         if s.flags & 2 != 0 {
+            // a %n right after the end of input still gets its count
             if m.r8(p) == b'%' {
                 let q = s.spec(m, p + 1);
                 if m.r8(q) == b'n' {
-                    return None; // AA7AA %n
+                    s.count(m, &mut va, chars);
                 }
             }
             break;
         }
     }
-    let _ = chars;
     if assigned == 0 && s.flags & 2 != 0 { Some(EOF) } else { Some(assigned) }
 }
 
