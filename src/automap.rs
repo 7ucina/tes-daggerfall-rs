@@ -251,7 +251,7 @@ fn click<H: AutomapHooks>(m: &mut Machine, h: &mut H) -> u32 {
 }
 
 /// The button handler at `addr` (from the table) for button `n`.
-fn button<H: AutomapHooks>(m: &mut Machine, h: &mut H, addr: u32, n: u32) -> u32 {
+pub(crate) fn button<H: AutomapHooks>(m: &mut Machine, h: &mut H, addr: u32, n: u32) -> u32 {
     match addr {
         0x2_77FC => {
             crate::setups::bob_phase(m);

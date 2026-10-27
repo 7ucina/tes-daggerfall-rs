@@ -256,9 +256,17 @@ pub struct Defaults {
     pick_stale: u8,
     /// 12B136's reads this turn (`mouse_read`).
     mouse_reads: u32,
-    /// The info screen 4F3F6 left unshown (harness/scene.py stubs it: the
-    /// scene's character figures are set up without it).
+    /// The info screen 4F3F6 left unshown (harness/scene.py stubs it for
+    /// the whole session: the scene's sessions run without it).
     skip_info: bool,
+    /// A routine whose call stops the turn there (`Machine::bound_stop`;
+    /// Engine::turn gives None, the machine `bounded`): tests/turns.rs's
+    /// `stop` line, where the original's next step isn't ported.
+    pub stop_at: Option<u32>,
+    /// Routines answered 0 even where the Engine would run them (a feed
+    /// plays the video player C1500 for real): tests/turns.rs's, as
+    /// harness/gen_turns.py stubs them on the original's side.
+    pub stubbed: Vec<u32>,
 }
 
 /// 733AD's pick buffer (the original's a local on its stack): the
@@ -307,6 +315,15 @@ impl Defaults {
     /// XnGine and answer 0 (nothing drawn, no sound, no collision); the
     /// exceptions are listed here.
     pub fn answer(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32 {
+        if self.stop_at == Some(addr) {
+            m.bound_stop();
+            return 0;
+        }
+        // past a fault (or a stop) the original made no more calls: none
+        // answered (a port's later calls would run on rolled-back state)
+        if m.stopped() || self.stubbed.contains(&addr) {
+            return 0;
+        }
         // routines the core reaches by address that are ported: run, not
         // counted as defaulted (tests/motion.rs checks them); the view's
         // and the pictures' in view.rs
@@ -338,6 +355,12 @@ impl Defaults {
         }
         // the potion maker and the small interface routines (engineui.rs)
         if let Some(r) = crate::engineui::route(m, self, addr, args) {
+            return r;
+        }
+        // the last small ones: a guild hall's quest pass, a tree deleted,
+        // the item pictures, an encounter's creature (25BDD: the dungeon's
+        // random-monster markers' tables), a binding held... (enginelast.rs)
+        if let Some(r) = crate::enginelast::route(m, self, addr, args) {
             return r;
         }
         // the HUD's and the screens' pictures, the font, the message lines
@@ -542,6 +565,12 @@ impl Defaults {
                     let _ = crate::missile::flash(m, &mut by, a(0), a(1), a(2));
                     return 0;
                 }
+                // 2FA97: the dying's end (the fade, the death movie, main's
+                // loop sent to the death/load screen)
+                0x2_FA97 => {
+                    crate::damage::death_ending(m, &mut by);
+                    return 0;
+                }
                 // 2F3FA: the player's hurt flash (XnGine's CD53C by address)
                 0x2_F3FA => {
                     crate::damage::hurt_flash(m, &mut by, a(0) as i32);
@@ -722,6 +751,9 @@ impl Defaults {
                 return 0;
             }
             0x9_A6D0 => return crate::objcode::place_player(m, args[0], args[1]),
+            // 50E3F: the world made new after the player's death (main's
+            // loop, [195D7C] negative); EAX its last clear's pointer
+            0x5_0E3F => return crate::newgame::reset_world(m, self).map_or(0, |_| 0x19_0504),
             // 9A663: how many markers of a kind - new game's dungeon start
             // asks it for kind 6 (a default 0 left the player at the kind-8
             // marker, not the original's kind-6 start)
@@ -738,6 +770,11 @@ impl Defaults {
             // a default)
             0x2_6904 if self.feed.is_some() => {
                 let _ = crate::automap::screen(m, &mut Screens(self));
+                return 0;
+            }
+            // 28940: the old map files pruned (townmap.rs)
+            0x2_8940 => {
+                let _ = crate::townmap::prune(m);
                 return 0;
             }
             0x3_B1F3 => return crate::charsheet::open(m, self, args.first().copied().unwrap_or(0)).unwrap_or(0),
@@ -940,10 +977,34 @@ impl Defaults {
                 let a = |i: usize| args.get(i).copied().unwrap_or(0);
                 return crate::pflc::play(m, &mut Movie(self), a(0), MOVIE_REC, a(1), a(2)).unwrap_or(0);
             }
+            // C1500, XnGine's VID player, and intro.c's movies (the intro
+            // 3A325, the new game's 3AF3F): played for real under a feed
+            // (vid.rs)
+            0xC_1500 if self.feed.is_some() => {
+                let a = |i: usize| args.get(i).copied().unwrap_or(0);
+                return crate::vid::play(m, &mut Vid::new(self), a(0), a(1), a(2), a(3)).unwrap_or(0);
+            }
+            0x3_A325 | 0x3_AF3F if self.feed.is_some() => {
+                let mut v = Vid::new(self);
+                let _ = if addr == 0x3_A325 { crate::vid::intro(m, &mut v) } else { crate::vid::new_game(m, &mut v) };
+                return 0;
+            }
             0x3_F09F if self.feed.is_some() => {
                 let id = args.first().copied().unwrap_or(0);
                 let kind = args.get(1).copied().unwrap_or(1);
                 let _ = crate::msgbox::open_record(m, &mut Screens(self), id, kind);
+                return 0;
+            }
+            // 3EDF4 (quest q's message) and 3EEE0 (the quest file named's):
+            // the box shown for real under a feed, as 3F09F (msgbox.rs)
+            0x3_EDF4 if self.feed.is_some() => {
+                let a = |i: usize| args.get(i).copied().unwrap_or(0);
+                let _ = crate::msgbox::open_quest(m, &mut Screens(self), a(0), a(1), a(2));
+                return 0;
+            }
+            0x3_EEE0 if self.feed.is_some() => {
+                let a = |i: usize| args.get(i).copied().unwrap_or(0);
+                let _ = crate::msgbox::open_named(m, &mut Screens(self), a(0), a(1), a(2));
                 return 0;
             }
             // the travel map: its opening 9A993 (kind) and its buttons'
@@ -1008,10 +1069,6 @@ impl Defaults {
                 }
                 id
             }
-            // 25BDD: a random encounter's creature (encounter.rs) - the
-            // dungeon's two tables of creatures for its random-monster
-            // markers (263D0); a constant 40h made them all ASCR0149
-            0x2_5BDD => crate::encounter::creature(m, args.first().copied().unwrap_or(0)).unwrap_or(0),
             // everything else: 0
             _ => 0,
         }
@@ -1297,9 +1354,10 @@ impl Engine {
         let mut e = Engine { m: b.m, h: Defaults::default() };
         e.prepare()?;
         let (m, h) = (&mut e.m, &mut e.h);
+        // scene.py stubs the info screen 4F3F6 for the whole session (the
+        // set-up's and any later call, e.g. 50E3F's after a death)
         h.skip_info = true;
         m.guard(|m| newgame::finish_character(m, h)).flatten().ok_or("character")?;
-        h.skip_info = false;
         if let Some((region, location, kind)) = start {
             m.w8(0x1A_5C2B, region);
             m.w32(0x1A_5BDC, location);
@@ -1413,6 +1471,18 @@ impl Engine {
     /// One turn of main's loop with `inp` held: about one BIOS tick passes.
     /// None where the game stopped (a fault in the ported core, or the
     /// game ended: `Engine::m.exit_code`).
+    /// The intro (3A325: ANIM0001.VID from the CD's ARENA2) played through
+    /// the front end's feed (`Defaults::feed`; none: nothing played). A
+    /// click or a key skips it. None where the game stopped.
+    pub fn intro(&mut self) -> Option<()> {
+        if self.h.feed.is_none() {
+            return Some(());
+        }
+        let m = &mut self.m;
+        let r = crate::vid::intro(m, &mut Vid::new(&mut self.h));
+        if m.latched() { None } else { r }
+    }
+
     pub fn turn(&mut self, inp: &Input) -> Option<()> {
         let m = &mut self.m;
         apply_input(m, inp);
@@ -1977,6 +2047,111 @@ impl crate::pflc::FlcHooks for Movie<'_> {
     }
 }
 
+/// A VID movie's hooks in the Engine: the file read through the DOS model
+/// (a name not found is taken from the CD's ARENA2 - the original plays
+/// its movies with that directory current),
+/// the palette to the Engine's DAC, each screen shown a frame fed to the
+/// front end (a BIOS tick) and the 60 Hz timer's ticks in it (C1CDC),
+/// the last key read
+/// through XnGine's tables; SOS's call when a sound block has played
+/// (C1D00) made once the block's length has passed at its rate, the next
+/// block handed to the sound as SOS would. The rest goes to
+/// `Defaults::answer`.
+pub struct Vid<'a> {
+    d: &'a mut Defaults,
+    /// The sound block playing: its length and rate, the ticks it has had.
+    block: Option<(u32, u32, u32)>,
+    /// A frame was fed since the last mouse read (the read finds its
+    /// input; a read after another feeds the next frame).
+    fed: bool,
+    /// The 60 Hz timer's phase: a fed frame is a BIOS tick (18.2 Hz), so
+    /// 600/182 of its ticks pass a frame.
+    phase: u32,
+}
+
+impl<'a> Vid<'a> {
+    pub fn new(d: &'a mut Defaults) -> Vid<'a> {
+        Vid { d, block: None, fed: false, phase: 0 }
+    }
+}
+
+impl crate::vid::VidHooks for Vid<'_> {
+    fn int(&mut self, m: &mut Machine, r: &mut crate::xninit::Regs) {
+        let (ah, name) = ((r.eax >> 8) & 0xFF, cstr(m, r.edx));
+        crate::xninit::model_int(m, 0x21, r);
+        if ah == 0x3D && r.cf {
+            let base = name.rsplit(['\\', ':']).next().unwrap_or("");
+            if let Ok(h) = m.dos.open(&format!("C:\\ARENA2\\{base}")) {
+                r.cf = false;
+                r.eax = h as u32;
+            }
+        }
+    }
+    fn dac(&mut self, m: &mut Machine, pal: u32) {
+        // out 3C9h: the values as they are (six bits kept)
+        let dac = &mut self.d.dac;
+        dac.resize(0x300, 0);
+        for (i, v) in dac.iter_mut().enumerate() {
+            *v = m.r8(pal.wrapping_add(i as u32)) & 0x3F;
+        }
+    }
+    fn call(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32 {
+        match addr {
+            0x9_94F0 | 0x9_957D | 0x6_9B0E | 0x6_9B53 => 0,
+            0x12_B136 => {
+                if !std::mem::replace(&mut self.fed, false) {
+                    self.d.present(m);
+                }
+                0
+            }
+            0x14_395C => {
+                self.d.present(m);
+                self.fed = true;
+                self.phase += 600;
+                let mut n = 0;
+                while self.phase >= 182 {
+                    self.phase -= 182;
+                    crate::vid::tick(m);
+                    n += 1;
+                }
+                if let Some((len, rate, t)) = self.block.as_mut() {
+                    *t += n;
+                    // the block's ticks at 60 Hz: len / rate seconds
+                    if u64::from(*t) * u64::from((*rate).max(1)) >= u64::from(*len) * 60 {
+                        self.block = None;
+                        // one already waiting: the player restarts the
+                        // sound itself (C1D6E) at its next frame
+                        let waiting = m.r8(0xC_1123) == 1;
+                        crate::vid::block_end(m, crate::vid::SAMPLE);
+                        if !waiting {
+                            let digi = m.r32(0x18_DD60);
+                            self.call(m, 0xA_2504, &[digi, crate::vid::SAMPLE]);
+                        }
+                    }
+                }
+                0
+            }
+            // the last key; without XnGine's key tables (the Engine's
+            // set-up leaves [142393] 0) its scan code, taken
+            0x14_27A8 => {
+                if m.r8(0x14_2306) != 0 && m.r32(0x14_2393) != 0 {
+                    crate::textfield::last_key(m) as u32
+                } else {
+                    let k = m.r8(0x14_2307);
+                    m.w8(0x14_2307, 0);
+                    k as u32
+                }
+            }
+            0xA_2504 => {
+                let s = args.get(1).copied().unwrap_or(0);
+                self.block = Some((m.r32(s.wrapping_add(0xC)), m.r32(s.wrapping_add(0x34)), 0));
+                self.d.answer(m, addr, args)
+            }
+            _ => self.d.answer(m, addr, args),
+        }
+    }
+}
+
 /// The hooks of the screens the Engine runs for real: the spellbook, the
 /// options, the item maker and the modal message box. Their drawing is
 /// screen.rs's, their files load for real, the waits for a key or the
@@ -2022,7 +2197,22 @@ impl crate::automap::AutomapHooks for Screens<'_> {
         self.0
     }
     fn call(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32 {
-        crate::msgbox::ModalHooks::call(self, m, addr, args)
+        match addr {
+            // the town map (townmap.rs): the screen, its pan and click
+            0x2_7A10 => {
+                let _ = crate::townmap::screen(m, self);
+                0
+            }
+            0x2_814E => {
+                crate::townmap::pan(m, args.first().copied().unwrap_or(0));
+                0
+            }
+            0x2_8547 => {
+                crate::townmap::click(m, self);
+                0
+            }
+            _ => crate::msgbox::ModalHooks::call(self, m, addr, args),
+        }
     }
     fn release_key(&mut self, m: &mut Machine) {
         self.0.let_go(m, 1);

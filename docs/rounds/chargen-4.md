@@ -92,9 +92,9 @@ wasn't digested; the generator now does all three. Of the second sweep's
 
 engineui.rs's list routes (8CA9A, 8CCC8, 7D53F): 3 of 3 caught.
 
-## (4) dagger-view `--intro`
+## (4) dagger-view `--create`
 
-`dagger-view --intro [--name NAME]` makes the character through intro.c's
+`dagger-view --create [--name NAME]` (`--intro` is the intro movie, video-2's) makes the character through intro.c's
 whole new game on the window's input: the main menu, the province map,
 the boxes, the class (questionnaire or list), generate.c's screens. The
 game thread builds the Engine with `Engine::new_game_fed` (new: the
@@ -105,7 +105,7 @@ not the feed); the name comes from `--name` (generate.c's text field is
 filled at once); during creation the window keeps its own palette
 (the feed sees memory, not the DAC). Not run interactively here (no
 display); the crate and the view build and pass clippy. `--shot` with
-`--intro` has no input and stops.
+`--create` has no input and stops.
 
 ## Not done
 
