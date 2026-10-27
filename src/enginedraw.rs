@@ -118,8 +118,7 @@ pub fn answer(m: &mut Machine, dac: &mut Vec<u8>, addr: u32, args: &[u32]) -> Op
         }
         // 80637: the arrow's save put back where it was
         0x8_0637 => {
-            let (x, y) = (m.r32(0x1A_5B14) as i32, m.r32(0x1A_5ACC) as i32);
-            let _ = crate::screen::picture(m, x, y, 0xA, 0xA, 0x1A_5A68);
+            crate::walk::arrow_off(m);
             Some(0)
         }
         // the weapon hand's pictures (xnhand.rs): CB473 at rest, CB381 a

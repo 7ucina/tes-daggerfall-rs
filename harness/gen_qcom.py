@@ -44,10 +44,12 @@ FACID = 0x123
 # stubs: address -> registers read; returns per address
 STUBS = {
     0x7212B: 0, 0x3EDF4: 3,
-    0x4BCA6: 1, 0x295BE: 2, 0x29670: 2, 0x292C5: 2, 0x6AED1: 3, 0x6B072: 2,
-    0x290DD: 2,
+    0x4BCA6: 1, 0x6AED1: 3, 0x6B072: 2,
     0x12B136: 0, 0x6D13E: 1, 0xC1500: 4, 0xA0040: 3, 0x4FF2E: 0,
-    0x69938: 3, 0x297BA: 2,
+    0x69938: 3,
+    # 290DD, 292C5, 295BE, 29670, 297BA run for real (qhelp.rs): the sweep
+    # 29670 asks for after a delete
+    0x7DC28: 0,
     # the quest actions' own (qacts.rs: 340A2, 33764, 33EE7, 340F3, 341E7,
     # 3009A, 30275, 4C835..4C8CF, 30F63, 30FEF, 889DD, 4CE24 run for real):
     # the placement dispatch, a creature's outfit, the cast, the location
@@ -108,7 +110,7 @@ def stub(addr, n):
         args = [m.reg(x) for x in REGS[:min(n, 4)]] + [m.stack_arg(i) for i in range(n - 4)]
         if addr == 0x45E45:
             ret = answers.choice([0, MARK])
-        elif addr in (0x290DD, 0x297BA, 0x8661C, 0x1EE84, 0x77960):
+        elif addr in (0x8661C, 0x1EE84, 0x77960):
             ret = answers.choice([0, 1, 1])
         elif addr == 0x6D13E:
             ret = answers.getrandbits(32)
@@ -233,7 +235,122 @@ def aimed(ops):
         w(ops, LOC + 0x11 * at, '<I', lid | (ra.randrange(4096) << 20))
 
 
-for n in range(count + AIM):
+# the second aimed block (its own stream, after the first): one action of
+# the types qhelp.rs runs (2Bh, 11h, 9, 57h, 46h), its objects set up so
+# their paths are reached - twins inside buildings (kind 2Bh with +15h
+# bit 0, kind 2Fh places, the world kind 1) of ids like the player's,
+# building records (the world block's +2Bh list), items carried by the
+# player or not, the times and chances due or not
+AIM2 = int(sys.argv[6]) if len(sys.argv) > 6 else 300
+rb = random.Random((int(sys.argv[3]) if len(sys.argv) > 3 else 1) * 1000 + 2)
+
+
+def aimed2(ops):
+    ty = rb.choice([0x2B, 0x2B, 0x11, 0x11, 0x9, 0x9, 0x57, 0x57, 0x46, 0x46])
+    a = ACT
+    w(ops, QB + 0x20, '<h', 1)
+    w(ops, a, '<HH', ty, 0)
+    w(ops, a + 6 + 7, '<i', -1)          # slot 0: always
+    w(ops, a + 0x51, '<H', 0xFFFF)       # no message when marked done
+    o1, o2, o3, o4, o5, o6, o7, o8 = rb.sample(OBJS, 8)
+    # the player's parent (WHO + 43h, past WHO's buffer, so no case clears
+    # it): written by every case here, the world unless 2Bh sets it below
+    # (placing near the player makes a child of it)
+    w(ops, WHO + 0x43, '<I', world)
+    bid = rb.randrange(0x10000)
+
+    def building(o, kind=None, bit=None):
+        w(ops, o, '<B', kind if kind is not None else rb.choice([0x2B, 0x2B, 0x2F, 1, 0x12]))
+        w(ops, o + 0x15, '<H', bit if bit is not None else rb.choice([1, 1, 0, 0x8001]))
+        w(ops, o + 0x1F, '<I', bid if rb.random() < 0.6 else rb.getrandbits(32))
+        w(ops, o + 0x1B, '<H', rb.choice([rb.randrange(12), 0xFFFF]))
+    # slot 1's task record (set_slot), not 'always'
+    w(ops, a + 0x15, '<B', rb.choice([0, 1]))
+    w(ops, a + 0x16, '<I', TASKREC + 4 * rb.randrange(64))
+    w(ops, a + 0x1C, '<i', rb.choice([0, 1, 5, -1 if rb.random() < 0.1 else 2]))
+    if ty == 0x2B:
+        w(ops, a + 0x2F, '<I', rb.choice([o1, o1, o1, 0]))
+        w(ops, o1 + 0x33, '<I', rb.choice([o2, o2, o2, 0]))
+        # the twin up to a building (maybe through a plain parent or a
+        # kind-2Fh place) or nothing
+        w(ops, o2, '<B', rb.choice([0x12, 0x2F, 0x2B]))
+        w(ops, o2 + 0x15, '<H', rb.choice([0, 1]))
+        w(ops, o2 + 0x43, '<I', rb.choice([o3, o3, o4, 0]))
+        building(o3)
+        w(ops, o3 + 0x43, '<I', rb.choice([o4, 0]))
+        building(o4, kind=rb.choice([0x2B, 1]), bit=1)
+        w(ops, o4 + 0x43, '<I', 0)
+        # the player's parents
+        w(ops, WHO + 0x43, '<I', rb.choice([o5, o5, o4, 0]))
+        building(o5)
+        w(ops, o5 + 0x43, '<I', rb.choice([o6, 0]))
+        building(o6, kind=rb.choice([0x2B, 1, 0x12]), bit=1)
+        w(ops, o6 + 0x43, '<I', 0)
+    elif ty == 0x11:
+        w(ops, a + 0x20, '<I', o1)
+        w(ops, o1 + 0x33, '<I', rb.choice([o2, o2, o2, 0]))
+        w(ops, o2, '<B', rb.choice([0x12, 0x2B]))
+        w(ops, o2 + 0x15, '<H', rb.choice([0, 1]))
+        w(ops, o2 + 0x43, '<I', rb.choice([o3, o3, 0]))
+        building(o3, kind=rb.choice([0x2B, 0x2B, 1]), bit=rb.choice([1, 1, 0]))
+        w(ops, o3 + 0x43, '<I', rb.choice([o4, 0]))
+        building(o4, kind=rb.choice([0x2B, 1]), bit=1)
+        w(ops, o4 + 0x43, '<I', 0)
+        w(ops, a + 0x2B, '<B', rb.randrange(256))
+        w(ops, a + 0x3A, '<I', rb.choice([0, 60, 1440, rb.getrandbits(32)]))
+        # the records: the world block's +2Bh list (1Ah bytes each), some of
+        # kind 0Fh (no lock)
+        w(ops, BDC + 0x2B, '<I', LOC)
+        for i in range(12):
+            w(ops, LOC + 0x1A * i + 0x18, '<B', rb.choice([0xF, 0, 3, rb.randrange(256)]))
+    elif ty in (0x9, 0x57):
+        clock = rb.choice([rb.getrandbits(32), rb.randrange(1440 * 400)])
+        w(ops, 0x195BF4, '<I', clock)
+        w(ops, a + 0x49, '<i', rb.choice([0, -1, 1, 2, 5]))
+        gap = rb.choice([0, 1, 60, 1440])
+        w(ops, a + 0x2B, '<I', gap)
+        w(ops, a + 0x53, '<I', (clock - gap + rb.choice([0, 0, 1, -1, 100])) & 0xFFFFFFFF)
+        # the chance (295BE a word at +38h, 29670 a dword at +3Ah)
+        # the case's first roll (its seed's next rand % 100) as the chance
+        # itself half the time: the tie
+        roll = ((((seed * 0x41C64E6D + 0x3039) & 0xFFFFFFFF) >> 16) & 0x7FFF) % 100
+        chance = roll if rb.random() < 0.5 else rb.choice([-1, 0, 50, 99, 100, 200, roll - 1, roll + 1])
+        if ty == 0x9:
+            w(ops, a + 0x38, '<h', chance)
+        else:
+            w(ops, a + 0x3A, '<i', chance)
+        # +16h: a record whose byte +4 counts the creatures (295BE) or
+        # whose +0Ah names the creature (29670), +20h the creature
+        rec = TASKREC + 4 * rb.randrange(32)
+        w(ops, a + 0x16, '<I', rec)
+        w(ops, rec + 4, '<B', rb.choice([0, 1, 2, 3]))
+        w(ops, rec + 0xA, '<I', o1)
+        w(ops, a + 0x20, '<I', o1)
+        w(ops, o1 + 0x33, '<I', rb.choice([0, 0, o2]))
+        w(ops, o2, '<B', rb.choice([0x22, 0x22, 0x12]))
+        w(ops, o2 + 0x37, '<I', 0)
+        w(ops, o2 + 0x3F, '<I', 0)
+        w(ops, o2 + 0x43, '<I', o3)
+        w(ops, a + 0x25, '<I', 0)
+        w(ops, 0x187CA8, '<B', rb.choice([0, 1]))
+    else:  # 46h: slots 2-4's items carried by the player
+        car = rb.choice(OBJS)
+        # no carrier at all now and then: a walk that runs out matches it
+        w(ops, 0x195AA0, '<I', car if rb.random() < 0.85 else 0)
+        w(ops, car + 0x43, '<I', 0)
+        for k in range(2, 5):
+            s = a + 15 * k
+            w(ops, s + 0xD, '<i', rb.choice([-1, 0, 0, 1]))
+            it = rb.choice([x for x in OBJS if x != car] + [0])
+            w(ops, s + 0x11, '<I', it if rb.random() < 0.95 else 0x96969696)
+            if it:
+                tw = rb.choice([x for x in OBJS if x not in (car, it)])
+                w(ops, it + 0x33, '<I', rb.choice([tw, tw, tw, 0, 0x96969696]))
+                # the twin under the carrier, under something else, or loose
+                par = rb.choice([car, car, car, rb.choice(OBJS), 0])
+                w(ops, tw + 0x43, '<I', par if par != tw else 0)
+
+for n in range(count + AIM + AIM2):
     seed = r.getrandbits(32)
     answers.seed(n)
     ops = ['f %x %x %d' % (a, size, n * 16 + k) for k, (a, size) in enumerate(BUFS)]
@@ -414,8 +531,10 @@ for n in range(count + AIM):
     w(ops, qo + 0x37, '<I', 0)
     ops.append('w %x %s' % (qo + 0x4D, (r.choice(['s', 'S']) + '%07d' % r.choice([1, 2, 3, 9])).encode().hex()))
     w(ops, 0x12AC00, '<B', 0)
-    if n >= count:
+    if count + AIM > n >= count:
         aimed(ops)
+    elif n >= count + AIM:
+        aimed2(ops)
     snap.restore()
     for a, size in BUFS:
         e.write(a, bytes(size))

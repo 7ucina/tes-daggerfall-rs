@@ -212,8 +212,8 @@ pub fn turn_back(m: &Machine, x: u32, y: u32, z: u32, mat: u32) -> (u32, u32, u3
     (rx, ry, rz)
 }
 
-/// 15D170(a, b, out, rows, inner, cols, shift): the matrix product, each
-/// sum's low dword of `>> shift` (15D1B7); strides kept at 15D1E9.. as the
+/// 15D170 / 15D1B7(a, b, out, rows, inner, cols, shift): the matrix
+/// product, each sum's low dword of `>> shift` (15D1B7, its inner loop); strides kept at 15D1E9.. as the
 /// original keeps them.
 #[allow(clippy::too_many_arguments)]
 pub fn product(m: &mut Machine, a: u32, b: u32, out: u32, rows: u32, inner: u32, cols: u32, shift: u32) {
@@ -969,8 +969,8 @@ fn sphere_in(m: &mut Machine, rf: u32, set: u32, mode: u32) -> Option<u32> {
     Some(if m.r32(out) as i32 >= 1 { out } else { 0xFFFF_FFFF })
 }
 
-/// 14B1C7(at, a, b, size, four, scale, mode) (its stack arguments in
-/// 14B1E0's ESI, EDI, EBP): the box of the picture `size` (archive
+/// 14B1C7 / 14B1E0(at, a, b, size, four, scale, mode): 14B1C7 puts its
+/// stack arguments in ESI, EDI, EBP for the body 14B1E0: the box of the picture `size` (archive
 /// size >> 7, record & 7Fh) scaled by `scale` / 256 at `at` against the
 /// segment a..b. The game passes four 4, scale 0, mode 0.
 #[allow(clippy::too_many_arguments)]

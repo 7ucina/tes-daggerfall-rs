@@ -119,6 +119,7 @@ pub mod uisupport;
 pub mod engineui;
 pub mod printf;
 pub mod qacts;
+pub mod qhelp;
 pub mod qcom;
 pub mod quest;
 pub mod quests;

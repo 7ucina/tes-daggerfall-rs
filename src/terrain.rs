@@ -576,8 +576,10 @@ fn clipped(m: &mut Machine, bytes: u32) -> Option<()> {
     spans::walk(m, top, list)
 }
 
-/// The polygon of the corners at `offs` (0 first) from `esi` on the
-/// surface at `edi`: its plane (corners b, c as `plane` takes them), then
+/// 13ED23 / 13EE77 / 13EDCD / 13EF27: the polygon of the corners at `offs`
+/// (0 first) from `esi` on the surface at `edi` (13ED23/13EE77 the first
+/// triangle unclipped/clipped, 13EDCD/13EF27 the second; the quad inline in
+/// 13EFD7): its plane (corners b, c as `plane` takes them), then
 /// spans - projected when no corner is outside (`bx` the outcodes' AND
 /// and OR), else clipped - and the surface taken.
 fn polygon(m: &mut Machine, esi: u32, edi: u32, offs: &[u32], abc: (u32, u32, u32), bx: u16) -> Option<()> {

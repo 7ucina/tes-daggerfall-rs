@@ -95,7 +95,8 @@ pub const MODE: u32 = 0xC_EA5C;
 /// The row counter, relative to the centre row [CEA34].
 pub const ROW: u32 = 0xC_EA6C;
 pub const CENTRE: u32 = 0xC_EA34;
-/// The routine called after each span (14D300: nothing).
+/// The routine called after each span ([CEA58]; its default 14D300 is a
+/// bare `ret`: `POST_NONE`).
 pub const POST: u32 = 0xC_EA58;
 /// The view: pitch, row-head count, top row, width, bottom row (fill),
 /// row offset table, screen base.
@@ -127,6 +128,8 @@ const END_ROW: u32 = 0x12_A949;
 const SOLID: u32 = 0x15_5800;
 const SOLID_FIRST: u32 = 0x15_5820;
 const ENDS: u32 = 0x12_A860;
+/// 14D300: a bare `ret` (the span loop's after-span routine when no fog
+/// pass is set: nothing is done).
 const POST_NONE: u32 = 0x14_D300;
 const MARKER: u32 = 0x6_A319;
 

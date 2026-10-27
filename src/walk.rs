@@ -88,6 +88,13 @@ pub fn set_regions(m: &mut Machine) {
 /// The cursor's position (XnGine's, signed words).
 const CURSOR_XY: u32 = 0x12_AC04;
 
+/// 80637: the arrow taken off: its 10x10 save (1A5A68) drawn back where it
+/// was ([1A5B14], [1A5ACC]) by the transparent copy 144FB4.
+pub fn arrow_off(m: &mut Machine) {
+    let (x, y) = (m.r32(0x1A_5B14) as i32, m.r32(0x1A_5ACC) as i32);
+    let _ = crate::screen::picture(m, x, y, 0xA, 0xA, 0x1A_5A68);
+}
+
 /// 8059B: the arrow: XnGine saves what's under it (144E84, the 10x10 save
 /// at 1A5A68), the position kept ([1A5B14], [1A5ACC]), the arrow drawn
 /// (144FB4 with the picture at [195BE4]), the mouse's motion read
@@ -435,7 +442,8 @@ fn turning(m: &Machine, f: u32) -> u32 {
     sdiv(((a as i32) / 1000) as u32, 8)
 }
 
-/// CAE00 (XnGine's jump table at CAF00, into 80727..80A22): what
+/// CAE00 / 80A22 (XnGine's jump table at CAF00, into 80727..80A22; 80A22
+/// is direction 8): what
 /// direction `dir` does to the turn [TURN], the speed [SPEED], the
 /// sidestep [SIDE] and the view's lean [C5400]: 0 forward turning left
 /// (speed x up / 256, turn -(left)), 1 forward (speed x up / DCh, no

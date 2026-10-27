@@ -656,13 +656,19 @@ pub fn screen<H: AutomapHooks>(m: &mut Machine, h: &mut H) -> Option<()> {
         m.w8(o + 0x15, m.r8(o + 0x15) & 0x7F);
         Some(())
     })?;
-    let world = m.r32(WORLD);
-    crate::objwalk::walk(m, world, &mut |m, o| {
-        m.w8(o + 0x16, m.r8(o + 0x16) & 0xFB);
-        Some(())
-    })?;
+    unmark_all(m)?;
     m.w8(0x19_6272, mode);
     m.w8(MARKERS, markers);
     m.w8(0x19_629F, 0);
     if m.stopped() { None } else { Some(()) }
+}
+
+/// 28DFD / 28DDB: every object of the world (8E3F7's walk, 28DDB the
+/// visit) with +16h bit 2 cleared.
+fn unmark_all(m: &mut Machine) -> Option<()> {
+    let world = m.r32(WORLD);
+    crate::objwalk::walk(m, world, &mut |m, o| {
+        m.w8(o + 0x16, m.r8(o + 0x16) & 0xFB);
+        Some(())
+    })
 }

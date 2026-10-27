@@ -157,7 +157,7 @@ fn matches_original() {
         }
         cases += 1;
     }
-    assert_eq!(cases, 1800);   // 1500 random, 300 aimed (gen_qcom.aimed)
+    assert_eq!(cases, 2100);   // 1500 random, 300 aimed (gen_qcom.aimed), 300 more (aimed2)
     eprintln!("fault lines compared: {faults}");
     assert!(faults > 0, "no fault line latched");
 }
