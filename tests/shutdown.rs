@@ -150,12 +150,20 @@ fn matches_original() {
     let (mem, top, dos): (Vec<u8>, u32, Dos) = (m.mem.clone(), m.dpmi_top, m.dos.clone());
     let mut n = 0;
     for (k, line) in common::vectors("shutdown.txt").lines().enumerate() {
-        let p: Vec<&str> = line.split(" | ").collect();
+        let mut p: Vec<&str> = line.split(" | ").collect();
+        // the clean exit's lines carry whether bethesda.inf is there
+        let inf = if p[0].starts_with("4ff57") { p.remove(2) == "1" } else { false };
         // the session back for each case: memory, the arena, the DOS model
         m.mem.copy_from_slice(&mem);
         m.dpmi_top = top;
         m.dos = dos.clone();
         plant(&mut m, p[1]);
+        const INF: &str = "c:\\dagger\\arena2\\bethesda.inf";
+        if inf {
+            let f = m.dos.create(INF).unwrap();
+            m.dos.write(f, b"inf").unwrap();
+            m.dos.close(f).unwrap();
+        }
         let ctx = format!("case {k}: {}", &line[..line.len().min(160)]);
         let mut h = Rec::default();
         m.exit_code = None;
@@ -173,6 +181,12 @@ fn matches_original() {
             "4ff57" => common::run(&mut m, |m| shutdown::quit(m, &mut h, hex(op[1]), 0)),
             op => panic!("{ctx}: op {op}"),
         };
+        if op[0] == "4ff57" {
+            if let Ok(f) = m.dos.open(INF) {
+                m.dos.close(f).unwrap();
+                h.log.push("f inf".into());
+            }
+        }
         let out = match (r, m.exit_code) {
             (_, Some(c)) => format!("exit {c}"),
             (Some(()), None) => "ok".into(),

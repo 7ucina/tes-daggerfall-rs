@@ -193,3 +193,4 @@ pub mod equipmisc;
 pub mod engineequip;
 pub mod shutdown;
 pub mod enginestart;
+pub mod jmem;

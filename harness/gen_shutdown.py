@@ -179,6 +179,28 @@ def case(k, aimed):
         ps.append((slot + 4, r.choice([0, 0x100, r.getrandbits(16)]).to_bytes(4, 'little')))
         ps.append((slot + 8, e.read(a, 4)))
         ps.append((a, (0).to_bytes(4, 'little')))
+    # live blocks moved into the creature pictures (entry 7Eh, the last
+    # one freed, and 7Fh, past it, among them) and the hands' pictures
+    pool = [a for a in pool if a not in [x for x, _ in ps]]
+    r.shuffle(pool)
+    for a in pool[:r.choice([0, 1, 2, 3])]:
+        to = r.choice([0x190704 + 4 * r.randrange(0x7F), 0x190704 + 4 * 0x7E, 0x190704 + 4 * 0x7F,
+                       0x1A4A58, 0x1A4A5C])
+        if any(x == to for x, _ in ps):
+            continue
+        ps.append((to, e.read(a, 4)))
+        ps.append((a, (0).to_bytes(4, 'little')))
+    if r.random() < 0.2:
+        # a sample slot whose data is already freed (85CFC unlocks it, then
+        # only empties it)
+        slot = 0x1A8430 + 0x10 * r.randrange(0x100)
+        if not any(slot <= x < slot + 0x10 for x, _ in ps):
+            ps.append((slot + 4, r.getrandbits(16).to_bytes(4, 'little')))
+            ps.append((slot + 8, FREED.to_bytes(4, 'little')))
+    # the sample count and the mouse's two saved sensitivities
+    ps.append((0x1A9434, r.getrandbits(8).to_bytes(4, 'little')))
+    ps.append((0x1997FC, r.getrandbits(16).to_bytes(4, 'little')))
+    ps.append((0x199800, r.getrandbits(16).to_bytes(4, 'little')))
     if aimed:
         # a pointer the free faults on (the heap header read past the top)
         a = r.choice(POINTERS)
@@ -205,14 +227,26 @@ def quit_case(k, rq):
     if rq.random() < 0.25:
         # verstr.dat's name changed: neither root has it
         ps.append((0x17104D + 2, b'q'))
+    # the flags 4FF57 clears
+    ps.append((0x18DC24, rq.choice([0, 1, 2]).to_bytes(4, 'little')))
+    ps.append((0x187CAD, rq.choice([0, 1]).to_bytes(4, 'little')))
     msg = rq.choice([0, 0, 0x17523C, 0x175226, 0x1752A0])
     pl = plant(ps)
+    # bethesda.inf under the hard-disk root (4FF57 removes it): there or not
+    d.files.pop(INF, None)
+    inf = rq.random() < 0.5
+    if inf:
+        d.files[INF] = bytearray(b'inf')
     out = run(lambda: e.call(0x4FF57, eax=msg, budget=300_000_000))
     e.flush_logs()
+    if INF in d.files:
+        log.append('f inf')
+    pl += ' | %d' % inf
     return '4ff57 %x | %s | %s | %s | %s' % (msg, pl, out, logged(), blocks())
 
 
 N2 = 60
+INF = d.key('c:\\dagger\\arena2\\bethesda.inf')
 
 
 def main():

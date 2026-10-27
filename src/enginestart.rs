@@ -2,7 +2,8 @@
 //! (startup round): init.c's shut-down 4F5F3, 5003D around it and the
 //! clean exit 4FF57 (shutdown.rs; the exit ends the game: the Engine's
 //! `m.exit_code` is set and the front end stops), main's tables 4BA70, its
-//! palette step 4FF11 (to 4FF2E) and jmem.c's pool release 69F39. What
+//! palette step 4FF11 (to 4FF2E), jmem.c's pool release 69F39 and its
+//! check 6A319 (jmem.rs). What
 //! they reach beyond goes back to `Defaults::answer`.
 
 use crate::engine::Defaults;
@@ -14,6 +15,18 @@ struct ByAddr<'a>(&'a mut Defaults);
 impl ShutdownHooks for ByAddr<'_> {
     fn call(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32 {
         self.0.answer(m, addr, args)
+    }
+}
+
+impl crate::jmem::JmemHooks for ByAddr<'_> {
+    fn call(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32 {
+        self.0.answer(m, addr, args)
+    }
+    fn fatal(&mut self, m: &mut Machine, msg: u32) -> bool {
+        let d = &mut *self.0;
+        m.fatal_box(|m| {
+            d.answer(m, 0x5_0069, &[msg]);
+        })
     }
 }
 
@@ -31,6 +44,11 @@ pub fn route(m: &mut Machine, d: &mut Defaults, addr: u32, args: &[u32]) -> Opti
             d.answer(m, 0x4_FF2E, &[]);
         }
         0x6_9F39 => shutdown::pool_done(m, a(0)),
+        // 6A319: the mark, and the memory checks while [187CAD] is set
+        0x6_A319 => {
+            let _ = crate::jmem::check(m, &mut ByAddr(d), a(0));
+            return Some(a(0));
+        }
         _ => return None,
     }
     Some(0)
