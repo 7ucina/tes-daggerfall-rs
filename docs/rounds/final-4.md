@@ -30,6 +30,18 @@ of them no round owned. This round routes all nine.
   [188AA4]/[188AA8] and the depth [188AAD] up one.
   harness/gen_mcsite.py / tests/mcsite.rs (1500 cases).
 
+## Engine defaults inventory
+
+`ENGINE_DEFAULTS=FILE cargo test --release --no-fail-fast --test turns`
+plus every engine_* test (25 binaries, all pass):
+
+- **before: 45** addresses, 9 unowned (audit-4's count reproduced).
+- **after: 36**, **0 unowned**: 3F181, 4A748, 4BDB7, 75A75, 78566,
+  8DA1C, A0ED9, CD308 and CD31A are gone and none were added. Each of
+  the 36 left is in one of audit-4's owned kinds (hardware/extender, the
+  shut-down, input-fed boxes, creation's front end, sound off and the
+  four-argument call, jmem's check, the automap helpers).
+
 ## Tests
 
 - tests/engine_routes.rs `final4_routes_run`: each route by its effect
@@ -37,3 +49,9 @@ of them no round owned. This round routes all nine.
   the children gone, the quest noted, a quest file's block with its
   name, the stack word, the site, the waits), none defaulted.
 - tests/turnmisc.rs checks A0ED9's line and file from 6A54B.
+
+## Mutation checks
+
+23 mutants, all caught: xnvga.rs 5 (vgawait), heap.rs `site_call` 8
+(mcsite), enginelast.rs's routes 7 and engine.rs's 3 (engine_routes:
+each route dropped or its arguments swapped).
