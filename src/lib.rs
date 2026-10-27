@@ -188,3 +188,5 @@ pub mod water;
 pub mod joystick;
 pub mod moninit;
 pub mod savescreen;
+pub mod equipmisc;
+pub mod engineequip;
