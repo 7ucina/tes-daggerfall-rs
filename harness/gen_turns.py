@@ -22,7 +22,10 @@ the save screen 7B222 and its name box, then escape, the options
 screen's load button and slot 0 loaded back - the save screen's own
 frames fed too, `SAVE_CODE`; then 56 in the town, fed with the view's
 clicks kept (`feed view`): a general store's front door clicked (its
-welcome box fed), turning to the door inside and leaving by it, walking)
+welcome box fed), turning to the door inside and leaving by it, walking;
+then 83 there, fed so too: the store entered, through its vestibule's
+inner door into the hall, and the person behind the shelf - the first
+quest's giver, faction 1FEh - clicked on the head)
 and runs its turns in a row on it, each turn's input written first exactly as
 the Engine's apply_input writes it (the scan table, the mouse buttons and
 motion, a BIOS tick, eight of XnGine's timer counts). Only what stands for
@@ -310,6 +313,21 @@ def shop_script(e):
             + [((), 0, 0, 0)] * 3 + [((0x48,), 0, 0, 0)] * 6)
 
 
+def store_script(e):
+    # as `shop`'s entry; then turned left (17 turns) to the vestibule's
+    # inner door, walked to it, it clicked (125, 90), through it into the
+    # shop's hall (16 steps), turned right (15 turns) to the counter, and
+    # the person standing behind its shelf (16F2E32, faction 1FEh: the
+    # first quest's giver, 751DB's 4CD80) clicked on the head (the pick 6
+    # right and down of (187, 72)), waiting
+    at, door, head = (90, 26), (125, 90), (187, 72)
+    return ([((), 0, 0, 0, at), ((), 2, 0, 0, at), ((), 0, 0, 0, at), ((), 0, 0, 0)]
+            + [((0x4b,), 0, 0, 0)] * 17 + [((0x48,), 0, 0, 0)] * 11
+            + [((), 0, 0, 0, door), ((), 2, 0, 0, door), ((), 0, 0, 0, door)] + [((), 0, 0, 0)] * 4
+            + [((0x48,), 0, 0, 0)] * 16 + [((0x4d,), 0, 0, 0)] * 15 + [((), 0, 0, 0)] * 2
+            + [((), 0, 0, 0, head), ((), 2, 0, 0, head), ((), 0, 0, 0, head)] + [((), 0, 0, 0)] * 8)
+
+
 def save_script(e):
     # control and B (input.c's quick save: 7B222 saving) in the first
     # turn; its frames fed (Enter acts on slot 0, its name box taken by
@@ -340,7 +358,8 @@ STARTS = [(None, None, None), ((17, 179, 't'), None, None), ((23, 0, 't'), None,
           (None, None, fight7, fight_script), ((23, 0, 't'), 32, door, door_script),
           ((23, 0, 't'), 48, house, house_script),
           ((23, 0, 't'), 24, character, save_script, True),
-          ((23, 0, 't'), 56, shop, shop_script, 'view')]
+          ((23, 0, 't'), 56, shop, shop_script, 'view'),
+          ((23, 0, 't'), 83, shop, store_script, 'view')]
 # DGROUP's C runtime start-up stack: residue of the DOS start-up the
 # Engine doesn't run (nothing reads it), zeroed in the digest
 RESIDUE = (0x1B53D8, 0x1B5520)
