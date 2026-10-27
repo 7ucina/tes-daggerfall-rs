@@ -15,7 +15,8 @@ first when the next event leaves it out), copied; the track's delta
 (+53h) set to `wait`; then 300 more interrupts.
 
 Line: song | case k | track index | wait | the bytes put before the copy
-(hex) | the start state as gen_audioseq records it | the messages of the
+(hex, a run of 64 or more of one byte as +COUNT*BYTE+; a length can pass
+64K, its payload then three bytes and one repeated) | the start state as gen_audioseq records it | the messages of the
 300 interrupts (count:fnv of their three bytes) | fnv of their lengths
 (the driver's third argument, a byte each) | the state after (fnv: the
 song, its note list, channel table, the channel records, the timer's
@@ -55,7 +56,23 @@ def varlen(n):
 
 
 def sysex(n):
-    return struct.pack('<I', n) + bytes(r.randrange(256) for _ in range(n))
+    if n < 0x10000:
+        return struct.pack('<I', n) + bytes(r.randrange(256) for _ in range(n))
+    # past 64K (the length's high word in use): three bytes, then one byte
+    # repeated
+    return struct.pack('<I', n) + bytes(r.randrange(256) for _ in range(3)) + bytes([r.randrange(256)]) * (n - 3)
+
+
+def packed(b):
+    """Hex, a run of 64 or more of one byte written COUNT*BYTE between '+'s."""
+    out, i = [], 0
+    while i < len(b):
+        j = i
+        while j < len(b) and b[j] == b[i]:
+            j += 1
+        out.append('+%x*%02x+' % (j - i, b[i]) if j - i >= 64 else b[i:j].hex())
+        i = j
+    return ''.join(out).replace('++', '+').strip('+')
 
 
 for case in range(N):
@@ -106,7 +123,7 @@ for case in range(N):
     k = r.choice([0, 1, r.randrange(2, 400)])
     for i in range(k):
         audiodpmi.raise_irq(e, st, 8)
-    assert e.read(SCRATCH, COPY + 0x400) == bytes(COPY + 0x400), 'scratch in use'
+    assert e.read(SCRATCH, COPY + 0x10400) == bytes(COPY + 0x10400), 'scratch in use'
     ntracks = e.u16(hdr + 0xe4)
     tracks = [e.u32(e.u32(hdr + 0xe8) + 4 * i) for i in range(ntracks)]
     playing = [i for i, t in enumerate(tracks) if e.u8(t + 0x21) & 0x80]
@@ -117,7 +134,8 @@ for case in range(N):
     old = e.u32(t + 0x5b)
 
     def length():
-        return r.choice([0, 1, 2, 3, 4, 7, r.randrange(8, 0x80), r.randrange(0x80, 0x200)])
+        return r.choice([0, 1, 2, 3, 4, 7, r.randrange(8, 0x80), r.randrange(0x80, 0x200),
+                         0x10000 + r.randrange(0x100)])
 
     pre = b'\xf0' + sysex(length())
     if r.random() < 0.4:
@@ -137,7 +155,7 @@ for case in range(N):
     for i in range(300):
         audiodpmi.raise_irq(e, st, 8)
     print('%s | %d %d | %x | %x | %s | %s | %x:%08x | %08x | %08x | %d' % (
-        song, case, k, ti, wait, pre.hex(), state, len(msgs), fnv(b''.join(bytes(m) for m in msgs)),
+        song, case, k, ti, wait, packed(pre), state, len(msgs), fnv(b''.join(bytes(m) for m in msgs)),
         fnv(bytes(lens)), fnv(state_now()), arms[0]),
         flush=True)
     e.close()

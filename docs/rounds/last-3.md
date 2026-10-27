@@ -18,17 +18,23 @@ far pointer does. No vector reached the arm.
 harness/gen_sysex.py (60 cases; tests/sysex.rs; `sysex:$G:1:60` in
 tools/regen_check.sh): gen_audioseq's set-up, `k` interrupts, then one
 playing track's stream (+5Bh) moved to a buffer at 320000h holding a
-sysex event (F0h, a dword length 0..1FFh, the bytes), in 23 of the 60 a
-second one under running status (a delta, no status byte: `has` 0), a
-delta, then the track's own stream copied (its running status written
-first when the next event leaves it out); +53h set; 300 interrupts. The
-messages (three bytes each), their lengths and the state after are
-compared. Every case takes the arm (the line's last field counts A80D1
-under the original: 37 once, 23 twice); all 60 match.
+sysex event (F0h, a dword length 0..1FFh or 10000h..100FFh, the bytes),
+in 28 of the 60 a second one under running status (a delta, no status
+byte: `has` 0), a delta, then the track's own stream copied (its
+running status written first when the next event leaves it out); +53h
+set; 300 interrupts. The messages (three bytes each), their lengths and
+the state after are compared. Every case takes the arm (the line's last
+field counts A80D1 under the original: 32 once, 28 twice); all 60 match.
+A payload past 64K is three bytes and one byte repeated, written in the
+vector as +COUNT*BYTE+.
 
 The trace of gen_sysex (tools/trace_reach.py) runs A6CB3 and A609F.
 
-Mutation check (src/sos.rs, test sysex): see below.
+Mutation check (src/sos.rs, test sysex): 13 mutants over the arm and
+send_buf (the length's offset and width, the buffer's offset, the
+length passed, the call dropped, the advance, the result, the bytes the
+driver sees), 13 caught. The length read as a word survived until the
+lengths past 64K were added.
 
 ## Every song, scanned
 

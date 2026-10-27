@@ -37,7 +37,14 @@ fn matches_original() {
         }
         let t = m.r32(m.r32(song + 0xE8) + 4 * hex(p[2]));
         let old = m.r32(t + 0x5B);
-        let pre: Vec<u8> = (0..p[4].len() / 2).map(|i| hex(&p[4][2 * i..2 * i + 2]) as u8).collect();
+        // hex, a run of one byte as COUNT*BYTE between '+'s
+        let mut pre = Vec::new();
+        for part in p[4].split('+') {
+            match part.split_once('*') {
+                Some((count, b)) => pre.extend(std::iter::repeat_n(hex(b) as u8, hex(count) as usize)),
+                None => pre.extend((0..part.len() / 2).map(|i| hex(&part[2 * i..2 * i + 2]) as u8)),
+            }
+        }
         let s = SCRATCH as usize;
         m.mem[s..s + pre.len()].copy_from_slice(&pre);
         let rest = m.mem[old as usize..(old + COPY) as usize].to_vec();
