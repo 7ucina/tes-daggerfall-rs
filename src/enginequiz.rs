@@ -452,7 +452,8 @@ impl crate::intro::IntroHooks for Intro<'_> {
                 self.answer_box(m, addr == 0x3_F09F && args.get(1) == Some(&5));
                 Some(v)
             }
-            // the start's own steps: the Engine's set-up runs them
+            // the start's own steps: the Engine's set-up runs them (the
+            // start quests 4BCFA once the world is up)
             0x5_0220 | 0x4_F4B7 | 0x4_BCFA => Some(0),
             _ => Some(self.h.answer(m, addr, args)),
         }

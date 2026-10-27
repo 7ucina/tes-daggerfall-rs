@@ -207,7 +207,7 @@ fn digest(m: &Machine, a: u32, n: u32) -> String {
 
 #[test]
 fn matches_original() {
-    run("qinit.txt", 820);
+    run("qinit.txt", 831);
 }
 
 /// qcom's quest loader: the interpreter 29958 on a quest of one type-8
@@ -338,7 +338,11 @@ fn run(file_name: &str, expect: usize) {
             None => (qinit::init(&mut m, &mut h, QB), QB, QBSIZE),
             Some((via, name)) => {
                 put(&mut m, NAME, &[name.as_bytes(), &[0]].concat());
-                let qa = if via == "pick" {
+                let qa = if via == "map" {
+                    daggerfall::area::map_location(&mut m, &mut h, 0x3F_0100).map(|()| 0x3F_0100)
+                } else if via == "starts" {
+                    daggerfall::quests::load_starts(&mut m, &mut h).map(|()| 0)
+                } else if via == "pick" {
                     put(&mut m, daggerfall::quests::PICKED, &[name.as_bytes(), &[0]].concat());
                     qinit::start_picked(&mut m, &mut h).map(|_| {
                         if h.calls.iter().any(|c| c.starts_with("L ")) { m.r32(0x19_9764) } else { 0 }
@@ -347,6 +351,7 @@ fn run(file_name: &str, expect: usize) {
                     qinit::load(&mut m, &mut h, NAME)
                 };
                 let size = match qa {
+                    Some(_) if via == "map" => 0x14,
                     Some(q) if q != 0 => {
                         // the name as the case gives it (DOS names ignore case)
                         let dir = daggerfall::exe::Image::path().parent().unwrap().join("ARENA2");

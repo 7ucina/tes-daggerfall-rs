@@ -904,6 +904,22 @@ impl Defaults {
                 let _ = crate::talkscreen::frame(m, &mut Screens(self));
                 return 0;
             }
+            // the conversation's buttons reached by address (converse.rs):
+            // the end 15F4E, a click on the list 17348 (its number), ask
+            // 1625D
+            0x1_5F4E => {
+                let _ = crate::converse::end(m, &mut Screens(self));
+                return 0;
+            }
+            0x1_7348 => {
+                let k = args.first().copied().unwrap_or(0);
+                let _ = crate::converse::click_list(m, &mut Screens(self), k);
+                return 0;
+            }
+            0x1_625D => {
+                let _ = crate::converse::ask(m, &mut Screens(self));
+                return 0;
+            }
             // 37740: the spellmaker's spin on its closing key (37732),
             // reached from its frame (frame.rs runs 37014 for real)
             0x3_7740 => {
@@ -1053,6 +1069,18 @@ impl Defaults {
                 let id = args.first().copied().unwrap_or(0);
                 let kind = args.get(1).copied().unwrap_or(1);
                 let _ = crate::msgbox::open_record(m, &mut Screens(self), id, kind);
+                return 0;
+            }
+            // 3F181: the same box only put up (its frames the caller's)
+            0x3_F181 if self.feed.is_some() => {
+                let id = args.first().copied().unwrap_or(0);
+                let kind = args.get(1).copied().unwrap_or(1);
+                let _ = crate::msgbox::put_up_record(m, &mut Screens(self), id, kind);
+                return 0;
+            }
+            // 880F8: the location a map item reveals (area.rs)
+            0x8_80F8 => {
+                let _ = crate::area::map_location(m, self, args.first().copied().unwrap_or(0));
                 return 0;
             }
             // 3EDF4 (quest q's message) and 3EEE0 (the quest file named's):
@@ -1508,6 +1536,14 @@ impl Engine {
         // [195998] too; the intro's screens set it in the original)
         m.w32(CLOCK, 0x7_EC2A);
         m.w32(0x19_5998, 0x7_EC2A);
+        // the intro's last step, the start quests (4BCFA, "_*.qbn"), run
+        // here once the world is up
+        if opts.creation.as_ref().is_some_and(|c| c.intro.is_some()) {
+            m.guard(|m| crate::qcom::load_starts(m, h)).flatten().ok_or_else(|| format!("start quests {:?}", h.errors))?;
+            if m.exit_code.is_some() {
+                return Err(format!("start quests: game ended {:?}", h.errors));
+            }
+        }
         // the restart main runs before its loop
         mainloop::restart(m, h, 0);
         // the first frame's step until 7E097 counts the timer
