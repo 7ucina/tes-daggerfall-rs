@@ -459,3 +459,126 @@ impl crate::intro::IntroHooks for Intro<'_> {
         }
     }
 }
+
+/// main's restart (10178) reaching intro.c's new game (3A3CE) inside a
+/// turn, its frames the front end's: each mouse read a frame fed
+/// (`Defaults::present`, the whole input written as a turn's), the
+/// cursor moved for real (12B2D3), the menus' key 1427A8 read for real,
+/// the flips and clears of the VGA page nothing (the game's code in this
+/// memory layout); the rest, the load screen 7B222 among it, by address
+/// through `Defaults`.
+pub struct Restart<'a>(pub &'a mut Defaults);
+
+impl crate::archive::ArchiveHooks for Restart<'_> {
+    fn error(&mut self, m: &mut Machine, msg: u32) {
+        crate::archive::ArchiveHooks::error(self.0, m, msg);
+    }
+}
+
+impl crate::intro::IntroHooks for Restart<'_> {
+    fn load_file(&mut self, m: &mut Machine, name: u32, dest: u32) -> Option<u32> {
+        disk::load_file(m, self, name, dest)
+    }
+    fn flip(&mut self, _m: &mut Machine, _file: u32, _line: u32) {}
+    fn vga_clear(&mut self, _m: &mut Machine, _line: u32) {}
+    fn mouse(&mut self, m: &mut Machine) -> bool {
+        self.0.present(m);
+        true
+    }
+    fn cursor(&mut self, m: &mut Machine, x: i32, y: i32) {
+        let _ = crate::xninit::move_pointer(m, x as u32, y as u32);
+    }
+    fn key(&mut self, m: &mut Machine) -> u8 {
+        crate::textfield::last_key(m)
+    }
+    fn palette(&mut self, m: &mut Machine, pal: u32) {
+        let _ = crate::enginedraw::answer(m, &mut self.0.dac, 0xC_D367, &[pal]);
+    }
+    fn colours(&mut self, m: &mut Machine, rgb: u32, first: u32, n: u32) {
+        let _ = crate::enginedraw::answer(m, &mut self.0.dac, 0xC_D33A, &[rgb, first, n]);
+    }
+    fn clear(&mut self, m: &mut Machine) {
+        let _ = crate::screen::clear(m, 0);
+    }
+    fn call(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> Option<u32> {
+        match addr {
+            // generate.c's screens on the feed (`RestartGen`)
+            0x9_063D => crate::generate::generate(m, &mut RestartGen(self.0)),
+            // the background (245EF), its questions' answers 0 (the
+            // questions shown take the feed's clicks by address)
+            0x2_45EF => {
+                let mut k = crate::engine::Creating { h: self.0, answers: VecDeque::new() };
+                crate::character::questionnaire(m, &mut k, args[0] as i32, args[1] as u8 != 0)?;
+                Some(0)
+            }
+            // the start's steps (newgame.rs, qcom.rs), for real
+            0x5_0220 => crate::newgame::finish_character(m, self.0).map(|_| 0),
+            0x4_F4B7 => crate::newgame::start_position(m, self.0).map(|_| 0),
+            0x4_BCFA => crate::qcom::load_starts(m, self.0).map(|_| 0),
+            _ => Some(self.0.answer(m, addr, args)),
+        }
+    }
+}
+
+/// generate.c's screens (9063D) reached from `Restart`: each mouse read a
+/// frame fed, the pointer hidden, shown and moved for real (xninit.rs),
+/// the name typed into the text field for real (textfield.rs 8C566,
+/// 8C5C9); the rest by address through `Defaults`.
+pub struct RestartGen<'a>(pub &'a mut Defaults);
+
+impl crate::archive::ArchiveHooks for RestartGen<'_> {
+    fn error(&mut self, m: &mut Machine, msg: u32) {
+        crate::archive::ArchiveHooks::error(self.0, m, msg);
+    }
+}
+
+impl crate::text::TextHooks for RestartGen<'_> {
+    fn quest_symbol(&mut self, m: &mut Machine, name: u32, kind: u32, other: u32) -> Option<u32> {
+        crate::text::TextHooks::quest_symbol(self.0, m, name, kind, other)
+    }
+    fn building_npc(&mut self, m: &mut Machine, building: u32) -> u32 {
+        crate::text::TextHooks::building_npc(self.0, m, building)
+    }
+}
+
+impl crate::generate::GenerateHooks for RestartGen<'_> {
+    fn load_file(&mut self, m: &mut Machine, name: u32, dest: u32) -> Option<u32> {
+        disk::load_file(m, self, name, dest)
+    }
+    fn flip(&mut self, _m: &mut Machine, _file: u32, _line: u32) {}
+    fn mouse(&mut self, m: &mut Machine) -> bool {
+        self.0.present(m);
+        true
+    }
+    fn cursor(&mut self, m: &mut Machine, x: i32, y: i32) {
+        let _ = crate::xninit::move_pointer(m, x as u32, y as u32);
+    }
+    fn hide_mouse(&mut self, m: &mut Machine) {
+        let _ = crate::xninit::hide_pointer(m);
+    }
+    fn show_mouse(&mut self, m: &mut Machine) {
+        let _ = crate::xninit::show_pointer(m);
+    }
+    fn frame(&mut self, m: &mut Machine) -> Option<()> {
+        self.0.answer(m, 0x4_25F2, &[]);
+        Some(())
+    }
+    fn present(&mut self, m: &mut Machine) {
+        self.0.answer(m, 0x3_F358, &[]);
+    }
+    fn message(&mut self, m: &mut Machine, id: u32, kind: u32) {
+        self.0.answer(m, 0x3_F09F, &[id, kind]);
+    }
+    fn notice(&mut self, m: &mut Machine, id: u32, kind: u32) {
+        self.0.answer(m, 0x3_F181, &[id, kind]);
+    }
+    fn field_open(&mut self, m: &mut Machine, buf: u32, n: u32) {
+        crate::textfield::open(m, buf, n);
+    }
+    fn field_frame(&mut self, m: &mut Machine) -> Option<u32> {
+        crate::textfield::frame(m, self.0)
+    }
+    fn sound(&mut self, m: &mut Machine, n: u32) {
+        self.0.answer(m, 0x6_998C, &[n]);
+    }
+}

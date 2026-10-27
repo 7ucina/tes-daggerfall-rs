@@ -93,3 +93,52 @@ for n in range(N):
     state = (shown, mx & 0xFFFF, my & 0xFFFF, hx & 0xFFFF, hy & 0xFFFF, sw, sh) + clip + (screen, seed)
     print('%s | %s | %08x | %08x | %x' % (' '.join('%x' % v for v in state), res, fnv(e.read(LOW, TOP - LOW)),
                                          fnv(e.read(0x12AC00, 0x330)), e.u16(0x147964)))
+
+
+# 12B2EB (`hide_pointer`) and 12B2D3 (`move_pointer`): the pointer hidden
+# - the screen kept at 12AC10 put back where it was drawn, [12AF1C/20],
+# the clipped size [12AF14/16] - and moved to (x, y): hidden and shown
+# there. Line: hide|move state | result | the same digests, the state
+# the shown flag, the kept place x, y and size w, h, the kept bytes'
+# seed, the screen, then for move the mouse x, y and the hot spot x, y
+# (the screen 320x200, the clip whole, the pointer's picture of the seed)
+for n in range(N // 3):
+    leakcheck.case(e)
+    e.write(LOW, bytes((i * 3) & 0xFF for i in range(TOP - LOW)))
+    e.write(0x12AC00, bytes(0x330))
+    kind = r.choice(['hide', 'move'])
+    shown = r.choice([0, 1, 1, r.getrandbits(16)])
+    w, h = r.randrange(0x11), r.randrange(0x11)
+    x, y = r.randrange(0x140 - w + 1), r.randrange(0xC8 - h + 1)
+    kept = r.getrandbits(8)
+    screen = r.choice([LOW, LOW + r.randrange(0x4000), TOP - 0xFA00 + r.randrange(0x100)])
+    e.write(0x12AC10, bytes((kept * (i + 1)) & 0xFF for i in range(0x100)))
+    e.write(0x12AE10, bytes(0 if i % 5 == 0 else (kept * i) & 0xFF for i in range(0x100)))
+    e.w16(0x147964, shown)
+    e.w32(0x12AF1C, x)
+    e.w32(0x12AF20, y)
+    e.w16(0x12AF14, w)
+    e.w16(0x12AF16, h)
+    e.w32(0x142930, 0x140)
+    e.w32(0x142934, 0xC8)
+    e.write(0x142940, struct.pack('<4I', 0, 0, 0x140, 0xC8))
+    e.write(0x142950, b''.join(struct.pack('<I', 0x140 * i) for i in range(0x400)))
+    e.w32(0x143550, screen)
+    state = [shown, x, y, w, h, kept, screen]
+    if kind == 'move':
+        mx, my = r.randrange(0x130), r.randrange(0xB8)
+        hx, hy = r.randrange(8), r.randrange(8)
+        e.w16(0x12AF18, hx)
+        e.w16(0x12AF1A, hy)
+        state += [mx, my, hx, hy]
+    try:
+        if kind == 'hide':
+            e.call(0x12B2EB)
+        else:
+            e.call(0x12B2D3, mx, my)
+        res = 'ok'
+    except emu.Fault:
+        res = 'fault'
+    print('%s %s | %s | %08x | %08x | %x' % (kind, ' '.join('%x' % v for v in state), res,
+                                            fnv(e.read(LOW, TOP - LOW)), fnv(e.read(0x12AC00, 0x330)),
+                                            e.u16(0x147964)))

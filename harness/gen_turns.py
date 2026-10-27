@@ -25,7 +25,14 @@ clicks kept (`feed view`): a general store's front door clicked (its
 welcome box fed), turning to the door inside and leaving by it, walking;
 then 83 there, fed so too: the store entered, through its vestibule's
 inner door into the hall, and the person behind the shelf - the first
-quest's giver, faction 1FEh - clicked on the head)
+quest's giver, faction 1FEh - clicked on the head; then 16 in Privateer's
+Hold with the automap opened twice by its key, its frames fed by `feed
+seq` - the arrows, then escape - walking between; then 17 in the house
+of the 48 entered and its own automap (26904 in a building) opened twice
+so; then 60 in Privateer's Hold, fed: a quick save to slot 0, the fall
+to the death, the death/load screen and main's restart into intro.c's
+3A3CE - its main menu's L, the load screen loading slot 0 - and the
+saved game played on)
 and runs its turns in a row on it, each turn's input written first exactly as
 the Engine's apply_input writes it (the scan table, the mouse buttons and
 motion, a BIOS tick, eight of XnGine's timer counts). Only what stands for
@@ -33,7 +40,8 @@ hardware is stubbed on both sides - Engine::turn answers the same
 addresses by default: 12B47E (the mouse driver's motion: the Engine's
 input writes it itself, as the turn's input here does), CDD81 (the
 palette to the DAC, waits on the retrace; in a fed block, inside the
-message box's code, the next frame's input taken), 13A52 (a screenshot),
+message box's, the save screen's or automap.c's code, the next frame's
+input taken), 13A52 (a screenshot),
 C7F00 (a DOS time slice), 2B5EF (qcom's debug window), C1500 (the video
 player: the death movie), A0040 where it clears the VGA page (game code in
 this flat layout); IN 3DAh's retrace bit alternates read by read (the
@@ -64,6 +72,11 @@ Lines:
   feed view                   (as `feed`, but each turn's first mouse read
                                finds the turn's buttons - a click in the
                                view - not the next frame: `feed_view`)
+  feed seq A;B;..             (as `feed view`, but the k-th frame takes the
+                               k-th entry's input, the list repeating:
+                               hex scan codes joined by ',' or '-', then
+                               '/B@X,Y' for buttons B held at X,Y and
+                               '*N' for N frames, where given)
   turn N | keys.. buttons dx dy [x,y] | ok | screen <digest> dg <digest>
                               (x,y: the cursor put there, where given)
 `dg`: DGROUP 170000..1B6000, the C runtime's start-up stack 1B53D8..1B5520
@@ -379,6 +392,40 @@ def save_script(e):
             + [((), 0, 0, 0, at), ((), 1, 0, 0, at), ((), 0, 0, 0, at)] + [((), 0, 0, 0)] * 15)
 
 
+def automap_script(e):
+    # the automap key (action 1Ah's binding) in the second turn: the map
+    # up, its frames fed (`feed seq`: nothing, the left arrow twice, the
+    # up arrow, nothing, escape - the list repeating), escape let go;
+    # then walking on and the map up again, closed the same way
+    k = e.u8(BINDINGS + 0x1A)
+    return ([((), 0, 0, 0), ((k,), 0, 0, 0)] + [((), 0, 0, 0)] * 2 + [((0x48,), 0, 0, 0)] * 6
+            + [((k,), 0, 0, 0)] + [((), 0, 0, 0)] * 2 + [((0x50,), 0, 0, 0)] * 4)
+
+
+AUTOMAP_FEED = 'seq -;4b;4b;48;-;1'
+
+
+def house_map_script(e):
+    # `house`'s door clicked and the house entered (as `house_script`),
+    # waiting; the automap key: the building's map (26904's area-2 path:
+    # the arrow a child of the camera's parent), its frames fed as
+    # `automap_script`'s; then walking in the house and the map up again
+    at = (224, 68)
+    k = e.u8(BINDINGS + 0x1A)
+    return ([((), 0, 0, 0, at), ((), 2, 0, 0, at), ((), 0, 0, 0, at)] + [((), 0, 0, 0)] * 3
+            + [((k,), 0, 0, 0)] + [((), 0, 0, 0)] * 2 + [((0x48,), 0, 0, 0)] * 4
+            + [((k,), 0, 0, 0)] + [((), 0, 0, 0)] * 3)
+
+
+def restart_script(e):
+    # control and B (the quick save to slot 0, as `save_script`'s), then
+    # walking on: the landing kills (as `fall`'s), the dying's end, the
+    # death/load screen 50E3F and main's restart: intro.c's 3A3CE, its
+    # main menu taking L (load: 7B222 loading, slot 0), the game loaded
+    # and played on, walking
+    return [((0x1D, 0x30), 0, 0, 0)] + [((), 0, 0, 0)] * 3 + [((0x48,), 0, 0, 0)] * 56
+
+
 def walk_script(e):
     return [((0x48,), 0, 0, 0)]
 
@@ -401,7 +448,10 @@ STARTS = [(None, None, None), ((17, 179, 't'), None, None), ((23, 0, 't'), None,
           ((23, 0, 't'), 24, character, save_script, True),
           ((23, 0, 't'), 56, shop, shop_script, 'view'),
           ((23, 0, 't'), 83, shop, store_script, 'view'),
-          ((17, 1231, 't'), 116, buy, buy_script, 'view yes')]
+          ((17, 1231, 't'), 116, buy, buy_script, 'view yes'),
+          (None, 16, character, automap_script, AUTOMAP_FEED),
+          ((23, 0, 't'), 17, house, house_map_script, AUTOMAP_FEED),
+          (None, 60, fall, restart_script, 'seq 1c;-;1c;-;26;-')]
 # DGROUP's C runtime start-up stack: residue of the DOS start-up the
 # Engine doesn't run (nothing reads it), zeroed in the digest
 RESIDUE = (0x1B53D8, 0x1B5520)
@@ -492,6 +542,31 @@ BOX_CODE = (0x3E800, 0x3FA00)
 # loadsave.c's save and load screen 7B222 (its own loop shows its frames:
 # the Engine's route of it takes the feed there too)
 SAVE_CODE = (0x7B222, 0x7B9A0)
+# automap.c and the town map (26904..297BA: their loops show their frames,
+# the Engine's routes of them take the feed there too)
+AUTOMAP_CODE = (0x26904, 0x297BA)
+# intro.c (3A325..3B1D6: the new game 3A3CE, its yes/no box 3B0B4) and
+# support.c's key menu 7CF6D: each mouse read there is a frame
+INTRO_CODE = ((0x3A325, 0x3B1D6), (0x7CF6D, 0x7D068))
+
+
+def seq_frames(text):
+    """`feed seq`'s frames: (scan codes, buttons, (x, y) or None) each.
+    An entry is the keys (hex, joined by ',', '-' for none), then
+    optionally '/B@X,Y' (the buttons held, the cursor put at X, Y: decimal)
+    and '*N' (the entry N times)."""
+    out = []
+    for t in text.split(';'):
+        t, _, n = t.partition('*')
+        k, _, mouse = t.partition('/')
+        keys = () if k == '-' else tuple(int(c, 16) for c in k.split(','))
+        buttons, at = 0, None
+        if mouse:
+            b, _, xy = mouse.partition('@')
+            x, y = xy.split(',')
+            buttons, at = int(b), (int(x), int(y))
+        out += [(keys, buttons, at)] * int(n or 1)
+    return out
 
 
 def block(s, count, first, pokes=None, script=None, feed=False, stop=None):
@@ -506,6 +581,13 @@ def block(s, count, first, pokes=None, script=None, feed=False, stop=None):
     (a yes/no box's answer: `feed view yes`)."""
     e = s.e
     fed = {'on': bool(feed), 'view': feed in ('view', 'view yes'), 'yes': feed == 'view yes'}
+    # 'seq A;B;..': the k-th frame takes the k-th entry's keys (hex scan
+    # codes joined by ',', '-' for none), the list repeating; each turn's
+    # first mouse read finds the turn's buttons, as 'view' (`feed seq`)
+    seq = None
+    if isinstance(feed, str) and feed.startswith('seq '):
+        seq = seq_frames(feed[4:])
+        fed['view'] = True
     if os.environ.get('TURN_TRACE'):   # a debugging aid: registers and stack at each entry to ADDR (hex)
         from unicorn import UC_HOOK_CODE as HOOK_CODE
         from unicorn.x86_const import UC_X86_REG_EAX, UC_X86_REG_EDX, UC_X86_REG_EBX, UC_X86_REG_ECX, UC_X86_REG_ESP
@@ -569,10 +651,15 @@ def block(s, count, first, pokes=None, script=None, feed=False, stop=None):
 
     def present(m):
         keys = (0x1C,) if frames['k'] % 2 == 0 else ()
+        buttons, at = 0, None
+        if seq is not None:
+            keys, buttons, at = seq[frames['k'] % len(seq)]
         if fed['yes'] and frames['k'] % 4 == 1:
             keys = (0x15,)
+        if os.environ.get('TURN_FRAMES'):   # a debugging aid: each frame fed, its caller and input
+            print('  frame %d from %x: %s %d %s' % (frames['k'], m.u32(m.reg('esp')), keys, buttons, at), file=sys.stderr)
         frames['k'] += 1
-        apply(m, keys, 0, 0, 0)
+        apply(m, keys, buttons, 0, 0, at)
 
     # 12B136, the mouse driver's read: the turn's first read finds the
     # buttons as the turn holds them; a later one in the same turn (a wait
@@ -581,7 +668,12 @@ def block(s, count, first, pokes=None, script=None, feed=False, stop=None):
     reads = {'n': 0}
 
     def mouse_read(m):
-        if fed["on"] and m.u8(MOUSE) and not (fed['view'] and reads['n'] == 0):
+        ret = m.u32(m.reg('esp'))
+        if fed['on'] and any(a <= ret < b for a, b in INTRO_CODE):
+            # intro.c's screens and support.c's key menu: each read a
+            # frame (the Engine's intro adapter, `Restart`)
+            present(m)
+        elif fed["on"] and m.u8(MOUSE) and not (fed['view'] and reads['n'] == 0):
             present(m)
         elif reads['n']:
             m.w8(MOUSE, 0)
@@ -594,7 +686,7 @@ def block(s, count, first, pokes=None, script=None, feed=False, stop=None):
     # the next frame's input taken (the Engine's ModalHooks)
     def shown(m):
         ret = m.u32(m.reg('esp'))
-        if fed["on"] and (BOX_CODE[0] <= ret < BOX_CODE[1] or SAVE_CODE[0] <= ret < SAVE_CODE[1]):
+        if fed["on"] and any(a <= ret < b for a, b in (BOX_CODE, SAVE_CODE, AUTOMAP_CODE)):
             present(m)
         m.set_reg('eax', 0)
 
@@ -625,10 +717,11 @@ def block(s, count, first, pokes=None, script=None, feed=False, stop=None):
         m.set_reg('eax', 0xA0000)
 
     e.stub(0xa0040, vga)
+    e.stub(0xa1023, vga)   # the intro's flips of the screen to the VGA page
     e.stub(0xc1500, lambda m: m.set_reg('eax', 0))
     # `stop`: its entry ends the turn there (the Engine's `stop_at`): the
     # fall block's 3A3CE, the intro's new-game/load screens main's restart
-    # runs after the death/load screen 50E3F (not ported yet)
+    # runs after the death/load screen 50E3F (the restart block runs it)
     stopped = {'at': None}
     if stop is not None:
         def at_stop(m):
@@ -666,7 +759,9 @@ def block(s, count, first, pokes=None, script=None, feed=False, stop=None):
     for a, size, v in (pokes(e) if pokes else []):
         e.write(a, v.to_bytes(size, 'little'))
         print('poke %x %x %x' % (a, size, v), flush=True)
-    if feed:
+    if seq is not None:
+        print('feed %s' % feed, flush=True)
+    elif feed:
         print('feed view yes' if fed['yes'] else 'feed view' if fed['view'] else 'feed', flush=True)
     if stop is not None:
         print('stop %x' % stop, flush=True)
