@@ -206,6 +206,120 @@ impl crate::generate::GenerateHooks for Gen<'_> {
     }
 }
 
+/// custom.c's screens (customclass.rs, 52DC3) in the Engine: drawn by the
+/// port, the files loaded for real, input from the front end's `Feed` when
+/// one is set, else from `mouse` (mouse states); the class's name taken
+/// whole at the text field's first frame. The per-frame input, the pop-up
+/// menus (the ported ones, by address), messages, sound and the class's
+/// save go to `Defaults` by address.
+pub struct Custom<'a> {
+    pub h: &'a mut Defaults,
+    pub mouse: VecDeque<(u8, u16, u16)>,
+    pub name: Vec<u8>,
+    field: u32,
+}
+
+impl crate::archive::ArchiveHooks for Custom<'_> {
+    fn error(&mut self, m: &mut Machine, msg: u32) {
+        crate::archive::ArchiveHooks::error(self.h, m, msg);
+    }
+}
+
+impl crate::custom::CustomHooks for Custom<'_> {
+    fn message(&mut self, m: &mut Machine, id: u32, kind: u32) {
+        self.h.answer(m, 0x3_F09F, &[id, kind]);
+    }
+    fn open_menu(&mut self, m: &mut Machine, list: u32) {
+        self.h.answer(m, 0x7_D3CA, &[list]);
+    }
+    fn poll_menu(&mut self, m: &mut Machine) -> u32 {
+        self.h.answer(m, 0x7_D5D9, &[])
+    }
+    fn frame(&mut self, m: &mut Machine) -> Option<()> {
+        self.h.answer(m, 0x4_25F2, &[]);
+        Some(())
+    }
+    fn input(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32 {
+        self.h.answer(m, addr, args)
+    }
+    fn mouse(&mut self, m: &mut Machine) {
+        if let Some(feed) = self.h.feed.as_mut() {
+            let inp = feed(m);
+            apply(m, &inp);
+            return;
+        }
+        match self.mouse.pop_front() {
+            Some((b, x, y)) => {
+                m.w8(MOUSE, b);
+                m.w16(MOUSE + 4, x);
+                m.w16(MOUSE + 6, y);
+                // the BIOS ticks go on (the held arrows step every six)
+                m.w32(0x46C, m.r32(0x46C).wrapping_add(7));
+            }
+            None => {
+                // no more input: the screens stop (they wait for ever)
+                m.bound_stop();
+                m.w8(MOUSE, 0);
+            }
+        }
+    }
+    fn cursor(&mut self, _m: &mut Machine, _x: i32, _y: i32) {}
+    fn hide_mouse(&mut self, _m: &mut Machine) {}
+    fn show_mouse(&mut self, _m: &mut Machine) {}
+    fn font(&mut self, m: &mut Machine, n: u32) {
+        crate::screen::font_select(m, n);
+    }
+    fn blit(&mut self, m: &mut Machine, x: u32, y: u32, w: u32, h: u32, src: u32) {
+        let _ = crate::screen::blit(m, x as i32, y as i32, w as i32, h as i32, src);
+    }
+    fn blit_keyed(&mut self, m: &mut Machine, x: u32, y: u32, w: u32, h: u32, src: u32) {
+        let _ = crate::screen::picture(m, x as i32, y as i32, w as i32, h as i32, src);
+    }
+    fn text(&mut self, m: &mut Machine, s: u32, x: i32, y: i32) {
+        let _ = crate::screen::text_in(m, s, x, y, 0x91, 0x8D);
+    }
+    fn present(&mut self, m: &mut Machine) {
+        self.h.answer(m, 0x3_F358, &[]);
+    }
+    fn load_file(&mut self, m: &mut Machine, name: u32, dest: u32) -> u32 {
+        disk::load_file(m, self, name, dest).unwrap_or(0)
+    }
+    fn save_class(&mut self, m: &mut Machine) {
+        self.h.answer(m, 0x5_559C, &[]);
+    }
+    fn sound(&mut self, m: &mut Machine, n: u32) {
+        self.h.answer(m, 0x6_998C, &[n]);
+    }
+    /// The screen is the front end's to show.
+    fn flip(&mut self, _m: &mut Machine, _src: u32, _line: u32) {}
+}
+
+impl crate::customclass::ClassHooks for Custom<'_> {
+    fn play(&mut self, m: &mut Machine, sound: u32, source: u32, volume: u32) {
+        self.h.answer(m, 0x6_9938, &[sound, source, volume]);
+    }
+    fn field_open(&mut self, _m: &mut Machine, buf: u32, _n: u32) {
+        self.field = buf;
+    }
+    fn field_frame(&mut self, m: &mut Machine) -> Option<u32> {
+        for (i, &b) in self.name.iter().take(0xE).chain([0u8].iter()).enumerate() {
+            m.w8(self.field + i as u32, b);
+        }
+        Some(1)
+    }
+    fn handler(&mut self, m: &mut Machine, addr: u32) {
+        self.h.answer(m, addr, &[]);
+    }
+}
+
+/// custom.c's screens run on `mouse` (or the front end's feed) with the
+/// class named `name`; None where they stopped (the mouse ran out, a
+/// fault).
+pub fn custom_class(m: &mut Machine, h: &mut Defaults, mouse: &[(u8, u16, u16)], name: &str) -> Option<()> {
+    let mut c = Custom { h, mouse: mouse.iter().copied().collect(), name: name.bytes().collect(), field: 0 };
+    m.guard(|m| crate::customclass::run(m, &mut c)).flatten()
+}
+
 /// generate.c's screens (9063D) run on `script` (or the front end's feed)
 /// with the name `name`: its result (1 when the summary's roll ended it),
 /// or None where it stopped (the script ran out, a fault).
@@ -298,6 +412,13 @@ impl crate::intro::IntroHooks for Intro<'_> {
                 let v = question::run(m, &mut q)?;
                 self.quiz = q.answers.into_iter().collect();
                 Some(v)
+            }
+            0x5_2DC3 => {
+                let mouse = std::mem::take(&mut self.mouse);
+                let mut c = Custom { h: self.h, mouse, name: self.name.bytes().collect(), field: 0 };
+                crate::customclass::run(m, &mut c)?;
+                self.mouse = c.mouse;
+                Some(0)
             }
             0x9_063D => {
                 let script = std::mem::take(&mut self.screens);
