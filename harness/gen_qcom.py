@@ -202,6 +202,18 @@ def aimed(ops):
             w(ops, o, '<B', 0x12)
             w(ops, o + 0x26, '<B', qn if ra.random() < 0.8 else ra.randrange(256))
             w(ops, o + 0x1D, '<H', pid if ra.random() < 0.7 else ra.randrange(0x10000))
+        elif o != obj and ra.random() < 0.5:
+            # not a person, though of the quest and the person id
+            w(ops, o + 0x26, '<B', qn)
+            w(ops, o + 0x1D, '<H', pid)
+    # the object's flags (hide/show), and sometimes a child (placing
+    # renames its children too)
+    w(ops, obj + 0x16, '<B', ra.randrange(256))
+    if ra.random() < 0.4:
+        x = ra.choice([o for o in OBJS if o != obj])
+        w(ops, obj + 0x3F, '<I', x)
+        w(ops, x + 0x37, '<I', 0)
+        w(ops, x + 0x43, '<I', obj)
     # spell records of the action's number
     num = ra.randrange(256)
     w(ops, a + 0x2B, '<i', num)
