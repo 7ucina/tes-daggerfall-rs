@@ -98,6 +98,71 @@ OUT.wav`.
   - equivalent: the unload's +21h bit 10h clear (the song is freed next),
     A1A2B's +106h write when reached from A1D3C (it writes back the value
     it was given).
+  - **fin2-b (audit-7 R-b): the first eight now caught.** gen_sosez has a
+    fourth, aimed run after the three (its lines appended; the first 183
+    unchanged): `sstop` calls A2857 alone, so the song stays loaded and
+    the digest shows the rewind after the stop, the flag clear and the
+    note list; `sdone` logs A2941's eax (1 after a stop, 19h from a
+    second stop); `again` (698EC) then starts the stopped song again,
+    the path a song ending by itself takes. `hold N` takes all but N
+    channel records (+1 bit 80h, priority 0, held group an empty one at
+    300100h), so the tracks of the next song are queued on the lock list
+    and the stop's AC0ED takes them off it. `pend` plants a note-off
+    entry keyed FEh, which no track's notes off (6Ch) removes, so the
+    rewind's +FCh/+100h clears are what empty the list. Ten aimed
+    mutants (target/f2b/muts.txt): the stop's flag clear, its rewind
+    call, AC0ED's lock_remove and its `!muted`, the rewind's +FCh and
+    +100h clears and its FFh fill, A2941's 1, the stop's 80h test - all
+    caught; the tenth, lock()'s steal branch (AB7B7's `lock_push(u)` of
+    the robbed group), is missed, and a panic in that branch shows that
+    no test reaches it (sosez, songjump, audioseq): a track steals only
+    when lock() finds none free and a record whose priority +10h is
+    above its own, which in the game's songs happens only at a song's
+    start if a later track has a higher priority than an earlier one.
+    Not in audio-5's list; left for a round that owns lock().
+  - **fin2-f: lock()'s steal branch (AB7B7 from AB9xx) reached and
+    swept.** No song in MIDI.BSA can reach it: a scan of all 131 songs
+    (1,286 tracks; probe_sysex.py's stream walker, after 11870 and A27A0)
+    finds every track at priority 9 (+77h), and the channel records
+    start at 9 (sos.rs `channels`); no song has a priority (B0h 6Bh) or
+    hold (6Ah) controller, the only writers of +77h and of the group's
+    hold bit (first track's +21h bit 4). So no record is ever above a
+    track's priority, and the hold search never runs. gen_sosez gets two
+    more runs after the aimed one (its 253 lines unchanged):
+    - the fifth (D1FM.HMI, all records but one held): `prio P` raises a
+      song group's record and tracks to P (as a 6Bh would), `grip` sets
+      the head group's hold bit (as a 6Ah would), and `pop`/`lock` call
+      AB7B7 on the lock list's head with or without taking it off (as
+      A74BB). The original steals three times, robbing a song group
+      (its tracks queued and sent 6Ch), and runs the hold search twice;
+    - the sixth (TAVERN.HMI, groups of two tracks): `rprio`, `rbit`,
+      `hprio` set records' priorities and hold bits so each search's
+      pick is neither its first nor its last match.
+    28 mutants over the branch (target/f2f/muts.txt): 25 caught,
+    including fin2-b's `lock_push(u)`. 3 equivalent:
+    - `m.w16(t + 0x7B, ...)` before the robbed loop: the taker t is in
+      its own group (`groups` adds every track to its group), and the
+      group loop below writes the same record's channel to it;
+    - `event(t, 6Ch)` (and with it that write's only reader, its `ch`):
+      lock() goes past its `!muted` return only for a muted t, and
+      nothing unmutes t before the call, so controller()'s 6Ch arm does
+      nothing (`if !muted { notes_off }`);
+    - the robbed track's song `s = u+43h` taken as t's: a held record's
+      group is the playing song's (a stopped song's tracks are unlocked
+      by AC0ED, and the game plays one song at a time: 6974E stops the
+      last with 697E3 first), so u and t share +43h.
+    Checks after merging master: `tools/quick.sh sosez` exit 0;
+    gen_sosez byte-identical with LEAKCHECK=1; `TESTS=sosez LEAKCHECK=1
+    tools/test_all.sh` exit 0 (1 binary, 0 failed); `cargo clippy
+    --release --all-targets` exit 0, no warnings.
+    Checks: `tools/quick.sh sosez` exit 0; gen_sosez byte-identical
+    with LEAKCHECK=1; `TESTS=sosez LEAKCHECK=1 tools/test_all.sh` exit 0
+    (1 binary, 0 failed); clippy exit 0, no warnings.
+  - Without the aimed run the game can't show the +FCh/+100h clears:
+    A067D's only call is A2857's, after AC0ED, whose 6Ch on every
+    unmuted track removes every entry keyed by its device and channel
+    (only unmuted tracks add entries), so the list is empty when they
+    run.
 - **samples.rs** (sfxcache): 17 mutants, 3 missed, none equivalent but
   not reached: past 255 slots, exactly 60000h held and exactly 40000h left.
 - **sound.rs wrappers** (sfxcache): 9 mutants, 1 missed: the local

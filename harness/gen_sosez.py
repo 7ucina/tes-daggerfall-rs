@@ -19,7 +19,42 @@ ptr; A5FED's own first as uPTR:SIZE) | fnv of the state`: the timer arrays 18B5B
 table 18BAA0..18BB28, the lock list, the device's channel records, the
 sosez/sound.c words 18DC34, 1A3F30, 1A3F48, 1A3F4C, 1A3F5D and the name
 1A3F50 (13), and the current song (its bytes, note list, channel table)
-while [1A3F48] holds a buffer and its slot is loaded."""
+while [1A3F48] holds a buffer and its slot is loaded.
+
+A fourth, aimed run follows the three (seed0 + 3; its ops from AIMED):
+what audio-5's mutation check found the game's sound.c never reaches,
+since it stops a song only through 697E3, which unloads it at once.
+`sstop` is SOS's stop A2857 alone (the song stays loaded, so the rewind
+after the stop, the flag clear and the note list are seen), `sdone` is
+A2941 (eax: 1 not playing), and `again` (698EC) then starts the stopped
+song. `hold N` takes the first N channel records (+1 bit 80h) at priority
+0 (+10h), their held group pointed at an empty one at HOLD, so a song's
+tracks find no record free: they are queued on the lock list (A7416)
+and steal one another's, and the stop's AC0ED takes them off it. `pend`
+puts a note-off entry on the playing song's list (A77EB's 90h: the first
+free entry of the note list, at the list's tail) keyed FEh, a device and
+channel no track has, for 10000h ticks: the stop's notes off (6Ch)
+leave it, so the rewind's +FCh/+100h clears and the note list's fill
+are what remove it.
+
+A fifth run (seed0 + 4; its ops from STEAL) reaches lock()'s steal
+branch (AB7B7, from AB9xx on), which no song in MIDI.BSA does: every
+track of all 131 starts at priority 9 (+77h), every channel record at 9
+(+10h), and no song has a priority (B0h 6Bh) or hold (6Ah) controller,
+so no record is ever above a track's priority and the hold bit is never
+set. `prio P` sets the first record a song's group holds (+1 bit 80h,
+not the HOLD group) to priority P and the group's tracks' +77h with it,
+as a 6Bh would; `lock` calls AB7B7 (eax) on the lock list's head as it
+stands, `pop` takes the head off first (as A74BB: the link and +20h bit
+20h) and then calls it; `grip` sets the head group's hold bit (its first
+track's +21h bit 4), as a 6Ah would (`ungrip` clears it). eax is AB7B7's.
+A sixth run (seed0 + 5; STEAL2) plays TAVERN.HMI, whose groups hold two
+tracks each (so the steal's loop over the taker's group sets a second
+track), with the records poked: `rprio I P` sets record I's priority,
+`rbit I` its hold bit (+1 bit 4), `hprio P` every HOLD record's
+priority. That orders the candidates so each of the two searches picks
+other than its first or last match: the highest above the track (not a
+held one), and with the group held the last at or below 9."""
 import os
 import random
 import struct
@@ -41,6 +76,22 @@ SONGS = ['D1FM.HMI', 'FM_DNGN1.HMI', 'FDAY___D.HMI', 'FM_SUNNY.HMI', 'FM_RAIN.HM
          'd7fm.hmi', 'Fm_Sqr_2.hmi']
 NAME = 0x300000
 SEND = 0x1001000 + 0x68B
+HOLD = 0x300100
+# the aimed run's ops ('hold N' takes the records but the last N)
+AIMED = ('play FM_SUNNY.HMI', 'irq 28', 'pend', 'irq 4', 'sstop', 'sdone', 'sstop', 'again', 'irq 1e', 'sdone', 'sstop',
+         'irq 5', 'again', 'irq 40', 'sstop', 'irq 3',
+         'hold 3', 'play D1FM.HMI', 'irq 3c', 'sdone', 'pend', 'pend', 'sstop', 'sdone', 'again', 'irq 28', 'volume 40',
+         'irq 14', 'sstop', 'irq 2', 'again', 'irq 64',
+         'hold 1', 'play FBAD.HMI', 'irq 80', 'sstop', 'again', 'irq a', 'volume 7f',
+         'hold 5', 'play FM_DNGN1.HMI', 'irq 50', 'sstop', 'sdone', 'again', 'irq 32', 'stop')
+# the fifth run's ops: lock()'s steal branch
+STEAL = ('hold 1', 'play D1FM.HMI', 'irq 3c', 'prio 40', 'pop', 'irq 28', 'grip', 'pop', 'irq 14',
+         'prio 40', 'lock', 'irq 1e', 'grip', 'lock', 'pop', 'irq 10', 'prio 7', 'pop', 'lock', 'irq 8', 'stop')
+# the sixth run's: a song whose groups hold two tracks, records poked
+STEAL2 = ('hold 2', 'play TAVERN.HMI', 'irq 3c', 'rprio 0 30', 'rprio 1 20', 'rprio 2 50', 'rbit 2', 'pop',
+          'irq 20', 'grip', 'hprio 50', 'rprio 3 2', 'rbit 3', 'pop', 'irq 20', 'ungrip', 'hprio 0', 'pop',
+          'irq 10', 'stop')
+EXTRA = (AIMED, STEAL, STEAL2)
 
 
 def state(e):
@@ -67,7 +118,7 @@ def state(e):
     return fnv(b)
 
 
-for run in range(3):
+for run in range(3 + len(EXTRA)):
     seed = seed0 + run
     rng = random.Random(seed)
     e, d, _, _ = dos.boot(sys.argv[1], sys.argv[2], ['Z.CFG'])
@@ -124,9 +175,96 @@ for run in range(3):
     print('run %d | %x | dev=%x chan=%x pit=%x bsa=%x | %s' % (
         seed, init, e.u32(0x18c038), e.u32(0x18c03c), e.u32(0x18b5b8), e.u32(0x1a3f44), ','.join(slots) or '-'))
     current = None
-    for k in range(nops):
+    for k in range(nops if run < 3 else len(EXTRA[run - 3])):
         r = rng.random()
         log.update(msgs=[], allocs=[], frees=[], on=True)
+        if run >= 3:
+            op = EXTRA[run - 3][k]
+            w = op.split(' ')
+            eax = 0
+            if w[0] == 'hold':
+                chan = e.u32(0x18c03c)
+                n = e.read(chan, 1)[0]
+                e.write(HOLD, b'\0')
+                for i in range(n - int(w[1], 16)):
+                    rec = chan + 1 + i * 0x24
+                    e.write(rec + 1, bytes([e.read(rec + 1, 1)[0] | 0x80]))
+                    e.w32(rec + 0x10, 0)
+                    e.w32(rec + 0x20, HOLD)
+            elif w[0] == 'prio':
+                chan = e.u32(0x18c03c)
+                for i in range(e.read(chan, 1)[0]):
+                    rec = chan + 1 + i * 0x24
+                    if e.read(rec + 1, 1)[0] & 0x80 and e.u32(rec + 0x20) != HOLD:
+                        p = int(w[1], 16)
+                        e.w32(rec + 0x10, p)
+                        group = e.u32(rec + 0x20)
+                        for j in range(e.read(group, 1)[0]):
+                            u = e.u32(group + 1 + j * 4)
+                            e.write(u + 0x77, struct.pack('<H', p))
+                        break
+            elif w[0] in ('lock', 'pop'):
+                t = e.u32(0x18ba9c)
+                if w[0] == 'pop' and t:
+                    e.w32(0x18ba9c, e.u32(t + 0x95))
+                    e.write(t + 0x20, bytes([e.read(t + 0x20, 1)[0] & 0xDF]))
+                eax = e.call(0xab7b7, eax=t, budget=20_000_000)
+            elif w[0] in ('grip', 'ungrip'):
+                t = e.u32(0x18ba9c)
+                if t:
+                    first = e.u32(t + 0x89)
+                    b = e.read(first + 0x21, 1)[0]
+                    e.write(first + 0x21, bytes([b | 4 if w[0] == 'grip' else b & 0xFB]))
+            elif w[0] in ('rprio', 'rbit', 'hprio'):
+                chan = e.u32(0x18c03c)
+                for i in range(e.read(chan, 1)[0]):
+                    rec = chan + 1 + i * 0x24
+                    if w[0] == 'hprio' and e.u32(rec + 0x20) == HOLD:
+                        e.w32(rec + 0x10, int(w[1], 16))
+                    elif w[0] != 'hprio' and i == int(w[1], 16):
+                        if w[0] == 'rprio':
+                            e.w32(rec + 0x10, int(w[2], 16))
+                        else:
+                            e.write(rec + 1, bytes([e.read(rec + 1, 1)[0] | 4]))
+            elif w[0] == 'pend':
+                song = e.u32(0x18baa0 + 4 * e.u32(0x1a3f30))
+                notes = e.u32(song + 0xde)
+                i = 0
+                while e.read(notes + i * 0x12 + 9, 1)[0] != 0xFF:
+                    i += 1
+                ent = notes + i * 0x12
+                e.w32(ent, song)
+                e.w32(ent + 4, e.u32(e.u32(song + 0xe8)))
+                e.write(ent + 8, bytes([0xFE, 0x3C]))
+                e.w32(ent + 0xa, 0x10000)
+                e.w32(ent + 0xe, 0)
+                if e.u32(song + 0x100) == 0:
+                    e.w32(song + 0xfc, ent)
+                else:
+                    e.w32(e.u32(song + 0x100) + 0xe, ent)
+                e.w32(song + 0x100, ent)
+            elif w[0] == 'play':
+                e.write(NAME + 0x20, w[1].encode() + b'\0')
+                e.call(0x6974e, eax=NAME + 0x20, budget=60_000_000)
+            elif w[0] == 'irq':
+                for _ in range(int(w[1], 16)):
+                    audiodpmi.raise_irq(e, st, 8)
+            elif w[0] == 'sstop':
+                eax = e.call(0xa2857, eax=e.u32(0x1a3f30), budget=20_000_000)
+            elif w[0] == 'sdone':
+                eax = e.call(0xa2941, eax=e.u32(0x1a3f30), budget=1_000_000)
+            elif w[0] == 'again':
+                e.call(0x698ec, budget=20_000_000)
+            elif w[0] == 'volume':
+                e.call(0x698af, eax=int(w[1], 16), budget=20_000_000)
+            else:
+                e.call(0x697e3, budget=20_000_000)
+            log['on'] = False
+            msgs = log['msgs']
+            print('%s | %x | %x:%08x | %s | %s | %08x' % (
+                op, eax, len(msgs), fnv(b''.join(msgs)), ','.join(log['allocs']) or '-',
+                ','.join(log['frees']) or '-', state(e)))
+            continue
         if k == nops - 1:
             # 697E3 last: once stopped, the next 6974E's own 697E3 would
             # size channel 0 (A277F) and fault, which the game never does

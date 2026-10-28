@@ -38,6 +38,21 @@ never took effect. No new port or generator was needed.
     reaches it, and these tests cast none. It is not equivalent; the tests
     just never reach it.
   - Not applied: the `7CBA1` line appears twice in the file.
+  - fin2-c: both `7CBA1` lines, applied with their own context, are
+    caught by `engine_routes::fin2c_a_casts_messages_reach_the_message_line`
+    (5ABE6 by address: effect 0Dh's note on the player through
+    SpellHooks, effect 5's " just died." through DamageHooks).
+    `paper_doll` is unreachable: `Casting` is built only by
+    enginecast::cast (effect::cast), enginecast::tick
+    (effect::tick_effects) and enginetime's 65C38 (disease::daily_tick);
+    the change of shape 67027 is reached generically only from
+    effect::start_ (its `Shape` wrapper), which runs from strike_cast_
+    (always with damage.rs's `Eff` around the hooks, whose own
+    paper_doll answers 58E15) and start_held (`RealInv`, which needs
+    InvHooks - `Casting` has none), and from disease::moon and
+    spellbook.rs with ScheduleHooks (`Casting` has none). The
+    spellbook's own change of shape (engine.rs's `Screens`) is caught by
+    `fin2c_a_change_of_shape_redraws_the_paper_doll`.
 - `src/engine.rs` route: dropping the cast and passing the spell as the
   target are both caught.
 

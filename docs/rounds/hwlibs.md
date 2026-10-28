@@ -108,7 +108,9 @@ Mutation check (tools/mutate.py):
 - The one survivor is 68B1B routed to `{}`. With sound off, as the
   Engine tests' game has it, `soundinit::stop` returns at once, so
   emptying the route changes nothing the test can see. The sound-on
-  path is covered by tests/soundinit.
+  path is covered by tests/soundinit. fin2-c: caught with sound on by
+  `engine_routes::fin2c_the_sound_shut_down_runs_with_sound_on` (the
+  melodic and drum banks freed).
 - turnmisc.rs: dropping the entry clear in 6A54B is caught by a stale
   entry in `heap_walk_runs`.
 

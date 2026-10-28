@@ -114,3 +114,174 @@ fn fed_custom_class_types_the_name_and_draws_the_pointer() {
         assert_eq!((shown, at, drawn), (true, (x as u16, y as u16), true), "frame {i}");
     }
 }
+
+/// custom.c's screens drawn as tests/customclass.rs draws them (checked
+/// there against the original, screen for screen): text 91h on a shadow
+/// of 8Dh, the pictures keyed (0 shows what is under them). Every other
+/// hook as the Engine's adapter has it; the pointer's moves drawn by
+/// neither (stubbed in the Engine's run).
+struct Checked<'a> {
+    h: &'a mut daggerfall::engine::Defaults,
+    script: std::collections::VecDeque<(u8, u16, u16, bool)>,
+}
+
+impl daggerfall::archive::ArchiveHooks for Checked<'_> {
+    fn error(&mut self, m: &mut daggerfall::machine::Machine, msg: u32) {
+        daggerfall::archive::ArchiveHooks::error(self.h, m, msg);
+    }
+}
+
+impl daggerfall::custom::CustomHooks for Checked<'_> {
+    fn message(&mut self, m: &mut daggerfall::machine::Machine, id: u32, kind: u32) {
+        self.h.answer(m, 0x3_F09F, &[id, kind]);
+    }
+    fn open_menu(&mut self, m: &mut daggerfall::machine::Machine, list: u32) {
+        self.h.answer(m, 0x7_D3CA, &[list]);
+    }
+    fn poll_menu(&mut self, m: &mut daggerfall::machine::Machine) -> u32 {
+        self.h.answer(m, 0x7_D5D9, &[])
+    }
+    fn frame(&mut self, m: &mut daggerfall::machine::Machine) -> Option<()> {
+        self.h.answer(m, 0x4_25F2, &[]);
+        Some(())
+    }
+    fn input(&mut self, m: &mut daggerfall::machine::Machine, addr: u32, args: &[u32]) -> u32 {
+        self.h.answer(m, addr, args)
+    }
+    /// As the Engine's fed mouse (engine.rs's `apply_input`): the script's
+    /// states - the buttons, the place, Enter (scan code 1Ch) - then the
+    /// stop.
+    fn mouse(&mut self, m: &mut daggerfall::machine::Machine) {
+        let Some((b, x, y, enter)) = self.script.pop_front() else {
+            m.bound_stop();
+            m.w8(0x12_AC00, 0);
+            return;
+        };
+        m.w8(daggerfall::input::KEYS + 0x1C, enter as u8);
+        m.w8(daggerfall::input::BUTTONS, b);
+        m.w8(0x12_AC00, b);
+        m.w16(0x12_AC04, x);
+        m.w16(0x12_AC06, y);
+    }
+    fn cursor(&mut self, _: &mut daggerfall::machine::Machine, _: i32, _: i32) {}
+    fn hide_mouse(&mut self, _: &mut daggerfall::machine::Machine) {}
+    fn show_mouse(&mut self, _: &mut daggerfall::machine::Machine) {}
+    fn font(&mut self, m: &mut daggerfall::machine::Machine, n: u32) {
+        daggerfall::screen::font_select(m, n);
+    }
+    fn blit(&mut self, m: &mut daggerfall::machine::Machine, x: u32, y: u32, w: u32, h: u32, src: u32) {
+        let _ = daggerfall::screen::blit(m, x as i32, y as i32, w as i32, h as i32, src);
+    }
+    fn blit_keyed(&mut self, m: &mut daggerfall::machine::Machine, x: u32, y: u32, w: u32, h: u32, src: u32) {
+        let _ = daggerfall::screen::picture(m, x as i32, y as i32, w as i32, h as i32, src);
+    }
+    fn text(&mut self, m: &mut daggerfall::machine::Machine, s: u32, x: i32, y: i32) {
+        let _ = daggerfall::screen::text_in(m, s, x, y, 0x91, 0x8D);
+    }
+    fn present(&mut self, m: &mut daggerfall::machine::Machine) {
+        self.h.answer(m, 0x3_F358, &[]);
+    }
+    fn load_file(&mut self, m: &mut daggerfall::machine::Machine, name: u32, dest: u32) -> u32 {
+        daggerfall::disk::load_file(m, self, name, dest).unwrap_or(0)
+    }
+    fn save_class(&mut self, m: &mut daggerfall::machine::Machine) {
+        self.h.answer(m, 0x5_559C, &[]);
+    }
+    fn sound(&mut self, m: &mut daggerfall::machine::Machine, n: u32) {
+        self.h.answer(m, 0x6_998C, &[n]);
+    }
+    fn flip(&mut self, _: &mut daggerfall::machine::Machine, _: u32, _: u32) {}
+}
+
+impl daggerfall::customclass::ClassHooks for Checked<'_> {
+    fn play(&mut self, m: &mut daggerfall::machine::Machine, sound: u32, source: u32, volume: u32) {
+        self.h.answer(m, 0x6_9938, &[sound, source, volume]);
+    }
+    fn field_open(&mut self, _: &mut daggerfall::machine::Machine, _: u32, _: u32) {}
+    fn field_frame(&mut self, _: &mut daggerfall::machine::Machine) -> Option<u32> {
+        Some(0)
+    }
+    fn handler(&mut self, m: &mut daggerfall::machine::Machine, addr: u32) {
+        self.h.answer(m, addr, &[]);
+    }
+}
+
+fn screen_of(m: &daggerfall::machine::Machine) -> Vec<u8> {
+    let s = m.r32(daggerfall::screen::SCREEN) as usize;
+    m.mem[s..s + 64000].to_vec()
+}
+
+/// fin2-c (chargen-5's survivors): the Engine's custom-class screen is the
+/// screen the checked drawing gives - its pictures keyed and its text
+/// (the advantages page 53DE6, an advantage picked from its menu 54AE0 by
+/// Enter twice - its kind, then its option - so the page lists it) in 91h
+/// with an 8Dh shadow. The Engine's run is fed; the checked run's mouse
+/// writes the same input.
+#[test]
+fn fin2c_the_custom_class_screen_is_drawn_as_checked() {
+    use daggerfall::customclass::{MAIN_BUTTONS, SPECIAL_BUTTONS};
+    use daggerfall::engine::Input;
+    use std::{cell::Cell, panic, rc::Rc};
+    let Some(img) = common::image() else { return };
+    let mut a = Engine::new_game(&img, &Options::default()).unwrap_or_else(|x| panic!("{x}"));
+    let mut b = Engine::new_game(&img, &Options::default()).unwrap_or_else(|x| panic!("{x}"));
+    let button = |m: &daggerfall::machine::Machine, table: u32, n: u32, handler: u32| {
+        let p = (0..n).map(|i| table + 0xC * i).find(|&p| m.r32(p + 8) == handler).expect("the button");
+        let mid = |p: u32, q: u32| ((m.r16(p) as i16 as i32 + m.r16(q) as i16 as i32) / 2) as u16;
+        (mid(p, p + 4), mid(p + 2, p + 6))
+    };
+    let (ax, ay) = button(&a.m, MAIN_BUTTONS, 0x1C, 0x5_3DE6);
+    let (px, py) = button(&a.m, SPECIAL_BUTTONS, 3, 0x5_4AE0);
+    let script = vec![
+        (1u8, ax, ay, false),
+        (0, ax, ay, false),
+        (1, px, py, false),
+        (0, px, py, false),
+        (0, px, py, true),
+        (0, px, py, false),
+        (0, px, py, true),
+        (0, px, py, false),
+        (0, px, py, false),
+    ];
+    a.h.stubbed.extend([0x12_B2D3, 0x12_B2EB, 0x12_B3ED]);
+    let (k, s) = (Rc::new(Cell::new(0usize)), script.clone());
+    a.h.feed = Some(Box::new(move |_| {
+        let i = k.get();
+        k.set(i + 1);
+        let &(b, x, y, enter) = s.get(i).unwrap_or_else(|| panic::panic_any("fed out"));
+        let keys = if enter { vec![0x1C] } else { vec![] };
+        Input { keys, left: b == 1, at: Some((x as i32, y as i32)), ..Input::default() }
+    }));
+    let ran = panic::catch_unwind(panic::AssertUnwindSafe(|| {
+        daggerfall::enginequiz::custom_class(&mut a.m, &mut a.h, &[], "")
+    }));
+    assert_eq!(ran.err().and_then(|p| p.downcast_ref::<&str>().copied()), Some("fed out"));
+    let mut c = Checked { h: &mut b.h, script: script.into_iter().collect() };
+    let _ = b.m.guard(|m| daggerfall::customclass::run(m, &mut c)).flatten();
+    assert_eq!(b.m.r16(daggerfall::custom::PAGE), 2, "the advantages page");
+    assert_eq!(b.m.r8(daggerfall::custom::COUNT), 1, "an advantage taken");
+    let (sa, sb) = (screen_of(&a.m), screen_of(&b.m));
+    for c in [0x91u8, 0x8D, 0] {
+        assert!(sb.contains(&c), "the checked screen has colour {c:x}");
+    }
+    let diff = sa.iter().zip(&sb).filter(|(x, y)| x != y).count();
+    assert_eq!(diff, 0, "{diff} of the screen's pixels differ");
+}
+
+/// fin2-c: a scripted class name longer than the field's 0Eh characters
+/// is taken as its first 0Eh, ended by a 0 (the field 53A89 opens holds
+/// 0Eh).
+#[test]
+fn fin2c_a_scripted_name_is_cut_at_0eh() {
+    use daggerfall::customclass::{CLASS, MAIN_BUTTONS};
+    let Some(img) = common::image() else { return };
+    let mut e = Engine::new_game(&img, &Options::default()).unwrap_or_else(|x| panic!("{x}"));
+    let b = (0..0x1C).map(|i| MAIN_BUTTONS + 0xC * i).find(|&b| e.m.r32(b + 8) == 0x5_3B22).expect("the name button");
+    let mid = |a: u32, c: u32| ((e.m.r16(a) as i16 as i32 + e.m.r16(c) as i16 as i32) / 2) as u16;
+    let (x, y) = (mid(b, b + 4), mid(b + 2, b + 6));
+    let long = "Abcdefghijklmnopqrst";
+    let _ = daggerfall::enginequiz::custom_class(&mut e.m, &mut e.h, &[(1, x, y), (0, x, y), (0, x, y)], long);
+    let class = e.m.r32(CLASS);
+    let name: Vec<u8> = (0..0x10).map(|i| e.m.r8(class + 0x1C + i)).collect();
+    assert_eq!(&name[..0xF], b"Abcdefghijklmn\0", "the name's first 0Eh characters");
+}
