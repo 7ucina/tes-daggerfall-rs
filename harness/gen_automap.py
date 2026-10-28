@@ -260,9 +260,10 @@ def building(e, rng):
     """A building's map in the dungeon's scene: [1789FA] 2 (the objects
     walked from the camera's parent's children, none filtered as unseen)
     and two new children of the camera's parent at the camera: a kind 38h
-    with its models inline at +47h (+1Bh of them) and a kind 2Bh with a
-    list (count +47h, pointer +4Ch) and its own model (+1Dh/+1Bh), the
-    models' y (+28h) at the slice's reach (64h, one in or out) or inside.
+    with its models inline at +47h (+1Bh of them, now and then over FFh)
+    and a kind 2Bh with a list (count +47h, pointer +4Ch) and, half the
+    time, its own model (+1Dh/+1Bh); the models' y (+28h) at the slice's
+    reach (64h, one in or out) or inside, past the first 8 far out.
     Returns the objects made (address, extra size) and the line's spec:
     `c PARENT SIZE OBJ` for each made (8DCE3), `w ADDR HEX` for each
     write, in order."""
@@ -285,11 +286,17 @@ def building(e, rng):
             r = at + i * 0x42
             buf[r:r + 2] = e.read(src + 0x1D, 2)
             buf[r + 2] = e.u8(src + 0x1B)
-            off = rng.choice([0x64, -0x64, 0x65, -0x65, 0x63, 0, -0x30])
+            # the byte after the variant (a byte: not part of it)
+            buf[r + 3] = rng.randrange(0x100)
+            # past the first 8, out of the slice (a long list)
+            off = rng.choice([0x64, -0x64, 0x65, -0x65, 0x63, 0, -0x30]) if i < 8 else 0x1000
             buf[r + 0x28:r + 0x2C] = ((cy + off) & 0xFFFFFFFF).to_bytes(4, 'little')
 
     for kind in (0x38, 0x2B):
         n = rng.randrange(3, 7)
+        # now and then a kind 38h with more than FFh (its count a word)
+        if kind == 0x38 and rng.random() < 0.3:
+            n += 0x100
         size = n * 0x42 if kind == 0x38 else 0x10 + n * 0x42
         o = e.call(0x8dce3, eax=parent, edx=0, ebx=size) & 0xFFFFFFFF
         spec.append('c %x %x %x' % (parent, size, o))
