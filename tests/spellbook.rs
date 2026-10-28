@@ -397,6 +397,69 @@ fn matches_original() {
     );
 }
 
+/// fixes::RECAST_MISSING_SPELL on the original's own recast cases: every
+/// case whose book search ran and met no spell with the last id (the
+/// original then readies a copy made from address 47h: case 1514's
+/// `V 49 10015c6`) is run again with the fix on and refuses - 0, the last
+/// spell forgotten (FFFFh), nothing readied or held, the spell points
+/// untouched. The other recasts run as the original's with the fix on.
+#[test]
+fn recast_missing_spell_fixed() {
+    let Some(img) = common::image() else { return };
+    let mut base = daggerfall::boot::boot(&img, &["Z.CFG"], &["PATH=C:\\"]).unwrap().m;
+    init(&mut base).unwrap();
+    let mut m = Machine::new(&img);
+    let (mut missing, mut others) = (0, 0);
+    for line in common::vectors("spellbook.txt").lines() {
+        let p: Vec<&str> = line.split(" | ").collect();
+        let head: Vec<&str> = p[0].split(' ').collect();
+        if head[1] != "recast" {
+            continue;
+        }
+        // the case on `fixes`: its answer, its calls and the spell points
+        // before and after
+        let run = |m: &mut Machine, fixes: u64| {
+            m.mem.copy_from_slice(&base.mem);
+            m.dpmi_top = base.dpmi_top;
+            m.dos = base.dos.clone();
+            m.exit_code = None;
+            m.fixes = fixes;
+            m.w32(SEED, hex(head[2]));
+            let ui = nums(p[1]);
+            build(m, hex(head[2]), &ui, &nums(p[2]), p[3], p[4], p[5]);
+            if p.len() > 9 {
+                extra(m, p[9]);
+            }
+            m.w32(FOUND, 0xDEAD_BEEF);
+            let points = m.r16(m.r32(0x19_5BE0) + 0x8D);
+            let mut h = Rec { calls: Vec::new(), open: ui[0], choice: ui[1] };
+            let r = recast(m, &mut h);
+            (r, h.calls, points, m.r16(m.r32(0x19_5BE0) + 0x8D))
+        };
+        let (off, off_calls, ..) = run(&mut m, 0);
+        let searched_none = m.r32(FOUND) == 0;
+        let (on, on_calls, before, after) = run(&mut m, 1 << daggerfall::fixes::RECAST_MISSING_SPELL.bit);
+        // off: the original's answer (matches_original checks the rest)
+        let (out, eax) = p[6].split_once(' ').unwrap();
+        if out == "ok" {
+            assert_eq!(format!("{:x}", off.unwrap()), eax, "case {}", head[0]);
+        }
+        if searched_none {
+            missing += 1;
+            assert_eq!(on, Some(0), "case {}: refused", head[0]);
+            assert_eq!(m.r16(LAST_SPELL), 0xFFFF, "case {}: forgotten", head[0]);
+            assert!(!on_calls.iter().any(|c| c.starts_with("V ")), "case {}: readied {on_calls:?}", head[0]);
+            assert_eq!(m.r32(HELD_AIMED) | m.r32(HELD_TOUCH), 0, "case {}: held", head[0]);
+            assert_eq!(after, before, "case {}: points", head[0]);
+        } else {
+            others += 1;
+            assert_eq!((on, &on_calls), (off, &off_calls), "case {}: only a missing spell changes", head[0]);
+        }
+    }
+    eprintln!("{missing} recasts of a missing spell, {others} others");
+    assert_eq!((missing, others), (136, 314));
+}
+
 impl daggerfall::input::InputHooks for Rec {
     fn call(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32 {
         let tag = if addr == 0x7_CBA1 { "Y".to_string() } else { format!("{addr:x}") };
