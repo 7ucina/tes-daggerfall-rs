@@ -17,8 +17,118 @@ pub struct Fix {
     pub cause: &'static str,
 }
 
-/// Every fix, by bit.
-pub const ALL: &[Fix] = &[];
+/// DodgingInverted (round fix-combat).
+pub const DODGING_INVERTED: Fix = Fix {
+    bit: 0,
+    name: "DodgingInverted",
+    summary: "Dodging protects the target instead of spoiling the attacker's aim",
+    cause: "2E032: the to-hit roll takes off [attacker + 115h] / 4, the attacker's own Dodging",
+};
+
+/// GroupBonusDropped (round fix-combat).
+pub const GROUP_BONUS_DROPPED: Fix = Fix {
+    bit: 1,
+    name: "GroupBonusDropped",
+    summary: "Bonus to hit / phobia vs a group, and items' extra damage vs a group, count",
+    cause: "2E55C returns 0 at the list's -1 end marker instead of the sum so far",
+};
+
+/// HandToHandExpertise (round fix-combat).
+pub const HAND_TO_HAND_EXPERTISE: Fix = Fix {
+    bit: 2,
+    name: "HandToHandExpertise",
+    summary: "Expertise in Hand-to-Hand applies to bare hands",
+    cause: "2D62F excludes skill 1Eh before the class's expertise bit is tested",
+};
+
+/// StrikeDrainLoop (round fix-combat).
+pub const STRIKE_DRAIN_LOOP: Fix = Fix {
+    bit: 3,
+    name: "StrikeDrainLoop",
+    summary: "A draining weapon's strike can't freeze the game",
+    cause: "2E2CF: the drain's 1d6 (and the cap's sum) land in the enchantment loop's counter",
+};
+
+/// PleaSkillByValue (round fix-court).
+pub const PLEA_SKILL_BY_VALUE: Fix = Fix {
+    bit: 4,
+    name: "PleaSkillByValue",
+    summary: "A plea practises Etiquette or Streetwise, not a byte of the equipment",
+    cause: "2118B step 8 passes the skill's value to 3D01C where its number belongs",
+};
+
+/// SentenceRepSign (round fix-court).
+pub const SENTENCE_REP_SIGN: Fix = Fix {
+    bit: 5,
+    name: "SentenceRepSign",
+    summary: "A good legal reputation shortens sentences and fines",
+    cause: "20C87: base - rep*mult below 0 and base + rep*mult above, i.e. base + abs(rep)*mult",
+};
+
+/// MageryClearWipes (round fix-creation-magic).
+pub const MAGERY_CLEAR_WIPES: Fix = Fix {
+    bit: 6,
+    name: "MageryClearWipes",
+    summary: "Removing Increased Magery keeps the other advantages in its word",
+    cause: "551B1 kind 8 cleared sets the whole flags word [class + 4] to 1400h",
+};
+
+/// MageryOnlyLast (round fix-creation-magic).
+pub const MAGERY_ONLY_LAST: Fix = Fix {
+    bit: 7,
+    name: "MageryOnlyLast",
+    summary: "Of several Increased Magery picks the strongest counts, not the last",
+    cause: "551B1 kind 8 set replaces bits 10..12 with the new pick",
+};
+
+/// RecastMissingSpell (round fix-creation-magic).
+pub const RECAST_MISSING_SPELL: Fix = Fix {
+    bit: 8,
+    name: "RecastMissingSpell",
+    summary: "Re-casting a spell no longer in the book does nothing",
+    cause: "5B24C: no match leaves FOUND 0 and readies a copy made from address 47h",
+};
+
+/// GuildByteSign (round fix-world-text).
+pub const GUILD_BYTE_SIGN: Fix = Fix {
+    bit: 9,
+    name: "GuildByteSign",
+    summary: "Memberships with guild bytes from 80h are found (breath, journey discount)",
+    cause: "70191 compares the key sign-extended with the zero-extended guild byte",
+};
+
+/// HolidayNeverNamed (round fix-world-text).
+pub const HOLIDAY_NEVER_NAMED: Fix = Fix {
+    bit: 10,
+    name: "HolidayNeverNamed",
+    summary: "%hol names the region's holiday",
+    cause: "4A8DB stops at the first entry's region byte FFh, always answering 0",
+};
+
+/// DateSuffix (round fix-world-text).
+pub const DATE_SUFFIX: Fix = Fix {
+    bit: 11,
+    name: "DateSuffix",
+    summary: "Dates read 21st, 22nd, 23rd",
+    cause: "4AA7D indexes the suffix by the 0-based day capped at 3",
+};
+
+/// Every fix, by bit. Bits 0..11 the catalogue's confirmed twelve
+/// (docs/fixes-catalogue.md); the next free bit is 12.
+pub const ALL: &[Fix] = &[
+    DODGING_INVERTED,
+    GROUP_BONUS_DROPPED,
+    HAND_TO_HAND_EXPERTISE,
+    STRIKE_DRAIN_LOOP,
+    PLEA_SKILL_BY_VALUE,
+    SENTENCE_REP_SIGN,
+    MAGERY_CLEAR_WIPES,
+    MAGERY_ONLY_LAST,
+    RECAST_MISSING_SPELL,
+    GUILD_BYTE_SIGN,
+    HOLIDAY_NEVER_NAMED,
+    DATE_SUFFIX,
+];
 
 /// The fix named `name` (without regard to case).
 pub fn by_name(name: &str) -> Option<&'static Fix> {

@@ -36,4 +36,15 @@ every test, the harness and dagger-view - nothing changes.
 
 | Fix | Corrects | Cause | Test |
 |---|---|---|---|
-| (none yet) | | | |
+| `DodgingInverted` | Dodging protects the target instead of spoiling the attacker's aim | 2E032: the to-hit roll takes off [attacker + 115h] / 4, the attacker's own Dodging | (fix-combat) |
+| `GroupBonusDropped` | Bonus to hit / phobia vs a group, and items' extra damage vs a group, count | 2E55C returns 0 at the list's -1 end marker instead of the sum so far | (fix-combat) |
+| `HandToHandExpertise` | Expertise in Hand-to-Hand applies to bare hands | 2D62F excludes skill 1Eh before the class's expertise bit is tested | (fix-combat) |
+| `StrikeDrainLoop` | A draining weapon's strike can't freeze the game | 2E2CF: the drain's 1d6 (and the cap's sum) land in the enchantment loop's counter | (fix-combat) |
+| `PleaSkillByValue` | A plea practises Etiquette or Streetwise, not a byte of the equipment | 2118B step 8 passes the skill's value to 3D01C where its number belongs | (fix-court) |
+| `SentenceRepSign` | A good legal reputation shortens sentences and fines | 20C87: base - rep*mult below 0 and base + rep*mult above, i.e. base + abs(rep)*mult | (fix-court) |
+| `MageryClearWipes` | Removing Increased Magery keeps the other advantages in its word | 551B1 kind 8 cleared sets the whole flags word [class + 4] to 1400h | (fix-creation-magic) |
+| `MageryOnlyLast` | Of several Increased Magery picks the strongest counts, not the last | 551B1 kind 8 set replaces bits 10..12 with the new pick | (fix-creation-magic) |
+| `RecastMissingSpell` | Re-casting a spell no longer in the book does nothing | 5B24C: no match leaves FOUND 0 and readies a copy made from address 47h | (fix-creation-magic) |
+| `GuildByteSign` | Memberships with guild bytes from 80h are found (breath, journey discount) | 70191 compares the key sign-extended with the zero-extended guild byte | (fix-world-text) |
+| `HolidayNeverNamed` | %hol names the region's holiday | 4A8DB stops at the first entry's region byte FFh, always answering 0 | (fix-world-text) |
+| `DateSuffix` | Dates read 21st, 22nd, 23rd | 4AA7D indexes the suffix by the 0-based day capped at 3 | (fix-world-text) |
