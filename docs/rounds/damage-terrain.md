@@ -13,7 +13,12 @@ Audit 8 leftovers from the wiring sweep: 2F369 (black-out), 5A9F8
   and 150 loadtreearea lines changed (the stub's call gone, the climate
   bytes noted). Mutants (burial): call dropped, x/z swapped, position
   moved 800000h caught; moved 8000h missed - one map pixel, inside the
-  same climate run (not a wiring gap).
+  same climate run (not a wiring gap). **Caught now** (fin2-d): that held
+  only for the random positions, not for a save made beside a climate
+  edge. gen_burial's load part has an aim 1 (60 cases, its own stream,
+  after the 300): positions whose map pixel's climate, asked of the
+  original's 20057, differs from the next pixel's in both x and z. All
+  four one-pixel moves (x or z, +8000h or -8000h) are caught by burial.
 - **20057 from qcom's travel time** (5e82854): `QcomHooks::terrain`
   defaults to `map::terrain_at`. gen_qinit's qcom part (gen_qcomload)
   builds its region-17 session with the tables and no longer writes the

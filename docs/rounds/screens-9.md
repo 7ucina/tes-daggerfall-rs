@@ -145,7 +145,15 @@ already covered by boxrun); of the 47, 33 caught. The 14 missed:
   first, after the mouse was read until let go) and 3EDF4's early
   [199764] (3EAB4 notes it again);
 - 3EEE0's memset: the stack's record is all zero at each case's start
-  (fresh), so only its +4 word matters and it is 0 either way.
+  (fresh), so only its +4 word matters and it is 0 either way. **Caught
+  now** (fin2-d): that held only for the test. In the game 3EEE0's one
+  caller (94FA8, a quest item's message, fall.c 73498) runs deep in a
+  frame's calls, so the record lands on stack earlier frames wrote; the
+  memset is what makes +4 (the quest number) 0 and the file the bare
+  name's. gen_boxopen's aim 1 (40 cases, its own stream, after the 750)
+  calls 3EEE0 with its record's 3Ch bytes left nonzero (+4 always), and
+  catches all three mutants: the memset dropped, cut to 4 bytes, and
+  started past +4.
 
 ### Mutants (other)
 
@@ -153,7 +161,17 @@ already covered by boxrun); of the 47, 33 caught. The 14 missed:
   on with 0 after the pick list faulted: nothing after a fault is
   compared).
 - screen.rs, the per-call row count: 2, both missed: no vector reaches
-  the bound (no case draws a glyph of height 0). Untested, as it was.
+  the bound (no case draws a glyph of height 0). **Unreachable in the
+  game** (fin2-d): the rows come from [12DA44], the current font's
+  height, and the bound needs more than 20000 of them. Its only writer is
+  12DB50 (`mov [12DA44], eax` at 12DB7A, the font's word at +2; the other
+  54 occurrences of 0012DA44h in the image, each decoded as the
+  instruction holding it, are reads: movsx/mov/sub/cmp/add/imul into a
+  register), and
+  the only fonts loaded are FONT0000..0003.FNT (12DB28 from 4ED36's four
+  calls, fall.c 35450-35453; gameinit.rs `init`), whose heights are 11,
+  14, 5 and 7 (FONT0004.FNT, never loaded, 6). A y clip returns before
+  it would leave 0 rows. So no call reaches the bound.
 
 ## The item maker's pick list
 
