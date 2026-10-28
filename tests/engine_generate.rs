@@ -156,3 +156,43 @@ fn fed_screens_type_the_name_and_draw_the_pointer() {
         assert_eq!((shown, at, drawn), (true, (x as u16, y as u16), true), "frame {i}");
     }
 }
+
+/// generate.c's screens entered with the pointer shown, as intro.c's
+/// class screens leave it: the name's field hides it (12B2EB) before its
+/// first frame - the screen under it put back - and each frame after
+/// shows it at the mouse again. The feed ends the screens once it runs
+/// out.
+#[test]
+fn the_name_field_hides_a_shown_pointer() {
+    use daggerfall::engine::Input;
+    use std::{cell::RefCell, panic, rc::Rc};
+    let Some(img) = common::image() else { return };
+    let mut e = Engine::new_game(&img, &Options::default()).unwrap_or_else(|x| panic!("{x}"));
+    let mut frames: Vec<Input> =
+        typed().into_iter().map(|keys| Input { keys, at: Some((10, 10)), ..Input::default() }).collect();
+    frames.extend([(100, 100), (40, 150)].map(|at| Input { at: Some(at), ..Input::default() }));
+    let seen = Rc::new(RefCell::new(Vec::new()));
+    let (log, mut next) = (seen.clone(), frames.clone().into_iter());
+    e.h.feed = Some(Box::new(move |m| {
+        log.borrow_mut().push(pointer(m));
+        next.next().unwrap_or_else(|| panic::panic_any("fed out"))
+    }));
+    e.m.w16(0x12_AC04, 160);
+    e.m.w16(0x12_AC06, 100);
+    daggerfall::xninit::show_pointer(&mut e.m).expect("the pointer shown");
+    assert_eq!(pointer(&e.m), (true, (160, 100), true));
+    let ran = panic::catch_unwind(panic::AssertUnwindSafe(|| {
+        daggerfall::enginequiz::generate(&mut e.m, &mut e.h, &[], "")
+    }));
+    assert_eq!(ran.err().and_then(|p| p.downcast_ref::<&str>().copied()), Some("fed out"));
+    let p = e.m.r32(daggerfall::enter::PLAYER);
+    let name: Vec<u8> = (0..7).map(|i| e.m.r8(p + i)).collect();
+    assert_eq!(&name, b"Ysolde\0", "the name typed");
+    let seen = seen.borrow();
+    assert_eq!(seen.len(), frames.len() + 1);
+    assert!(!seen[0].0, "the name's field hid the pointer before its first frame");
+    for (i, &(shown, at, drawn)) in seen.iter().enumerate().skip(1) {
+        let (x, y) = frames[i - 1].at.unwrap();
+        assert_eq!((shown, at, drawn), (true, (x as u16, y as u16), true), "frame {i}");
+    }
+}

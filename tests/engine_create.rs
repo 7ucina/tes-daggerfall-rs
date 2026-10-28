@@ -88,6 +88,12 @@ fn fed_custom_class_types_the_name_and_draws_the_pointer() {
     typed.push(vec![0x1C]);
     frames.extend(typed.into_iter().map(|keys| Input { keys, at: Some(name_at), ..Input::default() }));
     frames.extend([(200, 150), (100, 60), (20, 20)].map(|at| Input { at: Some(at), ..Input::default() }));
+    // the help button (53DA9): its pop-up menu's loop (53DA9's choose)
+    // moves the pointer each frame itself
+    let b = (0..0x1C).map(|i| MAIN_BUTTONS + 0xC * i).find(|&b| e.m.r32(b + 8) == 0x5_3DA9).expect("the help button");
+    let help_at = (mid(b, b + 4), mid(b + 2, b + 6));
+    frames.push(Input { left: true, at: Some(help_at), ..Input::default() });
+    frames.extend([(150, 20), (5, 190), (300, 100)].map(|at| Input { at: Some(at), ..Input::default() }));
     let seen = Rc::new(RefCell::new(Vec::new()));
     let (log, mut next) = (seen.clone(), frames.clone().into_iter());
     e.h.feed = Some(Box::new(move |m| {
