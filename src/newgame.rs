@@ -43,7 +43,7 @@ const XN_CAMERA: u32 = 0xC_23C4;
 /// The run speed 80E34 leaves (negative, 24.8).
 const RUN_SPEED: u32 = 0x19_5A8C;
 /// 50344's table of eight weights (24.8), picked by the class's +4 bits 10..12.
-const WEIGHTS: u32 = 0x17_88D3;
+pub(crate) const WEIGHTS: u32 = 0x17_88D3;
 
 /// What a new game reaches that is not ported: entering and leaving
 /// (EnterHooks, whose `call` also takes 4F3F6 the character screen, 728D2

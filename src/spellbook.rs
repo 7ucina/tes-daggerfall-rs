@@ -704,6 +704,12 @@ fn recast_(m: &mut Machine, h: &mut impl BookHooks) -> Option<u32> {
     if m.faulted() {
         return None;
     }
+    // fixes::RECAST_MISSING_SPELL: the spell gone from the book, nothing to
+    // cast (the original readies a copy made from address 47h)
+    if m.r32(FOUND) == 0 && m.fix(&crate::fixes::RECAST_MISSING_SPELL) {
+        m.w16(LAST_SPELL, 0xFFFF);
+        return Some(0);
+    }
     let rec = m.r32(FOUND).wrapping_add(0x47);
     let mut price = m.r16(OWED) as i16 as i32;
     let block = m.r32(PLAYER);

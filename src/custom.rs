@@ -522,7 +522,9 @@ fn entry(m: &Machine, i: i32) -> (u8, u32) {
 }
 
 /// 551B1: set (clear = 0) or clear advantage entry `i` in the class's
-/// flags. Clearing increased magery resets the whole flags word to 1400h.
+/// flags. Clearing increased magery resets the whole flags word to 1400h;
+/// setting it replaces the last pick (fixes::MAGERY_CLEAR_WIPES and
+/// MAGERY_ONLY_LAST correct both).
 pub fn apply_advantage(m: &mut Machine, i: i32, clear: u32) {
     let (kind, opt) = entry(m, i);
     let c = class(m);
@@ -537,11 +539,20 @@ pub fn apply_advantage(m: &mut Machine, i: i32, clear: u32) {
         6 => flag8(m, c + 0xA, bit, clear),
         7 => flag16(m, c + 4, 2, clear),
         8 => {
+            let had = (m.r16(c + 4) as u32 >> 10) & 7;
             m.w8(c + 5, m.r8(c + 5) & 0xE3);
+            let only_last = m.fix(&crate::fixes::MAGERY_ONLY_LAST);
             if clear == 0 {
+                // fixes::MAGERY_ONLY_LAST: the stronger of the two picks
+                let opt = if only_last && magery_factor(m, had) > magery_factor(m, opt) { had } else { opt };
                 m.w16(c + 4, m.r16(c + 4) | (opt << 10) as u16);
             } else {
-                m.w16(c + 4, 0x1400);
+                // fixes::MAGERY_ONLY_LAST: the strongest pick left stands
+                // (5: none); fixes::MAGERY_CLEAR_WIPES: the word's other
+                // specials kept (the original sets the whole word to 1400h)
+                let left = if only_last { strongest_magery(m, i) } else { 5 };
+                let rest = if m.fix(&crate::fixes::MAGERY_CLEAR_WIPES) { m.r16(c + 4) } else { 0 };
+                m.w16(c + 4, rest | (left << 10) as u16);
             }
         }
         9 => flag16(m, c + 4, 4, clear),
@@ -549,6 +560,26 @@ pub fn apply_advantage(m: &mut Machine, i: i32, clear: u32) {
         11 => flag8(m, c + 8, bit, clear),
         _ => {}
     }
+}
+
+/// Increased Magery's option `k` as its spell points per intelligence
+/// (8.8: the table 50344 and the frame read by the class's +4 bits 10..12;
+/// 3x for option 0 down to 0.5x for 5, none).
+fn magery_factor(m: &Machine, k: u32) -> i32 {
+    m.r16(crate::newgame::WEIGHTS + 2 * (k & 7)) as i16 as i32
+}
+
+/// The strongest Increased Magery among the advantages but entry `but`
+/// (5, none, where there is no other).
+fn strongest_magery(m: &Machine, but: i32) -> u32 {
+    let mut best = 5;
+    for j in (0..m.r8(COUNT) as i32).filter(|&j| j != but) {
+        let (kind, opt) = entry(m, j);
+        if kind == 8 && magery_factor(m, opt) > magery_factor(m, best) {
+            best = opt;
+        }
+    }
+    best
 }
 
 /// 553B2: set or clear disadvantage entry `i` in the class's flags.
