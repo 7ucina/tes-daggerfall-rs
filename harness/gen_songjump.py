@@ -25,7 +25,15 @@ index: c the bit cleared, z no table (and the byte at 0 set to 2), nN the count 
 the entries past the first copies of it, lJ:X
 label J set to X; 0:f every channel record taken at priority 0, a free
 one's held group pointed at an empty one at 300100h; then pV a track's
-priority +77h set to V, qV its link +95h to V)."""
+priority +77h set to V, qV its link +95h to V; in the aimed cases eV its
++47h set to V, kB its controller cache set to the bytes B, 0:vV the
+song's volume +106h set to V) | the aimed
+cases' changes after the jump (xB the event stream B at 300200h + 80h *
+track, its delta run out; 0:s the song paused).
+
+The AIM aimed cases after the N random ones reach what audio-4's
+mutation check found the songs never do (stream() and the loop say
+which)."""
 import os
 import random
 import struct
@@ -41,6 +49,10 @@ from unicorn import UC_HOOK_CODE, UC_HOOK_INSN  # noqa: E402
 from unicorn.x86_const import UC_X86_INS_IN, UC_X86_INS_OUT, UC_X86_REG_ESP  # noqa: E402
 
 N = int(sys.argv[4]) if len(sys.argv) > 4 else 60
+# the aimed cases after the N random ones (audio-4's survivors): equal
+# track priorities, a paused song, a cache that holds values, and event
+# streams the songs don't have (67h/68h masks, a status byte of 80h)
+AIM = 40
 r = random.Random(int(sys.argv[3]) if len(sys.argv) > 3 else 1)
 SONGS = ['D1FM.HMI', 'FM_DNGN1.HMI', 'FM_SUNNY.HMI', 'FM_RAIN.HMI', 'FGOOD.HMI', 'FM_SQR_2.HMI', 'TAVERN.HMI',
          'DUNGEON.HMI']
@@ -52,7 +64,42 @@ def digest(msgs):
     return '%x:%08x' % (len(msgs), fnv(b''.join(bytes(m) for m in msgs)))
 
 
-for case in range(N):
+def stream():
+    """A hand-built event stream: controllers 67h/68h (mask values, 73h
+    among them), 07h/0Ah, 69h 0/1 (the record let go and locked again:
+    ABC2C replays the cache), a program, running status, deltas between;
+    then a note off with status byte 80h, which A77EB answers 0 (the
+    track stalls there), or a delta too long to end in 500 interrupts."""
+    b = []
+    last = 0
+    for _ in range(r.randrange(1, 9)):
+        x = r.random()
+        st = 0xB0 | r.randrange(16)
+        if x >= 0.8 and last != 0xB0:
+            # running status only after a controller (two data bytes)
+            x = 0.4
+        if x < 0.8:
+            last = 0xC0 if 0.7 <= x else 0xB0
+        if x < 0.35:
+            b += [st, r.choice([0x67, 0x68]), r.choice([0x73, 0, 0x1f, 0x20, 0x45, 0x60, 0x7f, r.randrange(0x80)])]
+        elif x < 0.5:
+            b += [st, r.choice([7, 0xa, 0x5b]), r.randrange(0x80)]
+        elif x < 0.7:
+            b += [st, 0x69, 0, r.randrange(4), st, 0x69, 1]
+        elif x < 0.8:
+            b += [0xc0 | r.randrange(16), r.randrange(0x80)]
+        else:
+            # running status: the last status byte (+42h) again
+            b += [r.choice([7, 0x67, 0x68, 0xa]), r.choice([0x73, r.randrange(0x80)])]
+        b.append(r.randrange(4))
+    if r.random() < 0.6:
+        b += [0x80, r.randrange(0x80), r.randrange(0x80)]
+    else:
+        b += [0xc0, r.randrange(0x80), 0xff, 0xff, 0xff, 0x7f]
+    return bytes(b)
+
+
+for case in range(N + AIM):
     song = SONGS[case % len(SONGS)]
     e, d, _, _ = dos.boot(sys.argv[1], sys.argv[2], ['Z.CFG'])
     st = audiodpmi.install(e, d)
@@ -174,15 +221,54 @@ for case in range(N):
                 v = r.getrandbits(32)
                 e.w32(t + 0x95, v)
                 mods.append('%x:q%x' % (i, v))
+    post = []
+    if case >= N:
+        # the tracks' +47h all one value (A7593's order among equals) or
+        # a few equal
+        if r.random() < 0.6:
+            v = r.choice([0, 1, 0x40, 0xffff, r.randrange(0x10000)])
+            for i, t in enumerate(tracks):
+                if r.random() < 0.8:
+                    e.w16(t + 0x47, v)
+                    mods.append('%x:e%x' % (i, v))
+        # the song's volume (+106h, 7Fh from the start): ABC2C's and
+        # ABE82's 07h scale by it
+        if r.random() < 0.6:
+            v = r.choice([0, 1, 0x40, 0x7e, 0x80, 0xff, r.randrange(0x10000)])
+            e.w16(hdr + 0x106, v)
+            mods.append('0:v%x' % v)
+        # the controller caches (+7Dh, one byte per controller the song
+        # maps at +26h) filled: ABC2C sends what isn't FFh
+        nmap = sum(1 for c in range(0x7f) if e.u8(hdr + 0x26 + c) != 0xff)
+        for i, t in enumerate(tracks):
+            if r.random() < 0.7:
+                c = bytes(r.choice([0xff, r.randrange(0x80), r.randrange(0x100)]) for _ in range(nmap))
+                e.write(e.u32(t + 0x7d), c)
+                mods.append('%x:k%s' % (i, c.hex()))
     to = to - 0x10000 if to & 0x8000 else to
     ret = e.call(0xb1437, eax=hdr, edx=to & 0xFFFFFFFF, budget=50_000_000)
     jump = digest(msgs)
     after_jump = fnv(state_now() + e.read(0x18ba98, 4))
     del msgs[:]
+    if case >= N:
+        # after the jump: streams for some of the active tracks (at
+        # 300200h + 80h * track, the delta run out), and the song paused
+        # (+20h bit 20h)
+        for i, t in enumerate(tracks):
+            if e.u8(t + 0x21) & 0x80 and r.random() < 0.6:
+                b = stream()
+                a = 0x300200 + 0x80 * i
+                e.write(a, b)
+                e.w32(t + 0x5b, a)
+                e.w32(t + 0x53, 0)
+                post.append('%x:x%s' % (i, b.hex()))
+        if r.random() < 0.25:
+            e.w8(hdr + 0x20, e.u8(hdr + 0x20) | 0x20)
+            post.append('0:s')
     for i in range(500):
         audiodpmi.raise_irq(e, st, 8)
-    print('%s | %d %d | %x | %x | %s | %x | %s | %08x | %s | %08x | %s' % (
+    print('%s | %d %d | %x | %x | %s | %x | %s | %08x | %s | %08x | %s | %s' % (
         song, case, k, ends, to & 0xFFFFFFFF, state, ret, jump, after_jump, digest(msgs), fnv(state_now()),
-        ' '.join(mods) or '-'),
+        ' '.join(mods) or '-', ' '.join(post) or '-'),
         flush=True)
     e.close()

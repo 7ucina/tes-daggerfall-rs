@@ -120,7 +120,9 @@ Hz slot as the driver's interrupt would be.
     first `off += 1` (4): the aimed cuts don't land on the exact byte
     where the compare meets the file's end mid-name.
 - **soundinit.rs (13 cases): 34 mutants, 8 missed** (15 when only the
-  words and timer arrays were compared). Left:
+  words and timer arrays were compared). Left (the flags, the error
+  results, archive::close and the marks now caught by fin-F's cases; the
+  short read and the rest as docs/rounds/fin-F.md says):
   - in the masked driver-system range: 9E1A1's [18B418]/[18B41C] flags (2);
   - equivalent: 9E1A1's `flags & 1` test and slot 15's step (timer_add
     recomputes the step and nothing passes flag 1);
