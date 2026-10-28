@@ -273,6 +273,9 @@ pub struct Defaults {
     /// The set-up's own restart: its 3A3CE answered 0 (the set-up made
     /// the character itself), not the intro run on the feed.
     in_setup: bool,
+    /// The mouse driver's speeds (int 33h 1Ah's BX, CX) as CE88D last set
+    /// them, for 1Bh's read (CE8A0); None before any set.
+    mouse_speed: Option<(u32, u32)>,
 }
 
 /// 733AD's pick buffer (the original's a local on its stack): the
@@ -386,6 +389,17 @@ impl Defaults {
         // icons' and click.c's small routines (enginesheet.rs)
         if let Some(r) = crate::enginesheet::route(m, self, addr, args) {
             return r;
+        }
+        // CE88D, XnGine's mouse speeds set (int 33h 1Ah), stays a stand-in
+        // but the driver keeps them; CE8A0 reads them back (xninit.rs,
+        // int 33h 1Bh answered by `Defaults`' XnHooks)
+        if addr == 0xC_E88D {
+            self.mouse_speed = Some((args.first().copied().unwrap_or(0), args.get(1).copied().unwrap_or(0)));
+        }
+        if addr == 0xC_E8A0 {
+            let r = crate::xninit::Regs::default();
+            crate::xninit::mouse_get(self, m, r, args.first().copied().unwrap_or(0), args.get(1).copied().unwrap_or(0));
+            return 0;
         }
         // the HUD's and the screens' pictures, the font, the message lines
         // (enginedraw.rs); a message line's text kept for the front end too
@@ -1900,6 +1914,17 @@ impl Engine {
 // ---- main's start-up: the clip window, XnGine's init, the game's init ----
 
 impl crate::xninit::XnHooks for Defaults {
+    /// int 33h 1Bh (CE8A0's read) answers in BX, CX the speeds CE88D last
+    /// set - the driver's power-on 32h each before any (DX's threshold
+    /// not given: CE8A0 pops EDX over it); the rest harness/dos.py's model.
+    fn int(&mut self, m: &mut Machine, n: u8, r: &mut crate::xninit::Regs) {
+        let read = n == 0x33 && r.eax & 0xFFFF == 0x1B;
+        crate::xninit::model_int(m, n, r);
+        if read {
+            let (x, y) = self.mouse_speed.unwrap_or((0x32, 0x32));
+            (r.ebx, r.ecx) = (x, y);
+        }
+    }
     fn call(&mut self, m: &mut Machine, addr: u32, eax: u32) -> u32 {
         self.answer(m, addr, &[eax])
     }
@@ -1952,8 +1977,8 @@ impl Engine {
 // ---- the key bindings (init.c's controls, 4F07D..4F19C) ----
 
 impl crate::controls::ControlsHooks for Defaults {
-    /// CE8A0 (XnGine's mouse sensitivities into the two bytes): by
-    /// default, the bytes left as they are.
+    /// CE8A0 (XnGine's mouse sensitivities into the two bytes): run, the
+    /// driver answering what CE88D last set (`answer`).
     fn mouse_get(&mut self, m: &mut Machine, x: u32, y: u32) {
         self.answer(m, 0xC_E8A0, &[x, y]);
     }
