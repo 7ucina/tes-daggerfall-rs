@@ -159,11 +159,19 @@ fn automap_matches_the_original() {
     let mut bad = Vec::new();
     let mut n = 0;
     let mut start = None;
+    let mut building = false;
     for line in common::vectors("automap.txt").lines() {
         // an aimed block runs in the dungeon's scene (the slice's edges:
         // a town's automap is its town map, with no slice buttons)
         if line == "aimed" {
             start = None;
+            continue;
+        }
+        // a building's map: the dungeon's scene with the objects the
+        // generator made and wrote (`bld`), compared whole (`recs`)
+        if line == "building" {
+            start = None;
+            building = true;
             continue;
         }
         if let Some(s) = line.strip_prefix("start ") {
@@ -268,6 +276,33 @@ fn automap_matches_the_original() {
             m.w8(KEYS + c, 0);
         }
         m.w8(0x12_AC00, 0);
+        let mut made = vec![];
+        let tail_at = if building {
+            let spec: Vec<&str> = f[8].trim_start_matches("bld ").split(' ').collect();
+            let mut i = 0;
+            while i < spec.len() {
+                match spec[i] {
+                    "c" => {
+                        let (parent, size, want) = (common::hex(spec[i + 1]), common::hex(spec[i + 2]), common::hex(spec[i + 3]));
+                        let got = daggerfall::object::create_child(m, parent, 0, size).expect("create_child");
+                        assert_eq!(got, want, "case {case}: the object made");
+                        made.push((got, size));
+                        i += 4;
+                    }
+                    _ => {
+                        let at = common::hex(spec[i + 1]);
+                        let h = spec[i + 2];
+                        for k in (0..h.len()).step_by(2) {
+                            m.w8(at + k as u32 / 2, u8::from_str_radix(&h[k..k + 2], 16).unwrap());
+                        }
+                        i += 3;
+                    }
+                }
+            }
+            9
+        } else {
+            8
+        };
         m.w32(0xC_5404, common::hex(o[15]));
         m.w32(0x13_6911, common::hex(o[16]));
         let mut run = Run {
@@ -277,7 +312,7 @@ fn automap_matches_the_original() {
             mouse: (0, 0, 0),
             text: if text == "-" { vec![] } else { text.as_bytes().to_vec() },
             frames: 0,
-            stale: f[8]
+            stale: f[tail_at]
                 .split(' ')
                 .collect::<Vec<_>>()
                 .windows(2)
@@ -318,7 +353,12 @@ fn automap_matches_the_original() {
             nd,
             od
         );
-        let want = f[8..].join(" | ");
+        let mut got = got;
+        if building {
+            let whole: Vec<u8> = made.iter().flat_map(|&(o, size)| m.mem[o as usize..(o + 0x47 + size) as usize].to_vec()).collect();
+            got += &format!(" recs {:08x}", common::fnv(&whole));
+        }
+        let want = f[tail_at..].join(" | ");
         if got != want {
             bad.push(format!("case {case}:\n  want {want}\n  got  {got}"));
         }

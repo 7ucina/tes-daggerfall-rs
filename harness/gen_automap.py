@@ -32,6 +32,9 @@ Lines:
     dg <digest> xn <digest> notes <digest> objs <digest>
   aimed                       (the aimed cases follow)
   start REGION LOCATION t     (the blocks after the first)
+  building                    (a building's map follows: each case has
+    `| bld SPEC` after its events, the objects `building` makes and its
+    writes, and ` recs <digest>` at the end, those objects whole)
 `cy` the camera's y set (or -), `initnote` a note shown from before
 ([196DAC] the first note's text), `tail` the notes' last byte (+7FFh),
 `clock` the BIOS clock [46C] (bit 3 blinks the pick), then XnGine's
@@ -253,6 +256,74 @@ def kind6(e):
     return out
 
 
+def building(e, rng):
+    """A building's map in the dungeon's scene: [1789FA] 2 (the objects
+    walked from the camera's parent's children, none filtered as unseen)
+    and two new children of the camera's parent at the camera: a kind 38h
+    with its models inline at +47h (+1Bh of them, now and then over FFh)
+    and a kind 2Bh with a list (count +47h, pointer +4Ch) and, half the
+    time, its own model (+1Dh/+1Bh); the models' y (+28h) at the slice's
+    reach (64h, one in or out) or inside, past the first 8 far out.
+    Returns the objects made (address, extra size) and the line's spec:
+    `c PARENT SIZE OBJ` for each made (8DCE3), `w ADDR HEX` for each
+    write, in order."""
+    spec = []
+
+    def write(a, b):
+        e.write(a, bytes(b))
+        spec.append('w %x %s' % (a, bytes(b).hex()))
+    write(0x1789FA, [2])
+    cam = e.u32(CAMERA)
+    parent = e.u32(cam + 0x43)
+    srcs = [o for o in kind6(e) if e.u16(o + 0x1D) not in (0, 0x3E6) and e.u16(o + 0x15) & 0x600 == 0]
+    pos = e.read(cam + 7, 12)
+    cy = s32(e.u32(cam + 0xB))
+    made = []
+
+    def records(buf, at, n):
+        for i in range(n):
+            src = rng.choice(srcs)
+            r = at + i * 0x42
+            buf[r:r + 2] = e.read(src + 0x1D, 2)
+            buf[r + 2] = e.u8(src + 0x1B)
+            # the byte after the variant (a byte: not part of it)
+            buf[r + 3] = rng.randrange(0x100)
+            # past the first 8, out of the slice (a long list)
+            off = rng.choice([0x64, -0x64, 0x65, -0x65, 0x63, 0, -0x30]) if i < 8 else 0x1000
+            buf[r + 0x28:r + 0x2C] = ((cy + off) & 0xFFFFFFFF).to_bytes(4, 'little')
+
+    for kind in (0x38, 0x2B):
+        n = rng.randrange(3, 7)
+        # now and then a kind 38h with more than FFh (its count a word)
+        if kind == 0x38 and rng.random() < 0.3:
+            n += 0x100
+        size = n * 0x42 if kind == 0x38 else 0x10 + n * 0x42
+        o = e.call(0x8dce3, eax=parent, edx=0, ebx=size) & 0xFFFFFFFF
+        spec.append('c %x %x %x' % (parent, size, o))
+        made.append((o, size))
+        buf = bytearray(e.read(o, 0x47 + size))
+        buf[0] = kind
+        buf[7:0x13] = pos
+        buf[0x15:0x17] = b'\0\0'
+        if kind == 0x38:
+            buf[0x1B:0x1D] = n.to_bytes(2, 'little')
+            records(buf, 0x47, n)
+        else:
+            # its own model (the switch falls through to kind 6's: the
+            # model record at +47h overwrites the list's count and pointer,
+            # so the next frame walks garbage) or none (+1Dh 0)
+            src = rng.choice(srcs)
+            buf[0x1B:0x1F] = e.read(src + 0x1B, 4) if rng.random() < 0.5 else b'\0\0\0\0'
+            buf[1:7] = b'\0' * 6
+            buf[0x23] = 0xFF
+            buf[0x24:0x26] = b'\0\0'
+            buf[0x47] = n
+            buf[0x4C:0x50] = (o + 0x57).to_bytes(4, 'little')
+            records(buf, 0x57, n)
+        write(o, buf)
+    return made, spec
+
+
 def block(s, rng, count, first, aimed=False, force=None):
     e = s.e
     run = getattr(s, 'run', None) or Run(s)
@@ -370,12 +441,15 @@ def block(s, rng, count, first, aimed=False, force=None):
         for c in ARROWS + (1,):
             e.w8(KEYS + c, 0)
         e.w8(0x12AC00, 0)
+        made = building(e, rng) if aim == 'building' else None
         xn0 = (e.u32(0xC5404), e.u32(0x136911))
-        head = 'case %d | %d %d %d %x %x %x %d %d %d %x %x %s %d %x %x %x %x %x %x %d | notes %s | pick %x | hide %s | ys %s | text %s | events %s' % (
+        head ='case %d | %d %d %d %x %x %x %d %d %d %x %x %s %d %x %x %x %x %x %x %d | notes %s | pick %x | hide %s | ys %s | text %s | events %s' % (
             n, dx, dz, first_done, eye, pitch, heading, bob, cheat, redraw, mseed, mmask,
             '%x' % cy if cy is not None else '-', initnote, tail, clock, xn0[0], xn0[1], par, ohs, nat, nb.hex() or '-', pick,
             ';'.join('%x,%x' % h for h in hide) or '-', ';'.join('%x,%x' % h for h in ys) or '-',
             run.text.decode() or '-', ';'.join('%d,%d,%d,%d,%d' % ev for ev in run.events) or '-')
+        if made is not None:
+            head += ' | bld %s' % ' '.join(made[1])
         try:
             e.call(0x26904, budget=BUDGET)
             out = 'ok'
@@ -397,8 +471,11 @@ def block(s, rng, count, first, aimed=False, force=None):
             xn[a - XN:b - XN] = bytes(b - a)
         nd = fnv(e.read(e.u32(0x196DB4), 0x800)) if e.u32(0x196DB4) else 0
         od = fnv(objects(e))
-        print('%s | %s | %s | dg %08x xn %08x notes %08x objs %08x' % (head, ' '.join(run.calls), out.split(' ')[0],
-                                                                       dg, fnv(bytes(xn)), nd, od), flush=True)
+        recs = ''
+        if made is not None:
+            recs = ' recs %08x' % fnv(b''.join(e.read(o, 0x47 + size) for o, size in made[0]))
+        print('%s | %s | %s | dg %08x xn %08x notes %08x objs %08x%s' % (head, ' '.join(run.calls), out.split(' ')[0],
+                                                                         dg, fnv(bytes(xn)), nd, od, recs), flush=True)
     return first + count
 
 
@@ -419,7 +496,11 @@ def main():
     # after the rest; the dungeon's scene: outdoors in a town 26904 runs the
     # town map 27A10, which has no slice buttons)
     print('aimed', flush=True)
-    block(sc, random.Random(seed * 77 + 6), 8, n, aimed=True, force='slice-edge')
+    n = block(sc, random.Random(seed * 77 + 6), 8, n, aimed=True, force='slice-edge')
+    # a building's map (area 2: kinds 38h and 2Bh, their models at the
+    # slice's reach), in the dungeon's scene (own stream, after the rest)
+    print('building', flush=True)
+    block(sc, random.Random(seed * 77 + 7), 16, n, aimed=True, force='building')
 
 
 if __name__ == '__main__':
