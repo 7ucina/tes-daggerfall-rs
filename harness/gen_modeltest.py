@@ -26,7 +26,8 @@ vertex, along an edge, in a face's plane (parallel), or a sphere
 touches a face, an edge or a vertex exactly; vertical segments (14C2AD's
 second case); zero-length segments. Aim block 3 (its own stream, see case3): near-parallel faces, tangent
 segments, a box's segment starting on its plane, the box's shift table's
-upper half. Aim block 2 (its own stream):
+upper half. Aim block 4 (its own stream, see case4): 14C2AD's quotient
+at idiv's edges (7FFFFFFFh, 80000000h and their negative twins). Aim block 2 (its own stream):
 faults - [147954] against the top of memory (the hit record's stores
 straddle it), a plane list or model against the top, face counts of 80h
 and up, unsorted and repeated plane lists, overflowing coordinates.
@@ -61,6 +62,7 @@ REGIONS = [SCRATCH, WORK, TOP] + GLOBS
 AIMS = 600
 AIMS2 = 300
 AIMS3 = 240
+AIMS4 = 24
 # aim block 3: the faces' normals this long (0: 100h)
 TINY = [0]
 
@@ -550,6 +552,51 @@ def case3(r, e):
     return 'body', [AT, SEGA, SEGB, r.randrange(0x8000), four, scale, r.choice([0, 0, 0, 2])], writes
 
 
+def case4(r, k):
+    """Aim block 4: 14C2AD's quotient at idiv's edges (7FFFFFFFh, 80000000h,
+    -80000000h, -80000001h and their neighbours). One face, normal (1, 0,
+    -1) (100h, 0, -100h once shifted), its first vertex q; headings 0, so
+    the segment's ends in model space are (end - pos) << 8. With A at pos,
+    num = 100h (q0 - q2) and d = 100h (B0 - B2) = 1000000h (so the divisor
+    is 100h); B is picked so q - B wraps in x and the two ends lie on the
+    plane's two sides (den's sign against num's)."""
+    T = [0x7FFFFFFF, 0x7FFFFFFE, 0x80000000, -0x80000000, -0x7FFFFFFF, -0x80000001][k % 6]
+    q0 = 0x7FFFFFFF if T > 0 else -0x80000000
+    q2 = q0 - T
+    pos = tuple(r.randrange(-0x4000, 0x4000) for _ in range(3))
+
+    def w32(v):
+        return s32(v)
+
+    def side(b0, b2):
+        y0, y2 = w32(q0 - b0), w32(q2 - b2)
+        num = 256 * w32(q0) - 256 * w32(q2)
+        den = 256 * y0 - 256 * y2
+        return (num >> 32) ^ (den >> 32) < 0
+    for _ in range(10000):
+        # |B| < 2^27: 13749E's << 4 keeps it whole
+        b2 = r.randrange(-0x7FFF0, 0x7FFF0) * 256
+        b0 = b2 + 0x10000
+        if side(b0, b2):
+            break
+    else:
+        raise SystemExit('case4: no end found')
+    m = Model()
+    v0 = m.vert((q0, r.randrange(-0x100, 0x100), q2))
+    v1 = m.vert((0, 0, 0x100))
+    v2 = m.vert((0x100, 0, 0))
+    m.face([v0, v1, v2], normal=(1, 0, -1))
+    m.planes = [(0, 0, 0, 0x10000, [0])]
+    m.radius = 0x10000 << 8
+    mb, _ = m.build(r, 0)
+    a = pos
+    b = (pos[0] + b0 // 256, pos[1], pos[2] + b2 // 256)
+    writes = [(0x147954, d32(S)), (MODEL, mb),
+              (REF, d32(MODEL) + fill(r.getrandbits(32), 0x1C) + d32(*pos) + d32(0, 0, 0)),
+              (SEGA, d32(*a)), (SEGB, d32(*b))]
+    return 'seg', [REF, SEGA, SEGB, 0], writes
+
+
 def main():
     seed0 = int(sys.argv[3]) if len(sys.argv) > 3 else 1
     count = int(sys.argv[4]) if len(sys.argv) > 4 else 1500
@@ -563,20 +610,23 @@ def main():
 
     e.stub(0x135DE4, pic)
     snap = dos.Snapshot(e, d)
-    for n in range(count + AIMS + AIMS2 + AIMS3):
-        aim = 0 if n < count else 1 if n < count + AIMS else 2 if n < count + AIMS + AIMS2 else 3
+    for n in range(count + AIMS + AIMS2 + AIMS3 + AIMS4):
+        aim = 0 if n < count else 1 if n < count + AIMS else 2 if n < count + AIMS + AIMS2 else \
+            3 if n < count + AIMS + AIMS2 + AIMS3 else 4
         if n == count:
             r = random.Random(seed0 * 1000 + 1)
         if n == count + AIMS:
             r = random.Random(seed0 * 1000 + 2)
         if n == count + AIMS + AIMS2:
             r = random.Random(seed0 * 1000 + 3)
+        if n == count + AIMS + AIMS2 + AIMS3:
+            r = random.Random(seed0 * 1000 + 4)
         snap.restore()
         e.uc.ctl_flush_tb()
         seed = r.getrandbits(32)
         for k, (a, ln) in enumerate(REGIONS):
             e.write(a, fill(seed * 16 + k, ln))
-        op, args, writes = case3(r, e) if aim == 3 else case(r, e, aim)
+        op, args, writes = case3(r, e) if aim == 3 else case4(r, n) if aim == 4 else case(r, e, aim)
         for a, b in writes:
             e.write(a, bytes(b))
         e.uc.ctl_flush_tb()
