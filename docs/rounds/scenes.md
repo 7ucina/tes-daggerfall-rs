@@ -55,6 +55,9 @@ Run against `view` (and `viewobj` for view.rs) with the new vectors.
   262h with sub-record 20h in these places); kind 9's in-flight scale
   3F0100h and the parent's +17h halving (no flat in flight with frames:
   needs a missile or a spell in the air in the scene).
+- Later (fin-E): all three are caught by gen_viewobj's aimed cases (model
+  262h/20h, and kind 9 in flight over the scene's pictures). See
+  docs/rounds/fin-E.md.
 
 **water.rs against `view` alone: 4, 2 caught** (the run's shade lookup
 and its empty-count test), so the full view reaches the surface. Missed:
