@@ -1,0 +1,77 @@
+let c = (m.r8(0x19_627B) as u32) * 4 + m.r8(CLIMATE) as u32;=>let c = (m.r8(0x19_627B) as u32) * 5 + m.r8(CLIMATE) as u32;
+let c = (m.r8(0x19_627B) as u32) * 4 + m.r8(CLIMATE) as u32;=>let c = (m.r8(0x19_627B) as u32) * 4;
+if pic >> 7 == 0xD2 { 0x3F } else { 0 }=>if pic >> 7 == 0xD2 { 0x3E } else { 0 }
+if pic == 0 || pic == 0xFFFF || pic == 0xC8 {=>if pic == 0 || pic == 0xFFFF {
+m.w32(rec + 0x2C, m.r16(o + 0x17) as u32);=>m.w32(rec + 0x2C, 0);
+m.w32(rec + 0x30, sx16(m, o + 5));=>m.w32(rec + 0x30, m.r16(o + 5) as u32);
+    m.w32(rec + 0x34, 0);\n    true=>    true
+if m.r16(o + 0x15) & 0x200 != 0 {=>if m.r16(o + 0x15) & 0x100 != 0 {
+    if kind != 9 {\n        m.w32(o + 0x2F, 0);=>    if kind != 8 {\n        m.w32(o + 0x2F, 0);
+if m.r16(o + 0x1D) == 0x3E6 && m.r16(o + 0x1B) == 0 {=>if m.r16(o + 0x1D) == 0x3E6 {
+                    m.w32(OWN_RECORD + 0x24, y);=>                    m.w32(OWN_RECORD + 0x24, x);
+                    if own_model(m, h, o, OWN_RECORD) {=>                    if own_model(m, h, o, OWN_RECORD) || true {
+            } else if m.r8(o + 0x23) != 0xFF {=>            } else if m.r8(o + 0x23) != 0xFE {
+                heading_plus(m, o + 0x53, sx16(m, o + 0x24));=>                heading_plus(m, o + 0x53, m.r16(o + 0x24) as u32);
+                if m.r16(o + 0x1D) == 0x262 && m.r16(o + 0x1B) == 0x20 {=>                if m.r16(o + 0x1D) == 0x262 {
+                if m.r16(o + 0x1D) == 0x262 && m.r16(o + 0x1B) == 0x20 {=>                if m.r16(o + 0x1B) == 0x20 {
+                    m.w32(HEADING_OR, 3);=>                    m.w32(HEADING_OR, 1);
+                let b = sx16(m, o + 0x24).wrapping_add(sx16(m, o + 3));=>                let b = sx16(m, o + 3);
+                heading(m, o + 0x53, sx16(m, o + 1), b, sx16(m, o + 5));=>                heading(m, o + 0x53, sx16(m, o + 5), b, sx16(m, o + 1));
+            let r = if m.r8(m.r32(o + 0x43)) == 4 {=>            let r = if m.r8(m.r32(o + 0x43)) == 5 {
+                light(m, x, y, z, pic, 0xFF, 0)=>                light(m, x, y, z, pic, 0xFE, 0)
+                let level = ((m.r16(o + 0x17) as u32).wrapping_mul(f) as i32 >> 8) as u32;=>                let level = ((m.r16(o + 0x17) as u32).wrapping_mul(f) >> 8) as u32;
+            if pic != 0 && pic != 0xFFFF {\n                let r = queue_flat(m, x, y, z, pic, 0xFFFF_FFFF, 4, 0x100);=>            if pic != 0 {\n                let r = queue_flat(m, x, y, z, pic, 0xFFFF_FFFF, 4, 0x100);
+            if m.r16(o + 0x15) & 0x2000 == 0 {=>            if m.r16(o + 0x15) & 0x1000 == 0 {
+            if m.r16(o + 0x1D) & 0x8000 == 0 {=>            if m.r16(o + 0x1D) & 0x4000 == 0 {
+                queue_flat(m, x, y, z, pic, 0xFFFF_FFFF, 1, 0x100);\n                return 0;=>                queue_flat(m, x, y, z, pic, 0xFFFF_FFFF, 4, 0x100);\n                return 0;
+            if m.r16(o + 0x1D) == 0x8000 {=>            if m.r16(o + 0x1D) == 0x8001 {
+            if f >= m.r16(hdr + 0x14) as u32 {=>            if f > m.r16(hdr + 0x14) as u32 {
+                m.w16(o + 0x1D, 0x8FFF);=>                m.w16(o + 0x1D, 0x8FFE);
+            queue_flat(m, x, y, z, m.r16(o + 0x17) as u32, f, 1, 0x3F_0100);=>            queue_flat(m, x, y, z, m.r16(o + 0x17) as u32, f, 1, 0x3E_0100);
+            m.w16(o + 0x1D, m.r16(o + 0x1D).wrapping_add(1));\n            let c=>            m.w16(o + 0x1D, m.r16(o + 0x1D).wrapping_add(2));\n            let c
+            m.w16(c + 0x17, m.r16(c + 0x17) >> 1);=>            m.w16(c + 0x17, m.r16(c + 0x17));
+            if m.r8(MARKERS) != 0 {\n                plain_flat=>            if m.r8(MARKERS) == 0 {\n                plain_flat
+            let k = if m.r16(o + 0x15) & 0x4000 != 0 { 0x24 } else { 4 };=>            let k = if m.r16(o + 0x15) & 0x4000 != 0 { 0x20 } else { 4 };
+            let k = if m.r16(o + 0x15) & 0x4000 != 0 { 0x24 } else { 4 };=>            let k = if m.r16(o + 0x15) & 0x2000 != 0 { 0x24 } else { 4 };
+            let frame = if pic & 0x7F < 5 { 0xFFFF_FFFF } else { (m.r32(0x46C) & 0x20) >> 5 };=>            let frame = if pic & 0x7F < 4 { 0xFFFF_FFFF } else { (m.r32(0x46C) & 0x20) >> 5 };
+            let frame = if pic & 0x7F < 5 { 0xFFFF_FFFF } else { (m.r32(0x46C) & 0x20) >> 5 };=>            let frame = if pic & 0x7F < 5 { 0xFFFF_FFFF } else { (m.r32(0x46C) & 0x10) >> 4 };
+            for _ in 0..m.r8(o + 0x48) as u32 {=>            for _ in 0..m.r8(o + 0x47) as u32 {
+    if pic == 0 || pic == 0xFFFF || (pic >> 7 == 0xC7 && m.r8(MARKERS) == 0) {=>    if pic == 0 || pic == 0xFFFF || pic >> 7 == 0xC7 {
+    if town && m.r16(f + 0xE) != 0 {=>    if false && m.r16(f + 0xE) != 0 {
+        light(m, x, y.wrapping_sub(0x10), z, w & 0xFF, w >> 8, 0);=>        light(m, x, y.wrapping_sub(0x10), z, w & 0xFF, w >> 7, 0);
+        light(m, x, y.wrapping_sub(0x10), z, w & 0xFF, w >> 8, 0);=>        light(m, x, y.wrapping_sub(0x11), z, w & 0xFF, w >> 8, 0);
+    } else if town && pic >> 7 == 0xD2 && m.r32(0x19_9808) == 0 {=>    } else if town && pic >> 7 == 0xD2 {
+        scale = (flicker(m, o).wrapping_mul(0xE1) as i32 >> 8) as u32;=>        scale = (flicker(m, o).wrapping_mul(0xE1) >> 8) as u32;
+        scale = (flicker(m, o).wrapping_mul(0xE1) as i32 >> 8) as u32;=>        scale = (flicker(m, o).wrapping_mul(0xE0) as i32 >> 8) as u32;
+        let up = (m.r8(f + 0x10) as u32).wrapping_mul(3);=>        let up = (m.r8(f + 0x10) as u32).wrapping_mul(2);
+        light(m, x, y.wrapping_sub(up), z, 0x40, scale, 0);=>        light(m, x, y.wrapping_sub(up), z, 0x41, scale, 0);
+    if file == 0x118 || file == 0x119 {=>    if file == 0x118 {
+    if file == 0x118 || file == 0x119 {=>    if file == 0x119 {
+        light(m, m.r32(o + 7), m.r32(o + 0xB), m.r32(o + 0xF), 0x1F, 0x100, 0);=>        light(m, m.r32(o + 7), m.r32(o + 0xB), m.r32(o + 0xF), 0x1F, 0xFF, 0);
+        up = 0x40_0000;=>        up = 0x3F_0000;
+    if m.r8(rec + 0x89) & 4 != 0 {=>    if m.r8(rec + 0x89) & 8 != 0 {
+    let flies = m.r16(0x18_487E + k * 0x1D) & 1 != 0 && k != 0x1D;=>    let flies = m.r16(0x18_487E + k * 0x1D) & 1 != 0;
+    let flies = m.r16(0x18_487E + k * 0x1D) & 1 != 0 && k != 0x1D;=>    let flies = m.r16(0x18_487E + k * 0x1D) & 2 != 0 && k != 0x1D;
+    if flies && s(y.wrapping_sub(0x5A)) > s(m.r32(rec + 0x58)) {=>    if flies && s(y.wrapping_sub(0x5A)) >= s(m.r32(rec + 0x58)) {
+    if flies && s(y.wrapping_sub(0x5A)) > s(m.r32(rec + 0x58)) {=>    if flies && y.wrapping_sub(0x5A) > m.r32(rec + 0x58) {
+    if flies && s(y.wrapping_sub(0x5A)) > s(m.r32(rec + 0x58)) {=>    if flies && s(y.wrapping_sub(0x59)) > s(m.r32(rec + 0x58)) {
+        y = y.wrapping_sub(0x1E);=>        y = y.wrapping_sub(0x1F);
+    let kind = ((m.r16(anim + 0x10) as u32) >> 10) & 0x20 | 4;=>    let kind = ((m.r16(anim + 0x10) as u32) >> 11) & 0x20 | 4;
+    if file != 0xC9 || crate::random::rand(m) as i32 > 0x64 {=>    if file != 0xC9 || crate::random::rand(m) as i32 >= 0x64 {
+    if file != 0xC9 || crate::random::rand(m) as i32 > 0x64 {=>    if file != 0xC9 || crate::random::rand(m) as i32 > 0x63 {
+    if crate::attack::across(x, z, m.r32(c + 7), m.r32(c + 0xF)) as i32 > 0x300 {=>    if crate::attack::across(x, z, m.r32(c + 7), m.r32(c + 0xF)) as i32 >= 0x300 {
+    if crate::attack::across(x, z, m.r32(c + 7), m.r32(c + 0xF)) as i32 > 0x300 {=>    if crate::attack::across(z, x, m.r32(c + 0xF), m.r32(c + 7)) as i32 > 0x300 {
+    if crate::attack::across(x, z, m.r32(c + 7), m.r32(c + 0xF)) as i32 > 0x300 {=>    if crate::attack::across(m.r32(c + 7), m.r32(c + 0xF), x, z) as i32 > 0x300 {
+        0..=1 => 0x16F,@@        0..=2 => 0x16F,
+        3..=4 => 0x173,@@        3..=4 => 0x172,
+        9..=0xA => 0x170,@@        9..=0xB => 0x170,
+    call(h, m, 0x6_99D8, &[id, x, y, z, 0x64]);=>    call(h, m, 0x6_99D8, &[id, x, y, z, 0x63]);
+    let now = (m.r32(CLOCK) as i32) >> 5;=>    let now = (m.r32(CLOCK) >> 5) as i32;
+    if !(0..=0x7D0).contains(&t) {=>    if !(0..0x7D0).contains(&t) {
+    m.w8(CLIMATE, m.r8(0x19_5E2A + k));=>    m.w8(CLIMATE, m.r8(0x19_5E2B + k));
+            if flags & 1 == 0 {=>            if flags & 2 == 0 {
+    let skip = if dungeon { 0x2F } else { 0x26 };=>    let skip = if dungeon { 0x2F } else { 0x27 };
+    let skip = if dungeon { 0x2F } else { 0x26 };=>    let skip = if dungeon { 0x2E } else { 0x26 };
+    if !dungeon && m.r8(AREA) == 1 {=>    if !dungeon && m.r8(AREA) == 2 {
+                let id = if m.r8(AREA) == 2 { 0x169 } else { 0x1A };=>                let id = if m.r8(AREA) == 1 { 0x169 } else { 0x1A };
+    let dungeon = m.r8(AREA) >= 3;=>    let dungeon = m.r8(AREA) >= 2;

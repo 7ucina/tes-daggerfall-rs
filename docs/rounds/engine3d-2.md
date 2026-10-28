@@ -120,6 +120,9 @@ build.**
   - AREA 2.
 - **Missed by the sun's zero-count test:** with count 0, light() returns
   at once (`count <= 0`), so the early return is equivalent.
+- **Later (fin-E):** gen_viewobj's random and aimed cases, among them the
+  whole objects pass under other areas, climate bytes and world flags,
+  now catch every "not reached" item above. See docs/rounds/fin-E.md.
 
 ## Not done
 

@@ -22,8 +22,8 @@ queues, lights, headings, the creature animation C013B, 7E1A7/7E246,
 
 Lines:
   case N | KIND | redraw markers climate lights clock bios frame r73 seed
-    area camhead turn ident or lights objects flats | mem OFF:HEX ... | slots S*16 | ok | eax E xn X
-  buf B q Q | calls C;...
+    area camhead turn ident or lights objects flats sun table flags | mem OFF:HEX ...
+    | slots S*16 | ok | eax E xn X buf B q Q | calls C;...
 `ident`: the view matrix [136E24] made the identity (diagonal 2^20), and
 then most places are in front of the camera (+z), on and about the sides;
 `or`: the headings' or [C5404] before the call; then the counts of
@@ -39,8 +39,9 @@ player's light 86149: the camera's heading +3 and [1959BC] as the case's
 After the `count` random cases, the aimed ones (`aimed`): record 3E6h's
 own record, models 262h/20h's heading or, kind 7's levels, kind 9 in
 flight, a town block's lit and sounding flats, flying creatures on their
-floor's tie. `q` holds the model cache's nodes and record 3E6h's own
-record (1A5C2C..1A949C) too.
+floor's tie and across its sign; and the whole objects pass (KIND 102,
+`OBJS`: `sun table flags` as there). `q` holds the model cache's nodes
+and record 3E6h's own record (1A5C2C..1A949C) too.
 `mem`: the scratch's non-zero runs (offsets from 1F00000). `xn`: XnGine's
 data and code C0000..160000 (the DOS model's last read length [C0BA8] as
 0); `buf`: the scratch. A fault: `| fault ...`; a creature script that
@@ -71,6 +72,12 @@ AREA, MOVING = 0x1789FA, 0x1AA604
 DOORS = 0x100
 # ... and of the player's light 86149 (every eighth, from the fourth)
 PLIGHT = 0x101
+# ... and (aimed only) the whole objects pass 82DF6 on the scene: the area,
+# the sun's count, the climate table's two bytes at its kind and the world's
+# first objects' flags bit 0 the case's (g[17], g[18], g[19])
+OBJS = 0x102
+SUN = 0x19857C
+CLIMATE_NOW, CLIMATE_KINDS, CLIMATE_TABLE = 0x19627B, 0x179D74, 0x195E2A
 TURN = 0x1959BC
 # the model cache's node table .. record 3E6h's own record 1A945E
 CACHE, CACHE_END = 0x1A5C2C, 0x1A949C
@@ -351,7 +358,8 @@ def main():
              rng.randrange(2), seed_for(rng), rng.choice((area, 2)),
              rng.choice((cam_head, rng.randrange(0x10000))), rng.choice((cam_turn, rng.randrange(1 << 32))),
              front[0], rng.choice((0, 0, 3, rng.randrange(1 << 32))),
-             rng.choice((0, 0, 0, 0x1F, 0x20)), rng.choice((0, 0, 0, 0xC7, 0xC8)), rng.choice((0, 0, 0, 0x1FF, 0x200))]
+             rng.choice((0, 0, 0, 0x1F, 0x20)), rng.choice((0, 0, 0, 0xC7, 0xC8)), rng.choice((0, 0, 0, 0x1FF, 0x200)),
+             0, 0, 0]
         if aim:
             aim[1](b, g, put, (cx, cy, cz), pics)
         if plight and front[0]:
@@ -394,6 +402,18 @@ def main():
         e.w32(FLATS_ON, g[16])
         for i in range(16):
             e.w32(MOVING + 4 * i, slots[i])
+        if kind == OBJS:
+            e.w32(SUN, g[17])
+            k = e.u8(CLIMATE_KINDS + e.u8(CLIMATE_NOW))
+            e.w8(CLIMATE_TABLE + k, g[18] & 0xFF)
+            e.w8(CLIMATE_TABLE + k + 1, g[18] >> 8)
+            c = e.u32(e.u32(WORLD) + 0x3F)
+            for i in range(16):
+                if not c:
+                    break
+                if g[19] >> i & 1:
+                    e.w16(c + 0x15, e.u16(c + 0x15) ^ 1)
+                c = e.u32(c + 0x37)
         calls.clear()
         s.log.clear()
         surf0 = e.u32(SURFACES)
@@ -404,6 +424,9 @@ def main():
                 out = 'ok | eax -'
             elif plight:
                 e.call(0x86149, budget=BUDGET)
+                out = 'ok | eax -'
+            elif kind == OBJS:
+                e.call(0x82DF6, budget=20 * BUDGET)
                 out = 'ok | eax -'
             else:
                 eax = e.call(0x830C7, eax=O, ebx=0, budget=BUDGET)
@@ -515,7 +538,7 @@ def aimed(rng):
                 put(b, f, 4, (cx + dx) & U)
                 put(b, f + 4, 4, (cy + rng.randint(-0x40, 0x40)) & U)
                 put(b, f + 8, 4, (cz + dz) & U)
-                put(b, f + 0xC, 2, file << 7 | (rng.randrange(0xB) if file == 0xC9 else rng.randrange(8)))
+                put(b, f + 0xC, 2, file << 7 | (rng.randrange(0xC) if file == 0xC9 else rng.randrange(8)))
                 put(b, f + 0xE, 2, 0)
                 put(b, f + 0x10, 1, rng.randrange(0x100))
             g[3] = 0
@@ -529,18 +552,45 @@ def aimed(rng):
     for r in (0x63, 0x64, 0x65, 0x64, 0x64, 0x64, 0x64, 0x64, 0x64, 0x64, 0x64, 0x64):
         out.append(town((0xC9,), 0x100, r))
 
-    def flyer(tie, k):
+    def flyer(tie, k, floor=None):
         def fill(b, g, put, cam, pics):
             cx, cy, cz = cam
             base(b, g, put, cam, rng.randint(0x100, 0x500))
             rec = BUF + 0x47
             put(b, rec + 0x89, 1, 0)
             put(b, rec + 0x43, 1, k)
-            put(b, rec + 0x58, 4, (cy - 0x5A + tie) & U)
-            put(b, BUF + 0x2C1 + 0x12, 1, 0)
+            put(b, rec + 0x58, 4, (cy - 0x5A + tie) & U if floor is None else floor)
+            # a script that shows a frame and waits (the random ones can
+            # run on past the scratch, into memory the port's scene
+            # doesn't share): every state at +10h, `3 f 1; 4 10h`
+            a = BUF + 0x2C1
+            put(b, SCRIPT + 2, 2, 0x10)
+            for i in range(5):
+                put(b, SCRIPT + 6 + 2 * i, 2, 0x10)
+            b[SCRIPT - BUF + 0x10:SCRIPT - BUF + 0x16] = bytes([3, rng.randrange(8), 1, 4, 0x10, 0])
+            put(b, a + 4, 4, SCRIPT)
+            put(b, a + 8, 4, 0)
+            put(b, a + 0xC, 2, 1)
+            put(b, a + 0xE, 2, g[4] + 1)
+            put(b, a + 0x12, 1, 0)
+            put(b, a + 0x14, 1, rng.randrange(5))
         return (0x12, fill)
     for i in range(24):
         out.append(flyer((-1, 0, 1)[i % 3], FLYING[i % len(FLYING)] if i < 21 else 0x1D))
+    # the floor across the sign (the test is signed)
+    for i in range(8):
+        out.append(flyer(0, FLYING[i], (0x7FFFFFFF, 0x80000000)[i % 2]))
+
+    def objs(area):
+        def fill(b, g, put, cam, pics):
+            g[0], g[14], g[15], g[16] = 0, 0, 0, 0
+            g[9] = area
+            g[17] = rng.choice((0, rng.randint(1, 0x20)))
+            g[18] = rng.randrange(0x10000)
+            g[19] = rng.randrange(0x10000)
+        return (OBJS, fill)
+    for area in (1, 1, 2, 2, 3, 4, 1, 2):
+        out.append(objs(area))
     return out
 
 
