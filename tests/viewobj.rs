@@ -84,6 +84,8 @@ fn state(m: &Machine, surf0: u32) -> String {
     let mut q = m.mem[0x1A_A604..0x1A_A644].to_vec();
     q.extend_from_slice(&m.mem[0x19_5D68..0x19_5D6C]);
     q.extend_from_slice(&m.mem[0x1A_51E8..0x1A_5228]);
+    // the model cache's nodes and record 3E6h's own record
+    q.extend_from_slice(&m.mem[0x1A_5C2C..0x1A_949C]);
     // the surfaces queued (outside XnGine's state: in the arena)
     let n = m.r32(0xC_EA64).wrapping_sub(surf0).min(0x64 * 0x10) as usize;
     q.extend_from_slice(&m.mem[surf0 as usize..surf0 as usize + n]);

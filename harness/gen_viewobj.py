@@ -36,6 +36,11 @@ no model at +47h) in the list's 16 slots at 1AA604; EAX `-`. The sounds
 69938/699D8 are logged. And every eighth from the fourth (KIND 101) is the
 player's light 86149: the camera's heading +3 and [1959BC] as the case's
 (the camera's own or any), EAX `-`.
+After the `count` random cases, the aimed ones (`aimed`): record 3E6h's
+own record, models 262h/20h's heading or, kind 7's levels, kind 9 in
+flight, a town block's lit and sounding flats, flying creatures on their
+floor's tie. `q` holds the model cache's nodes and record 3E6h's own
+record (1A5C2C..1A949C) too.
 `mem`: the scratch's non-zero runs (offsets from 1F00000). `xn`: XnGine's
 data and code C0000..160000 (the DOS model's last read length [C0BA8] as
 0); `buf`: the scratch. A fault: `| fault ...`; a creature script that
@@ -67,6 +72,8 @@ DOORS = 0x100
 # ... and of the player's light 86149 (every eighth, from the fourth)
 PLIGHT = 0x101
 TURN = 0x1959BC
+# the model cache's node table .. record 3E6h's own record 1A945E
+CACHE, CACHE_END = 0x1A5C2C, 0x1A949C
 VIEW, HEADING_OR, QUEUE = 0x136E24, 0xC5404, 0x1A51E8
 # the queues' counts (the session's are past their limits: nothing would
 # be queued)
@@ -237,12 +244,16 @@ def main():
         put(b, at, 2, a)
         put(b, at + 2, 1, n)
 
-    for n in range(count):
+    aims = aimed(rng)
+    for n in range(count + len(aims)):
         s.restore()
-        doors = n % 8 == 7
-        plight = n % 8 == 3
-        anim = n % 8 == 5
+        aim = aims[n - count] if n >= count else None
+        doors = n % 8 == 7 and not aim
+        plight = n % 8 == 3 and not aim
+        anim = n % 8 == 5 and not aim
         kind = DOORS if doors else PLIGHT if plight else 0x12 if anim else KINDS[n % len(KINDS)] if rng.randrange(12) else rng.randrange(0x40)
+        if aim:
+            kind = aim[0]
         b = bytearray(BUF_LEN)
         front[0] = rng.randrange(2)
         o = O
@@ -341,6 +352,8 @@ def main():
              rng.choice((cam_head, rng.randrange(0x10000))), rng.choice((cam_turn, rng.randrange(1 << 32))),
              front[0], rng.choice((0, 0, 3, rng.randrange(1 << 32))),
              rng.choice((0, 0, 0, 0x1F, 0x20)), rng.choice((0, 0, 0, 0xC7, 0xC8)), rng.choice((0, 0, 0, 0x1FF, 0x200))]
+        if aim:
+            aim[1](b, g, put, (cx, cy, cz), pics)
         if plight and front[0]:
             # the light ahead of the camera on the identity view
             g[10], g[11] = 0, rng.randint(-0x100, 0x100) & U
@@ -407,10 +420,136 @@ def main():
         xn = bytearray(e.read(XN, XN_END - XN))
         xn[0xC0BA8 - XN:0xC0BAC - XN] = bytes(4)
         q = e.read(MOVING, 0x40) + e.read(QUEUED, 4) + e.read(QUEUE, 0x40)
+        # the model cache's nodes and record 3E6h's own record (8523E's
+        # ids carry the climate's variant; 830C7 fills 1A945E's +2Ch..)
+        q += e.read(CACHE, CACHE_END - CACHE)
         # the surfaces queued (outside XnGine's state: in the arena)
         q += e.read(surf0, min((e.u32(SURFACES) - surf0) & U, 0x64 * 0x10))
         print('%s | %s xn %08x buf %08x q %08x | calls %s' % (
             head, out, fnv(bytes(xn)), fnv(e.read(BUF, BUF_LEN)), fnv(q), ';'.join(calls)), flush=True)
+
+
+FLYING = (1, 3, 11, 13, 18, 23, 41, 42)
+
+
+def aimed(rng):
+    """The aimed cases after the random ones: (kind, fill(b, g, put, camera,
+    pictures)), each on the identity view with the object ahead (+z), the
+    queues' counts 0 and no redraw. Record 3E6h's own record and kind
+    6/20h's own heading, models 262h/20h's heading or (and 611/20h, 262h/2
+    beside it), kind 7's two levels, kind 9 in flight (its frames, the
+    3F0100h scale, the parent's +17h halved), a town block's lit file 0D2h
+    flats and its file 0C9h sounds (rand() 63h-65h, 85DE4's 300h tie), a
+    flying creature on its floor's tie."""
+    out = []
+
+    def base(b, g, put, cam, dz, o=BUF):
+        cx, cy, cz = cam
+        put(b, o + 7, 4, cx)
+        put(b, o + 0xB, 4, cy)
+        put(b, o + 0xF, 4, (cz + dz) & U)
+        put(b, o + 0x15, 2, 0)
+        g[0], g[12], g[14], g[15], g[16] = 0, 1, 0, 0, 0
+
+    def own(kind):
+        def fill(b, g, put, cam, pics):
+            base(b, g, put, cam, rng.randint(0x100, 0x800))
+            put(b, BUF + 0x1D, 2, 0x3E6)
+            put(b, BUF + 0x1B, 2, 0)
+            for i in range(3):
+                put(b, BUF + 0x8E + 4 * i, 4, rng.randint(-0x10000, 0x10000) & U)
+            # what +2Ch.. held before (kind 6/20h's record is the object's)
+            put(b, BUF + 0x47 + 0x2C, 4, rng.randrange(1 << 32))
+            put(b, BUF + 0x47 + 0x34, 4, rng.randrange(1, 1 << 32))
+            g[7] = 1
+        return (kind, fill)
+    for k in (2, 2, 2, 2, 6, 6, 0x20, 0x20):
+        out.append(own(k))
+
+    def ored(kind, model):
+        def fill(b, g, put, cam, pics):
+            base(b, g, put, cam, rng.randint(0x200, 0x1000))
+            put(b, BUF + 0x1D, 2, model[0])
+            put(b, BUF + 0x1B, 2, model[1])
+            put(b, BUF + 0x23, 1, 0xFF)
+            for f in (1, 3, 5, 0x24):
+                put(b, BUF + f, 2, rng.randrange(0x800))
+            g[13] = 0
+        return (kind, fill)
+    for model in ((0x262, 0x20), (0x262, 0x20), (0x262, 0x20), (611, 0x20), (0x262, 2), (0x262, 0x20)):
+        out.append(ored(rng.choice((6, 0x20)), model))
+
+    def lamp(parent):
+        def fill(b, g, put, cam, pics):
+            base(b, g, put, cam, rng.randint(0x80, 0x400))
+            put(b, BUF + 0x1B, 2, rng.randint(1, 0x30))
+            put(b, BUF + 0x17, 2, rng.randrange(0x200))
+            put(b, BUF + 0x43, 4, PARENT)
+            put(b, PARENT, 1, parent)
+        return (7, fill)
+    for parent in (4, 4, 4, 4, 1, 3, 0x2B, 1):
+        out.append(lamp(parent))
+
+    def flight(f):
+        def fill(b, g, put, cam, pics):
+            base(b, g, put, cam, rng.randint(0x100, 0x600))
+            put(b, BUF + 0x15, 2, 0x2000)
+            put(b, BUF + 0x17, 2, rng.choice(pics) if pics else 0x6388)
+            put(b, BUF + 0x1D, 2, 0x8000 | f)
+            put(b, BUF + 0x3F, 4, PARENT)
+            put(b, PARENT + 0x17, 2, rng.randint(2, 0xFFFF))
+        return (9, fill)
+    for f in (1, 1, 1, 2, 2, 3, 0, 1, 1, 2, 4, 1, 0, 1, 2, 1):
+        out.append(flight(f))
+
+    def town(files, near=None, r=None):
+        def fill(b, g, put, cam, pics):
+            cx, cy, cz = cam
+            base(b, g, put, cam, rng.randint(0x100, 0x400))
+            put(b, BUF + 0x1B, 2, 0)
+            put(b, BUF + 0x17, 2, len(files))
+            for i, file in enumerate(files):
+                f = BUF + 0x47 + 0x11 * i
+                dz = near if near is not None else rng.randint(0x100, 0x600)
+                dx = 0 if near is not None else rng.randint(-0x100, 0x100)
+                put(b, f, 4, (cx + dx) & U)
+                put(b, f + 4, 4, (cy + rng.randint(-0x40, 0x40)) & U)
+                put(b, f + 8, 4, (cz + dz) & U)
+                put(b, f + 0xC, 2, file << 7 | (rng.randrange(0xB) if file == 0xC9 else rng.randrange(8)))
+                put(b, f + 0xE, 2, 0)
+                put(b, f + 0x10, 1, rng.randrange(0x100))
+            g[3] = 0
+            if r is not None:
+                g[8] = seed_exact(rng, r)
+        return (0x38, fill)
+    for files in ((0xD2,), (0xD2,), (0xD2, 0xD2), (0xD2,), (0xD2, 0xD2, 0xD2), (0xD2,)):
+        out.append(town(files))
+    for near in (0x2FF, 0x300, 0x301, 0x300, 0x100, 0x2FF, 0x300, 0x301):
+        out.append(town((0xC9,), near, rng.choice((0x63, 0x64))))
+    for r in (0x63, 0x64, 0x65, 0x64, 0x64, 0x64, 0x64, 0x64, 0x64, 0x64, 0x64, 0x64):
+        out.append(town((0xC9,), 0x100, r))
+
+    def flyer(tie, k):
+        def fill(b, g, put, cam, pics):
+            cx, cy, cz = cam
+            base(b, g, put, cam, rng.randint(0x100, 0x500))
+            rec = BUF + 0x47
+            put(b, rec + 0x89, 1, 0)
+            put(b, rec + 0x43, 1, k)
+            put(b, rec + 0x58, 4, (cy - 0x5A + tie) & U)
+            put(b, BUF + 0x2C1 + 0x12, 1, 0)
+        return (0x12, fill)
+    for i in range(24):
+        out.append(flyer((-1, 0, 1)[i % 3], FLYING[i % len(FLYING)] if i < 21 else 0x1D))
+    return out
+
+
+def seed_exact(rng, want):
+    """A seed whose next rand() is exactly `want`."""
+    while True:
+        v = rng.randrange(1 << 32)
+        if ((v * 0x41C64E6D + 0x3039) & U) >> 16 & 0x7FFF == want:
+            return v
 
 
 def seed_for(rng):
