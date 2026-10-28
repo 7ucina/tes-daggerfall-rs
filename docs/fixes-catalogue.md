@@ -1,0 +1,78 @@
+# Fixes catalogue: FALL.EXE 1.07.213's own bugs
+
+This catalogue lists bugs in the game's code for the optional fixes mode. Every fix is off by default; with all of them off, the Engine stays bit-exact. A fix becomes a `Fix` variant, checked as `m.fix(Fix::Name)` at the place given.
+
+The catalogue only lists bugs. Nothing here is fixed yet.
+
+**Confirmed** means the original misbehaved on a concrete case that was run. Two kinds of run count:
+- `harness/confirm_fixes.py FALL.EXE [name]`, which runs FALL.EXE's own routine under the emulator. Each check runs on its own machine; the output is quoted below.
+- A recorded run of the original in a generator's vectors, cited by case.
+
+**Unconfirmed** means read in the code or reported on the web, but not reproduced here.
+
+## Confirmed, ranked
+
+The table is ranked by how often a player meets the bug and how much harm it does.
+
+| # | Name | Symptom | Cause (original) | Port | How confirmed | Proposed minimal fix | Risk |
+|---|------|---------|------------------|------|---------------|----------------------|------|
+| 1 | `DodgingInverted` | Dodging never helps you evade. It lowers your own chance to hit. | 2E032, the to-hit roll: `chance -= [attacker + 115h] / 4`. Block +115h is skill 14h (Dodging: skills sit at +9Dh, 6 bytes each), so the *attacker's* Dodging is taken off. | `combat.rs` `to_hit` | `dodging`: with the player as target, Dodging 100 leaves the enemy at 40.6% (should be ~15.6). With the player as attacker, Dodging 100 cuts their own hits from 40.6% to 15.8%. | Subtract `[target + 115h] / 4` instead. | Monsters' blocks carry +115h too, so their Dodging (if their data sets it) now protects them instead of hurting their aim. The skill tally (3D01C 14h on the target player) is unchanged. |
+| 2 | `GroupBonusDropped` | Bonus to Hit and Phobia advantages and disadvantages (against undead, daedra, humanoids or animals) do nothing. An item's "extra damage vs a group" enchantment (types 4 and 14h) does nothing either, unless the item has all 10 enchantment slots filled. | 2E55C sums the class bits (+23Ah: low nibble bonus, high nibble phobia) and the type 4/14h entries. Then it **returns 0** when it reaches the list's −1 end marker, which every list with fewer than 10 entries has. | `combat.rs` `enchantment_bonus` | `group_bonus`: class bonus vs group 2 at level 12 gives 0 with no enchantments (should be 12). With one type-4 entry vs the group it gives 0 (should be 24). With a full list of ten it gives 12. | On −1, return the bonus so far instead of 0. | Damage rises noticeably for those classes and items. A 15h/0 entry after the −1 is still never reached. |
+| 3 | `HandToHandExpertise` | The Expertise in Hand-to-Hand advantage never applies. | 2D62F, the blow: the expertise term (level added to the chance) is guarded by `skill != 1Eh && attacker is the player && weapon kind's mask & class +0Dh`. Bare hands (skill 1Eh) are excluded before the bit is looked at. | `combat.rs` `blow` | `expertise` (2E032 stubbed to log its chance): expert with every bit set, a short blade passes 50 (skill 40 + level 10), bare hands pass 40 (should be 50). | For skill 1Eh, test the class's Hand-to-Hand expertise bit: the option index the class maker (551B1 kind 10) gives Hand-to-Hand, to be read from its option list. | It only affects classes with that advantage. |
+| 4 | `PleaSkillByValue` | Each plea in court practises the wrong skill and corrupts the player record. Etiquette or Streetwise values of 35–53 add 1 to an **equipped item's pointer**, which leads to a crash or vanished items later. | 2118B step 8: `3D01C(value of skill 1 or 2, 1)`. The skill's value (+A3h/+A9h) is passed where its number belongs, so a use is added at block + 9Fh + 6 × value (item slots are +16Fh..+1DBh). | `crime.rs` `court_step` | `plea`: Etiquette 40, a debate. The slot-8 item pointer goes 01002000 → 01002001. Etiquette's own use count (+A5h) stays 0 (should be 1). | Practise skill 1 (Etiquette) or 2 (Streetwise), the number. | Etiquette and Streetwise level slightly faster, and nothing else is written. |
+| 5 | `StrikeDrainLoop` | Striking with a weapon that drains (enchantment 1Ah/2) can **freeze the game**. | 2E2CF: the drain's 1d6 roll lands in the enchantment loop's counter (and so does the cap check's sum when it drains spell points), so the loop restarts or runs forever while draining strength. | `damage.rs` `strike_effects` | Recorded runs of the original in `tests/vectors/death.txt` (gen_death): 6 cases where 2E2CF's loop passed 100,000 rounds (`| strike … | bound`). | Keep the roll and the sum in their own locals, leaving the counter alone. | Drain amounts are unchanged; later enchantments on the same weapon now run. |
+| 6 | `RecastMissingSpell` | Re-casting (the recast key) after the last spell was deleted casts a spell made of garbage, and UESP reports a crash. | 5B24C: the book is searched for the last spell's id. With no match, `FOUND` stays 0 and the copy is made from address 47h (`memcpy(copy + 47h, [FOUND] + 47h, 59h)`), then readied. | `spellbook.rs` `recast` | Recorded runs of the original in `tests/vectors/spellbook.txt`: e.g. case 1514 (last id 103h, no such spell, a book carried) returns 1 and readies the copy (`V 49 10015c6`). There are 128 such no-match runs with a book. | No match: refuse silently (return 0, `[185C14]` = FFFFh). | None. |
+| 7 | `SentenceRepSign` | A good legal reputation lengthens prison sentences and fines exactly as much as a bad one. | 20C87: `base − rep × mult` for rep < 0 and `base + rep × mult` otherwise, which is `base + abs(rep) × mult`. | `crime.rs` `open_case` | `sentence` (rand held at 0, stopped at 7F349): crime 4 (base 1000, ×6) gives 96 days at rep −50, 75 at 0, and **96 at +50**. | `base − rep × mult` for both signs, so a good name shortens. | The clamp (min/max per crime) still applies, so with low minima good characters may pay almost nothing. |
+| 8 | `MageryClearWipes` | Removing an Increased Magery advantage in the class maker also removes Acute Hearing, Athleticism, Adrenaline Rush, no spell-point regeneration and sunlight/holy damage, everything in the same flags word. | 551B1 kind 8 cleared: `[class + 4] = 1400h` (the whole word, not its bits 10–12). | `custom.rs` `apply_advantage` | `magery`: word 0C12h (Athleticism, sunlight, magery 3), one pick removed: 1400h (should keep 0012h). | Clear: set only bits 10–12 back to 5 (none), keeping the rest. | Class-maker only; nothing in saved games changes. |
+| 9 | `MageryOnlyLast` | Several Increased Magery picks don't add up, and only the last one counts (a weaker last pick replaces a stronger one). | 551B1 kind 8 set: bits 10–12 cleared, then the new option ORed in (a single 3-bit field). | `custom.rs` `apply_advantage` | `magery`: picks of options 0 then 3 leave option 3. | Keep the stronger option, the one with the larger multiplier in the table at 1808E6 (54DC5 reads it). Stacking would need a new format and is out of scope. | Class-maker only. |
+| 10 | `GuildByteSign` | Two guild benefits never apply. Membership rank is meant to lengthen breath underwater (asked for guild 95h) and to discount the journey's cost (guild 91h). | 70191 (702A0's visit) compares the key **sign-extended** with the membership's guild byte zero-extended, so keys from 80h never match. Only a faction-0 membership could (the faction word is also compared). | `guild.rs` `visit_guild` (used by `rest.rs` breath and `travel.rs` cost) | `guild_byte`: a membership with guild byte 11h is found. With 91h or 95h it is not found (0). | Compare the key zero-extended. | **Reachability unconfirmed:** the only direct joins (70624) make guilds 0 and 3, so where 91h/95h memberships come from (quest scripts?) was not traced. If none exist, the fix is inert. UESP describes Kynareth's breath bonus as working, but untested here. |
+| 11 | `HolidayNeverNamed` | The %hol text macros name the same holiday everywhere, all year. | 4A8DB walks the holiday list until a region byte FFh, which the shipped list's **first** entry has (an everywhere-holiday), so it always answers 0. | `calendar.rs` `holiday_index` | `holiday`: 62 regions × 4 days → 0 every time; 38 regional entries are never named. | Walk the 35h entries as 4A98C does, taking FFh as everywhere. | Text only. 4A98C (is today a holiday) is unaffected and correct. |
+| 12 | `DateSuffix` | Dates read "21th", "22th" and "23th". | 4AA7D: the suffix is indexed by the 0-based day capped at 3. | `calendar.rs` `date_string` | `date_suffix`: "21th of Morning Star", "22th", "23th". | Index by the day's last digit (st/nd/rd for 1/2/3, except 11–13). | Text only. |
+
+## Unconfirmed
+
+These are worth a round of investigation before any fix.
+
+| Name | Report / reading | Where | Status |
+|------|------------------|-------|--------|
+| `ReflexesIgnored` | UESP: enemy speed "always runs at the fastest level" whatever the reflexes chosen ([Character Creation](https://en.uesp.net/wiki/Daggerfall:Character_Creation)). | 615E0 (`ai.rs` near line 830): a creature's next-attack wait adds `([creature + 82h] − 2) × 450`, read from the **creature's** block. Two lines earlier, the player's level comes from the player's block (`[195BE0] + 81h`). The player's reflexes are at player +82h. Read in fall.c, line 45126. | Code read in the original. Not confirmed: the value creatures carry at +82h, and so the actual speed, was not measured. |
+| `MagicImmunityTooBroad` | UESP: Immunity to Magic also blocks disease, paralysis and poison ([ClassMaker](https://en.uesp.net/wiki/Daggerfall:ClassMaker)). | Paralysis 88CF5 (`effect.rs` `paralyze`) tests only class +1 bit 0 (paralysis immunity). The broader effect must sit in the spell's resistance roll, not traced. | Unconfirmed. |
+| `PoisonImmunityParalysis`, `HighElfParalysis` | UESP ClassMaker: poison immunity blocks spider/scorpion paralysis; High Elves keep paralysis immunity despite weakness. | Creature attack specials (damage.c 2F02C) and race checks. | Unconfirmed. |
+| `DiseaseWeaknessUnderflow` | UESP: critical weakness to disease plus a background answer "confuses a negative number with a very high positive number" ([ClassMaker](https://en.uesp.net/wiki/Daggerfall:ClassMaker)). | Creation's resistance sums (`custom.rs` / `character.rs`). | Unconfirmed. |
+| `RestartKeepsItems` | UESP: restarting at the end of creation keeps the earlier backgrounds' items ([Character Creation](https://en.uesp.net/wiki/Daggerfall:Character_Creation)). | generate.c's restart button and 245EF's item grants. | Unconfirmed. |
+| `ForbiddenHandToHand` | UESP ClassMaker: forbidding hand-to-hand doesn't stop its use. | `combat.rs` `blow` (no forbidden test for skill 1Eh). | Unconfirmed. |
+| `ReadiedSpellRefund` | UESP: a readied spell's skill experience is given before casting, and cancelling refunds the points ([Exploits and Glitches](https://en.uesp.net/wiki/Daggerfall:Exploits_and_Glitches)). | 5AE5F / `spellbook.rs`. | Unconfirmed. |
+| `OpenSpellAllDoors` | UESP: a minimal Open spell unlocks every town door (same page). | Door locks (`click.rs` / `enginerare.rs` door). | Unconfirmed. |
+| `DroppedGoldVanishes` | Daggerfall Unity's differences page: gold dropped is deleted ([Gameplay Differences](https://en.uesp.net/wiki/Daggerfall_Mod:Daggerfall_Unity/Gameplay_Differences)). | `inventory.rs` gold handling. | Unconfirmed, and possibly a design choice. |
+| `ItemMakerWeaponOnly` | Same page: the item maker offers weapon-only enchantments on any item. | `itemmaker.rs`. | Unconfirmed. |
+| `InfoArmourValues` | Same page: the INFO view shows lower armour values and wrong damage ranges than the paper doll. | `invwin.rs` info text. | Unconfirmed. |
+| `SkillsOver100` | UESP: skills raised past 100 by items get "chopped", and levels are lost on removal ([Hacking FALL.EXE](https://en.uesp.net/wiki/Tes2Mod:Hacking_FALL.EXE)). | `character.rs` level-up / `inventory.rs` equipment effects. | Unconfirmed. |
+| `LycanthropyRecastCrash` | UESP: re-casting Lycanthropy crashes (Exploits and Glitches). | 5B24C with a special spell; maybe a case of `RecastMissingSpell`. | Unconfirmed. |
+| `LycanVampire` | UESP: a lycanthrope can be infected with vampirism, dreams, and never turns ([Lycanthropy](https://en.uesp.net/wiki/Daggerfall:Lycanthropy)). | `disease.rs` stage handling. | Unconfirmed. |
+
+## Read and set aside
+
+These are kept bugs the port already notes, judged not worth a fix.
+
+- **4B66E** fades faction reputations, setting a value below −100 to **+100** (`politics.rs`). Unreachable: every reputation change goes through 1B418 (`faction.rs` `add_rep`), which clamps to −100..100.
+- **8EBFD** never drops the objects of quests numbered from 80h (signed compare, `quests.rs`). Quest numbers are handed out lowest-free-first from 1 (4C787), so this needs 127 quests running at once.
+- **2F9EE**'s miss sound plays the special sound always rather than half the time (`combat.rs`). Sound only.
+- **95F82**, a shield equipped with a two-handed weapon in 13h (`inventory.rs`). The two-hander fills 13h and 15h, and the shield's `equip_slot(15h)` displaces it, so the intended rule is unclear without a run. Left out.
+- **2FC03**, strike-back armour: for groups from 4 the scan goes on in the attacker's slots (`damage.rs`). Rare and obscure.
+- The other "(kept)" notes in `src/` (about 80) are mostly stale stack words, cosmetic text or unreachable branches.
+
+## Proposed rounds
+
+The rounds are disjoint by source file, so they can run in parallel. Each round adds its variants to the `Fix` enum (one line each; they'll merge as a union), a `m.fix(..)` branch at the place named, and a test. The test runs the original's case from `confirm_fixes.py` on the port: fix off matches the original, fix on gives the "should be".
+
+1. **fix-combat**: `combat.rs`, `damage.rs`. `DodgingInverted`, `GroupBonusDropped`, `HandToHandExpertise` (with its option bit found), `StrikeDrainLoop`.
+2. **fix-court**: `crime.rs`. `PleaSkillByValue`, `SentenceRepSign`.
+3. **fix-creation-magic**: `custom.rs`, `spellbook.rs`. `MageryClearWipes`, `MageryOnlyLast`, `RecastMissingSpell`.
+4. **fix-world-text**: `guild.rs`, `calendar.rs`. `GuildByteSign` (first trace where 91h/95h memberships come from, and say whether it's reachable), `HolidayNeverNamed`, `DateSuffix`.
+5. **investigate** (no fixes until confirmed): `ai.rs` `ReflexesIgnored` (measure creatures' +82h in a turns session and the wait it gives). Then the unconfirmed table's creation and magic items (`MagicImmunityTooBroad`, `RestartKeepsItems`, `DiseaseWeaknessUnderflow`, `ReadiedSpellRefund`), each reproduced in `confirm_fixes.py` before it goes into a fix round.
+
+## Sources
+
+- UESP, [Daggerfall:Dodging](https://en.uesp.net/wiki/Daggerfall:Dodging), [Daggerfall:ClassMaker](https://en.uesp.net/wiki/Daggerfall:ClassMaker), [Daggerfall:Character Creation](https://en.uesp.net/wiki/Daggerfall:Character_Creation), [Daggerfall:Exploits and Glitches](https://en.uesp.net/wiki/Daggerfall:Exploits_and_Glitches), [Daggerfall:Lycanthropy](https://en.uesp.net/wiki/Daggerfall:Lycanthropy), [Daggerfall:Bugs](https://en.uesp.net/wiki/Daggerfall:Bugs), [Tes2Mod:Hacking FALL.EXE](https://en.uesp.net/wiki/Tes2Mod:Hacking_FALL.EXE), [Daggerfall Mod:Daggerfall Unity/Gameplay Differences](https://en.uesp.net/wiki/Daggerfall_Mod:Daggerfall_Unity/Gameplay_Differences), [Daggerfall:Temple of Kynareth](https://content1.uesp.net/wiki/Daggerfall:Temple_of_Kynareth)
+- The install's PATCHED.TXT (1.07.212/213 notes: the fixes already made, such as the quest 115 crash and the Recall anchor in a locked house)
+- The port's own "(kept)" notes in `src/`, and `re/decomp/fall.c`
