@@ -44,7 +44,10 @@ for ch in range(0x61, 0x7b):
     arr = e.u32(0x17c47e + 4 * i)
     for k in range(max(n, 0)):
         a = arr + 9 * k
-        codes[e.read(a, 5).split(b'\0')[0].decode()] = e.u32(a + 5)
+        # the parser (4A1A2's loop) takes the first entry whose code
+        # matches: a later duplicate (list 15's second 'prg', 48D21) is
+        # shadowed
+        codes.setdefault(e.read(a, 5).split(b'\0')[0].decode(), e.u32(a + 5))
 # handlers that read NAMEGEN.DAT (or name buildings) need a booted
 # session with the disk tables: gen_textnames.py covers them, here they
 # are left out of the templates
