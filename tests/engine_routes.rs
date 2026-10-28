@@ -1883,3 +1883,78 @@ fn last5_click_answer_runs() {
     assert_eq!(e.m.r16(0x19_0D66), 7, "no feed: the default, nothing taken");
     assert_eq!(e.defaulted().get(&0x2_4AB1), Some(&1), "no feed: by address");
 }
+
+/// fin-A: the talk screen's key edge (7D068, input::key_pressed) runs for
+/// real: with the "where is" answers up, enter held picks row 0's
+/// subject (17348) the first time it is seen down, latching it.
+#[test]
+fn fina_talk_key_edge_runs() {
+    let Some(mut e) = new_game() else { return };
+    let keys = daggerfall::input::KEYS;
+    let latch = daggerfall::input::LATCH;
+    e.m.w8(0x19_66B1, 0); // the category
+    e.m.w8(0x19_66AE, 1); // the "where is" page
+    e.m.w8(0x19_66B0, 1); // its answers up
+    e.m.w32(0x19_65F4, 0);
+    e.m.w32(0x19_65B8, 2);
+    e.m.w8(0x19_6612, 7);
+    e.m.w8(0x19_66B5, 0);
+    e.m.w16(0x12_AC06, 0x47);
+    e.m.w8(0x12_AC02, 0);
+    e.m.w8(keys + 0x1C, 1);
+    e.m.w8(latch + 0x1C, 0);
+    answer(&mut e, 0x1_7348, &[0]);
+    assert_eq!(e.m.r8(0x19_66B5), 7, "enter's edge picks row 0's subject");
+    assert_eq!(e.m.r8(0x19_66B0), 0, "the answers put away");
+    assert_eq!(e.m.r32(0x19_65E8), 1, "back on row 1");
+    assert_eq!(e.m.r8(latch + 0x1C), 1, "the edge latched");
+    // held on: no new edge, row 0's answer chosen
+    e.m.w8(0x19_66B0, 1);
+    e.m.w8(0x19_66B5, 0);
+    answer(&mut e, 0x1_7348, &[0]);
+    assert_eq!(e.m.r8(0x19_66B5), 0, "a held key is no edge");
+    assert_eq!(e.m.r32(0x19_65E8), 7, "row 0's answer chosen");
+    assert_eq!(e.defaulted().get(&0x7_D068), None, "7D068 runs for real");
+}
+
+/// fin-A: the spell shop's list (6FDBE through engineservices): set up
+/// (8CA9A, undrawn, at 1Bh,1Eh 6Fh wide, 83h high) and filled (8CCC8,
+/// each spell's name in the order noted at [195C44] + 20000) by
+/// picklist.rs, not answered by default.
+#[test]
+fn fina_spell_list_runs() {
+    let Some(mut e) = new_game() else { return };
+    let player = e.m.r32(0x19_5AA0);
+    let book = 0x3E_E800u32;
+    e.m.mem[book as usize..book as usize + 0x80].fill(0);
+    e.m.w8(book, 2);
+    e.m.w16(book + 0x67, 0x1B);
+    e.m.w32(book + 0x37, e.m.r32(player + 0x3F));
+    e.m.w32(player + 0x3F, book);
+    let list = 0x1A_9AB8u32;
+    e.m.mem[list as usize..list as usize + 0x3B].fill(0xEE);
+    assert_eq!(answer(&mut e, 0x6_FDBE, &[]), 1, "spells for sale with a spellbook");
+    let w = |e: &Engine, at: u32| e.m.r16(list + at);
+    assert_eq!(e.m.r8(list), 0, "undrawn");
+    assert_eq!((w(&e, 5), w(&e, 7), w(&e, 9), w(&e, 0xB)), (0x1B, 0x1E, 0x6F, 0x83), "the window");
+    assert_eq!((w(&e, 0xD), w(&e, 0x23)), (0x90, 0x68), "the list's words");
+    assert_eq!((e.m.r8(list + 1), e.m.r8(list + 4)), (0x92, 0x72), "its colours");
+    let n = w(&e, 0x25) as u32;
+    assert!(n > 0, "spells listed");
+    let items = e.m.r32(list + 0x2F);
+    let noted = e.m.r32(0x19_5C44);
+    for k in 0..n {
+        let entry = items + k * 0x2C;
+        // the order it came in (sorted lists move entries down)
+        let j = e.m.r16(entry + 2) as u32;
+        assert!(j < n, "entry {k}'s order");
+        let idx = e.m.r8(noted + 20000 + j) as u32;
+        let rec = e.m.r32(0x19_5B04) + idx * 0x59;
+        let name: Vec<u8> = (0..0x28).map(|i| e.m.r8(rec + 0x2F + i)).take_while(|&b| b != 0).collect();
+        let got: Vec<u8> = (0..0x28).map(|i| e.m.r8(entry + 4 + i)).take_while(|&b| b != 0).collect();
+        assert_eq!(got, name, "entry {k} is spell {idx:x}");
+    }
+    for a in [0x8_CA9A, 0x8_CCC8] {
+        assert_eq!(e.defaulted().get(&a), None, "{a:x} runs for real");
+    }
+}
