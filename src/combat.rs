@@ -21,6 +21,7 @@
 
 use crate::character::add_skill_uses;
 use crate::damage::{DamageHooks, apply_damage, special, strike_effects};
+use crate::fixes;
 use crate::machine::Machine;
 use crate::random::range;
 
@@ -40,7 +41,8 @@ pub const KIND_GROUP: u32 = 0x18_4FD7;
 ///
 /// Kept bug: reaching the -1 that ends a list returns 0, discarding the
 /// whole bonus, the class bits at 23Ah included, so they only count for
-/// items with all ten enchantment slots in use.
+/// items with all ten enchantment slots in use. `GROUP_BONUS_DROPPED`
+/// (fixes.rs) returns the bonus so far there instead.
 pub fn enchantment_bonus(
     m: &mut Machine,
     h: &mut impl DamageHooks,
@@ -68,7 +70,7 @@ pub fn enchantment_bonus(
         let at = item + 0x43 + 4 * k;
         let kind = m.r16(at) as i16;
         if kind == -1 {
-            return Some(0);
+            return Some(if m.fix(&fixes::GROUP_BONUS_DROPPED) { bonus } else { 0 });
         }
         let param = m.r16(at + 2);
         if kind == 4 && param == group as u16 {
@@ -145,7 +147,10 @@ pub fn to_hit(
     if race == 3 {
         c = c.wrapping_add(level >> 2);
     }
-    c = c.wrapping_sub(w(m, attacker + 0x115) / 4);
+    // +115h is Dodging (skill 14h); the original takes the attacker's off
+    // its own aim - `DODGING_INVERTED` (fixes.rs) the target's
+    let dodger = if m.fix(&fixes::DODGING_INVERTED) { target } else { attacker };
+    c = c.wrapping_sub(w(m, dodger + 0x115) / 4);
     let crit = w(m, attacker + 0x169);
     if range(m, 1, 100).unwrap() < crit {
         c = c.wrapping_add(crit / 10);
@@ -239,6 +244,38 @@ fn splash(m: &mut Machine, h: &mut impl BlowHooks, target: u32, dealt: i32) {
     h.splash(m, target, dealt.wrapping_mul(10), angle, dealt.wrapping_mul(2));
 }
 
+/// Whether the class is expert with the weapon whose block is `wb` (its
+/// kind's mask at 18867D against the class's expertise byte +0Dh).
+fn expert(m: &Machine, wb: u32) -> bool {
+    let mask = m.r16(WEAPON_MASK + 2 * m.r16(wb + 0x22) as u32) as i16 as i32;
+    mask & m.r8(m.r32(EXPERTISE) + 0xD) as i32 != 0
+}
+
+/// 2D62F's skill and chance for the blow of `a` (the attacker's +47h
+/// block) with `weapon` (0 bare hands): the weapon kind's skill (1Eh,
+/// hand to hand, without a weapon or for races from 9), its value, and
+/// for the player the level added where the class is expert with the
+/// weapon. Kept bug: bare hands never test the expertise -
+/// `HAND_TO_HAND_EXPERTISE` (fixes.rs) tests the class's Hand-to-Hand bit
+/// (the class maker's option 2, bit 4 of +0Dh: 1808FE's names).
+pub fn blow_chance(m: &Machine, a: u32, weapon: u32) -> (u32, i32) {
+    let wb = weapon.wrapping_add(0x47);
+    let player = m.r32(PLAYER);
+    let skill = if weapon != 0 && m.r16(wb + 0x20) == 3 && m.r8(player + 0x43) < 9 {
+        m.r8(WEAPON_SKILL + m.r16(wb + 0x22) as u32) as u32
+    } else {
+        0x1E
+    };
+    let mut chance = m.r16(a.wrapping_add(skill * 6).wrapping_add(0x9D)) as i16 as i32;
+    if skill != 0x1E && a == player && expert(m, wb) {
+        chance = chance.wrapping_add(m.r8(player + 0x81) as i32);
+    }
+    if skill == 0x1E && a == player && m.fix(&fixes::HAND_TO_HAND_EXPERTISE) && m.r8(m.r32(EXPERTISE) + 0xD) & 4 != 0 {
+        chance = chance.wrapping_add(m.r8(player + 0x81) as i32);
+    }
+    (skill, chance)
+}
+
 /// 2D62F: `attacker` strikes `target` (objects; their blocks are +47h)
 /// with the weapon in `slot`. Covers both a weapon blow and the five
 /// natural attacks of a creature (block 1DDh: five (min, max) word pairs).
@@ -280,19 +317,8 @@ pub fn blow(m: &mut Machine, h: &mut impl BlowHooks, attacker: u32, target: u32,
     m.w32(LAST_WEAPON, weapon);
     let wb = weapon.wrapping_add(0x47);
     let player = m.r32(PLAYER);
-    let skill = if weapon != 0 && m.r16(wb + 0x20) == 3 && m.r8(player + 0x43) < 9 {
-        m.r8(WEAPON_SKILL + m.r16(wb + 0x22) as u32) as u32
-    } else {
-        0x1E
-    };
-    let expert = |m: &Machine| {
-        let mask = m.r16(WEAPON_MASK + 2 * m.r16(wb + 0x22) as u32) as i16 as i32;
-        mask & m.r8(m.r32(EXPERTISE) + 0xD) as i32 != 0
-    };
-    let mut chance = w(m, a.wrapping_add(skill * 6).wrapping_add(0x9D));
-    if skill != 0x1E && a == player && expert(m) {
-        chance = chance.wrapping_add(m.r8(player + 0x81) as i32);
-    }
+    let (skill, mut chance) = blow_chance(m, a, weapon);
+    let expert = |m: &Machine| expert(m, wb);
     let mut backstab = 0;
     if is_player {
         if m.r8(target + 0x2D5) == 0x39 {
