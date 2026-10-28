@@ -287,11 +287,30 @@ fn matches_original() {
                 }
                 eax = sos::lock(m, &mut h, t);
             }
-            "grip" => {
+            "grip" | "ungrip" => {
                 let t = m.r32(sos::LOCKS);
                 if t != 0 {
                     let first = m.r32(t + 0x89);
-                    m.w8(first + 0x21, m.r8(first + 0x21) | 4);
+                    let b = m.r8(first + 0x21);
+                    m.w8(first + 0x21, if op[0] == "grip" { b | 4 } else { b & 0xFB });
+                }
+            }
+            // the sixth run: records' priorities and hold bits set
+            "rprio" | "rbit" | "hprio" => {
+                let chan = m.r32(0x18_C03C);
+                for i in 0..m.r8(chan) as u32 {
+                    let rec = chan + 1 + i * 0x24;
+                    if op[0] == "hprio" {
+                        if m.r32(rec + 0x20) == HOLD {
+                            m.w32(rec + 0x10, hex(op[1]));
+                        }
+                    } else if i == hex(op[1]) {
+                        if op[0] == "rprio" {
+                            m.w32(rec + 0x10, hex(op[2]));
+                        } else {
+                            m.w8(rec + 1, m.r8(rec + 1) | 4);
+                        }
+                    }
                 }
             }
             o => panic!("op {o}"),
@@ -305,5 +324,5 @@ fn matches_original() {
         assert_eq!(format!("{:08x}", state(m)), p[5], "{at}: state");
         ops += 1;
     }
-    assert!(runs >= 5 && ops > 160, "{runs} runs, {ops} ops");
+    assert!(runs >= 6 && ops > 180, "{runs} runs, {ops} ops");
 }

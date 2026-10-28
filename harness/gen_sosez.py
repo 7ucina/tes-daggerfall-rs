@@ -47,7 +47,14 @@ not the HOLD group) to priority P and the group's tracks' +77h with it,
 as a 6Bh would; `lock` calls AB7B7 (eax) on the lock list's head as it
 stands, `pop` takes the head off first (as A74BB: the link and +20h bit
 20h) and then calls it; `grip` sets the head group's hold bit (its first
-track's +21h bit 4), as a 6Ah would. eax is AB7B7's."""
+track's +21h bit 4), as a 6Ah would (`ungrip` clears it). eax is AB7B7's.
+A sixth run (seed0 + 5; STEAL2) plays TAVERN.HMI, whose groups hold two
+tracks each (so the steal's loop over the taker's group sets a second
+track), with the records poked: `rprio I P` sets record I's priority,
+`rbit I` its hold bit (+1 bit 4), `hprio P` every HOLD record's
+priority. That orders the candidates so each of the two searches picks
+other than its first or last match: the highest above the track (not a
+held one), and with the group held the last at or below 9."""
 import os
 import random
 import struct
@@ -80,6 +87,11 @@ AIMED = ('play FM_SUNNY.HMI', 'irq 28', 'pend', 'irq 4', 'sstop', 'sdone', 'ssto
 # the fifth run's ops: lock()'s steal branch
 STEAL = ('hold 1', 'play D1FM.HMI', 'irq 3c', 'prio 40', 'pop', 'irq 28', 'grip', 'pop', 'irq 14',
          'prio 40', 'lock', 'irq 1e', 'grip', 'lock', 'pop', 'irq 10', 'prio 7', 'pop', 'lock', 'irq 8', 'stop')
+# the sixth run's: a song whose groups hold two tracks, records poked
+STEAL2 = ('hold 2', 'play TAVERN.HMI', 'irq 3c', 'rprio 0 30', 'rprio 1 20', 'rprio 2 50', 'rbit 2', 'pop',
+          'irq 20', 'grip', 'hprio 50', 'rprio 3 2', 'rbit 3', 'pop', 'irq 20', 'ungrip', 'hprio 0', 'pop',
+          'irq 10', 'stop')
+EXTRA = (AIMED, STEAL, STEAL2)
 
 
 def state(e):
@@ -106,7 +118,7 @@ def state(e):
     return fnv(b)
 
 
-for run in range(5):
+for run in range(3 + len(EXTRA)):
     seed = seed0 + run
     rng = random.Random(seed)
     e, d, _, _ = dos.boot(sys.argv[1], sys.argv[2], ['Z.CFG'])
@@ -163,11 +175,11 @@ for run in range(5):
     print('run %d | %x | dev=%x chan=%x pit=%x bsa=%x | %s' % (
         seed, init, e.u32(0x18c038), e.u32(0x18c03c), e.u32(0x18b5b8), e.u32(0x1a3f44), ','.join(slots) or '-'))
     current = None
-    for k in range(nops if run < 3 else len(AIMED) if run == 3 else len(STEAL)):
+    for k in range(nops if run < 3 else len(EXTRA[run - 3])):
         r = rng.random()
         log.update(msgs=[], allocs=[], frees=[], on=True)
         if run >= 3:
-            op = AIMED[k] if run == 3 else STEAL[k]
+            op = EXTRA[run - 3][k]
             w = op.split(' ')
             eax = 0
             if w[0] == 'hold':
@@ -197,11 +209,23 @@ for run in range(5):
                     e.w32(0x18ba9c, e.u32(t + 0x95))
                     e.write(t + 0x20, bytes([e.read(t + 0x20, 1)[0] & 0xDF]))
                 eax = e.call(0xab7b7, eax=t, budget=20_000_000)
-            elif w[0] == 'grip':
+            elif w[0] in ('grip', 'ungrip'):
                 t = e.u32(0x18ba9c)
                 if t:
                     first = e.u32(t + 0x89)
-                    e.write(first + 0x21, bytes([e.read(first + 0x21, 1)[0] | 4]))
+                    b = e.read(first + 0x21, 1)[0]
+                    e.write(first + 0x21, bytes([b | 4 if w[0] == 'grip' else b & 0xFB]))
+            elif w[0] in ('rprio', 'rbit', 'hprio'):
+                chan = e.u32(0x18c03c)
+                for i in range(e.read(chan, 1)[0]):
+                    rec = chan + 1 + i * 0x24
+                    if w[0] == 'hprio' and e.u32(rec + 0x20) == HOLD:
+                        e.w32(rec + 0x10, int(w[1], 16))
+                    elif w[0] != 'hprio' and i == int(w[1], 16):
+                        if w[0] == 'rprio':
+                            e.w32(rec + 0x10, int(w[2], 16))
+                        else:
+                            e.write(rec + 1, bytes([e.read(rec + 1, 1)[0] | 4]))
             elif w[0] == 'pend':
                 song = e.u32(0x18baa0 + 4 * e.u32(0x1a3f30))
                 notes = e.u32(song + 0xde)
