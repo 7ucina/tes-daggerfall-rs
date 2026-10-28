@@ -159,9 +159,10 @@ pub fn route(m: &mut Machine, d: &mut Defaults, addr: u32, args: &[u32]) -> Opti
         0x4_A8B6 => crate::text::no_building(),
         0x4_AA47 => crate::calendar::holiday_name(m, a(0), a(1)),
         // inpstr.c's editor loop 8C2D7 (textfield.rs; the town map's and
-        // automap's find), under a feed only (it loops until a key answers)
+        // automap's find), under a feed only (it loops until a key
+        // answers): each frame it shows (CDD81) the front end's next input
         0x8_C2D7 if d.feed.is_some() => {
-            crate::textfield::editor(m, d, a(0), a(1), a(2), a(3), a(4), a(5)).unwrap_or(0)
+            crate::textfield::editor(m, &mut Editing(d), a(0), a(1), a(2), a(3), a(4), a(5)).unwrap_or(0)
         }
         // the custom class saved 5559C (custom.rs: the file side on the DOS
         // model)
@@ -274,5 +275,20 @@ struct Costs;
 impl crate::item::ItemHooks for Costs {
     fn spell_cost(&mut self, m: &mut Machine, spell: u32, caster: u32) -> u32 {
         crate::spell::spell_cost(m, spell, caster).unwrap_or(0) as u32
+    }
+}
+
+/// 8C2D7's calls under a feed: the frame it shows (CDD81) presented, the
+/// front end's next input taken (its keys reach the field); the rest by
+/// address.
+struct Editing<'a>(&'a mut Defaults);
+
+impl crate::picture::PictureHooks for Editing<'_> {
+    fn call(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32 {
+        if addr == 0xC_DD81 {
+            self.0.present(m);
+            return 0;
+        }
+        self.0.answer(m, addr, args)
     }
 }

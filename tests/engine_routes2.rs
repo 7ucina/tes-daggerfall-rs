@@ -278,17 +278,16 @@ fn fin_d_town_map_runs() {
             _ => Input::default(),
         }
     }));
-    // the click on an empty cell opens the note's editor 8C2D7 (its own
-    // test, tests/textfield.rs): stubbed here, the note left empty
-    e.h.stubbed.push(0x8_C2D7);
+    // the click on an empty cell opens the note's editor 8C2D7 for real
+    // (fin-I; typing a note is tests/engine_noteedit.rs): the escape fed
+    // next leaves it with the note empty, and closes the map
     answer(&mut e, 0x2_6904, &[]);
-    e.h.stubbed.clear();
     assert!(frames.get() >= 6, "frames until escape: {}", frames.get());
     // the click noted its cell ([190D68], [190D6A]: (x - 10) / 2 from the
     // top-left cell)
     let left = e.m.r32(0x19_6D88) as i32;
     assert_eq!(e.m.r16(0x19_0D68) as i16 as i32, (cx - 10) / 2 + left, "28547 noted the click's cell");
-    not_defaulted(&e, &[0x2_6904, 0x2_7A10, 0x2_814E, 0x2_8547]);
+    not_defaulted(&e, &[0x2_6904, 0x2_7A10, 0x2_814E, 0x2_8547, 0x8_C2D7]);
 }
 
 /// The frame's hooks over the Engine's, noting every call that reaches
