@@ -3,7 +3,7 @@ name = "dagger-view"
 version = "0.1.0"
 edition = "2024"
 license = "MIT"
-description = "The Daggerfall port's front end: a window over daggerfall::engine (a placeholder view until the renderer lands)"
+description = "The Daggerfall port's front end: the game played in a window over daggerfall::engine"
 
 [dependencies]
 daggerfall = { path = ".." }

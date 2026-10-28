@@ -1,30 +1,34 @@
-//! dagger-view: a window over the Engine. Until the renderer lands it
-//! shows a placeholder: a top-down plot of the world's objects around the
-//! player (the player white at the centre), coloured by object kind through
-//! the game's own palette (ARENA2\PAL.PAL), on a 320x200 framebuffer scaled
-//! to the window. The game turns about 18 times a second (a BIOS tick a
-//! turn); arrows/keys are passed as scan codes to the input.
-//! While a screen the port draws is up (the game's mode [196274] set: the
-//! character sheet on F5, the logbook on L, the spellbook, the options on
-//! Escape, by the game's own bindings; a message box) the game's own
-//! screen is shown instead. The game runs on its own thread, a turn a
-//! tick; the frames a message box shows inside a turn take the window's
-//! input the same way (the engine's feed), and the cursor is passed on.
-//!   dagger-view [--intro] [--class N] [--name NAME] [--turns N] [--press SCAN,...] [--shot OUT.ppm]
-//!               [--wav OUT.wav] [--mute]
-//! (DAGGER_EXE: FALL.EXE.) --class makes the character through
-//! creation (standard class N); --shot runs N turns headless (the n-th
-//! --press key held on turn n) and writes the frame instead of opening a
-//! window. Built with the "audio" feature the game has sound (the Engine's
-//! OPL writes through an OPL3 emulator, its voices mixed: audio.rs),
-//! played through aplay or pw-play, or with --shot written to --wav;
-//! --mute turns it off.
+//! dagger-view: a window over the Engine, the game played. It starts as
+//! the original's main does (Engine::restart: the title menu, a game
+//! loaded or a new character made), then runs a turn each BIOS tick
+//! (about 18 a second) on the window's input: every key as its scan code
+//! (the game's own bindings decide what it does), the mouse's buttons,
+//! cursor and motion. The game's own 320x200 screen is shown, scaled to
+//! the window, in the colours it last sent the DAC: the view and the icon
+//! bar the Engine draws, and every screen, box and movie (the frames a
+//! modal loop shows inside a turn come through the engine's feed and take
+//! the window's input the same way). Save slots the game writes go out to
+//! the install's SAVEn directories (or --saves DIR's), and those there are
+//! put on its disk at the start for the load screen.
+//!   dagger-view [--intro] [--quick | --class N | --quiz ABC..] [--name NAME]
+//!               [--saves DIR] [--mute] [--plot]
+//!   dagger-view --play SCRIPT [--out DIR] ...    (headless: script.rs)
+//!   dagger-view --shot OUT.ppm [--turns N] [--press SCAN,...] [--start R,L,t|d] [--wav OUT.wav]
+//! (DAGGER_EXE: FALL.EXE.) --quick, --class or --quiz skip the title menu
+//! with a made character (--class: standard class N; --quiz the
+//! questionnaire's answers); --shot runs N turns of that headless (the
+//! n-th --press key held on turn n) and writes the frame. Built with the
+//! "audio" feature the game has sound (the Engine's OPL writes through an
+//! OPL3 emulator, its voices mixed: audio.rs), played through aplay or
+//! pw-play, or with --shot written to --wav; --mute turns it off. --plot
+//! shows the old top-down plot of the world's objects in place of the
+//! view.
 use std::num::NonZeroU32;
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use daggerfall::engine::{Creation, Engine, Input, IntroScript, Options};
+use daggerfall::engine::{Creation, Engine, Input, Options};
 use daggerfall::exe::Image;
 use daggerfall::machine::Machine;
 use winit::application::ApplicationHandler;
@@ -35,6 +39,7 @@ use winit::window::{Window, WindowId};
 
 #[cfg(feature = "audio")]
 mod audio;
+mod script;
 
 const W: usize = 320;
 const H: usize = 200;
@@ -79,13 +84,16 @@ fn dac_palette(dac: &[u8]) -> Option<[u32; 256]> {
 /// character sheet, 0Eh the logbook ...); and XnGine's screen pointer.
 const MODE: u32 = 0x19_6274;
 const SCREEN: u32 = 0x14_3550;
+/// --plot: the old top-down plot in the world instead of the view.
+static PLOT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
-/// The frame shown: while a screen is up (one the port draws for real,
-/// such as the character sheet), the game's own 320x200 screen; else the
-/// placeholder plot.
+/// The frame shown: the game's own 320x200 screen (the Engine draws the
+/// view, the HUD and every screen for real); the placeholder plot only
+/// before XnGine has a screen, or with --plot in the world.
 fn show(m: &Machine, out: &mut [u8; W * H]) {
     let at = m.r32(SCREEN) as usize;
-    if (m.r8(MODE) != 0 || daggerfall::vid::playing(m)) && at != 0 && at + W * H <= m.mem.len() {
+    let plotted = PLOT.load(std::sync::atomic::Ordering::Relaxed) && m.r8(MODE) == 0 && !daggerfall::vid::playing(m);
+    if !plotted && at != 0 && at + W * H <= m.mem.len() {
         out.copy_from_slice(&m.mem[at..at + W * H]);
     } else {
         plot(m, out);
@@ -118,43 +126,100 @@ fn plot(m: &Machine, out: &mut [u8; W * H]) {
     out[H / 2 * W + W / 2] = 0xFF;
 }
 
-/// Window keys to the game's scan codes (set 1).
+/// Window keys to the game's scan codes (set 1): the whole PC keyboard,
+/// the right-hand twins of shift, control and alt as the left (the game's
+/// bindings, Z.CFG's controls file, decide what each does).
 fn scan(k: KeyCode) -> Option<u8> {
+    use KeyCode::*;
     Some(match k {
-        KeyCode::ArrowUp => 0x48,
-        KeyCode::ArrowDown => 0x50,
-        KeyCode::ArrowLeft => 0x4B,
-        KeyCode::ArrowRight => 0x4D,
-        KeyCode::Space => 0x39,
-        KeyCode::Enter => 0x1C,
-        KeyCode::Escape => 0x01,
-        KeyCode::Tab => 0x0F,
-        KeyCode::ShiftLeft => 0x2A,
-        KeyCode::ControlLeft => 0x1D,
-        KeyCode::AltLeft => 0x38,
-        KeyCode::KeyA => 0x1E,
-        KeyCode::KeyC => 0x2E,
-        KeyCode::KeyG => 0x22,
-        KeyCode::KeyI => 0x17,
-        KeyCode::KeyL => 0x26,
-        KeyCode::KeyM => 0x32,
-        KeyCode::KeyR => 0x13,
-        KeyCode::KeyT => 0x14,
-        KeyCode::KeyW => 0x11,
-        KeyCode::F1 => 0x3B,
-        KeyCode::F2 => 0x3C,
-        KeyCode::F3 => 0x3D,
-        KeyCode::F4 => 0x3E,
-        KeyCode::F5 => 0x3F,
-        KeyCode::F6 => 0x40,
-        KeyCode::F7 => 0x41,
-        KeyCode::F8 => 0x42,
-        KeyCode::F9 => 0x43,
-        KeyCode::F10 => 0x44,
+        Escape => 0x01,
+        Digit1 => 0x02,
+        Digit2 => 0x03,
+        Digit3 => 0x04,
+        Digit4 => 0x05,
+        Digit5 => 0x06,
+        Digit6 => 0x07,
+        Digit7 => 0x08,
+        Digit8 => 0x09,
+        Digit9 => 0x0A,
+        Digit0 => 0x0B,
+        Minus => 0x0C,
+        Equal => 0x0D,
+        Backspace => 0x0E,
+        Tab => 0x0F,
+        KeyQ => 0x10,
+        KeyW => 0x11,
+        KeyE => 0x12,
+        KeyR => 0x13,
+        KeyT => 0x14,
+        KeyY => 0x15,
+        KeyU => 0x16,
+        KeyI => 0x17,
+        KeyO => 0x18,
+        KeyP => 0x19,
+        BracketLeft => 0x1A,
+        BracketRight => 0x1B,
+        Enter | NumpadEnter => 0x1C,
+        ControlLeft | ControlRight => 0x1D,
+        KeyA => 0x1E,
+        KeyS => 0x1F,
+        KeyD => 0x20,
+        KeyF => 0x21,
+        KeyG => 0x22,
+        KeyH => 0x23,
+        KeyJ => 0x24,
+        KeyK => 0x25,
+        KeyL => 0x26,
+        Semicolon => 0x27,
+        Quote => 0x28,
+        Backquote => 0x29,
+        ShiftLeft => 0x2A,
+        Backslash => 0x2B,
+        KeyZ => 0x2C,
+        KeyX => 0x2D,
+        KeyC => 0x2E,
+        KeyV => 0x2F,
+        KeyB => 0x30,
+        KeyN => 0x31,
+        KeyM => 0x32,
+        Comma => 0x33,
+        Period => 0x34,
+        Slash => 0x35,
+        ShiftRight => 0x36,
+        NumpadMultiply => 0x37,
+        AltLeft | AltRight => 0x38,
+        Space => 0x39,
+        CapsLock => 0x3A,
+        F1 => 0x3B,
+        F2 => 0x3C,
+        F3 => 0x3D,
+        F4 => 0x3E,
+        F5 => 0x3F,
+        F6 => 0x40,
+        F7 => 0x41,
+        F8 => 0x42,
+        F9 => 0x43,
+        F10 => 0x44,
+        NumLock => 0x45,
+        ScrollLock => 0x46,
+        Numpad7 | Home => 0x47,
+        Numpad8 | ArrowUp => 0x48,
+        Numpad9 | PageUp => 0x49,
+        NumpadSubtract => 0x4A,
+        Numpad4 | ArrowLeft => 0x4B,
+        Numpad5 => 0x4C,
+        Numpad6 | ArrowRight => 0x4D,
+        NumpadAdd => 0x4E,
+        Numpad1 | End => 0x4F,
+        Numpad2 | ArrowDown => 0x50,
+        Numpad3 | PageDown => 0x51,
+        Numpad0 | Insert => 0x52,
+        NumpadDecimal | Delete => 0x53,
+        F11 => 0x57,
+        F12 => 0x58,
         _ => return None,
     })
 }
-
 
 /// What the game's thread and the window share: the input held now, the
 /// last frame shown, and whether the game has stopped.
@@ -164,14 +229,72 @@ struct Shared {
     /// The game's DAC palette, once it has sent one (else PAL.PAL's).
     pal: Option<[u32; 256]>,
     stopped: bool,
+    /// The cursor's last window position, for the mouse's motion.
+    last: Option<(f64, f64)>,
 }
 
 type Link = Arc<Mutex<Shared>>;
 
-/// The frame `m` shows, into the shared frame.
-fn publish(link: &Link, m: &Machine) {
+/// The frame `m` shows, into the shared frame, with the palette `dac`
+/// holds where the game has sent one.
+fn publish(link: &Link, m: &Machine, dac: &[u8]) {
     let mut s = link.lock().unwrap();
     show(m, &mut s.frame);
+    if let Some(p) = dac_palette(dac) {
+        s.pal = Some(p);
+    }
+}
+
+/// The save slots kept under `root` (ROOT/DAGGER/SAVEn, the install's
+/// own by default) put on the game's disk, so its load screen lists them
+/// (a --saves directory's as well as the install's).
+fn load_saves(engine: &mut Engine, root: &std::path::Path) {
+    let Some(install) = Image::path().parent().and_then(|p| p.file_name()).map(|n| n.to_owned()) else { return };
+    for slot in 0..6 {
+        let dir = root.join(&install).join(format!("SAVE{slot}"));
+        let Ok(entries) = std::fs::read_dir(&dir) else { continue };
+        let files: Vec<(String, Vec<u8>)> = entries
+            .flatten()
+            .filter(|e| e.path().is_file())
+            .filter_map(|e| Some((e.file_name().to_string_lossy().to_ascii_uppercase(), std::fs::read(e.path()).ok()?)))
+            .collect();
+        if !files.is_empty() {
+            if let Err(e) = engine.put_save_files(slot, &files) {
+                eprintln!("{}: {e}", dir.display());
+            }
+        }
+    }
+}
+
+/// Where the saves live: --saves DIR (DIR/DAGGER/SAVEn), else the install.
+fn saves_root(opt: &dyn Fn(&str) -> Option<String>) -> Option<std::path::PathBuf> {
+    opt("--saves").map(std::path::PathBuf::from).or_else(|| daggerfall::dos::root_for(&Image::path()))
+}
+
+/// The DAC the Engine copies out before each fed frame.
+type Tap = Arc<Mutex<Vec<u8>>>;
+
+/// Save slots the game wrote this run, out to the install's SAVEn
+/// directories as the original writes them (the DOS model keeps writes in
+/// memory); `done` the contents already written, by DOS path.
+fn flush_saves(engine: &Engine, root: &std::path::Path, done: &mut std::collections::HashMap<String, Vec<u8>>) {
+    for (key, bytes) in engine.m.dos.written_files() {
+        let parts: Vec<&str> = key.split('\\').collect();
+        let is_save = parts.len() >= 2 && parts[parts.len() - 2].starts_with("SAVE");
+        if !is_save || done.get(key).is_some_and(|b| b == bytes) {
+            continue;
+        }
+        let mut path = root.to_path_buf();
+        for p in &parts {
+            path.push(p);
+        }
+        let ok = path.parent().is_some_and(|d| std::fs::create_dir_all(d).is_ok()) && std::fs::write(&path, bytes).is_ok();
+        if !ok {
+            eprintln!("couldn't write {}", path.display());
+            continue;
+        }
+        done.insert(key.to_string(), bytes.to_vec());
+    }
 }
 
 /// Wait for the next tick; the input held then (its motion taken).
@@ -190,11 +313,13 @@ fn next_input(link: &Link, next: &mut Instant) -> Input {
 
 /// The engine's feed: each frame a modal loop (or creation's screens)
 /// shows is published, and the window's input taken a tick later.
-fn feed(link: &Link) -> daggerfall::engine::Feed {
+fn feed(link: &Link, tap: &Tap) -> daggerfall::engine::Feed {
     let feed_link = link.clone();
+    let tap = tap.clone();
     let mut feed_next = Instant::now();
     Box::new(move |m| {
-        publish(&feed_link, m);
+        let dac = tap.lock().unwrap().clone();
+        publish(&feed_link, m, &dac);
         next_input(&feed_link, &mut feed_next)
     })
 }
@@ -202,13 +327,8 @@ fn feed(link: &Link) -> daggerfall::engine::Feed {
 /// The game's thread: a turn a tick with the input held, the frame
 /// published after each; the frames a modal loop shows inside a turn (a
 /// message box) go through the engine's feed the same way.
-fn run_game(mut engine: Engine, link: Link, intro: bool) {
-    engine.h.feed = Some(feed(&link));
-    // --intro: the intro movie (ANIM0001.VID from the CD's ARENA2) first;
-    // a click or a key skips it
-    if intro && engine.intro().is_none() {
-        eprintln!("the intro stopped: {:?}", engine.h.errors);
-    }
+fn run_game(mut engine: Engine, link: Link, root: Option<std::path::PathBuf>) {
+    let mut saved = std::collections::HashMap::new();
     #[cfg(feature = "audio")]
     let mut sound = engine.h.audio.is_some().then(|| {
         let (tx, rx) = std::sync::mpsc::channel::<audio::Batch>();
@@ -239,8 +359,10 @@ fn run_game(mut engine: Engine, link: Link, intro: bool) {
         for msg in engine.h.messages.drain(..).filter(|s| !s.is_empty()) {
             println!("{msg}");
         }
-        publish(&link, &engine.m);
-        link.lock().unwrap().pal = dac_palette(&engine.h.dac);
+        publish(&link, &engine.m, &engine.h.dac);
+        if let Some(root) = &root {
+            flush_saves(&engine, root, &mut saved);
+        }
         if !ok {
             eprintln!("the game stopped: exit {:?}, {:?}", engine.m.exit_code, engine.h.errors);
             link.lock().unwrap().stopped = true;
@@ -327,7 +449,14 @@ impl ApplicationHandler for App {
                 }
                 let x = (position.x * W as f64 / size.width as f64) as i32;
                 let y = (position.y * H as f64 / size.height as f64) as i32;
-                self.link.lock().unwrap().input.at = Some((x.clamp(0, W as i32 - 1), y.clamp(0, H as i32 - 1)));
+                let mut s = self.link.lock().unwrap();
+                s.input.at = Some((x.clamp(0, W as i32 - 1), y.clamp(0, H as i32 - 1)));
+                // the motion in the game's 320x200 pixels, taken each tick
+                if let Some((lx, ly)) = s.last {
+                    s.input.dx += ((position.x - lx) * W as f64 / size.width as f64).round() as i32;
+                    s.input.dy += ((position.y - ly) * H as f64 / size.height as f64).round() as i32;
+                }
+                s.last = Some((position.x, position.y));
             }
             _ => {}
         }
@@ -348,8 +477,39 @@ impl ApplicationHandler for App {
     }
 }
 
+/// The new game through the title menu and creation's screens on the
+/// window's input (the original's start): unless --quick, --class or
+/// --quiz asks for the made character.
 fn create() -> bool {
-    std::env::args().any(|a| a == "--create")
+    !std::env::args().any(|a| ["--quick", "--class", "--quiz"].contains(&a.as_str()))
+}
+
+/// The game as the original's main starts it: the world set up (a made
+/// character standing in), then on `feed` the intro movie where asked and
+/// main's restart into the title menu (Engine::restart) unless --quick,
+/// --class or --quiz started the game already.
+fn start(img: &Image, opts: &Options, feed: daggerfall::engine::Feed, tap: &Tap, intro: bool, saves: Option<&std::path::Path>) -> Engine {
+    let mut engine = Engine::new_game(img, opts).unwrap_or_else(|s| panic!("new game: {s}"));
+    if let Some(root) = saves {
+        load_saves(&mut engine, root);
+    }
+    engine.h.feed = Some(feed);
+    // a turn's own clicks reach the view and the HUD (tests/turns.rs's
+    // `feed view`)
+    engine.h.feed_view = true;
+    // the mouse as the driver gives it, at the turn's first read: a click's
+    // press and release both seen (the icons)
+    engine.h.mouse_at_read = true;
+    engine.h.dac_tap = Some(tap.clone());
+    // --intro: the intro movie (ANIM0001.VID from the CD's ARENA2) first;
+    // a click or a key skips it
+    if intro && engine.intro().is_none() {
+        eprintln!("the intro stopped: {:?}", engine.h.errors);
+    }
+    if create() && engine.restart().is_none() {
+        eprintln!("the title menu stopped: {:?}", engine.h.errors);
+    }
+    engine
 }
 
 fn write_ppm(path: &str, frame: &[u8; W * H], pal: &[u32; 256]) -> std::io::Result<()> {
@@ -365,8 +525,8 @@ fn write_ppm(path: &str, frame: &[u8; W * H], pal: &[u32; 256]) -> std::io::Resu
 /// creation's ported pieces (standard class N, the questionnaire at
 /// random); --quiz ABC... answers the class questionnaire (a, b or c a
 /// question; its class replaces --class); --name the character's name;
-/// --create makes the character through intro.c's screens on the window's
-/// input (the background answered at random, the name from --name).
+/// otherwise the title menu and intro.c's screens on the window's input
+/// (`create`); --quick the fixed character.
 fn options(opt: &dyn Fn(&str) -> Option<String>) -> Options {
     let quiz: Option<Vec<u8>> = opt("--quiz").map(|s| s.bytes().filter_map(|b| match b.to_ascii_lowercase() {
         b'a' => Some(1),
@@ -375,17 +535,7 @@ fn options(opt: &dyn Fn(&str) -> Option<String>) -> Options {
         _ => None,
     }).collect());
     let class = opt("--class").and_then(|s| s.parse().ok());
-    let creation = if create() {
-        // the whole of intro.c's new game on the window's input: the menu,
-        // the province, the sex, the class, generate.c's screens
-        Some(Creation {
-            class: 0,
-            answers: None,
-            quiz: Some(Vec::new()),
-            screens: Some(Vec::new()),
-            intro: Some(IntroScript::default()),
-        })
-    } else if class.is_some() || quiz.is_some() {
+    let creation = if class.is_some() || quiz.is_some() {
         Some(Creation { class: class.unwrap_or(0), answers: None, quiz, screens: None, intro: None })
     } else {
         None
@@ -400,6 +550,26 @@ fn main() {
     let exe = Image::path();
     let opts = options(&opt);
     let pal = palette(&exe);
+    PLOT.store(args.iter().any(|a| a == "--plot"), std::sync::atomic::Ordering::Relaxed);
+    if let Some(path) = opt("--play") {
+        let out = std::path::PathBuf::from(opt("--out").unwrap_or_else(|| "play".into()));
+        let img = Image::load(&exe).expect("FALL.EXE (set DAGGER_EXE)");
+        let tap: Tap = Arc::default();
+        let driver = Rc::new(std::cell::RefCell::new(
+            script::Driver::new(&path, &out, pal, tap.clone()).unwrap_or_else(|e| panic!("script: {e}")),
+        ));
+        let root = saves_root(&opt);
+        let mut engine = start(&img, &opts, script::fed(&driver), &tap, args.iter().any(|a| a == "--intro"), root.as_deref());
+        let mut saved = std::collections::HashMap::new();
+        script::play(&mut engine, &driver, &mut |e: &Engine| {
+            *tap.lock().unwrap() = e.h.dac.clone();
+            if let Some(root) = &root {
+                flush_saves(e, root, &mut saved);
+            }
+        });
+        println!("{:?}", engine.state());
+        return;
+    }
     if let Some(shot) = opt("--shot") {
         let img = Image::load(&exe).expect("FALL.EXE (set DAGGER_EXE)");
         // --start REGION,LOCATION,t|d (hex region and location): the shot
@@ -468,18 +638,16 @@ fn main() {
         println!("{:?}", engine.state());
         return;
     }
-    let link: Link = Arc::new(Mutex::new(Shared { input: Input::default(), frame: Box::new([0; W * H]), pal: None, stopped: false }));
+    let link: Link =
+        Arc::new(Mutex::new(Shared { input: Input::default(), frame: Box::new([0; W * H]), pal: None, stopped: false, last: None }));
     let game = link.clone();
     let intro = args.iter().any(|a| a == "--intro");
+    let root = saves_root(&opt);
     std::thread::spawn(move || {
         let img = Image::load(&exe).expect("FALL.EXE (set DAGGER_EXE)");
-        let engine = if create() {
-            Engine::new_game_fed(&img, &opts, feed(&game))
-        } else {
-            Engine::new_game(&img, &opts)
-        }
-        .unwrap_or_else(|s| panic!("new game: {s}"));
-        run_game(engine, game, intro);
+        let tap: Tap = Arc::default();
+        let engine = start(&img, &opts, feed(&game, &tap), &tap, intro, root.as_deref());
+        run_game(engine, game, root);
     });
     let mut app = App { link, pal, window: None, surface: None, next: Instant::now() };
     let el = EventLoop::new().expect("event loop");

@@ -166,6 +166,12 @@ const MOUSE: u32 = 0x12_AC00;
 /// One frame's input into the game's memory, and about one BIOS tick of
 /// time: the scan table, the mouse, its motion and the timers.
 fn apply_input(m: &mut Machine, inp: &Input) {
+    apply_keys(m, inp);
+    write_mouse(m, inp);
+}
+
+/// The turn's or frame's input but the mouse driver's own state.
+fn apply_keys(m: &mut Machine, inp: &Input) {
     // XnGine's keyboard handler (142840) as each key's change reaches it:
     // the keys let go, then those pressed, each noting its scan code (0
     // let go) in [142307] and its shift, control or alt bit in [142388].
@@ -193,11 +199,6 @@ fn apply_input(m: &mut Machine, inp: &Input) {
     }
     m.w8(input::BUTTONS, inp.left as u8);
     m.w8(input::BUTTONS + 1, inp.right as u8);
-    m.w8(MOUSE, inp.left as u8 | (inp.right as u8) << 1);
-    if let Some((x, y)) = inp.at {
-        m.w16(MOUSE + 4, x as u16);
-        m.w16(MOUSE + 6, y as u16);
-    }
     m.w32(input::MOTION, inp.dx as u32);
     m.w32(input::MOTION + 4, inp.dy as u32);
     m.w32(TICKS, m.r32(TICKS).wrapping_add(1));
@@ -207,6 +208,16 @@ fn apply_input(m: &mut Machine, inp: &Input) {
     // the timer's interrupts: engineaudio.rs)
     if !crate::engineaudio::timer_live(m) {
         m.w32(crate::motion::TICKS, m.r32(crate::motion::TICKS).wrapping_add(8));
+    }
+}
+
+/// What the mouse driver's read (12B136) leaves: the buttons at [12AC00],
+/// the cursor at +4, +6.
+fn write_mouse(m: &mut Machine, inp: &Input) {
+    m.w8(MOUSE, inp.left as u8 | (inp.right as u8) << 1);
+    if let Some((x, y)) = inp.at {
+        m.w16(MOUSE + 4, x as u16);
+        m.w16(MOUSE + 6, y as u16);
     }
 }
 
@@ -249,6 +260,18 @@ pub struct Defaults {
     /// are not shown (their text goes to `messages`) and the waits for a
     /// key or button let go take it as let go at once.
     pub feed: Option<Feed>,
+    /// The front end's copy of `dac`, refreshed before each fed frame (a
+    /// screen inside a turn or creation's sends its own palette).
+    pub dac_tap: Option<std::sync::Arc<std::sync::Mutex<Vec<u8>>>>,
+    /// The turn's mouse held back until the turn's first mouse read
+    /// (12B136), as the int 33h driver gives it: the frame's input 812A0
+    /// keeps the last frame's buttons ([196279]) before that read, so a
+    /// click's press and release are seen (the icons' 5D2DE). A front
+    /// end's; off, the turn's input writes it first, as the harness's
+    /// whole turns (gen_turns.py `apply`) do.
+    pub mouse_at_read: bool,
+    /// The turn's mouse waiting for its first read (`mouse_at_read`).
+    pending_mouse: Option<Input>,
     /// With a feed, each turn's first mouse read (12B136) still finds the
     /// turn's own buttons - a click in the view, not a frame's
     /// (tests/turns.rs's `feed view`).
@@ -1668,7 +1691,12 @@ impl Engine {
 
     pub fn turn(&mut self, inp: &Input) -> Option<()> {
         let m = &mut self.m;
-        apply_input(m, inp);
+        if self.h.mouse_at_read {
+            apply_keys(m, inp);
+            self.h.pending_mouse = Some(Input { keys: Vec::new(), ..inp.clone() });
+        } else {
+            apply_input(m, inp);
+        }
         self.h.mouse_reads = 0;
         let h = &mut self.h;
         let r = m.guard(|m| mainloop::iteration(m, h)).flatten();
@@ -1676,6 +1704,22 @@ impl Engine {
             self.h.errors.push(format!("fatal: {}", cstr(m, msg)));
         }
         if m.latched() || m.exit_code.is_some() { None } else { r }
+    }
+
+    /// main's restart (10178..101B4) as main reaches it after the world
+    /// updates, before its loop: intro.c's 3A3CE (the title menu, a game
+    /// loaded or a new character made and started) on the feed, which must
+    /// be set (`Defaults::feed`; without one 3A3CE is answered 0). The
+    /// turns go on from there, as the original's loop does. None where
+    /// the original stops.
+    pub fn restart(&mut self) -> Option<()> {
+        let m = &mut self.m;
+        let h = &mut self.h;
+        m.guard(|m| mainloop::restart(m, h, 0));
+        if let Some(msg) = m.unhooked_fatal.take() {
+            self.h.errors.push(format!("fatal: {}", cstr(m, msg)));
+        }
+        if m.latched() || m.exit_code.is_some() { None } else { Some(()) }
     }
 
     pub fn state(&self) -> State {
@@ -2219,6 +2263,9 @@ impl Defaults {
     /// sees it and answers the next frame's input. Without a feed, nothing.
     pub(crate) fn present(&mut self, m: &mut Machine) {
         if let Some(f) = self.feed.as_mut() {
+            if let Some(tap) = &self.dac_tap {
+                tap.lock().unwrap().clone_from(&self.dac);
+            }
             let inp = f(m);
             apply_input(m, &inp);
         }
@@ -2264,6 +2311,9 @@ impl Defaults {
     /// buttons as the turn holds them and a later one (a wait for the
     /// click's release) finds them let go.
     pub(crate) fn mouse_read(&mut self, m: &mut Machine) {
+        if let Some(inp) = self.pending_mouse.take() {
+            write_mouse(m, &inp);
+        }
         if self.feed.is_some() && m.r8(MOUSE) != 0 && !(self.feed_view && self.mouse_reads == 0) {
             self.present(m);
         } else if self.mouse_reads != 0 {
