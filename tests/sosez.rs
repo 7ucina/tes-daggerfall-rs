@@ -263,6 +263,56 @@ fn matches_original() {
                     m.w32(rec + 0x20, HOLD);
                 }
             }
+            // the fifth run: lock()'s steal branch
+            "prio" => {
+                let chan = m.r32(0x18_C03C);
+                for i in 0..m.r8(chan) as u32 {
+                    let rec = chan + 1 + i * 0x24;
+                    if m.r8(rec + 1) & 0x80 != 0 && m.r32(rec + 0x20) != HOLD {
+                        let p = hex(op[1]);
+                        m.w32(rec + 0x10, p);
+                        let group = m.r32(rec + 0x20);
+                        for j in 0..m.r8(group) as u32 {
+                            m.w16(m.r32(group + 1 + j * 4) + 0x77, p as u16);
+                        }
+                        break;
+                    }
+                }
+            }
+            "lock" | "pop" => {
+                let t = m.r32(sos::LOCKS);
+                if op[0] == "pop" && t != 0 {
+                    m.w32(sos::LOCKS, m.r32(t + 0x95));
+                    m.w8(t + 0x20, m.r8(t + 0x20) & 0xDF);
+                }
+                eax = sos::lock(m, &mut h, t);
+            }
+            "grip" | "ungrip" => {
+                let t = m.r32(sos::LOCKS);
+                if t != 0 {
+                    let first = m.r32(t + 0x89);
+                    let b = m.r8(first + 0x21);
+                    m.w8(first + 0x21, if op[0] == "grip" { b | 4 } else { b & 0xFB });
+                }
+            }
+            // the sixth run: records' priorities and hold bits set
+            "rprio" | "rbit" | "hprio" => {
+                let chan = m.r32(0x18_C03C);
+                for i in 0..m.r8(chan) as u32 {
+                    let rec = chan + 1 + i * 0x24;
+                    if op[0] == "hprio" {
+                        if m.r32(rec + 0x20) == HOLD {
+                            m.w32(rec + 0x10, hex(op[1]));
+                        }
+                    } else if i == hex(op[1]) {
+                        if op[0] == "rprio" {
+                            m.w32(rec + 0x10, hex(op[2]));
+                        } else {
+                            m.w8(rec + 1, m.r8(rec + 1) | 4);
+                        }
+                    }
+                }
+            }
             o => panic!("op {o}"),
         }
         let at = format!("run {runs} op {}: {}", ops, p[0]);
@@ -274,5 +324,5 @@ fn matches_original() {
         assert_eq!(format!("{:08x}", state(m)), p[5], "{at}: state");
         ops += 1;
     }
-    assert!(runs >= 4 && ops > 140, "{runs} runs, {ops} ops");
+    assert!(runs >= 6 && ops > 180, "{runs} runs, {ops} ops");
 }
