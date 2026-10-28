@@ -108,6 +108,9 @@ fn creation_matches_the_original() {
         // and generate.c's notice 3F181 (its DEFAULTED: the box the Engine
         // now puts up for real, which takes the rand state here)
         h.stubbed.push(0x3_F181);
+        // and XnGine's pointer (moved, hidden, shown), which the Engine
+        // draws for real
+        h.stubbed.extend([0x12_B2D3, 0x12_B2EB, 0x12_B3ED]);
         let left;
         m.exit_code = None;
         let done = {

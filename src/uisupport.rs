@@ -14,6 +14,7 @@ pub trait SupportHooks {
     /// The word 77960 returns when no branch sets it (its stack slot
     /// ebp-14h, left by whatever ran there before).
     fn stale(&mut self, _m: &mut Machine) -> u32 {
+        crate::engine::noop(0x7_7960);
         0
     }
 }

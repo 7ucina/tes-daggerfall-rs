@@ -101,6 +101,7 @@ pub trait LinkHooks {
     /// The word a spell's landing (5B408) reads from its caller's stack;
     /// by default 0 (the port's stand-in).
     fn cast_stale(&mut self, _: &mut Machine) -> u32 {
+        crate::engine::noop(0x5_B408);
         0
     }
     /// 65A8C(target, kind, 0): a special disease (lycanthropy, vampirism).

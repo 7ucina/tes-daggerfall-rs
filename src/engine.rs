@@ -1166,6 +1166,12 @@ impl Defaults {
                 crate::enginecast::cast(self, m, a(0), a(1), a(2));
                 return 0;
             }
+            // 1664A(alt): the conversation's answer said into 190FE4, the
+            // text expander's %hnt and %hnt2 (talk::hint, with the
+            // conversation screen's hooks); 0 where the original faults
+            0x1_664A => {
+                return crate::talk::hint(m, &mut Screens(self), args.first().copied().unwrap_or(0)).unwrap_or(0);
+            }
             // 5A72F: a minute of a creature's effects (enginecast.rs)
             0x5_A72F => {
                 crate::enginecast::tick(self, m, args.first().copied().unwrap_or(0));
@@ -1238,6 +1244,35 @@ impl Defaults {
 /// outside engine.rs), appended to FILE for its first few answers - the
 /// inventory of what's still defaulted (docs/rounds/wholeframe-5.md).
 fn note_default(addr: u32, count: u64) {
+    note_line(addr, count, "");
+}
+
+thread_local! {
+    /// `noop`'s count per address (the inventory's first few of each).
+    static NOOPS: std::cell::RefCell<BTreeMap<u32, u64>> = const { std::cell::RefCell::new(BTreeMap::new()) };
+}
+
+/// A hook that stands for the routine at `addr` and does nothing on
+/// purpose (the display's copy, the mouse's drawing, a stale stack word
+/// left 0, a trait's default where its port isn't wired): no answer, but
+/// with ENGINE_DEFAULTS listed as `noop` beside the defaulted addresses,
+/// so a hook left empty by mistake shows in the inventory
+/// (tools/defaults_inventory.sh; tools/silent_hooks.py lists any hook
+/// that does nothing without this; docs/rounds/last-6.md).
+pub fn noop(addr: u32) {
+    if std::env::var_os("ENGINE_DEFAULTS").is_none() {
+        return;
+    }
+    let count = NOOPS.with(|n| {
+        let mut n = n.borrow_mut();
+        let c = n.entry(addr).or_insert(0);
+        *c += 1;
+        *c
+    });
+    note_line(addr, count, "\tnoop");
+}
+
+fn note_line(addr: u32, count: u64, kind: &str) {
     let Some(path) = std::env::var_os("ENGINE_DEFAULTS") else { return };
     if count > 4 {
         return;
@@ -1253,7 +1288,7 @@ fn note_default(addr: u32, count: u64) {
     use std::io::Write;
     if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
         // one write (O_APPEND): the test threads' lines don't interleave
-        let _ = f.write_all(format!("{addr:x}\t{test}\t{}\n", frames.join(" < ")).as_bytes());
+        let _ = f.write_all(format!("{addr:x}\t{test}\t{}{kind}\n", frames.join(" < ")).as_bytes());
     }
 }
 
@@ -1760,6 +1795,14 @@ impl crate::text::TextHooks for Creating<'_> {
     }
     fn building_npc(&mut self, m: &mut Machine, building: u32) -> u32 {
         crate::text::TextHooks::building_npc(self.h, m, building)
+    }    fn error(&mut self, m: &mut Machine, msg: u32) {
+        crate::text::TextHooks::error(self.h, m, msg)
+    }
+    fn hint(&mut self, m: &mut Machine, alt: u32) -> Option<u32> {
+        crate::text::TextHooks::hint(self.h, m, alt)
+    }
+    fn spell_name(&mut self, m: &mut Machine) -> Option<u32> {
+        crate::text::TextHooks::spell_name(self.h, m)
     }
 }
 
@@ -1984,6 +2027,19 @@ impl crate::text::TextHooks for Defaults {
     fn building_npc(&mut self, m: &mut Machine, building: u32) -> u32 {
         crate::quest::building_keeper(m, building)
     }
+    /// 50069, the fatal box: as `answer` keeps it.
+    fn error(&mut self, m: &mut Machine, msg: u32) {
+        self.answer(m, 0x5_0069, &[msg]);
+    }
+    /// 1664A (%hnt, %hnt2): the conversation's answer, for real
+    /// (talk::hint, routed in `answer`).
+    fn hint(&mut self, m: &mut Machine, alt: u32) -> Option<u32> {
+        crate::talk::hint(m, &mut Screens(self), alt)
+    }
+    /// 37856 (%sp): the spellmaker's name entry (enginelast.rs's route).
+    fn spell_name(&mut self, m: &mut Machine) -> Option<u32> {
+        Some(self.answer(m, 0x3_7856, &[]))
+    }
 }
 
 impl crate::faction::FactionHooks for Defaults {
@@ -2167,6 +2223,21 @@ impl Defaults {
         }
     }
 
+    /// XnGine's mouse pointer for real (xninit.rs): moved to (x, y)
+    /// (12B2D3), hidden (12B2EB) or shown (12B3ED) - drawn into the
+    /// screen as the original's; nothing where the caller stubs it
+    /// (tests/creation.rs, as gen_creation does).
+    pub(crate) fn pointer(&mut self, m: &mut Machine, addr: u32, x: i32, y: i32) {
+        if self.stubbed.contains(&addr) {
+            return;
+        }
+        let _ = match addr {
+            0x12_B2D3 => crate::xninit::move_pointer(m, x as u32, y as u32),
+            0x12_B2EB => crate::xninit::hide_pointer(m),
+            _ => crate::xninit::show_pointer(m),
+        };
+    }
+
     /// 425F2, a frame's input, for real (input.rs: the box buttons' keys
     /// and clicks among it), as main's loop runs it.
     pub(crate) fn frame_input(&mut self, m: &mut Machine) {
@@ -2226,7 +2297,11 @@ impl crate::pflc::FlcHooks for Movie<'_> {
     fn palette(&mut self, m: &mut Machine, pal: u32, from: u32, n: u32) {
         crate::enginedraw::set_dac(m, &mut self.0.dac, pal, from, n);
     }
-    fn present(&mut self, _: &mut Machine, _: u32) {}
+    /// The film's frame copied to the VGA page (A1023): the front end's
+    /// screen, its input taken in `mouse`.
+    fn present(&mut self, _: &mut Machine, _: u32) {
+        noop(0xA_1023);
+    }
     fn mouse(&mut self, m: &mut Machine) {
         self.0.present(m);
     }
@@ -2295,7 +2370,12 @@ impl crate::vid::VidHooks for Vid<'_> {
     }
     fn call(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32 {
         match addr {
-            0x9_94F0 | 0x9_957D | 0x6_9B0E | 0x6_9B53 => 0,
+            // DPMI's lock and unlock, the 140 Hz timer slot added and
+            // removed: nothing to keep (the slot is the game's own)
+            0x9_94F0 | 0x9_957D | 0x6_9B0E | 0x6_9B53 => {
+                noop(addr);
+                0
+            }
             0x12_B136 => {
                 if !std::mem::replace(&mut self.fed, false) {
                     self.d.present(m);
@@ -2369,6 +2449,14 @@ impl crate::text::TextHooks for Screens<'_> {
     }
     fn building_npc(&mut self, m: &mut Machine, building: u32) -> u32 {
         crate::text::TextHooks::building_npc(self.0, m, building)
+    }    fn error(&mut self, m: &mut Machine, msg: u32) {
+        crate::text::TextHooks::error(self.0, m, msg)
+    }
+    fn hint(&mut self, m: &mut Machine, alt: u32) -> Option<u32> {
+        crate::text::TextHooks::hint(self.0, m, alt)
+    }
+    fn spell_name(&mut self, m: &mut Machine) -> Option<u32> {
+        crate::text::TextHooks::spell_name(self.0, m)
     }
 }
 
@@ -2415,8 +2503,11 @@ impl crate::automap::AutomapHooks for Screens<'_> {
     fn release_key(&mut self, m: &mut Machine) {
         self.0.let_go(m, 1);
     }
-    /// The buffer as the last pick left it.
-    fn stale_pick(&mut self, _: &mut Machine, _: u32) {}
+    /// The buffer as the last pick left it: the stack's leftovers, which
+    /// the port doesn't keep (2747E's local).
+    fn stale_pick(&mut self, _: &mut Machine, _: u32) {
+        noop(0x2_747E);
+    }
 }
 
 impl crate::savescreen::SaveScreenHooks for Screens<'_> {
