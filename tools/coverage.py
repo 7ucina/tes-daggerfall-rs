@@ -325,10 +325,13 @@ def classify():
     cls = {}
     for a in funcs:
         note = notes.get(a, ('',))[0]
-        if a in tested or note == 'inline':
-            cls[a] = 'tested'
-        elif note in ('modelled', 'stubbed', 'dead', 'unreachable'):
+        # a note wins over the static rule: a routine reached through
+        # ported calls but noted dead or stubbed (its port a stand-in, or
+        # a shadowed copy) runs under no generator (audit-6)
+        if note in ('modelled', 'stubbed', 'dead', 'unreachable'):
             cls[a] = note
+        elif a in tested or note == 'inline':
+            cls[a] = 'tested'
         elif a in cited:
             cls[a] = 'ported'
         elif a in ran_under:
