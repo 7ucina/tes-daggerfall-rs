@@ -129,6 +129,9 @@ pub struct Options {
     /// 68A1D's start-up run (engineaudio.rs). Off by default: the
     /// original's whole-turn vectors run without sound.
     pub sound: bool,
+    /// The optional fixes on (fixes.rs, `Machine::fixes`); 0, the default,
+    /// plays the original's bugs as they are.
+    pub fixes: u64,
 }
 
 /// What generate.c's 9063D does last, once the screens have set the
@@ -1508,6 +1511,7 @@ impl Engine {
     pub fn new_game(img: &Image, opts: &Options) -> Result<Engine, String> {
         let b = boot::boot(img, &["Z.CFG"], &["PATH=C:\\"]).ok_or("boot")?;
         let mut e = Engine { m: b.m, h: Defaults::default() };
+        e.m.fixes = opts.fixes;
         if opts.sound {
             let dir = Image::path().parent().map(|p| p.to_path_buf()).unwrap_or_default();
             e.h.audio = Some(Box::new(crate::engineaudio::Audio::load(&dir)?));
@@ -1523,6 +1527,7 @@ impl Engine {
     pub fn new_game_fed(img: &Image, opts: &Options, feed: Feed) -> Result<Engine, String> {
         let b = boot::boot(img, &["Z.CFG"], &["PATH=C:\\"]).ok_or("boot")?;
         let mut e = Engine { m: b.m, h: Defaults { feed: Some(feed), ..Defaults::default() } };
+        e.m.fixes = opts.fixes;
         if opts.sound {
             let dir = Image::path().parent().map(|p| p.to_path_buf()).unwrap_or_default();
             e.h.audio = Some(Box::new(crate::engineaudio::Audio::load(&dir)?));

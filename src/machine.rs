@@ -49,6 +49,9 @@ pub struct Machine {
     /// Set when the game has ended (the fatal error box 50069 exits with
     /// code 10); the routine that got there returns None.
     pub exit_code: Option<u32>,
+    /// The optional fixes on (fixes.rs: a bit each); 0, the default, is
+    /// the original to the byte.
+    pub fixes: u64,
     /// The message of a fatal box raised where no hooks reach (the object
     /// pool's bad-pointer report): tests log it as the box's call.
     pub unhooked_fatal: Option<u32>,
@@ -61,7 +64,7 @@ impl Machine {
             mem[o.base as usize..o.base as usize + o.data.len()].copy_from_slice(&o.data);
         }
         let root = image.path.as_deref().and_then(root_for);
-        Machine { mem, dpmi_top: 0, dos: Dos::new(root), fault: Cell::new(false), guards: Cell::new(0), stopped: Cell::new(false), journal: Vec::new(), stopped_top: Cell::new(0), last_latched: Cell::new(false), bounding: Cell::new(false), last_bounded: Cell::new(false), nest: Cell::new(0), text_nest: Cell::new(0), visits: RefCell::new(Vec::new()), exit_code: None, unhooked_fatal: None }
+        Machine { mem, dpmi_top: 0, dos: Dos::new(root), fault: Cell::new(false), guards: Cell::new(0), stopped: Cell::new(false), journal: Vec::new(), stopped_top: Cell::new(0), last_latched: Cell::new(false), bounding: Cell::new(false), last_bounded: Cell::new(false), nest: Cell::new(0), text_nest: Cell::new(0), visits: RefCell::new(Vec::new()), exit_code: None, fixes: 0, unhooked_fatal: None }
     }
 
     /// The bytes at `a..a+n`, or None (noting a fault) past MEM_TOP.

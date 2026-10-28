@@ -54,6 +54,7 @@ pub mod gameinit;
 pub mod setups;
 pub mod exe;
 pub mod fcvt;
+pub mod fixes;
 pub mod faction;
 pub mod factiontxt;
 pub mod guards;

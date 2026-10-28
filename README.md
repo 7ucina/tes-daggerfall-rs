@@ -55,6 +55,9 @@ game has sound through `aplay` or `pw-play` (`--mute` turns it off).
 - `--intro`: the intro movie before the title menu
 - `--quick`, `--class N`, `--quiz ABC..`: skip the title menu with a
   made character
+- `--fixes`, `--fix A,B`: correct the original's own bugs (all, or those
+  named; `--list-fixes`). Off by default: the game is the original's,
+  bugs included (docs/fixes.md)
 - `--play SCRIPT --out DIR`: headless, the input from a script (keys,
   clicks, typing, shots: view/src/script.rs) - for checking a change
   through the real screens

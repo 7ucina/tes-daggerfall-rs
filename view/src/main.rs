@@ -11,7 +11,7 @@
 //! the install's SAVEn directories (or --saves DIR's), and those there are
 //! put on its disk at the start for the load screen.
 //!   dagger-view [--intro] [--quick | --class N | --quiz ABC..] [--name NAME]
-//!               [--saves DIR] [--mute] [--plot]
+//!               [--saves DIR] [--mute] [--plot] [--fixes | --fix A,B..] [--list-fixes]
 //!   dagger-view --play SCRIPT [--out DIR] ...    (headless: script.rs)
 //!   dagger-view --shot OUT.ppm [--turns N] [--press SCAN,...] [--start R,L,t|d] [--wav OUT.wav]
 //! (DAGGER_EXE: FALL.EXE.) --quick, --class or --quiz skip the title menu
@@ -22,7 +22,9 @@
 //! OPL3 emulator, its voices mixed: audio.rs), played through aplay or
 //! pw-play, or with --shot written to --wav; --mute turns it off. --plot
 //! shows the old top-down plot of the world's objects in place of the
-//! view.
+//! view. --fixes turns on every optional fix of the original's own bugs,
+//! --fix the ones named (--list-fixes lists them; docs/fixes.md); without
+//! either the game plays the original's bugs as they are.
 use std::num::NonZeroU32;
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
@@ -541,12 +543,30 @@ fn options(opt: &dyn Fn(&str) -> Option<String>) -> Options {
         None
     };
     let sound = cfg!(feature = "audio") && opt("--mute").is_none() && !std::env::args().any(|a| a == "--mute");
-    Options { creation, name: opt("--name").unwrap_or_default(), sound, ..Options::default() }
+    // --fixes: every optional fix of the original's bugs; --fix A,B: those
+    // (docs/fixes.md); neither: the original's bugs as they are
+    let mut fixes = if std::env::args().any(|a| a == "--fixes") { daggerfall::fixes::all() } else { 0 };
+    if let Some(list) = opt("--fix") {
+        fixes |= daggerfall::fixes::parse(&list).unwrap_or_else(|e| {
+            eprintln!("{e} (dagger-view --list-fixes)");
+            std::process::exit(2)
+        });
+    }
+    Options { creation, name: opt("--name").unwrap_or_default(), sound, fixes, ..Options::default() }
 }
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     let opt = |name: &str| args.iter().position(|a| a == name).and_then(|i| args.get(i + 1)).cloned();
+    if args.iter().any(|a| a == "--list-fixes") {
+        if daggerfall::fixes::ALL.is_empty() {
+            println!("no fixes yet");
+        }
+        for f in daggerfall::fixes::ALL {
+            println!("{:<24} {}", f.name, f.summary);
+        }
+        return;
+    }
     let exe = Image::path();
     let opts = options(&opt);
     let pal = palette(&exe);
