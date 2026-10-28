@@ -59,3 +59,5 @@
   collision, so walls stop the player and the height follows the floor.
 - 81343/804C8 (mouse steering regions), 80A72's click path in the Engine.
 - The 9 unaimed mutants above.
+
+(fin-G, docs/rounds/fin-g.md: the survivors left open here are now caught.)

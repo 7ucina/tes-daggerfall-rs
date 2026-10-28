@@ -619,7 +619,7 @@ pub fn brotherhood_here(m: &mut Machine) -> u32 {
 }
 
 /// 6FDBE: the Mages Guild's spells for sale: none without a spellbook
-/// (0); otherwise the list window set up (8CA9A) and, pass after pass
+/// (0); otherwise the list window set up (8CA9A, undrawn) and, pass after pass
 /// until one is in, each named spell (not "!") listed (8CCC8, its index
 /// noted at [195C44] + 20000) when 1..50 comes under five times the
 /// shop's quality plus 30 less its cost (halved until below 60h), at
@@ -628,7 +628,16 @@ pub fn spells_offered(m: &mut Machine, h: &mut impl ServiceHooks) -> Option<u32>
     if find_item(m, m.r32(PLAYER_OBJECT), 0x1B, 0) == 0 {
         return Some(0);
     }
-    h.call(m, 0x8_CA9A, &[0x1A_9AB8]);
+    // the window at (1Bh, 1Eh), 6Fh wide; the list's words and colours
+    // as 6FDBE pushes them
+    h.call(
+        m,
+        0x8_CA9A,
+        &[
+            0x1A_9AB8, 0x1B, 0x1E, 0x6F, 0x83, 0x90, 0x1D, 8, 0xF, 0x90, 0x96, 8, 0xF, 0x90, 0x2D, 9, 0x68, 0x92, 0x92,
+            0xF4, 0x72, 0,
+        ],
+    );
     let quality = m.r8(m.r32(SHOP) + 0x19) as i32;
     let mut n = 0u32;
     let mut passes = 0;
