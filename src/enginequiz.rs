@@ -472,6 +472,16 @@ impl crate::intro::IntroHooks for Intro<'_> {
         let _ = crate::screen::clear(m, 0);
     }
     fn call(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> Option<u32> {
+        // fed, the screens take the front end's input as main's restart
+        // has them (`Restart`: generate.c's name typed, the frame's input
+        // and the boxes' frames for real); the start's own steps stay the
+        // Engine's set-up's
+        if self.h.feed.is_some() && addr != 0x5_1026 {
+            if matches!(addr, 0x5_0220 | 0x4_F4B7 | 0x4_BCFA) {
+                return Some(0);
+            }
+            return crate::intro::IntroHooks::call(&mut Restart(&mut *self.h), m, addr, args);
+        }
         match addr {
             0x5_1026 => {
                 let mut q = Quiz::new(self.h, &self.quiz);

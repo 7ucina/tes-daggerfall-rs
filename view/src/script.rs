@@ -14,6 +14,8 @@
 //!   peek A N       N bytes at A (hex) printed when the next input is taken
 //!   poke A N V     before the next turn, N bytes (1, 2 or 4) at A set to V
 //!                  (hex), as tests/turns.rs's lines
+//! With DV_SEQ set each input taken is printed to stderr in tests/turns.rs's
+//! `feed seq` form (a test's recorded frames: tests/engine_fedintro.rs).
 //! The game stops at the script's end; a modal loop still waiting then gets
 //! Escape for up to 2000 frames, and the run gives up after.
 use std::cell::RefCell;
@@ -152,17 +154,44 @@ impl Driver {
         self.steps.is_empty()
     }
 
-    /// The input for the next frame, after writing the shots due with the
-    /// frame `m` shows now; None once the script is out (`fed` then gives
-    /// Escape).
+    /// The input for the next frame, after writing the shots and peeks
+    /// due with the frame `m` shows now; None once the script is out
+    /// (`fed` then gives Escape). Pokes met inside a modal loop are
+    /// dropped: they are a turn's.
     pub fn next(&mut self, m: &Machine, state: Option<String>) -> Option<Input> {
         self.frames += 1;
-        while let Some(&Step::Peek(a, n)) = self.steps.front() {
-            let bytes: Vec<String> = (0..n).map(|i| format!("{:02x}", m.r8(a + i))).collect();
-            println!("peek {a:x}: {}", bytes.join(" "));
-            self.steps.pop_front();
+        loop {
+            self.observe(m, state.as_deref());
+            match self.steps.pop_front() {
+                Some(Step::Input(i)) => {
+                    // DV_SEQ: each input in tests/turns.rs's `feed seq` form
+                    if std::env::var_os("DV_SEQ").is_some() {
+                        let k: Vec<String> = i.keys.iter().map(|k| format!("{k:x}")).collect();
+                        let k = if k.is_empty() { "-".to_string() } else { k.join(",") };
+                        let b = i.left as u8 | (i.right as u8) << 1;
+                        match i.at {
+                            Some((x, y)) => eprintln!("SEQ {k}/{b}@{x},{y}"),
+                            None => eprintln!("SEQ {k}"),
+                        }
+                    }
+                    return Some(i);
+                }
+                Some(Step::Poke(a, ..)) => eprintln!("poke {a:x} inside a modal loop: dropped"),
+                _ => return None,
+            }
         }
-        while let Some(Step::Shot(name)) = self.steps.front() {
+    }
+
+    /// The shots and peeks due now, with the frame `m` shows.
+    fn observe(&mut self, m: &Machine, state: Option<&str>) {
+        loop {
+            if let Some(&Step::Peek(a, n)) = self.steps.front() {
+                let bytes: Vec<String> = (0..n).map(|i| format!("{:02x}", m.r8(a + i))).collect();
+                println!("peek {a:x}: {}", bytes.join(" "));
+                self.steps.pop_front();
+                continue;
+            }
+            let Some(Step::Shot(name)) = self.steps.front() else { break };
             let mut frame = Box::new([0u8; W * H]);
             show(m, &mut frame);
             let pal = dac_palette(&self.tap.lock().unwrap()).unwrap_or(self.pal);
@@ -174,20 +203,19 @@ impl Driver {
                 "shot {name}: frame {} mode {:02X} {}",
                 self.frames,
                 m.r8(crate::MODE),
-                state.clone().unwrap_or_else(|| "(inside a turn)".into())
+                state.unwrap_or("(inside a turn)")
             );
             self.steps.pop_front();
         }
-        match self.steps.pop_front() {
-            Some(Step::Input(i)) => Some(i),
-            _ => None,
-        }
     }
 
-    /// The pokes due before the next turn.
-    fn pokes(&mut self) -> Vec<(u32, u32, u32)> {
+    /// The pokes due before the next turn (the shots and peeks before
+    /// them taken on `m`'s frame).
+    fn pokes(&mut self, m: &Machine) -> Vec<(u32, u32, u32)> {
         let mut out = Vec::new();
-        while let Some(&Step::Poke(a, n, v)) = self.steps.front() {
+        loop {
+            self.observe(m, None);
+            let Some(&Step::Poke(a, n, v)) = self.steps.front() else { break };
             out.push((a, n, v));
             self.steps.pop_front();
         }
@@ -218,7 +246,8 @@ pub fn fed(driver: &Rc<RefCell<Driver>>) -> daggerfall::engine::Feed {
 /// game stops; the messages printed as they come.
 pub fn play(engine: &mut Engine, driver: &Rc<RefCell<Driver>>, saves: &mut dyn FnMut(&Engine)) {
     loop {
-        for (a, n, v) in driver.borrow_mut().pokes() {
+        let pokes = driver.borrow_mut().pokes(&engine.m);
+        for (a, n, v) in pokes {
             match n {
                 1 => engine.m.w8(a, v as u8),
                 2 => engine.m.w16(a, v as u16),
