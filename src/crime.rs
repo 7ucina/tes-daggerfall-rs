@@ -13,7 +13,8 @@
 //! Sentences: crime records at 179EE0, 8 bytes: +0 multiplier byte, +2
 //! base, +4 minimum, +6 maximum (words). The sentence is the base plus
 //! reputation times multiplier whatever the reputation's sign - a good
-//! reputation lengthens it as much as a bad one (kept) - clamped (every
+//! reputation lengthens it as much as a bad one (kept; the fix
+//! SentenceRepSign takes it off instead) - clamped (every
 //! shipped minimum is below its base, so only the maximum ever bites;
 //! crimes 9 and 10 have a maximum of 0 and cost nothing), then
 //! dealt out 40 at a time by coin flips: heads 40 gold of fine, tails 3
@@ -25,6 +26,7 @@
 
 use crate::character::add_skill_uses;
 use crate::cstring::memset_at;
+use crate::fixes;
 use crate::damage::ScreenHooks;
 use crate::heap::mc_site;
 use crate::object::post_order;
@@ -326,6 +328,30 @@ fn escape(m: &mut Machine, h: &mut impl CrimeHooks, msg: u32) -> Option<()> {
     end_court(m, h)
 }
 
+/// 20C87's sentence for crime index `c` (from 0): the crime record's base
+/// plus the region's legal reputation times its multiplier, the sign
+/// dropped (kept; the fix SentenceRepSign: base - rep * mult whatever the
+/// sign, a good name shortening it as a bad one lengthens it), then
+/// clamped to the record's minimum and maximum.
+pub fn sentence(m: &Machine, c: u32) -> i32 {
+    let rec = CRIMES.wrapping_add(c.wrapping_mul(8));
+    let mult = m.r8(rec) as i32;
+    let base = m.r16(rec + 2) as i16 as i32;
+    let rep = legal_rep(m);
+    let mut s = if rep < 0 || m.fix(&fixes::SENTENCE_REP_SIGN) {
+        base.wrapping_sub(rep.wrapping_mul(mult))
+    } else {
+        base.wrapping_add(rep.wrapping_mul(mult))
+    };
+    let (lo, hi) = (m.r16(rec + 4) as i16 as i32, m.r16(rec + 6) as i16 as i32);
+    if lo > s {
+        s = lo;
+    } else if hi < s {
+        s = hi;
+    }
+    s
+}
+
 /// 20C87: open a case for crime `crime` (from 1), or with 0 only ask
 /// whether the court is in session. Returns whether it is.
 pub fn open_case(m: &mut Machine, h: &mut impl CrimeHooks, crime: u32) -> Option<u32> {
@@ -351,21 +377,7 @@ pub fn open_case(m: &mut Machine, h: &mut impl CrimeHooks, crime: u32) -> Option
         let heard = range(m, 1, 100).unwrap() <= half || range(m, 1, 100).unwrap() <= full;
         let defence = if heard { 0 } else { 2 };
         m.w8(DEFENCE, defence);
-        let rec = CRIMES.wrapping_add(c.wrapping_mul(8));
-        let mult = m.r8(rec) as i32;
-        let base = m.r16(rec + 2) as i16 as i32;
-        let rep = legal_rep(m);
-        let mut s = if rep < 0 {
-            base.wrapping_sub(rep.wrapping_mul(mult))
-        } else {
-            base.wrapping_add(rep.wrapping_mul(mult))
-        };
-        let (lo, hi) = (m.r16(rec + 4) as i16 as i32, m.r16(rec + 6) as i16 as i32);
-        if lo > s {
-            s = lo;
-        } else if hi < s {
-            s = hi;
-        }
+        let s = sentence(m, c);
         let chunks = s / 0x28;
         m.w16(DAYS, 0);
         let mut fine = 0i32;
@@ -506,9 +518,12 @@ pub fn court_step(m: &mut Machine, h: &mut impl CrimeHooks) -> Option<()> {
         }
         8 => {
             let p = m.r32(PLAYER);
-            // the skill's value goes where its number belongs (kept)
+            // the skill's value goes where its number belongs (kept; the
+            // fix PleaSkillByValue practises the skill itself, Etiquette 1
+            // or Streetwise 2)
             let skill = if m.r8(PLEA) == 2 { m.r16(p + 0xA9) } else { m.r16(p + 0xA3) } as i16 as i32;
-            add_skill_uses(m, skill, 1);
+            let practised = if m.fix(&fixes::PLEA_SKILL_BY_VALUE) { if m.r8(PLEA) == 2 { 2 } else { 1 } } else { skill };
+            add_skill_uses(m, practised, 1);
             let p = m.r32(PLAYER);
             let pers = m.r16(p + 0x2A) as i16 as i32;
             let chance = ((pers.wrapping_add(skill)) / 2).wrapping_add(legal_rep(m)).clamp(5, 0x5F);
