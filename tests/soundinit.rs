@@ -17,7 +17,7 @@ use daggerfall::machine::Machine;
 use daggerfall::opl3drv::Opl3Driver;
 use daggerfall::sos::{self, SosHooks};
 use daggerfall::sosez::EzHooks;
-use daggerfall::{disk, heap, sosez, soundinit};
+use daggerfall::{clib, disk, heap, sosez, soundinit};
 mod common;
 use common::fnv;
 
@@ -33,6 +33,9 @@ struct Snd {
     banks: Vec<Vec<u8>>,
     writes: usize,
     odd: Vec<String>,
+    /// The case's missing file (gen_soundinit's FAIL): nodrv fails 9EC82,
+    /// digdrv 9F4DE.
+    fail: String,
 }
 
 impl SosHooks for Snd {
@@ -49,6 +52,18 @@ impl SosHooks for Snd {
         note(&mut self.log, addr, args);
         match addr {
             // the MIDI driver into device slot 0 (as engineaudio.rs)
+            // HMIMDRV.386 missing: 9EC82 has set device slot 0's ID and
+            // fails at the driver's open (its clib state as sopen leaves it)
+            0x9_EC82 if self.fail == "nodrv" => {
+                m.w32(sos::DEVICES, m.r32(args[0]));
+                failed_open(m, b"HMIMDRV.386");
+                1
+            }
+            // HMIDRV.386 missing: 9F4DE fails at its open
+            0x9_F4DE if self.fail == "digdrv" => {
+                failed_open(m, b"HMIDRV.386");
+                1
+            }
             0x9_EC82 => {
                 // the driver's image first: a DPMI block of 38B0h
                 let _ = heap::dpmi_alloc(m, 0x38B0);
@@ -68,8 +83,11 @@ impl SosHooks for Snd {
                 self.driver.set_bank(b);
                 0
             }
-            // the MIDI driver's unload: its device slot let go
+            // the MIDI driver's unload: its channel records freed (A117E,
+            // as the original's from A602F), its device slot let go
             0x9_F253 => {
+                let recs = m.r32(sos::DEVICES.wrapping_add(args[0].wrapping_mul(sos::DEVICE)) + 4);
+                heap::checked_free(m, recs);
                 m.w32(sos::DEVICES.wrapping_add(args[0].wrapping_mul(sos::DEVICE)), 0);
                 0
             }
@@ -122,6 +140,13 @@ impl ScreenHooks for Snd {
     }
 }
 
+/// A driver's open of a file the case removed: errno as the original's
+/// failed open leaves it.
+fn failed_open(m: &mut Machine, name: &[u8]) {
+    put(m, NAME, name);
+    assert_eq!(clib::open(m, NAME, 0x200, 0), 0xFFFF_FFFF);
+}
+
 const BYADDR: [u32; 16] = [
     0x9_E8FF, 0x9_E9C2, 0x9_EC82, 0x9_F4DE, 0x9_FEE5, 0x9_F9A7, 0x9_F253, 0x9_EC0A, 0x9_E95B, 0xA_3C53, 0xA_3C99, 0xA_3DAC,
     0xA_3D54, 0xA_3D80, 0x9_94F0, 0x9_957D,
@@ -163,18 +188,21 @@ fn dgroup(m: &Machine) -> String {
 
 fn words(m: &Machine) -> String {
     let w = [(0x1A_3F5D, 1), (0x1A_3F5E, 1), (0x1A_3F3C, 4), (0x18_DC3C, 4), (0x18_DC64, 4), (0x18_DC7C, 4),
-             (0x18_DD54, 4), (0x18_DD5C, 4), (0x18_C038, 4)];
+             (0x18_DD54, 4), (0x18_DD5C, 4), (0x18_C038, 4), (0x18_B418, 1), (0x18_B41C, 1), (0x18_DD48, 4),
+             (0x18_DD44, 4)];
     let mut s: Vec<String> = w
         .iter()
         .map(|&(a, n)| if n == 1 { format!("{:02x}", m.r8(a)) } else { format!("{:08x}", m.r32(a)) })
         .collect();
     s.push(format!("{:08x}", fnv(&m.mem[0x18_B5B4..0x18_B5B4 + 0x18C])));
+    // archive.c's tables, DIRS..NAMES (68B1B closes MIDI.BSA)
+    s.push(format!("{:08x}", fnv(&m.mem[0x19_62B4..0x19_6354])));
     s.join(" ")
 }
 
-fn cfg(midi: &str, sections: bool) -> Vec<u8> {
-    let mut s = String::from(
-        "\r\n[DIGITAL]\r\nDeviceName  = None\r\nDeviceIRQ   = 7\r\nDeviceDMA   = 1\r\nDevicePort  = 0x220\r\nDeviceID    = -1\r\n\r\n",
+fn cfg(midi: &str, sections: bool, digital: &str) -> Vec<u8> {
+    let mut s = format!(
+        "\r\n[DIGITAL]\r\nDeviceName  = None\r\nDeviceIRQ   = 7\r\nDeviceDMA   = 1\r\nDevicePort  = 0x220\r\nDeviceID    = {digital}\r\n\r\n",
     );
     if sections {
         s += &format!("[MIDI]\r\nDeviceName  = FM\r\nDevicePort  = 0x388\r\nDeviceID    = {midi}\r\n");
@@ -197,6 +225,8 @@ fn matches_original() {
         let p: Vec<&str> = line.split(" | ").collect();
         let head: Vec<&str> = p[0].split(' ').collect();
         let (midi, song) = (head[1], head[2]);
+        // a failing case: the device, then the file missing
+        let (midi, fail) = midi.split_once('/').unwrap_or((midi, ""));
         let mut m = boot(&img, &["Z.CFG"], &["PATH=C:\\"]).unwrap().m;
         // disk.c's tables holding MIDI.BSA (gen_soundinit's disk())
         put(&mut m, 0x19_17E4, b"c:\\dagger\\arena2\\");
@@ -212,8 +242,15 @@ fn matches_original() {
             let _ = m.dos.remove("HMISET.CFG");
         } else {
             let h = m.dos.create("HMISET.CFG").unwrap();
-            m.dos.write(h, &cfg(midi, midi != "nomidi")).unwrap();
+            m.dos.write(h, &cfg(midi, midi != "nomidi", if fail == "digdrv" { "0xe016" } else { "-1" })).unwrap();
             m.dos.close(h).unwrap();
+        }
+        match fail {
+            "nomel" => m.dos.remove("MELODIC.BNK").unwrap(),
+            "nodrum" => m.dos.remove("DRUM.BNK").unwrap(),
+            "nodrv" => m.dos.remove("HMIMDRV.386").unwrap(),
+            "digdrv" => m.dos.remove("HMIDRV.386").unwrap(),
+            _ => {}
         }
         let read = |n: &str| std::fs::read(dir.join(n)).unwrap();
         let mut s = Snd {
@@ -222,6 +259,7 @@ fn matches_original() {
             writes: 0,
             log: Vec::new(),
             odd: Vec::new(),
+            fail: fail.to_string(),
         };
         let res = common::run(&mut m, |m| soundinit::start(m, &mut s, FRAME)).expect("68A1D");
         assert_eq!(format!("{res:x}"), p[1], "68A1D, case {}", p[0]);

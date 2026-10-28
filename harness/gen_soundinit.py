@@ -82,11 +82,16 @@ def dgroup(e):
 
 
 WORDS = [(0x1a3f5d, 1), (0x1a3f5e, 1), (0x1a3f3c, 4), (0x18dc3c, 4), (0x18dc64, 4), (0x18dc7c, 4),
-         (0x18dd54, 4), (0x18dd5c, 4), (0x18c038, 4)]
+         (0x18dd54, 4), (0x18dd5c, 4), (0x18c038, 4), (0x18b418, 1), (0x18b41c, 1), (0x18dd48, 4), (0x18dd44, 4)]
 
 
 def words(e):
-    return ' '.join(e.read(a, n)[::-1].hex() for a, n in WORDS) + ' %08x' % fnv(e.read(0x18b5b4, 0x18c))
+    """WORDS (with 9E1A1's two flags and the banks' pointers, inside the
+    masked ranges or not in DGROUP's digest after 68B1B), the timer
+    arrays, then archive.c's tables (DIRS..NAMES: 68B1B's close of
+    MIDI.BSA)."""
+    return ' '.join(e.read(a, n)[::-1].hex() for a, n in WORDS) + ' %08x %08x' % (
+        fnv(e.read(0x18b5b4, 0x18c)), fnv(e.read(0x1962b4, 0xa0)))
 
 
 def disk(e):
@@ -106,9 +111,9 @@ def disk(e):
     e.call(0x6D491, eax=NAME)
 
 
-def cfg(midi, sections=True):
+def cfg(midi, sections=True, digital='-1'):
     s = '\r\n[DIGITAL]\r\nDeviceName  = None\r\nDeviceIRQ   = 7\r\nDeviceDMA   = 1\r\n' \
-        'DevicePort  = 0x220\r\nDeviceID    = -1\r\n\r\n'
+        'DevicePort  = 0x220\r\nDeviceID    = %s\r\n\r\n' % digital
     if sections:
         s += '[MIDI]\r\nDeviceName  = FM\r\nDevicePort  = 0x388\r\nDeviceID    = %s\r\n' % midi
     return s.encode()
@@ -118,6 +123,11 @@ ticks = int(sys.argv[4]) if len(sys.argv) > 4 else 2000
 r = random.Random(int(sys.argv[3]) if len(sys.argv) > 3 else 1)
 CASES = [('0xa009', s) for s in SONGS] + [('0xa002', SONGS[0]), ('0xa002', SONGS[3]), ('-1', SONGS[0]),
                                            ('nomidi', SONGS[0]), ('nofile', SONGS[0])]
+# 11016's failures, with a file missing: the MIDI driver HMIMDRV.386 (9EC82
+# fails: 2), MELODIC.BNK (3), DRUM.BNK (4), or a digital device E016h
+# whose driver HMIDRV.386 is missing (9F4DE fails: 1); 68A1D gives 0
+FAIL = {'nodrv': ['HMIMDRV.386'], 'nomel': ['MELODIC.BNK'], 'nodrum': ['DRUM.BNK'], 'digdrv': ['HMIDRV.386']}
+CASES += [('0xa009/' + f, SONGS[0]) for f in FAIL] + [('-1/digdrv', SONGS[0]), ('0xa002/nodrum', SONGS[0])]
 for n, (midi, song) in enumerate(CASES):
     e, d, _, _ = dos.boot(sys.argv[1], sys.argv[2], ['Z.CFG'])
     st = audiodpmi.install(e, d)
@@ -127,7 +137,10 @@ for n, (midi, song) in enumerate(CASES):
     if midi == 'nofile':
         d.deleted.add(d.key('HMISET.CFG'))
     else:
-        d.files[d.key('HMISET.CFG')] = bytearray(cfg(midi, midi != 'nomidi'))
+        dev, _, fail = midi.partition('/')
+        for f in FAIL.get(fail, []):
+            d.deleted.add(d.key(f))
+        d.files[d.key('HMISET.CFG')] = bytearray(cfg(dev, dev != 'nomidi', '0xe016' if fail == 'digdrv' else '-1'))
     disk(e)
     log = calls(e)
     res = e.call(0x68a1d, budget=500_000_000)
