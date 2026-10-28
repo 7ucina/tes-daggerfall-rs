@@ -73,3 +73,86 @@ fn a_script_that_runs_out_stops_creation() {
     s.truncate(20);
     assert!(start(&img, s).is_err());
 }
+
+/// The scan codes that type "Ysolde" and Enter, a key a frame: the left
+/// shift held over the Y, each key let go before the next.
+fn typed() -> Vec<Vec<u8>> {
+    let mut t = vec![vec![0x2A], vec![0x2A, 0x15], vec![]];
+    for k in [0x1Fu8, 0x18, 0x26, 0x20, 0x12] {
+        t.extend([vec![k], vec![]]);
+    }
+    t.push(vec![0x1C]);
+    t
+}
+
+/// The pointer as XnGine has it when a frame is fed: shown ([147964] bit
+/// 0), moved to ([12AC04/06]), and whether its picture (12AD10, 0
+/// transparent, the clipped size at 12AF14/16) is on the screen where it
+/// was drawn ([12AF1C/20]).
+fn pointer(m: &daggerfall::machine::Machine) -> (bool, (u16, u16), bool) {
+    use daggerfall::screen::{ROWS, SCREEN};
+    let (x, y) = (m.r32(0x12_AF1C), m.r32(0x12_AF20));
+    let (w, h) = (m.r16(0x12_AF14) as u32, m.r16(0x12_AF16) as u32);
+    let drawn = (0..h).all(|j| {
+        (0..w).all(|i| {
+            let c = m.r8(0x12_AD10 + j * w + i);
+            let at = m.r32(ROWS + 4 * (y + j)).wrapping_add(m.r32(SCREEN)).wrapping_add(x + i);
+            c == 0 || m.r8(at) == c
+        })
+    });
+    (m.r16(0x14_7964) & 1 != 0, (m.r16(0x12_AC04), m.r16(0x12_AC06)), drawn)
+}
+
+/// Fed (as dagger-view's window feeds them), generate.c's screens take
+/// the name typed into the text field for real (8C566, 8C5C9) and move,
+/// hide and show the pointer for real (12B2D3, 12B2EB, 12B3ED): after the
+/// first frame, each frame finds the pointer shown, at the last frame's
+/// mouse and drawn there.
+#[test]
+fn fed_screens_type_the_name_and_draw_the_pointer() {
+    use daggerfall::engine::Input;
+    use std::{cell::RefCell, rc::Rc};
+    let Some(img) = common::image() else { return };
+    let mut frames: Vec<Input> =
+        typed().into_iter().map(|keys| Input { keys, at: Some((10, 10)), ..Input::default() }).collect();
+    // the script's frames, each let-go held six frames more: a fed frame
+    // is a BIOS tick, and a held arrow steps once six have passed (91817)
+    for (b, x, y) in script().into_iter().skip(1) {
+        let f = Input { left: b & 1 != 0, at: Some((x as i32, y as i32)), ..Input::default() };
+        let n = if b == 0 { 7 } else { 1 };
+        frames.extend(std::iter::repeat_n(f, n));
+    }
+    let frames_len = frames.len();
+    let seen = Rc::new(RefCell::new(Vec::new()));
+    let (log, mut next, mut before) = (seen.clone(), frames.clone().into_iter(), 0);
+    let feed: daggerfall::engine::Feed = Box::new(move |m| {
+        // the background's box before the screens: clicked away
+        if m.r8(daggerfall::generate::MODE) == 0 && log.borrow().is_empty() {
+            before += 1;
+            assert!(before < 50, "a box before the screens stays open");
+            return Input { left: before % 2 == 1, at: Some((160, 100)), ..Input::default() };
+        }
+        log.borrow_mut().push(pointer(m));
+        // the screens end on the script's last OK; the rest of the start
+        // takes a few frames more at most
+        assert!(log.borrow().len() < frames_len + 50, "the screens went on past the script");
+        next.next().unwrap_or_default()
+    });
+    let c = Creation { class: 3, answers: None, quiz: None, screens: Some(Vec::new()), intro: None };
+    let opts = Options { creation: Some(c), ..Options::default() };
+    let e = Engine::new_game_fed(&img, &opts, feed).unwrap_or_else(|x| panic!("{x}"));
+    let p = e.m.r32(daggerfall::enter::PLAYER);
+    let name: Vec<u8> = (0..7).map(|i| e.m.r8(p + i)).collect();
+    assert_eq!(&name, b"Ysolde\0", "the name typed");
+    assert_eq!(e.m.r8(daggerfall::generate::MODE), 0, "the screens closed");
+    assert_eq!(e.m.r8(p + 0x80), 1, "the next face");
+    assert_eq!(e.m.r8(p + 0x82), 2, "the third reflex");
+    assert_eq!(e.m.r16(daggerfall::generate::POINTS), 0, "every attribute point spent");
+    // the last OK's click ends the screens: its let-go's frames go unread
+    let seen = seen.borrow();
+    assert!(seen.len() + 7 >= frames.len(), "{} frames of {}", seen.len(), frames.len());
+    for (i, &(shown, at, drawn)) in seen.iter().enumerate().take(frames.len()).skip(1) {
+        let (x, y) = frames[i - 1].at.unwrap();
+        assert_eq!((shown, at, drawn), (true, (x as u16, y as u16), true), "frame {i}");
+    }
+}
