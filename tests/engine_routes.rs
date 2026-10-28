@@ -1743,7 +1743,7 @@ fn last6_routes_run() {
     assert_eq!(answer(&mut e, 0x1_664A, &[0]), work, "1664A says the answer into 190FE4");
     assert_eq!(c_string(&e, work), text, "the answer's text");
     e.m.w8(work, 0);
-    assert_eq!(e.h.hint(&mut e.m, 0), Some(work), "%hnt through the Engine's hooks");
+    assert_eq!(TextHooks::hint(&mut e.h, &mut e.m, 0), Some(work), "%hnt through the Engine's hooks");
     assert_eq!(c_string(&e, work), text, "%hnt's text");
     assert_eq!(e.defaulted().get(&0x1_664A), None, "1664A runs for real");
     // the questionnaire's pointer: moved and drawn
@@ -1755,4 +1755,34 @@ fn last6_routes_run() {
     assert_eq!((e.m.r16(0x12_AC04), e.m.r16(0x12_AC06)), (0x55, 0x33), "moved there");
     daggerfall::question::QuestionHooks::hide_mouse(&mut q, &mut e.m);
     assert_eq!(e.m.r16(0x14_7964) & 1, 0, "the pointer hidden");
+    // and the intro's (moved: hidden and shown there)
+    let mut i = daggerfall::enginequiz::Intro {
+        h: &mut e.h,
+        mouse: Default::default(),
+        keys: Default::default(),
+        boxes: Default::default(),
+        quiz: vec![],
+        answers: vec![],
+        screens: vec![],
+        name: String::new(),
+    };
+    daggerfall::intro::IntroHooks::cursor(&mut i, &mut e.m, 0x21, 0x12);
+    assert_eq!((e.m.r16(0x12_AC04), e.m.r16(0x12_AC06)), (0x21, 0x12), "the intro's pointer moved");
+    assert_eq!(e.m.r16(0x14_7964) & 1, 1, "and shown");
+    // where the caller stubs it (tests/creation.rs, as gen_creation),
+    // nothing
+    e.h.stubbed.push(0x12_B2D3);
+    let mut q = daggerfall::enginequiz::Quiz::new(&mut e.h, &[]);
+    daggerfall::question::QuestionHooks::cursor(&mut q, &mut e.m, 0x40, 0x40);
+    assert_eq!((e.m.r16(0x12_AC04), e.m.r16(0x12_AC06)), (0x21, 0x12), "a stubbed pointer stays");
+    e.h.stubbed.clear();
+    // the fatal box through the Engine's TextHooks: kept as an error
+    for (k, b) in b"no text\0".iter().enumerate() {
+        e.m.w8(topic + k as u32, *b);
+    }
+    e.h.errors.clear();
+    TextHooks::error(&mut e.h, &mut e.m, topic);
+    assert_eq!(e.h.errors, ["fatal: no text"], "the fatal box's text");
+    // %sp: the spellmaker's name entry, by address (its box's text)
+    assert!(TextHooks::spell_name(&mut e.h, &mut e.m).is_some(), "%sp answered");
 }

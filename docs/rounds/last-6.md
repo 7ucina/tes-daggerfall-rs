@@ -49,3 +49,30 @@ Route arms that answer a constant without counting were checked too
 (`grep` over engine*.rs, view.rs, frame.rs): 7606C and 93ECD do nothing in
 the original; 50220/4F4B7/4BCFA are the Engine's set-up's own steps; the
 lock and timer arms are now noops.
+
+## Inventory
+
+`tools/defaults_inventory.sh` (tests/turns.rs and the 24 engine_* tests,
+all 25 pass both times):
+
+- **before** (master + last round 2): 34 addresses answered by default.
+- **after**: the same 34 defaulted, plus 7 listed only as `noop` and one
+  as both: 3B0B4 (the class-offered box), 69B0E / 69B53 (the timer slot),
+  994F0 / 9957D (DPMI lock, unlock), A1023 (the VGA copy), A277F (a
+  buffer's size for a lock), A0040 (the VGA clear: by address elsewhere,
+  noop in the intro). None is a ported routine: 1664A and the pointer
+  routines run for real and so appear nowhere. The rest of the marked
+  no-ops (the stale words, CE92C, 2747E) are not reached by these tests;
+  they would be listed the same when they are.
+
+## Checks
+
+- tests/engine_routes.rs `last6_routes_run`: 1664A by address and %hnt
+  through the Engine's TextHooks give TEXT.RSC record 64h's text in
+  190FE4 (a topic already asked), not defaulted; the questionnaire's and
+  the intro's pointer moved, shown, hidden for real, and left alone when
+  stubbed; the fatal box's text kept; %sp answered.
+- Mutation (src/engine.rs with engine_routes and creation; enginequiz.rs
+  with engine_routes): 9 mutants, all caught - the 1664A route, the hint,
+  error and spell_name routes, the pointer's three arms, its stub check
+  (caught once the test stubbed one), Quiz's hide.
