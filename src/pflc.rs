@@ -73,7 +73,9 @@ pub trait FlcHooks {
     }
     /// CE92C: XnGine's wait for every key to be let go (with its handler
     /// installed, [142306]); nothing where none is held.
-    fn keys_up(&mut self, _m: &mut Machine) {}
+    fn keys_up(&mut self, _m: &mut Machine) {
+        crate::engine::noop(0xC_E92C);
+    }
 }
 
 fn sx16(v: u32) -> i32 {

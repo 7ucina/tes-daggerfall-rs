@@ -332,6 +332,12 @@ impl<H: FrameHooks> crate::hud::HudHooks for ByCall<'_, H> {
 // argument the port passes (the original's EAX is the button's offset).
 
 impl<H: FrameHooks> crate::text::TextHooks for ByCall<'_, H> {
+    fn hint(&mut self, m: &mut Machine, alt: u32) -> Option<u32> {
+        Some(ByCall::call(self, m, 0x1_664A, &[alt]))
+    }
+    fn error(&mut self, m: &mut Machine, msg: u32) {
+        ByCall::call(self, m, 0x5_0069, &[msg]);
+    }
     fn quest_symbol(&mut self, m: &mut Machine, name: u32, kind: u32, other: u32) -> Option<u32> {
         Some(ByCall::call(self, m, 0x2_CE9E, &[name, kind, other]))
     }

@@ -57,9 +57,6 @@ impl LogOpenHooks for Rec {
     fn release_key(&mut self, m: &mut Machine) {
         SheetOpenHooks::release_key(self, m)
     }
-    fn back(&mut self, m: &mut Machine) {
-        common::log(m, &mut self.calls, "6b0ed".into());
-    }
     fn sheet(&mut self, m: &mut Machine) {
         common::log(m, &mut self.calls, "3b1f3 1".into());
     }

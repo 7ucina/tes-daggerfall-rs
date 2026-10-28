@@ -90,6 +90,10 @@ fn matches_original() {
                         texture::reset(m, &mut h);
                         String::new()
                     }
+                    "Z" => {
+                        texture::release(m, &mut h);
+                        String::new()
+                    }
                     "C" => {
                         m.w32(picture::CLOCK, arg(1));
                         String::new()

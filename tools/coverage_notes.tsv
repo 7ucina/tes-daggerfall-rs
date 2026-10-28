@@ -934,14 +934,14 @@ A19D8	inline	character::powi	progress	A19A8's exp (2^x with f2xm1, fscale): 1.0 
 9DEA7	inline	clib::close	soundinit	close(h): a jump to A3917, from sosez's file loader 1198A (soundinit::load_file), under gen_soundinit
 9E8C0	stubbed	sos::irq	soundinit	slot 15's BIOS chain (entered at its pushes 9E8BB, which 9E1A1 installs): A3E28 passes the interrupt on to the vector 9E1A1 replaced; the port hands the slot to SosHooks::call, which tests/soundinit.rs and the Engine answer with nothing (the original's 18B40E-18B418 inside gen_soundinit's masked range)
 A3E28	stubbed	sos::irq	soundinit	9E8C0's far return into the timer vector 9E1A1 replaced (with [18B418] set), stubbed with 9E8C0
-AB753	stubbed	sound::play_music	soundinit	_msize, inside A277F (a buffer's size for DPMI's lock 994F0), which the port answers by address (0): the size goes only to the lock, which keeps no state the tests compare
-A3440	stubbed	sound::play_music	soundinit	AB753's test of the checker's options, inside A277F (answered by address, as AB753)
-B7273	stubbed	sound::play_music	soundinit	AB753's size from the block's header, inside A277F (answered by address, as AB753)
+AB753	stubbed	sound::play_music	audiosfx	_msize, inside A277F (stubbed in gen_audiosfx and gen_crime) (a buffer's size for DPMI's lock 994F0), which the port answers by address (0): the size goes only to the lock, which keeps no state the tests compare
+A3440	stubbed	sound::play_music	audiosfx	AB753's test of the checker's options, inside A277F (stubbed in gen_audiosfx and gen_crime) (answered by address, as AB753)
+B7273	stubbed	sound::play_music	audiosfx	AB753's size from the block's header, inside A277F (stubbed in gen_audiosfx and gen_crime) (answered by address, as AB753)
 A330C	stubbed	soundinit::init	soundinit	int386 for DPMI's lock 994F0 and unlock 9957D (int 31h 0600h/0601h), which the port answers by address
-A3327	stubbed	soundinit::init	soundinit	segread for A330C's int386, inside DPMI's lock and unlock (answered by address)
-A2EAC	stubbed	soundinit::init	soundinit	int386x for A330C, inside DPMI's lock and unlock (answered by address)
-AC418	stubbed	soundinit::init	soundinit	A2EAC's register block loaded and stored round the interrupt, inside DPMI's lock and unlock (answered by address)
-AC450	stubbed	soundinit::init	soundinit	AC418's interrupt through its table at AC4F6, inside DPMI's lock and unlock (answered by address)
+A3327	stubbed	soundinit::init	soundinit	segread for A330C's int386, inside DPMI's lock 994F0 and unlock 9957D (stubbed in gen_soundinit's BYADDR list) (answered by address)
+A2EAC	stubbed	soundinit::init	soundinit	int386x for A330C, inside DPMI's lock 994F0 and unlock 9957D (stubbed in gen_soundinit's BYADDR list) (answered by address)
+AC418	stubbed	soundinit::init	soundinit	A2EAC's register block loaded and stored round the interrupt, inside DPMI's lock 994F0 and unlock 9957D (stubbed in gen_soundinit's BYADDR list) (answered by address)
+AC450	stubbed	soundinit::init	soundinit	AC418's interrupt through its table at AC4F6, inside DPMI's lock 994F0 and unlock 9957D (stubbed in gen_soundinit's BYADDR list) (answered by address)
 A3E97	stubbed	soundinit::init	soundinit	the driver system's code and data locked (twenty A64D9 calls), inside 9E8FF (stubbed: one of SOS's two driver systems started)
 A45C4	stubbed	soundinit::init	soundinit	the other driver system's regions locked (A64D9), inside 9E9C2 (stubbed: started)
 A64D9	stubbed	soundinit::init	soundinit	DPMI 0600h (lock a linear region), inside 9E8FF's A3E97, 9E9C2's A45C4 and the MIDI driver load 9EC82's A5BD8, all answered by address
@@ -969,9 +969,17 @@ A367D	unreachable	-	docs/rounds/final-7b.md	every path crosses 189084 9DAC0 (too
 A3A36	unreachable	-	docs/rounds/final-7b.md	every path crosses 1893E1 (tools/lib_guards.tsv): the default of the x87 emulator's hook
 B131D	unreachable	-	docs/rounds/final-7b.md	every path crosses B0B2D (tools/lib_guards.tsv): a mixer in SOS's table B0AB9, which only the unreachable A6D15 reads
 B0A5B	unreachable	-	docs/rounds/final-7b.md	=B0A5B (tools/lib_guards.tsv): a mixer in SOS's table AEB75, which only the unreachable A6D15 reads
-A6CB3	unreachable	-	docs/rounds/final-7b.md	every path crosses A80F1 (tools/lib_guards.tsv): `mov ax, ds` for A77EB's sysex arm, which no song reaches
+A6CB3	inline	sos::event	sysex	`mov ax, ds`: the selector A77EB's sysex arm (A80F1) hands A609F with the buffer; DS is the flat data segment (base 0), so send_buf reads the buffer at its offset; gen_sysex puts sysex events in a playing track and the trace shows A6CB3 running
 C2D62	stubbed	shutdown::shutdown	shutdown	XnGine's world table freed (A117E, C0CCC, C32E6) when [C28CC] is set; its one call is inside XnGine's shut-down 12A230 (12A23B), which is stubbed (target/f9 call scan: no other call, no fixup)
 136A98	stubbed	shutdown::shutdown	shutdown	the renderer's two buffers ([136919], [136905]) freed (A117E); its one call is inside XnGine's shut-down 12A230 (12A231), which is stubbed (no other call, no fixup)
 149F98	stubbed	shutdown::shutdown	shutdown	the exception vector XnGine took back (DPMI 0203h with [149D84]:[149D80]) when [149D86] is set; its one call is inside XnGine's shut-down 12A230 (12A240), which is stubbed (no other call, no fixup)
 A2D9E	unreachable	-	docs/rounds/final-7-unreachable.txt	the memory checker's crash report (xxdef.c); every path crosses 18929C 6A648 (tools/lib_guards.tsv: abnormal termination): its calls are 6A648, in the break handler 6A606, and through [18929C], its initial value (the one fixup), which main replaces by 6A606 at 1005C
 A2B64	unreachable	-	docs/rounds/final-7-unreachable.txt	the memory checker's counts printed (A148C, A2B21); called only from A2D9E (A2E54), so every path crosses 18929C 6A648 (tools/lib_guards.tsv)
+# --- last-1 (docs/rounds/last-1.md): routines counted tested only by the static rule (audit-5), each traced or noted
+50069	stubbed	machine::fatal_box	jmem	the fatal error box: puts the message up, waits for a key and exits the game with code 10 (9DB11, the C exit, stubbed); every generator that reaches it stubs and logs it (emu.fatal_box), and Machine::fatal_box models what the rest of the game sees: [187CAD] cleared, the early return while [1962AA] is set, else the exit
+12B136	stubbed	engine::mouse_read	walk	XnGine's mouse read (int 33h, the mouse driver: hardware); stubbed and logged in every generator that reaches it, the Engine reads the front end's mouse there
+A2504	stubbed	sound::start	audiosfx	sosDIGIStartSample on the digital driver (the sound card's DMA; the HMIDRV debt): stubbed in gen_audiosfx, gen_sfxcache and gen_vid; sound.rs's `start` passes it to the hooks by address with the original's arguments and keeps the handle
+15FE6F	stubbed	xninit::vesa	xninit	a VESA BIOS call: real-mode int 10h through DPMI 0300h (hardware). Reached from 15FC00 (find_vesa) only once DPMI 0100h gave DOS memory: the harness fails 0100h (dos.py _int31's default, carry), so the original stops before it as find_vesa does; then from 15FCA7/15FDAA below
+15FCA7	stubbed	xninit::set_vesa	shutdown	a VESA mode set: called from 143600 only for a mode other than 13h (its one caller, 4FDB8 at 4FE16, passes 13h) and from XnGine's shut-down 143700 (14372A, restoring a VESA mode the machine had before: stubbed in gen_shutdown and the Engine) and 143740 (no call, no fixup)
+15FDAA	stubbed	xninit::mode_info	shutdown	the VESA mode's granularity steps (4F01h); its one call is in 15FCA7 (15FCD4), above
+48D21	dead	-	-	text.c's %prg handler for the region's ruler; shadowed: the macro parser (text.rs, 4A1A2's loop) takes the first entry whose code matches, and list 15 (codes after 'p', the only list holding it; checked over every first character) has an earlier 'prg' (48AE3) before this one at index 18; its only reference is that table entry (one fixup, page 17C000)

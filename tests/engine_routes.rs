@@ -1713,3 +1713,173 @@ fn last4_routes_run() {
         assert_eq!(q.defaulted().get(&a), None, "{a:x} runs for real");
     }
 }
+
+/// last-1's route: jmem.c's check (6A319) with the checks on and XnGine's
+/// flag [18DC24] set runs XnGine's vector check CE8D5 for real - a changed
+/// vector found ([CDE2F] its offset) and the kept copy at CDE4F put back
+/// over all 256, its box shown (the game ended: [1962AA] clear).
+#[test]
+fn last1_routes_run() {
+    let Some(mut e) = new_game() else { return };
+    let (kept, changed) = (0xC_DE4F, 0xC_DE2F);
+    for i in 0..0x100u32 {
+        e.m.w32(4 * i, 0x1000 + i);
+        e.m.w32(kept + 4 * i, 0x1000 + i);
+    }
+    e.m.w32(changed, 0);
+    e.m.w32(0x18_DC24, 1);
+    e.m.w8(0x19_62AA, 0);
+    // vectors 0, 1 and 8 may differ: nothing found
+    for v in [0, 1, 8] {
+        e.m.w32(4 * v, 7);
+    }
+    e.m.w8(0x18_7CAD, 1);
+    answer(&mut e, 0x6_A319, &[0x55]);
+    assert_eq!(e.m.r32(changed), 0, "the let-differ vectors pass");
+    assert_eq!(e.m.r32(0), 7, "nothing put back");
+    assert_eq!(e.m.exit_code, None, "no box");
+    // vector 21h changed: found, all put back, the box ends the game - and
+    // the check with it: the pool's first block, its header broken, is
+    // never looked at (its fault would note line 12Ch)
+    e.m.w32(4 * 0x21, 0xDEAD);
+    e.m.w8(0x18_7CAD, 1);
+    let pool = 0x1FF_F000;
+    for k in 0..0x100 {
+        e.m.w8(pool + k, 0);
+    }
+    e.m.w32(0x19_5E1C, pool);
+    // (the quests' list empty: [195A00] at zeroes, so the walk before the
+    // pool's reads no vectors)
+    e.m.w32(0x19_5A00, pool + 0x40);
+    e.m.w32(0x19_59A8, 0);
+    let boxes = e.h.errors.len();
+    answer(&mut e, 0x6_A319, &[0x55]);
+    assert_eq!(e.m.r32(daggerfall::heap::MC_LINE), 0x118, "the check ended at the box");
+    assert_eq!(e.h.errors.len(), boxes + 1, "one box: {:?}", &e.h.errors[boxes..]);
+    assert_eq!(e.m.r32(changed), 4 * 0x21, "the changed vector's offset");
+    assert_eq!(e.m.r32(4 * 0x21), 0x1021, "the copy put back");
+    assert_eq!(e.m.r32(0), 0x1000, "over all 256");
+    assert_eq!(e.m.exit_code, Some(10), "the box ended the game");
+    assert_eq!(e.defaulted().get(&0xC_E8D5), None, "CE8D5 runs for real");
+}
+
+fn c_string(e: &Engine, at: u32) -> Vec<u8> {
+    (at..).map(|a| e.m.r8(a)).take_while(|&b| b != 0).take(400).collect()
+}
+
+/// last-6's routes: hooks that did nothing. The conversation's answer
+/// 1664A (talk::hint) runs for real both by address and as the text
+/// expander's %hnt through the Engine's TextHooks - a topic already
+/// asked (+4 set) answers TEXT.RSC record 64h, expanded into 190FE4 - and
+/// XnGine's pointer moved in the creation screens is drawn (12B2D3:
+/// [12AC04/06] the place, [147964] bit 0 shown).
+#[test]
+fn last6_routes_run() {
+    use daggerfall::text::TextHooks;
+    let Some(mut e) = new_game() else { return };
+    let topic = 0x1FF_F000;
+    for i in 0..0x20 {
+        e.m.w8(topic + i, 0);
+    }
+    e.m.w16(topic + 4, 1);
+    e.m.w32(daggerfall::talk::TOPIC, topic);
+    e.m.w32(daggerfall::talk::ASKING, 2);
+    let work = daggerfall::text::WORK;
+    e.m.w8(work, 0);
+    let mut h = std::mem::take(&mut e.h);
+    let want = daggerfall::text::text_record(&mut e.m, &mut h, 0x64, 0, 0).map(|_| ());
+    e.h = h;
+    assert_eq!(want, Some(()), "record 64h expands");
+    let text = c_string(&e, work);
+    assert!(!text.is_empty(), "record 64h has text");
+    e.m.w8(work, 0);
+    assert_eq!(answer(&mut e, 0x1_664A, &[0]), work, "1664A says the answer into 190FE4");
+    assert_eq!(c_string(&e, work), text, "the answer's text");
+    e.m.w8(work, 0);
+    assert_eq!(TextHooks::hint(&mut e.h, &mut e.m, 0), Some(work), "%hnt through the Engine's hooks");
+    assert_eq!(c_string(&e, work), text, "%hnt's text");
+    assert_eq!(e.defaulted().get(&0x1_664A), None, "1664A runs for real");
+    // the questionnaire's pointer: moved and drawn
+    let mut q = daggerfall::enginequiz::Quiz::new(&mut e.h, &[]);
+    e.m.w16(0x14_7964, 0);
+    daggerfall::question::QuestionHooks::show_mouse(&mut q, &mut e.m);
+    assert_eq!(e.m.r16(0x14_7964) & 1, 1, "the pointer shown");
+    daggerfall::question::QuestionHooks::cursor(&mut q, &mut e.m, 0x55, 0x33);
+    assert_eq!((e.m.r16(0x12_AC04), e.m.r16(0x12_AC06)), (0x55, 0x33), "moved there");
+    daggerfall::question::QuestionHooks::hide_mouse(&mut q, &mut e.m);
+    assert_eq!(e.m.r16(0x14_7964) & 1, 0, "the pointer hidden");
+    // and the intro's (moved: hidden and shown there)
+    let mut i = daggerfall::enginequiz::Intro {
+        h: &mut e.h,
+        mouse: Default::default(),
+        keys: Default::default(),
+        boxes: Default::default(),
+        quiz: vec![],
+        answers: vec![],
+        screens: vec![],
+        name: String::new(),
+    };
+    daggerfall::intro::IntroHooks::cursor(&mut i, &mut e.m, 0x21, 0x12);
+    assert_eq!((e.m.r16(0x12_AC04), e.m.r16(0x12_AC06)), (0x21, 0x12), "the intro's pointer moved");
+    assert_eq!(e.m.r16(0x14_7964) & 1, 1, "and shown");
+    // where the caller stubs it (tests/creation.rs, as gen_creation),
+    // nothing
+    e.h.stubbed.push(0x12_B2D3);
+    let mut q = daggerfall::enginequiz::Quiz::new(&mut e.h, &[]);
+    daggerfall::question::QuestionHooks::cursor(&mut q, &mut e.m, 0x40, 0x40);
+    assert_eq!((e.m.r16(0x12_AC04), e.m.r16(0x12_AC06)), (0x21, 0x12), "a stubbed pointer stays");
+    e.h.stubbed.clear();
+    // the fatal box through the Engine's TextHooks: kept as an error
+    for (k, b) in b"no text\0".iter().enumerate() {
+        e.m.w8(topic + k as u32, *b);
+    }
+    e.h.errors.clear();
+    TextHooks::error(&mut e.h, &mut e.m, topic);
+    assert_eq!(e.h.errors, ["fatal: no text"], "the fatal box's text");
+    // %sp: the spellmaker's name entry, by address (its box's text)
+    assert!(TextHooks::spell_name(&mut e.h, &mut e.m).is_some(), "%sp answered");
+}
+
+/// last-5: 24AB1, the click on a background answer, under a feed
+/// (biography::click_answer): a click off every box takes nothing, a
+/// press on answer 2's box and its release take it (its sound plays
+/// through the Engine's sound route). Without a feed the default stands.
+#[test]
+fn last5_click_answer_runs() {
+    let Some(mut e) = new_game() else { return };
+    e.m.w16(0x19_0D64, 3);
+    let boxes = [[10u16, 10, 30, 30], [40, 40, 60, 60], [100, 100, 120, 120]];
+    for (i, b) in boxes.iter().enumerate() {
+        let at = 0x17_9F74 + (i as u32 + 1) * 0xC;
+        for (k, v) in b.iter().enumerate() {
+            e.m.w16(at + 2 * k as u32, *v);
+        }
+    }
+    // up; a click at (200, 150) on no box; one at (110, 105)
+    let script = [
+        (false, 200, 150),
+        (true, 200, 150),
+        (false, 200, 150),
+        (false, 110, 105),
+        (true, 110, 105),
+        (false, 110, 105),
+    ];
+    let frames = std::rc::Rc::new(std::cell::Cell::new(0usize));
+    let f = frames.clone();
+    e.h.feed = Some(Box::new(move |_| {
+        let n = f.get();
+        f.set(n + 1);
+        assert!(n < 1000, "the click never ended");
+        let (left, x, y) = script.get(n).copied().unwrap_or((false, 110, 105));
+        Input { left, at: Some((x, y)), ..Input::default() }
+    }));
+    answer(&mut e, 0x2_4AB1, &[]);
+    assert_eq!(e.m.r16(0x19_0D66), 2, "answer 2 taken");
+    assert_eq!(frames.get(), 6, "each mouse read a frame");
+    assert_eq!(e.defaulted().get(&0x2_4AB1), None, "24AB1 runs for real");
+    e.h.feed = None;
+    e.m.w16(0x19_0D66, 7);
+    answer(&mut e, 0x2_4AB1, &[]);
+    assert_eq!(e.m.r16(0x19_0D66), 7, "no feed: the default, nothing taken");
+    assert_eq!(e.defaulted().get(&0x2_4AB1), Some(&1), "no feed: by address");
+}

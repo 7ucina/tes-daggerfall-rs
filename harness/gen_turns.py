@@ -32,7 +32,17 @@ of the 48 entered and its own automap (26904 in a building) opened twice
 so; then 60 in Privateer's Hold, fed: a quick save to slot 0, the fall
 to the death, the death/load screen and main's restart into intro.c's
 3A3CE - its main menu's L, the load screen loading slot 0 - and the
-saved game played on)
+saved game played on; then 50 of a whole new game from main's restart:
+the intro's main menu, a character's creation fed through generate.c,
+the start quests and the tutorial's boxes; then 84 in Daggerfall (17,
+1231) at the shop of the 116 (`buy`), fed with the view's clicks kept:
+its clerk clicked and the menu's Talk button (769C6), in the
+conversation the polite tone, "where is" a bank asked (OKAY twice: the
+list, then the question), the second heading's first row asked so, then
+GOODBYE and walking off; then 40 outdoors near Privateer's Hold: the
+travel map's key, the whole map clicked in the region, a place on its
+map (the journey's dialog), cautious and camping out, its begin button
+(paid, the journey, the place entered), walking there)
 and runs its turns in a row on it, each turn's input written first exactly as
 the Engine's apply_input writes it (the scan table, the mouse buttons and
 motion, a BIOS tick, eight of XnGine's timer counts). Only what stands for
@@ -382,6 +392,41 @@ def buy_script(e):
             + click((42, 44), 2) + wait * 4 + [((0x48,), 0, 0, 0)] * 4)
 
 
+def talk_script(e):
+    # the shop of `buy` entered and the clerk clicked (as `buy_script`:
+    # the selling menu), its first button (769C6: the menu closed, 756C6
+    # the conversation, mode 0Ch); in the conversation (talk.c's buttons,
+    # 179B78) the polite tone, "where is" banks picked from the list,
+    # OKAY (the list of banks), OKAY (the question asked, the answer
+    # logged); the second heading, its list's first row, OKAY twice; then
+    # GOODBYE (15F4E) and walking back from the counter
+    def click(at, b=1):
+        return [((), 0, 0, 0, at), ((), b, 0, 0, at), ((), 0, 0, 0, at)]
+    wait = [((), 0, 0, 0)]
+    out = (click((2, 2), 2) + wait + [((0x4d,), 0, 0, 0)] * 11 + [((0x48,), 0, 0, 0)] * 8 + wait
+           + click((160, 72), 2) + wait * 2)
+    for at in ((160, 64), (260, 20), (30, 86), (55, 190), (55, 190), (55, 40), (30, 78), (55, 190),
+               (55, 190), (150, 187)):
+        out += click(at) + wait * 2
+    return out + wait + [((0x50,), 0, 0, 0)] * 4
+
+
+def travel_script(e):
+    # the travel map's key (action 1Bh's binding: 9A993, mode 13h); the
+    # whole map clicked in region 11h (its map shown), a place on it
+    # clicked (location 1, the Ashwyns Farmstead: the journey's dialog),
+    # its speed cautious and its nights camping out, then its begin button
+    # (9C3E7: paid, the journey 9CEC4, the map closed and the place
+    # entered 876AD); walking there
+    def click(at, b=1):
+        return [((), 0, 0, 0, at), ((), b, 0, 0, at), ((), 0, 0, 0, at)]
+    wait = [((), 0, 0, 0)]
+    out = wait + [((e.u8(BINDINGS + 0x1B),), 0, 0, 0)] + wait * 2
+    for at in ((60, 70), (218, 36), (100, 55), (215, 87), (245, 102)):
+        out += click(at) + wait * 2
+    return out + wait * 2 + [((0x48,), 0, 0, 0)] * 9
+
+
 def save_script(e):
     # control and B (input.c's quick save: 7B222 saving) in the first
     # turn; its frames fed (Enter acts on slot 0, its name box taken by
@@ -489,7 +534,9 @@ STARTS = [(None, None, None), ((17, 179, 't'), None, None), ((23, 0, 't'), None,
           (None, 16, character, automap_script, AUTOMAP_FEED),
           ((23, 0, 't'), 17, house, house_map_script, AUTOMAP_FEED),
           (None, 60, fall, restart_script, 'seq 1c;-;1c;-;26;-'),
-          (None, 50, leave, walk_script, os.environ.get('TURN_SEQ', CREATION_FEED))]
+          (None, 50, leave, walk_script, os.environ.get('TURN_SEQ', CREATION_FEED)),
+          ((17, 1231, 't'), 84, buy, talk_script, 'view'),
+          ((17, 179, 't'), 40, character, travel_script, 'view')]
 # DGROUP's C runtime start-up stack: residue of the DOS start-up the
 # Engine doesn't run (nothing reads it), zeroed in the digest
 RESIDUE = (0x1B53D8, 0x1B5520)

@@ -23,7 +23,9 @@ the timer's arrays, then [18BA98]) | the messages of the 500
 interrupts | the state after them | the changes before the jump (track
 index: c the bit cleared, z no table (and the byte at 0 set to 2), nN the count byte set to N and
 the entries past the first copies of it, lJ:X
-label J set to X)."""
+label J set to X; 0:f every channel record taken at priority 0, a free
+one's held group pointed at an empty one at 300100h; then pV a track's
+priority +77h set to V, qV its link +95h to V)."""
 import os
 import random
 import struct
@@ -148,6 +150,30 @@ for case in range(N):
             e.w16(q + 1 + 6 * jj, v)
             mods.append('%x:l%x:%x' % (i, jj, v))
         to = v
+    if r.random() < 0.3:
+        # every channel record taken at priority 0: a track the jump
+        # puts back finds none to steal and is queued (A7416); a free
+        # one's group of held tracks made an empty one (at 300100h)
+        base = e.u32(0x18c03c)
+        e.w8(0x300100, 0)
+        for j in range(nchan):
+            rec = base + 1 + 0x24 * j
+            if not e.u8(rec + 1) & 0x80:
+                e.w32(rec + 0x20, 0x300100)
+            e.w8(rec + 1, e.u8(rec + 1) | 0x80)
+            e.w32(rec + 0x10, 0)
+        mods.append('0:f')
+        # the queue's order: the tracks' priorities (+77h, signed) drawn
+        # and their links (+95h) left stale
+        for i, t in enumerate(tracks):
+            if r.random() < 0.6:
+                v = r.choice([0, 1, 5, 0x7f, 0x7fff, 0x8000, 0xfffb, 0xffff, r.randrange(0x10000)])
+                e.w16(t + 0x77, v)
+                mods.append('%x:p%x' % (i, v))
+            if r.random() < 0.5:
+                v = r.getrandbits(32)
+                e.w32(t + 0x95, v)
+                mods.append('%x:q%x' % (i, v))
     to = to - 0x10000 if to & 0x8000 else to
     ret = e.call(0xb1437, eax=hdr, edx=to & 0xFFFFFFFF, budget=50_000_000)
     jump = digest(msgs)

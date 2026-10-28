@@ -570,6 +570,13 @@ impl Defaults {
                     let _ = crate::xninit::move_pointer(m, a(0), a(1));
                     return 0;
                 }
+                // 24AB1: the click on a background answer (biography.rs),
+                // on the front end's input; without a feed it would never
+                // end, so the default stands
+                0x2_4AB1 if self.feed.is_some() => {
+                    let _ = crate::biography::click_answer(m, &mut Clicking(self));
+                    return 0;
+                }
                 // 7EE38: the save's thumbnail of the screen (options.rs)
                 0x7_EE38 => {
                     let _ = crate::options::thumbnail(m);
@@ -1159,6 +1166,12 @@ impl Defaults {
                 crate::enginecast::cast(self, m, a(0), a(1), a(2));
                 return 0;
             }
+            // 1664A(alt): the conversation's answer said into 190FE4, the
+            // text expander's %hnt and %hnt2 (talk::hint, with the
+            // conversation screen's hooks); 0 where the original faults
+            0x1_664A => {
+                return crate::talk::hint(m, &mut Screens(self), args.first().copied().unwrap_or(0)).unwrap_or(0);
+            }
             // 5A72F: a minute of a creature's effects (enginecast.rs)
             0x5_A72F => {
                 crate::enginecast::tick(self, m, args.first().copied().unwrap_or(0));
@@ -1231,6 +1244,35 @@ impl Defaults {
 /// outside engine.rs), appended to FILE for its first few answers - the
 /// inventory of what's still defaulted (docs/rounds/wholeframe-5.md).
 fn note_default(addr: u32, count: u64) {
+    note_line(addr, count, "");
+}
+
+thread_local! {
+    /// `noop`'s count per address (the inventory's first few of each).
+    static NOOPS: std::cell::RefCell<BTreeMap<u32, u64>> = const { std::cell::RefCell::new(BTreeMap::new()) };
+}
+
+/// A hook that stands for the routine at `addr` and does nothing on
+/// purpose (the display's copy, the mouse's drawing, a stale stack word
+/// left 0, a trait's default where its port isn't wired): no answer, but
+/// with ENGINE_DEFAULTS listed as `noop` beside the defaulted addresses,
+/// so a hook left empty by mistake shows in the inventory
+/// (tools/defaults_inventory.sh; tools/silent_hooks.py lists any hook
+/// that does nothing without this; docs/rounds/last-6.md).
+pub fn noop(addr: u32) {
+    if std::env::var_os("ENGINE_DEFAULTS").is_none() {
+        return;
+    }
+    let count = NOOPS.with(|n| {
+        let mut n = n.borrow_mut();
+        let c = n.entry(addr).or_insert(0);
+        *c += 1;
+        *c
+    });
+    note_line(addr, count, "\tnoop");
+}
+
+fn note_line(addr: u32, count: u64, kind: &str) {
     let Some(path) = std::env::var_os("ENGINE_DEFAULTS") else { return };
     if count > 4 {
         return;
@@ -1246,7 +1288,7 @@ fn note_default(addr: u32, count: u64) {
     use std::io::Write;
     if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
         // one write (O_APPEND): the test threads' lines don't interleave
-        let _ = f.write_all(format!("{addr:x}\t{test}\t{}\n", frames.join(" < ")).as_bytes());
+        let _ = f.write_all(format!("{addr:x}\t{test}\t{}{kind}\n", frames.join(" < ")).as_bytes());
     }
 }
 
@@ -1411,7 +1453,11 @@ impl RegionHooks for Defaults {
 }
 
 impl MapHooks for Defaults {
-    fn save_bits(&mut self, _m: &mut Machine, _region: u32) {}
+    /// 1DC12 for real (map.rs): the old region's discovery bits saved,
+    /// a rand() a location.
+    fn save_bits(&mut self, m: &mut Machine, region: u32) {
+        let _ = map::save_bits(m, self, region);
+    }
     fn location_id(&mut self, m: &mut Machine, x: u32, z: u32) -> u32 {
         self.answer(m, 0xC_2D81, &[x, z])
     }
@@ -1715,6 +1761,28 @@ pub(crate) struct Creating<'a> {
     pub(crate) answers: std::collections::VecDeque<u16>,
 }
 
+/// 24AB1's calls under a feed: the mouse read a frame fed (the frame
+/// shown CDD81 is that same frame: nothing more), the cursor moved for
+/// real (12B2D3), the click sound by address.
+struct Clicking<'a>(&'a mut Defaults);
+
+impl crate::biography::BioHooks for Clicking<'_> {
+    fn call(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32 {
+        match addr {
+            0x12_B136 => {
+                self.0.present(m);
+                0
+            }
+            0x12_B2D3 => {
+                let _ = crate::xninit::move_pointer(m, args[0], args[1]);
+                0
+            }
+            0xC_DD81 => 0,
+            _ => self.0.answer(m, addr, args),
+        }
+    }
+}
+
 impl crate::archive::ArchiveHooks for Creating<'_> {
     fn error(&mut self, m: &mut Machine, msg: u32) {
         crate::archive::ArchiveHooks::error(self.h, m, msg);
@@ -1727,6 +1795,14 @@ impl crate::text::TextHooks for Creating<'_> {
     }
     fn building_npc(&mut self, m: &mut Machine, building: u32) -> u32 {
         crate::text::TextHooks::building_npc(self.h, m, building)
+    }    fn error(&mut self, m: &mut Machine, msg: u32) {
+        crate::text::TextHooks::error(self.h, m, msg)
+    }
+    fn hint(&mut self, m: &mut Machine, alt: u32) -> Option<u32> {
+        crate::text::TextHooks::hint(self.h, m, alt)
+    }
+    fn spell_name(&mut self, m: &mut Machine) -> Option<u32> {
+        crate::text::TextHooks::spell_name(self.h, m)
     }
 }
 
@@ -1764,8 +1840,14 @@ impl crate::character::StoryHooks for Creating<'_> {
     fn draw(&mut self, m: &mut Machine, text: u32, x: i32, y: i32) {
         self.h.answer(m, 0x7_CA1F, &[text, x as u32, y as u32]);
     }
-    /// 24AB1: the next scripted answer (0 when the script runs out).
-    fn choose(&mut self, _m: &mut Machine) -> u16 {
+    /// 24AB1: with the front end's feed, the click on an answer for real
+    /// (biography.rs), each mouse read a frame fed; else the next scripted
+    /// answer (0 when the script runs out).
+    fn choose(&mut self, m: &mut Machine) -> u16 {
+        if self.h.feed.is_some() {
+            self.h.answer(m, 0x2_4AB1, &[]);
+            return m.r16(0x19_0D66);
+        }
         self.answers.pop_front().unwrap_or(0)
     }
     fn message(&mut self, m: &mut Machine, id: u32, flag: u32) {
@@ -1945,6 +2027,19 @@ impl crate::text::TextHooks for Defaults {
     fn building_npc(&mut self, m: &mut Machine, building: u32) -> u32 {
         crate::quest::building_keeper(m, building)
     }
+    /// 50069, the fatal box: as `answer` keeps it.
+    fn error(&mut self, m: &mut Machine, msg: u32) {
+        self.answer(m, 0x5_0069, &[msg]);
+    }
+    /// 1664A (%hnt, %hnt2): the conversation's answer, for real
+    /// (talk::hint, routed in `answer`).
+    fn hint(&mut self, m: &mut Machine, alt: u32) -> Option<u32> {
+        crate::talk::hint(m, &mut Screens(self), alt)
+    }
+    /// 37856 (%sp): the spellmaker's name entry (enginelast.rs's route).
+    fn spell_name(&mut self, m: &mut Machine) -> Option<u32> {
+        Some(self.answer(m, 0x3_7856, &[]))
+    }
 }
 
 impl crate::faction::FactionHooks for Defaults {
@@ -2110,10 +2205,6 @@ impl crate::logbook::LogOpenHooks for Defaults {
     fn release_key(&mut self, m: &mut Machine) {
         m.w8(0x14_2309, 0);
     }
-    /// 6B0ED (back from the copy page): by default.
-    fn back(&mut self, m: &mut Machine) {
-        self.answer(m, 0x6_B0ED, &[]);
-    }
     /// 3B1F3(1): the sheet reopened, for real.
     fn sheet(&mut self, m: &mut Machine) {
         let _ = crate::charsheet::open(m, self, 1);
@@ -2130,6 +2221,21 @@ impl Defaults {
             let inp = f(m);
             apply_input(m, &inp);
         }
+    }
+
+    /// XnGine's mouse pointer for real (xninit.rs): moved to (x, y)
+    /// (12B2D3), hidden (12B2EB) or shown (12B3ED) - drawn into the
+    /// screen as the original's; nothing where the caller stubs it
+    /// (tests/creation.rs, as gen_creation does).
+    pub(crate) fn pointer(&mut self, m: &mut Machine, addr: u32, x: i32, y: i32) {
+        if self.stubbed.contains(&addr) {
+            return;
+        }
+        let _ = match addr {
+            0x12_B2D3 => crate::xninit::move_pointer(m, x as u32, y as u32),
+            0x12_B2EB => crate::xninit::hide_pointer(m),
+            _ => crate::xninit::show_pointer(m),
+        };
     }
 
     /// 425F2, a frame's input, for real (input.rs: the box buttons' keys
@@ -2191,7 +2297,11 @@ impl crate::pflc::FlcHooks for Movie<'_> {
     fn palette(&mut self, m: &mut Machine, pal: u32, from: u32, n: u32) {
         crate::enginedraw::set_dac(m, &mut self.0.dac, pal, from, n);
     }
-    fn present(&mut self, _: &mut Machine, _: u32) {}
+    /// The film's frame copied to the VGA page (A1023): the front end's
+    /// screen, its input taken in `mouse`.
+    fn present(&mut self, _: &mut Machine, _: u32) {
+        noop(0xA_1023);
+    }
     fn mouse(&mut self, m: &mut Machine) {
         self.0.present(m);
     }
@@ -2260,7 +2370,12 @@ impl crate::vid::VidHooks for Vid<'_> {
     }
     fn call(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32 {
         match addr {
-            0x9_94F0 | 0x9_957D | 0x6_9B0E | 0x6_9B53 => 0,
+            // DPMI's lock and unlock, the 140 Hz timer slot added and
+            // removed: nothing to keep (the slot is the game's own)
+            0x9_94F0 | 0x9_957D | 0x6_9B0E | 0x6_9B53 => {
+                noop(addr);
+                0
+            }
             0x12_B136 => {
                 if !std::mem::replace(&mut self.fed, false) {
                     self.d.present(m);
@@ -2334,6 +2449,14 @@ impl crate::text::TextHooks for Screens<'_> {
     }
     fn building_npc(&mut self, m: &mut Machine, building: u32) -> u32 {
         crate::text::TextHooks::building_npc(self.0, m, building)
+    }    fn error(&mut self, m: &mut Machine, msg: u32) {
+        crate::text::TextHooks::error(self.0, m, msg)
+    }
+    fn hint(&mut self, m: &mut Machine, alt: u32) -> Option<u32> {
+        crate::text::TextHooks::hint(self.0, m, alt)
+    }
+    fn spell_name(&mut self, m: &mut Machine) -> Option<u32> {
+        crate::text::TextHooks::spell_name(self.0, m)
     }
 }
 
@@ -2380,8 +2503,11 @@ impl crate::automap::AutomapHooks for Screens<'_> {
     fn release_key(&mut self, m: &mut Machine) {
         self.0.let_go(m, 1);
     }
-    /// The buffer as the last pick left it.
-    fn stale_pick(&mut self, _: &mut Machine, _: u32) {}
+    /// The buffer as the last pick left it: the stack's leftovers, which
+    /// the port doesn't keep (2747E's local).
+    fn stale_pick(&mut self, _: &mut Machine, _: u32) {
+        noop(0x2_747E);
+    }
 }
 
 impl crate::savescreen::SaveScreenHooks for Screens<'_> {
@@ -2803,10 +2929,10 @@ impl crate::travelbuttons::ButtonHooks for Screens<'_> {
                 m.w8(0x19_6271, 1);
                 self.0.answer(m, addr, args)
             }
-            0xC_DD81 => {
-                self.0.present(m);
-                0
-            }
+            // CDD81 (the map closed, the journey's fades) is the palette
+            // shown, not a modal loop's frame: no input is taken there
+            // (gen_turns presents frames only in the boxes', the save
+            // screen's and the automap's loops)
             _ => self.0.answer(m, addr, args),
         }
     }

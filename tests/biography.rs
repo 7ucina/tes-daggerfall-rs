@@ -1,6 +1,7 @@
 //! career.c's biography viewer against the original
 //! (harness/gen_biography.py): the screen 255B7, a page drawn 2576B, page
-//! down 254E2 and up 25539, the lines counted 2581C and 24BD9's pick; the
+//! down 254E2 and up 25539, the lines counted 2581C, 24BD9's pick and
+//! 24AB1's click on an answer (its own block of 200 at the end); the
 //! result, the calls by address (the stubs' planned answers, the mouse's
 //! script), DGROUP, the item area, the top page and the screen compared,
 //! faults included.
@@ -19,8 +20,9 @@ fn put(m: &mut Machine, a: u32, b: &[u8]) {
 }
 
 /// The stubs: logged, 6CB53 answering from the case's queue; the mouse
-/// read plays the script, then lets go and clicks the third button.
-struct Rec(Vec<String>, Vec<u32>, Vec<(u8, u16, u16)>);
+/// read plays the script, then lets go and clicks the third button (the
+/// click cases: presses and lets go at (50h, 50h), in answer 0's box).
+struct Rec(Vec<String>, Vec<u32>, Vec<(u8, u16, u16)>, bool);
 
 impl BioHooks for Rec {
     fn call(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32 {
@@ -28,6 +30,8 @@ impl BioHooks for Rec {
             common::log(m, &mut self.0, "12b136".to_string());
             let (b, x, y) = if !self.2.is_empty() {
                 self.2.remove(0)
+            } else if self.3 {
+                (u8::from(m.r8(0x12_AC00) == 0), 0x50, 0x50)
             } else if m.r8(0x19_6279) & 1 != 0 {
                 (0, 0x120, 0xC0)
             } else {
@@ -91,7 +95,7 @@ fn matches_original() {
                 (v[0] as u8, v[1] as u16, v[2] as u16)
             })
             .collect();
-        let mut h = Rec(Vec::new(), answers, script);
+        let mut h = Rec(Vec::new(), answers, script, head[0] == "click");
         let got = common::run(&mut m, |m| {
             let v = match head[0] {
                 "show" => {
@@ -113,6 +117,10 @@ fn matches_original() {
                 }
                 "pick" => {
                     bio::pick_answer(m);
+                    None
+                }
+                "click" => {
+                    bio::click_answer(m, &mut h)?;
                     None
                 }
                 op => panic!("op {op}"),
@@ -139,5 +147,5 @@ fn matches_original() {
         }
         cases += 1;
     }
-    assert_eq!(cases, 1200);
+    assert_eq!(cases, 1400);
 }

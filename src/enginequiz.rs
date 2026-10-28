@@ -49,6 +49,14 @@ impl crate::text::TextHooks for Quiz<'_> {
     }
     fn building_npc(&mut self, m: &mut Machine, building: u32) -> u32 {
         crate::text::TextHooks::building_npc(self.h, m, building)
+    }    fn error(&mut self, m: &mut Machine, msg: u32) {
+        crate::text::TextHooks::error(self.h, m, msg)
+    }
+    fn hint(&mut self, m: &mut Machine, alt: u32) -> Option<u32> {
+        crate::text::TextHooks::hint(self.h, m, alt)
+    }
+    fn spell_name(&mut self, m: &mut Machine) -> Option<u32> {
+        crate::text::TextHooks::spell_name(self.h, m)
     }
 }
 
@@ -57,7 +65,9 @@ impl QuestionHooks for Quiz<'_> {
         disk::load_file(m, self, name, dest)
     }
     /// The screen is the front end's to show.
-    fn flip(&mut self, _m: &mut Machine, _line: u32) {}
+    fn flip(&mut self, _m: &mut Machine, _line: u32) {
+        crate::engine::noop(0xA_1023);
+    }
     fn mouse(&mut self, m: &mut Machine) -> bool {
         if let Some(feed) = self.h.feed.as_mut() {
             let inp = feed(m);
@@ -76,9 +86,15 @@ impl QuestionHooks for Quiz<'_> {
             _ => false,
         }
     }
-    fn cursor(&mut self, _m: &mut Machine, _x: i32, _y: i32) {}
-    fn hide_mouse(&mut self, _m: &mut Machine) {}
-    fn show_mouse(&mut self, _m: &mut Machine) {}
+    fn cursor(&mut self, m: &mut Machine, x: i32, y: i32) {
+        self.h.pointer(m, 0x12_B2D3, x, y);
+    }
+    fn hide_mouse(&mut self, m: &mut Machine) {
+        self.h.pointer(m, 0x12_B2EB, 0, 0);
+    }
+    fn show_mouse(&mut self, m: &mut Machine) {
+        self.h.pointer(m, 0x12_B3ED, 0, 0);
+    }
     fn keys(&mut self, m: &mut Machine) {
         self.h.answer(m, 0x4_FF57, &[0]);
     }
@@ -123,6 +139,7 @@ impl QuestionHooks for Quiz<'_> {
     }
     /// The class offered is taken.
     fn confirm(&mut self, _m: &mut Machine, _id: u32) -> u32 {
+        crate::engine::noop(0x3_B0B4);
         0
     }
 }
@@ -160,6 +177,14 @@ impl crate::text::TextHooks for Gen<'_> {
     }
     fn building_npc(&mut self, m: &mut Machine, building: u32) -> u32 {
         crate::text::TextHooks::building_npc(self.h, m, building)
+    }    fn error(&mut self, m: &mut Machine, msg: u32) {
+        crate::text::TextHooks::error(self.h, m, msg)
+    }
+    fn hint(&mut self, m: &mut Machine, alt: u32) -> Option<u32> {
+        crate::text::TextHooks::hint(self.h, m, alt)
+    }
+    fn spell_name(&mut self, m: &mut Machine) -> Option<u32> {
+        crate::text::TextHooks::spell_name(self.h, m)
     }
 }
 
@@ -168,7 +193,9 @@ impl crate::generate::GenerateHooks for Gen<'_> {
         disk::load_file(m, self, name, dest)
     }
     /// The screen is the front end's to show.
-    fn flip(&mut self, _m: &mut Machine, _file: u32, _line: u32) {}
+    fn flip(&mut self, _m: &mut Machine, _file: u32, _line: u32) {
+        crate::engine::noop(0xA_1023);
+    }
     fn mouse(&mut self, m: &mut Machine) -> bool {
         if let Some(feed) = self.h.feed.as_mut() {
             let inp = feed(m);
@@ -187,9 +214,15 @@ impl crate::generate::GenerateHooks for Gen<'_> {
             None => false,
         }
     }
-    fn cursor(&mut self, _m: &mut Machine, _x: i32, _y: i32) {}
-    fn hide_mouse(&mut self, _m: &mut Machine) {}
-    fn show_mouse(&mut self, _m: &mut Machine) {}
+    fn cursor(&mut self, m: &mut Machine, x: i32, y: i32) {
+        self.h.pointer(m, 0x12_B2D3, x, y);
+    }
+    fn hide_mouse(&mut self, m: &mut Machine) {
+        self.h.pointer(m, 0x12_B2EB, 0, 0);
+    }
+    fn show_mouse(&mut self, m: &mut Machine) {
+        self.h.pointer(m, 0x12_B3ED, 0, 0);
+    }
     fn frame(&mut self, m: &mut Machine) -> Option<()> {
         self.h.answer(m, 0x4_25F2, &[]);
         Some(())
@@ -274,9 +307,15 @@ impl crate::custom::CustomHooks for Custom<'_> {
             }
         }
     }
-    fn cursor(&mut self, _m: &mut Machine, _x: i32, _y: i32) {}
-    fn hide_mouse(&mut self, _m: &mut Machine) {}
-    fn show_mouse(&mut self, _m: &mut Machine) {}
+    fn cursor(&mut self, m: &mut Machine, x: i32, y: i32) {
+        self.h.pointer(m, 0x12_B2D3, x, y);
+    }
+    fn hide_mouse(&mut self, m: &mut Machine) {
+        self.h.pointer(m, 0x12_B2EB, 0, 0);
+    }
+    fn show_mouse(&mut self, m: &mut Machine) {
+        self.h.pointer(m, 0x12_B3ED, 0, 0);
+    }
     fn font(&mut self, m: &mut Machine, n: u32) {
         crate::screen::font_select(m, n);
     }
@@ -302,7 +341,9 @@ impl crate::custom::CustomHooks for Custom<'_> {
         self.h.answer(m, 0x6_998C, &[n]);
     }
     /// The screen is the front end's to show.
-    fn flip(&mut self, _m: &mut Machine, _src: u32, _line: u32) {}
+    fn flip(&mut self, _m: &mut Machine, _src: u32, _line: u32) {
+        crate::engine::noop(0xA_1023);
+    }
 }
 
 impl crate::customclass::ClassHooks for Custom<'_> {
@@ -382,8 +423,13 @@ impl crate::intro::IntroHooks for Intro<'_> {
         disk::load_file(m, self, name, dest)
     }
     /// The screen is the front end's to show.
-    fn flip(&mut self, _m: &mut Machine, _file: u32, _line: u32) {}
-    fn vga_clear(&mut self, _m: &mut Machine, _line: u32) {}
+    fn flip(&mut self, _m: &mut Machine, _file: u32, _line: u32) {
+        crate::engine::noop(0xA_1023);
+    }
+    /// The VGA page cleared (A0040): the front end's screen.
+    fn vga_clear(&mut self, _m: &mut Machine, _line: u32) {
+        crate::engine::noop(0xA_0040);
+    }
     fn mouse(&mut self, m: &mut Machine) -> bool {
         if let Some(feed) = self.h.feed.as_mut() {
             let inp = feed(m);
@@ -400,7 +446,9 @@ impl crate::intro::IntroHooks for Intro<'_> {
             None => false,
         }
     }
-    fn cursor(&mut self, _m: &mut Machine, _x: i32, _y: i32) {}
+    fn cursor(&mut self, m: &mut Machine, x: i32, y: i32) {
+        self.h.pointer(m, 0x12_B2D3, x, y);
+    }
     fn key(&mut self, m: &mut Machine) -> u8 {
         if self.h.feed.is_some() {
             return crate::textfield::last_key(m);
@@ -479,14 +527,19 @@ impl crate::intro::IntroHooks for Restart<'_> {
     fn load_file(&mut self, m: &mut Machine, name: u32, dest: u32) -> Option<u32> {
         disk::load_file(m, self, name, dest)
     }
-    fn flip(&mut self, _m: &mut Machine, _file: u32, _line: u32) {}
-    fn vga_clear(&mut self, _m: &mut Machine, _line: u32) {}
+    fn flip(&mut self, _m: &mut Machine, _file: u32, _line: u32) {
+        crate::engine::noop(0xA_1023);
+    }
+    /// The VGA page cleared (A0040): the front end's screen.
+    fn vga_clear(&mut self, _m: &mut Machine, _line: u32) {
+        crate::engine::noop(0xA_0040);
+    }
     fn mouse(&mut self, m: &mut Machine) -> bool {
         self.0.present(m);
         true
     }
     fn cursor(&mut self, m: &mut Machine, x: i32, y: i32) {
-        let _ = crate::xninit::move_pointer(m, x as u32, y as u32);
+        self.0.pointer(m, 0x12_B2D3, x, y);
     }
     fn key(&mut self, m: &mut Machine) -> u8 {
         crate::textfield::last_key(m)
@@ -549,6 +602,14 @@ impl crate::text::TextHooks for RestartGen<'_> {
     }
     fn building_npc(&mut self, m: &mut Machine, building: u32) -> u32 {
         crate::text::TextHooks::building_npc(self.0, m, building)
+    }    fn error(&mut self, m: &mut Machine, msg: u32) {
+        crate::text::TextHooks::error(self.0, m, msg)
+    }
+    fn hint(&mut self, m: &mut Machine, alt: u32) -> Option<u32> {
+        crate::text::TextHooks::hint(self.0, m, alt)
+    }
+    fn spell_name(&mut self, m: &mut Machine) -> Option<u32> {
+        crate::text::TextHooks::spell_name(self.0, m)
     }
 }
 
@@ -556,19 +617,21 @@ impl crate::generate::GenerateHooks for RestartGen<'_> {
     fn load_file(&mut self, m: &mut Machine, name: u32, dest: u32) -> Option<u32> {
         disk::load_file(m, self, name, dest)
     }
-    fn flip(&mut self, _m: &mut Machine, _file: u32, _line: u32) {}
+    fn flip(&mut self, _m: &mut Machine, _file: u32, _line: u32) {
+        crate::engine::noop(0xA_1023);
+    }
     fn mouse(&mut self, m: &mut Machine) -> bool {
         self.0.present(m);
         true
     }
     fn cursor(&mut self, m: &mut Machine, x: i32, y: i32) {
-        let _ = crate::xninit::move_pointer(m, x as u32, y as u32);
+        self.0.pointer(m, 0x12_B2D3, x, y);
     }
     fn hide_mouse(&mut self, m: &mut Machine) {
-        let _ = crate::xninit::hide_pointer(m);
+        self.0.pointer(m, 0x12_B2EB, 0, 0);
     }
     fn show_mouse(&mut self, m: &mut Machine) {
-        let _ = crate::xninit::show_pointer(m);
+        self.0.pointer(m, 0x12_B3ED, 0, 0);
     }
     fn frame(&mut self, m: &mut Machine) -> Option<()> {
         self.0.frame_input(m);

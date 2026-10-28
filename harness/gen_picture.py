@@ -15,6 +15,7 @@ Line: n seed size dir | op ; op ... | ok / fault MSG / bound AT / hang MSG / exi
 Plants (aimed blocks, after 136026): P v  [15C158]=v     G c e  [134BFA]=c, [134BFE]=e
 Ops (hex): F s r f=x  135D00(s, r, f) gave x     H s r b=x  135DE4(s, r; EBX b) gave x
            E  135E90     R  135E39     C v  [1343C0]=v     T v  [46C]=v
+           Z  1360CC (the heap and the drawer pool's block freed; a run's last)
 A bound (a loop past LOOP_LIMIT visits, stopped where the port stops), a
 fault or a game exit stops the last op (written without a result); its
 state is still compared (an exit before any op: 136026's or 15C200's
@@ -266,6 +267,12 @@ def case(e, d, snap, r, n, aim=0):
             ops.append('G %x %x' % (c, en))
         for _ in range(rr.randrange(3, 24) if aim not in (2, 6) else rr.randrange(20, 80)):
             step(e, rr, slots, st, ops, aim)
+        if rr.random() < 0.15:
+            # the heap released (1360CC: its blocks freed, then the drawer
+            # pool's 15C260)
+            st['pending'] = 'Z'
+            e.call(0x1360cc)
+            ops.append('Z')
     except emu.GameExit:
         if st['pending']:
             ops.append(st['pending'])

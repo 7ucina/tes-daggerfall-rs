@@ -452,6 +452,7 @@ pub trait DamageHooks {
     /// The stale word 5A9F8's start (5AFD5) reads (effect::start's
     /// `stale`, used when the cast lands on its own record).
     fn strike_stale(&mut self, _: &mut Machine) -> u32 {
+        crate::engine::noop(0x5_AFD5);
         0
     }
     /// 5AAE4(attacker, target, spell): a creature's weapon casts.
@@ -954,11 +955,13 @@ pub struct RealBreak<'a, H>(pub &'a mut H);
 struct BreakVia<'a, H>(&'a mut H);
 
 impl<H: DamageHooks + BreakSide> crate::text::TextHooks for BreakVia<'_, H> {
-    fn quest_symbol(&mut self, _: &mut Machine, _: u32, _: u32, _: u32) -> Option<u32> {
-        None // a quest symbol in an item's name: not modelled
+    // an item's name has no %-codes: these are never reached, but run as
+    // the original's would if one were (2CE9E by address, 342E3 for real)
+    fn quest_symbol(&mut self, m: &mut Machine, name: u32, kind: u32, other: u32) -> Option<u32> {
+        Some(self.0.quest_call(m, 0x2_CE9E, &[name, kind, other]))
     }
-    fn building_npc(&mut self, _: &mut Machine, _: u32) -> u32 {
-        0
+    fn building_npc(&mut self, m: &mut Machine, building: u32) -> u32 {
+        crate::quest::building_keeper(m, building)
     }
 }
 

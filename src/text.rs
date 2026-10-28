@@ -67,18 +67,22 @@ pub trait TextHooks {
     /// 342E3: the person keeping building record `building` (0: nobody).
     fn building_npc(&mut self, m: &mut Machine, building: u32) -> u32;
     /// 50069: the fatal error box's message (Machine::fatal_box ends the
-    /// game); a handler gave no text.
-    fn error(&mut self, _m: &mut Machine, _msg: u32) {}
+    /// game); a handler gave no text. Nothing by default (`engine::noop`).
+    fn error(&mut self, _m: &mut Machine, _msg: u32) {
+        crate::engine::noop(0x5_0069);
+    }
     /// 1664A (%hnt, %hnt2): the conversation's answer to its topic said
     /// into 190FE4 (talk::hint, `alt` its second answer); None by default:
     /// hooks without a conversation leave the code unported.
     fn hint(&mut self, _m: &mut Machine, _alt: u32) -> Option<u32> {
+        crate::engine::noop(0x1_664A);
         None
     }
     /// 37856 (%sp): the spellmaker's name entry (spellmaker::name_entry:
     /// 8C566's text field, then the box 3EC2A, whose EAX is the text);
     /// None by default: hooks without the box leave the code unported.
     fn spell_name(&mut self, _m: &mut Machine) -> Option<u32> {
+        crate::engine::noop(0x3_7856);
         None
     }
     /// 3D412's directory size is read (2 bytes) into a stack local
@@ -990,6 +994,8 @@ fn handler(m: &mut Machine, h: &mut impl TextHooks, at: u32) -> Option<u32> {
         // faction names (192EE + 3)
         0x4_74EF => faction_name(m, m.r16(m.r32(0x19_5A9C) + 0x12) as i16 as i32 as u32),
         0x4_8AE3 => faction_name(m, m.r16(m.r32(0x19_5B30) + 0x4C) as i16 as i32 as u32),
+        // list 15's second %prg: never reached, the parse below takes the
+        // first matching entry (48AE3)
         0x4_8D21 => {
             let r = m.r8(m.r32(0x19_671C) + 1) as u32;
             faction_name(m, m.r16(0x18_F090 + 0x50 * r) as i16 as i32 as u32)
