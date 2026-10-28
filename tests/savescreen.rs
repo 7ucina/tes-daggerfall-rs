@@ -50,6 +50,7 @@ struct Rec {
     answer: u8,
     seed: u64,
     open: (bool, u32),
+    nofile: String,
 }
 
 impl SaveScreenHooks for Rec {
@@ -58,7 +59,7 @@ impl SaveScreenHooks for Rec {
         let (line, ret) = match addr {
             0x6_CB53 => {
                 let name = cstr(m, a(0)).to_lowercase();
-                let v = FILES.iter().find(|f| f.0 == name).map_or(0, |f| f.1);
+                let v = if name == self.nofile { 0 } else { FILES.iter().find(|f| f.0 == name).map_or(0, |f| f.1) };
                 (format!("6cb53 {:x} {:x} {v:x}", a(0), a(1)), v)
             }
             0x9_DC59 => {
@@ -171,8 +172,13 @@ fn matches_original() {
             m.w32(daggerfall::screen::FONTS + 4 * i as u32, fa);
         }
         daggerfall::screen::font_select(&mut m, 4);
+        let mut nofile = String::new();
         for wr in f[1].split(' ') {
             let p: Vec<&str> = wr.split(':').collect();
+            if p[0] == "nofile" {
+                nofile = p[1].to_string();
+                continue;
+            }
             let (wa, size, v) = (hex(p[0]), p[1].parse::<u32>().unwrap(), hex(p[2]));
             for k in 0..size {
                 m.w8(wa + k, (v >> (8 * k)) as u8);
@@ -189,6 +195,7 @@ fn matches_original() {
             answer: s[2] as u8,
             seed,
             open: (false, 0),
+            nofile,
         };
         if f[3] != "-" {
             for t in f[3].split(' ') {

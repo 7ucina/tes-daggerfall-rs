@@ -111,6 +111,13 @@ fn matches_original() {
                         m.w32(texture::FRAME_END, arg(2));
                         String::new()
                     }
+                    "B" => {
+                        let e = picture::BANDS + 8 * arg(1);
+                        m.w16(e, arg(2) as u16);
+                        m.w32(e + 2, m.r32(texture::FRAMES).wrapping_add(arg(3)));
+                        m.w16(e + 6, arg(4) as u16);
+                        String::new()
+                    }
                     _ => panic!("{ctx}"),
                 })
             })

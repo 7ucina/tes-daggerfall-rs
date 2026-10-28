@@ -14,7 +14,10 @@ and names' buffers random, the fonts loaded, and:
   buttons read 0;
 - the keys: each CDD81 (the frame shown) sets the next key (or none); the
   13th frame stops the run (bound);
-- the box (3EC2A) answers the case's [19966C].
+- the box (3EC2A) answers the case's [19966C];
+- aim block 1 (40 cases after the random ones, own stream): 7B222 with
+  LOAD00I0.IMG or SAVE00I0.IMG not found (6CB53 gives 0; the writes'
+  `nofile:NAME`).
 Stubbed and logged: 6CB53, 9DC59, A00CB, 9DEA7, 12B136, 69938, CDD81,
 3EC2A, 7A638, 7A983. Real: the checked copies, free, the picture copies,
 the centred text, the lines, the key edges (7D068), the text field's
@@ -222,6 +225,11 @@ def case(n, aim=None):
     state['answer'] = r.choice([1, 1, 2, 0])
     state['nofile'] = None
     save = r.choice([0, 1, 1])
+    if aim is not None:
+        # a picture that doesn't load (6CB53 gives 0): the screen draws from
+        # address 0 and its end frees only what isn't 0
+        state['nofile'] = r.choice(sorted(FILES))
+        writes.append('nofile:%s' % state['nofile'])
     addr = aim if aim is not None else r.choice([0x7b222] * 6 + [0x7b75c, 0x7b5af, 0x7b624, 0x7b72d])
     eax, edx, ebx, ecx = save, 0, 0, 0
     if addr == 0x7b75c:
@@ -268,3 +276,8 @@ def case(n, aim=None):
 
 for n in range(count):
     case(n)
+# aim block 1 (own stream; the lines above unchanged): 7B222 with one of its
+# pictures missing
+r = random.Random(SEED * 1000 + 1)
+for n in range(40):
+    case(count + n, 0x7b222)
