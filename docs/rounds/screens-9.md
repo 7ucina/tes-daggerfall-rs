@@ -164,7 +164,7 @@ already covered by boxrun); of the 47, 33 caught. The 14 missed:
   the bound (no case draws a glyph of height 0). **Unreachable in the
   game** (fin2-d): the rows come from [12DA44], the current font's
   height, and the bound needs more than 20000 of them. Its only writer is
-  12DB50 (`mov [12DA44], eax` at 12DB7A, the font's word at +2; the other
+  12DB50 (`mov [12DA44], eax` at 12DB79, the font's word at +2; the other
   54 occurrences of 0012DA44h in the image, each decoded as the
   instruction holding it, are reads: movsx/mov/sub/cmp/add/imul into a
   register), and
