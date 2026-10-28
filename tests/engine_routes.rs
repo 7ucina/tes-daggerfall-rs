@@ -2122,3 +2122,100 @@ fn fin_c_movies_play_by_address() {
         assert_eq!(e.m.r8(daggerfall::vid::DONE), 1, "{a:x}: the movie closed");
     }
 }
+
+/// fin2-c (audit-7's R-c): a key held from one turn into the next stays
+/// XnGine's last key [142307]. The keyboard handler notes a code only as
+/// it changes, over the 80h-byte scan table: a turn with no change keeps
+/// it (a loop wider than 80h would read the shift bits and the tables'
+/// pointer after the table as keys let go, clearing it).
+#[test]
+fn fin2c_a_held_key_stays_the_last_key() {
+    let Some(mut e) = new_game() else { return };
+    let held = Input { keys: vec![0x58], ..Input::default() };
+    e.turn(&held).expect("F12 pressed");
+    assert_eq!(e.m.r8(0x14_2307), 0x58, "the key pressed is the last key");
+    e.turn(&held).expect("F12 held");
+    assert_eq!(e.m.r8(0x14_2307), 0x58, "held, it stays the last key");
+    e.turn(&Input::default()).expect("F12 let go");
+    assert_eq!(e.m.r8(0x14_2307), 0, "let go: none");
+}
+
+/// fin2-c: sound.c's shut-down 68B1B with sound on runs for real
+/// (soundinit::stop): sosez's shut-down frees the melodic and drum banks
+/// (9797_9797h where each pointer was).
+#[test]
+fn fin2c_the_sound_shut_down_runs_with_sound_on() {
+    let Some(img) = common::image() else { return };
+    let opts = Options { sound: true, ..Options::default() };
+    let mut e = Engine::new_game(&img, &opts).expect("new game");
+    assert_eq!(e.m.r8(0x1A_3F5D), 1, "sound on");
+    for bank in [0x18_DD48u32, 0x18_DD44] {
+        let b = e.m.r32(bank);
+        assert!(b != 0 && b != 0x9797_9797, "{bank:x}: the bank loaded");
+    }
+    answer(&mut e, 0x6_8B1B, &[]);
+    for bank in [0x18_DD48u32, 0x18_DD44] {
+        assert_eq!(e.m.r32(bank), 0x9797_9797, "{bank:x}: the bank freed");
+    }
+    assert_eq!(defaults_of(&e, 0x6_8B1B), 0, "68B1B runs for real");
+}
+
+/// fin2-c: a werebeast's change of shape cast (spell effect 5Ch, 5AFD5 ->
+/// 67027) turns the player into the beast and redraws the paper doll
+/// (58E15 through enginecast.rs's `paper_doll`: the port takes the
+/// pending bit 8 of [1940D8] the change set).
+#[test]
+fn fin2c_a_change_of_shape_redraws_the_paper_doll() {
+    let Some(mut e) = new_game() else { return };
+    let m = &mut e.m;
+    let player = m.r32(0x19_5AA0);
+    let book = daggerfall::object::create_child(m, player, 0, 0x6B).expect("the book");
+    m.w8(book, 2);
+    m.w16(book + 0x67, 0x1B);
+    m.w16(book + 0x69, 0);
+    let spell = daggerfall::object::create_child(m, book, 0, 0x59).expect("the spell");
+    m.w8(spell, 9);
+    let list = m.r32(0x19_5B04);
+    let rec = (0..0x40).map(|i| list + i * 0x59).find(|&r| m.r8(r + 0x2F) != 0).expect("a spell");
+    for i in 0..0x59 {
+        m.w8(spell + 0x47 + i, m.r8(rec + i));
+    }
+    m.w8(spell + 0x47 + 0x49, 0x5C);
+    m.w8(spell + 0x47 + 7, 0);
+    // the lycanthropy (a disease object 0Bh, werewolf 65h) on the player
+    let ly = daggerfall::object::create_child(m, player, 0, 0x59).expect("the lycanthropy");
+    m.w8(ly, 0xB);
+    m.w8(ly + 0x47, 0x65);
+    let b = m.r32(0x19_5BE0);
+    m.w16(b + 0x8D, 200);
+    m.w8(b + 0x43, 0);
+    m.w32(b + 0x201, m.r32(0x19_5BF4).wrapping_sub(0x1000));
+    let f = e.m.r8(0x19_40D8);
+    e.m.w8(0x19_40D8, f & !8);
+    let press = e.input_for(&[0x1C]);
+    e.turn(&press).expect("the book opens");
+    e.turn(&Input { keys: vec![0x1C], ..Input::default() }).expect("Enter on the spell");
+    e.turn(&Input::default()).expect("a turn after");
+    let b = e.m.r32(0x19_5BE0);
+    assert_eq!(e.m.r8(b + 0x43), 9, "the werewolf");
+    assert_eq!(e.m.r8(0x19_40D8) & 8, 0, "the paper doll redrawn (its pending bit taken)");
+}
+
+/// fin2-c (routing-2's 6B376 `while`, argued only for 12B136's stub):
+/// opened forced under a feed with the button held, the bank waits on the
+/// mouse until the front end lets it go - each read a frame fed.
+#[test]
+fn fin2c_the_bank_waits_for_the_button_let_go() {
+    let Some(mut e) = new_game() else { return };
+    let frames = std::rc::Rc::new(std::cell::Cell::new(0u32));
+    let f = frames.clone();
+    e.h.feed = Some(Box::new(move |_| {
+        f.set(f.get() + 1);
+        assert!(f.get() < 50, "the wait never ended");
+        Input { left: f.get() < 3, ..Input::default() }
+    }));
+    e.m.w8(0x12_AC00, 1);
+    assert_eq!(answer(&mut e, 0x6_B376, &[1]), 1, "the bank is up");
+    assert!(frames.get() >= 3, "a read a frame until the button is let go ({})", frames.get());
+    assert_eq!(e.m.r8(0x12_AC00), 0, "let go");
+}
