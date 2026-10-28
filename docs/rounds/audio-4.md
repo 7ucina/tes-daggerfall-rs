@@ -88,7 +88,8 @@ the lengths to the vectors, 12 of those are caught. The other 22:
   - a free note entry has both +8 and +9 FFh;
   - the FEh 12h/14h byte copy writes a byte equal to the one already
     there.
-- **Not reached by these songs:**
+- **Not reached by these songs** (all now caught by gen_songjump's aimed
+  cases; docs/rounds/fin-F.md):
   - equal track priorities (A7593's `<` vs `<=`);
   - a paused song (+20h bit 20h);
   - a status byte of exactly 80h;

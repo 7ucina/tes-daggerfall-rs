@@ -21,7 +21,12 @@ the door; 50069 the fatal box ('X msg'). Everything else runs.
 
 Line: n op seed args | objects parent:size ... | writes a:s:v ... |
 answers | out result | calls | digests (DGROUP, the arena, its top, the
-scratch, XnGine's terrain data, its triangle and rows)"""
+scratch, XnGine's terrain data, its triangle and rows)
+
+Aim block 5 (its own stream, after block 4): missiles 219B8 whose
+segment tests all miss, in a dungeon with the 2Bh/38h things in the
+cells' blocks and flag 4 set, so 21B04 walks every entry with the move
+open (an entry past the count would show as an extra 14A300 call)."""
 import os
 import random
 import sys
@@ -50,8 +55,13 @@ AIMS = 400
 AIMS2 = 300
 AIMS3 = 30
 AIMS4 = 120
+AIMS5 = 40
 # aim block 4: each 2Bh/38h object has a model in the entry past its count
 PAST = [False]
+# aim block 5: missiles (21B04) reaching those entries with the move open:
+# a dungeon, the things in the cells' blocks, flag 4 set, no creature in
+# the way and every segment test missing (so flag 2 stays clear)
+MISS = [False]
 
 OPS = ['height', 'unit', 'place', 'shift', 'near', 'spot', 'missile', 'walk', 'walk', 'walk',
        'creature', 'creature', 'under', 'sight', 'floor']
@@ -93,7 +103,7 @@ def main():
     e.fatal_box('X', calls, regs=('eax',))
     pw.restore()
     scratch0 = e.read(*SCRATCH)
-    for n in range(count + AIMS + AIMS2 + AIMS3 + AIMS4):
+    for n in range(count + AIMS + AIMS2 + AIMS3 + AIMS4 + AIMS5):
         aim = 0 if n < count else 1 if n < count + AIMS else 2 if n < count + AIMS + AIMS2 else \
             3 if n < count + AIMS + AIMS2 + AIMS3 else 4
         if n == count:
@@ -108,6 +118,10 @@ def main():
             # aim block 4, its own stream: entries past a list's count
             r = random.Random(int(sys.argv[3]) * 1000 + 4 if len(sys.argv) > 3 else 1004)
             PAST[0] = True
+        if n == count + AIMS + AIMS2 + AIMS3 + AIMS4:
+            # aim block 5, its own stream
+            r = random.Random(int(sys.argv[3]) * 1000 + 5 if len(sys.argv) > 3 else 1005)
+            MISS[0] = True
         pw.restore()
         e.write(SCRATCH[0], scratch0)
         seed = r.getrandbits(32)
@@ -225,6 +239,8 @@ def case(r, aim):
     if aim == 4:
         # the visits that walk 2Bh lists and 38h entries
         op = r.choice(['walk', 'creature', 'missile', 'missile', 'under', 'floor', 'sight'])
+        if MISS[0]:
+            op = 'missile'
         aim = 0
     if aim == 2:
         op = r.choice(['walk', 'walk', 'creature', 'creature', 'missile', 'under', 'floor', 'sight', 'height',
@@ -260,6 +276,8 @@ def case(r, aim):
         return op, [], objs, w, ans
 
     area = r.choice([1, 2, 3, 2, 3])
+    if MISS[0]:
+        area = 3
     w.append((0x1789fa, 1, area))
     if area == 1:
         terrain(r, w, aim)
@@ -287,6 +305,8 @@ def case(r, aim):
     things = []
     for i in range(r.choice([1, 2, 3, 5])):
         parent = r.choice([-1, holder, holder] + blocks)
+        if MISS[0]:
+            parent = blocks[0]
         kind = r.choice([6, 6, 0x20, 0x20, 0x2b, 0x38, 0x12, 0x12, 2, 0x21, r.randrange(0x40)])
         if PAST[0]:
             kind = r.choice([0x2b, 0x38])
@@ -294,7 +314,7 @@ def case(r, aim):
         k = obj(parent, size)
         things.append(k)
         wr(k, 0, 1, kind)
-        wr(k, 0x15, 2, r.choice([0, 0, 0, 0x200, 0x100, 0x40, 1]))
+        wr(k, 0x15, 2, r.choice([0, 0, 0, 0x200, 0x100, 0x40, 1]) if not MISS[0] else 0)
         for j, off in enumerate((7, 0xb, 0xf)):
             wr(k, off, 4, (base[j] + r.randrange(-80, 80)) & 0xffffffff)
         if kind in (6, 0x20):
@@ -322,6 +342,8 @@ def case(r, aim):
             wr(k, 0x1b, 2, r.choice([0x20, 0x40, 0]))
     # creatures listed at 190504 (some of the things, near the camera)
     crs = [('o', k, 0) for k in things if r.random() < 0.5]
+    if MISS[0]:
+        crs = []
     for i, c in enumerate(crs):
         w.append((CREATURES + 4 * i, 4, c))
     w.append((COUNT, 4, len(crs)))
@@ -353,6 +375,9 @@ def case(r, aim):
     for i in range(3):
         w.append((ANG + 4 * i, 4, r.getrandbits(11)))
     mover = cam if r.random() < 0.6 else r.choice(things)
+    if MISS[0]:
+        mover = cam
+        w.append((0x196d64, 2, r.choice([4, 5, 0x14])))
     if op in ('creature',):
         wr(mover, 0x93, 4, r.choice([0, 0, 0x1401, -1 & 0xffffffff]))
     ans[0x14a300] = queue(r, recs, 12)
@@ -376,6 +401,8 @@ def case(r, aim):
     if op == 'spot':
         return op, [('o', mover, 0), r.choice([0x32, 100, 0, 0x65])], objs, w, ans
     if op == 'missile':
+        if MISS[0]:
+            ans[0x14a300] = []
         return op, [('o', mover, 0), r.choice([ANG, 0])], objs, w, ans
     if op == 'sight':
         return op, [('o', mover, 0), ('o', r.choice(things + [cam]), 0)], objs, w, ans

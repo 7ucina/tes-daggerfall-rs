@@ -154,10 +154,12 @@ pub fn run(m: &mut Machine, h: &mut Defaults, answers: &[u8]) -> Option<u32> {
 
 /// generate.c's screens (generate.rs) in the Engine: drawn by the port,
 /// the files loaded for real, input from the front end's `Feed` when one
-/// is set, else from `script` (mouse states: buttons, x, y); the text
-/// field takes `name` whole at its first frame (the field's typing,
-/// textfield.rs, is not wired to the front end here). The per-frame
-/// input, notices, messages and sound go to `Defaults` by address.
+/// is set (`Defaults::present`, the whole input written as a turn's,
+/// the keyboard handler's last key among it), else from `script` (mouse
+/// states: buttons, x, y). Fed, the name is typed into the text field for
+/// real (textfield.rs 8C566, 8C5C9); scripted, the field takes `name`
+/// whole at its first frame. The per-frame input, notices, messages and
+/// sound go to `Defaults` by address.
 pub struct Gen<'a> {
     pub h: &'a mut Defaults,
     pub script: VecDeque<(u8, u16, u16)>,
@@ -197,9 +199,8 @@ impl crate::generate::GenerateHooks for Gen<'_> {
         crate::engine::noop(0xA_1023);
     }
     fn mouse(&mut self, m: &mut Machine) -> bool {
-        if let Some(feed) = self.h.feed.as_mut() {
-            let inp = feed(m);
-            apply(m, &inp);
+        if self.h.feed.is_some() {
+            self.h.present(m);
             return true;
         }
         match self.script.pop_front() {
@@ -236,10 +237,16 @@ impl crate::generate::GenerateHooks for Gen<'_> {
     fn notice(&mut self, m: &mut Machine, id: u32, kind: u32) {
         self.h.answer(m, 0x3_F181, &[id, kind]);
     }
-    fn field_open(&mut self, _m: &mut Machine, buf: u32, _n: u32) {
+    fn field_open(&mut self, m: &mut Machine, buf: u32, n: u32) {
+        if self.h.feed.is_some() {
+            crate::textfield::open(m, buf, n);
+        }
         self.field = buf;
     }
     fn field_frame(&mut self, m: &mut Machine) -> Option<u32> {
+        if self.h.feed.is_some() {
+            return crate::textfield::frame(m, self.h);
+        }
         for (i, &b) in self.name.iter().take(0x1F).chain([0u8].iter()).enumerate() {
             m.w8(self.field + i as u32, b);
         }
@@ -252,8 +259,10 @@ impl crate::generate::GenerateHooks for Gen<'_> {
 
 /// custom.c's screens (customclass.rs, 52DC3) in the Engine: drawn by the
 /// port, the files loaded for real, input from the front end's `Feed` when
-/// one is set, else from `mouse` (mouse states); the class's name taken
-/// whole at the text field's first frame. The per-frame input, the pop-up
+/// one is set (`Defaults::present`, as `Gen`'s), else from `mouse` (mouse
+/// states). Fed, the class's name is typed into the text field for real
+/// (textfield.rs 8C566, 8C5C9); scripted, it is taken whole at the
+/// field's first frame. The per-frame input, the pop-up
 /// menus (the ported ones, by address), messages, sound and the class's
 /// save go to `Defaults` by address.
 pub struct Custom<'a> {
@@ -287,9 +296,8 @@ impl crate::custom::CustomHooks for Custom<'_> {
         self.h.answer(m, addr, args)
     }
     fn mouse(&mut self, m: &mut Machine) {
-        if let Some(feed) = self.h.feed.as_mut() {
-            let inp = feed(m);
-            apply(m, &inp);
+        if self.h.feed.is_some() {
+            self.h.present(m);
             return;
         }
         match self.mouse.pop_front() {
@@ -350,10 +358,19 @@ impl crate::customclass::ClassHooks for Custom<'_> {
     fn play(&mut self, m: &mut Machine, sound: u32, source: u32, volume: u32) {
         self.h.answer(m, 0x6_9938, &[sound, source, volume]);
     }
-    fn field_open(&mut self, _m: &mut Machine, buf: u32, _n: u32) {
+    fn field_open(&mut self, m: &mut Machine, buf: u32, n: u32) {
+        if self.h.feed.is_some() {
+            crate::textfield::open(m, buf, n);
+        }
         self.field = buf;
     }
+    /// Fed, each of the field's frames is a frame shown (53A89's loop
+    /// reads no mouse: the keys come from the keyboard's interrupt).
     fn field_frame(&mut self, m: &mut Machine) -> Option<u32> {
+        if self.h.feed.is_some() {
+            self.h.present(m);
+            return crate::textfield::frame(m, self.h);
+        }
         for (i, &b) in self.name.iter().take(0xE).chain([0u8].iter()).enumerate() {
             m.w8(self.field + i as u32, b);
         }

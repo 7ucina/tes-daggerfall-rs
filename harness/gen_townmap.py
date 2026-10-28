@@ -20,11 +20,12 @@ Each case restores the session and sets: the camera's place (in the
 town's area, now and then on its edges or off it), the location's kind (now and then one with no map),
 the clock [195BF4] and the BIOS clock's bit 3, a notes file (or none) of
 a few notes about the player's cell, the frames' input and the editor's
-text.
+text. The aimed cases at the end also set the first mouse read (B,X,Y
+after the pick; otherwise nothing is pressed until the first frame).
 
 Lines:
   start REGION LOCATION t     (the scene of the cases after it)
-  case N | x z kind clock blink mouse picked | file NAME HEX|- | text T |
+  case N | x z kind clock blink mouse picked [B,X,Y] | file NAME HEX|- | text T |
     events E;... | <calls ...> | ok|fault|exit|hang |
     dg <digest> notes <digest> file <digest>|- x <[12B508], 147960..>
   prune N | NAME,HEX;... | clock C | <calls ...> | ok|... |
@@ -199,7 +200,7 @@ def run(e, addr):
         return 'hang'
 
 
-def block(s, rng, count, first):
+def block(s, rng, count, first, aimed=False):
     e = s.e
     run_ = getattr(s, 'run', None) or Run(s)
     s.run = run_
@@ -239,6 +240,30 @@ def block(s, rng, count, first):
         e.w32(0x46C, (e.u32(0x46C) & ~8 | blink) & 0xffffffff)
         name = cstr(e, HD_PATH) + 'at%05d.atf' % (e.u32(e.u32(WORLD) + 0x1f) >> 16)
         data = notes_file(rng, e) if rng.random() < 0.75 else None
+        aim = rng.choice(['stale', 'word']) if aimed else None
+        first_mouse = None
+        if aim == 'word':
+            # a note whose word's low byte is 0, then notes on the map: one
+            # of the later ones clicked first (2839E tests the word)
+            px, py = place(e)
+            out = bytearray(rng.getrandbits(32).to_bytes(4, 'little'))
+            out += (((px & 0xff00) or 0x100) & 0xffff).to_bytes(2, 'little') + (py & 0xffff).to_bytes(2, 'little')
+            out += b'zero\0'
+            later = []
+            for _ in range(rng.choice([1, 2, 3])):
+                x, y = (px + rng.randrange(-20, 20)) & 0xffff, (py + rng.randrange(-10, 10)) & 0xffff
+                later.append((x, y))
+                out += x.to_bytes(2, 'little') + y.to_bytes(2, 'little')
+                out += bytes(rng.randrange(0x41, 0x7b) for _ in range(rng.randrange(2, 8))) + b'\0'
+            data = bytes(out + b'\0' * 2)
+            x, y = rng.choice(later)
+            lx, ly = (x - (px - 0x25)) * 2 + 10, (y - (py - 0x14)) * 2 + 10
+            first_mouse = (rng.choice([1, 2]), (lx + rng.randrange(0, 4)) & 0xffff, (ly + rng.randrange(0, 4)) & 0xffff)
+        elif aim == 'stale':
+            # a left click on a pan button at the first read, the mouse
+            # left held by the last screen: the screen clears it first
+            x0, y0, x1, y1 = BUTTONS[rng.randrange(4)]
+            first_mouse = (1, rng.randrange(x0 + 1, x1), rng.randrange(y0 + 1, y1))
         if data is not None:
             s.d.files[s.d.key(name)] = bytearray(data)
         # the labels' places for the clicks (as 27E4F would put them,
@@ -262,11 +287,15 @@ def block(s, rng, count, first):
             e.w8(KEYS + c, 0)
         # the mouse and the pick as the last screen left them
         mouse = rng.choice([0, 0, 1, 2, 3])
+        if aim == 'stale':
+            mouse = rng.choice([1, 3])
         e.w8(0x12AC00, mouse)
+        if first_mouse:
+            run_.mouse = first_mouse
         picked = rng.choice([0, 0, 1, 2, 5])
         e.w32(0x196D94, picked)
-        head = 'case %d | %x %x %x %x %x %x %x | file %s %s | text %s | events %s' % (
-            n, cx, cz, kind, clock, blink, mouse, picked, name, data.hex() if data is not None else '-',
+        head = 'case %d | %x %x %x %x %x %x %x%s | file %s %s | text %s | events %s' % (
+            n, cx, cz, kind, clock, blink, mouse, picked, ' %d,%x,%x' % first_mouse if first_mouse else '', name, data.hex() if data is not None else '-',
             run_.text.decode() or '-', ';'.join('%d,%d,%d,%d,%d' % ev for ev in run_.events))
         out = run(e, 0x27A10)
         nd = fnv(e.read(e.u32(NOTES), 50000))
@@ -314,6 +343,12 @@ def main():
         n = block(sc, random.Random(seed + 1000 * i), count, n)
         if i == 0:
             n = prune(sc, random.Random(seed * 31 + 7), max(10, count // 4), n)
+    # aimed (own stream, after the rest): the first mouse read a left click
+    # on a pan with the last screen's mouse held; a note whose word's low
+    # byte is 0 ahead of the one clicked
+    print('start %d %d %s' % STARTS[0], flush=True)
+    sc = Scene(exe, game, start=STARTS[0])
+    block(sc, random.Random(seed * 1000 + 77), 16, n, aimed=True)
 
 
 if __name__ == '__main__':

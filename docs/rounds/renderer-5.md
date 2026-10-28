@@ -93,3 +93,5 @@ without it).
 
 - tests/rendertex.rs's `NoHooks` and tests/render.rs follow the
   `RenderHooks::picture` frame argument.
+
+(fin-G, docs/rounds/fin-g.md: the survivors left open here are now caught.)

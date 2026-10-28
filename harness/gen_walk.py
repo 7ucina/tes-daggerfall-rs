@@ -471,20 +471,24 @@ def setup(target, rr, s32):
         st(body + 0x40, 2, 0)
         st(body + 0x89, 1, 0)
         answers[0] = 0
-        if target in ('r1', 'r2', 'r2b'):
+        if target in ('r1', 'r2', 'r2b', 'r1e', 'r2c'):
             st(0x1a5ae4, 4, (e.u32(0x46c) - 0xf) & 0xffffffff)
             st(0x1a5b00, 4, (e.u32(0x195bf4) - 2) & 0xffffffff)
             st(body + 0x8b, 1, rr.choice([0, 1]))
             st(body + 0x109, 2, 0x32)
-            st(body + 0x43, 1, 6 if target == 'r2b' else 0)
+            st(body + 0x43, 1, 6 if target in ('r2b', 'r2c') else 0)
             st(0x12de00, 4, 10000)
             answers[4:] = [2] * 12
             if target == 'r1':
                 s = seed_for(rr, lambda d: 1 + d[0] % 100 == 0x60)
             elif target == 'r2':
                 s = seed_for(rr, lambda d: 1 + d[0] % 100 > 0x5f and 1 + d[1] % 100 == 0x32)
-            else:
+            elif target == 'r2b':
                 s = seed_for(rr, lambda d: 1 + d[0] % 100 > 0x5f and 1 + d[1] % 100 == 0x32 + 0x1f)
+            elif target == 'r1e':
+                s = seed_for(rr, lambda d: 1 + d[0] % 100 == 0x5f)
+            else:
+                s = seed_for(rr, lambda d: 1 + d[0] % 100 > 0x5f and 1 + d[1] % 100 == 0x32 + 0x1e)
             st(0x1889f0, 4, s)
         elif target in ('held', 'wt'):
             st(0x19627d, 1, 1)
@@ -523,9 +527,11 @@ def landed(target):
     p = PROBE
     if target == 'r1':
         return p.get('r1') == 0x60
-    if target in ('r2', 'r2b'):
+    if target == 'r1e':
+        return p.get('r1') == 0x5f
+    if target in ('r2', 'r2b', 'r2c'):
         v = p.get('r2')
-        return v is not None and (v[0] == v[1] if target == 'r2' else v[0] == v[1] + 1)
+        return v is not None and (v[0] == v[1] if target != 'r2b' else v[0] == v[1] + 1)
     if target == 'held':
         v = p.get('held')
         return v is not None and v[0] == v[1]
@@ -713,3 +719,25 @@ for k in range(150):
     print('%d climbend | - | %s | - | %s | %s %s | %s | %x' % (
         count + 2800 + EDGE + STEER + STEER2 + 100 + k, ' '.join(w), ans, res, ' ; '.join(calls) or '-',
         pw.digests(), e.u32(0xc5400)))
+# the climbing rolls' other edges (fin-G): roll 1 exactly 5Fh, and with
+# kind 6 roll 2 exactly the skill + 1Eh: their own stream, after 824C1's
+CLIMB[0] = False
+NAMES[0] = True
+THROUGH[0] = True
+EDGE2 = 40
+for k in range(EDGE2):
+    target = ['r1e', 'r2c'][k % 2]
+    n = count + 2800 + EDGE + STEER + STEER2 + 100 + 150 + k
+    for j in range(80):
+        base_seed = (seed * 1000 + 9) * 100000 + k * 100 + j
+        PROBE.clear()
+        r = random.Random(base_seed)
+        case(n, random.Random(base_seed + 1), walk=True, walk_aim=True,
+             extra=setup(target, random.Random(base_seed + 2), None), dry=True)
+        good = landed(target)
+        if good:
+            break
+    r = random.Random(base_seed)
+    case(n, random.Random(base_seed + 1), walk=True, walk_aim=True,
+         extra=setup(target, random.Random(base_seed + 2), None))
+    print('edge %s %s' % (target, 'landed' if good else 'missed'), file=sys.stderr)

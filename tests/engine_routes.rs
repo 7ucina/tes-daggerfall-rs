@@ -1883,3 +1883,242 @@ fn last5_click_answer_runs() {
     assert_eq!(e.m.r16(0x19_0D66), 7, "no feed: the default, nothing taken");
     assert_eq!(e.defaulted().get(&0x2_4AB1), Some(&1), "no feed: by address");
 }
+
+/// fin-A: the talk screen's key edge (7D068, input::key_pressed) runs for
+/// real: with the "where is" answers up, enter held picks row 0's
+/// subject (17348) the first time it is seen down, latching it.
+#[test]
+fn fina_talk_key_edge_runs() {
+    let Some(mut e) = new_game() else { return };
+    let keys = daggerfall::input::KEYS;
+    let latch = daggerfall::input::LATCH;
+    e.m.w8(0x19_66B1, 0); // the category
+    e.m.w8(0x19_66AE, 1); // the "where is" page
+    e.m.w8(0x19_66B0, 1); // its answers up
+    e.m.w32(0x19_65F4, 0);
+    e.m.w32(0x19_65B8, 2);
+    e.m.w8(0x19_6612, 7);
+    e.m.w8(0x19_66B5, 0);
+    e.m.w16(0x12_AC06, 0x47);
+    e.m.w8(0x12_AC02, 0);
+    e.m.w8(keys + 0x1C, 1);
+    e.m.w8(latch + 0x1C, 0);
+    answer(&mut e, 0x1_7348, &[0]);
+    assert_eq!(e.m.r8(0x19_66B5), 7, "enter's edge picks row 0's subject");
+    assert_eq!(e.m.r8(0x19_66B0), 0, "the answers put away");
+    assert_eq!(e.m.r32(0x19_65E8), 1, "back on row 1");
+    assert_eq!(e.m.r8(latch + 0x1C), 1, "the edge latched");
+    // held on: no new edge, row 0's answer chosen
+    e.m.w8(0x19_66B0, 1);
+    e.m.w8(0x19_66B5, 0);
+    answer(&mut e, 0x1_7348, &[0]);
+    assert_eq!(e.m.r8(0x19_66B5), 0, "a held key is no edge");
+    assert_eq!(e.m.r32(0x19_65E8), 7, "row 0's answer chosen");
+    assert_eq!(e.defaulted().get(&0x7_D068), None, "7D068 runs for real");
+}
+
+/// fin-A: the spell shop's list (6FDBE through engineservices): set up
+/// (8CA9A, undrawn, at 1Bh,1Eh 6Fh wide, 83h high) and filled (8CCC8,
+/// each spell's name in the order noted at [195C44] + 20000) by
+/// picklist.rs, not answered by default.
+#[test]
+fn fina_spell_list_runs() {
+    let Some(mut e) = new_game() else { return };
+    let player = e.m.r32(0x19_5AA0);
+    let book = 0x3E_E800u32;
+    e.m.mem[book as usize..book as usize + 0x80].fill(0);
+    e.m.w8(book, 2);
+    e.m.w16(book + 0x67, 0x1B);
+    e.m.w32(book + 0x37, e.m.r32(player + 0x3F));
+    e.m.w32(player + 0x3F, book);
+    let list = 0x1A_9AB8u32;
+    e.m.mem[list as usize..list as usize + 0x3B].fill(0xEE);
+    assert_eq!(answer(&mut e, 0x6_FDBE, &[]), 1, "spells for sale with a spellbook");
+    let w = |e: &Engine, at: u32| e.m.r16(list + at);
+    assert_eq!(e.m.r8(list), 0, "undrawn");
+    assert_eq!((w(&e, 5), w(&e, 7), w(&e, 9), w(&e, 0xB)), (0x1B, 0x1E, 0x6F, 0x83), "the window");
+    assert_eq!((w(&e, 0xD), w(&e, 0x23)), (0x90, 0x68), "the list's words");
+    assert_eq!((e.m.r8(list + 1), e.m.r8(list + 4)), (0x92, 0x72), "its colours");
+    let n = w(&e, 0x25) as u32;
+    assert!(n > 0, "spells listed");
+    let items = e.m.r32(list + 0x2F);
+    let noted = e.m.r32(0x19_5C44);
+    for k in 0..n {
+        let entry = items + k * 0x2C;
+        // the order it came in (sorted lists move entries down)
+        let j = e.m.r16(entry + 2) as u32;
+        assert!(j < n, "entry {k}'s order");
+        let idx = e.m.r8(noted + 20000 + j) as u32;
+        let rec = e.m.r32(0x19_5B04) + idx * 0x59;
+        let name: Vec<u8> = (0..0x28).map(|i| e.m.r8(rec + 0x2F + i)).take_while(|&b| b != 0).collect();
+        let got: Vec<u8> = (0..0x28).map(|i| e.m.r8(entry + 4 + i)).take_while(|&b| b != 0).collect();
+        assert_eq!(got, name, "entry {k} is spell {idx:x}");
+    }
+    for a in [0x8_CA9A, 0x8_CCC8] {
+        assert_eq!(e.defaulted().get(&a), None, "{a:x} runs for real");
+    }
+}
+
+/// How often `a` has been answered by default so far.
+fn defaults_of(e: &Engine, a: u32) -> u64 {
+    e.defaulted().get(&a).copied().unwrap_or(0)
+}
+
+/// fin-C: engine.rs's own routes that no test reached (audit-6's row C,
+/// docs/rounds/last-4-routes.txt): each answered by its port, not by
+/// default - the pointer moved 12B2D3, the sheet's background's file
+/// loaded and shaded 4F3F6 (6CB53, CB552), XnGine's key flush 142790, the
+/// ambient loops released 69DAA, the hands' pictures freed 73EDB and a
+/// hand drawn 72916, the old map files pruned 28940, the spellbook's and
+/// the options' openings 417C8 / 4330A and the options' buttons, the
+/// conversation's end, list click and ask, the item maker's close 561D8,
+/// the magic-item list's 5D97C, a book's page picture 5A1C8 and its jump
+/// 5A3BC, the pick popup's frame 75101.
+#[test]
+fn fin_c_routes_run() {
+    let runs = |e: &mut Engine, a: u32, args: &[u32]| {
+        let before = defaults_of(e, a);
+        answer(e, a, args);
+        assert_eq!(defaults_of(e, a), before, "{a:x} runs for real");
+    };
+    // 561D8: the item maker opened (55E35, kind 1) and closed: mode 0
+    let Some(mut e) = new_game() else { return };
+    assert_eq!(answer(&mut e, 0x5_5E35, &[1]), 1, "the item maker up");
+    runs(&mut e, 0x5_61D8, &[]);
+    assert_eq!(e.m.r8(0x19_6274), 0, "the item maker down");
+    // a book's page picture "books\name" (the page's count stepped) and
+    // the jump's prompt (the frame to take the page: [190D68] 4)
+    let Some(mut e) = new_game() else { return };
+    let name = 0x1FF_F000;
+    for (i, b) in b"pic.img\0".iter().enumerate() {
+        e.m.w8(name + i as u32, *b);
+    }
+    let count = e.m.r16(0x19_9D5E);
+    runs(&mut e, 0x5_A1C8, &[name]);
+    assert_eq!(e.m.r16(0x19_9D5E), count.wrapping_add(1), "the page's pictures counted");
+    e.m.w16(0x19_0D68, 0);
+    runs(&mut e, 0x5_A3BC, &[]);
+    assert_eq!(e.m.r16(0x19_0D68), 4, "the jump's field up");
+    let Some(mut e) = new_game() else { return };
+    // 4F3F6: its picture loaded and shaded by its own calls, not by
+    // address
+    let (load, shade) = (defaults_of(&e, 0x6_CB53), defaults_of(&e, 0xC_B552));
+    answer(&mut e, 0x4_F3F6, &[]);
+    assert_eq!(defaults_of(&e, 0x6_CB53), load, "4F3F6's file loaded for real");
+    assert_eq!(defaults_of(&e, 0xC_B552), shade, "4F3F6's shading for real");
+    for (a, args) in [
+        (0x12_B2D3, vec![0x40, 0x30]),
+        (0x14_2790, vec![]),
+        (0x6_9DAA, vec![]),
+        (0x7_2916, vec![0, 0]),
+        (0x7_3EDB, vec![]),
+        (0x2_8940, vec![]),
+        (0x4_17C8, vec![0]),
+        (0x4_330A, vec![0]),
+        (0x4_374C, vec![0, 0]),
+        (0x4_3783, vec![0, 0]),
+        (0x4_37B7, vec![0, 0]),
+        (0x4_37F1, vec![0, 0]),
+        (0x4_3818, vec![0, 0]),
+        (0x4_384D, vec![0, 0]),
+        (0x4_38DF, vec![0, 0]),
+        (0x4_3958, vec![0, 0]),
+        (0x4_3978, vec![0, 0]),
+        (0x1_5F4E, vec![]),
+        (0x1_7348, vec![0]),
+        (0x1_625D, vec![]),
+        (0x5_D97C, vec![]),
+        (0x7_5101, vec![]),
+    ] {
+        runs(&mut e, a, &args);
+    }
+}
+
+/// fin-C: click.c's screens by address each run as their own screen -
+/// with the screen up and escape down a frame closes it, its picture
+/// freed at its own line of click.c (75968 repair 37Bh, 75BF2 the
+/// daedra's 3BDh, 76826 the menu 55Ch), and the closes 75A75 / 75CFF
+/// likewise.
+#[test]
+fn fin_c_click_screens_are_their_own() {
+    let Some(mut e) = new_game() else { return };
+    let title = 0x1FF_F000;
+    e.m.w8(title, 0);
+    for (a, id, line) in [
+        (0x7_5968, 0x1A, 0x37B),
+        (0x7_5BF2, 0x1B, 0x3BD),
+        (0x7_6826, 0x1C, 0x55C),
+        (0x7_5A75, 0x1A, 0x37B),
+        (0x7_5CFF, 0x1B, 0x3BD),
+    ] {
+        e.m.w8(0x19_6274, id);
+        e.m.w8(0x19_6272, 1);
+        e.m.w8(0x12_AC00, 0);
+        e.m.w8(0x14_2309, 1);
+        e.m.w32(daggerfall::clickscreen::TITLE, title);
+        let pic = daggerfall::heap::alloc(&mut e.m, 0x40, 0, 0);
+        for k in 0..0x10 {
+            e.m.w8(pic + k, 0);
+        }
+        e.m.w32(daggerfall::clickscreen::PICTURE, pic);
+        e.m.w32(daggerfall::heap::MC_LINE, 0);
+        answer(&mut e, a, &[]);
+        assert!(!e.m.stopped(), "{a:x}");
+        assert_eq!(e.m.r32(daggerfall::clickscreen::PICTURE), 0x9797_9797, "{a:x}: the picture freed");
+        assert_eq!(e.m.r32(daggerfall::heap::MC_LINE), line, "{a:x}: its own close");
+        assert_eq!(e.m.r8(0x19_6274), 0, "{a:x}: the screen down");
+    }
+}
+
+/// fin-C: the options' sub-screens 43CD6 (controls), 43F9C (details) and
+/// 445B5 (joystick) run for real under a feed: each loads its pictures
+/// and takes a frame's input (the run stopped at its first arrow 8059B, or where its drawing
+/// faults).
+#[test]
+fn fin_c_option_screens_run_under_a_feed() {
+    for a in [0x4_3CD6, 0x4_3F9C, 0x4_45B5] {
+        let Some(mut e) = new_game() else { return };
+        let frames = std::rc::Rc::new(std::cell::Cell::new(0u32));
+        let f = frames.clone();
+        e.h.feed = Some(Box::new(move |_| {
+            f.set(f.get() + 1);
+            assert!(f.get() < 100, "the screen never stopped");
+            Input::default()
+        }));
+        e.h.stop_at = Some(0x8_059B);
+        answer(&mut e, a, &[]);
+        assert!(frames.get() > 0, "{a:x}: a frame's input taken");
+        assert_eq!(defaults_of(&e, a), 0, "{a:x} runs for real");
+        assert_eq!(defaults_of(&e, 0x6_CB53), 0, "{a:x}: its pictures loaded for real");
+    }
+}
+
+/// fin-C: intro.c's movies by address under a feed - the intro 3A325 and
+/// the new game's 3AF3F - played for real, each skipped by a click
+/// (without the CD's ARENA2 the test skips, as engine_vid's).
+#[test]
+fn fin_c_movies_play_by_address() {
+    let Some(img) = common::image() else { return };
+    let exe = daggerfall::exe::Image::path();
+    let cd = exe.parent().and_then(|p| p.parent()).and_then(|r| std::fs::read_dir(r).ok()).is_some_and(|d| {
+        d.flatten().any(|e| e.file_name().to_string_lossy().eq_ignore_ascii_case("ARENA2") && e.path().is_dir())
+    });
+    if !cd {
+        eprintln!("skipping: no ARENA2 (the CD's movies)");
+        return;
+    }
+    for a in [0x3_A325, 0x3_AF3F] {
+        let mut e = Engine::new_game(&img, &Options::default()).expect("new game");
+        let frames = std::rc::Rc::new(std::cell::Cell::new(0u32));
+        let f = frames.clone();
+        e.h.feed = Some(Box::new(move |_| {
+            f.set(f.get() + 1);
+            assert!(f.get() < 2000, "the movie never ended");
+            Input { left: f.get() % 8 == 4, ..Input::default() }
+        }));
+        answer(&mut e, a, &[]);
+        assert!(frames.get() > 0, "{a:x}: its frames fed");
+        assert_eq!(defaults_of(&e, a), 0, "{a:x} runs for real");
+        assert_eq!(e.m.r8(daggerfall::vid::DONE), 1, "{a:x}: the movie closed");
+    }
+}
