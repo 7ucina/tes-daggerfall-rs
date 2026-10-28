@@ -97,6 +97,15 @@ lists four:
 - `FlcHooks for Movie::dac_read`: the VGA DAC read from the Engine's
   palette copy, a hardware stand-in.
 
+## Checks (after merging master, 3cca798)
+
+- `tools/quick.sh` on engine_generate, engine_create, engine_intro,
+  engine_quiz, generate, creation, custom, customclass and turns: all ok
+  (exit 0).
+- `LEAKCHECK=1 tools/test_all.sh` on the same 9 binaries: 0 failed
+  (exit 0). No generator changed.
+- `cargo clippy --release --all-targets`: exit 0, no warnings.
+
 ## Not done here
 
 `Quiz` and `Intro` still use the local `apply` under a feed, which writes
