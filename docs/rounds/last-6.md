@@ -76,3 +76,21 @@ all 25 pass both times):
   with engine_routes): 9 mutants, all caught - the 1664A route, the hint,
   error and spell_name routes, the pointer's three arms, its stub check
   (caught once the test stubbed one), Quiz's hide.
+- After re-merging master (nothing new beyond last round 2): quick.sh on
+  engine_routes, creation, turns, plus earlier on every engine_* test and
+  the modules touched (attack, building, rumour, invwin, time, quest, vid,
+  uisupport, linkframe, effect, blow, enter, frame, automap, soundinit,
+  flc, audiosfx, sosdigi, talk, talkscreen, text, textrsc): all ok.
+  `TESTS="engine_routes creation" LEAKCHECK=1 tools/test_all.sh`: 0
+  failed. No generator changed. `cargo clippy --release --all-targets`:
+  exit 0, no warnings.
+
+## Left
+
+- Gen's and Custom's pointer forwards (generate.c's and custom.c's
+  screens) use the same `Defaults::pointer` as the tested Quiz and
+  Intro, but no test reaches them unstubbed (tests/creation.rs stubs the
+  pointer as gen_creation does); their mutants would survive.
+- The scanner sees bodies that are empty or a constant; a hook that
+  calls something irrelevant would pass it. The inventory's `noop` lines
+  only show what the 25 binaries reach.
