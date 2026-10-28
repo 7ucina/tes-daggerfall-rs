@@ -3,8 +3,9 @@
 //! tests/audioseq.rs does, `k` timer interrupts, some tracks ended (FFh
 //! 2Fh), tracks and labels changed as the generator did, the jump to a
 //! label, then 500 more interrupts. The 40 aimed cases past the first 60
-//! also set the tracks' +47h, fill their controller caches and, after the
-//! jump, hand tracks hand-built event streams or pause the song.
+//! also set the tracks' +47h and the song's volume, fill their controller
+//! caches and, after the jump, hand tracks hand-built event streams or
+//! pause the song.
 use daggerfall::exe::Image;
 use daggerfall::sos;
 use std::cell::RefCell;
@@ -86,6 +87,7 @@ fn matches_original() {
                 }
                 p if p.starts_with('p') => m.w16(t + 0x77, hex(&p[1..]) as u16),
                 e if e.starts_with('e') => m.w16(t + 0x47, hex(&e[1..]) as u16),
+                v if v.starts_with('v') => m.w16(song + 0x106, hex(&v[1..]) as u16),
                 k if k.starts_with('k') => {
                     let cache = m.r32(t + 0x7D);
                     for (j, b) in bytes(&k[1..]).into_iter().enumerate() {

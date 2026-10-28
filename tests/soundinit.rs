@@ -86,8 +86,11 @@ impl SosHooks for Snd {
             // the MIDI driver's unload: its channel records freed (A117E,
             // as the original's from A602F), its device slot let go
             0x9_F253 => {
-                let recs = m.r32(sos::DEVICES.wrapping_add(args[0].wrapping_mul(sos::DEVICE)) + 4);
-                heap::checked_free(m, recs);
+                let slot = sos::DEVICES.wrapping_add(args[0].wrapping_mul(sos::DEVICE));
+                if m.r32(slot) != 0 {
+                    let recs = m.r32(slot + 4);
+                    heap::checked_free(m, recs);
+                }
                 m.w32(sos::DEVICES.wrapping_add(args[0].wrapping_mul(sos::DEVICE)), 0);
                 0
             }
@@ -158,7 +161,14 @@ const NO_EAX: [u32; 6] = [0xA_3C99, 0xA_3D54, 0xA_3D80, 0xA_3DAC, 0x9_E95B, 0x9_
 fn note(log: &mut Vec<String>, addr: u32, args: &[u32]) {
     if BYADDR.contains(&addr) {
         let eax = args.first().copied().unwrap_or(0);
-        log.push(if NO_EAX.contains(&addr) { format!("{addr:x}") } else { format!("{addr:x}:{eax:x}") });
+        log.push(if NO_EAX.contains(&addr) {
+            format!("{addr:x}")
+        } else if addr == 0x9_F9A7 {
+            // a driver's unload: its two flags too
+            format!("{addr:x}:{eax:x}:{:x}:{:x}", args[1], args[2])
+        } else {
+            format!("{addr:x}:{eax:x}")
+        });
     }
 }
 

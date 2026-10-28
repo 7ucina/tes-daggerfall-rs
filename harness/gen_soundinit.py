@@ -24,7 +24,7 @@ MIDI device slot 18C038) and the timer arrays 18B5B4..18B740 (fnv) | OPL
 writes per 500 interrupts (count:fnv) | [1A3F40] after them | after
 68B1B: the sound words and the timer arrays (fnv), then DGROUP's (the
 start-up stack's residue zeroed; after 68A1D too) | the by-address calls
-(BYADDR: outermost only, ADDR:EAX) during 68A1D | during 68B1B"""
+(BYADDR: outermost only, ADDR:EAX; 9F9A7's ADDR:EAX:EDX:EBX) during 68A1D | during 68B1B"""
 import os
 import random
 import struct
@@ -36,7 +36,8 @@ import audiodpmi  # noqa: E402
 import dos  # noqa: E402
 from fill import fnv  # noqa: E402
 from unicorn import UC_HOOK_CODE, UC_HOOK_INSN  # noqa: E402
-from unicorn.x86_const import UC_X86_INS_IN, UC_X86_INS_OUT, UC_X86_REG_EAX, UC_X86_REG_ESP  # noqa: E402
+from unicorn.x86_const import (UC_X86_INS_IN, UC_X86_INS_OUT, UC_X86_REG_EAX, UC_X86_REG_EBX,  # noqa: E402
+                               UC_X86_REG_EDX, UC_X86_REG_ESP)
 
 NAME = 0x300000
 FILES_AREA, DIRS_AREA = 0x360000, 0x368000
@@ -58,6 +59,9 @@ def calls(e):
         ret = struct.unpack('<I', e.read(uc.reg_read(UC_X86_REG_ESP), 4))[0]
         if any(lo <= ret < hi for lo, hi in PORTED):
             log.append('%x:%x' % (a, uc.reg_read(UC_X86_REG_EAX)))
+            if a == 0x9f9a7:
+                # a driver's unload: its two flags too (EDX, EBX)
+                log[-1] += ':%x:%x' % (uc.reg_read(UC_X86_REG_EDX), uc.reg_read(UC_X86_REG_EBX))
     for a in BYADDR:
         e.uc.hook_add(UC_HOOK_CODE, hit, begin=a, end=a)
     return log

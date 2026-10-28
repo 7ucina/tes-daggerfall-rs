@@ -26,7 +26,8 @@ the entries past the first copies of it, lJ:X
 label J set to X; 0:f every channel record taken at priority 0, a free
 one's held group pointed at an empty one at 300100h; then pV a track's
 priority +77h set to V, qV its link +95h to V; in the aimed cases eV its
-+47h set to V, kB its controller cache set to the bytes B) | the aimed
++47h set to V, kB its controller cache set to the bytes B, 0:vV the
+song's volume +106h set to V) | the aimed
 cases' changes after the jump (xB the event stream B at 300200h + 80h *
 track, its delta run out; 0:s the song paused).
 
@@ -70,9 +71,15 @@ def stream():
     then a note off with status byte 80h, which A77EB answers 0 (the
     track stalls there), or a delta too long to end in 500 interrupts."""
     b = []
+    last = 0
     for _ in range(r.randrange(1, 9)):
         x = r.random()
         st = 0xB0 | r.randrange(16)
+        if x >= 0.8 and last != 0xB0:
+            # running status only after a controller (two data bytes)
+            x = 0.4
+        if x < 0.8:
+            last = 0xC0 if 0.7 <= x else 0xB0
         if x < 0.35:
             b += [st, r.choice([0x67, 0x68]), r.choice([0x73, 0, 0x1f, 0x20, 0x45, 0x60, 0x7f, r.randrange(0x80)])]
         elif x < 0.5:
@@ -224,6 +231,12 @@ for case in range(N + AIM):
                 if r.random() < 0.8:
                     e.w16(t + 0x47, v)
                     mods.append('%x:e%x' % (i, v))
+        # the song's volume (+106h, 7Fh from the start): ABC2C's and
+        # ABE82's 07h scale by it
+        if r.random() < 0.6:
+            v = r.choice([0, 1, 0x40, 0x7e, 0x80, 0xff, r.randrange(0x10000)])
+            e.w16(hdr + 0x106, v)
+            mods.append('0:v%x' % v)
         # the controller caches (+7Dh, one byte per controller the song
         # maps at +26h) filled: ABC2C sends what isn't FFh
         nmap = sum(1 for c in range(0x7f) if e.u8(hdr + 0x26 + c) != 0xff)
