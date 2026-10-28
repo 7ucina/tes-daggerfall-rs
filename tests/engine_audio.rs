@@ -165,6 +165,12 @@ fn sound_routes_run() {
     answer(&mut e, 0xA_2687, &[1, v]);
     assert_eq!(voices(&e).len(), before, "stopped");
     assert_eq!(answer(&mut e, 0xA_2460, &[1, v]), 1, "unknown: done");
+    // the sound's shut-down 68B1B: the drivers unloaded and SOS's
+    // systems closed through the hooks' own answers
+    answer(&mut e, 0x6_8B1B, &[]);
+    for a in [0x9_F253, 0x9_EC0A, 0x9_E95B, 0x9_94F0, 0x9_957D] {
+        assert_eq!(e.defaulted().get(&a), None, "{a:x} at the shut-down");
+    }
     // sound off: SOS's own sample queries, no digital driver
     let img = common::image().unwrap();
     let mut q = Engine::new_game(&img, &Options::default()).expect("new game");

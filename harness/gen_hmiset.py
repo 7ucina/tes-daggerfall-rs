@@ -176,7 +176,7 @@ SLACK = [(pre + name[:len(name) - k], name[len(name) - k:] + rest)
                                  (b'\r\n[DIGITAL]\r\n', b'DeviceID', b' = 5\r\n'),
                                  (b'\r\n[DIGITAL]\r\nDeviceID = 5\r\n', b'DevicePort', b' = 0x220\r\n'),
                                  (b'[DIGITAL]\r\nDeviceID=1\r\n[MIDI]\r\n', b'DeviceID', b'=3\r\n')]
-         for k in range(5)]
+         for k in range(len(name) + 1)]
 for n in range(count + count // 2 + len(SLACK)):
     snap.restore()
     seen.clear()
