@@ -270,14 +270,24 @@ fn fin_d_town_map_runs() {
         match n {
             0 => Input { keys: vec![0x4B], at: Some((cx, cy)), ..Input::default() },
             1 => Input { at: Some((cx, cy)), ..Input::default() },
-            2 => Input { left: true, at: Some((cx, cy)), ..Input::default() },
-            3 => Input { at: Some((cx, cy)), ..Input::default() },
+            // held over the loop's own mouse read (12B136 takes the next
+            // frame while a button is down)
+            2..=4 => Input { left: true, at: Some((cx, cy)), ..Input::default() },
+            5 => Input { at: Some((cx, cy)), ..Input::default() },
             _ if n % 2 == 0 => Input { keys: vec![0x01], ..Input::default() },
             _ => Input::default(),
         }
     }));
+    // the click on an empty cell opens the note's editor 8C2D7 (its own
+    // test, tests/textfield.rs): stubbed here, the note left empty
+    e.h.stubbed.push(0x8_C2D7);
     answer(&mut e, 0x2_6904, &[]);
-    assert!(frames.get() >= 4, "frames until escape: {}", frames.get());
+    e.h.stubbed.clear();
+    assert!(frames.get() >= 6, "frames until escape: {}", frames.get());
+    // the click noted its cell ([190D68], [190D6A]: (x - 10) / 2 from the
+    // top-left cell)
+    let left = e.m.r32(0x19_6D88) as i32;
+    assert_eq!(e.m.r16(0x19_0D68) as i16 as i32, (cx - 10) / 2 + left, "28547 noted the click's cell");
     not_defaulted(&e, &[0x2_6904, 0x2_7A10, 0x2_814E, 0x2_8547]);
 }
 
