@@ -79,6 +79,8 @@ as caught):
 
 ## fin-D's stub
 
-fin-D's town-map test in tests/engine_routes2.rs stubs 8C2D7. fin-D wasn't
-on master when this round finished, so the stub is still there. Once both
-rounds are merged, it can come out.
+fin-D's `fin_d_town_map_runs` (tests/engine_routes2.rs) stubbed 8C2D7, because
+the editor hung there. With fin-D now on master, I've removed the stub: the
+click opens the editor for real, the escape fed next leaves it with the note
+empty and closes the map, and the test now also checks that 8C2D7 is not
+answered by default. It passes.
