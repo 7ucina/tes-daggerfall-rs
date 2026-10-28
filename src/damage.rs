@@ -776,6 +776,8 @@ pub fn die(m: &mut Machine, h: &mut impl DamageHooks, obj: u32) -> Option<()> {
 /// usually ending it. Draining strength (the roll alone) can come back to
 /// the drain for ever: a bound stop at the 100001st round, before its
 /// work (a terminating run of the original takes far fewer).
+/// `STRIKE_DRAIN_LOOP` (fixes.rs) keeps the counter: the roll and the sum
+/// in their own places, the list going on to its next entry.
 pub fn strike_effects(m: &mut Machine, h: &mut impl DamageHooks, item: u32, attacker: u32, target: u32, dealt: i32) -> Option<()> {
     if m.r16(item + 0x43) as i16 == -1 {
         return Some(());
@@ -813,6 +815,7 @@ pub fn strike_effects(m: &mut Machine, h: &mut impl DamageHooks, item: u32, atta
             let w = m.r32(PLAYER_WEAPON);
             wear(m, h, w, healed / 4 + 1)?;
         } else if ty == 0x1A && arg == 2 {
+            let entry = i;
             let w = m.r32(PLAYER_WEAPON);
             wear(m, h, w, 2)?;
             let roll = range(m, 1, 6)?;
@@ -840,6 +843,9 @@ pub fn strike_effects(m: &mut Machine, h: &mut impl DamageHooks, item: u32, atta
                 m.w32(0x19_5A08, drained);
                 let t = m.r32(GAME_TIME).wrapping_add(0xC);
                 m.w32(0x19_5A78, t);
+            }
+            if m.fix(&crate::fixes::STRIKE_DRAIN_LOOP) {
+                i = entry;
             }
         }
         i += 1;
