@@ -151,7 +151,10 @@ OUT.wav`.
       group is the playing song's (a stopped song's tracks are unlocked
       by AC0ED, and the game plays one song at a time: 6974E stops the
       last with 697E3 first), so u and t share +43h.
-    Checks: below.
+    Checks after merging master: `tools/quick.sh sosez` exit 0;
+    gen_sosez byte-identical with LEAKCHECK=1; `TESTS=sosez LEAKCHECK=1
+    tools/test_all.sh` exit 0 (1 binary, 0 failed); `cargo clippy
+    --release --all-targets` exit 0, no warnings.
     Checks: `tools/quick.sh sosez` exit 0; gen_sosez byte-identical
     with LEAKCHECK=1; `TESTS=sosez LEAKCHECK=1 tools/test_all.sh` exit 0
     (1 binary, 0 failed); clippy exit 0, no warnings.
