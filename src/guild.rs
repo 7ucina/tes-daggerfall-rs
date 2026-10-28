@@ -58,12 +58,19 @@ fn walk(m: &mut Machine, visit: fn(&mut Machine, u32)) -> u32 {
 }
 
 /// 70191: a membership whose guild byte equals the key (sign-extended,
-/// so keys from 80h never match) or whose faction word equals the key.
+/// so keys from 80h never match: the temples' 8Eh..95h) or whose faction
+/// word equals the key. The GuildByteSign fix compares the key
+/// zero-extended, but FFh (70239's "no guild") still matches nothing.
 fn visit_guild(m: &mut Machine, o: u32) {
     if m.r8(o) != 0xA {
         return;
     }
-    if m.r8(KEY_GUILD) as i8 as i32 == m.r8(o + 0x49) as i32 {
+    let key = if m.fix(&crate::fixes::GUILD_BYTE_SIGN) && m.r8(KEY_GUILD) != 0xFF {
+        m.r8(KEY_GUILD) as i32
+    } else {
+        m.r8(KEY_GUILD) as i8 as i32
+    };
+    if key == m.r8(o + 0x49) as i32 {
         m.w32(FOUND, o);
     }
     if m.r16(KEY_FACTION) == m.r16(o + 0x4A) {
