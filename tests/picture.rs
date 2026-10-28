@@ -111,6 +111,10 @@ fn matches_original() {
                         m.w32(texture::FRAME_END, arg(2));
                         String::new()
                     }
+                    "S" => {
+                        m.w8(picture::PATH + arg(1), arg(2) as u8);
+                        String::new()
+                    }
                     "B" => {
                         let e = picture::BANDS + 8 * arg(1);
                         m.w16(e, arg(2) as u16);

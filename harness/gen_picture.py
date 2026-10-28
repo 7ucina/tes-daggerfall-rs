@@ -14,6 +14,7 @@ Line: n seed size dir | op ; op ... | ok / fault MSG / bound AT / hang MSG / exi
         arena lowMB) hHANDLES arena-top
 Plants (aimed blocks, after 136026): P v  [15C158]=v     G c e  [134BFA]=c, [134BFE]=e
            B i f o h  band i (1343FA + 8i): free width f, base [1343D0] + o, height h
+           S o v  the byte at the path buffer 134378 + o set to v
 Ops (hex): F s r f=x  135D00(s, r, f) gave x     H s r b=x  135DE4(s, r; EBX b) gave x
            E  135E90     R  135E39     C v  [1343C0]=v     T v  [46C]=v
            Z  1360CC (the heap and the drawer pool's block freed; a run's last)
@@ -266,6 +267,13 @@ def case(e, d, snap, r, n, aim=0):
             e.w32(0x134BFA, c)
             e.w32(0x134BFE, en)
             ops.append('G %x %x' % (c, en))
+        if aim == 10:
+            # a byte left past where the path will end (135EAB copies the
+            # name without its NUL: that byte ends up in the path)
+            o = len(dirname) + (0 if dirname.endswith('\\') else 1) + 11
+            v = rr.choice([0x41, 0x5A, 0x2E, 0x31])
+            e.w8(0x134378 + o, v)
+            ops.append('S %x %x' % (o, v))
         if aim == 9:
             # one full band whose height puts the next band's base at the
             # atlas's end (C0000h on): exactly there, a row before, a row past
@@ -367,8 +375,8 @@ def main():
     # bands with no cache entries, 5 the clock-picked frame at its edges, 6
     # one record's frames in turn (a band filled exactly), 7 the files with
     # a picture wider than 100h, 8 slots of four or five digits, 9 the next
-    # band's base at the atlas's end
-    blocks = ((1, 60), (2, 80), (3, 80), (4, 40), (5, 60), (6, 40), (7, 30), (8, 30), (9, 30))
+    # band's base at the atlas's end, 10 a byte past where the path ends
+    blocks = ((1, 60), (2, 80), (3, 80), (4, 40), (5, 60), (6, 40), (7, 30), (8, 30), (9, 30), (10, 10))
     for aim, k in blocks:
         ra = random.Random(seed * 1000 + aim)
         for i in range(k):
