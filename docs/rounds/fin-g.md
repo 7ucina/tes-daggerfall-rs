@@ -100,4 +100,11 @@ Swept again here: all six depth compares in `row` (`>` vs `>=` at
 
 ## Checks
 
-The results are in the report and in commits on this branch.
+All on 79343e3. Master hadn't moved, so the merge was already up to date.
+
+- `tools/quick.sh walk collide modeltest flatpoly`: exit 0. Each
+  generator is the same and each test passes.
+- `TESTS=... LEAKCHECK=1 tools/test_all.sh`: 4 binaries, 0 failed, exit 0.
+- `LEAKCHECK=1 FULL=1` regen of walk, collide and modeltest:
+  byte-identical, exit 0.
+- `cargo clippy --release --all-targets`: exit 0, no warnings.
