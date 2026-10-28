@@ -54,6 +54,7 @@ FONTS = [open(os.path.join(ARENA2, 'FONT%04d.FNT' % i), 'rb').read() for i in ra
 RCI = [open(os.path.join(ARENA2, f), 'rb').read() for f in ('SPOP.RCI', 'MPOP.RCI', 'BUTTONS.RCI')]
 NBUTTONS = len(RCI[2]) // 0x200
 LIMIT = 8
+RECORD = 0x3effa0   # 3EEE0's record on the stack ([ebp-58h] from the top)
 KEYS = 0x142308
 CODES = [0x1c, 0x01, 0x15, 0x31, 0x2e, 0x1d, 0x2d, 0x2a]
 
@@ -211,6 +212,8 @@ def case(n, r):
     op = r.choice(['record', 'record', 'quest', 'named'])
     if UP[0]:
         op = 'up'
+    if STACK[0]:
+        op = 'named'
     if op in ('record', 'up'):
         rid = r.choice([r.choice(RSC)[0], r.choice(RSC)[0], r.choice(RSC_LONG), r.choice(RSC_LONG),
                         r.choice(RSC_LONG), r.choice(RSC_MISSING)])
@@ -237,6 +240,11 @@ def case(n, r):
             text(QNAME, name.encode() + b'\0')
             args = dict(eax=QNAME, edx=rid, ebx=kind)
             addr = 0x3eee0
+            if STACK[0]:
+                # what a caller's frames left where 3EEE0's record lands:
+                # its blank (the memset) is what makes +4 0, the bare name
+                for i in range(0, 0x3c, 4):
+                    w(RECORD + i, 4, r.getrandbits(32) | (0x10001 if i == 4 else 0))
     script['events'] = [event(r) for _ in range(r.choice([0, 1, 2, 4, 6, r.randrange(12)]))]
     script['typed'] = [r.choice([0, 0, 0, 1, r.getrandbits(8)]) for _ in range(r.randrange(6))]
     script['frames'] = 0
@@ -261,8 +269,17 @@ def case(n, r):
 
 
 UP = [0]
+STACK = [0]
 for n in range(count):
     case(n, r)
 UP[0] = 1
 for n in range(count, count + count // 4):
     case(n, r)
+# aim 1 (its own stream, after the cases above): 3EEE0 over a stack whose
+# record was left nonzero by earlier frames (the game's case: 94FA8 opens a
+# quest item's message from deep in a frame's calls)
+UP[0] = 0
+STACK[0] = 1
+ra = random.Random((int(sys.argv[3]) if len(sys.argv) > 3 else 1) * 1000 + 1)
+for n in range(count + count // 4, count + count // 4 + 40):
+    case(n, ra)

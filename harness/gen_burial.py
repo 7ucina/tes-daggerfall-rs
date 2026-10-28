@@ -190,9 +190,30 @@ DIR = FRAME - 0x440
 SAVETREE = 'save2\\SAVETREE.DAT'
 
 
+def climate_at(re, x, z):
+    """The climate byte 20057 notes at (x, z), asked of the original."""
+    re.call(0x20057, eax=x, edx=z)
+    return re.u8(0x19627B)
+
+
+def edge_position(rr, re):
+    """A position whose map pixel's climate differs from the next pixel's in
+    x (x + 8000h), in z (z + 8000h: the row above), or both - the settled
+    position's own pixel then shows in the climate noted."""
+    for _ in range(4000):
+        col, row = rr.randrange(2, 998), rr.randrange(2, 499)
+        x = (col - 2) << 15 | rr.getrandbits(15)
+        z = (499 - row) << 15 | rr.getrandbits(15)
+        c = climate_at(re, x, z)
+        if c != climate_at(re, x + 0x8000, z) and c != climate_at(re, x, z + 0x8000):
+            return x, z
+    return x, z
+
+
 def load_case(rr, rw, k, aim=None):
     re = rw.e
     seed = rr.getrandbits(32)
+    edge = edge_position(rr, re) if aim == 'edge' else None
     rw.restore()
     entercase.r_clear(re)
     log.clear()
@@ -210,6 +231,8 @@ def load_case(rr, rw, k, aim=None):
     loc = rr.choice([li] * 5 + [0xffff, 0xffff, rr.randrange(real or 1), rr.getrandbits(16)])
     out = rr.choice([0, 1, 1, 2, 3, 3, rr.randrange(256)])
     pos = [rr.getrandbits(rr.choice([16, 24, 32])) for _ in range(3)]
+    if edge:
+        pos[0], pos[2] = edge
     version = rr.choice([0x126, 0x125, rr.getrandbits(32)])
     entercase.build(rw, steps)
     re.write(DIR, b'save2\\\0')
@@ -404,6 +427,15 @@ if LOAD:
         rw = session(region)
         for _ in range(count // len(REGIONS)):
             load_case(rr, rw, k)
+            k += 1
+    # aim 1 (its own stream, after the cases above): the position on a
+    # climate edge in x and in z, so the pixel settled is the one noted
+    ra = random.Random(seed0 * 1000 + 2)
+    for region in REGIONS:
+        rw.e.close()
+        rw = session(region)
+        for _ in range(20):
+            load_case(ra, rw, k, aim='edge')
             k += 1
     rw.e.close()
     sys.exit(0)
