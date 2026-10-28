@@ -570,6 +570,13 @@ impl Defaults {
                     let _ = crate::xninit::move_pointer(m, a(0), a(1));
                     return 0;
                 }
+                // 24AB1: the click on a background answer (biography.rs),
+                // on the front end's input; without a feed it would never
+                // end, so the default stands
+                0x2_4AB1 if self.feed.is_some() => {
+                    let _ = crate::biography::click_answer(m, &mut Clicking(self));
+                    return 0;
+                }
                 // 7EE38: the save's thumbnail of the screen (options.rs)
                 0x7_EE38 => {
                     let _ = crate::options::thumbnail(m);
@@ -1719,6 +1726,28 @@ pub(crate) struct Creating<'a> {
     pub(crate) answers: std::collections::VecDeque<u16>,
 }
 
+/// 24AB1's calls under a feed: the mouse read a frame fed (the frame
+/// shown CDD81 is that same frame: nothing more), the cursor moved for
+/// real (12B2D3), the click sound by address.
+struct Clicking<'a>(&'a mut Defaults);
+
+impl crate::biography::BioHooks for Clicking<'_> {
+    fn call(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32 {
+        match addr {
+            0x12_B136 => {
+                self.0.present(m);
+                0
+            }
+            0x12_B2D3 => {
+                let _ = crate::xninit::move_pointer(m, args[0], args[1]);
+                0
+            }
+            0xC_DD81 => 0,
+            _ => self.0.answer(m, addr, args),
+        }
+    }
+}
+
 impl crate::archive::ArchiveHooks for Creating<'_> {
     fn error(&mut self, m: &mut Machine, msg: u32) {
         crate::archive::ArchiveHooks::error(self.h, m, msg);
@@ -1768,8 +1797,14 @@ impl crate::character::StoryHooks for Creating<'_> {
     fn draw(&mut self, m: &mut Machine, text: u32, x: i32, y: i32) {
         self.h.answer(m, 0x7_CA1F, &[text, x as u32, y as u32]);
     }
-    /// 24AB1: the next scripted answer (0 when the script runs out).
-    fn choose(&mut self, _m: &mut Machine) -> u16 {
+    /// 24AB1: with the front end's feed, the click on an answer for real
+    /// (biography.rs), each mouse read a frame fed; else the next scripted
+    /// answer (0 when the script runs out).
+    fn choose(&mut self, m: &mut Machine) -> u16 {
+        if self.h.feed.is_some() {
+            self.h.answer(m, 0x2_4AB1, &[]);
+            return m.r16(0x19_0D66);
+        }
         self.answers.pop_front().unwrap_or(0)
     }
     fn message(&mut self, m: &mut Machine, id: u32, flag: u32) {

@@ -1,7 +1,11 @@
 """career.c's biography viewer (src/biography.rs, tests/biography.rs): the
 screen 255B7 with its pages drawn 2576B, the page down 254E2 and up 25539
 its buttons reach, the lines counted 2581C, each alone too; and 24BD9's
-pick. gen_biography.py FALL.EXE [seed] [count].
+pick. Then a block of 200 of 24AB1, the click on a background answer
+(12B2D3 stubbed and logged too; the mouse's script presses and lets go
+on, off and at the edges of the answers' boxes, then clicks in answer
+0's, which always holds (50h, 50h)). gen_biography.py FALL.EXE [seed]
+[count].
 
 Stubbed and logged: 6CB53 (planned answers, logged after), 69938, 7CA1F
 (its fifth argument on the stack), 8059B, CDD81, A0024. The mouse read
@@ -30,6 +34,7 @@ ITEMS, TOP, SCREEN, PIC = 0x302000, 0x1fff000, 0x1e00000, 0x1e10000
 calls = []
 queue = []
 script = []
+clicking = False
 
 
 def planned():
@@ -38,7 +43,7 @@ def planned():
 
 e.record(0x6cb53, '6cb53', calls, regs=('eax', 'edx'), ret=planned)
 for a, regs in ((0x69938, ('eax', 'edx', 'ebx')), (0x8059b, ()), (0xcdd81, ('eax',)),
-                (0xa0024, ('eax', 'edx', 'ebx'))):
+                (0xa0024, ('eax', 'edx', 'ebx')), (0x12b2d3, ('eax', 'edx'))):
     e.record(a, '%x' % a, calls, regs=regs)
 
 
@@ -51,6 +56,9 @@ def mouse(m):
     calls.append('12b136')
     if script:
         b, x, y = script.pop(0)
+    elif clicking:
+        # the click cases: press and let go inside answer 0's box
+        b, x, y = (0 if m.u8(0x12ac00) else 1), 0x50, 0x50
     elif m.u8(0x196279) & 1:
         b, x, y = 0, 0x120, 0xc0
     else:
@@ -153,3 +161,74 @@ def case(n, aim):
 
 for n in range(count):
     case(n, r.random() < 1 / 6)
+
+# 24AB1, the click on an answer: its own block after the rest (its own
+# generator, so the cases above are unchanged). Answer 0's box always
+# holds (50h, 50h), where the mouse goes once the script runs out; the
+# others' boxes are random or around the script's points; the script
+# presses, drags and lets go on and off the boxes and their edges.
+rc = random.Random((int(sys.argv[2]) if len(sys.argv) > 2 else 1) ^ 0x24ab1)
+clicking = True
+
+
+def click_case(n):
+    leakcheck.case(e)
+    del calls[:]
+    del script[:]
+    seed = rc.getrandbits(32)
+    e.write(DG[0], BASE)
+    for a, k, s in ((ITEMS, 0x4000, 1), (TOP, 0x1000, 3), (SCREEN, 0xfa00, 4), (PIC, 0xfa00, 5)):
+        e.write(a, bytes(fill(seed ^ s, k)))
+    writes = []
+
+    def w(a, size, v):
+        writes.append('%x:%d:%x' % (a, size, v & ((1 << (8 * size)) - 1)))
+        e.write(a, (v & ((1 << (8 * size)) - 1)).to_bytes(size, 'little'))
+
+    k = rc.choice([1, 1, 2, 3, 3, 4, 5, 8, 12, 0x20])
+    w(0x190d64, 2, k)
+    w(0x190d66, 2, rc.getrandbits(16))
+    w(0x195aa4, 4, rc.getrandbits(32))
+    w(0x12ac00, 1, rc.choice([0, 0, 1, 2, 3, rc.getrandbits(8)]))
+    w(0x12ac04, 2, rc.getrandbits(16))
+    w(0x12ac06, 2, rc.getrandbits(16))
+    boxes = [(0x40, 0x40, 0x60, 0x60)]
+    for i in range(1, min(k, 12)):
+        if rc.random() < 0.15:
+            continue
+        x0, y0 = rc.randrange(-8, 0x140), rc.randrange(-8, 0xc8)
+        bw, bh = rc.choice([0, 1, 2, 3, 0x20, 0x60]), rc.choice([0, 1, 2, 3, 0x10, 0x30])
+        if rc.random() < 0.15:
+            x0, y0 = 0x40 + rc.randrange(-4, 8), 0x40 + rc.randrange(-4, 8)
+        boxes.append((x0, y0, x0 + bw, y0 + bh))
+    for i, bx in enumerate(boxes):
+        for j, v in enumerate(bx):
+            w(0x179f74 + (i + 1) * 0xc + 2 * j, 2, v)
+    for _ in range(rc.choice([0, 1, 2, 4, 8, 16])):
+        bx = rc.choice(boxes)
+        kind = rc.random()
+        if kind < 0.4:
+            x, y = rc.randrange(bx[0], bx[2] + 1), rc.randrange(bx[1], bx[3] + 1)
+        elif kind < 0.6:
+            x, y = rc.choice([bx[0], bx[2], bx[0] + 1, bx[2] - 1]), rc.choice([bx[1], bx[3], bx[1] + 1, bx[3] - 1])
+        elif kind < 0.7:
+            x, y = rc.getrandbits(16) - 0x8000, rc.getrandbits(16) - 0x8000
+        else:
+            x, y = rc.randrange(0x140), rc.randrange(0xc8)
+        script.append((rc.choice([0, 0, 1, 1, 2, 3, rc.getrandbits(8)]), x & 0xffff, y & 0xffff))
+    sc = ' '.join('%x,%x,%x' % v for v in script)
+    try:
+        e.call(0x24ab1)
+        res = 'ok'
+    except emu.Fault:
+        res = 'fault'
+    except emu.Hang:
+        res = 'hang'
+    dig = [fnv(e.read(*DG)), fnv(e.read(ITEMS, 0x4000)), fnv(e.read(TOP, 0x1000)), fnv(e.read(SCREEN, 0xfa00))]
+    print('click %d %x |  / %s | %s | %s | %s | %s' % (
+        n, seed, sc, ' '.join(writes) or '-', res, ' ; '.join(calls) or '-',
+        ' '.join('%08x' % v for v in dig)), flush=True)
+
+
+for n in range(200):
+    click_case(count + n)
