@@ -110,7 +110,10 @@ state the cases never set (the cleared [1A41E4], the dword [1A413C] and
 last byte, a negative page count, [190D68]); the generator now seeds
 them and they are caught. 3 are equivalent:
 - `while` -> `if` on the mouse in 6B376: 12B136 always lets the buttons
-  go (the hook's contract), so the loop runs once.
+  go (the hook's contract), so the loop runs once. Not so in the Engine
+  under a feed (its 12B136 presents a frame and the front end may still
+  hold the button): fin2-c's
+  `engine_routes::fin2c_the_bank_waits_for_the_button_let_go` catches it.
 - The checker's site line in 6B376's A00AF (59h -> 5Ah) and 59B7B's
   A0ED9 (25h -> 26h): the site is noted for a failure report only, and
   neither allocation nor sprintf fails in these cases.

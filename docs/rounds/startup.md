@@ -83,6 +83,8 @@ runs 4FF11 and 4BA70 after 4ED36 (`setup`).
   - the region tables freed after 86314 instead of before: 86314 is by
     address, and leaving the region's area doesn't touch POLITIC/CLIMATE.
   One (9DAEE's build number as 0) wasn't applied: its text repeats.
+  fin2-c applied it with its whole call (shutdown.rs `version_shown`):
+  caught.
 - **jmem.rs**: 30 mutants. The first sweep missed 4; the checks flag at
   100h/10000h (a dword, not a byte), a block size exactly the pool's and
   a next block exactly at the pool's end now catch 3. The one left is

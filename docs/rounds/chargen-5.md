@@ -86,6 +86,12 @@ alone.
   blit (creation compares the end, after generate.c redraws - the
   customclass test checks the drawing), the stop's button release (rolled
   back), the name's 0Eh (no custom creation types a longer name).
+  fin2-c: the shadow and text colours, the keyed blit and the name's 0Eh
+  (both ways) are caught (5 of 5) by
+  `engine_create::fin2c_the_custom_class_screen_is_drawn_as_checked` (the
+  Engine's fed run - the advantages page, an advantage picked with
+  Enter - against customclass.rs's checked drawing, screen for screen)
+  and `fin2c_a_scripted_name_is_cut_at_0eh`.
 
 ## Left
 
