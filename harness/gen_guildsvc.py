@@ -62,7 +62,7 @@ PLAIN_STUBS = {0x3ec2a: ('eax', 'edx'), 0x3c9c1: ('eax',), 0x756c6: ('eax',), 0x
                0x61398: ('eax',), 0x5f401: ('eax',), 0x5f1bd: ('eax', 'edx', 'ebx', 'ecx'),
                0x92349: (), 0x8f246: ('eax',), 0x36f69: ('eax',), 0x55e35: ('eax',),
                0x6f59f: (), 0x9a993: ('eax',), 0x7cba1: ('eax',), 0x51dcf: ('eax', 'ebx', 'ecx'),
-               0x8ca9a: ('eax',), 0x8ccc8: ('eax', 'edx', 'ebx'), 0x58e15: ('eax', 'edx')}
+               0x8ccc8: ('eax', 'edx', 'ebx'), 0x58e15: ('eax', 'edx')}
 
 
 def stub(addr, regs, ret=None, side=None, only=None):
@@ -82,6 +82,18 @@ def stub(addr, regs, ret=None, side=None, only=None):
 
 for a, regs in PLAIN_STUBS.items():
     stub(a, regs)
+
+
+def list_setup(m):
+    # 8CA9A: the list, its three register words and the 18 on the stack
+    parts = ['8ca9a'] + ['%x' % m.reg(x) for x in ('eax', 'edx', 'ebx', 'ecx')]
+    esp = m.reg('esp')
+    parts += ['%x' % m.u32(esp + 4 + 4 * k) for k in range(18)]
+    calls.append(' '.join(parts))
+    m.pop_args = 0x48
+
+
+e.stub(0x8ca9a, list_setup)
 # the item window 922F6 runs for real (invwin.rs): its drawing 92349 is
 # stubbed above, and taking an input event (12B136) lets the button go,
 # so its wait for the input to drain ends
