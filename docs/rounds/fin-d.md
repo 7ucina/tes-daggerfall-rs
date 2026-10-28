@@ -106,3 +106,12 @@ fin_d_town_map_runs, run with 8C2D7 not stubbed, hung until its
 enginelast.rs's 8C2D7: give the editor hooks that present on CDD81, as
 Screens' ModalHooks does. Until then the test stubs 8C2D7 (the editor
 has its own test, tests/textfield.rs).
+
+## Checks
+
+After merging master (d8786f3; its only engine.rs change, fin-A's talk key
+hook, moves no line):
+- quick.sh engine_routes2 engine_routes travel townmap: exit 0.
+- LEAKCHECK=1 test_all.sh on engine_routes2, engine_routes, engine_travel
+  and townmap: 4 binaries, 0 failed, exit 0.
+- cargo clippy --release --all-targets: exit 0, no warnings.
