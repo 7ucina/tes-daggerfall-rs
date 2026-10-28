@@ -58,7 +58,12 @@ the doors' list 1AA604 and the deletion queue 1A51E8 are digested too.
   (FFh) against a carry - C013B calls C019C again, which carries at once
   (the tick is the same); twice.
 - Not reached: op 9's clear when +10h has bit 15 and b+1 is 0 (op 9 is
-  reached, that combination not).
+  reached, that combination not). **Caught now** (audit-8): gen_viewobj's
+  last 8 aimed cases run a creature whose script is `9 b; 3 f 1; 4 10h`
+  with the flags' 8000h set (b+1 0 four times, then 1, 80h, FFh); the
+  original clears the bit as the port does, and 5 mutants of op 9 (the
+  mask dropped or FFFFh, the clear dropped, the test inverted, always set)
+  are all caught by viewobj.
 
 **view.rs (this round's code and engine3d-2's survivors): 84 mutants,
 66 caught, 18 missed.**

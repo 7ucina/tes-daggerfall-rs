@@ -2268,3 +2268,28 @@ fn fin2c_a_casts_messages_reach_the_message_line() {
     assert_eq!(e.h.messages.get(n).map(|s| s.as_bytes().to_vec()), Some(c_string(&e, 0x19_03A4)), "its death's line");
     assert_eq!(defaults_of(&e, 0x5_ABE6), 0, "5ABE6 runs for real");
 }
+
+/// audit-8: 3FDD2 (guards::wander) takes the distance it is passed. A
+/// person near the camera (under C0h) with no creatures about, the game
+/// calm and fewer than three already standing, stands still: one more
+/// standing ([1996EC]), its look's low 7 bits 5. At C0h it walks instead.
+/// The turn blocks never meet the stand-still terms (wholeframe-11).
+#[test]
+fn audit8_a_near_person_stands_still() {
+    let Some(mut e) = new_game() else { return };
+    let m = &mut e.m;
+    let world = m.r32(0x19_5AC4);
+    let p = daggerfall::object::create_child(m, world, 0, 0x40).expect("a person");
+    m.w8(p, 8);
+    m.w16(p + 0x19, 0);
+    m.w16(p + 0x1B, 0x1234);
+    m.w32(0x19_5B14, 0);
+    m.w8(0x19_40D6, m.r8(0x19_40D6) & !0x40);
+    m.w8(0x19_628E, 0);
+    m.w32(0x19_96EC, 0);
+    assert!(m.r8(m.r32(0x19_5BE0) + 0x43) < 9, "the player's kind allows it");
+    assert_eq!(answer(&mut e, 0x3_FDD2, &[p, 0xBF]), 1, "stands still");
+    assert_eq!(e.m.r32(0x19_96EC), 1, "one more standing");
+    assert_eq!(e.m.r16(p + 0x1B), 0x1205, "its look's low 7 bits 5");
+    assert_eq!(defaults_of(&e, 0x3_FDD2), 0, "3FDD2 runs for real");
+}

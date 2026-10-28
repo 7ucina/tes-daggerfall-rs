@@ -39,8 +39,9 @@ player's light 86149: the camera's heading +3 and [1959BC] as the case's
 After the `count` random cases, the aimed ones (`aimed`): record 3E6h's
 own record, models 262h/20h's heading or, kind 7's levels, kind 9 in
 flight, a town block's lit and sounding flats, flying creatures on their
-floor's tie and across its sign; and the whole objects pass (KIND 102,
-`OBJS`: `sun table flags` as there). `q` holds the model cache's nodes
+floor's tie and across its sign; the whole objects pass (KIND 102,
+`OBJS`: `sun table flags` as there); then (audit-8) creatures whose script
+is xnanim's op 9 with the flags' 8000h already set and b+1 0 (the clear). `q` holds the model cache's nodes
 and record 3E6h's own record (1A5C2C..1A949C) too.
 `mem`: the scratch's non-zero runs (offsets from 1F00000). `xn`: XnGine's
 data and code C0000..160000 (the DOS model's last read length [C0BA8] as
@@ -591,6 +592,32 @@ def aimed(rng):
         return (OBJS, fill)
     for area in (1, 1, 2, 2, 3, 4, 1, 2):
         out.append(objs(area))
+
+    # xnanim's op 9 (the flags' 8000h from b+1) with the flag already set
+    # and b+1 0 - the clear no random script gave (engine3d-3): a walking
+    # creature's script `9 b; 3 f 1; 4 10h`
+    def op9(k, flags, b1):
+        def fill(b, g, put, cam, pics):
+            base(b, g, put, cam, rng.randint(0x100, 0x500))
+            rec = BUF + 0x47
+            put(b, rec + 0x89, 1, 0)
+            put(b, rec + 0x43, 1, k)
+            a = BUF + 0x2C1
+            put(b, SCRIPT + 2, 2, 0x10)
+            for i in range(5):
+                put(b, SCRIPT + 6 + 2 * i, 2, 0x10)
+            b[SCRIPT - BUF + 0x10:SCRIPT - BUF + 0x18] = bytes([9, b1, 3, rng.randrange(8), 1, 4, 0x10, 0])
+            put(b, a + 4, 4, SCRIPT)
+            put(b, a + 8, 4, 0)
+            put(b, a + 0xC, 2, 1)
+            put(b, a + 0xE, 2, g[4] + 1)
+            put(b, a + 0x10, 2, flags | rng.randrange(0x8000))
+            put(b, a + 0x12, 1, 0)
+            put(b, a + 0x14, 1, rng.randrange(5))
+        return (0x12, fill)
+    for i, (flags, b1) in enumerate(((0x8000, 0), (0x8000, 0), (0x8000, 0), (0x8000, 0),
+                                     (0, 1), (0, 0x80), (0x8000, 1), (0x8000, 0xFF))):
+        out.append(op9((2, 4, 5, 6, 2, 4, 5, 6)[i], flags, b1))
     return out
 
 

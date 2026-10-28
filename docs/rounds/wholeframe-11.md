@@ -81,7 +81,10 @@ Turn 1 then differed in the rand seed only: the people walk about
   dropped (Some(0)/Some(1)), 410D7 dropped, CE6E2's x/z swapped: all
   caught. Missed: 3FDD2's distance argument pinned at 400h - no person
   in the turn blocks meets the stand-still terms (tests/guards.rs catches
-  the distance terms).
+  the distance terms). **Caught now** (audit-8):
+  `engine_routes::audit8_a_near_person_stands_still` calls 3FDD2 with
+  distance BFh under the stand-still terms; pinned at 400h or at C0h,
+  the person walks instead and the test fails.
 - The C1500 stub against turns: dropped, caught.
 
 ## Checks

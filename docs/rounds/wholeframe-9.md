@@ -87,7 +87,11 @@ TURN_FULL (by the file's turn index), TURN_PEEK.
 234EB's route (engine.rs), against turns and engine_move: 4, 3 caught
 (the third argument as the move, the route dropped, the stand-in put
 back). Missed: the answer when walk_move faults (`unwrap_or(0)` ->
-`0x10`) - no case faults inside 234EB.
+`0x10`) - no case faults inside 234EB. **Equivalent** (audit-8): walk_move
+gives None only at a latched fault or a bound stop, and from there the
+run is stopped as at a fault (machine.rs `bound_stop`: the guard gives
+None, later writes are undone), so `Engine::turn` returns None with the
+state as it was at the fault whatever the answer.
 
 ## Checks
 
