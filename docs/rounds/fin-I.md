@@ -84,3 +84,10 @@ the editor hung there. With fin-D now on master, I've removed the stub: the
 click opens the editor for real, the escape fed next leaves it with the note
 empty and closes the map, and the test now also checks that 8C2D7 is not
 answered by default. It passes.
+
+## Checks (after merging master af7b9ec, with fin-D)
+
+- `tools/quick.sh engine_noteedit engine_routes2 engine_routes engine_automap townmap textfield`: exit 0.
+- `LEAKCHECK=1 tools/test_all.sh` on those 6: 0 failed, exit 0.
+- `cargo clippy --release --all-targets`: exit 0, no warnings.
+- No generator changed.
