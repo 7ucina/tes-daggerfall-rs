@@ -160,7 +160,10 @@ fn automap_matches_the_original() {
     let mut n = 0;
     let mut start = None;
     for line in common::vectors("automap.txt").lines() {
+        // an aimed block runs in the dungeon's scene (the slice's edges:
+        // a town's automap is its town map, with no slice buttons)
         if line == "aimed" {
+            start = None;
             continue;
         }
         if let Some(s) = line.strip_prefix("start ") {

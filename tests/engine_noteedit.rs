@@ -69,6 +69,16 @@ fn a_town_map_note_is_typed_under_a_feed() {
         let mut k = ed.borrow_mut();
         let step = *k as usize;
         *k += 1;
+        // the editor's first frame: its box (2, BFh, 12Ch x 9) cleared
+        // in colour 0 by 144D00 (the cursor's line 0Ch on it at most)
+        if step == 0 {
+            let scr = m.r32(0x14_3550);
+            let cleared = (0xBF..0xBF + 9u32)
+                .flat_map(|y| (2..2 + 0x12Cu32).map(move |x| (x, y)))
+                .filter(|&(x, y)| matches!(m.r8(scr + y * 320 + x), 0 | 0xC))
+                .count();
+            assert_eq!(cleared, 0x12C * 9, "the editor's box cleared");
+        }
         if step < 2 * typed.len() {
             let keys = if step % 2 == 1 { vec![typed[step / 2]] } else { vec![] };
             return Input { keys, at, ..Input::default() };
@@ -104,7 +114,8 @@ fn a_town_map_note_is_typed_under_a_feed() {
     assert_eq!(e.m.r8(NOTES_CHANGED_ANY), 1, "the map's notes changed");
     assert_eq!(e.m.r8(0x14_2309), 0, "escape let go");
     let d = e.defaulted();
-    for a in [0x2_7A10u32, 0x2_8547, 0x8_C2D7] {
+    // the box's clear 144D00 too (screen.rs's fill)
+    for a in [0x2_7A10u32, 0x2_8547, 0x8_C2D7, 0x14_4D00] {
         assert_eq!(d.get(&a), None, "{a:x} runs as the port");
     }
 }
