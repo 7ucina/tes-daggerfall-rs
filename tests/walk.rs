@@ -30,7 +30,14 @@ impl WalkHooks for Rec {
         );
         let v = if returns { self.answers.pop_front().unwrap_or(0) } else { 0 };
         let mut parts = vec![format!("{addr:x}")];
-        parts.extend(args.iter().map(|a| format!("{a:x}")));
+        // the pick's buffer isn't among the registers gen_walk's stubs of
+        // 13F4B (EAX, EDX) and 74024 (EDX) log
+        let logged = match addr {
+            0x1_3F4B => &args[..args.len().min(2)],
+            0x7_4024 => &args[..args.len().min(1)],
+            _ => args,
+        };
+        parts.extend(logged.iter().map(|a| format!("{a:x}")));
         if returns {
             parts.push(format!("{v:x}"));
         }
@@ -44,8 +51,9 @@ impl WalkHooks for Rec {
         // planted words at 3E0310
         if addr == 0x1_3F4B {
             let (a, b) = (m.r32(0x3E_0310), m.r32(0x3E_0314));
-            m.w32(walk::CLICK_BUF, a);
-            m.w32(walk::CLICK_BUF + 4, b);
+            let buf = args.get(2).copied().unwrap_or(walk::CLICK_BUF);
+            m.w32(buf, a);
+            m.w32(buf + 4, b);
         }
         if addr == 0x2_34EB && self.through {
             let (obj, to) = (args[0], args[2]);
@@ -74,9 +82,9 @@ impl WalkHooks for Rec {
         }
         common::log(m, &mut self.log, format!("804c8 {dir:x}"));
     }
-    fn click(&mut self, m: &mut Machine, kind: u32) {
+    fn click(&mut self, m: &mut Machine, kind: u32, buf: u32) {
         if self.real {
-            return walk::click(m, self, kind);
+            return walk::click(m, self, kind, buf);
         }
         common::log(m, &mut self.log, format!("80a72 {kind:x}"));
     }

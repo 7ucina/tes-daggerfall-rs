@@ -82,6 +82,12 @@ Lines:
   feed view                   (as `feed`, but each turn's first mouse read
                                finds the turn's buttons - a click in the
                                view - not the next frame: `feed_view`)
+  mouse at read               (after a `feed` line: each turn's mouse - the
+                               buttons [12AC00], the cursor +4/+6 - written
+                               at the turn's first mouse read 12B136, not
+                               with its keys, as the int 33h driver gives
+                               it: 812A0 keeps the last frame's buttons in
+                               [196279] first; the Engine's `mouse_at_read`)
   feed seq A;B;..             (as `feed view`, but the k-th frame takes the
                                k-th entry's input, the list repeating:
                                hex scan codes joined by ',' or '-', then
@@ -508,6 +514,24 @@ CREATION_FEED = 'seq ' + ';'.join(
     + click(*OK) + click(*OK) + ['1c', '-'] * 6 + ['-*400'])
 
 
+def icons_script(e):
+    # the icon bar clicked with the mouse given at its read (`mouse at
+    # read`): walking; OPTIONS (47h..52h x 9Ah..C7h, 5D583) pressed two
+    # turns and let go two (5D2DE's press, then its release running the
+    # handler), the options screen closed by its CONTINUE button; the
+    # portrait (5D3DB: the character sheet) the same, closed by its EXIT
+    # button; OPTIONS again, closed by Escape; walking on
+    opts, cont, face, exit_ = (76, 175), (195, 108), (22, 178), (68, 188)
+
+    def click(at):
+        return ([((), 0, 0, 0, at)] + [((), 1, 0, 0, at)] * 2 + [((), 0, 0, 0, at)] * 2
+                + [((), 0, 0, 0)] * 2)
+    return ([((0x48,), 0, 0, 0)] * 4 + [((), 0, 0, 0)] + click(opts) + click(cont)
+            + [((0x48,), 0, 0, 0)] * 2 + click(face) + click(exit_) + click(opts)
+            + [((0x01,), 0, 0, 0), ((), 0, 0, 0), ((), 0, 0, 0)] + [((0x4b,), 0, 0, 0)] * 3
+            + [((0x48,), 0, 0, 0)] * 6)
+
+
 def walk_script(e):
     return [((0x48,), 0, 0, 0)]
 
@@ -536,7 +560,8 @@ STARTS = [(None, None, None), ((17, 179, 't'), None, None), ((23, 0, 't'), None,
           (None, 60, fall, restart_script, 'seq 1c;-;1c;-;26;-'),
           (None, 50, leave, walk_script, os.environ.get('TURN_SEQ', CREATION_FEED)),
           ((17, 1231, 't'), 84, buy, talk_script, 'view'),
-          ((17, 179, 't'), 40, character, travel_script, 'view')]
+          ((17, 179, 't'), 40, character, travel_script, 'view'),
+          (None, 60, None, icons_script, 'view at read')]
 # DGROUP's C runtime start-up stack: residue of the DOS start-up the
 # Engine doesn't run (nothing reads it), zeroed in the digest
 RESIDUE = (0x1B53D8, 0x1B5520)
@@ -549,7 +574,15 @@ LAST_KEY, SHIFTS = 0x142307, 0x142388
 MODIFIERS = {0x1D: 8, 0x2A: 1, 0x36: 2, 0x38: 4}
 
 
-def apply(e, keys, buttons, dx, dy, at=None):
+def put_mouse(e, buttons, at):
+    # what the mouse driver's read 12B136 leaves (the Engine's write_mouse)
+    e.w8(MOUSE, buttons)
+    if at is not None:
+        e.w16(MOUSE + 4, at[0] & 0xFFFF)
+        e.w16(MOUSE + 6, at[1] & 0xFFFF)
+
+
+def apply(e, keys, buttons, dx, dy, at=None, mouse=True):
     # what the handler does for the keys let go, then for those pressed
     # (as Engine::turn's apply_input). Its scan table is 80h bytes (a
     # code's bit 7 is the release): the shift bits [142388], the key
@@ -566,10 +599,8 @@ def apply(e, keys, buttons, dx, dy, at=None):
         e.w8(KEYS + c, int(c in keys))
     e.w8(BUTTONS, buttons & 1)
     e.w8(BUTTONS + 1, buttons >> 1 & 1)
-    e.w8(MOUSE, buttons)
-    if at is not None:
-        e.w16(MOUSE + 4, at[0] & 0xFFFF)
-        e.w16(MOUSE + 6, at[1] & 0xFFFF)
+    if mouse:
+        put_mouse(e, buttons, at)
     e.w32(MOTION, dx & 0xFFFFFFFF)
     e.w32(MOTION + 4, dy & 0xFFFFFFFF)
     e.w32(TICKS, (e.u32(TICKS) + 1) & 0xFFFFFFFF)
@@ -666,6 +697,11 @@ def block(s, count, first, pokes=None, script=None, feed=False, stop=None):
     'view yes' as 'view', the frames between the Enters taking Y in turn
     (a yes/no box's answer: `feed view yes`)."""
     e = s.e
+    # '... at read': the turn's mouse written at its first mouse read
+    # (`mouse at read`), the rest of `feed` as given
+    at_read = isinstance(feed, str) and feed.endswith(' at read')
+    if at_read:
+        feed = feed[:-len(' at read')]
     fed = {'on': bool(feed), 'view': feed in ('view', 'view yes'), 'yes': feed == 'view yes'}
     # 'seq A;B;..': the k-th frame takes the k-th entry's keys (hex scan
     # codes joined by ',', '-' for none), the list repeating; each turn's
@@ -757,8 +793,14 @@ def block(s, count, first, pokes=None, script=None, feed=False, stop=None):
     # for the click's release) finds them let go - or, in a fed block, a
     # held button takes the next frame (the Engine's `mouse_read`)
     reads = {'n': 0}
+    # `mouse at read`: the turn's mouse, until its first read
+    pending = {'mouse': None}
 
     def mouse_read(m):
+        if pending['mouse'] is not None:
+            buttons, at = pending['mouse']
+            pending['mouse'] = None
+            put_mouse(m, buttons, at)
         ret = m.u32(m.reg('esp'))
         if fed['on'] and any(a <= ret < b for a, b in INTRO_CODE):
             # intro.c's screens and support.c's key menu: each read a
@@ -854,13 +896,17 @@ def block(s, count, first, pokes=None, script=None, feed=False, stop=None):
         print('feed %s' % feed, flush=True)
     elif feed:
         print('feed view yes' if fed['yes'] else 'feed view' if fed['view'] else 'feed', flush=True)
+    if at_read:
+        print('mouse at read', flush=True)
     if stop is not None:
         print('stop %x' % stop, flush=True)
     script = script(e) if script else SCRIPT
     for n in range(count):
         keys, buttons, dx, dy, *at = script[n % len(script)]
         at = at[0] if at else None
-        apply(e, keys, buttons, dx, dy, at)
+        apply(e, keys, buttons, dx, dy, at, mouse=not at_read)
+        if at_read:
+            pending['mouse'] = (buttons, at)
         reads['n'] = 0
         head = 'turn %d | %s %d %d %d' % (n, ','.join('%x' % k for k in keys) or '-', buttons, dx, dy)
         if at is not None:

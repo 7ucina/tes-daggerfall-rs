@@ -37,3 +37,24 @@ Calls use Watcom's register convention (EAX, EDX, EBX, ECX, then stack).
     # Ghidra headless (tools/ghidra/*.java) -> re/decomp/fall.c, functions.tsv
     .venv/bin/python -I harness/gen_monhit.py re/game/FALL.EXE > tests/vectors/monhit.txt
     cargo test --release
+
+## Playing
+
+    cd view && cargo run --release --features audio
+
+`dagger-view` opens a window on the ported Engine and starts the game the
+way the original's `main` does: the title menu, then Load Saved Game or
+Start New Game (province, class, background, name, face, points). The
+whole PC keyboard reaches the game, which uses its own bindings (Z.CFG's
+controls file; arrows to walk and turn, Escape the options), and the
+mouse works in the view, on the icon bar and on every screen. Saves go to
+the install's `SAVE0`..`SAVE5` as the original's do (`--saves DIR` keeps
+them under `DIR/DAGGER/` instead). Built with the `audio` feature the
+game has sound through `aplay` or `pw-play` (`--mute` turns it off).
+
+- `--intro`: the intro movie before the title menu
+- `--quick`, `--class N`, `--quiz ABC..`: skip the title menu with a
+  made character
+- `--play SCRIPT --out DIR`: headless, the input from a script (keys,
+  clicks, typing, shots: view/src/script.rs) - for checking a change
+  through the real screens
