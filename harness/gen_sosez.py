@@ -35,7 +35,19 @@ puts a note-off entry on the playing song's list (A77EB's 90h: the first
 free entry of the note list, at the list's tail) keyed FEh, a device and
 channel no track has, for 10000h ticks: the stop's notes off (6Ch)
 leave it, so the rewind's +FCh/+100h clears and the note list's fill
-are what remove it."""
+are what remove it.
+
+A fifth run (seed0 + 4; its ops from STEAL) reaches lock()'s steal
+branch (AB7B7, from AB9xx on), which no song in MIDI.BSA does: every
+track of all 131 starts at priority 9 (+77h), every channel record at 9
+(+10h), and no song has a priority (B0h 6Bh) or hold (6Ah) controller,
+so no record is ever above a track's priority and the hold bit is never
+set. `prio P` sets the first record a song's group holds (+1 bit 80h,
+not the HOLD group) to priority P and the group's tracks' +77h with it,
+as a 6Bh would; `lock` calls AB7B7 (eax) on the lock list's head as it
+stands, `pop` takes the head off first (as A74BB: the link and +20h bit
+20h) and then calls it; `grip` sets the head group's hold bit (its first
+track's +21h bit 4), as a 6Ah would. eax is AB7B7's."""
 import os
 import random
 import struct
@@ -65,6 +77,9 @@ AIMED = ('play FM_SUNNY.HMI', 'irq 28', 'pend', 'irq 4', 'sstop', 'sdone', 'ssto
          'irq 14', 'sstop', 'irq 2', 'again', 'irq 64',
          'hold 1', 'play FBAD.HMI', 'irq 80', 'sstop', 'again', 'irq a', 'volume 7f',
          'hold 5', 'play FM_DNGN1.HMI', 'irq 50', 'sstop', 'sdone', 'again', 'irq 32', 'stop')
+# the fifth run's ops: lock()'s steal branch
+STEAL = ('hold 1', 'play D1FM.HMI', 'irq 3c', 'prio 40', 'pop', 'irq 28', 'grip', 'pop', 'irq 14',
+         'prio 40', 'lock', 'irq 1e', 'grip', 'lock', 'pop', 'irq 10', 'prio 7', 'pop', 'lock', 'irq 8', 'stop')
 
 
 def state(e):
@@ -91,7 +106,7 @@ def state(e):
     return fnv(b)
 
 
-for run in range(4):
+for run in range(5):
     seed = seed0 + run
     rng = random.Random(seed)
     e, d, _, _ = dos.boot(sys.argv[1], sys.argv[2], ['Z.CFG'])
@@ -148,11 +163,11 @@ for run in range(4):
     print('run %d | %x | dev=%x chan=%x pit=%x bsa=%x | %s' % (
         seed, init, e.u32(0x18c038), e.u32(0x18c03c), e.u32(0x18b5b8), e.u32(0x1a3f44), ','.join(slots) or '-'))
     current = None
-    for k in range(nops if run < 3 else len(AIMED)):
+    for k in range(nops if run < 3 else len(AIMED) if run == 3 else len(STEAL)):
         r = rng.random()
         log.update(msgs=[], allocs=[], frees=[], on=True)
-        if run == 3:
-            op = AIMED[k]
+        if run >= 3:
+            op = AIMED[k] if run == 3 else STEAL[k]
             w = op.split(' ')
             eax = 0
             if w[0] == 'hold':
@@ -164,6 +179,29 @@ for run in range(4):
                     e.write(rec + 1, bytes([e.read(rec + 1, 1)[0] | 0x80]))
                     e.w32(rec + 0x10, 0)
                     e.w32(rec + 0x20, HOLD)
+            elif w[0] == 'prio':
+                chan = e.u32(0x18c03c)
+                for i in range(e.read(chan, 1)[0]):
+                    rec = chan + 1 + i * 0x24
+                    if e.read(rec + 1, 1)[0] & 0x80 and e.u32(rec + 0x20) != HOLD:
+                        p = int(w[1], 16)
+                        e.w32(rec + 0x10, p)
+                        group = e.u32(rec + 0x20)
+                        for j in range(e.read(group, 1)[0]):
+                            u = e.u32(group + 1 + j * 4)
+                            e.write(u + 0x77, struct.pack('<H', p))
+                        break
+            elif w[0] in ('lock', 'pop'):
+                t = e.u32(0x18ba9c)
+                if w[0] == 'pop' and t:
+                    e.w32(0x18ba9c, e.u32(t + 0x95))
+                    e.write(t + 0x20, bytes([e.read(t + 0x20, 1)[0] & 0xDF]))
+                eax = e.call(0xab7b7, eax=t, budget=20_000_000)
+            elif w[0] == 'grip':
+                t = e.u32(0x18ba9c)
+                if t:
+                    first = e.u32(t + 0x89)
+                    e.write(first + 0x21, bytes([e.read(first + 0x21, 1)[0] | 4]))
             elif w[0] == 'pend':
                 song = e.u32(0x18baa0 + 4 * e.u32(0x1a3f30))
                 notes = e.u32(song + 0xde)
