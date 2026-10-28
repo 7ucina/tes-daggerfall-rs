@@ -120,6 +120,9 @@ OUT.wav`.
     above its own, which in the game's songs happens only at a song's
     start if a later track has a higher priority than an earlier one.
     Not in audio-5's list; left for a round that owns lock().
+    Checks: `tools/quick.sh sosez` exit 0; gen_sosez byte-identical
+    with LEAKCHECK=1; `TESTS=sosez LEAKCHECK=1 tools/test_all.sh` exit 0
+    (1 binary, 0 failed); clippy exit 0, no warnings.
   - Without the aimed run the game can't show the +FCh/+100h clears:
     A067D's only call is A2857's, after AC0ED, whose 6Ch on every
     unmuted track removes every entry keyed by its device and channel
