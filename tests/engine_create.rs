@@ -122,7 +122,7 @@ fn fed_custom_class_types_the_name_and_draws_the_pointer() {
 /// neither (stubbed in the Engine's run).
 struct Checked<'a> {
     h: &'a mut daggerfall::engine::Defaults,
-    reads: u32,
+    script: std::collections::VecDeque<(u8, u16, u16, bool)>,
 }
 
 impl daggerfall::archive::ArchiveHooks for Checked<'_> {
@@ -148,19 +148,20 @@ impl daggerfall::custom::CustomHooks for Checked<'_> {
     fn input(&mut self, m: &mut daggerfall::machine::Machine, addr: u32, args: &[u32]) -> u32 {
         self.h.answer(m, addr, args)
     }
-    /// As the adapter's scripted mouse: `reads` states with no button at
-    /// (0, 0), then the stop.
+    /// As the Engine's fed mouse (engine.rs's `apply_input`): the script's
+    /// states - the buttons, the place, Enter (scan code 1Ch) - then the
+    /// stop.
     fn mouse(&mut self, m: &mut daggerfall::machine::Machine) {
-        if self.reads == 0 {
+        let Some((b, x, y, enter)) = self.script.pop_front() else {
             m.bound_stop();
             m.w8(0x12_AC00, 0);
             return;
-        }
-        self.reads -= 1;
-        m.w8(0x12_AC00, 0);
-        m.w16(0x12_AC04, 0);
-        m.w16(0x12_AC06, 0);
-        m.w32(0x46C, m.r32(0x46C).wrapping_add(7));
+        };
+        m.w8(daggerfall::input::KEYS + 0x1C, enter as u8);
+        m.w8(daggerfall::input::BUTTONS, b);
+        m.w8(0x12_AC00, b);
+        m.w16(0x12_AC04, x);
+        m.w16(0x12_AC06, y);
     }
     fn cursor(&mut self, _: &mut daggerfall::machine::Machine, _: i32, _: i32) {}
     fn hide_mouse(&mut self, _: &mut daggerfall::machine::Machine) {}
@@ -210,18 +211,55 @@ fn screen_of(m: &daggerfall::machine::Machine) -> Vec<u8> {
     m.mem[s..s + 64000].to_vec()
 }
 
-/// fin2-c (chargen-5's survivors): the Engine's custom-class screen, up to
-/// its fourth mouse read, is the screen the checked drawing gives - its
-/// pictures keyed and its text in 91h with an 8Dh shadow.
+/// fin2-c (chargen-5's survivors): the Engine's custom-class screen is the
+/// screen the checked drawing gives - its pictures keyed and its text
+/// (the advantages page 53DE6, an advantage picked from its menu 54AE0 by
+/// Enter twice - its kind, then its option - so the page lists it) in 91h
+/// with an 8Dh shadow. The Engine's run is fed; the checked run's mouse
+/// writes the same input.
 #[test]
 fn fin2c_the_custom_class_screen_is_drawn_as_checked() {
+    use daggerfall::customclass::{MAIN_BUTTONS, SPECIAL_BUTTONS};
+    use daggerfall::engine::Input;
+    use std::{cell::Cell, panic, rc::Rc};
     let Some(img) = common::image() else { return };
     let mut a = Engine::new_game(&img, &Options::default()).unwrap_or_else(|x| panic!("{x}"));
     let mut b = Engine::new_game(&img, &Options::default()).unwrap_or_else(|x| panic!("{x}"));
+    let button = |m: &daggerfall::machine::Machine, table: u32, n: u32, handler: u32| {
+        let p = (0..n).map(|i| table + 0xC * i).find(|&p| m.r32(p + 8) == handler).expect("the button");
+        let mid = |p: u32, q: u32| ((m.r16(p) as i16 as i32 + m.r16(q) as i16 as i32) / 2) as u16;
+        (mid(p, p + 4), mid(p + 2, p + 6))
+    };
+    let (ax, ay) = button(&a.m, MAIN_BUTTONS, 0x1C, 0x5_3DE6);
+    let (px, py) = button(&a.m, SPECIAL_BUTTONS, 3, 0x5_4AE0);
+    let script = vec![
+        (1u8, ax, ay, false),
+        (0, ax, ay, false),
+        (1, px, py, false),
+        (0, px, py, false),
+        (0, px, py, true),
+        (0, px, py, false),
+        (0, px, py, true),
+        (0, px, py, false),
+        (0, px, py, false),
+    ];
     a.h.stubbed.extend([0x12_B2D3, 0x12_B2EB, 0x12_B3ED]);
-    let _ = daggerfall::enginequiz::custom_class(&mut a.m, &mut a.h, &[(0, 0, 0); 3], "");
-    let mut c = Checked { h: &mut b.h, reads: 3 };
+    let (k, s) = (Rc::new(Cell::new(0usize)), script.clone());
+    a.h.feed = Some(Box::new(move |_| {
+        let i = k.get();
+        k.set(i + 1);
+        let &(b, x, y, enter) = s.get(i).unwrap_or_else(|| panic::panic_any("fed out"));
+        let keys = if enter { vec![0x1C] } else { vec![] };
+        Input { keys, left: b == 1, at: Some((x as i32, y as i32)), ..Input::default() }
+    }));
+    let ran = panic::catch_unwind(panic::AssertUnwindSafe(|| {
+        daggerfall::enginequiz::custom_class(&mut a.m, &mut a.h, &[], "")
+    }));
+    assert_eq!(ran.err().and_then(|p| p.downcast_ref::<&str>().copied()), Some("fed out"));
+    let mut c = Checked { h: &mut b.h, script: script.into_iter().collect() };
     let _ = b.m.guard(|m| daggerfall::customclass::run(m, &mut c)).flatten();
+    assert_eq!(b.m.r16(daggerfall::custom::PAGE), 2, "the advantages page");
+    assert_eq!(b.m.r8(daggerfall::custom::COUNT), 1, "an advantage taken");
     let (sa, sb) = (screen_of(&a.m), screen_of(&b.m));
     for c in [0x91u8, 0x8D, 0] {
         assert!(sb.contains(&c), "the checked screen has colour {c:x}");

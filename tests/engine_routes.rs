@@ -2160,10 +2160,12 @@ fn fin2c_the_sound_shut_down_runs_with_sound_on() {
     assert_eq!(defaults_of(&e, 0x6_8B1B), 0, "68B1B runs for real");
 }
 
-/// fin2-c: a werebeast's change of shape cast (spell effect 5Ch, 5AFD5 ->
-/// 67027) turns the player into the beast and redraws the paper doll
-/// (58E15 through enginecast.rs's `paper_doll`: the port takes the
-/// pending bit 8 of [1940D8] the change set).
+/// fin2-c: a werebeast's change of shape cast from the spellbook (spell
+/// effect 5Ch, the book's 67027 through engine.rs's `Screens`) turns the
+/// player into the beast and redraws the paper doll (58E15: the port
+/// takes the pending bit 8 of [1940D8] the change set). enginecast.rs's
+/// own `paper_doll` is never reached: `Casting` reaches 67027 only
+/// wrapped (damage.rs's `Eff`), see docs/rounds/fin2-c.md.
 #[test]
 fn fin2c_a_change_of_shape_redraws_the_paper_doll() {
     let Some(mut e) = new_game() else { return };
@@ -2218,4 +2220,51 @@ fn fin2c_the_bank_waits_for_the_button_let_go() {
     assert_eq!(answer(&mut e, 0x6_B376, &[1]), 1, "the bank is up");
     assert!(frames.get() >= 3, "a read a frame until the button is let go ({})", frames.get());
     assert_eq!(e.m.r8(0x12_AC00), 0, "let go");
+}
+
+/// A spell object cast by the player with the effects `types` (FFh none;
+/// its kind C8h, so each is applied rather than stacked; the chances
+/// 100).
+fn fin2c_spell(e: &mut Engine, types: [u8; 3]) -> u32 {
+    let m = &mut e.m;
+    let player = m.r32(0x19_5AA0);
+    let spell = daggerfall::object::create_child(m, player, 0, 0x59).expect("the spell");
+    m.w8(spell, 9);
+    let rec = spell + 0x47;
+    for i in 0..0x59 {
+        m.w8(rec + i, 0);
+    }
+    for (i, &t) in types.iter().enumerate() {
+        m.w8(rec + 2 * i as u32, t);
+        // the chance's base (5BA28 writes +56h from it)
+        m.w8(rec + 3 * i as u32 + 0x17, 100);
+    }
+    m.w8(rec + 0x48, 0xC8);
+    m.w32(spell + 0x2F, player);
+    spell
+}
+
+/// fin2-c (casting.md's unapplied 7CBA1 lines): the cast's messages go to
+/// the message line through enginecast.rs's two hooks - SpellHooks's (a
+/// flag effect's note on the player, 0Dh's text at [184628]) and
+/// DamageHooks's (a creature killed by the death effect 5: its "dies"
+/// line from 1903A4).
+#[test]
+fn fin2c_a_casts_messages_reach_the_message_line() {
+    let Some(mut e) = new_game() else { return };
+    let player = e.m.r32(0x19_5AA0);
+    let spell = fin2c_spell(&mut e, [0xD, 0xFF, 0xFF]);
+    let want = c_string(&e, e.m.r32(0x18_4628));
+    let n = e.h.messages.len();
+    answer(&mut e, 0x5_ABE6, &[spell, player, 1]);
+    assert_eq!(e.h.messages.get(n).map(|s| s.as_bytes().to_vec()), Some(want), "the flag's note");
+    let creature = daggerfall::object::create_child(&mut e.m, player, 0, 0x300).expect("a creature");
+    e.m.w8(creature, 1);
+    e.m.w8(creature + 0x47 + 0x43, 0x2B);
+    let spell = fin2c_spell(&mut e, [5, 0xFF, 0xFF]);
+    let n = e.h.messages.len();
+    answer(&mut e, 0x5_ABE6, &[spell, creature, 1]);
+    assert_eq!(e.m.r8(creature), 0x2C, "the creature is a corpse");
+    assert_eq!(e.h.messages.get(n).map(|s| s.as_bytes().to_vec()), Some(c_string(&e, 0x19_03A4)), "its death's line");
+    assert_eq!(defaults_of(&e, 0x5_ABE6), 0, "5ABE6 runs for real");
 }
