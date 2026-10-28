@@ -2681,7 +2681,7 @@ impl crate::talk::TalkHooks for Screens<'_> {
         self.0.mouse_read(m);
     }
     fn pressed(&mut self, m: &mut Machine, code: u32) -> u32 {
-        self.0.answer(m, 0x7_D068, &[code])
+        crate::input::key_pressed(m, code as u8)
     }
 }
 
