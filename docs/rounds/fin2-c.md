@@ -57,6 +57,13 @@ implements none). Its other callers (disease::moon, spellbook.rs) take
 ScheduleHooks, which `Casting` doesn't implement. So no path calls
 `Casting::paper_doll`; the trait requires the method.
 
+## Checks (after merging master)
+
+- `tools/quick.sh engine_routes engine_create engine_cast shutdown`: exit 0.
+- `LEAKCHECK=1 tools/test_all.sh` on those 4: 4 binaries, 0 failed, exit 0.
+  No generator changed.
+- `cargo clippy --release --all-targets`: exit 0, no warnings.
+
 ## Docs
 
 The survivor notes in chargen-5.md, casting.md, hwlibs.md,
