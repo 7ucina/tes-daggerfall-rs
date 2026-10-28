@@ -253,7 +253,7 @@ def kind6(e):
     return out
 
 
-def block(s, rng, count, first, aimed=False):
+def block(s, rng, count, first, aimed=False, force=None):
     e = s.e
     run = getattr(s, 'run', None) or Run(s)
     s.run = run
@@ -273,7 +273,7 @@ def block(s, rng, count, first, aimed=False):
             heading = rng.randrange(0, 0x800)
             bob = rng.choice([0, 1])
             cheat = rng.choice([0, 1, 1])
-        aim = rng.choice(['turn', 'slice', 'notes', 'hide', 'blink', 'arrow', 'edge']) if aimed else None
+        aim = force or (rng.choice(['turn', 'slice', 'notes', 'hide', 'blink', 'arrow', 'edge']) if aimed else None)
         if aim == 'turn':
             first_done = 1
             heading = rng.choice([rng.randrange(0x3E0, 0x420), rng.randrange(0x7E0, 0x800), rng.randrange(0, 0x20)])
@@ -281,6 +281,11 @@ def block(s, rng, count, first, aimed=False):
         cy = None
         if aim == 'slice':
             cy = (rng.choice([-0xC00, 0xC00]) + rng.choice([0, 0, 0, 0, -8, 8, -0x10, 0x10])) & 0xFFFFFFFF
+            e.w32(cam + 0xB, cy)
+        if aim == 'slice-edge':
+            # the slice exactly at an end, one slice button pressed and let
+            # go in turn
+            cy = rng.choice([-0xC00, 0xC00]) & 0xFFFFFFFF
             e.w32(cam + 0xB, cy)
         e.w32(cam + 7, (e.u32(cam + 7) + dx) & 0xFFFFFFFF)
         e.w32(cam + 0xF, (e.u32(cam + 0xF) + dz) & 0xFFFFFFFF)
@@ -357,7 +362,10 @@ def block(s, rng, count, first, aimed=False):
         clock = e.u32(0x46C)
         run.text = bytes(rng.randrange(0x41, 0x7b) for _ in range(rng.choice([0, 3, 8]))) if n != first else b''
         run.events = [event(rng) for _ in range(LIMIT)] if n != first else []
-        if aim:
+        if aim == 'slice-edge':
+            x0, y0, x1, y1 = BUTTONS[rng.choice([7, 8])]
+            run.events = [(1 - i % 2, rng.randrange(x0 + 1, x1), rng.randrange(y0 + 1, y1), 0, 0) for i in range(LIMIT)]
+        elif aim:
             run.events = [aimed_event(rng, aim, i) for i in range(LIMIT)]
         for c in ARROWS + (1,):
             e.w8(KEYS + c, 0)
@@ -407,6 +415,12 @@ def main():
     for i, (region, location, kind, cases) in enumerate(STARTS):
         print('start %d %d %s' % (region, location, kind), flush=True)
         n = block(Scene(exe, game, start=(region, location, kind)), random.Random(seed * 1000 + i + 1), cases, n)
+    # the slice exactly at -C00h / C00h with either button pressed (own stream,
+    # after the rest; the last start's scene)
+    region, location, kind, _ = STARTS[-1]
+    print('aimed', flush=True)
+    block(Scene(exe, game, start=(region, location, kind)), random.Random(seed * 77 + 6), 8, n, aimed=True,
+          force='slice-edge')
 
 
 if __name__ == '__main__':
