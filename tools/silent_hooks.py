@@ -4,10 +4,17 @@ constant, so the routine it stands for neither runs a port nor reaches
 `Defaults::answer` by address - invisible to the ENGINE_DEFAULTS
 inventory (docs/rounds/last-6.md).
 
-Usage: python3 -I tools/silent_hooks.py [--all] [src files...]
+Usage: python3 -I tools/silent_hooks.py [--all] [--stores] [src files...]
 
 Methods whose body calls `Defaults::noop` (or `noop(`) are intentional,
 counted by the inventory, and listed only with --all.
+
+--stores also lists (tag `store`) the methods that call nothing but the
+machine's own reads and writes and std's helpers and write something -
+their arguments, a field or a constant into memory or into the adapter -
+instead of running a port (audit-6: `Gen`'s and `Custom`'s text field
+wrote the name whole). Each listed one needs a look: an accessor, a
+recorder or a script's feed is fine.
 """
 import re
 import sys
@@ -84,6 +91,29 @@ def trivial(b):
     return bool(TRIVIAL.match(t))
 
 
+# the calls a stand-in may make without running anything of the game's:
+# the machine's memory, std's iterator, integer and Option helpers
+INERT = {
+    "w8", "w16", "w32", "r8", "r16", "r32", "Some", "Ok", "Err", "iter", "iter_mut", "take", "chain",
+    "enumerate", "copied", "cloned", "collect", "bytes", "into", "unwrap_or", "unwrap_or_default", "len",
+    "push", "pop_front", "push_back", "contains", "get", "min", "max", "is_some", "is_none", "clone",
+    "to_vec", "as_slice", "map", "filter", "zip", "skip", "rev", "insert", "remove", "extend",
+}
+KEYWORDS = {"for", "if", "while", "match", "return", "in", "loop"}
+
+
+def stores(b):
+    """A body that calls only INERT helpers (or wrapping_*/checked_*
+    arithmetic) and writes something: memory or a field."""
+    t = " ".join(b.split())
+    for c in re.findall(r"([\w:]+)\s*\(", t):
+        name = c.split("::")[-1]
+        if name in INERT or name in KEYWORDS or re.match(r"(wrapping|checked|saturating|overflowing)_", name):
+            continue
+        return False
+    return bool(re.search(r"\bm\.w(8|16|32)\(|\bself\.\w+(\.\w+)*\s*[-+|&^]?=[^=]", t))
+
+
 def scan(path):
     s = strip_comments(path.read_text())
     lines = s[: 0]
@@ -100,6 +130,7 @@ def scan(path):
 def main():
     args = [a for a in sys.argv[1:] if not a.startswith("--")]
     show_all = "--all" in sys.argv
+    show_stores = "--stores" in sys.argv
     files = [Path(a) for a in args] or sorted(Path("src").glob("*.rs"))
     trait_defaults = {}  # trait -> {method: (file, line, trivial?)}
     trait_methods = {}
@@ -128,6 +159,8 @@ def main():
                 tag = "noop" if "noop(" in body else "silent"
                 print(f"{tag}\t{f}:{line}\t{tr} for {ty}\t{n}\t{' '.join(body.split())[:60]}")
                 found += tag == "silent"
+            elif show_stores and stores(body):
+                print(f"store\t{f}:{line}\t{tr} for {ty}\t{n}\t{' '.join(body.split())[:60]}")
         for n, (tf, tl, triv, noop) in trait_defaults.get(tr, {}).items():
             if n not in overridden and "real_" not in n and (triv or (show_all and noop)):
                 tag = "noop" if noop else "silent-default"
