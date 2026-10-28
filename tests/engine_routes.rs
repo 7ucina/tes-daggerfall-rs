@@ -1888,7 +1888,7 @@ fn last5_click_answer_runs() {
 /// real: with the "where is" answers up, enter held picks row 0's
 /// subject (17348) the first time it is seen down, latching it.
 #[test]
-fn finA_talk_key_edge_runs() {
+fn fina_talk_key_edge_runs() {
     let Some(mut e) = new_game() else { return };
     let keys = daggerfall::input::KEYS;
     let latch = daggerfall::input::LATCH;
@@ -1922,7 +1922,7 @@ fn finA_talk_key_edge_runs() {
 /// each spell's name in the order noted at [195C44] + 20000) by
 /// picklist.rs, not answered by default.
 #[test]
-fn finA_spell_list_runs() {
+fn fina_spell_list_runs() {
     let Some(mut e) = new_game() else { return };
     let player = e.m.r32(0x19_5AA0);
     let book = 0x3E_E800u32;
