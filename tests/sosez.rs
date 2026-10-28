@@ -12,6 +12,8 @@ mod common;
 use common::{fnv, hex};
 
 const NAME: u32 = 0x30_0000;
+/// The held records' group: an empty one.
+const HOLD: u32 = 0x30_0100;
 
 #[derive(Default)]
 struct Ez {
@@ -206,6 +208,7 @@ fn matches_original() {
             p[3].split(',').map(|a| a.split_once(':').map(|(s, r)| (hex(s), hex(r))).unwrap()).collect()
         };
         let op: Vec<&str> = p[0].split(' ').collect();
+        let mut eax = 0;
         match op[0] {
             "play" => {
                 let name = op[1].as_bytes();
@@ -221,15 +224,55 @@ fn matches_original() {
             "stop" => sound::stop_music(m, &mut h),
             "again" => sound::replay_music(m, &mut h),
             "volume" => sound::set_music_volume(m, &mut h, hex(op[1])),
+            // the aimed run: SOS's stop and done alone, the records held
+            "sstop" => {
+                let slot = m.r32(0x1A_3F30);
+                eax = sos::stop(m, &mut h, slot);
+            }
+            "sdone" => eax = sos::done(m, m.r32(0x1A_3F30)),
+            "pend" => {
+                let song = m.r32(sos::SONGS + 4 * m.r32(0x1A_3F30));
+                let notes = m.r32(song + 0xDE);
+                let mut i = 0;
+                while m.r8(notes + i * 0x12 + 9) != 0xFF {
+                    i += 1;
+                }
+                let ent = notes + i * 0x12;
+                m.w32(ent, song);
+                let first = m.r32(m.r32(song + 0xE8));
+                m.w32(ent + 4, first);
+                m.w8(ent + 8, 0xFE);
+                m.w8(ent + 9, 0x3C);
+                m.w32(ent + 0xA, 0x1_0000);
+                m.w32(ent + 0xE, 0);
+                let tail = m.r32(song + 0x100);
+                if tail == 0 {
+                    m.w32(song + 0xFC, ent);
+                } else {
+                    m.w32(tail + 0xE, ent);
+                }
+                m.w32(song + 0x100, ent);
+            }
+            "hold" => {
+                let chan = m.r32(0x18_C03C);
+                m.w8(HOLD, 0);
+                for i in 0..m.r8(chan) as u32 - hex(op[1]) {
+                    let rec = chan + 1 + i * 0x24;
+                    m.w8(rec + 1, m.r8(rec + 1) | 0x80);
+                    m.w32(rec + 0x10, 0);
+                    m.w32(rec + 0x20, HOLD);
+                }
+            }
             o => panic!("op {o}"),
         }
         let at = format!("run {runs} op {}: {}", ops, p[0]);
         assert!(h.odd.is_empty(), "{at}: unexpected {:?}", h.odd);
+        assert_eq!(format!("{eax:x}"), p[1], "{at}: eax");
         assert_eq!(format!("{:x}:{:08x}", h.nmsgs, fnv(&h.msgs)), p[2], "{at}: messages");
         assert_eq!(h.took.join(","), if p[3] == "-" { "" } else { p[3] }, "{at}: allocations");
         assert_eq!(h.frees.join(","), if p[4] == "-" { "" } else { p[4] }, "{at}: frees");
         assert_eq!(format!("{:08x}", state(m)), p[5], "{at}: state");
         ops += 1;
     }
-    assert!(runs >= 3 && ops > 100, "{runs} runs, {ops} ops");
+    assert!(runs >= 4 && ops > 140, "{runs} runs, {ops} ops");
 }
