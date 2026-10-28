@@ -67,7 +67,9 @@
   `=>` mutants didn't build (mutate.py splits on `=>`; re-run with `@@`).
   Missed: the key-change loop of `apply_input` widened back to C8h
   bytes - only a turn with no key pressed after one held keeps
-  [142307]; no vector shows it.
+  [142307]; no vector shows it. fin2-c: caught by
+  `engine_routes::fin2c_a_held_key_stays_the_last_key` (F12 held over
+  two turns stays [142307]).
 - The house block's routes (`src/enginelast.rs`): 873DE caught by the
   turns; 824C1 and 3D01C weren't (the house block never climbs or counts
   a skill visibly). `engine_routes::house_routes_run` now checks both by
