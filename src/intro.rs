@@ -431,6 +431,20 @@ fn main_menu(m: &mut Machine, h: &mut impl IntroHooks) -> Option<Menu> {
     }
 }
 
+/// The player's entity (the owner of the items career.c gives).
+const PLAYER_ENTITY: u32 = 0x19_5AA0;
+
+/// The children of the player's entity: its items.
+fn items(m: &Machine) -> Vec<u32> {
+    let mut out = Vec::new();
+    let mut c = m.r32(m.r32(PLAYER_ENTITY) + 0x3F);
+    while c != 0 && out.len() < 10_000 {
+        out.push(c);
+        c = m.r32(c + 0x37);
+    }
+    out
+}
+
 /// 3A3CE: the main menu until a game is loaded or a new character made
 /// and started. None where the original stops.
 pub fn new_game(m: &mut Machine, h: &mut impl IntroHooks) -> Option<()> {
@@ -512,10 +526,19 @@ pub fn new_game(m: &mut Machine, h: &mut impl IntroHooks) -> Option<()> {
             let p = m.r32(PLAYER);
             m.w32(p.wrapping_add(0x85), 100);
             let cls = m.r32(CLASS_PICKED);
+            let before = if m.fix(&crate::fixes::RESTART_KEEPS_ITEMS) { items(m) } else { Vec::new() };
             call(m, h, 0x2_45EF, &[cls, pick])?;
             call(m, h, 0x4_FF2E, &[])?;
             if call(m, h, 0x9_063D, &[])? == 0 {
                 break;
+            }
+            // RESTART: the loop clears the record and the class, never the
+            // background's items (children of the player's entity), which
+            // pile up pass by pass; fixed, this pass's are deleted
+            if m.fix(&crate::fixes::RESTART_KEEPS_ITEMS) {
+                for o in items(m).into_iter().filter(|o| !before.contains(o)) {
+                    crate::object::delete_tree(m, o)?;
+                }
             }
         }
         h.vga_clear(m, 0x14F);

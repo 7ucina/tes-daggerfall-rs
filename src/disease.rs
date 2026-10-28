@@ -41,7 +41,13 @@ fn catches(m: &mut Machine, creature: u32, immune_bit: u8, forced: u32, modifier
     }
     if forced == 0 {
         let modifier = m.r32(modifier);
-        if saving_throw(m, 2, immune_bit as u32, block, block + 0x230, modifier) == 100 {
+        // the throw answers the share that lands (100 the save failed, 0
+        // resisted): taking 100 as the escape inverts it - resistance
+        // catches more, critical weakness never; fixed, only a failed save
+        // catches
+        let lands = saving_throw(m, 2, immune_bit as u32, block, block + 0x230, modifier);
+        let escapes = if m.fix(&crate::fixes::DISEASE_SAVE_INVERTED) { lands != 100 } else { lands == 100 };
+        if escapes {
             return false;
         }
     }

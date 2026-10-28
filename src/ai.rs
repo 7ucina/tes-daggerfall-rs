@@ -827,7 +827,11 @@ pub fn decide(m: &mut Machine, h: &mut impl AiHooks, b: u32, obj: u32, foe: u32,
                             let p = m.r32(PLAYER);
                             let k = (m.r8(p + 0x81) as i32 - 10).wrapping_mul(0x32);
                             m.w32(b + 0x74, m.r32(b + 0x74).wrapping_sub(k as u32));
-                            let k = (m.r8(b + 0x82) as i32 - 2).wrapping_mul(0x1C2);
+                            // the creature's own +82h, never set (moninit
+                            // 78566): 0, the fastest; fixed, the player's
+                            // reflexes there
+                            let reflexes = if m.fix(&crate::fixes::REFLEXES_IGNORED) { p + 0x82 } else { b + 0x82 };
+                            let k = (m.r8(reflexes) as i32 - 2).wrapping_mul(0x1C2);
                             m.w32(b + 0x74, m.r32(b + 0x74).wrapping_add(k as u32));
                             if m.r32(b + 0x74) > 100_000 {
                                 m.w32(b + 0x74, 0x5DC);

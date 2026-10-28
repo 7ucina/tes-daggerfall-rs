@@ -282,9 +282,189 @@ def date_suffix(e):
     print('date suffix:', ' | '.join(out))
 
 
+def reflexes(e):
+    """615E0, a creature's next attack: its wait +74h is 1500..3000 ms,
+    less 50 a level the player has over 10, plus ([block + 82h] - 2) *
+    450 - the creature's own +82h, where the player's reflexes live in the
+    player's block (0 very high .. 4 very low; 2 average). moninit 78566
+    never writes a creature's +82h (object +C9h): every creature built as
+    the game builds them (63495, 266C7: 8DCE3(world, 0, 293h), kind 12h,
+    78566) carries what the allocator left there."""
+    import scene
+    exe = sys.argv[1]
+    s = scene.Scene(exe, os.path.dirname(os.path.abspath(exe)))
+    m = s.e
+    # the creature's textures (135D00, waited on while the cache frees,
+    # 135E39) are beside the point: a stand-in record
+    fake = 0x309000
+    m.write(fake, bytes(0x40))
+    m.w32(fake + 0xc, fake + 0x20)
+
+    def texture(mm):
+        mm.set_reg('eax', fake)
+    m.stub(0x135d00, texture)
+    m.stub(0xcdc99, lambda mm: mm.set_reg('eax', 0))
+    seen = {}
+    kinds = list(range(0x2b)) + [0x80 + k for k in range(0x12)]
+    for kind in kinds:
+        obj = m.call(0x8dce3, eax=m.u32(0x195ac4), edx=0, ebx=0x293, budget=5_000_000)
+        m.w8(obj, 0x12)
+        m.call(0x78566, eax=obj, edx=kind, budget=50_000_000)
+        v = m.u8(obj + 0x47 + 0x82)
+        seen[v] = seen.get(v, 0) + 1
+    print('reflexes: %d monster kinds built by moninit: +82h values %s; '
+          'the wait term (+82h - 2) * 450 = %s ms for every creature, whatever the player picks '
+          '(should be (player +82h - 2) * 450: -900 very high, 0 average, +900 very low)'
+          % (len(kinds), seen, sorted({(v - 2) * 450 for v in seen})))
+
+
+def magic_immunity(e):
+    """UESP: Immunity to Magic also stops disease, paralysis and poison.
+    The saving throw 8ADC3 (as gen_spell calls it) tests the class bits
+    the caller passes: a spell's come from its element (185C3A[element]),
+    and the spiders' paralysis, Spider Touch (spell 42h), is element 4,
+    magic (SPELLS.STD byte 6), so magic's bit 2; a disease's throw passes
+    the disease bit 40h alone."""
+    tgt, res = 0x30a000, 0x30b000
+    out = []
+    spider = e.u8(0x185c3a + 4)
+    for label, element, flags, immune in (
+            ('Spider Touch (element 4, flags %x), immune to magic' % spider, 4, spider, 2),
+            ('Spider Touch, immune to paralysis only', 4, spider, 1),
+            ('a disease (element 2, flags 40h), immune to magic', 2, 0x40, 2),
+            ('a disease, immune to disease', 2, 0x40, 0x40)):
+        landed = 0
+        for seed in range(200):
+            e.write(tgt, bytes(0x300))
+            r = bytearray(0x10)
+            r[1] = immune
+            e.write(res, bytes(r))
+            e.w32(0x18ddd8, 0)
+            e.w32(emu.RAND_SEED, seed * 7919 + 1)
+            landed += e.call(0x8adc3, eax=element, edx=flags, ebx=tgt, ecx=res, stack=[2, 0]) != 0
+        out.append('%s: lands %d/200' % (label, landed))
+    print('magic immunity:', ' | '.join(out))
+
+
+def restart_items(e):
+    """UESP: restarting at the end of creation keeps the earlier
+    backgrounds' items. intro.c's loop (3A3CE) runs career.c's background
+    245EF once per pass; a pass ends in generate.c's screens 9063D, whose
+    RESTART answers nonzero and starts the loop again, which then clears
+    only the player's record and the class (memset 230h and 4Ah). The items
+    245EF gives are children of the player's entity [195AA0]: two passes
+    (the fast start, edx 0), counted after each, in a booted scene."""
+    import scene
+    exe = sys.argv[1]
+    s = scene.Scene(exe, os.path.dirname(os.path.abspath(exe)))
+    m = s.e
+    for box in (0x3f09f, 0x3ec2a, 0x7ca1f, 0x7cba1):
+        m.stub(box, lambda mm: mm.set_reg('eax', 0))
+
+    def items():
+        n, c = 0, m.u32(m.u32(0x195aa0) + 0x3f)
+        while c and n < 10000:
+            n += 1
+            c = m.u32(c + 0x37)
+        return n
+    counts = [items()]
+    for _ in range(2):
+        p = m.u32(PLAYER)
+        m.write(p, bytes(0x230))            # intro.c's clear (3A3CE)
+        m.w16(p + 0x83, 1)
+        m.w8(p + 0x82, 2)
+        m.w8(p + 0x1fa, 0xc8)
+        m.write(m.u32(0x195bec), bytes(0x4a))
+        m.w32(p + 0x85, 100)
+        m.call(0x245ef, eax=0, edx=0, budget=200_000_000)
+        counts.append(items())
+    print('restart items: the player entity\'s children before / after one background / after a restart\'s '
+          'second: %s (should be the same after each pass)' % counts)
+
+
+def disease_save(e):
+    """65937, catching a disease: not immune, then the saving throw 8ADC3
+    against the disease bit (40h) - whose answer is the share that lands
+    (100 the save failed, 0 resisted) - with `== 100` taken as escaping
+    it. So a failed save avoids the disease and a passed one catches it:
+    resistance to disease (resistances +230h bit 40h) catches more, low
+    tolerance (+232h) fewer and critical weakness (+233h, always 100)
+    never. A creature made under the world root as gen_disease makes them,
+    300 seeds each, disease 1, not forced."""
+    import dos
+    exe = sys.argv[1]
+    m, _, _, _ = dos.boot(exe, os.path.dirname(os.path.abspath(exe)), ['Z.CFG'])
+    m.call(0x8d8cc)
+    cls = 0x302000
+    m.write(cls, bytes(0x40))
+    m.w32(0x195bec, cls)
+    m.w32(0x195be0, 0x305000)
+    m.w32(0x18ddd4, 0)
+    out = []
+    for label, at in (('no resistance', None), ('resistant', 0), ('low tolerance', 2), ('critical weakness', 3)):
+        caught = 0
+        for seed in range(300):
+            cre = m.call(0x8dce3, eax=m.u32(0x195ac4), edx=0, ebx=0x300)
+            block = cre + 0x47
+            m.write(block, bytes(0x300))
+            m.w8(block + 0x81, 5)
+            if at is not None:
+                m.w8(block + 0x230 + at, 0x40)
+            m.w32(emu.RAND_SEED, seed * 7919 + 1)
+            m.call(0x65937, eax=cre, edx=0, ebx=1, ecx=0)
+            caught += m.u32(cre + 0x3f) != 0
+            m.call(0x8da91, eax=cre)
+        out.append('%s: caught %d/300' % (label, caught))
+    print('disease save:', ' | '.join(out), '(should fall from weakness to resistance)')
+
+
+def cancel_refund(e):
+    """425F2, the frame's input, action 1Eh (cancel a readied spell): the
+    points owed come back ([195F62] onto the player's +8Dh) and the spell's
+    practice is taken back (3A2AD(record, -1)) - from [195B40] (the aimed
+    spell) + 47h even when the spell held is a touch one ([195B48]), so a
+    touch spell readied and cancelled keeps the use it was given and costs
+    nothing. A spell object (kind 9) with one effect, its school's skill at
+    5 uses (as the ready left it), cancelled held each way."""
+    import dos
+    exe = sys.argv[1]
+    m, _, _, _ = dos.boot(exe, os.path.dirname(os.path.abspath(exe)), ['Z.CFG'])
+    m.call(0x8d8cc)
+    p = 0x306000
+    ty = 1
+    skill = m.u8(0x185c34 + m.u8(0x17a84c + ty))
+    uses = p + 0x9d + 6 * skill + 2
+    m.write(0x195eb0, m.read(0x18484c, 0x26))   # the default bindings (init.c)
+    code = m.u8(0x195eb0 + 0x1e)        # the key bound to action 1Eh
+    out = []
+    for label, held in (('aimed', 0x195b40), ('touch', 0x195b48)):
+        m.write(p, bytes(0x230))
+        m.w16(p + 0x8d, 20)
+        m.w16(p + 0x8f, 100)
+        m.w16(uses, 5)
+        m.w32(0x195be0, p)
+        spell = m.call(0x8dce3, eax=m.u32(0x195ac4), edx=0, ebx=0x59)
+        m.w8(spell, 9)
+        rec = spell + 0x47
+        m.write(rec, bytes([ty, 0, 0xff, 0, 0xff, 0]))
+        m.w32(0x195b40, 0)
+        m.w32(0x195b48, 0)
+        m.w32(held, spell)
+        m.w16(0x195f62, 10)
+        m.write(0x142308, bytes(0x80))
+        m.w8(0x142308 + code, 1)
+        for flag in (0x142325, 0x196272, 0x196274):
+            m.w8(flag, 0)
+        m.call(0x425f2, budget=20_000_000)
+        out.append('%s: points 20 -> %d, the skill\'s uses 5 -> %d' % (label, m.u16(p + 0x8d), m.u16(uses)))
+    print('cancel refund (key %02x):' % code, ' | '.join(out), '(should be 4 uses both ways)')
+
+
 CHECKS = {'dodging': dodging, 'group_bonus': group_bonus, 'expertise': expertise, 'magery': magery,
           'plea': plea, 'sentence': sentence, 'holiday': holiday,
-          'guild_byte': guild_byte, 'date_suffix': date_suffix}
+          'guild_byte': guild_byte, 'date_suffix': date_suffix, 'reflexes': reflexes,
+          'magic_immunity': magic_immunity, 'restart_items': restart_items,
+          'disease_save': disease_save, 'cancel_refund': cancel_refund}
 
 
 def main():
