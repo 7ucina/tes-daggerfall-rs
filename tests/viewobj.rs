@@ -8,7 +8,10 @@
 //! that isn't one ends the original's game (the fatal box): the port must
 //! report the archive's error. Every eighth case is the moving doors
 //! 99A37 (src/view.rs `doors`) on the case's list at 1AA604, and every
-//! eighth from the fourth the player's light 86149 (`player_light`).
+//! eighth from the fourth the player's light 86149 (`player_light`). The
+//! aimed cases after the random ones end with the whole objects pass
+//! 82DF6 (`objects`, KIND 102) under the case's area, sun count, climate
+//! table bytes and world objects' flags.
 mod common;
 
 use daggerfall::archive::ArchiveHooks;
@@ -84,6 +87,8 @@ fn state(m: &Machine, surf0: u32) -> String {
     let mut q = m.mem[0x1A_A604..0x1A_A644].to_vec();
     q.extend_from_slice(&m.mem[0x19_5D68..0x19_5D6C]);
     q.extend_from_slice(&m.mem[0x1A_51E8..0x1A_5228]);
+    // the model cache's nodes and record 3E6h's own record
+    q.extend_from_slice(&m.mem[0x1A_5C2C..0x1A_949C]);
     // the surfaces queued (outside XnGine's state: in the arena)
     let n = m.r32(0xC_EA64).wrapping_sub(surf0).min(0x64 * 0x10) as usize;
     q.extend_from_slice(&m.mem[surf0 as usize..surf0 as usize + n]);
@@ -148,6 +153,25 @@ fn objects_match_the_original() {
         }
         let doors = f[1] == "100";
         let light = f[1] == "101";
+        let objs = f[1] == "102";
+        if objs {
+            // the whole pass: the sun's count, the climate table's two
+            // bytes at its kind, the world's first objects' flags bit 0
+            m.w32(0x19_857C, g[17]);
+            let k = 0x19_5E2A + m.r8(0x17_9D74 + m.r8(0x19_627B) as u32) as u32;
+            m.w8(k, g[18] as u8);
+            m.w8(k + 1, (g[18] >> 8) as u8);
+            let mut c = m.r32(m.r32(0x19_5AC4) + 0x3F);
+            for i in 0..16 {
+                if c == 0 {
+                    break;
+                }
+                if g[19] >> i & 1 != 0 {
+                    m.w16(c + 0x15, m.r16(c + 0x15) ^ 1);
+                }
+                c = m.r32(c + 0x37);
+            }
+        }
         let surf0 = m.r32(0xC_EA64);
         let mut h = Hooks { d: &mut e.h, r73: g[7], calls: Vec::new() };
         let r = m.guard(|m| {
@@ -156,6 +180,9 @@ fn objects_match_the_original() {
                 None
             } else if light {
                 view::player_light(m);
+                None
+            } else if objs {
+                view::objects(m, &mut h)?;
                 None
             } else {
                 Some(view::object_ebx(m, &mut h, BUF, 0))

@@ -77,7 +77,8 @@ and an estimate past 2^31; the aimed cases above catch them.
   water.rs is checked on its own and routed (frame.rs calls it for a
   level other than 10000).
 - view.rs's "not reached by the data" survivors (record 3E6h's model,
-  262h/20h, the climate variants): not re-aimed.
+  262h/20h, the climate variants): not re-aimed here. fin-E's aimed
+  gen_viewobj cases catch them (docs/rounds/fin-E.md).
 
 ## Checks
 

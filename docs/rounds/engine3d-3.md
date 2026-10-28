@@ -78,6 +78,9 @@ the doors' list 1AA604 and the deletion queue 1A51E8 are digested too.
   a queued town flat of file C9h within 300h); kind 9's in-flight scale
   (the scene's flats have no frames); a town block's file D2h light
   height.
+- Later (fin-E): gen_viewobj's aimed cases catch all of these but
+  85DE4's argument order, which is equivalent because C7FD9 is
+  symmetric. See docs/rounds/fin-E.md.
 
 **xnworld.rs**: the two mutants engine3d-2 left unchecked (the far-x
 edge test, `LOADED |= bit`) are caught by the tightened vectors.

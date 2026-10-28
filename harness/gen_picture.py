@@ -13,6 +13,8 @@ Line: n seed size dir | op ; op ... | ok / fault MSG / bound AT / hang MSG / exi
       | calls | digests (globals heap frames pool template scratch poolglobals
         arena lowMB) hHANDLES arena-top
 Plants (aimed blocks, after 136026): P v  [15C158]=v     G c e  [134BFA]=c, [134BFE]=e
+           B i f o h  band i (1343FA + 8i): free width f, base [1343D0] + o, height h
+           S o v  the byte at the path buffer 134378 + o set to v
 Ops (hex): F s r f=x  135D00(s, r, f) gave x     H s r b=x  135DE4(s, r; EBX b) gave x
            E  135E90     R  135E39     C v  [1343C0]=v     T v  [46C]=v
            Z  1360CC (the heap and the drawer pool's block freed; a run's last)
@@ -159,7 +161,7 @@ def step(e, rr, slots, st, ops, aim=0):
         ops.append('F %x %x %x=%x' % (s, rec, f, x))
         return
     k = rr.random()
-    if aim == 2:
+    if aim in (2, 9):
         # the frame atlas filling: fetches of animated records' frames, never
         # cleared (no E or R)
         k = 0 if rr.random() < 0.9 else 0.9
@@ -167,7 +169,7 @@ def step(e, rr, slots, st, ops, aim=0):
         s, size, count = rr.choice(slots)
         rec = rr.randrange(count) if count and rr.random() < 0.93 else rr.randrange(max(1, count) + 3)
         f = rr.choice([0, 0, 1, 2, 3, rr.randrange(0x20), 0xFFFFFFFF, 0xFFFFFFFF, 0x80000000])
-        if aim == 2:
+        if aim in (2, 9):
             f = rr.choice([rr.randrange(8), 0xFFFFFFFF])
         st['pending'] = 'F %x %x %x' % (s, rec, f)
         x = e.call(0x135d00, eax=s, edx=rec, ebx=f, budget=OP) & 0xFFFFFFFF
@@ -222,7 +224,7 @@ def case(e, d, snap, r, n, aim=0):
     small = [x for x in EXISTING if x[1] < size // 2] or EXISTING[:4]
     if aim == 3:
         small = EXISTING
-    if aim == 2:
+    if aim in (2, 9):
         small = [x for x in EXISTING if x[0] in ANIMATED and x[1] < size // 2] or small
     anim = []
     if aim in (5, 6):
@@ -265,6 +267,26 @@ def case(e, d, snap, r, n, aim=0):
             e.w32(0x134BFA, c)
             e.w32(0x134BFE, en)
             ops.append('G %x %x' % (c, en))
+        if aim == 10:
+            # a byte left past where the path will end (135EAB copies the
+            # name without its NUL: that byte ends up in the path)
+            o = len(dirname) + (0 if dirname.endswith('\\') else 1) + 11
+            v = rr.choice([0x41, 0x5A, 0x2E, 0x31])
+            e.w8(0x134378 + o, v)
+            ops.append('S %x %x' % (o, v))
+        if aim == 9:
+            # one full band whose height puts the next band's base at the
+            # atlas's end (C0000h on): exactly there, a row before, a row past
+            hgt = rr.choice([0xC00, 0xC00, 0xBFF, 0xC01])
+            e.w16(0x1343FA, 0)
+            e.w32(0x1343FC, e.u32(0x1343D0))
+            e.w16(0x134400, hgt)
+            ops.append('B 0 0 0 %x' % hgt)
+            # one cache entry (the image's: no key of these records), so
+            # 1363D9 stops after it
+            e.w32(0x134BFA, 1)
+            e.w32(0x134BFE, 8)
+            ops.append('G 1 8')
         for _ in range(rr.randrange(3, 24) if aim not in (2, 6) else rr.randrange(20, 80)):
             step(e, rr, slots, st, ops, aim)
         if rr.random() < 0.15:
@@ -352,8 +374,9 @@ def main():
     # frame atlas filling, 3 tiny heaps (eviction, loads that don't fit), 4
     # bands with no cache entries, 5 the clock-picked frame at its edges, 6
     # one record's frames in turn (a band filled exactly), 7 the files with
-    # a picture wider than 100h, 8 slots of four or five digits
-    blocks = ((1, 60), (2, 80), (3, 80), (4, 40), (5, 60), (6, 40), (7, 30), (8, 30))
+    # a picture wider than 100h, 8 slots of four or five digits, 9 the next
+    # band's base at the atlas's end, 10 a byte past where the path ends
+    blocks = ((1, 60), (2, 80), (3, 80), (4, 40), (5, 60), (6, 40), (7, 30), (8, 30), (9, 30), (10, 10))
     for aim, k in blocks:
         ra = random.Random(seed * 1000 + aim)
         for i in range(k):

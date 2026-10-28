@@ -130,3 +130,5 @@ caught 6 more. 16 remain, and none can be told apart:
 - idiv's `q <= 7FFFFFFFh`: 14C904/14C7E5's quotient is at most dot ≤
   len. 14C2AD's would need num/d exactly 7FFFFFFFh, a 16.16 fraction
   of 32768, which is not aimed.
+
+(fin-G, docs/rounds/fin-g.md: the survivors left open here are now caught.)
