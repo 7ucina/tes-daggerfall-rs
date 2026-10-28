@@ -38,6 +38,14 @@ fn matches_original() {
                 m.w8(at + i as u32, b);
             }
         }
+        // gen_hmiset's last cases: the name's rest planted past the file's
+        // end in the buffer's slack
+        if let Some(s) = p.get(7) {
+            let (at, bytes) = s.split_once(' ').unwrap();
+            for i in 0..bytes.len() / 2 {
+                m.w8(hex(at) + i as u32, u8::from_str_radix(&bytes[2 * i..2 * i + 2], 16).unwrap());
+            }
+        }
         let r = common::run(&mut m, |m| hmiset::read_config(m, NAME, FRAME));
         let out = match r {
             Some(v) => format!("ok {v:x}"),
