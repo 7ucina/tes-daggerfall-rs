@@ -5,7 +5,7 @@
 //! the answer's key held for a frame - 5183B reads the keys as held, so
 //! each frame takes the next answer). The class offered is taken. What's left goes to `Defaults` by address.
 use crate::disk;
-use crate::engine::{Defaults, Input};
+use crate::engine::Defaults;
 use crate::machine::Machine;
 use crate::question::{self, QuestionHooks};
 use std::collections::VecDeque;
@@ -23,17 +23,6 @@ pub struct Quiz<'a> {
 impl<'a> Quiz<'a> {
     pub fn new(h: &'a mut Defaults, answers: &[u8]) -> Self {
         Quiz { h, answers: answers.iter().copied().collect() }
-    }
-}
-
-fn apply(m: &mut Machine, inp: &Input) {
-    for c in 0..0xC8u32 {
-        m.w8(KEYS + c, inp.keys.contains(&(c as u8)) as u8);
-    }
-    m.w8(MOUSE, inp.left as u8 | (inp.right as u8) << 1);
-    if let Some((x, y)) = inp.at {
-        m.w16(MOUSE + 4, x as u16);
-        m.w16(MOUSE + 6, y as u16);
     }
 }
 
@@ -68,10 +57,11 @@ impl QuestionHooks for Quiz<'_> {
     fn flip(&mut self, _m: &mut Machine, _line: u32) {
         crate::engine::noop(0xA_1023);
     }
+    /// Fed, the input written as a turn's (`Defaults::present`: the
+    /// keyboard handler's last key and shift bits among it).
     fn mouse(&mut self, m: &mut Machine) -> bool {
-        if let Some(feed) = self.h.feed.as_mut() {
-            let inp = feed(m);
-            apply(m, &inp);
+        if self.h.feed.is_some() {
+            self.h.present(m);
             return true;
         }
         for k in ANSWER_KEYS {
@@ -447,10 +437,10 @@ impl crate::intro::IntroHooks for Intro<'_> {
     fn vga_clear(&mut self, _m: &mut Machine, _line: u32) {
         crate::engine::noop(0xA_0040);
     }
+    /// Fed, as `Quiz`'s: the menus' keys reach `key` (1427A8).
     fn mouse(&mut self, m: &mut Machine) -> bool {
-        if let Some(feed) = self.h.feed.as_mut() {
-            let inp = feed(m);
-            apply(m, &inp);
+        if self.h.feed.is_some() {
+            self.h.present(m);
             return true;
         }
         match self.mouse.pop_front() {

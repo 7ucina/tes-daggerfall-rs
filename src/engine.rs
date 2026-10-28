@@ -293,23 +293,6 @@ fn cstr(m: &Machine, at: u32) -> String {
     s
 }
 
-/// The id (record +0, low 20 bits) of the loaded region's location whose
-/// rectangle holds (x, z), or 0.
-fn location_at(m: &Machine, x: u32, z: u32) -> u32 {
-    let table = m.r32(map::LOCATIONS);
-    for i in 0..m.r32(map::LOCATION_COUNT).min(0x1000) {
-        let rec = table.wrapping_add(i * 0x11);
-        let x0 = m.r32(rec + 4) & 0x1FF_FFFF;
-        let w = m.r32(rec + 8);
-        let z0 = w & 0xFF_FFFF;
-        let (wx, wz) = (((w << 4) >> 28) << 12, (w >> 28) << 12);
-        if x0 <= x && x < x0.wrapping_add(wx.max(0x1000)) && z0 <= z && z < z0.wrapping_add(wz.max(0x1000)) {
-            return m.r32(rec) & 0xF_FFFF;
-        }
-    }
-    0
-}
-
 fn put_str(m: &mut Machine, at: u32, s: &str) {
     for (i, b) in s.bytes().chain([0]).enumerate() {
         m.w8(at + i as u32, b);
@@ -1198,24 +1181,15 @@ impl Defaults {
                 }
                 0
             }
-            // messages: the message line (7CBA1), a message (3F09F), a box
-            // (3EC2A), text drawn (7CA1F): kept as text
-            0x7_CBA1 | 0x7_CB4F | 0x3_F09F | 0x3_EC2A | 0x7_CA1F => {
+            // messages: a message (3F09F), a box (3EC2A), text drawn
+            // (7CA1F): kept as text (the message lines 7CBA1 / 7CB4F are
+            // answered above, by enginedraw / engineui; C2D81 by view.rs)
+            0x3_F09F | 0x3_EC2A | 0x7_CA1F => {
                 match args.first() {
                     Some(&p) if p != 0 => self.messages.push(cstr(m, p)),
                     _ => {}
                 }
                 0
-            }
-            // XnGine C2D81, the location id at x, z: not XnGine's map
-            // lookup but the region's location whose rectangle (as
-            // map::in_location measures it) holds the point; 0 if none
-            0xC_2D81 => {
-                let id = location_at(m, args[0], args[1]);
-                if std::env::var_os("ENGINE_TRACE").is_some() {
-                    eprintln!("C2D81({:x}, {:x}) = {id:x}", args[0], args[1]);
-                }
-                id
             }
             // everything else: 0
             _ => 0,
@@ -2176,9 +2150,10 @@ impl crate::charsheet::SheetOpenHooks for Defaults {
     fn notice(&mut self, m: &mut Machine, text: u32, flag: u32) {
         self.answer(m, 0x3_EC2A, &[text, flag]);
     }
-    /// The key let go: a front end's keys are read afresh each turn.
+    /// The escape key 3B436 waits on, let go: frames fed until it is
+    /// (`let_go`); without a feed, at once.
     fn release_key(&mut self, m: &mut Machine) {
-        m.w8(0x14_2309, 0);
+        self.let_go(m, 1);
     }
 }
 
@@ -2202,8 +2177,9 @@ impl crate::logbook::LogOpenHooks for Defaults {
     fn sound(&mut self, m: &mut Machine, sound: u32, source: u32, volume: u32) {
         self.answer(m, 0x6_9938, &[sound, source, volume]);
     }
+    /// The escape key 6A852 waits on, let go (as the sheet's).
     fn release_key(&mut self, m: &mut Machine) {
-        m.w8(0x14_2309, 0);
+        self.let_go(m, 1);
     }
     /// 3B1F3(1): the sheet reopened, for real.
     fn sheet(&mut self, m: &mut Machine) {
@@ -2747,11 +2723,6 @@ impl crate::itemmaker::MakerHooks for Screens<'_> {
             0x12_B136 => {
                 self.0.mouse_read(m);
                 0
-            }
-            // 392AD, the open pick list (not ported): still browsing
-            0x3_92AD => {
-                *self.0.answered.entry(addr).or_insert(0) += 1;
-                u32::MAX
             }
             // 39E5F: a spell class's names, for its parameter list
             0x3_9E5F => crate::spellmaker::library_names_by_id(m, &mut crate::frame::ByCall::new(self.0), args[0]).unwrap_or(0),

@@ -416,11 +416,10 @@ def main():
         print('start %d %d %s' % (region, location, kind), flush=True)
         n = block(Scene(exe, game, start=(region, location, kind)), random.Random(seed * 1000 + i + 1), cases, n)
     # the slice exactly at -C00h / C00h with either button pressed (own stream,
-    # after the rest; the last start's scene)
-    region, location, kind, _ = STARTS[-1]
+    # after the rest; the dungeon's scene: outdoors in a town 26904 runs the
+    # town map 27A10, which has no slice buttons)
     print('aimed', flush=True)
-    block(Scene(exe, game, start=(region, location, kind)), random.Random(seed * 77 + 6), 8, n, aimed=True,
-          force='slice-edge')
+    block(sc, random.Random(seed * 77 + 6), 8, n, aimed=True, force='slice-edge')
 
 
 if __name__ == '__main__':

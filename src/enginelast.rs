@@ -279,14 +279,20 @@ impl crate::item::ItemHooks for Costs {
 }
 
 /// 8C2D7's calls under a feed: the frame it shows (CDD81) presented, the
-/// front end's next input taken (its keys reach the field); the rest by
-/// address.
+/// front end's next input taken (its keys reach the field); the box's
+/// clear (144D00) drawn; the rest by address.
 struct Editing<'a>(&'a mut Defaults);
 
 impl crate::picture::PictureHooks for Editing<'_> {
     fn call(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32 {
         if addr == 0xC_DD81 {
             self.0.present(m);
+            return 0;
+        }
+        // 144D00: the box cleared, for real (screen.rs)
+        if addr == 0x14_4D00 {
+            let a = |i: usize| args.get(i).copied().unwrap_or(0);
+            let _ = crate::screen::fill(m, a(0) as i32, a(1) as i32, a(2), a(3));
             return 0;
         }
         self.0.answer(m, addr, args)

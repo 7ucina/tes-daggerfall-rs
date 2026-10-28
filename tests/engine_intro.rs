@@ -99,3 +99,53 @@ fn a_script_that_runs_out_stops_creation() {
     s.mouse.truncate(3);
     assert!(start(&img, s).is_err());
 }
+
+/// Fed, intro.c's and the questionnaire's input is written as a turn's
+/// (`Defaults::present`): a key typed reaches 1427A8 through XnGine's
+/// key tables, which the input leaves in place. Before, the adapters'
+/// own copy wrote the whole 0C8h bytes from the scan table on, zeroing
+/// the shift bits and the key tables' pointer [142393] past it, and
+/// never noted the last key [142307]: a menu's key read 0.
+#[test]
+fn fed_menus_read_the_keys_typed() {
+    use daggerfall::engine::Input;
+    use daggerfall::intro::IntroHooks;
+    use daggerfall::question::QuestionHooks;
+    let Some(img) = common::image() else { return };
+    let mut e = Engine::new_game(&img, &Options::default()).unwrap_or_else(|x| panic!("{x}"));
+    let tables = e.m.r32(0x14_2393);
+    assert_ne!(tables, 0, "XnGine's key tables");
+    let n = std::rc::Rc::new(std::cell::Cell::new(0u32));
+    let k = n.clone();
+    // 's' down, let go, then shift and 'q' down
+    e.h.feed = Some(Box::new(move |_| {
+        k.set(k.get() + 1);
+        let keys = match k.get() {
+            1 => vec![0x1F],
+            3 => vec![0x2A, 0x10],
+            _ => vec![],
+        };
+        Input { keys, ..Input::default() }
+    }));
+    let mut i = daggerfall::enginequiz::Intro {
+        h: &mut e.h,
+        mouse: Default::default(),
+        keys: Default::default(),
+        boxes: Default::default(),
+        quiz: vec![],
+        answers: vec![],
+        screens: vec![],
+        name: String::new(),
+    };
+    assert!(i.mouse(&mut e.m));
+    assert_eq!(i.key(&mut e.m), b's', "the key typed, through the tables");
+    assert_eq!(e.m.r32(0x14_2393), tables, "the key tables kept");
+    assert!(i.mouse(&mut e.m));
+    assert_eq!(i.key(&mut e.m), 0, "nothing typed since");
+    let mut q = daggerfall::enginequiz::Quiz::new(&mut e.h, &[]);
+    assert!(q.mouse(&mut e.m));
+    assert_eq!(e.m.r8(0x14_2308 + 0x10), 1, "q held in the scan table");
+    assert_eq!(e.m.r32(0x14_2388) & 1, 1, "left shift noted");
+    assert_eq!(e.m.r32(0x14_2393), tables, "the key tables kept");
+    assert_eq!(n.get(), 3);
+}

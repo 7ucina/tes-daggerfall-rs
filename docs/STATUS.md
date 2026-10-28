@@ -1,30 +1,30 @@
-# Status (2026-10-28, master b2450d5)
+# Status (2026-10-28, master 77b5624 + audit-7's fixes)
 
 A bit-exact Rust port of Daggerfall's FALL.EXE, checked routine by
 routine against the original running under unicorn (docs/HARNESS.md).
-Measurement details: docs/rounds/audit-6.md (this audit), audit-5.md,
+Measurement details: docs/rounds/audit-7.md (this audit), audit-6.md, audit-5.md,
 audit-4.md, audit-3.md, audit-2.md, audit-coverage.md and reach.md.
 
-**Verdict at audit-6: not done** - the list under "Remaining work" below.
+**Verdict at audit-7: not done** - the short list under "Remaining work" below.
 
 ## Done
 
 - **Routines.** Nothing is left in coverage.py's open classes
   (`ported`, `exercised`, `hooked`, `none-*`) for game code, the
-  libraries or XnGine. Game code (2298 routines, 574 KB): **94.7%
-  tested**, 4.6% dead, 0.6% modelled/stubbed, 0.1% unreachable.
-  Libraries (758, 98.5 KB): 39.7% tested, 32.4% unreachable behind named
-  guards, 18.1% modelled/stubbed, 9.8% dead. XnGine (358, 81 KB): **98.2%
-  tested**, 1.7% stubbed, 0.1% dead. `tools/coverage.py --classes
+  libraries or XnGine. Game code (2298 routines, 574 KB): **94.6%
+  tested**, 4.6% dead, 0.7% modelled/stubbed, 0.1% unreachable.
+  Libraries (758, 98.5 KB): 39.0% tested, 32.4% unreachable behind named
+  guards, 18.8% modelled/stubbed, 9.8% dead. XnGine (358, 81 KB): **97.5%
+  tested**, 2.4% stubbed, 0.1% dead. `tools/coverage.py --classes
   --traces DIR` reproduces this (DIR from tools/trace_reach.py per
-  generator). 8 routines (1.4 KB) count as tested by the static rule
-  though their notes say dead or stubbed and no trace runs them.
+  generator). A dead/stubbed/modelled/unreachable note now decides a
+  routine's class before the static rule (fin-H).
 - **Reachability.** All 255 generators traced at full case count:
-  2789 routines run under some differential test; no dead or
-  unreachable routine among them; every inline note's routine runs in
-  its own test's trace. Every dead note re-checked with rawrefs/fixrefs,
+  2792 routines run under some differential test (audit-7); every
+  routine counted tested is among them, no dead or unreachable one is;
+  every inline note's routine runs in its own test's trace. Every dead note re-checked with rawrefs/fixrefs,
   every library unreachable note with libguards.
-- **Tests.** 255 generators and vector files, 265 test binaries. Every
+- **Tests.** 255 generators and vector files, 267 test binaries. Every
   merge runs tools/gate.sh (cached regen, all tests, LEAKCHECK on touched
   tests, faultcheck on changed vectors, clippy for the crate and the
   viewer).
@@ -39,11 +39,16 @@ audit-4.md, audit-3.md, audit-2.md, audit-coverage.md and reach.md.
   game, a whole new game from the main menu through creation into the
   tutorial, a conversation through the talk screen, and a journey on
   the travel map.
-- **Engine defaults.** 45 addresses over turns and every engine_* test:
-  38 answered by default (hardware/extender, the shut-down, the fatal
+- **Engine defaults.** 44 addresses over turns and every engine_* test:
+  37 answered by default (hardware/extender, the shut-down, the fatal
   box, input-fed screens, the four-argument form) and 7 only marked
-  `noop` - except three ported routines (Remaining 1).
-  `tools/silent_hooks.py`: 0 silent.
+  `noop` - CE8A0 (int 33h's sensitivities read) still to own
+  (Remaining 1). `tools/silent_hooks.py`: 0 silent; `--stores`: two
+  model stand-ins (FrameHooks::stale, FlcHooks::dac_read).
+- **Fed input.** Every Engine input loop on dagger-view's paths presents
+  a frame or lets its key go through the feed (audit-7's sweep; the
+  intro's and questionnaire's input, the sheet's and logbook's Escape
+  and the note editor fixed by fin-I and audit-7).
 
 ## What "done" means for the whole port
 
@@ -65,27 +70,27 @@ audit-4.md, audit-3.md, audit-2.md, audit-coverage.md and reach.md.
    uncompared fault line, clippy is clean, every round's mutation
    survivors are equivalent or documented unreachable.
 
-## Remaining work (audit-6.md)
+## Remaining work (audit-7.md)
 
-1. **Three unowned Engine defaults:** 7D068 (input::key_pressed) from
-   the talk screen's `pressed` hook for `Screens` (engine.rs:2683,
-   reached in turns block 21); 8CA9A / 8CCC8 (picklist setup / add) from
-   the spell shop (guildsvc::spells_offered through engineservices,
-   which doesn't route them; 6FDBE's port passes 8CA9A one argument).
-2. **The creation screens' text field:** `Gen` and `Custom`
-   (enginequiz.rs) stand in for 8C566 / 8C5C9 by writing the name whole,
-   even under a feed: dagger-view can't type a character's or a class's
-   name. Route them to textfield.rs under a feed, as `RestartGen` does.
-3. **Gen's and Custom's pointer forwards:** 5 mutants missed; no test
-   runs generate.c's or custom.c's screens with the pointer unstubbed.
-4. **65 engine.rs and 2 frame.rs route arms** no test catches
-   (docs/rounds/last-4-routes.txt).
-5. **About 68 older mutation survivors** across 14 round docs
-   (docs/rounds/last-4.md "Still open").
-6. Small: coverage.py lets the static rule override a dead/stubbed note
-   (8 routines).
+audit-6's six items are closed (fin-A..fin-I, and audit-7's fixes:
+the intro's and questionnaire's fed input, the sheet's and logbook's
+Escape, the note box's clear, the automap's slice edge, fin-D's dead
+arms removed). Left:
 
-audit-6.md splits these into eight parallel rounds.
+1. **CE8A0** (int 33h's sensitivities read) answered by default in the
+   Engine (`ControlsHooks::mouse_get`): own it as the hardware read it
+   is, or run `xninit::mouse_get` with an answer that keeps the bytes.
+2. **About 21 old survivors last-4's sweep didn't list** (it took only
+   those written as "not reached by the data"): a building's automap
+   (~6, turns block 18 reaches them), sosez's rewind / lock list (~6,
+   audio-5), Custom's drawing hooks and name limit (3), enginecast's
+   paper_doll, 68B1B's route with sound on, apply_input's C8h loop,
+   screen.rs's height-0 glyph (2), two unapplied mutants.
+3. **Three weak equivalence arguments** (true of the test, not shown for
+   the game): screens-9's 3EEE0 memset, routing-2's 6B376 `while` under
+   a fed mouse, damage-terrain's 8000h move.
+
+audit-7.md splits these into four parallel rounds.
 
 ## Known debts (still open, from docs/rounds/*.md)
 
@@ -107,11 +112,14 @@ audit-6.md splits these into eight parallel rounds.
 - **Engine conveniences:** dagger-view's audio uses aplay/pw-play;
   `Options::sound` off by default; `--create` untried interactively.
 
-## Checks at this audit (audit-6.md)
+## Checks at this audit (audit-7.md)
 
-- **LEAKCHECK=1 tools/test_all.sh:** 265 binaries, 0 failed (1376 s).
+- **LEAKCHECK=1 tools/test_all.sh:** 267 binaries, 0 failed (1496 s).
 - **faultcheck on all vectors:** 156 files with fault lines; 154
   compared, 0 uncompared; sosdigi and xninit carry no digests, as before.
 - **cargo clippy --release --all-targets:** exit 0, no warnings (crate
-  and view/).
-- **Engine defaults run:** turns + 24 engine_* tests, 25 binaries pass.
+  and view/), before and after audit-7's fixes.
+- **Full trace:** 255 generators at full case count; 2792 routines run;
+  every tested routine runs in some trace; no dead or unreachable one
+  does; every inline note runs in its test's trace.
+- **Engine defaults run:** turns + every engine_* test pass.
