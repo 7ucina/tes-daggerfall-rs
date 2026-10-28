@@ -27,7 +27,7 @@ sensitivity, stubbed) and B3525 (the near heap's DPMI blocks, modelled).
 
 ## The survivors
 
-23 survivors: 14 now caught, 6 equivalent, 2 unreachable on the game's
+23 survivors: 13 now caught, 7 equivalent, 2 unreachable on the game's
 data, 1 open. Each "caught" was rerun here with `tools/mutate.py` (lists in the
 commit messages' order: picture, savescreen, sprite, invwin, townmap,
 automap, frame / framemisc).
