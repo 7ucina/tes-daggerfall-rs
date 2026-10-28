@@ -91,9 +91,12 @@ pub fn answer(d: &mut Defaults, m: &mut Machine, addr: u32, args: &[u32]) -> Opt
             let mut b = crate::frame::ByCall::new(d);
             Some(crate::attack::set_moving(m, &mut b, a(0), a(1)))
         }
+        // 74024(obj, pick): the pick's buffer 80A72's caller left it in
+        // (walk.rs), else the walk's frame's
         0x7_4024 => {
             let mut b = crate::frame::ByCall::new(d);
-            crate::building::activate(m, &mut b, crate::walk::CLICK_BUF, a(0)).map(|_| 0)
+            let pick = if args.len() > 1 { a(1) } else { crate::walk::CLICK_BUF };
+            crate::building::activate(m, &mut b, pick, a(0)).map(|_| 0)
         }
         // 75F48(&pick, obj): a creature clicked (a held touch spell laid on
         // it within reach, then described or stolen from by the mode)

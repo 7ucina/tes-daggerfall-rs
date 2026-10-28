@@ -26,13 +26,14 @@ pub trait WalkHooks {
     {
         cursor(m, self, dir)
     }
-    /// 80A72(kind): a click in the view (0 the button, 1 the key's).
-    /// Default: the port, [`click`].
-    fn click(&mut self, m: &mut Machine, kind: u32)
+    /// 80A72(kind): a click in the view (0 the button, 1 the key's), its
+    /// pick's buffer at `buf` (where the caller's stack puts 80A72's
+    /// local). Default: the port, [`click`].
+    fn click(&mut self, m: &mut Machine, kind: u32, buf: u32)
     where
         Self: Sized,
     {
-        click(m, self, kind)
+        click(m, self, kind, buf)
     }
 }
 
@@ -151,18 +152,24 @@ pub fn cursor(m: &mut Machine, h: &mut impl WalkHooks, dir: u32) {
 /// The pick's 12h-byte result: 80A72's local, where the original's stack
 /// has it with main's loop entered at ESP 3EFC00 (as the harness's whole
 /// turns run it: the pick's [196484] and 74024's [195AE0] keep its
-/// address). 13F4B fills it: +0 bit 0 a hit, +4 what was hit.
+/// address) and 80A72 called by the walk's frame (81425) itself. 13F4B
+/// fills it: +0 bit 0 a hit, +4 what was hit.
 pub const CLICK_BUF: u32 = 0x3E_FB50;
+/// The same local with 80A72 called from the middle region's handler
+/// (808DD, the left button held there): a frame deeper.
+pub const REGION_CLICK_BUF: u32 = 0x3E_FB0C;
 
 /// 80A72(kind): a click in the view, when clicks are on ([187CA8]). The
 /// button's (0): the pick (13F4B) at the cursor in mouse-look with
 /// [195E7F], else 6 right and down of it (the arrow's point). The key's
 /// (1): the cursor moved to the view's centre (XnGine's [CEA30]/[CEA34])
 /// and the pick there. A hit (+0 bit 0): 74024 on what was hit (+4);
-/// else a held spell ([195B40]) let go (5BCDE) and cleared. The pick is
-/// a hook here (`call(0x13F4B, [x, y])`, filling [`CLICK_BUF`]); so are
-/// 74024 (`[+4]`) and 5BCDE.
-pub fn click(m: &mut Machine, h: &mut impl WalkHooks, kind: u32) {
+/// else a held spell ([195B40]) let go (5BCDE) and cleared. `buf` is the
+/// pick's buffer, 80A72's local where its caller puts it ([`CLICK_BUF`]
+/// or [`REGION_CLICK_BUF`]). The pick is a hook here (`call(0x13F4B, [x,
+/// y, buf])`, filling `buf`); so are 74024 (`[+4, buf]`: the object, then
+/// the pick) and 5BCDE.
+pub fn click(m: &mut Machine, h: &mut impl WalkHooks, kind: u32, buf: u32) {
     if m.r8(0x18_7CA8) == 0 {
         return;
     }
@@ -178,10 +185,10 @@ pub fn click(m: &mut Machine, h: &mut impl WalkHooks, kind: u32) {
         m.w16(CURSOR_XY + 2, m.r16(0xC_EA34));
         (m.r16(0xC_EA30) as i16 as i32, m.r16(0xC_EA34) as i16 as i32)
     };
-    h.call(m, 0x1_3F4B, &[x as u32, y as u32]);
-    if m.r32(CLICK_BUF) & 1 != 0 {
-        let what = m.r32(CLICK_BUF + 4);
-        h.call(m, 0x7_4024, &[what]);
+    h.call(m, 0x1_3F4B, &[x as u32, y as u32, buf]);
+    if m.r32(buf) & 1 != 0 {
+        let what = m.r32(buf + 4);
+        h.call(m, 0x7_4024, &[what, buf]);
     } else if m.r32(0x19_5B40) != 0 {
         let held = m.r32(0x19_5B40);
         h.call(m, 0x5_BCDE, &[held]);
@@ -480,7 +487,7 @@ pub fn steer(m: &mut Machine, h: &mut impl WalkHooks, dir: u32) -> Option<()> {
             m.w32(SIDE, 0);
             m.w32(TURN, 0);
             if m.r8(BUTTONS) & 1 != 0 {
-                h.click(m, 0);
+                h.click(m, 0, REGION_CLICK_BUF);
             }
         }
         5 => {
@@ -1010,13 +1017,13 @@ pub fn frame(m: &mut Machine, h: &mut impl WalkHooks) -> Option<()> {
     }
     if m.r8(0x19_5E7A) == 1 && m.r8(0x19_6272) == 0 {
         if m.r8(0x19_5E7F) != 0 && m.r8(BUTTONS) & 1 != 0 && m.r8(LAST_BUTTONS) & 1 == 0 {
-            h.click(m, 0);
+            h.click(m, 0, CLICK_BUF);
         }
         if crate::input::pressed(m, 0x12) != 0 {
-            h.click(m, 1);
+            h.click(m, 1, CLICK_BUF);
         }
     } else if m.r8(0x19_6272) == 0 && m.r8(BUTTONS) & 2 != 0 && m.r8(0x19_40D6) & 0x40 == 0 {
-        h.click(m, 0);
+        h.click(m, 0, CLICK_BUF);
     }
     let carry = m.r32(CARRY);
     ride_sound(m, h, carry);

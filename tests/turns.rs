@@ -47,9 +47,12 @@ const SCREEN: u32 = 0x14_3550;
 /// the polite tone, "where is" a bank asked, a second heading's question,
 /// goodbye and walking off; and a journey on the travel map outdoors: the
 /// map's key, a region and a place clicked, the dialog's speed and
-/// nights set and its begin button, arriving and walking there: the
+/// nights set and its begin button, arriving and walking there; and in
+/// Privateer's Hold the icon bar clicked with each turn's mouse given at
+/// its first read (`mouse at read`): OPTIONS, the options screen's
+/// CONTINUE, the portrait and the sheet's EXIT, OPTIONS and escape: the
 /// leading turns whose screen and DGROUP match the original's.
-const MATCHING: [usize; 23] = [64, 64, 64, 32, 32, 32, 64, 32, 64, 39, 64, 32, 48, 24, 56, 83, 116, 16, 17, 60, 50, 84, 40];
+const MATCHING: [usize; 24] = [64, 64, 64, 32, 32, 32, 64, 32, 64, 39, 64, 32, 48, 24, 56, 83, 116, 16, 17, 60, 50, 84, 40, 60];
 const RESIDUE: std::ops::Range<usize> = 0x1B_53D8..0x1B_5520;
 
 /// DGROUP (170000..1B6000) with the residue zeroed, its digest.
@@ -102,6 +105,12 @@ fn turns_match_the_original() {
         // the turn's buttons (a click in the view), as gen_turns's 'view'
         // `feed view yes`: as `feed view`, every other frame between the
         // Enters taking Y (a yes/no box's answer)
+        // `mouse at read`: each turn's mouse given at its first mouse
+        // read, as the driver gives it (gen_turns's 'at read')
+        if line == "mouse at read" {
+            e.h.mouse_at_read = true;
+            continue;
+        }
         if line == "feed" || line == "feed view" || line == "feed view yes" {
             e.h.feed_view = line != "feed";
             let yes = line == "feed view yes";
