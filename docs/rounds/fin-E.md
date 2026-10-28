@@ -60,4 +60,9 @@ The first six are new arguments. The last two are engine3d-3's.
 
 ## Checks
 
-See the end of the report: quick.sh, LEAKCHECK, clippy.
+After merging master (fin-A, -B, -C, -F, -g, -h in):
+- `quick.sh viewobj view viewparts`: exit 0 (viewobj regenerated the same).
+- gen_viewobj under LEAKCHECK=1: byte-identical.
+- `TESTS="viewobj view viewparts" LEAKCHECK=1 tools/test_all.sh`: exit 0,
+  3 binaries, 0 failed.
+- `cargo clippy --release --all-targets`: exit 0, no warnings.
