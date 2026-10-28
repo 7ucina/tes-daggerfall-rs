@@ -123,4 +123,8 @@ The three left:
 
 ## Checks
 
-See the end of this file.
+Master merged (ee10118). `tools/quick.sh songjump soundinit audioseq
+sysex audioopl`: exit 0, vectors reproduce, all five pass.
+gen_songjump and gen_soundinit are byte-identical with LEAKCHECK=1.
+`LEAKCHECK=1 tools/test_all.sh` on the five: 0 failed (exit 0).
+`cargo clippy --release --all-targets`: exit 0, no warnings.
