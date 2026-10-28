@@ -47,12 +47,21 @@ pub fn add_month(m: &mut Machine) {
 
 /// 4AA7D: "<day><suffix> of <month>" into `buf` for time `t`; returns buf.
 /// The suffix is the day's (0-based) index capped at 3, so the 21st,
-/// 22nd and 23rd come out "21th", "22th", "23th" (kept).
+/// 22nd and 23rd come out "21th", "22th", "23th" (kept; the DateSuffix
+/// fix takes it by the day's last digit, the 11th..13th aside).
 pub fn date_string(m: &mut Machine, t: u32, buf: u32) -> Option<u32> {
     let day = ((t % YEAR) / DAY) % 30;
     mc_site(m, 0x17_11AC, 0x4F);
     let month = m.r32(MONTH_NAMES + 4 * ((t % YEAR) / MONTH));
-    let suffix = m.r32(SUFFIXES + 4 * day.min(3));
+    let index = if m.fix(&crate::fixes::DATE_SUFFIX) {
+        match day + 1 {
+            11..=13 => 3,
+            n => (n % 10).wrapping_sub(1).min(3),
+        }
+    } else {
+        day.min(3)
+    };
+    let suffix = m.r32(SUFFIXES + 4 * index);
     let fmt = m.r32(DATE_FORMAT);
     sprintf_args(m, buf, fmt, &[day + 1, suffix, month])?;
     Some(buf)
@@ -73,11 +82,24 @@ pub fn holiday_name(m: &Machine, t: u32, region: u32) -> u32 {
 /// table stores region + 1) on or before today's day of the year,
 /// searching from the start of the list; 0 if none - indistinguishable
 /// from index 0 (kept). The shipped list starts with an everywhere-holiday
-/// (FFh), which this search takes for the end: it always answers 0.
+/// (FFh), which this search takes for the end: it always answers 0. The
+/// HolidayNeverNamed fix walks the 35h entries as 4A98C does, FFh for
+/// everywhere, and takes the latest on or before today (the list is in
+/// day order; the first, New Life on day 1, is everywhere's).
 pub fn holiday_index(m: &Machine, t: u32, region: u32) -> u32 {
     let day = year_day(t);
     if day as i32 > 0x163 {
         return 0;
+    }
+    if m.fix(&crate::fixes::HOLIDAY_NEVER_NAMED) {
+        let mut last = 0;
+        for i in 0..0x35u32 {
+            let r = m.r8(HOLIDAY_REGION + i) as u32;
+            if (r == 0xFF || r == region.wrapping_add(1)) && m.r16(HOLIDAY_DAY + 2 * i) as i16 <= day {
+                last = i;
+            }
+        }
+        return last;
     }
     let mut i: i16 = 0;
     loop {
