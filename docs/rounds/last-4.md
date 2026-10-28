@@ -150,3 +150,16 @@ would take is noted.
   135FCF's `skip & 0xFFFF` on a wide picture with no zero in a row.
 - **renderer-5.md:86:** the depth ties (a span at exactly the flat's
   interpolated depth: a dry run to read ECX at 155200 first).
+
+## Checks
+
+The sweeps ran on f2d57b0..4384647 (before master's last-1..6 merged).
+mutate.py's log cuts a mutant at 160 characters: re-runs rebuilt from
+those lines first came back BUILD (a cut line) and were rerun from the
+full lists. After merging master (86564c6, one conflict in
+tests/engine_routes.rs: both sides' appended tests kept): quick.sh on
+sfxcache, hmiset, sosdigi, flc, turns, engine_routes, engine_audio and
+engine_controls passes; `LEAKCHECK=1 test_all.sh` on sfxcache, hmiset,
+engine_routes, engine_audio and engine_controls: 5 binaries, 0 failed;
+gen_sfxcache and gen_hmiset byte-identical with LEAKCHECK=1; `cargo
+clippy --release --all-targets` exit 0, no warnings.
