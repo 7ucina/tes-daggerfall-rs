@@ -212,7 +212,10 @@ fn town_map_matches_the_original() {
             d: &mut e.h,
             calls: vec![],
             events,
-            mouse: (0, 0, 0),
+            mouse: o.get(7).map_or((0, 0, 0), |v| {
+                let v: Vec<u32> = v.split(',').map(common::hex).collect();
+                (v[0] as u8, v[1] as u16, v[2] as u16)
+            }),
             text: if text == "-" { vec![] } else { text.as_bytes().to_vec() },
             frames: 0,
         };
