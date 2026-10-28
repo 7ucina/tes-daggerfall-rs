@@ -98,6 +98,33 @@ OUT.wav`.
   - equivalent: the unload's +21h bit 10h clear (the song is freed next),
     A1A2B's +106h write when reached from A1D3C (it writes back the value
     it was given).
+  - **fin2-b (audit-7 R-b): the first eight now caught.** gen_sosez has a
+    fourth, aimed run after the three (its lines appended; the first 183
+    unchanged): `sstop` calls A2857 alone, so the song stays loaded and
+    the digest shows the rewind after the stop, the flag clear and the
+    note list; `sdone` logs A2941's eax (1 after a stop, 19h from a
+    second stop); `again` (698EC) then starts the stopped song again,
+    the path a song ending by itself takes. `hold N` takes all but N
+    channel records (+1 bit 80h, priority 0, held group an empty one at
+    300100h), so the tracks of the next song are queued on the lock list
+    and the stop's AC0ED takes them off it. `pend` plants a note-off
+    entry keyed FEh, which no track's notes off (6Ch) removes, so the
+    rewind's +FCh/+100h clears are what empty the list. Ten aimed
+    mutants (target/f2b/muts.txt): the stop's flag clear, its rewind
+    call, AC0ED's lock_remove and its `!muted`, the rewind's +FCh and
+    +100h clears and its FFh fill, A2941's 1, the stop's 80h test - all
+    caught; the tenth, lock()'s steal branch (AB7B7's `lock_push(u)` of
+    the robbed group), is missed, and a panic in that branch shows that
+    no test reaches it (sosez, songjump, audioseq): a track steals only
+    when lock() finds none free and a record whose priority +10h is
+    above its own, which in the game's songs happens only at a song's
+    start if a later track has a higher priority than an earlier one.
+    Not in audio-5's list; left for a round that owns lock().
+  - Without the aimed run the game can't show the +FCh/+100h clears:
+    A067D's only call is A2857's, after AC0ED, whose 6Ch on every
+    unmuted track removes every entry keyed by its device and channel
+    (only unmuted tracks add entries), so the list is empty when they
+    run.
 - **samples.rs** (sfxcache): 17 mutants, 3 missed, none equivalent but
   not reached: past 255 slots, exactly 60000h held and exactly 40000h left.
 - **sound.rs wrappers** (sfxcache): 9 mutants, 1 missed: the local
