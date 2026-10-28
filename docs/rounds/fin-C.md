@@ -57,3 +57,16 @@ both equivalent, 0 not applied, 0 build failures (4226 s).
   args[2])`.
 
 Open from row C: none.
+
+## Checks
+
+After merging master (11cc469; one conflict in tests/engine_routes.rs,
+where both sides appended tests and both are kept):
+
+- `tools/quick.sh engine_routes`: ok, exit 0.
+- `TESTS=engine_routes LEAKCHECK=1 tools/test_all.sh`: 1 binary, 0
+  failed, exit 0.
+- `cargo clippy --release --all-targets`: exit 0, no warnings.
+
+No generator was added or changed, so there are no vectors to compare
+with and without LEAKCHECK.
