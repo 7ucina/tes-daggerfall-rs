@@ -113,8 +113,42 @@ pub const DATE_SUFFIX: Fix = Fix {
     cause: "4AA7D indexes the suffix by the 0-based day capped at 3",
 };
 
+/// ReflexesIgnored (round fix-investigate).
+pub const REFLEXES_IGNORED: Fix = Fix {
+    bit: 12,
+    name: "ReflexesIgnored",
+    summary: "Monsters attack at the pace of the reflexes chosen, not always the fastest",
+    cause: "615E0: a creature's attack wait adds ([creature + 82h] - 2) * 450, a byte moninit 78566 never sets (0: very high), not the player's reflexes",
+};
+
+/// RestartKeepsItems (round fix-investigate).
+pub const RESTART_KEEPS_ITEMS: Fix = Fix {
+    bit: 13,
+    name: "RestartKeepsItems",
+    summary: "Restarting at the end of creation drops the earlier background's items",
+    cause: "3A3CE: generate.c's RESTART loops back clearing only the record and the class; the items 245EF gave stay on the player's entity",
+};
+
+/// DiseaseSaveInverted (round fix-investigate).
+pub const DISEASE_SAVE_INVERTED: Fix = Fix {
+    bit: 14,
+    name: "DiseaseSaveInverted",
+    summary: "Resisting disease protects from it; critical weakness no longer makes immune",
+    cause: "65937/65A8C (disease.c): the saving throw 8ADC3 answers the share that lands, and 100 (the save failed) is taken as escaping",
+};
+
+/// TouchCancelPractice (round fix-investigate; the catalogue's
+/// ReadiedSpellRefund).
+pub const TOUCH_CANCEL_PRACTICE: Fix = Fix {
+    bit: 15,
+    name: "TouchCancelPractice",
+    summary: "Cancelling a readied touch spell takes back its practice as well as refunding it",
+    cause: "425F2 action 1Eh: the practice is taken back from [195B40] + 47h, the aimed spell's, which for a touch spell is address 47h",
+};
+
 /// Every fix, by bit. Bits 0..11 the catalogue's confirmed twelve
-/// (docs/fixes-catalogue.md); the next free bit is 12.
+/// (docs/fixes-catalogue.md), 12.. fix-investigate's; the next free bit
+/// is 16.
 pub const ALL: &[Fix] = &[
     DODGING_INVERTED,
     GROUP_BONUS_DROPPED,
@@ -128,6 +162,10 @@ pub const ALL: &[Fix] = &[
     GUILD_BYTE_SIGN,
     HOLIDAY_NEVER_NAMED,
     DATE_SUFFIX,
+    REFLEXES_IGNORED,
+    RESTART_KEEPS_ITEMS,
+    DISEASE_SAVE_INVERTED,
+    TOUCH_CANCEL_PRACTICE,
 ];
 
 /// The fix named `name` (without regard to case).

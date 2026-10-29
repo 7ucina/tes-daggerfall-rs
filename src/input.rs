@@ -225,7 +225,11 @@ fn frame_input_(m: &mut Machine, h: &mut impl InputHooks) -> Option<()> {
             m.w16(p.wrapping_add(0x8D), m.r16(p.wrapping_add(0x8F)));
         }
         let held = if m.r32(HELD_AIMED) != 0 { HELD_AIMED } else { HELD_TOUCH };
-        crate::spellmaker::practice(m, m.r32(HELD_AIMED).wrapping_add(0x47), 0xFFFF_FFFF);
+        // the practice taken back from [HELD_AIMED] + 47h even for a touch
+        // spell (address 47h then): its use kept, its points back; fixed,
+        // from the spell held
+        let practised = if m.fix(&crate::fixes::TOUCH_CANCEL_PRACTICE) { held } else { HELD_AIMED };
+        crate::spellmaker::practice(m, m.r32(practised).wrapping_add(0x47), 0xFFFF_FFFF);
         crate::object::delete_tree(m, m.r32(held))?;
         m.w32(HELD_TOUCH, 0);
         m.w32(HELD_AIMED, m.r32(HELD_TOUCH));
