@@ -40,9 +40,9 @@ Calls use Watcom's register convention (EAX, EDX, EBX, ECX, then stack).
 
 ## Playing
 
-    cd view && cargo run --release --features audio
+    cd game && cargo run --release --features audio
 
-`dagger-view` opens a window on the ported Engine and starts the game the
+`daggerfall` opens a window on the ported Engine and starts the game the
 way the original's `main` does: the title menu, then Load Saved Game or
 Start New Game (province, class, background, name, face, points). The
 whole PC keyboard reaches the game, which uses its own bindings (Z.CFG's
@@ -59,5 +59,5 @@ game has sound through `aplay` or `pw-play` (`--mute` turns it off).
   named; `--list-fixes`). Off by default: the game is the original's,
   bugs included (docs/fixes.md)
 - `--play SCRIPT --out DIR`: headless, the input from a script (keys,
-  clicks, typing, shots: view/src/script.rs) - for checking a change
+  clicks, typing, shots: game/src/script.rs) - for checking a change
   through the real screens

@@ -45,7 +45,7 @@ audit-4.md, audit-3.md, audit-2.md, audit-coverage.md and reach.md.
   `noop`; none a ported routine (CE8A0 now runs its port, fin2-e).
   `tools/silent_hooks.py`: 0 silent; `--stores`: two model stand-ins
   (FrameHooks::stale, FlcHooks::dac_read).
-- **Fed input.** Every Engine input loop on dagger-view's paths presents
+- **Fed input.** Every Engine input loop on daggerfall's paths presents
   a frame or lets its key go through the feed (audit-7's sweep; the
   intro's and questionnaire's input, the sheet's and logbook's Escape
   and the note editor fixed by fin-I and audit-7).
@@ -62,7 +62,7 @@ audit-4.md, audit-3.md, audit-2.md, audit-coverage.md and reach.md.
    turns.rs and every engine_* test lists only addresses noted `stubbed`
    (hardware/extender, by design on both sides) or shown only when a
    front end feeds input.
-3. **The playable path is on ports**: dagger-view's intro, character
+3. **The playable path is on ports**: daggerfall's intro, character
    creation, a new game, walking, fighting, talking, trading, travel,
    resting and save/load run without a by-address stand-in other than
    the stubbed hardware; tests/turns.rs covers each with whole-turn parity.
@@ -85,7 +85,7 @@ is the camera's parent, never walked). **Open mutation survivors: 0.**
 
 ## Playing and the optional fixes
 
-- **dagger-view plays the game** (README "Playing"): it starts as main
+- **daggerfall plays the game** (README "Playing"): it starts as main
   does (Engine::restart into the title menu), shows the game's own
   screen, takes the whole keyboard and the mouse (the icon bar through
   `mouse_at_read`, checked against the original in the 24th turns block),
@@ -119,7 +119,7 @@ is the camera's parent, never walked). **Open mutation survivors: 0.**
   write hooks miss writes by arena-generated drawer code.
 - **Tools:** trace_reach.py can't see a routine a stub sometimes lets run
   (an undercount: conditional `record ... unless` stubs hide 6 tested routines); a full trace at full case counts takes ~3.3 h at 5 jobs; turns, spellshop and vid need about 2400-3000 s each.
-- **Engine conveniences:** dagger-view's audio uses aplay/pw-play;
+- **Engine conveniences:** daggerfall's audio uses aplay/pw-play;
   `Options::sound` off by default; `--create` untried interactively.
 
 ## Checks at this audit (audit-8.md)

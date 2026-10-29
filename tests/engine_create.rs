@@ -58,7 +58,7 @@ fn pointer(m: &daggerfall::machine::Machine) -> (bool, (u16, u16), bool) {
     (m.r16(0x14_7964) & 1 != 0, (m.r16(0x12_AC04), m.r16(0x12_AC06)), drawn)
 }
 
-/// Fed (as dagger-view's window feeds them), custom.c's screens (52DC3)
+/// Fed (as the game window's window feeds them), custom.c's screens (52DC3)
 /// take the class's name typed into the text field for real (8C566,
 /// 8C5C9: the name button 53B22 clicked, "Mage" and Enter typed a key a
 /// frame) and move, hide and show the pointer for real (12B2D3, 12B2EB,

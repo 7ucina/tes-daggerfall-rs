@@ -6,7 +6,7 @@
 //! original's behaviour with the fix off and the corrected one with it on.
 use crate::machine::Machine;
 
-/// One fix: its bit in `Machine::fixes`, its name (dagger-view --fix),
+/// One fix: its bit in `Machine::fixes`, its name (daggerfall --fix),
 /// what it corrects (a line) and where the bug is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Fix {

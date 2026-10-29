@@ -5,13 +5,13 @@ every routine be checked against FALL.EXE running under the emulator.
 The fixes mode corrects the original's own bugs only when asked, so the
 faithful game and the corrected one never mix by accident.
 
-    dagger-view --fixes            every fix
-    dagger-view --fix A,B          the fixes named
-    dagger-view --list-fixes       what there is
+    daggerfall --fixes            every fix
+    daggerfall --fix A,B          the fixes named
+    daggerfall --list-fixes       what there is
 
 In code: `Options::fixes` (a mask) into `Machine::fixes` at the new game;
 a routine tests `m.fix(&fixes::NAME)`. Off - the default for the Engine,
-every test, the harness and dagger-view - nothing changes.
+every test, the harness and daggerfall - nothing changes.
 
 ## The contract
 

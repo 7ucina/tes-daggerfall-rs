@@ -1,4 +1,4 @@
-//! dagger-view: a window over the Engine, the game played. It starts as
+//! daggerfall: a window over the Engine, the game played. It starts as
 //! the original's main does (Engine::restart: the title menu, a game
 //! loaded or a new character made), then runs a turn each BIOS tick
 //! (about 18 a second) on the window's input: every key as its scan code
@@ -10,10 +10,10 @@
 //! the window's input the same way). Save slots the game writes go out to
 //! the install's SAVEn directories (or --saves DIR's), and those there are
 //! put on its disk at the start for the load screen.
-//!   dagger-view [--intro] [--quick | --class N | --quiz ABC..] [--name NAME]
+//!   daggerfall [--intro] [--quick | --class N | --quiz ABC..] [--name NAME]
 //!               [--saves DIR] [--mute] [--plot] [--fixes | --fix A,B..] [--list-fixes]
-//!   dagger-view --play SCRIPT [--out DIR] ...    (headless: script.rs)
-//!   dagger-view --shot OUT.ppm [--turns N] [--press SCAN,...] [--start R,L,t|d] [--wav OUT.wav]
+//!   daggerfall --play SCRIPT [--out DIR] ...    (headless: script.rs)
+//!   daggerfall --shot OUT.ppm [--turns N] [--press SCAN,...] [--start R,L,t|d] [--wav OUT.wav]
 //! (DAGGER_EXE: FALL.EXE.) --quick, --class or --quiz skip the title menu
 //! with a made character (--class: standard class N; --quiz the
 //! questionnaire's answers); --shot runs N turns of that headless (the
@@ -548,7 +548,7 @@ fn options(opt: &dyn Fn(&str) -> Option<String>) -> Options {
     let mut fixes = if std::env::args().any(|a| a == "--fixes") { daggerfall::fixes::all() } else { 0 };
     if let Some(list) = opt("--fix") {
         fixes |= daggerfall::fixes::parse(&list).unwrap_or_else(|e| {
-            eprintln!("{e} (dagger-view --list-fixes)");
+            eprintln!("{e} (daggerfall --list-fixes)");
             std::process::exit(2)
         });
     }

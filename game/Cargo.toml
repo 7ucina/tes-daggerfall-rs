@@ -1,5 +1,5 @@
 [package]
-name = "dagger-view"
+name = "daggerfall-game"
 version = "0.1.0"
 edition = "2024"
 license = "MIT"
@@ -17,5 +17,5 @@ nuked-opl3 = { version = "0.1", optional = true }
 audio = ["dep:nuked-opl3"]
 
 [[bin]]
-name = "dagger-view"
+name = "daggerfall"
 path = "src/main.rs"

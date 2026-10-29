@@ -45,9 +45,9 @@ step clippy
 warnings=$(timeout 900 cargo clippy --release --all-targets 2>&1 | grep -cE "^(warning|error)" || true)
 [ "$warnings" = 0 ] || { echo "gate: clippy reports $warnings issues" >&2; exit 1; }
 # the front end is its own crate, outside the root package's build
-if [ -f view/Cargo.toml ]; then
-    step "view build + clippy"
-    vw=$(timeout 900 cargo clippy --release --manifest-path view/Cargo.toml 2>&1 | grep -cE "^(warning|error)" || true)
-    [ "$vw" = 0 ] || { echo "gate: view crate reports $vw build/clippy issues" >&2; exit 1; }
+if [ -f game/Cargo.toml ]; then
+    step "game build + clippy"
+    vw=$(timeout 900 cargo clippy --release --manifest-path game/Cargo.toml 2>&1 | grep -cE "^(warning|error)" || true)
+    [ "$vw" = 0 ] || { echo "gate: game crate reports $vw build/clippy issues" >&2; exit 1; }
 fi
 echo "gate: passed"

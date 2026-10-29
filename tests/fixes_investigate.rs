@@ -11,7 +11,7 @@
 //!
 //! RestartKeepsItems (3A3CE, intro.rs `new_game`): generate.c's RESTART
 //! loops back clearing the record and the class but not the items the
-//! background 245EF gave. Two creations recorded from dagger-view --play
+//! background 245EF gave. Two creations recorded from daggerfall --play
 //! (DV_SEQ), started as main starts (Engine::restart on the feed): a
 //! Spellsword straight through, and the same with RESTART on the summary
 //! and everything made again. Off, the restart's character holds the
@@ -243,7 +243,7 @@ fn cd_there() -> bool {
     cd.is_some_and(|d| d.join("PICK03I0.IMG").exists())
 }
 
-/// A new game made on `seq` through the title menu (as dagger-view starts
+/// A new game made on `seq` through the title menu (as daggerfall starts
 /// it), `fixes` on: the player's name and the number of items its entity
 /// holds once the game starts.
 fn created(img: &daggerfall::exe::Image, seq: &[&str], fixes: u64) -> (Vec<u8>, usize) {

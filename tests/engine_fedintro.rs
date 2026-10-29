@@ -1,10 +1,10 @@
 //! The Engine's creation through intro.c's whole new game on a front
 //! end's feed (`Engine::new_game_fed`, enginequiz.rs `Intro` fed): the
-//! frames dagger-view's window would give - the title menu's S, High Rock
+//! frames the game window's window would give - the title menu's S, High Rock
 //! and its box, female, the class list's Spellsword and its box, the
 //! background's fast start, the name typed, the face, the points, the
 //! reflexes, the summary, the movies escaped, the opening boxes - recorded
-//! from `dagger-view --play` (DV_SEQ) in tests/turns.rs's `feed seq` form.
+//! from `daggerfall --play` (DV_SEQ) in tests/turns.rs's `feed seq` form.
 //! Fed, generate.c's screens take the name from the text field and run
 //! the frame's input and the boxes' frames for real, as main's restart
 //! does (`Restart`): the name kept, the game's mode back to 0 so the
