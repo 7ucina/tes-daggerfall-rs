@@ -36,15 +36,19 @@ every test, the harness and dagger-view - nothing changes.
 
 | Fix | Corrects | Cause | Test |
 |---|---|---|---|
-| `DodgingInverted` | Dodging protects the target instead of spoiling the attacker's aim | 2E032: the to-hit roll takes off [attacker + 115h] / 4, the attacker's own Dodging | (fix-combat) |
-| `GroupBonusDropped` | Bonus to hit / phobia vs a group, and items' extra damage vs a group, count | 2E55C returns 0 at the list's -1 end marker instead of the sum so far | (fix-combat) |
-| `HandToHandExpertise` | Expertise in Hand-to-Hand applies to bare hands | 2D62F excludes skill 1Eh before the class's expertise bit is tested | (fix-combat) |
-| `StrikeDrainLoop` | A draining weapon's strike can't freeze the game | 2E2CF: the drain's 1d6 (and the cap's sum) land in the enchantment loop's counter | (fix-combat) |
-| `PleaSkillByValue` | A plea practises Etiquette or Streetwise, not a byte of the equipment | 2118B step 8 passes the skill's value to 3D01C where its number belongs | (fix-court) |
-| `SentenceRepSign` | A good legal reputation shortens sentences and fines | 20C87: base - rep*mult below 0 and base + rep*mult above, i.e. base + abs(rep)*mult | (fix-court) |
-| `MageryClearWipes` | Removing Increased Magery keeps the other advantages in its word | 551B1 kind 8 cleared sets the whole flags word [class + 4] to 1400h | (fix-creation-magic) |
-| `MageryOnlyLast` | Of several Increased Magery picks the strongest counts, not the last | 551B1 kind 8 set replaces bits 10..12 with the new pick | (fix-creation-magic) |
-| `RecastMissingSpell` | Re-casting a spell no longer in the book does nothing | 5B24C: no match leaves FOUND 0 and readies a copy made from address 47h | (fix-creation-magic) |
-| `GuildByteSign` | Memberships with guild bytes from 80h are found (breath, journey discount) | 70191 compares the key sign-extended with the zero-extended guild byte | (fix-world-text) |
-| `HolidayNeverNamed` | %hol names the region's holiday | 4A8DB stops at the first entry's region byte FFh, always answering 0 | (fix-world-text) |
-| `DateSuffix` | Dates read 21st, 22nd, 23rd | 4AA7D indexes the suffix by the 0-based day capped at 3 | (fix-world-text) |
+| `DodgingInverted` | Dodging protects the target instead of spoiling the attacker's aim | 2E032: the to-hit roll takes off [attacker + 115h] / 4, the attacker's own Dodging | fixes_combat `dodging_protects_the_target` (fix-combat) |
+| `GroupBonusDropped` | Bonus to hit / phobia vs a group, and items' extra damage vs a group, count | 2E55C returns 0 at the list's -1 end marker instead of the sum so far | fixes_combat `the_group_bonus_counts` (fix-combat) |
+| `HandToHandExpertise` | Expertise in Hand-to-Hand applies to bare hands | 2D62F excludes skill 1Eh before the class's expertise bit is tested | fixes_combat `hand_to_hand_expertise_applies` (fix-combat) |
+| `StrikeDrainLoop` | A draining weapon's strike can't freeze the game | 2E2CF: the drain's 1d6 (and the cap's sum) land in the enchantment loop's counter | fixes_combat `a_draining_strike_ends` (fix-combat) |
+| `PleaSkillByValue` | A plea practises Etiquette or Streetwise, not a byte of the equipment | 2118B step 8 passes the skill's value to 3D01C where its number belongs | fixes_court `plea_practises_the_skill_not_its_value` (fix-court) |
+| `SentenceRepSign` | A good legal reputation shortens sentences and fines | 20C87: base - rep*mult below 0 and base + rep*mult above, i.e. base + abs(rep)*mult | fixes_court `a_good_name_shortens_the_sentence` (fix-court) |
+| `MageryClearWipes` | Removing Increased Magery keeps the other advantages in its word | 551B1 kind 8 cleared sets the whole flags word [class + 4] to 1400h | fixes_creation_magic `magery_fixes_off_and_on` (fix-creation-magic) |
+| `MageryOnlyLast` | Of several Increased Magery picks the strongest counts, not the last | 551B1 kind 8 set replaces bits 10..12 with the new pick | fixes_creation_magic `magery_fixes_off_and_on` (fix-creation-magic) |
+| `RecastMissingSpell` | Re-casting a spell no longer in the book does nothing | 5B24C: no match leaves FOUND 0 and readies a copy made from address 47h | spellbook (the 136 no-match cases both ways) (fix-creation-magic) |
+| `GuildByteSign` | Memberships with guild bytes from 80h are found (breath, journey discount) | 70191 compares the key sign-extended with the zero-extended guild byte | fixes_world_text `guild_byte` (fix-world-text) |
+| `HolidayNeverNamed` | %hol names the region's holiday | 4A8DB stops at the first entry's region byte FFh, always answering 0 | fixes_world_text `holiday_named` (fix-world-text) |
+| `DateSuffix` | Dates read 21st, 22nd, 23rd | 4AA7D indexes the suffix by the 0-based day capped at 3 | fixes_world_text `date_suffix` (fix-world-text) |
+| `ReflexesIgnored` | Monsters attack at the pace of the reflexes chosen, not always the fastest | 615E0: a creature's attack wait adds ([creature + 82h] - 2) * 450, a byte moninit 78566 never sets (0: very high), not the player's reflexes | fixes_investigate `reflexes_ignored_both_sides` (fix-investigate) |
+| `RestartKeepsItems` | Restarting at the end of creation drops the earlier background's items | 3A3CE: generate.c's RESTART loops back clearing only the record and the class; the items 245EF gave stay on the player's entity | fixes_investigate `restart_keeps_items_both_sides` (fix-investigate) |
+| `DiseaseSaveInverted` | Resisting disease protects from it; critical weakness no longer makes immune | 65937/65A8C: the saving throw 8ADC3 answers the share that lands, and 100 (the save failed) is taken as escaping | fixes_investigate `disease_save_inverted_both_sides` (fix-investigate) |
+| `TouchCancelPractice` | Cancelling a readied touch spell takes back its practice as well as refunding it | 425F2 action 1Eh: the practice is taken back from [195B40] + 47h, the aimed spell's, which for a touch spell is address 47h | fixes_investigate `touch_cancel_practice_both_sides` (fix-investigate) |

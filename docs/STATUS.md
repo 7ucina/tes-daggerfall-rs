@@ -83,6 +83,23 @@ question: no shipped building can make the original's automap take a
 kind 2Bh's fall-through (only a building's outside has +1Dh set, and it
 is the camera's parent, never walked). **Open mutation survivors: 0.**
 
+## Playing and the optional fixes
+
+- **dagger-view plays the game** (README "Playing"): it starts as main
+  does (Engine::restart into the title menu), shows the game's own
+  screen, takes the whole keyboard and the mouse (the icon bar through
+  `mouse_at_read`, checked against the original in the 24th turns block),
+  and keeps saves on disk. Fed creation through `new_game_fed` keeps the
+  name and frees the player (tests/engine_fedintro.rs).
+- **Fixes mode** (docs/fixes.md): 16 of the original's own bugs, each
+  reproduced in FALL.EXE under the harness first (docs/fixes-catalogue.md,
+  harness/confirm_fixes.py) and corrected only behind its bit; off - the
+  default everywhere - is the original to the byte. Tests
+  tests/fixes_*.rs show each both ways.
+- **Catalogue still open:** ForbiddenHandToHand, OpenSpellAllDoors,
+  LycanthropyRecastCrash (likely RecastMissingSpell) and the rest of the
+  unconfirmed table not yet reproduced (fix-investigate.md).
+
 ## Known debts (still open, from docs/rounds/*.md)
 
 - **Audio:** the digital driver HMIDRV.386 isn't emulated (the front end
