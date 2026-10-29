@@ -166,7 +166,8 @@ pub fn step_mode(m: &mut Machine, h: &mut impl InputHooks, step: u32) -> Option<
     Some(())
 }
 
-/// 425F2: one frame's keys. Debug keys first ([142325] the debug switch);
+/// 425F2: one frame's keys. Debug keys first ([142325], ctrl, held: with
+/// X and left shift 4FF57, with B the save screen 7B222(1));
 /// nothing more while a screen is up ([196272] or [196274]). Then, by
 /// action: 1Dh casts the last spell again (refused, "You are not ready
 /// yet", while the last cast's recovery [195D60] runs); 1Eh lets go of a
@@ -196,6 +197,11 @@ fn frame_input_(m: &mut Machine, h: &mut impl InputHooks) -> Option<()> {
         call(m, h, 0x4_FF57, &[0])?;
     }
     if m.r8(0x14_2325) != 0 && m.r8(0x14_2338) != 0 {
+        // ctrl+B saves without the options screen's thumbnail (7EE38),
+        // leaving [147954] + 5DC0h stale for IMAGE.RAW
+        if m.fix(&crate::fixes::SHORTCUT_SAVE_THUMBNAIL) {
+            crate::options::thumbnail(m)?;
+        }
         call(m, h, 0x7_B222, &[1])?;
     }
     if m.r8(0x19_6272) != 0 || m.r8(0x19_6274) != 0 {

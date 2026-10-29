@@ -622,12 +622,43 @@ def lycan_recast(e):
           'RecastMissingSpell\'s fix)' % (r, m.u32(0x195b50), got))
 
 
+def shortcut_thumb(e):
+    """425F2 opens the save screen 7B222(1) on ctrl+B ([142325] and
+    [142338]) without the screen's thumbnail 7EE38, which only the options
+    screen 4330A takes: IMAGE.RAW (7A4F9) then writes whatever [147954] +
+    5DC0h last held. Each run stops at the save screen, or (4330A) at its
+    first fault past the thumbnail."""
+    out = []
+    for addr, keys, args in ((0x425f2, (0x142325, 0x142338), {}), (0x4330a, (), dict(eax=1))):
+        m = emu.Emu(sys.argv[1])
+        seen = []
+
+        def rec(a, stop):
+            def f(mm):
+                seen.append('%X' % a)
+                mm.set_reg('eax', 0)
+                if stop:
+                    mm.uc.emu_stop()
+            return f
+        m.stub(0x7ee38, rec(0x7ee38, False))
+        m.stub(0x7b222, rec(0x7b222, True))
+        for k in keys:
+            m.w8(k, 1)
+        try:
+            m.call(addr, budget=2_000_000, **args)
+        except (emu.Hang, emu.Fault):
+            pass
+        out.append('%X%s: %s' % (addr, ' ctrl+B' if keys else '', ' '.join(seen)))
+    print('shortcut save thumbnail:', ' | '.join(out), '(should be: 7EE38 before 7B222)')
+
+
 CHECKS = {'dodging': dodging, 'group_bonus': group_bonus, 'expertise': expertise, 'magery': magery,
           'plea': plea, 'sentence': sentence, 'holiday': holiday,
           'guild_byte': guild_byte, 'date_suffix': date_suffix, 'reflexes': reflexes,
           'magic_immunity': magic_immunity, 'restart_items': restart_items,
           'disease_save': disease_save, 'cancel_refund': cancel_refund,
-          'forbidden_h2h': forbidden_h2h, 'open_door': open_door, 'lycan_recast': lycan_recast}
+          'forbidden_h2h': forbidden_h2h, 'open_door': open_door, 'lycan_recast': lycan_recast,
+          'shortcut_thumb': shortcut_thumb}
 
 
 def main():

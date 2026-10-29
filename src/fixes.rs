@@ -163,9 +163,17 @@ pub const OPEN_SPELL_LOCK_LEVEL: Fix = Fix {
     cause: "7425E: a waiting open spell opens on 1..100 at most its chance, the door's lock level (+17h) never compared - even a magically held one",
 };
 
+/// ShortcutSaveThumbnail (round fix-thumbnail).
+pub const SHORTCUT_SAVE_THUMBNAIL: Fix = Fix {
+    bit: 18,
+    name: "ShortcutSaveThumbnail",
+    summary: "A game saved with ctrl+B gets a thumbnail of the screen, not stale stripes",
+    cause: "425F2 opens the save screen 7B222(1) on ctrl+B without the screen's thumbnail 7EE38, which only the options screen 4330A takes; IMAGE.RAW gets whatever [147954] + 5DC0h last held",
+};
+
 /// Every fix, by bit. Bits 0..11 the catalogue's confirmed twelve
 /// (docs/fixes-catalogue.md), 12..15 fix-investigate's, 16..17
-/// fix-investigate-2's; the next free bit is 18.
+/// fix-investigate-2's, 18 fix-thumbnail's; the next free bit is 19.
 pub const ALL: &[Fix] = &[
     DODGING_INVERTED,
     GROUP_BONUS_DROPPED,
@@ -185,6 +193,7 @@ pub const ALL: &[Fix] = &[
     TOUCH_CANCEL_PRACTICE,
     FORBIDDEN_HAND_TO_HAND,
     OPEN_SPELL_LOCK_LEVEL,
+    SHORTCUT_SAVE_THUMBNAIL,
 ];
 
 /// The fix named `name` (without regard to case).
