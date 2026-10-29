@@ -79,8 +79,61 @@ pub fn compile(m: &mut Machine, slot: u32, mask: u32) -> u32 {
 /// (EBX the coordinate - EAX the same - ECX its step, ESI the light, EBP
 /// the light's step per pair, EDI the destination less one).
 pub fn run(m: &mut Machine, routine: u32, coord: u32, step: u32, light: u32, lstep: u32, dst: u32) {
-    let (mut eax, mut ebx, mut esi, mut edx) = (coord, coord, light, 0u32);
-    for k in 0..16u32 {
+    let mut st = Regs { eax: coord, ebx: coord, esi: light, edx: 0 };
+    let mut k = 0;
+    // the drawer's hot path: memory indexed directly while every access
+    // lies inside it and nothing is latched; the first pixel that would
+    // touch memory past the top (or any pixel once a fault is latched)
+    // goes on through the checked accessors, which fault as the original
+    if !m.faulted() && !m.stopped() {
+        let mem = &mut m.mem[..];
+        while k < 16 {
+            let at = pixel_start(routine, k) as usize;
+            if at + 0x13 > mem.len() {
+                break;
+            }
+            if mem[at] == 0xC3 {
+                return;
+            }
+            let even = k % 2 == 0;
+            let (mask_at, tex_at) = if even { (7, 0xF) } else { (5, 0xD) };
+            let word = |o: usize| u32::from_le_bytes(mem[o..o + 4].try_into().unwrap());
+            let (mask, tex) = (word(at + mask_at), word(at + tex_at));
+            let eax = ((st.eax.swap_bytes() & 0xFFFF_00FF) | (st.ebx & 0xFF00)) & mask;
+            let edx = if even { st.esi } else { st.edx };
+            let Some(&texel) = mem.get(eax.wrapping_add(tex) as usize) else { break };
+            let edx = (edx & 0xFFFF_FF00) | texel as u32;
+            let Some(&colour) = mem.get(edx as usize) else { break };
+            let to = dst.wrapping_add(k + 1) as usize;
+            if to >= mem.len() {
+                break;
+            }
+            mem[to] = colour;
+            st.ebx = st.ebx.wrapping_add(step);
+            st.eax = st.ebx;
+            st.edx = (edx & 0xFFFF_FF00) | colour as u32;
+            if even {
+                st.esi = st.esi.wrapping_add(lstep);
+            }
+            k += 1;
+        }
+    }
+    run_checked(m, routine, k, st, step, lstep, dst);
+}
+
+/// The routine's registers between pixels.
+#[derive(Clone, Copy)]
+struct Regs {
+    eax: u32,
+    ebx: u32,
+    esi: u32,
+    edx: u32,
+}
+
+/// `run` from pixel `k` on through the checked accessors.
+fn run_checked(m: &mut Machine, routine: u32, k: u32, st: Regs, step: u32, lstep: u32, dst: u32) {
+    let Regs { mut eax, mut ebx, mut esi, mut edx } = st;
+    for k in k..16u32 {
         let at = pixel_start(routine, k);
         if m.r8(at) == 0xC3 {
             return;

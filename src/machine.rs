@@ -68,6 +68,7 @@ impl Machine {
     }
 
     /// The bytes at `a..a+n`, or None (noting a fault) past MEM_TOP.
+    #[inline]
     fn span(&self, a: u32, n: usize) -> Option<std::ops::Range<usize>> {
         let at = a as usize;
         if at.checked_add(n).is_some_and(|end| end <= self.mem.len()) {
@@ -86,6 +87,7 @@ impl Machine {
     /// Inside `guard`: has memory past MEM_TOP been touched yet? (For loops
     /// that would otherwise run on with the zeros such reads give, where
     /// the original has stopped at its fault.)
+    #[inline]
     pub fn faulted(&self) -> bool {
         self.fault.get()
     }
@@ -175,6 +177,7 @@ impl Machine {
 
     /// Inside guards: has any fault happened since the outermost guard
     /// began (one a nested guard already turned into None included)?
+    #[inline]
     pub fn stopped(&self) -> bool {
         self.stopped.get()
     }
@@ -182,6 +185,7 @@ impl Machine {
     /// Before writing a..a+n directly into `mem`: past a fault, journal the
     /// bytes so the outermost guard's end puts them back (w8/w16/w32 do
     /// this themselves).
+    #[inline]
     pub fn note_write(&mut self, a: u32, n: usize) {
         if self.stopped.get() {
             let end = (a as usize).saturating_add(n).min(self.mem.len());
@@ -247,18 +251,22 @@ impl Machine {
         self.fatal_box(|m| m.unhooked_fatal = Some(msg))
     }
 
+    #[inline]
     pub fn r8(&self, a: u32) -> u8 {
         self.span(a, 1).map_or(0, |r| self.mem[r.start])
     }
 
+    #[inline]
     pub fn r16(&self, a: u32) -> u16 {
         self.span(a, 2).map_or(0, |r| u16::from_le_bytes(self.mem[r].try_into().unwrap()))
     }
 
+    #[inline]
     pub fn r32(&self, a: u32) -> u32 {
         self.span(a, 4).map_or(0, |r| u32::from_le_bytes(self.mem[r].try_into().unwrap()))
     }
 
+    #[inline]
     pub fn w8(&mut self, a: u32, v: u8) {
         if let Some(r) = self.span(a, 1) {
             self.note_write(a, 1);
@@ -266,12 +274,28 @@ impl Machine {
         }
     }
 
+    #[inline]
     pub fn w16(&mut self, a: u32, v: u16) {
-        self.store(a, &v.to_le_bytes());
+        self.store_n(a, v.to_le_bytes());
     }
 
+    #[inline]
     pub fn w32(&mut self, a: u32, v: u32) {
-        self.store(a, &v.to_le_bytes());
+        self.store_n(a, v.to_le_bytes());
+    }
+
+    /// A store of N bytes: wholly in memory with nothing latched (the
+    /// common case) a plain write of a fixed size; otherwise `store`.
+    #[inline]
+    fn store_n<const N: usize>(&mut self, a: u32, bytes: [u8; N]) {
+        let at = a as usize;
+        if !self.stopped.get() {
+            if let Some(to) = self.mem.get_mut(at..at + N) {
+                to.copy_from_slice(&bytes);
+                return;
+            }
+        }
+        self.store(a, &bytes);
     }
 
     /// A multi-byte store as the reference emulator does it: one that
