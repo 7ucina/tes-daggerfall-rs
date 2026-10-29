@@ -96,9 +96,12 @@ is the camera's parent, never walked). **Open mutation survivors: 0.**
   harness/confirm_fixes.py) and corrected only behind its bit; off - the
   default everywhere - is the original to the byte. Tests
   tests/fixes_*.rs show each both ways.
-- **Catalogue still open:** ForbiddenHandToHand, OpenSpellAllDoors,
-  LycanthropyRecastCrash (likely RecastMissingSpell) and the rest of the
-  unconfirmed table not yet reproduced (fix-investigate.md).
+- **Catalogue:** 18 fixes (bits 0..17). fix-investigate-2 confirmed and
+  fixed ForbiddenHandToHand and OpenSpellLockLevel, and showed
+  LycanthropyRecastCrash is RecastMissingSpell (covered). Still
+  unreproduced: the catalogue's remaining Unconfirmed rows (the poison and
+  High Elf paralysis reports, DroppedGoldVanishes, ItemMakerWeaponOnly,
+  InfoArmourValues, SkillsOver100, LycanVampire).
 
 ## Known debts (still open, from docs/rounds/*.md)
 

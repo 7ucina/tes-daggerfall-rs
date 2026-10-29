@@ -146,9 +146,26 @@ pub const TOUCH_CANCEL_PRACTICE: Fix = Fix {
     cause: "425F2 action 1Eh: the practice is taken back from [195B40] + 47h, the aimed spell's, which for a touch spell is address 47h",
 };
 
+/// ForbiddenHandToHand (round fix-investigate-2).
+pub const FORBIDDEN_HAND_TO_HAND: Fix = Fix {
+    bit: 16,
+    name: "ForbiddenHandToHand",
+    summary: "A class that forbids Hand-to-Hand can't strike bare-handed",
+    cause: "2D62F never tests the class's forbidden weapons (+0Eh, bit 2 hand to hand); only the equip check 98CE4 does, and bare hands are never equipped",
+};
+
+/// OpenSpellLockLevel (round fix-investigate-2; the catalogue's
+/// OpenSpellAllDoors).
+pub const OPEN_SPELL_LOCK_LEVEL: Fix = Fix {
+    bit: 17,
+    name: "OpenSpellLockLevel",
+    summary: "An Open spell opens a door only up to the caster's level, as its text says",
+    cause: "7425E: a waiting open spell opens on 1..100 at most its chance, the door's lock level (+17h) never compared - even a magically held one",
+};
+
 /// Every fix, by bit. Bits 0..11 the catalogue's confirmed twelve
-/// (docs/fixes-catalogue.md), 12.. fix-investigate's; the next free bit
-/// is 16.
+/// (docs/fixes-catalogue.md), 12..15 fix-investigate's, 16..17
+/// fix-investigate-2's; the next free bit is 18.
 pub const ALL: &[Fix] = &[
     DODGING_INVERTED,
     GROUP_BONUS_DROPPED,
@@ -166,6 +183,8 @@ pub const ALL: &[Fix] = &[
     RESTART_KEEPS_ITEMS,
     DISEASE_SAVE_INVERTED,
     TOUCH_CANCEL_PRACTICE,
+    FORBIDDEN_HAND_TO_HAND,
+    OPEN_SPELL_LOCK_LEVEL,
 ];
 
 /// The fix named `name` (without regard to case).

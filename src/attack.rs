@@ -421,7 +421,10 @@ fn use_door_(m: &mut Machine, h: &mut impl AttackHooks, d: u32, stealing: u32) -
         }
         let strength = m.r8(p + 0x21E) as i32;
         m.w8(p + 0x89, m.r8(p + 0x89) & 0xBF);
-        if range(m, 1, 100)? <= strength && set_moving(m, h, d, 0) != 0 {
+        // fixes::OPEN_SPELL_LOCK_LEVEL: the spell opens a lock only up to
+        // the caster's level (TEXT.RSC's Open); the original never looks
+        let beyond = m.fix(&crate::fixes::OPEN_SPELL_LOCK_LEVEL) && m.r16(d + 0x17) > m.r8(p + 0x81) as u16;
+        if !beyond && range(m, 1, 100)? <= strength && set_moving(m, h, d, 0) != 0 {
             m.w16(d + 0x15, m.r16(d + 0x15) | 0x140);
         } else {
             let text = m.r32(0x18_5097);

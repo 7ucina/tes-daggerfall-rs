@@ -335,7 +335,11 @@ pub fn blow(m: &mut Machine, h: &mut impl BlowHooks, attacker: u32, target: u32,
         let mut total;
         if is_player {
             total = stale;
-            if to_hit(m, a, t, part, chance, -1, 0) {
+            // fixes::FORBIDDEN_HAND_TO_HAND: a class forbidding hand to
+            // hand (+0Eh bit 2) doesn't land a bare-handed blow (the
+            // original never looks; only the equip check 98CE4 does)
+            let forbidden = m.fix(&fixes::FORBIDDEN_HAND_TO_HAND) && m.r16(m.r32(EXPERTISE) + 0xE) & 4 != 0;
+            if !forbidden && to_hit(m, a, t, part, chance, -1, 0) {
                 let hth = w(m, player + 0x151);
                 let mut dmg = range(m, hth / 10 + 1, hth / 5 + 1)?;
                 backstab_roll(m, h, backstab, &mut dmg)?;
