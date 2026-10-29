@@ -598,20 +598,6 @@ fn options(opt: &dyn Fn(&str) -> Option<String>) -> Options {
     Options { creation, name: opt("--name").unwrap_or_default(), sound, fixes, ..Options::default() }
 }
 
-/// scene_at's character comes from no creation, every attribute 0: its
-/// most fatigue, (STR + END) x 64, is 0, so it soon passes out, and the
-/// rest after (7242F) passes out again for ever. --start gives it 50 in
-/// each attribute, current (player +20h) and base (+30h), and full
-/// fatigue (+9Bh).
-fn give_attributes(e: &mut Engine) {
-    let p = e.m.r32(0x19_5BE0);
-    for i in 0..8 {
-        e.m.w16(p + 0x20 + 2 * i, 50);
-        e.m.w16(p + 0x30 + 2 * i, 50);
-    }
-    e.m.w16(p + 0x9B, (50 + 50) * 64);
-}
-
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     let opt = |name: &str| args.iter().position(|a| a == name).and_then(|i| args.get(i + 1)).cloned();
@@ -649,21 +635,17 @@ fn main() {
     }
     if let Some(shot) = opt("--shot") {
         let img = Image::load(&exe).expect("FALL.EXE (set DAGGER_EXE)");
-        // --start REGION,LOCATION,t|d (hex region and location): the shot
-        // starts there (Engine::scene_at) instead of a new game's dungeon
-        let start = opt("--start").map(|s| {
+        // --start REGION,LOCATION,t|d (hex region and location): the new
+        // game starts there instead of in its dungeon
+        let mut opts = opts;
+        if let Some(s) = opt("--start") {
             let p: Vec<&str> = s.split(',').collect();
             let hex = |i: usize| u32::from_str_radix(p.get(i).copied().unwrap_or("0"), 16).unwrap_or(0);
-            (hex(0) as u8, hex(1), p.get(2).and_then(|k| k.bytes().next()).unwrap_or(b't'))
-        });
-        let mut engine = match start {
-            Some(at) => {
-                let mut e = Engine::scene_at(&img, Some(at)).unwrap_or_else(|s| panic!("start: {s}"));
-                give_attributes(&mut e);
-                e
-            }
-            None => Engine::new_game(&img, &opts).unwrap_or_else(|s| panic!("new game: {s}")),
-        };
+            opts.region = Some(hex(0) as u8);
+            opts.location = Some(hex(1));
+            opts.dungeon = Some(p.get(2).is_some_and(|k| k.starts_with('d')));
+        }
+        let mut engine = Engine::new_game(&img, &opts).unwrap_or_else(|s| panic!("new game: {s}"));
         let turns: u32 = opt("--turns").and_then(|s| s.parse().ok()).unwrap_or(10);
         // --intro: the intro played instead, clicked away at frame --turns;
         // the shot is that frame
