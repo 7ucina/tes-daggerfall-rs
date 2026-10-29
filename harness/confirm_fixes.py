@@ -460,11 +460,174 @@ def cancel_refund(e):
     print('cancel refund (key %02x):' % code, ' | '.join(out), '(should be 4 uses both ways)')
 
 
+def forbidden_h2h(e):
+    """2D62F, the blow, never looks at the class's forbidden weapons
+    (+0Eh, bits 0..5 the class maker's six weapon options, bit 2 hand to
+    hand); only 98CE4, the equip check, does - and bare hands are never
+    equipped. A class forbidding hand to hand punches at full chance: the
+    same blow with +0Eh 0 and 4, and 98CE4 on a dagger with +0Eh bit 0
+    (short blade) for the contrast."""
+    import dmgstubs
+    calls, answers = [], {'guards': 0, 'infected': 0, 'faction': 0}
+    dmgstubs.install(e, calls, answers)
+    seen, damage = [], []
+
+    def to_hit(m):
+        seen.append(m.reg('ecx'))
+        m.set_reg('eax', 1)
+        m.pop_args = 8
+    e.stub(0x2e032, to_hit)
+
+    def hurt(m):
+        damage.append(m.reg('edx'))
+        m.set_reg('eax', 0)
+    e.stub(0x2e914, hurt)
+    boxes = []
+    e.stub(0x3f09f, lambda m: boxes.append(m.reg('eax')))
+    att, tgt, cls = 0x300000, 0x301000, 0x305000
+    out = []
+    for forbid in (0, 4):
+        a = bytearray(0x400)
+        a[0x47:0x47 + SIZE - 0x47] = creature()[:SIZE - 0x47]
+        a[0x47 + 0x43] = 0
+        a[0x47 + 0x81] = 10
+        a[0x47 + SKILL(0x1e):0x47 + SKILL(0x1e) + 2] = (40).to_bytes(2, 'little')
+        a[0x47 + 0x151:0x47 + 0x153] = (50).to_bytes(2, 'little')
+        t = bytearray(0x400)
+        t[0x47:0x47 + SIZE - 0x47] = creature()[:SIZE - 0x47]
+        c = bytearray(0x4a)
+        c[0xe:0x10] = forbid.to_bytes(2, 'little')
+        for addr, buf in ((att, a), (tgt, t), (cls, c)):
+            e.write(addr, bytes(buf))
+        e.w32(PLAYER, att + 0x47)
+        e.w32(0x195aa0, att)
+        e.w32(0x195bec, cls)
+        e.w32(0x195aa4, att)
+        e.w8(0x196274, 0)
+        e.w32(emu.RAND_SEED, 1)
+        seen.clear()
+        damage.clear()
+        e.call(0x2d62f, eax=att, edx=tgt, ebx=0, budget=5_000_000)
+        out.append('+0Eh %x: bare hands, chance %s, damage rolled %s' % (forbid, seen[0] if seen else '-',
+                                                                          'yes' if damage else 'no'))
+    # the equip check on a dagger (group 3, kind 0) with short blade forbidden
+    item = 0x306000
+    e.write(item, bytes(0x80))
+    e.w16(item + 0x20, 3)
+    e.w16(item + 0x22, 0)
+    c = bytearray(0x4a)
+    c[0xe:0x10] = (1).to_bytes(2, 'little')
+    e.write(cls, bytes(c))
+    boxes.clear()
+    r = e.call(0x98ce4, eax=item, budget=1_000_000)
+    out.append('98CE4 dagger, short blade forbidden: %d (box %s)' % (r & 0xffffffff, ' '.join('%x' % b for b in boxes) or '-'))
+    print('forbidden hand to hand:', ' | '.join(out), '(should be: no blow with +0Eh 4)')
+
+
+def open_door(e):
+    """7425E, a door worked with an open spell waiting (player +89h bit 6,
+    its chance at +21Eh): it opens on 1..100 at most the chance, the lock's
+    level (+17h) never looked at - though the spell's text (TEXT.RSC, Open)
+    says "Opens chest or door with lock-level equal to or less than the
+    caster's level", and the chest and entrance paths (1345E, 4E... ) take
+    the level off. A level-1 caster, chance 100, against levels 1, 5, 19
+    and 25 (20 and up: magically held)."""
+    moved, said = [], []
+
+    def move(m):
+        moved.append((m.reg('eax'), m.reg('edx')))
+        m.set_reg('eax', 1)
+    e.stub(0x99922, move)
+    e.stub(0x13a00, lambda m: m.set_reg('eax', 0))
+    e.stub(0x7cba1, lambda m: said.append(m.reg('eax')))
+    player, door, bld = 0x300000, 0x301000, 0x302000
+    out = []
+    for level in (1, 5, 19, 25):
+        e.write(player, bytes(0x300))
+        e.write(door, bytes(0x80))
+        e.write(bld, bytes(0x40))
+        pb = player + 0x47
+        e.w8(pb + 0x81, 1)
+        e.w8(pb + 0x89, 0x40)
+        e.w8(pb + 0x21e, 100)
+        e.w32(pb + 0x74, 7)
+        e.w8(door, 0x20)
+        e.w16(door + 0x17, level)
+        e.w32(bld + 0x14, 1)
+        e.w32(PLAYER, pb)
+        e.w32(0x195aa0, player)
+        e.w32(0x195a9c, bld)
+        e.w8(0x1789fa, 3)
+        e.w32(emu.RAND_SEED, 1)
+        moved.clear()
+        said.clear()
+        e.call(0x7425e, eax=door, edx=0, budget=5_000_000)
+        opened = e.u16(door + 0x15) & 0x140 == 0x140
+        out.append('level %d: %s' % (level, 'opened' if opened else 'failed'))
+    print('open spell (caster level 1, chance 100):', ' | '.join(out),
+          '(should be: only level 1 opens)')
+
+
+def lycan_recast(e):
+    """5B24C, casting the last spell again, searches only the spellbook;
+    a werebeast's Lycanthropy (spell 5Ch) lives under the saved class (a
+    kind-1Ch object under the player), which the spellbook's list (5A...)
+    also shows. Readying it leaves [185C14] = 5Ch, so the search finds
+    nothing and the copy readied is made from address 47h: RecastMissingSpell."""
+    import dos
+    exe = sys.argv[1]
+    m, _, _, _ = dos.boot(exe, os.path.dirname(os.path.abspath(exe)), ['Z.CFG'])
+    m.call(0x8d8cc)
+    for a in (0x69938, 0x7cba1, 0x3ec2a, 0x58e15, 0x728d2, 0x4bc43, 0x5abe6):
+        m.stub(a, lambda mm: mm.set_reg('eax', 0))
+    m.stub(0x12b136, lambda mm: mm.w8(0x12ac00, 0))
+    world = m.u32(0x195ac4)
+    player = m.call(0x8dce3, eax=world, edx=0, ebx=0x200)
+    pb = player + 0x47
+    m.write(pb, bytes(0x200))
+    m.w16(pb + 0x8d, 100)
+    m.w16(pb + 0x8f, 100)
+    m.w16(pb + 0x40, 4)                 # a werebeast
+    m.w32(0x195aa0, player)
+    m.w32(0x195be0, pb)
+    m.w32(0x195aa4, player)
+    book = m.call(0x8dce3, eax=player, edx=0, ebx=0x80)
+    m.w8(book, 2)
+    m.w16(book + 0x67, 0x1b)
+    m.w16(book + 0x69, 0)
+    sp = m.call(0x8dce3, eax=book, edx=0, ebx=0x59)
+    m.w8(sp, 9)
+    m.w8(sp + 0x90, 0x10)
+    saved = m.call(0x8dce3, eax=player, edx=0, ebx=0x4a)
+    m.w8(saved, 0x1c)
+    lyc = m.call(0x8dce3, eax=saved, edx=0, ebx=0x59)
+    m.w8(lyc, 9)
+    m.w8(lyc + 0x90, 0x5c)
+    m.w16(0x185c14, 0x5c)               # as readying Lycanthropy leaves it
+    m.w16(0x195f62, 0)
+    m.w32(0x195b40, 0)
+    m.w32(0x195b48, 0)
+    from unicorn import UC_HOOK_CODE
+    readied = []
+    low = m.read(0x47, 0x59)
+
+    def at_ready(uc, addr, size, _):
+        o = m.reg('eax')
+        readied.append((o, m.read(o + 0x47, 0x59) == low, m.u8(o + 0x90)))
+    m.uc.hook_add(UC_HOOK_CODE, at_ready, begin=0x5ae5f, end=0x5ae5f)
+    r = m.call(0x5b24c, budget=20_000_000) & 0xffffffff
+    got = ' '.join('%x (record %s, id %x)' % (o, 'from address 47h' if same else 'other', i)
+                   for o, same, i in readied) or '-'
+    print('lycanthropy recast: answer %d, found %x, 5AE5F readied %s (should be: nothing cast, as '
+          'RecastMissingSpell\'s fix)' % (r, m.u32(0x195b50), got))
+
+
 CHECKS = {'dodging': dodging, 'group_bonus': group_bonus, 'expertise': expertise, 'magery': magery,
           'plea': plea, 'sentence': sentence, 'holiday': holiday,
           'guild_byte': guild_byte, 'date_suffix': date_suffix, 'reflexes': reflexes,
           'magic_immunity': magic_immunity, 'restart_items': restart_items,
-          'disease_save': disease_save, 'cancel_refund': cancel_refund}
+          'disease_save': disease_save, 'cancel_refund': cancel_refund,
+          'forbidden_h2h': forbidden_h2h, 'open_door': open_door, 'lycan_recast': lycan_recast}
 
 
 def main():
