@@ -2,6 +2,7 @@
 //! script, one line a step (the frames of a modal loop and the turns
 //! alike take the next input; `#` starts a comment):
 //!   key XX [N]     scan code XX (hex) held N frames (3), then let go three
+//!                  (XX+YY..: the keys held together)
 //!   hold XX N      held N frames, not let go (a key held while others act)
 //!   type TEXT      each letter, digit or space pressed and let go
 //!   click X Y [N]  the left button at (X, Y) on the 320x200 screen, held N
@@ -70,9 +71,10 @@ fn parse(text: &str) -> Result<VecDeque<Step>, String> {
         let hex = |i: usize| -> Result<u8, String> { w.get(i).and_then(|s| u8::from_str_radix(s, 16).ok()).ok_or_else(bad) };
         match w[0] {
             "key" => {
-                let k = hex(1)?;
+                // XX+YY: the keys together (control and B)
+                let ks = w.get(1).ok_or_else(bad)?.split('+').map(|k| u8::from_str_radix(k, 16).map_err(|_| bad())).collect::<Result<Vec<u8>, _>>()?;
                 for _ in 0..num(2, 3)? {
-                    steps.push_back(Step::Input(inp(&held, &[k])));
+                    steps.push_back(Step::Input(inp(&held, &ks)));
                 }
                 for _ in 0..3 {
                     steps.push_back(Step::Input(inp(&held, &[])));
