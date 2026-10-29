@@ -11,7 +11,7 @@
 //! the install's SAVEn directories (or --saves DIR's), and those there are
 //! put on its disk at the start for the load screen.
 //!   daggerfall [--intro] [--quick | --class N | --quiz ABC..] [--name NAME]
-//!               [--saves DIR] [--mute] [--plot] [--fixes | --fix A,B..] [--list-fixes]
+//!               [--saves DIR] [--mute] [--plot] [--fixes | --fix A,B..] [--list-fixes] [--fps N]
 //!   daggerfall --play SCRIPT [--out DIR] ...    (headless: script.rs)
 //!   daggerfall --shot OUT.ppm [--turns N] [--press SCAN,...] [--start R,L,t|d] [--wav OUT.wav]
 //! (DAGGER_EXE: FALL.EXE.) --quick, --class or --quiz skip the title menu
@@ -24,7 +24,10 @@
 //! shows the old top-down plot of the world's objects in place of the
 //! view. --fixes turns on every optional fix of the original's own bugs,
 //! --fix the ones named (--list-fixes lists them; docs/fixes.md); without
-//! either the game plays the original's bugs as they are.
+//! either the game plays the original's bugs as they are. The window draws
+//! about 73 frames a second, each moving the game's timer on by its share
+//! (the original's time step scales the motion, as on a fast machine);
+//! --fps N asks for another pace (18: a BIOS tick a frame, the harness's).
 use std::num::NonZeroU32;
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
@@ -46,7 +49,20 @@ mod script;
 const W: usize = 320;
 const H: usize = 200;
 const SCALE: u32 = 3;
+/// --shot's turn: a BIOS tick (its sound taken by that).
+#[cfg(feature = "audio")]
 const TICK: Duration = Duration::from_millis(55);
+/// XnGine's timer counts the window's frame moves on (Defaults'
+/// `frame_counts`; --fps): 8 a BIOS tick, as --play and --shot keep.
+static COUNTS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(8);
+/// The window's frames come at about 73 a second unless --fps says: the
+/// original's own pace on a machine fast enough for the VGA's 70 Hz.
+const FPS: f64 = 73.0;
+
+/// A frame's time: its timer counts (a BIOS tick, 54.925 ms, is 8).
+fn tick() -> Duration {
+    Duration::from_micros(COUNTS.load(std::sync::atomic::Ordering::Relaxed) as u64 * 54_925 / 8)
+}
 /// World units a framebuffer pixel covers.
 const UNITS: i32 = 32;
 
@@ -230,6 +246,8 @@ struct Shared {
     frame: Box<[u8; W * H]>,
     /// The game's DAC palette, once it has sent one (else PAL.PAL's).
     pal: Option<[u32; 256]>,
+    /// Counts the frames published: the window draws only a new one.
+    shown: u64,
     stopped: bool,
     /// The cursor's last window position, for the mouse's motion.
     last: Option<(f64, f64)>,
@@ -242,6 +260,7 @@ type Link = Arc<Mutex<Shared>>;
 fn publish(link: &Link, m: &Machine, dac: &[u8]) {
     let mut s = link.lock().unwrap();
     show(m, &mut s.frame);
+    s.shown += 1;
     if let Some(p) = dac_palette(dac) {
         s.pal = Some(p);
     }
@@ -305,7 +324,7 @@ fn next_input(link: &Link, next: &mut Instant) -> Input {
     if *next > now {
         std::thread::sleep(*next - now);
     }
-    *next = (*next + TICK).max(Instant::now());
+    *next = (*next + tick()).max(Instant::now());
     let mut s = link.lock().unwrap();
     let inp = s.input.clone();
     s.input.dx = 0;
@@ -326,7 +345,7 @@ fn feed(link: &Link, tap: &Tap) -> daggerfall::engine::Feed {
     })
 }
 
-/// The game's thread: a turn a tick with the input held, the frame
+/// The game's thread: a turn a frame (`tick()`) with the input held, the frame
 /// published after each; the frames a modal loop shows inside a turn (a
 /// message box) go through the engine's feed the same way.
 fn run_game(mut engine: Engine, link: Link, root: Option<std::path::PathBuf>) {
@@ -354,7 +373,7 @@ fn run_game(mut engine: Engine, link: Link, root: Option<std::path::PathBuf>) {
         let ok = engine.turn(&inp).is_some();
         #[cfg(feature = "audio")]
         if let Some((taker, tx)) = sound.as_mut() {
-            if let Some(b) = taker.take(&mut engine, TICK.as_secs_f64()) {
+            if let Some(b) = taker.take(&mut engine, tick().as_secs_f64()) {
                 let _ = tx.send(b);
             }
         }
@@ -379,28 +398,49 @@ struct App {
     window: Option<Rc<Window>>,
     surface: Option<softbuffer::Surface<Rc<Window>, Rc<Window>>>,
     next: Instant,
+    /// The frame drawn last (Shared's `shown`) and its copy, taken out
+    /// of the lock so the game's thread never waits on the scaling.
+    drawn: u64,
+    frame: Box<[u8; W * H]>,
+    /// The surface's size and each window column's frame column.
+    size: (u32, u32),
+    cols: Vec<usize>,
 }
 
 impl App {
     fn draw(&mut self) {
         let (Some(window), Some(surface)) = (&self.window, &mut self.surface) else { return };
         let size = window.inner_size();
-        let (Some(w), Some(h)) = (NonZeroU32::new(size.width), NonZeroU32::new(size.height)) else { return };
-        if surface.resize(w, h).is_err() {
-            return;
-        }
-        let Ok(mut buf) = surface.buffer_mut() else { return };
+        let (Some(nw), Some(nh)) = (NonZeroU32::new(size.width), NonZeroU32::new(size.height)) else { return };
         let (w, h) = (size.width as usize, size.height as usize);
-        let s = self.link.lock().unwrap();
-        let pal = s.pal.unwrap_or(self.pal);
+        if self.size != (size.width, size.height) {
+            if surface.resize(nw, nh).is_err() {
+                return;
+            }
+            self.size = (size.width, size.height);
+            self.cols = (0..w).map(|x| (x * W / w).min(W - 1)).collect();
+        }
+        let pal = {
+            let s = self.link.lock().unwrap();
+            self.frame.copy_from_slice(&s.frame[..]);
+            self.drawn = s.shown;
+            s.pal.unwrap_or(self.pal)
+        };
+        let Ok(mut buf) = surface.buffer_mut() else { return };
+        // a frame row scaled once, the window rows it covers copied
+        let mut last = usize::MAX;
         for y in 0..h {
             let fy = (y * H / h).min(H - 1);
-            for x in 0..w {
-                let fx = (x * W / w).min(W - 1);
-                buf[y * w + x] = pal[s.frame[fy * W + fx] as usize];
+            if fy == last {
+                buf.copy_within((y - 1) * w..y * w, y * w);
+                continue;
+            }
+            last = fy;
+            let src = &self.frame[fy * W..fy * W + W];
+            for (d, &fx) in buf[y * w..y * w + w].iter_mut().zip(&self.cols) {
+                *d = pal[src[fx] as usize];
             }
         }
-        drop(s);
         let _ = buf.present();
     }
 }
@@ -467,8 +507,10 @@ impl ApplicationHandler for App {
     fn about_to_wait(&mut self, el: &ActiveEventLoop) {
         let now = Instant::now();
         if now >= self.next {
-            self.next = now + TICK;
-            if let Some(w) = &self.window {
+            self.next = now + tick();
+            // only a new frame: the system's own redraws (an expose, a
+            // resize) come as RedrawRequested regardless
+            if let Some(w) = self.window.as_ref().filter(|_| self.link.lock().unwrap().shown != self.drawn) {
                 w.request_redraw();
             }
         }
@@ -503,6 +545,7 @@ fn start(img: &Image, opts: &Options, feed: daggerfall::engine::Feed, tap: &Tap,
     // press and release both seen (the icons)
     engine.h.mouse_at_read = true;
     engine.h.dac_tap = Some(tap.clone());
+    engine.h.frame_counts = COUNTS.load(std::sync::atomic::Ordering::Relaxed);
     // --intro: the intro movie (ANIM0001.VID from the CD's ARENA2) first;
     // a click or a key skips it
     if intro && engine.intro().is_none() {
@@ -658,8 +701,12 @@ fn main() {
         println!("{:?}", engine.state());
         return;
     }
+    // --fps N: each frame N's share of the timer's ~145.6 counts a second
+    // (8 at most, a BIOS tick: --fps 18 is the harness's turn)
+    let fps = opt("--fps").and_then(|s| s.parse::<f64>().ok()).filter(|f| *f > 0.0).unwrap_or(FPS);
+    COUNTS.store((8.0 * 1000.0 / 54.925 / fps).round().clamp(1.0, 8.0) as u32, std::sync::atomic::Ordering::Relaxed);
     let link: Link =
-        Arc::new(Mutex::new(Shared { input: Input::default(), frame: Box::new([0; W * H]), pal: None, stopped: false, last: None }));
+        Arc::new(Mutex::new(Shared { input: Input::default(), frame: Box::new([0; W * H]), pal: None, shown: 0, stopped: false, last: None }));
     let game = link.clone();
     let intro = args.iter().any(|a| a == "--intro");
     let root = saves_root(&opt);
@@ -669,7 +716,7 @@ fn main() {
         let engine = start(&img, &opts, feed(&game, &tap), &tap, intro, root.as_deref());
         run_game(engine, game, root);
     });
-    let mut app = App { link, pal, window: None, surface: None, next: Instant::now() };
+    let mut app = App { link, pal, window: None, surface: None, next: Instant::now(), drawn: 0, frame: Box::new([0; W * H]), size: (0, 0), cols: Vec::new() };
     let el = EventLoop::new().expect("event loop");
     el.run_app(&mut app).expect("run");
 }

@@ -53,6 +53,9 @@ them under `DIR/DAGGER/` instead). Built with the `audio` feature the
 game has sound through `aplay` or `pw-play` (`--mute` turns it off).
 
 - `--intro`: the intro movie before the title menu
+- `--fps N`: the window's pace (about 73 frames a second by default, the
+  game's timer moved on by each frame's share, as the original runs on a
+  fast machine; `--fps 18` is a BIOS tick a frame, as the tests run it)
 - `--quick`, `--class N`, `--quiz ABC..`: skip the title menu with a
   made character
 - `--fixes`, `--fix A,B`: correct the original's own bugs (all, or those

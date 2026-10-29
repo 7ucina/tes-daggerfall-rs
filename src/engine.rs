@@ -168,13 +168,13 @@ const MOUSE: u32 = 0x12_AC00;
 
 /// One frame's input into the game's memory, and about one BIOS tick of
 /// time: the scan table, the mouse, its motion and the timers.
-fn apply_input(m: &mut Machine, inp: &Input) {
-    apply_keys(m, inp);
+fn apply_input(m: &mut Machine, inp: &Input, counts: u32, counted: &mut u32) {
+    apply_keys(m, inp, counts, counted);
     write_mouse(m, inp);
 }
 
 /// The turn's or frame's input but the mouse driver's own state.
-fn apply_keys(m: &mut Machine, inp: &Input) {
+fn apply_keys(m: &mut Machine, inp: &Input, counts: u32, counted: &mut u32) {
     // XnGine's keyboard handler (142840) as each key's change reaches it:
     // the keys let go, then those pressed, each noting its scan code (0
     // let go) in [142307] and its shift, control or alt bit in [142388].
@@ -204,13 +204,19 @@ fn apply_keys(m: &mut Machine, inp: &Input) {
     m.w8(input::BUTTONS + 1, inp.right as u8);
     m.w32(input::MOTION, inp.dx as u32);
     m.w32(input::MOTION + 4, inp.dy as u32);
-    m.w32(TICKS, m.r32(TICKS).wrapping_add(1));
+    // a BIOS tick each 8 of XnGine's counts (the default turn's 8: one)
+    let counts = if counts == 0 { 8 } else { counts };
+    *counted += counts;
+    while *counted >= 8 {
+        *counted -= 8;
+        m.w32(TICKS, m.r32(TICKS).wrapping_add(1));
+    }
     // XnGine's timer counts at about 140 Hz (7E097 takes a count as
     // 724h/256 ms); a BIOS tick (54.9 ms) is about 7.7 of them - unless
     // sound's 140 Hz slot runs (CDDA8 counts them as the front end raises
     // the timer's interrupts: engineaudio.rs)
     if !crate::engineaudio::timer_live(m) {
-        m.w32(crate::motion::TICKS, m.r32(crate::motion::TICKS).wrapping_add(8));
+        m.w32(crate::motion::TICKS, m.r32(crate::motion::TICKS).wrapping_add(counts));
     }
 }
 
@@ -273,6 +279,13 @@ pub struct Defaults {
     /// end's; off, the turn's input writes it first, as the harness's
     /// whole turns (gen_turns.py `apply`) do.
     pub mouse_at_read: bool,
+    /// XnGine's timer counts a turn or frame moves on (0: 8, about a BIOS
+    /// tick, as the harness's turns). A front end drawing faster gives
+    /// fewer - the game's time step (7E097) scales its motion by them, as
+    /// the original's does on a fast machine - and the BIOS tick still
+    /// comes each 8 counts (`counted` keeps the rest).
+    pub frame_counts: u32,
+    counted: u32,
     /// The turn's mouse waiting for its first read (`mouse_at_read`).
     pending_mouse: Option<Input>,
     /// With a feed, each turn's first mouse read (12B136) still finds the
@@ -1697,10 +1710,10 @@ impl Engine {
     pub fn turn(&mut self, inp: &Input) -> Option<()> {
         let m = &mut self.m;
         if self.h.mouse_at_read {
-            apply_keys(m, inp);
+            apply_keys(m, inp, self.h.frame_counts, &mut self.h.counted);
             self.h.pending_mouse = Some(Input { keys: Vec::new(), ..inp.clone() });
         } else {
-            apply_input(m, inp);
+            apply_input(m, inp, self.h.frame_counts, &mut self.h.counted);
         }
         self.h.mouse_reads = 0;
         let h = &mut self.h;
@@ -2272,7 +2285,7 @@ impl Defaults {
                 tap.lock().unwrap().clone_from(&self.dac);
             }
             let inp = f(m);
-            apply_input(m, &inp);
+            apply_input(m, &inp, self.frame_counts, &mut self.counted);
         }
     }
 
@@ -2390,8 +2403,9 @@ pub struct Vid<'a> {
     /// A frame was fed since the last mouse read (the read finds its
     /// input; a read after another feeds the next frame).
     fed: bool,
-    /// The 60 Hz timer's phase: a fed frame is a BIOS tick (18.2 Hz), so
-    /// 600/182 of its ticks pass a frame.
+    /// The 60 Hz timer's phase: a fed frame is a BIOS tick (18.2 Hz) by
+    /// default, so 600/182 of its ticks pass a frame (75 a timer count of
+    /// the frame's `frame_counts`).
     phase: u32,
 }
 
@@ -2441,7 +2455,9 @@ impl crate::vid::VidHooks for Vid<'_> {
             0x14_395C => {
                 self.d.present(m);
                 self.fed = true;
-                self.phase += 600;
+                // a BIOS tick's 600 (182 a 60 Hz tick), by the frame's
+                // share of one (Defaults' frame_counts)
+                self.phase += 75 * if self.d.frame_counts == 0 { 8 } else { self.d.frame_counts };
                 let mut n = 0;
                 while self.phase >= 182 {
                     self.phase -= 182;
