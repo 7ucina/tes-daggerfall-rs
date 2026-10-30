@@ -23,6 +23,16 @@
 //!   nothing between its spans, so all the original draws lands over this
 //!   layer and only the sky it leaves shows the far terrain. It starts at
 //!   nine tenths of the original's own cut-off, inside its ground.
+//! - **The far trees** (`draw_trees`), over the far terrain: the nature
+//!   flats 13E69C makes from the tile map, for every tile of the four
+//!   loaded cells (at least 400 m about the camera) outside the original's
+//!   own 32 x 32, within `trees` (they are specks past a few hundred
+//!   metres). Each stands upright on its tile's corner at its height,
+//!   sized as 154E20 sizes it (the picture's width and height times its
+//!   record's scale + 100h, over 100h), hidden where the far terrain is
+//!   nearer, far to near, hazed as the terrain is. The trees drawn are
+//!   those the original will draw when the player gets there (the tile
+//!   map is the loaded cells', made at their load).
 //!
 //! Nothing the original keeps in memory is read here but its view: the
 //! camera, the view matrix and the projection's patched immediates, the
@@ -62,6 +72,13 @@ const FAR: u32 = 0xC_EA24;
 const LEVELS: u32 = 0xC_29B8;
 const BANDS: u32 = 0xC_23E9;
 const GROUND_FILE: u32 = 0xC_287F;
+/// The nature flats' texture file (13E69C draws none when it is 0 or 1).
+const FLAT_FILE: u32 = 0xC_287D;
+/// The terrain maps (256 x 256, by (z >> 8 & FFh) << 8 | x >> 8 & FFh, the
+/// four loaded cells' quarters): heights and tiles, and the cells loaded.
+const HEIGHTS: u32 = 0xC_28BC;
+const TILES: u32 = 0xC_28C0;
+const SLOTS: u32 = 0xC_2893;
 const AREA: u32 = 0x17_89FA;
 /// The view's half width and half height.
 const VIEW_W: u32 = 0xC_EA30;
@@ -162,13 +179,36 @@ pub struct FarView {
     nearest: Vec<u8>,
     /// The ground file and palette the four bands' colours are for.
     ground: Option<(u16, Vec<u8>, [[f32; 3]; 4])>,
+    /// World units the trees reach (they are specks past a few hundred
+    /// metres), and the nature file's pictures.
+    pub trees: f32,
+    sprites: Option<(u16, Vec<Option<Sprite>>)>,
+    /// The loaded cells' tree tiles (made again when the cells change):
+    /// tile x and flipped z, level and record.
+    forest: Option<([u32; 4], Vec<Tree>)>,
+    /// The far terrain's distance at each pixel of the view (the trees
+    /// behind a hill are hidden), infinite where it drew none.
+    depth: Vec<f32>,
+}
+
+/// A tree tile: tile x and flipped z, its level and its record.
+type Tree = (i64, i64, f64, usize);
+
+/// A nature flat's picture: its size, the record's scale (100h added: the
+/// world units per texel x 100h, as 154E20 takes it) and the texels (0
+/// clear).
+struct Sprite {
+    w: usize,
+    h: usize,
+    scale: f64,
+    px: Vec<u8>,
 }
 
 impl FarView {
     /// The long view reaching `km` kilometres (40 units a metre).
     pub fn new(km: f32) -> FarView {
         let path = crate::exe::Image::path().parent().map(|p| p.join("ARENA2").join("WOODS.WLD")).unwrap_or_default();
-        FarView { world: World::open(&path), reach: km * 40_000.0, relief: 1.0, objects: 0x8000 as f32, share: 1.0, saved: None, retry: false, dac: Vec::new(), nearest: Vec::new(), ground: None }
+        FarView { world: World::open(&path), reach: km * 40_000.0, relief: 1.0, objects: 0x8000 as f32, share: 1.0, saved: None, retry: false, dac: Vec::new(), nearest: Vec::new(), ground: None, trees: 32_000.0, sprites: None, forest: None, depth: Vec::new() }
     }
 
     /// The frame's drawing starts (135E90): outdoors, where the light set
@@ -268,6 +308,8 @@ impl FarView {
         // the highest level anywhere in reach, raised as the relief raises
         let top = grid.level.iter().fold(0f32, |a, &b| a.max(b)) as f64;
         let top = -(base + (top - base) * relief.max(1.0)) - cam[1];
+        self.depth.clear();
+        self.depth.resize(w * h, f32::INFINITY);
         for col in 0..w {
             // the world direction of this column's ray, flattened; the
             // column's centre: (x * xs * 256 / z + xc) >> 3 is in 1/32
@@ -313,14 +355,190 @@ impl FarView {
                         let p = self.nearest[quant(c)];
                         for r in row.max(0)..lowest {
                             m.mem[screen + r as usize * pitch + col] = p;
+                            self.depth[r as usize * w + col] = t as f32;
                         }
                         lowest = row.max(0);
                     }
                 }
-                t += (t * 0.025).max(48.0);
+                t += (t * 0.035).max(48.0);
+            }
+        }
+        let view = View { mt, xs, xc, ys, yc, w, h, screen, pitch, cam, origin_z, horizon, start, reach };
+        self.draw_trees(m, &view, &levels);
+    }
+
+    /// The nature flats past the original's 32 x 32 tiles: each tile of the
+    /// loaded cells within `trees` whose tile byte's top six bits are
+    /// 1..21h (as 13E69C picks them) stands its record (top six bits less
+    /// one) of the nature file upright on the tile's corner at its height,
+    /// width and height the picture's times its scale; far to near, behind
+    /// the far terrain where it is nearer, hazed as it is.
+    fn draw_trees(&mut self, m: &mut Machine, v: &View, levels: &[f64]) {
+        let kind = m.r16(FLAT_FILE);
+        if kind <= 1 || self.trees <= 0.0 {
+            return;
+        }
+        if self.sprites.as_ref().is_none_or(|s| s.0 != kind) {
+            self.sprites = Some((kind, load_sprites(kind)));
+        }
+        let width = self.world.as_ref().map_or(0, |w| w.width);
+        let slots: Vec<u32> = (0..4).map(|i| m.r32(SLOTS + 4 * i)).collect();
+        let (tiles, heights) = (m.r32(TILES) as usize, m.r32(HEIGHTS) as usize);
+        if tiles + 0x1_0000 > m.mem.len() || heights + 0x1_0000 > m.mem.len() {
+            return;
+        }
+        let zz_cam = v.origin_z - v.cam[2];
+        // the loaded cells' tree tiles, gathered once a load
+        let key = [slots[0], slots[1], slots[2], slots[3]];
+        if self.forest.as_ref().is_none_or(|f| f.0 != key) {
+            let mut trees = Vec::new();
+            for &cell in &key {
+                if cell == 0xFFFF_FFFF || width == 0 {
+                    continue;
+                }
+                let (c0, r0) = ((cell % width) as i64 * 128, (cell / width) as i64 * 128);
+                for tz in r0..r0 + 128 {
+                    for tx in c0..c0 + 128 {
+                        let idx = ((tz as usize & 0xFF) << 8) | (tx as usize & 0xFF);
+                        let t = (m.mem[tiles + idx] >> 2) as usize;
+                        if t != 0 && t <= 0x21 {
+                            trees.push((tx, tz, levels[m.mem[heights + idx] as usize & 0x7F], t - 1));
+                        }
+                    }
+                }
+            }
+            self.forest = Some((key, trees));
+        }
+        // the original's own window: 32 x 32 from 13E8C8's first cell
+        let (fx, fz) = (((v.cam[0] as i64 >> 8) as u8).wrapping_sub(0x10), ((zz_cam as i64 >> 8) as u8).wrapping_sub(0x10));
+        let reach = self.trees as f64;
+        // in front, within reach and the view's sides (with a margin)
+        let mut list: Vec<(f64, [f64; 3], f64, usize)> = Vec::new();
+        for &(tx, tz, level, rec) in &self.forest.as_ref().unwrap().1 {
+            if (tx as u8).wrapping_sub(fx) < 0x20 && (tz as u8).wrapping_sub(fz) < 0x20 {
+                continue;
+            }
+            let (x, zz) = (tx as f64 * 256.0, tz as f64 * 256.0);
+            let (ddx, ddz) = (x - v.cam[0], zz - zz_cam);
+            let d2 = ddx * ddx + ddz * ddz;
+            if d2 > reach * reach {
+                continue;
+            }
+            let p = mul(&v.mt, [ddx, -level - v.cam[1], -ddz]);
+            if p[2] <= 64.0 || p[0].abs() > p[2] * 1.4 {
+                continue;
+            }
+            list.push((d2.sqrt(), p, level, rec));
+        }
+        list.sort_by(|a, b| b.0.total_cmp(&a.0));
+        let dac = self.dac.clone();
+        let rgb = |i: u8| -> [f32; 3] {
+            let i = i as usize * 3;
+            [dac[i] as f32 * 4.05, dac[i + 1] as f32 * 4.05, dac[i + 2] as f32 * 4.05]
+        };
+        // the haze in 16 steps towards the horizon's sky (its average
+        // across the view): each step's colour for each palette entry
+        let sky_row = (v.horizon as usize).saturating_sub(2).min(v.h - 1);
+        let mut sky = [0f32; 3];
+        for px in 0..v.w {
+            let c = rgb(m.mem[v.screen + sky_row * v.pitch + px]);
+            for k in 0..3 {
+                sky[k] += c[k] / v.w as f32;
+            }
+        }
+        let mut hazed = vec![0u8; 16 * 256];
+        for lv in 0..16 {
+            let a = lv as f32 / 15.0 * 0.85;
+            for i in 0..256 {
+                let mut c = rgb(i as u8);
+                for k in 0..3 {
+                    c[k] = c[k] * (1.0 - a) + sky[k] * a;
+                }
+                hazed[lv * 256 + i] = self.nearest[quant(c)];
+            }
+        }
+        let sprites = &self.sprites.as_ref().unwrap().1;
+        let hs = (v.mt[0][0] * v.mt[0][0] + v.mt[0][2] * v.mt[0][2]).sqrt();
+        for (d, p, _level, rec) in list {
+            let Some(Some(sp)) = sprites.get(rec) else { continue };
+            let (wu, hu) = (sp.w as f64 * sp.scale, sp.h as f64 * sp.scale);
+            // the top: the base moved up by the height through the matrix's
+            // y column
+            let q = [p[0] - v.mt[0][1] * hu, p[1] - v.mt[1][1] * hu, p[2] - v.mt[2][1] * hu];
+            if q[2] <= 1.0 {
+                continue;
+            }
+            // `ys` comes already times 256 (the terrain's row term)
+            let base = (p[1] * v.ys / p[2] + v.yc) / 256.0;
+            let top = (q[1] * v.ys / q[2] + v.yc) / 256.0;
+            let centre = (p[0] * v.xs * 256.0 / p[2] + v.xc) / 256.0;
+            let half = wu / 2.0 * hs * v.xs / p[2];
+            if base - top < 0.6 {
+                continue;
+            }
+            let (x0, x1) = (centre - half, centre + half);
+            let haze = if d > v.start { (((d - v.start) / (v.reach - v.start)) as f32).powf(0.7).min(1.0) } else { 0.0 };
+            let lut = &hazed[(haze * 15.0).round() as usize * 256..][..256];
+            for py in (top.max(0.0) as usize)..(base.min(v.h as f64).max(0.0) as usize) {
+                let ty = (((py as f64 + 0.5 - top) / (base - top)) * sp.h as f64) as usize;
+                for px in (x0.max(0.0) as usize)..(x1.min(v.w as f64).max(0.0) as usize) {
+                    if d as f32 >= self.depth[py * v.w + px] {
+                        continue;
+                    }
+                    let tx = (((px as f64 + 0.5 - x0) / (x1 - x0)) * sp.w as f64) as usize;
+                    let texel = sp.px[ty.min(sp.h - 1) * sp.w + tx.min(sp.w - 1)];
+                    if texel == 0 {
+                        continue;
+                    }
+                    m.mem[v.screen + py * v.pitch + px] = lut[texel as usize];
+                }
             }
         }
     }
+}
+
+/// The frame's view as the passes share it.
+struct View {
+    mt: [[f64; 3]; 3],
+    xs: f64,
+    xc: f64,
+    ys: f64,
+    yc: f64,
+    w: usize,
+    h: usize,
+    screen: usize,
+    pitch: usize,
+    cam: [f64; 3],
+    origin_z: f64,
+    horizon: f64,
+    start: f64,
+    reach: f64,
+}
+
+/// The nature file's pictures (TEXTURE.nnn: 256-byte rows, colour 0 clear);
+/// None for a record that can't be read.
+fn load_sprites(file: u16) -> Vec<Option<Sprite>> {
+    let path = crate::exe::Image::path()
+        .parent()
+        .map(|p| p.join("ARENA2").join(format!("TEXTURE.{file:03}")))
+        .unwrap_or_default();
+    let Ok(d) = std::fs::read(path) else { return Vec::new() };
+    let r16 = |a: usize| d.get(a..a + 2).map_or(0, |b| i16::from_le_bytes([b[0], b[1]]) as i64);
+    let r32 = |a: usize| d.get(a..a + 4).map_or(0, |b| u32::from_le_bytes(b.try_into().unwrap()) as usize);
+    let count = r16(0).max(0) as usize;
+    (0..count)
+        .map(|k| {
+            let rec = r32(26 + 20 * k + 2);
+            let (w, h) = (r16(rec + 4).max(0) as usize, r16(rec + 6).max(0) as usize);
+            let data = rec + r32(rec + 14);
+            let scale = (0x100 + r16(rec + 24)) as f64 / 256.0;
+            if w == 0 || h == 0 || data + (h - 1) * 256 + w > d.len() {
+                return None;
+            }
+            let px = (0..h).flat_map(|y| d[data + y * 256..data + y * 256 + w].to_vec()).collect();
+            Some(Sprite { w, h, scale, px })
+        })
+        .collect()
 }
 
 /// The heights about the camera for one frame: the cells within reach,
