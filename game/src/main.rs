@@ -11,7 +11,7 @@
 //! the install's SAVEn directories (or --saves DIR's), and those there are
 //! put on its disk at the start for the load screen.
 //!   daggerfall [--intro] [--quick | --class N | --quiz ABC..] [--name NAME]
-//!               [--saves DIR] [--mute] [--plot] [--fixes | --fix A,B..] [--list-fixes] [--fps N]
+//!               [--saves DIR] [--mute] [--plot] [--fixes | --fix A,B..] [--list-fixes] [--fps N] [--far KM]
 //!   daggerfall --play SCRIPT [--out DIR] ...    (headless: script.rs)
 //!   daggerfall --shot OUT.ppm [--turns N] [--press SCAN,...] [--start R,L,t|d] [--wav OUT.wav]
 //! (DAGGER_EXE: FALL.EXE.) --quick, --class or --quiz skip the title menu
@@ -28,6 +28,9 @@
 //! about 73 frames a second, each moving the game's timer on by its share
 //! (the original's time step scales the motion, as on a fast machine);
 //! --fps N asks for another pace (18: a BIOS tick a frame, the harness's).
+//! --far KM (window or --shot) draws the terrain out to KM kilometres behind
+//! the original's view (daggerfall::farview, an enhancement; off, the
+//! original's own distance).
 use std::num::NonZeroU32;
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
@@ -532,6 +535,19 @@ fn create() -> bool {
 /// character standing in), then on `feed` the intro movie where asked and
 /// main's restart into the title menu (Engine::restart) unless --quick,
 /// --class or --quiz started the game already.
+/// --far KM: the long view to KM kilometres (farview.rs).
+fn long_view(engine: &mut Engine) {
+    let args: Vec<String> = std::env::args().collect();
+    if let Some(km) = args.iter().position(|a| a == "--far").and_then(|i| args.get(i + 1)).and_then(|v| v.parse::<f32>().ok()) {
+        let mut far = daggerfall::farview::FarView::new(km);
+        // --relief R: the distant heights R times the world file's
+        if let Some(r) = args.iter().position(|a| a == "--relief").and_then(|i| args.get(i + 1)).and_then(|v| v.parse().ok()) {
+            far.relief = r;
+        }
+        engine.h.far = Some(Box::new(far));
+    }
+}
+
 fn start(img: &Image, opts: &Options, feed: daggerfall::engine::Feed, tap: &Tap, intro: bool, saves: Option<&std::path::Path>) -> Engine {
     let mut engine = Engine::new_game(img, opts).unwrap_or_else(|s| panic!("new game: {s}"));
     if let Some(root) = saves {
@@ -546,6 +562,7 @@ fn start(img: &Image, opts: &Options, feed: daggerfall::engine::Feed, tap: &Tap,
     engine.h.mouse_at_read = true;
     engine.h.dac_tap = Some(tap.clone());
     engine.h.frame_counts = COUNTS.load(std::sync::atomic::Ordering::Relaxed);
+    long_view(&mut engine);
     // --intro: the intro movie (ANIM0001.VID from the CD's ARENA2) first;
     // a click or a key skips it
     if intro && engine.intro().is_none() {
@@ -646,6 +663,7 @@ fn main() {
             opts.dungeon = Some(p.get(2).is_some_and(|k| k.starts_with('d')));
         }
         let mut engine = Engine::new_game(&img, &opts).unwrap_or_else(|s| panic!("new game: {s}"));
+        long_view(&mut engine);
         let turns: u32 = opt("--turns").and_then(|s| s.parse().ok()).unwrap_or(10);
         // --intro: the intro played instead, clicked away at frame --turns;
         // the shot is that frame

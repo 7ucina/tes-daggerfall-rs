@@ -1,0 +1,464 @@
+//! The long view (an enhancement, off by default; not the original's):
+//! the original's own drawing reaching the whole of the location about the
+//! player, and the terrain out to kilometres behind it.
+//!
+//! Outdoors the original draws only the 32 x 32 ground tiles about the
+//! camera and what lies within its cut-off [CEA24] (about 3000 units, 75 m,
+//! by day at full detail). With the long view on:
+//!
+//! - **The cut-off raised for the drawing alone.** When the frame's drawing
+//!   starts (135E90) the cut-off goes out to `objects` units and the fog
+//!   with it (14D23C from 200h short of the end, as 50C23 places it), and
+//!   when the renderer 12A870 has drawn both are put back as the frame's
+//!   light (50C23) set them: the guards' spawn radius and 76FF2's
+//!   placements, which read the cut-off too, never see the raise. Not
+//!   where the light set a fog short of the cut-off (fog is all there would
+//!   be to see). A frame the renderer refuses (its queues full) is retried
+//!   by the original at its own cut-off, so the retry is the original's
+//!   (whose second refusal is the fatal "Insufficient texture memory"),
+//!   and the raise is halved, growing back by 2% a frame. Only the loaded
+//!   location's blocks are there to see: other locations stay unloaded.
+//! - **The far terrain** (`draw`), drawn just before the renderer: the sky
+//!   is in the frame by then and the renderer outdoors (mode 2) fills
+//!   nothing between its spans, so all the original draws lands over this
+//!   layer and only the sky it leaves shows the far terrain. It starts at
+//!   nine tenths of the original's own cut-off, inside its ground.
+//!
+//! Nothing the original keeps in memory is read here but its view: the
+//! camera, the view matrix and the projection's patched immediates, the
+//! height levels and the climates' height bands, the cut-off, the fog and
+//! the palette; and only the cut-off and the fog are written, for the
+//! drawing's span.
+//!
+//! The heights are WOODS.WLD's own, read from the file: each world cell
+//! (8000h units a side, 128 tiles) holds either 5 x 5 seeds (a fractal
+//! cell: the seed s at tiles 0, 20h .. 80h, height s below 80h, else 0)
+//! or its whole 128 x 128 height map, sampled at the same 5 x 5 places;
+//! between them bilinear (the cells within reach gathered into one grid a
+//! frame). A height byte's world y is minus its level (C29B8). The world
+//! is gentle (the median rise within 4 km is a level or two), so `relief`
+//! can scale the distant heights over the camera's ground, eased in from
+//! the original's ground outward. The ground's colour is the average of
+//! the ground texture file's record for the height's band (C3B87's bands;
+//! records 0..3), lit by the slope and hazed towards the sky's colour above
+//! the horizon, each pixel the palette's nearest colour.
+//!
+//! The terrain is marched column by column, near to far (a height-field
+//! ray cast): each column's sample past the last row drawn fills up to it,
+//! so nearer hills hide farther ones; a column ends where even the highest
+//! ground in reach would no longer show over what it has drawn.
+
+use std::collections::HashMap;
+use std::fs::File;
+use std::io::{Read, Seek, SeekFrom};
+use std::path::PathBuf;
+
+use crate::machine::Machine;
+
+const CAMERA: u32 = 0xC_23C4;
+const ORIGIN_Z: u32 = 0xC_23D4;
+const MATRIX: u32 = 0x13_6E24;
+const FAR: u32 = 0xC_EA24;
+const LEVELS: u32 = 0xC_29B8;
+const BANDS: u32 = 0xC_23E9;
+const GROUND_FILE: u32 = 0xC_287F;
+const AREA: u32 = 0x17_89FA;
+/// The view's half width and half height.
+const VIEW_W: u32 = 0xC_EA30;
+const VIEW_H: u32 = 0xC_EA34;
+/// The projection's immediates (poly.rs `imm`): x scale and centre (1/32
+/// pixel after >> 3), y scale and centre (a row after >> 8).
+const PROJ: [u32; 4] = [0x15_84AD, 0x15_84B5, 0x15_84C3, 0x15_84CB];
+
+/// A world cell's 5 x 5 heights (height bytes, 0..7Fh) and climate.
+#[derive(Clone, Copy)]
+struct Cell {
+    h: [[u8; 5]; 5],
+    climate: u8,
+}
+
+/// WOODS.WLD, read where asked.
+struct World {
+    file: File,
+    width: u32,
+    height: u32,
+    cells: HashMap<u32, Cell>,
+}
+
+impl World {
+    fn open(path: &PathBuf) -> Option<World> {
+        let mut file = File::open(path).ok()?;
+        let mut head = [0u8; 12];
+        file.read_exact(&mut head).ok()?;
+        let w = |i: usize| u32::from_le_bytes(head[i..i + 4].try_into().unwrap());
+        Some(World { file, width: w(4), height: w(8), cells: HashMap::new() })
+    }
+
+    fn cell(&mut self, col: i32, row: i32) -> Option<Cell> {
+        if col < 0 || row < 0 || col as u32 >= self.width || row as u32 >= self.height {
+            return None;
+        }
+        let id = row as u32 * self.width + col as u32;
+        if let Some(c) = self.cells.get(&id) {
+            return Some(*c);
+        }
+        let c = self.read(id).unwrap_or(Cell { h: [[0; 5]; 5], climate: 0 });
+        self.cells.insert(id, c);
+        Some(c)
+    }
+
+    fn read(&mut self, id: u32) -> Option<Cell> {
+        let f = &mut self.file;
+        let mut b = [0u8; 4];
+        f.seek(SeekFrom::Start(0x90 + 4 * id as u64)).ok()?;
+        f.read_exact(&mut b).ok()?;
+        f.seek(SeekFrom::Start(u32::from_le_bytes(b) as u64)).ok()?;
+        let mut head = [0u8; 0x16];
+        f.read_exact(&mut head).ok()?;
+        let (climate, kind) = (head[8], head[9]);
+        let mut h = [[0u8; 5]; 5];
+        if kind & 0x1F == 0 {
+            let mut s = [0u8; 25];
+            f.read_exact(&mut s).ok()?;
+            for (i, v) in s.iter().enumerate() {
+                h[i / 5][i % 5] = if *v < 0x80 { *v } else { 0 };
+            }
+        } else {
+            let mut map = vec![0u8; 0x4000];
+            f.read_exact(&mut map).ok()?;
+            for (r, row) in h.iter_mut().enumerate() {
+                for (c, v) in row.iter_mut().enumerate() {
+                    *v = map[(r * 32).min(127) * 128 + (c * 32).min(127)] & 0x7F;
+                }
+            }
+        }
+        Some(Cell { h, climate })
+    }
+}
+
+/// The long view's state: the world file, the colours worked out for the
+/// palette in use, and how far it reaches.
+pub struct FarView {
+    world: Option<World>,
+    /// World units the terrain reaches (8000h a cell).
+    pub reach: f32,
+    /// The distant terrain's heights scaled up (1: the world file's own),
+    /// eased in from 1 at the near ground's edge to this at twice its
+    /// distance.
+    pub relief: f32,
+    /// World units the original's own drawing reaches with the long view
+    /// on (its cut-off [CEA24] raised for the frame's drawing alone).
+    pub objects: f32,
+    /// The share of that raise in use: halved when the renderer refuses
+    /// a frame (its queues full), grown back a little each frame.
+    share: f32,
+    /// The cut-off and fog start the frame's light set, while raised.
+    saved: Option<(u32, u32)>,
+    /// The original's retry of a refused frame: drawn at its own cut-off.
+    retry: bool,
+    /// The palette the colours were worked out for, and the nearest
+    /// palette entry of each 5:5:5 colour.
+    dac: Vec<u8>,
+    nearest: Vec<u8>,
+    /// The ground file and palette the four bands' colours are for.
+    ground: Option<(u16, Vec<u8>, [[f32; 3]; 4])>,
+}
+
+impl FarView {
+    /// The long view reaching `km` kilometres (40 units a metre).
+    pub fn new(km: f32) -> FarView {
+        let path = crate::exe::Image::path().parent().map(|p| p.join("ARENA2").join("WOODS.WLD")).unwrap_or_default();
+        FarView { world: World::open(&path), reach: km * 40_000.0, relief: 1.0, objects: 0x8000 as f32, share: 1.0, saved: None, retry: false, dac: Vec::new(), nearest: Vec::new(), ground: None }
+    }
+
+    /// The frame's drawing starts (135E90): outdoors, where the light set
+    /// no fog short of the cut-off, the cut-off raised towards `objects`
+    /// and the fog moved out with it (14D23C from 200h short, as 50C23
+    /// places it). Not on the retry of a refused frame.
+    pub fn begin(&mut self, m: &mut Machine) {
+        if m.r8(AREA) != 1 || self.saved.is_some() {
+            return;
+        }
+        let (far, start) = (m.r32(FAR), m.r32(crate::fog::FOG_START));
+        self.saved = Some((far, start));
+        let units = (far >> 8) as f32;
+        if self.retry || (start as i32).wrapping_add(0x200) < units as i32 || self.objects <= units {
+            return;
+        }
+        let raised = units + (self.objects - units) * self.share;
+        m.w32(FAR, (raised as u32) << 8);
+        crate::fog::fog(m, raised as u32 - 0x200);
+    }
+
+    /// The renderer has drawn (12A870): the cut-off and the fog put back as
+    /// the light set them, so nothing but the drawing sees the raise. A
+    /// refused frame is retried at the original's cut-off and the raise
+    /// halved; it grows back by 2% a frame.
+    pub fn end(&mut self, m: &mut Machine, refused: bool) {
+        let Some((far, start)) = self.saved.take() else { return };
+        m.w32(FAR, far);
+        crate::fog::fog(m, start);
+        self.retry = refused;
+        self.share = if refused { self.share * 0.5 } else { (self.share + 0.02).min(1.0) };
+    }
+
+    /// A turn starts: a raise a stopped frame left is put back.
+    pub fn restore(&mut self, m: &mut Machine) {
+        self.end(m, false);
+        self.retry = false;
+    }
+
+    /// The far terrain into the frame (outdoors only), before the renderer.
+    pub fn draw(&mut self, m: &mut Machine, dac: &[u8]) {
+        if m.r8(AREA) != 1 || dac.len() != 768 || self.world.is_none() {
+            return;
+        }
+        if self.dac != dac {
+            self.dac = dac.to_vec();
+            self.nearest = nearest_table(dac);
+            self.ground = None;
+        }
+        let file = m.r16(GROUND_FILE);
+        if self.ground.as_ref().is_none_or(|g| g.0 != file) {
+            let colours = ground_colours(file, dac);
+            self.ground = Some((file, dac.to_vec(), colours));
+        }
+        let colours = self.ground.as_ref().unwrap().2;
+        let rgb = |i: u8| -> [f32; 3] {
+            let i = i as usize * 3;
+            [dac[i] as f32 * 4.05, dac[i + 1] as f32 * 4.05, dac[i + 2] as f32 * 4.05]
+        };
+
+        let s = |a: u32| m.r32(a) as i32 as f64;
+        let cam = [s(CAMERA), s(CAMERA + 4), s(CAMERA + 8)];
+        let origin_z = s(ORIGIN_Z);
+        // the view matrix (2.28 after the coordinates' x16) and its inverse
+        let mut mt = [[0f64; 3]; 3];
+        for (i, v) in mt.iter_mut().flatten().enumerate() {
+            *v = s(MATRIX + 4 * i as u32) / (1u64 << 28) as f64;
+        }
+        let Some(inv) = invert(&mt) else { return };
+        let [xs, xc, ys, yc] = PROJ.map(|a| m.r32(a) as f64);
+        // [CEA30]/[CEA34] are the view's half width and height
+        let (w, h) = ((2 * m.r32(VIEW_W)).min(320) as usize, (2 * m.r32(VIEW_H)).min(200) as usize);
+        let screen = m.r32(crate::render::SCREEN) as usize;
+        let pitch = m.r32(crate::render::PITCH) as usize;
+        if w == 0 || h == 0 || screen + pitch * h > m.mem.len() {
+            return;
+        }
+        let levels: Vec<f64> = (0..128).map(|b| s(LEVELS + 4 * b)).collect();
+        let bands: Vec<u8> = (0..0x40).map(|i| m.r8(BANDS + i)).collect();
+        let own = self.saved.map_or(m.r32(FAR), |(f, _)| f) as i32 as f64;
+        let start = (own / 256.0 * 0.9).max(256.0);
+        let reach = self.reach as f64;
+        if reach <= start {
+            return;
+        }
+        let world = self.world.as_mut().unwrap();
+        let grid = Grid::build(world, cam[0], origin_z - cam[2], reach, &levels, &bands);
+        // the horizon's row: a far point straight ahead at the eye's height
+        let ahead = inv_dir(&inv, 0.0, 0.0);
+        let far_pt = [ahead[0] * 1e6, 0.0, ahead[2] * 1e6];
+        let v = mul(&mt, far_pt);
+        let horizon = if v[2] > 1.0 { ((v[1] * ys * 256.0 / v[2] + yc) / 256.0).clamp(1.0, h as f64 - 1.0) } else { 1.0 };
+        // the ground's level under the camera
+        let base = grid.at(cam[0], origin_z - cam[2]).map_or(0.0, |g| g.0) as f64;
+        let relief = self.relief as f64;
+        let (ys, yc) = (ys * 256.0, yc);
+        // the highest level anywhere in reach, raised as the relief raises
+        let top = grid.level.iter().fold(0f32, |a, &b| a.max(b)) as f64;
+        let top = -(base + (top - base) * relief.max(1.0)) - cam[1];
+        for col in 0..w {
+            // the world direction of this column's ray, flattened; the
+            // column's centre: (x * xs * 256 / z + xc) >> 3 is in 1/32
+            // pixels
+            let d = inv_dir(&inv, ((col as f64 + 0.5) * 256.0 - xc) / (xs * 256.0), 0.0);
+            let len = (d[0] * d[0] + d[2] * d[2]).sqrt();
+            if len < 1e-9 {
+                continue;
+            }
+            let (dx, dz) = (d[0] / len, d[2] / len);
+            // the view's depth and row terms along the ray: v = M (p - cam)
+            // is linear in t and in the height
+            let (ry, rz) = (mt[1][0] * dx + mt[1][2] * dz, mt[2][0] * dx + mt[2][2] * dz);
+            let (hy, hz) = (mt[1][1], mt[2][1]);
+            // the haze's colour: the sky just above the horizon here
+            let sky_row = (horizon as usize).saturating_sub(2).min(h - 1);
+            let sky = rgb(m.mem[screen + sky_row * pitch + col]);
+            let mut lowest = h as i32;
+            let mut t = start;
+            while t < reach && lowest > 0 {
+                // past where even the highest ground would show above what
+                // is drawn, the column is done
+                let vt = rz * t + hz * top;
+                if vt > 1.0 && (((ry * t + hy * top) * ys / vt + yc) as i32 >> 8) >= lowest {
+                    break;
+                }
+                let (x, z) = (cam[0] + dx * t, cam[2] + dz * t);
+                let Some((level, slope, band)) = grid.at(x, origin_z - z) else { break };
+                let lift = 1.0 + (relief - 1.0) * ((t - start) / start).clamp(0.0, 1.0);
+                // the relief scales the height over the ground the camera
+                // stands on, not the plateau under both
+                let dy = -(base + (level as f64 - base) * lift) - cam[1];
+                let vz = rz * t + hz * dy;
+                if vz > 1.0 {
+                    let row = ((ry * t + hy * dy) * ys / vz + yc) as i32 >> 8;
+                    if row < lowest {
+                        let mut c = colours[band as usize];
+                        let light = (0.85 - slope * 0.1).clamp(0.45, 1.15);
+                        let haze = (((t - start) / (reach - start)) as f32).powf(0.7).min(1.0) * 0.85;
+                        for k in 0..3 {
+                            c[k] = (c[k] * light) * (1.0 - haze) + sky[k] * haze;
+                        }
+                        let p = self.nearest[quant(c)];
+                        for r in row.max(0)..lowest {
+                            m.mem[screen + r as usize * pitch + col] = p;
+                        }
+                        lowest = row.max(0);
+                    }
+                }
+                t += (t * 0.025).max(48.0);
+            }
+        }
+    }
+}
+
+/// The heights about the camera for one frame: the cells within reach,
+/// their 5 x 5 places as one grid (8192 units apart; a cell's last row and
+/// column are its neighbour's first), each place's level and band.
+struct Grid {
+    /// World x and flipped z of place (0, 0).
+    x0: f64,
+    z0: f64,
+    n: usize,
+    /// Per place: the level (world units up), and the band.
+    level: Vec<f32>,
+    band: Vec<u8>,
+}
+
+impl Grid {
+    fn build(world: &mut World, x: f64, zz: f64, reach: f64, levels: &[f64], bands: &[u8]) -> Grid {
+        let k = (reach / 32768.0).ceil() as i32 + 1;
+        let (c0, r0) = ((x / 32768.0).floor() as i32 - k, (zz / 32768.0).floor() as i32 - k);
+        let cells = (2 * k + 1) as usize;
+        let n = cells * 4 + 1;
+        let (mut level, mut band) = (vec![0f32; n * n], vec![0u8; n * n]);
+        for pi in 0..n {
+            for pj in 0..n {
+                let (ci, si) = ((pi / 4).min(cells - 1), if pi == n - 1 { 4 } else { pi % 4 });
+                let (cj, sj) = ((pj / 4).min(cells - 1), if pj == n - 1 { 4 } else { pj % 4 });
+                let Some(c) = world.cell(c0 + cj as i32, r0 + ci as i32) else { continue };
+                let hb = c.h[si][sj];
+                level[pi * n + pj] = levels[hb as usize & 0x7F] as f32;
+                band[pi * n + pj] = band_of(bands, hb as f64, c.climate) as u8;
+            }
+        }
+        Grid { x0: c0 as f64 * 32768.0, z0: r0 as f64 * 32768.0, n, level, band }
+    }
+
+    /// The level, the slope (levels over a place's spacing, summed both
+    /// ways) and the nearest place's band at world x and flipped z; None
+    /// outside the grid.
+    fn at(&self, x: f64, zz: f64) -> Option<(f32, f32, u8)> {
+        let (gx, gz) = ((x - self.x0) / 8192.0, (zz - self.z0) / 8192.0);
+        if gx < 0.0 || gz < 0.0 || gx >= (self.n - 1) as f64 || gz >= (self.n - 1) as f64 {
+            return None;
+        }
+        let (j, i) = (gx as usize, gz as usize);
+        let (fx, fz) = ((gx - j as f64) as f32, (gz - i as f64) as f32);
+        let a = i * self.n + j;
+        let (h00, h01, h10, h11) = (self.level[a], self.level[a + 1], self.level[a + self.n], self.level[a + self.n + 1]);
+        let top = h00 + (h01 - h00) * fx;
+        let bot = h10 + (h11 - h10) * fx;
+        let near = a + if fz > 0.5 { self.n } else { 0 } + (fx > 0.5) as usize;
+        Some((top + (bot - top) * fz, ((h01 - h00) + (h10 - h00)) / 64.0, self.band[near]))
+    }
+}
+
+/// C3B87's band for a height byte in a climate: the first of its four
+/// bounds the height doesn't pass (no random step down here).
+fn band_of(bands: &[u8], hb: f64, climate: u8) -> usize {
+    let c = (climate as usize * 4).min(bands.len() - 4);
+    (0..3).find(|&i| hb <= bands[c + i] as f64).unwrap_or(3)
+}
+
+fn mul(mt: &[[f64; 3]; 3], v: [f64; 3]) -> [f64; 3] {
+    let r = |i: usize| mt[i][0] * v[0] + mt[i][1] * v[1] + mt[i][2] * v[2];
+    [r(0), r(1), r(2)]
+}
+
+/// A view-space direction (x/z, y/z, 1) back into the world.
+fn inv_dir(inv: &[[f64; 3]; 3], xz: f64, yz: f64) -> [f64; 3] {
+    mul(inv, [xz, yz, 1.0])
+}
+
+fn invert(a: &[[f64; 3]; 3]) -> Option<[[f64; 3]; 3]> {
+    let det = a[0][0] * (a[1][1] * a[2][2] - a[1][2] * a[2][1]) - a[0][1] * (a[1][0] * a[2][2] - a[1][2] * a[2][0])
+        + a[0][2] * (a[1][0] * a[2][1] - a[1][1] * a[2][0]);
+    if det.abs() < 1e-12 {
+        return None;
+    }
+    let c = |r0: usize, c0: usize, r1: usize, c1: usize| a[r0][c0] * a[r1][c1] - a[r0][c1] * a[r1][c0];
+    Some([
+        [c(1, 1, 2, 2) / det, -c(0, 1, 2, 2) / det, c(0, 1, 1, 2) / det],
+        [-c(1, 0, 2, 2) / det, c(0, 0, 2, 2) / det, -c(0, 0, 1, 2) / det],
+        [c(1, 0, 2, 1) / det, -c(0, 0, 2, 1) / det, c(0, 0, 1, 1) / det],
+    ])
+}
+
+fn quant(c: [f32; 3]) -> usize {
+    let q = |v: f32| (v.clamp(0.0, 255.0) as usize) >> 3;
+    q(c[0]) << 10 | q(c[1]) << 5 | q(c[2])
+}
+
+/// Each 5:5:5 colour's nearest entry of the palette (6-bit DAC values).
+fn nearest_table(dac: &[u8]) -> Vec<u8> {
+    let pal: Vec<[i32; 3]> = dac.chunks(3).map(|c| [c[0] as i32 * 4, c[1] as i32 * 4, c[2] as i32 * 4]).collect();
+    (0..32768usize)
+        .map(|q| {
+            let c = [((q >> 10) & 31) as i32 * 8 + 4, ((q >> 5) & 31) as i32 * 8 + 4, (q & 31) as i32 * 8 + 4];
+            let d = |p: &[i32; 3]| {
+                let (a, b, e) = (p[0] - c[0], p[1] - c[1], p[2] - c[2]);
+                a * a * 3 + b * b * 4 + e * e * 2
+            };
+            // entries 0 and FFh are the engine's own (black, the sky's)
+            (1..255).min_by_key(|&i| d(&pal[i])).unwrap_or(0) as u8
+        })
+        .collect()
+}
+
+/// The average colour of the ground file's records 0..3 (its four bands'
+/// plain tiles), from TEXTURE.nnn on disk; grey where it can't be read.
+fn ground_colours(file: u16, dac: &[u8]) -> [[f32; 3]; 4] {
+    let path = crate::exe::Image::path()
+        .parent()
+        .map(|p| p.join("ARENA2").join(format!("TEXTURE.{file:03}")))
+        .unwrap_or_default();
+    let mut out = [[128.0, 128.0, 128.0]; 4];
+    let Ok(d) = std::fs::read(path) else { return out };
+    let r16 = |a: usize| d.get(a..a + 2).map_or(0, |b| i16::from_le_bytes([b[0], b[1]]) as i32);
+    let r32 = |a: usize| d.get(a..a + 4).map_or(0, |b| u32::from_le_bytes(b.try_into().unwrap()) as usize);
+    let count = r16(0).max(0) as usize;
+    for (k, o) in out.iter_mut().enumerate().take(count.min(4)) {
+        let rec = r32(26 + 20 * k + 2);
+        let (w, h) = (r16(rec + 4).max(0) as usize, r16(rec + 6).max(0) as usize);
+        let data = rec + r32(rec + 14);
+        let mut sum = [0f64; 3];
+        let mut n = 0f64;
+        for y in 0..h {
+            for x in 0..w {
+                // rows padded to 256 bytes, as Daggerfall stores textures
+                if let Some(&i) = d.get(data + y * 256 + x) {
+                    for c in 0..3 {
+                        sum[c] += dac[i as usize * 3 + c] as f64 * 4.05;
+                    }
+                    n += 1.0;
+                }
+            }
+        }
+        if n > 0.0 {
+            *o = [(sum[0] / n) as f32, (sum[1] / n) as f32, (sum[2] / n) as f32];
+        }
+    }
+    out
+}

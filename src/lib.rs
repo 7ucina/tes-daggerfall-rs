@@ -48,6 +48,7 @@ pub mod enginequest;
 pub mod enginerare;
 pub mod enginetime;
 pub mod enter;
+pub mod farview;
 pub mod frame;
 pub mod framemisc;
 pub mod gameinit;

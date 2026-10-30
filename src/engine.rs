@@ -292,6 +292,9 @@ pub struct Defaults {
     /// turn's own buttons - a click in the view, not a frame's
     /// (tests/turns.rs's `feed view`).
     pub feed_view: bool,
+    /// The long view (farview.rs): the terrain out to kilometres behind the
+    /// original's view. None, the default, draws the original's alone.
+    pub far: Option<Box<crate::farview::FarView>>,
     /// Sound on (Options::sound): the OPL3 driver, the OPL writes and the
     /// voices for the front end (engineaudio.rs). None: sound off, as the
     /// harness's sessions have it.
@@ -354,6 +357,21 @@ impl Defaults {
         // answered (a port's later calls would run on rolled-back state)
         if m.stopped() || self.stubbed.contains(&addr) {
             return 0;
+        }
+        // the long view, when on: the far terrain behind what the renderer
+        // draws next
+        if self.far.is_some() {
+            match addr {
+                0x13_5E90 => self.far.as_deref_mut().unwrap().begin(m),
+                0x12_A870 => {
+                    self.far.as_deref_mut().unwrap().draw(m, &self.dac);
+                    let drawn = crate::view::route(m, self, addr, args).unwrap_or(0);
+                    let refused = drawn != 0 || m.r8(0x13_2F58) != 0;
+                    self.far.as_deref_mut().unwrap().end(m, refused);
+                    return drawn;
+                }
+                _ => {}
+            }
         }
         // routines the core reaches by address that are ported: run, not
         // counted as defaulted (tests/motion.rs checks them); the view's
@@ -1716,6 +1734,9 @@ impl Engine {
             apply_input(m, inp, self.h.frame_counts, &mut self.h.counted);
         }
         self.h.mouse_reads = 0;
+        if let Some(f) = self.h.far.as_deref_mut() {
+            f.restore(m);
+        }
         let h = &mut self.h;
         let r = m.guard(|m| mainloop::iteration(m, h)).flatten();
         if let Some(msg) = m.unhooked_fatal.take() {
