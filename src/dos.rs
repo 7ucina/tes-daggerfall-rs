@@ -6,7 +6,9 @@
 //! lowest free handle from 5.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 
 pub const CWD: &str = "DAGGER";
 
@@ -19,9 +21,52 @@ pub const ERR_HANDLE: u16 = 6;
 struct DosFile {
     /// Key into `written` (None for the standard devices).
     name: Option<String>,
-    data: Vec<u8>,
+    data: Data,
     pos: usize,
     device: bool,
+}
+
+/// An open file's bytes: in memory, or a host file only read so far, read
+/// where asked (the archives the game keeps open - BLOCKS.BSA, ARCH3D.BSA,
+/// WOODS.WLD, MAPS.BSA - are ~110 MB the game reads a little of). The first
+/// write takes a host file into memory.
+#[derive(Clone)]
+enum Data {
+    Mem(Vec<u8>),
+    Host(Arc<Mutex<std::fs::File>>, usize),
+}
+
+impl Data {
+    fn len(&self) -> usize {
+        match self {
+            Data::Mem(v) => v.len(),
+            Data::Host(_, n) => *n,
+        }
+    }
+
+    /// The bytes start..end (within the length).
+    fn get(&self, start: usize, end: usize) -> Vec<u8> {
+        match self {
+            Data::Mem(v) => v[start..end].to_vec(),
+            Data::Host(f, _) => {
+                let mut b = vec![0; end - start];
+                let mut f = f.lock().unwrap();
+                f.seek(SeekFrom::Start(start as u64)).and_then(|_| f.read_exact(&mut b)).expect("read an open host file");
+                b
+            }
+        }
+    }
+
+    /// The bytes in memory, read in whole first if they are the host's.
+    fn mem(&mut self) -> &mut Vec<u8> {
+        if let Data::Host(..) = self {
+            *self = Data::Mem(self.get(0, self.len()));
+        }
+        match self {
+            Data::Mem(v) => v,
+            Data::Host(..) => unreachable!(),
+        }
+    }
 }
 
 /// A directory entry as find first/next report it.
@@ -73,7 +118,7 @@ impl Dos {
     pub fn new(root: Option<PathBuf>) -> Dos {
         let mut d = Dos { root, clock: CLOCK, ..Default::default() };
         for h in 0..5 {
-            d.handles.insert(h, DosFile { name: None, data: Vec::new(), pos: 0, device: true });
+            d.handles.insert(h, DosFile { name: None, data: Data::Mem(Vec::new()), pos: 0, device: true });
         }
         d
     }
@@ -123,7 +168,7 @@ impl Dos {
     pub fn open(&mut self, path: &str) -> Result<u16, u16> {
         let k = Self::key(path);
         let data = if let Some(w) = self.written.get(&k) {
-            w.clone()
+            Data::Mem(w.clone())
         } else if self.deleted.contains(&k) {
             return Err(ERR_NOT_FOUND);
         } else {
@@ -131,7 +176,9 @@ impl Dos {
             if host.is_dir() {
                 return Err(ERR_NOT_FOUND);
             }
-            std::fs::read(&host).map_err(|_| ERR_NOT_FOUND)?
+            let f = std::fs::File::open(&host).map_err(|_| ERR_NOT_FOUND)?;
+            let n = f.metadata().map_err(|_| ERR_NOT_FOUND)?.len() as usize;
+            Data::Host(Arc::new(Mutex::new(f)), n)
         };
         let h = self.free_handle();
         self.handles.insert(h, DosFile { name: Some(k), data, pos: 0, device: false });
@@ -143,7 +190,7 @@ impl Dos {
         let k = Self::key(path);
         self.written.insert(k.clone(), Vec::new());
         let h = self.free_handle();
-        self.handles.insert(h, DosFile { name: Some(k), data: Vec::new(), pos: 0, device: false });
+        self.handles.insert(h, DosFile { name: Some(k), data: Data::Mem(Vec::new()), pos: 0, device: false });
         Ok(h)
     }
 
@@ -180,7 +227,7 @@ impl Dos {
         let f = self.handles.get_mut(&h).ok_or(ERR_HANDLE)?;
         let start = f.pos.min(f.data.len());
         let end = f.pos.saturating_add(n as usize).min(f.data.len());
-        let got = f.data[start..end.max(start)].to_vec();
+        let got = f.data.get(start, end.max(start));
         f.pos += got.len();
         Ok(got)
     }
@@ -190,16 +237,17 @@ impl Dos {
         let f = self.handles.get_mut(&h).ok_or(ERR_HANDLE)?;
         if !f.device {
             // as the harness's Python slice assignment: past the end appends
+            let data = f.data.mem();
             if bytes.is_empty() {
-                f.data.truncate(f.pos);
+                data.truncate(f.pos);
             } else {
-                let start = f.pos.min(f.data.len());
-                let end = (f.pos + bytes.len()).min(f.data.len());
-                f.data.splice(start..end, bytes.iter().copied());
+                let start = f.pos.min(data.len());
+                let end = (f.pos + bytes.len()).min(data.len());
+                data.splice(start..end, bytes.iter().copied());
                 f.pos += bytes.len();
             }
             if let Some(k) = &f.name {
-                self.written.insert(k.clone(), f.data.clone());
+                self.written.insert(k.clone(), data.clone());
             }
         }
         Ok(bytes.len() as u32)
