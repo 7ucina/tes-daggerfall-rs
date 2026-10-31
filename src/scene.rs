@@ -160,6 +160,8 @@ pub struct Scene {
     /// distance 155610 lights within). Within it a light adds count x 256
     /// / distance shade levels (of 3Fh).
     pub lights: Vec<([f32; 3], f32, f32)>,
+    /// The pictures' clock [1343C0] (animated flats by the clock).
+    pub clock: u32,
     /// The light's brightness: its level (0..3Fh, the shade row 12A4F0
     /// patches in) over the day's 1Fh.
     pub brightness: f32,
@@ -224,6 +226,7 @@ pub fn capture(m: &Machine, dac: &[u8], last: Option<&Arc<Ground>>, meshes: &mut
     let light = m.r32(LIGHT);
     sc.shade = (light < m.r32(FULL_LIGHT)).then_some(light & !0xFF);
     sc.shade_row = sc.shade.and_then(|b| m.mem.get(b as usize..b as usize + 256).map(|r| r.to_vec()));
+    sc.clock = m.r32(0x13_43C0);
     sc.sun = [s(m, 0x19_85C8) as f32, s(m, 0x19_85CC) as f32, s(m, 0x19_85D0) as f32];
     // the light's level: its shade row (the full level 3Fh at [13691D]),
     // over the day's 1Fh
@@ -558,7 +561,30 @@ pub struct Picture {
     pub w: usize,
     pub h: usize,
     pub scale: i32,
+    /// Frame 0's texels (w x h).
     pub px: Vec<u8>,
+    /// An animated record's frames past the first (each w x h; the
+    /// record's own size), and its frame time (clock ticks a frame).
+    pub frames: Vec<Vec<u8>>,
+    pub frame_time: u32,
+}
+
+impl Picture {
+    /// The frame 135D00 shows for its argument `arg` (negative: by the
+    /// clock [1343C0] over the frame time) at `clock`.
+    pub fn frame_index(&self, arg: u32, clock: u32) -> usize {
+        let n = self.frames.len() + 1;
+        if n == 1 {
+            return 0;
+        }
+        let f = if (arg as i32) < 0 { clock / self.frame_time.max(1) } else { arg };
+        f as usize % n
+    }
+
+    /// Frame `k`'s texels.
+    pub fn texels(&self, k: usize) -> &[u8] {
+        if k == 0 { &self.px } else { self.frames.get(k - 1).map_or(&self.px, |f| f) }
+    }
 }
 
 /// The game's TEXTURE.nnn files' pictures, read from disk and kept.
@@ -592,11 +618,48 @@ fn read_texture_file(file: u32) -> Vec<Option<Picture>> {
             let rec = r32(26 + 20 * k + 2);
             let (w, h) = (r16(rec + 4).max(0) as usize, r16(rec + 6).max(0) as usize);
             let data = rec + r32(rec + 14);
-            if w == 0 || h == 0 || w > 256 || data + (h - 1) * 256 + w > d.len() {
+            if w == 0 || h == 0 || w > 256 || data > d.len() {
+                return None;
+            }
+            let frames_n = r16(rec + 0x14).max(1) as usize;
+            let scale = r16(rec + 24) as i32;
+            if frames_n > 1 {
+                // the frames' offsets (from the data) and run-length rows
+                // (136282: per row, zeros then literal bytes until its width)
+                let mut all = Vec::with_capacity(frames_n);
+                for f in 0..frames_n {
+                    let src = data + r32(data + 4 * f);
+                    let (fw, fh) = (r16(src).max(0) as usize, r16(src + 2).max(0) as usize);
+                    let mut px = vec![0u8; w * h];
+                    let mut at = src + 4;
+                    for y in 0..fh {
+                        let mut x = 0;
+                        while x < fw {
+                            let (Some(&z), Some(&n)) = (d.get(at), d.get(at + 1)) else { break };
+                            let (z, n) = (z as usize, n as usize);
+                            x += z;
+                            for i in 0..n {
+                                if y < h && x + i < w {
+                                    px[y * w + x + i] = d.get(at + 2 + i).copied().unwrap_or(0);
+                                }
+                            }
+                            at += 2 + n;
+                            x += n;
+                            if z == 0 && n == 0 {
+                                break;
+                            }
+                        }
+                    }
+                    all.push(px);
+                }
+                let px = all.remove(0);
+                return Some(Picture { w, h, scale, px, frames: all, frame_time: r16(rec + 0x16).max(1) as u32 });
+            }
+            if data + (h - 1) * 256 + w > d.len() {
                 return None;
             }
             let px = (0..h).flat_map(|y| d[data + y * 256..data + y * 256 + w].to_vec()).collect();
-            Some(Picture { w, h, scale: r16(rec + 24) as i32, px })
+            Some(Picture { w, h, scale, px, frames: Vec::new(), frame_time: 1 })
         })
         .collect()
 }

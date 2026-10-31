@@ -75,6 +75,8 @@ impl Inst {
 }
 
 const BB: u32 = 1;
+/// The loaded ground: lit darker, as the original's ground drawer lights it.
+const GROUND: u32 = 8;
 const OWN_COLOUR: u32 = 4;
 const RIGHT: u32 = 16;
 const TOP: u32 = 32;
@@ -316,12 +318,16 @@ fn fs(i: VOut) -> @location(0) vec4<f32> {
         let delta = pow(min(g + add, 2.03), 2.2) - pow(g, 2.2);
         point += vec3<f32>(1.0, 0.8, 0.6) * delta / max(u.light.y, 1e-4) * max(dot(n, to / d), 0.3);
     }
-    var c = albedo * (vec3<f32>(ambient + diffuse) + point) * u.light.y;
+    // the ground (and the coarse land beyond it) as the original's ground
+    // drawer lights it: darker than its walls (0.64 of them on the screen,
+    // by its pictures)
+    let k = select(1.0, 0.4, (i.flags & 12u) != 0u);
+    var c = albedo * k * (vec3<f32>(ambient + diffuse) + point) * u.light.y;
     if ((i.flags & 1u) != 0u) {
         // a billboard keeps the original's level for flats (full where it
         // draws them unshaded), the sun only shading it a little
         let level = select(u.light.w, 1.0, u.lamp.x > 0.5);
-        c = albedo * level * (0.85 + 0.15 * diffuse / max(u.sun.w, 0.001));
+        c = albedo * level * (1.0 + 0.15 * diffuse / max(u.sun.w, 0.001));
     }
     let d = length(i.wp);
     c = mix(c, u.fog.rgb, 1.0 - exp(-d * u.fog.w));
@@ -366,7 +372,8 @@ pub struct Gpu {
     sky: wgpu::RenderPipeline,
     over: wgpu::RenderPipeline,
     pics: wgpu::Texture,
-    layers: HashMap<u32, (u32, u32)>,
+    /// The layers by picture and frame.
+    layers: HashMap<(u32, usize), (u32, u32)>,
     max_layers: u32,
     pal: wgpu::Texture,
     shade: wgpu::Texture,
@@ -629,10 +636,16 @@ impl Gpu {
     /// The layer holding picture `pic`, uploaded the first time (all layers
     /// dropped when they run out); its (layer, width | height << 16).
     fn layer(&mut self, pic: u32) -> Option<(u32, u32)> {
-        if let Some(&l) = self.layers.get(&pic) {
+        self.layer_frame(pic, 0)
+    }
+
+    /// `layer` for frame `frame` of an animated picture.
+    fn layer_frame(&mut self, pic: u32, frame: usize) -> Option<(u32, u32)> {
+        if let Some(&l) = self.layers.get(&(pic, frame)) {
             return Some(l);
         }
-        let p = self.pictures.get(pic)?.clone();
+        let p = self.pictures.get(pic)?;
+        let p = daggerfall::scene::Picture { px: p.texels(frame).to_vec(), frames: Vec::new(), ..p.clone() };
         if self.layers.len() as u32 >= self.max_layers {
             self.layers.clear();
             self.stale = true;
@@ -642,13 +655,14 @@ impl Gpu {
         let px: Vec<u8> = (0..h as usize).flat_map(|y| p.px[y * p.w..y * p.w + w as usize].to_vec()).collect();
         write(&self.queue, &self.pics, layer, w, h, 1, &px);
         let l = (layer, w | h << 16);
-        self.layers.insert(pic, l);
+        self.layers.insert((pic, frame), l);
         Some(l)
     }
 
     /// A billboard's six vertices at `pos` (from its instance's origin).
-    fn billboard(&mut self, b: &daggerfall::scene::Billboard, pos: [f32; 3], out: &mut Vec<Vert>) {
-        let Some((layer, size)) = self.layer(b.pic) else { return };
+    fn billboard(&mut self, b: &daggerfall::scene::Billboard, pos: [f32; 3], clock: u32, out: &mut Vec<Vert>) {
+        let frame = self.pictures.get(b.pic).map_or(0, |p| p.frame_index(b.frame, clock));
+        let Some((layer, size)) = self.layer_frame(b.pic, frame) else { return };
         let Some(p) = self.pictures.get(b.pic) else { return };
         let k = (b.scale as f32 + p.scale as f32) / 256.0;
         let ext = [p.w as f32 * k / 2.0, p.h as f32 * k];
@@ -684,7 +698,7 @@ impl Gpu {
                 let mut vs = Vec::with_capacity(mesh.len());
                 for v in &mesh {
                     let Some((layer, size)) = self.layer(v.pic) else { continue };
-                    vs.push(Vert { pos: v.pos, uv: v.uv, layer, size, flags: 0, ext: [0.0; 2] });
+                    vs.push(Vert { pos: v.pos, uv: v.uv, layer, size, flags: GROUND, ext: [0.0; 2] });
                 }
                 let buf = self.buffer(&vs, wgpu::BufferUsages::VERTEX);
                 self.ground = Some((g.key, buf, vs.len() as u32, origin));
@@ -692,7 +706,7 @@ impl Gpu {
                 let mut ts = Vec::new();
                 for (b, _) in g.trees() {
                     let p = [(b.pos[0] - origin[0]) as f32, (b.pos[1] - origin[1]) as f32, (b.pos[2] - origin[2]) as f32];
-                    self.billboard(&b, p, &mut ts);
+                    self.billboard(&b, p, 0, &mut ts);
                 }
                 let buf = self.buffer(&ts, wgpu::BufferUsages::VERTEX);
                 self.trees = Some((g.key, buf, ts.len() as u32, origin));
@@ -741,7 +755,7 @@ impl Gpu {
         let mut bills = Vec::with_capacity(sc.billboards.len() * 6);
         for b in &sc.billboards {
             let p = rel(b.pos);
-            self.billboard(b, [p[0] as f32, p[1] as f32, p[2] as f32], &mut bills);
+            self.billboard(b, [p[0] as f32, p[1] as f32, p[2] as f32], sc.clock, &mut bills);
         }
         // the instances: 0 the camera's, 1 the ground's (and its trees'),
         // 2 the land's, then the models'
@@ -931,9 +945,9 @@ impl Gpu {
         // (the shade row's ratio is of gamma-encoded colours: linear, it
         // is its 2.2th power)
         let level = sc.brightness.max(0.05).powf(2.2);
-        // the reference: three parts level ground in the sun, one part a
-        // wall in shade
-        let exposure = level / (0.75 * (ambient + strength * height) + 0.25 * ambient * 0.85);
+        // the reference: level ground in the sun comes out as the original
+        // draws it (walls in shade darker, as under a sun they are)
+        let exposure = level / (ambient + strength * height);
         u.sun = [dir[0], dir[1], dir[2], strength];
         // the sun's view: forward along the light (away from the sun)
         let f = [-dir[0], -dir[1], -dir[2]];
