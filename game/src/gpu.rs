@@ -70,9 +70,13 @@ struct Uniforms {
     sh_r: [f32; 4],
     sh_u: [f32; 4],
     sh_f: [f32; 4],
-    /// The light the player carries (indoors and in dungeons): strength,
-    /// reach (world units), unused.
+    /// w: the scene's light level (gamma, 1 the day's).
     lamp: [f32; 4],
+    /// The scene's point lights (camera-relative position, reach in w),
+    /// their strengths in `light_k`, and how many.
+    lights: [[f32; 4]; 16],
+    light_k: [[f32; 4]; 4],
+    nlights: [u32; 4],
 }
 
 /// The shadows' map size, and the half-width and depth they cover (world
@@ -84,7 +88,8 @@ const SHADOW_DEPTH: f32 = 40000.0;
 const SHADER: &str = r#"
 struct U { proj: vec4<f32>, view0: vec4<f32>, view1: vec4<f32>, view2: vec4<f32>, misc: vec4<f32>, offset: vec4<f32>,
             sun: vec4<f32>, light: vec4<f32>, fog: vec4<f32>,
-            sh_r: vec4<f32>, sh_u: vec4<f32>, sh_f: vec4<f32>, lamp: vec4<f32> };
+            sh_r: vec4<f32>, sh_u: vec4<f32>, sh_f: vec4<f32>, lamp: vec4<f32>,
+            lights: array<vec4<f32>, 16>, light_k: array<vec4<f32>, 4>, nlights: vec4<u32> };
 @group(0) @binding(0) var<uniform> u: U;
 @group(0) @binding(1) var pics: texture_2d_array<u32>;
 @group(0) @binding(2) var pal: texture_2d<f32>;
@@ -228,11 +233,23 @@ fn fs(i: VOut) -> @location(0) vec4<f32> {
         diffuse *= sunlit(i.wp, n);
     }
     let ambient = u.light.x * (0.85 + 0.15 * max(-n.y, 0.0));
-    // the carried light: from the eye, falling off to nothing at its reach
-    let d0 = length(i.wp);
-    let fall = max(1.0 - d0 / max(u.lamp.y, 1.0), 0.0);
-    let lamp = u.lamp.x * fall * fall * max(dot(n, -i.wp / max(d0, 1.0)), 0.25);
-    var c = albedo * (ambient + diffuse + lamp) * u.light.y;
+    // the game's lights (the player's own among them) as 155610 adds
+    // them: count x 256 / distance shade levels within their reach, here in
+    // linear light over the scene's level, eased off near the reach, warm
+    let g = u.lamp.w;
+    var point = vec3<f32>(0.0);
+    for (var k = 0u; k < u.nlights.x; k++) {
+        let l = u.lights[k];
+        let to = l.xyz - i.wp;
+        let d = max(length(to), 16.0);
+        let edge = clamp((l.w - d) / (0.25 * l.w), 0.0, 1.0);
+        // (a quarter of 155610's sum for flats: the walls' generated light
+        // routines light them so, by the original's pictures)
+        let add = u.light_k[k / 4u][k % 4u] * 256.0 / d / 31.0 * edge * 0.25;
+        let delta = pow(min(g + add, 2.03), 2.2) - pow(g, 2.2);
+        point += vec3<f32>(1.0, 0.8, 0.6) * delta / max(u.light.y, 1e-4) * max(dot(n, to / d), 0.3);
+    }
+    var c = albedo * (vec3<f32>(ambient + diffuse) + point) * u.light.y;
     if ((i.flags & 1u) != 0u) {
         // a billboard keeps the original's level for flats (full where it
         // draws them unshaded), the sun only shading it a little
@@ -682,6 +699,9 @@ impl Gpu {
             sh_u: [0.0; 4],
             sh_f: [0.0; 4],
             lamp: [0.0; 4],
+            lights: [[0.0; 4]; 16],
+            light_k: [[0.0; 4]; 4],
+            nlights: [0; 4],
         };
         let u = self.lighting(sc, u);
         self.queue.write_buffer(&self.uniforms, 0, bytemuck::bytes_of(&u));
@@ -852,9 +872,20 @@ impl Gpu {
         u.light = [ambient, exposure, if self.lit { 1.0 } else { 0.0 }, level];
         // indoors and in dungeons the player's light brings the near walls
         // up to the day's brightness, falling off down the corridor
-        if sc.area != 1 {
-            u.lamp = [1.4, 2400.0, 0.0, 0.0];
+        u.lamp = [0.0, 0.0, 0.0, sc.brightness];
+        // the nearest 16 of the game's lights
+        let c = sc.camera.pos;
+        let mut ls: Vec<_> = sc
+            .lights
+            .iter()
+            .map(|&(p, k, r)| ([(p[0] as f64 - c[0]) as f32, (p[1] as f64 - c[1]) as f32, (p[2] as f64 - c[2]) as f32], k, r))
+            .collect();
+        ls.sort_by(|a, b| (a.0[0].hypot(a.0[2])).total_cmp(&b.0[0].hypot(b.0[2])));
+        for (i, (p, k, r)) in ls.iter().take(16).enumerate() {
+            u.lights[i] = [p[0], p[1], p[2], r.max(1.0)];
+            u.light_k[i / 4][i % 4] = *k;
         }
+        u.nlights[0] = ls.len().min(16) as u32;
         // the horizon's colour: the sky's row a little above the horizon
         let row = ((sc.camera.proj[3] / 256.0) as usize).saturating_sub(4).min(199);
         let mut c = [0f32; 3];

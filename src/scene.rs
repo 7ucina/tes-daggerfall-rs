@@ -133,6 +133,12 @@ pub struct Scene {
     /// The sun's direction as the sky works it out (35129 at 1985C8: x, y
     /// down, z), toward the sun.
     pub sun: [f32; 3],
+    /// The scene's point lights (136AF0's records, not the kind-8 ones; the
+    /// player's own among them): world position, count (strength, at most
+    /// 20h) and reach (world units: the square root of +14h, the squared
+    /// distance 155610 lights within). Within it a light adds count x 256
+    /// / distance shade levels (of 3Fh).
+    pub lights: Vec<([f32; 3], f32, f32)>,
     /// The light's brightness: its level (0..3Fh, the shade row 12A4F0
     /// patches in) over the day's 1Fh.
     pub brightness: f32,
@@ -204,6 +210,13 @@ pub fn capture(m: &Machine, dac: &[u8], last: Option<&Arc<Ground>>) -> Scene {
     let level = ((light as i64 - (full as i64 - 0x3F00)) >> 8).clamp(0, 0x3F);
     sc.brightness = level as f32 / 31.0;
     let n = (m.r32(0x13_690D) as i32).clamp(0, 0x20) as u32;
+    for i in 0..n {
+        let r = 0x13_6540 + 0x1D * i;
+        if m.r32(r + 0x18) != 8 && m.r32(r + 0xC) as i32 > 0 {
+            let reach = (m.r32(r + 0x14) as i32).max(0) as f32;
+            sc.lights.push(([s(m, r) as f32, s(m, r + 4) as f32, s(m, r + 8) as f32], m.r32(r + 0xC) as f32, reach.sqrt()));
+        }
+    }
     sc.flats_unlit = sc.shade.is_none()
         || (0..n).any(|i| m.r32(0x13_6540 + 0x1D * i + 0x18) == 8 && m.r32(0x13_6540 + 0x1D * i + 0xC) as i32 > 0);
     models(m, &mut sc);
