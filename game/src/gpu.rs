@@ -378,10 +378,36 @@ fn vs_screen(@builtin(vertex_index) k: u32) -> SOut {
     return o;
 }
 
+fn sky_texel(p: vec2<i32>) -> vec3<f32> {
+    let q = clamp(p, vec2<i32>(0, 0), vec2<i32>(319, 199));
+    return textureLoad(pal, vec2<i32>(i32(textureLoad(screen, q, 0).r), 0), 0).rgb;
+}
+
+// the original's sky, smoothed (bilinear between its palette colours),
+// with the sun's disc and glow where the game's sun is
 @fragment
 fn fs_sky(i: SOut) -> @location(0) vec4<f32> {
-    let p = vec2<i32>(i32(i.at.x), i32(i.at.y));
-    return textureLoad(pal, vec2<i32>(i32(textureLoad(screen, p, 0).r), 0), 0);
+    if (u.light.z < 0.5) {
+        return vec4<f32>(sky_texel(vec2<i32>(i32(i.at.x), i32(i.at.y))), 1.0);
+    }
+    let g = i.at - vec2<f32>(0.5);
+    let p0 = vec2<i32>(floor(g));
+    let f = g - floor(g);
+    let top = mix(sky_texel(p0), sky_texel(p0 + vec2<i32>(1, 0)), f.x);
+    let bot = mix(sky_texel(p0 + vec2<i32>(0, 1)), sky_texel(p0 + vec2<i32>(1, 1)), f.x);
+    var c = pow(mix(top, bot, f.y), vec3<f32>(2.2));
+    // the pixel's direction in the world: the view matrix undone
+    let v = vec3<f32>((i.at.x - u.proj.y) / u.proj.x, (i.at.y - u.proj.w) / u.proj.z, 1.0);
+    let a = u.view0.xyz;
+    let b = u.view1.xyz;
+    let e = u.view2.xyz;
+    let d = normalize(v.x * cross(b, e) + v.y * cross(e, a) + v.z * cross(a, b));
+    let s = max(dot(d, u.sun.xyz), 0.0);
+    if (u.sun.w > 0.0 && u.cam.w < 0.5) {
+        let warm = vec3<f32>(1.0, 0.85, 0.6);
+        c += warm * (pow(s, 6.0) * 0.12 + pow(s, 60.0) * 0.35) * u.light.y + vec3<f32>(1.0, 0.97, 0.9) * smoothstep(0.9993, 0.9996, s) * 3.0;
+    }
+    return vec4<f32>(pow(c, vec3<f32>(1.0 / 2.2)), 1.0);
 }
 
 fn hash2(p: vec2<f32>) -> vec2<f32> {
