@@ -75,6 +75,10 @@ pub struct Vertex {
     pub pos: [f32; 3],
     pub uv: [f32; 2],
     pub pic: u32,
+    /// The plane's own light (its +1 byte, shade levels added to the
+    /// scene's: 15BC71 draws it unlit from the full level on - windows and
+    /// lamps by night).
+    pub glow: u8,
 }
 
 /// A model's mesh: its planes as triangles (three vertices each) in the
@@ -107,6 +111,9 @@ pub struct Billboard {
     pub frame: u32,
     pub upright: bool,
     pub scale: u32,
+    /// The flat's own light (+44h's third byte, shade levels added to the
+    /// scene's by 155610).
+    pub glow: u8,
 }
 
 /// The view as the original projects it.
@@ -370,7 +377,7 @@ fn mesh(m: &Machine, model: u32) -> Vec<Vertex> {
                     let uv = [((u0 + dot(au)) / 16.0) as f32, ((v0 + dot(av)) / 16.0) as f32];
                     // the vertices are in 256ths of a world unit
                     let pos = [(mv[0] / 256.0) as f32, (mv[1] / 256.0) as f32, (mv[2] / 256.0) as f32];
-                    pts.push(Vertex { pos, uv, pic: tex });
+                    pts.push(Vertex { pos, uv, pic: tex, glow: m.r8(p + 1) });
                 }
                 // a fan from the first point
                 for j in 1..pts.len().saturating_sub(1) {
@@ -403,6 +410,7 @@ fn billboards(m: &Machine, sc: &mut Scene) {
             frame: m.r32(surf + 0x4C),
             upright: (4..=7).contains(&kind),
             scale: m.r32(surf + 0x44) & 0xFFFF,
+            glow: (m.r32(surf + 0x44) >> 16) as u8,
         });
     }
 }
@@ -484,6 +492,7 @@ impl Ground {
                         frame: 0,
                         upright: true,
                         scale: 0x100,
+                        glow: 0,
                     };
                     out.push((b, (tx, tz)));
                 }
@@ -534,7 +543,7 @@ impl Ground {
                     let pic = (self.file << 7) | (rot & 0x3F) as u32;
                     let uv = turn(rot);
                     let c = [corner(tx, tz), corner(tx + 1, tz), corner(tx, tz + 1), corner(tx + 1, tz + 1)];
-                    let v = |k: usize| Vertex { pos: c[k], uv: uv[k], pic };
+                    let v = |k: usize| Vertex { pos: c[k], uv: uv[k], pic, glow: 0 };
                     if self.heights[i] & 0x80 != 0 {
                         out.extend([v(0), v(1), v(2), v(1), v(3), v(2)]);
                     } else {

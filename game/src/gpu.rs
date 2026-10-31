@@ -350,11 +350,18 @@ fn fs(i: VOut) -> @location(0) vec4<f32> {
     // drawer lights it: darker than its walls (0.64 of them on the screen,
     // by its pictures)
     let k = select(1.0, 0.4, (i.flags & 12u) != 0u);
+    // the surface's own light (its plane's or flat's shade levels over the
+    // scene's), as bright as the original draws it
+    let own = f32((i.flags >> 16u) & 0xFFu) / 31.0;
+    if (own > 0.0) {
+        // at most the full level: unlit, the palette's own colour
+        point += vec3<f32>(max(pow(min(g + own, 1.0), 2.2) - pow(g, 2.2), 0.0)) / max(u.light.y, 1e-4);
+    }
     var c = albedo * k * (vec3<f32>(ambient + diffuse) + point) * u.light.y;
     if ((i.flags & 1u) != 0u) {
         // a billboard keeps the original's level for flats (full where it
         // draws them unshaded), the sun only shading it a little
-        let level = select(u.light.w, 1.0, u.lamp.x > 0.5);
+        let level = select(pow(min(g + own, 1.0), 2.2), 1.0, u.lamp.x > 0.5);
         c = albedo * level * (1.0 + 0.15 * diffuse / max(u.sun.w, 0.001));
     }
     if (is_water) {
@@ -791,7 +798,7 @@ impl Gpu {
         let k = (b.scale as f32 + p.scale as f32) / 256.0;
         let ext = [p.w as f32 * k / 2.0, p.h as f32 * k];
         let (pw, ph) = (p.w as f32 - 0.001, p.h as f32 - 0.001);
-        let base = BB | if b.upright { UPRIGHT } else { 0 };
+        let base = BB | if b.upright { UPRIGHT } else { 0 } | (b.glow as u32) << 16;
         let v = |corner: u32, uv: [f32; 2]| Vert { pos, uv, layer, size, flags: base | corner, ext };
         let (tl, tr, bl, br) = (v(TOP, [0.0, 0.0]), v(TOP | RIGHT, [pw, 0.0]), v(0, [0.0, ph]), v(RIGHT, [pw, ph]));
         out.extend([tl, tr, bl, tr, br, bl]);
@@ -867,7 +874,7 @@ impl Gpu {
             for t in i.mesh.verts.chunks(3) {
                 let Some((layer, size)) = self.layer(t[0].pic) else { continue };
                 for v in t {
-                    vs.push(Vert { pos: v.pos, uv: v.uv, layer, size, flags: 0, ext: [0.0; 2] });
+                    vs.push(Vert { pos: v.pos, uv: v.uv, layer, size, flags: (v.glow as u32) << 16, ext: [0.0; 2] });
                 }
             }
             let buf = self.buffer(&vs, wgpu::BufferUsages::VERTEX);
