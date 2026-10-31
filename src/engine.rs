@@ -301,6 +301,8 @@ pub struct Defaults {
     /// the original's renderer is called; the last frame's in `scene`.
     pub scene_capture: bool,
     pub scene: Option<crate::scene::Scene>,
+    /// The models' meshes made so far (scene.rs).
+    meshes: crate::scene::Meshes,
     /// With a capture: the world units the captured objects reach outdoors
     /// (0: the original's own cut-off) - the object pass run again
     /// speculatively at that cut-off, all it did undone.
@@ -417,7 +419,7 @@ impl Defaults {
                         return;
                     }
                 }
-                crate::scene::models_into(m, sc, &skip);
+                crate::scene::models_into(m, sc, &skip, &mut self.meshes);
                 crate::scene::billboards_into(m, sc);
             });
         });
@@ -454,7 +456,7 @@ impl Defaults {
         // draws its view, and the screen kept before and after it (what
         // changes after is the interface drawn over the view)
         if addr == 0x12_A870 && !self.far_pass && self.scene_capture {
-            let mut sc = crate::scene::capture(m, &self.dac, self.last_ground.as_ref());
+            let mut sc = crate::scene::capture(m, &self.dac, self.last_ground.as_ref(), &mut self.meshes);
             self.last_ground = sc.ground.clone();
             if self.scene_reach > 0 && sc.area == 1 {
                 self.far_capture(m, &mut sc);

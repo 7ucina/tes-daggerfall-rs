@@ -3,6 +3,14 @@
 //! original's own interface. It only reads the scene: the game is the
 //! original's either way.
 //!
+//! What doesn't change stays on the GPU: each model's mesh (made once on
+//! the game's side, scene.rs `Mesh`), the loaded ground, its trees and the
+//! coarse land are buffers kept while they last, placed each frame by an
+//! instance transform (a turn and the offset from the camera, worked out in
+//! f64); billboards are turned to the camera (or to the sun for its
+//! shadows) in the vertex shader, so a frame sends only the instances, the
+//! queued billboards, the uniforms and the original's screen.
+//!
 //! The pictures stay palette indices (a 256 x 256 layer each of an R8 array,
 //! fetched exactly and wrapped by their own size), the palette and the
 //! light's shade row are 256-entry lookups, so the colours are the
@@ -28,8 +36,8 @@ use std::collections::HashMap;
 use daggerfall::scene::{Pictures, Scene};
 use wgpu::util::DeviceExt;
 
-/// The loaded cells' trees, each with the tile it stands on.
-type Trees = Vec<(daggerfall::scene::Billboard, (i64, i64))>;
+/// A kept buffer: its key, vertices, count and world origin.
+type Kept = (u64, wgpu::Buffer, u32, [f64; 3]);
 
 /// A layer's size in texels.
 const LAYER: u32 = 256;
@@ -42,9 +50,35 @@ struct Vert {
     layer: u32,
     /// The picture's width | height << 16.
     size: u32,
-    /// Bit 0: colour 0 is clear (a billboard); bit 1: unshaded.
+    /// Bit 0: a billboard (colour 0 clear; `pos` its place, turned to the
+    /// eye by the corner bits 4 (right) and 5 (top), upright with bit 6);
+    /// bit 2: a colour of its own in `size` (the coarse land).
     flags: u32,
+    /// A billboard's half width and height.
+    ext: [f32; 2],
 }
+
+/// An instance: its turn (rows) and its offset from the camera.
+#[repr(C)]
+#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
+struct Inst {
+    r0: [f32; 4],
+    r1: [f32; 4],
+    r2: [f32; 4],
+    t: [f32; 4],
+}
+
+impl Inst {
+    fn at(t: [f64; 3]) -> Inst {
+        Inst { r0: [1.0, 0.0, 0.0, 0.0], r1: [0.0, 1.0, 0.0, 0.0], r2: [0.0, 0.0, 1.0, 0.0], t: [t[0] as f32, t[1] as f32, t[2] as f32, 0.0] }
+    }
+}
+
+const BB: u32 = 1;
+const OWN_COLOUR: u32 = 4;
+const RIGHT: u32 = 16;
+const TOP: u32 = 32;
+const UPRIGHT: u32 = 64;
 
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
@@ -56,8 +90,11 @@ struct Uniforms {
     view2: [f32; 4],
     /// near, far, shade on (1), unused.
     misc: [f32; 4],
-    /// Added to every position (the ground's origin less the camera).
-    offset: [f32; 4],
+    /// The billboards' right, level right and up (the camera's, or across
+    /// the sun's direction for its shadows).
+    bb_right: [f32; 4],
+    bb_flat: [f32; 4],
+    bb_up: [f32; 4],
     /// Toward the sun (normalized), and its strength (0 below the horizon).
     sun: [f32; 4],
     /// Ambient, exposure, lit (1: the modern lighting; 0 the original's
@@ -70,7 +107,8 @@ struct Uniforms {
     sh_r: [f32; 4],
     sh_u: [f32; 4],
     sh_f: [f32; 4],
-    /// w: the scene's light level (gamma, 1 the day's).
+    /// x: the flats unshaded (1); w: the scene's light level (gamma, 1 the
+    /// day's).
     lamp: [f32; 4],
     /// The scene's point lights (camera-relative position, reach in w),
     /// their strengths in `light_k`, and how many.
@@ -86,7 +124,8 @@ const SHADOW_HALF: f32 = 6000.0;
 const SHADOW_DEPTH: f32 = 40000.0;
 
 const SHADER: &str = r#"
-struct U { proj: vec4<f32>, view0: vec4<f32>, view1: vec4<f32>, view2: vec4<f32>, misc: vec4<f32>, offset: vec4<f32>,
+struct U { proj: vec4<f32>, view0: vec4<f32>, view1: vec4<f32>, view2: vec4<f32>, misc: vec4<f32>,
+            bb_right: vec4<f32>, bb_flat: vec4<f32>, bb_up: vec4<f32>,
             sun: vec4<f32>, light: vec4<f32>, fog: vec4<f32>,
             sh_r: vec4<f32>, sh_u: vec4<f32>, sh_f: vec4<f32>, lamp: vec4<f32>,
             lights: array<vec4<f32>, 16>, light_k: array<vec4<f32>, 4>, nlights: vec4<u32> };
@@ -121,10 +160,35 @@ fn sunlit(p: vec3<f32>, n: vec3<f32>) -> f32 {
     return lit / 9.0;
 }
 
+struct VIn {
+    @location(0) pos: vec3<f32>, @location(1) uv: vec2<f32>, @location(2) layer: u32,
+    @location(3) size: u32, @location(4) flags: u32, @location(5) ext: vec2<f32>,
+    @location(6) r0: vec4<f32>, @location(7) r1: vec4<f32>, @location(8) r2: vec4<f32>, @location(9) t: vec4<f32>,
+};
+
+// a vertex's place from the camera: the instance's turn and offset, a
+// billboard's corner turned to u.bb_*
+fn place(v: VIn) -> vec3<f32> {
+    var c = vec3<f32>(dot(v.r0.xyz, v.pos), dot(v.r1.xyz, v.pos), dot(v.r2.xyz, v.pos)) + v.t.xyz;
+    if ((v.flags & 1u) != 0u) {
+        let sx = select(-1.0, 1.0, (v.flags & 16u) != 0u);
+        let top = (v.flags & 32u) != 0u;
+        if ((v.flags & 64u) != 0u) {
+            c += u.bb_flat.xyz * sx * v.ext.x + vec3<f32>(0.0, -v.ext.y, 0.0) * select(0.0, 1.0, top);
+        } else {
+            c += u.bb_right.xyz * sx * v.ext.x + u.bb_up.xyz * select(-0.5, 0.5, top) * v.ext.y;
+        }
+    }
+    return c;
+}
+
 @vertex
-fn vs_shadow(@location(0) pos: vec3<f32>, @location(1) uv: vec2<f32>, @location(2) layer: u32,
-             @location(3) size: u32, @location(4) flags: u32) -> VOut {
-    let p = pos + u.offset.xyz;
+fn vs_shadow(v: VIn) -> VOut {
+    let p = place(v);
+    let uv = v.uv;
+    let layer = v.layer;
+    let size = v.size;
+    let flags = v.flags;
     let s = sun_space(p);
     var o: VOut;
     o.clip = vec4<f32>(s.x, s.y, s.z, 1.0);
@@ -159,9 +223,12 @@ struct VOut {
 };
 
 @vertex
-fn vs(@location(0) pos: vec3<f32>, @location(1) uv: vec2<f32>, @location(2) layer: u32,
-      @location(3) size: u32, @location(4) flags: u32) -> VOut {
-    let p = pos + u.offset.xyz;
+fn vs(vi: VIn) -> VOut {
+    let p = place(vi);
+    let uv = vi.uv;
+    let layer = vi.layer;
+    let size = vi.size;
+    let flags = vi.flags;
     let v = vec3<f32>(dot(u.view0.xyz, p), dot(u.view1.xyz, p), dot(u.view2.xyz, p));
     let n = u.misc.x;
     let f = u.misc.y;
@@ -184,7 +251,7 @@ fn vs(@location(0) pos: vec3<f32>, @location(1) uv: vec2<f32>, @location(2) laye
 
 fn colour(i: u32, flags: u32) -> vec4<f32> {
     var k = i;
-    if (u.misc.z > 0.5 && (flags & 2u) == 0u) {
+    if (u.misc.z > 0.5 && !((flags & 1u) != 0u && u.lamp.x > 0.5)) {
         k = textureLoad(shade, vec2<i32>(i32(i), 0), 0).r;
     }
     return textureLoad(pal, vec2<i32>(i32(k), 0), 0);
@@ -253,7 +320,7 @@ fn fs(i: VOut) -> @location(0) vec4<f32> {
     if ((i.flags & 1u) != 0u) {
         // a billboard keeps the original's level for flats (full where it
         // draws them unshaded), the sun only shading it a little
-        let level = select(u.light.w, 1.0, (i.flags & 2u) != 0u);
+        let level = select(u.light.w, 1.0, u.lamp.x > 0.5);
         c = albedo * level * (0.85 + 0.15 * diffuse / max(u.sun.w, 0.001));
     }
     let d = length(i.wp);
@@ -296,11 +363,8 @@ pub struct Gpu {
     world: wgpu::RenderPipeline,
     shadow: wgpu::RenderPipeline,
     shadow_map: wgpu::Texture,
-    no_shadow: wgpu::Texture,
-    shadow_cmp: wgpu::Sampler,
     sky: wgpu::RenderPipeline,
     over: wgpu::RenderPipeline,
-    layout: wgpu::BindGroupLayout,
     pics: wgpu::Texture,
     layers: HashMap<u32, (u32, u32)>,
     max_layers: u32,
@@ -310,14 +374,25 @@ pub struct Gpu {
     over_tex: wgpu::Texture,
     mask_tex: wgpu::Texture,
     uniforms: wgpu::Buffer,
-    ground_uniforms: wgpu::Buffer,
+    shadow_uniforms: wgpu::Buffer,
+    /// The bind groups: the world's (with the shadow map or without), the
+    /// interface's, the shadow pass's.
+    bind_lit: wgpu::BindGroup,
+    bind_dark: wgpu::BindGroup,
+    bind_over: wgpu::BindGroup,
+    bind_shadow: wgpu::BindGroup,
     /// The ground's mesh for its maps' fingerprint: vertices, count, origin.
-    ground: Option<(u64, wgpu::Buffer, u32, [f64; 3])>,
+    ground: Option<Kept>,
     /// The coarse land's, likewise (its key with the ground's).
-    land: Option<(u64, wgpu::Buffer, u32, [f64; 3])>,
-    land_uniforms: wgpu::Buffer,
-    /// The loaded cells' trees for the ground's key.
-    trees: Option<(u64, Trees)>,
+    land: Option<Kept>,
+    /// The loaded cells' trees (the ground's key and origin).
+    trees: Option<Kept>,
+    /// The models' meshes by fingerprint, with the frame each was last used.
+    meshes: HashMap<u64, (wgpu::Buffer, u32, u64)>,
+    frame: u64,
+    /// Set when the pictures' layers were dropped (the kept buffers name
+    /// them): everything kept is made again.
+    stale: bool,
     /// The depth buffer, kept while the size stays.
     depth: Option<wgpu::Texture>,
     pictures: Pictures,
@@ -399,8 +474,12 @@ impl Gpu {
                 bias: wgpu::DepthBiasState::default(),
             })
         };
-        let attrs = wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x2, 2 => Uint32, 3 => Uint32, 4 => Uint32];
-        let vbuf = [wgpu::VertexBufferLayout { array_stride: std::mem::size_of::<Vert>() as u64, step_mode: wgpu::VertexStepMode::Vertex, attributes: &attrs }];
+        let attrs = wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x2, 2 => Uint32, 3 => Uint32, 4 => Uint32, 5 => Float32x2];
+        let iattrs = wgpu::vertex_attr_array![6 => Float32x4, 7 => Float32x4, 8 => Float32x4, 9 => Float32x4];
+        let vbuf = [
+            wgpu::VertexBufferLayout { array_stride: std::mem::size_of::<Vert>() as u64, step_mode: wgpu::VertexStepMode::Vertex, attributes: &attrs },
+            wgpu::VertexBufferLayout { array_stride: std::mem::size_of::<Inst>() as u64, step_mode: wgpu::VertexStepMode::Instance, attributes: &iattrs },
+        ];
         let target = [Some(wgpu::ColorTargetState { format, blend: None, write_mask: wgpu::ColorWrites::ALL })];
         let pipeline = |vs: &str, fs: &str, buffers: &[wgpu::VertexBufferLayout], depth_stencil| {
             device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
@@ -467,7 +546,7 @@ impl Gpu {
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
-        let ground_uniforms = device.create_buffer(&wgpu::BufferDescriptor {
+        let shadow_uniforms = device.create_buffer(&wgpu::BufferDescriptor {
             label: None,
             size: std::mem::size_of::<Uniforms>() as u64,
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
@@ -490,29 +569,48 @@ impl Gpu {
             });
             queue.submit([enc.finish()]);
         }
-        let land_uniforms = device.create_buffer(&wgpu::BufferDescriptor {
-            label: None,
-            size: std::mem::size_of::<Uniforms>() as u64,
-            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
+        let tv = |t: &wgpu::Texture| t.create_view(&wgpu::TextureViewDescriptor::default());
+        let pics_view = pics.create_view(&wgpu::TextureViewDescriptor { dimension: Some(wgpu::TextureViewDimension::D2Array), ..Default::default() });
+        let group = |uniforms: &wgpu::Buffer, screen: &wgpu::Texture, shadows: &wgpu::Texture| {
+            device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: None,
+                layout: &layout,
+                entries: &[
+                    wgpu::BindGroupEntry { binding: 0, resource: uniforms.as_entire_binding() },
+                    wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(&pics_view) },
+                    wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::TextureView(&tv(&pal)) },
+                    wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::TextureView(&tv(&shade)) },
+                    wgpu::BindGroupEntry { binding: 4, resource: wgpu::BindingResource::TextureView(&tv(screen)) },
+                    wgpu::BindGroupEntry { binding: 5, resource: wgpu::BindingResource::TextureView(&tv(&mask_tex)) },
+                    wgpu::BindGroupEntry { binding: 6, resource: wgpu::BindingResource::TextureView(&tv(shadows)) },
+                    wgpu::BindGroupEntry { binding: 7, resource: wgpu::BindingResource::Sampler(&shadow_cmp) },
+                ],
+            })
+        };
+        let bind_lit = group(&uniforms, &sky_tex, &shadow_map);
+        let bind_dark = group(&uniforms, &sky_tex, &no_shadow);
+        let bind_over = group(&uniforms, &over_tex, &no_shadow);
+        let bind_shadow = group(&shadow_uniforms, &sky_tex, &no_shadow);
         Some(Gpu {
             depth: None,
             trees: None,
             land: None,
-            land_uniforms,
+            meshes: HashMap::new(),
+            frame: 0,
+            stale: false,
+            shadow_uniforms,
+            bind_lit,
+            bind_dark,
+            bind_over,
+            bind_shadow,
             shadow,
             shadow_map,
-            no_shadow,
-            shadow_cmp,
-            ground_uniforms,
             ground: None,
             device,
             queue,
             world,
             sky,
             over,
-            layout,
             pics,
             layers: HashMap::new(),
             max_layers,
@@ -537,6 +635,7 @@ impl Gpu {
         let p = self.pictures.get(pic)?.clone();
         if self.layers.len() as u32 >= self.max_layers {
             self.layers.clear();
+            self.stale = true;
         }
         let layer = self.layers.len() as u32;
         let (w, h) = (p.w.min(256) as u32, p.h.min(256) as u32);
@@ -547,127 +646,116 @@ impl Gpu {
         Some(l)
     }
 
-    /// The scene's triangles and billboards as vertices relative to the
-    /// camera.
-    /// `toward`: the billboards turned to face that way (the sun, for its
-    /// shadows) instead of the camera.
-    fn vertices(&mut self, sc: &Scene, toward: Option<[f32; 3]>) -> Vec<Vert> {
-        let c = sc.camera.pos;
-        let rel = |p: [f32; 3]| [(p[0] as f64 - c[0]) as f32, (p[1] as f64 - c[1]) as f32, (p[2] as f64 - c[2]) as f32];
-        let mut out = Vec::with_capacity(sc.triangles.len() + sc.billboards.len() * 6);
-        for t in sc.triangles.chunks(3) {
-            let Some((layer, size)) = self.layer(t[0].pic) else { continue };
-            for v in t {
-                out.push(Vert { pos: rel(v.pos), uv: v.uv, layer, size, flags: 0 });
-            }
-        }
-        // the camera's right and up in the world, for the billboards
-        let inv = invert(&sc.camera.view);
-        let axis = |v: [f64; 3]| -> [f64; 3] {
-            let r = [0, 1, 2].map(|i| inv[i][0] * v[0] + inv[i][1] * v[1] + inv[i][2] * v[2]);
-            let n = (r[0] * r[0] + r[1] * r[1] + r[2] * r[2]).sqrt().max(1e-9);
-            r.map(|x| x / n)
-        };
-        let right = axis([1.0, 0.0, 0.0]);
-        let up = axis([0.0, -1.0, 0.0]);
-        let flat_right = {
-            let n = (right[0] * right[0] + right[2] * right[2]).sqrt().max(1e-9);
-            [right[0] / n, 0.0, right[2] / n]
-        };
-        // facing the sun: across its direction on the level
-        let (right, flat_right) = match toward {
-            Some(d) => {
-                let n = ((d[0] * d[0] + d[2] * d[2]) as f64).sqrt();
-                let across = if n < 1e-6 { flat_right } else { [-d[2] as f64 / n, 0.0, d[0] as f64 / n] };
-                (across, across)
-            }
-            None => (right, flat_right),
-        };
-        let bflags = if sc.flats_unlit { 3 } else { 1 };
-        // the loaded cells' trees past the original's own 32 x 32 tiles
-        // (those are in its queue), within 1200 m
-        let mut extra = Vec::new();
-        if let Some(g) = &sc.ground {
-            if self.trees.as_ref().is_none_or(|t| t.0 != g.key) {
-                self.trees = Some((g.key, g.trees()));
-            }
-            let zz = g.origin_z - c[2];
-            // 13E8C8's first cell: 16 back from the camera's each way
-            let fx = (((c[0] as i64) >> 8) as u8).wrapping_sub(0x10);
-            let fz = (((zz as i64) >> 8) as u8).wrapping_sub(0x10);
-            for (b, (tx, tz)) in &self.trees.as_ref().unwrap().1 {
-                if (*tx as u8).wrapping_sub(fx) < 0x20 && (*tz as u8).wrapping_sub(fz) < 0x20 {
-                    continue;
-                }
-                let (dx, dz) = (b.pos[0] as f64 - c[0], b.pos[2] as f64 - c[2]);
-                // the shadows want only those their map covers
-                let reach = if toward.is_some() { SHADOW_HALF as f64 * 1.5 } else { 48_000.0 };
-                if dx * dx + dz * dz < reach * reach {
-                    extra.push(*b);
-                }
-            }
-        }
-        for b in sc.billboards.iter().chain(extra.iter()) {
-            let Some((layer, size)) = self.layer(b.pic) else { continue };
-            let Some(p) = self.pictures.get(b.pic) else { continue };
-            let k = (b.scale as f64 + p.scale as f64) / 256.0;
-            let (w, h) = (p.w as f64 * k, p.h as f64 * k);
-            let (pw, ph) = (p.w as f32, p.h as f32);
-            let base = [b.pos[0] as f64, b.pos[1] as f64, b.pos[2] as f64];
-            let (ax, (bot, top)) = if b.upright {
-                (flat_right, ([0.0, 0.0, 0.0], [0.0, -h, 0.0]))
-            } else {
-                (right, ([-up[0] * h / 2.0, -up[1] * h / 2.0, -up[2] * h / 2.0], [up[0] * h / 2.0, up[1] * h / 2.0, up[2] * h / 2.0]))
-            };
-            let corner = |s: f64, v: [f64; 3]| -> [f32; 3] {
-                let p = [base[0] + ax[0] * s * w / 2.0 + v[0], base[1] + ax[1] * s * w / 2.0 + v[1], base[2] + ax[2] * s * w / 2.0 + v[2]];
-                rel([p[0] as f32, p[1] as f32, p[2] as f32])
-            };
-            let q = [
-                Vert { pos: corner(-1.0, top), uv: [0.0, 0.0], layer, size, flags: bflags },
-                Vert { pos: corner(1.0, top), uv: [pw - 0.001, 0.0], layer, size, flags: bflags },
-                Vert { pos: corner(-1.0, bot), uv: [0.0, ph - 0.001], layer, size, flags: bflags },
-                Vert { pos: corner(1.0, bot), uv: [pw - 0.001, ph - 0.001], layer, size, flags: bflags },
-            ];
-            out.extend([q[0], q[1], q[2], q[1], q[3], q[2]]);
-        }
-        out
+    /// A billboard's six vertices at `pos` (from its instance's origin).
+    fn billboard(&mut self, b: &daggerfall::scene::Billboard, pos: [f32; 3], out: &mut Vec<Vert>) {
+        let Some((layer, size)) = self.layer(b.pic) else { return };
+        let Some(p) = self.pictures.get(b.pic) else { return };
+        let k = (b.scale as f32 + p.scale as f32) / 256.0;
+        let ext = [p.w as f32 * k / 2.0, p.h as f32 * k];
+        let (pw, ph) = (p.w as f32 - 0.001, p.h as f32 - 0.001);
+        let base = BB | if b.upright { UPRIGHT } else { 0 };
+        let v = |corner: u32, uv: [f32; 2]| Vert { pos, uv, layer, size, flags: base | corner, ext };
+        let (tl, tr, bl, br) = (v(TOP, [0.0, 0.0]), v(TOP | RIGHT, [pw, 0.0]), v(0, [0.0, ph]), v(RIGHT, [pw, ph]));
+        out.extend([tl, tr, bl, tr, br, bl]);
     }
 
-    /// Draw `sc` into `view` (w x h), the original's final screen `screen`
-    /// laid over where it drew after its view.
-    pub fn draw(&mut self, sc: &Scene, screen: &[u8], view: &wgpu::TextureView, w: u32, h: u32) {
-        let t0 = std::time::Instant::now();
-        let verts = self.vertices(sc, None);
-        let t_verts = t0.elapsed();
+    /// A kept buffer of `verts` (an empty one holds a dummy vertex).
+    fn buffer(&self, verts: &[Vert], usage: wgpu::BufferUsages) -> wgpu::Buffer {
+        let dummy = [0u8; std::mem::size_of::<Vert>()];
+        self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: None,
+            contents: if verts.is_empty() { &dummy } else { bytemuck::cast_slice(verts) },
+            usage,
+        })
+    }
+
+    /// The kept buffers brought up to the scene's ground, trees, land and
+    /// models.
+    fn keep(&mut self, sc: &Scene) {
+        if std::mem::take(&mut self.stale) {
+            self.ground = None;
+            self.trees = None;
+            self.land = None;
+            self.meshes.clear();
+        }
         if let Some(g) = &sc.ground {
             if self.ground.as_ref().is_none_or(|c| c.0 != g.key) {
                 let (origin, mesh) = g.mesh();
                 let mut vs = Vec::with_capacity(mesh.len());
                 for v in &mesh {
                     let Some((layer, size)) = self.layer(v.pic) else { continue };
-                    vs.push(Vert { pos: v.pos, uv: v.uv, layer, size, flags: 0 });
+                    vs.push(Vert { pos: v.pos, uv: v.uv, layer, size, flags: 0, ext: [0.0; 2] });
                 }
-                let buf = self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                    label: None,
-                    contents: if vs.is_empty() { &[0u8; 32] } else { bytemuck::cast_slice(&vs) },
-                    usage: wgpu::BufferUsages::VERTEX,
-                });
+                let buf = self.buffer(&vs, wgpu::BufferUsages::VERTEX);
                 self.ground = Some((g.key, buf, vs.len() as u32, origin));
+                // the trees from the same origin
+                let mut ts = Vec::new();
+                for (b, _) in g.trees() {
+                    let p = [(b.pos[0] - origin[0]) as f32, (b.pos[1] - origin[1]) as f32, (b.pos[2] - origin[2]) as f32];
+                    self.billboard(&b, p, &mut ts);
+                }
+                let buf = self.buffer(&ts, wgpu::BufferUsages::VERTEX);
+                self.trees = Some((g.key, buf, ts.len() as u32, origin));
             }
         }
         if let Some(l) = &sc.land {
             let key = l.key ^ sc.ground.as_ref().map_or(0, |g| g.key).rotate_left(17);
             if self.land.as_ref().is_none_or(|c| c.0 != key) {
                 let (origin, vs) = land_mesh(l, sc.ground.as_deref());
-                let buf = self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                    label: None,
-                    contents: if vs.is_empty() { &[0u8; 32] } else { bytemuck::cast_slice(&vs) },
-                    usage: wgpu::BufferUsages::VERTEX,
-                });
+                let buf = self.buffer(&vs, wgpu::BufferUsages::VERTEX);
                 self.land = Some((key, buf, vs.len() as u32, origin));
             }
         }
+        self.frame += 1;
+        for i in &sc.models {
+            let key = i.mesh.key;
+            if let Some(e) = self.meshes.get_mut(&key) {
+                e.2 = self.frame;
+                continue;
+            }
+            let mut vs = Vec::with_capacity(i.mesh.verts.len());
+            for t in i.mesh.verts.chunks(3) {
+                let Some((layer, size)) = self.layer(t[0].pic) else { continue };
+                for v in t {
+                    vs.push(Vert { pos: v.pos, uv: v.uv, layer, size, flags: 0, ext: [0.0; 2] });
+                }
+            }
+            let buf = self.buffer(&vs, wgpu::BufferUsages::VERTEX);
+            self.meshes.insert(key, (buf, vs.len() as u32, self.frame));
+        }
+        // meshes unused for a minute's frames go
+        if self.meshes.len() > 512 {
+            let now = self.frame;
+            self.meshes.retain(|_, e| now - e.2 < 4000);
+        }
+    }
+
+    /// Draw `sc` into `view` (w x h), the original's final screen `screen`
+    /// laid over where it drew after its view.
+    pub fn draw(&mut self, sc: &Scene, screen: &[u8], view: &wgpu::TextureView, w: u32, h: u32) {
+        let t0 = std::time::Instant::now();
+        self.keep(sc);
+        let c = sc.camera.pos;
+        let rel = |p: [f64; 3]| [p[0] - c[0], p[1] - c[1], p[2] - c[2]];
+        // the queued billboards, from the camera
+        let mut bills = Vec::with_capacity(sc.billboards.len() * 6);
+        for b in &sc.billboards {
+            let p = rel(b.pos);
+            self.billboard(b, [p[0] as f32, p[1] as f32, p[2] as f32], &mut bills);
+        }
+        // the instances: 0 the camera's, 1 the ground's (and its trees'),
+        // 2 the land's, then the models'
+        let origin = |k: &Option<Kept>| k.as_ref().map_or([0.0; 3], |k| k.3);
+        let mut insts = vec![Inst::at([0.0; 3]), Inst::at(rel(origin(&self.ground))), Inst::at(rel(origin(&self.land)))];
+        let mut draws = Vec::with_capacity(sc.models.len());
+        for i in &sc.models {
+            let Some(e) = self.meshes.get(&i.mesh.key) else { continue };
+            let t = rel(i.pos);
+            let row = |r: [f32; 3]| [r[0], r[1], r[2], 0.0];
+            insts.push(Inst { r0: row(i.rot[0]), r1: row(i.rot[1]), r2: row(i.rot[2]), t: [t[0] as f32, t[1] as f32, t[2] as f32, 0.0] });
+            draws.push((i.mesh.key, e.1, insts.len() as u32 - 1));
+        }
+        let t_verts = t0.elapsed();
         let mut pal = [0u8; 1024];
         for i in 0..256 {
             for k in 0..3 {
@@ -679,24 +767,37 @@ impl Gpu {
         if let Some(row) = &sc.shade_row {
             write(&self.queue, &self.shade, 0, 256, 1, 1, row);
         }
-        let sky = if sc.before.len() == 64000 { sc.before.clone() } else { vec![0; 64000] };
-        write(&self.queue, &self.sky_tex, 0, 320, 200, 1, &sky);
-        let over = if screen.len() == 64000 { screen.to_vec() } else { vec![0; 64000] };
-        write(&self.queue, &self.over_tex, 0, 320, 200, 1, &over);
+        let blank = [0u8; 64000];
+        write(&self.queue, &self.sky_tex, 0, 320, 200, 1, if sc.before.len() == 64000 { &sc.before } else { &blank });
+        let over: &[u8] = if screen.len() == 64000 { screen } else { &blank };
+        write(&self.queue, &self.over_tex, 0, 320, 200, 1, over);
         // the interface: what changed after the view, and the rows below it
         let rows = (2.0 * sc.camera.half_h).clamp(0.0, 200.0) as usize;
-        let mask: Vec<u8> = (0..64000)
-            .map(|i| (i / 320 >= rows || (sc.after.len() == 64000 && over[i] != sc.after[i])) as u8)
-            .collect();
+        let after = (sc.after.len() == 64000).then_some(&sc.after);
+        let mask: Vec<u8> = (0..64000).map(|i| (i / 320 >= rows || after.is_some_and(|a| over[i] != a[i])) as u8).collect();
         write(&self.queue, &self.mask_tex, 0, 320, 200, 1, &mask);
         let v = &sc.camera.view;
+        // the camera's right and up in the world, for the billboards
+        let inv = invert(v);
+        let axis = |d: [f64; 3]| -> [f32; 4] {
+            let r = [0, 1, 2].map(|i| inv[i][0] * d[0] + inv[i][1] * d[1] + inv[i][2] * d[2]);
+            let n = (r[0] * r[0] + r[1] * r[1] + r[2] * r[2]).sqrt().max(1e-9);
+            [(r[0] / n) as f32, (r[1] / n) as f32, (r[2] / n) as f32, 0.0]
+        };
+        let right = axis([1.0, 0.0, 0.0]);
+        let flat = {
+            let n = (right[0] * right[0] + right[2] * right[2]).sqrt().max(1e-9);
+            [right[0] / n, 0.0, right[2] / n, 0.0]
+        };
         let u = Uniforms {
             proj: [sc.camera.proj[0] as f32, (sc.camera.proj[1] / 256.0) as f32, sc.camera.proj[2] as f32, (sc.camera.proj[3] / 256.0) as f32],
             view0: [v[0][0] as f32, v[0][1] as f32, v[0][2] as f32, 0.0],
             view1: [v[1][0] as f32, v[1][1] as f32, v[1][2] as f32, 0.0],
             view2: [v[2][0] as f32, v[2][1] as f32, v[2][2] as f32, 0.0],
             misc: [8.0, 2_000_000.0, if sc.shade_row.is_some() { 1.0 } else { 0.0 }, if std::env::var_os("GPU_SHADOW_DEBUG").is_some() { 1.0 } else { 0.0 }],
-            offset: [0.0; 4],
+            bb_right: right,
+            bb_flat: flat,
+            bb_up: axis([0.0, -1.0, 0.0]),
             sun: [0.0; 4],
             light: [0.0; 4],
             fog: [0.0; 4],
@@ -708,53 +809,22 @@ impl Gpu {
             light_k: [[0.0; 4]; 4],
             nlights: [0; 4],
         };
-        let u = self.lighting(sc, u);
+        let mut u = self.lighting(sc, u);
+        u.lamp[0] = if sc.flats_unlit { 1.0 } else { 0.0 };
         self.queue.write_buffer(&self.uniforms, 0, bytemuck::bytes_of(&u));
-        let sverts = if self.lit && u.sun[3] > 0.0 { self.vertices(sc, Some([u.sun[0], u.sun[1], u.sun[2]])) } else { Vec::new() };
-        let ground = sc.ground.as_ref().and_then(|g| self.ground.as_ref().filter(|c| c.0 == g.key));
-        if let Some((_, _, _, o)) = ground {
-            let c = sc.camera.pos;
-            let gu = Uniforms { offset: [(o[0] - c[0]) as f32, (o[1] - c[1]) as f32, (o[2] - c[2]) as f32, 0.0], ..u };
-            self.queue.write_buffer(&self.ground_uniforms, 0, bytemuck::bytes_of(&gu));
-        }
-        let land = if sc.land.is_some() { self.land.as_ref() } else { None };
-        if let Some((_, _, _, o)) = land {
-            let c = sc.camera.pos;
-            let lu = Uniforms { offset: [(o[0] - c[0]) as f32, (o[1] - c[1]) as f32, (o[2] - c[2]) as f32, 0.0], ..u };
-            self.queue.write_buffer(&self.land_uniforms, 0, bytemuck::bytes_of(&lu));
-        }
-        let tv = |t: &wgpu::Texture| t.create_view(&wgpu::TextureViewDescriptor::default());
-        let pics_view = self.pics.create_view(&wgpu::TextureViewDescriptor { dimension: Some(wgpu::TextureViewDimension::D2Array), ..Default::default() });
-        let shadow_view = tv(&self.shadow_map);
-        let no_shadow_view = tv(&self.no_shadow);
-        let group = |uniforms: &wgpu::Buffer, screen: &wgpu::Texture, shadows: &wgpu::TextureView| {
-            self.device.create_bind_group(&wgpu::BindGroupDescriptor {
-                label: None,
-                layout: &self.layout,
-                entries: &[
-                    wgpu::BindGroupEntry { binding: 0, resource: uniforms.as_entire_binding() },
-                    wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(&pics_view) },
-                    wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::TextureView(&tv(&self.pal)) },
-                    wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::TextureView(&tv(&self.shade)) },
-                    wgpu::BindGroupEntry { binding: 4, resource: wgpu::BindingResource::TextureView(&tv(screen)) },
-                    wgpu::BindGroupEntry { binding: 5, resource: wgpu::BindingResource::TextureView(&tv(&self.mask_tex)) },
-                    wgpu::BindGroupEntry { binding: 6, resource: wgpu::BindingResource::TextureView(shadows) },
-                    wgpu::BindGroupEntry { binding: 7, resource: wgpu::BindingResource::Sampler(&self.shadow_cmp) },
-                ],
-            })
-        };
         let sunny = self.lit && u.sun[3] > 0.0;
-        let lit_view = if sunny { &shadow_view } else { &no_shadow_view };
-        let bind = group(&self.uniforms, &self.sky_tex, lit_view);
-        let bind_ground = group(&self.ground_uniforms, &self.sky_tex, lit_view);
-        let bind_land = group(&self.land_uniforms, &self.sky_tex, lit_view);
-        let bind_over = group(&self.uniforms, &self.over_tex, lit_view);
-        // the shadow pass binds the dummy map (the real one is its target)
-        let sbind = group(&self.uniforms, &self.sky_tex, &no_shadow_view);
-        let sbind_ground = group(&self.ground_uniforms, &self.sky_tex, &no_shadow_view);
-        let vb = self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+        if sunny {
+            // the billboards turned across the sun's direction for its shadows
+            let (d0, d2) = (u.sun[0], u.sun[2]);
+            let n = (d0 * d0 + d2 * d2).sqrt();
+            let across = if n < 1e-6 { flat } else { [-d2 / n, 0.0, d0 / n, 0.0] };
+            let su = Uniforms { bb_right: across, bb_flat: across, ..u };
+            self.queue.write_buffer(&self.shadow_uniforms, 0, bytemuck::bytes_of(&su));
+        }
+        let vb = self.buffer(&bills, wgpu::BufferUsages::VERTEX);
+        let ib = self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: None,
-            contents: if verts.is_empty() { &[0u8; 32] } else { bytemuck::cast_slice(&verts) },
+            contents: bytemuck::cast_slice(&insts),
             usage: wgpu::BufferUsages::VERTEX,
         });
         if self.depth.as_ref().is_none_or(|d| (d.width(), d.height()) != (w, h)) {
@@ -769,12 +839,24 @@ impl Gpu {
                 view_formats: &[],
             }));
         }
-        let dview = tv(self.depth.as_ref().unwrap());
-        let svb = self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: None,
-            contents: if sverts.is_empty() { &[0u8; 32] } else { bytemuck::cast_slice(&sverts) },
-            usage: wgpu::BufferUsages::VERTEX,
-        });
+        let dview = self.depth.as_ref().unwrap().create_view(&wgpu::TextureViewDescriptor::default());
+        let shadow_view = self.shadow_map.create_view(&wgpu::TextureViewDescriptor::default());
+        let ground = sc.ground.as_ref().and(self.ground.as_ref());
+        let trees = sc.ground.as_ref().and(self.trees.as_ref());
+        let land = sc.land.as_ref().and(self.land.as_ref());
+        // everything but the land: (vertices, count, instance)
+        let mut solids: Vec<(&wgpu::Buffer, u32, u32)> = Vec::new();
+        if !bills.is_empty() {
+            solids.push((&vb, bills.len() as u32, 0));
+        }
+        for k in [ground, trees].into_iter().flatten() {
+            solids.push((&k.1, k.2, 1));
+        }
+        for (key, n, inst) in &draws {
+            if let Some(e) = self.meshes.get(key) {
+                solids.push((&e.0, *n, *inst));
+            }
+        }
         let mut enc = self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: None });
         if sunny {
             let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
@@ -789,15 +871,11 @@ impl Gpu {
                 occlusion_query_set: None,
             });
             pass.set_pipeline(&self.shadow);
-            if !sverts.is_empty() {
-                pass.set_bind_group(0, &sbind, &[]);
-                pass.set_vertex_buffer(0, svb.slice(..));
-                pass.draw(0..sverts.len() as u32, 0..1);
-            }
-            if let Some((_, buf, n, _)) = ground {
-                pass.set_bind_group(0, &sbind_ground, &[]);
+            pass.set_bind_group(0, &self.bind_shadow, &[]);
+            pass.set_vertex_buffer(1, ib.slice(..));
+            for &(buf, n, i) in &solids {
                 pass.set_vertex_buffer(0, buf.slice(..));
-                pass.draw(0..*n, 0..1);
+                pass.draw(0..n, i..i + 1);
             }
         }
         {
@@ -816,27 +894,16 @@ impl Gpu {
                 timestamp_writes: None,
                 occlusion_query_set: None,
             });
-            pass.set_bind_group(0, &bind, &[]);
+            pass.set_bind_group(0, if sunny { &self.bind_lit } else { &self.bind_dark }, &[]);
             pass.set_pipeline(&self.sky);
             pass.draw(0..3, 0..1);
-            if !verts.is_empty() {
-                pass.set_pipeline(&self.world);
-                pass.set_vertex_buffer(0, vb.slice(..));
-                pass.draw(0..verts.len() as u32, 0..1);
-            }
-            if let Some((_, buf, n, _)) = ground {
-                pass.set_bind_group(0, &bind_ground, &[]);
-                pass.set_pipeline(&self.world);
+            pass.set_pipeline(&self.world);
+            pass.set_vertex_buffer(1, ib.slice(..));
+            for &(buf, n, i) in solids.iter().chain(land.map(|k| (&k.1, k.2, 2)).iter()) {
                 pass.set_vertex_buffer(0, buf.slice(..));
-                pass.draw(0..*n, 0..1);
+                pass.draw(0..n, i..i + 1);
             }
-            if let Some((_, buf, n, _)) = land {
-                pass.set_bind_group(0, &bind_land, &[]);
-                pass.set_pipeline(&self.world);
-                pass.set_vertex_buffer(0, buf.slice(..));
-                pass.draw(0..*n, 0..1);
-            }
-            pass.set_bind_group(0, &bind_over, &[]);
+            pass.set_bind_group(0, &self.bind_over, &[]);
             pass.set_pipeline(&self.over);
             pass.draw(0..3, 0..1);
         }
@@ -844,7 +911,7 @@ impl Gpu {
         self.queue.submit([enc.finish()]);
         if std::env::var_os("GPU_TIMES").is_some() {
             let _ = self.device.poll(wgpu::Maintain::Wait);
-            eprintln!("verts {} ({} shadow): {:?}, encoded {:?}, done {:?}", verts.len(), sverts.len(), t_verts, t_enc, t0.elapsed());
+            eprintln!("{} draws, {} billboard vertices: prepared {:?}, encoded {:?}, done {:?}", solids.len(), bills.len(), t_verts, t_enc, t0.elapsed());
         }
     }
 
@@ -970,7 +1037,8 @@ fn land_mesh(l: &daggerfall::farview::Land, ground: Option<&daggerfall::scene::G
             uv: [0.0, 0.0],
             layer: 0,
             size: c[0] as u32 | (c[1] as u32) << 8 | (c[2] as u32) << 16,
-            flags: 4,
+            flags: OWN_COLOUR,
+            ext: [0.0; 2],
         }
     };
     for i in 0..n - 1 {

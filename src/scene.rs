@@ -77,11 +77,32 @@ pub struct Vertex {
     pub pic: u32,
 }
 
+/// A model's mesh: its planes as triangles (three vertices each) in the
+/// model's own space (world units), made once for its data's fingerprint.
+#[derive(Clone, Debug, Default)]
+pub struct Mesh {
+    pub key: u64,
+    pub verts: Vec<Vertex>,
+}
+
+/// A model placed: its mesh, world position and turn (rows).
+#[derive(Clone, Debug)]
+pub struct Instance {
+    pub mesh: Arc<Mesh>,
+    pub pos: [f64; 3],
+    pub rot: [[f32; 3]; 3],
+}
+
+/// The meshes made so far, by fingerprint (kept by the capturer across
+/// frames; cleared past MESHES_KEPT).
+pub type Meshes = HashMap<u64, Arc<Mesh>>;
+const MESHES_KEPT: usize = 4096;
+
 /// A billboard: its world place, picture, frame, whether it stands on its
 /// place (upright) or is centred on it, and its size scale (100h = 1).
 #[derive(Clone, Copy, Debug)]
 pub struct Billboard {
-    pub pos: [f32; 3],
+    pub pos: [f64; 3],
     pub pic: u32,
     pub frame: u32,
     pub upright: bool,
@@ -106,8 +127,8 @@ pub struct Scene {
     pub camera: Camera,
     /// 1 outdoors, 2 a building, 3 a dungeon.
     pub area: u8,
-    /// Triangles (three vertices each), the models' and the ground's.
-    pub triangles: Vec<Vertex>,
+    /// The models placed.
+    pub models: Vec<Instance>,
     pub billboards: Vec<Billboard>,
     /// The palette (768 6-bit values) and the shade row's base (none at
     /// full light).
@@ -187,7 +208,7 @@ fn headings(m: &Machine, a: u32, b: u32, c: u32) -> [[f64; 3]; 3] {
 
 /// The frame's world, read out of the machine (see the module doc);
 /// `last` the previous frame's ground, kept when the maps are the same.
-pub fn capture(m: &Machine, dac: &[u8], last: Option<&Arc<Ground>>) -> Scene {
+pub fn capture(m: &Machine, dac: &[u8], last: Option<&Arc<Ground>>, meshes: &mut Meshes) -> Scene {
     let mut sc = Scene { area: m.r8(AREA), dac: dac.to_vec(), ..Scene::default() };
     let mut view = [[0f64; 3]; 3];
     for (i, v) in view.iter_mut().flatten().enumerate() {
@@ -219,7 +240,7 @@ pub fn capture(m: &Machine, dac: &[u8], last: Option<&Arc<Ground>>) -> Scene {
     }
     sc.flats_unlit = sc.shade.is_none()
         || (0..n).any(|i| m.r32(0x13_6540 + 0x1D * i + 0x18) == 8 && m.r32(0x13_6540 + 0x1D * i + 0xC) as i32 > 0);
-    models(m, &mut sc);
+    models_skipping(m, &mut sc, &[], meshes);
     billboards(m, &mut sc);
     if sc.area == 1 {
         sc.ground = match last {
@@ -236,8 +257,8 @@ pub fn queued_models(m: &Machine) -> Vec<u32> {
 }
 
 /// The models of the object queue (those in `skip` left out) into `sc`.
-pub fn models_into(m: &Machine, sc: &mut Scene, skip: &[u32]) {
-    models_skipping(m, sc, skip);
+pub fn models_into(m: &Machine, sc: &mut Scene, skip: &[u32], meshes: &mut Meshes) {
+    models_skipping(m, sc, skip, meshes);
 }
 
 /// The flats queue's billboards (those already in `sc` left out) into it.
@@ -245,18 +266,17 @@ pub fn billboards_into(m: &Machine, sc: &mut Scene) {
     let had = sc.billboards.len();
     let mut far = Scene { camera: sc.camera, ..Scene::default() };
     billboards(m, &mut far);
-    let near: Vec<(u32, [i32; 3])> =
-        sc.billboards[..had].iter().map(|b| (b.pic, b.pos.map(|v| v as i32))).collect();
-    sc.billboards.extend(far.billboards.into_iter().filter(|b| !near.contains(&(b.pic, b.pos.map(|v| v as i32)))));
+    let near: Vec<(u32, [i64; 3])> =
+        sc.billboards[..had].iter().map(|b| (b.pic, b.pos.map(|v| v as i64))).collect();
+    sc.billboards.extend(far.billboards.into_iter().filter(|b| !near.contains(&(b.pic, b.pos.map(|v| v as i64)))));
 }
 
-fn models(m: &Machine, sc: &mut Scene) {
-    models_skipping(m, sc, &[]);
-}
-
-fn models_skipping(m: &Machine, sc: &mut Scene, skip: &[u32]) {
+fn models_skipping(m: &Machine, sc: &mut Scene, skip: &[u32], meshes: &mut Meshes) {
     let n = m.r32(OBJECTS).min(0xC7);
     let len = m.mem.len() as u32;
+    if meshes.len() > MESHES_KEPT {
+        meshes.clear();
+    }
     for i in 0..n {
         let rec = m.r32(OBJECT_QUEUE + 8 * i + 4);
         if rec == 0 || rec + 0x38 > len || skip.contains(&rec) {
@@ -266,61 +286,91 @@ fn models_skipping(m: &Machine, sc: &mut Scene, skip: &[u32]) {
         if model == 0 || model + 0x40 > len {
             continue;
         }
-        let pos = [s(m, rec + 0x20), s(m, rec + 0x24), s(m, rec + 0x28)];
+        let Some(key) = fingerprint(m, model) else { continue };
+        let mesh = meshes.entry(key).or_insert_with(|| Arc::new(Mesh { key, verts: mesh(m, model) })).clone();
         let h = headings(m, m.r32(rec + 0x2C), m.r32(rec + 0x30), m.r32(rec + 0x34));
-        let verts = model.wrapping_add(m.r32(model + 0x30));
-        let axes = model.wrapping_add(m.r32(model + 0x18));
-        let mut p = model.wrapping_add(m.r32(model + 0x3C));
-        let planes = m.r32(model + 8).min(0x1000);
-        let world = |m: &Machine, off: u32| -> Option<[f64; 3]> {
-            let a = verts.wrapping_add(off);
-            if a + 12 > len {
-                return None;
-            }
-            // the vertices are in 256ths of a world unit
-            let v = [s(m, a) / 256.0, s(m, a + 4) / 256.0, s(m, a + 8) / 256.0];
-            Some([
-                pos[0] + h[0][0] * v[0] + h[0][1] * v[1] + h[0][2] * v[2],
-                pos[1] + h[1][0] * v[0] + h[1][1] * v[1] + h[1][2] * v[2],
-                pos[2] + h[2][0] * v[0] + h[2][1] * v[1] + h[2][2] * v[2],
-            ])
-        };
-        for k in 0..planes {
-            if p + 8 > len {
-                break;
-            }
-            let count = m.r8(p) as u32;
-            let tex = m.r16(p + 2) as u32;
-            if count >= 3 && p + 8 + 8 * count <= len && tex >= 0x100 {
-                let ax = axes + 0x18 * k;
-                let au = [s(m, ax), s(m, ax + 4), s(m, ax + 8)];
-                let av = [s(m, ax + 0xC), s(m, ax + 0x10), s(m, ax + 0x14)];
-                let origin = m.r32(p + 0xC) >> 4;
-                let (u0, v0) = ((origin & 0xFFFF) as u16 as i16 as f64, ((origin >> 16) as u16) as i16 as f64);
-                let first = m.r32(p + 8);
-                let model_v = |m: &Machine, off: u32| {
-                    let a = verts.wrapping_add(off);
-                    [s(m, a), s(m, a + 4), s(m, a + 8)]
-                };
-                let v0p = model_v(m, first);
+        sc.models.push(Instance {
+            mesh,
+            pos: [s(m, rec + 0x20), s(m, rec + 0x24), s(m, rec + 0x28)],
+            rot: h.map(|r| r.map(|v| v as f32)),
+        });
+    }
+}
+
+/// The model's data's fingerprint: its header, vertices, texture axes and
+/// planes (the frame an animated one shows is in its header); None where
+/// the model doesn't fit in memory.
+fn fingerprint(m: &Machine, model: u32) -> Option<u64> {
+    let len = m.mem.len();
+    let at = |o: u32| model.wrapping_add(m.r32(model + o)) as usize;
+    let (nv, np) = (m.r32(model + 4) as usize, (m.r32(model + 8) as usize).min(0x1000));
+    // the planes' end, walked
+    let mut p = at(0x3C);
+    for _ in 0..np {
+        p += 8 + 8 * *m.mem.get(p)? as usize;
+    }
+    let mut h = 0xCBF2_9CE4_8422_2325u64 ^ model as u64;
+    let mut eat = |r: std::ops::Range<usize>| -> Option<()> {
+        for w in m.mem.get(r.start..r.end.min(len))?.chunks(8) {
+            let mut b = [0u8; 8];
+            b[..w.len()].copy_from_slice(w);
+            h = (h ^ u64::from_le_bytes(b)).wrapping_mul(0x100_0000_01B3).rotate_left(29);
+        }
+        Some(())
+    };
+    let m0 = model as usize;
+    eat(m0..m0 + 0x40)?;
+    eat(at(0x30)..at(0x30) + nv.min(0x10000) * 12)?;
+    eat(at(0x18)..at(0x18) + np * 0x18)?;
+    eat(at(0x3C)..p)?;
+    Some(h)
+}
+
+/// The model's textured planes as triangles in its own space (world units),
+/// each point's texture place from its plane's origin and axes.
+fn mesh(m: &Machine, model: u32) -> Vec<Vertex> {
+    let len = m.mem.len() as u32;
+    let verts = model.wrapping_add(m.r32(model + 0x30));
+    let axes = model.wrapping_add(m.r32(model + 0x18));
+    let mut p = model.wrapping_add(m.r32(model + 0x3C));
+    let planes = m.r32(model + 8).min(0x1000);
+    let mut out = Vec::new();
+    let model_v = |m: &Machine, off: u32| -> Option<[f64; 3]> {
+        let a = verts.wrapping_add(off);
+        (a + 12 <= len).then(|| [s(m, a), s(m, a + 4), s(m, a + 8)])
+    };
+    for k in 0..planes {
+        if p + 8 > len {
+            break;
+        }
+        let count = m.r8(p) as u32;
+        let tex = m.r16(p + 2) as u32;
+        if count >= 3 && p + 8 + 8 * count <= len && tex >= 0x100 {
+            let ax = axes + 0x18 * k;
+            let au = [s(m, ax), s(m, ax + 4), s(m, ax + 8)];
+            let av = [s(m, ax + 0xC), s(m, ax + 0x10), s(m, ax + 0x14)];
+            let origin = m.r32(p + 0xC) >> 4;
+            let (u0, v0) = ((origin & 0xFFFF) as u16 as i16 as f64, ((origin >> 16) as u16) as i16 as f64);
+            if let Some(v0p) = model_v(m, m.r32(p + 8)) {
                 let mut pts = Vec::with_capacity(count as usize);
                 for j in 0..count {
-                    let off = m.r32(p + 8 + 8 * j);
-                    let Some(w) = world(m, off) else { break };
-                    let mv = model_v(m, off);
+                    let Some(mv) = model_v(m, m.r32(p + 8 + 8 * j)) else { break };
                     let d = [mv[0] - v0p[0], mv[1] - v0p[1], mv[2] - v0p[2]];
                     let dot = |a: [f64; 3]| (a[0] * d[0] + a[1] * d[1] + a[2] * d[2]) / (1u64 << 33) as f64;
                     let uv = [((u0 + dot(au)) / 16.0) as f32, ((v0 + dot(av)) / 16.0) as f32];
-                    pts.push(Vertex { pos: [w[0] as f32, w[1] as f32, w[2] as f32], uv, pic: tex });
+                    // the vertices are in 256ths of a world unit
+                    let pos = [(mv[0] / 256.0) as f32, (mv[1] / 256.0) as f32, (mv[2] / 256.0) as f32];
+                    pts.push(Vertex { pos, uv, pic: tex });
                 }
                 // a fan from the first point
                 for j in 1..pts.len().saturating_sub(1) {
-                    sc.triangles.extend([pts[0], pts[j], pts[j + 1]]);
+                    out.extend([pts[0], pts[j], pts[j + 1]]);
                 }
             }
-            p = p.wrapping_add(8 + 8 * count);
         }
+        p = p.wrapping_add(8 + 8 * count);
     }
+    out
 }
 
 fn billboards(m: &Machine, sc: &mut Scene) {
@@ -338,7 +388,7 @@ fn billboards(m: &Machine, sc: &mut Scene) {
         let c = sc.camera.pos;
         let kind = m.r32(surf + 0x14) & 0x1F;
         sc.billboards.push(Billboard {
-            pos: [(c[0] + d[0]) as f32, (c[1] + d[1]) as f32, (c[2] + d[2]) as f32],
+            pos: [c[0] + d[0], c[1] + d[1], c[2] + d[2]],
             pic: m.r32(surf) & 0xFFFF,
             frame: m.r32(surf + 0x4C),
             upright: (4..=7).contains(&kind),
@@ -419,7 +469,7 @@ impl Ground {
                     }
                     let y = -self.levels[(self.heights[i] & 0x7F) as usize];
                     let b = Billboard {
-                        pos: [(tx * 256) as f32, y, (self.origin_z - (tz * 256) as f64) as f32],
+                        pos: [(tx * 256) as f64, y as f64, self.origin_z - (tz * 256) as f64],
                         pic: (self.flat_file << 7) | (t - 1),
                         frame: 0,
                         upright: true,
