@@ -787,6 +787,13 @@ fn main() {
         let pal = dac_palette(&engine.h.dac).unwrap_or(pal);
         match (gpu_scale, engine.h.scene.as_ref()) {
             (Some(k), Some(sc)) => {
+                // GPU_CAM_UP=U: the shot's camera U units higher (a look over
+                // the trees; the game itself is where it was)
+                let mut sc = sc.clone();
+                if let Some(up) = std::env::var("GPU_CAM_UP").ok().and_then(|v| v.parse::<f64>().ok()) {
+                    sc.camera.pos[1] -= up;
+                }
+                let sc = &sc;
                 let mut g = gpu::headless().expect("a GPU for --gpu");
                 let (w, h) = (320 * k, 200 * k);
                 let rgba = g.shot(sc, &frame[..], w, h);

@@ -864,7 +864,7 @@ impl Gpu {
             }
         }
         self.frame += 1;
-        for i in &sc.models {
+        for i in sc.models.iter().chain(sc.towns.iter().flat_map(|t| t.iter())) {
             let key = i.mesh.key;
             if let Some(e) = self.meshes.get_mut(&key) {
                 e.2 = self.frame;
@@ -905,7 +905,8 @@ impl Gpu {
         let origin = |k: &Option<Kept>| k.as_ref().map_or([0.0; 3], |k| k.3);
         let mut insts = vec![Inst::at([0.0; 3]), Inst::at(rel(origin(&self.ground))), Inst::at(rel(origin(&self.land)))];
         let mut draws = Vec::with_capacity(sc.models.len());
-        for i in &sc.models {
+        let towns_from = sc.models.len();
+        for i in sc.models.iter().chain(sc.towns.iter().flat_map(|t| t.iter())) {
             let Some(e) = self.meshes.get(&i.mesh.key) else { continue };
             let t = rel(i.pos);
             let row = |r: [f32; 3]| [r[0], r[1], r[2], 0.0];
@@ -1015,15 +1016,17 @@ impl Gpu {
         let land = sc.land.as_ref().and(self.land.as_ref());
         // everything but the land: (vertices, count, instance)
         let mut solids: Vec<(&wgpu::Buffer, u32, u32)> = Vec::new();
+        // the other towns: drawn, but past the shadows' reach
+        let mut far: Vec<(&wgpu::Buffer, u32, u32)> = Vec::new();
         if !bills.is_empty() {
             solids.push((&vb, bills.len() as u32, 0));
         }
         for k in [ground, trees].into_iter().flatten() {
             solids.push((&k.1, k.2, 1));
         }
-        for (key, n, inst) in &draws {
+        for (k, (key, n, inst)) in draws.iter().enumerate() {
             if let Some(e) = self.meshes.get(key) {
-                solids.push((&e.0, *n, *inst));
+                if k < towns_from { solids.push((&e.0, *n, *inst)) } else { far.push((&e.0, *n, *inst)) }
             }
         }
         let mut enc = self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: None });
@@ -1068,7 +1071,11 @@ impl Gpu {
             pass.draw(0..3, 0..1);
             pass.set_pipeline(&self.world);
             pass.set_vertex_buffer(1, ib.slice(..));
-            for &(buf, n, i) in solids.iter().chain(land.map(|k| (&k.1, k.2, 2)).iter()) {
+            // GPU_NO_TOWNS: the other towns left out (to measure what they add)
+            if std::env::var_os("GPU_NO_TOWNS").is_some() {
+                far.clear();
+            }
+            for &(buf, n, i) in solids.iter().chain(far.iter()).chain(land.map(|k| (&k.1, k.2, 2)).iter()) {
                 pass.set_vertex_buffer(0, buf.slice(..));
                 pass.draw(0..n, i..i + 1);
             }
@@ -1149,7 +1156,8 @@ impl Gpu {
                 }
             }
         }
-        u.fog = [c[0], c[1], c[2], 1.0 / 90_000.0];
+        // the haze: half way to the horizon's colour at about 6 km
+        u.fog = [c[0], c[1], c[2], 1.0 / 340_000.0];
         // overhead: the sky's top rows
         let mut z = [0f32; 3];
         if sc.before.len() == 64000 {

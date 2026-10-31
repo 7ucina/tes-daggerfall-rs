@@ -136,6 +136,9 @@ pub struct Scene {
     pub area: u8,
     /// The models placed.
     pub models: Vec<Instance>,
+    /// Other towns' buildings, out to kilometres (a modern renderer's
+    /// distance: the engine's `far_town`), each town's kept as it was read.
+    pub towns: Vec<Arc<Vec<Instance>>>,
     pub billboards: Vec<Billboard>,
     /// The palette (768 6-bit values) and the shade row's base (none at
     /// full light).
@@ -312,6 +315,18 @@ fn models_skipping(m: &Machine, sc: &mut Scene, skip: &[u32], meshes: &mut Meshe
             rot: h.map(|r| r.map(|v| v as f32)),
         });
     }
+}
+
+/// The model at `model` placed at `pos` with the headings `heads` (137000's
+/// three), its mesh made or found in `meshes`.
+pub fn instance(m: &Machine, model: u32, pos: [f64; 3], heads: [u32; 3], meshes: &mut Meshes) -> Option<Instance> {
+    if model == 0 || model as usize + 0x40 > m.mem.len() {
+        return None;
+    }
+    let key = fingerprint(m, model)?;
+    let mesh = meshes.entry(key).or_insert_with(|| Arc::new(Mesh { key, verts: mesh(m, model) })).clone();
+    let h = headings(m, heads[0], heads[1], heads[2]);
+    Some(Instance { mesh, pos, rot: h.map(|r| r.map(|v| v as f32)) })
 }
 
 /// The model's data's fingerprint: its header, vertices, texture axes and
