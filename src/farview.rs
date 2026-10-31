@@ -192,7 +192,7 @@ pub struct FarView {
     pub trees: f32,
     sprites: Option<(u16, Vec<Option<Sprite>>)>,
     /// The last land made: the camera's cell, ground file and palette.
-    last_land: Option<((i64, i64), u16, Vec<u8>, std::sync::Arc<Land>)>,
+    last_land: Option<LastLand>,
     /// The loaded cells' tree tiles (made again when the cells change):
     /// tile x and flipped z, level and record.
     forest: Option<([u32; 4], Vec<Tree>)>,
@@ -203,6 +203,10 @@ pub struct FarView {
 
 /// A tree tile: tile x and flipped z, its level and its record.
 type Tree = (i64, i64, f64, usize);
+
+/// The last land made, with what it was made for: the camera's cell, the
+/// ground file and the palette.
+type LastLand = ((i64, i64), u16, Vec<u8>, std::sync::Arc<Land>);
 
 /// The coarse land for a modern renderer (`FarView::land`): places 8192
 /// units apart from world x `x0` and flipped z `z0` (the map's z origin

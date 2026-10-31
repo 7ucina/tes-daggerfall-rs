@@ -28,6 +28,9 @@ use std::collections::HashMap;
 use daggerfall::scene::{Pictures, Scene};
 use wgpu::util::DeviceExt;
 
+/// The loaded cells' trees, each with the tile it stands on.
+type Trees = Vec<(daggerfall::scene::Billboard, (i64, i64))>;
+
 /// A layer's size in texels.
 const LAYER: u32 = 256;
 
@@ -290,7 +293,7 @@ pub struct Gpu {
     land: Option<(u64, wgpu::Buffer, u32, [f64; 3])>,
     land_uniforms: wgpu::Buffer,
     /// The loaded cells' trees for the ground's key.
-    trees: Option<(u64, Vec<(daggerfall::scene::Billboard, (i64, i64))>)>,
+    trees: Option<(u64, Trees)>,
     pictures: Pictures,
     format: wgpu::TextureFormat,
     /// The modern lighting (else the original's shade rows).
