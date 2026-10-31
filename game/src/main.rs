@@ -258,6 +258,10 @@ struct Shared {
     stopped: bool,
     /// The cursor's last window position, for the mouse's motion.
     last: Option<(f64, f64)>,
+    /// The frame's world for the modern renderer (--gpu): the turn's own
+    /// when it drew its view, else none (a screen: the frame is shown as
+    /// it is).
+    scene: Option<Arc<daggerfall::scene::Scene>>,
 }
 
 type Link = Arc<Mutex<Shared>>;
@@ -265,7 +269,13 @@ type Link = Arc<Mutex<Shared>>;
 /// The frame `m` shows, into the shared frame, with the palette `dac`
 /// holds where the game has sent one.
 fn publish(link: &Link, m: &Machine, dac: &[u8]) {
+    publish_scene(link, m, dac, None);
+}
+
+/// `publish` with the turn's world for the modern renderer.
+fn publish_scene(link: &Link, m: &Machine, dac: &[u8], scene: Option<daggerfall::scene::Scene>) {
     let mut s = link.lock().unwrap();
+    s.scene = scene.map(Arc::new);
     show(m, &mut s.frame);
     s.shown += 1;
     if let Some(p) = dac_palette(dac) {
@@ -387,7 +397,8 @@ fn run_game(mut engine: Engine, link: Link, root: Option<std::path::PathBuf>) {
         for msg in engine.h.messages.drain(..).filter(|s| !s.is_empty()) {
             println!("{msg}");
         }
-        publish(&link, &engine.m, &engine.h.dac);
+        let scene = engine.h.scene.take();
+        publish_scene(&link, &engine.m, &engine.h.dac, scene);
         if let Some(root) = &root {
             flush_saves(&engine, root, &mut saved);
         }
@@ -402,8 +413,11 @@ fn run_game(mut engine: Engine, link: Link, root: Option<std::path::PathBuf>) {
 struct App {
     link: Link,
     pal: [u32; 256],
-    window: Option<Rc<Window>>,
-    surface: Option<softbuffer::Surface<Rc<Window>, Rc<Window>>>,
+    window: Option<Arc<Window>>,
+    surface: Option<softbuffer::Surface<Arc<Window>, Arc<Window>>>,
+    /// --gpu: the modern renderer drawing the window (gpu.rs).
+    gpu: Option<gpu::Windowed>,
+    use_gpu: bool,
     next: Instant,
     /// The frame drawn last (Shared's `shown`) and its copy, taken out
     /// of the lock so the game's thread never waits on the scaling.
@@ -416,6 +430,19 @@ struct App {
 
 impl App {
     fn draw(&mut self) {
+        if let (Some(window), Some(g)) = (&self.window, self.gpu.as_mut()) {
+            let size = window.inner_size();
+            let (scene, dac) = {
+                let s = self.link.lock().unwrap();
+                self.frame.copy_from_slice(&s.frame[..]);
+                self.drawn = s.shown;
+                let pal = s.pal.unwrap_or(self.pal);
+                let dac: Vec<u8> = pal.iter().flat_map(|&c| [(c >> 18) as u8 & 63, (c >> 10) as u8 & 63, (c >> 2) as u8 & 63]).collect();
+                (s.scene.clone(), dac)
+            };
+            g.present(scene.as_deref(), &dac, &self.frame[..], size.width, size.height);
+            return;
+        }
         let (Some(window), Some(surface)) = (&self.window, &mut self.surface) else { return };
         let size = window.inner_size();
         let (Some(nw), Some(nh)) = (NonZeroU32::new(size.width), NonZeroU32::new(size.height)) else { return };
@@ -460,9 +487,17 @@ impl ApplicationHandler for App {
         let attrs = Window::default_attributes()
             .with_title("Daggerfall (port)")
             .with_inner_size(winit::dpi::LogicalSize::new(W as u32 * SCALE, H as u32 * SCALE));
-        let window = Rc::new(el.create_window(attrs).expect("window"));
-        let context = softbuffer::Context::new(window.clone()).expect("softbuffer context");
-        self.surface = Some(softbuffer::Surface::new(&context, window.clone()).expect("surface"));
+        let window = Arc::new(el.create_window(attrs).expect("window"));
+        if self.use_gpu {
+            self.gpu = gpu::Windowed::new(window.clone());
+            if self.gpu.is_none() {
+                eprintln!("no GPU for --gpu: the original's renderer");
+            }
+        }
+        if self.gpu.is_none() {
+            let context = softbuffer::Context::new(window.clone()).expect("softbuffer context");
+            self.surface = Some(softbuffer::Surface::new(&context, window.clone()).expect("surface"));
+        }
         self.window = Some(window);
         self.next = Instant::now();
     }
@@ -750,18 +785,39 @@ fn main() {
     // (8 at most, a BIOS tick: --fps 18 is the harness's turn)
     let fps = opt("--fps").and_then(|s| s.parse::<f64>().ok()).filter(|f| *f > 0.0).unwrap_or(FPS);
     COUNTS.store((8.0 * 1000.0 / 54.925 / fps).round().clamp(1.0, 8.0) as u32, std::sync::atomic::Ordering::Relaxed);
-    let link: Link =
-        Arc::new(Mutex::new(Shared { input: Input::default(), frame: Box::new([0; W * H]), pal: None, shown: 0, stopped: false, last: None }));
+    let link: Link = Arc::new(Mutex::new(Shared {
+        input: Input::default(),
+        frame: Box::new([0; W * H]),
+        pal: None,
+        shown: 0,
+        stopped: false,
+        last: None,
+        scene: None,
+    }));
     let game = link.clone();
     let intro = args.iter().any(|a| a == "--intro");
     let root = saves_root(&opt);
     std::thread::spawn(move || {
         let img = Image::load(&exe).expect("FALL.EXE (set DAGGER_EXE)");
         let tap: Tap = Arc::default();
-        let engine = start(&img, &opts, feed(&game, &tap), &tap, intro, root.as_deref());
+        let mut engine = start(&img, &opts, feed(&game, &tap), &tap, intro, root.as_deref());
+        engine.h.scene_capture = std::env::args().any(|a| a == "--gpu");
         run_game(engine, game, root);
     });
-    let mut app = App { link, pal, window: None, surface: None, next: Instant::now(), drawn: 0, frame: Box::new([0; W * H]), size: (0, 0), cols: Vec::new() };
+    let use_gpu = args.iter().any(|a| a == "--gpu");
+    let mut app = App {
+        link,
+        pal,
+        window: None,
+        surface: None,
+        gpu: None,
+        use_gpu,
+        next: Instant::now(),
+        drawn: 0,
+        frame: Box::new([0; W * H]),
+        size: (0, 0),
+        cols: Vec::new(),
+    };
     let el = EventLoop::new().expect("event loop");
     el.run_app(&mut app).expect("run");
 }

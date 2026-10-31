@@ -30,9 +30,10 @@
 //!   | record), +4Ch frame, +14h kind (4..7 upright: standing on its place;
 //!   0..1 facing: centred on it), +44h scale (the picture's own added when
 //!   drawn, 154E20), +50h..+58h its place in view space (256ths of a unit).
-//! - **The ground**: the loaded cells' maps (256 x 256 by tile, (z & FFh)
+//! - **The ground** (`Ground`, kept from frame to frame while its maps
+//!   stay the same): the loaded cells' maps (256 x 256 by tile, (z & FFh)
 //!   << 8 | x & FFh): heights [C28BC] (bit 7 the tile's diagonal, the low 7
-//!   a level of C29B8; world y minus it), tiles [C28C0] and rotations
+//!   a level of C29B8; world y minus it) and rotations
 //!   [C28C4] (the ground texture's record in the low 6 bits, its turn in
 //!   the top 2), the ground's texture file [C287F]; the cells loaded
 //!   [C2893..].
@@ -40,6 +41,7 @@
 //!   12A4F0 patched into 155636 (none from the full level [13691D]).
 
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use crate::machine::Machine;
 
@@ -56,7 +58,6 @@ const FLAT_QUEUE: u32 = 0x15_3C44;
 const SIN: u32 = 0x15_0200;
 const COS: u32 = 0x15_0A00;
 const HEIGHTS: u32 = 0xC_28BC;
-const TILES: u32 = 0xC_28C0;
 const ROTATIONS: u32 = 0xC_28C4;
 const LEVELS: u32 = 0xC_29B8;
 const GROUND_FILE: u32 = 0xC_287F;
@@ -118,6 +119,9 @@ pub struct Scene {
     /// The shade row's 256 entries (the light's palette index for each),
     /// or none at full light.
     pub shade_row: Option<Vec<u8>>,
+    /// The loaded cells' ground (outdoors), shared from frame to frame
+    /// while its maps stay the same.
+    pub ground: Option<Arc<Ground>>,
     /// The flats are drawn unshaded: the light at its full level, or a
     /// kind-8 light in the scene (155610 adds it until the full level).
     pub flats_unlit: bool,
@@ -164,8 +168,9 @@ fn headings(m: &Machine, a: u32, b: u32, c: u32) -> [[f64; 3]; 3] {
     ]
 }
 
-/// The frame's world, read out of the machine (see the module doc).
-pub fn capture(m: &Machine, dac: &[u8]) -> Scene {
+/// The frame's world, read out of the machine (see the module doc);
+/// `last` the previous frame's ground, kept when the maps are the same.
+pub fn capture(m: &Machine, dac: &[u8], last: Option<&Arc<Ground>>) -> Scene {
     let mut sc = Scene { area: m.r8(AREA), dac: dac.to_vec(), ..Scene::default() };
     let mut view = [[0f64; 3]; 3];
     for (i, v) in view.iter_mut().flatten().enumerate() {
@@ -187,7 +192,10 @@ pub fn capture(m: &Machine, dac: &[u8]) -> Scene {
     models(m, &mut sc);
     billboards(m, &mut sc);
     if sc.area == 1 {
-        ground(m, &mut sc);
+        sc.ground = Ground::read(m).map(|g| match last {
+            Some(l) if l.key == g.key => l.clone(),
+            _ => Arc::new(g),
+        });
     }
     sc
 }
@@ -285,62 +293,87 @@ fn billboards(m: &Machine, sc: &mut Scene) {
     }
 }
 
-/// The loaded cells' ground, two triangles a tile (split along the
-/// diagonal bit 7 of its first corner picks), textured by the rotation
-/// map's record and turn.
-fn ground(m: &Machine, sc: &mut Scene) {
-    let (hm, tm, rm) = (m.r32(HEIGHTS), m.r32(TILES), m.r32(ROTATIONS));
-    let len = m.mem.len() as u32;
-    if hm + 0x1_0000 > len || tm + 0x1_0000 > len || rm + 0x1_0000 > len {
-        return;
+/// The loaded cells' ground: its maps as the frame found them.
+#[derive(Clone, Debug)]
+pub struct Ground {
+    pub heights: Vec<u8>,
+    pub rotations: Vec<u8>,
+    pub slots: [u32; 4],
+    pub levels: Vec<f32>,
+    pub origin_z: f64,
+    pub file: u32,
+    /// The maps' fingerprint (a new mesh when it changes).
+    pub key: u64,
+}
+
+impl Ground {
+    fn read(m: &Machine) -> Option<Ground> {
+        let (hm, rm) = (m.r32(HEIGHTS) as usize, m.r32(ROTATIONS) as usize);
+        let heights = m.mem.get(hm..hm + 0x1_0000)?.to_vec();
+        let rotations = m.mem.get(rm..rm + 0x1_0000)?.to_vec();
+        let slots = [0, 1, 2, 3].map(|i| m.r32(SLOTS + 4 * i));
+        let levels: Vec<f32> = (0..128).map(|b| s(m, LEVELS + 4 * b) as f32).collect();
+        let file = m.r16(GROUND_FILE) as u32;
+        let mut key = 0xCBF2_9CE4_8422_2325u64;
+        for &b in heights.iter().chain(&rotations).chain(slots.iter().flat_map(|v| v.to_le_bytes()).collect::<Vec<_>>().iter()) {
+            key = (key ^ b as u64).wrapping_mul(0x100_0000_01B3);
+        }
+        key ^= (file as u64) << 40;
+        Some(Ground { heights, rotations, slots, levels, origin_z: s(m, ORIGIN_Z), file, key })
     }
-    let file = m.r16(GROUND_FILE) as u32;
-    let levels: Vec<f32> = (0..128).map(|b| s(m, LEVELS + 4 * b) as f32).collect();
-    let origin_z = s(m, ORIGIN_Z);
-    let slots: Vec<u32> = (0..4).map(|i| m.r32(SLOTS + 4 * i)).collect();
-    // the world's width in cells: the map's z origin over 8000h is its
-    // height; WOODS.WLD is 1000 cells wide
-    let width = 1000u32;
-    let cam = sc.camera.pos;
-    let (ctx, ctz) = ((cam[0] / 256.0).floor() as i64, ((origin_z - cam[2]) / 256.0).floor() as i64);
-    let loaded = |tx: i64, tz: i64| {
-        tx >= 0 && tz >= 0 && slots.contains(&(((tz >> 7) as u32).wrapping_mul(width).wrapping_add((tx >> 7) as u32)))
-    };
-    let idx = |tx: i64, tz: i64| ((tz as u32 & 0xFF) << 8) | (tx as u32 & 0xFF);
-    let corner = |tx: i64, tz: i64| -> [f32; 3] {
-        let hb = m.r8(hm + idx(tx, tz)) & 0x7F;
-        [(tx * 256) as f32, -levels[hb as usize], (origin_z - (tz * 256) as f64) as f32]
-    };
-    // the ground's texture places by the turn: (u, v) of the four corners
-    // (0,0), (1,0), (0,1), (1,1) in a 64-texel tile
-    let turn = |r: u8| -> [[f32; 2]; 4] {
-        let q = [[0.0, 0.0], [64.0, 0.0], [0.0, 64.0], [64.0, 64.0]];
-        match r >> 6 {
-            0 => q,
-            1 => [q[2], q[0], q[3], q[1]],
-            2 => [q[3], q[2], q[1], q[0]],
-            _ => [q[1], q[3], q[0], q[2]],
-        }
-    };
-    for dz in -127..127i64 {
-        for dx in -127..127i64 {
-            let (tx, tz) = (ctx + dx, ctz + dz);
-            if !(loaded(tx, tz) && loaded(tx + 1, tz) && loaded(tx, tz + 1) && loaded(tx + 1, tz + 1)) {
-                continue;
+
+    /// The ground as triangles, two a tile (split along the diagonal bit
+    /// 7 of its first corner picks), textured by the rotation map's record
+    /// and turn; positions relative to the returned world origin (the loaded
+    /// area's first corner), for precision.
+    pub fn mesh(&self) -> ([f64; 3], Vec<Vertex>) {
+        let width = 1000u32;
+        let cells: Vec<(i64, i64)> = self
+            .slots
+            .iter()
+            .filter(|&&c| c != 0xFFFF_FFFF)
+            .map(|&c| ((c % width) as i64 * 128, (c / width) as i64 * 128))
+            .collect();
+        let Some(&(x0, z0)) = cells.iter().min() else { return ([0.0; 3], Vec::new()) };
+        let (x0, z0) = (cells.iter().map(|c| c.0).min().unwrap_or(x0), cells.iter().map(|c| c.1).min().unwrap_or(z0));
+        let origin = [(x0 * 256) as f64, 0.0, self.origin_z - (z0 * 256) as f64];
+        let loaded = |tx: i64, tz: i64| cells.iter().any(|&(cx, cz)| (cx..cx + 128).contains(&tx) && (cz..cz + 128).contains(&tz));
+        let idx = |tx: i64, tz: i64| ((tz as usize & 0xFF) << 8) | (tx as usize & 0xFF);
+        let corner = |tx: i64, tz: i64| -> [f32; 3] {
+            let hb = self.heights[idx(tx, tz)] & 0x7F;
+            [((tx - x0) * 256) as f32, -self.levels[hb as usize], -(((tz - z0) * 256) as f32)]
+        };
+        let turn = |r: u8| -> [[f32; 2]; 4] {
+            let q = [[0.0, 0.0], [64.0, 0.0], [0.0, 64.0], [64.0, 64.0]];
+            match r >> 6 {
+                0 => q,
+                1 => [q[2], q[0], q[3], q[1]],
+                2 => [q[3], q[2], q[1], q[0]],
+                _ => [q[1], q[3], q[0], q[2]],
             }
-            let i = idx(tx, tz);
-            let rot = m.r8(rm + i);
-            let pic = (file << 7) | (rot & 0x3F) as u32;
-            let uv = turn(rot);
-            let c = [corner(tx, tz), corner(tx + 1, tz), corner(tx, tz + 1), corner(tx + 1, tz + 1)];
-            let v = |k: usize| Vertex { pos: c[k], uv: uv[k], pic };
-            if m.r8(hm + i) & 0x80 != 0 {
-                sc.triangles.extend([v(0), v(1), v(2), v(1), v(3), v(2)]);
-            } else {
-                sc.triangles.extend([v(0), v(1), v(3), v(0), v(3), v(2)]);
+        };
+        let mut out = Vec::with_capacity(256 * 256 * 6);
+        for &(cx, cz) in &cells {
+            for tz in cz..cz + 128 {
+                for tx in cx..cx + 128 {
+                    if !(loaded(tx + 1, tz) && loaded(tx, tz + 1) && loaded(tx + 1, tz + 1)) {
+                        continue;
+                    }
+                    let i = idx(tx, tz);
+                    let rot = self.rotations[i];
+                    let pic = (self.file << 7) | (rot & 0x3F) as u32;
+                    let uv = turn(rot);
+                    let c = [corner(tx, tz), corner(tx + 1, tz), corner(tx, tz + 1), corner(tx + 1, tz + 1)];
+                    let v = |k: usize| Vertex { pos: c[k], uv: uv[k], pic };
+                    if self.heights[i] & 0x80 != 0 {
+                        out.extend([v(0), v(1), v(2), v(1), v(3), v(2)]);
+                    } else {
+                        out.extend([v(0), v(1), v(3), v(0), v(3), v(2)]);
+                    }
+                }
             }
-            let _ = tm;
         }
+        (origin, out)
     }
 }
 

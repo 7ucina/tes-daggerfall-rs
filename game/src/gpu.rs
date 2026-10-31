@@ -43,10 +43,12 @@ struct Uniforms {
     view2: [f32; 4],
     /// near, far, shade on (1), unused.
     misc: [f32; 4],
+    /// Added to every position (the ground's origin less the camera).
+    offset: [f32; 4],
 }
 
 const SHADER: &str = r#"
-struct U { proj: vec4<f32>, view0: vec4<f32>, view1: vec4<f32>, view2: vec4<f32>, misc: vec4<f32> };
+struct U { proj: vec4<f32>, view0: vec4<f32>, view1: vec4<f32>, view2: vec4<f32>, misc: vec4<f32>, offset: vec4<f32> };
 @group(0) @binding(0) var<uniform> u: U;
 @group(0) @binding(1) var pics: texture_2d_array<u32>;
 @group(0) @binding(2) var pal: texture_2d<f32>;
@@ -65,7 +67,8 @@ struct VOut {
 @vertex
 fn vs(@location(0) pos: vec3<f32>, @location(1) uv: vec2<f32>, @location(2) layer: u32,
       @location(3) size: u32, @location(4) flags: u32) -> VOut {
-    let v = vec3<f32>(dot(u.view0.xyz, pos), dot(u.view1.xyz, pos), dot(u.view2.xyz, pos));
+    let p = pos + u.offset.xyz;
+    let v = vec3<f32>(dot(u.view0.xyz, p), dot(u.view1.xyz, p), dot(u.view2.xyz, p));
     let n = u.misc.x;
     let f = u.misc.y;
     var o: VOut;
@@ -149,6 +152,9 @@ pub struct Gpu {
     over_tex: wgpu::Texture,
     mask_tex: wgpu::Texture,
     uniforms: wgpu::Buffer,
+    ground_uniforms: wgpu::Buffer,
+    /// The ground's mesh for its maps' fingerprint: vertices, count, origin.
+    ground: Option<(u64, wgpu::Buffer, u32, [f64; 3])>,
     pictures: Pictures,
     format: wgpu::TextureFormat,
 }
@@ -255,7 +261,15 @@ impl Gpu {
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
+        let ground_uniforms = device.create_buffer(&wgpu::BufferDescriptor {
+            label: None,
+            size: std::mem::size_of::<Uniforms>() as u64,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
         Some(Gpu {
+            ground_uniforms,
+            ground: None,
             device,
             queue,
             world,
@@ -352,6 +366,22 @@ impl Gpu {
     /// laid over where it drew after its view.
     pub fn draw(&mut self, sc: &Scene, screen: &[u8], view: &wgpu::TextureView, w: u32, h: u32) {
         let verts = self.vertices(sc);
+        if let Some(g) = &sc.ground {
+            if self.ground.as_ref().is_none_or(|c| c.0 != g.key) {
+                let (origin, mesh) = g.mesh();
+                let mut vs = Vec::with_capacity(mesh.len());
+                for v in &mesh {
+                    let Some((layer, size)) = self.layer(v.pic) else { continue };
+                    vs.push(Vert { pos: v.pos, uv: v.uv, layer, size, flags: 0 });
+                }
+                let buf = self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                    label: None,
+                    contents: if vs.is_empty() { &[0u8; 32] } else { bytemuck::cast_slice(&vs) },
+                    usage: wgpu::BufferUsages::VERTEX,
+                });
+                self.ground = Some((g.key, buf, vs.len() as u32, origin));
+            }
+        }
         let mut pal = [0u8; 1024];
         for i in 0..256 {
             for k in 0..3 {
@@ -380,8 +410,15 @@ impl Gpu {
             view1: [v[1][0] as f32, v[1][1] as f32, v[1][2] as f32, 0.0],
             view2: [v[2][0] as f32, v[2][1] as f32, v[2][2] as f32, 0.0],
             misc: [8.0, 2_000_000.0, if sc.shade_row.is_some() { 1.0 } else { 0.0 }, 0.0],
+            offset: [0.0; 4],
         };
         self.queue.write_buffer(&self.uniforms, 0, bytemuck::bytes_of(&u));
+        let ground = sc.ground.as_ref().and_then(|g| self.ground.as_ref().filter(|c| c.0 == g.key));
+        if let Some((_, _, _, o)) = ground {
+            let c = sc.camera.pos;
+            let gu = Uniforms { offset: [(o[0] - c[0]) as f32, (o[1] - c[1]) as f32, (o[2] - c[2]) as f32, 0.0], ..u };
+            self.queue.write_buffer(&self.ground_uniforms, 0, bytemuck::bytes_of(&gu));
+        }
         let tv = |t: &wgpu::Texture| t.create_view(&wgpu::TextureViewDescriptor::default());
         let pics_view = self.pics.create_view(&wgpu::TextureViewDescriptor { dimension: Some(wgpu::TextureViewDimension::D2Array), ..Default::default() });
         let bind = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
@@ -389,6 +426,18 @@ impl Gpu {
             layout: &self.layout,
             entries: &[
                 wgpu::BindGroupEntry { binding: 0, resource: self.uniforms.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(&pics_view) },
+                wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::TextureView(&tv(&self.pal)) },
+                wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::TextureView(&tv(&self.shade)) },
+                wgpu::BindGroupEntry { binding: 4, resource: wgpu::BindingResource::TextureView(&tv(&self.sky_tex)) },
+                wgpu::BindGroupEntry { binding: 5, resource: wgpu::BindingResource::TextureView(&tv(&self.mask_tex)) },
+            ],
+        });
+        let bind_ground = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: None,
+            layout: &self.layout,
+            entries: &[
+                wgpu::BindGroupEntry { binding: 0, resource: self.ground_uniforms.as_entire_binding() },
                 wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(&pics_view) },
                 wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::TextureView(&tv(&self.pal)) },
                 wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::TextureView(&tv(&self.shade)) },
@@ -448,6 +497,12 @@ impl Gpu {
                 pass.set_pipeline(&self.world);
                 pass.set_vertex_buffer(0, vb.slice(..));
                 pass.draw(0..verts.len() as u32, 0..1);
+            }
+            if let Some((_, buf, n, _)) = ground {
+                pass.set_bind_group(0, &bind_ground, &[]);
+                pass.set_pipeline(&self.world);
+                pass.set_vertex_buffer(0, buf.slice(..));
+                pass.draw(0..*n, 0..1);
             }
             pass.set_bind_group(0, &bind_over, &[]);
             pass.set_pipeline(&self.over);
@@ -512,4 +567,69 @@ fn invert(a: &[[f64; 3]; 3]) -> [[f64; 3]; 3] {
         [-c(1, 0, 2, 2) / det, c(0, 0, 2, 2) / det, -c(0, 0, 1, 2) / det],
         [c(1, 0, 2, 1) / det, -c(0, 0, 2, 1) / det, c(0, 0, 1, 1) / det],
     ]
+}
+
+/// The modern renderer drawing a window.
+pub struct Windowed {
+    gpu: Gpu,
+    surface: wgpu::Surface<'static>,
+    config: wgpu::SurfaceConfiguration,
+}
+
+impl Windowed {
+    /// On `window`'s surface, in a format without sRGB conversion (the
+    /// palette's colours as they are); None without a GPU.
+    pub fn new(window: std::sync::Arc<winit::window::Window>) -> Option<Windowed> {
+        let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor::default());
+        let surface = instance.create_surface(window.clone()).ok()?;
+        let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+            power_preference: wgpu::PowerPreference::HighPerformance,
+            compatible_surface: Some(&surface),
+            force_fallback_adapter: false,
+        }))?;
+        let caps = surface.get_capabilities(&adapter);
+        let format = caps.formats.iter().copied().find(|f| !f.is_srgb()).or(caps.formats.first().copied())?;
+        drop(adapter);
+        let gpu = Gpu::new(&instance, Some(&surface), format)?;
+        let size = window.inner_size();
+        let config = wgpu::SurfaceConfiguration {
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+            format,
+            width: size.width.max(1),
+            height: size.height.max(1),
+            present_mode: wgpu::PresentMode::AutoVsync,
+            desired_maximum_frame_latency: 2,
+            alpha_mode: caps.alpha_modes[0],
+            view_formats: vec![],
+        };
+        surface.configure(&gpu.device, &config);
+        Some(Windowed { gpu, surface, config })
+    }
+
+    /// Draw a frame: `scene` (none: the original's frame alone) with the
+    /// palette `dac` and the original's final screen.
+    pub fn present(&mut self, scene: Option<&Scene>, dac: &[u8], screen: &[u8], w: u32, h: u32) {
+        if w == 0 || h == 0 {
+            return;
+        }
+        if (w, h) != (self.config.width, self.config.height) {
+            self.config.width = w;
+            self.config.height = h;
+            self.surface.configure(&self.gpu.device, &self.config);
+        }
+        let Ok(frame) = self.surface.get_current_texture() else {
+            self.surface.configure(&self.gpu.device, &self.config);
+            return;
+        };
+        let view = frame.texture.create_view(&wgpu::TextureViewDescriptor::default());
+        match scene {
+            Some(sc) => self.gpu.draw(sc, screen, &view, w, h),
+            None => {
+                // the whole screen the original's: everything laid over
+                let sc = Scene { dac: dac.to_vec(), ..Scene::default() };
+                self.gpu.draw(&sc, screen, &view, w, h);
+            }
+        }
+        frame.present();
+    }
 }

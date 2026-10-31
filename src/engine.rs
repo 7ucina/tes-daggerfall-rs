@@ -301,6 +301,8 @@ pub struct Defaults {
     /// the original's renderer is called; the last frame's in `scene`.
     pub scene_capture: bool,
     pub scene: Option<crate::scene::Scene>,
+    /// The last frame's ground, shared on while its maps stay the same.
+    last_ground: Option<std::sync::Arc<crate::scene::Ground>>,
     /// Sound on (Options::sound): the OPL3 driver, the OPL writes and the
     /// voices for the front end (engineaudio.rs). None: sound off, as the
     /// harness's sessions have it.
@@ -411,7 +413,8 @@ impl Defaults {
         // draws its view, and the screen kept before and after it (what
         // changes after is the interface drawn over the view)
         if addr == 0x12_A870 && !self.far_pass && self.scene_capture {
-            let mut sc = crate::scene::capture(m, &self.dac);
+            let mut sc = crate::scene::capture(m, &self.dac, self.last_ground.as_ref());
+            self.last_ground = sc.ground.clone();
             sc.before = crate::scene::screen(m);
             self.scene = Some(sc);
             let drawn = self.answer_draw(m, addr, args);
