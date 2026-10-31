@@ -77,6 +77,8 @@ impl Inst {
 const BB: u32 = 1;
 /// The loaded ground: lit darker, as the original's ground drawer lights it.
 const GROUND: u32 = 8;
+/// The coarse land at sea level: water.
+const SEA: u32 = 128;
 const OWN_COLOUR: u32 = 4;
 const RIGHT: u32 = 16;
 const TOP: u32 = 32;
@@ -117,6 +119,10 @@ struct Uniforms {
     lights: [[f32; 4]; 16],
     light_k: [[f32; 4]; 4],
     nlights: [u32; 4],
+    /// The sky's colour overhead (linear), and the time in seconds (w).
+    zenith: [f32; 4],
+    /// The camera's place, wrapped to 2^20 units (the waves' world places).
+    cam: [f32; 4],
 }
 
 /// The shadows' map size, and the half-width and depth they cover (world
@@ -130,7 +136,7 @@ struct U { proj: vec4<f32>, view0: vec4<f32>, view1: vec4<f32>, view2: vec4<f32>
             bb_right: vec4<f32>, bb_flat: vec4<f32>, bb_up: vec4<f32>,
             sun: vec4<f32>, light: vec4<f32>, fog: vec4<f32>,
             sh_r: vec4<f32>, sh_u: vec4<f32>, sh_f: vec4<f32>, lamp: vec4<f32>,
-            lights: array<vec4<f32>, 16>, light_k: array<vec4<f32>, 4>, nlights: vec4<u32> };
+            lights: array<vec4<f32>, 16>, light_k: array<vec4<f32>, 4>, nlights: vec4<u32>, zenith: vec4<f32>, cam: vec4<f32> };
 @group(0) @binding(0) var<uniform> u: U;
 @group(0) @binding(1) var pics: texture_2d_array<u32>;
 @group(0) @binding(2) var pal: texture_2d<f32>;
@@ -139,6 +145,24 @@ struct U { proj: vec4<f32>, view0: vec4<f32>, view1: vec4<f32>, view2: vec4<f32>
 @group(0) @binding(5) var mask: texture_2d<u32>;
 @group(0) @binding(6) var shadow_map: texture_depth_2d;
 @group(0) @binding(7) var shadow_cmp: sampler_comparison;
+@group(0) @binding(8) var water_mask: texture_2d<u32>;
+
+// water: the sky reflected (its horizon and overhead colours by the
+// reflection's height) over the water's own dark colour by the Fresnel
+// term, small moving waves, and the sun's glint where the sun reaches
+fn water(c: vec3<f32>, p: vec3<f32>, wp: vec3<f32>, lit: f32) -> vec3<f32> {
+    let t = u.zenith.w;
+    let q = wp.xz * 0.004;
+    let nx = 0.035 * sin(q.x * 3.1 + t * 1.3) + 0.02 * sin(q.y * 5.3 + q.x * 1.7 + t * 2.1);
+    let nz = 0.035 * cos(q.y * 2.7 + t * 1.1) + 0.02 * cos(q.x * 4.9 - q.y * 2.3 + t * 1.7);
+    let n = normalize(vec3<f32>(nx, -1.0, nz));
+    let v = normalize(p);
+    let r = reflect(v, n);
+    let sky = mix(u.fog.rgb, u.zenith.rgb, clamp(-r.y * 2.5, 0.0, 1.0));
+    let fres = 0.03 + 0.97 * pow(1.0 - max(dot(-v, n), 0.0), 5.0);
+    let glint = pow(max(dot(r, u.sun.xyz), 0.0), 300.0) * u.sun.w * 6.0 * lit;
+    return mix(c * 0.6, sky, clamp(fres + 0.25, 0.0, 1.0)) + vec3<f32>(glint);
+}
 
 // a camera-relative point in the sun's view: x, y in -1..1, depth 0..1
 fn sun_space(p: vec3<f32>) -> vec3<f32> {
@@ -265,6 +289,7 @@ fn fs(i: VOut) -> @location(0) vec4<f32> {
     // (before any discard: derivatives want every pixel of the quad)
     let geo = cross(dpdx(i.wp), dpdy(i.wp));
     var base: vec3<f32>;
+    var is_water = (i.flags & 128u) != 0u;
     if ((i.flags & 4u) != 0u) {
         // a colour of its own (the coarse land): r, g, b in `size`
         base = vec3<f32>(f32(i.size & 0xFFu), f32((i.size >> 8u) & 0xFFu), f32((i.size >> 16u) & 0xFFu)) / 255.0;
@@ -281,6 +306,7 @@ fn fs(i: VOut) -> @location(0) vec4<f32> {
             return colour(t, i.flags);
         }
         base = textureLoad(pal, vec2<i32>(i32(t), 0), 0).rgb;
+        is_water = (i.flags & 8u) != 0u && textureLoad(water_mask, vec2<i32>(i32(t), 0), 0).r != 0u;
     }
     let albedo = pow(base, vec3<f32>(2.2));
     var n: vec3<f32>;
@@ -298,8 +324,10 @@ fn fs(i: VOut) -> @location(0) vec4<f32> {
         let sp = sun_space(i.wp);
         return vec4<f32>(sunlit(i.wp, n), sp.z, 0.5 + 0.5 * sp.x, 1.0);
     }
+    var lit = 1.0;
     if (diffuse > 0.0) {
-        diffuse *= sunlit(i.wp, n);
+        lit = sunlit(i.wp, n);
+        diffuse *= lit;
     }
     let ambient = u.light.x * (0.85 + 0.15 * max(-n.y, 0.0));
     // the game's lights (the player's own among them) as 155610 adds
@@ -328,6 +356,9 @@ fn fs(i: VOut) -> @location(0) vec4<f32> {
         // draws them unshaded), the sun only shading it a little
         let level = select(u.light.w, 1.0, u.lamp.x > 0.5);
         c = albedo * level * (1.0 + 0.15 * diffuse / max(u.sun.w, 0.001));
+    }
+    if (is_water) {
+        c = water(c, i.wp, i.wp + u.cam.xyz, lit);
     }
     let d = length(i.wp);
     c = mix(c, u.fog.rgb, 1.0 - exp(-d * u.fog.w));
@@ -406,6 +437,10 @@ pub struct Gpu {
     format: wgpu::TextureFormat,
     /// The modern lighting (else the original's shade rows).
     pub lit: bool,
+    /// The ground file's water colours (its record 0's), by palette entry.
+    water_tex: wgpu::Texture,
+    water_file: u32,
+    start: std::time::Instant,
 }
 
 fn tex(device: &wgpu::Device, w: u32, h: u32, layers: u32, format: wgpu::TextureFormat) -> wgpu::Texture {
@@ -469,6 +504,7 @@ impl Gpu {
                 entry(5, utex(wgpu::TextureViewDimension::D2)),
                 entry(6, wgpu::BindingType::Texture { sample_type: wgpu::TextureSampleType::Depth, view_dimension: wgpu::TextureViewDimension::D2, multisampled: false }),
                 entry(7, wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Comparison)),
+                entry(8, utex(wgpu::TextureViewDimension::D2)),
             ],
         });
         let pl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: None, bind_group_layouts: &[&layout], push_constant_ranges: &[] });
@@ -547,6 +583,7 @@ impl Gpu {
         let sky_tex = tex(&device, 320, 200, 1, wgpu::TextureFormat::R8Uint);
         let over_tex = tex(&device, 320, 200, 1, wgpu::TextureFormat::R8Uint);
         let mask_tex = tex(&device, 320, 200, 1, wgpu::TextureFormat::R8Uint);
+        let water_tex = tex(&device, 256, 1, 1, wgpu::TextureFormat::R8Uint);
         let uniforms = device.create_buffer(&wgpu::BufferDescriptor {
             label: None,
             size: std::mem::size_of::<Uniforms>() as u64,
@@ -591,6 +628,7 @@ impl Gpu {
                     wgpu::BindGroupEntry { binding: 5, resource: wgpu::BindingResource::TextureView(&tv(&mask_tex)) },
                     wgpu::BindGroupEntry { binding: 6, resource: wgpu::BindingResource::TextureView(&tv(shadows)) },
                     wgpu::BindGroupEntry { binding: 7, resource: wgpu::BindingResource::Sampler(&shadow_cmp) },
+                    wgpu::BindGroupEntry { binding: 8, resource: wgpu::BindingResource::TextureView(&tv(&water_tex)) },
                 ],
             })
         };
@@ -630,6 +668,9 @@ impl Gpu {
             pictures: Pictures::default(),
             format,
             lit: true,
+            water_tex,
+            water_file: u32::MAX,
+            start: std::time::Instant::now(),
         })
     }
 
@@ -693,6 +734,18 @@ impl Gpu {
             self.meshes.clear();
         }
         if let Some(g) = &sc.ground {
+            if self.water_file != g.file {
+                // the palette entries that make up more than 1% of record 0
+                // (open water) of the ground's file
+                let mut count = [0u32; 256];
+                let px = self.pictures.get(g.file << 7).map(|p| p.px.clone()).unwrap_or_default();
+                for &t in &px {
+                    count[t as usize] += 1;
+                }
+                let mask: Vec<u8> = count.iter().map(|&n| (n as usize * 100 > px.len()) as u8).collect();
+                write(&self.queue, &self.water_tex, 0, 256, 1, 1, &mask);
+                self.water_file = g.file;
+            }
             if self.ground.as_ref().is_none_or(|c| c.0 != g.key) {
                 let (origin, mesh) = g.mesh();
                 let mut vs = Vec::with_capacity(mesh.len());
@@ -822,8 +875,11 @@ impl Gpu {
             lights: [[0.0; 4]; 16],
             light_k: [[0.0; 4]; 4],
             nlights: [0; 4],
+            zenith: [0.0; 4],
+            cam: [(c[0] % 1_048_576.0) as f32, (c[1] % 1_048_576.0) as f32, (c[2] % 1_048_576.0) as f32, 0.0],
         };
         let mut u = self.lighting(sc, u);
+        u.zenith[3] = self.start.elapsed().as_secs_f32() % 3600.0;
         u.lamp[0] = if sc.flats_unlit { 1.0 } else { 0.0 };
         self.queue.write_buffer(&self.uniforms, 0, bytemuck::bytes_of(&u));
         let sunny = self.lit && u.sun[3] > 0.0;
@@ -991,6 +1047,17 @@ impl Gpu {
             }
         }
         u.fog = [c[0], c[1], c[2], 1.0 / 90_000.0];
+        // overhead: the sky's top rows
+        let mut z = [0f32; 3];
+        if sc.before.len() == 64000 {
+            for x in 0..320 {
+                let i = sc.before[2 * 320 + x] as usize * 3;
+                for (k, v) in z.iter_mut().enumerate() {
+                    *v += (sc.dac.get(i + k).copied().unwrap_or(0) as f32 / 63.0).powf(2.2) / 320.0;
+                }
+            }
+        }
+        u.zenith = [z[0], z[1], z[2], 0.0];
         u
     }
 
@@ -1051,7 +1118,7 @@ fn land_mesh(l: &daggerfall::farview::Land, ground: Option<&daggerfall::scene::G
             uv: [0.0, 0.0],
             layer: 0,
             size: c[0] as u32 | (c[1] as u32) << 8 | (c[2] as u32) << 16,
-            flags: OWN_COLOUR,
+            flags: OWN_COLOUR | if l.level[k] <= 0.0 { SEA } else { 0 },
             ext: [0.0; 2],
         }
     };
