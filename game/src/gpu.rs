@@ -318,6 +318,8 @@ pub struct Gpu {
     land_uniforms: wgpu::Buffer,
     /// The loaded cells' trees for the ground's key.
     trees: Option<(u64, Trees)>,
+    /// The depth buffer, kept while the size stays.
+    depth: Option<wgpu::Texture>,
     pictures: Pictures,
     format: wgpu::TextureFormat,
     /// The modern lighting (else the original's shade rows).
@@ -495,6 +497,7 @@ impl Gpu {
             mapped_at_creation: false,
         });
         Some(Gpu {
+            depth: None,
             trees: None,
             land: None,
             land_uniforms,
@@ -634,7 +637,9 @@ impl Gpu {
     /// Draw `sc` into `view` (w x h), the original's final screen `screen`
     /// laid over where it drew after its view.
     pub fn draw(&mut self, sc: &Scene, screen: &[u8], view: &wgpu::TextureView, w: u32, h: u32) {
+        let t0 = std::time::Instant::now();
         let verts = self.vertices(sc, None);
+        let t_verts = t0.elapsed();
         if let Some(g) = &sc.ground {
             if self.ground.as_ref().is_none_or(|c| c.0 != g.key) {
                 let (origin, mesh) = g.mesh();
@@ -752,17 +757,19 @@ impl Gpu {
             contents: if verts.is_empty() { &[0u8; 32] } else { bytemuck::cast_slice(&verts) },
             usage: wgpu::BufferUsages::VERTEX,
         });
-        let depth = self.device.create_texture(&wgpu::TextureDescriptor {
-            label: None,
-            size: wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format: wgpu::TextureFormat::Depth32Float,
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
-            view_formats: &[],
-        });
-        let dview = tv(&depth);
+        if self.depth.as_ref().is_none_or(|d| (d.width(), d.height()) != (w, h)) {
+            self.depth = Some(self.device.create_texture(&wgpu::TextureDescriptor {
+                label: None,
+                size: wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: wgpu::TextureFormat::Depth32Float,
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+                view_formats: &[],
+            }));
+        }
+        let dview = tv(self.depth.as_ref().unwrap());
         let svb = self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: None,
             contents: if sverts.is_empty() { &[0u8; 32] } else { bytemuck::cast_slice(&sverts) },
@@ -833,7 +840,12 @@ impl Gpu {
             pass.set_pipeline(&self.over);
             pass.draw(0..3, 0..1);
         }
+        let t_enc = t0.elapsed();
         self.queue.submit([enc.finish()]);
+        if std::env::var_os("GPU_TIMES").is_some() {
+            let _ = self.device.poll(wgpu::Maintain::Wait);
+            eprintln!("verts {} ({} shadow): {:?}, encoded {:?}, done {:?}", verts.len(), sverts.len(), t_verts, t_enc, t0.elapsed());
+        }
     }
 
     /// The sun, the ambient and exposure (the overall level the original's

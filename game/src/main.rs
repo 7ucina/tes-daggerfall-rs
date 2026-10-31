@@ -783,6 +783,14 @@ fn main() {
                 let mut g = gpu::headless().expect("a GPU for --gpu");
                 let (w, h) = (320 * k, 200 * k);
                 let rgba = g.shot(sc, &frame[..], w, h);
+                // GPU_BENCH=N: the frame drawn N times more, timed
+                if let Some(n) = std::env::var("GPU_BENCH").ok().and_then(|v| v.parse::<u32>().ok()) {
+                    let t = Instant::now();
+                    for _ in 0..n {
+                        let _ = g.shot(sc, &frame[..], w, h);
+                    }
+                    eprintln!("{w}x{h}: {:.2} ms a frame (with its read-back)", t.elapsed().as_secs_f64() * 1000.0 / n as f64);
+                }
                 let mut out = format!("P6\n{w} {h}\n255\n").into_bytes();
                 for p in rgba.chunks(4) {
                     out.extend_from_slice(&p[..3]);
