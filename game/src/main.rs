@@ -739,6 +739,11 @@ fn main() {
         // --gpu N: the shot drawn by the modern renderer (gpu.rs) at N times
         // 320 x 200
         let gpu_scale: Option<u32> = opt("--gpu").and_then(|s| s.parse().ok());
+        // --minute M (hex): the clock set to minute M of the day first
+        if let Some(minute) = opt("--minute").and_then(|v| u32::from_str_radix(&v, 16).ok()) {
+            let clock = engine.m.r32(0x19_5BF4);
+            engine.m.w32(0x19_5BF4, clock - clock % 0x5A0 + minute % 0x5A0);
+        }
         if gpu_scale.is_some() {
             engine.h.scene_capture = true;
         }

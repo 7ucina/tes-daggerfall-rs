@@ -125,6 +125,13 @@ pub struct Scene {
     /// The flats are drawn unshaded: the light at its full level, or a
     /// kind-8 light in the scene (155610 adds it until the full level).
     pub flats_unlit: bool,
+    /// The sun's direction as the sky works it out (35129 at 1985C8: x, y
+    /// down, z), toward the sun.
+    pub sun: [f32; 3],
+    /// The light's brightness as the shade row gives it: the mean
+    /// luminance of the row's colours over the palette's own (1 at full
+    /// light).
+    pub brightness: f32,
 }
 
 /// The screen [143550] as it stands (320 x 200).
@@ -186,6 +193,15 @@ pub fn capture(m: &Machine, dac: &[u8], last: Option<&Arc<Ground>>) -> Scene {
     let light = m.r32(LIGHT);
     sc.shade = (light < m.r32(FULL_LIGHT)).then_some(light & !0xFF);
     sc.shade_row = sc.shade.and_then(|b| m.mem.get(b as usize..b as usize + 256).map(|r| r.to_vec()));
+    sc.sun = [s(m, 0x19_85C8) as f32, s(m, 0x19_85CC) as f32, s(m, 0x19_85D0) as f32];
+    sc.brightness = sc.shade_row.as_ref().map_or(1.0, |row| {
+        let lum = |i: u8| {
+            let c = &dac[(i as usize * 3).min(dac.len().saturating_sub(3))..];
+            if c.len() < 3 { 0.0 } else { 0.3 * c[0] as f32 + 0.59 * c[1] as f32 + 0.11 * c[2] as f32 }
+        };
+        let (a, b) = (1..255u8).fold((0f32, 0f32), |(a, b), i| (a + lum(row[i as usize]), b + lum(i)));
+        if b > 0.0 { a / b } else { 1.0 }
+    });
     let n = (m.r32(0x13_690D) as i32).clamp(0, 0x20) as u32;
     sc.flats_unlit = sc.shade.is_none()
         || (0..n).any(|i| m.r32(0x13_6540 + 0x1D * i + 0x18) == 8 && m.r32(0x13_6540 + 0x1D * i + 0xC) as i32 > 0);

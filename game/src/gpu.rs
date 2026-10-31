@@ -12,6 +12,16 @@
 //! the original's frame. The original's sky (its screen before the view) is
 //! the background; what it drew after the view (the interface, the hands,
 //! text, rain) and the rows below the view are laid over the result.
+//!
+//! The lighting (on unless `lit` is off: then the original's shade rows):
+//! each texel's palette colour in linear light, lit by the game's own sun
+//! (the direction the sky works out, 1985C8) by each surface's facing,
+//! with shadows from a 2048 x 2048 map of the sun's view about the camera
+//! (billboards turned to the sun there, cut out by their clear texels),
+//! and a sky light; the exposure set so the ground comes out as bright as
+//! the original's light row makes it, and the distance hazed towards the
+//! horizon's colour in the original's sky. GPU_SHADOW_DEBUG=1 shows the
+//! sunlit share (red) and the sun's depth (green) instead.
 
 use std::collections::HashMap;
 
@@ -45,16 +55,88 @@ struct Uniforms {
     misc: [f32; 4],
     /// Added to every position (the ground's origin less the camera).
     offset: [f32; 4],
+    /// Toward the sun (normalized), and its strength (0 below the horizon).
+    sun: [f32; 4],
+    /// Ambient, exposure, lit (1: the modern lighting; 0 the original's
+    /// shade rows), unused.
+    light: [f32; 4],
+    /// The haze's colour (linear) and density per world unit.
+    fog: [f32; 4],
+    /// The sun's view for the shadows: its right, up (each over the
+    /// covered half-width) and forward (over twice the depth range) axes.
+    sh_r: [f32; 4],
+    sh_u: [f32; 4],
+    sh_f: [f32; 4],
 }
 
+/// The shadows' map size, and the half-width and depth they cover (world
+/// units about the camera).
+const SHADOW: u32 = 2048;
+const SHADOW_HALF: f32 = 6000.0;
+const SHADOW_DEPTH: f32 = 40000.0;
+
 const SHADER: &str = r#"
-struct U { proj: vec4<f32>, view0: vec4<f32>, view1: vec4<f32>, view2: vec4<f32>, misc: vec4<f32>, offset: vec4<f32> };
+struct U { proj: vec4<f32>, view0: vec4<f32>, view1: vec4<f32>, view2: vec4<f32>, misc: vec4<f32>, offset: vec4<f32>,
+            sun: vec4<f32>, light: vec4<f32>, fog: vec4<f32>,
+            sh_r: vec4<f32>, sh_u: vec4<f32>, sh_f: vec4<f32> };
 @group(0) @binding(0) var<uniform> u: U;
 @group(0) @binding(1) var pics: texture_2d_array<u32>;
 @group(0) @binding(2) var pal: texture_2d<f32>;
 @group(0) @binding(3) var shade: texture_2d<u32>;
 @group(0) @binding(4) var screen: texture_2d<u32>;
 @group(0) @binding(5) var mask: texture_2d<u32>;
+@group(0) @binding(6) var shadow_map: texture_depth_2d;
+@group(0) @binding(7) var shadow_cmp: sampler_comparison;
+
+// a camera-relative point in the sun's view: x, y in -1..1, depth 0..1
+fn sun_space(p: vec3<f32>) -> vec3<f32> {
+    return vec3<f32>(dot(p, u.sh_r.xyz) * u.sh_r.w, dot(p, u.sh_u.xyz) * u.sh_u.w, 0.5 + dot(p, u.sh_f.xyz) * u.sh_f.w);
+}
+
+// how much of the sun reaches p (3 x 3 filtered)
+fn sunlit(p: vec3<f32>, n: vec3<f32>) -> f32 {
+    let s = sun_space(p + n * 12.0);
+    if (abs(s.x) > 0.98 || abs(s.y) > 0.98) {
+        return 1.0;
+    }
+    let uv = vec2<f32>(s.x * 0.5 + 0.5, 0.5 - s.y * 0.5);
+    let texel = 1.0 / 2048.0;
+    var lit = 0.0;
+    for (var dy = -1; dy <= 1; dy++) {
+        for (var dx = -1; dx <= 1; dx++) {
+            lit += textureSampleCompareLevel(shadow_map, shadow_cmp, uv + vec2<f32>(f32(dx), f32(dy)) * texel, s.z - 0.0005);
+        }
+    }
+    return lit / 9.0;
+}
+
+@vertex
+fn vs_shadow(@location(0) pos: vec3<f32>, @location(1) uv: vec2<f32>, @location(2) layer: u32,
+             @location(3) size: u32, @location(4) flags: u32) -> VOut {
+    let p = pos + u.offset.xyz;
+    let s = sun_space(p);
+    var o: VOut;
+    o.clip = vec4<f32>(s.x, s.y, s.z, 1.0);
+    o.uv = uv;
+    o.wp = p;
+    o.layer = layer;
+    o.size = size;
+    o.flags = flags;
+    return o;
+}
+
+@fragment
+fn fs_shadow(i: VOut) {
+    if ((i.flags & 1u) != 0u) {
+        let w = i32(i.size & 0xFFFFu);
+        let h = i32(i.size >> 16u);
+        let tx = ((i32(floor(i.uv.x)) % w) + w) % w;
+        let ty = ((i32(floor(i.uv.y)) % h) + h) % h;
+        if (textureLoad(pics, vec2<i32>(tx, ty), i32(i.layer), 0).r == 0u) {
+            discard;
+        }
+    }
+}
 
 struct VOut {
     @builtin(position) clip: vec4<f32>,
@@ -62,6 +144,7 @@ struct VOut {
     @location(1) @interpolate(flat) layer: u32,
     @location(2) @interpolate(flat) size: u32,
     @location(3) @interpolate(flat) flags: u32,
+    @location(4) wp: vec3<f32>,
 };
 
 @vertex
@@ -80,6 +163,7 @@ fn vs(@location(0) pos: vec3<f32>, @location(1) uv: vec2<f32>, @location(2) laye
         (v.z - n) * f / (f - n),
         v.z);
     o.uv = uv;
+    o.wp = p;
     o.layer = layer;
     o.size = size;
     o.flags = flags;
@@ -96,6 +180,9 @@ fn colour(i: u32, flags: u32) -> vec4<f32> {
 
 @fragment
 fn fs(i: VOut) -> @location(0) vec4<f32> {
+    // the surface's facing from the position's change across the pixel
+    // (before any discard: derivatives want every pixel of the quad)
+    let geo = cross(dpdx(i.wp), dpdy(i.wp));
     let w = i32(i.size & 0xFFFFu);
     let h = i32(i.size >> 16u);
     let tx = ((i32(floor(i.uv.x)) % w) + w) % w;
@@ -104,7 +191,40 @@ fn fs(i: VOut) -> @location(0) vec4<f32> {
     if ((i.flags & 1u) != 0u && t == 0u) {
         discard;
     }
-    return colour(t, i.flags);
+    if (u.light.z < 0.5) {
+        return colour(t, i.flags);
+    }
+    let base = textureLoad(pal, vec2<i32>(i32(t), 0), 0).rgb;
+    let albedo = pow(base, vec3<f32>(2.2));
+    var n: vec3<f32>;
+    if ((i.flags & 1u) != 0u) {
+        // a billboard: lit as facing up and towards the eye
+        n = normalize(vec3<f32>(0.0, -0.7, 0.0) - 0.3 * normalize(i.wp));
+    } else {
+        n = normalize(geo);
+        if (dot(n, i.wp) > 0.0) {
+            n = -n;
+        }
+    }
+    var diffuse = max(dot(n, u.sun.xyz), 0.0) * u.sun.w;
+    if (u.misc.w > 0.5) {
+        let sp = sun_space(i.wp);
+        return vec4<f32>(sunlit(i.wp, n), sp.z, 0.5 + 0.5 * sp.x, 1.0);
+    }
+    if (diffuse > 0.0) {
+        diffuse *= sunlit(i.wp, n);
+    }
+    let ambient = u.light.x * (0.85 + 0.15 * max(-n.y, 0.0));
+    var c = albedo * (ambient + diffuse) * u.light.y;
+    if ((i.flags & 1u) != 0u) {
+        // a billboard keeps the original's level for flats (full where it
+        // draws them unshaded), the sun only shading it a little
+        let level = select(u.light.w, 1.0, (i.flags & 2u) != 0u);
+        c = albedo * level * (0.85 + 0.15 * diffuse / max(u.sun.w, 0.001));
+    }
+    let d = length(i.wp);
+    c = mix(c, u.fog.rgb, 1.0 - exp(-d * u.fog.w));
+    return vec4<f32>(pow(c, vec3<f32>(1.0 / 2.2)), 1.0);
 }
 
 // the full-screen passes: the original's screen (its sky behind, its
@@ -140,6 +260,10 @@ pub struct Gpu {
     device: wgpu::Device,
     queue: wgpu::Queue,
     world: wgpu::RenderPipeline,
+    shadow: wgpu::RenderPipeline,
+    shadow_map: wgpu::Texture,
+    no_shadow: wgpu::Texture,
+    shadow_cmp: wgpu::Sampler,
     sky: wgpu::RenderPipeline,
     over: wgpu::RenderPipeline,
     layout: wgpu::BindGroupLayout,
@@ -157,6 +281,8 @@ pub struct Gpu {
     ground: Option<(u64, wgpu::Buffer, u32, [f64; 3])>,
     pictures: Pictures,
     format: wgpu::TextureFormat,
+    /// The modern lighting (else the original's shade rows).
+    pub lit: bool,
 }
 
 fn tex(device: &wgpu::Device, w: u32, h: u32, layers: u32, format: wgpu::TextureFormat) -> wgpu::Texture {
@@ -218,6 +344,8 @@ impl Gpu {
                 entry(3, utex(wgpu::TextureViewDimension::D2)),
                 entry(4, utex(wgpu::TextureViewDimension::D2)),
                 entry(5, utex(wgpu::TextureViewDimension::D2)),
+                entry(6, wgpu::BindingType::Texture { sample_type: wgpu::TextureSampleType::Depth, view_dimension: wgpu::TextureViewDimension::D2, multisampled: false }),
+                entry(7, wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Comparison)),
             ],
         });
         let pl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: None, bind_group_layouts: &[&layout], push_constant_ranges: &[] });
@@ -247,6 +375,43 @@ impl Gpu {
             })
         };
         let world = pipeline("vs", "fs", &vbuf, depth(true, wgpu::CompareFunction::Less));
+        let shadow = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: None,
+            layout: Some(&pl),
+            vertex: wgpu::VertexState { module: &module, entry_point: Some("vs_shadow"), compilation_options: Default::default(), buffers: &vbuf },
+            fragment: Some(wgpu::FragmentState { module: &module, entry_point: Some("fs_shadow"), compilation_options: Default::default(), targets: &[] }),
+            primitive: wgpu::PrimitiveState { cull_mode: None, ..Default::default() },
+            depth_stencil: Some(wgpu::DepthStencilState {
+                format: wgpu::TextureFormat::Depth32Float,
+                depth_write_enabled: true,
+                depth_compare: wgpu::CompareFunction::Less,
+                stencil: wgpu::StencilState::default(),
+                bias: wgpu::DepthBiasState { constant: 2, slope_scale: 2.0, clamp: 0.0 },
+            }),
+            multisample: wgpu::MultisampleState::default(),
+            multiview: None,
+            cache: None,
+        });
+        let depth_tex = |size: u32, usage| {
+            device.create_texture(&wgpu::TextureDescriptor {
+                label: None,
+                size: wgpu::Extent3d { width: size, height: size, depth_or_array_layers: 1 },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: wgpu::TextureFormat::Depth32Float,
+                usage,
+                view_formats: &[],
+            })
+        };
+        let shadow_map = depth_tex(SHADOW, wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING);
+        let no_shadow = depth_tex(1, wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING);
+        let shadow_cmp = device.create_sampler(&wgpu::SamplerDescriptor {
+            compare: Some(wgpu::CompareFunction::LessEqual),
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            ..Default::default()
+        });
         let sky = pipeline("vs_screen", "fs_sky", &[], depth(false, wgpu::CompareFunction::Always));
         let over = pipeline("vs_screen", "fs_over", &[], depth(false, wgpu::CompareFunction::Always));
         let pics = tex(&device, LAYER, LAYER, max_layers, wgpu::TextureFormat::R8Uint);
@@ -267,7 +432,28 @@ impl Gpu {
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
+        // the dummy shadow map cleared to "nothing in the way"
+        {
+            let mut enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: None });
+            let v = no_shadow.create_view(&wgpu::TextureViewDescriptor::default());
+            enc.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: None,
+                color_attachments: &[],
+                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                    view: &v,
+                    depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Clear(1.0), store: wgpu::StoreOp::Store }),
+                    stencil_ops: None,
+                }),
+                timestamp_writes: None,
+                occlusion_query_set: None,
+            });
+            queue.submit([enc.finish()]);
+        }
         Some(Gpu {
+            shadow,
+            shadow_map,
+            no_shadow,
+            shadow_cmp,
             ground_uniforms,
             ground: None,
             device,
@@ -287,6 +473,7 @@ impl Gpu {
             uniforms,
             pictures: Pictures::default(),
             format,
+            lit: true,
         })
     }
 
@@ -311,7 +498,9 @@ impl Gpu {
 
     /// The scene's triangles and billboards as vertices relative to the
     /// camera.
-    fn vertices(&mut self, sc: &Scene) -> Vec<Vert> {
+    /// `toward`: the billboards turned to face that way (the sun, for its
+    /// shadows) instead of the camera.
+    fn vertices(&mut self, sc: &Scene, toward: Option<[f32; 3]>) -> Vec<Vert> {
         let c = sc.camera.pos;
         let rel = |p: [f32; 3]| [(p[0] as f64 - c[0]) as f32, (p[1] as f64 - c[1]) as f32, (p[2] as f64 - c[2]) as f32];
         let mut out = Vec::with_capacity(sc.triangles.len() + sc.billboards.len() * 6);
@@ -333,6 +522,15 @@ impl Gpu {
         let flat_right = {
             let n = (right[0] * right[0] + right[2] * right[2]).sqrt().max(1e-9);
             [right[0] / n, 0.0, right[2] / n]
+        };
+        // facing the sun: across its direction on the level
+        let (right, flat_right) = match toward {
+            Some(d) => {
+                let n = ((d[0] * d[0] + d[2] * d[2]) as f64).sqrt();
+                let across = if n < 1e-6 { flat_right } else { [-d[2] as f64 / n, 0.0, d[0] as f64 / n] };
+                (across, across)
+            }
+            None => (right, flat_right),
         };
         let bflags = if sc.flats_unlit { 3 } else { 1 };
         for b in &sc.billboards {
@@ -365,7 +563,7 @@ impl Gpu {
     /// Draw `sc` into `view` (w x h), the original's final screen `screen`
     /// laid over where it drew after its view.
     pub fn draw(&mut self, sc: &Scene, screen: &[u8], view: &wgpu::TextureView, w: u32, h: u32) {
-        let verts = self.vertices(sc);
+        let verts = self.vertices(sc, None);
         if let Some(g) = &sc.ground {
             if self.ground.as_ref().is_none_or(|c| c.0 != g.key) {
                 let (origin, mesh) = g.mesh();
@@ -409,10 +607,18 @@ impl Gpu {
             view0: [v[0][0] as f32, v[0][1] as f32, v[0][2] as f32, 0.0],
             view1: [v[1][0] as f32, v[1][1] as f32, v[1][2] as f32, 0.0],
             view2: [v[2][0] as f32, v[2][1] as f32, v[2][2] as f32, 0.0],
-            misc: [8.0, 2_000_000.0, if sc.shade_row.is_some() { 1.0 } else { 0.0 }, 0.0],
+            misc: [8.0, 2_000_000.0, if sc.shade_row.is_some() { 1.0 } else { 0.0 }, if std::env::var_os("GPU_SHADOW_DEBUG").is_some() { 1.0 } else { 0.0 }],
             offset: [0.0; 4],
+            sun: [0.0; 4],
+            light: [0.0; 4],
+            fog: [0.0; 4],
+            sh_r: [0.0; 4],
+            sh_u: [0.0; 4],
+            sh_f: [0.0; 4],
         };
+        let u = self.lighting(sc, u);
         self.queue.write_buffer(&self.uniforms, 0, bytemuck::bytes_of(&u));
+        let sverts = if self.lit && u.sun[3] > 0.0 { self.vertices(sc, Some([u.sun[0], u.sun[1], u.sun[2]])) } else { Vec::new() };
         let ground = sc.ground.as_ref().and_then(|g| self.ground.as_ref().filter(|c| c.0 == g.key));
         if let Some((_, _, _, o)) = ground {
             let c = sc.camera.pos;
@@ -421,42 +627,32 @@ impl Gpu {
         }
         let tv = |t: &wgpu::Texture| t.create_view(&wgpu::TextureViewDescriptor::default());
         let pics_view = self.pics.create_view(&wgpu::TextureViewDescriptor { dimension: Some(wgpu::TextureViewDimension::D2Array), ..Default::default() });
-        let bind = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: None,
-            layout: &self.layout,
-            entries: &[
-                wgpu::BindGroupEntry { binding: 0, resource: self.uniforms.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(&pics_view) },
-                wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::TextureView(&tv(&self.pal)) },
-                wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::TextureView(&tv(&self.shade)) },
-                wgpu::BindGroupEntry { binding: 4, resource: wgpu::BindingResource::TextureView(&tv(&self.sky_tex)) },
-                wgpu::BindGroupEntry { binding: 5, resource: wgpu::BindingResource::TextureView(&tv(&self.mask_tex)) },
-            ],
-        });
-        let bind_ground = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: None,
-            layout: &self.layout,
-            entries: &[
-                wgpu::BindGroupEntry { binding: 0, resource: self.ground_uniforms.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(&pics_view) },
-                wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::TextureView(&tv(&self.pal)) },
-                wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::TextureView(&tv(&self.shade)) },
-                wgpu::BindGroupEntry { binding: 4, resource: wgpu::BindingResource::TextureView(&tv(&self.sky_tex)) },
-                wgpu::BindGroupEntry { binding: 5, resource: wgpu::BindingResource::TextureView(&tv(&self.mask_tex)) },
-            ],
-        });
-        let bind_over = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: None,
-            layout: &self.layout,
-            entries: &[
-                wgpu::BindGroupEntry { binding: 0, resource: self.uniforms.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(&pics_view) },
-                wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::TextureView(&tv(&self.pal)) },
-                wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::TextureView(&tv(&self.shade)) },
-                wgpu::BindGroupEntry { binding: 4, resource: wgpu::BindingResource::TextureView(&tv(&self.over_tex)) },
-                wgpu::BindGroupEntry { binding: 5, resource: wgpu::BindingResource::TextureView(&tv(&self.mask_tex)) },
-            ],
-        });
+        let shadow_view = tv(&self.shadow_map);
+        let no_shadow_view = tv(&self.no_shadow);
+        let group = |uniforms: &wgpu::Buffer, screen: &wgpu::Texture, shadows: &wgpu::TextureView| {
+            self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: None,
+                layout: &self.layout,
+                entries: &[
+                    wgpu::BindGroupEntry { binding: 0, resource: uniforms.as_entire_binding() },
+                    wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(&pics_view) },
+                    wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::TextureView(&tv(&self.pal)) },
+                    wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::TextureView(&tv(&self.shade)) },
+                    wgpu::BindGroupEntry { binding: 4, resource: wgpu::BindingResource::TextureView(&tv(screen)) },
+                    wgpu::BindGroupEntry { binding: 5, resource: wgpu::BindingResource::TextureView(&tv(&self.mask_tex)) },
+                    wgpu::BindGroupEntry { binding: 6, resource: wgpu::BindingResource::TextureView(shadows) },
+                    wgpu::BindGroupEntry { binding: 7, resource: wgpu::BindingResource::Sampler(&self.shadow_cmp) },
+                ],
+            })
+        };
+        let sunny = self.lit && u.sun[3] > 0.0;
+        let lit_view = if sunny { &shadow_view } else { &no_shadow_view };
+        let bind = group(&self.uniforms, &self.sky_tex, lit_view);
+        let bind_ground = group(&self.ground_uniforms, &self.sky_tex, lit_view);
+        let bind_over = group(&self.uniforms, &self.over_tex, lit_view);
+        // the shadow pass binds the dummy map (the real one is its target)
+        let sbind = group(&self.uniforms, &self.sky_tex, &no_shadow_view);
+        let sbind_ground = group(&self.ground_uniforms, &self.sky_tex, &no_shadow_view);
         let vb = self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: None,
             contents: if verts.is_empty() { &[0u8; 32] } else { bytemuck::cast_slice(&verts) },
@@ -473,7 +669,36 @@ impl Gpu {
             view_formats: &[],
         });
         let dview = tv(&depth);
+        let svb = self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: None,
+            contents: if sverts.is_empty() { &[0u8; 32] } else { bytemuck::cast_slice(&sverts) },
+            usage: wgpu::BufferUsages::VERTEX,
+        });
         let mut enc = self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: None });
+        if sunny {
+            let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: None,
+                color_attachments: &[],
+                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                    view: &shadow_view,
+                    depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Clear(1.0), store: wgpu::StoreOp::Store }),
+                    stencil_ops: None,
+                }),
+                timestamp_writes: None,
+                occlusion_query_set: None,
+            });
+            pass.set_pipeline(&self.shadow);
+            if !sverts.is_empty() {
+                pass.set_bind_group(0, &sbind, &[]);
+                pass.set_vertex_buffer(0, svb.slice(..));
+                pass.draw(0..sverts.len() as u32, 0..1);
+            }
+            if let Some((_, buf, n, _)) = ground {
+                pass.set_bind_group(0, &sbind_ground, &[]);
+                pass.set_vertex_buffer(0, buf.slice(..));
+                pass.draw(0..*n, 0..1);
+            }
+        }
         {
             let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: None,
@@ -509,6 +734,55 @@ impl Gpu {
             pass.draw(0..3, 0..1);
         }
         self.queue.submit([enc.finish()]);
+    }
+
+    /// The sun, the ambient and exposure (the overall level the original's
+    /// light row gives, the time of day's), and the haze toward the
+    /// horizon's colour in the original's own sky.
+    fn lighting(&self, sc: &Scene, mut u: Uniforms) -> Uniforms {
+        let s = sc.sun;
+        let n = (s[0] * s[0] + s[1] * s[1] + s[2] * s[2]).sqrt().max(1e-6);
+        let dir = [s[0] / n, s[1] / n, s[2] / n];
+        // the sun's height: y grows downwards
+        let height = (-dir[1]).max(0.0);
+        let strength = 1.0 * height.sqrt();
+        let ambient = 0.4;
+        // a level ground under the sun comes out as bright as the
+        // original's ground at this light
+        // (the shade row's ratio is of gamma-encoded colours: linear, it
+        // is its 2.2th power)
+        let level = sc.brightness.max(0.05).powf(2.2);
+        // the reference: three parts level ground in the sun, one part a
+        // wall in shade
+        let exposure = level / (0.75 * (ambient + strength * height) + 0.25 * ambient * 0.85);
+        u.sun = [dir[0], dir[1], dir[2], strength];
+        // the sun's view: forward along the light (away from the sun)
+        let f = [-dir[0], -dir[1], -dir[2]];
+        let up = if f[1].abs() > 0.95 { [0.0, 0.0, 1.0] } else { [0.0, -1.0, 0.0] };
+        let cross = |a: [f32; 3], b: [f32; 3]| [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+        let norm = |a: [f32; 3]| {
+            let l = (a[0] * a[0] + a[1] * a[1] + a[2] * a[2]).sqrt().max(1e-6);
+            [a[0] / l, a[1] / l, a[2] / l]
+        };
+        let r = norm(cross(f, up));
+        let uu = norm(cross(r, f));
+        u.sh_r = [r[0], r[1], r[2], 1.0 / SHADOW_HALF];
+        u.sh_u = [uu[0], uu[1], uu[2], 1.0 / SHADOW_HALF];
+        u.sh_f = [f[0], f[1], f[2], 0.5 / SHADOW_DEPTH];
+        u.light = [ambient, exposure, if self.lit { 1.0 } else { 0.0 }, level];
+        // the horizon's colour: the sky's row a little above the horizon
+        let row = ((sc.camera.proj[3] / 256.0) as usize).saturating_sub(4).min(199);
+        let mut c = [0f32; 3];
+        if sc.before.len() == 64000 {
+            for x in 0..320 {
+                let i = sc.before[row * 320 + x] as usize * 3;
+                for (k, v) in c.iter_mut().enumerate() {
+                    *v += (sc.dac.get(i + k).copied().unwrap_or(0) as f32 / 63.0).powf(2.2) / 320.0;
+                }
+            }
+        }
+        u.fog = [c[0], c[1], c[2], 1.0 / 90_000.0];
+        u
     }
 
     /// Draw `sc` off screen at w x h; the picture as RGBA rows.
