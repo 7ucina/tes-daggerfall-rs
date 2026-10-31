@@ -311,6 +311,8 @@ pub struct Defaults {
     /// its source, kept while the grid stays put.
     pub scene_land: f32,
     land_source: Option<Box<crate::farview::FarView>>,
+    /// Inside a noted weather call.
+    weather_pass: bool,
     /// The last frame's ground, shared on while its maps stay the same.
     last_ground: Option<std::sync::Arc<crate::scene::Ground>>,
     /// Sound on (Options::sound): the OPL3 driver, the OPL writes and the
@@ -455,6 +457,20 @@ impl Defaults {
         // a modern renderer's world (scene.rs): read before the original
         // draws its view, and the screen kept before and after it (what
         // changes after is the interface drawn over the view)
+        // the weather over the view, noted for the scene (the pixels it drew)
+        if (addr == 0xC_9A89 || addr == 0xC_9CB9) && self.scene_capture && !self.far_pass && !self.weather_pass {
+            let before = crate::scene::screen(m);
+            self.weather_pass = true;
+            let r = self.answer(m, addr, args);
+            self.weather_pass = false;
+            let after = crate::scene::screen(m);
+            if let Some(sc) = self.scene.as_mut() {
+                sc.weather = if addr == 0xC_9A89 { 5 } else { 4 };
+                sc.weather_drawn = before.iter().zip(&after).map(|(a, b)| a != b).collect();
+                sc.weather_after = after;
+            }
+            return r;
+        }
         if addr == 0x12_A870 && !self.far_pass && self.scene_capture {
             let mut sc = crate::scene::capture(m, &self.dac, self.last_ground.as_ref(), &mut self.meshes);
             self.last_ground = sc.ground.clone();

@@ -162,6 +162,13 @@ pub struct Scene {
     pub lights: Vec<([f32; 3], f32, f32)>,
     /// The pictures' clock [1343C0] (animated flats by the clock).
     pub clock: u32,
+    /// The weather the original drew over the view (3533F): 0 none, 4 snow
+    /// (C9CB9), 5 rain (C9A89); the screen just after it, and the pixels it
+    /// changed (a modern renderer draws its own and leaves those out of the
+    /// interface laid over).
+    pub weather: u8,
+    pub weather_after: Vec<u8>,
+    pub weather_drawn: Vec<bool>,
     /// The light's brightness: its level (0..3Fh, the shade row 12A4F0
     /// patches in) over the day's 1Fh.
     pub brightness: f32,

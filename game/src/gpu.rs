@@ -384,6 +384,49 @@ fn fs_sky(i: SOut) -> @location(0) vec4<f32> {
     return textureLoad(pal, vec2<i32>(i32(textureLoad(screen, p, 0).r), 0), 0);
 }
 
+fn hash2(p: vec2<f32>) -> vec2<f32> {
+    let q = vec2<f32>(dot(p, vec2<f32>(127.1, 311.7)), dot(p, vec2<f32>(269.5, 183.3)));
+    return fract(sin(q) * 43758.5453);
+}
+
+// the weather (cam.w: 5 rain, 4 snow) drawn over the world in three
+// layers, far to near: rain as slanted streaks, snow as drifting flakes
+@fragment
+fn fs_weather(i: SOut) -> @location(0) vec4<f32> {
+    let t = u.zenith.w;
+    var a = 0.0;
+    for (var k = 0; k < 3; k++) {
+        let kf = f32(k);
+        if (u.cam.w > 4.5) {
+            var sp = vec2<f32>(i.at.x / (2.0 + kf * 1.5), i.at.y / (14.0 + kf * 8.0));
+            sp.y -= t * (9.0 + kf * 4.0);
+            sp.x += sp.y * 0.12;
+            let cell = floor(sp);
+            let f = fract(sp);
+            let h = hash2(cell + vec2<f32>(kf * 17.0, 3.0));
+            if (h.x > 0.62) {
+                let d = abs(f.x - h.y);
+                let along = clamp(1.0 - f.y / 0.8, 0.0, 1.0);
+                a += (0.4 + kf * 0.15) * along * smoothstep(0.22, 0.0, d) * step(f.y, 0.8);
+            }
+        } else {
+            var sp = i.at / (5.0 + kf * 4.0);
+            sp.y -= t * (0.8 + kf * 0.6);
+            sp.x += sin(t * 0.7 + sp.y * 0.9 + kf) * 0.25;
+            let cell = floor(sp);
+            let f = fract(sp);
+            let h = hash2(cell + vec2<f32>(kf * 31.0, 7.0));
+            if (h.x > 0.55) {
+                let c = vec2<f32>(0.2 + 0.6 * h.y, 0.2 + 0.6 * fract(h.x * 7.3));
+                let r = 0.06 + kf * 0.03;
+                a += (0.5 + kf * 0.2) * smoothstep(r, r * 0.3, length(f - c));
+            }
+        }
+    }
+    let colour = select(vec3<f32>(0.95, 0.97, 1.0), vec3<f32>(0.75, 0.8, 0.85), u.cam.w > 4.5);
+    return vec4<f32>(colour, clamp(a, 0.0, 0.85));
+}
+
 @fragment
 fn fs_over(i: SOut) -> @location(0) vec4<f32> {
     let p = vec2<i32>(i32(i.at.x), i32(i.at.y));
@@ -402,6 +445,7 @@ pub struct Gpu {
     shadow_map: wgpu::Texture,
     sky: wgpu::RenderPipeline,
     over: wgpu::RenderPipeline,
+    weather: wgpu::RenderPipeline,
     pics: wgpu::Texture,
     /// The layers by picture and frame.
     layers: HashMap<(u32, usize), (u32, u32)>,
@@ -577,6 +621,18 @@ impl Gpu {
         });
         let sky = pipeline("vs_screen", "fs_sky", &[], depth(false, wgpu::CompareFunction::Always));
         let over = pipeline("vs_screen", "fs_over", &[], depth(false, wgpu::CompareFunction::Always));
+        let blended = [Some(wgpu::ColorTargetState { format, blend: Some(wgpu::BlendState::ALPHA_BLENDING), write_mask: wgpu::ColorWrites::ALL })];
+        let weather = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: None,
+            layout: Some(&pl),
+            vertex: wgpu::VertexState { module: &module, entry_point: Some("vs_screen"), compilation_options: Default::default(), buffers: &[] },
+            fragment: Some(wgpu::FragmentState { module: &module, entry_point: Some("fs_weather"), compilation_options: Default::default(), targets: &blended }),
+            primitive: wgpu::PrimitiveState::default(),
+            depth_stencil: depth(false, wgpu::CompareFunction::Always),
+            multisample: wgpu::MultisampleState::default(),
+            multiview: None,
+            cache: None,
+        });
         let pics = tex(&device, LAYER, LAYER, max_layers, wgpu::TextureFormat::R8Uint);
         let pal = tex(&device, 256, 1, 1, wgpu::TextureFormat::Rgba8Unorm);
         let shade = tex(&device, 256, 1, 1, wgpu::TextureFormat::R8Uint);
@@ -656,6 +712,7 @@ impl Gpu {
             world,
             sky,
             over,
+            weather,
             pics,
             layers: HashMap::new(),
             max_layers,
@@ -841,7 +898,16 @@ impl Gpu {
         // the interface: what changed after the view, and the rows below it
         let rows = (2.0 * sc.camera.half_h).clamp(0.0, 200.0) as usize;
         let after = (sc.after.len() == 64000).then_some(&sc.after);
-        let mask: Vec<u8> = (0..64000).map(|i| (i / 320 >= rows || after.is_some_and(|a| over[i] != a[i])) as u8).collect();
+        // the original's weather left out (drawn here at full size), where
+        // nothing drew over it after
+        let rain = (sc.weather_after.len() == 64000 && sc.weather_drawn.len() == 64000).then_some((&sc.weather_after, &sc.weather_drawn));
+        let mask: Vec<u8> = (0..64000)
+            .map(|i| {
+                let iface = i / 320 >= rows || after.is_some_and(|a| over[i] != a[i]);
+                let weather = rain.is_some_and(|(wa, wd)| wd[i] && over[i] == wa[i]);
+                (iface && !weather) as u8
+            })
+            .collect();
         write(&self.queue, &self.mask_tex, 0, 320, 200, 1, &mask);
         let v = &sc.camera.view;
         // the camera's right and up in the world, for the billboards
@@ -876,7 +942,7 @@ impl Gpu {
             light_k: [[0.0; 4]; 4],
             nlights: [0; 4],
             zenith: [0.0; 4],
-            cam: [(c[0] % 1_048_576.0) as f32, (c[1] % 1_048_576.0) as f32, (c[2] % 1_048_576.0) as f32, 0.0],
+            cam: [(c[0] % 1_048_576.0) as f32, (c[1] % 1_048_576.0) as f32, (c[2] % 1_048_576.0) as f32, sc.weather as f32],
         };
         let mut u = self.lighting(sc, u);
         u.zenith[3] = self.start.elapsed().as_secs_f32() % 3600.0;
@@ -973,6 +1039,10 @@ impl Gpu {
                 pass.set_vertex_buffer(0, buf.slice(..));
                 pass.draw(0..n, i..i + 1);
             }
+            if sc.weather != 0 {
+                pass.set_pipeline(&self.weather);
+                pass.draw(0..3, 0..1);
+            }
             pass.set_bind_group(0, &self.bind_over, &[]);
             pass.set_pipeline(&self.over);
             pass.draw(0..3, 0..1);
@@ -994,8 +1064,8 @@ impl Gpu {
         let dir = [s[0] / n, s[1] / n, s[2] / n];
         // the sun's height: y grows downwards
         let height = (-dir[1]).max(0.0);
-        let strength = 1.0 * height.sqrt();
-        let ambient = 0.4;
+        // under rain or snow the sun is hidden: a soft light from the sky
+        let (strength, ambient) = if sc.weather != 0 { (0.15 * height.sqrt(), 0.6) } else { (height.sqrt(), 0.4) };
         // a level ground under the sun comes out as bright as the
         // original's ground at this light
         // (the shade row's ratio is of gamma-encoded colours: linear, it

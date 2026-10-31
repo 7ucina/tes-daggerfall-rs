@@ -751,6 +751,13 @@ fn main() {
         // --gpu N: the shot drawn by the modern renderer (gpu.rs) at N times
         // 320 x 200
         let gpu_scale: Option<u32> = opt("--gpu").and_then(|s| s.parse().ok());
+        // --weather K: every region's weather forced to kind K (4 snow, 5
+        // rain, 3 fog) first
+        if let Some(k) = opt("--weather").and_then(|v| v.parse::<u8>().ok()) {
+            for r in 0..62u32 {
+                engine.m.w8(0x18_F08C + r * 0x50, k + 1);
+            }
+        }
         // --minute M (hex): the clock set to minute M of the day first
         if let Some(minute) = opt("--minute").and_then(|v| u32::from_str_radix(&v, 16).ok()) {
             let clock = engine.m.r32(0x19_5BF4);
