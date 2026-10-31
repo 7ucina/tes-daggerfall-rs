@@ -191,6 +191,8 @@ pub struct FarView {
     /// metres), and the nature file's pictures.
     pub trees: f32,
     sprites: Option<(u16, Vec<Option<Sprite>>)>,
+    /// The last land made: the camera's cell, ground file and palette.
+    last_land: Option<((i64, i64), u16, Vec<u8>, std::sync::Arc<Land>)>,
     /// The loaded cells' tree tiles (made again when the cells change):
     /// tile x and flipped z, level and record.
     forest: Option<([u32; 4], Vec<Tree>)>,
@@ -201,6 +203,21 @@ pub struct FarView {
 
 /// A tree tile: tile x and flipped z, its level and its record.
 type Tree = (i64, i64, f64, usize);
+
+/// The coarse land for a modern renderer (`FarView::land`): places 8192
+/// units apart from world x `x0` and flipped z `z0` (the map's z origin
+/// less z), `n` a side, each one's level (world units up) and colour.
+#[derive(Clone, Debug)]
+pub struct Land {
+    pub x0: f64,
+    pub z0: f64,
+    pub n: usize,
+    pub level: Vec<f32>,
+    pub colour: Vec<[u8; 3]>,
+    pub origin_z: f64,
+    /// Changes when the grid moves (a new mesh).
+    pub key: u64,
+}
 
 /// A nature flat's picture: its size, the record's scale (100h added: the
 /// world units per texel x 100h, as 154E20 takes it) and the texels (0
@@ -216,7 +233,55 @@ impl FarView {
     /// The long view reaching `km` kilometres (40 units a metre).
     pub fn new(km: f32) -> FarView {
         let path = crate::exe::Image::path().parent().map(|p| p.join("ARENA2").join("WOODS.WLD")).unwrap_or_default();
-        FarView { world: World::open(&path), reach: km * 40_000.0, relief: 1.0, objects: 0x8000 as f32, dac: Vec::new(), nearest: Nearest::default(), ground: None, trees: 32_000.0, sprites: None, forest: None, depth: Vec::new() }
+        FarView { world: World::open(&path), reach: km * 40_000.0, relief: 1.0, objects: 0x8000 as f32, dac: Vec::new(), nearest: Nearest::default(), ground: None, trees: 32_000.0, last_land: None, sprites: None, forest: None, depth: Vec::new() }
+    }
+
+    /// The coarse land about the camera for a modern renderer (scene.rs):
+    /// the world file's heights at places 8192 units apart out to `reach`,
+    /// each place's level and its band's colour (the ground texture
+    /// file's record for the band, averaged). None indoors or without the
+    /// world file.
+    pub fn land(&mut self, m: &Machine, dac: &[u8]) -> Option<std::sync::Arc<Land>> {
+        if m.r8(AREA) != 1 || dac.len() != 768 {
+            return None;
+        }
+        // the same while the camera stays in its cell under the same
+        // ground and palette
+        let s = |a: u32| m.r32(a) as i32 as f64;
+        let cell = ((s(CAMERA) / 32768.0).floor() as i64, ((s(ORIGIN_Z) - s(CAMERA + 8)) / 32768.0).floor() as i64);
+        let file = m.r16(GROUND_FILE);
+        if let Some((c, f, d, l)) = &self.last_land {
+            if *c == cell && *f == file && d == dac {
+                return Some(l.clone());
+            }
+        }
+        let l = std::sync::Arc::new(self.land_new(m, dac)?);
+        self.last_land = Some((cell, file, dac.to_vec(), l.clone()));
+        Some(l)
+    }
+
+    fn land_new(&mut self, m: &Machine, dac: &[u8]) -> Option<Land> {
+        let file = m.r16(GROUND_FILE);
+        if self.ground.as_ref().is_none_or(|g| g.0 != file || g.1 != dac) {
+            self.ground = Some((file, dac.to_vec(), ground_colours(file, dac)));
+        }
+        let colours = self.ground.as_ref()?.2;
+        let s = |a: u32| m.r32(a) as i32 as f64;
+        let (x, zz) = (s(CAMERA), s(ORIGIN_Z) - s(CAMERA + 8));
+        let levels: Vec<f64> = (0..128).map(|b| s(LEVELS + 4 * b)).collect();
+        let bands: Vec<u8> = (0..0x40).map(|i| m.r8(BANDS + i)).collect();
+        let world = self.world.as_mut()?;
+        let g = Grid::build(world, x, zz, self.reach as f64, &levels, &bands, None);
+        let colour = g.band.iter().map(|&b| colours[b as usize].map(|v| v.clamp(0.0, 255.0) as u8)).collect();
+        Some(Land {
+            x0: g.x0,
+            z0: g.z0,
+            n: g.n,
+            level: g.level,
+            colour,
+            origin_z: s(ORIGIN_Z),
+            key: ((g.x0 / 32768.0) as i64 as u64) << 32 ^ ((g.z0 / 32768.0) as i64 as u64) ^ (file as u64) << 56,
+        })
     }
 
     /// Outdoors with no fog short of the cut-off (as the frame's light

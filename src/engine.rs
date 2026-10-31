@@ -301,6 +301,14 @@ pub struct Defaults {
     /// the original's renderer is called; the last frame's in `scene`.
     pub scene_capture: bool,
     pub scene: Option<crate::scene::Scene>,
+    /// With a capture: the world units the captured objects reach outdoors
+    /// (0: the original's own cut-off) - the object pass run again
+    /// speculatively at that cut-off, all it did undone.
+    pub scene_reach: u32,
+    /// With a capture: the coarse land's reach in kilometres (0 none), and
+    /// its source, kept while the grid stays put.
+    pub scene_land: f32,
+    land_source: Option<Box<crate::farview::FarView>>,
     /// The last frame's ground, shared on while its maps stay the same.
     last_ground: Option<std::sync::Arc<crate::scene::Ground>>,
     /// Sound on (Options::sound): the OPL3 driver, the OPL writes and the
@@ -383,6 +391,39 @@ impl Defaults {
         }
     }
 
+    /// The objects and flats past the original's cut-off: its object pass
+    /// (frame.rs's `camera` from 135E90 to 82DF6) run again speculatively
+    /// with the cut-off at `scene_reach` (nothing kept), its queues read
+    /// into `sc` (what the original queued itself left out).
+    fn far_capture(&mut self, m: &mut Machine, sc: &mut crate::scene::Scene) {
+        let own = m.r32(crate::fog::FAR) >> 8;
+        let reach = self.scene_reach.max(own);
+        let skip = crate::scene::queued_models(m);
+        let view = [m.r32(0xC_23B8), m.r32(0xC_23BC), m.r32(0xC_23C0), 0x13_6E00];
+        self.far_pass = true;
+        m.speculate((0, 0), |m| {
+            let _ = m.guard(|m| {
+                m.w32(crate::fog::FAR, reach << 8);
+                for (addr, args) in [
+                    (0x13_5E90, &[][..]),
+                    (0x12_A4F0, &[]),
+                    (0x13_6AB4, &[]),
+                    (0x13_7000, &view[..]),
+                    (0x13_7725, &[0x13_6E00, 0x13_6E24]),
+                    (0x8_2DF6, &[]),
+                ] {
+                    self.answer(m, addr, args);
+                    if m.stopped() {
+                        return;
+                    }
+                }
+                crate::scene::models_into(m, sc, &skip);
+                crate::scene::billboards_into(m, sc);
+            });
+        });
+        self.far_pass = false;
+    }
+
     /// 12A870 answered as without a scene capture (the long view's layers,
     /// then the renderer).
     fn answer_draw(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32 {
@@ -415,6 +456,14 @@ impl Defaults {
         if addr == 0x12_A870 && !self.far_pass && self.scene_capture {
             let mut sc = crate::scene::capture(m, &self.dac, self.last_ground.as_ref());
             self.last_ground = sc.ground.clone();
+            if self.scene_reach > 0 && sc.area == 1 {
+                self.far_capture(m, &mut sc);
+            }
+            if self.scene_land > 0.0 && sc.area == 1 {
+                let km = self.scene_land;
+                let src = self.land_source.get_or_insert_with(|| Box::new(crate::farview::FarView::new(km)));
+                sc.land = src.land(m, &self.dac);
+            }
             sc.before = crate::scene::screen(m);
             self.scene = Some(sc);
             let drawn = self.answer_draw(m, addr, args);

@@ -590,6 +590,18 @@ fn long_view(engine: &mut Engine) {
     }
 }
 
+/// The modern renderer's reach for the game's own objects (world units):
+/// the whole of the location about the player (8000h, a city's size)
+/// unless --gpu-near keeps the original's cut-off.
+fn gpu_reach() -> u32 {
+    if std::env::args().any(|a| a == "--gpu-near") { 0 } else { 0x8000 }
+}
+
+/// The modern renderer's coarse land (kilometres): 12 unless --gpu-near.
+fn gpu_land() -> f32 {
+    if std::env::args().any(|a| a == "--gpu-near") { 0.0 } else { 12.0 }
+}
+
 fn start(img: &Image, opts: &Options, feed: daggerfall::engine::Feed, tap: &Tap, intro: bool, saves: Option<&std::path::Path>) -> Engine {
     let mut engine = Engine::new_game(img, opts).unwrap_or_else(|s| panic!("new game: {s}"));
     if let Some(root) = saves {
@@ -746,6 +758,8 @@ fn main() {
         }
         if gpu_scale.is_some() {
             engine.h.scene_capture = true;
+            engine.h.scene_reach = gpu_reach();
+            engine.h.scene_land = gpu_land();
         }
         for t in 0..turns {
             let inp = Input { keys: press.get(t as usize).copied().into_iter().collect(), ..Input::default() };
@@ -807,6 +821,8 @@ fn main() {
         let tap: Tap = Arc::default();
         let mut engine = start(&img, &opts, feed(&game, &tap), &tap, intro, root.as_deref());
         engine.h.scene_capture = std::env::args().any(|a| a == "--gpu");
+        engine.h.scene_reach = gpu_reach();
+        engine.h.scene_land = gpu_land();
         run_game(engine, game, root);
     });
     let use_gpu = args.iter().any(|a| a == "--gpu");

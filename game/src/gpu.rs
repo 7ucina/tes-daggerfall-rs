@@ -160,7 +160,8 @@ fn vs(@location(0) pos: vec3<f32>, @location(1) uv: vec2<f32>, @location(2) laye
     o.clip = vec4<f32>(
         (v.x * u.proj.x + (u.proj.y - 160.0) * v.z) / 160.0,
         (100.0 * v.z - (v.y * u.proj.z + u.proj.w * v.z)) / 100.0,
-        (v.z - n) * f / (f - n),
+        // reverse depth: n / z, 1 at the near plane falling to 0 far off
+        n,
         v.z);
     o.uv = uv;
     o.wp = p;
@@ -183,18 +184,24 @@ fn fs(i: VOut) -> @location(0) vec4<f32> {
     // the surface's facing from the position's change across the pixel
     // (before any discard: derivatives want every pixel of the quad)
     let geo = cross(dpdx(i.wp), dpdy(i.wp));
-    let w = i32(i.size & 0xFFFFu);
-    let h = i32(i.size >> 16u);
-    let tx = ((i32(floor(i.uv.x)) % w) + w) % w;
-    let ty = ((i32(floor(i.uv.y)) % h) + h) % h;
-    let t = textureLoad(pics, vec2<i32>(tx, ty), i32(i.layer), 0).r;
-    if ((i.flags & 1u) != 0u && t == 0u) {
-        discard;
+    var base: vec3<f32>;
+    if ((i.flags & 4u) != 0u) {
+        // a colour of its own (the coarse land): r, g, b in `size`
+        base = vec3<f32>(f32(i.size & 0xFFu), f32((i.size >> 8u) & 0xFFu), f32((i.size >> 16u) & 0xFFu)) / 255.0;
+    } else {
+        let w = i32(i.size & 0xFFFFu);
+        let h = i32(i.size >> 16u);
+        let tx = ((i32(floor(i.uv.x)) % w) + w) % w;
+        let ty = ((i32(floor(i.uv.y)) % h) + h) % h;
+        let t = textureLoad(pics, vec2<i32>(tx, ty), i32(i.layer), 0).r;
+        if ((i.flags & 1u) != 0u && t == 0u) {
+            discard;
+        }
+        if (u.light.z < 0.5) {
+            return colour(t, i.flags);
+        }
+        base = textureLoad(pal, vec2<i32>(i32(t), 0), 0).rgb;
     }
-    if (u.light.z < 0.5) {
-        return colour(t, i.flags);
-    }
-    let base = textureLoad(pal, vec2<i32>(i32(t), 0), 0).rgb;
     let albedo = pow(base, vec3<f32>(2.2));
     var n: vec3<f32>;
     if ((i.flags & 1u) != 0u) {
@@ -279,6 +286,11 @@ pub struct Gpu {
     ground_uniforms: wgpu::Buffer,
     /// The ground's mesh for its maps' fingerprint: vertices, count, origin.
     ground: Option<(u64, wgpu::Buffer, u32, [f64; 3])>,
+    /// The coarse land's, likewise (its key with the ground's).
+    land: Option<(u64, wgpu::Buffer, u32, [f64; 3])>,
+    land_uniforms: wgpu::Buffer,
+    /// The loaded cells' trees for the ground's key.
+    trees: Option<(u64, Vec<(daggerfall::scene::Billboard, (i64, i64))>)>,
     pictures: Pictures,
     format: wgpu::TextureFormat,
     /// The modern lighting (else the original's shade rows).
@@ -374,7 +386,7 @@ impl Gpu {
                 cache: None,
             })
         };
-        let world = pipeline("vs", "fs", &vbuf, depth(true, wgpu::CompareFunction::Less));
+        let world = pipeline("vs", "fs", &vbuf, depth(true, wgpu::CompareFunction::Greater));
         let shadow = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: None,
             layout: Some(&pl),
@@ -449,7 +461,16 @@ impl Gpu {
             });
             queue.submit([enc.finish()]);
         }
+        let land_uniforms = device.create_buffer(&wgpu::BufferDescriptor {
+            label: None,
+            size: std::mem::size_of::<Uniforms>() as u64,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
         Some(Gpu {
+            trees: None,
+            land: None,
+            land_uniforms,
             shadow,
             shadow_map,
             no_shadow,
@@ -533,7 +554,30 @@ impl Gpu {
             None => (right, flat_right),
         };
         let bflags = if sc.flats_unlit { 3 } else { 1 };
-        for b in &sc.billboards {
+        // the loaded cells' trees past the original's own 32 x 32 tiles
+        // (those are in its queue), within 1200 m
+        let mut extra = Vec::new();
+        if let Some(g) = &sc.ground {
+            if self.trees.as_ref().is_none_or(|t| t.0 != g.key) {
+                self.trees = Some((g.key, g.trees()));
+            }
+            let zz = g.origin_z - c[2];
+            // 13E8C8's first cell: 16 back from the camera's each way
+            let fx = (((c[0] as i64) >> 8) as u8).wrapping_sub(0x10);
+            let fz = (((zz as i64) >> 8) as u8).wrapping_sub(0x10);
+            for (b, (tx, tz)) in &self.trees.as_ref().unwrap().1 {
+                if (*tx as u8).wrapping_sub(fx) < 0x20 && (*tz as u8).wrapping_sub(fz) < 0x20 {
+                    continue;
+                }
+                let (dx, dz) = (b.pos[0] as f64 - c[0], b.pos[2] as f64 - c[2]);
+                // the shadows want only those their map covers
+                let reach = if toward.is_some() { SHADOW_HALF as f64 * 1.5 } else { 48_000.0 };
+                if dx * dx + dz * dz < reach * reach {
+                    extra.push(*b);
+                }
+            }
+        }
+        for b in sc.billboards.iter().chain(extra.iter()) {
             let Some((layer, size)) = self.layer(b.pic) else { continue };
             let Some(p) = self.pictures.get(b.pic) else { continue };
             let k = (b.scale as f64 + p.scale as f64) / 256.0;
@@ -578,6 +622,18 @@ impl Gpu {
                     usage: wgpu::BufferUsages::VERTEX,
                 });
                 self.ground = Some((g.key, buf, vs.len() as u32, origin));
+            }
+        }
+        if let Some(l) = &sc.land {
+            let key = l.key ^ sc.ground.as_ref().map_or(0, |g| g.key).rotate_left(17);
+            if self.land.as_ref().is_none_or(|c| c.0 != key) {
+                let (origin, vs) = land_mesh(l, sc.ground.as_deref());
+                let buf = self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                    label: None,
+                    contents: if vs.is_empty() { &[0u8; 32] } else { bytemuck::cast_slice(&vs) },
+                    usage: wgpu::BufferUsages::VERTEX,
+                });
+                self.land = Some((key, buf, vs.len() as u32, origin));
             }
         }
         let mut pal = [0u8; 1024];
@@ -625,6 +681,12 @@ impl Gpu {
             let gu = Uniforms { offset: [(o[0] - c[0]) as f32, (o[1] - c[1]) as f32, (o[2] - c[2]) as f32, 0.0], ..u };
             self.queue.write_buffer(&self.ground_uniforms, 0, bytemuck::bytes_of(&gu));
         }
+        let land = if sc.land.is_some() { self.land.as_ref() } else { None };
+        if let Some((_, _, _, o)) = land {
+            let c = sc.camera.pos;
+            let lu = Uniforms { offset: [(o[0] - c[0]) as f32, (o[1] - c[1]) as f32, (o[2] - c[2]) as f32, 0.0], ..u };
+            self.queue.write_buffer(&self.land_uniforms, 0, bytemuck::bytes_of(&lu));
+        }
         let tv = |t: &wgpu::Texture| t.create_view(&wgpu::TextureViewDescriptor::default());
         let pics_view = self.pics.create_view(&wgpu::TextureViewDescriptor { dimension: Some(wgpu::TextureViewDimension::D2Array), ..Default::default() });
         let shadow_view = tv(&self.shadow_map);
@@ -649,6 +711,7 @@ impl Gpu {
         let lit_view = if sunny { &shadow_view } else { &no_shadow_view };
         let bind = group(&self.uniforms, &self.sky_tex, lit_view);
         let bind_ground = group(&self.ground_uniforms, &self.sky_tex, lit_view);
+        let bind_land = group(&self.land_uniforms, &self.sky_tex, lit_view);
         let bind_over = group(&self.uniforms, &self.over_tex, lit_view);
         // the shadow pass binds the dummy map (the real one is its target)
         let sbind = group(&self.uniforms, &self.sky_tex, &no_shadow_view);
@@ -709,7 +772,7 @@ impl Gpu {
                 })],
                 depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
                     view: &dview,
-                    depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Clear(1.0), store: wgpu::StoreOp::Store }),
+                    depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Clear(0.0), store: wgpu::StoreOp::Store }),
                     stencil_ops: None,
                 }),
                 timestamp_writes: None,
@@ -725,6 +788,12 @@ impl Gpu {
             }
             if let Some((_, buf, n, _)) = ground {
                 pass.set_bind_group(0, &bind_ground, &[]);
+                pass.set_pipeline(&self.world);
+                pass.set_vertex_buffer(0, buf.slice(..));
+                pass.draw(0..*n, 0..1);
+            }
+            if let Some((_, buf, n, _)) = land {
+                pass.set_bind_group(0, &bind_land, &[]);
                 pass.set_pipeline(&self.world);
                 pass.set_vertex_buffer(0, buf.slice(..));
                 pass.draw(0..*n, 0..1);
@@ -823,6 +892,41 @@ impl Gpu {
         }
         out
     }
+}
+
+/// The coarse land's mesh: quads between its places, those inside the
+/// loaded cells left out (the ground draws them), set 40 units lower so a
+/// seam with the ground never shows the sky; positions from the returned
+/// world origin, each vertex its place's colour.
+fn land_mesh(l: &daggerfall::farview::Land, ground: Option<&daggerfall::scene::Ground>) -> ([f64; 3], Vec<Vert>) {
+    let origin = [l.x0, 0.0, l.origin_z - l.z0];
+    let loaded: Vec<u32> = ground.map_or(Vec::new(), |g| g.slots.iter().copied().filter(|&c| c != 0xFFFF_FFFF).collect());
+    let n = l.n;
+    let mut out = Vec::with_capacity((n - 1) * (n - 1) * 6);
+    let at = |i: usize, j: usize| -> Vert {
+        let k = i * n + j;
+        let c = l.colour[k];
+        Vert {
+            pos: [(j as f64 * 8192.0) as f32, -l.level[k] + 40.0, -(i as f64 * 8192.0) as f32],
+            uv: [0.0, 0.0],
+            layer: 0,
+            size: c[0] as u32 | (c[1] as u32) << 8 | (c[2] as u32) << 16,
+            flags: 4,
+        }
+    };
+    for i in 0..n - 1 {
+        for j in 0..n - 1 {
+            // the quad's cell
+            let (x, zz) = (l.x0 + (j as f64 + 0.5) * 8192.0, l.z0 + (i as f64 + 0.5) * 8192.0);
+            let cell = (zz / 32768.0) as u32 * 1000 + (x / 32768.0) as u32;
+            if loaded.contains(&cell) {
+                continue;
+            }
+            let (a, b, c, d) = (at(i, j), at(i, j + 1), at(i + 1, j), at(i + 1, j + 1));
+            out.extend([a, b, d, a, d, c]);
+        }
+    }
+    (origin, out)
 }
 
 /// A headless renderer (no window), for shots.

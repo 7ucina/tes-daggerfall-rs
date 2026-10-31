@@ -21,11 +21,24 @@ fn same_game(region: u8, location: u32, dungeon: bool, turns: usize, keys: &[u8]
 
 /// `same_game` with the clock first set to `minute` of the day.
 fn same_game_at(region: u8, location: u32, dungeon: bool, minute: Option<u32>, turns: usize, keys: &[u8]) {
+    same_game_with(region, location, dungeon, minute, turns, keys, |e| e.h.far = Some(Box::new(FarView::new(4.0))));
+}
+
+/// The modern renderer's capture (scene.rs) with its far objects and land:
+/// it only reads, and its own object pass is speculative.
+fn capturing(e: &mut Engine) {
+    e.h.scene_capture = true;
+    e.h.scene_reach = 0x8000;
+    e.h.scene_land = 12.0;
+}
+
+/// `same_game_at` with `setup` making the second engine's difference.
+fn same_game_with(region: u8, location: u32, dungeon: bool, minute: Option<u32>, turns: usize, keys: &[u8], setup: impl Fn(&mut Engine)) {
     let Some(img) = daggerfall::exe::Image::load(&daggerfall::exe::Image::path()).ok() else { return };
     let opts = Options { region: Some(region), location: Some(location), dungeon: Some(dungeon), ..Options::default() };
     let mut off = Engine::new_game(&img, &opts).unwrap();
     let mut on = Engine::new_game(&img, &opts).unwrap();
-    on.h.far = Some(Box::new(FarView::new(4.0)));
+    setup(&mut on);
     if let Some(minute) = minute {
         for e in [&mut off, &mut on] {
             let clock = e.m.r32(0x19_5BF4);
@@ -74,4 +87,13 @@ fn dungeon_untouched() {
 fn night_and_dusk() {
     same_game_at(0x11, 0xB3, false, Some(0x500), 150, &[0x48, 0x4B]);
     same_game_at(0x17, 0, false, Some(0x432), 150, &[0x48, 0x4D]);
+}
+
+/// The modern renderer's capture leaves the game as it was, every byte of
+/// it, the screen included (it draws nothing into the machine).
+#[test]
+fn modern_capture() {
+    same_game_with(0x17, 0, false, None, 200, &[0x48, 0x48, 0x4B], capturing);
+    same_game_with(0x11, 0x4CF, false, Some(0x1E0), 150, &[0x48, 0x4D], capturing);
+    same_game_with(0x11, 0xB3, true, None, 80, &[0x48, 0x4B], capturing);
 }

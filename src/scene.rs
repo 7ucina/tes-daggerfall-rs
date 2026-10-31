@@ -59,6 +59,8 @@ const SIN: u32 = 0x15_0200;
 const COS: u32 = 0x15_0A00;
 const HEIGHTS: u32 = 0xC_28BC;
 const ROTATIONS: u32 = 0xC_28C4;
+const TILES: u32 = 0xC_28C0;
+const FLAT_FILE: u32 = 0xC_287D;
 const LEVELS: u32 = 0xC_29B8;
 const GROUND_FILE: u32 = 0xC_287F;
 const SLOTS: u32 = 0xC_2893;
@@ -122,6 +124,9 @@ pub struct Scene {
     /// The loaded cells' ground (outdoors), shared from frame to frame
     /// while its maps stay the same.
     pub ground: Option<Arc<Ground>>,
+    /// The coarse land beyond it, out to kilometres (a modern renderer's
+    /// distance; farview.rs `land`).
+    pub land: Option<Arc<crate::farview::Land>>,
     /// The flats are drawn unshaded: the light at its full level, or a
     /// kind-8 light in the scene (155610 adds it until the full level).
     pub flats_unlit: bool,
@@ -208,20 +213,44 @@ pub fn capture(m: &Machine, dac: &[u8], last: Option<&Arc<Ground>>) -> Scene {
     models(m, &mut sc);
     billboards(m, &mut sc);
     if sc.area == 1 {
-        sc.ground = Ground::read(m).map(|g| match last {
-            Some(l) if l.key == g.key => l.clone(),
-            _ => Arc::new(g),
-        });
+        sc.ground = match last {
+            Some(l) if l.same(m) => Some(l.clone()),
+            _ => Ground::read(m).map(Arc::new),
+        };
     }
     sc
 }
 
+/// The object queue's records (to skip them in a second capture).
+pub fn queued_models(m: &Machine) -> Vec<u32> {
+    (0..m.r32(OBJECTS).min(0xC7)).map(|i| m.r32(OBJECT_QUEUE + 8 * i + 4)).collect()
+}
+
+/// The models of the object queue (those in `skip` left out) into `sc`.
+pub fn models_into(m: &Machine, sc: &mut Scene, skip: &[u32]) {
+    models_skipping(m, sc, skip);
+}
+
+/// The flats queue's billboards (those already in `sc` left out) into it.
+pub fn billboards_into(m: &Machine, sc: &mut Scene) {
+    let had = sc.billboards.len();
+    let mut far = Scene { camera: sc.camera, ..Scene::default() };
+    billboards(m, &mut far);
+    let near: Vec<(u32, [i32; 3])> =
+        sc.billboards[..had].iter().map(|b| (b.pic, b.pos.map(|v| v as i32))).collect();
+    sc.billboards.extend(far.billboards.into_iter().filter(|b| !near.contains(&(b.pic, b.pos.map(|v| v as i32)))));
+}
+
 fn models(m: &Machine, sc: &mut Scene) {
+    models_skipping(m, sc, &[]);
+}
+
+fn models_skipping(m: &Machine, sc: &mut Scene, skip: &[u32]) {
     let n = m.r32(OBJECTS).min(0xC7);
     let len = m.mem.len() as u32;
     for i in 0..n {
         let rec = m.r32(OBJECT_QUEUE + 8 * i + 4);
-        if rec == 0 || rec + 0x38 > len {
+        if rec == 0 || rec + 0x38 > len || skip.contains(&rec) {
             continue;
         }
         let model = m.r32(rec);
@@ -314,6 +343,10 @@ fn billboards(m: &Machine, sc: &mut Scene) {
 pub struct Ground {
     pub heights: Vec<u8>,
     pub rotations: Vec<u8>,
+    /// The tile map [C28C0] (a tile's top six bits 1..21h: a nature flat,
+    /// 13E69C) and the nature flats' texture file [C287D] (none at 0 or 1).
+    pub tiles: Vec<u8>,
+    pub flat_file: u32,
     pub slots: [u32; 4],
     pub levels: Vec<f32>,
     pub origin_z: f64,
@@ -323,19 +356,71 @@ pub struct Ground {
 }
 
 impl Ground {
+    /// Are the machine's maps (and the files they name) still these?
+    fn same(&self, m: &Machine) -> bool {
+        let at = |a: u32| m.r32(a) as usize;
+        let eq = |a: u32, v: &[u8]| m.mem.get(at(a)..at(a) + 0x1_0000).is_some_and(|x| x == v);
+        eq(HEIGHTS, &self.heights)
+            && eq(ROTATIONS, &self.rotations)
+            && eq(TILES, &self.tiles)
+            && self.slots == [0, 1, 2, 3].map(|i| m.r32(SLOTS + 4 * i))
+            && self.file == m.r16(GROUND_FILE) as u32
+            && self.flat_file == m.r16(FLAT_FILE) as u32
+    }
+
     fn read(m: &Machine) -> Option<Ground> {
         let (hm, rm) = (m.r32(HEIGHTS) as usize, m.r32(ROTATIONS) as usize);
         let heights = m.mem.get(hm..hm + 0x1_0000)?.to_vec();
         let rotations = m.mem.get(rm..rm + 0x1_0000)?.to_vec();
+        let tm = m.r32(TILES) as usize;
+        let tiles = m.mem.get(tm..tm + 0x1_0000)?.to_vec();
+        let flat_file = m.r16(FLAT_FILE) as u32;
         let slots = [0, 1, 2, 3].map(|i| m.r32(SLOTS + 4 * i));
         let levels: Vec<f32> = (0..128).map(|b| s(m, LEVELS + 4 * b) as f32).collect();
         let file = m.r16(GROUND_FILE) as u32;
         let mut key = 0xCBF2_9CE4_8422_2325u64;
-        for &b in heights.iter().chain(&rotations).chain(slots.iter().flat_map(|v| v.to_le_bytes()).collect::<Vec<_>>().iter()) {
-            key = (key ^ b as u64).wrapping_mul(0x100_0000_01B3);
+        for v in [&heights, &rotations, &tiles] {
+            for w in v.chunks_exact(8) {
+                key = (key ^ u64::from_le_bytes(w.try_into().unwrap())).wrapping_mul(0x100_0000_01B3).rotate_left(29);
+            }
         }
-        key ^= (file as u64) << 40;
-        Some(Ground { heights, rotations, slots, levels, origin_z: s(m, ORIGIN_Z), file, key })
+        for v in slots {
+            key = (key ^ v as u64).wrapping_mul(0x100_0000_01B3);
+        }
+        key ^= (file as u64) << 40 ^ (flat_file as u64) << 52;
+        Some(Ground { heights, rotations, tiles, flat_file, slots, levels, origin_z: s(m, ORIGIN_Z), file, key })
+    }
+
+    /// The loaded cells' nature flats as 13E69C stands them (upright on the
+    /// tile's corner, record = the tile's top six bits less one), with the
+    /// tile each stands on (x, flipped z).
+    pub fn trees(&self) -> Vec<(Billboard, (i64, i64))> {
+        if self.flat_file <= 1 {
+            return Vec::new();
+        }
+        let mut out = Vec::new();
+        for &c in self.slots.iter().filter(|&&c| c != 0xFFFF_FFFF) {
+            let (cx, cz) = ((c % 1000) as i64 * 128, (c / 1000) as i64 * 128);
+            for tz in cz..cz + 128 {
+                for tx in cx..cx + 128 {
+                    let i = ((tz as usize & 0xFF) << 8) | (tx as usize & 0xFF);
+                    let t = (self.tiles[i] >> 2) as u32;
+                    if t == 0 || t > 0x21 {
+                        continue;
+                    }
+                    let y = -self.levels[(self.heights[i] & 0x7F) as usize];
+                    let b = Billboard {
+                        pos: [(tx * 256) as f32, y, (self.origin_z - (tz * 256) as f64) as f32],
+                        pic: (self.flat_file << 7) | (t - 1),
+                        frame: 0,
+                        upright: true,
+                        scale: 0x100,
+                    };
+                    out.push((b, (tx, tz)));
+                }
+            }
+        }
+        out
     }
 
     /// The ground as triangles, two a tile (split along the diagonal bit
