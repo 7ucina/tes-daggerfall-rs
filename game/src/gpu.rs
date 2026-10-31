@@ -70,6 +70,9 @@ struct Uniforms {
     sh_r: [f32; 4],
     sh_u: [f32; 4],
     sh_f: [f32; 4],
+    /// The light the player carries (indoors and in dungeons): strength,
+    /// reach (world units), unused.
+    lamp: [f32; 4],
 }
 
 /// The shadows' map size, and the half-width and depth they cover (world
@@ -81,7 +84,7 @@ const SHADOW_DEPTH: f32 = 40000.0;
 const SHADER: &str = r#"
 struct U { proj: vec4<f32>, view0: vec4<f32>, view1: vec4<f32>, view2: vec4<f32>, misc: vec4<f32>, offset: vec4<f32>,
             sun: vec4<f32>, light: vec4<f32>, fog: vec4<f32>,
-            sh_r: vec4<f32>, sh_u: vec4<f32>, sh_f: vec4<f32> };
+            sh_r: vec4<f32>, sh_u: vec4<f32>, sh_f: vec4<f32>, lamp: vec4<f32> };
 @group(0) @binding(0) var<uniform> u: U;
 @group(0) @binding(1) var pics: texture_2d_array<u32>;
 @group(0) @binding(2) var pal: texture_2d<f32>;
@@ -225,7 +228,11 @@ fn fs(i: VOut) -> @location(0) vec4<f32> {
         diffuse *= sunlit(i.wp, n);
     }
     let ambient = u.light.x * (0.85 + 0.15 * max(-n.y, 0.0));
-    var c = albedo * (ambient + diffuse) * u.light.y;
+    // the carried light: from the eye, falling off to nothing at its reach
+    let d0 = length(i.wp);
+    let fall = max(1.0 - d0 / max(u.lamp.y, 1.0), 0.0);
+    let lamp = u.lamp.x * fall * fall * max(dot(n, -i.wp / max(d0, 1.0)), 0.25);
+    var c = albedo * (ambient + diffuse + lamp) * u.light.y;
     if ((i.flags & 1u) != 0u) {
         // a billboard keeps the original's level for flats (full where it
         // draws them unshaded), the sun only shading it a little
@@ -674,6 +681,7 @@ impl Gpu {
             sh_r: [0.0; 4],
             sh_u: [0.0; 4],
             sh_f: [0.0; 4],
+            lamp: [0.0; 4],
         };
         let u = self.lighting(sc, u);
         self.queue.write_buffer(&self.uniforms, 0, bytemuck::bytes_of(&u));
@@ -842,6 +850,11 @@ impl Gpu {
         u.sh_u = [uu[0], uu[1], uu[2], 1.0 / SHADOW_HALF];
         u.sh_f = [f[0], f[1], f[2], 0.5 / SHADOW_DEPTH];
         u.light = [ambient, exposure, if self.lit { 1.0 } else { 0.0 }, level];
+        // indoors and in dungeons the player's light brings the near walls
+        // up to the day's brightness, falling off down the corridor
+        if sc.area != 1 {
+            u.lamp = [1.4, 2400.0, 0.0, 0.0];
+        }
         // the horizon's colour: the sky's row a little above the horizon
         let row = ((sc.camera.proj[3] / 256.0) as usize).saturating_sub(4).min(199);
         let mut c = [0f32; 3];
