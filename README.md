@@ -58,12 +58,14 @@ game has sound through `aplay` or `pw-play` (`--mute` turns it off).
   fast machine; `--fps 18` is a BIOS tick a frame, as the tests run it)
 - `--quick`, `--class N`, `--quiz ABC..`: skip the title menu with a
   made character
-- `--far KM`: the long view, an enhancement (src/farview.rs). Outdoors
-  the whole town about you is drawn, not the original's 75 m, the trees
-  out to 800 m, and the world's terrain out to KM kilometres behind it
-  (`--relief R` scales the
-  distant hills R times; the world file's own are gentle). Off by
-  default: the original's own distance
+- `--enhanced`: the special graphics mode (src/farview.rs). Outdoors the
+  whole town about you is drawn, not the original's 75 m, the trees out to
+  800 m and the world's terrain out to 4 km (`--far KM` another reach,
+  `--relief R` the distant hills R times as high), lit and hazed to match.
+  The game played is still the original's to the byte (tests/farview.rs);
+  off by default
+- `--start R,L,t|d`: start a new game at region R, location L (hex),
+  outdoors or in its dungeon
 - `--fixes`, `--fix A,B`: correct the original's own bugs (all, or those
   named; `--list-fixes`). Off by default: the game is the original's,
   bugs included (docs/fixes.md)

@@ -10,13 +10,15 @@
 //! the window's input the same way). Save slots the game writes go out to
 //! the install's SAVEn directories (or --saves DIR's), and those there are
 //! put on its disk at the start for the load screen.
-//!   daggerfall [--intro] [--quick | --class N | --quiz ABC..] [--name NAME]
-//!               [--saves DIR] [--mute] [--plot] [--fixes | --fix A,B..] [--list-fixes] [--fps N] [--far KM]
+//!   daggerfall [--intro] [--quick | --class N | --quiz ABC.. | --start R,L,t|d] [--name NAME]
+//!               [--saves DIR] [--mute] [--plot] [--fixes | --fix A,B..] [--list-fixes] [--fps N]
+//!               [--enhanced | --far KM]
 //!   daggerfall --play SCRIPT [--out DIR] ...    (headless: script.rs)
-//!   daggerfall --shot OUT.ppm [--turns N] [--press SCAN,...] [--start R,L,t|d] [--wav OUT.wav]
+//!   daggerfall --shot OUT.ppm [--turns N] [--press SCAN,...] [--wav OUT.wav] (and the above)
 //! (DAGGER_EXE: FALL.EXE.) --quick, --class or --quiz skip the title menu
 //! with a made character (--class: standard class N; --quiz the
-//! questionnaire's answers); --shot runs N turns of that headless (the
+//! questionnaire's answers), --start with one starting at region R,
+//! location L (hex) outdoors (t) or in its dungeon (d); --shot runs N turns of that headless (the
 //! n-th --press key held on turn n) and writes the frame. Built with the
 //! "audio" feature the game has sound (the Engine's OPL writes through an
 //! OPL3 emulator, its voices mixed: audio.rs), played through aplay or
@@ -28,9 +30,10 @@
 //! about 73 frames a second, each moving the game's timer on by its share
 //! (the original's time step scales the motion, as on a fast machine);
 //! --fps N asks for another pace (18: a BIOS tick a frame, the harness's).
-//! --far KM (window or --shot) draws the terrain out to KM kilometres behind
-//! the original's view (daggerfall::farview, an enhancement; off, the
-//! original's own distance).
+//! --enhanced is the special graphics mode (daggerfall::farview, not the
+//! original's): outdoors the whole town about the player, the trees out to
+//! 800 m and the world's terrain out to 4 km (--far KM another reach). The
+//! game played is the original's to the byte either way (tests/farview.rs).
 use std::num::NonZeroU32;
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
@@ -528,17 +531,20 @@ impl ApplicationHandler for App {
 /// window's input (the original's start): unless --quick, --class or
 /// --quiz asks for the made character.
 fn create() -> bool {
-    !std::env::args().any(|a| ["--quick", "--class", "--quiz"].contains(&a.as_str()))
+    !std::env::args().any(|a| ["--quick", "--class", "--quiz", "--start"].contains(&a.as_str()))
 }
 
 /// The game as the original's main starts it: the world set up (a made
 /// character standing in), then on `feed` the intro movie where asked and
 /// main's restart into the title menu (Engine::restart) unless --quick,
 /// --class or --quiz started the game already.
-/// --far KM: the long view to KM kilometres (farview.rs).
+/// --enhanced, the special graphics mode: the long view (farview.rs) at
+/// 4 km; --far KM sets its reach (and turns it on).
 fn long_view(engine: &mut Engine) {
     let args: Vec<String> = std::env::args().collect();
-    if let Some(km) = args.iter().position(|a| a == "--far").and_then(|i| args.get(i + 1)).and_then(|v| v.parse::<f32>().ok()) {
+    let far = args.iter().position(|a| a == "--far").and_then(|i| args.get(i + 1)).and_then(|v| v.parse::<f32>().ok());
+    let km = far.or(args.iter().any(|a| a == "--enhanced").then_some(4.0));
+    if let Some(km) = km {
         let mut far = daggerfall::farview::FarView::new(km);
         // --relief R: the distant heights R times the world file's
         if let Some(r) = args.iter().position(|a| a == "--relief").and_then(|i| args.get(i + 1)).and_then(|v| v.parse().ok()) {
@@ -612,7 +618,17 @@ fn options(opt: &dyn Fn(&str) -> Option<String>) -> Options {
             std::process::exit(2)
         });
     }
-    Options { creation, name: opt("--name").unwrap_or_default(), sound, fixes, ..Options::default() }
+    // --start REGION,LOCATION,t|d (hex region and location): the new game
+    // starts there instead of in its dungeon
+    let mut start = Options::default();
+    if let Some(s) = opt("--start") {
+        let p: Vec<&str> = s.split(',').collect();
+        let hex = |i: usize| u32::from_str_radix(p.get(i).copied().unwrap_or("0"), 16).unwrap_or(0);
+        start.region = Some(hex(0) as u8);
+        start.location = Some(hex(1));
+        start.dungeon = Some(p.get(2).is_some_and(|k| k.starts_with('d')));
+    }
+    Options { creation, name: opt("--name").unwrap_or_default(), sound, fixes, ..start }
 }
 
 fn main() {
@@ -654,14 +670,6 @@ fn main() {
         let img = Image::load(&exe).expect("FALL.EXE (set DAGGER_EXE)");
         // --start REGION,LOCATION,t|d (hex region and location): the new
         // game starts there instead of in its dungeon
-        let mut opts = opts;
-        if let Some(s) = opt("--start") {
-            let p: Vec<&str> = s.split(',').collect();
-            let hex = |i: usize| u32::from_str_radix(p.get(i).copied().unwrap_or("0"), 16).unwrap_or(0);
-            opts.region = Some(hex(0) as u8);
-            opts.location = Some(hex(1));
-            opts.dungeon = Some(p.get(2).is_some_and(|k| k.starts_with('d')));
-        }
         let mut engine = Engine::new_game(&img, &opts).unwrap_or_else(|s| panic!("new game: {s}"));
         long_view(&mut engine);
         let turns: u32 = opt("--turns").and_then(|s| s.parse().ok()).unwrap_or(10);

@@ -295,6 +295,8 @@ pub struct Defaults {
     /// The long view (farview.rs): the terrain out to kilometres behind the
     /// original's view. None, the default, draws the original's alone.
     pub far: Option<Box<crate::farview::FarView>>,
+    /// Inside the long view's speculative pass (its calls come back here).
+    far_pass: bool,
     /// Sound on (Options::sound): the OPL3 driver, the OPL writes and the
     /// voices for the front end (engineaudio.rs). None: sound off, as the
     /// harness's sessions have it.
@@ -345,6 +347,36 @@ fn put_str(m: &mut Machine, at: u32, s: &str) {
 }
 
 impl Defaults {
+    /// The long view's far objects: the frame's drawing (frame.rs's
+    /// `camera` from 135E90, without the location's update) again with the
+    /// cut-off [CEA24] at `reach` units and the fog moved out with it
+    /// (14D23C from 200h short, as 50C23 places it). What the original
+    /// draws itself is left out: the near plane [CEA20] goes out to four
+    /// fifths of its cut-off (nearer is clipped away) and the ground pass
+    /// 13E600 is not run - the original's frame, drawn after, covers it.
+    /// Run speculatively (`Machine::speculate`): only its pixels stay.
+    fn far_objects(&mut self, m: &mut Machine, reach: u32) {
+        let own = m.r32(crate::fog::FAR) >> 8;
+        m.w32(0xC_EA20, (own * 4 / 5) << 8);
+        m.w32(crate::fog::FAR, reach << 8);
+        crate::fog::fog(m, reach - 0x200);
+        let view = [m.r32(0xC_23B8), m.r32(0xC_23BC), m.r32(0xC_23C0), 0x13_6E00];
+        for (addr, args) in [
+            (0x13_5E90, &[][..]),
+            (0x12_A4F0, &[]),
+            (0x13_6AB4, &[]),
+            (0x13_7000, &view[..]),
+            (0x13_7725, &[0x13_6E00, 0x13_6E24]),
+            (0x8_2DF6, &[]),
+            (0x12_A870, &[2]),
+        ] {
+            self.answer(m, addr, args);
+            if m.stopped() {
+                return;
+            }
+        }
+    }
+
     /// The default for the routine at `addr`. Most are presentation or
     /// XnGine and answer 0 (nothing drawn, no sound, no collision); the
     /// exceptions are listed here.
@@ -358,19 +390,19 @@ impl Defaults {
         if m.stopped() || self.stubbed.contains(&addr) {
             return 0;
         }
-        // the long view, when on: the far terrain behind what the renderer
-        // draws next
-        if self.far.is_some() {
-            match addr {
-                0x13_5E90 => self.far.as_deref_mut().unwrap().begin(m),
-                0x12_A870 => {
-                    self.far.as_deref_mut().unwrap().draw(m, &self.dac);
-                    let drawn = crate::view::route(m, self, addr, args).unwrap_or(0);
-                    let refused = drawn != 0 || m.r8(0x13_2F58) != 0;
-                    self.far.as_deref_mut().unwrap().end(m, refused);
-                    return drawn;
-                }
-                _ => {}
+        // the long view, when on, outdoors in clear weather: the far terrain
+        // and trees, then the original's own drawing to a far cut-off run
+        // speculatively (all it did undone but its pixels), behind what the
+        // renderer then draws as the original
+        if addr == 0x12_A870 && !self.far_pass {
+            if let Some(reach) = self.far.as_deref().and_then(|f| f.clear(m)) {
+                self.far.as_deref_mut().unwrap().draw(m, &self.dac);
+                let screen = m.r32(crate::render::SCREEN);
+                self.far_pass = true;
+                m.speculate((screen, screen + 320 * 200), |m| {
+                    let _ = m.guard(|m| self.far_objects(m, reach));
+                });
+                self.far_pass = false;
             }
         }
         // routines the core reaches by address that are ported: run, not
@@ -1734,9 +1766,6 @@ impl Engine {
             apply_input(m, inp, self.h.frame_counts, &mut self.h.counted);
         }
         self.h.mouse_reads = 0;
-        if let Some(f) = self.h.far.as_deref_mut() {
-            f.restore(m);
-        }
         let h = &mut self.h;
         let r = m.guard(|m| mainloop::iteration(m, h)).flatten();
         if let Some(msg) = m.unhooked_fatal.take() {

@@ -1,51 +1,56 @@
-//! The long view (an enhancement, off by default; not the original's):
-//! the original's own drawing reaching the whole of the location about the
-//! player, and the terrain out to kilometres behind it.
+//! The long view, the special graphics mode (`--enhanced`; an enhancement,
+//! off by default, not the original's): the whole of the location about
+//! the player, the trees and the terrain far beyond the original's reach,
+//! with the game played exactly as the original's.
 //!
 //! Outdoors the original draws only the 32 x 32 ground tiles about the
 //! camera and what lies within its cut-off [CEA24] (about 3000 units, 75 m,
-//! by day at full detail). With the long view on:
+//! by day at full detail). With the long view on, outdoors where the
+//! frame's light (50C23) set no fog short of the cut-off (`clear`: in fog
+//! there is nothing more to see), the engine's answer to the renderer
+//! 12A870 first draws, in this order, behind what the original will draw:
 //!
-//! - **The cut-off raised for the drawing alone.** When the frame's drawing
-//!   starts (135E90) the cut-off goes out to `objects` units and the fog
-//!   with it (14D23C from 200h short of the end, as 50C23 places it), and
-//!   when the renderer 12A870 has drawn both are put back as the frame's
-//!   light (50C23) set them: the guards' spawn radius and 76FF2's
-//!   placements, which read the cut-off too, never see the raise. Not
-//!   where the light set a fog short of the cut-off (fog is all there would
-//!   be to see). A frame the renderer refuses (its queues full) is retried
-//!   by the original at its own cut-off, so the retry is the original's
-//!   (whose second refusal is the fatal "Insufficient texture memory"),
-//!   and the raise is halved, growing back by 2% a frame. Only the loaded
-//!   location's blocks are there to see: other locations stay unloaded.
-//! - **The far terrain** (`draw`), drawn just before the renderer: the sky
-//!   is in the frame by then and the renderer outdoors (mode 2) fills
-//!   nothing between its spans, so all the original draws lands over this
-//!   layer and only the sky it leaves shows the far terrain. It starts at
-//!   nine tenths of the original's own cut-off, inside its ground.
-//! - **The far trees** (`draw_trees`), over the far terrain: the nature
-//!   flats 13E69C makes from the tile map, for every tile of the four
-//!   loaded cells (at least 400 m about the camera) outside the original's
-//!   own 32 x 32, within `trees` (they are specks past a few hundred
-//!   metres). Each stands upright on its tile's corner at its height,
-//!   sized as 154E20 sizes it (the picture's width and height times its
-//!   record's scale + 100h, over 100h), hidden where the far terrain is
-//!   nearer, far to near, hazed as the terrain is. The trees drawn are
-//!   those the original will draw when the player gets there (the tile
-//!   map is the loaded cells', made at their load).
+//! - **The far terrain** (`draw`): the sky is in the frame by then and the
+//!   renderer outdoors (mode 2) fills nothing between its spans, so all the
+//!   original draws lands over this layer and only the sky it leaves shows
+//!   it. It starts at nine tenths of the original's own cut-off, inside its
+//!   ground.
+//! - **The far trees** (`draw_trees`): the nature flats 13E69C makes from
+//!   the tile map, for every tile of the four loaded cells (at least 400 m
+//!   about the camera) outside the original's own 32 x 32, within `trees`
+//!   (they are specks past a few hundred metres). Each stands upright on its
+//!   tile's corner at its height, sized as 154E20 sizes it (the picture's
+//!   width and height times its record's scale + 100h, over 100h), hidden
+//!   where the far terrain is nearer, far to near. The trees drawn are those
+//!   the original will draw when the player gets there (the tile map is the
+//!   loaded cells', made at their load).
+//! - **The far objects** (the engine's `far_objects`): the frame's own
+//!   drawing (135E90 .. 12A870, without the location's update) run again
+//!   with the cut-off at `objects` units and the fog moved out with it,
+//!   the near plane at four fifths of the original's cut-off and no ground
+//!   pass (the original draws those itself, over it), speculatively
+//!   (`Machine::speculate`): every write it makes but the screen's is
+//!   undone after it, with the guards' latches, the arena and DOS's files.
+//!   Its queues filling or its frame refused cost nothing but its pixels.
+//!   Only the loaded location's blocks are there to see: other locations
+//!   stay unloaded.
 //!
-//! Nothing the original keeps in memory is read here but its view: the
-//! camera, the view matrix and the projection's patched immediates, the
-//! height levels and the climates' height bands, the cut-off, the fog and
-//! the palette; and only the cut-off and the fog are written, for the
-//! drawing's span.
+//! Then the original's renderer runs on its own state, untouched: the game
+//! (its picks, caches, queues and every byte of its memory but the screen)
+//! is the original's (tests/farview.rs compares it turn by turn).
+//! The far layer is lit as the original lights its own: the ground through
+//! the light's shade row (the level 12A4F0 patches into 155636), the trees
+//! as a flat (that row, none at full light or with a kind-8 light in the
+//! scene), and hazed towards the sky's colour above the horizon.
 //!
 //! The heights are WOODS.WLD's own, read from the file: each world cell
 //! (8000h units a side, 128 tiles) holds either 5 x 5 seeds (a fractal
 //! cell: the seed s at tiles 0, 20h .. 80h, height s below 80h, else 0)
 //! or its whole 128 x 128 height map, sampled at the same 5 x 5 places;
 //! between them bilinear (the cells within reach gathered into one grid a
-//! frame). A height byte's world y is minus its level (C29B8). The world
+//! frame), and within the loaded cells their own 256 x 256 heights
+//! [C28BC], the ones the original's ground is drawn from, so the two meet
+//! level. A height byte's world y is minus its level (C29B8). The world
 //! is gentle (the median rise within 4 km is a level or two), so `relief`
 //! can scale the distant heights over the camera's ground, eased in from
 //! the original's ground outward. The ground's colour is the average of
@@ -83,6 +88,16 @@ const AREA: u32 = 0x17_89FA;
 /// The view's half width and half height.
 const VIEW_W: u32 = 0xC_EA30;
 const VIEW_H: u32 = 0xC_EA34;
+/// The scene's light as 12A4F0 patches it into the flats' set-up 155636: a
+/// row of the shade tables (100h bytes a level), and the level at which
+/// flats are drawn unshaded [13691D] (flatdraw.rs `setup`).
+const LIGHT: u32 = 0x15_5636;
+const FULL_LIGHT: u32 = 0x13_691D;
+/// The scene's lights (1Dh bytes each, [13690D] of them, 32 at most): a
+/// kind-8 light (+18h) with a strength (+0Ch) lights flats fully (155610
+/// adds it again and again until the full level).
+const LIGHTS: u32 = 0x13_6540;
+const LIGHT_COUNT: u32 = 0x13_690D;
 /// The projection's immediates (poly.rs `imm`): x scale and centre (1/32
 /// pixel after >> 3), y scale and centre (a row after >> 8).
 const PROJ: [u32; 4] = [0x15_84AD, 0x15_84B5, 0x15_84C3, 0x15_84CB];
@@ -166,17 +181,10 @@ pub struct FarView {
     /// World units the original's own drawing reaches with the long view
     /// on (its cut-off [CEA24] raised for the frame's drawing alone).
     pub objects: f32,
-    /// The share of that raise in use: halved when the renderer refuses
-    /// a frame (its queues full), grown back a little each frame.
-    share: f32,
-    /// The cut-off and fog start the frame's light set, while raised.
-    saved: Option<(u32, u32)>,
-    /// The original's retry of a refused frame: drawn at its own cut-off.
-    retry: bool,
     /// The palette the colours were worked out for, and the nearest
     /// palette entry of each 5:5:5 colour.
     dac: Vec<u8>,
-    nearest: Vec<u8>,
+    nearest: Nearest,
     /// The ground file and palette the four bands' colours are for.
     ground: Option<(u16, Vec<u8>, [[f32; 3]; 4])>,
     /// World units the trees reach (they are specks past a few hundred
@@ -208,44 +216,20 @@ impl FarView {
     /// The long view reaching `km` kilometres (40 units a metre).
     pub fn new(km: f32) -> FarView {
         let path = crate::exe::Image::path().parent().map(|p| p.join("ARENA2").join("WOODS.WLD")).unwrap_or_default();
-        FarView { world: World::open(&path), reach: km * 40_000.0, relief: 1.0, objects: 0x8000 as f32, share: 1.0, saved: None, retry: false, dac: Vec::new(), nearest: Vec::new(), ground: None, trees: 32_000.0, sprites: None, forest: None, depth: Vec::new() }
+        FarView { world: World::open(&path), reach: km * 40_000.0, relief: 1.0, objects: 0x8000 as f32, dac: Vec::new(), nearest: Nearest::default(), ground: None, trees: 32_000.0, sprites: None, forest: None, depth: Vec::new() }
     }
 
-    /// The frame's drawing starts (135E90): outdoors, where the light set
-    /// no fog short of the cut-off, the cut-off raised towards `objects`
-    /// and the fog moved out with it (14D23C from 200h short, as 50C23
-    /// places it). Not on the retry of a refused frame.
-    pub fn begin(&mut self, m: &mut Machine) {
-        if m.r8(AREA) != 1 || self.saved.is_some() {
-            return;
+    /// Outdoors with no fog short of the cut-off (as the frame's light
+    /// 50C23 set them: a fog from 200h short of the end is none), the
+    /// cut-off the far objects' pass draws to (world units): `objects`, or
+    /// the original's own where that is farther. None: the long view draws
+    /// nothing this frame (indoors, or a fog that hides the distance).
+    pub fn clear(&self, m: &Machine) -> Option<u32> {
+        let (far, start) = (m.r32(FAR) >> 8, m.r32(crate::fog::FOG_START));
+        if m.r8(AREA) != 1 || (start as i32).wrapping_add(0x200) < far as i32 {
+            return None;
         }
-        let (far, start) = (m.r32(FAR), m.r32(crate::fog::FOG_START));
-        self.saved = Some((far, start));
-        let units = (far >> 8) as f32;
-        if self.retry || (start as i32).wrapping_add(0x200) < units as i32 || self.objects <= units {
-            return;
-        }
-        let raised = units + (self.objects - units) * self.share;
-        m.w32(FAR, (raised as u32) << 8);
-        crate::fog::fog(m, raised as u32 - 0x200);
-    }
-
-    /// The renderer has drawn (12A870): the cut-off and the fog put back as
-    /// the light set them, so nothing but the drawing sees the raise. A
-    /// refused frame is retried at the original's cut-off and the raise
-    /// halved; it grows back by 2% a frame.
-    pub fn end(&mut self, m: &mut Machine, refused: bool) {
-        let Some((far, start)) = self.saved.take() else { return };
-        m.w32(FAR, far);
-        crate::fog::fog(m, start);
-        self.retry = refused;
-        self.share = if refused { self.share * 0.5 } else { (self.share + 0.02).min(1.0) };
-    }
-
-    /// A turn starts: a raise a stopped frame left is put back.
-    pub fn restore(&mut self, m: &mut Machine) {
-        self.end(m, false);
-        self.retry = false;
+        Some((self.objects as u32).max(far))
     }
 
     /// The far terrain into the frame (outdoors only), before the renderer.
@@ -255,7 +239,7 @@ impl FarView {
         }
         if self.dac != dac {
             self.dac = dac.to_vec();
-            self.nearest = nearest_table(dac);
+            self.nearest = Nearest::new(dac);
             self.ground = None;
         }
         let file = m.r16(GROUND_FILE);
@@ -287,15 +271,31 @@ impl FarView {
             return;
         }
         let levels: Vec<f64> = (0..128).map(|b| s(LEVELS + 4 * b)).collect();
+        // the light: the shade row the original's flats take (none at
+        // full light), its row's base
+        let light = m.r32(LIGHT);
+        let n = (m.r32(LIGHT_COUNT) as i32).clamp(0, 0x20) as u32;
+        let ambient = (0..n).any(|i| m.r32(LIGHTS + 0x1D * i + 0x18) == 8 && m.r32(LIGHTS + 0x1D * i + 0xC) as i32 > 0);
+        // the ground takes the light's row; the flats (the trees) none
+        // where a kind-8 light lights them fully
+        let ground = (light < m.r32(FULL_LIGHT) && (light as usize | 0xFF) < m.mem.len()).then_some(light as usize & !0xFF);
+        let shade = ground.filter(|_| !ambient);
         let bands: Vec<u8> = (0..0x40).map(|i| m.r8(BANDS + i)).collect();
-        let own = self.saved.map_or(m.r32(FAR), |(f, _)| f) as i32 as f64;
+        let own = m.r32(FAR) as i32 as f64;
         let start = (own / 256.0 * 0.9).max(256.0);
         let reach = self.reach as f64;
         if reach <= start {
             return;
         }
         let world = self.world.as_mut().unwrap();
-        let grid = Grid::build(world, cam[0], origin_z - cam[2], reach, &levels, &bands);
+        let heights = m.r32(HEIGHTS) as usize;
+        let local = (heights + 0x1_0000 <= m.mem.len()).then(|| Local {
+            cells: [0, 1, 2, 3].map(|i| m.r32(SLOTS + 4 * i)),
+            width: world.width,
+            map: m.mem[heights..heights + 0x1_0000].to_vec(),
+            levels: levels.iter().map(|&l| l as f32).collect(),
+        });
+        let grid = Grid::build(world, cam[0], origin_z - cam[2], reach, &levels, &bands, local);
         // the horizon's row: a far point straight ahead at the eye's height
         let ahead = inv_dir(&inv, 0.0, 0.0);
         let far_pt = [ahead[0] * 1e6, 0.0, ahead[2] * 1e6];
@@ -348,11 +348,19 @@ impl FarView {
                     if row < lowest {
                         let mut c = colours[band as usize];
                         let light = (0.85 - slope * 0.1).clamp(0.45, 1.15);
+                        for v in c.iter_mut() {
+                            *v *= light;
+                        }
+                        // the scene's light as the original's shade row
+                        // gives it
+                        if let Some(b) = ground {
+                            c = rgb(m.mem[b | self.nearest.get(quant(c)) as usize]);
+                        }
                         let haze = (((t - start) / (reach - start)) as f32).powf(0.7).min(1.0) * 0.85;
                         for k in 0..3 {
-                            c[k] = (c[k] * light) * (1.0 - haze) + sky[k] * haze;
+                            c[k] = c[k] * (1.0 - haze) + sky[k] * haze;
                         }
-                        let p = self.nearest[quant(c)];
+                        let p = self.nearest.get(quant(c));
                         for r in row.max(0)..lowest {
                             m.mem[screen + r as usize * pitch + col] = p;
                             self.depth[r as usize * w + col] = t as f32;
@@ -363,7 +371,7 @@ impl FarView {
                 t += (t * 0.035).max(48.0);
             }
         }
-        let view = View { mt, xs, xc, ys, yc, w, h, screen, pitch, cam, origin_z, horizon, start, reach };
+        let view = View { mt, xs, xc, ys, yc, w, h, screen, pitch, cam, origin_z, horizon, start, reach, shade };
         self.draw_trees(m, &view, &levels);
     }
 
@@ -454,7 +462,7 @@ impl FarView {
                 for k in 0..3 {
                     c[k] = c[k] * (1.0 - a) + sky[k] * a;
                 }
-                hazed[lv * 256 + i] = self.nearest[quant(c)];
+                hazed[lv * 256 + i] = self.nearest.get(quant(c));
             }
         }
         let sprites = &self.sprites.as_ref().unwrap().1;
@@ -486,9 +494,14 @@ impl FarView {
                         continue;
                     }
                     let tx = (((px as f64 + 0.5 - x0) / (x1 - x0)) * sp.w as f64) as usize;
-                    let texel = sp.px[ty.min(sp.h - 1) * sp.w + tx.min(sp.w - 1)];
+                    let mut texel = sp.px[ty.min(sp.h - 1) * sp.w + tx.min(sp.w - 1)];
                     if texel == 0 {
                         continue;
+                    }
+                    // lit as the original lights a flat: its shade row's
+                    // entry
+                    if let Some(b) = v.shade {
+                        texel = m.mem[b | texel as usize];
                     }
                     m.mem[v.screen + py * v.pitch + px] = lut[texel as usize];
                 }
@@ -513,6 +526,8 @@ struct View {
     horizon: f64,
     start: f64,
     reach: f64,
+    /// The light's shade row (None: full light).
+    shade: Option<usize>,
 }
 
 /// The nature file's pictures (TEXTURE.nnn: 256-byte rows, colour 0 clear);
@@ -552,10 +567,49 @@ struct Grid {
     /// Per place: the level (world units up), and the band.
     level: Vec<f32>,
     band: Vec<u8>,
+    /// The loaded cells' own heights (the original's ground is drawn from
+    /// them), taken over the coarse places where a point lies in them.
+    local: Option<Local>,
+}
+
+/// The four loaded cells (world ids), the world's width in cells, the
+/// height map [C28BC] (256 x 256, by tile (z & FFh) << 8 | x & FFh) and the
+/// 128 levels.
+struct Local {
+    cells: [u32; 4],
+    width: u32,
+    map: Vec<u8>,
+    levels: Vec<f32>,
+}
+
+impl Local {
+    /// The level at tile corner (tx, tz), if its cell is loaded.
+    fn corner(&self, tx: i64, tz: i64) -> Option<f32> {
+        if tx < 0 || tz < 0 || !self.cells.contains(&(((tz >> 7) as u32).wrapping_mul(self.width).wrapping_add((tx >> 7) as u32))) {
+            return None;
+        }
+        let b = self.map[((tz as usize & 0xFF) << 8) | (tx as usize & 0xFF)] & 0x7F;
+        Some(self.levels[b as usize])
+    }
+
+    /// The level and slope at world x and flipped z, bilinear over its
+    /// tile's four corners, when all four are loaded.
+    fn at(&self, x: f64, zz: f64) -> Option<(f32, f32)> {
+        let (gx, gz) = (x / 256.0, zz / 256.0);
+        let (tx, tz) = (gx.floor() as i64, gz.floor() as i64);
+        let (fx, fz) = ((gx - tx as f64) as f32, (gz - tz as f64) as f32);
+        let h00 = self.corner(tx, tz)?;
+        let h01 = self.corner(tx + 1, tz)?;
+        let h10 = self.corner(tx, tz + 1)?;
+        let h11 = self.corner(tx + 1, tz + 1)?;
+        let top = h00 + (h01 - h00) * fx;
+        let bot = h10 + (h11 - h10) * fx;
+        Some((top + (bot - top) * fz, ((h01 - h00) + (h10 - h00)) * 2.0))
+    }
 }
 
 impl Grid {
-    fn build(world: &mut World, x: f64, zz: f64, reach: f64, levels: &[f64], bands: &[u8]) -> Grid {
+    fn build(world: &mut World, x: f64, zz: f64, reach: f64, levels: &[f64], bands: &[u8], local: Option<Local>) -> Grid {
         let k = (reach / 32768.0).ceil() as i32 + 1;
         let (c0, r0) = ((x / 32768.0).floor() as i32 - k, (zz / 32768.0).floor() as i32 - k);
         let cells = (2 * k + 1) as usize;
@@ -571,7 +625,7 @@ impl Grid {
                 band[pi * n + pj] = band_of(bands, hb as f64, c.climate) as u8;
             }
         }
-        Grid { x0: c0 as f64 * 32768.0, z0: r0 as f64 * 32768.0, n, level, band }
+        Grid { x0: c0 as f64 * 32768.0, z0: r0 as f64 * 32768.0, n, level, band, local }
     }
 
     /// The level, the slope (levels over a place's spacing, summed both
@@ -589,6 +643,9 @@ impl Grid {
         let top = h00 + (h01 - h00) * fx;
         let bot = h10 + (h11 - h10) * fx;
         let near = a + if fz > 0.5 { self.n } else { 0 } + (fx > 0.5) as usize;
+        if let Some((level, slope)) = self.local.as_ref().and_then(|l| l.at(x, zz)) {
+            return Some((level, slope, self.band[near]));
+        }
         Some((top + (bot - top) * fz, ((h01 - h00) + (h10 - h00)) / 64.0, self.band[near]))
     }
 }
@@ -629,20 +686,33 @@ fn quant(c: [f32; 3]) -> usize {
     q(c[0]) << 10 | q(c[1]) << 5 | q(c[2])
 }
 
-/// Each 5:5:5 colour's nearest entry of the palette (6-bit DAC values).
-fn nearest_table(dac: &[u8]) -> Vec<u8> {
-    let pal: Vec<[i32; 3]> = dac.chunks(3).map(|c| [c[0] as i32 * 4, c[1] as i32 * 4, c[2] as i32 * 4]).collect();
-    (0..32768usize)
-        .map(|q| {
+/// The palette's nearest entry to each 5:5:5 colour, worked out the first
+/// time it is asked (a new palette - the sky's entry at dawn and dusk - costs
+/// nothing until its colours are drawn). Entries 0 and FFh are the
+/// engine's own (black, the sky's) and never answered.
+#[derive(Default)]
+struct Nearest {
+    pal: Vec<[i32; 3]>,
+    table: Vec<u16>,
+}
+
+impl Nearest {
+    fn new(dac: &[u8]) -> Nearest {
+        let pal = dac.chunks(3).map(|c| [c[0] as i32 * 4, c[1] as i32 * 4, c[2] as i32 * 4]).collect();
+        Nearest { pal, table: vec![u16::MAX; 32768] }
+    }
+
+    fn get(&mut self, q: usize) -> u8 {
+        if self.table[q] == u16::MAX {
             let c = [((q >> 10) & 31) as i32 * 8 + 4, ((q >> 5) & 31) as i32 * 8 + 4, (q & 31) as i32 * 8 + 4];
             let d = |p: &[i32; 3]| {
                 let (a, b, e) = (p[0] - c[0], p[1] - c[1], p[2] - c[2]);
                 a * a * 3 + b * b * 4 + e * e * 2
             };
-            // entries 0 and FFh are the engine's own (black, the sky's)
-            (1..255).min_by_key(|&i| d(&pal[i])).unwrap_or(0) as u8
-        })
-        .collect()
+            self.table[q] = (1..255).min_by_key(|&i| d(&self.pal[i])).unwrap_or(0) as u16;
+        }
+        self.table[q] as u8
+    }
 }
 
 /// The average colour of the ground file's records 0..3 (its four bands'

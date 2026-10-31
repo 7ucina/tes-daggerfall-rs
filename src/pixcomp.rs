@@ -85,7 +85,7 @@ pub fn run(m: &mut Machine, routine: u32, coord: u32, step: u32, light: u32, lst
     // lies inside it and nothing is latched; the first pixel that would
     // touch memory past the top (or any pixel once a fault is latched)
     // goes on through the checked accessors, which fault as the original
-    if !m.faulted() && !m.stopped() {
+    if !m.faulted() && m.direct(dst.wrapping_add(1), 16) {
         let mem = &mut m.mem[..];
         while k < 16 {
             let at = pixel_start(routine, k) as usize;

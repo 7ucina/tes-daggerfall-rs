@@ -55,7 +55,20 @@ pub struct Machine {
     /// The message of a fatal box raised where no hooks reach (the object
     /// pool's bad-pointer report): tests log it as the box's call.
     pub unhooked_fatal: Option<u32>,
+    /// A speculative run (`speculate`): its pages' contents before it.
+    spec: Option<Spec>,
 }
+
+/// A speculative run's undo: the kept range (start, end), and each 4 KB
+/// page's contents from before its first write (copied back at the end,
+/// but for the kept range).
+struct Spec {
+    keep: (u32, u32),
+    pages: Vec<Option<Box<[u8]>>>,
+    touched: Vec<usize>,
+}
+
+const PAGE: usize = 0x1000;
 
 impl Machine {
     pub fn new(image: &Image) -> Machine {
@@ -64,7 +77,7 @@ impl Machine {
             mem[o.base as usize..o.base as usize + o.data.len()].copy_from_slice(&o.data);
         }
         let root = image.path.as_deref().and_then(root_for);
-        Machine { mem, dpmi_top: 0, dos: Dos::new(root), fault: Cell::new(false), guards: Cell::new(0), stopped: Cell::new(false), journal: Vec::new(), stopped_top: Cell::new(0), last_latched: Cell::new(false), bounding: Cell::new(false), last_bounded: Cell::new(false), nest: Cell::new(0), text_nest: Cell::new(0), visits: RefCell::new(Vec::new()), exit_code: None, fixes: 0, unhooked_fatal: None }
+        Machine { mem, dpmi_top: 0, dos: Dos::new(root), fault: Cell::new(false), guards: Cell::new(0), stopped: Cell::new(false), journal: Vec::new(), stopped_top: Cell::new(0), last_latched: Cell::new(false), bounding: Cell::new(false), last_bounded: Cell::new(false), nest: Cell::new(0), text_nest: Cell::new(0), visits: RefCell::new(Vec::new()), exit_code: None, fixes: 0, unhooked_fatal: None, spec: None }
     }
 
     /// The bytes at `a..a+n`, or None (noting a fault) past MEM_TOP.
@@ -187,12 +200,89 @@ impl Machine {
     /// this themselves).
     #[inline]
     pub fn note_write(&mut self, a: u32, n: usize) {
+        if let Some(sp) = self.spec.as_mut() {
+            let end = (a as usize).saturating_add(n).min(self.mem.len());
+            if (a as usize) < end {
+                for p in a as usize / PAGE..=(end - 1) / PAGE {
+                    if sp.pages[p].is_none() {
+                        sp.pages[p] = Some(self.mem[p * PAGE..(p + 1) * PAGE].into());
+                        sp.touched.push(p);
+                    }
+                }
+            }
+        }
         if self.stopped.get() {
             let end = (a as usize).saturating_add(n).min(self.mem.len());
             for at in (a as usize).min(end)..end {
                 self.journal.push((at as u32, self.mem[at]));
             }
         }
+    }
+
+    /// May `n` bytes at `a` be written straight into `mem` (no journal
+    /// wanting them): nothing latched, and outside a speculative run or
+    /// inside its kept range.
+    #[inline]
+    pub fn direct(&self, a: u32, n: usize) -> bool {
+        !self.stopped.get()
+            && self.spec.as_ref().is_none_or(|sp| {
+                let (a, e) = (a as usize, a as usize + n);
+                (a >= sp.keep.0 as usize && e <= sp.keep.1 as usize)
+                    || (n > 0 && sp.pages.get(a / PAGE).is_some_and(|p| p.is_some())
+                        && sp.pages.get((e - 1) / PAGE).is_some_and(|p| p.is_some()))
+            })
+    }
+
+    /// Run `f` speculatively: every write it makes outside `keep` (start,
+    /// end) is undone after it, and the guards' latches, the arena top, the
+    /// exit and DOS's files put back as they were - as if it never ran, but
+    /// for what it wrote in `keep`. Its own faults stay inside it.
+    pub fn speculate<T>(&mut self, keep: (u32, u32), f: impl FnOnce(&mut Machine) -> T) -> T {
+        let cells = (
+            self.fault.get(),
+            self.guards.get(),
+            self.stopped.get(),
+            self.last_latched.get(),
+            self.stopped_top.get(),
+            self.bounding.get(),
+            self.last_bounded.get(),
+            self.nest.get(),
+            self.text_nest.get(),
+        );
+        let visits = self.visits.borrow().clone();
+        let (journal, top, exit, fatal) = (self.journal.len(), self.dpmi_top, self.exit_code, self.unhooked_fatal);
+        let dos = self.dos.clone();
+        let pages = vec![None; self.mem.len().div_ceil(PAGE)];
+        let outer = self.spec.replace(Spec { keep, pages, touched: Vec::new() });
+        let r = f(self);
+        let sp = std::mem::replace(&mut self.spec, outer).unwrap();
+        let (ks, ke) = (keep.0 as usize, keep.1 as usize);
+        for p in sp.touched {
+            let old = sp.pages[p].as_ref().unwrap();
+            let (s0, e0) = (p * PAGE, (p + 1) * PAGE);
+            // all of the page but the kept range's bytes
+            for (from, to) in [(s0, ks.clamp(s0, e0)), (ke.clamp(s0, e0), e0)] {
+                if from < to {
+                    self.mem[from..to].copy_from_slice(&old[from - s0..to - s0]);
+                }
+            }
+        }
+        self.fault.set(cells.0);
+        self.guards.set(cells.1);
+        self.stopped.set(cells.2);
+        self.last_latched.set(cells.3);
+        self.stopped_top.set(cells.4);
+        self.bounding.set(cells.5);
+        self.last_bounded.set(cells.6);
+        self.nest.set(cells.7);
+        self.text_nest.set(cells.8);
+        *self.visits.borrow_mut() = visits;
+        self.journal.truncate(journal);
+        self.dpmi_top = top;
+        self.exit_code = exit;
+        self.unhooked_fatal = fatal;
+        self.dos = dos;
+        r
     }
 
     /// Run `f`; None if it touched memory past MEM_TOP, where the original
@@ -289,7 +379,7 @@ impl Machine {
     #[inline]
     fn store_n<const N: usize>(&mut self, a: u32, bytes: [u8; N]) {
         let at = a as usize;
-        if !self.stopped.get() {
+        if self.direct(a, N) {
             if let Some(to) = self.mem.get_mut(at..at + N) {
                 to.copy_from_slice(&bytes);
                 return;
