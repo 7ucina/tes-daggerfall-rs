@@ -50,6 +50,7 @@ use winit::window::{Window, WindowId};
 
 #[cfg(feature = "audio")]
 mod audio;
+mod gpu;
 mod script;
 
 const W: usize = 320;
@@ -700,6 +701,12 @@ fn main() {
             opt("--press").map(|s| s.split(',').filter_map(|k| u8::from_str_radix(k, 16).ok()).collect()).unwrap_or_default();
         #[cfg(feature = "audio")]
         let (mut taker, mut mixer, mut pcm) = (audio::Taker::default(), audio::Mixer::default(), Vec::new());
+        // --gpu N: the shot drawn by the modern renderer (gpu.rs) at N times
+        // 320 x 200
+        let gpu_scale: Option<u32> = opt("--gpu").and_then(|s| s.parse().ok());
+        if gpu_scale.is_some() {
+            engine.h.scene_capture = true;
+        }
         for t in 0..turns {
             let inp = Input { keys: press.get(t as usize).copied().into_iter().collect(), ..Input::default() };
             if engine.turn(&inp).is_none() {
@@ -717,7 +724,19 @@ fn main() {
         let mut frame = Box::new([0; W * H]);
         show(&engine.m, &mut frame);
         let pal = dac_palette(&engine.h.dac).unwrap_or(pal);
-        write_ppm(&shot, &frame, &pal).expect("write the shot");
+        match (gpu_scale, engine.h.scene.as_ref()) {
+            (Some(k), Some(sc)) => {
+                let mut g = gpu::headless().expect("a GPU for --gpu");
+                let (w, h) = (320 * k, 200 * k);
+                let rgba = g.shot(sc, &frame[..], w, h);
+                let mut out = format!("P6\n{w} {h}\n255\n").into_bytes();
+                for p in rgba.chunks(4) {
+                    out.extend_from_slice(&p[..3]);
+                }
+                std::fs::write(&shot, out).expect("write the shot");
+            }
+            _ => write_ppm(&shot, &frame, &pal).expect("write the shot"),
+        }
         #[cfg(feature = "audio")]
         if let Some(wav) = opt("--wav") {
             audio::write_wav(&wav, &pcm).expect("write the sound");

@@ -1,0 +1,409 @@
+//! The world as a modern renderer draws it: what the original is about to
+//! draw this frame, read out of its own state (an enhancement's; nothing
+//! here writes the machine).
+//!
+//! `capture` runs where the renderer 12A870 is called (the engine's
+//! answer), after the frame's object pass (82DF6) and ground pass (13E600)
+//! have filled XnGine's queues:
+//!
+//! - **The camera**: XnGine's (x, y, z at C23C4; y grows downwards), the view
+//!   matrix [136E24] (2.28 after the coordinates' x16; its rows carry the
+//!   view's aspect) and the projection's patched immediates (poly.rs `imm`:
+//!   1/z = 2^40 / z; column = (x xs 256 / z + xc) / 256, row = (y ys 256 /
+//!   z + yc) / 256), the view's half width and height [CEA30]/[CEA34].
+//! - **The models**: the object queue (8-byte entries from 13F784, [13F76C]
+//!   of them, at most C8h): each entry's record +0 the model, +20h..+28h
+//!   its world position, +2Ch..+34h its three headings. A vertex v of the
+//!   model (in 256ths of a world unit) is at position + H v / 256 in the
+//!   world, H the headings' matrix
+//!   (137000 from the sine and cosine tables at 150200/150A00). The model
+//!   (xnmodel.rs): +4 vertices, +8 planes, +30h the vertices (12 bytes),
+//!   +3Ch the planes (a byte point count, +2 the texture: file << 7 |
+//!   record, 100h and up textured; points from +8, 8 bytes, +0 the vertex's
+//!   offset), +18h the planes' texture axes (18h bytes each: u's and v's,
+//!   three dwords each). A point's texture place is the plane's origin (its
+//!   +0Ch dword, shifted left 4 by 13FE15: u its low word, v the high) plus
+//!   the axes dotted with its offset from the first point, over 2^33 (both
+//!   in 16ths of a texel).
+//! - **The flats** (billboards): the flats queue (8 bytes from 153C44,
+//!   [154C48] of them, at most 200h): each surface's +0 picture (file << 7
+//!   | record), +4Ch frame, +14h kind (4..7 upright: standing on its place;
+//!   0..1 facing: centred on it), +44h scale (the picture's own added when
+//!   drawn, 154E20), +50h..+58h its place in view space (256ths of a unit).
+//! - **The ground**: the loaded cells' maps (256 x 256 by tile, (z & FFh)
+//!   << 8 | x & FFh): heights [C28BC] (bit 7 the tile's diagonal, the low 7
+//!   a level of C29B8; world y minus it), tiles [C28C0] and rotations
+//!   [C28C4] (the ground texture's record in the low 6 bits, its turn in
+//!   the top 2), the ground's texture file [C287F]; the cells loaded
+//!   [C2893..].
+//! - **The palette** and **the light**: the DAC, and the shade row
+//!   12A4F0 patched into 155636 (none from the full level [13691D]).
+
+use std::collections::HashMap;
+
+use crate::machine::Machine;
+
+const CAMERA: u32 = 0xC_23C4;
+const ORIGIN_Z: u32 = 0xC_23D4;
+const VIEW: u32 = 0x13_6E24;
+const PROJ: [u32; 4] = [0x15_84AD, 0x15_84B5, 0x15_84C3, 0x15_84CB];
+const HALF_W: u32 = 0xC_EA30;
+const HALF_H: u32 = 0xC_EA34;
+const OBJECTS: u32 = 0x13_F76C;
+const OBJECT_QUEUE: u32 = 0x13_F784;
+const FLATS: u32 = 0x15_4C48;
+const FLAT_QUEUE: u32 = 0x15_3C44;
+const SIN: u32 = 0x15_0200;
+const COS: u32 = 0x15_0A00;
+const HEIGHTS: u32 = 0xC_28BC;
+const TILES: u32 = 0xC_28C0;
+const ROTATIONS: u32 = 0xC_28C4;
+const LEVELS: u32 = 0xC_29B8;
+const GROUND_FILE: u32 = 0xC_287F;
+const SLOTS: u32 = 0xC_2893;
+const AREA: u32 = 0x17_89FA;
+const LIGHT: u32 = 0x15_5636;
+const FULL_LIGHT: u32 = 0x13_691D;
+
+/// A vertex: world position (x, y, z; y down), texture place in texels,
+/// and the picture (file << 7 | record; frame in the high half).
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Vertex {
+    pub pos: [f32; 3],
+    pub uv: [f32; 2],
+    pub pic: u32,
+}
+
+/// A billboard: its world place, picture, frame, whether it stands on its
+/// place (upright) or is centred on it, and its size scale (100h = 1).
+#[derive(Clone, Copy, Debug)]
+pub struct Billboard {
+    pub pos: [f32; 3],
+    pub pic: u32,
+    pub frame: u32,
+    pub upright: bool,
+    pub scale: u32,
+}
+
+/// The view as the original projects it.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Camera {
+    pub pos: [f64; 3],
+    /// World offset (x, y, z) to view space, rows (the aspect included).
+    pub view: [[f64; 3]; 3],
+    /// xs, xc, ys, yc as poly.rs's projection takes them.
+    pub proj: [f64; 4],
+    pub half_w: f64,
+    pub half_h: f64,
+}
+
+/// One frame's world.
+#[derive(Clone, Debug, Default)]
+pub struct Scene {
+    pub camera: Camera,
+    /// 1 outdoors, 2 a building, 3 a dungeon.
+    pub area: u8,
+    /// Triangles (three vertices each), the models' and the ground's.
+    pub triangles: Vec<Vertex>,
+    pub billboards: Vec<Billboard>,
+    /// The palette (768 6-bit values) and the shade row's base (none at
+    /// full light).
+    pub dac: Vec<u8>,
+    pub shade: Option<u32>,
+    /// The screen (320 x 200, palette indices) just before and just after
+    /// the original drew its view (the engine fills them): the sky behind,
+    /// and what changes after it is the interface over the view.
+    pub before: Vec<u8>,
+    pub after: Vec<u8>,
+    /// The shade row's 256 entries (the light's palette index for each),
+    /// or none at full light.
+    pub shade_row: Option<Vec<u8>>,
+    /// The flats are drawn unshaded: the light at its full level, or a
+    /// kind-8 light in the scene (155610 adds it until the full level).
+    pub flats_unlit: bool,
+}
+
+/// The screen [143550] as it stands (320 x 200).
+pub fn screen(m: &Machine) -> Vec<u8> {
+    let at = m.r32(crate::render::SCREEN) as usize;
+    m.mem.get(at..at + 320 * 200).map_or_else(|| vec![0; 320 * 200], |s| s.to_vec())
+}
+
+impl Camera {
+    /// A world point to the screen (column, row, view z), the original's
+    /// way.
+    pub fn project(&self, p: [f64; 3]) -> Option<[f64; 3]> {
+        let d = [p[0] - self.pos[0], p[1] - self.pos[1], p[2] - self.pos[2]];
+        let v = |r: usize| self.view[r][0] * d[0] + self.view[r][1] * d[1] + self.view[r][2] * d[2];
+        let (x, y, z) = (v(0), v(1), v(2));
+        if z <= 1.0 {
+            return None;
+        }
+        let [xs, xc, ys, yc] = self.proj;
+        Some([(x * xs * 256.0 / z + xc) / 256.0, (y * ys * 256.0 / z + yc) / 256.0, z])
+    }
+}
+
+fn s(m: &Machine, a: u32) -> f64 {
+    m.r32(a) as i32 as f64
+}
+
+/// The headings' matrix (137000), in floating point from the same tables.
+fn headings(m: &Machine, a: u32, b: u32, c: u32) -> [[f64; 3]; 3] {
+    let t = |base: u32, x: u32| s(m, base + ((x & 0x7FF) << 2)) / (1u64 << 28) as f64;
+    let (sp, cp) = (t(SIN, a), t(COS, a));
+    let (ss, cs) = (t(SIN, b), t(COS, b));
+    let (sd, cd) = (t(SIN, c), t(COS, c));
+    let k0 = sd * ss;
+    let k1 = ss * cd;
+    let k2 = sp * cs;
+    [
+        [sp * k0 + cd * cs, -sd * cp, sd * k2 - k1],
+        [-sp * k1 + sd * cs, cp * cd, -cd * k2 - k0],
+        [ss * cp, sp, cp * cs],
+    ]
+}
+
+/// The frame's world, read out of the machine (see the module doc).
+pub fn capture(m: &Machine, dac: &[u8]) -> Scene {
+    let mut sc = Scene { area: m.r8(AREA), dac: dac.to_vec(), ..Scene::default() };
+    let mut view = [[0f64; 3]; 3];
+    for (i, v) in view.iter_mut().flatten().enumerate() {
+        *v = s(m, VIEW + 4 * i as u32) / (1u64 << 28) as f64;
+    }
+    sc.camera = Camera {
+        pos: [s(m, CAMERA), s(m, CAMERA + 4), s(m, CAMERA + 8)],
+        view,
+        proj: PROJ.map(|a| m.r32(a) as f64),
+        half_w: s(m, HALF_W),
+        half_h: s(m, HALF_H),
+    };
+    let light = m.r32(LIGHT);
+    sc.shade = (light < m.r32(FULL_LIGHT)).then_some(light & !0xFF);
+    sc.shade_row = sc.shade.and_then(|b| m.mem.get(b as usize..b as usize + 256).map(|r| r.to_vec()));
+    let n = (m.r32(0x13_690D) as i32).clamp(0, 0x20) as u32;
+    sc.flats_unlit = sc.shade.is_none()
+        || (0..n).any(|i| m.r32(0x13_6540 + 0x1D * i + 0x18) == 8 && m.r32(0x13_6540 + 0x1D * i + 0xC) as i32 > 0);
+    models(m, &mut sc);
+    billboards(m, &mut sc);
+    if sc.area == 1 {
+        ground(m, &mut sc);
+    }
+    sc
+}
+
+fn models(m: &Machine, sc: &mut Scene) {
+    let n = m.r32(OBJECTS).min(0xC7);
+    let len = m.mem.len() as u32;
+    for i in 0..n {
+        let rec = m.r32(OBJECT_QUEUE + 8 * i + 4);
+        if rec == 0 || rec + 0x38 > len {
+            continue;
+        }
+        let model = m.r32(rec);
+        if model == 0 || model + 0x40 > len {
+            continue;
+        }
+        let pos = [s(m, rec + 0x20), s(m, rec + 0x24), s(m, rec + 0x28)];
+        let h = headings(m, m.r32(rec + 0x2C), m.r32(rec + 0x30), m.r32(rec + 0x34));
+        let verts = model.wrapping_add(m.r32(model + 0x30));
+        let axes = model.wrapping_add(m.r32(model + 0x18));
+        let mut p = model.wrapping_add(m.r32(model + 0x3C));
+        let planes = m.r32(model + 8).min(0x1000);
+        let world = |m: &Machine, off: u32| -> Option<[f64; 3]> {
+            let a = verts.wrapping_add(off);
+            if a + 12 > len {
+                return None;
+            }
+            // the vertices are in 256ths of a world unit
+            let v = [s(m, a) / 256.0, s(m, a + 4) / 256.0, s(m, a + 8) / 256.0];
+            Some([
+                pos[0] + h[0][0] * v[0] + h[0][1] * v[1] + h[0][2] * v[2],
+                pos[1] + h[1][0] * v[0] + h[1][1] * v[1] + h[1][2] * v[2],
+                pos[2] + h[2][0] * v[0] + h[2][1] * v[1] + h[2][2] * v[2],
+            ])
+        };
+        for k in 0..planes {
+            if p + 8 > len {
+                break;
+            }
+            let count = m.r8(p) as u32;
+            let tex = m.r16(p + 2) as u32;
+            if count >= 3 && p + 8 + 8 * count <= len && tex >= 0x100 {
+                let ax = axes + 0x18 * k;
+                let au = [s(m, ax), s(m, ax + 4), s(m, ax + 8)];
+                let av = [s(m, ax + 0xC), s(m, ax + 0x10), s(m, ax + 0x14)];
+                let origin = m.r32(p + 0xC) >> 4;
+                let (u0, v0) = ((origin & 0xFFFF) as u16 as i16 as f64, ((origin >> 16) as u16) as i16 as f64);
+                let first = m.r32(p + 8);
+                let model_v = |m: &Machine, off: u32| {
+                    let a = verts.wrapping_add(off);
+                    [s(m, a), s(m, a + 4), s(m, a + 8)]
+                };
+                let v0p = model_v(m, first);
+                let mut pts = Vec::with_capacity(count as usize);
+                for j in 0..count {
+                    let off = m.r32(p + 8 + 8 * j);
+                    let Some(w) = world(m, off) else { break };
+                    let mv = model_v(m, off);
+                    let d = [mv[0] - v0p[0], mv[1] - v0p[1], mv[2] - v0p[2]];
+                    let dot = |a: [f64; 3]| (a[0] * d[0] + a[1] * d[1] + a[2] * d[2]) / (1u64 << 33) as f64;
+                    let uv = [((u0 + dot(au)) / 16.0) as f32, ((v0 + dot(av)) / 16.0) as f32];
+                    pts.push(Vertex { pos: [w[0] as f32, w[1] as f32, w[2] as f32], uv, pic: tex });
+                }
+                // a fan from the first point
+                for j in 1..pts.len().saturating_sub(1) {
+                    sc.triangles.extend([pts[0], pts[j], pts[j + 1]]);
+                }
+            }
+            p = p.wrapping_add(8 + 8 * count);
+        }
+    }
+}
+
+fn billboards(m: &Machine, sc: &mut Scene) {
+    let n = m.r32(FLATS).min(0x200);
+    let len = m.mem.len() as u32;
+    let Some(inv) = invert(&sc.camera.view) else { return };
+    for i in 0..n {
+        let surf = m.r32(FLAT_QUEUE + 8 * i + 4);
+        if surf == 0 || surf + 0x5C > len {
+            continue;
+        }
+        let v = [s(m, surf + 0x50), s(m, surf + 0x54), s(m, surf + 0x58)];
+        // view space in 256ths of a world unit, as the models' offsets
+        let d: Vec<f64> = (0..3).map(|r| (inv[r][0] * v[0] + inv[r][1] * v[1] + inv[r][2] * v[2]) / 256.0).collect();
+        let c = sc.camera.pos;
+        let kind = m.r32(surf + 0x14) & 0x1F;
+        sc.billboards.push(Billboard {
+            pos: [(c[0] + d[0]) as f32, (c[1] + d[1]) as f32, (c[2] + d[2]) as f32],
+            pic: m.r32(surf) & 0xFFFF,
+            frame: m.r32(surf + 0x4C),
+            upright: (4..=7).contains(&kind),
+            scale: m.r32(surf + 0x44) & 0xFFFF,
+        });
+    }
+}
+
+/// The loaded cells' ground, two triangles a tile (split along the
+/// diagonal bit 7 of its first corner picks), textured by the rotation
+/// map's record and turn.
+fn ground(m: &Machine, sc: &mut Scene) {
+    let (hm, tm, rm) = (m.r32(HEIGHTS), m.r32(TILES), m.r32(ROTATIONS));
+    let len = m.mem.len() as u32;
+    if hm + 0x1_0000 > len || tm + 0x1_0000 > len || rm + 0x1_0000 > len {
+        return;
+    }
+    let file = m.r16(GROUND_FILE) as u32;
+    let levels: Vec<f32> = (0..128).map(|b| s(m, LEVELS + 4 * b) as f32).collect();
+    let origin_z = s(m, ORIGIN_Z);
+    let slots: Vec<u32> = (0..4).map(|i| m.r32(SLOTS + 4 * i)).collect();
+    // the world's width in cells: the map's z origin over 8000h is its
+    // height; WOODS.WLD is 1000 cells wide
+    let width = 1000u32;
+    let cam = sc.camera.pos;
+    let (ctx, ctz) = ((cam[0] / 256.0).floor() as i64, ((origin_z - cam[2]) / 256.0).floor() as i64);
+    let loaded = |tx: i64, tz: i64| {
+        tx >= 0 && tz >= 0 && slots.contains(&(((tz >> 7) as u32).wrapping_mul(width).wrapping_add((tx >> 7) as u32)))
+    };
+    let idx = |tx: i64, tz: i64| ((tz as u32 & 0xFF) << 8) | (tx as u32 & 0xFF);
+    let corner = |tx: i64, tz: i64| -> [f32; 3] {
+        let hb = m.r8(hm + idx(tx, tz)) & 0x7F;
+        [(tx * 256) as f32, -levels[hb as usize], (origin_z - (tz * 256) as f64) as f32]
+    };
+    // the ground's texture places by the turn: (u, v) of the four corners
+    // (0,0), (1,0), (0,1), (1,1) in a 64-texel tile
+    let turn = |r: u8| -> [[f32; 2]; 4] {
+        let q = [[0.0, 0.0], [64.0, 0.0], [0.0, 64.0], [64.0, 64.0]];
+        match r >> 6 {
+            0 => q,
+            1 => [q[2], q[0], q[3], q[1]],
+            2 => [q[3], q[2], q[1], q[0]],
+            _ => [q[1], q[3], q[0], q[2]],
+        }
+    };
+    for dz in -127..127i64 {
+        for dx in -127..127i64 {
+            let (tx, tz) = (ctx + dx, ctz + dz);
+            if !(loaded(tx, tz) && loaded(tx + 1, tz) && loaded(tx, tz + 1) && loaded(tx + 1, tz + 1)) {
+                continue;
+            }
+            let i = idx(tx, tz);
+            let rot = m.r8(rm + i);
+            let pic = (file << 7) | (rot & 0x3F) as u32;
+            let uv = turn(rot);
+            let c = [corner(tx, tz), corner(tx + 1, tz), corner(tx, tz + 1), corner(tx + 1, tz + 1)];
+            let v = |k: usize| Vertex { pos: c[k], uv: uv[k], pic };
+            if m.r8(hm + i) & 0x80 != 0 {
+                sc.triangles.extend([v(0), v(1), v(2), v(1), v(3), v(2)]);
+            } else {
+                sc.triangles.extend([v(0), v(1), v(3), v(0), v(3), v(2)]);
+            }
+            let _ = tm;
+        }
+    }
+}
+
+fn invert(a: &[[f64; 3]; 3]) -> Option<[[f64; 3]; 3]> {
+    let det = a[0][0] * (a[1][1] * a[2][2] - a[1][2] * a[2][1]) - a[0][1] * (a[1][0] * a[2][2] - a[1][2] * a[2][0])
+        + a[0][2] * (a[1][0] * a[2][1] - a[1][1] * a[2][0]);
+    if det.abs() < 1e-12 {
+        return None;
+    }
+    let c = |r0: usize, c0: usize, r1: usize, c1: usize| a[r0][c0] * a[r1][c1] - a[r0][c1] * a[r1][c0];
+    Some([
+        [c(1, 1, 2, 2) / det, -c(0, 1, 2, 2) / det, c(0, 1, 1, 2) / det],
+        [-c(1, 0, 2, 2) / det, c(0, 0, 2, 2) / det, -c(0, 0, 1, 2) / det],
+        [c(1, 0, 2, 1) / det, -c(0, 0, 2, 1) / det, c(0, 0, 1, 1) / det],
+    ])
+}
+
+/// A picture: size, its record's scale (the world units per texel x 100h
+/// less 100h, as 154E20 adds it) and texels (0 clear).
+#[derive(Clone, Debug)]
+pub struct Picture {
+    pub w: usize,
+    pub h: usize,
+    pub scale: i32,
+    pub px: Vec<u8>,
+}
+
+/// The game's TEXTURE.nnn files' pictures, read from disk and kept.
+#[derive(Default)]
+pub struct Pictures {
+    files: HashMap<u32, Vec<Option<Picture>>>,
+}
+
+impl Pictures {
+    /// The picture `pic` (file << 7 | record), frame 0.
+    pub fn get(&mut self, pic: u32) -> Option<&Picture> {
+        let (file, rec) = (pic >> 7, (pic & 0x7F) as usize);
+        let recs = self.files.entry(file).or_insert_with(|| read_texture_file(file));
+        recs.get(rec).and_then(|p| p.as_ref())
+    }
+}
+
+/// TEXTURE.nnn's records: 256-byte rows from each record's data offset;
+/// frames past the first (run-length coded) are not read.
+fn read_texture_file(file: u32) -> Vec<Option<Picture>> {
+    let path = crate::exe::Image::path()
+        .parent()
+        .map(|p| p.join("ARENA2").join(format!("TEXTURE.{file:03}")))
+        .unwrap_or_default();
+    let Ok(d) = std::fs::read(path) else { return Vec::new() };
+    let r16 = |a: usize| d.get(a..a + 2).map_or(0, |b| i16::from_le_bytes([b[0], b[1]]) as i64);
+    let r32 = |a: usize| d.get(a..a + 4).map_or(0, |b| u32::from_le_bytes(b.try_into().unwrap()) as usize);
+    let count = r16(0).max(0) as usize;
+    (0..count)
+        .map(|k| {
+            let rec = r32(26 + 20 * k + 2);
+            let (w, h) = (r16(rec + 4).max(0) as usize, r16(rec + 6).max(0) as usize);
+            let data = rec + r32(rec + 14);
+            if w == 0 || h == 0 || w > 256 || data + (h - 1) * 256 + w > d.len() {
+                return None;
+            }
+            let px = (0..h).flat_map(|y| d[data + y * 256..data + y * 256 + w].to_vec()).collect();
+            Some(Picture { w, h, scale: r16(rec + 24) as i32, px })
+        })
+        .collect()
+}

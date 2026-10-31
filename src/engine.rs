@@ -297,6 +297,10 @@ pub struct Defaults {
     pub far: Option<Box<crate::farview::FarView>>,
     /// Inside the long view's speculative pass (its calls come back here).
     far_pass: bool,
+    /// Capture each frame's world for a modern renderer (scene.rs) where
+    /// the original's renderer is called; the last frame's in `scene`.
+    pub scene_capture: bool,
+    pub scene: Option<crate::scene::Scene>,
     /// Sound on (Options::sound): the OPL3 driver, the OPL writes and the
     /// voices for the front end (engineaudio.rs). None: sound off, as the
     /// harness's sessions have it.
@@ -377,6 +381,15 @@ impl Defaults {
         }
     }
 
+    /// 12A870 answered as without a scene capture (the long view's layers,
+    /// then the renderer).
+    fn answer_draw(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32 {
+        let capture = std::mem::replace(&mut self.scene_capture, false);
+        let r = self.answer(m, addr, args);
+        self.scene_capture = capture;
+        r
+    }
+
     /// The default for the routine at `addr`. Most are presentation or
     /// XnGine and answer 0 (nothing drawn, no sound, no collision); the
     /// exceptions are listed here.
@@ -394,6 +407,19 @@ impl Defaults {
         // and trees, then the original's own drawing to a far cut-off run
         // speculatively (all it did undone but its pixels), behind what the
         // renderer then draws as the original
+        // a modern renderer's world (scene.rs): read before the original
+        // draws its view, and the screen kept before and after it (what
+        // changes after is the interface drawn over the view)
+        if addr == 0x12_A870 && !self.far_pass && self.scene_capture {
+            let mut sc = crate::scene::capture(m, &self.dac);
+            sc.before = crate::scene::screen(m);
+            self.scene = Some(sc);
+            let drawn = self.answer_draw(m, addr, args);
+            if let Some(sc) = self.scene.as_mut() {
+                sc.after = crate::scene::screen(m);
+            }
+            return drawn;
+        }
         if addr == 0x12_A870 && !self.far_pass {
             if let Some(reach) = self.far.as_deref().and_then(|f| f.clear(m)) {
                 self.far.as_deref_mut().unwrap().draw(m, &self.dac);

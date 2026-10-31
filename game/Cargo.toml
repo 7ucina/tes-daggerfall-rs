@@ -9,6 +9,10 @@ description = "The Daggerfall port's front end: the game played in a window over
 daggerfall = { path = ".." }
 winit = "0.30"
 softbuffer = "0.4"
+# the modern renderer (gpu.rs)
+wgpu = "24"
+pollster = "0.4"
+bytemuck = { version = "1", features = ["derive"] }
 # the OPL3 emulator for the "audio" feature (LGPL-2.1-or-later: optional,
 # off by default)
 nuked-opl3 = { version = "0.1", optional = true }

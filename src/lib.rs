@@ -210,6 +210,7 @@ pub mod moninit;
 pub mod savescreen;
 pub mod equipmisc;
 pub mod engineequip;
+pub mod scene;
 pub mod shutdown;
 pub mod enginestart;
 pub mod jmem;
