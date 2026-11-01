@@ -313,9 +313,11 @@ pub struct Defaults {
     land_source: Option<Box<crate::farview::FarView>>,
     /// Inside a noted weather call.
     weather_pass: bool,
-    /// Other towns read for the scene (`far_town`), by location id: their
-    /// buildings, or none where reading failed.
-    towns: std::collections::HashMap<u32, Option<std::sync::Arc<Vec<crate::scene::Instance>>>>,
+    /// Other towns read for the scene, by location id: their buildings
+    /// baked, or none where reading failed; and the reader working on a
+    /// copy of the machine (`TownReader`).
+    towns: std::collections::HashMap<u32, Option<std::sync::Arc<crate::scene::TownMesh>>>,
+    town_reader: Option<TownReader>,
     /// The last frame's ground, shared on while its maps stay the same.
     last_ground: Option<std::sync::Arc<crate::scene::Ground>>,
     /// Sound on (Options::sound): the OPL3 driver, the OPL writes and the
@@ -455,78 +457,35 @@ impl Defaults {
             }
         }
         near.sort_by(|a, b| a.0.total_cmp(&b.0));
-        let mut read = false;
-        for (_, id) in near.into_iter().take(24) {
-            if !self.towns.contains_key(&id) {
-                if read {
-                    continue;
-                }
-                read = true;
-                let t = self.far_town(m, id);
+        let near: Vec<u32> = near.into_iter().take(24).map(|(_, id)| id).collect();
+        // what the reader has finished
+        if let Some(r) = self.town_reader.as_mut() {
+            while let Ok((id, t)) = r.done.try_recv() {
                 self.towns.insert(id, t);
+                r.busy = r.busy.saturating_sub(1);
             }
+        }
+        // the ones not read yet go to the reader with a copy of the machine
+        // as it is now, one batch at a time (its own thread: no frame waits)
+        let missing: Vec<u32> = near.iter().copied().filter(|id| !self.towns.contains_key(id)).collect();
+        let reader = self.town_reader.get_or_insert_with(TownReader::spawn);
+        // (the copy is the reader's own, handed back: until it has made the
+        // first, the batch waits)
+        if !missing.is_empty() && reader.busy == 0 {
+            if let Ok(mut copy) = reader.spare.try_recv() {
+                copy.copy_from(m);
+                reader.busy = missing.len();
+                for &id in &missing {
+                    self.towns.insert(id, None);
+                }
+                let _ = reader.work.send((copy, missing));
+            }
+        }
+        for id in near {
             if let Some(Some(t)) = self.towns.get(&id) {
                 sc.towns.push(t.clone());
             }
         }
-    }
-
-    /// Location `id`'s buildings, read as entering it reads them (area 1E3D3
-    /// into the world and location records, the blocks 86B0B) in a
-    /// speculative run (nothing kept): the models of the block objects
-    /// (kind 2Bh) it made, at their places and headings.
-    fn far_town(&mut self, m: &mut Machine, id: u32) -> Option<std::sync::Arc<Vec<crate::scene::Instance>>> {
-        let (messages, errors) = (self.messages.len(), self.errors.len());
-        let mut meshes = std::mem::take(&mut self.meshes);
-        let mut out = Vec::new();
-        self.far_pass = true;
-        m.speculate((0, 0), |m| {
-            let _ = m.guard(|m| -> Option<()> {
-                let world = m.r32(crate::enter::WORLD);
-                let blocks = |m: &mut Machine| {
-                    let mut v = Vec::new();
-                    crate::object::post_order(m, world, &mut |m, o| {
-                        if m.r8(o) == 0x2B {
-                            v.push(o);
-                        }
-                        0
-                    });
-                    v
-                };
-                let before = blocks(m);
-                crate::area::town(m, self, crate::area::CURRENT, id)?;
-                for (to, from, n) in [(m.r32(crate::enter::WORLD), m.r32(crate::area::CURRENT + 0xC), 0x37), (m.r32(crate::enter::LOCATION), m.r32(crate::area::CURRENT + 0x10), 0x30)] {
-                    for k in 0..n {
-                        let b = m.r8(from + k);
-                        m.w8(to + k, b);
-                    }
-                }
-                crate::enter::EnterHooks::town_blocks(self, m)?;
-                for o in blocks(m) {
-                    if before.contains(&o) {
-                        continue;
-                    }
-                    let mut at = m.r32(o + 0x4C);
-                    for _ in 0..m.r8(o + 0x47) {
-                        let model = crate::view::model_of(m, self, m.r16(at) as u32, m.r8(at + 2) as u32);
-                        let r = at + 4;
-                        let s = |a: u32| m.r32(a) as i32 as f64;
-                        let pos = [s(r + 0x20), s(r + 0x24), s(r + 0x28)];
-                        let heads = [m.r32(r + 0x2C), m.r32(r + 0x30), m.r32(r + 0x34)];
-                        if let Some(i) = crate::scene::instance(m, model, pos, heads, &mut meshes) {
-                            out.push(i);
-                        }
-                        at = at.wrapping_add(0x42);
-                    }
-                }
-                Some(())
-            });
-        });
-        self.far_pass = false;
-        self.meshes = meshes;
-        self.messages.truncate(messages);
-        self.errors.truncate(errors);
-        (!out.is_empty()).then(|| std::sync::Arc::new(out))
     }
 
     /// 12A870 answered as without a scene capture (the long view's layers,
@@ -573,18 +532,26 @@ impl Defaults {
             return r;
         }
         if addr == 0x12_A870 && !self.far_pass && self.scene_capture {
+            let t0 = std::time::Instant::now();
             let mut sc = crate::scene::capture(m, &self.dac, self.last_ground.as_ref(), &mut self.meshes);
             self.last_ground = sc.ground.clone();
+            let t1 = t0.elapsed();
             if self.scene_reach > 0 && sc.area == 1 {
                 self.far_capture(m, &mut sc);
             }
+            let t2 = t0.elapsed();
             if self.scene_land > 0.0 && sc.area == 1 {
                 self.far_towns(m, &mut sc);
             }
+            let t3 = t0.elapsed();
             if self.scene_land > 0.0 && sc.area == 1 {
                 let km = self.scene_land;
                 let src = self.land_source.get_or_insert_with(|| Box::new(crate::farview::FarView::new(km)));
                 sc.land = src.land(m, &self.dac);
+            }
+            let t4 = t0.elapsed();
+            if std::env::var_os("SCENE_TIMES").is_some() && t4.as_secs_f64() > 0.004 {
+                eprintln!("capture {:?} far objects {:?} towns {:?} land {:?}", t1, t2 - t1, t3 - t2, t4 - t3);
             }
             sc.before = crate::scene::screen(m);
             self.scene = Some(sc);
@@ -1738,6 +1705,100 @@ impl MapHooks for Defaults {
     fn location_id(&mut self, m: &mut Machine, x: u32, z: u32) -> u32 {
         self.answer(m, 0xC_2D81, &[x, z])
     }
+}
+
+/// Reads other towns on its own thread: each batch a copy of the machine
+/// and the locations to read; each answered on `done`.
+struct TownReader {
+    work: std::sync::mpsc::Sender<(Machine, Vec<u32>)>,
+    done: std::sync::mpsc::Receiver<(u32, Option<std::sync::Arc<crate::scene::TownMesh>>)>,
+    /// The copies handed back after a batch, for the next (their memory
+    /// reused).
+    spare: std::sync::mpsc::Receiver<Machine>,
+    /// Locations of the batch sent not yet answered (0: idle).
+    busy: usize,
+}
+
+impl TownReader {
+    fn spawn() -> TownReader {
+        let (work, rx) = std::sync::mpsc::channel::<(Machine, Vec<u32>)>();
+        let (tx, done) = std::sync::mpsc::channel();
+        let (back, spare) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            // the first batch's copy made ready here, off the game's thread
+            let _ = back.send(Machine::spare(crate::machine::MEM_TOP as usize));
+            let mut h = Defaults::default();
+            let mut meshes = crate::scene::Meshes::new();
+            for (mut m, ids) in rx {
+                for id in ids {
+                    let t = read_town(&mut m, &mut h, id, &mut meshes).map(|i| std::sync::Arc::new(crate::scene::TownMesh::bake(id, &i)));
+                    if tx.send((id, t)).is_err() {
+                        return;
+                    }
+                }
+                let _ = back.send(m);
+            }
+        });
+        TownReader { work, done, spare, busy: 0 }
+    }
+}
+
+/// Location `id`'s buildings, read as entering it reads them (area 1E3D3
+/// into the world and location records, the blocks 86B0B) in a
+/// speculative run (nothing kept): the models of the block objects (kind
+/// 2Bh) it made, at their places and headings.
+fn read_town(m: &mut Machine, h: &mut Defaults, id: u32, meshes: &mut crate::scene::Meshes) -> Option<Vec<crate::scene::Instance>> {
+    let mut out = Vec::new();
+    h.far_pass = true;
+    m.speculate((0, 0), |m| {
+        let _ = m.guard(|m| -> Option<()> {
+            let world = m.r32(crate::enter::WORLD);
+            let blocks = |m: &mut Machine| {
+                let mut v = Vec::new();
+                crate::object::post_order(m, world, &mut |m, o| {
+                    if m.r8(o) == 0x2B {
+                        v.push(o);
+                    }
+                    0
+                });
+                v
+            };
+            let before = blocks(m);
+            crate::area::town(m, h, crate::area::CURRENT, id)?;
+            for (to, from, n) in [
+                (m.r32(crate::enter::WORLD), m.r32(crate::area::CURRENT + 0xC), 0x37),
+                (m.r32(crate::enter::LOCATION), m.r32(crate::area::CURRENT + 0x10), 0x30),
+            ] {
+                for k in 0..n {
+                    let b = m.r8(from + k);
+                    m.w8(to + k, b);
+                }
+            }
+            crate::enter::EnterHooks::town_blocks(h, m)?;
+            for o in blocks(m) {
+                if before.contains(&o) {
+                    continue;
+                }
+                let mut at = m.r32(o + 0x4C);
+                for _ in 0..m.r8(o + 0x47) {
+                    let model = crate::view::model_of(m, h, m.r16(at) as u32, m.r8(at + 2) as u32);
+                    let r = at + 4;
+                    let s = |a: u32| m.r32(a) as i32 as f64;
+                    let pos = [s(r + 0x20), s(r + 0x24), s(r + 0x28)];
+                    let heads = [m.r32(r + 0x2C), m.r32(r + 0x30), m.r32(r + 0x34)];
+                    if let Some(i) = crate::scene::instance(m, model, pos, heads, meshes) {
+                        out.push(i);
+                    }
+                    at = at.wrapping_add(0x42);
+                }
+            }
+            Some(())
+        });
+    });
+    h.far_pass = false;
+    h.messages.clear();
+    h.errors.clear();
+    (!out.is_empty()).then_some(out)
 }
 
 impl EnterHooks for Defaults {

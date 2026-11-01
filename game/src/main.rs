@@ -768,9 +768,28 @@ fn main() {
             engine.h.scene_reach = gpu_reach();
             engine.h.scene_land = gpu_land();
         }
+        // GPU_TRACE=FILE: each turn's game time and, with --gpu, a whole GPU
+        // frame's (drawn at 1920 x 1200 and waited for), to FILE (ms)
+        let trace = std::env::var("GPU_TRACE").ok();
+        let mut tracer = trace.as_ref().and(gpu_scale).and_then(|_| gpu::headless());
+        let mut times = String::new();
         for t in 0..turns {
             let inp = Input { keys: press.get(t as usize).copied().into_iter().collect(), ..Input::default() };
-            if engine.turn(&inp).is_none() {
+            let t0 = Instant::now();
+            let ok = engine.turn(&inp).is_some();
+            let game = t0.elapsed().as_secs_f64() * 1000.0;
+            if trace.is_some() {
+                let mut draw = 0.0;
+                if let (Some(g), Some(sc)) = (tracer.as_mut(), engine.h.scene.as_ref()) {
+                    let mut frame = Box::new([0; W * H]);
+                    show(&engine.m, &mut frame);
+                    let t1 = Instant::now();
+                    g.draw_wait(sc, &frame[..], 1920, 1200);
+                    draw = t1.elapsed().as_secs_f64() * 1000.0;
+                }
+                times.push_str(&format!("{t} {game:.3} {draw:.3}\n"));
+            }
+            if !ok {
                 eprintln!("the game stopped: exit {:?}, {:?}", engine.m.exit_code, engine.h.errors);
                 break;
             }
@@ -781,6 +800,9 @@ fn main() {
             for msg in engine.h.messages.drain(..).filter(|s| !s.is_empty()) {
                 println!("{msg}");
             }
+        }
+        if let Some(f) = &trace {
+            std::fs::write(f, &times).expect("write the trace");
         }
         let mut frame = Box::new([0; W * H]);
         show(&engine.m, &mut frame);

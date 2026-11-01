@@ -36,6 +36,36 @@ use std::collections::HashMap;
 use daggerfall::scene::{Pictures, Scene};
 use wgpu::util::DeviceExt;
 
+/// A ground being made on its thread: its key, and the origin, ground and
+/// tree vertices when done.
+type GroundJob = (u64, std::sync::mpsc::Receiver<([f64; 3], Vec<Vert>, Vec<Vert>)>);
+
+/// Where an upload goes when it has all arrived.
+#[derive(Clone, Copy, PartialEq)]
+enum Slot {
+    Ground,
+    Trees,
+    Land,
+    Town(u32),
+}
+
+/// A kept buffer being filled a part a frame: its slot, key, origin, the
+/// vertices and how many have gone up.
+struct Upload {
+    slot: Slot,
+    key: u64,
+    origin: [f64; 3],
+    verts: Vec<Vert>,
+    buf: wgpu::Buffer,
+    done: usize,
+}
+
+/// The most bytes uploaded a frame (the rest wait for the next).
+const UPLOAD_BUDGET: usize = 3 << 20;
+
+/// Where a mesh made on a thread comes: its origin and vertices.
+type MeshJob = std::sync::mpsc::Receiver<([f64; 3], Vec<Vert>)>;
+
 /// A kept buffer: its key, vertices, count and world origin.
 type Kept = (u64, wgpu::Buffer, u32, [f64; 3]);
 
@@ -502,6 +532,16 @@ pub struct Gpu {
     land: Option<Kept>,
     /// The loaded cells' trees (the ground's key and origin).
     trees: Option<Kept>,
+    /// A new ground being made: its key and where its vertices come.
+    ground_job: Option<GroundJob>,
+    /// Kept buffers being filled.
+    uploads: std::collections::VecDeque<Upload>,
+    /// The land's mesh being made: its key and where it comes.
+    land_job: Option<(u64, MeshJob)>,
+    /// A town's vertices being made: its id and where they come.
+    town_job: Option<(u32, MeshJob)>,
+    /// The other towns' baked meshes, by location.
+    towns: HashMap<u32, Kept>,
     /// The models' meshes by fingerprint, with the frame each was last used.
     meshes: HashMap<u64, (wgpu::Buffer, u32, u64)>,
     frame: u64,
@@ -510,6 +550,8 @@ pub struct Gpu {
     stale: bool,
     /// The depth buffer, kept while the size stays.
     depth: Option<wgpu::Texture>,
+    /// `draw_wait`'s target.
+    target: Option<wgpu::Texture>,
     pictures: Pictures,
     format: wgpu::TextureFormat,
     /// The modern lighting (else the original's shade rows).
@@ -726,6 +768,12 @@ impl Gpu {
         let bind_over = group(&uniforms, &over_tex, &no_shadow);
         let bind_shadow = group(&shadow_uniforms, &sky_tex, &no_shadow);
         Some(Gpu {
+            uploads: Default::default(),
+            land_job: None,
+            ground_job: None,
+            town_job: None,
+            towns: HashMap::new(),
+            target: None,
             depth: None,
             trees: None,
             land: None,
@@ -755,7 +803,7 @@ impl Gpu {
             over_tex,
             mask_tex,
             uniforms,
-            pictures: Pictures::default(),
+            pictures: Pictures::background(),
             format,
             lit: true,
             water_tex,
@@ -791,6 +839,7 @@ impl Gpu {
     }
 
     /// A billboard's six vertices at `pos` (from its instance's origin).
+    #[allow(dead_code)]
     fn billboard(&mut self, b: &daggerfall::scene::Billboard, pos: [f32; 3], clock: u32, out: &mut Vec<Vert>) {
         let frame = self.pictures.get(b.pic).map_or(0, |p| p.frame_index(b.frame, clock));
         let Some((layer, size)) = self.layer_frame(b.pic, frame) else { return };
@@ -820,11 +869,16 @@ impl Gpu {
         if std::mem::take(&mut self.stale) {
             self.ground = None;
             self.trees = None;
+            self.ground_job = None;
+            self.land_job = None;
+            self.uploads.clear();
             self.land = None;
             self.meshes.clear();
+            self.towns.clear();
+            self.town_job = None;
         }
         if let Some(g) = &sc.ground {
-            if self.water_file != g.file {
+            if self.water_file != g.file && self.pictures.ready(g.file << 7) {
                 // the palette entries that make up more than 1% of record 0
                 // (open water) of the ground's file
                 let mut count = [0u32; 256];
@@ -836,38 +890,97 @@ impl Gpu {
                 write(&self.queue, &self.water_tex, 0, 256, 1, 1, &mask);
                 self.water_file = g.file;
             }
-            if self.ground.as_ref().is_none_or(|c| c.0 != g.key) {
-                let (origin, mesh) = g.mesh();
-                let mut vs = Vec::with_capacity(mesh.len());
-                for v in &mesh {
-                    let Some((layer, size)) = self.layer(v.pic) else { continue };
-                    vs.push(Vert { pos: v.pos, uv: v.uv, layer, size, flags: GROUND, ext: [0.0; 2] });
+            // a new ground: its pictures' layers made here, its vertices on a
+            // thread of their own (the old ground drawn meanwhile)
+            let wanted: Vec<u32> = (0..64).map(|r| (g.file << 7) | r).chain((0..0x21).map(|r| (g.flat_file << 7) | r)).collect();
+            if self.ground.as_ref().is_none_or(|c| c.0 != g.key)
+                && self.ground_job.as_ref().is_none_or(|j| j.0 != g.key)
+                && self.pictures.all_ready(wanted)
+            {
+                let mut pics = HashMap::new();
+                let flat_pics = (0..0x21).map(|r| (g.flat_file << 7) | r);
+                for pic in (0..64).map(|r| (g.file << 7) | r).chain(flat_pics) {
+                    if let (Some(l), Some(p)) = (self.layer(pic), self.pictures.get(pic)) {
+                        pics.insert(pic, (l.0, l.1, p.w as f32, p.h as f32, p.scale as f32));
+                    }
                 }
-                let buf = self.buffer(&vs, wgpu::BufferUsages::VERTEX);
-                self.ground = Some((g.key, buf, vs.len() as u32, origin));
-                // the trees from the same origin
-                let mut ts = Vec::new();
-                for (b, _) in g.trees() {
-                    let p = [(b.pos[0] - origin[0]) as f32, (b.pos[1] - origin[1]) as f32, (b.pos[2] - origin[2]) as f32];
-                    self.billboard(&b, p, 0, &mut ts);
-                }
-                let buf = self.buffer(&ts, wgpu::BufferUsages::VERTEX);
-                self.trees = Some((g.key, buf, ts.len() as u32, origin));
+                let (tx, rx) = std::sync::mpsc::channel();
+                let ground = g.clone();
+                std::thread::spawn(move || {
+                    let _ = tx.send(ground_verts(&ground, &pics));
+                });
+                self.ground_job = Some((g.key, rx));
+            }
+        }
+        if let Some((key, rx)) = &self.ground_job {
+            if let Ok((origin, gv, tv)) = rx.try_recv() {
+                let key = *key;
+                self.begin_upload(Slot::Ground, key, origin, gv);
+                self.begin_upload(Slot::Trees, key, origin, tv);
+                self.ground_job = None;
             }
         }
         if let Some(l) = &sc.land {
             let key = l.key ^ sc.ground.as_ref().map_or(0, |g| g.key).rotate_left(17);
-            if self.land.as_ref().is_none_or(|c| c.0 != key) {
-                let (origin, vs) = land_mesh(l, sc.ground.as_deref());
-                let buf = self.buffer(&vs, wgpu::BufferUsages::VERTEX);
-                self.land = Some((key, buf, vs.len() as u32, origin));
+            let pending = self.uploads.iter().any(|u| u.slot == Slot::Land && u.key == key);
+            if self.land.as_ref().is_none_or(|c| c.0 != key) && self.land_job.as_ref().is_none_or(|j| j.0 != key) && !pending {
+                let (tx, rx) = std::sync::mpsc::channel();
+                let (l, g) = (l.clone(), sc.ground.clone());
+                std::thread::spawn(move || {
+                    let _ = tx.send(land_mesh(&l, g.as_deref()));
+                });
+                self.land_job = Some((key, rx));
+            }
+        }
+        if let Some((key, rx)) = &self.land_job {
+            if let Ok((origin, vs)) = rx.try_recv() {
+                let key = *key;
+                self.begin_upload(Slot::Land, key, origin, vs);
+                self.land_job = None;
             }
         }
         self.frame += 1;
-        for i in sc.models.iter().chain(sc.towns.iter().flat_map(|t| t.iter())) {
+        // the other towns' baked meshes: their pictures' layers made here,
+        // their vertices on a thread (one town at a time), uploaded when done
+        if let Some((id, rx)) = &self.town_job {
+            if let Ok((origin, vs)) = rx.try_recv() {
+                let id = *id;
+                self.begin_upload(Slot::Town(id), id as u64, origin, vs);
+                self.town_job = None;
+            }
+        }
+        if self.town_job.is_none() {
+            let uploading: Vec<u32> = self.uploads.iter().filter_map(|u| if let Slot::Town(t) = u.slot { Some(t) } else { None }).collect();
+            let next = sc.towns.iter().find(|t| !self.towns.contains_key(&t.id) && !uploading.contains(&t.id)).cloned();
+            if let Some(t) = next.filter(|t| self.pictures.all_ready(t.pics.iter().copied())) {
+                let mut layers = HashMap::new();
+                for &pic in &t.pics {
+                    if let Some(l) = self.layer(pic) {
+                        layers.insert(pic, l);
+                    }
+                }
+                let (tx, rx) = std::sync::mpsc::channel();
+                let (tid, town) = (t.id, t.clone());
+                std::thread::spawn(move || {
+                    let mut vs = Vec::with_capacity(town.verts.len());
+                    for tri in town.verts.chunks(3) {
+                        let Some(&(layer, size)) = layers.get(&tri[0].pic) else { continue };
+                        for v in tri {
+                            vs.push(Vert { pos: v.pos, uv: v.uv, layer, size, flags: (v.glow as u32) << 16, ext: [0.0; 2] });
+                        }
+                    }
+                    let _ = tx.send((town.origin, vs));
+                });
+                self.town_job = Some((tid, rx));
+            }
+        }
+        for i in &sc.models {
             let key = i.mesh.key;
             if let Some(e) = self.meshes.get_mut(&key) {
                 e.2 = self.frame;
+                continue;
+            }
+            if !self.pictures.all_ready(i.mesh.verts.iter().step_by(3).map(|v| v.pic)) {
                 continue;
             }
             let mut vs = Vec::with_capacity(i.mesh.verts.len());
@@ -880,6 +993,7 @@ impl Gpu {
             let buf = self.buffer(&vs, wgpu::BufferUsages::VERTEX);
             self.meshes.insert(key, (buf, vs.len() as u32, self.frame));
         }
+        self.upload_step();
         // meshes unused for a minute's frames go
         if self.meshes.len() > 512 {
             let now = self.frame;
@@ -905,13 +1019,19 @@ impl Gpu {
         let origin = |k: &Option<Kept>| k.as_ref().map_or([0.0; 3], |k| k.3);
         let mut insts = vec![Inst::at([0.0; 3]), Inst::at(rel(origin(&self.ground))), Inst::at(rel(origin(&self.land)))];
         let mut draws = Vec::with_capacity(sc.models.len());
-        let towns_from = sc.models.len();
-        for i in sc.models.iter().chain(sc.towns.iter().flat_map(|t| t.iter())) {
+        for i in &sc.models {
             let Some(e) = self.meshes.get(&i.mesh.key) else { continue };
             let t = rel(i.pos);
             let row = |r: [f32; 3]| [r[0], r[1], r[2], 0.0];
             insts.push(Inst { r0: row(i.rot[0]), r1: row(i.rot[1]), r2: row(i.rot[2]), t: [t[0] as f32, t[1] as f32, t[2] as f32, 0.0] });
             draws.push((i.mesh.key, e.1, insts.len() as u32 - 1));
+        }
+        let mut town_insts = Vec::with_capacity(sc.towns.len());
+        for t in &sc.towns {
+            if let Some(k) = self.towns.get(&t.id) {
+                insts.push(Inst::at(rel(k.3)));
+                town_insts.push((t.id, insts.len() as u32 - 1));
+            }
         }
         let t_verts = t0.elapsed();
         let mut pal = [0u8; 1024];
@@ -1024,9 +1144,14 @@ impl Gpu {
         for k in [ground, trees].into_iter().flatten() {
             solids.push((&k.1, k.2, 1));
         }
-        for (k, (key, n, inst)) in draws.iter().enumerate() {
+        for (key, n, inst) in &draws {
             if let Some(e) = self.meshes.get(key) {
-                if k < towns_from { solids.push((&e.0, *n, *inst)) } else { far.push((&e.0, *n, *inst)) }
+                solids.push((&e.0, *n, *inst));
+            }
+        }
+        for (t, inst) in &town_insts {
+            if let Some(k) = self.towns.get(t) {
+                far.push((&k.1, k.2, *inst));
             }
         }
         let mut enc = self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: None });
@@ -1172,6 +1297,91 @@ impl Gpu {
         u
     }
 
+    /// Draw `sc` off screen at w x h into a kept target and wait for the
+    /// GPU (a frame's whole cost, for timing).
+    pub fn draw_wait(&mut self, sc: &Scene, screen: &[u8], w: u32, h: u32) {
+        if self.target.as_ref().is_none_or(|t| (t.width(), t.height()) != (w, h)) {
+            self.target = Some(self.device.create_texture(&wgpu::TextureDescriptor {
+                label: None,
+                size: wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: self.format,
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+                view_formats: &[],
+            }));
+        }
+        let view = self.target.as_ref().unwrap().create_view(&wgpu::TextureViewDescriptor::default());
+        self.draw(sc, screen, &view, w, h);
+        let _ = self.device.poll(wgpu::Maintain::Wait);
+    }
+
+    /// A kept buffer to fill over the next frames, into `slot` when done.
+    fn begin_upload(&mut self, slot: Slot, key: u64, origin: [f64; 3], verts: Vec<Vert>) {
+        self.uploads.retain(|u| u.slot != slot);
+        let size = (verts.len().max(1) * std::mem::size_of::<Vert>()) as u64;
+        let buf = self.device.create_buffer(&wgpu::BufferDescriptor {
+            label: None,
+            size,
+            usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        self.uploads.push_back(Upload { slot, key, origin, verts, buf, done: 0 });
+    }
+
+    /// Up to UPLOAD_BUDGET bytes of the waiting uploads sent; those all sent
+    /// put in their slots.
+    fn upload_step(&mut self) {
+        let mut budget = UPLOAD_BUDGET;
+        let vsize = std::mem::size_of::<Vert>();
+        while budget > 0 {
+            let Some(u) = self.uploads.front_mut() else { break };
+            let n = (budget / vsize).min(u.verts.len() - u.done);
+            if n > 0 {
+                let bytes: &[u8] = bytemuck::cast_slice(&u.verts[u.done..u.done + n]);
+                self.queue.write_buffer(&u.buf, (u.done * vsize) as u64, bytes);
+                u.done += n;
+                budget -= n * vsize;
+            }
+            if u.done < u.verts.len() {
+                break;
+            }
+            let u = self.uploads.pop_front().unwrap();
+            let kept = (u.key, u.buf, u.verts.len() as u32, u.origin);
+            match u.slot {
+                Slot::Ground => self.ground = Some(kept),
+                Slot::Trees => self.trees = Some(kept),
+                Slot::Land => self.land = Some(kept),
+                Slot::Town(id) => {
+                    self.towns.insert(id, kept);
+                }
+            }
+        }
+    }
+
+    /// Everything the scene wants made made now (a single shot's: the
+    /// window and the trace take them as they come).
+    fn settle(&mut self, sc: &Scene) {
+        for _ in 0..2500 {
+            self.keep(sc);
+            let land = sc.land.is_none() || (self.land.is_some() && self.land_job.is_none());
+            let ground = sc.ground.as_ref().is_none_or(|g| self.ground.as_ref().is_some_and(|k| k.0 == g.key));
+            if ground
+                && land
+                && self.uploads.is_empty()
+                && self.ground_job.is_none()
+                && self.town_job.is_none()
+                && sc.towns.iter().all(|t| self.towns.contains_key(&t.id))
+                && sc.models.iter().all(|i| self.meshes.contains_key(&i.mesh.key))
+                && sc.billboards.iter().all(|b| self.pictures.ready(b.pic))
+            {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+    }
+
     /// Draw `sc` off screen at w x h; the picture as RGBA rows.
     pub fn shot(&mut self, sc: &Scene, screen: &[u8], w: u32, h: u32) -> Vec<u8> {
         let target = self.device.create_texture(&wgpu::TextureDescriptor {
@@ -1185,6 +1395,7 @@ impl Gpu {
             view_formats: &[],
         });
         let view = target.create_view(&wgpu::TextureViewDescriptor::default());
+        self.settle(sc);
         self.draw(sc, screen, &view, w, h);
         let row = (w * 4).div_ceil(256) * 256;
         let buf = self.device.create_buffer(&wgpu::BufferDescriptor {
@@ -1246,6 +1457,31 @@ fn land_mesh(l: &daggerfall::farview::Land, ground: Option<&daggerfall::scene::G
         }
     }
     (origin, out)
+}
+
+/// The ground's and its trees' vertices about the ground's origin, the
+/// pictures' layers and sizes from `pics` (pic -> layer, size, width,
+/// height, scale) - a worker thread's part of a new ground.
+fn ground_verts(g: &daggerfall::scene::Ground, pics: &HashMap<u32, (u32, u32, f32, f32, f32)>) -> ([f64; 3], Vec<Vert>, Vec<Vert>) {
+    let (origin, mesh) = g.mesh();
+    let mut gv = Vec::with_capacity(mesh.len());
+    for v in &mesh {
+        let Some(&(layer, size, ..)) = pics.get(&v.pic) else { continue };
+        gv.push(Vert { pos: v.pos, uv: v.uv, layer, size, flags: GROUND, ext: [0.0; 2] });
+    }
+    let mut tv = Vec::new();
+    for (b, _) in g.trees() {
+        let Some(&(layer, size, w, h, scale)) = pics.get(&b.pic) else { continue };
+        let pos = [(b.pos[0] - origin[0]) as f32, (b.pos[1] - origin[1]) as f32, (b.pos[2] - origin[2]) as f32];
+        let k = (b.scale as f32 + scale) / 256.0;
+        let ext = [w * k / 2.0, h * k];
+        let (pw, ph) = (w - 0.001, h - 0.001);
+        let base = BB | UPRIGHT;
+        let v = |corner: u32, uv: [f32; 2]| Vert { pos, uv, layer, size, flags: base | corner, ext };
+        let (tl, tr, bl, br) = (v(TOP, [0.0, 0.0]), v(TOP | RIGHT, [pw, 0.0]), v(0, [0.0, ph]), v(RIGHT, [pw, ph]));
+        tv.extend([tl, tr, bl, tr, br, bl]);
+    }
+    (origin, gv, tv)
 }
 
 /// A headless renderer (no window), for shots.

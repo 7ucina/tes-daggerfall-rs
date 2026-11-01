@@ -137,8 +137,8 @@ pub struct Scene {
     /// The models placed.
     pub models: Vec<Instance>,
     /// Other towns' buildings, out to kilometres (a modern renderer's
-    /// distance: the engine's `far_town`), each town's kept as it was read.
-    pub towns: Vec<Arc<Vec<Instance>>>,
+    /// distance: read by the engine's town reader), each town baked.
+    pub towns: Vec<Arc<TownMesh>>,
     pub billboards: Vec<Billboard>,
     /// The palette (768 6-bit values) and the shade row's base (none at
     /// full light).
@@ -314,6 +314,38 @@ fn models_skipping(m: &Machine, sc: &mut Scene, skip: &[u32], meshes: &mut Meshe
             pos: [s(m, rec + 0x20), s(m, rec + 0x24), s(m, rec + 0x28)],
             rot: h.map(|r| r.map(|v| v as f32)),
         });
+    }
+}
+
+/// A town's buildings baked into one mesh: their triangles placed (turned
+/// and moved) about `origin`, the town's place.
+#[derive(Clone, Debug, Default)]
+pub struct TownMesh {
+    pub id: u32,
+    pub origin: [f64; 3],
+    pub verts: Vec<Vertex>,
+    /// The pictures its triangles use.
+    pub pics: Vec<u32>,
+}
+
+impl TownMesh {
+    /// The instances baked about the first one's place.
+    pub fn bake(id: u32, instances: &[Instance]) -> TownMesh {
+        let origin = instances.first().map_or([0.0; 3], |i| i.pos);
+        let mut verts = Vec::with_capacity(instances.iter().map(|i| i.mesh.verts.len()).sum());
+        for i in instances {
+            let t = [(i.pos[0] - origin[0]) as f32, (i.pos[1] - origin[1]) as f32, (i.pos[2] - origin[2]) as f32];
+            let r = i.rot;
+            for v in &i.mesh.verts {
+                let p = v.pos;
+                let w = [0, 1, 2].map(|k| r[k][0] * p[0] + r[k][1] * p[1] + r[k][2] * p[2] + t[k]);
+                verts.push(Vertex { pos: w, ..*v });
+            }
+        }
+        let mut pics: Vec<u32> = verts.iter().map(|v| v.pic).collect();
+        pics.sort_unstable();
+        pics.dedup();
+        TownMesh { id, origin, verts, pics }
     }
 }
 
@@ -618,18 +650,70 @@ impl Picture {
     }
 }
 
-/// The game's TEXTURE.nnn files' pictures, read from disk and kept.
+/// The game's TEXTURE.nnn files' pictures, read from disk and kept. Made
+/// with `background`, a file is read on a thread of its own the first time
+/// it is asked for (`get` answers none until it has come: a renderer's frame
+/// never waits on the disk); by default, there and then.
 #[derive(Default)]
 pub struct Pictures {
     files: HashMap<u32, Vec<Option<Picture>>>,
+    loader: Option<Loader>,
+}
+
+/// The reader thread: files asked for, and files read.
+struct Loader {
+    ask: std::sync::mpsc::Sender<u32>,
+    read: std::sync::mpsc::Receiver<(u32, Vec<Option<Picture>>)>,
+    asked: std::collections::HashSet<u32>,
 }
 
 impl Pictures {
-    /// The picture `pic` (file << 7 | record), frame 0.
+    /// Pictures whose files are read on a thread of their own.
+    pub fn background() -> Pictures {
+        let (ask, rx) = std::sync::mpsc::channel::<u32>();
+        let (tx, read) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            for file in rx {
+                if tx.send((file, read_texture_file(file))).is_err() {
+                    return;
+                }
+            }
+        });
+        Pictures { files: HashMap::new(), loader: Some(Loader { ask, read, asked: Default::default() }) }
+    }
+
+    /// Is picture `pic`'s file in (asking for it if not)?
+    pub fn ready(&mut self, pic: u32) -> bool {
+        let file = pic >> 7;
+        if let Some(l) = self.loader.as_mut() {
+            while let Ok((f, recs)) = l.read.try_recv() {
+                self.files.insert(f, recs);
+            }
+            if !self.files.contains_key(&file) {
+                if l.asked.insert(file) {
+                    let _ = l.ask.send(file);
+                }
+                return false;
+            }
+            return true;
+        }
+        self.files.entry(file).or_insert_with(|| read_texture_file(file));
+        true
+    }
+
+    /// Are all of `pics`' files in (asking for those not)?
+    pub fn all_ready(&mut self, pics: impl IntoIterator<Item = u32>) -> bool {
+        pics.into_iter().fold(true, |all, p| self.ready(p) && all)
+    }
+
+    /// The picture `pic` (file << 7 | record), frame 0; none while its file
+    /// is still being read.
     pub fn get(&mut self, pic: u32) -> Option<&Picture> {
+        if !self.ready(pic) {
+            return None;
+        }
         let (file, rec) = (pic >> 7, (pic & 0x7F) as usize);
-        let recs = self.files.entry(file).or_insert_with(|| read_texture_file(file));
-        recs.get(rec).and_then(|p| p.as_ref())
+        self.files.get(&file)?.get(rec).and_then(|p| p.as_ref())
     }
 }
 

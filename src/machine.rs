@@ -10,6 +10,7 @@ use crate::exe::Image;
 /// 1000000h the heap grows into (as in harness/emu.py and dos.py).
 pub const MEM_TOP: u32 = 0x200_0000;
 
+#[derive(Clone)]
 pub struct Machine {
     pub mem: Vec<u8>,
     /// Next free byte of the modelled extender's DPMI arena (0 = none yet).
@@ -62,6 +63,7 @@ pub struct Machine {
 /// A speculative run's undo: the kept range (start, end), and each 4 KB
 /// page's contents from before its first write (copied back at the end,
 /// but for the kept range).
+#[derive(Clone)]
 struct Spec {
     keep: (u32, u32),
     pages: Vec<Option<Box<[u8]>>>,
@@ -216,6 +218,75 @@ impl Machine {
             for at in (a as usize).min(end)..end {
                 self.journal.push((at as u32, self.mem[at]));
             }
+        }
+    }
+
+    /// This machine made a copy of `o`, its memory's allocation reused (a
+    /// clone's fresh 32 MB costs its pages' first touches).
+    pub fn copy_from(&mut self, o: &Machine) {
+        let mem = std::mem::take(&mut self.mem);
+        let mut mem = if mem.len() == o.mem.len() { mem } else { vec![0; o.mem.len()] };
+        mem.copy_from_slice(&o.mem);
+        *self = Machine { mem: Vec::new(), ..o.clone_without_mem() };
+        self.mem = mem;
+    }
+
+    /// A machine to `copy_from` into later: `len` bytes of memory, every
+    /// page already touched (so the copy is a copy only), nothing else set.
+    pub fn spare(len: usize) -> Machine {
+        let mut mem = vec![0u8; len];
+        for i in (0..len).step_by(4096) {
+            mem[i] = 1;
+        }
+        let mut m = Machine { mem: Vec::new(), ..Machine::empty() };
+        m.mem = mem;
+        m
+    }
+
+    fn empty() -> Machine {
+        Machine {
+            mem: Vec::new(),
+            dpmi_top: 0,
+            dos: Dos::default(),
+            fault: Cell::new(false),
+            guards: Cell::new(0),
+            stopped: Cell::new(false),
+            journal: Vec::new(),
+            stopped_top: Cell::new(0),
+            last_latched: Cell::new(false),
+            bounding: Cell::new(false),
+            last_bounded: Cell::new(false),
+            nest: Cell::new(0),
+            text_nest: Cell::new(0),
+            visits: RefCell::new(Vec::new()),
+            exit_code: None,
+            fixes: 0,
+            unhooked_fatal: None,
+            spec: None,
+        }
+    }
+
+    /// A clone with no memory (for `copy_from`).
+    fn clone_without_mem(&self) -> Machine {
+        Machine {
+            mem: Vec::new(),
+            dpmi_top: self.dpmi_top,
+            dos: self.dos.clone(),
+            fault: self.fault.clone(),
+            guards: self.guards.clone(),
+            stopped: self.stopped.clone(),
+            journal: self.journal.clone(),
+            last_latched: self.last_latched.clone(),
+            stopped_top: self.stopped_top.clone(),
+            bounding: self.bounding.clone(),
+            last_bounded: self.last_bounded.clone(),
+            nest: self.nest.clone(),
+            text_nest: self.text_nest.clone(),
+            visits: self.visits.clone(),
+            exit_code: self.exit_code,
+            fixes: self.fixes,
+            unhooked_fatal: self.unhooked_fatal,
+            spec: self.spec.clone(),
         }
     }
 
