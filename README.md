@@ -58,6 +58,17 @@ game has sound through `aplay` or `pw-play` (`--mute` turns it off).
   fast machine; `--fps 18` is a BIOS tick a frame, as the tests run it)
 - `--quick`, `--class N`, `--quiz ABC..`: skip the title menu with a
   made character
+- `--gpu`: the modern renderer (game/src/gpu.rs, on Vulkan through wgpu):
+  the world the original is about to draw, read out of the game each
+  frame (src/scene.rs) and drawn at the window's size - sun lighting and
+  shadows, the game's own lamps and light, water, rain and snow, the sky
+  smoothed with its sun, whole towns, the trees out to 1.2 km, the land
+  and other towns out to 12 km - with the original's interface, boxes and
+  screens over it. The game is still the original's to the byte
+  (tests/farview.rs). `--gpu-near` keeps the original's distance. With
+  `--shot` or `--play`, `--gpu N` draws the shots at N times 320 x 200
+  (`--minute M` and `--weather K` set the time and weather for a shot;
+  `GPU_TRACE=FILE` writes each frame's game and GPU times)
 - `--enhanced`: the special graphics mode (src/farview.rs). Outdoors the
   whole town about you is drawn, not the original's 75 m, the trees out to
   800 m and the world's terrain out to 4 km (`--far KM` another reach,

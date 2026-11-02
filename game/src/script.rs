@@ -44,6 +44,13 @@ pub struct Driver {
     frames: u64,
     /// Frames given after the script ran out.
     over: u32,
+    /// --gpu N: the shots drawn by the modern renderer at N times 320 x
+    /// 200, from the last turn's scene (a shot with a screen up - mode not
+    /// 0 - is the original's frame laid over all).
+    pub gpu: Option<(crate::gpu::Gpu, u32)>,
+    pub scene: Option<daggerfall::scene::Scene>,
+    /// The last world shot's scene and screen (for shots with a screen up).
+    last: Option<(daggerfall::scene::Scene, Vec<u8>)>,
 }
 
 fn letter(c: char) -> Option<u8> {
@@ -149,7 +156,7 @@ impl Driver {
     pub fn new(script: &str, out: &std::path::Path, pal: [u32; 256], tap: Tap) -> Result<Driver, String> {
         let text = std::fs::read_to_string(script).map_err(|e| format!("{script}: {e}"))?;
         std::fs::create_dir_all(out).map_err(|e| e.to_string())?;
-        Ok(Driver { steps: parse(&text)?, out: out.to_path_buf(), pal, tap, frames: 0, over: 0 })
+        Ok(Driver { steps: parse(&text)?, out: out.to_path_buf(), pal, tap, frames: 0, over: 0, gpu: None, scene: None, last: None })
     }
 
     pub fn done(&self) -> bool {
@@ -198,7 +205,26 @@ impl Driver {
             show(m, &mut frame);
             let pal = dac_palette(&self.tap.lock().unwrap()).unwrap_or(self.pal);
             let path = self.out.join(format!("{name}.ppm"));
-            if let Err(e) = write_ppm(path.to_str().unwrap_or_default(), &frame, &pal) {
+            let dac = self.tap.lock().unwrap().clone();
+            if let Some((g, k)) = self.gpu.as_mut() {
+                // the world view up (mode 0): its scene; a screen over it: the
+                // original's frame
+                let world = m.r8(crate::MODE) == 0;
+                let now = self.scene.as_ref().filter(|_| world);
+                let sc = match crate::gpu::over_last(&mut self.last, now, &frame[..]) {
+                    Some(sc) => daggerfall::scene::Scene { dac, ..sc },
+                    None => daggerfall::scene::Scene { dac, ..Default::default() },
+                };
+                let (w, h) = (320 * *k, 200 * *k);
+                let rgba = g.shot(&sc, &frame[..], w, h);
+                let mut out = format!("P6\n{w} {h}\n255\n").into_bytes();
+                for p in rgba.chunks(4) {
+                    out.extend_from_slice(&p[..3]);
+                }
+                if let Err(e) = std::fs::write(&path, out) {
+                    eprintln!("{}: {e}", path.display());
+                }
+            } else if let Err(e) = write_ppm(path.to_str().unwrap_or_default(), &frame, &pal) {
                 eprintln!("{}: {e}", path.display());
             }
             println!(
@@ -259,6 +285,9 @@ pub fn play(engine: &mut Engine, driver: &Rc<RefCell<Driver>>, saves: &mut dyn F
         let state = format!("{:?}", engine.state());
         let Some(inp) = driver.borrow_mut().next(&engine.m, Some(state)) else { break };
         let ok = engine.turn(&inp).is_some();
+        if driver.borrow().gpu.is_some() {
+            driver.borrow_mut().scene = engine.h.scene.take();
+        }
         for msg in engine.h.messages.drain(..).filter(|s| !s.is_empty()) {
             println!("msg: {msg}");
         }

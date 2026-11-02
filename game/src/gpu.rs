@@ -1507,6 +1507,22 @@ pub struct Windowed {
     gpu: Gpu,
     surface: wgpu::Surface<'static>,
     config: wgpu::SurfaceConfiguration,
+    /// The last world frame: its scene and the screen it was shown with.
+    last: Option<(Scene, Vec<u8>)>,
+}
+
+/// The scene to draw a frame by: the frame's own (kept as the last world
+/// frame), or with a screen up (no scene) the last world frame's, with
+/// only what changed from its screen laid over (the box over the world);
+/// none before any world frame.
+pub fn over_last(last: &mut Option<(Scene, Vec<u8>)>, scene: Option<&Scene>, screen: &[u8]) -> Option<Scene> {
+    match scene {
+        Some(sc) => {
+            *last = Some((sc.clone(), screen.to_vec()));
+            Some(sc.clone())
+        }
+        None => last.as_ref().map(|(sc, shown)| Scene { after: shown.clone(), weather_drawn: Vec::new(), ..sc.clone() }),
+    }
 }
 
 impl Windowed {
@@ -1536,7 +1552,7 @@ impl Windowed {
             view_formats: vec![],
         };
         surface.configure(&gpu.device, &config);
-        Some(Windowed { gpu, surface, config })
+        Some(Windowed { gpu, surface, config, last: None })
     }
 
     /// Draw a frame: `scene` (none: the original's frame alone) with the
@@ -1555,10 +1571,10 @@ impl Windowed {
             return;
         };
         let view = frame.texture.create_view(&wgpu::TextureViewDescriptor::default());
-        match scene {
-            Some(sc) => self.gpu.draw(sc, screen, &view, w, h),
+        match over_last(&mut self.last, scene, screen) {
+            Some(sc) => self.gpu.draw(&Scene { dac: dac.to_vec(), ..sc }, screen, &view, w, h),
             None => {
-                // the whole screen the original's: everything laid over
+                // no world yet: the original's screen laid over all
                 let sc = Scene { dac: dac.to_vec(), ..Scene::default() };
                 self.gpu.draw(&sc, screen, &view, w, h);
             }

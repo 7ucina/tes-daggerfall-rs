@@ -12,7 +12,7 @@
 //! put on its disk at the start for the load screen.
 //!   daggerfall [--intro] [--quick | --class N | --quiz ABC.. | --start R,L,t|d] [--name NAME]
 //!               [--saves DIR] [--mute] [--plot] [--fixes | --fix A,B..] [--list-fixes] [--fps N]
-//!               [--enhanced | --far KM]
+//!               [--enhanced | --far KM] [--gpu [--gpu-near]]
 //!   daggerfall --play SCRIPT [--out DIR] ...    (headless: script.rs)
 //!   daggerfall --shot OUT.ppm [--turns N] [--press SCAN,...] [--wav OUT.wav] (and the above)
 //! (DAGGER_EXE: FALL.EXE.) --quick, --class or --quiz skip the title menu
@@ -30,7 +30,8 @@
 //! about 73 frames a second, each moving the game's timer on by its share
 //! (the original's time step scales the motion, as on a fast machine);
 //! --fps N asks for another pace (18: a BIOS tick a frame, the harness's).
-//! --enhanced is the special graphics mode (daggerfall::farview, not the
+//! --gpu draws the window with the modern renderer (gpu.rs; --play and
+//! --shot take --gpu N, a scale). --enhanced is the special graphics mode (daggerfall::farview, not the
 //! original's): outdoors the whole town about the player, the trees out to
 //! 800 m and the world's terrain out to 4 km (--far KM another reach). The
 //! game played is the original's to the byte either way (tests/farview.rs).
@@ -704,6 +705,13 @@ fn main() {
         ));
         let root = saves_root(&opt);
         let mut engine = start(&img, &opts, script::fed(&driver), &tap, args.iter().any(|a| a == "--intro"), root.as_deref());
+        // --gpu N: the script's shots drawn by the modern renderer
+        if let Some(k) = opt("--gpu").and_then(|s| s.parse::<u32>().ok()) {
+            driver.borrow_mut().gpu = gpu::headless().map(|g| (g, k));
+            engine.h.scene_capture = true;
+            engine.h.scene_reach = gpu_reach();
+            engine.h.scene_land = gpu_land();
+        }
         let mut saved = std::collections::HashMap::new();
         script::play(&mut engine, &driver, &mut |e: &Engine| {
             *tap.lock().unwrap() = e.h.dac.clone();
