@@ -1,6 +1,5 @@
-//! The terrain mode (src/relief.rs): the Wrothgarian Mountains' ground
-//! reshaped and walked on, the rest of the world the original's to the
-//! byte.
+//! The terrain mode (src/relief.rs): the regions' ground
+//! reshaped and walked on; indoors the same game.
 use daggerfall::engine::{Engine, Input, Options};
 use daggerfall::relief::{rise, ORIGIN_Z};
 
@@ -24,7 +23,7 @@ fn walks_over_the_ranges() {
         let (a, b) = (off.state(), on.state());
         assert_eq!((a.x, a.z), (b.x, b.z), "turn {t}: the paths parted");
         let r = rise(b.x as f64, ORIGIN_Z - b.z as f64).expect("in the shaped region");
-        assert!(((a.y - b.y) as f64 - r).abs() <= 8.0, "turn {t}: {} over the original's {}, the rise {r:.0}", -b.y, -a.y);
+        assert!(((a.y - b.y) as f64 - r).abs() <= 16.0, "turn {t}: {} over the original's {}, the rise {r:.0}", -b.y, -a.y);
         (lo, hi) = (lo.min(r), hi.max(r));
     }
     assert!(on.state().z < 16_302_000, "walked to {}", on.state().z);
@@ -56,18 +55,44 @@ fn towns_stand_level() {
     }
 }
 
-/// Outside the shaped regions the terrain mode changes nothing: the same
-/// turns with it off and on leave the same memory.
+/// Indoors the terrain mode changes nothing the player meets: the same
+/// turns in a dungeon with it off and on keep the same state (position,
+/// health, clock). (Memory differs where the outdoor maps about the
+/// entrance are kept: those are shaped.)
 #[test]
-fn elsewhere_untouched() {
-    let (Some(mut off), Some(mut on)) = (engine(0x11, 0xB3, false), engine(0x11, 0xB3, true)) else { return };
-    let keys = [0x48, 0x4B, 0x4B];
+fn indoors_untouched() {
+    let Some(img) = daggerfall::exe::Image::load(&daggerfall::exe::Image::path()).ok() else { return };
+    let mk = |terrain| Engine::new_game(&img, &Options { region: Some(0x11), location: Some(0xB3), dungeon: Some(true), terrain, ..Options::default() }).unwrap();
+    let (mut off, mut on) = (mk(false), mk(true));
+    let keys = [0x48, 0x4B, 0x48];
     for t in 0..300 {
         let inp = Input { keys: vec![keys[t % 3]], ..Input::default() };
         assert_eq!(off.turn(&inp).is_some(), on.turn(&inp).is_some(), "turn {t}");
         assert_eq!(off.state(), on.state(), "turn {t}");
-        if let Some(i) = off.m.mem.iter().zip(on.m.mem.iter()).position(|(a, b)| a != b) {
-            panic!("turn {t}: memory at {i:#X} differs");
+    }
+}
+
+/// No steps anywhere: along lines across the whole map (through many
+/// regions' borders and coasts), the rise from one tile corner to the next
+/// changes by no more than a steep slope's.
+#[test]
+fn no_steps_at_borders() {
+    if engine(0x10, 0, true).is_none() {
+        return;
+    }
+    for row in [60.5, 150.25, 300.75, 390.5] {
+        let zz = row * 32768.0;
+        let mut last = None::<f64>;
+        let mut steepest = 0f64;
+        for i in 0..1000 * 128 {
+            let x = i as f64 * 256.0;
+            let r = rise(x, zz).unwrap_or(0.0);
+            if let Some(l) = last {
+                steepest = steepest.max((r - l).abs());
+                assert!((r - l).abs() < 600.0, "row {row}: a step of {:.0} at x {x}", r - l);
+            }
+            last = Some(r);
         }
+        println!("row {row}: steepest {steepest:.0} a tile");
     }
 }

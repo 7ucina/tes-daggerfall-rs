@@ -13,18 +13,21 @@
 //! modern renderer's ground and the long view read the byte's level plus
 //! it. The bytes stay the original's, so the tile kinds, textures and
 //! trees that come from them by band are its own; and the rise is nothing
-//! at a region's border (easing in over a cell and a half), so the shaped
-//! ground meets the original's without a step.
+//! at the shore (easing in over a cell and a half), so the land meets the
+//! original's beaches and sea floor without a step.
 //!
-//! The regions' shapes (`profile`, by POLITIC.PAK's map): the Wrothgarian
-//! Mountains and the Orsinium area ranges up to a kilometre high (broad
-//! massifs, ridged crests running roughly east-west as the map draws the
-//! range), the Dragontail Mountains a little lower and sharper, Tigonus
-//! high hills, the foothills and the Ilessan Hills rolling hills, the
-//! bluffs and cliffs low hills with steep faces, Glenumbra's moors gentle
-//! swells, the Alik'r dunes. About every location the rise is level (its
-//! rectangle, easing out over 500 m, at the rise at its middle), so towns
-//! and dungeon entrances sit on ground as level as the original's.
+//! Every region the map has land for has a shape (`profile`, by
+//! POLITIC.PAK's map), by its lore: the Wrothgarian Mountains and the
+//! Orsinium area ranges up to a kilometre high (broad massifs, ridged
+//! crests running roughly east-west as the map draws the range), the
+//! Dragontail Mountains and the lands under them lower and sharper ones,
+//! High Rock's north high hills, its heartland and the Ilessan Hills
+//! rolling ones, its west and Hammerfell's rock bluffs (stepped), the moors
+//! gentle swells, the deserts dunes. Where regions meet their shapes blend
+//! by nearness, half and half on the border. About every location the rise
+//! is level (its rectangle, easing out over 500 m, at the rise at its
+//! middle), so towns and dungeon entrances sit on ground as level as the
+//! original's.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock};
@@ -61,26 +64,73 @@ enum Form {
     Dunes,
 }
 
-/// The regions' shapes (by number: POLITIC.PAK's value less 80h).
+/// The regions' shapes (by number: POLITIC.PAK's value less 80h; the
+/// regions the map has land for), by their lore: High Rock's mountains in
+/// the north-east, its heartland rolling, its west and the bay's shores
+/// cut into bluffs, the moors gentle; Hammerfell's Dragontails and the
+/// lands under them rugged, its south and west desert (the Alik'r's dunes)
+/// and broken rock.
 fn profile(region: u8) -> Option<Profile> {
     let p = |rise, form, size, stretch| Some(Profile { rise, form, size, stretch });
+    use Form::*;
     match region {
         // the Wrothgarian Mountains, the Orsinium area in them
-        16 => p(40_000.0, Form::Ranges, 330_000.0, 1.65),
-        26 => p(30_000.0, Form::Ranges, 300_000.0, 1.4),
-        // the Dragontail Mountains
-        1 => p(32_000.0, Form::Ranges, 220_000.0, 1.2),
+        16 => p(40_000.0, Ranges, 330_000.0, 1.65),
+        26 => p(30_000.0, Ranges, 300_000.0, 1.4),
+        // the Dragontail Mountains, Ephesus and Kozanset under them
+        1 => p(32_000.0, Ranges, 220_000.0, 1.2),
+        53 => p(18_000.0, Ranges, 200_000.0, 1.1),
+        49 => p(15_000.0, Ranges, 180_000.0, 1.0),
         // Tigonus, by the Dragontails
-        48 => p(14_000.0, Form::Hills, 200_000.0, 1.2),
-        // the Glenpoint Foothills, the Ilessan Hills
-        2 => p(9_000.0, Form::Hills, 160_000.0, 1.0),
-        60 => p(7_000.0, Form::Hills, 140_000.0, 1.0),
-        // the Daggerfall Bluffs, the Lainlyn Cliffs
-        3 | 14 => p(6_000.0, Form::Bluffs, 150_000.0, 1.0),
-        // the Glenumbra Moors
-        59 => p(2_500.0, Form::Hills, 120_000.0, 1.0),
-        // the Alik'r Desert
-        0 => p(1_400.0, Form::Dunes, 18_000.0, 1.0),
+        48 => p(14_000.0, Hills, 200_000.0, 1.2),
+        // High Rock's north, under the Wrothgarians: high hills
+        40 => p(14_000.0, Hills, 180_000.0, 1.3), // Ykalon
+        39 => p(13_000.0, Hills, 170_000.0, 1.2), // Urvaius
+        38 => p(12_000.0, Hills, 160_000.0, 1.1), // Phrygias
+        37 => p(11_200.0, Hills, 160_000.0, 1.0), // Kambria
+        // the Ilessan Hills
+        60 => p(11_200.0, Hills, 140_000.0, 1.0),
+        // the heartland: rolling hills
+        42 => p(9_600.0, Hills, 150_000.0, 1.0), // Shalgora
+        17 => p(8_000.0, Hills, 140_000.0, 1.0), // Daggerfall
+        36 => p(8_000.0, Hills, 140_000.0, 1.0), // Bhoriane
+        23 => p(7_200.0, Hills, 150_000.0, 1.0), // Wayrest
+        34 => p(7_200.0, Hills, 130_000.0, 1.0), // Alcaire
+        57 => p(7_200.0, Hills, 130_000.0, 1.0), // Gavaudon
+        5 => p(6_400.0, Hills, 140_000.0, 1.0),  // Dwynnen
+        33 => p(6_400.0, Hills, 130_000.0, 1.0), // Menevia
+        35 => p(6_400.0, Hills, 130_000.0, 1.0), // Koegria
+        21 => p(5_600.0, Hills, 130_000.0, 1.0), // Anticlere
+        41 => p(5_600.0, Hills, 130_000.0, 1.0), // Daenia
+        58 => p(5_600.0, Hills, 130_000.0, 1.0), // Tulune
+        4 => p(4_800.0, Hills, 110_000.0, 1.0),  // Yeorth Burrowland
+        // the islands
+        9 => p(4_800.0, Hills, 100_000.0, 1.0), // the Isle of Balfiera
+        19 => p(3_200.0, Hills, 90_000.0, 1.0), // Betony
+        // the west and the shores: bluffs
+        18 => p(8_000.0, Bluffs, 150_000.0, 1.0), // Glenpoint
+        22 => p(8_000.0, Bluffs, 140_000.0, 1.0), // Lainlyn
+        // the moors
+        32 => p(4_000.0, Hills, 120_000.0, 1.0), // Northmoor
+        59 => p(4_000.0, Hills, 120_000.0, 1.0), // the Glenumbra Moors
+        // Hammerfell's broken rock
+        52 => p(9_600.0, Bluffs, 160_000.0, 1.0), // Mournoth
+        44 => p(8_000.0, Bluffs, 150_000.0, 1.0), // Kairou
+        56 => p(8_000.0, Bluffs, 140_000.0, 1.0), // Bergama
+        51 => p(6_400.0, Bluffs, 180_000.0, 1.0), // Totambu
+        // Hammerfell's hills and coasts
+        47 => p(6_400.0, Hills, 150_000.0, 1.0), // Ayasofya
+        55 => p(6_400.0, Hills, 140_000.0, 1.0), // Antiphyllos
+        20 => p(4_800.0, Hills, 130_000.0, 1.0), // Sentinel
+        43 => p(4_800.0, Hills, 130_000.0, 1.0), // Abibon-Gora
+        45 => p(4_800.0, Hills, 120_000.0, 1.0), // Pothago
+        61 => p(3_200.0, Hills, 100_000.0, 1.0), // Cybiades
+        // the deserts' dunes
+        0 => p(1_400.0, Dunes, 18_000.0, 1.0),  // the Alik'r Desert
+        11 => p(1_400.0, Dunes, 20_000.0, 1.0), // Dak'fron
+        46 => p(1_300.0, Dunes, 18_000.0, 1.0), // Myrkwasa
+        50 => p(1_200.0, Dunes, 16_000.0, 1.0), // Satakalaam
+        54 => p(1_200.0, Dunes, 16_000.0, 1.0), // Santaki
         _ => None,
     }
 }
@@ -175,9 +225,7 @@ fn locations() -> &'static Near {
 /// world x and flipped z, where a shaped region is; none elsewhere.
 pub fn rise(x: f64, zz: f64) -> Option<f64> {
     let (col, row) = ((x / 32768.0).floor() as i64, (zz / 32768.0).floor() as i64);
-    let region = region(col, row)?;
-    let p = profile(region)?;
-    let raised = |x: f64, zz: f64| raised(region, p, x, zz);
+    profile(region(col, row)?)?;
     // level about the locations (within 500 m of one; where two are near,
     // their rises blended by nearness, so the ground runs on between them
     // without a step)
@@ -201,34 +249,56 @@ pub fn rise(x: f64, zz: f64) -> Option<f64> {
     Some(if weight > 0.0 { here * flat + sum / weight * (1.0 - flat) } else { here })
 }
 
-/// Region `region`'s rise at world x and flipped z before any location is
-/// levelled: its shape, eased in from its border (nothing on it: the
-/// distance to the nearest cell of another region or the sea; the map's
-/// edge is not a border).
-fn raised(region: u8, p: Profile, x: f64, zz: f64) -> f64 {
+/// The rise at world x and flipped z before any location is levelled: the
+/// shapes of the regions about the point blended by their nearness (each
+/// weighs by its nearest cell's distance, fully from inside it to nothing
+/// `EDGE` off, so two regions meet half and half on their border), eased
+/// in from the sea (nothing on the shore: the distance to the nearest cell
+/// with no shape; the map's edge is not a shore).
+fn raised(x: f64, zz: f64) -> f64 {
     let (col, row) = ((x / 32768.0).floor() as i64, (zz / 32768.0).floor() as i64);
-    let mut near = EDGE;
+    let mut sea = EDGE;
+    let mut near: Vec<(u8, f64)> = Vec::new();
     for r in row - 2..=row + 2 {
         for c in col - 2..=col + 2 {
-            let off = c < 0 || r < 0 || c >= WIDTH as i64 || r >= HEIGHT as i64;
-            if off || self::region(c, r) == Some(region) {
+            if c < 0 || r < 0 || c >= WIDTH as i64 || r >= HEIGHT as i64 {
                 continue;
             }
             let dx = (c as f64 * 32768.0 - x).max(x - (c + 1) as f64 * 32768.0).max(0.0);
             let dz = (r as f64 * 32768.0 - zz).max(zz - (r + 1) as f64 * 32768.0).max(0.0);
-            near = near.min((dx * dx + dz * dz).sqrt());
+            let d = (dx * dx + dz * dz).sqrt();
+            match region(c, r).filter(|&g| profile(g).is_some()) {
+                None => sea = sea.min(d),
+                Some(g) => match near.iter_mut().find(|n| n.0 == g) {
+                    Some(n) => n.1 = n.1.min(d),
+                    None => near.push((g, d)),
+                },
+            }
         }
     }
-    let edge = smooth(near / EDGE);
-    if edge <= 0.0 {
+    let coast = smooth(sea / EDGE);
+    if coast <= 0.0 {
         return 0.0;
     }
-    p.rise * edge * shape(p, x, zz)
+    let (mut sum, mut weight) = (0.0, 0.0);
+    for (g, d) in near {
+        let w = smooth(1.0 - d / EDGE);
+        if w > 0.0 {
+            let p = profile(g).unwrap();
+            sum += w * p.rise * shape(p, g, x, zz);
+            weight += w;
+        }
+    }
+    if weight > 0.0 {
+        coast * sum / weight
+    } else {
+        0.0
+    }
 }
 
-/// A profile's shape in 0..1.
-fn shape(p: Profile, x: f64, zz: f64) -> f64 {
-    let (u, v) = (x / p.size, zz / (p.size / p.stretch));
+/// A profile's shape in 0..1 (each region's noise its own, by its number).
+fn shape(p: Profile, region: u8, x: f64, zz: f64) -> f64 {
+    let (u, v) = (x / p.size + region as f64 * 13.7, zz / (p.size / p.stretch) - region as f64 * 7.3);
     match p.form {
         Form::Ranges => {
             let massif = smooth(0.5 + 0.9 * (noise(u * 0.66 + 3.7, v * 0.57 - 1.3) + 0.5 * noise(u * 1.43, v * 1.25)));
