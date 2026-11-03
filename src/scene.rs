@@ -646,15 +646,18 @@ impl Ground {
         let loaded = |tx: i64, tz: i64| cells.iter().any(|&(cx, cz)| (cx..cx + 128).contains(&tx) && (cz..cz + 128).contains(&tz));
         let idx = |tx: i64, tz: i64| ((tz as usize & 0xFF) << 8) | (tx as usize & 0xFF);
         // a corner past the loaded cells (the last row and column's far
-        // side): the terrain mode's level there, else the nearest loaded one's
+        // side): the nearest loaded one's (with the terrain mode's rise there)
         let corner = |tx: i64, tz: i64| -> [f32; 3] {
             let level = if loaded(tx, tz) {
                 self.level(idx(tx, tz))
-            } else if let Some(l) = self.relief.as_ref().and_then(|_| crate::relief::tile(tx, tz)) {
-                l.round()
             } else {
+                // (the nearest loaded corner's own ground, the rise here)
                 let (ix, iz) = if loaded(tx - 1, tz) { (tx - 1, tz) } else if loaded(tx, tz - 1) { (tx, tz - 1) } else { (tx - 1, tz - 1) };
-                self.level(idx(ix, iz))
+                let i = idx(ix, iz);
+                match &self.relief {
+                    Some(_) => (self.levels[(self.heights[i] & 0x7F) as usize] + crate::relief::tile(tx, tz).unwrap_or(0.0)).round(),
+                    None => self.level(i),
+                }
             };
             [((tx - x0) * 256) as f32, -level, -(((tz - z0) * 256) as f32)]
         };

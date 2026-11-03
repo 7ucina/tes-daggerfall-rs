@@ -2,7 +2,7 @@
 //! reshaped and walked on, the rest of the world the original's to the
 //! byte.
 use daggerfall::engine::{Engine, Input, Options};
-use daggerfall::relief::{level, ORIGIN_Z};
+use daggerfall::relief::{rise, ORIGIN_Z};
 
 fn engine(region: u8, location: u32, terrain: bool) -> Option<Engine> {
     let img = daggerfall::exe::Image::load(&daggerfall::exe::Image::path()).ok()?;
@@ -10,29 +10,28 @@ fn engine(region: u8, location: u32, terrain: bool) -> Option<Engine> {
     Some(Engine::new_game(&img, &opts).unwrap())
 }
 
-/// Walking south from the Wrothgarian start over the ranges: the player
-/// keeps going, on the ground (within a unit of its level), through a
-/// rise of tens of metres (a kilometre in).
+/// Walking south from the Wrothgarian start over the ranges, the same
+/// turns with the mode off and on: the same path, the ground the
+/// original's plus the rise (within the tiles' straight lines), through
+/// tens of metres of it.
 #[test]
 fn walks_over_the_ranges() {
-    let Some(mut e) = engine(0x10, 0, true) else { return };
-    let start = e.state();
-    let (mut lo, mut hi) = (i32::MAX, i32::MIN);
+    let (Some(mut off), Some(mut on)) = (engine(0x10, 0, false), engine(0x10, 0, true)) else { return };
+    let (mut lo, mut hi) = (f64::MAX, f64::MIN);
     for t in 0..4000 {
-        assert!(e.turn(&Input { keys: vec![0x50], ..Input::default() }).is_some(), "turn {t}: {:?}", e.h.errors);
-        let s = e.state();
-        if t % 50 == 0 {
-            let l = level(s.x as f64, ORIGIN_Z - s.z as f64).expect("in the shaped region") as i32;
-            assert!((s.y + l).abs() <= 2, "turn {t}: y {} over level {l}", s.y);
-        }
-        (lo, hi) = (lo.min(s.y), hi.max(s.y));
+        let inp = Input { keys: vec![0x50], ..Input::default() };
+        assert!(off.turn(&inp).is_some() && on.turn(&inp).is_some(), "turn {t}: {:?} {:?}", off.h.errors, on.h.errors);
+        let (a, b) = (off.state(), on.state());
+        assert_eq!((a.x, a.z), (b.x, b.z), "turn {t}: the paths parted");
+        let r = rise(b.x as f64, ORIGIN_Z - b.z as f64).expect("in the shaped region");
+        assert!(((a.y - b.y) as f64 - r).abs() <= 8.0, "turn {t}: {} over the original's {}, the rise {r:.0}", -b.y, -a.y);
+        (lo, hi) = (lo.min(r), hi.max(r));
     }
-    let s = e.state();
-    assert!(start.z - s.z > 30_000, "walked {} units", start.z - s.z);
-    assert!(hi - lo > 2000, "the ground rose only {} units", hi - lo);
+    assert!(on.state().z < 16_302_000, "walked to {}", on.state().z);
+    assert!(hi - lo > 2000.0, "the rise ran only {lo:.0}..{hi:.0}");
 }
 
-/// A location's rectangle is level ground (at its middle's height).
+/// A location's rectangle is level: the rise is the same all over it.
 #[test]
 fn towns_stand_level() {
     let Some(e) = engine(0x10, 0, true) else { return };
@@ -44,10 +43,10 @@ fn towns_stand_level() {
     let (dx, dz) = (((w >> 24) & 0xF) as f64 * 4096.0, (w >> 28) as f64 * 4096.0);
     let samples: Vec<f64> = (0..=8)
         .flat_map(|i| (0..=8).map(move |j| (x + dx * i as f64 / 8.0, ORIGIN_Z - z - dz * j as f64 / 8.0)))
-        .map(|(x, zz)| level(x, zz).unwrap())
+        .map(|(x, zz)| rise(x, zz).unwrap())
         .collect();
     let (lo, hi) = samples.iter().fold((f64::MAX, f64::MIN), |(a, b), &v| (a.min(v), b.max(v)));
-    assert!(hi - lo < 2.0, "the town's ground runs {lo}..{hi}");
+    assert!(hi - lo < 1.0, "the town's rise runs {lo}..{hi}");
 }
 
 /// Outside the shaped regions the terrain mode changes nothing: the same

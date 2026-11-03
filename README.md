@@ -82,12 +82,16 @@ game has sound through `aplay` or `pw-play` (`--mute` turns it off).
   The game played is still the original's to the byte (tests/farview.rs);
   off by default
 - `--terrain`: real terrain, a change to the game itself (src/relief.rs):
-  a region's ground reshaped to its lore, the heights you walk on and
-  every renderer draws, not a picture. So far the Wrothgarian Mountains:
-  ranges up to a kilometre over the world map's plateau, level ground about
-  every town and dungeon, fading out at the region's border (try
-  `--start 10,0,t --terrain --gpu`). Elsewhere the game is the original's
-  to the byte (tests/relief.rs); off by default
+  regions' ground raised over the original's to their lore, the heights
+  you walk on and every renderer draws, not a picture. The Wrothgarian
+  Mountains and the Orsinium area get ranges up to a kilometre high, the
+  Dragontail Mountains sharper ones, Tigonus high hills, the Glenpoint
+  Foothills and Ilessan Hills rolling hills, the Daggerfall Bluffs and
+  Lainlyn Cliffs stepped ones, the Glenumbra Moors swells, the Alik'r
+  dunes. Towns and dungeon entrances stand level; at a region's border
+  the ground is the original's again (try `--start 10,0,t --terrain
+  --gpu`). Elsewhere the game is the original's to the byte
+  (tests/relief.rs); off by default
 - `--start R,L,t|d`: start a new game at region R, location L (hex),
   outdoors or in its dungeon
 - `--fixes`, `--fix A,B`: correct the original's own bugs (all, or those

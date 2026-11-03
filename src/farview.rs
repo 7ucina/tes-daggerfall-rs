@@ -702,8 +702,8 @@ impl Grid {
                 level[pi * n + pj] = levels[hb as usize & 0x7F] as f32;
                 band[pi * n + pj] = band_of(bands, hb as f64, c.climate) as u8;
                 let place = ((c0 + cj as i32) as f64 * 32768.0 + sj as f64 * 8192.0, (r0 + ci as i32) as f64 * 32768.0 + si as f64 * 8192.0);
-                if let Some(l) = terrain.then(|| crate::relief::level(place.0, place.1)).flatten() {
-                    level[pi * n + pj] = l as f32;
+                if let Some(r) = terrain.then(|| crate::relief::rise(place.0, place.1)).flatten() {
+                    level[pi * n + pj] += r as f32;
                 }
             }
         }

@@ -1,4 +1,4 @@
-//! The terrain mode's heights over a stretch of the world, as a picture
+//! The terrain mode's rise over a stretch of the world, as a picture
 //! (relief_map COL0 ROW0 COLS ROWS OUT.pgm; a pixel a quarter cell, a
 //! grey level 200 units).
 fn main() {
@@ -15,10 +15,10 @@ fn main() {
     for j in 0..h {
         for i in 0..w {
             let (x, zz) = ((c0 + i as f64 / 4.0) * 32768.0, (r0 + j as f64 / 4.0) * 32768.0);
-            let v = daggerfall::relief::level(x, zz).unwrap_or(0.0);
+            let v = daggerfall::relief::rise(x, zz).unwrap_or(0.0);
             lo = lo.min(v);
             hi = hi.max(v);
-            px.push((v / 200.0).min(255.0) as u8);
+            px.push((v / 100.0).min(255.0) as u8);
         }
     }
     println!("{lo:.1}..{hi:.1}");

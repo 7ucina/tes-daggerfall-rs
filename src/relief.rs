@@ -6,22 +6,25 @@
 //! five seeds with its own diamond-square noise (xnworld.rs C355D) and
 //! keeps a byte a tile corner, its height one of the 128 levels at C29B8
 //! (0..7760 units: some 190 m). Mountains need more than that, and more
-//! steps than 128, so in the terrain mode a shaped region's ground has its
-//! own heights, in world units, a pure function of the place (`level`;
-//! per loaded cell kept in `tile`): collision (collide.rs), the triangle
-//! split (C3FCB), the original's ground pass (terrain.rs), the modern
-//! renderer's ground and the long view read them there in place of the
-//! byte's level. The bytes stay the original's, so the tile kinds,
-//! textures and trees that come from them by band are its own.
+//! steps than 128, so in the terrain mode a shaped region's ground rises
+//! over the original's by `rise` (world units, a pure function of the
+//! place; per loaded cell kept in `tile`): collision (collide.rs), the
+//! triangle split (C3FCB), the original's ground pass (terrain.rs), the
+//! modern renderer's ground and the long view read the byte's level plus
+//! it. The bytes stay the original's, so the tile kinds, textures and
+//! trees that come from them by band are its own; and the rise is nothing
+//! at a region's border (easing in over a cell and a half), so the shaped
+//! ground meets the original's without a step.
 //!
-//! Shaped so far: the Wrothgarian Mountains (region 16, by POLITIC.PAK):
-//! the world file's elevation map (WOODS.WLD's 1000 x 500 bytes) as the
-//! plateau, ranges up to a kilometre over it (broad massifs, ridged crests
-//! on them running roughly east-west as the map draws the range), fading
-//! out over a cell and a half at the region's border and level about every
-//! location (its rectangle, easing out over 500 m, at the ranges' height
-//! at its middle), so towns and dungeon entrances sit on the level ground the game
-//! expects.
+//! The regions' shapes (`profile`, by POLITIC.PAK's map): the Wrothgarian
+//! Mountains and the Orsinium area ranges up to a kilometre high (broad
+//! massifs, ridged crests running roughly east-west as the map draws the
+//! range), the Dragontail Mountains a little lower and sharper, Tigonus
+//! high hills, the foothills and the Ilessan Hills rolling hills, the
+//! bluffs and cliffs low hills with steep faces, Glenumbra's moors gentle
+//! swells, the Alik'r dunes. About every location the rise is level (its
+//! rectangle, easing out over 500 m, at the rise at its middle), so towns
+//! and dungeon entrances sit on ground as level as the original's.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock};
@@ -30,73 +33,108 @@ use std::sync::{Arc, Mutex, OnceLock};
 const WIDTH: usize = 1000;
 const HEIGHT: usize = 500;
 pub const ORIGIN_Z: f64 = (HEIGHT as f64) * 32768.0;
-/// The shaped region's number (POLITIC.PAK's value less 80h).
-pub const WROTHGARIAN: u8 = 16;
-/// The ranges' greatest rise over the plateau (world units; 40 a metre).
-const RISE: f64 = 40_000.0;
-/// How far from a location the ground is levelled toward its height.
+/// How far from a location the rise is levelled toward its own.
 const NEAR: f64 = 20_000.0;
-/// The original's 128 levels (C29B8: static data, read from the game).
-static LEVELS: OnceLock<[f64; 128]> = OnceLock::new();
-/// The loaded cells' tile-corner levels (by cell id), made with the
+/// How far in from a region's border its rise eases in.
+const EDGE: f64 = 49_152.0;
+
+/// A region's shape: its greatest rise (world units; 40 a metre), the
+/// form, its features' size (world units across) and their stretch (east-
+/// west over north-south).
+#[derive(Clone, Copy)]
+struct Profile {
+    rise: f64,
+    form: Form,
+    size: f64,
+    stretch: f64,
+}
+
+#[derive(Clone, Copy)]
+enum Form {
+    /// Broad massifs with ridged crests on them.
+    Ranges,
+    /// Smooth rolling hills.
+    Hills,
+    /// Rolling hills cut into steps (escarpments).
+    Bluffs,
+    /// Long ridged dunes.
+    Dunes,
+}
+
+/// The regions' shapes (by number: POLITIC.PAK's value less 80h).
+fn profile(region: u8) -> Option<Profile> {
+    let p = |rise, form, size, stretch| Some(Profile { rise, form, size, stretch });
+    match region {
+        // the Wrothgarian Mountains, the Orsinium area in them
+        16 => p(40_000.0, Form::Ranges, 330_000.0, 1.65),
+        26 => p(30_000.0, Form::Ranges, 300_000.0, 1.4),
+        // the Dragontail Mountains
+        1 => p(32_000.0, Form::Ranges, 220_000.0, 1.2),
+        // Tigonus, by the Dragontails
+        48 => p(14_000.0, Form::Hills, 200_000.0, 1.2),
+        // the Glenpoint Foothills, the Ilessan Hills
+        2 => p(9_000.0, Form::Hills, 160_000.0, 1.0),
+        60 => p(7_000.0, Form::Hills, 140_000.0, 1.0),
+        // the Daggerfall Bluffs, the Lainlyn Cliffs
+        3 | 14 => p(6_000.0, Form::Bluffs, 150_000.0, 1.0),
+        // the Glenumbra Moors
+        59 => p(2_500.0, Form::Hills, 120_000.0, 1.0),
+        // the Alik'r Desert
+        0 => p(1_400.0, Form::Dunes, 18_000.0, 1.0),
+        _ => None,
+    }
+}
+
+/// The region map, read once.
+static REGIONS: OnceLock<Option<Vec<u8>>> = OnceLock::new();
+/// The loaded regions' locations (x0, zz0, x1, zz1 in world units, zz the
+/// flipped z), by region; noted from the game's location table.
+static LOCATIONS: Mutex<Vec<(u8, Vec<[f64; 4]>)>> = Mutex::new(Vec::new());
+/// The loaded cells' tile-corner rises (by cell id), made with the
 /// locations noted so far (their count).
 type Tiles = HashMap<u32, (usize, Arc<Vec<f32>>)>;
 static TILES: Mutex<Option<Tiles>> = Mutex::new(None);
 
-/// The maps the shape is drawn from, read once.
-struct Maps {
-    region: Vec<u8>,
-    elevation: Vec<u8>,
-}
-
-static MAPS: OnceLock<Option<Maps>> = OnceLock::new();
-/// The loaded region's locations (x0, zz0, x1, zz1 in world units, zz the
-/// flipped z), by region; noted from the game's location table.
-static LOCATIONS: Mutex<Vec<(u8, Vec<[f64; 4]>)>> = Mutex::new(Vec::new());
-
-fn maps() -> Option<&'static Maps> {
-    MAPS.get_or_init(|| {
-        let dir = crate::exe::Image::path().parent()?.join("ARENA2");
-        let p = std::fs::read(dir.join("POLITIC.PAK")).ok()?;
-        let w = std::fs::read(dir.join("WOODS.WLD")).ok()?;
-        let mut region = vec![0u8; WIDTH * HEIGHT];
-        for r in 0..HEIGHT {
-            let mut at = u32::from_le_bytes(p.get(4 * r..4 * r + 4)?.try_into().ok()?) as usize;
-            let mut c = 0;
-            while c < WIDTH {
-                let (n, v) = (u16::from_le_bytes(p.get(at..at + 2)?.try_into().ok()?) as usize, *p.get(at + 2)?);
-                at += 3;
-                if n == 0 {
-                    break;
+fn regions() -> Option<&'static Vec<u8>> {
+    REGIONS
+        .get_or_init(|| {
+            let p = std::fs::read(crate::exe::Image::path().parent()?.join("ARENA2").join("POLITIC.PAK")).ok()?;
+            let mut region = vec![0u8; WIDTH * HEIGHT];
+            for r in 0..HEIGHT {
+                let mut at = u32::from_le_bytes(p.get(4 * r..4 * r + 4)?.try_into().ok()?) as usize;
+                let mut c = 0;
+                while c < WIDTH {
+                    let (n, v) = (u16::from_le_bytes(p.get(at..at + 2)?.try_into().ok()?) as usize, *p.get(at + 2)?);
+                    at += 3;
+                    if n == 0 {
+                        break;
+                    }
+                    for k in c..(c + n).min(WIDTH) {
+                        region[r * WIDTH + k] = v;
+                    }
+                    c += n;
                 }
-                for k in c..(c + n).min(WIDTH) {
-                    region[r * WIDTH + k] = v;
-                }
-                c += n;
             }
-        }
-        let elevation = w.get(0x1E_8910..0x1E_8910 + WIDTH * HEIGHT)?.to_vec();
-        Some(Maps { region, elevation })
-    })
-    .as_ref()
+            Some(region)
+        })
+        .as_ref()
 }
 
 /// The region of world cell (col, row): POLITIC.PAK's value less 80h
 /// (none for the sea and off the map).
 pub fn region(col: i64, row: i64) -> Option<u8> {
-    let m = maps()?;
+    let m = regions()?;
     if col < 0 || row < 0 || col as usize >= WIDTH || row as usize >= HEIGHT {
         return None;
     }
-    m.region[row as usize * WIDTH + col as usize].checked_sub(0x80)
+    m[row as usize * WIDTH + col as usize].checked_sub(0x80)
 }
 
-/// Note region `region`'s locations (the game's table [196A9C], 11h bytes
-/// each: x at +4, z at +8 with the width and height in 1000h units).
+/// Note the loaded region's locations (the game's table [196A9C], 11h
+/// bytes each: x at +4, z at +8 with the width and height in 1000h units).
 pub fn note_locations(m: &crate::machine::Machine) {
-    LEVELS.get_or_init(|| std::array::from_fn(|b| m.r32(0xC_29B8 + 4 * b as u32) as i32 as f64));
     let region = m.r8(crate::map::LOADED_REGION);
-    let mut all = LOCATIONS.lock().unwrap();
+    let Ok(mut all) = LOCATIONS.lock() else { return };
     if all.iter().any(|(r, _)| *r == region) {
         return;
     }
@@ -118,17 +156,16 @@ pub fn note_locations(m: &crate::machine::Machine) {
     }
 }
 
-/// The terrain mode's level (world units up) at world x and flipped z,
-/// where a shaped region is; none elsewhere (the original's).
-pub fn level(x: f64, zz: f64) -> Option<f64> {
+/// The terrain mode's rise over the original's ground (world units up) at
+/// world x and flipped z, where a shaped region is; none elsewhere.
+pub fn rise(x: f64, zz: f64) -> Option<f64> {
     let (col, row) = ((x / 32768.0).floor() as i64, (zz / 32768.0).floor() as i64);
-    if region(col, row) != Some(WROTHGARIAN) {
-        return None;
-    }
-    let raised = |x: f64, zz: f64| raised(x, zz).unwrap_or(0.0);
-    // flat about the locations, at the ranges' height at their middle
-    // (within 500 m of one; where two are near, their heights blended by
-    // nearness, so the ground runs on between them without a step)
+    let region = region(col, row)?;
+    let p = profile(region)?;
+    let raised = |x: f64, zz: f64| raised(region, p, x, zz);
+    // level about the locations (within 500 m of one; where two are near,
+    // their rises blended by nearness, so the ground runs on between them
+    // without a step)
     let mut flat: f64 = 1.0;
     let (mut sum, mut weight) = (0.0, 0.0);
     if let Ok(all) = LOCATIONS.lock() {
@@ -153,42 +190,90 @@ pub fn level(x: f64, zz: f64) -> Option<f64> {
     Some(if weight > 0.0 { here * flat + sum / weight * (1.0 - flat) } else { here })
 }
 
-/// The level at world tile corner (tx, flipped tz) in the terrain mode,
-/// from its cell's kept levels (made on the first ask); none outside the
+/// Region `region`'s rise at world x and flipped z before any location is
+/// levelled: its shape, eased in from its border (nothing on it: the
+/// distance to the nearest cell of another region or the sea; the map's
+/// edge is not a border).
+fn raised(region: u8, p: Profile, x: f64, zz: f64) -> f64 {
+    let (col, row) = ((x / 32768.0).floor() as i64, (zz / 32768.0).floor() as i64);
+    let mut near = EDGE;
+    for r in row - 2..=row + 2 {
+        for c in col - 2..=col + 2 {
+            let off = c < 0 || r < 0 || c >= WIDTH as i64 || r >= HEIGHT as i64;
+            if off || self::region(c, r) == Some(region) {
+                continue;
+            }
+            let dx = (c as f64 * 32768.0 - x).max(x - (c + 1) as f64 * 32768.0).max(0.0);
+            let dz = (r as f64 * 32768.0 - zz).max(zz - (r + 1) as f64 * 32768.0).max(0.0);
+            near = near.min((dx * dx + dz * dz).sqrt());
+        }
+    }
+    let edge = smooth(near / EDGE);
+    if edge <= 0.0 {
+        return 0.0;
+    }
+    p.rise * edge * shape(p, x, zz)
+}
+
+/// A profile's shape in 0..1.
+fn shape(p: Profile, x: f64, zz: f64) -> f64 {
+    let (u, v) = (x / p.size, zz / (p.size / p.stretch));
+    match p.form {
+        Form::Ranges => {
+            let massif = smooth(0.5 + 0.9 * (noise(u * 0.66 + 3.7, v * 0.57 - 1.3) + 0.5 * noise(u * 1.43, v * 1.25)));
+            massif * (0.3 + 0.7 * ridged(u, v).powf(2.2))
+        }
+        Form::Hills => smooth(0.5 + 0.55 * (noise(u, v) + 0.5 * noise(u * 2.1 + 5.2, v * 2.1) + 0.25 * noise(u * 4.3, v * 4.3 - 2.9))),
+        Form::Bluffs => {
+            // terraced: each step's riser steep, its tread nearly level
+            let h = smooth(0.5 + 0.55 * (noise(u, v) + 0.5 * noise(u * 2.1 + 5.2, v * 2.1))) * 4.0;
+            let (k, f) = (h.floor(), h.fract());
+            (k + smooth((f - 0.6) / 0.4)) / 4.0
+        }
+        Form::Dunes => {
+            // crests across the wind (from the west-south-west), wandering
+            let w = u * 0.92 + v * 0.38 + 0.35 * noise(u * 0.21, v * 0.21);
+            let crest = 1.0 - (w.fract() * 2.0 - 1.0).abs();
+            crest.powf(1.6) * smooth(0.5 + 0.8 * noise(u * 0.13 + 7.1, v * 0.13))
+        }
+    }
+}
+
+/// The rise at world tile corner (tx, flipped tz) in the terrain mode,
+/// from its cell's kept rises (made on the first ask); none outside the
 /// shaped regions.
 pub fn tile(tx: i64, tz: i64) -> Option<f32> {
     if tx < 0 || tz < 0 {
         return None;
     }
-    Some(cell_levels(tx >> 7, tz >> 7)?[((tz & 0x7F) * 128 + (tx & 0x7F)) as usize])
+    Some(cell_rises(tx >> 7, tz >> 7)?[((tz & 0x7F) * 128 + (tx & 0x7F)) as usize])
 }
 
-/// World cell (col, row)'s 128 x 128 tile-corner levels, kept.
-fn cell_levels(col: i64, row: i64) -> Option<Arc<Vec<f32>>> {
-    region(col, row).filter(|&r| r == WROTHGARIAN)?;
+/// World cell (col, row)'s 128 x 128 tile-corner rises, kept.
+fn cell_rises(col: i64, row: i64) -> Option<Arc<Vec<f32>>> {
+    profile(region(col, row)?)?;
     let cell = (row * WIDTH as i64 + col) as u32;
     let noted = LOCATIONS.lock().map_or(0, |l| l.len());
     let kept = TILES.lock().ok()?.get_or_insert_with(HashMap::new).get(&cell).filter(|k| k.0 == noted).map(|k| k.1.clone());
-    let levels = match kept {
-        Some(l) => l,
-        None => {
-            let (x0, z0) = (col * 128, row * 128);
-            let l: Vec<f32> = (0..128 * 128).map(|i| level(((x0 + i % 128) * 256) as f64, ((z0 + i / 128) * 256) as f64).unwrap_or(0.0) as f32).collect();
-            let l = Arc::new(l);
-            let mut t = TILES.lock().ok()?;
-            let t = t.get_or_insert_with(HashMap::new);
-            if t.len() > 64 {
-                t.clear();
-            }
-            t.insert(cell, (noted, l.clone()));
-            l
-        }
-    };
-    Some(levels)
+    if let Some(l) = kept {
+        return Some(l);
+    }
+    let (x0, z0) = (col * 128, row * 128);
+    let l: Vec<f32> = (0..128 * 128).map(|i| rise(((x0 + i % 128) * 256) as f64, ((z0 + i / 128) * 256) as f64).unwrap_or(0.0) as f32).collect();
+    let l = Arc::new(l);
+    let mut t = TILES.lock().ok()?;
+    let t = t.get_or_insert_with(HashMap::new);
+    if t.len() > 64 {
+        t.clear();
+    }
+    t.insert(cell, (noted, l.clone()));
+    Some(l)
 }
 
 /// The terrain mode's levels for the whole height map ([C28BC]'s 10000h
-/// entries; the byte's level where it does not shape); none when it is off.
+/// entries, by tile (z & FFh) << 8 | x & FFh): each byte's level, plus the
+/// rise where a loaded cell (the slots, C2893) is shaped; none when the
+/// mode is off.
 pub fn map_levels(m: &crate::machine::Machine) -> Option<Vec<f32>> {
     if !m.terrain {
         return None;
@@ -201,20 +286,21 @@ pub fn map_levels(m: &crate::machine::Machine) -> Option<Vec<f32>> {
             continue;
         }
         let (col, row) = ((cell % WIDTH as u32) as i64, (cell / WIDTH as u32) as i64);
-        let Some(l) = cell_levels(col, row) else { continue };
+        let Some(l) = cell_rises(col, row) else { continue };
         let (x0, z0) = (((col * 128) & 0x80) as usize, ((row * 128) & 0x80) as usize);
         for z in 0..128 {
             for x in 0..128 {
-                out[((z0 + z) << 8) | (x0 + x)] = l[z * 128 + x].round();
+                let o = &mut out[((z0 + z) << 8) | (x0 + x)];
+                *o = (*o + l[z * 128 + x]).round();
             }
         }
     }
     Some(out)
 }
 
-/// The terrain mode's level for the height map's entry `i` ([C28BC], by
-/// tile (z & FFh) << 8 | x & FFh): the loaded cell it is in found by the
-/// slots (C2893); none when the mode is off or it is not shaped.
+/// The terrain mode's level for the height map's entry `i` (its byte's
+/// level plus the rise there); none when the mode is off or the cell it is
+/// in (found by the slots) is not shaped.
 pub fn at_index(m: &crate::machine::Machine, i: u32) -> Option<i32> {
     if !m.terrain {
         return None;
@@ -227,61 +313,12 @@ pub fn at_index(m: &crate::machine::Machine, i: u32) -> Option<i32> {
         }
         let (tx0, tz0) = ((cell % WIDTH as u32) as i64 * 128, (cell / WIDTH as u32) as i64 * 128);
         if tx0 & 0x80 == x & 0x80 && tz0 & 0x80 == z & 0x80 {
-            return tile(tx0 + (x & 0x7F), tz0 + (z & 0x7F)).map(|l| l.round() as i32);
+            let r = tile(tx0 + (x & 0x7F), tz0 + (z & 0x7F))?;
+            let b = m.r8(m.r32(0xC_28BC).wrapping_add(i)) & 0x7F;
+            return Some((m.r32(0xC_29B8 + 4 * b as u32) as i32 as f32 + r).round() as i32);
         }
     }
     None
-}
-
-/// The ranges' level at world x and flipped z before any location is
-/// levelled: the plateau (the elevation map's level, bilinear between cell
-/// centres), the ranges over it faded out at the region's border (over a
-/// cell and a half; off the map's edge counts as the region).
-fn raised(x: f64, zz: f64) -> Option<f64> {
-    let maps = maps()?;
-    let (gx, gz) = (x / 32768.0 - 0.5, zz / 32768.0 - 0.5);
-    let (c0, r0) = (gx.floor(), gz.floor());
-    let (fx, fz) = (gx - c0, gz - r0);
-    let bilinear = |f: &dyn Fn(i64, i64) -> f64| {
-        let (c, r) = (c0 as i64, r0 as i64);
-        (f(c, r) * (1.0 - fx) + f(c + 1, r) * fx) * (1.0 - fz) + (f(c, r + 1) * (1.0 - fx) + f(c + 1, r + 1) * fx) * fz
-    };
-    let base = bilinear(&|c, r| {
-        let (c, r) = (c.clamp(0, WIDTH as i64 - 1) as usize, r.clamp(0, HEIGHT as i64 - 1) as usize);
-        maps.elevation[r * WIDTH + c] as f64
-    })
-    .min(126.0);
-    let levels = LEVELS.get()?;
-    let base = levels[base as usize] + (levels[base as usize + 1] - levels[base as usize]) * base.fract();
-    let edge = smooth((bilinear(&share) - 0.55) / 0.4);
-    Some(base + RISE * edge * ranges(x, zz))
-}
-
-/// How much of the cells about world cell (col, row) are the shaped region
-/// (0..1, nearer cells weighing more).
-fn share(col: i64, row: i64) -> f64 {
-    let mut inside = 0.0;
-    let mut total = 0.0;
-    for dr in -2..=2i64 {
-        for dc in -2..=2i64 {
-            let w = 1.0 / (1.0 + (dr * dr + dc * dc) as f64);
-            total += w;
-            let (c, r) = (col + dc, row + dr);
-            let off = c < 0 || r < 0 || c >= WIDTH as i64 || r >= HEIGHT as i64;
-            if off || region(c, r) == Some(WROTHGARIAN) {
-                inside += w;
-            }
-        }
-    }
-    inside / total
-}
-
-/// The ranges' rise in 0..1: broad massifs (smooth noise some 15 cells
-/// across) and ridged crests on them, stretched east-west.
-fn ranges(x: f64, zz: f64) -> f64 {
-    let massif = smooth(0.5 + 0.9 * (noise(x / 500_000.0 + 3.7, zz / 350_000.0 - 1.3) + 0.5 * noise(x / 230_000.0, zz / 160_000.0)));
-    let r = ridged(x / 330_000.0, zz / 200_000.0);
-    massif * (0.3 + 0.7 * r.powf(2.2))
 }
 
 fn smooth(t: f64) -> f64 {

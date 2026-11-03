@@ -1,6 +1,6 @@
 //! relief_walk REGION,LOCATION TURNS KEY [terrain]: hold KEY (hex scancode)
 //! for TURNS turns from the place, printing the player's x, y, z (and the
-//! terrain mode's level under them) every 25 turns.
+//! terrain mode's rise there) every 25 turns.
 use daggerfall::engine::{Engine, Input, Options};
 fn main() {
     let a: Vec<String> = std::env::args().collect();
@@ -18,8 +18,8 @@ fn main() {
         }
         if t % 25 == 0 || t == turns - 1 {
             let s = e.state();
-            let l = daggerfall::relief::level(s.x as f64, daggerfall::relief::ORIGIN_Z - s.z as f64);
-            println!("{t}: x {} y {} z {} level {:?} ({:.1} s)", s.x, s.y, s.z, l.map(|l| l as i32), t0.elapsed().as_secs_f32());
+            let l = daggerfall::relief::rise(s.x as f64, daggerfall::relief::ORIGIN_Z - s.z as f64);
+            println!("{t}: x {} y {} z {} rise {:?} ({:.1} s)", s.x, s.y, s.z, l.map(|l| l as i32), t0.elapsed().as_secs_f32());
         }
     }
 }
