@@ -390,6 +390,11 @@ fn grow(m: &mut Machine) {
     let q = quarter(m, m.r32(SLOT));
     let mut hi = q.wrapping_add(m.r32(HEIGHTS));
     let mut ov = q.wrapping_add(m.r32(FOURTH));
+    // (the terrain mode's levels are flattened about the region's
+    // locations: relief.rs, noted here)
+    if m.terrain {
+        crate::relief::note_locations(m);
+    }
     for _ in 0..0x80 {
         for _ in 0..0x80 {
             let v = m.r8(src);
@@ -636,7 +641,14 @@ pub fn tiles(m: &mut Machine) {
 
 /// C3FCB: heights' bit 7 where the square's diagonals differ.
 pub fn diagonals(m: &mut Machine) {
-    let lvl = |m: &Machine, a: u32| m.r32(0xC_29B8 + ((m.r8(a) & 0x7F) as u32) * 4);
+    // (the terrain mode's levels where it shapes: relief.rs)
+    let base = m.r32(HEIGHTS);
+    let relief = crate::relief::map_levels(m);
+    // (past the map's last row the original reads on into what follows)
+    let lvl = |m: &Machine, a: u32| match relief.as_ref().and_then(|r| r.get(a.wrapping_sub(base) as usize)) {
+        Some(&l) => l as i32 as u32,
+        None => m.r32(0xC_29B8 + ((m.r8(a) & 0x7F) as u32) * 4),
+    };
     let mut row = m.r32(HEIGHTS);
     for _ in 0..0x100 {
         let mut p = row;

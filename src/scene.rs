@@ -539,6 +539,8 @@ pub struct Ground {
     pub flat_file: u32,
     pub slots: [u32; 4],
     pub levels: Vec<f32>,
+    /// The terrain mode's level per height map entry (relief.rs), when on.
+    pub relief: Option<Vec<f32>>,
     pub origin_z: f64,
     pub file: u32,
     /// The maps' fingerprint (a new mesh when it changes).
@@ -556,6 +558,15 @@ impl Ground {
             && self.slots == [0, 1, 2, 3].map(|i| m.r32(SLOTS + 4 * i))
             && self.file == m.r16(GROUND_FILE) as u32
             && self.flat_file == m.r16(FLAT_FILE) as u32
+    }
+
+    /// The level of the height map's entry `i` (the terrain mode's where
+    /// it shapes).
+    fn level(&self, i: usize) -> f32 {
+        match &self.relief {
+            Some(r) => r[i],
+            None => self.levels[(self.heights[i] & 0x7F) as usize],
+        }
     }
 
     fn read(m: &Machine) -> Option<Ground> {
@@ -578,7 +589,8 @@ impl Ground {
             key = (key ^ v as u64).wrapping_mul(0x100_0000_01B3);
         }
         key ^= (file as u64) << 40 ^ (flat_file as u64) << 52;
-        Some(Ground { heights, rotations, tiles, flat_file, slots, levels, origin_z: s(m, ORIGIN_Z), file, key })
+        let relief = crate::relief::map_levels(m);
+        Some(Ground { heights, rotations, tiles, flat_file, slots, levels, relief, origin_z: s(m, ORIGIN_Z), file, key })
     }
 
     /// The loaded cells' nature flats as 13E69C stands them (upright on the
@@ -598,7 +610,7 @@ impl Ground {
                     if t == 0 || t > 0x21 {
                         continue;
                     }
-                    let y = -self.levels[(self.heights[i] & 0x7F) as usize];
+                    let y = -self.level(i);
                     let b = Billboard {
                         pos: [(tx * 256) as f64, y as f64, self.origin_z - (tz * 256) as f64],
                         pic: (self.flat_file << 7) | (t - 1),
@@ -632,8 +644,7 @@ impl Ground {
         let loaded = |tx: i64, tz: i64| cells.iter().any(|&(cx, cz)| (cx..cx + 128).contains(&tx) && (cz..cz + 128).contains(&tz));
         let idx = |tx: i64, tz: i64| ((tz as usize & 0xFF) << 8) | (tx as usize & 0xFF);
         let corner = |tx: i64, tz: i64| -> [f32; 3] {
-            let hb = self.heights[idx(tx, tz)] & 0x7F;
-            [((tx - x0) * 256) as f32, -self.levels[hb as usize], -(((tz - z0) * 256) as f32)]
+            [((tx - x0) * 256) as f32, -self.level(idx(tx, tz)), -(((tz - z0) * 256) as f32)]
         };
         let turn = |r: u8| -> [[f32; 2]; 4] {
             let q = [[0.0, 0.0], [64.0, 0.0], [0.0, 64.0], [64.0, 64.0]];

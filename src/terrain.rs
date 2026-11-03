@@ -219,19 +219,23 @@ fn steps(m: &mut Machine) {
 /// 13E84F: the height levels along the y axis.
 fn levels(m: &mut Machine) {
     for i in 0..0x80u32 {
-        let h = m.r32(LEVELS + 4 * i).wrapping_neg().wrapping_sub(m.r32(CAM_Y));
-        for (k, (a, b)) in [(LEVEL_X, LEVEL_X + 0x200), (LEVEL_Y, LEVEL_Y + 0x200), (LEVEL_Z, LEVEL_Z + 0x200)]
-            .into_iter()
-            .enumerate()
-        {
-            let (lo, hi) = imul(m.r32(AXES + 0xC + 4 * k as u32), h);
-            let (lo, c) = lo.overflowing_add(0x80);
-            let hi = hi.wrapping_add(c as u32);
-            let v = (lo >> 8) | (hi << 24);
-            m.w32(a + 4 * i, v);
-            m.w32(b + 4 * i, v);
+        let v = along_y(m, m.r32(LEVELS + 4 * i));
+        for (k, (a, b)) in [(LEVEL_X, LEVEL_X + 0x200), (LEVEL_Y, LEVEL_Y + 0x200), (LEVEL_Z, LEVEL_Z + 0x200)].into_iter().enumerate() {
+            m.w32(a + 4 * i, v[k]);
+            m.w32(b + 4 * i, v[k]);
         }
     }
+}
+
+/// A level less the eye's y along the y axis, rounded (13E84F's x, y, z).
+fn along_y(m: &Machine, level: u32) -> [u32; 3] {
+    let h = level.wrapping_neg().wrapping_sub(m.r32(CAM_Y));
+    std::array::from_fn(|k| {
+        let (lo, hi) = imul(m.r32(AXES + 0xC + 4 * k as u32), h);
+        let (lo, c) = lo.overflowing_add(0x80);
+        let hi = hi.wrapping_add(c as u32);
+        (lo >> 8) | (hi << 24)
+    })
 }
 
 /// 13E8C8: the grid's corners. None where the original faults.
@@ -263,9 +267,14 @@ fn grid(m: &mut Machine) -> Option<()> {
                 return None;
             }
             let h = m.r8(idx.wrapping_add(m.r32(HEIGHTS))) as u32;
-            let x = m.r32(imm::X).wrapping_sub(m.r32(h * 4 + LEVEL_X));
-            let y = m.r32(imm::Y).wrapping_sub(m.r32(h * 4 + LEVEL_Y));
-            let z = m.r32(imm::Z).wrapping_sub(m.r32(h * 4 + LEVEL_Z));
+            // (the terrain mode's level where it shapes: relief.rs)
+            let l = match crate::relief::at_index(m, idx & 0xFFFF) {
+                Some(l) => along_y(m, l as u32),
+                None => [m.r32(h * 4 + LEVEL_X), m.r32(h * 4 + LEVEL_Y), m.r32(h * 4 + LEVEL_Z)],
+            };
+            let x = m.r32(imm::X).wrapping_sub(l[0]);
+            let y = m.r32(imm::Y).wrapping_sub(l[1]);
+            let z = m.r32(imm::Z).wrapping_sub(l[2]);
             let mut cl = h | 0x10;
             if gt(z, 0xFFFE_D400) {
                 m.w32(edi.wrapping_add(GRID_X), x);

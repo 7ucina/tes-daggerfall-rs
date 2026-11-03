@@ -402,7 +402,10 @@ fn fs(i: VOut) -> @location(0) vec4<f32> {
         lit = sunlit(i.wp, n);
         diffuse *= lit;
     }
-    let ambient = u.light.x * (0.85 + 0.15 * max(-n.y, 0.0));
+    // (the ground and land the more by their slope: the sky's light falls
+    // on a level face, less on a mountainside)
+    let up = max(-n.y, 0.0);
+    let ambient = u.light.x * select(0.85 + 0.15 * up, 0.45 + 0.55 * up * up, (i.flags & 12u) != 0u);
     // the game's lights (the player's own among them) as 155610 adds
     // them: count x 256 / distance shade levels within their reach, here in
     // linear light over the scene's level, eased off near the reach, warm

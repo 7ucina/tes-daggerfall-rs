@@ -240,6 +240,10 @@ pub fn plane_height(m: &mut Machine, tri: u32, x: u32, z: u32) -> u32 {
 
 /// One height level of the terrain map cell `i` (16-bit index), << 8.
 fn level(m: &Machine, i: u32) -> u32 {
+    // (the terrain mode's levels where it shapes: relief.rs)
+    if let Some(l) = crate::relief::at_index(m, i & 0xFFFF) {
+        return (l as u32) << 8;
+    }
     let b = m.r8(m.r32(0xC_28BC).wrapping_add(i & 0xFFFF)) as u32 & 0x7F;
     m.r32(0xC_29B8 + 4 * b) << 8
 }

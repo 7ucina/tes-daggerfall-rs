@@ -12,7 +12,7 @@
 //! put on its disk at the start for the load screen.
 //!   daggerfall [--intro] [--quick | --class N | --quiz ABC.. | --start R,L,t|d] [--name NAME]
 //!               [--saves DIR] [--mute] [--plot] [--fixes | --fix A,B..] [--list-fixes] [--fps N]
-//!               [--enhanced | --far KM] [--gpu [--gpu-near] [--gpu-smooth] [--gpu-narrow]]
+//!               [--enhanced | --far KM] [--terrain] [--gpu [--gpu-near] [--gpu-smooth] [--gpu-narrow]]
 //!   daggerfall --play SCRIPT [--out DIR] ...    (headless: script.rs)
 //!   daggerfall --shot OUT.ppm [--turns N] [--press SCAN,...] [--wav OUT.wav] (and the above)
 //! (DAGGER_EXE: FALL.EXE.) --quick, --class or --quiz skip the title menu
@@ -35,6 +35,9 @@
 //! original's): outdoors the whole town about the player, the trees out to
 //! 800 m and the world's terrain out to 4 km (--far KM another reach). The
 //! game played is the original's to the byte either way (tests/farview.rs).
+//! --terrain is a change to the game itself (daggerfall::relief): regions'
+//! ground reshaped to their lore and walked on (so far the Wrothgarian
+//! Mountains' ranges).
 use std::num::NonZeroU32;
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
@@ -688,7 +691,8 @@ fn options(opt: &dyn Fn(&str) -> Option<String>) -> Options {
         start.location = Some(hex(1));
         start.dungeon = Some(p.get(2).is_some_and(|k| k.starts_with('d')));
     }
-    Options { creation, name: opt("--name").unwrap_or_default(), sound, fixes, ..start }
+    let terrain = std::env::args().any(|a| a == "--terrain");
+    Options { creation, name: opt("--name").unwrap_or_default(), sound, fixes, terrain, ..start }
 }
 
 fn main() {

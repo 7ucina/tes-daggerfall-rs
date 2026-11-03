@@ -275,7 +275,7 @@ impl FarView {
         let levels: Vec<f64> = (0..128).map(|b| s(LEVELS + 4 * b)).collect();
         let bands: Vec<u8> = (0..0x40).map(|i| m.r8(BANDS + i)).collect();
         let world = self.world.as_mut()?;
-        let g = Grid::build(world, x, zz, self.reach as f64, &levels, &bands, None);
+        let g = Grid::build(world, x, zz, self.reach as f64, &levels, &bands, None, m.terrain);
         let colour = g.band.iter().map(|&b| colours[b as usize].map(|v| v.clamp(0.0, 255.0) as u8)).collect();
         Some(Land {
             x0: g.x0,
@@ -363,8 +363,9 @@ impl FarView {
             width: world.width,
             map: m.mem[heights..heights + 0x1_0000].to_vec(),
             levels: levels.iter().map(|&l| l as f32).collect(),
+            relief: crate::relief::map_levels(m),
         });
-        let grid = Grid::build(world, cam[0], origin_z - cam[2], reach, &levels, &bands, local);
+        let grid = Grid::build(world, cam[0], origin_z - cam[2], reach, &levels, &bands, local, m.terrain);
         // the horizon's row: a far point straight ahead at the eye's height
         let ahead = inv_dir(&inv, 0.0, 0.0);
         let far_pt = [ahead[0] * 1e6, 0.0, ahead[2] * 1e6];
@@ -649,6 +650,8 @@ struct Local {
     width: u32,
     map: Vec<u8>,
     levels: Vec<f32>,
+    /// The terrain mode's level per entry (relief.rs), when on.
+    relief: Option<Vec<f32>>,
 }
 
 impl Local {
@@ -657,8 +660,8 @@ impl Local {
         if tx < 0 || tz < 0 || !self.cells.contains(&(((tz >> 7) as u32).wrapping_mul(self.width).wrapping_add((tx >> 7) as u32))) {
             return None;
         }
-        let b = self.map[((tz as usize & 0xFF) << 8) | (tx as usize & 0xFF)] & 0x7F;
-        Some(self.levels[b as usize])
+        let i = ((tz as usize & 0xFF) << 8) | (tx as usize & 0xFF);
+        Some(self.relief.as_ref().map_or_else(|| self.levels[self.map[i] as usize & 0x7F], |r| r[i]))
     }
 
     /// The level and slope at world x and flipped z, bilinear over its
@@ -678,7 +681,9 @@ impl Local {
 }
 
 impl Grid {
-    fn build(world: &mut World, x: f64, zz: f64, reach: f64, levels: &[f64], bands: &[u8], local: Option<Local>) -> Grid {
+    /// `terrain`: the terrain mode's heights where it reshapes (relief.rs).
+    #[allow(clippy::too_many_arguments)]
+    fn build(world: &mut World, x: f64, zz: f64, reach: f64, levels: &[f64], bands: &[u8], local: Option<Local>, terrain: bool) -> Grid {
         let k = (reach / 32768.0).ceil() as i32 + 1;
         let (c0, r0) = ((x / 32768.0).floor() as i32 - k, (zz / 32768.0).floor() as i32 - k);
         let cells = (2 * k + 1) as usize;
@@ -692,6 +697,10 @@ impl Grid {
                 let hb = c.h[si][sj];
                 level[pi * n + pj] = levels[hb as usize & 0x7F] as f32;
                 band[pi * n + pj] = band_of(bands, hb as f64, c.climate) as u8;
+                let place = ((c0 + cj as i32) as f64 * 32768.0 + sj as f64 * 8192.0, (r0 + ci as i32) as f64 * 32768.0 + si as f64 * 8192.0);
+                if let Some(l) = terrain.then(|| crate::relief::level(place.0, place.1)).flatten() {
+                    level[pi * n + pj] = l as f32;
+                }
             }
         }
         Grid { x0: c0 as f64 * 32768.0, z0: r0 as f64 * 32768.0, n, level, band, local }

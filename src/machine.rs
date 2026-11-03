@@ -53,6 +53,9 @@ pub struct Machine {
     /// The optional fixes on (fixes.rs: a bit each); 0, the default, is
     /// the original to the byte.
     pub fixes: u64,
+    /// The terrain mode (relief.rs: regions' ground reshaped; a change to
+    /// the game). Off, the default, is the original's ground.
+    pub terrain: bool,
     /// The message of a fatal box raised where no hooks reach (the object
     /// pool's bad-pointer report): tests log it as the box's call.
     pub unhooked_fatal: Option<u32>,
@@ -79,7 +82,7 @@ impl Machine {
             mem[o.base as usize..o.base as usize + o.data.len()].copy_from_slice(&o.data);
         }
         let root = image.path.as_deref().and_then(root_for);
-        Machine { mem, dpmi_top: 0, dos: Dos::new(root), fault: Cell::new(false), guards: Cell::new(0), stopped: Cell::new(false), journal: Vec::new(), stopped_top: Cell::new(0), last_latched: Cell::new(false), bounding: Cell::new(false), last_bounded: Cell::new(false), nest: Cell::new(0), text_nest: Cell::new(0), visits: RefCell::new(Vec::new()), exit_code: None, fixes: 0, unhooked_fatal: None, spec: None }
+        Machine { mem, dpmi_top: 0, dos: Dos::new(root), fault: Cell::new(false), guards: Cell::new(0), stopped: Cell::new(false), journal: Vec::new(), stopped_top: Cell::new(0), last_latched: Cell::new(false), bounding: Cell::new(false), last_bounded: Cell::new(false), nest: Cell::new(0), text_nest: Cell::new(0), visits: RefCell::new(Vec::new()), exit_code: None, fixes: 0, terrain: false, unhooked_fatal: None, spec: None }
     }
 
     /// The bytes at `a..a+n`, or None (noting a fault) past MEM_TOP.
@@ -261,6 +264,7 @@ impl Machine {
             visits: RefCell::new(Vec::new()),
             exit_code: None,
             fixes: 0,
+            terrain: false,
             unhooked_fatal: None,
             spec: None,
         }
@@ -285,6 +289,7 @@ impl Machine {
             visits: self.visits.clone(),
             exit_code: self.exit_code,
             fixes: self.fixes,
+            terrain: self.terrain,
             unhooked_fatal: self.unhooked_fatal,
             spec: self.spec.clone(),
         }

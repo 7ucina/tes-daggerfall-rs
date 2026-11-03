@@ -132,6 +132,9 @@ pub struct Options {
     /// The optional fixes on (fixes.rs, `Machine::fixes`); 0, the default,
     /// plays the original's bugs as they are.
     pub fixes: u64,
+    /// The terrain mode (relief.rs, `Machine::terrain`): regions' ground
+    /// reshaped to their lore, walked on. Off, the default, is the original's.
+    pub terrain: bool,
 }
 
 /// What generate.c's 9063D does last, once the screens have set the
@@ -1847,6 +1850,7 @@ impl Engine {
         let b = boot::boot(img, &["Z.CFG"], &["PATH=C:\\"]).ok_or("boot")?;
         let mut e = Engine { m: b.m, h: Defaults::default() };
         e.m.fixes = opts.fixes;
+        e.m.terrain = opts.terrain;
         if opts.sound {
             let dir = Image::path().parent().map(|p| p.to_path_buf()).unwrap_or_default();
             e.h.audio = Some(Box::new(crate::engineaudio::Audio::load(&dir)?));
@@ -1863,6 +1867,7 @@ impl Engine {
         let b = boot::boot(img, &["Z.CFG"], &["PATH=C:\\"]).ok_or("boot")?;
         let mut e = Engine { m: b.m, h: Defaults { feed: Some(feed), ..Defaults::default() } };
         e.m.fixes = opts.fixes;
+        e.m.terrain = opts.terrain;
         if opts.sound {
             let dir = Image::path().parent().map(|p| p.to_path_buf()).unwrap_or_default();
             e.h.audio = Some(Box::new(crate::engineaudio::Audio::load(&dir)?));
