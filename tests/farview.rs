@@ -30,6 +30,7 @@ fn capturing(e: &mut Engine) {
     e.h.scene_capture = true;
     e.h.scene_reach = 0x8000;
     e.h.scene_land = 12.0;
+    e.h.scene_wide = 2.0;
 }
 
 /// `same_game_at` with `setup` making the second engine's difference.

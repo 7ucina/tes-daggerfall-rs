@@ -218,6 +218,7 @@ fn place(m: &mut Machine, at: u32, pic: u32) {
 /// 3478D (see the module doc). None where the original stops (a fault,
 /// or a file load ended the game).
 pub fn sky(m: &mut Machine, h: &mut impl SkyHooks) -> Option<()> {
+    no_day();
     if m.r8(VIEW_ON) == 0 {
         return Some(());
     }
@@ -423,10 +424,41 @@ fn sky_at(m: &Machine, y: u32) -> (u32, u32, u32) {
     (turn >> 9, turn & 0x1FF, off)
 }
 
+/// Where the day sky last drawn came from (a modern renderer's, to draw
+/// the panorama past the original's 320 columns; noted, nothing written):
+/// the two pictures (512 x D5h rows each), the half drawn from the second
+/// (`other`), the panorama column at screen column 0 (of 2048: half << 9 |
+/// column), the picture row at screen row 0, the rows drawn (the rest
+/// `fill`).
+#[derive(Clone, Copy, Debug)]
+pub struct DaySky {
+    pub pics: [u32; 2],
+    pub other: u32,
+    pub start: u32,
+    pub off_rows: u32,
+    pub down: u32,
+    pub fill: u8,
+}
+
+thread_local! {
+    static LAST_DAY: std::cell::Cell<Option<DaySky>> = const { std::cell::Cell::new(None) };
+}
+
+/// The day sky drawn last on this thread (none at night or overcast).
+pub fn last_day() -> Option<DaySky> {
+    LAST_DAY.get()
+}
+
+/// The sky drawn by night or overcast: no day panorama.
+pub fn no_day() {
+    LAST_DAY.set(None);
+}
+
 /// 356EF: the day sky behind the view, its rows below the horizon `y`
 /// in the picture's last colour; an overcast or foggy sky (weather kind
 /// 3, or 80h) a flat 77h.
 fn day_sky(m: &mut Machine, y: u32, class: u32) -> Option<()> {
+    LAST_DAY.set(None);
     m.w8(NIGHT_LOADED, 0);
     let n = rows(m);
     let w = m.r8(WEATHERS.wrapping_add(class));
@@ -437,6 +469,14 @@ fn day_sky(m: &mut Machine, y: u32, class: u32) -> Option<()> {
     let (half, col, off) = sky_at(m, y);
     let other = if m.r32(MINUTES) % 0x5A0 < 0x2D0 { 0 } else { 2 };
     let down = y.wrapping_add(0x4B);
+    LAST_DAY.set(Some(DaySky {
+        pics: [m.r32(SKY_A), m.r32(SKY_B)],
+        other,
+        start: (half << 9) | col,
+        off_rows: off >> 9,
+        down,
+        fill: m.r8(m.r32(SKY_A).wrapping_add(0x1_AA02)),
+    }));
     let width = 0x1FF - col;
     let pic = |m: &Machine, h: u32| if h == other { m.r32(SKY_B) } else { m.r32(SKY_A) };
     if width >= ROW {

@@ -12,7 +12,7 @@
 //! put on its disk at the start for the load screen.
 //!   daggerfall [--intro] [--quick | --class N | --quiz ABC.. | --start R,L,t|d] [--name NAME]
 //!               [--saves DIR] [--mute] [--plot] [--fixes | --fix A,B..] [--list-fixes] [--fps N]
-//!               [--enhanced | --far KM] [--gpu [--gpu-near] [--gpu-smooth]]
+//!               [--enhanced | --far KM] [--gpu [--gpu-near] [--gpu-smooth] [--gpu-narrow]]
 //!   daggerfall --play SCRIPT [--out DIR] ...    (headless: script.rs)
 //!   daggerfall --shot OUT.ppm [--turns N] [--press SCAN,...] [--wav OUT.wav] (and the above)
 //! (DAGGER_EXE: FALL.EXE.) --quick, --class or --quiz skip the title menu
@@ -493,6 +493,7 @@ impl ApplicationHandler for App {
             self.gpu = gpu::Windowed::new(window.clone());
             if let Some(g) = self.gpu.as_mut() {
                 g.set_smooth(std::env::args().any(|a| a == "--gpu-smooth"));
+                g.set_wide(gpu_wide() > 1.0);
             }
             if self.gpu.is_none() {
                 eprintln!("no GPU for --gpu: the original's renderer");
@@ -599,6 +600,13 @@ fn long_view(engine: &mut Engine) {
 /// unless --gpu-near keeps the original's cut-off.
 fn gpu_reach() -> u32 {
     if std::env::args().any(|a| a == "--gpu-near") { 0 } else { 0x8000 }
+}
+
+/// How many times the original's view across the modern renderer may show
+/// (its picture widened to the window's shape): 2 unless --gpu-narrow
+/// (the original's own framing).
+fn gpu_wide() -> f32 {
+    if std::env::args().any(|a| a == "--gpu-narrow") { 1.0 } else { 2.0 }
 }
 
 /// The modern renderer's coarse land (kilometres): 12 unless --gpu-near.
@@ -714,6 +722,7 @@ fn main() {
             engine.h.scene_capture = true;
             engine.h.scene_reach = gpu_reach();
             engine.h.scene_land = gpu_land();
+            engine.h.scene_wide = gpu_wide();
         }
         let mut saved = std::collections::HashMap::new();
         script::play(&mut engine, &driver, &mut |e: &Engine| {
@@ -778,6 +787,7 @@ fn main() {
             engine.h.scene_capture = true;
             engine.h.scene_reach = gpu_reach();
             engine.h.scene_land = gpu_land();
+            engine.h.scene_wide = gpu_wide();
         }
         // GPU_TRACE=FILE: each turn's game time and, with --gpu, a whole GPU
         // frame's (drawn at 1920 x 1200 and waited for), to FILE (ms)
@@ -829,7 +839,13 @@ fn main() {
                 let sc = &sc;
                 let mut g = gpu::headless().expect("a GPU for --gpu");
                 g.smooth = std::env::args().any(|a| a == "--gpu-smooth");
-                let (w, h) = (320 * k, 200 * k);
+                g.wide = gpu_wide() > 1.0;
+                // --gpu-size WxH: the shot's size (else N times 320 x 200)
+                let size = opt("--gpu-size").and_then(|v| {
+                    let (a, b) = v.split_once('x')?;
+                    Some((a.parse().ok()?, b.parse().ok()?))
+                });
+                let (w, h) = size.unwrap_or((320 * k, 200 * k));
                 let rgba = g.shot(sc, &frame[..], w, h);
                 // GPU_BENCH=N: the frame drawn N times more, timed
                 if let Some(n) = std::env::var("GPU_BENCH").ok().and_then(|v| v.parse::<u32>().ok()) {
@@ -879,6 +895,7 @@ fn main() {
         engine.h.scene_capture = std::env::args().any(|a| a == "--gpu");
         engine.h.scene_reach = gpu_reach();
         engine.h.scene_land = gpu_land();
+        engine.h.scene_wide = gpu_wide();
         run_game(engine, game, root);
     });
     let use_gpu = args.iter().any(|a| a == "--gpu");

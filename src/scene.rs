@@ -170,6 +170,10 @@ pub struct Scene {
     /// distance 155610 lights within). Within it a light adds count x 256
     /// / distance shade levels (of 3Fh).
     pub lights: Vec<([f32; 3], f32, f32)>,
+    /// The day sky's panorama (none by night or overcast, or where it
+    /// doesn't reproduce the original's 320 columns): its two pictures
+    /// (512 x rows each, side by side) and where the view sits in it.
+    pub sky: Option<Arc<SkyPanorama>>,
     /// The pictures' clock [1343C0] (animated flats by the clock).
     pub clock: u32,
     /// The weather the original drew over the view (3533F): 0 none, 4 snow
@@ -182,6 +186,63 @@ pub struct Scene {
     /// The light's brightness: its level (0..3Fh, the shade row 12A4F0
     /// patches in) over the day's 1Fh.
     pub brightness: f32,
+}
+
+/// The day sky's panorama (sky.rs `DaySky`): the pictures A | B (1024
+/// wide), their rows, and the view's place.
+#[derive(Clone, Debug)]
+pub struct SkyPanorama {
+    pub texels: Vec<u8>,
+    pub rows: u32,
+    pub other: u32,
+    pub start: u32,
+    pub off_rows: u32,
+    pub down: u32,
+    pub fill: u8,
+}
+
+impl SkyPanorama {
+    /// The colour at virtual screen column `x` (any), row `y`.
+    pub fn at(&self, x: i32, y: u32) -> u8 {
+        if y >= self.down {
+            return self.fill;
+        }
+        let col = (self.start as i32 + x).rem_euclid(2048) as u32;
+        let half = col >> 9;
+        let pic = if half == self.other { 1 } else { 0 };
+        let row = (self.off_rows + y).min(self.rows - 1);
+        self.texels[(row * 1024 + pic * 512 + (col & 0x1FF)) as usize]
+    }
+}
+
+/// The day sky's panorama as sky.rs last drew it, checked against the
+/// original's screen `before` (its sky rows); `last` kept when the same.
+pub fn panorama(m: &Machine, before: &[u8], last: Option<&Arc<SkyPanorama>>) -> Option<Arc<SkyPanorama>> {
+    let d = crate::sky::last_day()?;
+    let rows = 0x1_AA02u32 / 0x200;
+    let make = |last: Option<&Arc<SkyPanorama>>| -> Option<Arc<SkyPanorama>> {
+        let (a, b) = (d.pics[0] as usize, d.pics[1] as usize);
+        let n = (rows * 512) as usize;
+        let (pa, pb) = (m.mem.get(a..a + n)?, m.mem.get(b..b + n)?);
+        if let Some(l) = last {
+            let same = (0..rows as usize).all(|r| l.texels[r * 1024..r * 1024 + 512] == pa[r * 512..r * 512 + 512]
+                && l.texels[r * 1024 + 512..r * 1024 + 1024] == pb[r * 512..r * 512 + 512]);
+            if same {
+                return Some(Arc::new(SkyPanorama { start: d.start, off_rows: d.off_rows, down: d.down, other: d.other, fill: d.fill, texels: l.texels.clone(), rows }));
+            }
+        }
+        let mut texels = vec![0u8; (rows * 1024) as usize];
+        for r in 0..rows as usize {
+            texels[r * 1024..r * 1024 + 512].copy_from_slice(&pa[r * 512..r * 512 + 512]);
+            texels[r * 1024 + 512..r * 1024 + 1024].copy_from_slice(&pb[r * 512..r * 512 + 512]);
+        }
+        Some(Arc::new(SkyPanorama { texels, rows, other: d.other, start: d.start, off_rows: d.off_rows, down: d.down, fill: d.fill }))
+    };
+    let p = make(last)?;
+    // it must give the original's sky where it drew it
+    let n = d.down.min(200);
+    let ok = before.len() == 64000 && (0..n).step_by(7).all(|y| (0..320).step_by(13).all(|x| p.at(x, y) == before[(y * 320 + x as u32) as usize]));
+    ok.then_some(p)
 }
 
 /// The screen [143550] as it stands (320 x 200).
@@ -284,7 +345,12 @@ pub fn models_into(m: &Machine, sc: &mut Scene, skip: &[u32], meshes: &mut Meshe
 /// The flats queue's billboards (those already in `sc` left out) into it.
 pub fn billboards_into(m: &Machine, sc: &mut Scene) {
     let had = sc.billboards.len();
-    let mut far = Scene { camera: sc.camera, ..Scene::default() };
+    // the flats' places are in the pass's own view (a wider one, maybe)
+    let mut camera = sc.camera;
+    for (i, v) in camera.view.iter_mut().flatten().enumerate() {
+        *v = s(m, VIEW + 4 * i as u32) / (1u64 << 28) as f64;
+    }
+    let mut far = Scene { camera, ..Scene::default() };
     billboards(m, &mut far);
     let near: Vec<(u32, [i64; 3])> =
         sc.billboards[..had].iter().map(|b| (b.pic, b.pos.map(|v| v as i64))).collect();

@@ -311,6 +311,11 @@ pub struct Defaults {
     /// its source, kept while the grid stays put.
     pub scene_land: f32,
     land_source: Option<Box<crate::farview::FarView>>,
+    /// The last day sky panorama (its pictures reused while the same).
+    last_sky: Option<std::sync::Arc<crate::scene::SkyPanorama>>,
+    /// With a capture: how many times the original's view the captured
+    /// models reach across (a wide screen's; 1 the original's).
+    pub scene_wide: f32,
     /// Inside a noted weather call.
     weather_pass: bool,
     /// Other towns read for the scene, by location id: their buildings
@@ -406,13 +411,17 @@ impl Defaults {
     /// into `sc` (what the original queued itself left out).
     fn far_capture(&mut self, m: &mut Machine, sc: &mut crate::scene::Scene) {
         let own = m.r32(crate::fog::FAR) >> 8;
-        let reach = self.scene_reach.max(own);
+        let reach = if sc.area == 1 { self.scene_reach.max(own) } else { own };
         let skip = crate::scene::queued_models(m);
+        let wide = self.scene_wide.max(1.0);
         let view = [m.r32(0xC_23B8), m.r32(0xC_23BC), m.r32(0xC_23C0), 0x13_6E00];
         self.far_pass = true;
         m.speculate((0, 0), |m| {
             let _ = m.guard(|m| {
                 m.w32(crate::fog::FAR, reach << 8);
+                // a wider frustum: the view's x scale (137725's [CEA78]) less
+                let sx = m.r32(0xC_EA78) as i32 as f32;
+                m.w32(0xC_EA78, (sx / wide) as i32 as u32);
                 for (addr, args) in [
                     (0x13_5E90, &[][..]),
                     (0x12_A4F0, &[]),
@@ -536,7 +545,7 @@ impl Defaults {
             let mut sc = crate::scene::capture(m, &self.dac, self.last_ground.as_ref(), &mut self.meshes);
             self.last_ground = sc.ground.clone();
             let t1 = t0.elapsed();
-            if self.scene_reach > 0 && sc.area == 1 {
+            if (self.scene_reach > 0 && sc.area == 1) || self.scene_wide > 1.0 {
                 self.far_capture(m, &mut sc);
             }
             let t2 = t0.elapsed();
@@ -554,6 +563,8 @@ impl Defaults {
                 eprintln!("capture {:?} far objects {:?} towns {:?} land {:?}", t1, t2 - t1, t3 - t2, t4 - t3);
             }
             sc.before = crate::scene::screen(m);
+            sc.sky = crate::scene::panorama(m, &sc.before, self.last_sky.as_ref());
+            self.last_sky = sc.sky.clone();
             self.scene = Some(sc);
             let drawn = self.answer_draw(m, addr, args);
             if let Some(sc) = self.scene.as_mut() {

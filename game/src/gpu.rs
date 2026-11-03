@@ -162,6 +162,14 @@ struct Uniforms {
     zenith: [f32; 4],
     /// The camera's place, wrapped to 2^20 units (the waves' world places).
     cam: [f32; 4],
+    /// The virtual frame: its width in the original's columns (320 at its
+    /// own shape, more on a wider screen) and the columns added each side.
+    frame: [f32; 4],
+    /// The day sky's panorama: its column at screen column 0, picture row
+    /// at row 0, rows drawn, the half from the second picture; its fill
+    /// colour and whether there is one.
+    pano: [u32; 4],
+    pano2: [u32; 4],
 }
 
 /// The shadows' map size, and the half-width and depth they cover (world
@@ -175,7 +183,8 @@ struct U { proj: vec4<f32>, view0: vec4<f32>, view1: vec4<f32>, view2: vec4<f32>
             bb_right: vec4<f32>, bb_flat: vec4<f32>, bb_up: vec4<f32>,
             sun: vec4<f32>, light: vec4<f32>, fog: vec4<f32>,
             sh_r: vec4<f32>, sh_u: vec4<f32>, sh_f: vec4<f32>, lamp: vec4<f32>,
-            lights: array<vec4<f32>, 16>, light_k: array<vec4<f32>, 4>, nlights: vec4<u32>, zenith: vec4<f32>, cam: vec4<f32> };
+            lights: array<vec4<f32>, 16>, light_k: array<vec4<f32>, 4>, nlights: vec4<u32>, zenith: vec4<f32>, cam: vec4<f32>,
+            frame: vec4<f32>, pano: vec4<u32>, pano2: vec4<u32> };
 @group(0) @binding(0) var<uniform> u: U;
 @group(0) @binding(1) var pics: texture_2d_array<u32>;
 @group(0) @binding(2) var pal: texture_2d<f32>;
@@ -185,6 +194,7 @@ struct U { proj: vec4<f32>, view0: vec4<f32>, view1: vec4<f32>, view2: vec4<f32>
 @group(0) @binding(6) var shadow_map: texture_depth_2d;
 @group(0) @binding(7) var shadow_cmp: sampler_comparison;
 @group(0) @binding(8) var water_mask: texture_2d<u32>;
+@group(0) @binding(9) var sky_pano: texture_2d<u32>;
 
 // water: the sky reflected (its horizon and overhead colours by the
 // reflection's height) over the water's own dark colour by the Fresnel
@@ -301,7 +311,7 @@ fn vs(vi: VIn) -> VOut {
     // the original's projection: column = x xs / z + xc, row = y ys / z + yc
     // over a 320 x 200 frame
     o.clip = vec4<f32>(
-        (v.x * u.proj.x + (u.proj.y - 160.0) * v.z) / 160.0,
+        (v.x * u.proj.x + (u.proj.y - 160.0) * v.z) / (u.frame.x * 0.5),
         (100.0 * v.z - (v.y * u.proj.z + u.proj.w * v.z)) / 100.0,
         // reverse depth: n / z, 1 at the near plane falling to 0 far off
         n,
@@ -444,13 +454,30 @@ fn vs_screen(@builtin(vertex_index) k: u32) -> SOut {
     let p = vec2<f32>(f32((k << 1u) & 2u), f32(k & 2u));
     var o: SOut;
     o.clip = vec4<f32>(p.x * 2.0 - 1.0, 1.0 - p.y * 2.0, 0.0, 1.0);
-    o.at = p * vec2<f32>(320.0, 200.0);
+    o.at = vec2<f32>(p.x * u.frame.x - u.frame.y, p.y * 200.0);
     return o;
 }
 
 fn sky_texel(p: vec2<i32>) -> vec3<f32> {
-    let q = clamp(p, vec2<i32>(0, 0), vec2<i32>(319, 199));
-    return textureLoad(pal, vec2<i32>(i32(textureLoad(screen, q, 0).r), 0), 0).rgb;
+    var q = clamp(p, vec2<i32>(-100000, 0), vec2<i32>(100000, 199));
+    var k: u32;
+    if (q.x >= 0 && q.x < 320) {
+        k = textureLoad(screen, q, 0).r;
+    } else if (u.pano2.y != 0u) {
+        // past the original's columns: its day sky's panorama
+        if (u32(q.y) >= u.pano.z) {
+            k = u.pano2.x;
+        } else {
+            let col = u32((i32(u.pano.x) + q.x) % 2048 + 2048) % 2048u;
+            let pic = select(0u, 1u, (col >> 9u) == u.pano.w);
+            let row = min(u.pano.y + u32(q.y), 212u);
+            k = textureLoad(sky_pano, vec2<i32>(i32(pic * 512u + (col & 511u)), i32(row)), 0).r;
+        }
+    } else {
+        // no panorama (night, overcast): the edge columns carried on
+        k = textureLoad(screen, vec2<i32>(clamp(q.x, 0, 319), q.y), 0).r;
+    }
+    return textureLoad(pal, vec2<i32>(i32(k), 0), 0).rgb;
 }
 
 // the original's sky, smoothed (bilinear between its palette colours),
@@ -458,7 +485,7 @@ fn sky_texel(p: vec2<i32>) -> vec3<f32> {
 @fragment
 fn fs_sky(i: SOut) -> @location(0) vec4<f32> {
     if (u.light.z < 0.5) {
-        return vec4<f32>(sky_texel(vec2<i32>(i32(i.at.x), i32(i.at.y))), 1.0);
+        return vec4<f32>(sky_texel(vec2<i32>(i32(floor(i.at.x)), i32(i.at.y))), 1.0);
     }
     let g = i.at - vec2<f32>(0.5);
     let p0 = vec2<i32>(floor(g));
@@ -525,6 +552,9 @@ fn fs_weather(i: SOut) -> @location(0) vec4<f32> {
 
 @fragment
 fn fs_over(i: SOut) -> @location(0) vec4<f32> {
+    if (i.at.x < 0.0 || i.at.x >= 320.0) {
+        discard;
+    }
     let p = vec2<i32>(i32(i.at.x), i32(i.at.y));
     if (textureLoad(mask, p, 0).r == 0u) {
         discard;
@@ -595,6 +625,11 @@ pub struct Gpu {
     pub lit: bool,
     /// The ground file's water colours (its record 0's), by palette entry.
     water_tex: wgpu::Texture,
+    /// The day sky's panorama, and the texels last sent.
+    pano_tex: wgpu::Texture,
+    pano_sent: Vec<u8>,
+    /// The picture widened to the target's shape (else the original's).
+    pub wide: bool,
     water_file: u32,
     start: std::time::Instant,
 }
@@ -661,6 +696,7 @@ impl Gpu {
                 entry(6, wgpu::BindingType::Texture { sample_type: wgpu::TextureSampleType::Depth, view_dimension: wgpu::TextureViewDimension::D2, multisampled: false }),
                 entry(7, wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Comparison)),
                 entry(8, utex(wgpu::TextureViewDimension::D2)),
+                entry(9, utex(wgpu::TextureViewDimension::D2)),
             ],
         });
         let pl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: None, bind_group_layouts: &[&layout], push_constant_ranges: &[] });
@@ -752,6 +788,7 @@ impl Gpu {
         let over_tex = tex(&device, 320, 200, 1, wgpu::TextureFormat::R8Uint);
         let mask_tex = tex(&device, 320, 200, 1, wgpu::TextureFormat::R8Uint);
         let water_tex = tex(&device, 256, 1, 1, wgpu::TextureFormat::R8Uint);
+        let pano_tex = tex(&device, 1024, 213, 1, wgpu::TextureFormat::R8Uint);
         let uniforms = device.create_buffer(&wgpu::BufferDescriptor {
             label: None,
             size: std::mem::size_of::<Uniforms>() as u64,
@@ -797,6 +834,7 @@ impl Gpu {
                     wgpu::BindGroupEntry { binding: 6, resource: wgpu::BindingResource::TextureView(&tv(shadows)) },
                     wgpu::BindGroupEntry { binding: 7, resource: wgpu::BindingResource::Sampler(&shadow_cmp) },
                     wgpu::BindGroupEntry { binding: 8, resource: wgpu::BindingResource::TextureView(&tv(&water_tex)) },
+                    wgpu::BindGroupEntry { binding: 9, resource: wgpu::BindingResource::TextureView(&tv(&pano_tex)) },
                 ],
             })
         };
@@ -846,6 +884,9 @@ impl Gpu {
             format,
             lit: true,
             water_tex,
+            pano_tex,
+            pano_sent: Vec::new(),
+            wide: true,
             water_file: u32::MAX,
             start: std::time::Instant::now(),
         })
@@ -1084,6 +1125,15 @@ impl Gpu {
         if let Some(row) = &sc.shade_row {
             write(&self.queue, &self.shade, 0, 256, 1, 1, row);
         }
+        // the virtual frame's width: the target's shape at the original's
+        // 200 rows (320 at 16:10 or narrower)
+        let vw = if self.wide { (200.0 * w as f32 / h.max(1) as f32).max(320.0) } else { 320.0 };
+        if let Some(p) = &sc.sky {
+            if self.pano_sent != p.texels {
+                write(&self.queue, &self.pano_tex, 0, 1024, p.rows.min(213), 1, &p.texels[..(1024 * p.rows.min(213)) as usize]);
+                self.pano_sent = p.texels.clone();
+            }
+        }
         let blank = [0u8; 64000];
         write(&self.queue, &self.sky_tex, 0, 320, 200, 1, if sc.before.len() == 64000 { &sc.before } else { &blank });
         let over: &[u8] = if screen.len() == 64000 { screen } else { &blank };
@@ -1136,6 +1186,9 @@ impl Gpu {
             nlights: [0; 4],
             zenith: [0.0; 4],
             cam: [(c[0] % 1_048_576.0) as f32, (c[1] % 1_048_576.0) as f32, (c[2] % 1_048_576.0) as f32, sc.weather as f32],
+            frame: [vw, (vw - 320.0) / 2.0, 0.0, 0.0],
+            pano: sc.sky.as_ref().map_or([0; 4], |p| [p.start, p.off_rows, p.down, p.other]),
+            pano2: [sc.sky.as_ref().map_or(0, |p| p.fill as u32), sc.sky.is_some() as u32, 0, 0],
         };
         let mut u = self.lighting(sc, u);
         u.zenith[3] = self.start.elapsed().as_secs_f32() % 3600.0;
@@ -1609,6 +1662,11 @@ impl Windowed {
     /// Textures filtered between texels.
     pub fn set_smooth(&mut self, on: bool) {
         self.gpu.smooth = on;
+    }
+
+    /// The picture widened to the window's shape.
+    pub fn set_wide(&mut self, on: bool) {
+        self.gpu.wide = on;
     }
 
     /// Draw a frame: `scene` (none: the original's frame alone) with the
