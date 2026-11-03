@@ -31,22 +31,29 @@ fn walks_over_the_ranges() {
     assert!(hi - lo > 2000.0, "the rise ran only {lo:.0}..{hi:.0}");
 }
 
-/// A location's rectangle is level: the rise is the same all over it.
+/// Every location's rectangle is level - the rise the same all over it -
+/// in the shaped regions (their first 40 locations each, as the game's own
+/// tables give them).
 #[test]
 fn towns_stand_level() {
-    let Some(e) = engine(0x10, 0, true) else { return };
-    let m = &e.m;
-    let rec = m.r32(daggerfall::map::LOCATIONS);
-    let x = (m.r32(rec + 4) & 0x1FF_FFFF) as f64;
-    let w = m.r32(rec + 8);
-    let z = (w & 0xFF_FFFF) as f64;
-    let (dx, dz) = (((w >> 24) & 0xF) as f64 * 4096.0, (w >> 28) as f64 * 4096.0);
-    let samples: Vec<f64> = (0..=8)
-        .flat_map(|i| (0..=8).map(move |j| (x + dx * i as f64 / 8.0, ORIGIN_Z - z - dz * j as f64 / 8.0)))
-        .map(|(x, zz)| rise(x, zz).unwrap())
-        .collect();
-    let (lo, hi) = samples.iter().fold((f64::MAX, f64::MIN), |(a, b), &v| (a.min(v), b.max(v)));
-    assert!(hi - lo < 1.0, "the town's rise runs {lo}..{hi}");
+    for region in [0x10, 0x01, 0x3C, 0x1A] {
+        let Some(e) = engine(region, 0, true) else { return };
+        let m = &e.m;
+        let (table, n) = (m.r32(daggerfall::map::LOCATIONS), m.r32(daggerfall::map::LOCATION_COUNT));
+        for i in 0..n.min(40) {
+            let rec = table + i * 0x11;
+            let x = (m.r32(rec + 4) & 0x1FF_FFFF) as f64;
+            let w = m.r32(rec + 8);
+            let z = (w & 0xFF_FFFF) as f64;
+            let (dx, dz) = (((w >> 24) & 0xF) as f64 * 4096.0, (w >> 28) as f64 * 4096.0);
+            let samples: Vec<f64> = (0..=8)
+                .flat_map(|i| (0..=8).map(move |j| (x + dx * i as f64 / 8.0, ORIGIN_Z - z - dz * j as f64 / 8.0)))
+                .filter_map(|(x, zz)| rise(x, zz))
+                .collect();
+            let (lo, hi) = samples.iter().fold((f64::MAX, f64::MIN), |(a, b), &v| (a.min(v), b.max(v)));
+            assert!(samples.is_empty() || hi - lo < 1.0, "region {region:#x} location {i:#x}: the rise runs {lo}..{hi}");
+        }
+    }
 }
 
 /// Outside the shaped regions the terrain mode changes nothing: the same

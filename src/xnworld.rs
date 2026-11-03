@@ -390,10 +390,8 @@ fn grow(m: &mut Machine) {
     let q = quarter(m, m.r32(SLOT));
     let mut hi = q.wrapping_add(m.r32(HEIGHTS));
     let mut ov = q.wrapping_add(m.r32(FOURTH));
-    // (the terrain mode's levels are flattened about the region's
-    // locations: relief.rs, noted here)
+    // (the terrain mode's rises made ahead about the cell: relief.rs)
     if m.terrain {
-        crate::relief::note_locations(m);
         let (cell, width) = (m.r32(SLOTS.wrapping_add(m.r32(SLOT))), m.r32(WIDTH).max(1));
         crate::relief::prefetch((cell % width) as i64, (cell / width) as i64);
     }

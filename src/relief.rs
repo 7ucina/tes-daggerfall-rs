@@ -87,18 +87,13 @@ fn profile(region: u8) -> Option<Profile> {
 
 /// The region map, read once.
 static REGIONS: OnceLock<Option<Vec<u8>>> = OnceLock::new();
-/// The loaded regions' locations (x0, zz0, x1, zz1 in world units, zz the
-/// flipped z), noted from the game's location table: the regions noted,
-/// and per world cell the locations within `NEAR` of it.
-#[derive(Default)]
-struct Locations {
-    regions: Vec<u8>,
-    near: HashMap<(i64, i64), Arc<Vec<[f64; 4]>>>,
-}
-static LOCATIONS: Mutex<Option<Locations>> = Mutex::new(None);
-/// The loaded cells' tile-corner rises (by cell id), made with the
-/// locations noted so far (their count).
-type Tiles = HashMap<u32, (usize, Arc<Vec<f32>>)>;
+/// Every region's locations (x0, zz0, x1, zz1 in world units, zz the
+/// flipped z), from MAPS.BSA's location tables (MAPTABLE.nnn), read once:
+/// per world cell those within `NEAR` of it.
+type Near = HashMap<(i64, i64), Vec<[f64; 4]>>;
+static LOCATIONS: OnceLock<Near> = OnceLock::new();
+/// The loaded cells' tile-corner rises (by cell id).
+type Tiles = HashMap<u32, Arc<Vec<f32>>>;
 static TILES: Mutex<Option<Tiles>> = Mutex::new(None);
 
 fn regions() -> Option<&'static Vec<u8>> {
@@ -136,39 +131,44 @@ pub fn region(col: i64, row: i64) -> Option<u8> {
     m[row as usize * WIDTH + col as usize].checked_sub(0x80)
 }
 
-/// Note the loaded region's locations (the game's table [196A9C], 11h
-/// bytes each: x at +4, z at +8 with the width and height in 1000h units).
-pub fn note_locations(m: &crate::machine::Machine) {
-    let region = m.r8(crate::map::LOADED_REGION);
-    let Ok(mut all) = LOCATIONS.lock() else { return };
-    let all = all.get_or_insert_with(Locations::default);
-    if all.regions.contains(&region) {
-        return;
-    }
-    let (table, n) = (m.r32(crate::map::LOCATIONS), m.r32(crate::map::LOCATION_COUNT).min(5000));
-    let mut rects = Vec::new();
-    for i in 0..n {
-        let rec = table.wrapping_add(i * 0x11);
-        if rec as usize + 0x11 > m.mem.len() {
-            break;
-        }
-        let x = (m.r32(rec + 4) & 0x1FF_FFFF) as f64;
-        let w = m.r32(rec + 8);
-        let z = (w & 0xFF_FFFF) as f64;
-        let (dx, dz) = ((((w << 4) >> 28) as f64) * 4096.0, ((w >> 28) as f64) * 4096.0);
-        rects.push([x, ORIGIN_Z - z - dz, x + dx, ORIGIN_Z - z]);
-    }
-    if !rects.is_empty() {
-        all.regions.push(region);
-        for q in rects {
-            let cell = |v: f64| (v / 32768.0).floor() as i64;
-            for r in cell(q[1] - NEAR)..=cell(q[3] + NEAR) {
-                for c in cell(q[0] - NEAR)..=cell(q[2] + NEAR) {
-                    Arc::make_mut(all.near.entry((c, r)).or_default()).push(q);
+fn locations() -> &'static Near {
+    LOCATIONS.get_or_init(|| {
+        let mut near = Near::new();
+        let Some(d) = std::fs::read(crate::exe::Image::path().parent().map(|p| p.join("ARENA2").join("MAPS.BSA")).unwrap_or_default()).ok() else {
+            return near;
+        };
+        // a type 100h archive: 12h-byte directory records (a 0Eh-byte name,
+        // a dword size) at its end, the records from offset 4 in order
+        let r16 = |a: usize| d.get(a..a + 2).map_or(0, |b| u16::from_le_bytes([b[0], b[1]]) as usize);
+        let r32 = |a: usize| d.get(a..a + 4).map_or(0, |b| u32::from_le_bytes(b.try_into().unwrap()));
+        let count = r16(0);
+        let dir = d.len().saturating_sub(count * 0x12);
+        let mut at = 4;
+        for k in 0..count {
+            let e = dir + k * 0x12;
+            let size = r32(e + 0x0E) as usize;
+            let name = d.get(e..e + 0x0E).unwrap_or_default();
+            if name.starts_with(b"MAPTABLE.") {
+                // 11h bytes a location: x at +4 (low 25 bits), z at +8
+                // (low 24), its width and height (1000h units) in z's top
+                for rec in (at..at + size).step_by(0x11).take_while(|&r| r + 0x11 <= at + size) {
+                    let x = (r32(rec + 4) & 0x1FF_FFFF) as f64;
+                    let w = r32(rec + 8);
+                    let z = (w & 0xFF_FFFF) as f64;
+                    let (dx, dz) = (((w >> 24) & 0xF) as f64 * 4096.0, (w >> 28) as f64 * 4096.0);
+                    let q = [x, ORIGIN_Z - z - dz, x + dx, ORIGIN_Z - z];
+                    let cell = |v: f64| (v / 32768.0).floor() as i64;
+                    for r in cell(q[1] - NEAR)..=cell(q[3] + NEAR) {
+                        for c in cell(q[0] - NEAR)..=cell(q[2] + NEAR) {
+                            near.entry((c, r)).or_default().push(q);
+                        }
+                    }
                 }
             }
+            at += size;
         }
-    }
+        near
+    })
 }
 
 /// The terrain mode's rise over the original's ground (world units up) at
@@ -183,8 +183,7 @@ pub fn rise(x: f64, zz: f64) -> Option<f64> {
     // without a step)
     let mut flat: f64 = 1.0;
     let (mut sum, mut weight) = (0.0, 0.0);
-    let rects = LOCATIONS.lock().ok().and_then(|l| l.as_ref().and_then(|l| l.near.get(&(col, row)).cloned()));
-    for q in rects.iter().flat_map(|r| r.iter()) {
+    for q in locations().get(&(col, row)).into_iter().flatten() {
         let dx = (q[0] - x).max(x - q[2]).max(0.0);
         let dz = (q[1] - zz).max(zz - q[3]).max(0.0);
         if dx >= NEAR || dz >= NEAR {
@@ -284,8 +283,7 @@ pub fn prefetch(col: i64, row: i64) {
 fn cell_rises(col: i64, row: i64) -> Option<Arc<Vec<f32>>> {
     profile(region(col, row)?)?;
     let cell = (row * WIDTH as i64 + col) as u32;
-    let noted = LOCATIONS.lock().map_or(0, |l| l.as_ref().map_or(0, |l| l.regions.len()));
-    let kept = TILES.lock().ok()?.get_or_insert_with(HashMap::new).get(&cell).filter(|k| k.0 == noted).map(|k| k.1.clone());
+    let kept = TILES.lock().ok()?.get_or_insert_with(HashMap::new).get(&cell).cloned();
     if let Some(l) = kept {
         return Some(l);
     }
@@ -298,7 +296,7 @@ fn cell_rises(col: i64, row: i64) -> Option<Arc<Vec<f32>>> {
         // (the cells far from this one let go)
         t.retain(|&k, _| ((k % WIDTH as u32) as i64 - col).abs() <= 4 && ((k / WIDTH as u32) as i64 - row).abs() <= 4);
     }
-    t.insert(cell, (noted, l.clone()));
+    t.insert(cell, l.clone());
     Some(l)
 }
 
