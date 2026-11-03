@@ -218,6 +218,8 @@ pub struct Land {
     pub n: usize,
     pub level: Vec<f32>,
     pub colour: Vec<[u8; 3]>,
+    /// Each place's band (0..3: the ground file's record it is coloured by).
+    pub band: Vec<u8>,
     pub origin_z: f64,
     /// Changes when the grid moves (a new mesh).
     pub key: u64,
@@ -277,12 +279,14 @@ impl FarView {
         let world = self.world.as_mut()?;
         let g = Grid::build(world, x, zz, self.reach as f64, &levels, &bands, None, m.terrain);
         let colour = g.band.iter().map(|&b| colours[b as usize].map(|v| v.clamp(0.0, 255.0) as u8)).collect();
+        let band = g.band.clone();
         Some(Land {
             x0: g.x0,
             z0: g.z0,
             n: g.n,
             level: g.level,
             colour,
+            band,
             origin_z: s(ORIGIN_Z),
             key: ((g.x0 / 32768.0) as i64 as u64) << 32 ^ ((g.z0 / 32768.0) as i64 as u64) ^ (file as u64) << 56,
         })

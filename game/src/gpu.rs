@@ -119,6 +119,9 @@ const GROUND: u32 = 8;
 /// The coarse land at sea level: water.
 const SEA: u32 = 128;
 const OWN_COLOUR: u32 = 4;
+/// (with OWN_COLOUR) the coarse land textured near by its band's ground
+/// picture (`layer`; 64 x 64), its own colour far off
+const LAND_TEX: u32 = 2;
 const RIGHT: u32 = 16;
 const TOP: u32 = 32;
 const UPRIGHT: u32 = 64;
@@ -342,6 +345,16 @@ fn fs(i: VOut) -> @location(0) vec4<f32> {
     if ((i.flags & 4u) != 0u) {
         // a colour of its own (the coarse land): r, g, b in `size`
         base = vec3<f32>(f32(i.size & 0xFFu), f32((i.size >> 8u) & 0xFFu), f32((i.size >> 16u) & 0xFFu)) / 255.0;
+        if ((i.flags & 2u) != 0u) {
+            // near, its band's ground picture (the texels' mean further off,
+            // where they would shimmer)
+            let far = smoothstep(6000.0, 40000.0, length(i.wp));
+            if (far < 1.0) {
+                let q = vec2<i32>(i32(floor(i.uv.x)) & 63, i32(floor(i.uv.y)) & 63);
+                let t = textureLoad(pics, q, i32(i.layer), 0).r;
+                base = mix(textureLoad(pal, vec2<i32>(i32(t), 0), 0).rgb, base, far);
+            }
+        }
     } else {
         let w = i32(i.size & 0xFFFFu);
         let h = i32(i.size >> 16u);
@@ -1004,13 +1017,19 @@ impl Gpu {
             }
         }
         if let Some(l) = &sc.land {
-            let key = l.key ^ sc.ground.as_ref().map_or(0, |g| g.key).rotate_left(17);
+            // the bands' ground pictures' layers, where they are loaded
+            let file = sc.ground.as_ref().map(|g| g.file);
+            let tex: [Option<u32>; 4] = std::array::from_fn(|b| {
+                let pic = (file? << 7) | b as u32;
+                self.pictures.ready(pic).then(|| self.layer(pic)).flatten().map(|l| l.0)
+            });
+            let key = l.key ^ sc.ground.as_ref().map_or(0, |g| g.key).rotate_left(17) ^ tex.iter().flatten().count() as u64;
             let pending = self.uploads.iter().any(|u| u.slot == Slot::Land && u.key == key);
             if self.land.as_ref().is_none_or(|c| c.0 != key) && self.land_job.as_ref().is_none_or(|j| j.0 != key) && !pending {
                 let (tx, rx) = std::sync::mpsc::channel();
                 let (l, g) = (l.clone(), sc.ground.clone());
                 std::thread::spawn(move || {
-                    let _ = tx.send(land_mesh(&l, g.as_deref()));
+                    let _ = tx.send(land_mesh(&l, g.as_deref(), tex));
                 });
                 self.land_job = Some((key, rx));
             }
@@ -1534,7 +1553,7 @@ impl Gpu {
 /// loaded cells left out (the ground draws them), set 40 units lower so a
 /// seam with the ground never shows the sky; positions from the returned
 /// world origin, each vertex its place's colour.
-fn land_mesh(l: &daggerfall::farview::Land, ground: Option<&daggerfall::scene::Ground>) -> ([f64; 3], Vec<Vert>) {
+fn land_mesh(l: &daggerfall::farview::Land, ground: Option<&daggerfall::scene::Ground>, tex: [Option<u32>; 4]) -> ([f64; 3], Vec<Vert>) {
     let origin = [l.x0, 0.0, l.origin_z - l.z0];
     let loaded: Vec<u32> = ground.map_or(Vec::new(), |g| g.slots.iter().copied().filter(|&c| c != 0xFFFF_FFFF).collect());
     let n = l.n;
@@ -1542,12 +1561,14 @@ fn land_mesh(l: &daggerfall::farview::Land, ground: Option<&daggerfall::scene::G
     let at = |i: usize, j: usize| -> Vert {
         let k = i * n + j;
         let c = l.colour[k];
+        let t = tex[l.band[k] as usize & 3];
         Vert {
             pos: [(j as f64 * 8192.0) as f32, -l.level[k] + 40.0, -(i as f64 * 8192.0) as f32],
-            uv: [0.0, 0.0],
-            layer: 0,
+            // texels (four world units each, as the ground's), repeating
+            uv: [j as f32 * 2048.0, i as f32 * 2048.0],
+            layer: t.unwrap_or(0),
             size: c[0] as u32 | (c[1] as u32) << 8 | (c[2] as u32) << 16,
-            flags: OWN_COLOUR | if l.level[k] <= 0.0 { SEA } else { 0 },
+            flags: OWN_COLOUR | if t.is_some() { LAND_TEX } else { 0 } | if l.level[k] <= 0.0 { SEA } else { 0 },
             ext: [0.0; 2],
         }
     };

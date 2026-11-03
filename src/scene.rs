@@ -631,6 +631,8 @@ impl Ground {
     /// and turn; positions relative to the returned world origin (the loaded
     /// area's first corner), for precision.
     pub fn mesh(&self) -> ([f64; 3], Vec<Vertex>) {
+        // (y is down: the skirt's depth under the edge, world units)
+        const SKIRT: f32 = 6000.0;
         let width = 1000u32;
         let cells: Vec<(i64, i64)> = self
             .slots
@@ -643,8 +645,18 @@ impl Ground {
         let origin = [(x0 * 256) as f64, 0.0, self.origin_z - (z0 * 256) as f64];
         let loaded = |tx: i64, tz: i64| cells.iter().any(|&(cx, cz)| (cx..cx + 128).contains(&tx) && (cz..cz + 128).contains(&tz));
         let idx = |tx: i64, tz: i64| ((tz as usize & 0xFF) << 8) | (tx as usize & 0xFF);
+        // a corner past the loaded cells (the last row and column's far
+        // side): the terrain mode's level there, else the nearest loaded one's
         let corner = |tx: i64, tz: i64| -> [f32; 3] {
-            [((tx - x0) * 256) as f32, -self.level(idx(tx, tz)), -(((tz - z0) * 256) as f32)]
+            let level = if loaded(tx, tz) {
+                self.level(idx(tx, tz))
+            } else if let Some(l) = self.relief.as_ref().and_then(|_| crate::relief::tile(tx, tz)) {
+                l.round()
+            } else {
+                let (ix, iz) = if loaded(tx - 1, tz) { (tx - 1, tz) } else if loaded(tx, tz - 1) { (tx, tz - 1) } else { (tx - 1, tz - 1) };
+                self.level(idx(ix, iz))
+            };
+            [((tx - x0) * 256) as f32, -level, -(((tz - z0) * 256) as f32)]
         };
         let turn = |r: u8| -> [[f32; 2]; 4] {
             let q = [[0.0, 0.0], [64.0, 0.0], [0.0, 64.0], [64.0, 64.0]];
@@ -659,9 +671,6 @@ impl Ground {
         for &(cx, cz) in &cells {
             for tz in cz..cz + 128 {
                 for tx in cx..cx + 128 {
-                    if !(loaded(tx + 1, tz) && loaded(tx, tz + 1) && loaded(tx + 1, tz + 1)) {
-                        continue;
-                    }
                     let i = idx(tx, tz);
                     let rot = self.rotations[i];
                     let pic = (self.file << 7) | (rot & 0x3F) as u32;
@@ -672,6 +681,14 @@ impl Ground {
                         out.extend([v(0), v(1), v(2), v(1), v(3), v(2)]);
                     } else {
                         out.extend([v(0), v(1), v(3), v(0), v(3), v(2)]);
+                    }
+                    // a skirt hung under the loaded ground's edge, so no
+                    // gap shows between it and the coarse land beyond
+                    for (a, b, across) in [(0, 1, (tx, tz - 1)), (1, 3, (tx + 1, tz)), (3, 2, (tx, tz + 1)), (2, 0, (tx - 1, tz))] {
+                        if !loaded(across.0, across.1) {
+                            let low = |k: usize| Vertex { pos: [c[k][0], c[k][1] + SKIRT, c[k][2]], uv: uv[k], pic, glow: 0 };
+                            out.extend([v(a), v(b), low(b), v(a), low(b), low(a)]);
+                        }
                     }
                 }
             }

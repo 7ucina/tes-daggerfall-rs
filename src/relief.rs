@@ -19,8 +19,8 @@
 //! plateau, ranges up to a kilometre over it (broad massifs, ridged crests
 //! on them running roughly east-west as the map draws the range), fading
 //! out over a cell and a half at the region's border and level about every
-//! location (its rectangle and 200 m around, at the ranges' height at its
-//! middle), so towns and dungeon entrances sit on the level ground the game
+//! location (its rectangle, easing out over 500 m, at the ranges' height
+//! at its middle), so towns and dungeon entrances sit on the level ground the game
 //! expects.
 
 use std::collections::HashMap;
@@ -34,6 +34,8 @@ pub const ORIGIN_Z: f64 = (HEIGHT as f64) * 32768.0;
 pub const WROTHGARIAN: u8 = 16;
 /// The ranges' greatest rise over the plateau (world units; 40 a metre).
 const RISE: f64 = 40_000.0;
+/// How far from a location the ground is levelled toward its height.
+const NEAR: f64 = 20_000.0;
 /// The original's 128 levels (C29B8: static data, read from the game).
 static LEVELS: OnceLock<[f64; 128]> = OnceLock::new();
 /// The loaded cells' tile-corner levels (by cell id), made with the
@@ -125,23 +127,30 @@ pub fn level(x: f64, zz: f64) -> Option<f64> {
     }
     let raised = |x: f64, zz: f64| raised(x, zz).unwrap_or(0.0);
     // flat about the locations, at the ranges' height at their middle
+    // (within 500 m of one; where two are near, their heights blended by
+    // nearness, so the ground runs on between them without a step)
     let mut flat: f64 = 1.0;
-    let mut level = 0.0;
+    let (mut sum, mut weight) = (0.0, 0.0);
     if let Ok(all) = LOCATIONS.lock() {
         for (_, rects) in all.iter() {
             for q in rects {
                 let dx = (q[0] - x).max(x - q[2]).max(0.0);
                 let dz = (q[1] - zz).max(zz - q[3]).max(0.0);
-                let d = (dx * dx + dz * dz).sqrt();
-                let t = smooth(d / 8000.0);
-                if t < flat {
-                    flat = t;
-                    level = raised((q[0] + q[2]) / 2.0, (q[1] + q[3]) / 2.0);
+                if dx >= NEAR || dz >= NEAR {
+                    continue;
+                }
+                let t = smooth((dx * dx + dz * dz).sqrt() / NEAR);
+                if t < 1.0 {
+                    flat = flat.min(t);
+                    let w = (1.0 - t) * (1.0 - t);
+                    sum += w * raised((q[0] + q[2]) / 2.0, (q[1] + q[3]) / 2.0);
+                    weight += w;
                 }
             }
         }
     }
-    Some(raised(x, zz) * flat + level * (1.0 - flat))
+    let here = raised(x, zz);
+    Some(if weight > 0.0 { here * flat + sum / weight * (1.0 - flat) } else { here })
 }
 
 /// The level at world tile corner (tx, flipped tz) in the terrain mode,
