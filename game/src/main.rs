@@ -12,7 +12,7 @@
 //! put on its disk at the start for the load screen.
 //!   daggerfall [--intro] [--quick | --class N | --quiz ABC.. | --start R,L,t|d] [--name NAME]
 //!               [--saves DIR] [--mute] [--plot] [--fixes | --fix A,B..] [--list-fixes] [--fps N]
-//!               [--enhanced | --far KM] [--gpu [--gpu-near]]
+//!               [--enhanced | --far KM] [--gpu [--gpu-near] [--gpu-smooth]]
 //!   daggerfall --play SCRIPT [--out DIR] ...    (headless: script.rs)
 //!   daggerfall --shot OUT.ppm [--turns N] [--press SCAN,...] [--wav OUT.wav] (and the above)
 //! (DAGGER_EXE: FALL.EXE.) --quick, --class or --quiz skip the title menu
@@ -491,6 +491,9 @@ impl ApplicationHandler for App {
         let window = Arc::new(el.create_window(attrs).expect("window"));
         if self.use_gpu {
             self.gpu = gpu::Windowed::new(window.clone());
+            if let Some(g) = self.gpu.as_mut() {
+                g.set_smooth(std::env::args().any(|a| a == "--gpu-smooth"));
+            }
             if self.gpu.is_none() {
                 eprintln!("no GPU for --gpu: the original's renderer");
             }
@@ -825,6 +828,7 @@ fn main() {
                 }
                 let sc = &sc;
                 let mut g = gpu::headless().expect("a GPU for --gpu");
+                g.smooth = std::env::args().any(|a| a == "--gpu-smooth");
                 let (w, h) = (320 * k, 200 * k);
                 let rgba = g.shot(sc, &frame[..], w, h);
                 // GPU_BENCH=N: the frame drawn N times more, timed

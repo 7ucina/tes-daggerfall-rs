@@ -65,7 +65,9 @@ game has sound through `aplay` or `pw-play` (`--mute` turns it off).
   smoothed with its sun, whole towns, the trees out to 1.2 km, the land
   and other towns out to 12 km - with the original's interface, boxes and
   screens over it. The game is still the original's to the byte
-  (tests/farview.rs). `--gpu-near` keeps the original's distance. With
+  (tests/farview.rs), anti-aliased (4x multisampling). `--gpu-near` keeps
+  the original's distance, `--gpu-smooth` blends the textures between
+  their texels instead of the original's crisp pixels. With
   `--shot` or `--play`, `--gpu N` draws the shots at N times 320 x 200
   (`--minute M` and `--weather K` set the time and weather for a shot;
   `GPU_TRACE=FILE` writes each frame's game and GPU times)

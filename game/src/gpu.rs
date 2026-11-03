@@ -11,6 +11,11 @@
 //! shadows) in the vertex shader, so a frame sends only the instances, the
 //! queued billboards, the uniforms and the original's screen.
 //!
+//! The world pass is drawn with 4x multisampling (MSAA) and resolved
+//! into the target; with `smooth` each texel's colour is blended with its
+//! neighbours' (bilinear in linear light, a billboard's clear texels left
+//! out), as palette indices can't be filtered by the sampler.
+//!
 //! The pictures stay palette indices (a 256 x 256 layer each of an R8 array,
 //! fetched exactly and wrapped by their own size), the palette and the
 //! light's shade row are 256-entry lookups, so the colours are the
@@ -68,6 +73,10 @@ type MeshJob = std::sync::mpsc::Receiver<([f64; 3], Vec<Vert>)>;
 
 /// A kept buffer: its key, vertices, count and world origin.
 type Kept = (u64, wgpu::Buffer, u32, [f64; 3]);
+
+/// The world pass's samples a pixel (anti-aliasing; resolved into the
+/// target at the pass's end).
+const MSAA: u32 = 4;
 
 /// A layer's size in texels.
 const LAYER: u32 = 256;
@@ -336,6 +345,30 @@ fn fs(i: VOut) -> @location(0) vec4<f32> {
             return colour(t, i.flags);
         }
         base = textureLoad(pal, vec2<i32>(i32(t), 0), 0).rgb;
+        if (u.lamp.y > 0.5) {
+            // smoothed: the four texels about the point blended (clear ones
+            // of a billboard left out), in linear light
+            let g = i.uv - vec2<f32>(0.5);
+            let f = fract(g);
+            let b0 = vec2<i32>(floor(g));
+            var acc = vec3<f32>(0.0);
+            var wsum = 0.0;
+            for (var k = 0; k < 4; k++) {
+                let o = vec2<i32>(k & 1, k >> 1);
+                let q = b0 + o;
+                let qx = ((q.x % w) + w) % w;
+                let qy = ((q.y % h) + h) % h;
+                let tk = textureLoad(pics, vec2<i32>(qx, qy), i32(i.layer), 0).r;
+                let wk = select(1.0 - f.x, f.x, o.x == 1) * select(1.0 - f.y, f.y, o.y == 1);
+                if (tk != 0u || (i.flags & 1u) == 0u) {
+                    acc += pow(textureLoad(pal, vec2<i32>(i32(tk), 0), 0).rgb, vec3<f32>(2.2)) * wk;
+                    wsum += wk;
+                }
+            }
+            if (wsum > 0.0) {
+                base = pow(acc / wsum, vec3<f32>(1.0 / 2.2));
+            }
+        }
         is_water = (i.flags & 8u) != 0u && textureLoad(water_mask, vec2<i32>(i32(t), 0), 0).r != 0u;
     }
     let albedo = pow(base, vec3<f32>(2.2));
@@ -552,6 +585,10 @@ pub struct Gpu {
     depth: Option<wgpu::Texture>,
     /// `draw_wait`'s target.
     target: Option<wgpu::Texture>,
+    /// The multisampled colour the world pass draws into.
+    msaa: Option<wgpu::Texture>,
+    /// Textures filtered between texels (else the original's crisp ones).
+    pub smooth: bool,
     pictures: Pictures,
     format: wgpu::TextureFormat,
     /// The modern lighting (else the original's shade rows).
@@ -651,7 +688,7 @@ impl Gpu {
                 fragment: Some(wgpu::FragmentState { module: &module, entry_point: Some(fs), compilation_options: Default::default(), targets: &target }),
                 primitive: wgpu::PrimitiveState { cull_mode: None, ..Default::default() },
                 depth_stencil,
-                multisample: wgpu::MultisampleState::default(),
+                multisample: wgpu::MultisampleState { count: MSAA, ..Default::default() },
                 multiview: None,
                 cache: None,
             })
@@ -704,7 +741,7 @@ impl Gpu {
             fragment: Some(wgpu::FragmentState { module: &module, entry_point: Some("fs_weather"), compilation_options: Default::default(), targets: &blended }),
             primitive: wgpu::PrimitiveState::default(),
             depth_stencil: depth(false, wgpu::CompareFunction::Always),
-            multisample: wgpu::MultisampleState::default(),
+            multisample: wgpu::MultisampleState { count: MSAA, ..Default::default() },
             multiview: None,
             cache: None,
         });
@@ -768,6 +805,8 @@ impl Gpu {
         let bind_over = group(&uniforms, &over_tex, &no_shadow);
         let bind_shadow = group(&shadow_uniforms, &sky_tex, &no_shadow);
         Some(Gpu {
+            msaa: None,
+            smooth: false,
             uploads: Default::default(),
             land_job: None,
             ground_job: None,
@@ -1101,6 +1140,7 @@ impl Gpu {
         let mut u = self.lighting(sc, u);
         u.zenith[3] = self.start.elapsed().as_secs_f32() % 3600.0;
         u.lamp[0] = if sc.flats_unlit { 1.0 } else { 0.0 };
+        u.lamp[1] = if self.smooth { 1.0 } else { 0.0 };
         self.queue.write_buffer(&self.uniforms, 0, bytemuck::bytes_of(&u));
         let sunny = self.lit && u.sun[3] > 0.0;
         if sunny {
@@ -1118,11 +1158,21 @@ impl Gpu {
             usage: wgpu::BufferUsages::VERTEX,
         });
         if self.depth.as_ref().is_none_or(|d| (d.width(), d.height()) != (w, h)) {
+            self.msaa = Some(self.device.create_texture(&wgpu::TextureDescriptor {
+                label: None,
+                size: wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
+                mip_level_count: 1,
+                sample_count: MSAA,
+                dimension: wgpu::TextureDimension::D2,
+                format: self.format,
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+                view_formats: &[],
+            }));
             self.depth = Some(self.device.create_texture(&wgpu::TextureDescriptor {
                 label: None,
                 size: wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
                 mip_level_count: 1,
-                sample_count: 1,
+                sample_count: MSAA,
                 dimension: wgpu::TextureDimension::D2,
                 format: wgpu::TextureFormat::Depth32Float,
                 usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
@@ -1130,6 +1180,7 @@ impl Gpu {
             }));
         }
         let dview = self.depth.as_ref().unwrap().create_view(&wgpu::TextureViewDescriptor::default());
+        let msaa_view = self.msaa.as_ref().unwrap().create_view(&wgpu::TextureViewDescriptor::default());
         let shadow_view = self.shadow_map.create_view(&wgpu::TextureViewDescriptor::default());
         let ground = sc.ground.as_ref().and(self.ground.as_ref());
         let trees = sc.ground.as_ref().and(self.trees.as_ref());
@@ -1179,9 +1230,9 @@ impl Gpu {
             let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: None,
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view,
-                    resolve_target: None,
-                    ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::BLACK), store: wgpu::StoreOp::Store },
+                    view: &msaa_view,
+                    resolve_target: Some(view),
+                    ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::BLACK), store: wgpu::StoreOp::Discard },
                 })],
                 depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
                     view: &dview,
@@ -1553,6 +1604,11 @@ impl Windowed {
         };
         surface.configure(&gpu.device, &config);
         Some(Windowed { gpu, surface, config, last: None })
+    }
+
+    /// Textures filtered between texels.
+    pub fn set_smooth(&mut self, on: bool) {
+        self.gpu.smooth = on;
     }
 
     /// Draw a frame: `scene` (none: the original's frame alone) with the
