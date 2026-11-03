@@ -394,6 +394,8 @@ fn grow(m: &mut Machine) {
     // locations: relief.rs, noted here)
     if m.terrain {
         crate::relief::note_locations(m);
+        let (cell, width) = (m.r32(SLOTS.wrapping_add(m.r32(SLOT))), m.r32(WIDTH).max(1));
+        crate::relief::prefetch((cell % width) as i64, (cell / width) as i64);
     }
     for _ in 0..0x80 {
         for _ in 0..0x80 {

@@ -88,8 +88,14 @@ fn profile(region: u8) -> Option<Profile> {
 /// The region map, read once.
 static REGIONS: OnceLock<Option<Vec<u8>>> = OnceLock::new();
 /// The loaded regions' locations (x0, zz0, x1, zz1 in world units, zz the
-/// flipped z), by region; noted from the game's location table.
-static LOCATIONS: Mutex<Vec<(u8, Vec<[f64; 4]>)>> = Mutex::new(Vec::new());
+/// flipped z), noted from the game's location table: the regions noted,
+/// and per world cell the locations within `NEAR` of it.
+#[derive(Default)]
+struct Locations {
+    regions: Vec<u8>,
+    near: HashMap<(i64, i64), Arc<Vec<[f64; 4]>>>,
+}
+static LOCATIONS: Mutex<Option<Locations>> = Mutex::new(None);
 /// The loaded cells' tile-corner rises (by cell id), made with the
 /// locations noted so far (their count).
 type Tiles = HashMap<u32, (usize, Arc<Vec<f32>>)>;
@@ -135,7 +141,8 @@ pub fn region(col: i64, row: i64) -> Option<u8> {
 pub fn note_locations(m: &crate::machine::Machine) {
     let region = m.r8(crate::map::LOADED_REGION);
     let Ok(mut all) = LOCATIONS.lock() else { return };
-    if all.iter().any(|(r, _)| *r == region) {
+    let all = all.get_or_insert_with(Locations::default);
+    if all.regions.contains(&region) {
         return;
     }
     let (table, n) = (m.r32(crate::map::LOCATIONS), m.r32(crate::map::LOCATION_COUNT).min(5000));
@@ -152,7 +159,15 @@ pub fn note_locations(m: &crate::machine::Machine) {
         rects.push([x, ORIGIN_Z - z - dz, x + dx, ORIGIN_Z - z]);
     }
     if !rects.is_empty() {
-        all.push((region, rects));
+        all.regions.push(region);
+        for q in rects {
+            let cell = |v: f64| (v / 32768.0).floor() as i64;
+            for r in cell(q[1] - NEAR)..=cell(q[3] + NEAR) {
+                for c in cell(q[0] - NEAR)..=cell(q[2] + NEAR) {
+                    Arc::make_mut(all.near.entry((c, r)).or_default()).push(q);
+                }
+            }
+        }
     }
 }
 
@@ -168,22 +183,19 @@ pub fn rise(x: f64, zz: f64) -> Option<f64> {
     // without a step)
     let mut flat: f64 = 1.0;
     let (mut sum, mut weight) = (0.0, 0.0);
-    if let Ok(all) = LOCATIONS.lock() {
-        for (_, rects) in all.iter() {
-            for q in rects {
-                let dx = (q[0] - x).max(x - q[2]).max(0.0);
-                let dz = (q[1] - zz).max(zz - q[3]).max(0.0);
-                if dx >= NEAR || dz >= NEAR {
-                    continue;
-                }
-                let t = smooth((dx * dx + dz * dz).sqrt() / NEAR);
-                if t < 1.0 {
-                    flat = flat.min(t);
-                    let w = (1.0 - t) * (1.0 - t);
-                    sum += w * raised((q[0] + q[2]) / 2.0, (q[1] + q[3]) / 2.0);
-                    weight += w;
-                }
-            }
+    let rects = LOCATIONS.lock().ok().and_then(|l| l.as_ref().and_then(|l| l.near.get(&(col, row)).cloned()));
+    for q in rects.iter().flat_map(|r| r.iter()) {
+        let dx = (q[0] - x).max(x - q[2]).max(0.0);
+        let dz = (q[1] - zz).max(zz - q[3]).max(0.0);
+        if dx >= NEAR || dz >= NEAR {
+            continue;
+        }
+        let t = smooth((dx * dx + dz * dz).sqrt() / NEAR);
+        if t < 1.0 {
+            flat = flat.min(t);
+            let w = (1.0 - t) * (1.0 - t);
+            sum += w * raised((q[0] + q[2]) / 2.0, (q[1] + q[3]) / 2.0);
+            weight += w;
         }
     }
     let here = raised(x, zz);
@@ -249,11 +261,30 @@ pub fn tile(tx: i64, tz: i64) -> Option<f32> {
     Some(cell_rises(tx >> 7, tz >> 7)?[((tz & 0x7F) * 128 + (tx & 0x7F)) as usize])
 }
 
+/// Make (on a thread of their own) the kept rises of the shaped cells
+/// about world cell (col, row) - two each way - not yet kept, so a cell
+/// the camera comes to has its rises ready (the same rises: they are a
+/// function of the place). One such thread at a time.
+pub fn prefetch(col: i64, row: i64) {
+    static BUSY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    if BUSY.swap(true, std::sync::atomic::Ordering::AcqRel) {
+        return;
+    }
+    std::thread::spawn(move || {
+        for r in row - 2..=row + 2 {
+            for c in col - 2..=col + 2 {
+                cell_rises(c, r);
+            }
+        }
+        BUSY.store(false, std::sync::atomic::Ordering::Release);
+    });
+}
+
 /// World cell (col, row)'s 128 x 128 tile-corner rises, kept.
 fn cell_rises(col: i64, row: i64) -> Option<Arc<Vec<f32>>> {
     profile(region(col, row)?)?;
     let cell = (row * WIDTH as i64 + col) as u32;
-    let noted = LOCATIONS.lock().map_or(0, |l| l.len());
+    let noted = LOCATIONS.lock().map_or(0, |l| l.as_ref().map_or(0, |l| l.regions.len()));
     let kept = TILES.lock().ok()?.get_or_insert_with(HashMap::new).get(&cell).filter(|k| k.0 == noted).map(|k| k.1.clone());
     if let Some(l) = kept {
         return Some(l);
@@ -263,8 +294,9 @@ fn cell_rises(col: i64, row: i64) -> Option<Arc<Vec<f32>>> {
     let l = Arc::new(l);
     let mut t = TILES.lock().ok()?;
     let t = t.get_or_insert_with(HashMap::new);
-    if t.len() > 64 {
-        t.clear();
+    if t.len() > 96 {
+        // (the cells far from this one let go)
+        t.retain(|&k, _| ((k % WIDTH as u32) as i64 - col).abs() <= 4 && ((k / WIDTH as u32) as i64 - row).abs() <= 4);
     }
     t.insert(cell, (noted, l.clone()));
     Some(l)
