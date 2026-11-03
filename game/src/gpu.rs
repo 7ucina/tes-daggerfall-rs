@@ -1563,9 +1563,9 @@ fn land_mesh(l: &daggerfall::farview::Land, ground: Option<&daggerfall::scene::G
         let c = l.colour[k];
         let t = tex[l.band[k] as usize & 3];
         Vert {
-            pos: [(j as f64 * 8192.0) as f32, -l.level[k] + 40.0, -(i as f64 * 8192.0) as f32],
+            pos: [(j as f64 * l.step) as f32, -l.level[k] + 40.0, -(i as f64 * l.step) as f32],
             // texels (four world units each, as the ground's), repeating
-            uv: [j as f32 * 2048.0, i as f32 * 2048.0],
+            uv: [(j as f64 * l.step / 4.0) as f32, (i as f64 * l.step / 4.0) as f32],
             layer: t.unwrap_or(0),
             size: c[0] as u32 | (c[1] as u32) << 8 | (c[2] as u32) << 16,
             flags: OWN_COLOUR | if t.is_some() { LAND_TEX } else { 0 } | if l.level[k] <= 0.0 { SEA } else { 0 },
@@ -1575,7 +1575,7 @@ fn land_mesh(l: &daggerfall::farview::Land, ground: Option<&daggerfall::scene::G
     for i in 0..n - 1 {
         for j in 0..n - 1 {
             // the quad's cell
-            let (x, zz) = (l.x0 + (j as f64 + 0.5) * 8192.0, l.z0 + (i as f64 + 0.5) * 8192.0);
+            let (x, zz) = (l.x0 + (j as f64 + 0.5) * l.step, l.z0 + (i as f64 + 0.5) * l.step);
             let cell = (zz / 32768.0) as u32 * 1000 + (x / 32768.0) as u32;
             if loaded.contains(&cell) {
                 continue;

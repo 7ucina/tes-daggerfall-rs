@@ -208,13 +208,15 @@ type Tree = (i64, i64, f64, usize);
 /// ground file and the palette.
 type LastLand = ((i64, i64), u16, Vec<u8>, std::sync::Arc<Land>);
 
-/// The coarse land for a modern renderer (`FarView::land`): places 8192
-/// units apart from world x `x0` and flipped z `z0` (the map's z origin
-/// less z), `n` a side, each one's level (world units up) and colour.
+/// The coarse land for a modern renderer (`FarView::land`): places `step`
+/// units apart (8192; 4096 in the terrain mode) from world x `x0` and
+/// flipped z `z0` (the map's z origin less z), `n` a side, each one's level
+/// (world units up) and colour.
 #[derive(Clone, Debug)]
 pub struct Land {
     pub x0: f64,
     pub z0: f64,
+    pub step: f64,
     pub n: usize,
     pub level: Vec<f32>,
     pub colour: Vec<[u8; 3]>,
@@ -277,12 +279,14 @@ impl FarView {
         let levels: Vec<f64> = (0..128).map(|b| s(LEVELS + 4 * b)).collect();
         let bands: Vec<u8> = (0..0x40).map(|i| m.r8(BANDS + i)).collect();
         let world = self.world.as_mut()?;
-        let g = Grid::build(world, x, zz, self.reach as f64, &levels, &bands, None, m.terrain);
+        // (in the terrain mode twice as fine: its ranges have more to show)
+        let g = Grid::build(world, x, zz, self.reach as f64, &levels, &bands, None, m.terrain, if m.terrain { 8 } else { 4 });
         let colour = g.band.iter().map(|&b| colours[b as usize].map(|v| v.clamp(0.0, 255.0) as u8)).collect();
         let band = g.band.clone();
         Some(Land {
             x0: g.x0,
             z0: g.z0,
+            step: g.step,
             n: g.n,
             level: g.level,
             colour,
@@ -369,7 +373,7 @@ impl FarView {
             levels: levels.iter().map(|&l| l as f32).collect(),
             relief: crate::relief::map_levels(m),
         });
-        let grid = Grid::build(world, cam[0], origin_z - cam[2], reach, &levels, &bands, local, m.terrain);
+        let grid = Grid::build(world, cam[0], origin_z - cam[2], reach, &levels, &bands, local, m.terrain, 4);
         // the horizon's row: a far point straight ahead at the eye's height
         let ahead = inv_dir(&inv, 0.0, 0.0);
         let far_pt = [ahead[0] * 1e6, 0.0, ahead[2] * 1e6];
@@ -631,12 +635,14 @@ fn load_sprites(file: u16) -> Vec<Option<Sprite>> {
 }
 
 /// The heights about the camera for one frame: the cells within reach,
-/// their 5 x 5 places as one grid (8192 units apart; a cell's last row and
-/// column are its neighbour's first), each place's level and band.
+/// `sub` + 1 places a side each as one grid (`step` units apart; a cell's
+/// last row and column are its neighbour's first: with 4, its 5 x 5 seeds;
+/// finer, between them bilinear), each place's level and band.
 struct Grid {
     /// World x and flipped z of place (0, 0).
     x0: f64,
     z0: f64,
+    step: f64,
     n: usize,
     /// Per place: the level (world units up), and the band.
     level: Vec<f32>,
@@ -685,36 +691,45 @@ impl Local {
 }
 
 impl Grid {
-    /// `terrain`: the terrain mode's heights where it reshapes (relief.rs).
+    /// `terrain`: the terrain mode's rise added where it shapes (relief.rs);
+    /// `sub`: places a cell side (4: the seeds).
     #[allow(clippy::too_many_arguments)]
-    fn build(world: &mut World, x: f64, zz: f64, reach: f64, levels: &[f64], bands: &[u8], local: Option<Local>, terrain: bool) -> Grid {
+    fn build(world: &mut World, x: f64, zz: f64, reach: f64, levels: &[f64], bands: &[u8], local: Option<Local>, terrain: bool, sub: usize) -> Grid {
         let k = (reach / 32768.0).ceil() as i32 + 1;
         let (c0, r0) = ((x / 32768.0).floor() as i32 - k, (zz / 32768.0).floor() as i32 - k);
         let cells = (2 * k + 1) as usize;
-        let n = cells * 4 + 1;
+        let n = cells * sub + 1;
+        let step = 32768.0 / sub as f64;
         let (mut level, mut band) = (vec![0f32; n * n], vec![0u8; n * n]);
+        // a place's cell and its place among the seeds (0..4, fractional)
+        let at = |p: usize| ((p / sub).min(cells - 1), if p == n - 1 { 4.0 } else { (p % sub) as f64 * 4.0 / sub as f64 });
         for pi in 0..n {
             for pj in 0..n {
-                let (ci, si) = ((pi / 4).min(cells - 1), if pi == n - 1 { 4 } else { pi % 4 });
-                let (cj, sj) = ((pj / 4).min(cells - 1), if pj == n - 1 { 4 } else { pj % 4 });
+                let (ci, si) = at(pi);
+                let (cj, sj) = at(pj);
                 let Some(c) = world.cell(c0 + cj as i32, r0 + ci as i32) else { continue };
-                let hb = c.h[si][sj];
-                level[pi * n + pj] = levels[hb as usize & 0x7F] as f32;
+                let (i0, j0) = ((si as usize).min(3), (sj as usize).min(3));
+                let (fi, fj) = (si - i0 as f64, sj - j0 as f64);
+                let l = |i: usize, j: usize| levels[c.h[i][j] as usize & 0x7F];
+                let top = l(i0, j0) * (1.0 - fj) + l(i0, j0 + 1) * fj;
+                let bot = l(i0 + 1, j0) * (1.0 - fj) + l(i0 + 1, j0 + 1) * fj;
+                level[pi * n + pj] = (top * (1.0 - fi) + bot * fi) as f32;
+                let hb = c.h[si.round() as usize][sj.round() as usize];
                 band[pi * n + pj] = band_of(bands, hb as f64, c.climate) as u8;
-                let place = ((c0 + cj as i32) as f64 * 32768.0 + sj as f64 * 8192.0, (r0 + ci as i32) as f64 * 32768.0 + si as f64 * 8192.0);
+                let place = ((c0 + cj as i32) as f64 * 32768.0 + sj * 8192.0, (r0 + ci as i32) as f64 * 32768.0 + si * 8192.0);
                 if let Some(r) = terrain.then(|| crate::relief::rise(place.0, place.1)).flatten() {
                     level[pi * n + pj] += r as f32;
                 }
             }
         }
-        Grid { x0: c0 as f64 * 32768.0, z0: r0 as f64 * 32768.0, n, level, band, local }
+        Grid { x0: c0 as f64 * 32768.0, z0: r0 as f64 * 32768.0, step, n, level, band, local }
     }
 
     /// The level, the slope (levels over a place's spacing, summed both
     /// ways) and the nearest place's band at world x and flipped z; None
     /// outside the grid.
     fn at(&self, x: f64, zz: f64) -> Option<(f32, f32, u8)> {
-        let (gx, gz) = ((x - self.x0) / 8192.0, (zz - self.z0) / 8192.0);
+        let (gx, gz) = ((x - self.x0) / self.step, (zz - self.z0) / self.step);
         if gx < 0.0 || gz < 0.0 || gx >= (self.n - 1) as f64 || gz >= (self.n - 1) as f64 {
             return None;
         }
@@ -728,7 +743,7 @@ impl Grid {
         if let Some((level, slope)) = self.local.as_ref().and_then(|l| l.at(x, zz)) {
             return Some((level, slope, self.band[near]));
         }
-        Some((top + (bot - top) * fz, ((h01 - h00) + (h10 - h00)) / 64.0, self.band[near]))
+        Some((top + (bot - top) * fz, ((h01 - h00) + (h10 - h00)) / 64.0 * (8192.0 / self.step) as f32, self.band[near]))
     }
 }
 
