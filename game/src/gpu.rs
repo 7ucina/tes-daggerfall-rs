@@ -585,7 +585,10 @@ fn fs_sky(i: SOut) -> @location(0) vec4<f32> {
         let p = d.xz / max(up, 0.04) * 1.6 + vec2<f32>(u.zenith.w * 0.004, u.zenith.w * 0.0015) + u.cam.xz / 400000.0;
         let n = fbm(p) - 0.5;
         let fade = smoothstep(0.0, 0.25, up);
-        c *= 1.0 + (n * 0.75 - 0.05 * up) * fade;
+        c *= 1.0 + (n * 1.0 - 0.05 * up) * fade;
+        // (lighter toward the horizon, as under a real overcast, and the
+        // whole a little lighter than the original's dim fill)
+        c *= (1.0 + 0.45 * pow(1.0 - up, 4.0)) * 1.25;
     }
     if (u.sun.w > 0.0 && u.cam.w < 0.5) {
         let warm = vec3<f32>(1.0, 0.85, 0.6);
@@ -1662,7 +1665,7 @@ impl Gpu {
         // the haze: half way to the horizon's colour at about 6 km (closer
         // under a dull sky, and in fog), and a mist lying in the hollows
         // below the eye (the denser the duller the day)
-        let haze = if kind == 3 { 10.0 } else if dull { 2.5 } else { 1.0 };
+        let haze = if kind == 3 { 10.0 } else if dull { 5.0 } else { 1.0 };
         u.fog = [c[0], c[1], c[2], haze / 340_000.0];
         u.mist = [if kind == 3 { 1.0 / 30_000.0 } else if dull { 1.0 / 120_000.0 } else { 1.0 / 400_000.0 }, 1.0 / 6_000.0, dull as u32 as f32, 0.0];
         // overhead: the sky's top rows

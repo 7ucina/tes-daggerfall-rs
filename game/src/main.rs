@@ -308,6 +308,18 @@ fn load_saves(engine: &mut Engine, root: &std::path::Path) {
     }
 }
 
+/// Every region's weather forced to kind `k` (--weather), and every
+/// climate class's own (80h: overcast), the sky picture loaded again for it.
+fn force_weather(engine: &mut Engine, k: u8) {
+    for r in 0..62u32 {
+        engine.m.w8(0x18_F08C + r * 0x50, k.wrapping_add(1));
+    }
+    for c in 0..16u32 {
+        engine.m.w8(0x19_5E2A + c, k);
+    }
+    engine.m.w32(0x19_5D48, u32::MAX);
+}
+
 /// Where the saves live: --saves DIR (DIR/DAGGER/SAVEn), else the install.
 fn saves_root(opt: &dyn Fn(&str) -> Option<String>) -> Option<std::path::PathBuf> {
     opt("--saves").map(std::path::PathBuf::from).or_else(|| daggerfall::dos::root_for(&Image::path()))
@@ -728,6 +740,10 @@ fn main() {
             engine.h.scene_land = gpu_land();
             engine.h.scene_wide = gpu_wide();
         }
+        // --weather K: as for a shot
+        if let Some(k) = opt("--weather").and_then(|v| v.parse::<u8>().ok()) {
+            force_weather(&mut engine, k);
+        }
         let mut saved = std::collections::HashMap::new();
         script::play(&mut engine, &driver, &mut |e: &Engine| {
             *tap.lock().unwrap() = e.h.dac.clone();
@@ -778,15 +794,7 @@ fn main() {
         // --weather K: every region's weather forced to kind K (4 snow, 5
         // rain, 3 fog; 80h more overcast) first
         if let Some(k) = opt("--weather").and_then(|v| v.parse::<u8>().ok()) {
-            for r in 0..62u32 {
-                engine.m.w8(0x18_F08C + r * 0x50, k.wrapping_add(1));
-            }
-            // and every climate class's own (80h: overcast), the sky picture
-            // loaded again for it
-            for c in 0..16u32 {
-                engine.m.w8(0x19_5E2A + c, k);
-            }
-            engine.m.w32(0x19_5D48, u32::MAX);
+            force_weather(&mut engine, k);
         }
         // --minute M (hex): the clock set to minute M of the day first
         if let Some(minute) = opt("--minute").and_then(|v| u32::from_str_radix(&v, 16).ok()) {
