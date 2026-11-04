@@ -400,6 +400,9 @@ pub struct TownMesh {
     pub verts: Vec<Vertex>,
     /// The pictures its triangles use.
     pub pics: Vec<u32>,
+    /// Its blocks' ground (streets, yards), to lay over the distant ground
+    /// under it (`Ground::with_blocks`).
+    pub ground: Vec<crate::townblock::BlockGround>,
 }
 
 impl TownMesh {
@@ -419,7 +422,7 @@ impl TownMesh {
         let mut pics: Vec<u32> = verts.iter().map(|v| v.pic).collect();
         pics.sort_unstable();
         pics.dedup();
-        TownMesh { id, origin, verts, pics }
+        TownMesh { id, origin, verts, pics, ground: Vec::new() }
     }
 }
 
@@ -566,6 +569,34 @@ impl Ground {
             && self.slots == [0, 1, 2, 3].map(|i| m.r32(SLOTS + 4 * i))
             && self.file == m.r16(GROUND_FILE) as u32
             && self.flat_file == m.r16(FLAT_FILE) as u32
+    }
+
+    /// These maps with town blocks' ground laid over them, as 88551 lays a
+    /// loaded town's (the distant towns' streets and yards on the ground
+    /// grown for them).
+    pub fn with_blocks(&self, blocks: &[crate::townblock::BlockGround]) -> Ground {
+        let mut g = self.clone();
+        for b in blocks {
+            // (88551's rows: from z's whole tile back from the map's z
+            // origin; a corner whose low 15 bits are 1, from 2 less, 15 rows)
+            let (z, rows) = if b.z & 0x7FFF == 1 { (b.z.wrapping_sub(2), 0xF0) } else { (b.z, 0x100) };
+            let (x0, z0) = ((b.x >> 8) as i64, (self.origin_z as i64 >> 8) - (z >> 8) as i64);
+            for i in 0..rows {
+                let (tx, tz) = (x0 + (i % 16) as i64, z0 + (i / 16) as i64);
+                let k = ((tz as usize & 0xFF) << 8) | (tx as usize & 0xFF);
+                let v = b.ground[i];
+                if v != 0xFF && v & 0x3F < 0x38 {
+                    g.rotations[k] = v;
+                }
+                let w = b.scenery[i];
+                if w == 0xFF {
+                    g.tiles[k] &= 3;
+                } else if w >> 2 < 0x21 {
+                    g.tiles[k] = w;
+                }
+            }
+        }
+        g
     }
 
     /// The level of the height map's entry `i` (the terrain mode's where

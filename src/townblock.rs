@@ -320,12 +320,45 @@ pub fn automap(m: &mut Machine, x: u32, y: u32) {
     }
 }
 
+/// A town block's ground as 88551 lays it into XnGine's maps: the block's
+/// corner (x, z: world units), its 16 x 16 ground bytes (the rotation map's,
+/// where not FFh and their low 6 bits under 38h) and scenery bytes (the tile
+/// map's, under 84h; FFh: the tile's low 2 bits kept), row by row from the
+/// corner.
+#[derive(Clone, Debug)]
+pub struct BlockGround {
+    pub x: u32,
+    pub z: u32,
+    pub ground: [u8; 256],
+    pub scenery: [u8; 256],
+}
+
+thread_local! {
+    static CAPTURE: std::cell::RefCell<Option<Vec<BlockGround>>> = const { std::cell::RefCell::new(None) };
+}
+
+/// The blocks' ground laid while `f` runs (on this thread), taken.
+pub fn capture<T>(f: impl FnOnce() -> T) -> (T, Vec<BlockGround>) {
+    CAPTURE.with(|c| *c.borrow_mut() = Some(Vec::new()));
+    let r = f();
+    (r, CAPTURE.with(|c| c.borrow_mut().take()).unwrap_or_default())
+}
+
 /// 88551: the block's ground into the terrain quarter showing location
 /// [1A94C4] (none: nothing): from the block's corner (x, z), 16 rows of
 /// 16 (15 rows when z's low 15 bits are 1, then 2 less), XnGine's map C
 /// takes each ground byte not FFh whose low 6 bits are under 38h, map B
 /// each scenery byte under 84h (FFh: its low 2 bits kept).
 pub fn ground(m: &mut Machine, x: u32, z: u32) {
+    // (a distant town read for a modern renderer takes its blocks' ground
+    // as it goes: `capture`)
+    CAPTURE.with(|c| {
+        if let Some(v) = c.borrow_mut().as_mut() {
+            let rmb = m.r32(RMB);
+            let read = |m: &Machine, a: u32| std::array::from_fn(|i| m.r8(a.wrapping_add(i as u32)));
+            v.push(BlockGround { x, z, ground: read(m, rmb.wrapping_add(0x6CB)), scenery: read(m, rmb.wrapping_add(0x7CB)) });
+        }
+    });
     m.w32(QUARTER, 4);
     for i in 0..4u32 {
         if m.r32(HERE) == m.r32(QUARTERS + 4 * i) {

@@ -57,3 +57,39 @@ fn grown_as_the_game_grows() {
     }
     assert!(checked > 0, "no start had its cells as one block");
 }
+
+/// A town's blocks' ground as the town reader takes it (read from a game
+/// elsewhere, as a distant town is: the nearest town to the wilderness
+/// road that reads), laid over the ground the game itself laid them on
+/// (a game started in that town): nothing changes - the same tiles, at the
+/// same places, by the same rules.
+#[test]
+fn town_streets_laid_as_the_game_lays_them() {
+    let Some(img) = daggerfall::exe::Image::load(&daggerfall::exe::Image::path()).ok() else { return };
+    let opts = Options { region: Some(0x11), location: Some(0xB3), dungeon: Some(false), ..Options::default() };
+    let away = Engine::new_game(&img, &opts).unwrap();
+    let m = &away.m;
+    let (table, n) = (m.r32(daggerfall::map::LOCATIONS), m.r32(daggerfall::map::LOCATION_COUNT));
+    let here = m.r32(table + 0xB3 * 0x11 + 4) & 0x1FF_FFFF;
+    let mut near: Vec<(u32, u32)> = (0..n).map(|i| ((m.r32(table + i * 0x11 + 4) & 0x1FF_FFFF).abs_diff(here), i)).collect();
+    near.sort();
+    let Some((i, blocks)) = near.iter().skip(1).take(12).find_map(|&(_, i)| {
+        let b = daggerfall::engine::town_ground(m, m.r32(table + i * 0x11) >> 20);
+        (b.len() >= 4).then_some((i, b))
+    }) else {
+        panic!("no town near reads")
+    };
+    let mut e = Engine::new_game(&img, &Options { location: Some(i), ..opts.clone() }).unwrap();
+    for _ in 0..5 {
+        e.turn(&Input::default());
+    }
+    let g = daggerfall::scene::Ground::read(&e.m).unwrap();
+    let laid = g.with_blocks(&blocks);
+    let diff = |a: &[u8], b: &[u8]| a.iter().zip(b).filter(|(x, y)| x != y).count();
+    assert_eq!(diff(&g.rotations, &laid.rotations), 0, "location {i:#x}: rotations");
+    assert_eq!(diff(&g.tiles, &laid.tiles), 0, "location {i:#x}: tiles");
+    // and laid over other ground they do change it (they are placed)
+    let mut bare = g.clone();
+    bare.rotations.iter_mut().for_each(|r| *r = 0);
+    assert!(diff(&bare.rotations, &bare.with_blocks(&blocks).rotations) > 100, "location {i:#x}");
+}

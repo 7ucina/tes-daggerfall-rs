@@ -1189,6 +1189,8 @@ impl Gpu {
             self.begin_upload(Slot::FarTrees(c), key, origin, tv);
         }
         for (c, key, g, step) in &wanted {
+            let (key, blocks) = (key ^ town_blocks_key(sc, *c), town_blocks(sc, *c));
+            let key = &key;
             let kept = self.far.get(c).is_some_and(|e| e.0 == *key && e.1.is_some() && e.2.is_some());
             if kept || self.far_jobs.get(c).is_some_and(|j| j.0 == *key) || self.uploads.iter().any(|u| u.key == *key) {
                 continue;
@@ -1209,6 +1211,8 @@ impl Gpu {
             let (tx, rx) = std::sync::mpsc::channel();
             let (g, cell, step) = (g.clone(), *c, *step);
             std::thread::spawn(move || {
+                // (the towns over it: their streets and yards laid first)
+                let g = if blocks.is_empty() { g } else { std::sync::Arc::new(g.with_blocks(&blocks)) };
                 let _ = tx.send(ground_verts_of(&g, Some(cell), step, &pics));
             });
             self.far_jobs.insert(*c, (*key, rx));
@@ -1769,7 +1773,7 @@ impl Gpu {
                 && self.ground_job.is_none()
                 && self.town_job.is_none()
                 && self.far_jobs.is_empty()
-                && far_wanted(sc).iter().all(|(c, k, ..)| self.far.get(c).is_some_and(|e| e.0 == *k && e.1.is_some() && e.2.is_some()))
+                && far_wanted(sc).iter().all(|(c, k, ..)| self.far.get(c).is_some_and(|e| e.0 == k ^ town_blocks_key(sc, *c) && e.1.is_some() && e.2.is_some()))
                 && sc.towns.iter().all(|t| self.towns.contains_key(&t.id))
                 && sc.models.iter().all(|i| self.meshes.contains_key(&i.mesh.key))
                 && sc.billboards.iter().all(|b| self.pictures.ready(b.pic))
@@ -1825,6 +1829,38 @@ impl Gpu {
 /// loaded cells left out (the ground draws them), set 40 units lower so a
 /// seam with the ground never shows the sky; positions from the returned
 /// world origin, each vertex its place's colour.
+/// The blocks' ground of the scene's other towns over world cell `cell`.
+fn town_blocks(sc: &Scene, cell: u32) -> Vec<daggerfall::townblock::BlockGround> {
+    let Some(oz) = sc.ground.as_ref().map(|g| g.origin_z).or(sc.far.first().map(|g| g.origin_z)) else { return Vec::new() };
+    let (c0, r0) = ((cell % 1000) as f64 * 32768.0, (cell / 1000) as f64 * 32768.0);
+    sc.towns
+        .iter()
+        .flat_map(|t| t.ground.iter())
+        .filter(|b| {
+            let (x, zz) = (b.x as f64, oz - b.z as f64);
+            x + 4096.0 > c0 && x < c0 + 32768.0 && zz + 4096.0 > r0 && zz < r0 + 32768.0
+        })
+        .cloned()
+        .collect()
+}
+
+/// What `town_blocks` takes from: the towns over the cell (their ids), so
+/// a cell is made again once a town over it is read.
+fn town_blocks_key(sc: &Scene, cell: u32) -> u64 {
+    let Some(oz) = sc.ground.as_ref().map(|g| g.origin_z).or(sc.far.first().map(|g| g.origin_z)) else { return 0 };
+    let (c0, r0) = ((cell % 1000) as f64 * 32768.0, (cell / 1000) as f64 * 32768.0);
+    let mut k = 0u64;
+    for t in &sc.towns {
+        if t.ground.iter().any(|b| {
+            let (x, zz) = (b.x as f64, oz - b.z as f64);
+            x + 4096.0 > c0 && x < c0 + 32768.0 && zz + 4096.0 > r0 && zz < r0 + 32768.0
+        }) {
+            k = (k ^ t.id as u64).wrapping_mul(0x100_0000_01B3);
+        }
+    }
+    k
+}
+
 /// The distant cells to draw: those of the scene's far blocks not loaded,
 /// nearest the camera's cell first, each with the key its mesh is made
 /// for, its block's ground and its quads' size in tiles (2 within two

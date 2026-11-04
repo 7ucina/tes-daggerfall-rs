@@ -1880,7 +1880,7 @@ impl TownReader {
             let mut meshes = crate::scene::Meshes::new();
             for (mut m, ids) in rx {
                 for id in ids {
-                    let t = read_town(&mut m, &mut h, id, &mut meshes).map(|i| std::sync::Arc::new(crate::scene::TownMesh::bake(id, &i)));
+                    let t = read_town(&mut m, &mut h, id, &mut meshes).map(|(i, ground)| std::sync::Arc::new(crate::scene::TownMesh { ground, ..crate::scene::TownMesh::bake(id, &i) }));
                     if tx.send((id, t)).is_err() {
                         return;
                     }
@@ -1893,12 +1893,20 @@ impl TownReader {
     }
 }
 
+/// Location `id`'s blocks' ground (streets, yards) as a town read for a
+/// modern renderer takes it, on a copy of `m`.
+pub fn town_ground(m: &Machine, id: u32) -> Vec<crate::townblock::BlockGround> {
+    let mut copy = m.sparse_copy();
+    read_town(&mut copy, &mut Defaults::default(), id, &mut crate::scene::Meshes::new()).map_or(Vec::new(), |t| t.1)
+}
+
 /// Location `id`'s buildings, read as entering it reads them (area 1E3D3
 /// into the world and location records, the blocks 86B0B) in a
 /// speculative run (nothing kept): the models of the block objects (kind
 /// 2Bh) it made, at their places and headings.
-fn read_town(m: &mut Machine, h: &mut Defaults, id: u32, meshes: &mut crate::scene::Meshes) -> Option<Vec<crate::scene::Instance>> {
+fn read_town(m: &mut Machine, h: &mut Defaults, id: u32, meshes: &mut crate::scene::Meshes) -> Option<(Vec<crate::scene::Instance>, Vec<crate::townblock::BlockGround>)> {
     let mut out = Vec::new();
+    let mut ground = Vec::new();
     h.far_pass = true;
     m.speculate((0, 0), |m| {
         let _ = m.guard(|m| -> Option<()> {
@@ -1924,7 +1932,9 @@ fn read_town(m: &mut Machine, h: &mut Defaults, id: u32, meshes: &mut crate::sce
                     m.w8(to + k, b);
                 }
             }
-            crate::enter::EnterHooks::town_blocks(h, m)?;
+            let (r, laid) = crate::townblock::capture(|| crate::enter::EnterHooks::town_blocks(h, m));
+            ground = laid;
+            r?;
             for o in blocks(m) {
                 if before.contains(&o) {
                     continue;
@@ -1948,7 +1958,7 @@ fn read_town(m: &mut Machine, h: &mut Defaults, id: u32, meshes: &mut crate::sce
     h.far_pass = false;
     h.messages.clear();
     h.errors.clear();
-    (!out.is_empty()).then_some(out)
+    (!out.is_empty()).then_some((out, ground))
 }
 
 impl EnterHooks for Defaults {
