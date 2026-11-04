@@ -211,6 +211,26 @@ struct U { proj: vec4<f32>, view0: vec4<f32>, view1: vec4<f32>, view2: vec4<f32>
 @group(0) @binding(9) var sky_pano: texture_2d<u32>;
 // the cells drawn in detail about the camera (the coarse land not over them)
 @group(0) @binding(10) var cover_tex: texture_2d<u32>;
+// the ground pictures' mean colours, by layer (what a far pixel covers)
+@group(0) @binding(11) var mean_tex: texture_2d<f32>;
+
+// A picture's texels over a pixel's footprint (`dx`, `dy`: the texel place's
+// change across it), up to 4 x 4 of them averaged in linear light; `w` x `h`
+// the picture (repeating).
+fn footprint(uv: vec2<f32>, dx: vec2<f32>, dy: vec2<f32>, layer: u32, w: i32, h: i32) -> vec3<f32> {
+    let fw = max(length(dx), length(dy));
+    let n = clamp(i32(ceil(fw)), 1, 4);
+    var acc = vec3<f32>(0.0);
+    for (var a = 0; a < n; a++) {
+        for (var b = 0; b < n; b++) {
+            let p = uv + dx * ((f32(a) + 0.5) / f32(n) - 0.5) + dy * ((f32(b) + 0.5) / f32(n) - 0.5);
+            let q = vec2<i32>(((i32(floor(p.x)) % w) + w) % w, ((i32(floor(p.y)) % h) + h) % h);
+            let t = textureLoad(pics, q, i32(layer), 0).r;
+            acc += pow(textureLoad(pal, vec2<i32>(i32(t), 0), 0).rgb, vec3<f32>(2.2));
+        }
+    }
+    return pow(acc / f32(n * n), vec3<f32>(1.0 / 2.2));
+}
 
 // water: the sky reflected (its horizon and overhead colours by the
 // reflection's height) over the water's own dark colour by the Fresnel
@@ -353,6 +373,10 @@ fn fs(i: VOut) -> @location(0) vec4<f32> {
     // the surface's facing from the position's change across the pixel
     // (before any discard: derivatives want every pixel of the quad)
     let geo = cross(dpdx(i.wp), dpdy(i.wp));
+    // the texel place's change across the pixel (its footprint, in texels)
+    let duv = dpdx(i.uv);
+    let dvv = dpdy(i.uv);
+    let fw = max(length(duv), length(dvv));
     var base: vec3<f32>;
     var is_water = (i.flags & 128u) != 0u;
     if ((i.flags & 4u) != 0u) {
@@ -364,13 +388,11 @@ fn fs(i: VOut) -> @location(0) vec4<f32> {
             discard;
         }
         if ((i.flags & 2u) != 0u) {
-            // near, its band's ground picture (the texels' mean further off,
-            // where they would shimmer)
-            let far = smoothstep(6000.0, 40000.0, length(i.wp));
+            // its band's ground picture over the pixel (the band's mean
+            // colour where a pixel covers so many texels they would shimmer)
+            let far = smoothstep(4.0, 16.0, fw);
             if (far < 1.0) {
-                let q = vec2<i32>(i32(floor(i.uv.x)) & 63, i32(floor(i.uv.y)) & 63);
-                let t = textureLoad(pics, q, i32(i.layer), 0).r;
-                base = mix(textureLoad(pal, vec2<i32>(i32(t), 0), 0).rgb, base, far);
+                base = mix(footprint(i.uv, duv, dvv, i.layer, 64, 64), base, far);
             }
         }
     } else {
@@ -386,7 +408,15 @@ fn fs(i: VOut) -> @location(0) vec4<f32> {
             return colour(t, i.flags);
         }
         base = textureLoad(pal, vec2<i32>(i32(t), 0), 0).rgb;
-        if (u.lamp.y > 0.5) {
+        if ((i.flags & 9u) == 8u && fw > 1.0) {
+            // the ground far off: its texels over the pixel, toward the
+            // picture's mean colour where they are too many to take
+            let m = textureLoad(mean_tex, vec2<i32>(i32(i.layer), 0), 0);
+            base = footprint(i.uv, duv, dvv, i.layer, w, h);
+            if (m.a > 0.5) {
+                base = mix(base, m.rgb, smoothstep(4.0, 16.0, fw));
+            }
+        } else if (u.lamp.y > 0.5) {
             // smoothed: the four texels about the point blended (clear ones
             // of a billboard left out), in linear light
             let g = i.uv - vec2<f32>(0.5);
@@ -663,6 +693,10 @@ pub struct Gpu {
     pano_tex: wgpu::Texture,
     /// The cells drawn in detail about the camera (`COVER` a side).
     cover_tex: wgpu::Texture,
+    /// The ground pictures' mean colours by layer (alpha 1 where made), and
+    /// what they were made for (the ground file, the palette).
+    mean_tex: wgpu::Texture,
+    mean_for: Option<(u32, Vec<u8>)>,
     /// The distant cells' ground and trees (by cell: the key they were made
     /// for), and those being made.
     far: HashMap<u32, (u64, Option<Kept>, Option<Kept>)>,
@@ -738,6 +772,7 @@ impl Gpu {
                 entry(8, utex(wgpu::TextureViewDimension::D2)),
                 entry(9, utex(wgpu::TextureViewDimension::D2)),
                 entry(10, utex(wgpu::TextureViewDimension::D2)),
+                entry(11, wgpu::BindingType::Texture { sample_type: wgpu::TextureSampleType::Float { filterable: false }, view_dimension: wgpu::TextureViewDimension::D2, multisampled: false }),
             ],
         });
         let pl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: None, bind_group_layouts: &[&layout], push_constant_ranges: &[] });
@@ -831,6 +866,7 @@ impl Gpu {
         let water_tex = tex(&device, 256, 1, 1, wgpu::TextureFormat::R8Uint);
         let pano_tex = tex(&device, 1024, 213, 1, wgpu::TextureFormat::R8Uint);
         let cover_tex = tex(&device, COVER as u32, COVER as u32, 1, wgpu::TextureFormat::R8Uint);
+        let mean_tex = tex(&device, max_layers, 1, 1, wgpu::TextureFormat::Rgba8Unorm);
         let uniforms = device.create_buffer(&wgpu::BufferDescriptor {
             label: None,
             size: std::mem::size_of::<Uniforms>() as u64,
@@ -878,6 +914,7 @@ impl Gpu {
                     wgpu::BindGroupEntry { binding: 8, resource: wgpu::BindingResource::TextureView(&tv(&water_tex)) },
                     wgpu::BindGroupEntry { binding: 9, resource: wgpu::BindingResource::TextureView(&tv(&pano_tex)) },
                     wgpu::BindGroupEntry { binding: 10, resource: wgpu::BindingResource::TextureView(&tv(&cover_tex)) },
+                    wgpu::BindGroupEntry { binding: 11, resource: wgpu::BindingResource::TextureView(&tv(&mean_tex)) },
                 ],
             })
         };
@@ -929,6 +966,8 @@ impl Gpu {
             water_tex,
             pano_tex,
             cover_tex,
+            mean_tex,
+            mean_for: None,
             far: HashMap::new(),
             far_jobs: HashMap::new(),
             pano_sent: Vec::new(),
@@ -993,6 +1032,7 @@ impl Gpu {
     /// models.
     fn keep(&mut self, sc: &Scene) {
         if std::mem::take(&mut self.stale) {
+            self.mean_for = None;
             self.far.clear();
             self.far_jobs.clear();
             self.ground = None;
@@ -1017,6 +1057,30 @@ impl Gpu {
                 let mask: Vec<u8> = count.iter().map(|&n| (n as usize * 100 > px.len()) as u8).collect();
                 write(&self.queue, &self.water_tex, 0, 256, 1, 1, &mask);
                 self.water_file = g.file;
+            }
+            // the ground pictures' mean colours (linear light), when its file
+            // or the palette changes
+            if self.mean_for.as_ref().is_none_or(|m| m.0 != g.file || m.1 != sc.dac) && (0..64).all(|r| self.pictures.ready((g.file << 7) | r)) {
+                for r in 0..64 {
+                    let pic = (g.file << 7) | r;
+                    let Some((layer, _)) = self.layer(pic) else { continue };
+                    let Some(p) = self.pictures.get(pic) else { continue };
+                    let mut sum = [0f64; 3];
+                    for &t in p.texels(0) {
+                        for (k, v) in sum.iter_mut().enumerate() {
+                            *v += (sc.dac.get(t as usize * 3 + k).copied().unwrap_or(0) as f64 / 63.0).powf(2.2);
+                        }
+                    }
+                    let n = p.texels(0).len().max(1) as f64;
+                    let c = sum.map(|v| ((v / n).powf(1.0 / 2.2) * 255.0).round() as u8);
+                    self.queue.write_texture(
+                        wgpu::TexelCopyTextureInfo { texture: &self.mean_tex, mip_level: 0, origin: wgpu::Origin3d { x: layer, y: 0, z: 0 }, aspect: wgpu::TextureAspect::All },
+                        &[c[0], c[1], c[2], 255],
+                        wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(4), rows_per_image: Some(1) },
+                        wgpu::Extent3d { width: 1, height: 1, depth_or_array_layers: 1 },
+                    );
+                }
+                self.mean_for = Some((g.file, sc.dac.clone()));
             }
             // a new ground: its pictures' layers made here, its vertices on a
             // thread of their own (the old ground drawn meanwhile)
