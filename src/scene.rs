@@ -186,6 +186,8 @@ pub struct Scene {
     /// changed (a modern renderer draws its own and leaves those out of the
     /// interface laid over).
     pub weather: u8,
+    /// The sky's weather (sky.rs `weather_now`: the kind, 80h overcast).
+    pub sky_weather: u8,
     pub weather_after: Vec<u8>,
     pub weather_drawn: Vec<bool>,
     /// The light's brightness: its level (0..3Fh, the shade row 12A4F0
@@ -310,6 +312,7 @@ pub fn capture(m: &Machine, dac: &[u8], last: Option<&Arc<Ground>>, meshes: &mut
     sc.shade = (light < m.r32(FULL_LIGHT)).then_some(light & !0xFF);
     sc.shade_row = sc.shade.and_then(|b| m.mem.get(b as usize..b as usize + 256).map(|r| r.to_vec()));
     sc.clock = m.r32(0x13_43C0);
+    sc.sky_weather = crate::sky::weather_now(m);
     sc.sun = [s(m, 0x19_85C8) as f32, s(m, 0x19_85CC) as f32, s(m, 0x19_85D0) as f32];
     // the light's level: its shade row (the full level 3Fh at [13691D]),
     // over the day's 1Fh

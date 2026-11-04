@@ -62,9 +62,12 @@ game has sound through `aplay` or `pw-play` (`--mute` turns it off).
   the world the original is about to draw, read out of the game each
   frame (src/scene.rs) and drawn at the window's size - sun lighting and
   shadows, the game's own lamps and light, water, rain and snow, the sky
-  smoothed with its sun, whole towns, the trees out to 1.2 km, the land
-  and other towns out to 12 km - with the original's interface, boxes and
-  screens over it. The game is still the original's to the byte
+  smoothed with its sun (a cloud deck under a dull sky, the sun hidden
+  and a mist in the hollows), whole towns, the ground and its trees out
+  to some 4 km as the original grows them, the land and other towns out
+  to 12 km - with the original's interface, boxes and screens over it
+  (the game's own Full Screen option, in its options box, leaves only the
+  bars and compass, as Daggerfall Unity's view). The game is still the original's to the byte
   (tests/farview.rs), anti-aliased (4x multisampling) and widened to the
   window's shape (the sky from the game's own panorama, the interface
   kept to its own proportions; `--gpu-narrow` the original's framing).
@@ -73,7 +76,8 @@ game has sound through `aplay` or `pw-play` (`--mute` turns it off).
   their texels instead of the original's crisp pixels. With
   `--shot` or `--play`, `--gpu N` draws the shots at N times 320 x 200
   (`--gpu-size WxH` another size; `--minute M` and `--weather K` set the
-  time and weather for a shot;
+  time and weather for a shot - K the kind, 3 fog, 4 snow, 5 rain, 128
+  more overcast;
   `GPU_TRACE=FILE` writes each frame's game and GPU times)
 - `--enhanced`: the special graphics mode (src/farview.rs). Outdoors the
   whole town about you is drawn, not the original's 75 m, the trees out to

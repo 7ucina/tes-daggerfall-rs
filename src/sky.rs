@@ -158,6 +158,12 @@ fn rows(m: &Machine) -> u32 {
     }
 }
 
+/// The weather now (as the sky picks its picture): its kind in the low 7
+/// bits, 80h overcast.
+pub fn weather_now(m: &Machine) -> u8 {
+    weather(m, crate::encounter::climate_class(m)) as u8
+}
+
 /// The weather kind byte: the climate class's, or the region's forced one.
 fn weather(m: &Machine, class: u32) -> u32 {
     let forced = m.r8(FORCED + m.r8(REGION) as u32 * 0x50);

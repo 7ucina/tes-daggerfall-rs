@@ -184,6 +184,9 @@ struct Uniforms {
     /// The cover texture's first cell from the camera: world x less the
     /// camera's, and the camera's flipped z less the cell's (units).
     cover: [f32; 4],
+    /// The mist in the hollows: its density (per unit, a full depth under
+    /// the eye) and one over that depth; z: a dull sky (its cloud deck drawn).
+    mist: [f32; 4],
 }
 
 /// The shadows' map size, and the half-width and depth they cover (world
@@ -198,7 +201,7 @@ struct U { proj: vec4<f32>, view0: vec4<f32>, view1: vec4<f32>, view2: vec4<f32>
             sun: vec4<f32>, light: vec4<f32>, fog: vec4<f32>,
             sh_r: vec4<f32>, sh_u: vec4<f32>, sh_f: vec4<f32>, lamp: vec4<f32>,
             lights: array<vec4<f32>, 16>, light_k: array<vec4<f32>, 4>, nlights: vec4<u32>, zenith: vec4<f32>, cam: vec4<f32>,
-            frame: vec4<f32>, pano: vec4<u32>, pano2: vec4<u32>, cover: vec4<f32> };
+            frame: vec4<f32>, pano: vec4<u32>, pano2: vec4<u32>, cover: vec4<f32>, mist: vec4<f32> };
 @group(0) @binding(0) var<uniform> u: U;
 @group(0) @binding(1) var pics: texture_2d_array<u32>;
 @group(0) @binding(2) var pal: texture_2d<f32>;
@@ -316,8 +319,8 @@ fn fs_shadow(i: VOut) {
     if ((i.flags & 1u) != 0u) {
         let w = i32(i.size & 0xFFFFu);
         let h = i32(i.size >> 16u);
-        let tx = ((i32(floor(i.uv.x)) % w) + w) % w;
-        let ty = ((i32(floor(i.uv.y)) % h) + h) % h;
+        let tx = clamp(i32(floor(i.uv.x)), 0, w - 1);
+        let ty = clamp(i32(floor(i.uv.y)), 0, h - 1);
         if (textureLoad(pics, vec2<i32>(tx, ty), i32(i.layer), 0).r == 0u) {
             discard;
         }
@@ -398,8 +401,15 @@ fn fs(i: VOut) -> @location(0) vec4<f32> {
     } else {
         let w = i32(i.size & 0xFFFFu);
         let h = i32(i.size >> 16u);
-        let tx = ((i32(floor(i.uv.x)) % w) + w) % w;
-        let ty = ((i32(floor(i.uv.y)) % h) + h) % h;
+        var tx = ((i32(floor(i.uv.x)) % w) + w) % w;
+        var ty = ((i32(floor(i.uv.y)) % h) + h) % h;
+        if ((i.flags & 1u) != 0u) {
+            // a billboard's picture is not repeated: a sample just past its
+            // edge (multisampling reaches there) takes the edge's texel, not
+            // the far side's (a line of the trunk's foot over the crown)
+            tx = clamp(i32(floor(i.uv.x)), 0, w - 1);
+            ty = clamp(i32(floor(i.uv.y)), 0, h - 1);
+        }
         let t = textureLoad(pics, vec2<i32>(tx, ty), i32(i.layer), 0).r;
         if ((i.flags & 1u) != 0u && t == 0u) {
             discard;
@@ -506,6 +516,10 @@ fn fs(i: VOut) -> @location(0) vec4<f32> {
     }
     let d = length(i.wp);
     c = mix(c, u.fog.rgb, 1.0 - exp(-d * u.fog.w));
+    // the mist: as thick as the point lies under the eye (y is down), up to
+    // a full depth; a little lighter than the haze
+    let low = clamp(i.wp.y * u.mist.y, 0.0, 1.0);
+    c = mix(c, mix(u.fog.rgb, vec3<f32>(1.0), 0.15), 1.0 - exp(-d * u.mist.x * low));
     return vec4<f32>(pow(c, vec3<f32>(1.0 / 2.2)), 1.0);
 }
 
@@ -564,11 +578,54 @@ fn fs_sky(i: SOut) -> @location(0) vec4<f32> {
     let e = u.view2.xyz;
     let d = normalize(v.x * cross(b, e) + v.y * cross(e, a) + v.z * cross(a, b));
     let s = max(dot(d, u.sun.xyz), 0.0);
+    // a dull sky (the original's a flat fill): a cloud deck overhead, its
+    // billows a little lighter and darker than the fill, drifting
+    if (u.mist.z > 0.5 && d.y < 0.0) {
+        let up = -d.y;
+        let p = d.xz / max(up, 0.04) * 1.6 + vec2<f32>(u.zenith.w * 0.004, u.zenith.w * 0.0015) + u.cam.xz / 400000.0;
+        let n = fbm(p) - 0.5;
+        let fade = smoothstep(0.0, 0.25, up);
+        c *= 1.0 + (n * 0.75 - 0.05 * up) * fade;
+    }
     if (u.sun.w > 0.0 && u.cam.w < 0.5) {
         let warm = vec3<f32>(1.0, 0.85, 0.6);
         c += warm * (pow(s, 6.0) * 0.12 + pow(s, 60.0) * 0.35) * u.light.y + vec3<f32>(1.0, 0.97, 0.9) * smoothstep(0.9993, 0.9996, s) * 3.0;
     }
     return vec4<f32>(pow(c, vec3<f32>(1.0 / 2.2)), 1.0);
+}
+
+// an integer hash of a lattice point in 0..1
+fn ihash(p: vec2<i32>) -> f32 {
+    var h = u32(p.x) * 374761393u + u32(p.y) * 668265263u;
+    h = (h ^ (h >> 13u)) * 1274126177u;
+    h = h ^ (h >> 16u);
+    return f32(h & 0xFFFFFFu) / 16777215.0;
+}
+
+// value noise in 0..1, and five octaves of it (each turned, so no grid
+// shows)
+fn vnoise(p: vec2<f32>) -> f32 {
+    let i = vec2<i32>(floor(p));
+    let f = fract(p);
+    let w = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
+    let a = ihash(i);
+    let b = ihash(i + vec2<i32>(1, 0));
+    let c = ihash(i + vec2<i32>(0, 1));
+    let d = ihash(i + vec2<i32>(1, 1));
+    return mix(mix(a, b, w.x), mix(c, d, w.x), w.y);
+}
+
+fn fbm(p: vec2<f32>) -> f32 {
+    var s = 0.0;
+    var a = 0.5;
+    var q = p;
+    let r = mat2x2<f32>(0.8, 0.6, -0.6, 0.8);
+    for (var k = 0; k < 5; k++) {
+        s += a * vnoise(q);
+        q = r * q * 2.03 + vec2<f32>(1.7, 9.2);
+        a *= 0.5;
+    }
+    return s / 0.97;
 }
 
 fn hash2(p: vec2<f32>) -> vec2<f32> {
@@ -1388,6 +1445,7 @@ impl Gpu {
             pano: sc.sky.as_ref().map_or([0; 4], |p| [p.start, p.off_rows, p.down, p.other]),
             pano2: [sc.sky.as_ref().map_or(0, |p| p.fill as u32), sc.sky.is_some() as u32, 0, 0],
             cover: cover_at,
+            mist: [0.0; 4],
         };
         let mut u = self.lighting(sc, u);
         u.zenith[3] = self.start.elapsed().as_secs_f32() % 3600.0;
@@ -1539,8 +1597,18 @@ impl Gpu {
         let dir = [s[0] / n, s[1] / n, s[2] / n];
         // the sun's height: y grows downwards
         let height = (-dir[1]).max(0.0);
-        // under rain or snow the sun is hidden: a soft light from the sky
-        let (strength, ambient) = if sc.weather != 0 { (0.15 * height.sqrt(), 0.6) } else { (height.sqrt(), 0.4) };
+        // under an overcast sky, fog, rain or snow the sun is hidden (a soft
+        // light from the sky); half hidden under clouds
+        let kind = sc.sky_weather & 0x7F;
+        let dull = sc.weather != 0 || sc.sky_weather & 0x80 != 0 || kind >= 3;
+        let cloudy = kind == 1 || kind == 2;
+        let (strength, ambient) = if dull {
+            (0.15 * height.sqrt(), 0.6)
+        } else if cloudy {
+            (0.6 * height.sqrt(), 0.48)
+        } else {
+            (height.sqrt(), 0.4)
+        };
         // a level ground under the sun comes out as bright as the
         // original's ground at this light
         // (the shade row's ratio is of gamma-encoded colours: linear, it
@@ -1591,8 +1659,12 @@ impl Gpu {
                 }
             }
         }
-        // the haze: half way to the horizon's colour at about 6 km
-        u.fog = [c[0], c[1], c[2], 1.0 / 340_000.0];
+        // the haze: half way to the horizon's colour at about 6 km (closer
+        // under a dull sky, and in fog), and a mist lying in the hollows
+        // below the eye (the denser the duller the day)
+        let haze = if kind == 3 { 10.0 } else if dull { 2.5 } else { 1.0 };
+        u.fog = [c[0], c[1], c[2], haze / 340_000.0];
+        u.mist = [if kind == 3 { 1.0 / 30_000.0 } else if dull { 1.0 / 120_000.0 } else { 1.0 / 400_000.0 }, 1.0 / 6_000.0, dull as u32 as f32, 0.0];
         // overhead: the sky's top rows
         let mut z = [0f32; 3];
         if sc.before.len() == 64000 {

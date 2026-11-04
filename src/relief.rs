@@ -24,10 +24,11 @@
 //! High Rock's north high hills, its heartland and the Ilessan Hills
 //! rolling ones, its west and Hammerfell's rock bluffs (stepped), the moors
 //! gentle swells, the deserts dunes. Where regions meet their shapes blend
-//! by nearness, half and half on the border. About every location the rise
-//! is level (its rectangle, easing out over 500 m, at the rise at its
-//! middle), so towns and dungeon entrances sit on ground as level as the
-//! original's.
+//! by nearness, half and half on the border; the hills have knolls on them
+//! a few hundred metres across. About every location the rise is level
+//! (its rectangle, easing out over 200 m for a one-block place to 500 m
+//! for a town, at the rise at its middle), so towns and dungeon entrances
+//! sit on ground as level as the original's.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock};
@@ -36,8 +37,15 @@ use std::sync::{Arc, Mutex, OnceLock};
 const WIDTH: usize = 1000;
 const HEIGHT: usize = 500;
 pub const ORIGIN_Z: f64 = (HEIGHT as f64) * 32768.0;
-/// How far from a location the rise is levelled toward its own.
+/// How far from a location the rise is levelled toward its own, at most
+/// (a town of 4 blocks or more; a smaller place less: `reach`).
 const NEAR: f64 = 20_000.0;
+
+/// How far from a location of `blocks` blocks a side (its larger) the rise
+/// eases to its own: 200 m for one block, 500 m from four.
+fn reach(blocks: f64) -> f64 {
+    (8_000.0 + 4_000.0 * (blocks - 1.0)).clamp(8_000.0, NEAR)
+}
 /// How far in from a region's border its rise eases in.
 const EDGE: f64 = 49_152.0;
 
@@ -139,8 +147,8 @@ fn profile(region: u8) -> Option<Profile> {
 static REGIONS: OnceLock<Option<Vec<u8>>> = OnceLock::new();
 /// Every region's locations (x0, zz0, x1, zz1 in world units, zz the
 /// flipped z), from MAPS.BSA's location tables (MAPTABLE.nnn), read once:
-/// per world cell those within `NEAR` of it.
-type Near = HashMap<(i64, i64), Vec<[f64; 4]>>;
+/// per world cell those within reach of it (the fifth: that reach).
+type Near = HashMap<(i64, i64), Vec<[f64; 5]>>;
 static LOCATIONS: OnceLock<Near> = OnceLock::new();
 /// The loaded cells' tile-corner rises (by cell id).
 type Tiles = HashMap<u32, Arc<Vec<f32>>>;
@@ -206,10 +214,11 @@ fn locations() -> &'static Near {
                     let w = r32(rec + 8);
                     let z = (w & 0xFF_FFFF) as f64;
                     let (dx, dz) = (((w >> 24) & 0xF) as f64 * 4096.0, (w >> 28) as f64 * 4096.0);
-                    let q = [x, ORIGIN_Z - z - dz, x + dx, ORIGIN_Z - z];
+                    let near_by = reach((dx.max(dz) / 4096.0).max(1.0));
+                    let q = [x, ORIGIN_Z - z - dz, x + dx, ORIGIN_Z - z, near_by];
                     let cell = |v: f64| (v / 32768.0).floor() as i64;
-                    for r in cell(q[1] - NEAR)..=cell(q[3] + NEAR) {
-                        for c in cell(q[0] - NEAR)..=cell(q[2] + NEAR) {
+                    for r in cell(q[1] - near_by)..=cell(q[3] + near_by) {
+                        for c in cell(q[0] - near_by)..=cell(q[2] + near_by) {
                             near.entry((c, r)).or_default().push(q);
                         }
                     }
@@ -234,10 +243,10 @@ pub fn rise(x: f64, zz: f64) -> Option<f64> {
     for q in locations().get(&(col, row)).into_iter().flatten() {
         let dx = (q[0] - x).max(x - q[2]).max(0.0);
         let dz = (q[1] - zz).max(zz - q[3]).max(0.0);
-        if dx >= NEAR || dz >= NEAR {
+        if dx >= q[4] || dz >= q[4] {
             continue;
         }
-        let t = smooth((dx * dx + dz * dz).sqrt() / NEAR);
+        let t = smooth((dx * dx + dz * dz).sqrt() / q[4]);
         if t < 1.0 {
             flat = flat.min(t);
             let w = (1.0 - t) * (1.0 - t);
@@ -304,7 +313,13 @@ fn shape(p: Profile, region: u8, x: f64, zz: f64) -> f64 {
             let massif = smooth(0.5 + 0.9 * (noise(u * 0.66 + 3.7, v * 0.57 - 1.3) + 0.5 * noise(u * 1.43, v * 1.25)));
             massif * (0.3 + 0.7 * ridged(u, v).powf(2.2))
         }
-        Form::Hills => smooth(0.5 + 0.55 * (noise(u, v) + 0.5 * noise(u * 2.1 + 5.2, v * 2.1) + 0.25 * noise(u * 4.3, v * 4.3 - 2.9))),
+        Form::Hills => {
+            // the rolling hills, and knolls on them some 400 m across (the
+            // ground near the player rising and falling, not only far off)
+            let hills = 0.5 + 0.55 * (noise(u, v) + 0.5 * noise(u * 2.1 + 5.2, v * 2.1) + 0.25 * noise(u * 4.3, v * 4.3 - 2.9));
+            let knolls = 0.22 * noise(x / 16_000.0 + region as f64 * 3.1, zz / 16_000.0 - 4.4);
+            smooth(hills + knolls)
+        }
         Form::Bluffs => {
             // terraced: each step's riser steep, its tread nearly level
             let h = smooth(0.5 + 0.55 * (noise(u, v) + 0.5 * noise(u * 2.1 + 5.2, v * 2.1))) * 4.0;
