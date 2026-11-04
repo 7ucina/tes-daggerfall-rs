@@ -357,17 +357,23 @@ fn cell_rises(col: i64, row: i64) -> Option<Arc<Vec<f32>>> {
     if let Some(l) = kept {
         return Some(l);
     }
-    // (sampled every 4 tiles, 33 x 33 with the next cells' first, and
-    // bilinear between: the ground walked on, a little off `rise` only at
-    // the ranges' sharpest crests)
+    // (sampled every 4 tiles - 35 x 35, a ring of the next cells' too -
+    // and a Catmull-Rom curve between: the ground walked on, smooth through
+    // the samples, a little off `rise` only at the ranges' sharpest crests)
     let (x0, z0) = (col * 128, row * 128);
-    let samples: Vec<f64> = (0..33 * 33).map(|i| rise(((x0 + 4 * (i % 33)) * 256) as f64, ((z0 + 4 * (i / 33)) * 256) as f64).unwrap_or(0.0)).collect();
+    let samples: Vec<f64> = (0..35 * 35)
+        .map(|i| rise(((x0 + 4 * (i % 35) - 4) * 256) as f64, ((z0 + 4 * (i / 35) - 4) * 256) as f64).unwrap_or(0.0))
+        .collect();
+    let curve = |p: [f64; 4], t: f64| {
+        let (a, b, c, d) = (p[0], p[1], p[2], p[3]);
+        b + 0.5 * t * (c - a + t * (2.0 * a - 5.0 * b + 4.0 * c - d + t * (3.0 * (b - c) + d - a)))
+    };
     let l: Vec<f32> = (0..128 * 128)
         .map(|i| {
             let (x, z) = (i % 128, i / 128);
-            let (j, k, fx, fz) = (x / 4, z / 4, (x % 4) as f64 / 4.0, (z % 4) as f64 / 4.0);
-            let s = |a: usize, b: usize| samples[(k + b) * 33 + j + a];
-            ((s(0, 0) * (1.0 - fx) + s(1, 0) * fx) * (1.0 - fz) + (s(0, 1) * (1.0 - fx) + s(1, 1) * fx) * fz) as f32
+            let (j, k, fx, fz) = (x / 4 + 1, z / 4 + 1, (x % 4) as f64 / 4.0, (z % 4) as f64 / 4.0);
+            let row = |r: usize| curve([0, 1, 2, 3].map(|q| samples[r * 35 + j + q - 1]), fx);
+            curve([0, 1, 2, 3].map(|q| row(k + q - 1)), fz) as f32
         })
         .collect();
     let l = Arc::new(l);
