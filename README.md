@@ -72,8 +72,8 @@ game has sound through `aplay` or `pw-play` (`--mute` turns it off).
   window's shape (the sky from the game's own panorama, the interface
   kept to its own proportions; `--gpu-narrow` the original's framing).
   `--gpu-near` keeps
-  the original's distance, `--gpu-smooth` blends the textures between
-  their texels instead of the original's crisp pixels. With
+  the original's distance; the textures are blended between their
+  texels (`--gpu-crisp`: the original's crisp pixels instead). With
   `--shot` or `--play`, `--gpu N` draws the shots at N times 320 x 200
   (`--gpu-size WxH` another size; `--minute M` and `--weather K` set the
   time and weather for a shot - K the kind, 3 fog, 4 snow, 5 rain, 128

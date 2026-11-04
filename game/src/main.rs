@@ -12,7 +12,7 @@
 //! put on its disk at the start for the load screen.
 //!   daggerfall [--intro] [--quick | --class N | --quiz ABC.. | --start R,L,t|d] [--name NAME]
 //!               [--saves DIR] [--mute] [--plot] [--fixes | --fix A,B..] [--list-fixes] [--fps N]
-//!               [--enhanced | --far KM] [--terrain] [--gpu [--gpu-near] [--gpu-smooth] [--gpu-narrow]]
+//!               [--enhanced | --far KM] [--terrain] [--gpu [--gpu-near] [--gpu-crisp] [--gpu-narrow]]
 //!   daggerfall --play SCRIPT [--out DIR] ...    (headless: script.rs)
 //!   daggerfall --shot OUT.ppm [--turns N] [--press SCAN,...] [--wav OUT.wav] (and the above)
 //! (DAGGER_EXE: FALL.EXE.) --quick, --class or --quiz skip the title menu
@@ -507,7 +507,7 @@ impl ApplicationHandler for App {
         if self.use_gpu {
             self.gpu = gpu::Windowed::new(window.clone());
             if let Some(g) = self.gpu.as_mut() {
-                g.set_smooth(std::env::args().any(|a| a == "--gpu-smooth"));
+                g.set_smooth(gpu_smooth());
                 g.set_wide(gpu_wide() > 1.0);
             }
             if self.gpu.is_none() {
@@ -625,6 +625,12 @@ fn gpu_wide() -> f32 {
 }
 
 /// The modern renderer's coarse land (kilometres): 12 unless --gpu-near.
+/// The modern renderer's textures blended between their texels (in linear
+/// light), unless --gpu-crisp asks for the original's crisp pixels.
+fn gpu_smooth() -> bool {
+    !std::env::args().any(|a| a == "--gpu-crisp")
+}
+
 fn gpu_land() -> f32 {
     if std::env::args().any(|a| a == "--gpu-near") { 0.0 } else { 12.0 }
 }
@@ -742,7 +748,10 @@ fn main() {
         let mut engine = start(&img, &opts, script::fed(&driver), &tap, args.iter().any(|a| a == "--intro"), root.as_deref());
         // --gpu N: the script's shots drawn by the modern renderer
         if let Some(k) = opt("--gpu").and_then(|s| s.parse::<u32>().ok()) {
-            driver.borrow_mut().gpu = gpu::headless().map(|g| (g, k));
+            driver.borrow_mut().gpu = gpu::headless().map(|mut g| {
+                g.smooth = gpu_smooth();
+                (g, k)
+            });
             engine.h.scene_capture = true;
             engine.h.scene_reach = gpu_reach();
             engine.h.scene_land = gpu_land();
@@ -864,7 +873,7 @@ fn main() {
                 }
                 let sc = &sc;
                 let mut g = gpu::headless().expect("a GPU for --gpu");
-                g.smooth = std::env::args().any(|a| a == "--gpu-smooth");
+                g.smooth = gpu_smooth();
                 g.wide = gpu_wide() > 1.0;
                 // --gpu-size WxH: the shot's size (else N times 320 x 200)
                 let size = opt("--gpu-size").and_then(|v| {
