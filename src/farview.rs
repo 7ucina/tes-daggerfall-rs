@@ -82,6 +82,7 @@ const FLAT_FILE: u32 = 0xC_287D;
 /// The terrain maps (256 x 256, by (z >> 8 & FFh) << 8 | x >> 8 & FFh, the
 /// four loaded cells' quarters): heights and tiles, and the cells loaded.
 const HEIGHTS: u32 = 0xC_28BC;
+const ROTATIONS: u32 = 0xC_28C4;
 const TILES: u32 = 0xC_28C0;
 const SLOTS: u32 = 0xC_2893;
 const AREA: u32 = 0x17_89FA;
@@ -186,7 +187,7 @@ pub struct FarView {
     dac: Vec<u8>,
     nearest: Nearest,
     /// The ground file and palette the four bands' colours are for.
-    ground: Option<(u16, Vec<u8>, [[f32; 3]; 4])>,
+    ground: Option<GroundColours>,
     /// World units the trees reach (they are specks past a few hundred
     /// metres), and the nature file's pictures.
     pub trees: f32,
@@ -204,6 +205,9 @@ pub struct FarView {
 /// A tree tile: tile x and flipped z, its level and its record.
 type Tree = (i64, i64, f64, usize);
 
+/// The ground file, palette, four bands' colours and their records.
+type GroundColours = (u16, Vec<u8>, [[f32; 3]; 4], [u8; 4]);
+
 /// The last land made, with what it was made for: the camera's cell, the
 /// ground file and the palette.
 type LastLand = ((i64, i64), u16, Vec<u8>, std::sync::Arc<Land>);
@@ -220,8 +224,14 @@ pub struct Land {
     pub n: usize,
     pub level: Vec<f32>,
     pub colour: Vec<[u8; 3]>,
-    /// Each place's band (0..3: the ground file's record it is coloured by).
+    /// Each place's band (0..3), and each band's record of the ground file
+    /// (as the loaded ground shows it: `band_records`).
     pub band: Vec<u8>,
+    pub records: [u8; 4],
+    /// Each place's share of tiles under nature flats (0..255), as C3A60
+    /// draws them: its chance [C2BB8] where the height lies within the
+    /// climate's bounds, none elsewhere.
+    pub woods: Vec<u8>,
     pub origin_z: f64,
     /// Changes when the grid moves (a new mesh).
     pub key: u64,
@@ -270,19 +280,33 @@ impl FarView {
 
     fn land_new(&mut self, m: &Machine, dac: &[u8]) -> Option<Land> {
         let file = m.r16(GROUND_FILE);
-        if self.ground.as_ref().is_none_or(|g| g.0 != file || g.1 != dac) {
-            self.ground = Some((file, dac.to_vec(), ground_colours(file, dac)));
+        let bands: Vec<u8> = (0..0x40).map(|i| m.r8(BANDS + i)).collect();
+        let records = band_records(m, &bands);
+        if self.ground.as_ref().is_none_or(|g| g.0 != file || g.1 != dac || g.3 != records) {
+            self.ground = Some((file, dac.to_vec(), ground_colours(file, dac, records), records));
         }
         let colours = self.ground.as_ref()?.2;
         let s = |a: u32| m.r32(a) as i32 as f64;
         let (x, zz) = (s(CAMERA), s(ORIGIN_Z) - s(CAMERA + 8));
         let levels: Vec<f64> = (0..128).map(|b| s(LEVELS + 4 * b)).collect();
-        let bands: Vec<u8> = (0..0x40).map(|i| m.r8(BANDS + i)).collect();
         let world = self.world.as_mut()?;
         // (in the terrain mode twice as fine: its ranges have more to show)
         let g = Grid::build(world, x, zz, self.reach as f64, &levels, &bands, None, m.terrain, if m.terrain { 8 } else { 4 });
         let colour = g.band.iter().map(|&b| colours[b as usize].map(|v| v.clamp(0.0, 255.0) as u8)).collect();
         let band = g.band.clone();
+        // (C3A60: a tile takes a flat by chance under [C2BB8] of 100, its
+        // height above the climate's first bound and under its last)
+        let chance = (m.r8(0xC_2BB8) as f64 / 100.0).clamp(0.0, 1.0);
+        let woods = g
+            .height
+            .iter()
+            .zip(&g.climate)
+            .map(|(&h, &c)| {
+                let c = (c as usize * 4).min(bands.len() - 4);
+                let hb = (h & 0x7F) as i8;
+                ((hb > bands[c] as i8 && hb < bands[c + 3] as i8) as u8 as f64 * chance * 255.0) as u8
+            })
+            .collect();
         Some(Land {
             x0: g.x0,
             z0: g.z0,
@@ -291,6 +315,8 @@ impl FarView {
             level: g.level,
             colour,
             band,
+            records,
+            woods,
             origin_z: s(ORIGIN_Z),
             key: ((g.x0 / 32768.0) as i64 as u64) << 32 ^ ((g.z0 / 32768.0) as i64 as u64) ^ (file as u64) << 56,
         })
@@ -320,9 +346,10 @@ impl FarView {
             self.ground = None;
         }
         let file = m.r16(GROUND_FILE);
-        if self.ground.as_ref().is_none_or(|g| g.0 != file) {
-            let colours = ground_colours(file, dac);
-            self.ground = Some((file, dac.to_vec(), colours));
+        let records = band_records(m, &(0..0x40).map(|i| m.r8(BANDS + i)).collect::<Vec<_>>());
+        if self.ground.as_ref().is_none_or(|g| g.0 != file || g.3 != records) {
+            let colours = ground_colours(file, dac, records);
+            self.ground = Some((file, dac.to_vec(), colours, records));
         }
         let colours = self.ground.as_ref().unwrap().2;
         let rgb = |i: u8| -> [f32; 3] {
@@ -644,9 +671,12 @@ struct Grid {
     z0: f64,
     step: f64,
     n: usize,
-    /// Per place: the level (world units up), and the band.
+    /// Per place: the level (world units up), the band, and its height
+    /// byte and climate (nature flats grow by them: `woods`).
     level: Vec<f32>,
     band: Vec<u8>,
+    height: Vec<u8>,
+    climate: Vec<u8>,
     /// The loaded cells' own heights (the original's ground is drawn from
     /// them), taken over the coarse places where a point lies in them.
     local: Option<Local>,
@@ -701,6 +731,7 @@ impl Grid {
         let n = cells * sub + 1;
         let step = 32768.0 / sub as f64;
         let (mut level, mut band) = (vec![0f32; n * n], vec![0u8; n * n]);
+        let (mut height, mut climate) = (vec![0u8; n * n], vec![0u8; n * n]);
         // a place's cell and its place among the seeds (0..4, fractional)
         let at = |p: usize| ((p / sub).min(cells - 1), if p == n - 1 { 4.0 } else { (p % sub) as f64 * 4.0 / sub as f64 });
         for pi in 0..n {
@@ -716,13 +747,15 @@ impl Grid {
                 level[pi * n + pj] = (top * (1.0 - fi) + bot * fi) as f32;
                 let hb = c.h[si.round() as usize][sj.round() as usize];
                 band[pi * n + pj] = band_of(bands, hb as f64, c.climate) as u8;
+                height[pi * n + pj] = hb;
+                climate[pi * n + pj] = c.climate;
                 let place = ((c0 + cj as i32) as f64 * 32768.0 + sj * 8192.0, (r0 + ci as i32) as f64 * 32768.0 + si * 8192.0);
                 if let Some(r) = terrain.then(|| crate::relief::rise(place.0, place.1)).flatten() {
                     level[pi * n + pj] += r as f32;
                 }
             }
         }
-        Grid { x0: c0 as f64 * 32768.0, z0: r0 as f64 * 32768.0, step, n, level, band, local }
+        Grid { x0: c0 as f64 * 32768.0, z0: r0 as f64 * 32768.0, step, n, level, band, height, climate, local }
     }
 
     /// The level, the slope (levels over a place's spacing, summed both
@@ -812,9 +845,27 @@ impl Nearest {
     }
 }
 
-/// The average colour of the ground file's records 0..3 (its four bands'
-/// plain tiles), from TEXTURE.nnn on disk; grey where it can't be read.
-fn ground_colours(file: u16, dac: &[u8]) -> [[f32; 3]; 4] {
+/// Each band's record of the ground file as the loaded ground shows it:
+/// the record most of the band's tiles take (the rotation map [C28C4]'s
+/// low 6 bits; a band not among them, the next band's, else the band's
+/// own number).
+fn band_records(m: &Machine, bands: &[u8]) -> [u8; 4] {
+    let (h, r) = (m.r32(HEIGHTS) as usize, m.r32(ROTATIONS) as usize);
+    let c = (m.r8(0xC_2881) as usize * 4).min(bands.len() - 4);
+    let mut count = [[0u32; 64]; 4];
+    if let (Some(hs), Some(rs)) = (m.mem.get(h..h + 0x1_0000), m.mem.get(r..r + 0x1_0000)) {
+        for (&hb, &rb) in hs.iter().zip(rs) {
+            let b = (0..3).find(|&i| hb & 0x7F <= bands[c + i]).unwrap_or(3);
+            count[b][(rb & 0x3F) as usize] += 1;
+        }
+    }
+    let best = |b: usize| count[b].iter().enumerate().max_by_key(|e| e.1).filter(|e| *e.1 > 0).map(|e| e.0 as u8);
+    std::array::from_fn(|b| best(b).or_else(|| (b + 1..4).chain((0..b).rev()).find_map(best)).unwrap_or(b as u8))
+}
+
+/// The average colour of the ground file's records `records` (its four
+/// bands' tiles), from TEXTURE.nnn on disk; grey where it can't be read.
+fn ground_colours(file: u16, dac: &[u8], records: [u8; 4]) -> [[f32; 3]; 4] {
     let path = crate::exe::Image::path()
         .parent()
         .map(|p| p.join("ARENA2").join(format!("TEXTURE.{file:03}")))
@@ -824,7 +875,11 @@ fn ground_colours(file: u16, dac: &[u8]) -> [[f32; 3]; 4] {
     let r16 = |a: usize| d.get(a..a + 2).map_or(0, |b| i16::from_le_bytes([b[0], b[1]]) as i32);
     let r32 = |a: usize| d.get(a..a + 4).map_or(0, |b| u32::from_le_bytes(b.try_into().unwrap()) as usize);
     let count = r16(0).max(0) as usize;
-    for (k, o) in out.iter_mut().enumerate().take(count.min(4)) {
+    for (o, &k) in out.iter_mut().zip(&records) {
+        let k = k as usize;
+        if k >= count {
+            continue;
+        }
         let rec = r32(26 + 20 * k + 2);
         let (w, h) = (r16(rec + 4).max(0) as usize, r16(rec + 6).max(0) as usize);
         let data = rec + r32(rec + 14);

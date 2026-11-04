@@ -334,6 +334,8 @@ struct VOut {
     @location(2) @interpolate(flat) size: u32,
     @location(3) @interpolate(flat) flags: u32,
     @location(4) wp: vec3<f32>,
+    // (the coarse land's share under trees, interpolated)
+    @location(5) woods: f32,
 };
 
 @vertex
@@ -360,6 +362,7 @@ fn vs(vi: VIn) -> VOut {
     o.layer = layer;
     o.size = size;
     o.flags = flags;
+    o.woods = select(0.0, vi.ext.x, (flags & 4u) != 0u);
     return o;
 }
 
@@ -381,6 +384,7 @@ fn fs(i: VOut) -> @location(0) vec4<f32> {
     let dvv = dpdy(i.uv);
     let fw = max(length(duv), length(dvv));
     var base: vec3<f32>;
+    var alpha = 1.0;
     var is_water = (i.flags & 128u) != 0u;
     if ((i.flags & 4u) != 0u) {
         // a colour of its own (the coarse land): r, g, b in `size`
@@ -389,6 +393,15 @@ fn fs(i: VOut) -> @location(0) vec4<f32> {
         let cc = vec2<i32>(floor(vec2<f32>(i.wp.x - u.cover.x, u.cover.y - i.wp.z) / 32768.0));
         if (all(cc >= vec2<i32>(0)) && all(cc < vec2<i32>(32)) && textureLoad(cover_tex, cc, 0).r != 0u) {
             discard;
+        }
+        if (i.woods > 0.01) {
+            // the trees beyond the drawn cells: their crowns' dark green and
+            // the gaps between, as many as the game would grow there (a
+            // canopy far off, a mottle nearer)
+            let n = fbm(vec2<f32>(i.wp.x + u.cam.x, i.wp.z + u.cam.z) / 900.0);
+            let canopy = vec3<f32>(0.16, 0.22, 0.14) * (0.75 + 0.5 * n);
+            let cover = clamp(i.woods * 1.6, 0.0, 0.92) * smoothstep(0.35, 0.65, n + 0.3 * i.woods);
+            base = mix(base, canopy, cover);
         }
         if ((i.flags & 2u) != 0u) {
             // its band's ground picture over the pixel (the band's mean
@@ -411,7 +424,8 @@ fn fs(i: VOut) -> @location(0) vec4<f32> {
             ty = clamp(i32(floor(i.uv.y)), 0, h - 1);
         }
         let t = textureLoad(pics, vec2<i32>(tx, ty), i32(i.layer), 0).r;
-        if ((i.flags & 1u) != 0u && t == 0u) {
+        // (smoothed, a billboard's clear texels are weighed below instead)
+        if ((i.flags & 1u) != 0u && t == 0u && !(u.lamp.y > 0.5 && u.light.z > 0.5)) {
             discard;
         }
         if (u.light.z < 0.5) {
@@ -439,7 +453,11 @@ fn fs(i: VOut) -> @location(0) vec4<f32> {
                 let q = b0 + o;
                 let qx = ((q.x % w) + w) % w;
                 let qy = ((q.y % h) + h) % h;
-                let tk = textureLoad(pics, vec2<i32>(qx, qy), i32(i.layer), 0).r;
+                var tk = textureLoad(pics, vec2<i32>(qx, qy), i32(i.layer), 0).r;
+                // (a billboard's picture does not repeat: past it is clear)
+                if ((i.flags & 1u) != 0u && (q.x < 0 || q.y < 0 || q.x >= w || q.y >= h)) {
+                    tk = 0u;
+                }
                 let wk = select(1.0 - f.x, f.x, o.x == 1) * select(1.0 - f.y, f.y, o.y == 1);
                 if (tk != 0u || (i.flags & 1u) == 0u) {
                     acc += pow(textureLoad(pal, vec2<i32>(i32(tk), 0), 0).rgb, vec3<f32>(2.2)) * wk;
@@ -448,6 +466,14 @@ fn fs(i: VOut) -> @location(0) vec4<f32> {
             }
             if (wsum > 0.0) {
                 base = pow(acc / wsum, vec3<f32>(1.0 / 2.2));
+            }
+            if ((i.flags & 1u) != 0u) {
+                // a billboard's edge: as much of the pixel as the opaque
+                // texels about the point weigh (softened between them)
+                alpha = clamp((wsum - 0.25) * 2.0, 0.0, 1.0);
+                if (alpha <= 0.0) {
+                    discard;
+                }
             }
         }
         is_water = (i.flags & 8u) != 0u && textureLoad(water_mask, vec2<i32>(i32(t), 0), 0).r != 0u;
@@ -520,7 +546,7 @@ fn fs(i: VOut) -> @location(0) vec4<f32> {
     // a full depth; a little lighter than the haze
     let low = clamp(i.wp.y * u.mist.y, 0.0, 1.0);
     c = mix(c, mix(u.fog.rgb, vec3<f32>(1.0), 0.15), 1.0 - exp(-d * u.mist.x * low));
-    return vec4<f32>(pow(c, vec3<f32>(1.0 / 2.2)), 1.0);
+    return vec4<f32>(pow(c, vec3<f32>(1.0 / 2.2)), alpha);
 }
 
 // the full-screen passes: the original's screen (its sky behind, its
@@ -852,7 +878,9 @@ impl Gpu {
             wgpu::VertexBufferLayout { array_stride: std::mem::size_of::<Inst>() as u64, step_mode: wgpu::VertexStepMode::Instance, attributes: &iattrs },
         ];
         let target = [Some(wgpu::ColorTargetState { format, blend: None, write_mask: wgpu::ColorWrites::ALL })];
-        let pipeline = |vs: &str, fs: &str, buffers: &[wgpu::VertexBufferLayout], depth_stencil| {
+        // (a2c: the fragment's alpha as its share of the multisampled pixel,
+        // the trees' edges soft)
+        let pipeline = |vs: &str, fs: &str, buffers: &[wgpu::VertexBufferLayout], depth_stencil, a2c: bool| {
             device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                 label: None,
                 layout: Some(&pl),
@@ -860,12 +888,12 @@ impl Gpu {
                 fragment: Some(wgpu::FragmentState { module: &module, entry_point: Some(fs), compilation_options: Default::default(), targets: &target }),
                 primitive: wgpu::PrimitiveState { cull_mode: None, ..Default::default() },
                 depth_stencil,
-                multisample: wgpu::MultisampleState { count: MSAA, ..Default::default() },
+                multisample: wgpu::MultisampleState { count: MSAA, alpha_to_coverage_enabled: a2c, ..Default::default() },
                 multiview: None,
                 cache: None,
             })
         };
-        let world = pipeline("vs", "fs", &vbuf, depth(true, wgpu::CompareFunction::Greater));
+        let world = pipeline("vs", "fs", &vbuf, depth(true, wgpu::CompareFunction::Greater), true);
         let shadow = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: None,
             layout: Some(&pl),
@@ -903,8 +931,8 @@ impl Gpu {
             min_filter: wgpu::FilterMode::Linear,
             ..Default::default()
         });
-        let sky = pipeline("vs_screen", "fs_sky", &[], depth(false, wgpu::CompareFunction::Always));
-        let over = pipeline("vs_screen", "fs_over", &[], depth(false, wgpu::CompareFunction::Always));
+        let sky = pipeline("vs_screen", "fs_sky", &[], depth(false, wgpu::CompareFunction::Always), false);
+        let over = pipeline("vs_screen", "fs_over", &[], depth(false, wgpu::CompareFunction::Always), false);
         let blended = [Some(wgpu::ColorTargetState { format, blend: Some(wgpu::BlendState::ALPHA_BLENDING), write_mask: wgpu::ColorWrites::ALL })];
         let weather = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: None,
@@ -1221,7 +1249,7 @@ impl Gpu {
             // the bands' ground pictures' layers, where they are loaded
             let file = sc.ground.as_ref().map(|g| g.file);
             let tex: [Option<u32>; 4] = std::array::from_fn(|b| {
-                let pic = (file? << 7) | b as u32;
+                let pic = (file? << 7) | l.records[b] as u32;
                 self.pictures.ready(pic).then(|| self.layer(pic)).flatten().map(|l| l.0)
             });
             let key = l.key ^ sc.ground.as_ref().map_or(0, |g| g.key).rotate_left(17) ^ tex.iter().flatten().count() as u64;
@@ -1905,7 +1933,8 @@ fn land_mesh(l: &daggerfall::farview::Land, ground: Option<&daggerfall::scene::G
             layer: t.unwrap_or(0),
             size: c[0] as u32 | (c[1] as u32) << 8 | (c[2] as u32) << 16,
             flags: OWN_COLOUR | if t.is_some() { LAND_TEX } else { 0 } | if l.level[k] <= 0.0 { SEA } else { 0 },
-            ext: [0.0; 2],
+            // (its share under trees, 0..1)
+            ext: [l.woods.get(k).map_or(0.0, |&w| w as f32 / 255.0), 0.0],
         }
     };
     for i in 0..n - 1 {

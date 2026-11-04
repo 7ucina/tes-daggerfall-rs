@@ -1808,8 +1808,13 @@ pub fn grow_far_block(m: &mut Machine, k: (u32, u32)) {
     // (the nature flats' texture file the game set by the climate: the cells'
     // headers, read over it, carry none)
     let flats = m.r16(0xC_287D);
+    let file = m.r16(0xC_287F);
     crate::xnworld::grow_block(h, m, k.0, k.1);
     m.w16(0xC_287D, flats);
+    // (and the ground file's season: a cell's header names its climate's
+    // summer file, nn2, the game's ground the season's, nn2..nn4)
+    let cell = m.r16(0xC_287F);
+    m.w16(0xC_287F, cell - cell % 100 + file % 100);
     let saved = m.r32(crate::map::CURRENT_LOCATION);
     for q in 0..4u32 {
         let cell = m.r32(0xC_2893 + 4 * q);

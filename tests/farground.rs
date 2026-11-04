@@ -47,6 +47,8 @@ fn grown_as_the_game_grows() {
         // (bit 7 on the map's last row: C3FCB reads on past the map there)
         assert!(bit7.iter().all(|i| i >> 8 == 0xFF), "region {region:#x} location {location:#x}: the diagonals' bit differs off the last row");
         assert!(d.is_empty(), "region {region:#x} location {location:#x}: {} heights differ", d.len());
+        // the same ground file (its season the game's, not the cell header's)
+        assert_eq!(copy.r16(0xC_287F), m.r16(0xC_287F), "region {region:#x} location {location:#x}: the ground file");
         // the nature flats as many (their places by chance, as the game's)
         let (a, b) = (map(m, TILES), map(&copy, TILES));
         let trees = |v: &[u8]| v.iter().filter(|&&t| (1..=0x21).contains(&(t >> 2))).count() as f64;
