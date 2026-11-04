@@ -799,7 +799,7 @@ impl Gpu {
             compatible_surface: surface,
             force_fallback_adapter: false,
         }))?;
-        let max_layers = adapter.limits().max_texture_array_layers.min(2048);
+        let max_layers = adapter.limits().max_texture_array_layers.min(std::env::var("GPU_LAYERS").ok().and_then(|v| v.parse().ok()).unwrap_or(2048));
         let (device, queue) = pollster::block_on(adapter.request_device(
             &wgpu::DeviceDescriptor {
                 label: None,
@@ -1920,8 +1920,15 @@ fn ground_verts_of(g: &daggerfall::scene::Ground, only: Option<u32>, step: i64, 
 
 /// A headless renderer (no window), for shots.
 pub fn headless() -> Option<Gpu> {
-    let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor::default());
-    Gpu::new(&instance, None, wgpu::TextureFormat::Rgba8Unorm)
+    BACKENDS.iter().find_map(|&b| Gpu::new(&instance(b), None, wgpu::TextureFormat::Rgba8Unorm))
+}
+
+/// The backends tried, in turn: the primary ones (Vulkan here) alone first,
+/// so the GL drivers are not loaded besides (some 20 MB), then any.
+const BACKENDS: [wgpu::Backends; 2] = [wgpu::Backends::PRIMARY, wgpu::Backends::all()];
+
+fn instance(backends: wgpu::Backends) -> wgpu::Instance {
+    wgpu::Instance::new(&wgpu::InstanceDescriptor { backends, ..wgpu::InstanceDescriptor::default() })
 }
 
 fn invert(a: &[[f64; 3]; 3]) -> [[f64; 3]; 3] {
@@ -1963,7 +1970,11 @@ impl Windowed {
     /// On `window`'s surface, in a format without sRGB conversion (the
     /// palette's colours as they are); None without a GPU.
     pub fn new(window: std::sync::Arc<winit::window::Window>) -> Option<Windowed> {
-        let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor::default());
+        BACKENDS.iter().find_map(|&b| Windowed::with(window.clone(), b))
+    }
+
+    fn with(window: std::sync::Arc<winit::window::Window>, backends: wgpu::Backends) -> Option<Windowed> {
+        let instance = instance(backends);
         let surface = instance.create_surface(window.clone()).ok()?;
         let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
             power_preference: wgpu::PowerPreference::HighPerformance,

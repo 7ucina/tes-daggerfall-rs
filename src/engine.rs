@@ -486,17 +486,15 @@ impl Defaults {
         // as it is now, one batch at a time (its own thread: no frame waits)
         let missing: Vec<u32> = near.iter().copied().filter(|id| !self.towns.contains_key(id)).collect();
         let reader = self.town_reader.get_or_insert_with(TownReader::spawn);
-        // (the copy is the reader's own, handed back: until it has made the
-        // first, the batch waits)
-        if !missing.is_empty() && reader.busy == 0 {
-            if let Ok(mut copy) = reader.spare.try_recv() {
-                copy.copy_from(m);
-                reader.busy = missing.len();
-                for &id in &missing {
-                    self.towns.insert(id, None);
-                }
-                let _ = reader.work.send((copy, missing));
+        // (one batch at a time; the copy holds only the pages in use, some
+        // 4 MB: machine.rs `sparse_copy`)
+        if !missing.is_empty() && reader.busy == 0 && reader.spare.try_recv().is_ok() {
+            let copy = m.sparse_copy();
+            reader.busy = missing.len();
+            for &id in &missing {
+                self.towns.insert(id, None);
             }
+            let _ = reader.work.send((copy, missing));
         }
         for id in near {
             if let Some(Some(t)) = self.towns.get(&id) {
@@ -520,7 +518,7 @@ impl Defaults {
             // a new copy (the old blocks were grown for another ground)
             grower.file = Some(file);
             grower.copies += 1;
-            let _ = grower.work.send(FarWork::Copy(Box::new(m.clone())));
+            let _ = grower.work.send(FarWork::Copy(Box::new(m.sparse_copy())));
             self.far_blocks.clear();
         }
         while let Ok((n, k, g)) = grower.done.try_recv() {
@@ -1865,9 +1863,8 @@ impl FarGrower {
 struct TownReader {
     work: std::sync::mpsc::Sender<(Machine, Vec<u32>)>,
     done: std::sync::mpsc::Receiver<(u32, Option<std::sync::Arc<crate::scene::TownMesh>>)>,
-    /// The copies handed back after a batch, for the next (their memory
-    /// reused).
-    spare: std::sync::mpsc::Receiver<Machine>,
+    /// Ready for a batch (at the start and after each).
+    spare: std::sync::mpsc::Receiver<()>,
     /// Locations of the batch sent not yet answered (0: idle).
     busy: usize,
 }
@@ -1878,8 +1875,7 @@ impl TownReader {
         let (tx, done) = std::sync::mpsc::channel();
         let (back, spare) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
-            // the first batch's copy made ready here, off the game's thread
-            let _ = back.send(Machine::spare(crate::machine::MEM_TOP as usize));
+            let _ = back.send(());
             let mut h = Defaults::default();
             let mut meshes = crate::scene::Meshes::new();
             for (mut m, ids) in rx {
@@ -1889,7 +1885,8 @@ impl TownReader {
                         return;
                     }
                 }
-                let _ = back.send(m);
+                drop(m);
+                let _ = back.send(());
             }
         });
         TownReader { work, done, spare, busy: 0 }

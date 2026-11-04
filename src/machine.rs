@@ -234,6 +234,21 @@ impl Machine {
         self.mem = mem;
     }
 
+    /// A copy holding only the memory's pages that are not all zero (the
+    /// rest left to the system's zeroed pages, untouched): the game uses
+    /// some 4 MB of its 32, so a copy is that much resident, not 32.
+    pub fn sparse_copy(&self) -> Machine {
+        let mut mem = vec![0u8; self.mem.len()];
+        for (d, s) in mem.chunks_mut(4096).zip(self.mem.chunks(4096)) {
+            if s.chunks_exact(8).any(|w| u64::from_ne_bytes(w.try_into().unwrap()) != 0) || s.len() % 8 != 0 {
+                d.copy_from_slice(s);
+            }
+        }
+        let mut m = self.clone_without_mem();
+        m.mem = mem;
+        m
+    }
+
     /// A machine to `copy_from` into later: `len` bytes of memory, every
     /// page already touched (so the copy is a copy only), nothing else set.
     pub fn spare(len: usize) -> Machine {

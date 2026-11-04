@@ -708,6 +708,14 @@ fn options(opt: &dyn Fn(&str) -> Option<String>) -> Options {
 }
 
 fn main() {
+    // the Vulkan loader told to leave out Mesa's software renderer (its
+    // LLVM alone some 45 MB, loaded just to be listed) unless asked for;
+    // set before any thread starts
+    if std::env::var_os("VK_LOADER_DRIVERS_DISABLE").is_none() {
+        // SAFETY: the process's only thread, before anything reads the
+        // environment
+        unsafe { std::env::set_var("VK_LOADER_DRIVERS_DISABLE", "*lvp*") };
+    }
     let args: Vec<String> = std::env::args().collect();
     let opt = |name: &str| args.iter().position(|a| a == name).and_then(|i| args.get(i + 1)).cloned();
     if args.iter().any(|a| a == "--list-fixes") {
