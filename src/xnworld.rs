@@ -147,6 +147,25 @@ pub fn set_camera(h: &mut impl XnHooks, m: &mut Machine) {
     diagonals(m);
 }
 
+/// The 2 x 2 world cells from (col, row) (both even, as the maps place
+/// them: a cell's quarter is its tile x and flipped z & 80h) loaded as
+/// C2FF5 loads the camera's - read, grown, kinded - then their tiles and
+/// diagonals (C3EFE, C3FCB): for a copy of the machine (the modern
+/// renderer's distant ground; never the game's own). Quarter k (0..3:
+/// x, then z) is the slot 4k; its nature flats are `tile_quarter(k)`'s.
+pub fn grow_block(h: &mut impl XnHooks, m: &mut Machine, col: u32, row: u32) {
+    let width = m.r32(WIDTH);
+    for k in 0..4u32 {
+        let (dc, dr) = (k & 1, k >> 1);
+        let slot = 4 * k;
+        m.w32(SLOT_X + slot, dc * 0x80);
+        m.w32(SLOT_Z + slot, dr * 0x80);
+        load(h, m, slot, (row + dr) * width + col + dc);
+    }
+    tiles(m);
+    diagonals(m);
+}
+
 /// C2E05: the quarters the moving camera nears (see the module doc).
 pub fn scroll(h: &mut impl XnHooks, m: &mut Machine) {
     m.w8(LOADED, 0);

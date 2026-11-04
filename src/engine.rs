@@ -326,6 +326,11 @@ pub struct Defaults {
     /// copy of the machine (`TownReader`).
     towns: std::collections::HashMap<u32, Option<std::sync::Arc<crate::scene::TownMesh>>>,
     town_reader: Option<TownReader>,
+    /// The distant ground's 2 x 2 blocks (by their first cell's column and
+    /// row), grown or being grown (none), and the grower working on its own
+    /// copy of the machine (`FarGrower`).
+    far_blocks: std::collections::HashMap<(u32, u32), Option<std::sync::Arc<crate::scene::Ground>>>,
+    far_grower: Option<FarGrower>,
     /// The last frame's ground, shared on while its maps stay the same.
     last_ground: Option<std::sync::Arc<crate::scene::Ground>>,
     /// Sound on (Options::sound): the OPL3 driver, the OPL writes and the
@@ -500,6 +505,54 @@ impl Defaults {
         }
     }
 
+    /// The distant ground about the camera: the 2 x 2 blocks of cells within
+    /// `FAR_CELLS` of its cell, grown on the grower's copy of the machine
+    /// (its own thread; the copy made once, again when the ground's
+    /// texture file or the terrain mode changes); those grown into the scene.
+    fn far_ground(&mut self, m: &mut Machine, sc: &mut crate::scene::Scene) {
+        const FAR_CELLS: i64 = 4;
+        let width = m.r32(0xC_27ED) as i64;
+        let (x, zz) = (sc.camera.pos[0], m.r32(0xC_23D4) as i32 as f64 - sc.camera.pos[2]);
+        let (col, row) = ((x / 32768.0).floor() as i64, (zz / 32768.0).floor() as i64);
+        let file = m.r16(0xC_287F) as u32 | (m.terrain as u32) << 16;
+        let grower = self.far_grower.get_or_insert_with(FarGrower::spawn);
+        if grower.file != Some(file) {
+            // a new copy (the old blocks were grown for another ground)
+            grower.file = Some(file);
+            grower.copies += 1;
+            let _ = grower.work.send(FarWork::Copy(Box::new(m.clone())));
+            self.far_blocks.clear();
+        }
+        while let Ok((n, k, g)) = grower.done.try_recv() {
+            if n == grower.copies {
+                if let Some(b) = self.far_blocks.get_mut(&k) {
+                    *b = g;
+                }
+            }
+        }
+        // the blocks in reach, nearest first; those too far let go
+        let mut want = Vec::new();
+        let (c0, r0) = ((col - FAR_CELLS) & !1, (row - FAR_CELLS) & !1);
+        for r in (r0..=row + FAR_CELLS).step_by(2) {
+            for c in (c0..=col + FAR_CELLS).step_by(2) {
+                if c >= 0 && r >= 0 && c + 1 < width && r + 1 < 500 {
+                    want.push(((c - col).pow(2) + (r - row).pow(2), (c as u32, r as u32)));
+                }
+            }
+        }
+        want.sort();
+        self.far_blocks.retain(|k, _| (k.0 as i64 - col).abs() <= FAR_CELLS + 3 && (k.1 as i64 - row).abs() <= FAR_CELLS + 3);
+        for &(_, k) in &want {
+            if let std::collections::hash_map::Entry::Vacant(e) = self.far_blocks.entry(k) {
+                e.insert(None);
+                let _ = grower.work.send(FarWork::Grow(k));
+            }
+            if let Some(Some(g)) = self.far_blocks.get(&k) {
+                sc.far.push(g.clone());
+            }
+        }
+    }
+
     /// 12A870 answered as without a scene capture (the long view's layers,
     /// then the renderer).
     fn answer_draw(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32 {
@@ -554,6 +607,9 @@ impl Defaults {
             let t2 = t0.elapsed();
             if self.scene_land > 0.0 && sc.area == 1 {
                 self.far_towns(m, &mut sc);
+            }
+            if self.scene_land > 0.0 && sc.area == 1 {
+                self.far_ground(m, &mut sc);
             }
             let t3 = t0.elapsed();
             if self.scene_land > 0.0 && sc.area == 1 {
@@ -1723,6 +1779,85 @@ impl MapHooks for Defaults {
 
 /// Reads other towns on its own thread: each batch a copy of the machine
 /// and the locations to read; each answered on `done`.
+/// The distant ground's grower: a thread of its own with its own copy of
+/// the machine, growing 2 x 2 blocks of cells as the original does
+/// (xnworld.rs `grow_block`) and handing back their ground.
+struct FarGrower {
+    work: std::sync::mpsc::Sender<FarWork>,
+    /// (the copy's number, the block, its ground)
+    done: std::sync::mpsc::Receiver<FarDone>,
+    /// The ground's texture file (and the terrain mode) the copy was made
+    /// with, and the copy's number (blocks grown on an older one dropped).
+    file: Option<u32>,
+    copies: u32,
+}
+
+/// A grown block: the copy's number, the block, its ground.
+type FarDone = (u32, (u32, u32), Option<std::sync::Arc<crate::scene::Ground>>);
+
+enum FarWork {
+    Copy(Box<Machine>),
+    Grow((u32, u32)),
+}
+
+/// A distant block grown as the game would have it: its cells loaded
+/// (xnworld.rs `grow_block`), then each quarter as 88732 takes a new one
+/// (enter.rs `quarters`): the location in its cell, if the loaded region
+/// has one there, its ground flattened (88281, C3FCB), then its nature
+/// flats (C3A60).
+pub fn grow_far_block(m: &mut Machine, k: (u32, u32)) {
+    let h = &mut Defaults::default();
+    crate::xnworld::grow_block(h, m, k.0, k.1);
+    let saved = m.r32(crate::map::CURRENT_LOCATION);
+    for q in 0..4u32 {
+        let cell = m.r32(0xC_2893 + 4 * q);
+        let rec = crate::map::find_location(m, cell);
+        if rec != 0 {
+            m.w32(crate::map::CURRENT_LOCATION, rec);
+            let at = ((q >> 1) << 15) | ((q & 1) << 7);
+            let (a, b) = (m.r32(0xC_28BC).wrapping_add(at), m.r32(0xC_28C0).wrapping_add(at));
+            if crate::enter::flatten(m, a, b).is_none() {
+                break;
+            }
+            crate::xnworld::diagonals(m);
+        }
+        crate::xnworld::tile_quarter(m, q);
+    }
+    m.w32(crate::map::CURRENT_LOCATION, saved);
+}
+
+impl FarGrower {
+    fn spawn() -> FarGrower {
+        let (work, rx) = std::sync::mpsc::channel::<FarWork>();
+        let (tx, done) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let (mut copy, mut n): (Option<Box<Machine>>, u32) = (None, 0);
+            for w in rx {
+                match w {
+                    FarWork::Copy(m) => {
+                        copy = Some(m);
+                        n += 1;
+                    }
+                    FarWork::Grow(k) => {
+                        let g = copy.as_deref_mut().and_then(|m| {
+                            grow_far_block(m, k);
+                            (!m.faulted()).then(|| crate::scene::Ground::read(m)).flatten().map(std::sync::Arc::new)
+                        });
+                        // (a copy that faulted grows no more)
+                        if copy.as_ref().is_some_and(|m| m.faulted()) {
+                            copy = None;
+                        }
+                        if tx.send((n, k, g)).is_err() {
+                            return;
+                        }
+                    }
+                }
+            }
+        });
+        FarGrower { work, done, file: None, copies: 0 }
+    }
+}
+
 struct TownReader {
     work: std::sync::mpsc::Sender<(Machine, Vec<u32>)>,
     done: std::sync::mpsc::Receiver<(u32, Option<std::sync::Arc<crate::scene::TownMesh>>)>,

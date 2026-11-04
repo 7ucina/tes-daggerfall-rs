@@ -158,6 +158,11 @@ pub struct Scene {
     /// The coarse land beyond it, out to kilometres (a modern renderer's
     /// distance; farview.rs `land`).
     pub land: Option<Arc<crate::farview::Land>>,
+    /// The distant cells' ground about the loaded ones, grown as the
+    /// original grows them (engine.rs `far_ground`: on a copy of the
+    /// machine), each a 2 x 2 block of cells; the loaded cells among them
+    /// are drawn from `ground`.
+    pub far: Vec<Arc<Ground>>,
     /// The flats are drawn unshaded: the light at its full level, or a
     /// kind-8 light in the scene (155610 adds it until the full level).
     pub flats_unlit: bool,
@@ -569,7 +574,7 @@ impl Ground {
         }
     }
 
-    fn read(m: &Machine) -> Option<Ground> {
+    pub fn read(m: &Machine) -> Option<Ground> {
         let (hm, rm) = (m.r32(HEIGHTS) as usize, m.r32(ROTATIONS) as usize);
         let heights = m.mem.get(hm..hm + 0x1_0000)?.to_vec();
         let rotations = m.mem.get(rm..rm + 0x1_0000)?.to_vec();
