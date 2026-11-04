@@ -602,11 +602,16 @@ impl Ground {
     /// tile's corner, record = the tile's top six bits less one), with the
     /// tile each stands on (x, flipped z).
     pub fn trees(&self) -> Vec<(Billboard, (i64, i64))> {
+        self.trees_of(None)
+    }
+
+    /// `trees`, of the one loaded cell `only` where given.
+    pub fn trees_of(&self, only: Option<u32>) -> Vec<(Billboard, (i64, i64))> {
         if self.flat_file <= 1 {
             return Vec::new();
         }
         let mut out = Vec::new();
-        for &c in self.slots.iter().filter(|&&c| c != 0xFFFF_FFFF) {
+        for &c in self.slots.iter().filter(|&&c| c != 0xFFFF_FFFF && only.is_none_or(|o| o == c)) {
             let (cx, cz) = ((c % 1000) as i64 * 128, (c / 1000) as i64 * 128);
             for tz in cz..cz + 128 {
                 for tx in cx..cx + 128 {
@@ -636,19 +641,31 @@ impl Ground {
     /// and turn; positions relative to the returned world origin (the loaded
     /// area's first corner), for precision.
     pub fn mesh(&self) -> ([f64; 3], Vec<Vertex>) {
+        self.mesh_of(None, 1)
+    }
+
+    /// `mesh`, of the one loaded cell `only` where given (skirted all
+    /// round), its quads `step` tiles a side (1, 2, 4..: the tile at a quad's
+    /// first corner its texture, repeated over it).
+    pub fn mesh_of(&self, only: Option<u32>, step: i64) -> ([f64; 3], Vec<Vertex>) {
         // (y is down: the skirt's depth under the edge, world units)
         const SKIRT: f32 = 6000.0;
         let width = 1000u32;
-        let cells: Vec<(i64, i64)> = self
+        let all: Vec<(i64, i64)> = self
             .slots
             .iter()
             .filter(|&&c| c != 0xFFFF_FFFF)
             .map(|&c| ((c % width) as i64 * 128, (c / width) as i64 * 128))
             .collect();
+        let cells: Vec<(i64, i64)> = match only {
+            Some(c) => vec![((c % width) as i64 * 128, (c / width) as i64 * 128)],
+            None => all.clone(),
+        };
         let Some(&(x0, z0)) = cells.iter().min() else { return ([0.0; 3], Vec::new()) };
         let (x0, z0) = (cells.iter().map(|c| c.0).min().unwrap_or(x0), cells.iter().map(|c| c.1).min().unwrap_or(z0));
         let origin = [(x0 * 256) as f64, 0.0, self.origin_z - (z0 * 256) as f64];
-        let loaded = |tx: i64, tz: i64| cells.iter().any(|&(cx, cz)| (cx..cx + 128).contains(&tx) && (cz..cz + 128).contains(&tz));
+        let loaded = |tx: i64, tz: i64| all.iter().any(|&(cx, cz)| (cx..cx + 128).contains(&tx) && (cz..cz + 128).contains(&tz));
+        let drawn = |tx: i64, tz: i64| cells.iter().any(|&(cx, cz)| (cx..cx + 128).contains(&tx) && (cz..cz + 128).contains(&tz));
         let idx = |tx: i64, tz: i64| ((tz as usize & 0xFF) << 8) | (tx as usize & 0xFF);
         // a corner past the loaded cells (the last row and column's far
         // side): the nearest loaded one's (with the terrain mode's rise there)
@@ -675,15 +692,16 @@ impl Ground {
                 _ => [q[1], q[3], q[0], q[2]],
             }
         };
-        let mut out = Vec::with_capacity(256 * 256 * 6);
+        let mut out = Vec::with_capacity(cells.len() * (128 * 128 * 6) / (step * step) as usize);
+        let k = step as f32;
         for &(cx, cz) in &cells {
-            for tz in cz..cz + 128 {
-                for tx in cx..cx + 128 {
+            for tz in (cz..cz + 128).step_by(step as usize) {
+                for tx in (cx..cx + 128).step_by(step as usize) {
                     let i = idx(tx, tz);
                     let rot = self.rotations[i];
                     let pic = (self.file << 7) | (rot & 0x3F) as u32;
-                    let uv = turn(rot);
-                    let c = [corner(tx, tz), corner(tx + 1, tz), corner(tx, tz + 1), corner(tx + 1, tz + 1)];
+                    let uv = turn(rot).map(|q| [q[0] * k, q[1] * k]);
+                    let c = [corner(tx, tz), corner(tx + step, tz), corner(tx, tz + step), corner(tx + step, tz + step)];
                     let v = |k: usize| Vertex { pos: c[k], uv: uv[k], pic, glow: 0 };
                     if self.heights[i] & 0x80 != 0 {
                         out.extend([v(0), v(1), v(2), v(1), v(3), v(2)]);
@@ -692,8 +710,8 @@ impl Ground {
                     }
                     // a skirt hung under the loaded ground's edge, so no
                     // gap shows between it and the coarse land beyond
-                    for (a, b, across) in [(0, 1, (tx, tz - 1)), (1, 3, (tx + 1, tz)), (3, 2, (tx, tz + 1)), (2, 0, (tx - 1, tz))] {
-                        if !loaded(across.0, across.1) {
+                    for (a, b, across) in [(0, 1, (tx, tz - 1)), (1, 3, (tx + step, tz)), (3, 2, (tx, tz + step)), (2, 0, (tx - 1, tz))] {
+                        if !drawn(across.0, across.1) {
                             let low = |k: usize| Vertex { pos: [c[k][0], c[k][1] + SKIRT, c[k][2]], uv: uv[k], pic, glow: 0 };
                             out.extend([v(a), v(b), low(b), v(a), low(b), low(a)]);
                         }

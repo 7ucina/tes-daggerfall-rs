@@ -52,7 +52,13 @@ enum Slot {
     Trees,
     Land,
     Town(u32),
+    /// A distant cell's ground and its trees (Scene.far).
+    Far(u32),
+    FarTrees(u32),
 }
+
+/// The distant cells kept about the side of the cover texture (cells).
+const COVER: usize = 32;
 
 /// A kept buffer being filled a part a frame: its slot, key, origin, the
 /// vertices and how many have gone up.
@@ -70,6 +76,8 @@ const UPLOAD_BUDGET: usize = 3 << 20;
 
 /// Where a mesh made on a thread comes: its origin and vertices.
 type MeshJob = std::sync::mpsc::Receiver<([f64; 3], Vec<Vert>)>;
+/// A distant cell's ground and trees being made.
+type FarJob = std::sync::mpsc::Receiver<([f64; 3], Vec<Vert>, Vec<Vert>)>;
 
 /// A kept buffer: its key, vertices, count and world origin.
 type Kept = (u64, wgpu::Buffer, u32, [f64; 3]);
@@ -173,6 +181,9 @@ struct Uniforms {
     /// colour and whether there is one.
     pano: [u32; 4],
     pano2: [u32; 4],
+    /// The cover texture's first cell from the camera: world x less the
+    /// camera's, and the camera's flipped z less the cell's (units).
+    cover: [f32; 4],
 }
 
 /// The shadows' map size, and the half-width and depth they cover (world
@@ -187,7 +198,7 @@ struct U { proj: vec4<f32>, view0: vec4<f32>, view1: vec4<f32>, view2: vec4<f32>
             sun: vec4<f32>, light: vec4<f32>, fog: vec4<f32>,
             sh_r: vec4<f32>, sh_u: vec4<f32>, sh_f: vec4<f32>, lamp: vec4<f32>,
             lights: array<vec4<f32>, 16>, light_k: array<vec4<f32>, 4>, nlights: vec4<u32>, zenith: vec4<f32>, cam: vec4<f32>,
-            frame: vec4<f32>, pano: vec4<u32>, pano2: vec4<u32> };
+            frame: vec4<f32>, pano: vec4<u32>, pano2: vec4<u32>, cover: vec4<f32> };
 @group(0) @binding(0) var<uniform> u: U;
 @group(0) @binding(1) var pics: texture_2d_array<u32>;
 @group(0) @binding(2) var pal: texture_2d<f32>;
@@ -198,6 +209,8 @@ struct U { proj: vec4<f32>, view0: vec4<f32>, view1: vec4<f32>, view2: vec4<f32>
 @group(0) @binding(7) var shadow_cmp: sampler_comparison;
 @group(0) @binding(8) var water_mask: texture_2d<u32>;
 @group(0) @binding(9) var sky_pano: texture_2d<u32>;
+// the cells drawn in detail about the camera (the coarse land not over them)
+@group(0) @binding(10) var cover_tex: texture_2d<u32>;
 
 // water: the sky reflected (its horizon and overhead colours by the
 // reflection's height) over the water's own dark colour by the Fresnel
@@ -345,6 +358,11 @@ fn fs(i: VOut) -> @location(0) vec4<f32> {
     if ((i.flags & 4u) != 0u) {
         // a colour of its own (the coarse land): r, g, b in `size`
         base = vec3<f32>(f32(i.size & 0xFFu), f32((i.size >> 8u) & 0xFFu), f32((i.size >> 16u) & 0xFFu)) / 255.0;
+        // not over a cell drawn in detail
+        let cc = vec2<i32>(floor(vec2<f32>(i.wp.x - u.cover.x, u.cover.y - i.wp.z) / 32768.0));
+        if (all(cc >= vec2<i32>(0)) && all(cc < vec2<i32>(32)) && textureLoad(cover_tex, cc, 0).r != 0u) {
+            discard;
+        }
         if ((i.flags & 2u) != 0u) {
             // near, its band's ground picture (the texels' mean further off,
             // where they would shimmer)
@@ -643,6 +661,12 @@ pub struct Gpu {
     water_tex: wgpu::Texture,
     /// The day sky's panorama, and the texels last sent.
     pano_tex: wgpu::Texture,
+    /// The cells drawn in detail about the camera (`COVER` a side).
+    cover_tex: wgpu::Texture,
+    /// The distant cells' ground and trees (by cell: the key they were made
+    /// for), and those being made.
+    far: HashMap<u32, (u64, Option<Kept>, Option<Kept>)>,
+    far_jobs: HashMap<u32, (u64, FarJob)>,
     pano_sent: Vec<u8>,
     /// The picture widened to the target's shape (else the original's).
     pub wide: bool,
@@ -713,6 +737,7 @@ impl Gpu {
                 entry(7, wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Comparison)),
                 entry(8, utex(wgpu::TextureViewDimension::D2)),
                 entry(9, utex(wgpu::TextureViewDimension::D2)),
+                entry(10, utex(wgpu::TextureViewDimension::D2)),
             ],
         });
         let pl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: None, bind_group_layouts: &[&layout], push_constant_ranges: &[] });
@@ -805,6 +830,7 @@ impl Gpu {
         let mask_tex = tex(&device, 320, 200, 1, wgpu::TextureFormat::R8Uint);
         let water_tex = tex(&device, 256, 1, 1, wgpu::TextureFormat::R8Uint);
         let pano_tex = tex(&device, 1024, 213, 1, wgpu::TextureFormat::R8Uint);
+        let cover_tex = tex(&device, COVER as u32, COVER as u32, 1, wgpu::TextureFormat::R8Uint);
         let uniforms = device.create_buffer(&wgpu::BufferDescriptor {
             label: None,
             size: std::mem::size_of::<Uniforms>() as u64,
@@ -851,6 +877,7 @@ impl Gpu {
                     wgpu::BindGroupEntry { binding: 7, resource: wgpu::BindingResource::Sampler(&shadow_cmp) },
                     wgpu::BindGroupEntry { binding: 8, resource: wgpu::BindingResource::TextureView(&tv(&water_tex)) },
                     wgpu::BindGroupEntry { binding: 9, resource: wgpu::BindingResource::TextureView(&tv(&pano_tex)) },
+                    wgpu::BindGroupEntry { binding: 10, resource: wgpu::BindingResource::TextureView(&tv(&cover_tex)) },
                 ],
             })
         };
@@ -901,6 +928,9 @@ impl Gpu {
             lit: true,
             water_tex,
             pano_tex,
+            cover_tex,
+            far: HashMap::new(),
+            far_jobs: HashMap::new(),
             pano_sent: Vec::new(),
             wide: true,
             water_file: u32::MAX,
@@ -963,6 +993,8 @@ impl Gpu {
     /// models.
     fn keep(&mut self, sc: &Scene) {
         if std::mem::take(&mut self.stale) {
+            self.far.clear();
+            self.far_jobs.clear();
             self.ground = None;
             self.trees = None;
             self.ground_job = None;
@@ -1015,6 +1047,47 @@ impl Gpu {
                 self.begin_upload(Slot::Trees, key, origin, tv);
                 self.ground_job = None;
             }
+        }
+        // the distant cells (Scene.far's not loaded), nearest first, each
+        // made on a thread of its own, two at a time
+        let wanted = far_wanted(sc);
+        self.far.retain(|c, _| wanted.iter().any(|w| w.0 == *c));
+        self.far_jobs.retain(|c, _| wanted.iter().any(|w| w.0 == *c));
+        let mut made = Vec::new();
+        for (c, (key, rx)) in &self.far_jobs {
+            if let Ok(r) = rx.try_recv() {
+                made.push((*c, *key, r));
+            }
+        }
+        for (c, key, (origin, gv, tv)) in made {
+            self.far_jobs.remove(&c);
+            self.begin_upload(Slot::Far(c), key, origin, gv);
+            self.begin_upload(Slot::FarTrees(c), key, origin, tv);
+        }
+        for (c, key, g, step) in &wanted {
+            let kept = self.far.get(c).is_some_and(|e| e.0 == *key && e.1.is_some() && e.2.is_some());
+            if kept || self.far_jobs.get(c).is_some_and(|j| j.0 == *key) || self.uploads.iter().any(|u| u.key == *key) {
+                continue;
+            }
+            if self.far_jobs.len() >= 2 {
+                break;
+            }
+            let wanted: Vec<u32> = (0..64).map(|r| (g.file << 7) | r).chain((0..0x21).map(|r| (g.flat_file << 7) | r)).collect();
+            if !self.pictures.all_ready(wanted.clone()) {
+                continue;
+            }
+            let mut pics = HashMap::new();
+            for pic in wanted {
+                if let (Some(l), Some(p)) = (self.layer(pic), self.pictures.get(pic)) {
+                    pics.insert(pic, (l.0, l.1, p.w as f32, p.h as f32, p.scale as f32));
+                }
+            }
+            let (tx, rx) = std::sync::mpsc::channel();
+            let (g, cell, step) = (g.clone(), *c, *step);
+            std::thread::spawn(move || {
+                let _ = tx.send(ground_verts_of(&g, Some(cell), step, &pics));
+            });
+            self.far_jobs.insert(*c, (*key, rx));
         }
         if let Some(l) = &sc.land {
             // the bands' ground pictures' layers, where they are loaded
@@ -1128,6 +1201,45 @@ impl Gpu {
             insts.push(Inst { r0: row(i.rot[0]), r1: row(i.rot[1]), r2: row(i.rot[2]), t: [t[0] as f32, t[1] as f32, t[2] as f32, 0.0] });
             draws.push((i.mesh.key, e.1, insts.len() as u32 - 1));
         }
+        // the distant cells drawn (their ground's instance, its trees'), and
+        // the cover texture: the cells drawn in detail, the coarse land left
+        // out under them
+        let wanted = far_wanted(sc);
+        let mut far_insts = Vec::new();
+        for (c, ..) in &wanted {
+            if let Some(e) = self.far.get(c) {
+                for (ground, k) in [(true, &e.1), (false, &e.2)] {
+                    if let Some(k) = k {
+                        insts.push(Inst::at(rel(k.3)));
+                        far_insts.push((*c, ground, insts.len() as u32 - 1));
+                    }
+                }
+            }
+        }
+        let mut cover = vec![0u8; COVER * COVER];
+        let mut cover_at = [0f32; 4];
+        if let Some(oz) = sc.ground.as_ref().map(|g| g.origin_z).or(sc.far.first().map(|g| g.origin_z)) {
+            let (col, row) = ((c[0] / 32768.0).floor() as i64, ((oz - c[2]) / 32768.0).floor() as i64);
+            let (c0, r0) = (col - COVER as i64 / 2, row - COVER as i64 / 2);
+            let mut mark = |cell: u32| {
+                let (i, j) = ((cell % 1000) as i64 - c0, (cell / 1000) as i64 - r0);
+                if (0..COVER as i64).contains(&i) && (0..COVER as i64).contains(&j) {
+                    cover[j as usize * COVER + i as usize] = 1;
+                }
+            };
+            for &cell in sc.ground.as_ref().map_or(&[][..], |g| &g.slots[..]) {
+                if cell != 0xFFFF_FFFF {
+                    mark(cell);
+                }
+            }
+            for (cell, ..) in &wanted {
+                if self.far.get(cell).is_some_and(|e| e.1.is_some()) {
+                    mark(*cell);
+                }
+            }
+            cover_at = [(c0 as f64 * 32768.0 - c[0]) as f32, (oz - c[2] - r0 as f64 * 32768.0) as f32, 0.0, 0.0];
+        }
+        write(&self.queue, &self.cover_tex, 0, COVER as u32, COVER as u32, 1, &cover);
         let mut town_insts = Vec::with_capacity(sc.towns.len());
         for t in &sc.towns {
             if let Some(k) = self.towns.get(&t.id) {
@@ -1211,6 +1323,7 @@ impl Gpu {
             frame: [vw, (vw - 320.0) / 2.0, 0.0, 0.0],
             pano: sc.sky.as_ref().map_or([0; 4], |p| [p.start, p.off_rows, p.down, p.other]),
             pano2: [sc.sky.as_ref().map_or(0, |p| p.fill as u32), sc.sky.is_some() as u32, 0, 0],
+            cover: cover_at,
         };
         let mut u = self.lighting(sc, u);
         u.zenith[3] = self.start.elapsed().as_secs_f32() % 3600.0;
@@ -1278,6 +1391,13 @@ impl Gpu {
         for (t, inst) in &town_insts {
             if let Some(k) = self.towns.get(t) {
                 far.push((&k.1, k.2, *inst));
+            }
+        }
+        for (cell, ground, inst) in &far_insts {
+            if let Some(e) = self.far.get(cell) {
+                if let Some(k) = if *ground { e.1.as_ref() } else { e.2.as_ref() } {
+                    far.push((&k.1, k.2, *inst));
+                }
             }
         }
         let mut enc = self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: None });
@@ -1482,6 +1602,17 @@ impl Gpu {
                 Slot::Town(id) => {
                     self.towns.insert(id, kept);
                 }
+                Slot::Far(c) | Slot::FarTrees(c) => {
+                    let e = self.far.entry(c).or_insert((kept.0, None, None));
+                    if e.0 != kept.0 {
+                        *e = (kept.0, None, None);
+                    }
+                    if matches!(u.slot, Slot::Far(_)) {
+                        e.1 = Some(kept);
+                    } else {
+                        e.2 = Some(kept);
+                    }
+                }
             }
         }
     }
@@ -1498,6 +1629,8 @@ impl Gpu {
                 && self.uploads.is_empty()
                 && self.ground_job.is_none()
                 && self.town_job.is_none()
+                && self.far_jobs.is_empty()
+                && far_wanted(sc).iter().all(|(c, k, ..)| self.far.get(c).is_some_and(|e| e.0 == *k && e.1.is_some() && e.2.is_some()))
                 && sc.towns.iter().all(|t| self.towns.contains_key(&t.id))
                 && sc.models.iter().all(|i| self.meshes.contains_key(&i.mesh.key))
                 && sc.billboards.iter().all(|b| self.pictures.ready(b.pic))
@@ -1553,6 +1686,34 @@ impl Gpu {
 /// loaded cells left out (the ground draws them), set 40 units lower so a
 /// seam with the ground never shows the sky; positions from the returned
 /// world origin, each vertex its place's colour.
+/// The distant cells to draw: those of the scene's far blocks not loaded,
+/// nearest the camera's cell first, each with the key its mesh is made
+/// for, its block's ground and its quads' size in tiles (2 within two
+/// cells, 4 beyond).
+fn far_wanted(sc: &Scene) -> Vec<(u32, u64, std::sync::Arc<daggerfall::scene::Ground>, i64)> {
+    // GPU_NO_FAR: none (to measure what they add)
+    if std::env::var_os("GPU_NO_FAR").is_some() {
+        return Vec::new();
+    }
+    let loaded: Vec<u32> = sc.ground.as_ref().map_or(Vec::new(), |g| g.slots.to_vec());
+    let Some(oz) = sc.ground.as_ref().map(|g| g.origin_z).or(sc.far.first().map(|g| g.origin_z)) else { return Vec::new() };
+    let (col, row) = ((sc.camera.pos[0] / 32768.0).floor() as i64, ((oz - sc.camera.pos[2]) / 32768.0).floor() as i64);
+    let mut out = Vec::new();
+    for g in &sc.far {
+        for &c in &g.slots {
+            if c == 0xFFFF_FFFF || loaded.contains(&c) || out.iter().any(|o: &(u32, u64, _, i64, i64)| o.0 == c) {
+                continue;
+            }
+            let d = ((c % 1000) as i64 - col).abs().max(((c / 1000) as i64 - row).abs());
+            let step = if d <= 2 { 2 } else { 4 };
+            let key = g.key ^ (c as u64).rotate_left(23) ^ (step as u64) << 60;
+            out.push((c, key, g.clone(), step, d));
+        }
+    }
+    out.sort_by_key(|o| o.4);
+    out.into_iter().map(|(c, k, g, s, _)| (c, k, g, s)).collect()
+}
+
 fn land_mesh(l: &daggerfall::farview::Land, ground: Option<&daggerfall::scene::Ground>, tex: [Option<u32>; 4]) -> ([f64; 3], Vec<Vert>) {
     let origin = [l.x0, 0.0, l.origin_z - l.z0];
     let loaded: Vec<u32> = ground.map_or(Vec::new(), |g| g.slots.iter().copied().filter(|&c| c != 0xFFFF_FFFF).collect());
@@ -1591,14 +1752,20 @@ fn land_mesh(l: &daggerfall::farview::Land, ground: Option<&daggerfall::scene::G
 /// pictures' layers and sizes from `pics` (pic -> layer, size, width,
 /// height, scale) - a worker thread's part of a new ground.
 fn ground_verts(g: &daggerfall::scene::Ground, pics: &HashMap<u32, (u32, u32, f32, f32, f32)>) -> ([f64; 3], Vec<Vert>, Vec<Vert>) {
-    let (origin, mesh) = g.mesh();
+    ground_verts_of(g, None, 1, pics)
+}
+
+/// `ground_verts` of the one cell `only` where given, its quads `step`
+/// tiles a side (a distant cell's).
+fn ground_verts_of(g: &daggerfall::scene::Ground, only: Option<u32>, step: i64, pics: &HashMap<u32, (u32, u32, f32, f32, f32)>) -> ([f64; 3], Vec<Vert>, Vec<Vert>) {
+    let (origin, mesh) = g.mesh_of(only, step);
     let mut gv = Vec::with_capacity(mesh.len());
     for v in &mesh {
         let Some(&(layer, size, ..)) = pics.get(&v.pic) else { continue };
         gv.push(Vert { pos: v.pos, uv: v.uv, layer, size, flags: GROUND, ext: [0.0; 2] });
     }
     let mut tv = Vec::new();
-    for (b, _) in g.trees() {
+    for (b, _) in g.trees_of(only) {
         let Some(&(layer, size, w, h, scale)) = pics.get(&b.pic) else { continue };
         let pos = [(b.pos[0] - origin[0]) as f32, (b.pos[1] - origin[1]) as f32, (b.pos[2] - origin[2]) as f32];
         let k = (b.scale as f32 + scale) / 256.0;

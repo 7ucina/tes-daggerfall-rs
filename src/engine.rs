@@ -1807,7 +1807,11 @@ enum FarWork {
 /// flats (C3A60).
 pub fn grow_far_block(m: &mut Machine, k: (u32, u32)) {
     let h = &mut Defaults::default();
+    // (the nature flats' texture file the game set by the climate: the cells'
+    // headers, read over it, carry none)
+    let flats = m.r16(0xC_287D);
     crate::xnworld::grow_block(h, m, k.0, k.1);
+    m.w16(0xC_287D, flats);
     let saved = m.r32(crate::map::CURRENT_LOCATION);
     for q in 0..4u32 {
         let cell = m.r32(0xC_2893 + 4 * q);

@@ -1,7 +1,7 @@
 //! The terrain mode (src/relief.rs): the regions' ground
 //! reshaped and walked on; indoors the same game.
 use daggerfall::engine::{Engine, Input, Options};
-use daggerfall::relief::{rise, ORIGIN_Z};
+use daggerfall::relief::{rise, tile, ORIGIN_Z};
 
 fn engine(region: u8, location: u32, terrain: bool) -> Option<Engine> {
     let img = daggerfall::exe::Image::load(&daggerfall::exe::Image::path()).ok()?;
@@ -22,8 +22,17 @@ fn walks_over_the_ranges() {
         assert!(off.turn(&inp).is_some() && on.turn(&inp).is_some(), "turn {t}: {:?} {:?}", off.h.errors, on.h.errors);
         let (a, b) = (off.state(), on.state());
         assert_eq!((a.x, a.z), (b.x, b.z), "turn {t}: the paths parted");
-        let r = rise(b.x as f64, ORIGIN_Z - b.z as f64).expect("in the shaped region");
-        assert!(((a.y - b.y) as f64 - r).abs() <= 16.0, "turn {t}: {} over the original's {}, the rise {r:.0}", -b.y, -a.y);
+        let (x, zz) = (b.x as f64, ORIGIN_Z - b.z as f64);
+        let r = rise(x, zz).expect("in the shaped region");
+        // the rise as kept for the tile corners about the player, between them
+        let (tx, tz) = ((x / 256.0).floor() as i64, (zz / 256.0).floor() as i64);
+        let (fx, fz) = (x / 256.0 - tx as f64, zz / 256.0 - tz as f64);
+        let c = |i, j| tile(tx + i, tz + j).unwrap() as f64;
+        let kept = (c(0, 0) * (1.0 - fx) + c(1, 0) * fx) * (1.0 - fz) + (c(0, 1) * (1.0 - fx) + c(1, 1) * fx) * fz;
+        // (within the tiles' triangles of it; and it within the sharpest
+        // crests' bend of the rise itself)
+        assert!((kept - r).abs() <= 80.0, "turn {t}: the rise kept {kept:.0}, the rise {r:.0}");
+        assert!(((a.y - b.y) as f64 - kept).abs() <= 8.0, "turn {t}: {} over the original's {}, the rise kept {kept:.0}", -b.y, -a.y);
         (lo, hi) = (lo.min(r), hi.max(r));
     }
     assert!(on.state().z < 16_302_000, "walked to {}", on.state().z);
