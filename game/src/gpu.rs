@@ -185,7 +185,8 @@ struct Uniforms {
     /// camera's, and the camera's flipped z less the cell's (units).
     cover: [f32; 4],
     /// The mist in the hollows: its density (per unit, a full depth under
-    /// the eye) and one over that depth; z: a dull sky (its cloud deck drawn).
+    /// the eye) and one over that depth; z: a dull sky (its cloud deck
+    /// drawn); w: the low sun's warmth (0..1).
     mist: [f32; 4],
 }
 
@@ -530,7 +531,15 @@ fn fs(i: VOut) -> @location(0) vec4<f32> {
         // at most the full level: unlit, the palette's own colour
         point += vec3<f32>(max(pow(min(g + own, 1.0), 2.2) - pow(g, 2.2), 0.0)) / max(u.light.y, 1e-4);
     }
-    var c = albedo * k * (vec3<f32>(ambient + diffuse) + point) * u.light.y;
+    // a low sun's light warm (golden, rosier lower); white at midday
+    let warm = u.mist.w;
+    let sun_tint = mix(vec3<f32>(1.0), vec3<f32>(1.25, 0.82, 0.55), warm);
+    // (the sky's light the colour of the sky about the horizon: its hue,
+    // brightness kept; much of it under a low sun, a little at midday)
+    let lum = max(dot(u.fog.rgb, vec3<f32>(0.2126, 0.7152, 0.0722)), 1e-3);
+    let hue = clamp(u.fog.rgb / lum, vec3<f32>(0.0), vec3<f32>(2.0));
+    let sky_tint = mix(vec3<f32>(1.0), hue, 0.15 + 0.55 * warm);
+    var c = albedo * k * (ambient * sky_tint + diffuse * sun_tint + point) * u.light.y;
     if ((i.flags & 1u) != 0u) {
         // a billboard keeps the original's level for flats (full where it
         // draws them unshaded), the sun only shading it a little
@@ -1697,9 +1706,12 @@ impl Gpu {
         // the haze: half way to the horizon's colour at about 6 km (closer
         // under a dull sky, and in fog), and a mist lying in the hollows
         // below the eye (the denser the duller the day)
-        let haze = if kind == 3 { 10.0 } else if dull { 5.0 } else { 1.0 };
+        let haze = if kind == 3 { 20.0 } else if dull { 12.0 } else { 1.0 };
         u.fog = [c[0], c[1], c[2], haze / 340_000.0];
-        u.mist = [if kind == 3 { 1.0 / 30_000.0 } else if dull { 1.0 / 120_000.0 } else { 1.0 / 400_000.0 }, 1.0 / 6_000.0, dull as u32 as f32, 0.0];
+        // w: how warm the sun's light is (a clear sky's low sun: full under
+        // some 15 degrees, none from 40)
+        let warm = if dull { 0.0 } else { 1.0 - ((height - 0.26) / (0.64 - 0.26)).clamp(0.0, 1.0) };
+        u.mist = [if kind == 3 { 1.0 / 30_000.0 } else if dull { 1.0 / 120_000.0 } else { 1.0 / 400_000.0 }, 1.0 / 6_000.0, dull as u32 as f32, warm];
         // overhead: the sky's top rows
         let mut z = [0f32; 3];
         if sc.before.len() == 64000 {
