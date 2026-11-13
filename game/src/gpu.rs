@@ -217,6 +217,9 @@ struct U { proj: vec4<f32>, view0: vec4<f32>, view1: vec4<f32>, view2: vec4<f32>
 @group(0) @binding(10) var cover_tex: texture_2d<u32>;
 // the ground pictures' mean colours, by layer (what a far pixel covers)
 @group(0) @binding(11) var mean_tex: texture_2d<f32>;
+// the self-lit colours: those the scene's shade row leaves as they are
+// (a lit window's glass at night), drawn at their own colour unshaded
+@group(0) @binding(12) var lit_mask: texture_2d<u32>;
 
 // A picture's texels over a pixel's footprint (`dx`, `dy`: the texel place's
 // change across it), up to 4 x 4 of them averaged in linear light; `w` x `h`
@@ -386,6 +389,7 @@ fn fs(i: VOut) -> @location(0) vec4<f32> {
     let fw = max(length(duv), length(dvv));
     var base: vec3<f32>;
     var alpha = 1.0;
+    var self_lit = false;
     var is_water = (i.flags & 128u) != 0u;
     if ((i.flags & 4u) != 0u) {
         // a colour of its own (the coarse land): r, g, b in `size`
@@ -478,6 +482,7 @@ fn fs(i: VOut) -> @location(0) vec4<f32> {
             }
         }
         is_water = (i.flags & 8u) != 0u && textureLoad(water_mask, vec2<i32>(i32(t), 0), 0).r != 0u;
+        self_lit = textureLoad(lit_mask, vec2<i32>(i32(t), 0), 0).r != 0u;
     }
     let albedo = pow(base, vec3<f32>(2.2));
     var n: vec3<f32>;
@@ -545,6 +550,11 @@ fn fs(i: VOut) -> @location(0) vec4<f32> {
         // draws them unshaded), the sun only shading it a little
         let level = select(pow(min(g + own, 1.0), 2.2), 1.0, u.lamp.x > 0.5);
         c = albedo * level * (1.0 + 0.15 * diffuse / max(u.sun.w, 0.001));
+    }
+    if (self_lit) {
+        // drawn at its own colour, as the original's full-bright drawer
+        // draws it, a little over (it glows against the night)
+        c = albedo * 1.15;
     }
     if (is_water) {
         c = water(c, i.wp, i.wp + u.cam.xyz, lit);
@@ -792,6 +802,9 @@ pub struct Gpu {
     /// what they were made for (the ground file, the palette).
     mean_tex: wgpu::Texture,
     mean_for: Option<(u32, Vec<u8>)>,
+    /// The self-lit colours (the shade row's fixed points, 0 aside; none at
+    /// full light, when the row is the identity).
+    lit_mask: wgpu::Texture,
     /// The distant cells' ground and trees (by cell: the key they were made
     /// for), and those being made.
     far: HashMap<u32, (u64, Option<Kept>, Option<Kept>)>,
@@ -868,6 +881,7 @@ impl Gpu {
                 entry(9, utex(wgpu::TextureViewDimension::D2)),
                 entry(10, utex(wgpu::TextureViewDimension::D2)),
                 entry(11, wgpu::BindingType::Texture { sample_type: wgpu::TextureSampleType::Float { filterable: false }, view_dimension: wgpu::TextureViewDimension::D2, multisampled: false }),
+                entry(12, utex(wgpu::TextureViewDimension::D2)),
             ],
         });
         let pl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: None, bind_group_layouts: &[&layout], push_constant_ranges: &[] });
@@ -964,6 +978,7 @@ impl Gpu {
         let pano_tex = tex(&device, 1024, 213, 1, wgpu::TextureFormat::R8Uint);
         let cover_tex = tex(&device, COVER as u32, COVER as u32, 1, wgpu::TextureFormat::R8Uint);
         let mean_tex = tex(&device, max_layers, 1, 1, wgpu::TextureFormat::Rgba8Unorm);
+        let lit_mask = tex(&device, 256, 1, 1, wgpu::TextureFormat::R8Uint);
         let uniforms = device.create_buffer(&wgpu::BufferDescriptor {
             label: None,
             size: std::mem::size_of::<Uniforms>() as u64,
@@ -1012,6 +1027,7 @@ impl Gpu {
                     wgpu::BindGroupEntry { binding: 9, resource: wgpu::BindingResource::TextureView(&tv(&pano_tex)) },
                     wgpu::BindGroupEntry { binding: 10, resource: wgpu::BindingResource::TextureView(&tv(&cover_tex)) },
                     wgpu::BindGroupEntry { binding: 11, resource: wgpu::BindingResource::TextureView(&tv(&mean_tex)) },
+                    wgpu::BindGroupEntry { binding: 12, resource: wgpu::BindingResource::TextureView(&tv(&lit_mask)) },
                 ],
             })
         };
@@ -1065,6 +1081,7 @@ impl Gpu {
             cover_tex,
             mean_tex,
             mean_for: None,
+            lit_mask,
             far: HashMap::new(),
             far_jobs: HashMap::new(),
             pano_sent: Vec::new(),
@@ -1424,6 +1441,11 @@ impl Gpu {
         if let Some(row) = &sc.shade_row {
             write(&self.queue, &self.shade, 0, 256, 1, 1, row);
         }
+        let lit: Vec<u8> = match &sc.shade_row {
+            Some(row) if sc.brightness < 0.9 => (0..256).map(|i| (i != 0 && row.get(i) == Some(&(i as u8))) as u8).collect(),
+            _ => vec![0; 256],
+        };
+        write(&self.queue, &self.lit_mask, 0, 256, 1, 1, &lit);
         // the virtual frame's width: the target's shape at the original's
         // 200 rows (320 at 16:10 or narrower)
         let vw = if self.wide { (200.0 * w as f32 / h.max(1) as f32).max(320.0) } else { 320.0 };
