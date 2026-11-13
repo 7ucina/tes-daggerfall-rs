@@ -447,9 +447,15 @@ fn fs(i: VOut) -> @location(0) vec4<f32> {
             }
         } else if (u.lamp.y > 0.5) {
             // smoothed: the four texels about the point blended (clear ones
-            // of a billboard left out), in linear light
+            // of a billboard left out), in linear light, sharply
             let g = i.uv - vec2<f32>(0.5);
-            let f = fract(g);
+            // (sharp: the texel flat at its middle, blended only over the
+            // last screen pixel to its neighbour - no stair steps up close,
+            // no blur; far off, where a texel is a pixel or less, plain
+            // bilinear)
+            let px = max(vec2<f32>(fwidth(i.uv.x), fwidth(i.uv.y)), vec2<f32>(1e-4));
+            let fr = fract(g);
+            let f = clamp((fr - 0.5) / min(px, vec2<f32>(1.0)) + 0.5, vec2<f32>(0.0), vec2<f32>(1.0));
             let b0 = vec2<i32>(floor(g));
             var acc = vec3<f32>(0.0);
             var wsum = 0.0;
