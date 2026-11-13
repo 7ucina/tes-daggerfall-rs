@@ -1260,9 +1260,9 @@ impl Gpu {
             self.begin_upload(Slot::Far(c), key, origin, gv);
             self.begin_upload(Slot::FarTrees(c), key, origin, tv);
         }
+        let towns = town_boxes(sc);
         for (c, key, g, step) in &wanted {
-            let (key, blocks) = (key ^ town_blocks_key(sc, *c), town_blocks(sc, *c));
-            let key = &key;
+            let key = &(key ^ town_blocks_key(&towns, *c));
             let kept = self.far.get(c).is_some_and(|e| e.0 == *key && e.1.is_some() && e.2.is_some());
             if kept || self.far_jobs.get(c).is_some_and(|j| j.0 == *key) || self.uploads.iter().any(|u| u.key == *key) {
                 continue;
@@ -1282,6 +1282,7 @@ impl Gpu {
             }
             let (tx, rx) = std::sync::mpsc::channel();
             let (g, cell, step) = (g.clone(), *c, *step);
+            let blocks = town_blocks(sc, cell);
             std::thread::spawn(move || {
                 // (the towns over it: their streets and yards laid first)
                 let g = if blocks.is_empty() { g } else { std::sync::Arc::new(g.with_blocks(&blocks)) };
@@ -1406,7 +1407,35 @@ impl Gpu {
         // out under them
         let wanted = far_wanted(sc);
         let mut far_insts = Vec::new();
+        // (the cells wholly outside the view left out: their eight corners -
+        // the cell's square, from far under the eye to the ranges' tops -
+        // all on the outer side of one of the view's four planes, as the
+        // vertex shader projects them)
+        let oz = sc.ground.as_ref().map(|g| g.origin_z).or(sc.far.first().map(|g| g.origin_z)).unwrap_or(0.0);
+        let vwide = if self.wide { (200.0 * w as f64 / h.max(1) as f64).max(320.0) } else { 320.0 };
+        let (px, py, pz, pw) = (sc.camera.proj[0], sc.camera.proj[1] / 256.0, sc.camera.proj[2], sc.camera.proj[3] / 256.0);
+        let vm = sc.camera.view;
+        let outside = |cell: u32| {
+            let (x0, zz0) = ((cell % 1000) as f64 * 32768.0, (cell / 1000) as f64 * 32768.0);
+            let mut out = [true; 5];
+            for k in 0..8 {
+                let (x, zz) = (x0 + (k & 1) as f64 * 32768.0, zz0 + ((k >> 1) & 1) as f64 * 32768.0);
+                let y = if k & 4 == 0 { -60_000.0 } else { 4_000.0 };
+                let p = [x - c[0], y - c[1], (oz - zz) - c[2]];
+                let v = |r: usize| vm[r][0] * p[0] + vm[r][1] * p[1] + vm[r][2] * p[2];
+                let (vx, vy, vz) = (v(0), v(1), v(2));
+                out[0] &= vx * px + (py - 160.0 - vwide / 2.0) * vz > 0.0;
+                out[1] &= vx * px + (py - 160.0 + vwide / 2.0) * vz < 0.0;
+                out[2] &= -vy * pz - pw * vz > 0.0;
+                out[3] &= 200.0 * vz - vy * pz - pw * vz < 0.0;
+                out[4] &= vz < 8.0;
+            }
+            out.iter().any(|&o| o)
+        };
         for (c, ..) in &wanted {
+            if outside(*c) {
+                continue;
+            }
             if let Some(e) = self.far.get(c) {
                 for (ground, k) in [(true, &e.1), (false, &e.2)] {
                     if let Some(k) = k {
@@ -1488,13 +1517,19 @@ impl Gpu {
         // the original's weather left out (drawn here at full size), where
         // nothing drew over it after
         let rain = (sc.weather_after.len() == 64000 && sc.weather_drawn.len() == 64000).then_some((&sc.weather_after, &sc.weather_drawn));
-        let mask: Vec<u8> = (0..64000)
-            .map(|i| {
-                let iface = i / 320 >= rows || after.is_some_and(|a| over[i] != a[i]);
-                let weather = rain.is_some_and(|(wa, wd)| wd[i] && over[i] == wa[i]);
-                (iface && !weather) as u8
-            })
-            .collect();
+        // (plain loops over the rows above the interface, the rest all
+        // interface)
+        let top = (rows * 320).min(64000);
+        let mut mask = vec![1u8; 64000];
+        match after {
+            Some(a) => mask[..top].iter_mut().zip(&over[..top]).zip(&a[..top]).for_each(|((m, o), a)| *m = (o != a) as u8),
+            None => mask[..top].fill(0),
+        }
+        if let Some((wa, wd)) = rain {
+            for (((m, o), w), d) in mask.iter_mut().zip(over).zip(wa.iter()).zip(wd.iter()) {
+                *m &= !(*d && o == w) as u8;
+            }
+        }
         write(&self.queue, &self.mask_tex, 0, 320, 200, 1, &mask);
         let v = &sc.camera.view;
         // the camera's right and up in the world, for the billboards
@@ -1871,7 +1906,7 @@ impl Gpu {
                 && self.ground_job.is_none()
                 && self.town_job.is_none()
                 && self.far_jobs.is_empty()
-                && far_wanted(sc).iter().all(|(c, k, ..)| self.far.get(c).is_some_and(|e| e.0 == k ^ town_blocks_key(sc, *c) && e.1.is_some() && e.2.is_some()))
+                && far_wanted(sc).iter().all(|(c, k, ..)| self.far.get(c).is_some_and(|e| e.0 == k ^ town_blocks_key(&town_boxes(sc), *c) && e.1.is_some() && e.2.is_some()))
                 && sc.towns.iter().all(|t| self.towns.contains_key(&t.id))
                 && sc.models.iter().all(|i| self.meshes.contains_key(&i.mesh.key))
                 && sc.billboards.iter().all(|b| self.pictures.ready(b.pic))
@@ -1942,18 +1977,33 @@ fn town_blocks(sc: &Scene, cell: u32) -> Vec<daggerfall::townblock::BlockGround>
         .collect()
 }
 
-/// What `town_blocks` takes from: the towns over the cell (their ids), so
-/// a cell is made again once a town over it is read.
-fn town_blocks_key(sc: &Scene, cell: u32) -> u64 {
-    let Some(oz) = sc.ground.as_ref().map(|g| g.origin_z).or(sc.far.first().map(|g| g.origin_z)) else { return 0 };
+/// The scene's other towns that have blocks' ground: their ids and the
+/// world x and flipped z their blocks reach (first and last).
+fn town_boxes(sc: &Scene) -> Vec<(u32, [f64; 4])> {
+    let Some(oz) = sc.ground.as_ref().map(|g| g.origin_z).or(sc.far.first().map(|g| g.origin_z)) else { return Vec::new() };
+    sc.towns
+        .iter()
+        .filter(|t| !t.ground.is_empty())
+        .map(|t| {
+            let mut b = [f64::MAX, f64::MAX, f64::MIN, f64::MIN];
+            for g in &t.ground {
+                let (x, zz) = (g.x as f64, oz - g.z as f64);
+                b = [b[0].min(x), b[1].min(zz), b[2].max(x + 4096.0), b[3].max(zz + 4096.0)];
+            }
+            (t.id, b)
+        })
+        .collect()
+}
+
+/// What `town_blocks` takes from: the towns over the cell (their ids, by
+/// their blocks' reach: `town_boxes`), so a cell is made again once a town
+/// over it is read.
+fn town_blocks_key(towns: &[(u32, [f64; 4])], cell: u32) -> u64 {
     let (c0, r0) = ((cell % 1000) as f64 * 32768.0, (cell / 1000) as f64 * 32768.0);
     let mut k = 0u64;
-    for t in &sc.towns {
-        if t.ground.iter().any(|b| {
-            let (x, zz) = (b.x as f64, oz - b.z as f64);
-            x + 4096.0 > c0 && x < c0 + 32768.0 && zz + 4096.0 > r0 && zz < r0 + 32768.0
-        }) {
-            k = (k ^ t.id as u64).wrapping_mul(0x100_0000_01B3);
+    for (id, b) in towns {
+        if b[2] > c0 && b[0] < c0 + 32768.0 && b[3] > r0 && b[1] < r0 + 32768.0 {
+            k = (k ^ *id as u64).wrapping_mul(0x100_0000_01B3);
         }
     }
     k
