@@ -802,8 +802,8 @@ pub struct Gpu {
     /// what they were made for (the ground file, the palette).
     mean_tex: wgpu::Texture,
     mean_for: Option<(u32, Vec<u8>)>,
-    /// The self-lit colours (the shade row's fixed points, 0 aside; none at
-    /// full light, when the row is the identity).
+    /// The self-lit colours (the shade row's fixed points, 0 aside; none
+    /// when there are more than a few: a row near the identity).
     lit_mask: wgpu::Texture,
     /// The distant cells' ground and trees (by cell: the key they were made
     /// for), and those being made.
@@ -1160,15 +1160,27 @@ impl Gpu {
             self.town_job = None;
         }
         if let Some(g) = &sc.ground {
-            if self.water_file != g.file && self.pictures.ready(g.file << 7) {
+            if self.water_file != g.file && (0..64).all(|r| self.pictures.ready((g.file << 7) | r)) {
                 // the palette entries that make up more than 1% of record 0
-                // (open water) of the ground's file
+                // (open water) of the ground's file and under 0.5% of the
+                // rest (in winter the ice shares the snow's colours: the snow
+                // is not water)
                 let mut count = [0u32; 256];
                 let px = self.pictures.get(g.file << 7).map(|p| p.px.clone()).unwrap_or_default();
                 for &t in &px {
                     count[t as usize] += 1;
                 }
-                let mask: Vec<u8> = count.iter().map(|&n| (n as usize * 100 > px.len()) as u8).collect();
+                let mut land = [0u32; 256];
+                let mut total = 0usize;
+                for r in 1..64 {
+                    if let Some(p) = self.pictures.get((g.file << 7) | r) {
+                        for &t in &p.px {
+                            land[t as usize] += 1;
+                        }
+                        total += p.px.len();
+                    }
+                }
+                let mask: Vec<u8> = (0..256).map(|i| (count[i] as usize * 100 > px.len() && land[i] as usize * 200 <= total) as u8).collect();
                 write(&self.queue, &self.water_tex, 0, 256, 1, 1, &mask);
                 self.water_file = g.file;
             }
@@ -1441,10 +1453,15 @@ impl Gpu {
         if let Some(row) = &sc.shade_row {
             write(&self.queue, &self.shade, 0, 256, 1, 1, row);
         }
-        let lit: Vec<u8> = match &sc.shade_row {
-            Some(row) if sc.brightness < 0.9 => (0..256).map(|i| (i != 0 && row.get(i) == Some(&(i as u8))) as u8).collect(),
-            _ => vec![0; 256],
+        // (only where the row darkens the rest: a row near the identity, a
+        // dull day's, leaves many colours as they are that are not lit)
+        let mut lit: Vec<u8> = match &sc.shade_row {
+            Some(row) => (0..256).map(|i| (i != 0 && row.get(i) == Some(&(i as u8))) as u8).collect(),
+            None => vec![0; 256],
         };
+        if lit.iter().filter(|&&v| v != 0).count() > 8 {
+            lit.fill(0);
+        }
         write(&self.queue, &self.lit_mask, 0, 256, 1, 1, &lit);
         // the virtual frame's width: the target's shape at the original's
         // 200 rows (320 at 16:10 or narrower)
@@ -1679,7 +1696,9 @@ impl Gpu {
         // original's ground at this light
         // (the shade row's ratio is of gamma-encoded colours: linear, it
         // is its 2.2th power)
-        let level = sc.brightness.max(0.05).powf(2.2);
+        // (past the full level - under rain the game's light runs on to 3Fh,
+        // the original then drawing all unshaded - the day's light)
+        let level = sc.brightness.clamp(0.05, 1.0).powf(2.2);
         // the reference: level ground in the sun comes out as the original
         // draws it (walls in shade darker, as under a sun they are)
         let exposure = level / (ambient + strength * height);
@@ -1730,6 +1749,17 @@ impl Gpu {
         // below the eye (the denser the duller the day)
         let haze = if kind == 3 { 20.0 } else if dull { 12.0 } else { 1.0 };
         u.fog = [c[0], c[1], c[2], haze / 340_000.0];
+        // the original's own fog: its colour, and 95% of it at three times
+        // its far end on a foggy day, ten on an overcast one (the modern
+        // view reaches far past the original's: not a wall at arm's length)
+        if let Some((start, far, colour)) = sc.fog {
+            let k = colour as usize * 3;
+            let fc = [0, 1, 2].map(|i| (sc.dac.get(k + i).copied().unwrap_or(32) as f32 / 63.0).powf(2.2));
+            // (a foggy day's thick; an overcast day's, which the original
+            // fogs alike, a light mist)
+            let depth = ((if kind == 3 { 3.0 } else { 10.0 }) * far - start).max(400.0);
+            u.fog = [fc[0], fc[1], fc[2], 3.0 / depth];
+        }
         // w: how warm the sun's light is (a clear sky's low sun: full under
         // some 15 degrees, none from 40)
         let warm = if dull { 0.0 } else { 1.0 - ((height - 0.26) / (0.64 - 0.26)).clamp(0.0, 1.0) };

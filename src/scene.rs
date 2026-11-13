@@ -188,6 +188,11 @@ pub struct Scene {
     pub weather: u8,
     /// The sky's weather (sky.rs `weather_now`: the kind, 80h overcast).
     pub sky_weather: u8,
+    /// The original's fog outdoors (fog.rs 50C23): where it starts and the
+    /// view's far end (world units) and its colour (the background's
+    /// palette entry), when it starts short of the far end - a fog, not
+    /// the usual fade at the edge.
+    pub fog: Option<(f32, f32, u8)>,
     pub weather_after: Vec<u8>,
     pub weather_drawn: Vec<bool>,
     /// The light's brightness: its level (0..3Fh, the shade row 12A4F0
@@ -313,6 +318,10 @@ pub fn capture(m: &Machine, dac: &[u8], last: Option<&Arc<Ground>>, meshes: &mut
     sc.shade_row = sc.shade.and_then(|b| m.mem.get(b as usize..b as usize + 256).map(|r| r.to_vec()));
     sc.clock = m.r32(0x13_43C0);
     sc.sky_weather = crate::sky::weather_now(m);
+    let (far, start) = (m.r32(crate::fog::FAR) >> 8, m.r32(crate::fog::FOG_START));
+    if sc.area == 1 && (start as i32).wrapping_add(0x200) < far as i32 {
+        sc.fog = Some((start as f32, far as f32, m.r8(crate::fog::BACKGROUND)));
+    }
     sc.sun = [s(m, 0x19_85C8) as f32, s(m, 0x19_85CC) as f32, s(m, 0x19_85D0) as f32];
     // the light's level: its shade row (the full level 3Fh at [13691D]),
     // over the day's 1Fh
