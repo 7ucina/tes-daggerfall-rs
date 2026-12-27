@@ -43,7 +43,7 @@ jobs=[
  lambda:clip('dusk','Shadows that follow the sun'),
  lambda:clip('night','Lamplight and lit windows'),
  lambda:clip('rain','Wet streets in the rain'),
- lambda:clip('snow','Snow in its season',d=4.0),
+ lambda:clip('snow','Snow in its season',d=3.3),
  lambda:clip('mountains','Optional real terrain'),
  lambda:clip('jungle',None,d=4.0),
  lambda:clip('hall','Firelight in Privateer\u2019s Hold'),

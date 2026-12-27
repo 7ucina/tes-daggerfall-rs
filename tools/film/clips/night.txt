@@ -2,17 +2,14 @@
 hud off
 hold 48 400
 hold 4D 48
-hold 48 180
-hold 4B 42
+hold 48 200
+hold 4B 72
 clock BDC90
 wait 20
 rec night
-pan -1
-hold 48 60
-pan 0
-hold 48 100
+wait 30
+hold 48 90
 pan 1
-hold 48 100
+wait 180
 pan 0
-wait 60
 cut

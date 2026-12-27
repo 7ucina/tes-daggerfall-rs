@@ -1,12 +1,10 @@
 # --start 11,4CF,t --date 170,700 --weather 4
 hud off
-hold 48 400
-hold 4D 48
-hold 48 100
+hold 48 370
 rec rain
-hold 48 40
-pan -2
-hold 48 170
+hold 48 20
+pan 2
+hold 48 150
 pan 0
-hold 48 40
+hold 48 90
 cut
