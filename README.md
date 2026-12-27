@@ -38,6 +38,10 @@ Calls use Watcom's register convention (EAX, EDX, EBX, ECX, then stack).
     .venv/bin/python -I harness/gen_monhit.py re/game/FALL.EXE > tests/vectors/monhit.txt
     cargo test --release
 
+The tests' data (tests/vectors, 640 MB) may not be in the copy you have:
+docs/TESTDATA.md says how to get or make it. Building and playing need none
+of it.
+
 ## Playing
 
     cd game && cargo run --release --features audio
