@@ -542,6 +542,11 @@ fn fs(i: VOut) -> @location(0) vec4<f32> {
         // at most the full level: unlit, the palette's own colour
         point += vec3<f32>(max(pow(min(g + own, 1.0), 2.2) - pow(g, 2.2), 0.0)) / max(u.light.y, 1e-4);
     }
+    // the lights bring a surface up to the full level at most, as the
+    // original clamps to its last shade table: the palette's own colour, not
+    // a wall burnt white up close (the sun's own light aside)
+    let room = max(1.0 / max(u.light.y, 1e-4) - ambient - diffuse, 0.0);
+    point *= min(1.0, room / max(max(point.x, max(point.y, point.z)), 1e-6));
     // a low sun's light warm (golden, rosier lower); white at midday
     let warm = u.mist.w;
     let sun_tint = mix(vec3<f32>(1.0), vec3<f32>(1.25, 0.82, 0.55), warm);
