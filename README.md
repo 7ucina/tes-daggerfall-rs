@@ -1,5 +1,7 @@
 # daggerfall-port
 
+![The city of Daggerfall over its rooftops, drawn by the port's modern renderer](docs/screenshot.png)
+
 A routine-by-routine Rust port of The Elder Scrolls II: Daggerfall
 (FALL.EXE 1.07.213), checked against the original running under an
 emulator, in the manner of the Arena port next door.
@@ -15,7 +17,7 @@ Bethesda Softworks or ZeniMax Media. You need your own copy of the game.
 ## Your own game files
 
 None of the game's files are in this repository: no program, art, sound,
-music or saved games. A few of the program's short messages and small
+music or saved games; the screenshot above is the one picture of its art. A few of the program's short messages and small
 tables are quoted in the source where a routine is about them. The crate
 reads your own FALL.EXE at run time (`DAGGER_EXE`, or
 `../ESdagger/DAGGER/FALL.EXE`). `re/` (flat image, Ghidra project,
