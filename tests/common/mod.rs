@@ -228,7 +228,7 @@ pub fn faction_tree(m: &mut daggerfall::machine::Machine, spec: &str) {
 pub fn vectors(name: &str) -> &'static str {
     let p = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/vectors").join(name);
     let text = std::fs::read_to_string(&p).unwrap_or_else(|e| {
-        panic!("no test data: tests/vectors/{name} ({e}). It is a download of its own, or made from your own game: docs/TESTDATA.md")
+        panic!("no test data: tests/vectors/{name} ({e}). It is made from your own copy of the game: docs/TESTDATA.md")
     });
     Box::leak(text.into_boxed_str())
 }

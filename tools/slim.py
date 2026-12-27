@@ -3,7 +3,8 @@
 the test data (tests/vectors, some 400 MB of history), for publishing.
 
 Every commit is made again with that directory holding only a .gitignore;
-its message, author and dates stay as they are, so the same history always
+its message and dates stay as they are, and its author, but for the name,
+which is the present user.name wherever the address is user.email's. So the same history always
 gives the same commits: run again after new work, the copy only gains the
 new ones and a push of it goes forward. (A commit named in a message is
 named by its new id.) This repository is only read. DEST is made, or, where
@@ -15,7 +16,7 @@ import subprocess
 import sys
 
 LEFT_OUT = b'vectors'  # of tests/
-IGNORE = b'# The test data: a download of its own, or made again (docs/TESTDATA.md).\n*\n!.gitignore\n'
+IGNORE = b'# The test data, made from your own copy of the game: docs/TESTDATA.md.\n*\n!.gitignore\n'
 
 
 def git(d, *a, data=None, env=None):
@@ -31,6 +32,7 @@ def main():
         subprocess.run(['git', 'init', '-q', '-b', 'master', dest], check=True)
     if git(dest, 'status', '--porcelain'):
         sys.exit(f'{dest} has changes of its own')
+    me = [git(here, 'config', k).strip() for k in ('user.name', 'user.email')]
     objects = git(here, 'rev-parse', '--path-format=absolute', '--git-path', 'objects').decode().rstrip('\n')
     # the old objects seen from the copy while it is made (not kept there)
     env = dict(os.environ, GIT_ALTERNATE_OBJECT_DIRECTORIES='"' + objects + '"')
@@ -85,6 +87,8 @@ def main():
         lines = []
         for line in head.split(b'\n'):
             k, _, v = line.partition(b' ')
+            if k in (b'author', b'committer') and b' <' + me[1] + b'> ' in v:
+                v = me[0] + v[v.index(b' <'):]
             lines.append(k + b' ' + (slim(v) if k == b'tree' else new[v] if k == b'parent' else v))
         msg = re.sub(rb'\b[0-9a-f]{7,40}\b', renamed, msg)
         new[c] = write('commit', b'\n'.join(lines) + b'\n\n' + msg)

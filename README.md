@@ -14,8 +14,10 @@ Bethesda Softworks or ZeniMax Media. You need your own copy of the game.
 
 ## Your own game files
 
-Nothing derived from the game is in this repository: no code, no data,
-no text. The crate reads your own FALL.EXE at run time (`DAGGER_EXE`, or
+None of the game's files are in this repository: no program, art, sound,
+music or saved games. A few of the program's short messages and small
+tables are quoted in the source where a routine is about them. The crate
+reads your own FALL.EXE at run time (`DAGGER_EXE`, or
 `../ESdagger/DAGGER/FALL.EXE`). `re/` (flat image, Ghidra project,
 decompiled C) is git-ignored. Vectors hold only numbers and digests;
 case memory is rebuilt from seeds (harness/fill.py = tests/common::fill).
@@ -38,9 +40,9 @@ Calls use Watcom's register convention (EAX, EDX, EBX, ECX, then stack).
     .venv/bin/python -I harness/gen_monhit.py re/game/FALL.EXE > tests/vectors/monhit.txt
     cargo test --release
 
-The tests' data (tests/vectors, 640 MB) may not be in the copy you have:
-docs/TESTDATA.md says how to get or make it. Building and playing need none
-of it.
+The tests' data (tests/vectors, 640 MB) is not in the published repository:
+docs/TESTDATA.md says how to make it from your own game. Building and
+playing need none of it.
 
 ## Playing
 
@@ -125,3 +127,9 @@ game has sound through `aplay` or `pw-play` (`--mute` turns it off).
   through the real screens; it can also place the player (`warp`,
   `stand`), set the clock (`clock`, `lapse`) and film (`rec`, `cut`,
   with ffmpeg, and its sounds when built with `audio`)
+
+## Licence
+
+MIT (LICENSE), for this project's own code; it gives no rights to the game,
+which belongs to its owners. The optional `audio` feature uses `nuked-opl3`,
+which is LGPL-2.1-or-later.
