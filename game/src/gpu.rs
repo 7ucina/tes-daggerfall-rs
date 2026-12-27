@@ -11,10 +11,14 @@
 //! shadows) in the vertex shader, so a frame sends only the instances, the
 //! queued billboards, the uniforms and the original's screen.
 //!
-//! The world pass is drawn with 4x multisampling (MSAA) and resolved
-//! into the target; with `smooth` each texel's colour is blended with its
-//! neighbours' (bilinear in linear light, a billboard's clear texels left
-//! out), as palette indices can't be filtered by the sampler.
+//! The world is drawn in linear light into a 4x multisampled half-float
+//! target and resolved; with `smooth` each texel's colour is blended with
+//! its neighbours' (bilinear in linear light, a billboard's clear texels
+//! left out), as palette indices can't be filtered by the sampler. The
+//! passes over it (gpu.wgsl): the air (at half size: shade in corners, the
+//! lamps' glow, the sun's shafts), a bloom of six levels, and the final one
+//! that eases the bright end and dithers; then rain or snow, and the
+//! original's interface.
 //!
 //! The pictures stay palette indices (a 256 x 256 layer each of an R8 array,
 //! fetched exactly and wrapped by their own size), the palette and the
@@ -26,20 +30,32 @@
 //! the background; what it drew after the view (the interface, the hands,
 //! text, rain) and the rows below the view are laid over the result.
 //!
-//! The lighting (on unless `lit` is off: then the original's shade rows):
-//! each texel's palette colour in linear light, lit by the game's own sun
-//! (the direction the sky works out, 1985C8) by each surface's facing,
-//! with shadows from a 2048 x 2048 map of the sun's view about the camera
-//! (billboards turned to the sun there, cut out by their clear texels),
-//! and a sky light; the exposure set so the ground comes out as bright as
-//! the original's light row makes it, and the distance hazed towards the
-//! horizon's colour in the original's sky. GPU_SHADOW_DEBUG=1 shows the
-//! sunlit share (red) and the sun's depth (green) instead.
+//! The lighting: each texel's palette colour in linear light, lit by the
+//! game's own sun (the direction the sky works out, 1985C8; by night a
+//! bluish moon opposite it) by each surface's facing, with shadows from
+//! three 2048 x 2048 maps of the sun's view, each wider than the last
+//! (billboards turned to the sun there, cut out by their clear texels), a
+//! sky light, and the game's own lamps, the nearest six casting shadows
+//! from cube maps kept while the lamp and what stands about it don't
+//! change (two redrawn a frame at most). The exposure is set so the ground
+//! comes out about as bright as the original's light row makes it, and the
+//! distance hazed towards the horizon's colour in the original's sky. The
+//! pictures' own light and dark gives surfaces a slight relief; rain wets
+//! them; grass stands where the ground's own picture is green, in its
+//! colours (`grassy`).
+//!
+//! For working on it: GPU_WGSL=FILE reads the shaders from a file,
+//! GPU_CORNERS=1 shows the corner shade alone, GPU_TIMES=1 and
+//! GPU_TRACE=FILE give the times.
 
 use std::collections::HashMap;
 
 use daggerfall::scene::{Pictures, Scene};
 use wgpu::util::DeviceExt;
+
+/// A lamp's shadow face to draw: which, the lamp's place from the camera,
+/// and the models in it by mesh and instance.
+type Face = (u32, [f32; 3], Vec<(u64, u32)>);
 
 /// A ground being made on its thread: its key, and the origin, ground and
 /// tree vertices when done.
@@ -115,6 +131,65 @@ struct Inst {
     t: [f32; 4],
 }
 
+/// A tuft of grass: its foot, and its colour with its height (a byte each).
+#[repr(C)]
+#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
+struct Tuft {
+    pos: [f32; 3],
+    look: u32,
+}
+
+/// The tiles about the camera the grass covers (256 units each), and the
+/// places for a tuft along a tile.
+const GRASS_TILES: i64 = 6;
+const GRASS_ROW: usize = 17;
+
+/// A tile's tufts, about its first corner: one at each place (a little
+/// moved) where the ground's own picture is green, in its colour there.
+fn tufts_of(g: &daggerfall::scene::Ground, tx: i64, tz: i64, p: &daggerfall::scene::Picture, dac: &[u8]) -> Vec<Tuft> {
+    let mut out = Vec::new();
+    let Some((y, split, _, uv)) = g.tile(tx, tz) else { return out };
+    let mut h = (tx as u32).wrapping_mul(0x9E37_79B1) ^ (tz as u32).wrapping_mul(0x85EB_CA77);
+    let mut next = || {
+        h ^= h << 13;
+        h ^= h >> 17;
+        h ^= h << 5;
+        (h & 0xFFFF) as f32 / 65536.0
+    };
+    next();
+    for k in 0..GRASS_ROW * GRASS_ROW {
+        let (a, b) = (((k % GRASS_ROW) as f32 + next()) / GRASS_ROW as f32, ((k / GRASS_ROW) as f32 + next()) / GRASS_ROW as f32);
+        let tall = next();
+        // the ground's height there, on the tile's triangle
+        let on = if split {
+            if a + b < 1.0 { y[0] + (y[1] - y[0]) * a + (y[2] - y[0]) * b } else { y[3] + (y[2] - y[3]) * (1.0 - a) + (y[1] - y[3]) * (1.0 - b) }
+        } else if a > b {
+            y[0] + (y[1] - y[0]) * a + (y[3] - y[1]) * b
+        } else {
+            y[0] + (y[3] - y[2]) * a + (y[2] - y[0]) * b
+        };
+        let place = |i: usize| (uv[0][i] + (uv[1][i] - uv[0][i]) * a + (uv[2][i] - uv[0][i]) * b) as usize & 63;
+        // (its colour the mean of a few texels there)
+        let mut c = [0u32; 3];
+        for (du, dv) in [(0, 0), (1, 0), (0, 1), (62, 0), (0, 62)] {
+            let (px, py) = ((place(0) + du) & 63, (place(1) + dv) & 63);
+            let t = p.px.get((py % p.h) * p.w + px % p.w).copied().unwrap_or(0) as usize;
+            for (i, v) in c.iter_mut().enumerate() {
+                *v += dac.get(t * 3 + i).copied().unwrap_or(0) as u32;
+            }
+        }
+        let [r, gr, bl] = c.map(|v| v as f32 / 315.0);
+        let green = (gr - r.max(bl * 0.9)) / gr.max(0.05);
+        if green < 0.06 {
+            continue;
+        }
+        let high = (0.45 + 0.55 * tall) * (green * 5.0).min(1.0);
+        let byte = |v: f32| (v.clamp(0.0, 1.0) * 255.0) as u32;
+        out.push(Tuft { pos: [a * 256.0, on, -b * 256.0], look: byte(r) | byte(gr) << 8 | byte(bl) << 16 | byte(high) << 24 });
+    }
+    out
+}
+
 impl Inst {
     fn at(t: [f64; 3]) -> Inst {
         Inst { r0: [1.0, 0.0, 0.0, 0.0], r1: [0.0, 1.0, 0.0, 0.0], r2: [0.0, 0.0, 1.0, 0.0], t: [t[0] as f32, t[1] as f32, t[2] as f32, 0.0] }
@@ -133,6 +208,10 @@ const LAND_TEX: u32 = 2;
 const RIGHT: u32 = 16;
 const TOP: u32 = 32;
 const UPRIGHT: u32 = 64;
+/// A growing thing's flat: shaded round, moved by the wind.
+const TREE: u32 = 256;
+/// The texture files of the growing things (TEXTURE.500 to .511).
+const NATURE: std::ops::RangeInclusive<u32> = 500..=511;
 
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
@@ -142,7 +221,11 @@ struct Uniforms {
     view0: [f32; 4],
     view1: [f32; 4],
     view2: [f32; 4],
-    /// near, far, shade on (1), unused.
+    /// The view matrix's inverse, rows.
+    inv0: [f32; 4],
+    inv1: [f32; 4],
+    inv2: [f32; 4],
+    /// near, far, the shadow map being drawn (its pass), debug.
     misc: [f32; 4],
     /// The billboards' right, level right and up (the camera's, or across
     /// the sun's direction for its shadows).
@@ -151,16 +234,17 @@ struct Uniforms {
     bb_up: [f32; 4],
     /// Toward the sun (normalized), and its strength (0 below the horizon).
     sun: [f32; 4],
-    /// Ambient, exposure, lit (1: the modern lighting; 0 the original's
-    /// shade rows), unused.
+    /// Ambient, exposure, unused, the scene's level (linear).
     light: [f32; 4],
     /// The haze's colour (linear) and density per world unit.
     fog: [f32; 4],
-    /// The sun's view for the shadows: its right, up (each over the
-    /// covered half-width) and forward (over twice the depth range) axes.
+    /// The sun's view for the shadows: its right, up and forward axes
+    /// (w of the last: one over twice the depth range), and each map's
+    /// middle on the first two, one over its half-width, a texel's size.
     sh_r: [f32; 4],
     sh_u: [f32; 4],
     sh_f: [f32; 4],
+    casc: [[f32; 4]; CASCADES],
     /// x: the flats unshaded (1); w: the scene's light level (gamma, 1 the
     /// day's).
     lamp: [f32; 4],
@@ -168,13 +252,16 @@ struct Uniforms {
     /// their strengths in `light_k`, and how many.
     lights: [[f32; 4]; 16],
     light_k: [[f32; 4]; 4],
+    /// The shadow cube each has (-1 none).
+    light_s: [[f32; 4]; 4],
     nlights: [u32; 4],
     /// The sky's colour overhead (linear), and the time in seconds (w).
     zenith: [f32; 4],
     /// The camera's place, wrapped to 2^20 units (the waves' world places).
     cam: [f32; 4],
     /// The virtual frame: its width in the original's columns (320 at its
-    /// own shape, more on a wider screen) and the columns added each side.
+    /// own shape, more on a wider screen) and the columns added each side;
+    /// z: 1 indoors.
     frame: [f32; 4],
     /// The day sky's panorama: its column at screen column 0, picture row
     /// at row 0, rows drawn, the half from the second picture; its fill
@@ -188,567 +275,112 @@ struct Uniforms {
     /// the eye) and one over that depth; z: a dull sky (its cloud deck
     /// drawn); w: the low sun's warmth (0..1).
     mist: [f32; 4],
+    /// The sun's (or the moon's) colour; w: 1 the moon.
+    sun_tint: [f32; 4],
+    /// The air's part: the lamps' glow in it, the sun's shafts; the
+    /// corners' shade; how wet the ground is.
+    air: [f32; 4],
+    /// The target's size, and one over it.
+    size: [f32; 4],
+    /// The grass's origin from the camera, and how far it reaches.
+    grass: [f32; 4],
 }
 
-/// The shadows' map size, and the half-width and depth they cover (world
-/// units about the camera).
+/// The sun's shadow maps' size, how many there are, the half-width each
+/// covers (world units, 40 a metre: 25 m, 125 m, 600 m) about a place
+/// ahead of the camera, and the depth they cover.
 const SHADOW: u32 = 2048;
-const SHADOW_HALF: f32 = 6000.0;
+const CASCADES: usize = 3;
+const SHADOW_HALF: [f64; CASCADES] = [1000.0, 5000.0, 24000.0];
 const SHADOW_DEPTH: f32 = 40000.0;
 
-const SHADER: &str = r#"
-struct U { proj: vec4<f32>, view0: vec4<f32>, view1: vec4<f32>, view2: vec4<f32>, misc: vec4<f32>,
-            bb_right: vec4<f32>, bb_flat: vec4<f32>, bb_up: vec4<f32>,
-            sun: vec4<f32>, light: vec4<f32>, fog: vec4<f32>,
-            sh_r: vec4<f32>, sh_u: vec4<f32>, sh_f: vec4<f32>, lamp: vec4<f32>,
-            lights: array<vec4<f32>, 16>, light_k: array<vec4<f32>, 4>, nlights: vec4<u32>, zenith: vec4<f32>, cam: vec4<f32>,
-            frame: vec4<f32>, pano: vec4<u32>, pano2: vec4<u32>, cover: vec4<f32>, mist: vec4<f32> };
-@group(0) @binding(0) var<uniform> u: U;
-@group(0) @binding(1) var pics: texture_2d_array<u32>;
-@group(0) @binding(2) var pal: texture_2d<f32>;
-@group(0) @binding(3) var shade: texture_2d<u32>;
-@group(0) @binding(4) var screen: texture_2d<u32>;
-@group(0) @binding(5) var mask: texture_2d<u32>;
-@group(0) @binding(6) var shadow_map: texture_depth_2d;
-@group(0) @binding(7) var shadow_cmp: sampler_comparison;
-@group(0) @binding(8) var water_mask: texture_2d<u32>;
-@group(0) @binding(9) var sky_pano: texture_2d<u32>;
-// the cells drawn in detail about the camera (the coarse land not over them)
-@group(0) @binding(10) var cover_tex: texture_2d<u32>;
-// the ground pictures' mean colours, by layer (what a far pixel covers)
-@group(0) @binding(11) var mean_tex: texture_2d<f32>;
-// the self-lit colours: those the scene's shade row leaves as they are
-// (a lit window's glass at night), drawn at their own colour unshaded
-@group(0) @binding(12) var lit_mask: texture_2d<u32>;
+/// The lamps' shadow cubes: how many lamps have one, a face's size.
+const CUBES: usize = 6;
+const CUBE: u32 = 512;
 
-// A picture's texels over a pixel's footprint (`dx`, `dy`: the texel place's
-// change across it), up to 4 x 4 of them averaged in linear light; `w` x `h`
-// the picture (repeating).
-fn footprint(uv: vec2<f32>, dx: vec2<f32>, dy: vec2<f32>, layer: u32, w: i32, h: i32) -> vec3<f32> {
-    let fw = max(length(dx), length(dy));
-    let n = clamp(i32(ceil(fw)), 1, 4);
-    var acc = vec3<f32>(0.0);
-    for (var a = 0; a < n; a++) {
-        for (var b = 0; b < n; b++) {
-            let p = uv + dx * ((f32(a) + 0.5) / f32(n) - 0.5) + dy * ((f32(b) + 0.5) / f32(n) - 0.5);
-            let q = vec2<i32>(((i32(floor(p.x)) % w) + w) % w, ((i32(floor(p.y)) % h) + h) % h);
-            let t = textureLoad(pics, q, i32(layer), 0).r;
-            acc += pow(textureLoad(pal, vec2<i32>(i32(t), 0), 0).rgb, vec3<f32>(2.2));
-        }
-    }
-    return pow(acc / f32(n * n), vec3<f32>(1.0 / 2.2));
+/// The glow's sizes, each half the last (the first half the target's).
+const GLOWS: usize = 6;
+
+/// A lamp's glow in the air for its strength.
+const GLOW: f32 = 0.002;
+
+/// The world's target: linear light, over 1 where it shines.
+const HDR: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
+
+/// The passes' targets, kept while the size stays.
+struct Targets {
+    size: (u32, u32),
+    msaa: wgpu::TextureView,
+    depth: wgpu::TextureView,
+    /// The world resolved.
+    hdr: wgpu::TextureView,
+    /// The air and the corners at half size, and evened out.
+    air: [wgpu::TextureView; 2],
+    glow: Vec<wgpu::TextureView>,
+    /// What each pass after the world reads: the air's, its evening out,
+    /// the glow's (the bright part, then down), the glow's way up, the last.
+    b_air: wgpu::BindGroup,
+    b_blur: wgpu::BindGroup,
+    b_down: Vec<wgpu::BindGroup>,
+    b_up: Vec<wgpu::BindGroup>,
+    b_final: wgpu::BindGroup,
 }
 
-// water: the sky reflected (its horizon and overhead colours by the
-// reflection's height) over the water's own dark colour by the Fresnel
-// term, small moving waves, and the sun's glint where the sun reaches
-fn water(c: vec3<f32>, p: vec3<f32>, wp: vec3<f32>, lit: f32) -> vec3<f32> {
-    let t = u.zenith.w;
-    let q = wp.xz * 0.004;
-    let nx = 0.035 * sin(q.x * 3.1 + t * 1.3) + 0.02 * sin(q.y * 5.3 + q.x * 1.7 + t * 2.1);
-    let nz = 0.035 * cos(q.y * 2.7 + t * 1.1) + 0.02 * cos(q.x * 4.9 - q.y * 2.3 + t * 1.7);
-    let n = normalize(vec3<f32>(nx, -1.0, nz));
-    let v = normalize(p);
-    let r = reflect(v, n);
-    let sky = mix(u.fog.rgb, u.zenith.rgb, clamp(-r.y * 2.5, 0.0, 1.0));
-    let fres = 0.03 + 0.97 * pow(1.0 - max(dot(-v, n), 0.0), 5.0);
-    let glint = pow(max(dot(r, u.sun.xyz), 0.0), 300.0) * u.sun.w * 6.0 * lit;
-    return mix(c * 0.6, sky, clamp(fres + 0.25, 0.0, 1.0)) + vec3<f32>(glint);
+/// A model's vertices on the GPU: how many, the frame last used, how far
+/// they reach from its place.
+struct MeshBuf {
+    buf: wgpu::Buffer,
+    n: u32,
+    last: u64,
+    radius: f32,
 }
 
-// a camera-relative point in the sun's view: x, y in -1..1, depth 0..1
-fn sun_space(p: vec3<f32>) -> vec3<f32> {
-    return vec3<f32>(dot(p, u.sh_r.xyz) * u.sh_r.w, dot(p, u.sh_u.xyz) * u.sh_u.w, 0.5 + dot(p, u.sh_f.xyz) * u.sh_f.w);
+/// A model as the lamps' shadows know it: turned and placed so, seen last
+/// in a frame (those out of view still cast).
+struct Caster {
+    rot: [[f32; 3]; 3],
+    pos: [f64; 3],
+    radius: f32,
+    last: u64,
 }
 
-// how much of the sun reaches p (3 x 3 filtered)
-fn sunlit(p: vec3<f32>, n: vec3<f32>) -> f32 {
-    let s = sun_space(p + n * 12.0);
-    if (abs(s.x) > 0.98 || abs(s.y) > 0.98) {
-        return 1.0;
-    }
-    let uv = vec2<f32>(s.x * 0.5 + 0.5, 0.5 - s.y * 0.5);
-    let texel = 1.0 / 2048.0;
-    var lit = 0.0;
-    for (var dy = -1; dy <= 1; dy++) {
-        for (var dx = -1; dx <= 1; dx++) {
-            lit += textureSampleCompareLevel(shadow_map, shadow_cmp, uv + vec2<f32>(f32(dx), f32(dy)) * texel, s.z - 0.0005);
-        }
-    }
-    return lit / 9.0;
-}
-
-struct VIn {
-    @location(0) pos: vec3<f32>, @location(1) uv: vec2<f32>, @location(2) layer: u32,
-    @location(3) size: u32, @location(4) flags: u32, @location(5) ext: vec2<f32>,
-    @location(6) r0: vec4<f32>, @location(7) r1: vec4<f32>, @location(8) r2: vec4<f32>, @location(9) t: vec4<f32>,
-};
-
-// a vertex's place from the camera: the instance's turn and offset, a
-// billboard's corner turned to u.bb_*
-fn place(v: VIn) -> vec3<f32> {
-    var c = vec3<f32>(dot(v.r0.xyz, v.pos), dot(v.r1.xyz, v.pos), dot(v.r2.xyz, v.pos)) + v.t.xyz;
-    if ((v.flags & 1u) != 0u) {
-        let sx = select(-1.0, 1.0, (v.flags & 16u) != 0u);
-        let top = (v.flags & 32u) != 0u;
-        if ((v.flags & 64u) != 0u) {
-            c += u.bb_flat.xyz * sx * v.ext.x + vec3<f32>(0.0, -v.ext.y, 0.0) * select(0.0, 1.0, top);
-        } else {
-            c += u.bb_right.xyz * sx * v.ext.x + u.bb_up.xyz * select(-0.5, 0.5, top) * v.ext.y;
-        }
-    }
-    return c;
-}
-
-@vertex
-fn vs_shadow(v: VIn) -> VOut {
-    let p = place(v);
-    let uv = v.uv;
-    let layer = v.layer;
-    let size = v.size;
-    let flags = v.flags;
-    let s = sun_space(p);
-    var o: VOut;
-    o.clip = vec4<f32>(s.x, s.y, s.z, 1.0);
-    o.uv = uv;
-    o.wp = p;
-    o.layer = layer;
-    o.size = size;
-    o.flags = flags;
-    return o;
-}
-
-@fragment
-fn fs_shadow(i: VOut) {
-    if ((i.flags & 1u) != 0u) {
-        let w = i32(i.size & 0xFFFFu);
-        let h = i32(i.size >> 16u);
-        let tx = clamp(i32(floor(i.uv.x)), 0, w - 1);
-        let ty = clamp(i32(floor(i.uv.y)), 0, h - 1);
-        if (textureLoad(pics, vec2<i32>(tx, ty), i32(i.layer), 0).r == 0u) {
-            discard;
-        }
-    }
-}
-
-struct VOut {
-    @builtin(position) clip: vec4<f32>,
-    @location(0) uv: vec2<f32>,
-    @location(1) @interpolate(flat) layer: u32,
-    @location(2) @interpolate(flat) size: u32,
-    @location(3) @interpolate(flat) flags: u32,
-    @location(4) wp: vec3<f32>,
-    // (the coarse land's share under trees, interpolated)
-    @location(5) woods: f32,
-};
-
-@vertex
-fn vs(vi: VIn) -> VOut {
-    let p = place(vi);
-    let uv = vi.uv;
-    let layer = vi.layer;
-    let size = vi.size;
-    let flags = vi.flags;
-    let v = vec3<f32>(dot(u.view0.xyz, p), dot(u.view1.xyz, p), dot(u.view2.xyz, p));
-    let n = u.misc.x;
-    let f = u.misc.y;
-    var o: VOut;
-    // the original's projection: column = x xs / z + xc, row = y ys / z + yc
-    // over a 320 x 200 frame
-    o.clip = vec4<f32>(
-        (v.x * u.proj.x + (u.proj.y - 160.0) * v.z) / (u.frame.x * 0.5),
-        (100.0 * v.z - (v.y * u.proj.z + u.proj.w * v.z)) / 100.0,
-        // reverse depth: n / z, 1 at the near plane falling to 0 far off
-        n,
-        v.z);
-    o.uv = uv;
-    o.wp = p;
-    o.layer = layer;
-    o.size = size;
-    o.flags = flags;
-    o.woods = select(0.0, vi.ext.x, (flags & 4u) != 0u);
-    return o;
-}
-
-fn colour(i: u32, flags: u32) -> vec4<f32> {
-    var k = i;
-    if (u.misc.z > 0.5 && !((flags & 1u) != 0u && u.lamp.x > 0.5)) {
-        k = textureLoad(shade, vec2<i32>(i32(i), 0), 0).r;
-    }
-    return textureLoad(pal, vec2<i32>(i32(k), 0), 0);
-}
-
-@fragment
-fn fs(i: VOut) -> @location(0) vec4<f32> {
-    // the surface's facing from the position's change across the pixel
-    // (before any discard: derivatives want every pixel of the quad)
-    let geo = cross(dpdx(i.wp), dpdy(i.wp));
-    // the texel place's change across the pixel (its footprint, in texels)
-    let duv = dpdx(i.uv);
-    let dvv = dpdy(i.uv);
-    let fw = max(length(duv), length(dvv));
-    var base: vec3<f32>;
-    var alpha = 1.0;
-    var self_lit = false;
-    var is_water = (i.flags & 128u) != 0u;
-    if ((i.flags & 4u) != 0u) {
-        // a colour of its own (the coarse land): r, g, b in `size`
-        base = vec3<f32>(f32(i.size & 0xFFu), f32((i.size >> 8u) & 0xFFu), f32((i.size >> 16u) & 0xFFu)) / 255.0;
-        // not over a cell drawn in detail
-        let cc = vec2<i32>(floor(vec2<f32>(i.wp.x - u.cover.x, u.cover.y - i.wp.z) / 32768.0));
-        if (all(cc >= vec2<i32>(0)) && all(cc < vec2<i32>(32)) && textureLoad(cover_tex, cc, 0).r != 0u) {
-            discard;
-        }
-        if (i.woods > 0.01) {
-            // the trees beyond the drawn cells: their crowns' dark green and
-            // the gaps between, as many as the game would grow there (a
-            // canopy far off, a mottle nearer)
-            let n = fbm(vec2<f32>(i.wp.x + u.cam.x, i.wp.z + u.cam.z) / 900.0);
-            let canopy = vec3<f32>(0.16, 0.22, 0.14) * (0.75 + 0.5 * n);
-            let cover = clamp(i.woods * 1.6, 0.0, 0.92) * smoothstep(0.35, 0.65, n + 0.3 * i.woods);
-            base = mix(base, canopy, cover);
-        }
-        if ((i.flags & 2u) != 0u) {
-            // its band's ground picture over the pixel (the band's mean
-            // colour where a pixel covers so many texels they would shimmer)
-            let far = smoothstep(4.0, 16.0, fw);
-            if (far < 1.0) {
-                base = mix(footprint(i.uv, duv, dvv, i.layer, 64, 64), base, far);
-            }
-        }
-    } else {
-        let w = i32(i.size & 0xFFFFu);
-        let h = i32(i.size >> 16u);
-        var tx = ((i32(floor(i.uv.x)) % w) + w) % w;
-        var ty = ((i32(floor(i.uv.y)) % h) + h) % h;
-        if ((i.flags & 1u) != 0u) {
-            // a billboard's picture is not repeated: a sample just past its
-            // edge (multisampling reaches there) takes the edge's texel, not
-            // the far side's (a line of the trunk's foot over the crown)
-            tx = clamp(i32(floor(i.uv.x)), 0, w - 1);
-            ty = clamp(i32(floor(i.uv.y)), 0, h - 1);
-        }
-        let t = textureLoad(pics, vec2<i32>(tx, ty), i32(i.layer), 0).r;
-        // (smoothed, a billboard's clear texels are weighed below instead)
-        if ((i.flags & 1u) != 0u && t == 0u && !(u.lamp.y > 0.5 && u.light.z > 0.5)) {
-            discard;
-        }
-        if (u.light.z < 0.5) {
-            return colour(t, i.flags);
-        }
-        base = textureLoad(pal, vec2<i32>(i32(t), 0), 0).rgb;
-        if ((i.flags & 9u) == 8u && fw > 1.0) {
-            // the ground far off: its texels over the pixel, toward the
-            // picture's mean colour where they are too many to take
-            let m = textureLoad(mean_tex, vec2<i32>(i32(i.layer), 0), 0);
-            base = footprint(i.uv, duv, dvv, i.layer, w, h);
-            if (m.a > 0.5) {
-                base = mix(base, m.rgb, smoothstep(4.0, 16.0, fw));
-            }
-        } else if (u.lamp.y > 0.5) {
-            // smoothed: the four texels about the point blended (clear ones
-            // of a billboard left out), in linear light, sharply
-            let g = i.uv - vec2<f32>(0.5);
-            // (sharp: the texel flat at its middle, blended only over the
-            // last screen pixel to its neighbour - no stair steps up close,
-            // no blur; far off, where a texel is a pixel or less, plain
-            // bilinear)
-            let px = max(vec2<f32>(fwidth(i.uv.x), fwidth(i.uv.y)), vec2<f32>(1e-4));
-            let fr = fract(g);
-            let f = clamp((fr - 0.5) / min(px, vec2<f32>(1.0)) + 0.5, vec2<f32>(0.0), vec2<f32>(1.0));
-            let b0 = vec2<i32>(floor(g));
-            var acc = vec3<f32>(0.0);
-            var wsum = 0.0;
-            for (var k = 0; k < 4; k++) {
-                let o = vec2<i32>(k & 1, k >> 1);
-                let q = b0 + o;
-                let qx = ((q.x % w) + w) % w;
-                let qy = ((q.y % h) + h) % h;
-                var tk = textureLoad(pics, vec2<i32>(qx, qy), i32(i.layer), 0).r;
-                // (a billboard's picture does not repeat: past it is clear)
-                if ((i.flags & 1u) != 0u && (q.x < 0 || q.y < 0 || q.x >= w || q.y >= h)) {
-                    tk = 0u;
-                }
-                let wk = select(1.0 - f.x, f.x, o.x == 1) * select(1.0 - f.y, f.y, o.y == 1);
-                if (tk != 0u || (i.flags & 1u) == 0u) {
-                    acc += pow(textureLoad(pal, vec2<i32>(i32(tk), 0), 0).rgb, vec3<f32>(2.2)) * wk;
-                    wsum += wk;
-                }
-            }
-            if (wsum > 0.0) {
-                base = pow(acc / wsum, vec3<f32>(1.0 / 2.2));
-            }
-            if ((i.flags & 1u) != 0u) {
-                // a billboard's edge: as much of the pixel as the opaque
-                // texels about the point weigh (softened between them)
-                alpha = clamp((wsum - 0.25) * 2.0, 0.0, 1.0);
-                if (alpha <= 0.0) {
-                    discard;
-                }
-            }
-        }
-        is_water = (i.flags & 8u) != 0u && textureLoad(water_mask, vec2<i32>(i32(t), 0), 0).r != 0u;
-        self_lit = textureLoad(lit_mask, vec2<i32>(i32(t), 0), 0).r != 0u;
-    }
-    let albedo = pow(base, vec3<f32>(2.2));
-    var n: vec3<f32>;
-    if ((i.flags & 1u) != 0u) {
-        // a billboard: lit as facing up and towards the eye
-        n = normalize(vec3<f32>(0.0, -0.7, 0.0) - 0.3 * normalize(i.wp));
-    } else {
-        n = normalize(geo);
-        if (dot(n, i.wp) > 0.0) {
-            n = -n;
-        }
-    }
-    var diffuse = max(dot(n, u.sun.xyz), 0.0) * u.sun.w;
-    if (u.misc.w > 0.5) {
-        let sp = sun_space(i.wp);
-        return vec4<f32>(sunlit(i.wp, n), sp.z, 0.5 + 0.5 * sp.x, 1.0);
-    }
-    var lit = 1.0;
-    if (diffuse > 0.0) {
-        lit = sunlit(i.wp, n);
-        diffuse *= lit;
-    }
-    // (the ground and land the more by their slope: the sky's light falls
-    // on a level face, less on a mountainside)
-    let up = max(-n.y, 0.0);
-    let ambient = u.light.x * select(0.85 + 0.15 * up, 0.45 + 0.55 * up * up, (i.flags & 12u) != 0u);
-    // the game's lights (the player's own among them) as 155610 adds
-    // them: count x 256 / distance shade levels within their reach, here in
-    // linear light over the scene's level, eased off near the reach, warm
-    let g = u.lamp.w;
-    var point = vec3<f32>(0.0);
-    for (var k = 0u; k < u.nlights.x; k++) {
-        let l = u.lights[k];
-        let to = l.xyz - i.wp;
-        let d = max(length(to), 16.0);
-        let edge = clamp((l.w - d) / (0.25 * l.w), 0.0, 1.0);
-        // (a quarter of 155610's sum for flats: the walls' generated light
-        // routines light them so, by the original's pictures)
-        let add = u.light_k[k / 4u][k % 4u] * 256.0 / d / 31.0 * edge * 0.25;
-        let delta = pow(min(g + add, 2.03), 2.2) - pow(g, 2.2);
-        point += vec3<f32>(1.0, 0.8, 0.6) * delta / max(u.light.y, 1e-4) * max(dot(n, to / d), 0.3);
-    }
-    // the ground (and the coarse land beyond it) as the original's ground
-    // drawer lights it: darker than its walls (0.64 of them on the screen,
-    // by its pictures)
-    let k = select(1.0, 0.4, (i.flags & 12u) != 0u);
-    // the surface's own light (its plane's or flat's shade levels over the
-    // scene's), as bright as the original draws it
-    let own = f32((i.flags >> 16u) & 0xFFu) / 31.0;
-    if (own > 0.0) {
-        // at most the full level: unlit, the palette's own colour
-        point += vec3<f32>(max(pow(min(g + own, 1.0), 2.2) - pow(g, 2.2), 0.0)) / max(u.light.y, 1e-4);
-    }
-    // the lights bring a surface up to the full level at most, as the
-    // original clamps to its last shade table: the palette's own colour, not
-    // a wall burnt white up close (the sun's own light aside)
-    let room = max(1.0 / max(u.light.y, 1e-4) - ambient - diffuse, 0.0);
-    point *= min(1.0, room / max(max(point.x, max(point.y, point.z)), 1e-6));
-    // a low sun's light warm (golden, rosier lower); white at midday
-    let warm = u.mist.w;
-    let sun_tint = mix(vec3<f32>(1.0), vec3<f32>(1.25, 0.82, 0.55), warm);
-    // (the sky's light the colour of the sky about the horizon: its hue,
-    // brightness kept; much of it under a low sun, a little at midday)
-    let lum = max(dot(u.fog.rgb, vec3<f32>(0.2126, 0.7152, 0.0722)), 1e-3);
-    let hue = clamp(u.fog.rgb / lum, vec3<f32>(0.0), vec3<f32>(2.0));
-    let sky_tint = mix(vec3<f32>(1.0), hue, 0.15 + 0.55 * warm);
-    var c = albedo * k * (ambient * sky_tint + diffuse * sun_tint + point) * u.light.y;
-    if ((i.flags & 1u) != 0u) {
-        // a billboard keeps the original's level for flats (full where it
-        // draws them unshaded), the sun only shading it a little
-        let level = select(pow(min(g + own, 1.0), 2.2), 1.0, u.lamp.x > 0.5);
-        c = albedo * level * (1.0 + 0.15 * diffuse / max(u.sun.w, 0.001));
-    }
-    if (self_lit) {
-        // drawn at its own colour, as the original's full-bright drawer
-        // draws it, a little over (it glows against the night)
-        c = albedo * 1.15;
-    }
-    if (is_water) {
-        c = water(c, i.wp, i.wp + u.cam.xyz, lit);
-    }
-    let d = length(i.wp);
-    c = mix(c, u.fog.rgb, 1.0 - exp(-d * u.fog.w));
-    // the mist: as thick as the point lies under the eye (y is down), up to
-    // a full depth; a little lighter than the haze
-    let low = clamp(i.wp.y * u.mist.y, 0.0, 1.0);
-    c = mix(c, mix(u.fog.rgb, vec3<f32>(1.0), 0.15), 1.0 - exp(-d * u.mist.x * low));
-    return vec4<f32>(pow(c, vec3<f32>(1.0 / 2.2)), alpha);
-}
-
-// the full-screen passes: the original's screen (its sky behind, its
-// interface over) by the mask
-struct SOut { @builtin(position) clip: vec4<f32>, @location(0) at: vec2<f32> };
-
-@vertex
-fn vs_screen(@builtin(vertex_index) k: u32) -> SOut {
-    let p = vec2<f32>(f32((k << 1u) & 2u), f32(k & 2u));
-    var o: SOut;
-    o.clip = vec4<f32>(p.x * 2.0 - 1.0, 1.0 - p.y * 2.0, 0.0, 1.0);
-    o.at = vec2<f32>(p.x * u.frame.x - u.frame.y, p.y * 200.0);
-    return o;
-}
-
-fn sky_texel(p: vec2<i32>) -> vec3<f32> {
-    var q = clamp(p, vec2<i32>(-100000, 0), vec2<i32>(100000, 199));
-    var k: u32;
-    if (q.x >= 0 && q.x < 320) {
-        k = textureLoad(screen, q, 0).r;
-    } else if (u.pano2.y != 0u) {
-        // past the original's columns: its day sky's panorama
-        if (u32(q.y) >= u.pano.z) {
-            k = u.pano2.x;
-        } else {
-            let col = u32((i32(u.pano.x) + q.x) % 2048 + 2048) % 2048u;
-            let pic = select(0u, 1u, (col >> 9u) == u.pano.w);
-            let row = min(u.pano.y + u32(q.y), 212u);
-            k = textureLoad(sky_pano, vec2<i32>(i32(pic * 512u + (col & 511u)), i32(row)), 0).r;
-        }
-    } else {
-        // no panorama (night, overcast): the edge columns carried on
-        k = textureLoad(screen, vec2<i32>(clamp(q.x, 0, 319), q.y), 0).r;
-    }
-    return textureLoad(pal, vec2<i32>(i32(k), 0), 0).rgb;
-}
-
-// the original's sky, smoothed (bilinear between its palette colours),
-// with the sun's disc and glow where the game's sun is
-@fragment
-fn fs_sky(i: SOut) -> @location(0) vec4<f32> {
-    if (u.light.z < 0.5) {
-        return vec4<f32>(sky_texel(vec2<i32>(i32(floor(i.at.x)), i32(i.at.y))), 1.0);
-    }
-    let g = i.at - vec2<f32>(0.5);
-    let p0 = vec2<i32>(floor(g));
-    let f = g - floor(g);
-    let top = mix(sky_texel(p0), sky_texel(p0 + vec2<i32>(1, 0)), f.x);
-    let bot = mix(sky_texel(p0 + vec2<i32>(0, 1)), sky_texel(p0 + vec2<i32>(1, 1)), f.x);
-    var c = pow(mix(top, bot, f.y), vec3<f32>(2.2));
-    // the pixel's direction in the world: the view matrix undone
-    let v = vec3<f32>((i.at.x - u.proj.y) / u.proj.x, (i.at.y - u.proj.w) / u.proj.z, 1.0);
-    let a = u.view0.xyz;
-    let b = u.view1.xyz;
-    let e = u.view2.xyz;
-    let d = normalize(v.x * cross(b, e) + v.y * cross(e, a) + v.z * cross(a, b));
-    let s = max(dot(d, u.sun.xyz), 0.0);
-    // a dull sky (the original's a flat fill): a cloud deck overhead, its
-    // billows a little lighter and darker than the fill, drifting
-    if (u.mist.z > 0.5 && d.y < 0.0) {
-        let up = -d.y;
-        let p = d.xz / max(up, 0.04) * 1.6 + vec2<f32>(u.zenith.w * 0.004, u.zenith.w * 0.0015) + u.cam.xz / 400000.0;
-        let n = fbm(p) - 0.5;
-        let fade = smoothstep(0.0, 0.25, up);
-        c *= 1.0 + (n * 1.0 - 0.05 * up) * fade;
-        // (lighter toward the horizon, as under a real overcast, and the
-        // whole a little lighter than the original's dim fill)
-        c *= (1.0 + 0.45 * pow(1.0 - up, 4.0)) * 1.25;
-    }
-    if (u.sun.w > 0.0 && u.cam.w < 0.5) {
-        let warm = vec3<f32>(1.0, 0.85, 0.6);
-        c += warm * (pow(s, 6.0) * 0.12 + pow(s, 60.0) * 0.35) * u.light.y + vec3<f32>(1.0, 0.97, 0.9) * smoothstep(0.9993, 0.9996, s) * 3.0;
-    }
-    return vec4<f32>(pow(c, vec3<f32>(1.0 / 2.2)), 1.0);
-}
-
-// an integer hash of a lattice point in 0..1
-fn ihash(p: vec2<i32>) -> f32 {
-    var h = u32(p.x) * 374761393u + u32(p.y) * 668265263u;
-    h = (h ^ (h >> 13u)) * 1274126177u;
-    h = h ^ (h >> 16u);
-    return f32(h & 0xFFFFFFu) / 16777215.0;
-}
-
-// value noise in 0..1, and five octaves of it (each turned, so no grid
-// shows)
-fn vnoise(p: vec2<f32>) -> f32 {
-    let i = vec2<i32>(floor(p));
-    let f = fract(p);
-    let w = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
-    let a = ihash(i);
-    let b = ihash(i + vec2<i32>(1, 0));
-    let c = ihash(i + vec2<i32>(0, 1));
-    let d = ihash(i + vec2<i32>(1, 1));
-    return mix(mix(a, b, w.x), mix(c, d, w.x), w.y);
-}
-
-fn fbm(p: vec2<f32>) -> f32 {
-    var s = 0.0;
-    var a = 0.5;
-    var q = p;
-    let r = mat2x2<f32>(0.8, 0.6, -0.6, 0.8);
-    for (var k = 0; k < 5; k++) {
-        s += a * vnoise(q);
-        q = r * q * 2.03 + vec2<f32>(1.7, 9.2);
-        a *= 0.5;
-    }
-    return s / 0.97;
-}
-
-fn hash2(p: vec2<f32>) -> vec2<f32> {
-    let q = vec2<f32>(dot(p, vec2<f32>(127.1, 311.7)), dot(p, vec2<f32>(269.5, 183.3)));
-    return fract(sin(q) * 43758.5453);
-}
-
-// the weather (cam.w: 5 rain, 4 snow) drawn over the world in three
-// layers, far to near: rain as slanted streaks, snow as drifting flakes
-@fragment
-fn fs_weather(i: SOut) -> @location(0) vec4<f32> {
-    let t = u.zenith.w;
-    var a = 0.0;
-    for (var k = 0; k < 3; k++) {
-        let kf = f32(k);
-        if (u.cam.w > 4.5) {
-            var sp = vec2<f32>(i.at.x / (2.0 + kf * 1.5), i.at.y / (14.0 + kf * 8.0));
-            sp.y -= t * (9.0 + kf * 4.0);
-            sp.x += sp.y * 0.12;
-            let cell = floor(sp);
-            let f = fract(sp);
-            let h = hash2(cell + vec2<f32>(kf * 17.0, 3.0));
-            if (h.x > 0.62) {
-                let d = abs(f.x - h.y);
-                let along = clamp(1.0 - f.y / 0.8, 0.0, 1.0);
-                a += (0.4 + kf * 0.15) * along * smoothstep(0.22, 0.0, d) * step(f.y, 0.8);
-            }
-        } else {
-            var sp = i.at / (5.0 + kf * 4.0);
-            sp.y -= t * (0.8 + kf * 0.6);
-            sp.x += sin(t * 0.7 + sp.y * 0.9 + kf) * 0.25;
-            let cell = floor(sp);
-            let f = fract(sp);
-            let h = hash2(cell + vec2<f32>(kf * 31.0, 7.0));
-            if (h.x > 0.55) {
-                let c = vec2<f32>(0.2 + 0.6 * h.y, 0.2 + 0.6 * fract(h.x * 7.3));
-                let r = 0.06 + kf * 0.03;
-                a += (0.5 + kf * 0.2) * smoothstep(r, r * 0.3, length(f - c));
-            }
-        }
-    }
-    let colour = select(vec3<f32>(0.95, 0.97, 1.0), vec3<f32>(0.75, 0.8, 0.85), u.cam.w > 4.5);
-    return vec4<f32>(colour, clamp(a, 0.0, 0.85));
-}
-
-@fragment
-fn fs_over(i: SOut) -> @location(0) vec4<f32> {
-    if (i.at.x < 0.0 || i.at.x >= 320.0) {
-        discard;
-    }
-    let p = vec2<i32>(i32(i.at.x), i32(i.at.y));
-    if (textureLoad(mask, p, 0).r == 0u) {
-        discard;
-    }
-    return textureLoad(pal, vec2<i32>(i32(textureLoad(screen, p, 0).r), 0), 0);
-}
-"#;
+const SHADER: &str = include_str!("gpu.wgsl");
 
 pub struct Gpu {
     device: wgpu::Device,
     queue: wgpu::Queue,
     world: wgpu::RenderPipeline,
     shadow: wgpu::RenderPipeline,
-    shadow_map: wgpu::Texture,
+    /// The sun's maps, a view each to draw into.
+    shadow_views: Vec<wgpu::TextureView>,
+    /// The lamps' cubes: their pipeline, a view a face, the faces' uniforms.
+    cube: wgpu::RenderPipeline,
+    cube_views: Vec<wgpu::TextureView>,
+    faces: wgpu::Buffer,
+    bind_faces: wgpu::BindGroup,
+    /// Each cube's lamp and what it was drawn with.
+    cubes: [Option<([i64; 3], u64)>; CUBES],
+    casters: HashMap<(u64, [i64; 3]), Caster>,
+    casters_for: (u8, Option<[i64; 3]>),
+    /// The grass about the camera: its pipeline, the tiles' tufts (by tile;
+    /// for a ground and a palette), and those now drawn: how many, about
+    /// which tile.
+    grass: wgpu::RenderPipeline,
+    tufts: HashMap<(i64, i64), Vec<Tuft>>,
+    tufts_for: (u64, Vec<u8>),
+    grass_buf: Option<(wgpu::Buffer, u32, (i64, i64), f64)>,
+    /// Grass drawn (unless --gpu-no-grass).
+    pub grassy: bool,
+    /// The passes after the world.
+    air: wgpu::RenderPipeline,
+    blur: wgpu::RenderPipeline,
+    bright: wgpu::RenderPipeline,
+    down: wgpu::RenderPipeline,
+    up: wgpu::RenderPipeline,
+    last: wgpu::RenderPipeline,
+    post_layout: wgpu::BindGroupLayout,
+    linear: wgpu::Sampler,
+    targets: Option<Targets>,
     sky: wgpu::RenderPipeline,
     over: wgpu::RenderPipeline,
     weather: wgpu::RenderPipeline,
@@ -757,18 +389,15 @@ pub struct Gpu {
     layers: HashMap<(u32, usize), (u32, u32)>,
     max_layers: u32,
     pal: wgpu::Texture,
-    shade: wgpu::Texture,
     sky_tex: wgpu::Texture,
     over_tex: wgpu::Texture,
     mask_tex: wgpu::Texture,
     uniforms: wgpu::Buffer,
-    shadow_uniforms: wgpu::Buffer,
-    /// The bind groups: the world's (with the shadow map or without), the
-    /// interface's, the shadow pass's.
-    bind_lit: wgpu::BindGroup,
-    bind_dark: wgpu::BindGroup,
+    shadow_uniforms: Vec<wgpu::Buffer>,
+    /// The bind groups: the world's, the interface's, the shadow passes'.
+    bind_world: wgpu::BindGroup,
     bind_over: wgpu::BindGroup,
-    bind_shadow: wgpu::BindGroup,
+    bind_shadow: Vec<wgpu::BindGroup>,
     /// The ground's mesh for its maps' fingerprint: vertices, count, origin.
     ground: Option<Kept>,
     /// The coarse land's, likewise (its key with the ground's).
@@ -785,24 +414,25 @@ pub struct Gpu {
     town_job: Option<(u32, MeshJob)>,
     /// The other towns' baked meshes, by location.
     towns: HashMap<u32, Kept>,
-    /// The models' meshes by fingerprint, with the frame each was last used.
-    meshes: HashMap<u64, (wgpu::Buffer, u32, u64)>,
+    /// The models' meshes by fingerprint.
+    meshes: HashMap<u64, MeshBuf>,
     frame: u64,
+    /// A single shot: everything made at once.
+    settling: bool,
     /// Set when the pictures' layers were dropped (the kept buffers name
     /// them): everything kept is made again.
     stale: bool,
-    /// The depth buffer, kept while the size stays.
-    depth: Option<wgpu::Texture>,
     /// `draw_wait`'s target.
     target: Option<wgpu::Texture>,
-    /// The multisampled colour the world pass draws into.
-    msaa: Option<wgpu::Texture>,
     /// Textures filtered between texels (else the original's crisp ones).
     pub smooth: bool,
     pictures: Pictures,
     format: wgpu::TextureFormat,
-    /// The modern lighting (else the original's shade rows).
-    pub lit: bool,
+    /// The seconds the moving things (waves, wind, flames, rain) go by;
+    /// none: the clock's.
+    pub time: Option<f32>,
+    /// The interface left out (a film's).
+    pub bare: bool,
     /// The ground file's water colours (its record 0's), by palette entry.
     water_tex: wgpu::Texture,
     /// The day sky's panorama, and the texels last sent.
@@ -869,7 +499,10 @@ impl Gpu {
             None,
         ))
         .ok()?;
-        let module = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: None, source: wgpu::ShaderSource::Wgsl(SHADER.into()) });
+        // GPU_WGSL=FILE: the shaders read from FILE (to try a change without a
+        // build)
+        let source = std::env::var("GPU_WGSL").ok().and_then(|f| std::fs::read_to_string(f).ok()).unwrap_or_else(|| SHADER.into());
+        let module = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: None, source: wgpu::ShaderSource::Wgsl(source.into()) });
         let entry = |binding: u32, ty: wgpu::BindingType| wgpu::BindGroupLayoutEntry {
             binding,
             visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
@@ -877,25 +510,44 @@ impl Gpu {
             count: None,
         };
         let utex = |dim| wgpu::BindingType::Texture { sample_type: wgpu::TextureSampleType::Uint, view_dimension: dim, multisampled: false };
+        let depth_array = wgpu::BindingType::Texture { sample_type: wgpu::TextureSampleType::Depth, view_dimension: wgpu::TextureViewDimension::D2Array, multisampled: false };
         let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: None,
             entries: &[
                 entry(0, wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Uniform, has_dynamic_offset: false, min_binding_size: None }),
                 entry(1, utex(wgpu::TextureViewDimension::D2Array)),
                 entry(2, wgpu::BindingType::Texture { sample_type: wgpu::TextureSampleType::Float { filterable: false }, view_dimension: wgpu::TextureViewDimension::D2, multisampled: false }),
-                entry(3, utex(wgpu::TextureViewDimension::D2)),
                 entry(4, utex(wgpu::TextureViewDimension::D2)),
                 entry(5, utex(wgpu::TextureViewDimension::D2)),
-                entry(6, wgpu::BindingType::Texture { sample_type: wgpu::TextureSampleType::Depth, view_dimension: wgpu::TextureViewDimension::D2, multisampled: false }),
+                entry(6, depth_array),
                 entry(7, wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Comparison)),
                 entry(8, utex(wgpu::TextureViewDimension::D2)),
                 entry(9, utex(wgpu::TextureViewDimension::D2)),
                 entry(10, utex(wgpu::TextureViewDimension::D2)),
                 entry(11, wgpu::BindingType::Texture { sample_type: wgpu::TextureSampleType::Float { filterable: false }, view_dimension: wgpu::TextureViewDimension::D2, multisampled: false }),
                 entry(12, utex(wgpu::TextureViewDimension::D2)),
+                entry(13, depth_array),
             ],
         });
+        let filtered = wgpu::BindingType::Texture { sample_type: wgpu::TextureSampleType::Float { filterable: true }, view_dimension: wgpu::TextureViewDimension::D2, multisampled: false };
+        let post_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: None,
+            entries: &[
+                entry(0, wgpu::BindingType::Texture { sample_type: wgpu::TextureSampleType::Depth, view_dimension: wgpu::TextureViewDimension::D2, multisampled: true }),
+                entry(1, filtered),
+                entry(2, filtered),
+                entry(3, filtered),
+                entry(4, wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering)),
+            ],
+        });
+        let face_size = std::num::NonZeroU64::new(32);
+        let face_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: None,
+            entries: &[entry(5, wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Uniform, has_dynamic_offset: true, min_binding_size: face_size })],
+        });
         let pl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: None, bind_group_layouts: &[&layout], push_constant_ranges: &[] });
+        let pl_post = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: None, bind_group_layouts: &[&layout, &post_layout], push_constant_ranges: &[] });
+        let pl_cube = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: None, bind_group_layouts: &[&layout, &face_layout], push_constant_ranges: &[] });
         let depth = |write: bool, cmp| {
             Some(wgpu::DepthStencilState {
                 format: wgpu::TextureFormat::Depth32Float,
@@ -911,7 +563,7 @@ impl Gpu {
             wgpu::VertexBufferLayout { array_stride: std::mem::size_of::<Vert>() as u64, step_mode: wgpu::VertexStepMode::Vertex, attributes: &attrs },
             wgpu::VertexBufferLayout { array_stride: std::mem::size_of::<Inst>() as u64, step_mode: wgpu::VertexStepMode::Instance, attributes: &iattrs },
         ];
-        let target = [Some(wgpu::ColorTargetState { format, blend: None, write_mask: wgpu::ColorWrites::ALL })];
+        let target = [Some(wgpu::ColorTargetState { format: HDR, blend: None, write_mask: wgpu::ColorWrites::ALL })];
         // (a2c: the fragment's alpha as its share of the multisampled pixel,
         // the trees' edges soft)
         let pipeline = |vs: &str, fs: &str, buffers: &[wgpu::VertexBufferLayout], depth_stencil, a2c: bool| {
@@ -928,60 +580,90 @@ impl Gpu {
             })
         };
         let world = pipeline("vs", "fs", &vbuf, depth(true, wgpu::CompareFunction::Greater), true);
-        let shadow = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: None,
-            layout: Some(&pl),
-            vertex: wgpu::VertexState { module: &module, entry_point: Some("vs_shadow"), compilation_options: Default::default(), buffers: &vbuf },
-            fragment: Some(wgpu::FragmentState { module: &module, entry_point: Some("fs_shadow"), compilation_options: Default::default(), targets: &[] }),
-            primitive: wgpu::PrimitiveState { cull_mode: None, ..Default::default() },
-            depth_stencil: Some(wgpu::DepthStencilState {
-                format: wgpu::TextureFormat::Depth32Float,
-                depth_write_enabled: true,
-                depth_compare: wgpu::CompareFunction::Less,
-                stencil: wgpu::StencilState::default(),
-                bias: wgpu::DepthBiasState { constant: 2, slope_scale: 2.0, clamp: 0.0 },
-            }),
-            multisample: wgpu::MultisampleState::default(),
-            multiview: None,
-            cache: None,
-        });
-        let depth_tex = |size: u32, usage| {
+        let tuft_attrs = wgpu::vertex_attr_array![0 => Float32x3, 1 => Uint32];
+        let tuft_buf = [wgpu::VertexBufferLayout { array_stride: std::mem::size_of::<Tuft>() as u64, step_mode: wgpu::VertexStepMode::Instance, attributes: &tuft_attrs }];
+        let grass = pipeline("vs_grass", "fs", &tuft_buf, depth(true, wgpu::CompareFunction::Greater), false);
+        // the shadow maps' (the sun's, a lamp's cube faces')
+        let casting = |vs: &str, layout: &wgpu::PipelineLayout, bias: wgpu::DepthBiasState| {
+            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: None,
+                layout: Some(layout),
+                vertex: wgpu::VertexState { module: &module, entry_point: Some(vs), compilation_options: Default::default(), buffers: &vbuf },
+                fragment: Some(wgpu::FragmentState { module: &module, entry_point: Some("fs_shadow"), compilation_options: Default::default(), targets: &[] }),
+                primitive: wgpu::PrimitiveState { cull_mode: None, ..Default::default() },
+                depth_stencil: Some(wgpu::DepthStencilState {
+                    format: wgpu::TextureFormat::Depth32Float,
+                    depth_write_enabled: true,
+                    depth_compare: wgpu::CompareFunction::Less,
+                    stencil: wgpu::StencilState::default(),
+                    bias,
+                }),
+                multisample: wgpu::MultisampleState::default(),
+                multiview: None,
+                cache: None,
+            })
+        };
+        let shadow = casting("vs_shadow", &pl, wgpu::DepthBiasState { constant: 2, slope_scale: 2.0, clamp: 0.0 });
+        let cube = casting("vs_cube", &pl_cube, wgpu::DepthBiasState { constant: 2, slope_scale: 1.5, clamp: 0.0 });
+        let depth_tex = |size: u32, layers: u32| {
             device.create_texture(&wgpu::TextureDescriptor {
                 label: None,
-                size: wgpu::Extent3d { width: size, height: size, depth_or_array_layers: 1 },
+                size: wgpu::Extent3d { width: size, height: size, depth_or_array_layers: layers },
                 mip_level_count: 1,
                 sample_count: 1,
                 dimension: wgpu::TextureDimension::D2,
                 format: wgpu::TextureFormat::Depth32Float,
-                usage,
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
                 view_formats: &[],
             })
         };
-        let shadow_map = depth_tex(SHADOW, wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING);
-        let no_shadow = depth_tex(1, wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING);
+        let array = |t: &wgpu::Texture| t.create_view(&wgpu::TextureViewDescriptor { dimension: Some(wgpu::TextureViewDimension::D2Array), ..Default::default() });
+        let layers_of = |t: &wgpu::Texture| -> Vec<wgpu::TextureView> {
+            (0..t.depth_or_array_layers())
+                .map(|k| t.create_view(&wgpu::TextureViewDescriptor { dimension: Some(wgpu::TextureViewDimension::D2), base_array_layer: k, array_layer_count: Some(1), ..Default::default() }))
+                .collect()
+        };
+        let shadow_map = depth_tex(SHADOW, CASCADES as u32);
+        let cube_map = depth_tex(CUBE, 6 * CUBES as u32);
+        let no_shadow = depth_tex(1, 1);
         let shadow_cmp = device.create_sampler(&wgpu::SamplerDescriptor {
             compare: Some(wgpu::CompareFunction::LessEqual),
             mag_filter: wgpu::FilterMode::Linear,
             min_filter: wgpu::FilterMode::Linear,
             ..Default::default()
         });
-        let sky = pipeline("vs_screen", "fs_sky", &[], depth(false, wgpu::CompareFunction::Always), false);
-        let over = pipeline("vs_screen", "fs_over", &[], depth(false, wgpu::CompareFunction::Always), false);
-        let blended = [Some(wgpu::ColorTargetState { format, blend: Some(wgpu::BlendState::ALPHA_BLENDING), write_mask: wgpu::ColorWrites::ALL })];
-        let weather = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: None,
-            layout: Some(&pl),
-            vertex: wgpu::VertexState { module: &module, entry_point: Some("vs_screen"), compilation_options: Default::default(), buffers: &[] },
-            fragment: Some(wgpu::FragmentState { module: &module, entry_point: Some("fs_weather"), compilation_options: Default::default(), targets: &blended }),
-            primitive: wgpu::PrimitiveState::default(),
-            depth_stencil: depth(false, wgpu::CompareFunction::Always),
-            multisample: wgpu::MultisampleState { count: MSAA, ..Default::default() },
-            multiview: None,
-            cache: None,
-        });
+        let linear = device.create_sampler(&wgpu::SamplerDescriptor { mag_filter: wgpu::FilterMode::Linear, min_filter: wgpu::FilterMode::Linear, ..Default::default() });
+        let sky = pipeline("vs_screen", "fs_sky", &[], depth(false, wgpu::CompareFunction::Equal), false);
+        // the passes after the world, a whole screen each
+        let screen = |fs: &str, layout: &wgpu::PipelineLayout, format, blend: Option<wgpu::BlendState>| {
+            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: None,
+                layout: Some(layout),
+                vertex: wgpu::VertexState { module: &module, entry_point: Some("vs_screen"), compilation_options: Default::default(), buffers: &[] },
+                fragment: Some(wgpu::FragmentState {
+                    module: &module,
+                    entry_point: Some(fs),
+                    compilation_options: Default::default(),
+                    targets: &[Some(wgpu::ColorTargetState { format, blend, write_mask: wgpu::ColorWrites::ALL })],
+                }),
+                primitive: wgpu::PrimitiveState::default(),
+                depth_stencil: None,
+                multisample: wgpu::MultisampleState::default(),
+                multiview: None,
+                cache: None,
+            })
+        };
+        let over = screen("fs_over", &pl, format, None);
+        let weather = screen("fs_weather", &pl, format, Some(wgpu::BlendState::ALPHA_BLENDING));
+        let air = screen("fs_air", &pl_post, HDR, None);
+        let blur = screen("fs_blur", &pl_post, HDR, None);
+        let bright = screen("fs_bright", &pl_post, HDR, None);
+        let down = screen("fs_down", &pl_post, HDR, None);
+        let adding = wgpu::BlendComponent { src_factor: wgpu::BlendFactor::One, dst_factor: wgpu::BlendFactor::One, operation: wgpu::BlendOperation::Add };
+        let up = screen("fs_up", &pl_post, HDR, Some(wgpu::BlendState { color: adding, alpha: adding }));
+        let last = screen("fs_final", &pl_post, format, None);
         let pics = tex(&device, LAYER, LAYER, max_layers, wgpu::TextureFormat::R8Uint);
-        let pal = tex(&device, 256, 1, 1, wgpu::TextureFormat::Rgba8Unorm);
-        let shade = tex(&device, 256, 1, 1, wgpu::TextureFormat::R8Uint);
+        let pal = tex(&device, 256, 1, 1, wgpu::TextureFormat::Rgba32Float);
         let sky_tex = tex(&device, 320, 200, 1, wgpu::TextureFormat::R8Uint);
         let over_tex = tex(&device, 320, 200, 1, wgpu::TextureFormat::R8Uint);
         let mask_tex = tex(&device, 320, 200, 1, wgpu::TextureFormat::R8Uint);
@@ -990,38 +672,25 @@ impl Gpu {
         let cover_tex = tex(&device, COVER as u32, COVER as u32, 1, wgpu::TextureFormat::R8Uint);
         let mean_tex = tex(&device, max_layers, 1, 1, wgpu::TextureFormat::Rgba8Unorm);
         let lit_mask = tex(&device, 256, 1, 1, wgpu::TextureFormat::R8Uint);
-        let uniforms = device.create_buffer(&wgpu::BufferDescriptor {
-            label: None,
-            size: std::mem::size_of::<Uniforms>() as u64,
-            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
-        let shadow_uniforms = device.create_buffer(&wgpu::BufferDescriptor {
-            label: None,
-            size: std::mem::size_of::<Uniforms>() as u64,
-            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
-        // the dummy shadow map cleared to "nothing in the way"
-        {
-            let mut enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: None });
-            let v = no_shadow.create_view(&wgpu::TextureViewDescriptor::default());
-            enc.begin_render_pass(&wgpu::RenderPassDescriptor {
+        let uniform = |size: u64| {
+            device.create_buffer(&wgpu::BufferDescriptor {
                 label: None,
-                color_attachments: &[],
-                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
-                    view: &v,
-                    depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Clear(1.0), store: wgpu::StoreOp::Store }),
-                    stencil_ops: None,
-                }),
-                timestamp_writes: None,
-                occlusion_query_set: None,
-            });
-            queue.submit([enc.finish()]);
-        }
+                size,
+                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            })
+        };
+        let uniforms = uniform(std::mem::size_of::<Uniforms>() as u64);
+        let shadow_uniforms: Vec<_> = (0..CASCADES).map(|_| uniform(std::mem::size_of::<Uniforms>() as u64)).collect();
+        let faces = uniform(256 * 6 * CUBES as u64);
+        let bind_faces = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: None,
+            layout: &face_layout,
+            entries: &[wgpu::BindGroupEntry { binding: 5, resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding { buffer: &faces, offset: 0, size: face_size }) }],
+        });
         let tv = |t: &wgpu::Texture| t.create_view(&wgpu::TextureViewDescriptor::default());
         let pics_view = pics.create_view(&wgpu::TextureViewDescriptor { dimension: Some(wgpu::TextureViewDimension::D2Array), ..Default::default() });
-        let group = |uniforms: &wgpu::Buffer, screen: &wgpu::Texture, shadows: &wgpu::Texture| {
+        let group = |uniforms: &wgpu::Buffer, screen: &wgpu::Texture, shadows: &wgpu::Texture, cubes: &wgpu::Texture| {
             device.create_bind_group(&wgpu::BindGroupDescriptor {
                 label: None,
                 layout: &layout,
@@ -1029,25 +698,24 @@ impl Gpu {
                     wgpu::BindGroupEntry { binding: 0, resource: uniforms.as_entire_binding() },
                     wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(&pics_view) },
                     wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::TextureView(&tv(&pal)) },
-                    wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::TextureView(&tv(&shade)) },
                     wgpu::BindGroupEntry { binding: 4, resource: wgpu::BindingResource::TextureView(&tv(screen)) },
                     wgpu::BindGroupEntry { binding: 5, resource: wgpu::BindingResource::TextureView(&tv(&mask_tex)) },
-                    wgpu::BindGroupEntry { binding: 6, resource: wgpu::BindingResource::TextureView(&tv(shadows)) },
+                    wgpu::BindGroupEntry { binding: 6, resource: wgpu::BindingResource::TextureView(&array(shadows)) },
                     wgpu::BindGroupEntry { binding: 7, resource: wgpu::BindingResource::Sampler(&shadow_cmp) },
                     wgpu::BindGroupEntry { binding: 8, resource: wgpu::BindingResource::TextureView(&tv(&water_tex)) },
                     wgpu::BindGroupEntry { binding: 9, resource: wgpu::BindingResource::TextureView(&tv(&pano_tex)) },
                     wgpu::BindGroupEntry { binding: 10, resource: wgpu::BindingResource::TextureView(&tv(&cover_tex)) },
                     wgpu::BindGroupEntry { binding: 11, resource: wgpu::BindingResource::TextureView(&tv(&mean_tex)) },
                     wgpu::BindGroupEntry { binding: 12, resource: wgpu::BindingResource::TextureView(&tv(&lit_mask)) },
+                    wgpu::BindGroupEntry { binding: 13, resource: wgpu::BindingResource::TextureView(&array(cubes)) },
                 ],
             })
         };
-        let bind_lit = group(&uniforms, &sky_tex, &shadow_map);
-        let bind_dark = group(&uniforms, &sky_tex, &no_shadow);
-        let bind_over = group(&uniforms, &over_tex, &no_shadow);
-        let bind_shadow = group(&shadow_uniforms, &sky_tex, &no_shadow);
+        let bind_world = group(&uniforms, &sky_tex, &shadow_map, &cube_map);
+        let bind_over = group(&uniforms, &over_tex, &no_shadow, &no_shadow);
+        let bind_shadow = shadow_uniforms.iter().map(|b| group(b, &sky_tex, &no_shadow, &no_shadow)).collect();
+        let (shadow_views, cube_views) = (layers_of(&shadow_map), layers_of(&cube_map));
         Some(Gpu {
-            msaa: None,
             smooth: false,
             uploads: Default::default(),
             land_job: None,
@@ -1055,19 +723,39 @@ impl Gpu {
             town_job: None,
             towns: HashMap::new(),
             target: None,
-            depth: None,
             trees: None,
             land: None,
             meshes: HashMap::new(),
+            settling: false,
             frame: 0,
             stale: false,
             shadow_uniforms,
-            bind_lit,
-            bind_dark,
+            bind_world,
             bind_over,
             bind_shadow,
             shadow,
-            shadow_map,
+            shadow_views,
+            cube,
+            cube_views,
+            faces,
+            bind_faces,
+            cubes: [None; CUBES],
+            grass,
+            tufts: HashMap::new(),
+            tufts_for: (0, Vec::new()),
+            grass_buf: None,
+            grassy: !std::env::args().any(|a| a == "--gpu-no-grass"),
+            casters: HashMap::new(),
+            casters_for: (0, None),
+            air,
+            blur,
+            bright,
+            down,
+            up,
+            last,
+            post_layout,
+            linear,
+            targets: None,
             ground: None,
             device,
             queue,
@@ -1079,14 +767,14 @@ impl Gpu {
             layers: HashMap::new(),
             max_layers,
             pal,
-            shade,
             sky_tex,
             over_tex,
             mask_tex,
             uniforms,
             pictures: Pictures::background(),
             format,
-            lit: true,
+            time: None,
+            bare: false,
             water_tex,
             pano_tex,
             cover_tex,
@@ -1137,7 +825,7 @@ impl Gpu {
         let k = (b.scale as f32 + p.scale as f32) / 256.0;
         let ext = [p.w as f32 * k / 2.0, p.h as f32 * k];
         let (pw, ph) = (p.w as f32 - 0.001, p.h as f32 - 0.001);
-        let base = BB | if b.upright { UPRIGHT } else { 0 } | (b.glow as u32) << 16;
+        let base = BB | if b.upright { UPRIGHT } else { 0 } | if NATURE.contains(&(b.pic >> 7)) { TREE } else { 0 } | (b.glow as u32) << 16;
         let v = |corner: u32, uv: [f32; 2]| Vert { pos, uv, layer, size, flags: base | corner, ext };
         let (tl, tr, bl, br) = (v(TOP, [0.0, 0.0]), v(TOP | RIGHT, [pw, 0.0]), v(0, [0.0, ph]), v(RIGHT, [pw, ph]));
         out.extend([tl, tr, bl, tr, br, bl]);
@@ -1358,7 +1046,7 @@ impl Gpu {
         for i in &sc.models {
             let key = i.mesh.key;
             if let Some(e) = self.meshes.get_mut(&key) {
-                e.2 = self.frame;
+                e.last = self.frame;
                 continue;
             }
             if !self.pictures.all_ready(i.mesh.verts.iter().step_by(3).map(|v| v.pic)) {
@@ -1372,14 +1060,64 @@ impl Gpu {
                 }
             }
             let buf = self.buffer(&vs, wgpu::BufferUsages::VERTEX);
-            self.meshes.insert(key, (buf, vs.len() as u32, self.frame));
+            let radius = vs.iter().map(|v| v.pos.iter().map(|p| p * p).sum::<f32>()).fold(0.0, f32::max).sqrt();
+            self.meshes.insert(key, MeshBuf { buf, n: vs.len() as u32, last: self.frame, radius });
         }
         self.upload_step();
         // meshes unused for a minute's frames go
         if self.meshes.len() > 512 {
             let now = self.frame;
-            self.meshes.retain(|_, e| now - e.2 < 4000);
+            let casters = &self.casters;
+            let casting: std::collections::HashSet<u64> = casters.keys().map(|k| k.0).collect();
+            self.meshes.retain(|k, e| now - e.last < 4000 || casting.contains(k));
         }
+    }
+
+    /// The grass about the camera made (a tile's once), and gathered again
+    /// when the camera is over another tile.
+    fn grow(&mut self, sc: &Scene) {
+        let Some(g) = sc.ground.as_ref().filter(|_| self.grassy && sc.area == 1) else {
+            self.grass_buf = None;
+            return;
+        };
+        if self.tufts_for.0 != g.key || self.tufts_for.1 != sc.dac {
+            if !(0..64).all(|r| self.pictures.ready((g.file << 7) | r)) {
+                return;
+            }
+            self.tufts.clear();
+            self.tufts_for = (g.key, sc.dac.clone());
+            self.grass_buf = None;
+        }
+        let c = sc.camera.pos;
+        let here = ((c[0] / 256.0).floor() as i64, ((g.origin_z - c[2]) / 256.0).floor() as i64);
+        if self.grass_buf.as_ref().is_some_and(|b| b.2 == here) {
+            return;
+        }
+        let mut all: Vec<Tuft> = Vec::new();
+        for dz in -GRASS_TILES..=GRASS_TILES {
+            for dx in -GRASS_TILES..=GRASS_TILES {
+                if dx * dx + dz * dz > (GRASS_TILES + 1) * (GRASS_TILES + 1) {
+                    continue;
+                }
+                let (tx, tz) = (here.0 + dx, here.1 + dz);
+                let pictures = &mut self.pictures;
+                let tile = self.tufts.entry((tx, tz)).or_insert_with(|| {
+                    let Some(p) = g.tile(tx, tz).and_then(|t| pictures.get(t.2)) else { return Vec::new() };
+                    tufts_of(g, tx, tz, p, &sc.dac)
+                });
+                all.extend(tile.iter().map(|t| Tuft { pos: [t.pos[0] + (dx * 256) as f32, t.pos[1], t.pos[2] - (dz * 256) as f32], look: t.look }));
+            }
+        }
+        if self.tufts.len() > 4000 {
+            self.tufts.retain(|k, _| (k.0 - here.0).abs() <= 2 * GRASS_TILES && (k.1 - here.1).abs() <= 2 * GRASS_TILES);
+        }
+        let dummy = [0u8; std::mem::size_of::<Tuft>()];
+        let buf = self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: None,
+            contents: if all.is_empty() { &dummy } else { bytemuck::cast_slice(&all) },
+            usage: wgpu::BufferUsages::VERTEX,
+        });
+        self.grass_buf = Some((buf, all.len() as u32, here, g.origin_z));
     }
 
     /// Draw `sc` into `view` (w x h), the original's final screen `screen`
@@ -1387,6 +1125,7 @@ impl Gpu {
     pub fn draw(&mut self, sc: &Scene, screen: &[u8], view: &wgpu::TextureView, w: u32, h: u32) {
         let t0 = std::time::Instant::now();
         self.keep(sc);
+        self.grow(sc);
         let c = sc.camera.pos;
         let rel = |p: [f64; 3]| [p[0] - c[0], p[1] - c[1], p[2] - c[2]];
         // the queued billboards, from the camera
@@ -1405,7 +1144,7 @@ impl Gpu {
             let t = rel(i.pos);
             let row = |r: [f32; 3]| [r[0], r[1], r[2], 0.0];
             insts.push(Inst { r0: row(i.rot[0]), r1: row(i.rot[1]), r2: row(i.rot[2]), t: [t[0] as f32, t[1] as f32, t[2] as f32, 0.0] });
-            draws.push((i.mesh.key, e.1, insts.len() as u32 - 1));
+            draws.push((i.mesh.key, e.n, insts.len() as u32 - 1, t, e.radius));
         }
         // the distant cells drawn (their ground's instance, its trees'), and
         // the cover texture: the cells drawn in detail, the coarse land left
@@ -1482,17 +1221,14 @@ impl Gpu {
             }
         }
         let t_verts = t0.elapsed();
-        let mut pal = [0u8; 1024];
+        let mut pal = [0f32; 1024];
         for i in 0..256 {
             for k in 0..3 {
-                pal[i * 4 + k] = (sc.dac.get(i * 3 + k).copied().unwrap_or(0) as u32 * 255 / 63) as u8;
+                pal[i * 4 + k] = (sc.dac.get(i * 3 + k).copied().unwrap_or(0) as f32 / 63.0).powf(2.2);
             }
-            pal[i * 4 + 3] = 255;
+            pal[i * 4 + 3] = 1.0;
         }
-        write(&self.queue, &self.pal, 0, 256, 1, 4, &pal);
-        if let Some(row) = &sc.shade_row {
-            write(&self.queue, &self.shade, 0, 256, 1, 1, row);
-        }
+        write(&self.queue, &self.pal, 0, 256, 1, 16, bytemuck::cast_slice(&pal));
         // (only where the row darkens the rest: a row near the identity, a
         // dull day's, leaves many colours as they are that are not lit)
         let mut lit: Vec<u8> = match &sc.shade_row {
@@ -1554,7 +1290,10 @@ impl Gpu {
             view0: [v[0][0] as f32, v[0][1] as f32, v[0][2] as f32, 0.0],
             view1: [v[1][0] as f32, v[1][1] as f32, v[1][2] as f32, 0.0],
             view2: [v[2][0] as f32, v[2][1] as f32, v[2][2] as f32, 0.0],
-            misc: [8.0, 2_000_000.0, if sc.shade_row.is_some() { 1.0 } else { 0.0 }, if std::env::var_os("GPU_SHADOW_DEBUG").is_some() { 1.0 } else { 0.0 }],
+            inv0: [inv[0][0] as f32, inv[0][1] as f32, inv[0][2] as f32, 0.0],
+            inv1: [inv[1][0] as f32, inv[1][1] as f32, inv[1][2] as f32, 0.0],
+            inv2: [inv[2][0] as f32, inv[2][1] as f32, inv[2][2] as f32, 0.0],
+            misc: [8.0, 2_000_000.0, 0.0, if std::env::var_os("GPU_CORNERS").is_some() { 1.0 } else { 0.0 }],
             bb_right: right,
             bb_flat: flat,
             bb_up: axis([0.0, -1.0, 0.0]),
@@ -1564,31 +1303,45 @@ impl Gpu {
             sh_r: [0.0; 4],
             sh_u: [0.0; 4],
             sh_f: [0.0; 4],
+            casc: [[0.0; 4]; CASCADES],
             lamp: [0.0; 4],
             lights: [[0.0; 4]; 16],
             light_k: [[0.0; 4]; 4],
+            light_s: [[-1.0; 4]; 4],
             nlights: [0; 4],
             zenith: [0.0; 4],
             cam: [(c[0] % 1_048_576.0) as f32, (c[1] % 1_048_576.0) as f32, (c[2] % 1_048_576.0) as f32, sc.weather as f32],
-            frame: [vw, (vw - 320.0) / 2.0, 0.0, 0.0],
+            frame: [vw, (vw - 320.0) / 2.0, if sc.area == 1 { 0.0 } else { 1.0 }, 0.0],
             pano: sc.sky.as_ref().map_or([0; 4], |p| [p.start, p.off_rows, p.down, p.other]),
             pano2: [sc.sky.as_ref().map_or(0, |p| p.fill as u32), sc.sky.is_some() as u32, 0, 0],
             cover: cover_at,
             mist: [0.0; 4],
+            sun_tint: [1.0, 1.0, 1.0, 0.0],
+            air: [0.0; 4],
+            grass: [0.0; 4],
+            size: [w as f32, h as f32, 1.0 / w.max(1) as f32, 1.0 / h.max(1) as f32],
         };
-        let mut u = self.lighting(sc, u);
-        u.zenith[3] = self.start.elapsed().as_secs_f32() % 3600.0;
+        let time = self.time.unwrap_or_else(|| self.start.elapsed().as_secs_f32()) % 3600.0;
+        let mut u = self.lighting(sc, u, time);
+        u.zenith[3] = time;
         u.lamp[0] = if sc.flats_unlit { 1.0 } else { 0.0 };
         u.lamp[1] = if self.smooth { 1.0 } else { 0.0 };
+        if let Some((_, _, at, oz)) = &self.grass_buf {
+            u.grass = [(at.0 as f64 * 256.0 - c[0]) as f32, -c[1] as f32, (oz - at.1 as f64 * 256.0 - c[2]) as f32, GRASS_TILES as f32 * 256.0];
+        }
+        let sunny = u.sun[3] > 0.0;
+        // the lamps' cubes to draw this frame: each its faces' instances
+        let cube_draws = self.lamp_cubes(sc, &mut u, &mut insts);
         self.queue.write_buffer(&self.uniforms, 0, bytemuck::bytes_of(&u));
-        let sunny = self.lit && u.sun[3] > 0.0;
-        if sunny {
+        {
             // the billboards turned across the sun's direction for its shadows
             let (d0, d2) = (u.sun[0], u.sun[2]);
             let n = (d0 * d0 + d2 * d2).sqrt();
             let across = if n < 1e-6 { flat } else { [-d2 / n, 0.0, d0 / n, 0.0] };
-            let su = Uniforms { bb_right: across, bb_flat: across, ..u };
-            self.queue.write_buffer(&self.shadow_uniforms, 0, bytemuck::bytes_of(&su));
+            for (k, b) in self.shadow_uniforms.iter().enumerate() {
+                let su = Uniforms { bb_right: across, bb_flat: across, misc: [u.misc[0], u.misc[1], k as f32, 0.0], ..u };
+                self.queue.write_buffer(b, 0, bytemuck::bytes_of(&su));
+            }
         }
         let vb = self.buffer(&bills, wgpu::BufferUsages::VERTEX);
         let ib = self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
@@ -1596,37 +1349,15 @@ impl Gpu {
             contents: bytemuck::cast_slice(&insts),
             usage: wgpu::BufferUsages::VERTEX,
         });
-        if self.depth.as_ref().is_none_or(|d| (d.width(), d.height()) != (w, h)) {
-            self.msaa = Some(self.device.create_texture(&wgpu::TextureDescriptor {
-                label: None,
-                size: wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
-                mip_level_count: 1,
-                sample_count: MSAA,
-                dimension: wgpu::TextureDimension::D2,
-                format: self.format,
-                usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
-                view_formats: &[],
-            }));
-            self.depth = Some(self.device.create_texture(&wgpu::TextureDescriptor {
-                label: None,
-                size: wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
-                mip_level_count: 1,
-                sample_count: MSAA,
-                dimension: wgpu::TextureDimension::D2,
-                format: wgpu::TextureFormat::Depth32Float,
-                usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
-                view_formats: &[],
-            }));
-        }
-        let dview = self.depth.as_ref().unwrap().create_view(&wgpu::TextureViewDescriptor::default());
-        let msaa_view = self.msaa.as_ref().unwrap().create_view(&wgpu::TextureViewDescriptor::default());
-        let shadow_view = self.shadow_map.create_view(&wgpu::TextureViewDescriptor::default());
+        self.size_targets(w, h);
         let ground = sc.ground.as_ref().and(self.ground.as_ref());
         let trees = sc.ground.as_ref().and(self.trees.as_ref());
         let land = sc.land.as_ref().and(self.land.as_ref());
-        // everything but the land: (vertices, count, instance)
+        // everything but the land: (vertices, count, instance), the models'
+        // last with their places from the camera and their reach
         let mut solids: Vec<(&wgpu::Buffer, u32, u32)> = Vec::new();
-        // the other towns: drawn, but past the shadows' reach
+        let mut models: Vec<(&wgpu::Buffer, u32, u32, [f64; 3], f32)> = Vec::new();
+        // the other towns and the distant cells
         let mut far: Vec<(&wgpu::Buffer, u32, u32)> = Vec::new();
         if !bills.is_empty() {
             solids.push((&vb, bills.len() as u32, 0));
@@ -1634,9 +1365,9 @@ impl Gpu {
         for k in [ground, trees].into_iter().flatten() {
             solids.push((&k.1, k.2, 1));
         }
-        for (key, n, inst) in &draws {
+        for (key, n, inst, at, radius) in &draws {
             if let Some(e) = self.meshes.get(key) {
-                solids.push((&e.0, *n, *inst));
+                models.push((&e.buf, *n, *inst, *at, *radius));
             }
         }
         for (t, inst) in &town_insts {
@@ -1651,79 +1382,301 @@ impl Gpu {
                 }
             }
         }
+        // GPU_NO_TOWNS: the other towns left out (to measure what they add)
+        if std::env::var_os("GPU_NO_TOWNS").is_some() {
+            far.clear();
+        }
+        let targets = self.targets.as_ref().unwrap();
         let mut enc = self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: None });
-        if sunny {
+        let casting = |enc: &mut wgpu::CommandEncoder, view: &wgpu::TextureView, draw: &mut dyn FnMut(&mut wgpu::RenderPass)| {
             let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: None,
                 color_attachments: &[],
                 depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
-                    view: &shadow_view,
+                    view,
                     depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Clear(1.0), store: wgpu::StoreOp::Store }),
                     stencil_ops: None,
                 }),
                 timestamp_writes: None,
                 occlusion_query_set: None,
             });
-            pass.set_pipeline(&self.shadow);
-            pass.set_bind_group(0, &self.bind_shadow, &[]);
             pass.set_vertex_buffer(1, ib.slice(..));
-            for &(buf, n, i) in &solids {
-                pass.set_vertex_buffer(0, buf.slice(..));
-                pass.draw(0..n, i..i + 1);
+            draw(&mut pass);
+        };
+        if sunny {
+            for (k, view) in self.shadow_views.iter().enumerate() {
+                casting(&mut enc, view, &mut |pass| {
+                    pass.set_pipeline(&self.shadow);
+                    pass.set_bind_group(0, &self.bind_shadow[k], &[]);
+                    for &(buf, n, i) in &solids {
+                        pass.set_vertex_buffer(0, buf.slice(..));
+                        pass.draw(0..n, i..i + 1);
+                    }
+                    // (the models that reach over the map)
+                    let c = u.casc[k];
+                    for &(buf, n, i, p, radius) in &models {
+                        let on = |a: [f32; 4], mid: f32| ((p[0] as f32 * a[0] + p[1] as f32 * a[1] + p[2] as f32 * a[2]) - mid).abs() < 1.0 / c[2] + radius;
+                        if on(u.sh_r, c[0]) && on(u.sh_u, c[1]) {
+                            pass.set_vertex_buffer(0, buf.slice(..));
+                            pass.draw(0..n, i..i + 1);
+                        }
+                    }
+                });
             }
         }
+        for (face, at, cast) in &cube_draws {
+            let data: [f32; 8] = [at[0], at[1], at[2], 0.0, f32::from_bits(face % 6), 0.0, 0.0, 0.0];
+            self.queue.write_buffer(&self.faces, *face as u64 * 256, bytemuck::cast_slice(&data));
+            casting(&mut enc, &self.cube_views[*face as usize], &mut |pass| {
+                pass.set_pipeline(&self.cube);
+                pass.set_bind_group(0, &self.bind_shadow[0], &[]);
+                pass.set_bind_group(1, &self.bind_faces, &[face * 256]);
+                for (key, i) in cast {
+                    if let Some(e) = self.meshes.get(key) {
+                        pass.set_vertex_buffer(0, e.buf.slice(..));
+                        pass.draw(0..e.n, *i..*i + 1);
+                    }
+                }
+            });
+        }
+        // (nothing but the original's screen before the world is up)
+        let world = sc.area != 0;
         {
             let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: None,
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: &msaa_view,
-                    resolve_target: Some(view),
+                    view: &targets.msaa,
+                    resolve_target: Some(&targets.hdr),
                     ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::BLACK), store: wgpu::StoreOp::Discard },
                 })],
                 depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
-                    view: &dview,
+                    view: &targets.depth,
                     depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Clear(0.0), store: wgpu::StoreOp::Store }),
                     stencil_ops: None,
                 }),
                 timestamp_writes: None,
                 occlusion_query_set: None,
             });
-            pass.set_bind_group(0, if sunny { &self.bind_lit } else { &self.bind_dark }, &[]);
-            pass.set_pipeline(&self.sky);
-            pass.draw(0..3, 0..1);
-            pass.set_pipeline(&self.world);
-            pass.set_vertex_buffer(1, ib.slice(..));
-            // GPU_NO_TOWNS: the other towns left out (to measure what they add)
-            if std::env::var_os("GPU_NO_TOWNS").is_some() {
-                far.clear();
-            }
-            for &(buf, n, i) in solids.iter().chain(far.iter()).chain(land.map(|k| (&k.1, k.2, 2)).iter()) {
-                pass.set_vertex_buffer(0, buf.slice(..));
-                pass.draw(0..n, i..i + 1);
-            }
-            if sc.weather != 0 {
-                pass.set_pipeline(&self.weather);
+            if world {
+                pass.set_bind_group(0, &self.bind_world, &[]);
+                pass.set_pipeline(&self.world);
+                pass.set_vertex_buffer(1, ib.slice(..));
+                // (the near first: what they hide is not shaded)
+                let models = models.iter().map(|m| (m.0, m.1, m.2));
+                for (buf, n, i) in models.chain(solids.iter().copied()).chain(far.iter().copied()).chain(land.map(|k| (&k.1, k.2, 2))) {
+                    pass.set_vertex_buffer(0, buf.slice(..));
+                    pass.draw(0..n, i..i + 1);
+                }
+                if let Some((buf, n, ..)) = self.grass_buf.as_ref().filter(|b| b.1 > 0) {
+                    pass.set_pipeline(&self.grass);
+                    pass.set_vertex_buffer(0, buf.slice(..));
+                    pass.draw(0..12, 0..*n);
+                }
+                // the sky where nothing is drawn
+                pass.set_pipeline(&self.sky);
                 pass.draw(0..3, 0..1);
             }
-            pass.set_bind_group(0, &self.bind_over, &[]);
-            pass.set_pipeline(&self.over);
-            pass.draw(0..3, 0..1);
         }
+        let on_screen = |enc: &mut wgpu::CommandEncoder, view: &wgpu::TextureView, keep: bool, steps: &[(&wgpu::RenderPipeline, &wgpu::BindGroup, Option<&wgpu::BindGroup>)]| {
+            let load = if keep { wgpu::LoadOp::Load } else { wgpu::LoadOp::Clear(wgpu::Color::BLACK) };
+            let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: None,
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment { view, resolve_target: None, ops: wgpu::Operations { load, store: wgpu::StoreOp::Store } })],
+                depth_stencil_attachment: None,
+                timestamp_writes: None,
+                occlusion_query_set: None,
+            });
+            for (pipe, zero, one) in steps {
+                pass.set_pipeline(pipe);
+                pass.set_bind_group(0, *zero, &[]);
+                if let Some(b) = one {
+                    pass.set_bind_group(1, *b, &[]);
+                }
+                pass.draw(0..3, 0..1);
+            }
+        };
+        let g = &self.bind_world;
+        let mut last = Vec::new();
+        if world {
+            on_screen(&mut enc, &targets.air[0], false, &[(&self.air, g, Some(&targets.b_air))]);
+            on_screen(&mut enc, &targets.air[1], false, &[(&self.blur, g, Some(&targets.b_blur))]);
+            for (k, view) in targets.glow.iter().enumerate() {
+                let pipe = if k == 0 { &self.bright } else { &self.down };
+                on_screen(&mut enc, view, false, &[(pipe, g, Some(&targets.b_down[k]))]);
+            }
+            for k in (0..targets.glow.len() - 1).rev() {
+                on_screen(&mut enc, &targets.glow[k], true, &[(&self.up, g, Some(&targets.b_up[k]))]);
+            }
+            last.push((&self.last, g, Some(&targets.b_final)));
+            if sc.weather != 0 {
+                last.push((&self.weather, g, None));
+            }
+        }
+        if !(self.bare && world) {
+            last.push((&self.over, &self.bind_over, None));
+        }
+        on_screen(&mut enc, view, false, &last);
         let t_enc = t0.elapsed();
         self.queue.submit([enc.finish()]);
         if std::env::var_os("GPU_TIMES").is_some() {
             let _ = self.device.poll(wgpu::Maintain::Wait);
-            eprintln!("{} draws, {} billboard vertices: prepared {:?}, encoded {:?}, done {:?}", solids.len(), bills.len(), t_verts, t_enc, t0.elapsed());
+            eprintln!("{} draws, {} billboard vertices, {} cube faces: prepared {:?}, encoded {:?}, done {:?}", solids.len() + models.len() + far.len(), bills.len(), cube_draws.len(), t_verts, t_enc, t0.elapsed());
         }
+    }
+
+    /// The passes' targets at w x h (kept while that stays).
+    fn size_targets(&mut self, w: u32, h: u32) {
+        if self.targets.as_ref().is_some_and(|t| t.size == (w, h)) {
+            return;
+        }
+        let make = |w: u32, h: u32, samples: u32, format, more: wgpu::TextureUsages| {
+            self.device
+                .create_texture(&wgpu::TextureDescriptor {
+                    label: None,
+                    size: wgpu::Extent3d { width: w.max(1), height: h.max(1), depth_or_array_layers: 1 },
+                    mip_level_count: 1,
+                    sample_count: samples,
+                    dimension: wgpu::TextureDimension::D2,
+                    format,
+                    usage: wgpu::TextureUsages::RENDER_ATTACHMENT | more,
+                    view_formats: &[],
+                })
+                .create_view(&wgpu::TextureViewDescriptor::default())
+        };
+        let read = wgpu::TextureUsages::TEXTURE_BINDING;
+        let msaa = make(w, h, MSAA, HDR, wgpu::TextureUsages::empty());
+        let depth = make(w, h, MSAA, wgpu::TextureFormat::Depth32Float, read);
+        let hdr = make(w, h, 1, HDR, read);
+        let (hw, hh) = (w.div_ceil(2), h.div_ceil(2));
+        let air = [make(hw, hh, 1, HDR, read), make(hw, hh, 1, HDR, read)];
+        let glow: Vec<_> = (0..GLOWS).map(|k| make(hw >> k, hh >> k, 1, HDR, read)).collect();
+        let bind = |a: &wgpu::TextureView, b: &wgpu::TextureView, c: &wgpu::TextureView| {
+            self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: None,
+                layout: &self.post_layout,
+                entries: &[
+                    wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(&depth) },
+                    wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(a) },
+                    wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::TextureView(b) },
+                    wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::TextureView(c) },
+                    wgpu::BindGroupEntry { binding: 4, resource: wgpu::BindingResource::Sampler(&self.linear) },
+                ],
+            })
+        };
+        let one = |a: &wgpu::TextureView| bind(a, a, a);
+        self.targets = Some(Targets {
+            size: (w, h),
+            b_air: one(&hdr),
+            b_blur: one(&air[0]),
+            b_down: (0..GLOWS).map(|k| one(if k == 0 { &hdr } else { &glow[k - 1] })).collect(),
+            b_up: (0..GLOWS - 1).map(|k| one(&glow[k + 1])).collect(),
+            b_final: bind(&hdr, &air[1], &glow[0]),
+            msaa,
+            depth,
+            hdr,
+            air,
+            glow,
+        });
+    }
+
+    /// The shadow cubes given to the nearest lamps (`u.light_s`), and the
+    /// faces to draw for those whose lamp or models changed: the face, the
+    /// lamp's place from the camera, and the models by mesh and instance.
+    /// A cube is kept while its lamp and the models in its reach stay as
+    /// they are, so a still room costs nothing; two are drawn a frame at
+    /// most.
+    fn lamp_cubes(&mut self, sc: &Scene, u: &mut Uniforms, insts: &mut Vec<Inst>) -> Vec<Face> {
+        let c = sc.camera.pos;
+        let whole = |p: [f64; 3]| p.map(|v| (v * 4.0).round() as i64);
+        // a new place: nothing remembered
+        let place = (sc.area, (sc.area == 2).then(|| whole(sc.models.first().map_or([0.0; 3], |m| m.pos)).map(|v| v >> 18)));
+        if self.casters_for != place {
+            self.casters_for = place;
+            self.casters.clear();
+            self.cubes = [None; CUBES];
+        }
+        for i in &sc.models {
+            if let Some(m) = self.meshes.get(&i.mesh.key) {
+                self.casters.insert((i.mesh.key, whole(i.pos)), Caster { rot: i.rot, pos: i.pos, radius: m.radius, last: self.frame });
+            }
+        }
+        // those near, in front and not drawn lately have moved or gone
+        let (now, view) = (self.frame, sc.camera.view);
+        self.casters.retain(|_, k| {
+            let d = [k.pos[0] - c[0], k.pos[1] - c[1], k.pos[2] - c[2]];
+            let v = |r: usize| view[r][0] * d[0] + view[r][1] * d[1] + view[r][2] * d[2];
+            let far = d.iter().map(|v| v * v).sum::<f64>().sqrt();
+            let ahead = v(2) > 0.0 && v(0).abs() < 0.5 * v(2) && v(1).abs() < 0.3 * v(2) && far < 700.0;
+            far < 9000.0 && !(ahead && now - k.last > 6)
+        });
+        // the lamps that get one: the nearest but the player's own light
+        let lamps: Vec<(usize, [f64; 3], f32)> = (0..u.nlights[0] as usize)
+            .map(|i| (i, u.lights[i]))
+            .filter(|(_, l)| l[0] * l[0] + l[1] * l[1] + l[2] * l[2] > 3600.0)
+            .take(CUBES)
+            .map(|(i, l)| (i, [l[0] as f64 + c[0], l[1] as f64 + c[1], l[2] as f64 + c[2]], l[3]))
+            .collect();
+        let mut out = Vec::new();
+        let mut drawn = 0;
+        let at_most = if self.settling { CUBES } else { 2 };
+        for (i, pos, reach) in &lamps {
+            let id = whole(*pos);
+            let cast: Vec<_> = self
+                .casters
+                .iter()
+                .filter(|(_, k)| (0..3).map(|a| (k.pos[a] - pos[a]).powi(2)).sum::<f64>().sqrt() < (reach + k.radius) as f64)
+                .collect();
+            let mut key = cast.len() as u64;
+            for ((mesh, at), k) in &cast {
+                let mut h = *mesh;
+                for v in at.iter().map(|&v| v as u64).chain(k.rot.iter().flatten().map(|v| v.to_bits() as u64)) {
+                    h = (h ^ v).wrapping_mul(0x100_0000_01B3).rotate_left(29);
+                }
+                key = key.wrapping_add(h);
+            }
+            let had = self.cubes.iter().position(|s| s.is_some_and(|s| s.0 == id));
+            let slot = had.or_else(|| {
+                // one of no lamp now near
+                self.cubes.iter().position(|s| s.is_none_or(|s| !lamps.iter().any(|l| whole(l.1) == s.0)))
+            });
+            let Some(slot) = slot else { continue };
+            let fresh = self.cubes[slot].is_some_and(|s| s == (id, key));
+            if !fresh && drawn < at_most {
+                drawn += 1;
+                let first = insts.len() as u32;
+                let mut list = Vec::with_capacity(cast.len());
+                for (n, ((mesh, _), k)) in cast.iter().enumerate() {
+                    let row = |r: [f32; 3]| [r[0], r[1], r[2], 0.0];
+                    let t = [(k.pos[0] - c[0]) as f32, (k.pos[1] - c[1]) as f32, (k.pos[2] - c[2]) as f32, 0.0];
+                    insts.push(Inst { r0: row(k.rot[0]), r1: row(k.rot[1]), r2: row(k.rot[2]), t });
+                    list.push((*mesh, first + n as u32));
+                }
+                let at = [u.lights[*i][0], u.lights[*i][1], u.lights[*i][2]];
+                for f in 0..6 {
+                    out.push((slot as u32 * 6 + f, at, list.clone()));
+                }
+                self.cubes[slot] = Some((id, key));
+            } else if !fresh && had.is_none() {
+                // (not drawn yet: no shadow till it is)
+                continue;
+            }
+            u.light_s[i / 4][i % 4] = slot as f32;
+        }
+        out
     }
 
     /// The sun, the ambient and exposure (the overall level the original's
     /// light row gives, the time of day's), and the haze toward the
     /// horizon's colour in the original's own sky.
-    fn lighting(&self, sc: &Scene, mut u: Uniforms) -> Uniforms {
+    fn lighting(&self, sc: &Scene, mut u: Uniforms, time: f32) -> Uniforms {
         let s = sc.sun;
         let n = (s[0] * s[0] + s[1] * s[1] + s[2] * s[2]).sqrt().max(1e-6);
-        let dir = [s[0] / n, s[1] / n, s[2] / n];
+        let mut dir = [s[0] / n, s[1] / n, s[2] / n];
+        // by night the moon, across the sky from the sun
+        let moon = dir[1] > 0.0;
+        if moon {
+            dir = [-dir[0], -dir[1], -dir[2]];
+        }
         // the sun's height: y grows downwards
         let height = (-dir[1]).max(0.0);
         // under an overcast sky, fog, rain or snow the sun is hidden (a soft
@@ -1733,6 +1686,8 @@ impl Gpu {
         let cloudy = kind == 1 || kind == 2;
         let (strength, ambient) = if dull {
             (0.15 * height.sqrt(), 0.6)
+        } else if moon {
+            (0.55 * height.sqrt(), 0.55)
         } else if cloudy {
             (0.6 * height.sqrt(), 0.48)
         } else {
@@ -1742,12 +1697,17 @@ impl Gpu {
         // original's ground at this light
         // (the shade row's ratio is of gamma-encoded colours: linear, it
         // is its 2.2th power)
-        // (past the full level - under rain the game's light runs on to 3Fh,
+        // (past the full level - under snow the game's light runs on to 3Fh,
         // the original then drawing all unshaded - the day's light)
-        let level = sc.brightness.clamp(0.05, 1.0).powf(2.2);
+        let level = sc.brightness.clamp(0.05, if sc.weather == 5 { 1.25 } else { 1.0 }).powf(2.2);
+        // (indoors no sun)
+        let strength = if sc.area == 1 { strength } else { 0.0 };
         // the reference: level ground in the sun comes out as the original
         // draws it (walls in shade darker, as under a sun they are)
-        let exposure = level / (ambient + strength * height);
+        // (a clear day a little brighter than that: the bright end is eased,
+        // not cut)
+        let day = if dull || moon || sc.area != 1 { 1.0 } else { 1.0 + 0.3 * height.sqrt() };
+        let exposure = level * day / (ambient + strength * height);
         u.sun = [dir[0], dir[1], dir[2], strength];
         // the sun's view: forward along the light (away from the sun)
         let f = [-dir[0], -dir[1], -dir[2]];
@@ -1759,10 +1719,23 @@ impl Gpu {
         };
         let r = norm(cross(f, up));
         let uu = norm(cross(r, f));
-        u.sh_r = [r[0], r[1], r[2], 1.0 / SHADOW_HALF];
-        u.sh_u = [uu[0], uu[1], uu[2], 1.0 / SHADOW_HALF];
+        u.sh_r = [r[0], r[1], r[2], 0.0];
+        u.sh_u = [uu[0], uu[1], uu[2], 0.0];
         u.sh_f = [f[0], f[1], f[2], 0.5 / SHADOW_DEPTH];
-        u.light = [ambient, exposure, if self.lit { 1.0 } else { 0.0 }, level];
+        // each map's middle ahead of the camera, moved in whole texels of
+        // the world so its edges stay put as the camera moves
+        let (v, at) = (sc.camera.view[2], sc.camera.pos);
+        let ahead = [v[0], v[1], v[2]];
+        for (k, half) in SHADOW_HALF.iter().enumerate() {
+            let texel = 2.0 * half / SHADOW as f64;
+            let on = |a: [f32; 3]| -> f32 {
+                let d = |p: [f64; 3]| p[0] * a[0] as f64 + p[1] * a[1] as f64 + p[2] * a[2] as f64;
+                let world = d(at);
+                (((world + d(ahead) * half * 0.7) / texel).round() * texel - world) as f32
+            };
+            u.casc[k] = [on(r), on(uu), (1.0 / half) as f32, texel as f32];
+        }
+        u.light = [ambient, exposure, 0.0, level];
         // indoors and in dungeons the player's light brings the near walls
         // up to the day's brightness, falling off down the corridor
         u.lamp = [0.0, 0.0, 0.0, sc.brightness];
@@ -1776,7 +1749,11 @@ impl Gpu {
         ls.sort_by(|a, b| (a.0[0].hypot(a.0[2])).total_cmp(&b.0[0].hypot(b.0[2])));
         for (i, (p, k, r)) in ls.iter().take(16).enumerate() {
             u.lights[i] = [p[0], p[1], p[2], r.max(1.0)];
-            u.light_k[i / 4][i % 4] = *k;
+            // (a flame's flicker, each its own; the player's light steady)
+            let id = ((p[0] as f64 + c[0]) * 0.37 + (p[2] as f64 + c[2]) * 0.73).rem_euclid(100.0) as f32;
+            let own = p[0] * p[0] + p[1] * p[1] + p[2] * p[2] < 3600.0;
+            let flicker = if own { 0.0 } else { 0.035 * (time * 9.1 + id).sin() + 0.03 * (time * 14.3 + id * 2.1).sin() + 0.02 * (time * 23.7 + id * 3.7).sin() };
+            u.light_k[i / 4][i % 4] = *k * (1.0 + flicker);
         }
         u.nlights[0] = ls.len().min(16) as u32;
         // the horizon's colour: the sky's row a little above the horizon
@@ -1808,8 +1785,24 @@ impl Gpu {
         }
         // w: how warm the sun's light is (a clear sky's low sun: full under
         // some 15 degrees, none from 40)
-        let warm = if dull { 0.0 } else { 1.0 - ((height - 0.26) / (0.64 - 0.26)).clamp(0.0, 1.0) };
+        let warm = if dull || moon || sc.area != 1 { 0.0 } else { 1.0 - ((height - 0.26) / (0.64 - 0.26)).clamp(0.0, 1.0) };
         u.mist = [if kind == 3 { 1.0 / 30_000.0 } else if dull { 1.0 / 120_000.0 } else { 1.0 / 400_000.0 }, 1.0 / 6_000.0, dull as u32 as f32, warm];
+        u.sun_tint = if moon {
+            [0.72, 0.86, 1.25, 1.0]
+        } else {
+            let to = [1.28, 0.84, 0.54];
+            let t = [0, 1, 2].map(|i| 1.0 + (to[i] - 1.0) * warm);
+            [t[0], t[1], t[2], 0.0]
+        };
+        // the air: shafts in a clear sky, the more the lower the sun; the
+        // lamps' glow by night, indoors and (thickest) in a dungeon
+        let shafts = if dull || moon || sc.area != 1 { 0.0 } else { (0.5 + 1.5 * warm) / 100_000.0 };
+        let glow = match sc.area {
+            2 => 0.6,
+            3 => 1.6,
+            _ => 1.2 * (1.0 - sc.brightness).clamp(0.0, 1.0),
+        };
+        u.air = [glow * GLOW, shafts, 1.0, if sc.weather == 4 { 1.0 } else { 0.0 }];
         // overhead: the sky's top rows
         let mut z = [0f32; 3];
         if sc.before.len() == 64000 {
@@ -1936,7 +1929,9 @@ impl Gpu {
         });
         let view = target.create_view(&wgpu::TextureViewDescriptor::default());
         self.settle(sc);
+        self.settling = true;
         self.draw(sc, screen, &view, w, h);
+        self.settling = false;
         let row = (w * 4).div_ceil(256) * 256;
         let buf = self.device.create_buffer(&wgpu::BufferDescriptor {
             label: None,
@@ -2100,7 +2095,7 @@ fn ground_verts_of(g: &daggerfall::scene::Ground, only: Option<u32>, step: i64, 
         let k = (b.scale as f32 + scale) / 256.0;
         let ext = [w * k / 2.0, h * k];
         let (pw, ph) = (w - 0.001, h - 0.001);
-        let base = BB | UPRIGHT;
+        let base = BB | UPRIGHT | TREE;
         let v = |corner: u32, uv: [f32; 2]| Vert { pos, uv, layer, size, flags: base | corner, ext };
         let (tl, tr, bl, br) = (v(TOP, [0.0, 0.0]), v(TOP | RIGHT, [pw, 0.0]), v(0, [0.0, ph]), v(RIGHT, [pw, ph]));
         tv.extend([tl, tr, bl, tr, br, bl]);
@@ -2138,21 +2133,43 @@ pub struct Windowed {
     gpu: Gpu,
     surface: wgpu::Surface<'static>,
     config: wgpu::SurfaceConfiguration,
-    /// The last world frame: its scene and the screen it was shown with.
-    last: Option<(Scene, Vec<u8>)>,
+    last: LastWorld,
+}
+
+/// The last world frame kept for the screens over it: its scene, the
+/// screen it was shown with and its palette.
+pub type LastWorld = Option<(Scene, Vec<u8>, Vec<u8>)>;
+
+/// Whether `dac` is `world` as it is or faded (each entry scaled alike),
+/// not a palette of its own (a movie's, whose colours the world's pictures
+/// don't have).
+pub fn same_palette(dac: &[u8], world: &[u8]) -> bool {
+    let sum = |p: &[u8]| p.iter().map(|&c| c as f32).sum::<f32>();
+    let k = sum(dac) / sum(world).max(1.0);
+    let off: f32 = dac.iter().zip(world).map(|(&a, &b)| (a as f32 - k * b as f32).abs()).sum();
+    off <= 0.25 * sum(dac) + 256.0
 }
 
 /// The scene to draw a frame by: the frame's own (kept as the last world
 /// frame), or with a screen up (no scene) the last world frame's, with
 /// only what changed from its screen laid over (the box over the world);
-/// none before any world frame.
-pub fn over_last(last: &mut Option<(Scene, Vec<u8>)>, scene: Option<&Scene>, screen: &[u8]) -> Option<Scene> {
+/// none before any world frame, or under a screen in a palette of its own.
+pub fn over_last(last: &mut LastWorld, scene: Option<&Scene>, screen: &[u8], dac: &[u8]) -> Option<Scene> {
     match scene {
         Some(sc) => {
-            *last = Some((sc.clone(), screen.to_vec()));
+            *last = Some((sc.clone(), screen.to_vec(), dac.to_vec()));
             Some(sc.clone())
         }
-        None => last.as_ref().map(|(sc, shown)| Scene { after: shown.clone(), weather_drawn: Vec::new(), ..sc.clone() }),
+        None => last
+            .as_ref()
+            .filter(|(_, _, pal)| same_palette(dac, pal))
+            .map(|(sc, shown, _)| {
+                // (a screen over all of it is laid over whole: what happens
+                // to be as it was, a message still up, is its own)
+                let changed = shown.iter().zip(screen).filter(|(a, b)| a != b).count();
+                let after = if changed * 100 > screen.len() * 85 { screen.iter().map(|&c| !c).collect() } else { shown.clone() };
+                Scene { after, weather_drawn: Vec::new(), ..sc.clone() }
+            }),
     }
 }
 
@@ -2216,7 +2233,7 @@ impl Windowed {
             return;
         };
         let view = frame.texture.create_view(&wgpu::TextureViewDescriptor::default());
-        match over_last(&mut self.last, scene, screen) {
+        match over_last(&mut self.last, scene, screen, dac) {
             Some(sc) => self.gpu.draw(&Scene { dac: dac.to_vec(), ..sc }, screen, &view, w, h),
             None => {
                 // no world yet: the original's screen laid over all

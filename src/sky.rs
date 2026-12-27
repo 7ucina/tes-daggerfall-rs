@@ -23,7 +23,7 @@
 //! for the view's rows (199 with [195BF8] bit 0, else the view's height).
 //!
 //! Still by address (through `PictureHooks::call`): the palette to the DAC CD33A (from index EDX, EBX entries of three bytes
-//! at EAX, each shifted to six bits), and 3533F's rain C9A89 and snow
+//! at EAX, each shifted to six bits), and 3533F's snow C9A89 and rain
 //! C9CB9 (XnGine).
 //!
 //! harness/gen_sky.py / tests/sky.rs compare it with the original.
@@ -450,12 +450,13 @@ thread_local! {
     static LAST_DAY: std::cell::Cell<Option<DaySky>> = const { std::cell::Cell::new(None) };
 }
 
-/// The day sky drawn last on this thread (none at night or overcast).
+/// The sky drawn last on this thread (none overcast; the night's one
+/// picture in both places).
 pub fn last_day() -> Option<DaySky> {
     LAST_DAY.get()
 }
 
-/// The sky drawn by night or overcast: no day panorama.
+/// No sky drawn: no panorama.
 pub fn no_day() {
     LAST_DAY.set(None);
 }
@@ -558,6 +559,14 @@ fn night_sky(m: &mut Machine, h: &mut impl SkyHooks, y: u32) -> Option<()> {
     let (_, col, off) = sky_at(m, y);
     let mut down = y.wrapping_add(0x4B);
     let width = 0x1FF - col;
+    LAST_DAY.set(Some(DaySky {
+        pics: [m.r32(SKY_A); 2],
+        other: u32::MAX,
+        start: col,
+        off_rows: off >> 9,
+        down: (down as i32).max(0) as u32,
+        fill: 0xF,
+    }));
     if (down as i32) > 0 {
         let src = m.r32(SKY_A).wrapping_add(col).wrapping_add(off);
         if width >= ROW {
@@ -589,8 +598,8 @@ fn night_sky(m: &mut Machine, h: &mut impl SkyHooks, y: u32) -> Option<()> {
     Some(())
 }
 
-/// 3533F: outdoors (kind 1) in rain (weather kind 5) or snow (4), XnGine's
-/// rain C9A89 or snow C9CB9 down to the view's bottom less 2 (199 with
+/// 3533F: outdoors (kind 1) in rain (weather kind 4) or snow (5), XnGine's
+/// rain C9CB9 or snow C9A89 down to the view's bottom less 2 (199 with
 /// the whole screen); [14294C] kept.
 pub fn weather_fall(m: &mut Machine, h: &mut impl SkyHooks) {
     let class = crate::encounter::climate_class(m);
@@ -641,9 +650,9 @@ fn orbit(m: &mut Machine, at: u32, dist: u32, t: u32, period: u32) {
     m.w32(at.wrapping_add(4), y.wrapping_neg());
 }
 
-/// The Engine's routes: the fog 50C23 (fog.rs), the sky 3478D, the rain's
-/// speeds C9C70 (pace.rs), the rain and snow 3533F and XnGine's rain C9A89
-/// and snow C9CB9 (weather.rs). Some(EAX) when `addr` is one.
+/// The Engine's routes: the fog 50C23 (fog.rs), the sky 3478D, the snow's
+/// speeds C9C70 (pace.rs), the rain and snow 3533F and XnGine's snow C9A89
+/// and rain C9CB9 (weather.rs). Some(EAX) when `addr` is one.
 pub fn route(m: &mut Machine, h: &mut impl SkyHooks, addr: u32) -> Option<u32> {
     match addr {
         0x3_4F3F => {
@@ -668,11 +677,11 @@ pub fn route(m: &mut Machine, h: &mut impl SkyHooks, addr: u32) -> Option<u32> {
         }
         // XnGine's rain and snow (weather.rs)
         0xC_9A89 => {
-            let _ = crate::weather::rain(m);
+            let _ = crate::weather::snow(m);
             Some(0)
         }
         0xC_9CB9 => {
-            let _ = crate::weather::snow(m);
+            let _ = crate::weather::rain(m);
             Some(0)
         }
         _ => None,

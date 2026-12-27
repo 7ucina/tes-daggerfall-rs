@@ -1,4 +1,4 @@
-//! sky.c's sky 3478D (src/sky.rs), after the frame's rain speeds C9C70
+//! sky.c's sky 3478D (src/sky.rs), after the frame's snow speeds C9C70
 //! and fog 50C23 (src/fog.rs), against the original's (harness/gen_sky.py): the scene session (Engine::scene_at) at each
 //! block's start, each case's inputs set and its buffers filled the same
 //! way on both sides, then the sky with the Engine's own hooks (the DAC
@@ -11,7 +11,7 @@ mod common;
 use daggerfall::engine::{Defaults, Engine};
 use daggerfall::machine::Machine;
 
-/// The Engine's hooks, with 3533F's rain C9A89 and snow C9CB9 noted (and
+/// The Engine's hooks, with 3533F's snow C9A89 and rain C9CB9 noted (and
 /// the bottom row [14294C] they're called with) instead of run.
 struct Fall<'a> {
     h: &'a mut Defaults,

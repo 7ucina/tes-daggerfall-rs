@@ -19,7 +19,7 @@ use daggerfall::engine::{Engine, Input};
 
 const SCREEN: u32 = 0x14_3550;
 /// Per block (Privateer's Hold, outdoors at 17, 179, a town at 23, 0;
-/// then rain outdoors, snow in the town, the dungeon with the view the
+/// then snow outdoors, rain in the town, the dungeon with the view the
 /// whole screen - the `poke` lines after their set-up; resting outdoors
 /// "until healed"; passing out in Privateer's Hold, fed; a fight by a
 /// random monster's marker, the weapon readied; a fall to the death,

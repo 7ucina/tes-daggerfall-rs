@@ -60,8 +60,11 @@ game has sound through `aplay` or `pw-play` (`--mute` turns it off).
   made character
 - `--gpu`: the modern renderer (game/src/gpu.rs, on Vulkan through wgpu):
   the world the original is about to draw, read out of the game each
-  frame (src/scene.rs) and drawn at the window's size - sun lighting and
-  shadows, the game's own lamps and light, water, rain and snow, the sky
+  frame (src/scene.rs) and drawn at the window's size - sun and moon with
+  shadows near and far, the game's own lamps casting theirs, shade in
+  corners, glow, sun shafts, a slight relief on walls and ground, trees
+  that sway, grass where the ground is green (`--gpu-no-grass` without),
+  water, wet ground under rain, snow, the sky
   smoothed with its sun (a cloud deck under a dull sky, the sun hidden
   and a mist in the hollows), whole towns, the ground and its trees out
   to some 4 km as the original grows them, the land and other towns out
@@ -76,9 +79,13 @@ game has sound through `aplay` or `pw-play` (`--mute` turns it off).
   texels (`--gpu-crisp`: the original's crisp pixels instead). With
   `--shot` or `--play`, `--gpu N` draws the shots at N times 320 x 200
   (`--gpu-size WxH` another size; `--minute M` and `--weather K` set the
-  time and weather for a shot - K the kind, 3 fog, 4 snow, 5 rain, 128
+  time and weather for a shot - K the kind, 3 fog, 4 rain, 5 snow, 128
   more overcast;
-  `GPU_TRACE=FILE` writes each frame's game and GPU times)
+  `--date DAY[,MINUTE]` starts a new game on that day of the year (0 to
+  359, 180 midsummer), in its season's pictures;
+  `GPU_TRACE=FILE` writes each frame's game and GPU times). It draws a
+  1920x1200 frame in about 2 ms (dungeons) to 5 ms (woods, cities) on an
+  RTX 3060 Ti
 - `--enhanced`: the special graphics mode (src/farview.rs). Outdoors the
   whole town about you is drawn, not the original's 75 m, the trees out to
   800 m and the world's terrain out to 4 km (`--far KM` another reach,
@@ -104,4 +111,6 @@ game has sound through `aplay` or `pw-play` (`--mute` turns it off).
   bugs included (docs/fixes.md)
 - `--play SCRIPT --out DIR`: headless, the input from a script (keys,
   clicks, typing, shots: game/src/script.rs) - for checking a change
-  through the real screens
+  through the real screens; it can also place the player (`warp`,
+  `stand`), set the clock (`clock`, `lapse`) and film (`rec`, `cut`,
+  with ffmpeg, and its sounds when built with `audio`)

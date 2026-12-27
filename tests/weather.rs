@@ -1,6 +1,6 @@
-//! XnGine's rain C9A89 and snow C9CB9 against the original
-//! (harness/gen_weather.py): the drops scattered by C9BF7
-//! (xninit::stars), then a frame of rain or snow on a filled screen.
+//! XnGine's snow C9A89 and rain C9CB9 against the original
+//! (harness/gen_weather.py): the flakes scattered by C9BF7
+//! (xninit::stars), then a frame of snow or rain on a filled screen.
 use daggerfall::machine::{MEM_TOP, Machine};
 mod common;
 use common::hex;
@@ -33,26 +33,26 @@ fn matches_original() {
         }
         let (before, after) = f[1].split_once('/').unwrap();
         poke(&mut m, before);
-        let rain = f[0] == "rain";
+        let snow = f[0] == "snow";
         let res = common::run(&mut m, |m| {
             daggerfall::xninit::stars(m);
             if m.faulted() {
                 return None;
             }
             poke(m, after);
-            if rain { daggerfall::weather::rain(m) } else { daggerfall::weather::snow(m) }
+            if snow { daggerfall::weather::snow(m) } else { daggerfall::weather::rain(m) }
         });
         let res = match res {
             Some(()) => "ok",
             None if m.bounded() => "hang",
             None => "fault",
         };
-        let mut drops = m.mem[0xC_7B8B..0xC_7B8B + 600].to_vec();
-        drops.extend_from_slice(&m.mem[0xC_5400..0xC_5404]);
-        drops.extend_from_slice(&m.mem[0x15_3800..0x15_3804]);
-        let drops = if res == "hang" { "x".to_string() } else { format!("{:08x}", common::fnv(&drops)) };
+        let mut flakes = m.mem[0xC_7B8B..0xC_7B8B + 600].to_vec();
+        flakes.extend_from_slice(&m.mem[0xC_5400..0xC_5404]);
+        flakes.extend_from_slice(&m.mem[0x15_3800..0x15_3804]);
+        let flakes = if res == "hang" { "x".to_string() } else { format!("{:08x}", common::fnv(&flakes)) };
         let got = format!(
-            "{res} | {:08x} {drops} {:08x}",
+            "{res} | {:08x} {flakes} {:08x}",
             common::fnv(&m.mem[SCR as usize..SCR as usize + 0x1_0200]),
             common::fnv(&m.mem[0xC_9A89..0xC_9EB0])
         );

@@ -43,6 +43,8 @@ pub struct Batch {
 #[derive(Default)]
 pub struct Taker {
     tick_from: u64,
+    /// The part of a timer interrupt still owed.
+    owed: f64,
     sent: std::collections::HashSet<u32>,
 }
 
@@ -52,7 +54,9 @@ impl Taker {
     pub fn take(&mut self, engine: &mut Engine, secs: f64) -> Option<Batch> {
         let rate = engine.audio_rate();
         engine.h.audio.as_ref()?;
-        let want = (secs * rate).round() as u32;
+        self.owed += secs * rate;
+        let want = self.owed as u32;
+        self.owed -= want as f64;
         engine.audio_ticks(want);
         let a = engine.h.audio.as_mut().unwrap();
         let opl = a.opl

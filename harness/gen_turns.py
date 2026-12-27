@@ -5,7 +5,7 @@ on the scene session (harness/scene.py), as the Engine plays them
 
 Each block starts from a scene (Privateer's Hold for `count` turns,
 then outdoors near Privateer's Hold and in a town (region 23), each for
-`count`; then 32 turns each of rain outdoors, snow in the town and the
+`count`; then 32 turns each of snow outdoors, rain in the town and the
 dungeon with the view the whole screen; then, with a character given
 attributes (the booted one's are all 0), `count` turns outdoors resting
 (the rest key, "until healed" clicked) and 32 in Privateer's Hold tired
@@ -143,11 +143,11 @@ SCRIPT = [((), 0, 0, 0), ((), 0, 0, 0), ((0x48,), 0, 0, 0), ((0x48,), 0, 0, 0),
 FORCED = 0x18F08C           # a region's forced weather: the kind + 1
 
 
-def rain(e):
+def snow(e):
     return [(FORCED + 17 * 0x50, 1, 6)]
 
 
-def snow(e):
+def rain(e):
     return [(FORCED + 23 * 0x50, 1, 5)]
 
 
@@ -546,7 +546,7 @@ def idle_script(e):
 
 
 STARTS = [(None, None, None), ((17, 179, 't'), None, None), ((23, 0, 't'), None, None),
-          ((17, 179, 't'), 32, rain), ((23, 0, 't'), 32, snow), (None, 32, whole),
+          ((17, 179, 't'), 32, snow), ((23, 0, 't'), 32, rain), (None, 32, whole),
           ((17, 179, 't'), None, character, rest_script), (None, 32, exhausted, idle_script, True),
           (None, None, fight, fight_script), (None, 39, fall, walk_script, True, 0x3a3ce),
           (None, None, fight7, fight_script), ((23, 0, 't'), 32, door, door_script),

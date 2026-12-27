@@ -1,4 +1,4 @@
-"""sky.c's sky 3478D after the frame's fog 50C23 and rain speeds C9C70, then the rain and
+"""sky.c's sky 3478D after the frame's fog 50C23 and snow speeds C9C70, then the rain and
 snow 3533F
 (src/sky.rs, src/fog.rs, tests/sky.rs) on the scene session
 (harness/scene.py: main's own set-up): outdoors at (17, 179), in a town
@@ -32,7 +32,7 @@ Lines:
 scr (the screen), work, a and b (the sky pictures), ground, pal (the
 sky's palette entries, 310h bytes), sent (CASE_PAL's 300h), dac, st
 (STATE's regions, then the sun's and the moon's pictures' +6..+0Ah),
-fall (3533F's call of the rain C9A89 or the snow C9CB9 with the bottom
+fall (3533F's call of the snow C9A89 or the rain C9CB9 with the bottom
 row [14294C] it set, or -)."""
 import os
 import random
@@ -52,7 +52,7 @@ KEEP = 0xFFFFFFFE
 STATE = [(0x136911, 4), (0x19857C, 4), (0x199808, 4), (0x19629B, 1), (0x195D48, 4),
          (0xC23B8, 12), (0x136E00, 0x48), (0x1985C8, 12), (0x1903A4, 16), (0x1889F0, 4),
          (0x12DE00, 4), (0x1962A1, 1), (0x188A9B, 8), (0x188AA3, 1), (0x188ACC, 1),
-         # the fog (50C23, 14D23C's patches) and the rain's speeds (C9C70)
+         # the fog (50C23, 14D23C's patches) and the snow's speeds (C9C70)
          (0xCEA24, 4), (0x14CC0C, 16), (0xCEA58, 4), (0x196283, 1), (0x150056, 4), (0x150071, 4),
          (0x15009B, 4), (0x1500BC, 4), (0x1500D7, 4), (0x1500DF, 4), (0x1500FA, 4), (0x150103, 4),
          (0x15010A, 4), (0x15011C, 4), (0xC7DE3, 14), (0x14294C, 2)]

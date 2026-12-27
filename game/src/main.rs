@@ -12,7 +12,7 @@
 //! put on its disk at the start for the load screen.
 //!   daggerfall [--intro] [--quick | --class N | --quiz ABC.. | --start R,L,t|d] [--name NAME]
 //!               [--saves DIR] [--mute] [--plot] [--fixes | --fix A,B..] [--list-fixes] [--fps N]
-//!               [--enhanced | --far KM] [--terrain] [--gpu [--gpu-near] [--gpu-crisp] [--gpu-narrow]]
+//!               [--enhanced | --far KM] [--terrain] [--gpu [--gpu-near] [--gpu-crisp] [--gpu-narrow] [--gpu-no-grass]]
 //!   daggerfall --play SCRIPT [--out DIR] ...    (headless: script.rs)
 //!   daggerfall --shot OUT.ppm [--turns N] [--press SCAN,...] [--wav OUT.wav] (and the above)
 //! (DAGGER_EXE: FALL.EXE.) --quick, --class or --quiz skip the title menu
@@ -610,6 +610,13 @@ fn long_view(engine: &mut Engine) {
     }
 }
 
+/// --gpu-size WxH: the shots' size.
+fn gpu_size(opt: &dyn Fn(&str) -> Option<String>) -> Option<(u32, u32)> {
+    let v = opt("--gpu-size")?;
+    let (a, b) = v.split_once('x')?;
+    Some((a.parse().ok()?, b.parse().ok()?))
+}
+
 /// The modern renderer's reach for the game's own objects (world units):
 /// the whole of the location about the player (8000h, a city's size)
 /// unless --gpu-near keeps the original's cut-off.
@@ -624,13 +631,13 @@ fn gpu_wide() -> f32 {
     if std::env::args().any(|a| a == "--gpu-narrow") { 1.0 } else { 2.0 }
 }
 
-/// The modern renderer's coarse land (kilometres): 12 unless --gpu-near.
 /// The modern renderer's textures blended between their texels (in linear
 /// light), unless --gpu-crisp asks for the original's crisp pixels.
 fn gpu_smooth() -> bool {
     !std::env::args().any(|a| a == "--gpu-crisp")
 }
 
+/// The modern renderer's coarse land (kilometres): 12 unless --gpu-near.
 fn gpu_land() -> f32 {
     if std::env::args().any(|a| a == "--gpu-near") { 0.0 } else { 12.0 }
 }
@@ -710,6 +717,13 @@ fn options(opt: &dyn Fn(&str) -> Option<String>) -> Options {
         start.dungeon = Some(p.get(2).is_some_and(|k| k.starts_with('d')));
     }
     let terrain = std::env::args().any(|a| a == "--terrain");
+    // --date DAY[,MINUTE]: the new game started on that day of its year
+    // (0 to 359, thirty a month; 180 midsummer), at that minute (noon)
+    if let Some(d) = opt("--date") {
+        let mut p = d.split(',').map(|v| v.trim().parse::<u32>().ok());
+        let day = p.next().flatten().unwrap_or(0).min(359);
+        start.clock = Some(0x7_E900 + day * 0x5A0 + p.next().flatten().unwrap_or(0x2D0).min(0x59F));
+    }
     Options { creation, name: opt("--name").unwrap_or_default(), sound, fixes, terrain, ..start }
 }
 
@@ -738,6 +752,10 @@ fn main() {
     let pal = palette(&exe);
     PLOT.store(args.iter().any(|a| a == "--plot"), std::sync::atomic::Ordering::Relaxed);
     if let Some(path) = opt("--play") {
+        // (a BIOS tick a turn, unless --fps says otherwise: a film's 73)
+        if let Some(fps) = opt("--fps").and_then(|s| s.parse::<f64>().ok()).filter(|f| *f > 0.0) {
+            COUNTS.store((8.0 * 1000.0 / 54.925 / fps).round().clamp(1.0, 8.0) as u32, std::sync::atomic::Ordering::Relaxed);
+        }
         let out = std::path::PathBuf::from(opt("--out").unwrap_or_else(|| "play".into()));
         let img = Image::load(&exe).expect("FALL.EXE (set DAGGER_EXE)");
         let tap: Tap = Arc::default();
@@ -750,7 +768,9 @@ fn main() {
         if let Some(k) = opt("--gpu").and_then(|s| s.parse::<u32>().ok()) {
             driver.borrow_mut().gpu = gpu::headless().map(|mut g| {
                 g.smooth = gpu_smooth();
-                (g, k)
+                g.wide = gpu_wide() > 1.0;
+                let (w, h) = gpu_size(&opt).unwrap_or((320 * k, 200 * k));
+                (g, w, h)
             });
             engine.h.scene_capture = true;
             engine.h.scene_reach = gpu_reach();
@@ -808,8 +828,8 @@ fn main() {
         // --gpu N: the shot drawn by the modern renderer (gpu.rs) at N times
         // 320 x 200
         let gpu_scale: Option<u32> = opt("--gpu").and_then(|s| s.parse().ok());
-        // --weather K: every region's weather forced to kind K (4 snow, 5
-        // rain, 3 fog; 80h more overcast) first
+        // --weather K: every region's weather forced to kind K (4 rain, 5
+        // snow, 3 fog; 80h more overcast) first
         if let Some(k) = opt("--weather").and_then(|v| v.parse::<u8>().ok()) {
             force_weather(&mut engine, k);
         }
@@ -876,11 +896,7 @@ fn main() {
                 g.smooth = gpu_smooth();
                 g.wide = gpu_wide() > 1.0;
                 // --gpu-size WxH: the shot's size (else N times 320 x 200)
-                let size = opt("--gpu-size").and_then(|v| {
-                    let (a, b) = v.split_once('x')?;
-                    Some((a.parse().ok()?, b.parse().ok()?))
-                });
-                let (w, h) = size.unwrap_or((320 * k, 200 * k));
+                let (w, h) = gpu_size(&opt).unwrap_or((320 * k, 200 * k));
                 let rgba = g.shot(sc, &frame[..], w, h);
                 // GPU_BENCH=N: the frame drawn N times more, timed
                 if let Some(n) = std::env::var("GPU_BENCH").ok().and_then(|v| v.parse::<u32>().ok()) {

@@ -135,6 +135,10 @@ pub struct Options {
     /// The terrain mode (relief.rs, `Machine::terrain`): regions' ground
     /// reshaped to their lore, walked on. Off, the default, is the original's.
     pub terrain: bool,
+    /// The clock to start at (minutes since the start of 3E 400: 5A0h a
+    /// day, 7E900h a year), before the world loads (its season's pictures);
+    /// None: the original's 7EC2Ah.
+    pub clock: Option<u32>,
 }
 
 /// What generate.c's 9063D does last, once the screens have set the
@@ -2128,14 +2132,18 @@ impl Engine {
         m.guard(|m| newgame::finish_character(m, h)).flatten().ok_or("character")?;
         self.boot_world()?;
         let (m, h) = (&mut self.m, &mut self.h);
+        if let Some(t) = opts.clock {
+            m.w32(CLOCK, t);
+        }
         m.guard(|m| newgame::start_position(m, h)).flatten().ok_or_else(|| format!("start position {:?}", h.errors))?;
         if m.exit_code.is_some() {
             return Err(format!("start: game ended {:?}", h.errors));
         }
         // the clock a new game starts at (50E3F's 7EC2Ah minutes, kept at
         // [195998] too; the intro's screens set it in the original)
-        m.w32(CLOCK, 0x7_EC2A);
-        m.w32(0x19_5998, 0x7_EC2A);
+        let start = opts.clock.unwrap_or(0x7_EC2A);
+        m.w32(CLOCK, start);
+        m.w32(0x19_5998, start);
         // the intro's last step, the start quests (4BCFA, "_*.qbn"), run
         // here once the world is up
         if opts.creation.as_ref().is_some_and(|c| c.intro.is_some()) {

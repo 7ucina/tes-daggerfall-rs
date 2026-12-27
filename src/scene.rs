@@ -181,8 +181,8 @@ pub struct Scene {
     pub sky: Option<Arc<SkyPanorama>>,
     /// The pictures' clock [1343C0] (animated flats by the clock).
     pub clock: u32,
-    /// The weather the original drew over the view (3533F): 0 none, 4 snow
-    /// (C9CB9), 5 rain (C9A89); the screen just after it, and the pixels it
+    /// The weather the original drew over the view (3533F): 0 none, 4 rain
+    /// (C9CB9), 5 snow (C9A89); the screen just after it, and the pixels it
     /// changed (a modern renderer draws its own and leaves those out of the
     /// interface laid over).
     pub weather: u8,
@@ -200,7 +200,7 @@ pub struct Scene {
     pub brightness: f32,
 }
 
-/// The day sky's panorama (sky.rs `DaySky`): the pictures A | B (1024
+/// The sky's panorama, by day or night (sky.rs `DaySky`): the pictures A | B (1024
 /// wide), their rows, and the view's place.
 #[derive(Clone, Debug)]
 pub struct SkyPanorama {
@@ -219,11 +219,14 @@ impl SkyPanorama {
         if y >= self.down {
             return self.fill;
         }
-        let col = (self.start as i32 + x).rem_euclid(2048) as u32;
-        let half = col >> 9;
-        let pic = if half == self.other { 1 } else { 0 };
+        // (the original leaves each picture's last column out at a seam:
+        // 511 a picture, and the one after the fourth is never the second)
+        let col = (self.start & 0x1FF) as i32 + x;
+        let half = (self.start >> 9) as i32 + col.div_euclid(511);
+        let half = if half == 4 { 4 } else { half & 3 };
+        let pic = if half as u32 == self.other { 1 } else { 0 };
         let row = (self.off_rows + y).min(self.rows - 1);
-        self.texels[(row * 1024 + pic * 512 + (col & 0x1FF)) as usize]
+        self.texels[(row * 1024 + pic * 512 + col.rem_euclid(511) as u32) as usize]
     }
 }
 
@@ -567,6 +570,22 @@ pub struct Ground {
     pub key: u64,
 }
 
+/// A tile's corners' places in its picture (texels), by the turn in the
+/// rotation map's top two bits.
+fn turned(r: u8) -> [[f32; 2]; 4] {
+    let q = [[0.0, 0.0], [64.0, 0.0], [0.0, 64.0], [64.0, 64.0]];
+    match r >> 6 {
+        0 => q,
+        1 => [q[2], q[0], q[3], q[1]],
+        2 => [q[3], q[2], q[1], q[0]],
+        _ => [q[1], q[3], q[0], q[2]],
+    }
+}
+
+/// A ground tile (`Ground::tile`): its corners' heights, its split, its
+/// picture and the corners' places in that.
+pub type GroundTile = ([f32; 4], bool, u32, [[f32; 2]; 4]);
+
 impl Ground {
     /// Are the machine's maps (and the files they name) still these?
     fn same(&self, m: &Machine) -> bool {
@@ -679,6 +698,22 @@ impl Ground {
         out
     }
 
+    /// The loaded tile (x, flipped z): its corners' heights (y down; the
+    /// first, x + 1, z + 1, both), whether it splits from its second corner
+    /// to its third, its ground picture and the corners' places in it; None
+    /// where a corner is not loaded.
+    pub fn tile(&self, tx: i64, tz: i64) -> Option<GroundTile> {
+        let loaded = |x: i64, z: i64| self.slots.iter().any(|&c| c != 0xFFFF_FFFF && (c % 1000) as i64 == x >> 7 && (c / 1000) as i64 == z >> 7);
+        let idx = |x: i64, z: i64| ((z as usize & 0xFF) << 8) | (x as usize & 0xFF);
+        let at = [(tx, tz), (tx + 1, tz), (tx, tz + 1), (tx + 1, tz + 1)];
+        if !at.iter().all(|c| loaded(c.0, c.1)) {
+            return None;
+        }
+        let i = idx(tx, tz);
+        let r = self.rotations[i];
+        Some((at.map(|c| -self.level(idx(c.0, c.1))), self.heights[i] & 0x80 != 0, (self.file << 7) | (r & 0x3F) as u32, turned(r)))
+    }
+
     /// The ground as triangles, two a tile (split along the diagonal bit
     /// 7 of its first corner picks), textured by the rotation map's record
     /// and turn; positions relative to the returned world origin (the loaded
@@ -726,15 +761,6 @@ impl Ground {
             };
             [((tx - x0) * 256) as f32, -level, -(((tz - z0) * 256) as f32)]
         };
-        let turn = |r: u8| -> [[f32; 2]; 4] {
-            let q = [[0.0, 0.0], [64.0, 0.0], [0.0, 64.0], [64.0, 64.0]];
-            match r >> 6 {
-                0 => q,
-                1 => [q[2], q[0], q[3], q[1]],
-                2 => [q[3], q[2], q[1], q[0]],
-                _ => [q[1], q[3], q[0], q[2]],
-            }
-        };
         let mut out = Vec::with_capacity(cells.len() * (128 * 128 * 6) / (step * step) as usize);
         let k = step as f32;
         for &(cx, cz) in &cells {
@@ -743,7 +769,7 @@ impl Ground {
                     let i = idx(tx, tz);
                     let rot = self.rotations[i];
                     let pic = (self.file << 7) | (rot & 0x3F) as u32;
-                    let uv = turn(rot).map(|q| [q[0] * k, q[1] * k]);
+                    let uv = turned(rot).map(|q| [q[0] * k, q[1] * k]);
                     let c = [corner(tx, tz), corner(tx + step, tz), corner(tx, tz + step), corner(tx + step, tz + step)];
                     let v = |k: usize| Vertex { pos: c[k], uv: uv[k], pic, glow: 0 };
                     if self.heights[i] & 0x80 != 0 {
