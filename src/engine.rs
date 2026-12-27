@@ -2173,6 +2173,28 @@ impl Engine {
         crate::engineaudio::ticks(&mut self.m, &mut self.h, n);
     }
 
+    /// Start a quest by its file ("S0000977.QBN"), as a running quest's own
+    /// start step does (4BDB7), for the front end's `--quest`. False where
+    /// it would not load.
+    pub fn start_quest(&mut self, name: &str) -> bool {
+        let at = 0x19_11E4; // the start step's own name buffer
+        for (i, b) in name.bytes().take(12).chain([0]).enumerate() {
+            self.m.w8(at + i as u32, b);
+        }
+        let (m, h) = (&mut self.m, &mut self.h);
+        m.guard(|m| crate::qcom::load(m, h, at)).flatten().is_some_and(|r| r != 0)
+    }
+
+    /// Play a song of MIDI.BSA's by name ("30FM.HMI"), as the game's own
+    /// chooser would (6974E), for the front end's `--song`.
+    pub fn play_song(&mut self, name: &str) {
+        let at = crate::disk::SCRATCH;
+        for (i, b) in name.bytes().take(12).chain([0]).enumerate() {
+            self.m.w8(at + i as u32, b);
+        }
+        crate::music::MusicHooks::play(&mut self.h, &mut self.m, at);
+    }
+
     /// The timer interrupts a second (from SOS's PIT divisor).
     pub fn audio_rate(&self) -> f64 {
         crate::engineaudio::timer_rate(&self.m)
@@ -2374,7 +2396,7 @@ impl crate::character::CareerHooks for Creating<'_> {
 
 impl crate::character::StoryHooks for Creating<'_> {
     fn draw(&mut self, m: &mut Machine, text: u32, x: i32, y: i32) {
-        self.h.answer(m, 0x7_CA1F, &[text, x as u32, y as u32]);
+        self.h.answer(m, 0x7_CA1F, &[text, x as u32, y as u32, 0x91, 0x8D]);
     }
     /// 24AB1: with the front end's feed, the click on an answer for real
     /// (biography.rs), each mouse read a frame fed; else the next scripted
@@ -2859,6 +2881,14 @@ impl crate::pflc::FlcHooks for Movie<'_> {
     }
     fn mouse(&mut self, m: &mut Machine) {
         self.0.present(m);
+    }
+    /// The wait for every key to be let go, on the feed: frames fed until
+    /// none is held (the answer's key must not end its film, nor answer
+    /// the next question).
+    fn keys_up(&mut self, m: &mut Machine) {
+        while self.0.feed.is_some() && !m.stopped() && (0..0x80).any(|c| m.r8(input::KEYS + c) != 0) {
+            self.0.present(m);
+        }
     }
     fn text_record(&mut self, m: &mut Machine, id: u32) {
         let _ = crate::text::text_record(m, self.0, id, 0, 0);

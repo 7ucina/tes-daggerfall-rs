@@ -127,8 +127,12 @@ impl QuestionHooks for Quiz<'_> {
         m.w16(rec, 0x10);
         let _ = crate::pflc::film(m, &mut crate::engine::Movie(self.h), name, rec);
     }
-    /// The class offered is taken.
-    fn confirm(&mut self, _m: &mut Machine, _id: u32) -> u32 {
+    /// Fed, the box asking whether to take the class for real (3B0B4,
+    /// over the cleared screen); else the class offered is taken.
+    fn confirm(&mut self, m: &mut Machine, id: u32) -> u32 {
+        if self.h.feed.is_some() {
+            return crate::intro::yes_no(m, &mut Restart(self.h), id, 4, 5, 0, 0x15, 0x31).unwrap_or(0);
+        }
         crate::engine::noop(0x3_B0B4);
         0
     }
@@ -279,7 +283,11 @@ impl crate::custom::CustomHooks for Custom<'_> {
         self.h.answer(m, 0x7_D5D9, &[])
     }
     fn frame(&mut self, m: &mut Machine) -> Option<()> {
-        self.h.answer(m, 0x4_25F2, &[]);
+        if self.h.feed.is_some() {
+            self.h.frame_input(m);
+        } else {
+            self.h.answer(m, 0x4_25F2, &[]);
+        }
         Some(())
     }
     fn input(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32 {
@@ -327,7 +335,11 @@ impl crate::custom::CustomHooks for Custom<'_> {
         let _ = crate::screen::text_in(m, s, x, y, 0x91, 0x8D);
     }
     fn present(&mut self, m: &mut Machine) {
-        self.h.answer(m, 0x3_F358, &[]);
+        if self.h.feed.is_some() {
+            self.h.box_frame(m);
+        } else {
+            self.h.answer(m, 0x3_F358, &[]);
+        }
     }
     fn load_file(&mut self, m: &mut Machine, name: u32, dest: u32) -> u32 {
         disk::load_file(m, self, name, dest).unwrap_or(0)
@@ -574,6 +586,12 @@ impl crate::intro::IntroHooks for Restart<'_> {
         match addr {
             // generate.c's screens on the feed (`RestartGen`)
             0x9_063D => crate::generate::generate(m, &mut RestartGen(self.0)),
+            // the class questionnaire and the custom class, on the feed
+            0x5_1026 => question::run(m, &mut Quiz::new(self.0, &[])),
+            0x5_2DC3 => {
+                let mut c = Custom { h: self.0, mouse: VecDeque::new(), name: Vec::new(), field: 0 };
+                crate::customclass::run(m, &mut c).map(|_| 0)
+            }
             // the background (245EF), its questions' answers 0 (the
             // questions shown take the feed's clicks by address)
             0x2_45EF => {

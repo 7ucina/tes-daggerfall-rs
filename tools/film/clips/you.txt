@@ -1,0 +1,88 @@
+# --menu
+wait 30
+click 160 100
+wait 30
+move 200 150
+wait 10
+rec map
+wait 20
+move 190 140
+wait 5
+move 180 128
+wait 5
+move 168 116
+wait 5
+move 155 104
+wait 5
+move 142 92
+wait 5
+move 130 82
+wait 5
+move 118 72
+wait 5
+move 106 63
+wait 5
+move 96 56
+wait 60
+click 93 54
+wait 90
+cut
+click 127 131
+wait 40
+click 192 107
+wait 60
+click 160 150
+move 318 198
+wait 60
+rec quiz
+wait 60
+key 1E
+wait 220
+key 2E
+wait 220
+key 30
+wait 220
+key 1E
+wait 220
+key 2E
+wait 220
+key 30
+wait 220
+key 1E
+wait 220
+key 2E
+wait 220
+key 30
+wait 220
+key 1E
+wait 250
+cut
+click 127 130
+wait 60
+click 160 80
+wait 60
+key 1C
+wait 40
+move 318 198
+wait 10
+rec name
+wait 30
+type V
+wait 9
+type a
+wait 9
+type e
+wait 9
+type l
+wait 40
+key 1C
+wait 30
+click 285 77
+wait 26
+click 285 77
+wait 26
+click 285 77
+wait 26
+click 285 77
+wait 60
+cut

@@ -42,7 +42,9 @@
 //! distance hazed towards the horizon's colour in the original's sky. The
 //! pictures' own light and dark gives surfaces a slight relief; rain wets
 //! them; grass stands where the ground's own picture is green, in its
-//! colours (`grassy`).
+//! colours (`grassy`). The ghosts, whose texels are levels of the original's
+//! blend table and not colours, are drawn last, a pale light as thick as
+//! their levels (`GHOSTS`, gpu.wgsl `fs_ghost`).
 //!
 //! For working on it: GPU_WGSL=FILE reads the shaders from a file,
 //! GPU_CORNERS=1 shows the corner shade alone, GPU_TIMES=1 and
@@ -212,6 +214,11 @@ const UPRIGHT: u32 = 64;
 const TREE: u32 = 256;
 /// The texture files of the growing things (TEXTURE.500 to .511).
 const NATURE: std::ops::RangeInclusive<u32> = 500..=511;
+/// The see-through figures' texture files (the ghost, the wraith, King
+/// Lysandus): their texels are not colours but levels, 1 to 13, of the
+/// original's blend table (157E20), and 14 and 15 the eyes. Drawn by
+/// `fs_ghost`, over the finished world, casting no shadow.
+const GHOSTS: [u32; 3] = [273, 278, 473];
 
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
@@ -366,6 +373,7 @@ pub struct Gpu {
     /// for a ground and a palette), and those now drawn: how many, about
     /// which tile.
     grass: wgpu::RenderPipeline,
+    ghost: wgpu::RenderPipeline,
     tufts: HashMap<(i64, i64), Vec<Tuft>>,
     tufts_for: (u64, Vec<u8>),
     grass_buf: Option<(wgpu::Buffer, u32, (i64, i64), f64)>,
@@ -564,6 +572,7 @@ impl Gpu {
             wgpu::VertexBufferLayout { array_stride: std::mem::size_of::<Inst>() as u64, step_mode: wgpu::VertexStepMode::Instance, attributes: &iattrs },
         ];
         let target = [Some(wgpu::ColorTargetState { format: HDR, blend: None, write_mask: wgpu::ColorWrites::ALL })];
+        let over = [Some(wgpu::ColorTargetState { format: HDR, blend: Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING), write_mask: wgpu::ColorWrites::ALL })];
         // (a2c: the fragment's alpha as its share of the multisampled pixel,
         // the trees' edges soft)
         let pipeline = |vs: &str, fs: &str, buffers: &[wgpu::VertexBufferLayout], depth_stencil, a2c: bool| {
@@ -571,7 +580,7 @@ impl Gpu {
                 label: None,
                 layout: Some(&pl),
                 vertex: wgpu::VertexState { module: &module, entry_point: Some(vs), compilation_options: Default::default(), buffers },
-                fragment: Some(wgpu::FragmentState { module: &module, entry_point: Some(fs), compilation_options: Default::default(), targets: &target }),
+                fragment: Some(wgpu::FragmentState { module: &module, entry_point: Some(fs), compilation_options: Default::default(), targets: if fs == "fs_ghost" { &over } else { &target } }),
                 primitive: wgpu::PrimitiveState { cull_mode: None, ..Default::default() },
                 depth_stencil,
                 multisample: wgpu::MultisampleState { count: MSAA, alpha_to_coverage_enabled: a2c, ..Default::default() },
@@ -634,6 +643,7 @@ impl Gpu {
         });
         let linear = device.create_sampler(&wgpu::SamplerDescriptor { mag_filter: wgpu::FilterMode::Linear, min_filter: wgpu::FilterMode::Linear, ..Default::default() });
         let sky = pipeline("vs_screen", "fs_sky", &[], depth(false, wgpu::CompareFunction::Equal), false);
+        let ghost = pipeline("vs", "fs_ghost", &vbuf, depth(false, wgpu::CompareFunction::Greater), false);
         // the passes after the world, a whole screen each
         let screen = |fs: &str, layout: &wgpu::PipelineLayout, format, blend: Option<wgpu::BlendState>| {
             device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
@@ -741,6 +751,7 @@ impl Gpu {
             bind_faces,
             cubes: [None; CUBES],
             grass,
+            ghost,
             tufts: HashMap::new(),
             tufts_for: (0, Vec::new()),
             grass_buf: None,
@@ -1130,9 +1141,20 @@ impl Gpu {
         let rel = |p: [f64; 3]| [p[0] - c[0], p[1] - c[1], p[2] - c[2]];
         // the queued billboards, from the camera
         let mut bills = Vec::with_capacity(sc.billboards.len() * 6);
-        for b in &sc.billboards {
+        let mut order: Vec<_> = sc.billboards.iter().collect();
+        // (the see-through ones last, the far before the near)
+        let away = |b: &daggerfall::scene::Billboard| rel(b.pos).iter().map(|v| v * v).sum::<f64>();
+        order.sort_by(|a, b| match (GHOSTS.contains(&(a.pic >> 7)), GHOSTS.contains(&(b.pic >> 7))) {
+            (true, true) => away(b).total_cmp(&away(a)),
+            (a, b) => a.cmp(&b),
+        });
+        let mut solid_bills = 0;
+        for b in order {
             let p = rel(b.pos);
             self.billboard(b, [p[0] as f32, p[1] as f32, p[2] as f32], sc.clock, &mut bills);
+            if !GHOSTS.contains(&(b.pic >> 7)) {
+                solid_bills = bills.len() as u32;
+            }
         }
         // the instances: 0 the camera's, 1 the ground's (and its trees'),
         // 2 the land's, then the models'
@@ -1359,8 +1381,8 @@ impl Gpu {
         let mut models: Vec<(&wgpu::Buffer, u32, u32, [f64; 3], f32)> = Vec::new();
         // the other towns and the distant cells
         let mut far: Vec<(&wgpu::Buffer, u32, u32)> = Vec::new();
-        if !bills.is_empty() {
-            solids.push((&vb, bills.len() as u32, 0));
+        if solid_bills > 0 {
+            solids.push((&vb, solid_bills, 0));
         }
         for k in [ground, trees].into_iter().flatten() {
             solids.push((&k.1, k.2, 1));
@@ -1475,6 +1497,12 @@ impl Gpu {
                 // the sky where nothing is drawn
                 pass.set_pipeline(&self.sky);
                 pass.draw(0..3, 0..1);
+                // the ghosts, over what is behind them
+                if solid_bills < bills.len() as u32 {
+                    pass.set_pipeline(&self.ghost);
+                    pass.set_vertex_buffer(0, vb.slice(..));
+                    pass.draw(solid_bills..bills.len() as u32, 0..1);
+                }
             }
         }
         let on_screen = |enc: &mut wgpu::CommandEncoder, view: &wgpu::TextureView, keep: bool, steps: &[(&wgpu::RenderPipeline, &wgpu::BindGroup, Option<&wgpu::BindGroup>)]| {

@@ -1,0 +1,52 @@
+# --menu
+wait 30
+click 160 100
+wait 30
+click 93 54
+wait 30
+click 127 131
+wait 40
+click 192 107
+wait 60
+click 160 95
+wait 40
+key 1C
+wait 60
+click 130 130
+wait 60
+click 160 80
+wait 60
+key 1C
+wait 40
+move 300 190
+wait 10
+rec name
+wait 40
+type V
+wait 7
+type a
+wait 7
+type e
+wait 7
+type l
+wait 40
+key 1C
+cut
+wait 20
+move 299 70
+wait 10
+rec face
+wait 30
+click 299 71
+wait 18
+click 299 71
+wait 18
+click 299 71
+wait 18
+click 299 71
+wait 18
+click 299 71
+wait 18
+click 299 71
+wait 60
+cut

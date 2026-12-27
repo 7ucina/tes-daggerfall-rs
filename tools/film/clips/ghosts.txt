@@ -1,0 +1,17 @@
+# --start 11,4CF,t --date 160,700 --quest S0000977.QBN
+hud off
+hold 48 400
+hold 4D 48
+hold 48 60
+clock B71B0
+wait 5
+lapse 0.1
+pan 4
+wait 280
+lapse 0
+wait 45
+rec ghosts
+wait 100
+pan 0
+wait 440
+cut

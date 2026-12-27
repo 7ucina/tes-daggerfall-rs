@@ -704,8 +704,8 @@ impl<H: FrameHooks> crate::spellmaker::SpellmakerHooks for ByCall<'_, H> {
     fn cursor(&mut self, m: &mut Machine, x: u32, y: u32) {
         self.call(m, 0x12_B49E, &[x, y]);
     }
-    fn text(&mut self, m: &mut Machine, text: u32, x: u32, y: u32, a: u32, _b: u32) {
-        self.call(m, 0x7_CA1F, &[text, x, y, a]);
+    fn text(&mut self, m: &mut Machine, text: u32, x: u32, y: u32, a: u32, b: u32) {
+        self.call(m, 0x7_CA1F, &[text, x, y, a, b]);
     }
     fn number(&mut self, m: &mut Machine, rect: [u32; 4], value: u32) {
         self.call(m, 0x7_CAEB, &[rect[0], rect[1], rect[2], rect[3], value]);

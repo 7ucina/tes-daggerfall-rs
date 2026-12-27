@@ -267,6 +267,42 @@ fn vs_cube(v: VIn) -> VOut {
     return vout(v, q, vec4<f32>(st, z - 12.0, z));
 }
 
+// A see-through figure's texel: how thick it is there (the original's blend
+// level, 1 to 13), whether anything is, whether it is an eye.
+fn wisp(q: vec2<i32>, layer: u32, w: i32, h: i32) -> vec3<f32> {
+    if (q.x < 0 || q.y < 0 || q.x >= w || q.y >= h) {
+        return vec3<f32>(0.0);
+    }
+    let t = textureLoad(pics, q, i32(layer), 0).r;
+    let eye = t == 14u || t == 15u;
+    return vec3<f32>(select(min(f32(t), 13.0) / 13.0, 0.0, eye), select(1.0, 0.0, t == 0u), select(0.0, 1.0, eye));
+}
+
+// The ghosts: a cold light as thick as their picture's levels, drifting,
+// thinner toward the ground, their eyes burning.
+@fragment
+fn fs_ghost(i: VOut) -> @location(0) vec4<f32> {
+    let w = i32(i.size & 0xFFFFu);
+    let h = i32(i.size >> 16u);
+    let g = i.uv - vec2<f32>(0.5);
+    let b = vec2<i32>(floor(g));
+    let f = fract(g);
+    let s = mix(mix(wisp(b, i.layer, w, h), wisp(b + vec2<i32>(1, 0), i.layer, w, h), f.x),
+        mix(wisp(b + vec2<i32>(0, 1), i.layer, w, h), wisp(b + vec2<i32>(1, 1), i.layer, w, h), f.x), f.y);
+    if (s.y <= 0.0) {
+        discard;
+    }
+    let up = 1.0 - i.uv.y / f32(h);
+    let t = u.zenith.w;
+    let mist = fbm(vec2<f32>(i.uv.x / 14.0 + t * 0.15, i.uv.y / 20.0 + t * 0.7));
+    let thick = s.y * mix(0.35, 1.0, smoothstep(0.0, 0.55, up)) * (0.55 + 0.9 * mist);
+    let a = clamp((0.08 + 0.55 * s.x) * thick, 0.0, 0.85);
+    let shine = (0.05 + 0.85 * s.x * s.x) * thick;
+    let haze = exp(-length(i.wp) * u.fog.w);
+    let c = vec3<f32>(0.46, 0.72, 1.0) * shine + vec3<f32>(3.2, 0.16, 0.05) * s.z;
+    return vec4<f32>(c, max(a, s.z)) * haze;
+}
+
 @fragment
 fn fs_shadow(i: VOut) {
     if ((i.flags & 1u) != 0u) {

@@ -87,8 +87,8 @@ impl SpellmakerHooks for Rec {
     fn cursor(&mut self, m: &mut Machine, x: u32, y: u32) {
         common::log(m, &mut self.calls, format!("C {x:x} {y:x}"));
     }
-    fn text(&mut self, m: &mut Machine, text: u32, x: u32, y: u32, a: u32, _: u32) {
-        common::log(m, &mut self.calls, format!("T {text:x} {x:x} {y:x} {a:x}"));
+    fn text(&mut self, m: &mut Machine, text: u32, x: u32, y: u32, a: u32, b: u32) {
+        common::log(m, &mut self.calls, format!("T {text:x} {x:x} {y:x} {a:x} {b:x}"));
     }
     fn number(&mut self, m: &mut Machine, r: [u32; 4], value: u32) {
         common::log(m, &mut self.calls, format!("U {:x} {:x} {:x} {:x} {value:x}", r[0], r[1], r[2], r[3]));

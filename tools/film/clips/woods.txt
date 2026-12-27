@@ -1,0 +1,6 @@
+# --start 17,0,t --date 170,560 --weather 0
+hud off
+wait 30
+rec woods
+hold 48 300
+cut

@@ -58,12 +58,16 @@ game has sound through `aplay` or `pw-play` (`--mute` turns it off).
   fast machine; `--fps 18` is a BIOS tick a frame, as the tests run it)
 - `--quick`, `--class N`, `--quiz ABC..`: skip the title menu with a
   made character
+- `--quest FILE`: the new game with one of the game's own quests already
+  started (`--start 11,4CF,t --quest S0000977.QBN`: Daggerfall by night,
+  with King Lysandus' ghosts in its streets from the first evening)
 - `--gpu`: the modern renderer (game/src/gpu.rs, on Vulkan through wgpu):
   the world the original is about to draw, read out of the game each
   frame (src/scene.rs) and drawn at the window's size - sun and moon with
   shadows near and far, the game's own lamps casting theirs, shade in
   corners, glow, sun shafts, a slight relief on walls and ground, trees
   that sway, grass where the ground is green (`--gpu-no-grass` without),
+  ghosts and wraiths as a pale light seen through,
   water, wet ground under rain, snow, the sky
   smoothed with its sun (a cloud deck under a dull sky, the sun hidden
   and a mist in the hollows), whole towns, the ground and its trees out
@@ -86,6 +90,8 @@ game has sound through `aplay` or `pw-play` (`--mute` turns it off).
   `GPU_TRACE=FILE` writes each frame's game and GPU times). It draws a
   1920x1200 frame in about 2 ms (dungeons) to 5 ms (woods, cities) on an
   RTX 3060 Ti
+- `--shot F --song NAME --wav OUT --turns N` (with sound built in): one of
+  the game's songs alone, N BIOS ticks of it, into OUT
 - `--enhanced`: the special graphics mode (src/farview.rs). Outdoors the
   whole town about you is drawn, not the original's 75 m, the trees out to
   800 m and the world's terrain out to 4 km (`--far KM` another reach,

@@ -19,10 +19,13 @@
 //! with a made character (--class: standard class N; --quiz the
 //! questionnaire's answers), --start with one starting at region R,
 //! location L (hex) outdoors (t) or in its dungeon (d); --shot runs N turns of that headless (the
-//! n-th --press key held on turn n) and writes the frame. Built with the
+//! n-th --press key held on turn n) and writes the frame. --quest FILE
+//! starts one of the game's quests with the new game (S0000977.QBN: the
+//! ghosts of Daggerfall's nights). Built with the
 //! "audio" feature the game has sound (the Engine's OPL writes through an
 //! OPL3 emulator, its voices mixed: audio.rs), played through aplay or
-//! pw-play, or with --shot written to --wav; --mute turns it off. --plot
+//! pw-play, or with --shot written to --wav (--song NAME: that song alone);
+//! --mute turns it off. --plot
 //! shows the old top-down plot of the world's objects in place of the
 //! view. --fixes turns on every optional fix of the original's own bugs,
 //! --fix the ones named (--list-fixes lists them; docs/fixes.md); without
@@ -665,6 +668,14 @@ fn start(img: &Image, opts: &Options, feed: daggerfall::engine::Feed, tap: &Tap,
     if create() && engine.restart().is_none() {
         eprintln!("the title menu stopped: {:?}", engine.h.errors);
     }
+    // --quest FILE: one of the game's quests started (S0000977.QBN: the
+    // ghosts of Daggerfall's nights, which the tutorial starts)
+    let args: Vec<String> = std::env::args().collect();
+    if let Some(q) = args.iter().position(|a| a == "--quest").and_then(|i| args.get(i + 1)) {
+        if !engine.start_quest(q) {
+            eprintln!("no quest {q}: {:?}", engine.h.errors);
+        }
+    }
     engine
 }
 
@@ -825,6 +836,20 @@ fn main() {
             opt("--press").map(|s| s.split(',').filter_map(|k| u8::from_str_radix(k, 16).ok()).collect()).unwrap_or_default();
         #[cfg(feature = "audio")]
         let (mut taker, mut mixer, mut pcm) = (audio::Taker::default(), audio::Mixer::default(), Vec::new());
+        // --song NAME: only that song of the game's (30FM.HMI, ..), as long as
+        // the turns, into --wav
+        #[cfg(feature = "audio")]
+        if let (Some(song), Some(wav)) = (opt("--song"), opt("--wav")) {
+            engine.play_song(&song);
+            for _ in 0..turns {
+                if let Some(mut b) = taker.take(&mut engine, TICK.as_secs_f64()) {
+                    b.voices.clear();
+                    pcm.extend(mixer.render(&b));
+                }
+            }
+            audio::write_wav(&wav, &pcm).expect("write the sound");
+            return;
+        }
         // --gpu N: the shot drawn by the modern renderer (gpu.rs) at N times
         // 320 x 200
         let gpu_scale: Option<u32> = opt("--gpu").and_then(|s| s.parse().ok());

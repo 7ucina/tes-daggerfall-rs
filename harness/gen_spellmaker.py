@@ -111,7 +111,11 @@ def main():
     e.record(0xcb552, 'G', calls, regs=('eax',))
     e.record(0x3f358, 'R', calls, regs=())
     e.record(0x12b49e, 'C', calls, regs=('eax', 'edx'))
-    e.record(0x7ca1f, 'T', calls, regs=('eax', 'edx', 'ebx', 'ecx'), pop=4)
+
+    def text(m):
+        calls.append('T %x %x %x %x %x' % (m.reg('eax'), m.reg('edx'), m.reg('ebx'), m.reg('ecx'), m.stack_arg(0)))
+        m.pop_args = 4
+    e.stub(0x7ca1f, text)
 
     def number(m):
         calls.append('U %x %x %x %x %x' % (m.reg('eax'), m.reg('edx'), m.reg('ebx'), m.reg('ecx'), m.stack_arg(0)))

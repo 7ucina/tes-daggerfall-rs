@@ -1,0 +1,8 @@
+# --start 14,0,t --date 170,600 --weather 0
+hud off
+wait 30
+rec desert
+lift 200 300
+hold 4D 200
+hold 48 100
+cut
