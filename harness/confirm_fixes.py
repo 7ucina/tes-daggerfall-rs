@@ -652,13 +652,216 @@ def shortcut_thumb(e):
     print('shortcut save thumbnail:', ' | '.join(out), '(should be: 7EE38 before 7B222)')
 
 
+def drop_gold(e):
+    """97DE2, dropping gold: the amount typed ([195B8C], asked for by
+    3F09F) comes off the gold carried (+85h) and nothing is made of it:
+    no object is allocated (8DCE3) and none given (97101)."""
+    p = 0x306000
+    made = []
+    out = []
+    for a in (0x8dce3, 0x97101):
+        e.stub(a, lambda m, a=a: (made.append('%X' % a), m.set_reg('eax', 0)))
+    e.stub(0x8c4e4, lambda m: m.set_reg('eax', 0))
+    for typed in (40, 100, 101, 0):
+        def ask(m, typed=typed):
+            m.w32(0x195b8c, typed)
+            m.set_reg('eax', 0)
+        e.stub(0x3f09f, ask)
+        e.write(p, bytes(0x230))
+        e.w32(p + 0x85, 100)
+        e.w32(PLAYER, p)
+        before = e.read(p, 0x230)
+        e.call(0x97de2)
+        after = e.read(p, 0x230)
+        other = [i for i in range(0x230) if before[i] != after[i] and not 0x85 <= i < 0x89]
+        out.append('%d of 100: %d left%s' % (typed, e.u32(p + 0x85), '' if not other else ', also %s' % other))
+    print('drop gold:', ' | '.join(out), '| objects made: %s (should be: a pile of the gold dropped)' % (made or 'none'))
+
+
+def skills_over_100(e):
+    """3CCA3, the skill tally, caps skills at 100 - with the equipment's
+    boosts (enchantment 10, +15) taken off by 66B7A before the cap and put
+    back by 66C5B after it. An item worn in slot 8 boosting skill 5: the
+    skill worn before and after the tally, and once taken off (94E25)."""
+    import dos
+    exe = sys.argv[1]
+    m, _, _, _ = dos.boot(exe, os.path.dirname(os.path.abspath(exe)), ['Z.CFG'])
+    m.call(0x8d8cc)
+    for a in (0x69938, 0x7cba1, 0x3ec2a, 0x3f09f, 0x6974e):
+        m.stub(a, lambda mm: mm.set_reg('eax', 0))
+    out = []
+    for base in (80, 90, 100):
+        player = m.call(0x8dce3, eax=m.u32(0x195ac4), edx=0, ebx=0x300)
+        pb = player + 0x47
+        m.write(pb, bytes(0x230))
+        m.w8(pb + 0x81, 5)
+        m.w32(0x195aa0, player)
+        m.w32(0x195be0, pb)
+        m.w32(0x195aa4, player)
+        item = m.call(0x8dce3, eax=player, edx=0, ebx=0x80)
+        m.w8(item, 2)
+        b = item + 0x47
+        for i in range(10):
+            m.w16(b + 0x43 + 4 * i, 0xffff)
+        m.w16(b + 0x43, 10)
+        m.w16(b + 0x45, 5)
+        m.w16(b + 0x20, 0x19)           # jewellery, kind 4: slot 8
+        m.w16(b + 0x22, 4)
+        m.w16(b + 0x2c, 50)             # its condition: not broken
+        m.w16(b + 0x2e, 50)
+        at = pb + 0x9d + 6 * 5
+        m.w16(at, base + 15)
+        m.w32(pb + 0x16f + 4 * 8, item)
+        m.call(0x3cca3, budget=20_000_000)
+        worn = m.u16(at)
+        m.call(0x94e25, budget=20_000_000)
+        out.append('%d+15: %d worn after the tally, %d taken off' % (base, worn, m.u16(at)))
+    print('skills over 100:', ' | '.join(out), '(right: base+15 worn, base taken off)')
+
+
+def lycan_vampire(e):
+    """2F2FA, a vampire's bite, tests the player's level and state but not
+    lycanthropy: a werebeast gets a vampirism pending (+1F3h the time,
+    +6Ch 0, +40h bit 4 - the vampire dream's test, rest.c) that 66352
+    refuses when 676A4 comes to it. A player made a werewolf by 66D3C,
+    bitten, the clock moved past the time."""
+    import dos
+    exe = sys.argv[1]
+    m, _, _, _ = dos.boot(exe, os.path.dirname(os.path.abspath(exe)), ['Z.CFG'])
+    m.call(0x8d8cc)
+    shown = []
+    for a in (0x69938, 0x7cba1, 0x3ec2a, 0x3f09f):
+        m.stub(a, lambda mm, a=a: (shown.append('%X' % a), mm.set_reg('eax', 0)))
+    player = m.call(0x8dce3, eax=m.u32(0x195ac4), edx=0, ebx=0x300)
+    pb = player + 0x47
+    m.write(pb, bytes(0x230))
+    m.w8(pb + 0x81, 5)
+    m.w32(0x195aa0, player)
+    m.w32(0x195be0, pb)
+    m.w32(0x195aa4, player)
+    cls = 0x302000
+    m.write(cls, bytes(0x4a))
+    m.w32(0x195bec, cls)
+    book = m.call(0x8dce3, eax=m.u32(0x195ac4), edx=0, ebx=0x3000)
+    m.write(book + 0x47, bytes(0x2000))
+    m.w8(book + 0x47 + 0x2f, 1)
+    m.w8(book + 0x47 + 0x49, 0x5c)
+    m.w32(0x195b04, book + 0x47)
+    m.w32(0x195bf4, 1000)
+
+    def state():
+        return 'pending %d, kind+1 %d, flags %02x, state %d' % (
+            m.u32(pb + 0x1f3), m.u16(pb + 0x6c), m.u8(pb + 0x40), m.u8(pb + 0x43))
+    m.call(0x66d3c, eax=0, budget=20_000_000)
+    out = ['a werewolf: ' + state()]
+    m.w8(pb + 0x40, m.u8(pb + 0x40) & 0xef)     # its own dream over
+    m.call(0x2f2fa)
+    out.append('bitten: ' + state())
+    due = m.u32(pb + 0x1f3)
+    m.w32(0x195bf4, due + 1)
+    del shown[:]
+    m.call(0x676a4, budget=20_000_000)
+    out.append('come due: ' + state() + ', shown %s' % (shown or 'nothing'))
+    print('lycanthrope and vampirism:', ' | '.join(out), '(should be: never infected, no dream)')
+
+
+def immunities(e):
+    """8ADC3 for Spider Touch (element 4) against each immunity bit of the
+    class alone: which ones stop the spiders' and scorpions' paralysis."""
+    tgt, res = 0x30a000, 0x30b000
+    out = []
+    flags = e.u8(0x185c3a + 4)
+    for bit in range(8):
+        landed = 0
+        for seed in range(100):
+            e.write(tgt, bytes(0x300))
+            r = bytearray(0x10)
+            r[1] = 1 << bit
+            e.write(res, bytes(r))
+            e.w32(0x18ddd8, 0)
+            e.w32(emu.RAND_SEED, seed * 7919 + 1)
+            landed += e.call(0x8adc3, eax=4, edx=flags, ebx=tgt, ecx=res, stack=[2, 0]) != 0
+        out.append('%02x: %d' % (1 << bit, landed))
+    print('Spider Touch lands of 100, by the class\'s immunity bit:', ' | '.join(out))
+
+
+def info_figures(e):
+    """The INFO box's figures, through the text expander 4633F: an
+    armour's %mod (46A00) divides its value (4CF37) by 10 where the doll's
+    numbers (92C.., [player + 44h] / 5) divide by 5; a weapon's %wdm
+    (49BAD) adds its material's word (17CF72) / 5 to the dice where the
+    blow (2D62F) adds a tenth."""
+    import dos
+    exe = sys.argv[1]
+    m, _, _, _ = dos.boot(exe, os.path.dirname(os.path.abspath(exe)), ['Z.CFG'])
+    item, src, dst = 0x306000, 0x307000, 0x307100
+
+    def text(code):
+        m.write(src, code + bytes(1))
+        m.write(dst, bytes(0x80))
+        m.call(0x4633f, eax=src, edx=dst, budget=5_000_000)
+        return bytes(m.read(dst, 0x80)).split(bytes(1))[0].decode('latin1')
+
+    def s16(a):
+        v = m.u16(a)
+        return v - 0x10000 if v & 0x8000 else v
+    m.w32(0x195a80, item)
+    out = []
+    for label, kind, mat in [('leather', 0, 0), ('chain', 1, 0)] + [('plate %d' % k, 2, k) for k in range(10)]:
+        m.write(item, bytes(0x80))
+        m.w16(item + 0x43, 0xffff)
+        m.w16(item + 0x20, 2)
+        m.w16(item + 0x22, 1)
+        m.w8(item + 0x36, mat)
+        m.w8(item + 0x37, kind)
+        value = m.call(0x4cf37, eax=item + 0, edx=item) & 0xffff
+        out.append('%s: %s, doll +%d' % (label, text(b'%mod'), value // 5))
+    print('info armour:', ' | '.join(out))
+    out = []
+    for mat in range(10):
+        m.write(item, bytes(0x80))
+        m.w16(item + 0x43, 0xffff)
+        m.w16(item + 0x20, 3)
+        m.w8(item + 0x36, mat)
+        w = s16(0x17cf72 + 2 * mat)
+        lo, hi, t = s16(0x17cf86), s16(0x17cf88), int(w / 10)
+        out.append('metal %d (word %d): %s, struck %d-%d' % (mat, w, text(b'%wdm'), lo + t, hi + t))
+    print('info damage (weapon kind 0):', ' | '.join(out))
+
+
+def item_maker(e):
+    """574DA, the item maker's pick list of the positive types (180A7A):
+    "Low damage vs" (14h, in the other list) is kept for weapons, but "Cast
+    when strikes" (2) and "Potent vs" (4) - read only from the block of a
+    weapon that strikes (2E2CF, 2E55C) - are offered on any item."""
+    item, work = 0x306000, 0x310000
+    e.stub(0x7d3ca, lambda m: m.set_reg('eax', 0))
+    out = []
+    for label, group in (('armour', 2), ('weapon', 3), ('ring', 0x19)):
+        for names, first in ((0x180a7a, 0), (0x180b0a, 0xf)):
+            e.write(item, bytes(0x80))
+            e.w16(item + 0x20, group)
+            e.w32(0x199908, item)
+            e.w32(0x195c44, work)
+            e.write(0x199868, bytes([0xff]) * 0x78)
+            e.write(0x190ce4, bytes([0xff]) * 10)
+            e.call(0x574da, eax=names, edx=first)
+            kinds = []
+            while e.u32(0x190ee4 + 4 * len(kinds)):
+                kinds.append('%x' % (first + e.u8(work + 0xfa00 + len(kinds))))
+            out.append('%s: %s' % (label, ' '.join(kinds)))
+    print('item maker:', ' | '.join(out), '(2 and 4 should be the weapon\'s only, as 14 is)')
+
+
 CHECKS = {'dodging': dodging, 'group_bonus': group_bonus, 'expertise': expertise, 'magery': magery,
           'plea': plea, 'sentence': sentence, 'holiday': holiday,
           'guild_byte': guild_byte, 'date_suffix': date_suffix, 'reflexes': reflexes,
           'magic_immunity': magic_immunity, 'restart_items': restart_items,
           'disease_save': disease_save, 'cancel_refund': cancel_refund,
           'forbidden_h2h': forbidden_h2h, 'open_door': open_door, 'lycan_recast': lycan_recast,
-          'shortcut_thumb': shortcut_thumb}
+          'shortcut_thumb': shortcut_thumb, 'drop_gold': drop_gold,
+          'skills_over_100': skills_over_100, 'lycan_vampire': lycan_vampire, 'immunities': immunities,
+          'info_figures': info_figures, 'item_maker': item_maker}
 
 
 def main():

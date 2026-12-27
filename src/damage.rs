@@ -78,11 +78,18 @@ impl<H: HitHooks> ScreenHooks for HitCalls<'_, H> {
     }
 }
 
+/// `LYCAN_VAMPIRE` (fixes.rs): a werebeast takes no second curse, which
+/// 66D3C and 66352 would refuse when it came due. The original infects it
+/// all the same (kept without the fix).
+fn spared(m: &Machine) -> bool {
+    m.fix(&crate::fixes::LYCAN_VAMPIRE) && crate::disease::is_werebeast(m)
+}
+
 /// 2F288: lycanthropy (kind 0 werewolf, 1 wereboar). Infects the player
 /// record whoever was hit, as the original does.
 pub fn infect_lycanthropy(m: &mut Machine, kind: u32) {
     let p = m.r32(PLAYER);
-    if m.r8(p + 0x81) == 1 || m.r8(p + 0x43) > 7 {
+    if m.r8(p + 0x81) == 1 || m.r8(p + 0x43) > 7 || spared(m) {
         return;
     }
     let at = m.r32(GAME_TIME).wrapping_add(0x10E0);
@@ -94,7 +101,7 @@ pub fn infect_lycanthropy(m: &mut Machine, kind: u32) {
 /// 2F2FA: vampirism; same guards and target as lycanthropy.
 pub fn infect_vampirism(m: &mut Machine) {
     let p = m.r32(PLAYER);
-    if m.r8(p + 0x81) == 1 || m.r8(p + 0x43) > 7 {
+    if m.r8(p + 0x81) == 1 || m.r8(p + 0x43) > 7 || spared(m) {
         return;
     }
     let at = m.r32(GAME_TIME).wrapping_add(0x10E0);

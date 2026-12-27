@@ -98,10 +98,13 @@ is the camera's parent, never walked). **Open mutation survivors: 0.**
   tests/fixes_*.rs show each both ways.
 - **Catalogue:** 18 fixes (bits 0..17). fix-investigate-2 confirmed and
   fixed ForbiddenHandToHand and OpenSpellLockLevel, and showed
-  LycanthropyRecastCrash is RecastMissingSpell (covered). Still
-  unreproduced: the catalogue's remaining Unconfirmed rows (the poison and
-  High Elf paralysis reports, DroppedGoldVanishes, ItemMakerWeaponOnly,
-  InfoArmourValues, SkillsOver100, LycanVampire).
+  LycanthropyRecastCrash is RecastMissingSpell (covered); fix-thumbnail
+  added ShortcutSaveThumbnail (bit 18). fix-investigate-3 (2026-12-27)
+  took the remaining Unconfirmed rows: DroppedGoldVanishes, LycanVampire,
+  InfoArmourValue, InfoDamageRange and ItemMakerWeaponOnly confirmed and
+  fixed (bits 19..23, 24 fixes in all), SkillsOver100 and the poison
+  immunity report shown not to be bugs of 1.07.213. Still unreproduced:
+  the High Elf paralysis report alone.
 
 ## Known debts (still open, from docs/rounds/*.md)
 

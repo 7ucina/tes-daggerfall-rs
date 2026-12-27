@@ -1251,7 +1251,9 @@ pub fn hidden_share(m: &mut Machine) {
 }
 
 /// 97DE2: drop gold: the amount typed (8C4E4 into [195B8C]) comes off the
-/// gold carried when it is between 1 and what is carried.
+/// gold carried when it is between 1 and what is carried - and is gone,
+/// nothing made of it (kept). `DROPPED_GOLD_VANISHES` (fixes.rs) lays it in
+/// the window's pile; over a shop's list the gold stays with the player.
 pub fn drop_gold(m: &mut Machine, h: &mut impl ActionHooks) {
     let gold = m.r32(PLAYER).wrapping_add(0x85);
     if m.r32(gold) == 0 {
@@ -1262,8 +1264,22 @@ pub fn drop_gold(m: &mut Machine, h: &mut impl ActionHooks) {
     let n = m.r32(0x19_5B8C);
     let gold = m.r32(PLAYER).wrapping_add(0x85);
     if n as i32 >= 1 && n <= m.r32(gold) {
+        if m.fix(&crate::fixes::DROPPED_GOLD_VANISHES) && (m.r32(SHOP_KIND) != 0 || gold_pile(m, h, n).is_none()) {
+            return;
+        }
         m.w32(gold, m.r32(gold).wrapping_sub(n));
     }
+}
+
+/// `n` gold pieces (1Ch/0, as 5FA0E's treasure) in the window's pile, where
+/// an item dropped by 946D4 goes; None where the pool has no room.
+fn gold_pile(m: &mut Machine, h: &mut impl ActionHooks, n: u32) -> Option<()> {
+    let o = crate::invuse::make_carried(m, h, m.r32(PILE), 0x1C, 0)?;
+    m.w32(o + 0x47 + 0x24, n);
+    place_at_camera(m, o);
+    let id = world_id(m);
+    m.w32(o + 0x1F, id);
+    Some(())
 }
 
 /// 921CC: an item handed back: an arrows stack's count cleared, a lent

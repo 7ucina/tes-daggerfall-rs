@@ -171,9 +171,52 @@ pub const SHORTCUT_SAVE_THUMBNAIL: Fix = Fix {
     cause: "425F2 opens the save screen 7B222(1) on ctrl+B without the screen's thumbnail 7EE38, which only the options screen 4330A takes; IMAGE.RAW gets whatever [147954] + 5DC0h last held",
 };
 
+/// DroppedGoldVanishes (round fix-investigate-3).
+pub const DROPPED_GOLD_VANISHES: Fix = Fix {
+    bit: 19,
+    name: "DroppedGoldVanishes",
+    summary: "Gold dropped lies in the pile and can be picked up again",
+    cause: "97DE2 takes the amount typed off the player's gold (+85h) and makes nothing of it",
+};
+
+/// LycanVampire (round fix-investigate-3).
+pub const LYCAN_VAMPIRE: Fix = Fix {
+    bit: 20,
+    name: "LycanVampire",
+    summary: "A werebeast isn't infected with a second curse (its dream) that never takes hold",
+    cause: "2F2FA/2F288 test the level and the state (+43h) but not lycanthropy, which 66352/66D3C refuse when 676A4 comes to the curse",
+};
+
+/// InfoArmourValue (round fix-investigate-3; the catalogue's
+/// InfoArmourValues, its armour half).
+pub const INFO_ARMOUR_VALUE: Fix = Fix {
+    bit: 21,
+    name: "InfoArmourValue",
+    summary: "An armour's INFO gives the value the paper doll shows, not half of it",
+    cause: "46A00 (%mod) divides the armour's value 4CF37 by 10, the doll's numbers (92ED8) by 5",
+};
+
+/// InfoDamageRange (round fix-investigate-3; the catalogue's
+/// InfoArmourValues, its damage half).
+pub const INFO_DAMAGE_RANGE: Fix = Fix {
+    bit: 22,
+    name: "InfoDamageRange",
+    summary: "A weapon's INFO gives the damage it does, not twice its material's bonus",
+    cause: "49BAD (%wdm) adds a fifth of the material's word (17CF72), the blow 2D62F a tenth",
+};
+
+/// ItemMakerWeaponOnly (round fix-investigate-3).
+pub const ITEM_MAKER_WEAPON_ONLY: Fix = Fix {
+    bit: 23,
+    name: "ItemMakerWeaponOnly",
+    summary: "The item maker offers \"Cast when strikes\" and \"Potent vs\" for weapons only",
+    cause: "574DA keeps only type 14h (\"Low damage vs\") for weapons; types 2 and 4, which nothing but a striking weapon's block is read for (2E2CF, 2E55C), are offered and charged on any item",
+};
+
 /// Every fix, by bit. Bits 0..11 the catalogue's confirmed twelve
 /// (docs/fixes-catalogue.md), 12..15 fix-investigate's, 16..17
-/// fix-investigate-2's, 18 fix-thumbnail's; the next free bit is 19.
+/// fix-investigate-2's, 18 fix-thumbnail's, 19..23
+/// fix-investigate-3's; the next free bit is 24.
 pub const ALL: &[Fix] = &[
     DODGING_INVERTED,
     GROUP_BONUS_DROPPED,
@@ -194,6 +237,11 @@ pub const ALL: &[Fix] = &[
     FORBIDDEN_HAND_TO_HAND,
     OPEN_SPELL_LOCK_LEVEL,
     SHORTCUT_SAVE_THUMBNAIL,
+    DROPPED_GOLD_VANISHES,
+    LYCAN_VAMPIRE,
+    INFO_ARMOUR_VALUE,
+    INFO_DAMAGE_RANGE,
+    ITEM_MAKER_WEAPON_ONLY,
 ];
 
 /// The fix named `name` (without regard to case).

@@ -195,6 +195,10 @@ fn excluded(m: &Machine, rows: u32, kind: u32, sub: Option<u32>) -> bool {
 /// (58A31), not 12h or 13h, not 0Fh or 15h with negative type 0 or 6
 /// chosen (57E76, 57EDB). Each entry's index noted at the work buffer +
 /// FA00h.
+///
+/// Kept bug: "Cast when strikes" (2) and "Potent vs" (4) are offered on any
+/// item, though only a striking weapon's are ever read (2E2CF, 2E55C).
+/// `ITEM_MAKER_WEAPON_ONLY` (fixes.rs) keeps them, like 14h, for weapons.
 pub fn type_list(m: &mut Machine, h: &mut impl MakerHooks, names: u32, kind: u32) -> Option<()> {
     let (mut n, mut idx, mut kind, mut p) = (0u32, 0u32, kind, names);
     loop {
@@ -205,8 +209,9 @@ pub fn type_list(m: &mut Machine, h: &mut impl MakerHooks, names: u32, kind: u32
             break;
         }
         let k = s16(kind) as i32;
+        let weapons = k == 0x14 || (matches!(k, 2 | 4) && m.fix(&crate::fixes::ITEM_MAKER_WEAPON_ONLY));
         let skip = excluded(m, 10, kind, None)
-            || (m.r16(m.r32(ITEM).wrapping_add(0x20)) != 3 && k == 0x14)
+            || (m.r16(m.r32(ITEM).wrapping_add(0x20)) != 3 && weapons)
             || item::has_all(m, k)
             || k == 0x12
             || k == 0x13

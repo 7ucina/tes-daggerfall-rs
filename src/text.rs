@@ -623,11 +623,14 @@ fn handler(m: &mut Machine, h: &mut impl TextHooks, at: u32) -> Option<u32> {
             WORK
         }
         0x4_9BAD => {
-            // %wdm: the weapon's damage range with its material's bonus
+            // %wdm: the weapon's damage range with its material's bonus -
+            // a fifth of the material's word, where the blow 2D62F adds a
+            // tenth (kept; `INFO_DAMAGE_RANGE` gives the blow's)
             let item = m.r32(ITEM);
             let k = m.r16(item + 0x22) as u32;
             let mat = m.r8(item + 0x36) as u32;
-            let bonus = (m.r16(0x17_CF72 + 2 * mat) as i16 as i32) / 5;
+            let share = if m.fix(&crate::fixes::INFO_DAMAGE_RANGE) { 10 } else { 5 };
+            let bonus = (m.r16(0x17_CF72 + 2 * mat) as i16 as i32) / share;
             let lo = ((m.r16(0x17_CF86 + 4 * k) as i16 as i32) + bonus).max(0);
             let hi = ((m.r16(0x17_CF88 + 4 * k) as i16 as i32) + bonus).max(0);
             mc_site(m, PARSE_C, 0x697);
@@ -955,14 +958,16 @@ fn handler(m: &mut Machine, h: &mut impl TextHooks, at: u32) -> Option<u32> {
             }
         }
         // %mod: the weapon's modifier: its kind above 6 less 6, else its
-        // material's (4CF37) / 10
+        // material's (4CF37) / 10 - an armour's too, where the doll shows
+        // a fifth (kept; `INFO_ARMOUR_VALUE` gives the doll's)
         0x4_6A00 => {
             let item = m.r32(ITEM);
             let k = m.r16(item + 0x22) as i32;
             if k >= 7 {
                 plus(m, k - 6, WORK)
             } else {
-                let v = material_bonus(m, item) / 10;
+                let armour = m.r16(item + 0x20) == 2 && m.fix(&crate::fixes::INFO_ARMOUR_VALUE);
+                let v = material_bonus(m, item) / if armour { 5 } else { 10 };
                 plus(m, v, WORK)
             }
         }
