@@ -87,7 +87,8 @@ game has sound through `aplay` or `pw-play` (`--mute` turns it off).
   more overcast;
   `--date DAY[,MINUTE]` starts a new game on that day of the year (0 to
   359, 180 midsummer), in its season's pictures;
-  `GPU_TRACE=FILE` writes each frame's game and GPU times). It draws a
+  `GPU_TRACE=FILE` writes each frame's game and GPU times; docs/BENCHMARK.md
+  sets it beside Daggerfall Unity). It draws a
   1920x1200 frame in about 2 ms (dungeons) to 5 ms (woods, cities) on an
   RTX 3060 Ti
 - `--shot F --song NAME --wav OUT --turns N` (with sound built in): one of

@@ -11,7 +11,7 @@
 //! the install's SAVEn directories (or --saves DIR's), and those there are
 //! put on its disk at the start for the load screen.
 //!   daggerfall [--intro] [--quick | --class N | --quiz ABC.. | --start R,L,t|d] [--name NAME]
-//!               [--saves DIR] [--mute] [--plot] [--fixes | --fix A,B..] [--list-fixes] [--fps N]
+//!               [--saves DIR] [--load N] [--fullscreen] [--mute] [--plot] [--fixes | --fix A,B..] [--list-fixes] [--fps N]
 //!               [--enhanced | --far KM] [--terrain] [--gpu [--gpu-near] [--gpu-crisp] [--gpu-narrow] [--gpu-no-grass]]
 //!   daggerfall --play SCRIPT [--out DIR] ...    (headless: script.rs)
 //!   daggerfall --shot OUT.ppm [--turns N] [--press SCAN,...] [--wav OUT.wav] (and the above)
@@ -21,7 +21,9 @@
 //! location L (hex) outdoors (t) or in its dungeon (d); --shot runs N turns of that headless (the
 //! n-th --press key held on turn n) and writes the frame. --quest FILE
 //! starts one of the game's quests with the new game (S0000977.QBN: the
-//! ghosts of Daggerfall's nights). Built with the
+//! ghosts of Daggerfall's nights). --load N goes straight into save slot N;
+//! after --shot or --play, --save N writes one (to --saves DIR), and --gpu-size WxH is
+//! the picture's or the window's size. Built with the
 //! "audio" feature the game has sound (the Engine's OPL writes through an
 //! OPL3 emulator, its voices mixed: audio.rs), played through aplay or
 //! pw-play, or with --shot written to --wav (--song NAME: that song alone);
@@ -260,7 +262,11 @@ struct Shared {
     frame: Box<[u8; W * H]>,
     /// The game's DAC palette, once it has sent one (else PAL.PAL's).
     pal: Option<[u32; 256]>,
-    /// Counts the frames published: the window draws only a new one.
+    /// The frame (`shown`) the window took last.
+    taken: u64,
+    /// The window's event loop, woken when a frame is published.
+    wake: Option<winit::event_loop::EventLoopProxy<()>>,
+    /// Counts the frames published.
     shown: u64,
     stopped: bool,
     /// The cursor's last window position, for the mouse's motion.
@@ -285,6 +291,11 @@ fn publish_scene(link: &Link, m: &Machine, dac: &[u8], scene: Option<daggerfall:
     s.scene = scene.map(Arc::new);
     show(m, &mut s.frame);
     s.shown += 1;
+    // the window told at once (its own clock would now and then just miss a
+    // frame and show it a whole one late)
+    if let Some(w) = &s.wake {
+        let _ = w.send_event(());
+    }
     if let Some(p) = dac_palette(dac) {
         s.pal = Some(p);
     }
@@ -307,6 +318,30 @@ fn load_saves(engine: &mut Engine, root: &std::path::Path) {
             if let Err(e) = engine.put_save_files(slot, &files) {
                 eprintln!("{}: {e}", dir.display());
             }
+        }
+    }
+}
+
+/// --load N: save slot N (of --saves DIR or the install) loaded at once.
+fn load_slot(engine: &mut Engine) {
+    let args: Vec<String> = std::env::args().collect();
+    let slot = args.iter().position(|a| a == "--load").and_then(|i| args.get(i + 1)).and_then(|v| v.parse::<u32>().ok());
+    if let Some(n) = slot.filter(|n| *n < 6) {
+        if let Err(e) = engine.load(n) {
+            eprintln!("slot {n}: {e}");
+        }
+    }
+}
+
+/// --save N, after a --shot or --play: the game as it now stands written to
+/// slot N of --saves DIR (never into the install unasked).
+fn save_slot(engine: &mut Engine, opt: &dyn Fn(&str) -> Option<String>) {
+    let slot = opt("--save").and_then(|v| v.parse::<u32>().ok()).filter(|n| *n < 6);
+    if let (Some(n), Some(root)) = (slot, opt("--saves")) {
+        engine.h.feed = None;
+        match engine.save(n, &opt("--name").unwrap_or_else(|| format!("slot {n}"))) {
+            Ok(()) => flush_saves(engine, std::path::Path::new(&root), &mut Default::default()),
+            Err(e) => eprintln!("slot {n}: {e}"),
         }
     }
 }
@@ -354,8 +389,40 @@ fn flush_saves(engine: &Engine, root: &std::path::Path, done: &mut std::collecti
     }
 }
 
+/// GPU_FRAMES=FILE: when each frame of the --gpu window was handed over
+/// (CLOCK_MONOTONIC seconds, a line each).
+fn log_frame() {
+    use std::io::Write;
+    static OUT: std::sync::OnceLock<Option<Mutex<std::io::BufWriter<std::fs::File>>>> = std::sync::OnceLock::new();
+    static ZERO: std::sync::OnceLock<(Instant, f64)> = std::sync::OnceLock::new();
+    let out = OUT.get_or_init(|| std::env::var_os("GPU_FRAMES").and_then(|p| std::fs::File::create(p).ok()).map(|f| Mutex::new(std::io::BufWriter::new(f))));
+    let Some(out) = out else { return };
+    // (the clock since the start of the machine, as other tools log it)
+    let (t0, base) = *ZERO.get_or_init(|| {
+        let up = std::fs::read_to_string("/proc/uptime").ok().and_then(|s| s.split(' ').next()?.parse().ok());
+        (Instant::now(), up.unwrap_or(0.0))
+    });
+    let mut out = out.lock().unwrap();
+    let _ = writeln!(out, "{:.6}", base + t0.elapsed().as_secs_f64());
+    let _ = out.flush();
+}
+
+/// GPU_UNCAPPED=1, for measuring: the --gpu window's frames as fast as they
+/// come, each a turn of the game (which so runs fast), with no vsync.
+fn uncapped() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("GPU_UNCAPPED").is_some() && std::env::args().any(|a| a == "--gpu"))
+}
+
 /// Wait for the next tick; the input held then (its motion taken).
 fn next_input(link: &Link, next: &mut Instant) -> Input {
+    if uncapped() {
+        // no pace but the window's: the last frame taken to be drawn first
+        while { let s = link.lock().unwrap(); s.taken < s.shown } {
+            std::thread::sleep(Duration::from_micros(20));
+        }
+        *next = Instant::now();
+    }
     let now = Instant::now();
     if *next > now {
         std::thread::sleep(*next - now);
@@ -452,14 +519,16 @@ impl App {
         if let (Some(window), Some(g)) = (&self.window, self.gpu.as_mut()) {
             let size = window.inner_size();
             let (scene, dac) = {
-                let s = self.link.lock().unwrap();
+                let mut s = self.link.lock().unwrap();
                 self.frame.copy_from_slice(&s.frame[..]);
                 self.drawn = s.shown;
+                s.taken = s.shown;
                 let pal = s.pal.unwrap_or(self.pal);
                 let dac: Vec<u8> = pal.iter().flat_map(|&c| [(c >> 18) as u8 & 63, (c >> 10) as u8 & 63, (c >> 2) as u8 & 63]).collect();
                 (s.scene.clone(), dac)
             };
             g.present(scene.as_deref(), &dac, &self.frame[..], size.width, size.height);
+            log_frame();
             return;
         }
         let (Some(window), Some(surface)) = (&self.window, &mut self.surface) else { return };
@@ -506,6 +575,19 @@ impl ApplicationHandler for App {
         let attrs = Window::default_attributes()
             .with_title("Daggerfall (port)")
             .with_inner_size(winit::dpi::LogicalSize::new(W as u32 * SCALE, H as u32 * SCALE));
+        // --gpu-size WxH: the window's size in the screen's own pixels
+        let args: Vec<String> = std::env::args().collect();
+        let opt = |n: &str| args.iter().position(|a| a == n).and_then(|i| args.get(i + 1)).cloned();
+        let attrs = match gpu_size(&opt) {
+            Some((w, h)) => attrs.with_inner_size(winit::dpi::PhysicalSize::new(w, h)).with_decorations(false),
+            None => attrs,
+        };
+        // --fullscreen: borderless over the whole screen
+        let attrs = if args.iter().any(|a| a == "--fullscreen") {
+            attrs.with_fullscreen(Some(winit::window::Fullscreen::Borderless(None)))
+        } else {
+            attrs
+        };
         let window = Arc::new(el.create_window(attrs).expect("window"));
         if self.use_gpu {
             self.gpu = gpu::Windowed::new(window.clone());
@@ -569,9 +651,15 @@ impl ApplicationHandler for App {
         }
     }
 
+    fn user_event(&mut self, _: &ActiveEventLoop, _: ()) {
+        if let Some(w) = self.window.as_ref().filter(|_| self.link.lock().unwrap().shown != self.drawn) {
+            w.request_redraw();
+        }
+    }
+
     fn about_to_wait(&mut self, el: &ActiveEventLoop) {
         let now = Instant::now();
-        if now >= self.next {
+        if now >= self.next || uncapped() {
             self.next = now + tick();
             // only a new frame: the system's own redraws (an expose, a
             // resize) come as RedrawRequested regardless
@@ -582,7 +670,7 @@ impl ApplicationHandler for App {
         if self.link.lock().unwrap().stopped {
             el.exit();
         }
-        el.set_control_flow(ControlFlow::WaitUntil(self.next));
+        el.set_control_flow(if uncapped() { ControlFlow::Poll } else { ControlFlow::WaitUntil(self.next) });
     }
 }
 
@@ -590,7 +678,7 @@ impl ApplicationHandler for App {
 /// window's input (the original's start): unless --quick, --class or
 /// --quiz asks for the made character.
 fn create() -> bool {
-    !std::env::args().any(|a| ["--quick", "--class", "--quiz", "--start"].contains(&a.as_str()))
+    !std::env::args().any(|a| ["--quick", "--class", "--quiz", "--start", "--load"].contains(&a.as_str()))
 }
 
 /// The game as the original's main starts it: the world set up (a made
@@ -668,6 +756,7 @@ fn start(img: &Image, opts: &Options, feed: daggerfall::engine::Feed, tap: &Tap,
     if create() && engine.restart().is_none() {
         eprintln!("the title menu stopped: {:?}", engine.h.errors);
     }
+    load_slot(&mut engine);
     // --quest FILE: one of the game's quests started (S0000977.QBN: the
     // ghosts of Daggerfall's nights, which the tutorial starts)
     let args: Vec<String> = std::env::args().collect();
@@ -799,6 +888,7 @@ fn main() {
                 flush_saves(e, root, &mut saved);
             }
         });
+        save_slot(&mut engine, &opt);
         println!("{:?}", engine.state());
         return;
     }
@@ -808,6 +898,14 @@ fn main() {
         // game starts there instead of in its dungeon
         let mut engine = Engine::new_game(&img, &opts).unwrap_or_else(|s| panic!("new game: {s}"));
         long_view(&mut engine);
+        if let Some(root) = opt("--load").and_then(|_| saves_root(&opt)) {
+            load_saves(&mut engine, &root);
+            load_slot(&mut engine);
+        }
+        // --fps N: a turn is a frame of the window's at that pace, not a tick
+        if let Some(fps) = opt("--fps").and_then(|s| s.parse::<f64>().ok()).filter(|f| *f > 0.0) {
+            engine.h.frame_counts = (8.0 * 1000.0 / 54.925 / fps).round().clamp(1.0, 8.0) as u32;
+        }
         let turns: u32 = opt("--turns").and_then(|s| s.parse().ok()).unwrap_or(10);
         // --intro: the intro played instead, clicked away at frame --turns;
         // the shot is that frame
@@ -870,7 +968,7 @@ fn main() {
             engine.h.scene_wide = gpu_wide();
         }
         // GPU_TRACE=FILE: each turn's game time and, with --gpu, a whole GPU
-        // frame's (drawn at 1920 x 1200 and waited for), to FILE (ms)
+        // frame's (drawn at --gpu-size, or 1920 x 1200, and waited for), to FILE (ms)
         let trace = std::env::var("GPU_TRACE").ok();
         let mut tracer = trace.as_ref().and(gpu_scale).and_then(|_| gpu::headless());
         let mut times = String::new();
@@ -885,7 +983,8 @@ fn main() {
                     let mut frame = Box::new([0; W * H]);
                     show(&engine.m, &mut frame);
                     let t1 = Instant::now();
-                    g.draw_wait(sc, &frame[..], 1920, 1200);
+                    let (w, h) = gpu_size(&opt).unwrap_or((1920, 1200));
+                    g.draw_wait(sc, &frame[..], w, h);
                     draw = t1.elapsed().as_secs_f64() * 1000.0;
                 }
                 times.push_str(&format!("{t} {game:.3} {draw:.3}\n"));
@@ -905,6 +1004,7 @@ fn main() {
         if let Some(f) = &trace {
             std::fs::write(f, &times).expect("write the trace");
         }
+        save_slot(&mut engine, &opt);
         let mut frame = Box::new([0; W * H]);
         show(&engine.m, &mut frame);
         let pal = dac_palette(&engine.h.dac).unwrap_or(pal);
@@ -959,8 +1059,12 @@ fn main() {
         shown: 0,
         stopped: false,
         last: None,
+        taken: 0,
+        wake: None,
         scene: None,
     }));
+    let el = EventLoop::new().expect("event loop");
+    link.lock().unwrap().wake = Some(el.create_proxy());
     let game = link.clone();
     let intro = args.iter().any(|a| a == "--intro");
     let root = saves_root(&opt);
@@ -988,6 +1092,5 @@ fn main() {
         size: (0, 0),
         cols: Vec::new(),
     };
-    let el = EventLoop::new().expect("event loop");
     el.run_app(&mut app).expect("run");
 }

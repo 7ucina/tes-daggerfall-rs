@@ -48,7 +48,8 @@
 //!
 //! For working on it: GPU_WGSL=FILE reads the shaders from a file,
 //! GPU_CORNERS=1 shows the corner shade alone, GPU_TIMES=1 and
-//! GPU_TRACE=FILE give the times.
+//! GPU_TRACE=FILE give the times; in the window, GPU_FRAMES=FILE each
+//! frame's moment and GPU_UNCAPPED=1 frames as fast as they come.
 
 use std::collections::HashMap;
 
@@ -921,7 +922,11 @@ impl Gpu {
             // a new ground: its pictures' layers made here, its vertices on a
             // thread of their own (the old ground drawn meanwhile)
             let wanted: Vec<u32> = (0..64).map(|r| (g.file << 7) | r).chain((0..0x21).map(|r| (g.flat_file << 7) | r)).collect();
+            // (one being uploaded is on its way: made again it would start
+            // its upload over, for ever where that outlasts the making)
+            let pending = self.uploads.iter().any(|u| u.slot == Slot::Ground && u.key == g.key);
             if self.ground.as_ref().is_none_or(|c| c.0 != g.key)
+                && !pending
                 && self.ground_job.as_ref().is_none_or(|j| j.0 != g.key)
                 && self.pictures.all_ready(wanted)
             {
@@ -2226,7 +2231,7 @@ impl Windowed {
             format,
             width: size.width.max(1),
             height: size.height.max(1),
-            present_mode: wgpu::PresentMode::AutoVsync,
+            present_mode: if std::env::var_os("GPU_UNCAPPED").is_some() { wgpu::PresentMode::AutoNoVsync } else { wgpu::PresentMode::AutoVsync },
             desired_maximum_frame_latency: 2,
             alpha_mode: caps.alpha_modes[0],
             view_formats: vec![],
