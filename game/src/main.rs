@@ -15,7 +15,8 @@
 //!               [--enhanced | --far KM] [--terrain] [--gpu [--gpu-near] [--gpu-crisp] [--gpu-narrow] [--gpu-no-grass]]
 //!   daggerfall --play SCRIPT [--out DIR] ...    (headless: script.rs)
 //!   daggerfall --shot OUT.ppm [--turns N] [--press SCAN,...] [--wav OUT.wav] (and the above)
-//! (DAGGER_EXE: FALL.EXE.) --quick, --class or --quiz skip the title menu
+//! The game is looked for in --game FOLDER, DAGGER_EXE (its FALL.EXE), ../ESdagger
+//! and Steam's folder (find.rs). --quick, --class or --quiz skip the title menu
 //! with a made character (--class: standard class N; --quiz the
 //! questionnaire's answers), --start with one starting at region R,
 //! location L (hex) outdoors (t) or in its dungeon (d); --shot runs N turns of that headless (the
@@ -59,6 +60,7 @@ use winit::window::{Window, WindowId};
 
 #[cfg(feature = "audio")]
 mod audio;
+mod find;
 mod gpu;
 mod script;
 
@@ -847,7 +849,10 @@ fn main() {
         }
         return;
     }
-    let exe = Image::path();
+    // the player's game, named to everything after through DAGGER_EXE
+    let exe = find::game(opt("--game").as_deref());
+    // SAFETY: as above, still the only thread
+    unsafe { std::env::set_var("DAGGER_EXE", &exe) };
     let opts = options(&opt);
     let pal = palette(&exe);
     PLOT.store(args.iter().any(|a| a == "--plot"), std::sync::atomic::Ordering::Relaxed);

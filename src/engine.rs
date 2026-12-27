@@ -2940,7 +2940,9 @@ impl crate::vid::VidHooks for Vid<'_> {
         crate::xninit::model_int(m, 0x21, r);
         if ah == 0x3D && r.cf {
             let base = name.rsplit(['\\', ':']).next().unwrap_or("");
-            if let Ok(h) = m.dos.open(&format!("C:\\ARENA2\\{base}")) {
+            // (or in Steam's copy of the CD, DFCD)
+            let at = ["ARENA2", "DFCD\\DAGGER\\ARENA2"].iter().find_map(|d| m.dos.open(&format!("C:\\{d}\\{base}")).ok());
+            if let Some(h) = at {
                 r.cf = false;
                 r.eax = h as u32;
             }

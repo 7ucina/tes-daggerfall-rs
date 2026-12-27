@@ -6,7 +6,7 @@ tests replay the cases in the port and compare. It is 640 MB, so the
 published repository leaves it out; a test that finds none stops with "no
 test data" and this file's name. Building and playing need none of it.
 
-Make it from your own copy of the game (README, "Working", for the setup;
+Make it from your own copy of the game (docs/DEVELOPING.md, "Working", for the setup;
 1.07.213's FALL.EXE and ARENA2 in `re/game`). One file:
 
     .venv/bin/python -I harness/gen_monhit.py re/game/FALL.EXE > tests/vectors/monhit.txt

@@ -85,7 +85,7 @@ is the camera's parent, never walked). **Open mutation survivors: 0.**
 
 ## Playing and the optional fixes
 
-- **daggerfall plays the game** (README "Playing"): it starts as main
+- **daggerfall plays the game** (docs/OPTIONS.md): it starts as main
   does (Engine::restart into the title menu), shows the game's own
   screen, takes the whole keyboard and the mouse (the icon bar through
   `mouse_at_read`, checked against the original in the 24th turns block),
