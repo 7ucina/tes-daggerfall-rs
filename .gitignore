@@ -5,3 +5,10 @@ __pycache__/
 /.venv/
 # Agent worktrees.
 /.claude/
+# Films and recordings (they hold the game's own art, music and voices).
+*.mp4
+*.mkv
+*.webm
+*.avi
+*.mov
+*.wav
