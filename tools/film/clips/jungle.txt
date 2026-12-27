@@ -1,0 +1,9 @@
+# --start 2D,0,t --date 170,560 --weather 0
+hud off
+wait 10
+lift 250 1
+hold 4D 130
+rec jungle
+pan 1
+wait 260
+cut

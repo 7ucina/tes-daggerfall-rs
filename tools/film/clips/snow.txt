@@ -1,0 +1,11 @@
+# --start 11,4CF,t --date 10,700 --weather 5
+hud off
+hold 48 400
+hold 4D 48
+hold 48 60
+rec snow
+hold 48 60
+pan -2
+hold 48 180
+pan 0
+cut

@@ -1,0 +1,9 @@
+# --weather 0
+hud off
+stand 210 3 420 590 0
+wait 20
+rec hall
+pan 1
+hold 48 40
+wait 200
+cut

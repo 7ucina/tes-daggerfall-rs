@@ -1,0 +1,5 @@
+# --start 11,4CF,t --date 170,700 --weather 0
+wait 60
+rec gate
+hold 48 360
+cut

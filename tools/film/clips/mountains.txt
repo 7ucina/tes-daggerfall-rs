@@ -1,0 +1,11 @@
+# --start 10,1e,t --date 170,560 --weather 0
+hud off
+wait 10
+lift 220 1
+wait 5
+rec mountains
+lift 420 400
+wait 40
+pan 1
+wait 360
+cut

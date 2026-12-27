@@ -1,0 +1,11 @@
+# --start 11,4CF,t --date 170,780 --weather 0
+hud off
+hold 48 400
+hold 4D 48
+hold 48 200
+hold 4B 60
+rec dusk
+wait 20
+lapse 0.75
+wait 340
+cut

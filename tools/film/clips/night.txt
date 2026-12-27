@@ -1,0 +1,18 @@
+# --start 11,4CF,t --date 170,700 --weather 0
+hud off
+hold 48 400
+hold 4D 48
+hold 48 180
+hold 4B 42
+clock BDC90
+wait 20
+rec night
+pan -1
+hold 48 60
+pan 0
+hold 48 100
+pan 1
+hold 48 100
+pan 0
+wait 60
+cut

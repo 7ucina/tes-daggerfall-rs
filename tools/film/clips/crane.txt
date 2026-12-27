@@ -1,0 +1,9 @@
+# --start 11,4CF,t --date 170,700 --weather 0
+hud off
+hold 48 400
+rec crane
+lift 850 330
+hold 48 60
+pan 1
+wait 270
+cut
