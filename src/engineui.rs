@@ -101,14 +101,14 @@ pub fn route(m: &mut Machine, d: &mut Defaults, addr: u32, args: &[u32]) -> Opti
 }
 
 /// Their calls by address. The spin on escape in 8FC79 stands for the
-/// keyboard interrupt letting the key go: the Engine lets it go at once.
+/// keyboard interrupt letting the key go: frames fed until it does.
 struct By<'a>(&'a mut Defaults);
 
 impl By<'_> {
     fn by(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32 {
         match addr {
             potionmaker::SPIN_CLOSE => {
-                m.w8(crate::input::KEYS + 1, 0);
+                self.0.let_go(m, 1);
                 0
             }
             // the list popup's window (7D3CA, 7D5D9: the class list among

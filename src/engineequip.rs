@@ -62,7 +62,7 @@ impl By<'_> {
     fn by(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32 {
         match addr {
             0xC_DD81 => {
-                self.0.present(m);
+                self.0.present_unread(m);
                 0
             }
             0x12_B136 => {

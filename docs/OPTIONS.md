@@ -12,9 +12,12 @@ is its sound, through `aplay` or `pw-play`.
   one holding it). Without it: `DAGGER_EXE` (the path of FALL.EXE),
   `../ESdagger` beside this repository, then Steam's own folder
 - `--fullscreen`; `--mute`; `--gpu-size WxH`: the window's size
+  (without `--gpu` the picture keeps the 4:3 shape the original's 320x200
+  screen has on a monitor, black at the sides or above and below)
 - `--saves DIR`: saves kept under `DIR/DAGGER/` instead of the game's own
   `SAVE0`..`SAVE5`
-- `--load N`: straight into save slot N, 0 to 5
+- `--load N`: straight into save slot N, 0 to 5 (the title menu if it is
+  empty)
 - `--intro`: the intro movie before the title menu
 - `--fps N`: the window's pace (about 73 frames a second by default, the
   game's timer moved on by each frame's share, as the original runs on a

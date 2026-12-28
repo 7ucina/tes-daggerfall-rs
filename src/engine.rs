@@ -139,6 +139,14 @@ pub struct Options {
     /// day, 7E900h a year), before the world loads (its season's pictures);
     /// None: the original's 7EC2Ah.
     pub clock: Option<u32>,
+    /// Only main's own steps up to its restart: no character, no place, for
+    /// a front end that goes on to the title menu (`Engine::restart`) or a
+    /// saved game (`Engine::load_started`), as the original does. Off, a game with
+    /// `character` or `creation` is started at once; one started behind the
+    /// title menu leaves its area's tables (XnGine's tree densities C2BB8,
+    /// the terrain's quarters C2893) for the first load to find, and the
+    /// first load's trees then differ from the original's.
+    pub title: bool,
 }
 
 /// What generate.c's 9063D does last, once the screens have set the
@@ -295,6 +303,9 @@ pub struct Defaults {
     counted: u32,
     /// The turn's mouse waiting for its first read (`mouse_at_read`).
     pending_mouse: Option<Input>,
+    /// A modal loop's frame's mouse waiting for the loop's own poll
+    /// (`present_unread`).
+    next_mouse: Option<Input>,
     /// With a feed, each turn's first mouse read (12B136) still finds the
     /// turn's own buttons - a click in the view, not a frame's
     /// (tests/turns.rs's `feed view`).
@@ -1288,7 +1299,8 @@ impl Defaults {
             }
             // 37740: the spellmaker's spin on its closing key (37732),
             // reached from its frame (frame.rs runs 37014 for real)
-            0x3_7740 => {
+            // and 92C39: the inventory window's on escape (92BE2)
+            0x3_7740 | crate::invwin::KEY_WAIT => {
                 self.let_go(m, 1);
                 return 0;
             }
@@ -2096,6 +2108,15 @@ impl Engine {
         let (m, h) = (&mut self.m, &mut self.h);
         h.answer(m, 0x4_FF11, &[]);
         crate::shutdown::main_tables(m);
+        if opts.title {
+            // the world, FACTION.TXT and the player's objects are the
+            // init's (4ED36); then the updates. The restart is the title
+            // menu's own (`restart`, `load_started`): it passes a minute,
+            // which needs a character
+            m.guard(|m| mainloop::world_updates(m, h)).flatten().ok_or_else(|| format!("world updates {:?}", h.errors))?;
+            m.w32(FRAME_MS, 55);
+            return Ok(());
+        }
         let m = &mut self.m;
         if let Some(r) = opts.region {
             m.w8(0x1A_5C2B, r);
@@ -2224,6 +2245,7 @@ impl Engine {
             apply_input(m, inp, self.h.frame_counts, &mut self.h.counted);
         }
         self.h.mouse_reads = 0;
+        self.h.next_mouse = None;
         let h = &mut self.h;
         let r = m.guard(|m| mainloop::iteration(m, h)).flatten();
         if let Some(msg) = m.unhooked_fatal.take() {
@@ -2682,6 +2704,23 @@ impl Engine {
         Ok(())
     }
 
+    /// main's restart with slot `slot` loaded in its title menu's place: a
+    /// game started by `Options::title` goes straight into a save.
+    pub fn load_started(&mut self, slot: u32) -> Result<(), String> {
+        self.load(slot)?;
+        self.h.in_setup = true;
+        let r = self.restart();
+        self.h.in_setup = false;
+        r.ok_or_else(|| format!("restart: stopped {:?}", self.h.errors))
+    }
+
+    /// Whether slot `slot` holds a saved game (`load` of an empty one does
+    /// nothing, as the original's).
+    pub fn has_save(&mut self, slot: u32) -> bool {
+        let d = &mut self.m.dos;
+        d.open(&format!("C:\\{}\\SAVETREE.DAT", slot_dir(slot))).map(|fh| d.close(fh)).is_ok()
+    }
+
     /// The files of save slot `slot`, by name (SAVETREE.DAT, SAVEVARS.DAT
     /// ...), as the last save wrote them.
     pub fn save_files(&self, slot: u32) -> Vec<(String, Vec<u8>)> {
@@ -2794,6 +2833,22 @@ impl Defaults {
             }
             let inp = f(m);
             apply_input(m, &inp, self.frame_counts, &mut self.counted);
+            self.next_mouse = None;
+        }
+    }
+
+    /// `present` for a loop that notes the held buttons ([196279]) and
+    /// polls the mouse (12B136) itself each pass: the frame's input taken,
+    /// its mouse kept for that poll, as the driver's state is - written at
+    /// once, the loop would note a click as already held and never see it.
+    pub(crate) fn present_unread(&mut self, m: &mut Machine) {
+        if let Some(f) = self.feed.as_mut() {
+            if let Some(tap) = &self.dac_tap {
+                tap.lock().unwrap().clone_from(&self.dac);
+            }
+            let inp = f(m);
+            apply_keys(m, &inp, self.frame_counts, &mut self.counted);
+            self.next_mouse = Some(inp);
         }
     }
 
@@ -2825,7 +2880,7 @@ impl Defaults {
 
     /// A spin while scan code `code` is down (the keyboard interrupt lets
     /// it go): frames fed until it is let go; without a feed, at once.
-    fn let_go(&mut self, m: &mut Machine, code: u32) {
+    pub(crate) fn let_go(&mut self, m: &mut Machine, code: u32) {
         while self.feed.is_some() && m.r8(input::KEYS + code) != 0 {
             self.present(m);
         }
@@ -2839,6 +2894,12 @@ impl Defaults {
     pub(crate) fn mouse_read(&mut self, m: &mut Machine) {
         if let Some(inp) = self.pending_mouse.take() {
             write_mouse(m, &inp);
+        }
+        // the frame just shown brought the mouse's state: no other frame
+        if let Some(inp) = self.next_mouse.take() {
+            write_mouse(m, &inp);
+            self.mouse_reads += 1;
+            return;
         }
         if self.feed.is_some() && m.r8(MOUSE) != 0 && !(self.feed_view && self.mouse_reads == 0) {
             self.present(m);
@@ -3087,6 +3148,11 @@ impl crate::automap::AutomapHooks for Screens<'_> {
                 crate::townmap::click(m, self);
                 0
             }
+            // the maps' loops poll the mouse themselves each frame
+            0xC_DD81 => {
+                self.0.present_unread(m);
+                0
+            }
             _ => crate::msgbox::ModalHooks::call(self, m, addr, args),
         }
     }
@@ -3105,8 +3171,9 @@ impl crate::savescreen::SaveScreenHooks for Screens<'_> {
         let a = |i: usize| args.get(i).copied().unwrap_or(0);
         match addr {
             // CDD81: the screen's frame shown, the next input taken
+            // (its loop polls the mouse itself)
             0xC_DD81 => {
-                self.0.present(m);
+                self.0.present_unread(m);
                 0
             }
             0x12_B136 => {
@@ -3143,8 +3210,9 @@ impl crate::optscreens::OptScreenHooks for Screens<'_> {
     fn call(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32 {
         match addr {
             // CDD81: the sub-screen's frame shown, the next input taken
+            // (its loop polls the mouse itself)
             0xC_DD81 => {
-                self.0.present(m);
+                self.0.present_unread(m);
                 0
             }
             0x12_B136 => {

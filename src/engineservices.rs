@@ -111,15 +111,12 @@ impl ServiceHooks for By<'_> {
     fn call(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32 {
         match addr {
             SPIN_ESCAPE => {
-                while self.0.feed.is_some() && m.r8(crate::input::KEYS + 1) != 0 {
-                    self.0.present(m);
-                }
-                m.w8(crate::input::KEYS + 1, 0);
+                self.0.let_go(m, 1);
                 0
             }
             // a frame shown: the front end's next input taken
             0xC_DD81 => {
-                self.0.present(m);
+                self.0.present_unread(m);
                 0
             }
             0x12_B136 => {

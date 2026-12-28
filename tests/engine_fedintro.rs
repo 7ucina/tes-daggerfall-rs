@@ -66,6 +66,17 @@ fn cd_there() -> bool {
 
 #[test]
 fn fed_creation_keeps_the_name_and_lets_the_player_walk() {
+    creation_to_the_world(false);
+}
+
+/// The same frames through the front end's own start: nothing entered
+/// (`Options::title`), then main's restart into the title menu.
+#[test]
+fn creation_from_the_title_start_lets_the_player_walk() {
+    creation_to_the_world(true);
+}
+
+fn creation_to_the_world(title: bool) {
     use std::{cell::RefCell, rc::Rc};
     let Some(img) = common::image() else { return };
     if !cd_there() {
@@ -83,10 +94,20 @@ fn fed_creation_keeps_the_name_and_lets_the_player_walk() {
         })
     });
     let c = Creation { class: 0, answers: None, quiz: Some(Vec::new()), screens: Some(Vec::new()), intro: Some(IntroScript::default()) };
-    let opts = Options { creation: Some(c), ..Options::default() };
-    let mut e = Engine::new_game_fed(&img, &opts, feed).unwrap_or_else(|x| panic!("{x}"));
+    let mut e = if title {
+        let opts = Options { title, ..Options::default() };
+        let mut e = Engine::new_game(&img, &opts).unwrap_or_else(|x| panic!("{x}"));
+        e.h.feed = Some(feed);
+        e
+    } else {
+        let opts = Options { creation: Some(c), ..Options::default() };
+        Engine::new_game_fed(&img, &opts, feed).unwrap_or_else(|x| panic!("{x}"))
+    };
     e.h.feed_view = true;
     e.h.mouse_at_read = true;
+    if title {
+        e.restart().unwrap_or_else(|| panic!("{:?}", e.h.errors));
+    }
     let p = e.m.r32(daggerfall::enter::PLAYER);
     let name: Vec<u8> = (0..5).map(|i| e.m.r8(p + i)).collect();
     assert_eq!(&name, b"Lyra\0", "the name typed");

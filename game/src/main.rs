@@ -324,15 +324,21 @@ fn load_saves(engine: &mut Engine, root: &std::path::Path) {
     }
 }
 
-/// --load N: save slot N (of --saves DIR or the install) loaded at once.
-fn load_slot(engine: &mut Engine) {
+/// --load N: save slot N (of --saves DIR or the install) loaded at once;
+/// false where there is none (the game's own load then does nothing).
+fn load_slot(engine: &mut Engine) -> bool {
     let args: Vec<String> = std::env::args().collect();
     let slot = args.iter().position(|a| a == "--load").and_then(|i| args.get(i + 1)).and_then(|v| v.parse::<u32>().ok());
-    if let Some(n) = slot.filter(|n| *n < 6) {
-        if let Err(e) = engine.load(n) {
-            eprintln!("slot {n}: {e}");
-        }
+    let Some(n) = slot.filter(|n| *n < 6) else { return false };
+    if !engine.has_save(n) {
+        eprintln!("slot {n}: no save");
+        return false;
     }
+    if let Err(e) = engine.load_started(n) {
+        eprintln!("slot {n}: {e}");
+        return false;
+    }
+    true
 }
 
 /// --save N, after a --shot or --play: the game as it now stands written to
@@ -498,6 +504,26 @@ fn run_game(mut engine: Engine, link: Link, root: Option<std::path::PathBuf>) {
     }
 }
 
+/// Where the 320x200 picture lies in a `w` x `h` window: left, top, width
+/// and height. The original's mode 13h fills a 4:3 screen (its pixels
+/// taller than wide): the largest 4:3 rectangle, centred. The modern
+/// renderer (`gpu`, Some(widened)) lays the interface over the whole window,
+/// or, widened past 16:10, at 16:10 in its middle.
+fn picture_rect(w: u32, h: u32, gpu: Option<bool>) -> (u32, u32, u32, u32) {
+    let (wide, high) = match gpu {
+        None => (4, 3),
+        Some(true) if w as u64 * 10 > h as u64 * 16 => (16, 10),
+        Some(_) => return (0, 0, w, h),
+    };
+    let (pw, ph) = if w as u64 * high > h as u64 * wide {
+        ((h as u64 * wide / high) as u32, h)
+    } else {
+        (w, (w as u64 * high / wide) as u32)
+    };
+    let (pw, ph) = (pw.max(1), ph.max(1));
+    ((w - pw) / 2, (h - ph) / 2, pw, ph)
+}
+
 struct App {
     link: Link,
     pal: [u32; 256],
@@ -511,7 +537,7 @@ struct App {
     /// of the lock so the game's thread never waits on the scaling.
     drawn: u64,
     frame: Box<[u8; W * H]>,
-    /// The surface's size and each window column's frame column.
+    /// The surface's size and each picture column's frame column.
     size: (u32, u32),
     cols: Vec<usize>,
 }
@@ -536,13 +562,15 @@ impl App {
         let (Some(window), Some(surface)) = (&self.window, &mut self.surface) else { return };
         let size = window.inner_size();
         let (Some(nw), Some(nh)) = (NonZeroU32::new(size.width), NonZeroU32::new(size.height)) else { return };
-        let (w, h) = (size.width as usize, size.height as usize);
+        let w = size.width as usize;
+        let (left, top, pw, ph) = picture_rect(size.width, size.height, None);
+        let (left, top, pw, ph) = (left as usize, top as usize, pw as usize, ph as usize);
         if self.size != (size.width, size.height) {
             if surface.resize(nw, nh).is_err() {
                 return;
             }
             self.size = (size.width, size.height);
-            self.cols = (0..w).map(|x| (x * W / w).min(W - 1)).collect();
+            self.cols = (0..pw).map(|x| (x * W / pw).min(W - 1)).collect();
         }
         let pal = {
             let s = self.link.lock().unwrap();
@@ -551,17 +579,23 @@ impl App {
             s.pal.unwrap_or(self.pal)
         };
         let Ok(mut buf) = surface.buffer_mut() else { return };
-        // a frame row scaled once, the window rows it covers copied
+        // black about the picture; a frame row scaled once, the window rows
+        // it covers copied
+        buf[..top * w].fill(0);
+        buf[(top + ph) * w..].fill(0);
         let mut last = usize::MAX;
-        for y in 0..h {
-            let fy = (y * H / h).min(H - 1);
+        for y in top..top + ph {
+            let fy = ((y - top) * H / ph).min(H - 1);
             if fy == last {
                 buf.copy_within((y - 1) * w..y * w, y * w);
                 continue;
             }
             last = fy;
             let src = &self.frame[fy * W..fy * W + W];
-            for (d, &fx) in buf[y * w..y * w + w].iter_mut().zip(&self.cols) {
+            let row = &mut buf[y * w..y * w + w];
+            row[..left].fill(0);
+            row[left + pw..].fill(0);
+            for (d, &fx) in row[left..].iter_mut().zip(&self.cols) {
                 *d = pal[src[fx] as usize];
             }
         }
@@ -574,9 +608,11 @@ impl ApplicationHandler for App {
         if self.window.is_some() {
             return;
         }
+        // the original's picture at 4:3; the modern renderer's at 16:10
+        let high = if self.use_gpu { H as u32 * SCALE } else { W as u32 * SCALE * 3 / 4 };
         let attrs = Window::default_attributes()
             .with_title("Daggerfall (port)")
-            .with_inner_size(winit::dpi::LogicalSize::new(W as u32 * SCALE, H as u32 * SCALE));
+            .with_inner_size(winit::dpi::LogicalSize::new(W as u32 * SCALE, high));
         // --gpu-size WxH: the window's size in the screen's own pixels
         let args: Vec<String> = std::env::args().collect();
         let opt = |n: &str| args.iter().position(|a| a == n).and_then(|i| args.get(i + 1)).cloned();
@@ -638,14 +674,17 @@ impl ApplicationHandler for App {
                 if size.width == 0 || size.height == 0 {
                     return;
                 }
-                let x = (position.x * W as f64 / size.width as f64) as i32;
-                let y = (position.y * H as f64 / size.height as f64) as i32;
+                let gpu = self.gpu.as_ref().map(|_| gpu_wide() > 1.0);
+                let (left, top, pw, ph) = picture_rect(size.width, size.height, gpu);
+                let (sx, sy) = (W as f64 / pw as f64, H as f64 / ph as f64);
+                let x = ((position.x - left as f64) * sx).floor() as i32;
+                let y = ((position.y - top as f64) * sy).floor() as i32;
                 let mut s = self.link.lock().unwrap();
                 s.input.at = Some((x.clamp(0, W as i32 - 1), y.clamp(0, H as i32 - 1)));
                 // the motion in the game's 320x200 pixels, taken each tick
                 if let Some((lx, ly)) = s.last {
-                    s.input.dx += ((position.x - lx) * W as f64 / size.width as f64).round() as i32;
-                    s.input.dy += ((position.y - ly) * H as f64 / size.height as f64).round() as i32;
+                    s.input.dx += ((position.x - lx) * sx).round() as i32;
+                    s.input.dy += ((position.y - ly) * sy).round() as i32;
                 }
                 s.last = Some((position.x, position.y));
             }
@@ -736,6 +775,9 @@ fn gpu_land() -> f32 {
 }
 
 fn start(img: &Image, opts: &Options, feed: daggerfall::engine::Feed, tap: &Tap, intro: bool, saves: Option<&std::path::Path>) -> Engine {
+    // to the title menu or a save: nothing started behind them
+    let load = std::env::args().any(|a| a == "--load");
+    let opts = &Options { title: create() || load, ..opts.clone() };
     let mut engine = Engine::new_game(img, opts).unwrap_or_else(|s| panic!("new game: {s}"));
     if let Some(root) = saves {
         load_saves(&mut engine, root);
@@ -758,7 +800,10 @@ fn start(img: &Image, opts: &Options, feed: daggerfall::engine::Feed, tap: &Tap,
     if create() && engine.restart().is_none() {
         eprintln!("the title menu stopped: {:?}", engine.h.errors);
     }
-    load_slot(&mut engine);
+    // (a save that isn't there: the title menu)
+    if load && !load_slot(&mut engine) && engine.restart().is_none() {
+        eprintln!("the title menu stopped: {:?}", engine.h.errors);
+    }
     // --quest FILE: one of the game's quests started (S0000977.QBN: the
     // ghosts of Daggerfall's nights, which the tutorial starts)
     let args: Vec<String> = std::env::args().collect();
@@ -901,12 +946,19 @@ fn main() {
         let img = Image::load(&exe).expect("FALL.EXE (set DAGGER_EXE)");
         // --start REGION,LOCATION,t|d (hex region and location): the new
         // game starts there instead of in its dungeon
-        let mut engine = Engine::new_game(&img, &opts).unwrap_or_else(|s| panic!("new game: {s}"));
-        long_view(&mut engine);
-        if let Some(root) = opt("--load").and_then(|_| saves_root(&opt)) {
-            load_saves(&mut engine, &root);
-            load_slot(&mut engine);
+        let new = |o: &Options| Engine::new_game(&img, o).unwrap_or_else(|s| panic!("new game: {s}"));
+        let load = opt("--load").is_some();
+        let mut engine = new(&Options { title: load, ..opts.clone() });
+        if load {
+            if let Some(root) = saves_root(&opt) {
+                load_saves(&mut engine, &root);
+            }
+            // (none there: a new game's shot)
+            if !load_slot(&mut engine) {
+                engine = new(&opts);
+            }
         }
+        long_view(&mut engine);
         // --fps N: a turn is a frame of the window's at that pace, not a tick
         if let Some(fps) = opt("--fps").and_then(|s| s.parse::<f64>().ok()).filter(|f| *f > 0.0) {
             engine.h.frame_counts = (8.0 * 1000.0 / 54.925 / fps).round().clamp(1.0, 8.0) as u32;
