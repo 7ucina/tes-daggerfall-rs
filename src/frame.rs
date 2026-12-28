@@ -50,6 +50,13 @@ pub trait FrameHooks {
     /// The routine at `addr` called with `args` (EAX, EDX, EBX, ECX, then
     /// the stack); its EAX.
     fn call(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32;
+    /// The same for a message (3F09F), a message box (3EC2A) and a file
+    /// loaded (6CB53) from the frame's own routines: `call`, but that the
+    /// harness logs them by their first argument alone (some callers give
+    /// the box's kind, some do not), which its test's hooks do here.
+    fn show(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32 {
+        self.call(m, addr, args)
+    }
     /// The same for a routine that answers in EDX:EAX (7E350): (EAX, EDX).
     fn call2(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> (u32, u32);
     /// The same for a routine that fills the dwords of a buffer on the
@@ -98,9 +105,9 @@ impl<'a, H: FrameHooks> ByCall<'a, H> {
         ByCall { h, failed: false }
     }
 
-    /// A message (3F09F) or message box (3EC2A) is logged by its first
-    /// argument alone: some callers pass a flag, some do not; so is a file
-    /// loaded (6CB53, its name; the screens pass a 0 after it).
+    /// A message's (3F09F) or a message box's (3EC2A) kind goes with it: 2
+    /// is the box with the line typed (the hours to rest, the tavern's
+    /// days), 5 the yes/no; a caller that gives none means 1.
     /// A call of address 0 (a handler never set: the spellmaker's pick
     /// callback, a button's) is where the original runs into low memory
     /// and never returns: the frame stops there, as a bound (gen_frame.py
@@ -111,11 +118,10 @@ impl<'a, H: FrameHooks> ByCall<'a, H> {
             self.failed = true;
             return 0;
         }
-        let n = match addr {
-            0x3_F09F | 0x3_EC2A | 0x6_CB53 => args.len().min(1),
-            _ => args.len(),
-        };
-        self.h.call(m, addr, &args[..n])
+        match addr {
+            0x3_F09F | 0x3_EC2A | 0x6_CB53 => self.h.show(m, addr, args),
+            _ => self.h.call(m, addr, args),
+        }
     }
 
     fn real<T: Default>(&mut self, r: Option<T>) -> T {
@@ -565,6 +571,9 @@ impl<H: FrameHooks> crate::travelmap::MapHooks for ByCall<'_, H> {
     fn message_box(&mut self, m: &mut Machine, s: u32, kind: u32) {
         self.call(m, 0x3_EC2A, &[s, kind]);
     }
+    fn release_key(&mut self, m: &mut Machine, at: u32) {
+        self.call(m, at, &[]);
+    }
 }
 
 impl<H: FrameHooks> crate::damage::ScreenHooks for ByCall<'_, H> {
@@ -608,6 +617,9 @@ impl<H: FrameHooks> crate::crime::CrimeHooks for ByCall<'_, H> {
 impl<H: FrameHooks> crate::talk::TalkHooks for ByCall<'_, H> {
     fn message(&mut self, m: &mut Machine, id: u32) {
         self.call(m, 0x3_F09F, &[id]);
+    }
+    fn question(&mut self, m: &mut Machine, id: u32) {
+        self.call(m, 0x3_F09F, &[id, 5]);
     }
     fn notice(&mut self, m: &mut Machine, text: u32) {
         self.call(m, 0x7_CBA1, &[text]);
@@ -759,8 +771,8 @@ impl<H: FrameHooks> RestHooks for ByCall<'_, H> {
     fn message(&mut self, m: &mut Machine, id: u32) {
         self.call(m, 0x3_F09F, &[id]);
     }
-    fn notice(&mut self, m: &mut Machine, text: u32, _kind: u32) {
-        self.call(m, 0x3_EC2A, &[text]);
+    fn notice(&mut self, m: &mut Machine, text: u32, kind: u32) {
+        self.call(m, 0x3_EC2A, &[text, kind]);
     }
     fn sound(&mut self, m: &mut Machine, id: u32, obj: u32, vol: u32) {
         self.call(m, 0x6_9938, &[id, obj, vol]);
@@ -812,8 +824,8 @@ impl<H: FrameHooks> DamageHooks for ByCall<'_, H> {
     fn faction_event(&mut self, m: &mut Machine, faction: u32, delta: u32) {
         self.call(m, 0x1_B470, &[faction, delta]);
     }
-    fn message_id(&mut self, m: &mut Machine, id: u32, _flag: u32) {
-        self.call(m, 0x3_F09F, &[id]);
+    fn message_id(&mut self, m: &mut Machine, id: u32, flag: u32) {
+        self.call(m, 0x3_F09F, &[id, flag]);
     }
     /// 2F490(obj, 0, 2): the flash, run for real.
     fn hurt_effect(&mut self, m: &mut Machine, obj: u32) {

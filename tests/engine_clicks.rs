@@ -149,3 +149,42 @@ fn the_title_start_enters_nothing() {
         t.turn(&Input::default()).expect("a turn");
     }
 }
+
+/// A swing of the weapon by the mouse (72AC7): its button held and the
+/// mouse flicked across, at the window's pace (2 counts a frame): the
+/// swing starts, whether the flick comes in one frame or over a BIOS
+/// tick's four; a slow drag, or the flick without the button, does not.
+#[test]
+fn a_flick_of_the_mouse_swings_the_weapon() {
+    const FRAMES_LEFT: u32 = 0x1A_4A70;
+    for (what, right, step, frames, want) in [
+        ("a flick in a frame", true, (50, 0), 1, true),
+        ("a flick over four frames", true, (13, 0), 4, true),
+        ("down, two units a row", true, (0, 24), 1, true),
+        ("a slow drag", true, (3, 0), 30, false),
+        ("no button", false, (50, 0), 1, false),
+    ] {
+        let Some(mut e) = new_game() else { return };
+        e.h.frame_counts = 2;
+        // the weapon drawn (its key), the button down
+        e.turn(&Input { keys: vec![0x1E], at: Some((160, 90)), ..Input::default() }).expect("a turn");
+        let mut go = |right, (dx, dy)| {
+            e.turn(&Input { right, dx, dy, at: Some((160, 90)), ..Input::default() }).expect("a turn");
+            e.m.r32(FRAMES_LEFT) != 0
+        };
+        for _ in 0..12 {
+            go(false, (0, 0));
+        }
+        for _ in 0..3 {
+            assert!(!go(right, (0, 0)), "{what}: a swing before the flick");
+        }
+        let mut swung = false;
+        for _ in 0..frames {
+            swung |= go(right, step);
+        }
+        for _ in 0..3 {
+            swung |= go(right, (0, 0));
+        }
+        assert_eq!(swung, want, "{what}");
+    }
+}

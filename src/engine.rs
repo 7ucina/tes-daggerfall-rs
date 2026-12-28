@@ -306,6 +306,11 @@ pub struct Defaults {
     /// A modal loop's frame's mouse waiting for the loop's own poll
     /// (`present_unread`).
     next_mouse: Option<Input>,
+    /// The mouse's motion of the last frames, the newest last: each one's
+    /// timer counts and its motion in screen pixels (`motion_read`).
+    motion: std::collections::VecDeque<(u32, i32, i32)>,
+    /// The newest frame's motion read already.
+    motion_taken: bool,
     /// With a feed, each turn's first mouse read (12B136) still finds the
     /// turn's own buttons - a click in the view, not a frame's
     /// (tests/turns.rs's `feed view`).
@@ -1025,6 +1030,17 @@ impl Defaults {
             self.mouse_read(m);
             return 0;
         }
+        // 12B47E, the driver's motion since its last read (a front end's;
+        // the harness's turns have none)
+        if addr == 0x12_B47E && self.mouse_at_read {
+            let (x, y) = self.motion_read(m);
+            for (k, v) in [x, y].into_iter().enumerate() {
+                if let Some(&at) = args.get(k).filter(|&&at| at != 0) {
+                    m.w16(at, v as u16);
+                }
+            }
+            return 0;
+        }
         // 7CA85: text centred on x with a shadow (screen.rs; the rest
         // screen's hours)
         if addr == 0x7_CA85 {
@@ -1300,8 +1316,22 @@ impl Defaults {
             // 37740: the spellmaker's spin on its closing key (37732),
             // reached from its frame (frame.rs runs 37014 for real)
             // and 92C39: the inventory window's on escape (92BE2)
-            0x3_7740 | crate::invwin::KEY_WAIT => {
+            // and 1F107: the tavern's on escape
+            0x3_7740 | crate::invwin::KEY_WAIT | crate::tavern::KEY_LEAVE => {
                 self.let_go(m, 1);
+                return 0;
+            }
+            // the spins on Enter (scan code 1Ch) after a line typed: the
+            // tavern's days (1F15D), a donation (70D48), the hours to rest
+            // and to loiter (71B62, 71D59), a place on the travel map
+            // (9AC43's two)
+            crate::tavern::KEY_ROOM
+            | crate::guildsvc::KEY_DONATE
+            | crate::rest::KEY_PROMPT
+            | crate::rest::KEY_LOITER
+            | crate::travelmap::KEY_TYPED
+            | crate::travelmap::KEY_FOUND => {
+                self.let_go(m, 0x1C);
                 return 0;
             }
             // 94FA8: the item chosen (the magic-item list's) used, for
@@ -2244,6 +2274,7 @@ impl Engine {
         } else {
             apply_input(m, inp, self.h.frame_counts, &mut self.h.counted);
         }
+        self.h.moved(inp);
         self.h.mouse_reads = 0;
         self.h.next_mouse = None;
         let h = &mut self.h;
@@ -2833,6 +2864,7 @@ impl Defaults {
             }
             let inp = f(m);
             apply_input(m, &inp, self.frame_counts, &mut self.counted);
+            self.moved(&inp);
             self.next_mouse = None;
         }
     }
@@ -2848,6 +2880,7 @@ impl Defaults {
             }
             let inp = f(m);
             apply_keys(m, &inp, self.frame_counts, &mut self.counted);
+            self.moved(&inp);
             self.next_mouse = Some(inp);
         }
     }
@@ -2885,6 +2918,36 @@ impl Defaults {
             self.present(m);
         }
         m.w8(input::KEYS + code, 0);
+    }
+
+    /// A frame's mouse motion noted for the driver's read, with what came
+    /// within a BIOS tick (8 counts) before it.
+    fn moved(&mut self, inp: &Input) {
+        let counts = if self.frame_counts == 0 { 8 } else { self.frame_counts };
+        self.motion.push_back((counts, inp.dx, inp.dy));
+        self.motion_taken = false;
+        while self.motion.len() > 1 && self.motion.iter().map(|f| f.0).sum::<u32>() > 8 {
+            self.motion.pop_front();
+        }
+    }
+
+    /// 12B47E's motion (int 33h 0Bh's CX, DX): a unit a screen pixel
+    /// across, two down (measured in the original: its cursor moved 50
+    /// pixels reads 51, 14 rows 28), once a frame. With the attack held
+    /// (action 21h) it is the last BIOS tick's: a swing asks for 2Dh units
+    /// in one frame (72AC7), a flick of the hand at the frame rates of the
+    /// original's day, out of reach in a frame of 1/73 s.
+    fn motion_read(&mut self, m: &mut Machine) -> (i32, i32) {
+        let taken = std::mem::replace(&mut self.motion_taken, true);
+        let frames = if taken {
+            0
+        } else if input::down(m, 0x21) != 0 {
+            self.motion.len()
+        } else {
+            1
+        };
+        let (x, y) = self.motion.iter().rev().take(frames).fold((0, 0), |(x, y), f| (x + f.1, y + f.2));
+        (x, 2 * y)
     }
 
     /// 12B136, the mouse driver's read: with a feed, a held button takes
@@ -3311,6 +3374,9 @@ impl crate::talk::TalkHooks for Screens<'_> {
     fn message(&mut self, m: &mut Machine, id: u32) {
         self.0.answer(m, 0x3_F09F, &[id]);
     }
+    fn question(&mut self, m: &mut Machine, id: u32) {
+        self.0.answer(m, 0x3_F09F, &[id, 5]);
+    }
     fn notice(&mut self, m: &mut Machine, text: u32) {
         self.0.answer(m, 0x7_CBA1, &[text]);
     }
@@ -3534,6 +3600,9 @@ impl crate::travelmap::MapHooks for Screens<'_> {
     }
     fn field(&mut self, m: &mut Machine, buf: u32, n: u32) {
         self.0.answer(m, 0x8_C566, &[buf, n]);
+    }
+    fn release_key(&mut self, m: &mut Machine, at: u32) {
+        self.0.answer(m, at, &[]);
     }
     fn message_box(&mut self, m: &mut Machine, s: u32, kind: u32) {
         self.0.answer(m, 0x3_EC2A, &[s, kind]);

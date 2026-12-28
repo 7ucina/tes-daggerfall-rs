@@ -43,7 +43,16 @@ pub trait MapHooks {
     fn field(&mut self, m: &mut Machine, buf: u32, n: u32);
     /// 3EC2A: the message box with `s`.
     fn message_box(&mut self, m: &mut Machine, s: u32, kind: u32);
+    /// The spin at `at` ([`KEY_TYPED`], [`KEY_FOUND`]) while Enter is
+    /// down: the keyboard interrupt lets it go. Left down (the default)
+    /// the original spins for ever.
+    fn release_key(&mut self, _: &mut Machine, _at: u32) {}
 }
+
+/// 9AC43's spins on [142324] (Enter): before the typed name is looked up,
+/// and once its place is found.
+pub const KEY_TYPED: u32 = 0x9_AF85;
+pub const KEY_FOUND: u32 = 0x9_B0F6;
 
 pub const BACKGROUND: u32 = 0x19_5BE8;
 /// The region shown (signed byte; 0 the whole map), zoomed, the dialog
@@ -392,9 +401,12 @@ pub fn prompt(m: &mut Machine, h: &mut impl MapHooks) -> Option<()> {
     if m.stopped() { None } else { Some(()) }
 }
 
-/// The original spins on [142324] (the keyboard interrupt clears it):
-/// stopped as a bound here.
-fn key_wait(m: &mut Machine) -> Option<()> {
+/// The original spins at `at` on [142324] (the keyboard interrupt clears
+/// it): let go by the hook, else stopped as a bound here.
+fn key_wait(m: &mut Machine, h: &mut impl MapHooks, at: u32) -> Option<()> {
+    if m.r8(KEY_WAIT) != 0 {
+        h.release_key(m, at);
+    }
     if m.r8(KEY_WAIT) != 0 {
         m.bound_stop();
         return None;
@@ -488,7 +500,7 @@ pub fn frame(m: &mut Machine, h: &mut impl MapHooks) -> Option<()> {
         return Some(());
     }
     if m.r8(TYPED) != 0 {
-        key_wait(m)?;
+        key_wait(m, h, KEY_TYPED)?;
         key_pressed(m, 0x1C);
         m.w8(TYPED, 0);
         let i = travel::find_location(m, NAME);
@@ -507,7 +519,7 @@ pub fn frame(m: &mut Machine, h: &mut impl MapHooks) -> Option<()> {
             m.w32(SELECTED, i);
             m.w32(0x19_5DB0, i.wrapping_shl(5).wrapping_add(m.r32(LOCATION_NAMES)).wrapping_add(4));
             m.w32(ASK_AT, m.r32(TICKS).wrapping_add(0x18));
-            key_wait(m)?;
+            key_wait(m, h, KEY_FOUND)?;
             key_pressed(m, 0x1C);
         }
     }

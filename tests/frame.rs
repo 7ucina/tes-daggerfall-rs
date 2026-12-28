@@ -66,6 +66,10 @@ impl FrameHooks for Rec {
         }
         pop(self.answers.get_mut(&addr))
     }
+    /// (gen_frame.py logs EAX alone for these)
+    fn show(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32 {
+        self.call(m, addr, &args[..args.len().min(1)])
+    }
     fn call2(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> (u32, u32) {
         self.log(m, addr, args);
         (pop(self.answers.get_mut(&addr)), pop(self.answers.get_mut(&(addr + 1))))

@@ -261,3 +261,49 @@ fn a_creature_at_a_point() {
     assert!(floor != 0 && floor != 100_000, "a floor met: {floor:x}");
 }
 
+
+/// Blows by the mouse as the window gives it (the button held, a flick
+/// across: 12B47E's motion, 72AC7's swing, 733AD's blow): fists swung at
+/// a creature within reach hurt it before long.
+#[test]
+fn a_mouse_swing_hurts_a_creature() {
+    let Some(mut e) = new_game() else { return };
+    let creature = meet_creature(&mut e);
+    e.h.mouse_at_read = true;
+    e.h.feed_view = true;
+    let at = Some((160, 90));
+    let press = Input { at, ..e.input_for(&[0x20]) };
+    let drawn = |e: &Engine| e.m.r8(0x19_40D6) & 0x40 != 0;
+    if !drawn(&e) {
+        e.turn(&press).expect("the weapon drawn");
+    }
+    // Hand-to-Hand (skill 1Eh) mastered: the blows' chance (2D62F)
+    let p = e.m.r32(PLAYER);
+    e.m.w16(p + 0x1E * 6 + 0x9D, 100);
+    let before = health(&e.m, creature);
+    for n in 0..1500 {
+        // within a blow's 5Ah of it, facing it, too hale for its own
+        let (x, y, z) = (e.m.r32(creature + 7), e.m.r32(creature + 0xB), e.m.r32(creature + 0xF));
+        for o in [e.m.r32(CAMERA), e.m.r32(PLAYER_OBJECT)] {
+            set_pos(&mut e.m, o, [x, y.wrapping_sub(0x28), z.wrapping_add(0x40)]);
+        }
+        let p = e.m.r32(PLAYER);
+        for at in [0x7C, 0x7E] {
+            e.m.w16(p + at, 0x7000);
+        }
+        face(&mut e, creature);
+        // (the camera's heading, which the blow takes, as turning keeps it:
+        // the view's)
+        let (cam, view) = (e.m.r32(CAMERA), e.m.r32(VIEW));
+        e.m.w16(cam + 3, e.m.r16(view + 3));
+        // a flick when the hand is at rest
+        let dx = if e.m.r32(0x1A_4A70) == 0 && n % 2 == 0 { 60 } else { 0 };
+        e.turn(&Input { at, right: true, dx, ..Input::default() }).expect("a turn");
+        assert_eq!(e.m.r8(creature), 0x12, "turn {n}: the creature gone unhurt");
+        if health(&e.m, creature) < before {
+            println!("hurt on turn {n}: {before} to {}", health(&e.m, creature));
+            return;
+        }
+    }
+    panic!("the blows never hurt it (health {before}, weapon drawn {})", drawn(&e));
+}

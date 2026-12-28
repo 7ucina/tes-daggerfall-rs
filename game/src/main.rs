@@ -388,6 +388,11 @@ fn flush_saves(engine: &Engine, root: &std::path::Path, done: &mut std::collecti
         for p in &parts {
             path.push(p);
         }
+        // (a save as it was loaded: the file left alone)
+        if std::fs::read(&path).is_ok_and(|b| b == bytes) {
+            done.insert(key.to_string(), bytes.to_vec());
+            continue;
+        }
         let ok = path.parent().is_some_and(|d| std::fs::create_dir_all(d).is_ok()) && std::fs::write(&path, bytes).is_ok();
         if !ok {
             eprintln!("couldn't write {}", path.display());
@@ -682,11 +687,12 @@ impl ApplicationHandler for App {
                 let mut s = self.link.lock().unwrap();
                 s.input.at = Some((x.clamp(0, W as i32 - 1), y.clamp(0, H as i32 - 1)));
                 // the motion in the game's 320x200 pixels, taken each tick
-                if let Some((lx, ly)) = s.last {
-                    s.input.dx += ((position.x - lx) * sx).round() as i32;
-                    s.input.dy += ((position.y - ly) * sy).round() as i32;
-                }
-                s.last = Some((position.x, position.y));
+                // (whole ones: the rest of a small move is kept for the next)
+                let (lx, ly) = s.last.unwrap_or((position.x, position.y));
+                let (dx, dy) = (((position.x - lx) * sx).trunc(), ((position.y - ly) * sy).trunc());
+                s.input.dx += dx as i32;
+                s.input.dy += dy as i32;
+                s.last = Some((lx + dx / sx, ly + dy / sy));
             }
             _ => {}
         }

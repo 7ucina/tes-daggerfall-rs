@@ -391,12 +391,19 @@ fn quest(m: &mut Machine, h: &mut impl ServiceHooks, npc: u32, letters: [u8; 4],
     Some(())
 }
 
+/// 70D48's spin while Enter is down.
+pub const KEY_DONATE: u32 = 0x7_0D66;
+
 /// 70D48: a donation: the amount asked (7DE82, into [195B8C]); paid, the
 /// reputation rises by one when 1..100 comes within twice the amount over
-/// |reputation| + 1. None where the original spins on [142324].
+/// |reputation| + 1. The original spins on [142324] (Enter) after the
+/// amount ([`KEY_DONATE`], the hook letting it go): None if left down.
 pub fn donate(m: &mut Machine, h: &mut impl ServiceHooks) -> Option<()> {
     let prompt = m.r32(0x18_5077);
     h.call(m, 0x7_DE82, &[1000, prompt]);
+    if m.r8(0x14_2324) != 0 {
+        h.call(m, KEY_DONATE, &[]);
+    }
     if m.r8(0x14_2324) != 0 {
         return None;
     }

@@ -76,6 +76,11 @@ pub fn crime_seen<H: TalkHooks + ?Sized>(m: &mut Machine, h: &mut H) -> Option<u
 pub trait TalkHooks: TextHooks + TimeHooks {
     /// 3F09F: message box `id`.
     fn message(&mut self, m: &mut Machine, id: u32);
+    /// 3F09F(id, 5): the yes/no box `id` (answering into [196271]); by
+    /// default as `message`, which the harness logs alike.
+    fn question(&mut self, m: &mut Machine, id: u32) {
+        self.message(m, id);
+    }
     /// 7CBA1: the notice line `text`.
     fn notice(&mut self, m: &mut Machine, text: u32);
     /// 59973: a person object's creature block.
@@ -300,7 +305,7 @@ pub fn start(m: &mut Machine, h: &mut impl TalkHooks, obj: u32) -> Option<()> {
 /// 7DDC9 (damage::question): the yes/no question `id`, shown by 3F09F.
 fn ask(m: &mut Machine, h: &mut impl TalkHooks, id: u32) {
     let id = question(m, id);
-    h.message(m, id);
+    h.question(m, id);
 }
 
 /// 15A50: one step of settling the language fee: ask, name a fee of
