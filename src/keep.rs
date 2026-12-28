@@ -477,7 +477,7 @@ fn welcome(m: &mut Machine, h: &mut impl EnterHooks, rec: u32) {
 
 /// 1490D: shelf kinds a house stocks under flat 19Ah: 3, 4, 7, 8, 32h,
 /// 33h and 20h..26h.
-fn stocked_kind(k: u32) -> bool {
+pub fn stocked_kind(k: u32) -> bool {
     matches!(k, 3 | 4 | 7 | 8 | 0x32 | 0x33 | 0x20..=0x26)
 }
 

@@ -98,11 +98,12 @@ pub fn close(m: &mut Machine, h: &mut impl BuildingHooks, s: Screen) -> Option<(
 pub const MENU_ACTION: u32 = 0x1A_4C98;
 
 /// 769ED: the menu's second button: the menu closed, then its action
-/// (the shop's 76A15, the selling window).
+/// given 1: the shop's 76A15 (the selling window), or the bank's opening
+/// 6B376.
 pub fn menu_action(m: &mut Machine, h: &mut impl BuildingHooks) -> Option<()> {
     close(m, h, Screen::Menu)?;
     let f = m.r32(MENU_ACTION);
-    h.call(m, f, &[]);
+    h.call(m, f, &[1]);
     Some(())
 }
 

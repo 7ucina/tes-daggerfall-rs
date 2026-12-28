@@ -237,12 +237,35 @@ fn apply_keys(m: &mut Machine, inp: &Input, counts: u32, counted: &mut u32) {
 
 /// What the mouse driver's read (12B136) leaves: the buttons at [12AC00],
 /// the cursor at +4, +6.
+///
+/// The rest of 12B196 with it: the buttons before ([12AC01]), and the
+/// double click [12AC02] - bit 0 the left button, bit 1 the right - set
+/// for the read that sees a button go down within 8 BIOS ticks and 4
+/// pixels each way of where it last went down ([12AF24..2A], [12AF2C..32]).
+/// The lists, the talk topics and the save screen's slots act on it.
 fn write_mouse(m: &mut Machine, inp: &Input) {
-    m.w8(MOUSE, inp.left as u8 | (inp.right as u8) << 1);
+    let before = m.r8(MOUSE);
+    let now = inp.left as u8 | (inp.right as u8) << 1;
+    m.w8(MOUSE + 1, before);
+    m.w8(MOUSE, now);
     if let Some((x, y)) = inp.at {
         m.w16(MOUSE + 4, x as u16);
         m.w16(MOUSE + 6, y as u16);
     }
+    let (ticks, x, y) = (m.r32(TICKS), m.r16(MOUSE + 4), m.r16(MOUSE + 6));
+    let mut twice = 0;
+    for (bit, last) in [(1u8, 0x12_AF24), (2, 0x12_AF2C)] {
+        if now & bit != 0 && before & bit == 0 {
+            let near = |a: u16, b: u16| (a.wrapping_sub(b) as i16).wrapping_abs() < 4;
+            if (m.r32(last).wrapping_sub(ticks) as i32).wrapping_abs() < 8 && near(m.r16(last + 4), x) && near(m.r16(last + 6), y) {
+                twice |= bit as u16;
+            }
+            m.w32(last, ticks);
+            m.w16(last + 4, x);
+            m.w16(last + 6, y);
+        }
+    }
+    m.w16(MOUSE + 2, twice);
 }
 
 /// A front end's input for the frames the game shows inside a turn: the
@@ -732,6 +755,10 @@ impl Defaults {
         // the screens' leftovers: sheet.c's buttons, the biography, the
         // icons' and click.c's small routines (enginesheet.rs)
         if let Some(r) = crate::enginesheet::route(m, self, addr, args) {
+            return r;
+        }
+        // what the ported routines ask of each other by address (enginelinks.rs)
+        if let Some(r) = crate::enginelinks::route(m, self, addr, args) {
             return r;
         }
         // CE88D, XnGine's mouse speeds set (int 33h 1Ah), stays a stand-in
@@ -1494,8 +1521,10 @@ impl Defaults {
             // 3F181: the same box only put up (its frames the caller's: no
             // input taken, so with or without a feed)
             0x3_F181 => {
+                // (the spellmaker's help box, frame.rs's one caller to give
+                // only the record: 38911 passes 4, a box its page closes)
                 let id = args.first().copied().unwrap_or(0);
-                let kind = args.get(1).copied().unwrap_or(1);
+                let kind = args.get(1).copied().unwrap_or(4);
                 let _ = crate::msgbox::put_up_record(m, &mut Screens(self), id, kind);
                 return 0;
             }
@@ -3149,7 +3178,7 @@ impl crate::vid::VidHooks for Vid<'_> {
 /// screen.rs's, their files load for real, the waits for a key or the
 /// mouse let go take the front end's input (`Defaults::feed`), and the
 /// rest goes to `Defaults::answer`.
-struct Screens<'a>(&'a mut Defaults);
+pub(crate) struct Screens<'a>(pub(crate) &'a mut Defaults);
 
 impl Screens<'_> {
     fn load_file(&mut self, m: &mut Machine, name: u32) -> u32 {

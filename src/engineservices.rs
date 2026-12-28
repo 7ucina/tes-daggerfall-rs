@@ -92,6 +92,16 @@ pub fn route(m: &mut Machine, d: &mut Defaults, addr: u32, args: &[u32]) -> Opti
         // the spells for sale listed (guildsvc.rs) and the one picked bought
         // (trade.rs), for the shop
         0x6_FDBE => crate::guildsvc::spells_offered(m, &mut By(d)).unwrap_or(0),
+        // a temple's or a guild's member talked to: the services (guildsvc.rs),
+        // and a daedra summoned from the menu's button (75D9A)
+        0x6_DC35 => {
+            let _ = crate::guildsvc::services(m, &mut By(d), a(0));
+            0
+        }
+        0x2_02C5 => {
+            let _ = crate::guildsvc::summon(m, &mut By(d), a(0));
+            0
+        }
         0x6_F9EF => {
             let _ = crate::trade::buy_spell(m, &mut By(d));
             0

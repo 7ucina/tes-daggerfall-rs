@@ -168,7 +168,7 @@ impl crate::xnpick::XnPickHooks for Picking<'_> {
 /// A click handler's hooks over the Engine's defaults: the cast of a held
 /// spell runs for real (5ABE6, enginecast.rs), the building record is the
 /// port's; the rest goes back to `Defaults::answer` by address.
-struct Clicking<'a>(&'a mut Defaults);
+pub(crate) struct Clicking<'a>(pub(crate) &'a mut Defaults);
 
 impl Clicking<'_> {
     fn by(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32 {

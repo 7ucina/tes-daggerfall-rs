@@ -124,10 +124,12 @@ pub fn answer(m: &mut Machine, dac: &mut Vec<u8>, addr: u32, args: &[u32]) -> Op
             Some(0)
         }
         // CE31C: a block copied to the screen (the trade window's paper
-        // doll, 922F6's draw); only with its stack argument, the source's
-        // stride, passed
-        0xC_E31C if args.len() >= 5 => {
-            let _ = crate::image::copy_block(m, a(0) as u32, a(1) as u32, a(2) as u32, a(3) as u32, a(4) as u32);
+        // doll, 922F6's draw); the caller that leaves out its stack
+        // argument, the source's stride, is the spellmaker (37014 pushes
+        // its icons' 28h)
+        0xC_E31C if args.len() >= 4 => {
+            let stride = if args.len() >= 5 { a(4) as u32 } else { 0x28 };
+            let _ = crate::image::copy_block(m, a(0) as u32, a(1) as u32, a(2) as u32, a(3) as u32, stride);
             Some(0)
         }
         // 80637: the arrow's save put back where it was

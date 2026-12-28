@@ -49,6 +49,16 @@ pub fn route(m: &mut Machine, d: &mut Defaults, addr: u32, args: &[u32]) -> Opti
         0x7_DE23 => uisupport::guild_box(m, &mut By(d), a(0)),
         0x7_D3CA => uisupport::popup(m, &mut By(d), a(0)),
         0x7_D5D9 => return Some(uisupport::popup_run(m, &mut By(d))),
+        // the popup of strings 7D24F and a frame of it 392AD (clickscreen.rs:
+        // the spellmaker's effects, a potion's recipes, the debug list)
+        0x7_D24F => crate::clickscreen::open(m, &mut By(d), a(0)),
+        // a list run for a frame 7D53F (picklist.rs) and a spell's page 41E7D
+        // (spellbook.rs): the spell shop's, the spellbook's, the class's
+        0x7_D53F => return Some(crate::picklist::run(m, a(0)).unwrap_or(u32::MAX)),
+        0x4_1E7D => {
+            let _ = crate::spellbook::page(m, a(0));
+        }
+        0x3_92AD => return Some(crate::clickscreen::run(m).unwrap_or(u32::MAX)),
         0x7_E350 => return Some(uisupport::building_byte(m, a(0))),
         0x7_E441 => return Some(uisupport::nearest_marker(m, a(0))),
         // its fifth (stack) argument, the texts, only when the caller
@@ -133,6 +143,12 @@ impl By<'_> {
 impl crate::picklist::PickHooks for By<'_> {
     fn blit(&mut self, m: &mut Machine, x: u32, y: u32, w: u32, h: u32, pic: u32) {
         self.0.answer(m, 0x14_4E84, &[x, y, w, h, pic, 0]);
+    }
+}
+
+impl crate::building::BuildingHooks for By<'_> {
+    fn call(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32 {
+        self.by(m, addr, args)
     }
 }
 

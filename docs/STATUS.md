@@ -43,6 +43,10 @@ audit-4.md, audit-3.md, audit-2.md, audit-coverage.md and reach.md.
   36 answered by default (hardware/extender noted stubbed, the shut-down,
   the fatal box, screens shown only under a feed) and 7 only marked
   `noop`; none a ported routine (CE8A0 now runs its port, fin2-e).
+  That counts what those tests reach: play-testing on 2026-12-28 found
+  about 100 more ported routines reached by address and answered 0 (the
+  bank's buttons, the spell shop, training, the court), now connected in
+  src/enginelinks.rs and checked by tests/engine_links.rs.
   `tools/silent_hooks.py`: 0 silent; `--stores`: two model stand-ins
   (FrameHooks::stale, FlcHooks::dac_read).
 - **Fed input.** Every Engine input loop on daggerfall's paths presents
