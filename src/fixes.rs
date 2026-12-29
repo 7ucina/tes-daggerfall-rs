@@ -253,11 +253,20 @@ pub const HELD_SPELL_LEFT: Fix = Fix {
     cause: "the exit deletes the dungeon's objects, the item's copy of the spell (5A91A) among them, but not [195B48]; E or the touch then reads freed memory: \"DaggerFall has detected the error 2.\"",
 };
 
+/// 2F369 (damage.rs `black_out`): the two weeks a nymph's blows cost roll
+/// for an encounter each twelfth minute.
+pub const COLLAPSE_CROWD: Fix = Fix {
+    bit: 29,
+    name: "CollapseCrowd",
+    summary: "Collapsing for two weeks in the wild no longer wakes the player among a hundred creatures, or ends the game",
+    cause: "2F369 passes 4EC0h minutes with the encounter rolls on ([196294] 0; a journey, a prison term and the vampire's burial set it), so some 56 creatures and more stand in one spot; with too many kinds in view: \"Insufficient texture memory...\"",
+};
+
 /// Every fix, by bit. Bits 0..11 the catalogue's confirmed twelve
 /// (docs/fixes-catalogue.md), 12..15 fix-investigate's, 16..17
 /// fix-investigate-2's, 18 fix-thumbnail's, 19..23
-/// fix-investigate-3's, 24..28 the play test's of 2026-12-28; the next
-/// free bit is 29.
+/// fix-investigate-3's, 24..29 the play test's of 2026-12-28; the next
+/// free bit is 30.
 pub const ALL: &[Fix] = &[
     DODGING_INVERTED,
     GROUP_BONUS_DROPPED,
@@ -288,6 +297,7 @@ pub const ALL: &[Fix] = &[
     QUEST_WITHOUT_TEXT,
     QUEST_PLACE_TWICE,
     HELD_SPELL_LEFT,
+    COLLAPSE_CROWD,
 ];
 
 /// The fix named `name` (without regard to case).

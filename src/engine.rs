@@ -431,6 +431,14 @@ fn put_str(m: &mut Machine, at: u32, s: &str) {
     }
 }
 
+/// The 320 x 200 screen put back as `scene::screen` read it.
+fn put_screen(m: &mut Machine, screen: &[u8]) {
+    let at = m.r32(crate::render::SCREEN) as usize;
+    if let Some(d) = m.mem.get_mut(at..at + screen.len()) {
+        d.copy_from_slice(screen);
+    }
+}
+
 impl Defaults {
     /// The long view's far objects: the frame's drawing (frame.rs's
     /// `camera` from 135E90, without the location's update) again with the
@@ -686,7 +694,21 @@ impl Defaults {
                 m.speculate((screen, screen + 320 * 200), |m| {
                     let _ = m.guard(|m| self.far_objects(m, reach));
                 });
+                // the original's own view fades into the sky over the last
+                // 200h units short of its cut-off, where here the land goes
+                // on: drawn once without that (speculatively, over the far
+                // layer), then for real as it is, and the first shown
+                let behind = crate::scene::screen(m);
+                m.speculate((screen, screen + 320 * 200), |m| {
+                    crate::fog::fog(m, 0xFFFF_FFFF);
+                    let _ = m.guard(|m| self.answer(m, addr, args));
+                });
+                let clear = crate::scene::screen(m);
+                put_screen(m, &behind);
+                let drawn = self.answer(m, addr, args);
                 self.far_pass = false;
+                put_screen(m, &clear);
+                return drawn;
             }
         }
         // routines the core reaches by address that are ported: run, not

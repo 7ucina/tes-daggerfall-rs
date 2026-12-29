@@ -188,6 +188,9 @@ pub struct FarView {
     nearest: Nearest,
     /// The ground file and palette the four bands' colours are for.
     ground: Option<GroundColours>,
+    /// The same as `draw` takes them: the ground file, the bands' records,
+    /// the shade row's base and the colours through it.
+    shaded: Option<ShadedColours>,
     /// World units the trees reach (they are specks past a few hundred
     /// metres), and the nature file's pictures.
     pub trees: f32,
@@ -207,6 +210,9 @@ type Tree = (i64, i64, f64, usize);
 
 /// The ground file, palette, four bands' colours and their records.
 type GroundColours = (u16, Vec<u8>, [[f32; 3]; 4], [u8; 4]);
+/// The ground file, the bands' records, the shade row's base and the bands'
+/// colours through it.
+type ShadedColours = (u16, [u8; 4], Option<usize>, [[f32; 3]; 4]);
 
 /// The last land made, with what it was made for: the camera's cell, the
 /// ground file and the palette.
@@ -251,7 +257,7 @@ impl FarView {
     /// The long view reaching `km` kilometres (40 units a metre).
     pub fn new(km: f32) -> FarView {
         let path = crate::exe::Image::path().parent().map(|p| p.join("ARENA2").join("WOODS.WLD")).unwrap_or_default();
-        FarView { world: World::open(&path), reach: km * 40_000.0, relief: 1.0, objects: 0x8000 as f32, dac: Vec::new(), nearest: Nearest::default(), ground: None, trees: 32_000.0, last_land: None, sprites: None, forest: None, depth: Vec::new() }
+        FarView { world: World::open(&path), reach: km * 40_000.0, relief: 1.0, objects: 0x8000 as f32, dac: Vec::new(), nearest: Nearest::default(), ground: None, shaded: None, trees: 32_000.0, last_land: None, sprites: None, forest: None, depth: Vec::new() }
     }
 
     /// The coarse land about the camera for a modern renderer (scene.rs):
@@ -283,7 +289,7 @@ impl FarView {
         let bands: Vec<u8> = (0..0x40).map(|i| m.r8(BANDS + i)).collect();
         let records = band_records(m, &bands);
         if self.ground.as_ref().is_none_or(|g| g.0 != file || g.1 != dac || g.3 != records) {
-            self.ground = Some((file, dac.to_vec(), ground_colours(file, dac, records), records));
+            self.ground = Some((file, dac.to_vec(), ground_colours(file, dac, records, None), records));
         }
         let colours = self.ground.as_ref()?.2;
         let s = |a: u32| m.r32(a) as i32 as f64;
@@ -344,14 +350,23 @@ impl FarView {
             self.dac = dac.to_vec();
             self.nearest = Nearest::new(dac);
             self.ground = None;
+            self.shaded = None;
         }
         let file = m.r16(GROUND_FILE);
         let records = band_records(m, &(0..0x40).map(|i| m.r8(BANDS + i)).collect::<Vec<_>>());
-        if self.ground.as_ref().is_none_or(|g| g.0 != file || g.3 != records) {
-            let colours = ground_colours(file, dac, records);
-            self.ground = Some((file, dac.to_vec(), colours, records));
+        // the light: the shade row the original's ground and flats take
+        // (none at full light)
+        let light = m.r32(LIGHT);
+        let ground = (light < m.r32(FULL_LIGHT) && (light as usize | 0xFF) < m.mem.len()).then_some(light as usize & !0xFF);
+        if self.shaded.as_ref().is_none_or(|g| (g.0, g.1, g.2) != (file, records, ground)) {
+            // each texel through the row, then their average, as the
+            // ground about the player shows: the average's own nearest
+            // entry can be of another hue, and its shade far off (winter's
+            // snow came out teal)
+            let row = ground.map(|b| &m.mem[b..b + 0x100]);
+            self.shaded = Some((file, records, ground, ground_colours(file, dac, records, row)));
         }
-        let colours = self.ground.as_ref().unwrap().2;
+        let colours = self.shaded.as_ref().unwrap().3;
         let rgb = |i: u8| -> [f32; 3] {
             let i = i as usize * 3;
             [dac[i] as f32 * 4.05, dac[i + 1] as f32 * 4.05, dac[i + 2] as f32 * 4.05]
@@ -375,14 +390,10 @@ impl FarView {
             return;
         }
         let levels: Vec<f64> = (0..128).map(|b| s(LEVELS + 4 * b)).collect();
-        // the light: the shade row the original's flats take (none at
-        // full light), its row's base
-        let light = m.r32(LIGHT);
         let n = (m.r32(LIGHT_COUNT) as i32).clamp(0, 0x20) as u32;
         let ambient = (0..n).any(|i| m.r32(LIGHTS + 0x1D * i + 0x18) == 8 && m.r32(LIGHTS + 0x1D * i + 0xC) as i32 > 0);
-        // the ground takes the light's row; the flats (the trees) none
-        // where a kind-8 light lights them fully
-        let ground = (light < m.r32(FULL_LIGHT) && (light as usize | 0xFF) < m.mem.len()).then_some(light as usize & !0xFF);
+        // the flats (the trees) take the ground's row, or none where a
+        // kind-8 light lights them fully
         let shade = ground.filter(|_| !ambient);
         let bands: Vec<u8> = (0..0x40).map(|i| m.r8(BANDS + i)).collect();
         let own = m.r32(FAR) as i32 as f64;
@@ -452,14 +463,10 @@ impl FarView {
                     let row = ((ry * t + hy * dy) * ys / vz + yc) as i32 >> 8;
                     if row < lowest {
                         let mut c = colours[band as usize];
-                        let light = (0.85 - slope * 0.1).clamp(0.45, 1.15);
+                        // level ground as the ground about the player
+                        let light = (1.0 - slope * 0.12).clamp(0.55, 1.35);
                         for v in c.iter_mut() {
                             *v *= light;
-                        }
-                        // the scene's light as the original's shade row
-                        // gives it
-                        if let Some(b) = ground {
-                            c = rgb(m.mem[b | self.nearest.get(quant(c)) as usize]);
                         }
                         let haze = (((t - start) / (reach - start)) as f32).powf(0.7).min(1.0) * 0.85;
                         for k in 0..3 {
@@ -704,9 +711,9 @@ impl Local {
         Some(self.relief.as_ref().map_or_else(|| self.levels[self.map[i] as usize & 0x7F], |r| r[i]))
     }
 
-    /// The level and slope at world x and flipped z, bilinear over its
-    /// tile's four corners, when all four are loaded.
-    fn at(&self, x: f64, zz: f64) -> Option<(f32, f32)> {
+    /// The level at world x and flipped z, bilinear over its tile's four
+    /// corners, when all four are loaded.
+    fn at(&self, x: f64, zz: f64) -> Option<f32> {
         let (gx, gz) = (x / 256.0, zz / 256.0);
         let (tx, tz) = (gx.floor() as i64, gz.floor() as i64);
         let (fx, fz) = ((gx - tx as f64) as f32, (gz - tz as f64) as f32);
@@ -716,7 +723,7 @@ impl Local {
         let h11 = self.corner(tx + 1, tz + 1)?;
         let top = h00 + (h01 - h00) * fx;
         let bot = h10 + (h11 - h10) * fx;
-        Some((top + (bot - top) * fz, ((h01 - h00) + (h10 - h00)) * 2.0))
+        Some(top + (bot - top) * fz)
     }
 }
 
@@ -759,8 +766,9 @@ impl Grid {
     }
 
     /// The level, the slope (levels over a place's spacing, summed both
-    /// ways) and the nearest place's band at world x and flipped z; None
-    /// outside the grid.
+    /// ways; the places', not the loaded cells' tiles', whose steps are far
+    /// steeper than the lie of the land) and the nearest place's band at
+    /// world x and flipped z; None outside the grid.
     fn at(&self, x: f64, zz: f64) -> Option<(f32, f32, u8)> {
         let (gx, gz) = ((x - self.x0) / self.step, (zz - self.z0) / self.step);
         if gx < 0.0 || gz < 0.0 || gx >= (self.n - 1) as f64 || gz >= (self.n - 1) as f64 {
@@ -773,10 +781,8 @@ impl Grid {
         let top = h00 + (h01 - h00) * fx;
         let bot = h10 + (h11 - h10) * fx;
         let near = a + if fz > 0.5 { self.n } else { 0 } + (fx > 0.5) as usize;
-        if let Some((level, slope)) = self.local.as_ref().and_then(|l| l.at(x, zz)) {
-            return Some((level, slope, self.band[near]));
-        }
-        Some((top + (bot - top) * fz, ((h01 - h00) + (h10 - h00)) / 64.0 * (8192.0 / self.step) as f32, self.band[near]))
+        let level = self.local.as_ref().and_then(|l| l.at(x, zz)).unwrap_or(top + (bot - top) * fz);
+        Some((level, ((h01 - h00) + (h10 - h00)) / 64.0 * (8192.0 / self.step) as f32, self.band[near]))
     }
 }
 
@@ -865,7 +871,8 @@ fn band_records(m: &Machine, bands: &[u8]) -> [u8; 4] {
 
 /// The average colour of the ground file's records `records` (its four
 /// bands' tiles), from TEXTURE.nnn on disk; grey where it can't be read.
-fn ground_colours(file: u16, dac: &[u8], records: [u8; 4]) -> [[f32; 3]; 4] {
+/// Each texel through the shade row `row` first, if one is given.
+fn ground_colours(file: u16, dac: &[u8], records: [u8; 4], row: Option<&[u8]>) -> [[f32; 3]; 4] {
     let path = crate::exe::Image::path()
         .parent()
         .map(|p| p.join("ARENA2").join(format!("TEXTURE.{file:03}")))
@@ -889,6 +896,7 @@ fn ground_colours(file: u16, dac: &[u8], records: [u8; 4]) -> [[f32; 3]; 4] {
             for x in 0..w {
                 // rows padded to 256 bytes, as Daggerfall stores textures
                 if let Some(&i) = d.get(data + y * 256 + x) {
+                    let i = row.map_or(i, |r| r[i as usize]);
                     for c in 0..3 {
                         sum[c] += dac[i as usize * 3 + c] as f64 * 4.05;
                     }

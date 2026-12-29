@@ -85,6 +85,21 @@ audit-4.md, audit-3.md, audit-2.md, audit-coverage.md and reach.md.
   (engine.rs `MOUSE_MAX`); and CDD81(0) did not wipe the screen after the
   frame it shows (143B80), so the transport box kept the view and the
   mouse left arrows over it (screen.rs `after_shown`).
+  Then every command-line option with good and bad values, `--enhanced`
+  outdoors by season and hour, ships, and games of many weeks. The
+  port's own: a bad option value ended in a panic, or was passed over
+  without a word (game/src/options.rs checks them all first); the long
+  view's far hills came out teal or near black (the band's average colour
+  was shaded, not its texels: farview.rs `ground_colours`), and the
+  original's own cut-off showed through it as a pale tree and a blue
+  line; and a game stopped by a loop's limit (`Machine::count_bound`,
+  set for recorded runs) while creatures were made waited for ever for a
+  picture (creature.rs `create`): the limits are 64 times as wide in a
+  game played, and the wait ends when the run has stopped. The original's
+  own: the two weeks a nymph's blows cost roll for encounters throughout,
+  and the crowd that makes can end the game ("internal error at 206 ...
+  Insufficient texture memory", seen in DOSBox-X with two weeks passed at
+  once in the wild) - the optional fix CollapseCrowd.
   `tools/silent_hooks.py`: 0 silent; `--stores`: two model stand-ins
   (FrameHooks::stale, FlcHooks::dac_read).
 - **Fed input.** Every Engine input loop on daggerfall's paths presents

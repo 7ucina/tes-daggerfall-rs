@@ -98,3 +98,34 @@ fn modern_capture() {
     same_game_with(0x11, 0x4CF, false, Some(0x1E0), 150, &[0x48, 0x4D], capturing);
     same_game_with(0x11, 0xB3, true, None, 80, &[0x48, 0x4B], capturing);
 }
+
+/// The far hills are of the colour of the ground they are made of: in the
+/// north's winter (region 10h, midday) snow, never teal. (The band's
+/// average colour, looked up in the palette and then shaded, was: its
+/// nearest entry's shades are another hue's.)
+#[test]
+fn winter_hills_are_not_teal() {
+    let Some(img) = daggerfall::exe::Image::load(&daggerfall::exe::Image::path()).ok() else { return };
+    // the pixels the long view changed, and how many of those are teal
+    let opts = Options { region: Some(0x10), location: Some(0), dungeon: Some(false), clock: Some(0x7_E900 + 0x2D0), ..Options::default() };
+    let shot = |far: bool| {
+        let mut e = Engine::new_game(&img, &opts).unwrap();
+        if far {
+            e.h.far = Some(Box::new(FarView::new(4.0)));
+        }
+        for _ in 0..4 {
+            assert!(e.turn(&Input::default()).is_some());
+        }
+        (daggerfall::scene::screen(&e.m), e.h.dac.to_vec())
+    };
+    let ((off, _), (on, dac)) = (shot(false), shot(true));
+    let far: Vec<u8> = off.iter().zip(&on).filter(|(a, b)| a != b).map(|(_, b)| *b).collect();
+    let teal = far.iter().filter(|&&i| {
+        let [r, g, b] = [0, 1, 2].map(|c| dac[i as usize * 3 + c] as i32);
+        g > r + 6 && b > r + 6 && (g - b).abs() < 8
+    });
+    let teal = teal.count();
+    println!("{} pixels of the long view, {teal} teal", far.len());
+    assert!(far.len() > 1000, "{} pixels", far.len());
+    assert!(teal * 20 < far.len(), "{teal} of {} teal", far.len());
+}

@@ -62,6 +62,7 @@ use winit::window::{Window, WindowId};
 mod audio;
 mod find;
 mod gpu;
+mod options;
 mod script;
 
 const W: usize = 320;
@@ -784,7 +785,7 @@ fn start(img: &Image, opts: &Options, feed: daggerfall::engine::Feed, tap: &Tap,
     // to the title menu or a save: nothing started behind them
     let load = std::env::args().any(|a| a == "--load");
     let opts = &Options { title: create() || load, ..opts.clone() };
-    let mut engine = Engine::new_game(img, opts).unwrap_or_else(|s| panic!("new game: {s}"));
+    let mut engine = Engine::new_game(img, opts).unwrap_or_else(|s| stop(&format!("The new game can't start: {s}")));
     if let Some(root) = saves {
         load_saves(&mut engine, root);
     }
@@ -881,6 +882,12 @@ fn options(opt: &dyn Fn(&str) -> Option<String>) -> Options {
     Options { creation, name: opt("--name").unwrap_or_default(), sound, fixes, terrain, ..start }
 }
 
+/// The program ended for something the player can put right, said plainly.
+fn stop(why: &str) -> ! {
+    eprintln!("{why}");
+    std::process::exit(2)
+}
+
 fn main() {
     // the Vulkan loader told to leave out Mesa's software renderer (its
     // LLVM alone some 45 MB, loaded just to be listed) unless asked for;
@@ -891,6 +898,9 @@ fn main() {
         unsafe { std::env::set_var("VK_LOADER_DRIVERS_DISABLE", "*lvp*") };
     }
     let args: Vec<String> = std::env::args().collect();
+    if let Err(e) = options::check(&args[1..]) {
+        stop(&format!("{e} (docs/OPTIONS.md has every option.)"));
+    }
     let opt = |name: &str| args.iter().position(|a| a == name).and_then(|i| args.get(i + 1)).cloned();
     if args.iter().any(|a| a == "--list-fixes") {
         if daggerfall::fixes::ALL.is_empty() {
@@ -917,7 +927,7 @@ fn main() {
         let img = Image::load(&exe).expect("FALL.EXE (set DAGGER_EXE)");
         let tap: Tap = Arc::default();
         let driver = Rc::new(std::cell::RefCell::new(
-            script::Driver::new(&path, &out, pal, tap.clone()).unwrap_or_else(|e| panic!("script: {e}")),
+            script::Driver::new(&path, &out, pal, tap.clone()).unwrap_or_else(|e| stop(&format!("The script: {e}"))),
         ));
         let root = saves_root(&opt);
         let mut engine = start(&img, &opts, script::fed(&driver), &tap, args.iter().any(|a| a == "--intro"), root.as_deref());
@@ -953,7 +963,7 @@ fn main() {
         let img = Image::load(&exe).expect("FALL.EXE (set DAGGER_EXE)");
         // --start REGION,LOCATION,t|d (hex region and location): the new
         // game starts there instead of in its dungeon
-        let new = |o: &Options| Engine::new_game(&img, o).unwrap_or_else(|s| panic!("new game: {s}"));
+        let new = |o: &Options| Engine::new_game(&img, o).unwrap_or_else(|s| stop(&format!("The new game can't start: {s}")));
         let load = opt("--load").is_some();
         let mut engine = new(&Options { title: load, ..opts.clone() });
         if load {

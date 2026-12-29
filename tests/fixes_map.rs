@@ -207,3 +207,44 @@ fn held_spell_left_both_sides() {
     }
     assert!(!spell_left(&img, false, false), "the original ends here");
 }
+
+/// Out in the wild (off the town's ground) the player collapses for two
+/// weeks (2F369), then forty turns: how it ended, and the creatures about.
+fn collapse(img: &Image, location: u32, on: bool) -> Option<(Vec<String>, u32)> {
+    let fixes = if on { 1 << fixes::COLLAPSE_CROWD.bit } else { 0 };
+    let mut start = Options { fixes, region: Some(17), location: Some(location), dungeon: Some(false), clock: Some(763_926), ..Options::default() };
+    start.character.level = 20;
+    let mut e = Engine::new_game(img, &start).ok()?;
+    let go = |e: &mut Engine, n: u32| (0..n).all(|_| e.turn(&Input::default()).is_some());
+    assert!(go(&mut e, 4));
+    for o in [e.m.r32(0x19_5AA4), e.m.r32(0x19_5A98)] {
+        for a in [o + 7, o + 0xF] {
+            let v = e.m.r32(a);
+            e.m.w32(a, v.wrapping_sub(0x6000));
+        }
+    }
+    assert!(go(&mut e, 20));
+    let mut h = std::mem::take(&mut e.h);
+    e.m.guard(|m| h.answer(m, 0x2_F369, &[]));
+    e.h = h;
+    assert!(!e.m.bounded(), "stopped at a loop's limit");
+    assert_eq!(e.m.r8(0x19_6294), 0, "the rolls on again");
+    let on = go(&mut e, 40);
+    assert_eq!(on, e.h.errors.is_empty(), "stopped without a word");
+    Some((std::mem::take(&mut e.h.errors), e.m.r32(0x19_5B14)))
+}
+
+#[test]
+fn collapse_crowd_both_sides() {
+    let Some(img) = common::image() else { return };
+    let (mut ended, mut most) = (0, 0);
+    for location in [0, 7, 14, 21] {
+        let Some((errors, n)) = collapse(&img, location, false) else { continue };
+        ended += errors.iter().any(|x| x.contains("Insufficient texture memory")) as u32;
+        most = most.max(n);
+        let (errors, n) = collapse(&img, location, true).expect("the same start");
+        assert!(errors.is_empty() && n < 10, "location {location}: {errors:?}, {n} creatures");
+    }
+    println!("the original: {ended} games ended, at most {most} creatures");
+    assert!(ended > 0 || most > 40, "{ended} ended, {most} creatures");
+}

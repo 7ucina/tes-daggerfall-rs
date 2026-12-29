@@ -183,7 +183,8 @@ const VIEW: u32 = 0x19_5B68;
 
 /// 2F369: fatigue ran out: the view (or the whole screen) cleared, two
 /// weeks pass (4AB2F(4EC0h)), then the clock (C9F08) is waited on until
-/// 16h ticks have gone by since the start.
+/// 16h ticks have gone by since the start. (CollapseCrowd: without the
+/// encounter rolls.)
 pub fn black_out(m: &mut Machine, h: &mut (impl crate::time::TimeHooks + ScreenHooks)) -> Option<()> {
     let start = h.screen(m, 0xC_9F08, &[]);
     let size = if m.r16(m.r32(VIEW_MODE)) & 1 != 0 {
@@ -192,7 +193,17 @@ pub fn black_out(m: &mut Machine, h: &mut (impl crate::time::TimeHooks + ScreenH
         (m.r16(m.r32(VIEW) + 2) as u32).wrapping_mul(0x140)
     };
     h.screen(m, 0xA_0040, &[VGA, 0, size, DAMAGE_C, 0x2BD, 4]);
-    crate::time::pass_minutes(m, h, 0x4EC0)?;
+    // the fix: no encounters rolled meanwhile, as in the vampire's burial
+    let rolls = m.r8(crate::spawn::NO_ROLLS);
+    let quiet = m.fix(&crate::fixes::COLLAPSE_CROWD);
+    if quiet {
+        m.w8(crate::spawn::NO_ROLLS, 1);
+    }
+    let passed = crate::time::pass_minutes(m, h, 0x4EC0);
+    if quiet {
+        m.w8(crate::spawn::NO_ROLLS, rolls);
+    }
+    passed?;
     while (h.screen(m, 0xC_9F08, &[]).wrapping_sub(start) as i32) < 0x16 {}
     Some(())
 }

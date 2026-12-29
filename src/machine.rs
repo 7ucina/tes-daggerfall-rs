@@ -169,7 +169,13 @@ impl Machine {
     /// of that loop in this run it stops the run (`bound_stop`) and
     /// returns true - the caller returns None. Each loop counts on its
     /// own, as bound.py's hooks do.
+    ///
+    /// The limits are some ten times what one recorded run needs. A turn
+    /// played can hold far more honest work than that - two weeks passing
+    /// at once, a hundred creatures' pictures decoded - so a game being
+    /// played has 64 times the room (an endless loop still ends).
     pub fn count_bound(&self, site: u32, limit: u32) -> bool {
+        let limit = if self.playing { limit.saturating_mul(64) } else { limit };
         let mut visits = self.visits.borrow_mut();
         let v = match visits.iter_mut().find(|(a, _)| *a == site) {
             Some((_, n)) => {

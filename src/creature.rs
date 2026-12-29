@@ -313,6 +313,10 @@ pub fn create(m: &mut Machine, h: &mut impl CreatureHooks, obj: u32, kind: u32, 
         if t != 0 {
             break t;
         }
+        // (stopped already, no picture will ever come)
+        if m.stopped() {
+            return None;
+        }
         h.texture_wait(m);
     };
     let frames = m.r16(m.r32(tex + 0xC) + 0x16);

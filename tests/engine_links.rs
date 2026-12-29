@@ -396,3 +396,32 @@ fn quest_without_texts() {
     turns(&mut e, 5, &Input::default());
     assert!(e.h.errors.is_empty(), "{:?}", e.h.errors);
 }
+
+/// Two weeks pass at once when a nymph's blows wear the player out
+/// (2F369), out in the wild with an encounter rolled each twelfth minute:
+/// some hundred creatures made in one turn, their pictures decoded and
+/// pushed out of the texture memory again and again. The limits set on
+/// the decoders' loops for the recorded runs must not end the game there
+/// (the maker, 62F98, then waited for ever for its picture).
+#[test]
+fn a_hundred_creatures_in_one_turn() {
+    let Some(mut e) = game() else { return };
+    turns(&mut e, 2, &Input::default());
+    let mut h: Defaults = std::mem::take(&mut e.h);
+    let fetched = e.m.guard(|m| {
+        (0..400u32)
+            .filter(|i| {
+                let slot = 0xFF + i % 0x20;
+                if h.answer(m, 0x13_5D00, &[slot, 5, 0]) != 0 {
+                    return true;
+                }
+                // no room: all dropped, and asked for again
+                h.answer(m, 0x13_5E39, &[]);
+                h.answer(m, 0x13_5D00, &[slot, 5, 0]) != 0
+            })
+            .count()
+    });
+    e.h = h;
+    assert!(!e.m.bounded(), "stopped at a loop's limit");
+    assert_eq!(fetched, Some(400), "pictures fetched");
+}
