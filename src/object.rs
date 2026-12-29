@@ -362,6 +362,14 @@ pub fn move_to(m: &mut Machine, parent: u32, p: u32) -> u32 {
 /// 8D9DB: delete `p` alone (its partner forgets it; its children are not
 /// touched - they keep pointing at it, as in the original).
 pub fn delete(m: &mut Machine, p: u32) -> Option<()> {
+    if m.fix(&crate::fixes::HELD_SPELL_LEFT) && p != 0 {
+        use crate::spellbook::{HELD_AIMED, HELD_TOUCH};
+        for held in [HELD_AIMED, HELD_TOUCH] {
+            if m.r32(held) == p {
+                m.w32(held, 0);
+            }
+        }
+    }
     let partner = m.r32(p + 0x33);
     if partner != 0 {
         m.w32(partner + 0x33, 0);

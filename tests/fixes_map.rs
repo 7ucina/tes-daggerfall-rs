@@ -166,3 +166,44 @@ fn quest_place_twice_both_sides() {
     println!("{failed} of the original's saves failed, {saved} good with the fix");
     assert!(failed > 0 && saved > 0, "{failed} failed, {saved} good with the fix");
 }
+
+/// A touch spell readied as a magic item readies it (5A91A) in a dungeon,
+/// the dungeon left by its door (`load`: the game saved before loaded
+/// instead), then E, which gives the spell up: did the game go on?
+fn spell_left(img: &Image, on: bool, load: bool) -> bool {
+    const TOUCH: u32 = 0x19_5B48;
+    let fixes = if on { 1 << fixes::HELD_SPELL_LEFT.bit } else { 0 };
+    let start = Options { fixes, region: Some(17), location: Some(9), dungeon: Some(true), clock: Some(763_926), ..Options::default() };
+    let mut e = Engine::new_game(img, &start).expect("new game");
+    let go = |e: &mut Engine, n: u32, i: Input| (0..n).all(|_| e.turn(&i).is_some());
+    let still = Input { at: Some((160, 90)), ..Input::default() };
+    // turned to the way out
+    assert!(go(&mut e, 3, still.clone()) && go(&mut e, 40, Input { keys: vec![0x4D], ..still.clone() }) && go(&mut e, 3, still.clone()));
+    e.save(1, "spell").expect("saved");
+    let list = e.m.r32(0x19_5B04);
+    let shock = (0..128).map(|k| list + 0x59 * k).find(|r| b"Shock\0".iter().enumerate().all(|(i, b)| e.m.r8(r + 0x2F + i as u32) == *b));
+    let shock = shock.expect("Shock in the list");
+    e.m.w8(shock + 7, 1); // touch
+    let id = e.m.r8(shock + 0x49) as u32;
+    let mut h = std::mem::take(&mut e.h);
+    h.answer(&mut e.m, 0x5_A91A, &[id]);
+    e.h = h;
+    assert_ne!(e.m.r32(TOUCH), 0, "held");
+    if load {
+        e.load(1).expect("loaded");
+    } else {
+        assert!(go(&mut e, 2, Input { left: true, ..still.clone() }) && go(&mut e, 5, still.clone()));
+        assert_eq!(e.m.r8(AREA), 1, "outside");
+    }
+    assert_eq!(e.m.r32(TOUCH) == 0, on, "given up only by the fix (load {load})");
+    go(&mut e, 2, Input { keys: vec![0x12], ..still.clone() }) && go(&mut e, 5, still)
+}
+
+#[test]
+fn held_spell_left_both_sides() {
+    let Some(img) = common::image() else { return };
+    for load in [false, true] {
+        assert!(spell_left(&img, true, load), "the game goes on (load {load})");
+    }
+    assert!(!spell_left(&img, false, false), "the original ends here");
+}

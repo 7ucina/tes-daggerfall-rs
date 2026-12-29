@@ -168,6 +168,7 @@ fn links_answered() {
         (0x2_001F, vec![]),
         (0x7_653C, vec![0, p]),
         (0x9_26AD, vec![1]),
+        (0x6_328F, vec![0, 0, 0x100, 0]),
     ] {
         let was = e.h.answered.get(&a).copied();
         call(&mut e, a, &args);

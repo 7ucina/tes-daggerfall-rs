@@ -245,11 +245,19 @@ pub const QUEST_PLACE_TWICE: Fix = Fix {
     cause: "345A5 misses a place's building (its holder, kind 28h, has the id), and 32A05 makes a person taken already a stand-in of a fixed id; 6A1FD then finds two: \"Duplicate quest map ID.\"",
 };
 
+/// HeldSpellLeft (play test 2026-12-28, seen in FALL.EXE).
+pub const HELD_SPELL_LEFT: Fix = Fix {
+    bit: 28,
+    name: "HeldSpellLeft",
+    summary: "A spell readied and then deleted with its place (a touch spell of an item's, on leaving a dungeon) is no longer held",
+    cause: "the exit deletes the dungeon's objects, the item's copy of the spell (5A91A) among them, but not [195B48]; E or the touch then reads freed memory: \"DaggerFall has detected the error 2.\"",
+};
+
 /// Every fix, by bit. Bits 0..11 the catalogue's confirmed twelve
 /// (docs/fixes-catalogue.md), 12..15 fix-investigate's, 16..17
 /// fix-investigate-2's, 18 fix-thumbnail's, 19..23
-/// fix-investigate-3's, 24..27 the play test's of 2026-12-28; the next
-/// free bit is 28.
+/// fix-investigate-3's, 24..28 the play test's of 2026-12-28; the next
+/// free bit is 29.
 pub const ALL: &[Fix] = &[
     DODGING_INVERTED,
     GROUP_BONUS_DROPPED,
@@ -279,6 +287,7 @@ pub const ALL: &[Fix] = &[
     LOAD_SCREEN_BACK,
     QUEST_WITHOUT_TEXT,
     QUEST_PLACE_TWICE,
+    HELD_SPELL_LEFT,
 ];
 
 /// The fix named `name` (without regard to case).

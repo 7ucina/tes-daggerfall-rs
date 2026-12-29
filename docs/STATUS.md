@@ -67,6 +67,11 @@ audit-4.md, audit-3.md, audit-2.md, audit-coverage.md and reach.md.
   games only). The original's own there: offering such quests, and two
   quests in one building ("Duplicate quest map ID." at the next save) -
   the optional fixes QuestWithoutText and QuestPlaceTwice.
+  Then every monster fought, every spell cast, items of every group used,
+  diseases run for weeks and long stays in dungeons: who hears a blow
+  (6328F) was answered 0 from a click's or a link's attack; and a touch
+  spell an item readied, held on leaving a dungeon, ends the original
+  ("error 2", seen in DOSBox-X) - the optional fix HeldSpellLeft.
   `tools/silent_hooks.py`: 0 silent; `--stores`: two model stand-ins
   (FrameHooks::stale, FlcHooks::dac_read).
 - **Fed input.** Every Engine input loop on daggerfall's paths presents

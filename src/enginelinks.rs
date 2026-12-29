@@ -56,6 +56,8 @@ pub fn route(m: &mut Machine, d: &mut Defaults, addr: u32, args: &[u32]) -> Opti
             Some(0)
         }
         0x7_97E2 => crate::creature::transform(m, &mut Rooms(&mut ByCall::new(d)), a(0), a(1)).map(|_| 0),
+        // who hears a blow or a shot (63DDC's test)
+        0x6_328F => crate::ai::hears(m, a(0), a(1), a(2), a(3)),
         0x6_3495 => crate::creature::spawn(m, &mut ByCall::new(d), a(0), 0),
         0x7_8DDD => crate::monster::outfit(m, &mut ByCall::new(d), a(0)).map(|_| 0),
         0x2_66C7 => crate::spawn::spawn_placed(m, &mut ByCall::new(d), a(0)).map(|_| 0),
