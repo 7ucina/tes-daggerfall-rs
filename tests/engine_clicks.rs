@@ -56,7 +56,10 @@ fn the_load_screen_takes_clicks() {
     clicked(&mut e, 0x7_B222, &[0], &[(80, 90), (160, 10)]);
     assert!(e.h.errors.is_empty(), "{:?}", e.h.errors);
     assert_eq!(e.state().clock, before.clock, "slot 1 loaded");
-    // the cancel button: back with nothing loaded
+    // the button let go (else a second click on load at once, of slot 0
+    // where the install has one), then the cancel button: back with
+    // nothing loaded
+    e.turn(&Input::default()).expect("a turn");
     e.m.w32(clock, before.clock + 999);
     clicked(&mut e, 0x7_B222, &[0], &[(160, 160)]);
     assert_eq!(e.state().clock, before.clock + 999, "nothing loaded");
@@ -148,6 +151,71 @@ fn the_title_start_enters_nothing() {
     for _ in 0..5 {
         t.turn(&Input::default()).expect("a turn");
     }
+}
+
+/// At the title menu no frame has run, so the frame's step [195AB0] is 0
+/// (as read in the original's RAM): the walk (81425) each box of a
+/// character's making ends with leaves the player where they are, not
+/// falling, however many boxes there are.
+#[test]
+fn making_a_character_is_no_fall() {
+    let Some(img) = common::image() else { return };
+    let mut t = Engine::new_game(&img, &Options { title: true, ..Options::default() }).expect("title start");
+    assert_eq!(t.m.r32(0x19_5AB0), 0, "the frame's step");
+    assert_eq!((t.m.r8(0x19_6272), t.m.r8(0x19_6277)), (0, 0), "no screen up, not on the ground");
+    for _ in 0..40 {
+        t.h.answer(&mut t.m, 0x8_1425, &[]);
+    }
+    assert_eq!(t.m.r32(0x19_5AB8), 0, "the fall's speed");
+}
+
+/// The mouse goes no farther than the original's driver lets it (310, 194):
+/// a click in the view at the window's right edge picks a point still on
+/// the screen, and the turn runs to its end.
+#[test]
+fn a_click_at_the_edge_stays_on_the_screen() {
+    let Some(mut e) = new_game() else { return };
+    for (at, want) in [((319, 70), (310, 70)), ((314, 199), (310, 194)), ((-3, -1), (0, 0)), ((200, 70), (200, 70))] {
+        for right in [true, true, false] {
+            e.turn(&Input { right, at: Some(at), ..Input::default() }).expect("a turn");
+            assert!(!e.m.bounded(), "the turn cut short, clicked at {at:?}");
+        }
+        assert_eq!((e.m.r16(0x12_AC04), e.m.r16(0x12_AC06)), want, "the cursor for {at:?}");
+    }
+}
+
+/// The transport box (98651) shows its frames with CDD81(0), which wipes
+/// the screen after each: behind the box all is black from its second
+/// frame on, and the moving cursor leaves no arrows (as in the original).
+#[test]
+fn the_transport_box_leaves_no_arrows() {
+    use std::{cell::RefCell, rc::Rc};
+    let Some(img) = common::image() else { return };
+    let opts = Options { region: Some(0x11), location: Some(0x1F), dungeon: Some(false), ..Options::default() };
+    let mut e = Engine::new_game(&img, &opts).expect("a new game");
+    for _ in 0..3 {
+        e.turn(&Input::default()).expect("a turn");
+    }
+    let spots = [(60, 40), (260, 40), (40, 100), (280, 150)];
+    let seen = Rc::new(RefCell::new(Vec::new()));
+    let kept = seen.clone();
+    e.h.feed = Some(Box::new(move |m| {
+        // what is drawn outside the box (95, 46)-(225, 107)
+        let screen = m.r32(daggerfall::screen::SCREEN);
+        let outside = |i: &u32| !((90..230).contains(&(i % 320)) && (40..112).contains(&(i / 320)));
+        kept.borrow_mut().push((0..64000).filter(outside).filter(|i| m.r8(screen + i) != 0).count());
+        let n = kept.borrow().len();
+        // then its Exit
+        match spots.get(n - 1) {
+            Some(&at) => Input { at: Some(at), ..Input::default() },
+            None => Input { at: Some((160, 96)), left: n % 4 < 2, ..Input::default() },
+        }
+    }));
+    e.turn(&Input { keys: vec![0x14], ..Input::default() }).expect("the box closed");
+    let seen = seen.borrow();
+    assert!(seen.len() > spots.len(), "the box's frames: {seen:?}");
+    assert!(seen[0] > 10_000, "the first frame over the view: {seen:?}");
+    assert!(seen[1..=spots.len()].iter().all(|&n| n > 0 && n <= 100), "one arrow on black: {seen:?}");
 }
 
 /// A swing of the weapon by the mouse (72AC7): its button held and the

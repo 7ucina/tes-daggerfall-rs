@@ -63,6 +63,7 @@ impl By<'_> {
         match addr {
             0xC_DD81 => {
                 self.0.present_unread(m);
+                crate::screen::after_shown(m, args.first().copied().unwrap_or(1));
                 0
             }
             0x12_B136 => {

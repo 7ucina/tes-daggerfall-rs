@@ -235,6 +235,12 @@ fn apply_keys(m: &mut Machine, inp: &Input, counts: u32, counted: &mut u32) {
     }
 }
 
+/// The farthest the mouse goes across and down: the range CE69A gives the
+/// driver (int 33h 7 and 8), seen in the original's RAM. A click in the
+/// view picks 6 pixels right of and below the cursor (80A72), and 12A608
+/// runs off with a point past the screen: at 310 it never is.
+pub const MOUSE_MAX: (i32, i32) = (0x136, 0xC2);
+
 /// What the mouse driver's read (12B136) leaves: the buttons at [12AC00],
 /// the cursor at +4, +6.
 ///
@@ -249,8 +255,8 @@ fn write_mouse(m: &mut Machine, inp: &Input) {
     m.w8(MOUSE + 1, before);
     m.w8(MOUSE, now);
     if let Some((x, y)) = inp.at {
-        m.w16(MOUSE + 4, x as u16);
-        m.w16(MOUSE + 6, y as u16);
+        m.w16(MOUSE + 4, x.clamp(0, MOUSE_MAX.0) as u16);
+        m.w16(MOUSE + 6, y.clamp(0, MOUSE_MAX.1) as u16);
     }
     let (ticks, x, y) = (m.r32(TICKS), m.r16(MOUSE + 4), m.r16(MOUSE + 6));
     let mut twice = 0;
@@ -2175,7 +2181,11 @@ impl Engine {
             // menu's own (`restart`, `load_started`): it passes a minute,
             // which needs a character
             m.guard(|m| mainloop::world_updates(m, h)).flatten().ok_or_else(|| format!("world updates {:?}", h.errors))?;
-            m.w32(FRAME_MS, 55);
+            // the frame's step stays 0 until the first frame's 7E097: each
+            // box of a character's making walks the player once as it
+            // closes (3F25E's 81425), and a step of its own had them fall a
+            // little further each time and land, hurt or dead, in the
+            // game's first turn
             return Ok(());
         }
         let m = &mut self.m;
@@ -3216,9 +3226,11 @@ impl crate::text::TextHooks for Screens<'_> {
 impl crate::msgbox::ModalHooks for Screens<'_> {
     fn call(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32 {
         match addr {
-            // CDD81 (1): the box's frame shown, the next input taken
+            // CDD81 (1; 0 for a long box's pages): the box's frame shown,
+            // the next input taken
             0xC_DD81 => {
                 self.0.present(m);
+                crate::screen::after_shown(m, args.first().copied().unwrap_or(1));
                 0
             }
             0x12_B136 => {
@@ -3315,6 +3327,7 @@ impl crate::optscreens::OptScreenHooks for Screens<'_> {
             // (its loop polls the mouse itself)
             0xC_DD81 => {
                 self.0.present_unread(m);
+                crate::screen::after_shown(m, args.first().copied().unwrap_or(1));
                 0
             }
             0x12_B136 => {

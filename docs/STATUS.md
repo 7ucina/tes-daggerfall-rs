@@ -72,6 +72,19 @@ audit-4.md, audit-3.md, audit-2.md, audit-coverage.md and reach.md.
   (6328F) was answered 0 from a click's or a link's attack; and a touch
   spell an item readied, held on leaving a dungeon, ends the original
   ("error 2", seen in DOSBox-X) - the optional fix HeldSpellLeft.
+  Then characters made through the title's screens (every class, custom
+  ones with their advantages), journeys, deaths, the shapechanged, and
+  the modern renderer over towns and dungeons; and the memory of both
+  compared at the title and with one save loaded (alike but for clocks,
+  handles and the sound card's). Three of the port's own: a frame's step
+  of 55 ms set at the title, so each box of a character's making had them
+  fall a little and land, some hurt or dead, in the first turn (the
+  original's step is 0 until a frame has run); the mouse went to 319, 199
+  where the driver's range is 310, 194 (CE69A), and a right click at the
+  right edge picked a point off the screen, which cut the turn short
+  (engine.rs `MOUSE_MAX`); and CDD81(0) did not wipe the screen after the
+  frame it shows (143B80), so the transport box kept the view and the
+  mouse left arrows over it (screen.rs `after_shown`).
   `tools/silent_hooks.py`: 0 silent; `--stores`: two model stand-ins
   (FrameHooks::stale, FlcHooks::dac_read).
 - **Fed input.** Every Engine input loop on daggerfall's paths presents

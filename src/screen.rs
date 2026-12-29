@@ -550,6 +550,24 @@ pub fn clear(m: &mut Machine, colour: u32) -> Option<()> {
     })
 }
 
+/// What CDD81 leaves of the screen it has shown, by its argument (in EAX
+/// down to 14395C): kept with 1 (144BFC, a plain copy to the display);
+/// with 0 the copy (143B80) wipes the rows it takes with the second
+/// colour, so the loop's next frame starts from an empty screen. One row
+/// more where the clip rectangle does not reach the screen's bottom.
+pub fn after_shown(m: &mut Machine, keep: u32) {
+    if keep != 0 {
+        return;
+    }
+    let bottom = m.r32(CLIP + 0xC);
+    if bottom != 0xC8 {
+        m.w32(CLIP + 0xC, bottom.wrapping_add(1));
+    }
+    let colour = m.r8(COLOUR2) as u32;
+    let _ = clear(m, colour);
+    m.w32(CLIP + 0xC, bottom);
+}
+
 /// 7CA85: `s` centred on x with a shadow (5A60C: first one right and down
 /// in the second colour, then in the first), the colours `fg` and
 /// `shadow` meanwhile, put back after.

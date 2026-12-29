@@ -195,6 +195,7 @@ pub fn route(m: &mut Machine, d: &mut Defaults, addr: u32, args: &[u32]) -> Opti
         // by inside one turn, each shown
         0xC_DD81 if m.r8(0x19_6274) == 0x15 && m.r8(0x19_6294) == 1 => {
             d.present(m);
+            crate::screen::after_shown(m, a(0));
             Some(0)
         }
         // 74ABA: a library's book picked from the popup ([195AE4])
