@@ -455,6 +455,9 @@ pub fn location_known(m: &mut Machine, a: u32) {
         i += 1;
         rec = rec.wrapping_add(0x11);
     }
+    if i >= count && m.fix(&crate::fixes::QUEST_MAP_MARK) {
+        return;
+    }
     m.w8(rec + 7, m.r8(rec + 7) | 0x40);
 }
 

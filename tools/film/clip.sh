@@ -12,7 +12,7 @@ mkdir -p "$o" "$F/saves"; rm -f "$o"/*.{mkv,wav,png,jpg}
 a=$(head -1 tools/film/clips/$n.txt | cut -c2-)
 q="--quick --terrain"; case $a in *--menu*) q=""; a=${a/--menu/};; esac
 g="--gpu 3 --gpu-size 1920x1080"; [ -n "$ORIG" ] && g=""
-timeout 200 tools/capped.sh game/target/release/daggerfall --play <(tail -n +2 tools/film/clips/$n.txt) --out "$o" $g $q --fps 73 --saves "$F/saves" $a > "$o/log" 2>&1
+timeout 200 tools/capped.sh game/target/release/daggerfall --play <(tail -n +2 tools/film/clips/$n.txt) --out "$o" $g $q --fps 73 --no-fixes --saves "$F/saves" $a > "$o/log" 2>&1
 f=$o/$n.mkv; d=$(ffprobe -v error -show_entries format=duration -of csv=p=0 "$f")
 for i in 0 1 2 3; do ffmpeg -v error -y -ss $(python3 -c "print($d*(0.03+$i*0.31))") -i "$f" -frames:v 1 "$o/s$i.png"; done
 montage "$o"/s?.png -resize 640x360 -tile 4x -geometry +2+2 "$o/strip.jpg"; echo "$n $d"

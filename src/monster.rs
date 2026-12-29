@@ -178,8 +178,10 @@ pub fn equip(m: &mut Machine, h: &mut impl MonsterHooks, creature: u32, block: u
         }
         _ => {}
     }
+    // the cap is 60 (kept: 51..59 are raised to it; not with EnemyArmourCap)
+    let cap = if m.fix(&crate::fixes::ENEMY_ARMOUR_CAP) { 0x3C } else { 0x32 };
     for i in 0..7 {
-        if m.r8(block + 0x44 + i) as i8 > 0x32 {
+        if m.r8(block + 0x44 + i) as i8 > cap {
             m.w8(block + 0x44 + i, 0x3C);
         }
     }

@@ -1,5 +1,5 @@
 //! The optional fixes: the original's own bugs, each corrected only when
-//! asked (docs/fixes.md). Off - the default everywhere - the port is the
+//! asked (docs/fixes.md). Off - the default but in the game played - the port is the
 //! original to the byte, bugs included, and every test runs so. A fix is a
 //! `Fix` here, listed in `ALL`, and a branch `if m.fix(&fixes::NAME)` at
 //! the faulty spot of the routine that has the bug; its test shows the
@@ -272,11 +272,104 @@ pub const LOAN_COLLECTORS: Fix = Fix {
     cause: "26476 and 4BA0F count the 62 regions but never step from the first one's account (+0Dh each): a loan of the Alik'r Desert sends 62 parties at once and every region's standing falls, any other is forgotten; and 4BA0F compares the due minute with a clock already moved to the end of a rest or journey",
 };
 
+/// 2118B's ways out of the court but the prison's (crime.rs `court_step`).
+pub const COURT_VITALS: Fix = Fix {
+    bit: 31,
+    name: "CourtVitals",
+    summary: "Whoever leaves the court acquitted, banished or for a fine alone is healed, as after a prison term",
+    cause: "2118B restores the vitals (21775) in step 3, the prison's, alone: the other ways out (a fine paid in step 1, steps 5 and 9) leave the player with the 1 health of the arrest",
+};
+
+/// 21603 (crime.rs `convict`) and 2118B.
+pub const SENTENCE_FAVOUR: Fix = Fix {
+    bit: 32,
+    name: "SentenceFavour",
+    summary: "A sentence served mends the standing with the region's people, once; an acquittal mends it too",
+    cause: "21603 gives back half the legal reputation the crime cost and takes a quarter of it from the region's people, whose standing the crime lowered already (21597: both down); a guilty plea calls it in step 1 and again in step 3; step 9, an acquittal, never does",
+};
+
+/// 71606 (rest.rs `recover_hour`).
+pub const LOW_ENDURANCE_REST: Fix = Fix {
+    bit: 33,
+    name: "LowEnduranceRest",
+    summary: "Endurance below 50 slows healing by the point a ten it should: 41 to 49 lose one, not none",
+    cause: "71606 divides (endurance - 50) by 10 toward zero, so below 50 the modifier is one short of the character sheet's",
+};
+
+/// 18BDC (converse.rs `relation`).
+pub const ENEMY_GUILD_GREETING: Fix = Fix {
+    bit: 34,
+    name: "EnemyGuildGreeting",
+    summary: "A guild that is an enemy of the person's own lowers their welcome by 20, not sets it to 20",
+    cause: "18BDC: [1966AC] = 14h where the guild's other ties add to it (+15, +10, +5, -5): with a bad name an enemy's membership is a help",
+};
+
+/// 138E4 (attack.rs `judge_lock`), from 7425E's doors inside.
+pub const LOCK_HINT: Fix = Fix {
+    bit: 35,
+    name: "LockHint",
+    summary: "What a lock looks like tells the chance to pick it: the level counts on doors inside, and an easy lock isn't called magically held",
+    cause: "138E4 judges skill - 5 * lock whatever the door, while 1345E picks those inside by skill + 5 * (level - lock); and from 95 up its table of ten lines runs on into the next one, \"This is a magically held lock\"",
+};
+
+/// 792C1 (monster.rs `equip`).
+pub const ENEMY_ARMOUR_CAP: Fix = Fix {
+    bit: 36,
+    name: "EnemyArmourCap",
+    summary: "An enemy's armour of 51 to 60 stays what it is, not 60",
+    cause: "792C1: the values above 50 are set to 60, the cap itself",
+};
+
+/// 4747E (%ef), 48596, 48160 (%lp), 46754 (text.rs `handler`).
+pub const REGION_NAMES: Fix = Fix {
+    bit: 37,
+    name: "RegionNames",
+    summary: "Hammerfell's shops have Redguard names, and its people don't say they live in High Rock",
+    cause: "[196267], the race the names and provinces are picked by, is read four times and never written: 0, a Breton's; the regions' own races are at 1841E3",
+};
+
+/// 31B8A (qinit.rs `place`): a person of faction type 6.
+pub const QUEST_VAMPIRE_CLAN: Fix = Fix {
+    bit: 38,
+    name: "QuestVampireClan",
+    summary: "A quest's vampires are of the player's own clan (a vampire's quests) or the region's, not of any",
+    cause: "31B8A takes a random faction of the type asked for, the nine clans of type 6 alike, though the region (+23h) and the player (+21Dh) have theirs",
+};
+
+/// 1D54B (rumour.rs `tellable`).
+pub const REGIONAL_NEWS: Fix = Fix {
+    bit: 39,
+    name: "RegionalNews",
+    summary: "A region's crime wave or war is talked of there, not everywhere",
+    cause: "1D54B compares a rumour's region (+8) for the notice boards' news alone, though 1CF3E writes it for the general news of a region too (events 0 and 0Bh)",
+};
+
+/// 1AEF9 (world.rs `affinity`).
+pub const SHARED_TIES: Fix = Fix {
+    bit: 40,
+    name: "SharedTies",
+    summary: "Factions with friends and foes in common keep and make alliances more readily",
+    cause: "1AEF9 goes through the allies and enemies of both, drops every answer and returns the walk counter [195B84], whatever it was left at",
+};
+pub const QUEST_MAP_MARK: Fix = Fix {
+    bit: 41,
+    name: "QuestMapMark",
+    summary: "A quest that marks a person's place on the map can't stop the game at the next journey or load",
+    cause: "306FE (quest actions 13h, 14h) counts the region's dungeons up to the word +1Bh of what the action names, which for a person in a town is the town's number, not a dungeon's; where the region has fewer it marks the record past the table's end, in the next heap block, and freeing the table then faults",
+};
+pub const QUEST_NOWHERE: Fix = Fix {
+    bit: 42,
+    name: "QuestNowhere",
+    summary: "A quest that asks for a building its region hasn't got takes another, and no longer freezes the game",
+    cause: "31B8A gives up the building asked for (+04h to -6, any) after 50 tries, but counts only the picks another quest uses, not the towns with none: where no town has one it draws for ever",
+};
+
 /// Every fix, by bit. Bits 0..11 the catalogue's confirmed twelve
 /// (docs/fixes-catalogue.md), 12..15 fix-investigate's, 16..17
 /// fix-investigate-2's, 18 fix-thumbnail's, 19..23
 /// fix-investigate-3's, 24..29 the play test's of 2026-12-28, 30 of
-/// 2026-12-29; the next free bit is 31.
+/// 2026-12-29, 31..40 those of Daggerfall Unity's the port lacked, 41 and 42 found
+/// with the DFQFIX quests; the next free bit is 43.
 pub const ALL: &[Fix] = &[
     DODGING_INVERTED,
     GROUP_BONUS_DROPPED,
@@ -309,6 +402,18 @@ pub const ALL: &[Fix] = &[
     HELD_SPELL_LEFT,
     COLLAPSE_CROWD,
     LOAN_COLLECTORS,
+    COURT_VITALS,
+    SENTENCE_FAVOUR,
+    LOW_ENDURANCE_REST,
+    ENEMY_GUILD_GREETING,
+    LOCK_HINT,
+    ENEMY_ARMOUR_CAP,
+    REGION_NAMES,
+    QUEST_VAMPIRE_CLAN,
+    REGIONAL_NEWS,
+    SHARED_TIES,
+    QUEST_MAP_MARK,
+    QUEST_NOWHERE,
 ];
 
 /// The fix named `name` (without regard to case).

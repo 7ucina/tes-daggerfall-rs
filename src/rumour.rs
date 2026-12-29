@@ -261,12 +261,22 @@ pub fn close(m: &mut Machine) {
 /// told in the player's region [196268] and flagged 1. Otherwise only
 /// general or quest news (flags 4 or 8): news of no faction (event 100)
 /// always; news touching a secret faction (flag 1 at +25h) only on a
-/// `roll` above 75.
+/// `roll` above 75. The fix RegionalNews tells a region's war or crime wave
+/// in that region alone.
 pub fn tellable(m: &Machine, r: u32, region: bool, roll: i32) -> bool {
     if region {
         return m.r8(REGION) == m.r8(r.wrapping_add(8)) && m.r8(r.wrapping_add(FLAGS)) & 1 != 0;
     }
     if m.r8(r.wrapping_add(FLAGS)) & 0xC == 0 {
+        return false;
+    }
+    // the world's news (of no quest, +0Bh) of a region's war or crime wave
+    // keeps its region, which the original never looks at here
+    if m.fix(&crate::fixes::REGIONAL_NEWS)
+        && m.r8(r.wrapping_add(0xB)) == 0
+        && matches!(m.r32(r.wrapping_add(4)), 0 | 0xB)
+        && m.r8(REGION) != m.r8(r.wrapping_add(8))
+    {
         return false;
     }
     let side = |m: &Machine, at: u32| {

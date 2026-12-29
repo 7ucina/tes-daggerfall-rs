@@ -92,8 +92,15 @@ fn roll100(m: &mut Machine) -> Option<u32> {
 
 /// 1AEF9: how much `a` and `b` agree: it counts their shared allies and
 /// enemies (3 apiece) in a local, then returns the walk counter [195B84]
-/// instead (kept): the tally is lost.
-pub fn affinity(m: &Machine, _a: u32, _b: u32) -> u32 {
+/// instead (kept): the tally is lost. The fix SharedTies returns it.
+pub fn affinity(m: &Machine, a: u32, b: u32) -> u32 {
+    if m.fix(&crate::fixes::SHARED_TIES) {
+        let shared = |list: u32| {
+            let of = |f: u32| (0..3).map(move |i| f.wrapping_add(list + 4 * i));
+            of(a).map(|x| m.r32(x)).filter(|&x| x != 0 && of(b).any(|y| m.r32(y) == x)).count()
+        };
+        return (shared(ALLIES) + shared(ENEMIES)) as u32;
+    }
     m.r32(WALK)
 }
 

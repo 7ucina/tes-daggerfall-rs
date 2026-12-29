@@ -128,7 +128,7 @@ pub fn reaction(m: &mut Machine) -> u32 {
 /// 18BDC: how the player's memberships (kind-0Ah objects under the player)
 /// stand with faction `id`: 0 a member of it; else the closest of 1 (a
 /// shared parent, +15 to the standing), 2 (allied, +10), 3 (enemies: the
-/// standing set to 20, not added), 4 (a shared enemy,
+/// standing set to 20, not added; the fix EnemyGuildGreeting: -20), 4 (a shared enemy,
 /// +5), 5 (a shared ally, +5), 6 (an ally of mine their enemy's ally,
 /// -5), 7 (an enemy of mine their ally's enemy, -5), 8 none; the factions
 /// compared are noted at 190DE4.. .
@@ -157,7 +157,11 @@ pub fn relation(m: &mut Machine, id: u32) -> u32 {
                 best = 2;
             }
             if (faction::is_enemy(m, mine, them) != 0 || faction::is_enemy(m, them, mine) != 0) && best > 3 {
-                m.w16(STANDING, 0x14);
+                if m.fix(&crate::fixes::ENEMY_GUILD_GREETING) {
+                    add_standing(m, (-0x14i16) as u16);
+                } else {
+                    m.w16(STANDING, 0x14);
+                }
                 best = 3;
             }
             for i in 0..3 {

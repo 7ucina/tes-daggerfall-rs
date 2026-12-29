@@ -275,12 +275,20 @@ pub fn find_key(m: &mut Machine, owner: u32, kind: u32, level: u32) -> u32 {
 
 /// 138E4: what the player makes of a lock of `level` (7CB4F): from 20 a
 /// magically held one, else by Lockpicking less 5 a level: under 30, 35,
-/// 45 the three hopeless lines, then one of the table at 183264 every 5.
+/// 45 the three hopeless lines, then one of the table at 183264 every 5 -
+/// ten lines, and from 95 the magically held one again, which follows them
+/// (kept; the fix LockHint keeps the chance to 5..95 and the lines to ten).
 pub fn judge_lock(m: &mut Machine, h: &mut impl AttackHooks, level: u32) {
+    judge_chance(m, h, level, 0)
+}
+
+/// `judge_lock` with `more` added to the chance.
+fn judge_chance(m: &mut Machine, h: &mut impl AttackHooks, level: u32, more: i32) {
     let text = if level as i32 >= 0x14 {
         m.r32(0x18_328C)
     } else {
         let v = (m.r16(m.r32(PLAYER) + 0xEB) as i16 as i32).wrapping_sub((level as i32).wrapping_mul(5));
+        let v = if m.fix(&crate::fixes::LOCK_HINT) { v.wrapping_add(more).clamp(5, 0x5E) } else { v };
         if v < 0x1E {
             m.r32(0x18_3258)
         } else if v < 0x23 {
@@ -416,7 +424,10 @@ fn use_door_(m: &mut Machine, h: &mut impl AttackHooks, d: u32, stealing: u32) -
     if stealing == 0 {
         let p = m.r32(PLAYER);
         if m.r8(p + 0x89) & 0x40 == 0 {
-            judge_lock(m, h, m.r16(d + 0x17) as u32);
+            // (picked, this door takes 5 a level of the player's as well:
+            // the original's hint leaves it out, LockHint counts it)
+            let more = m.r8(p + 0x81) as i32 * 5;
+            judge_chance(m, h, m.r16(d + 0x17) as u32, more);
             return Some(());
         }
         let strength = m.r8(p + 0x21E) as i32;

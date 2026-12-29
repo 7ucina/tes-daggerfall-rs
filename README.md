@@ -3,8 +3,9 @@
 ![The city of Daggerfall over its rooftops, drawn by the port's modern renderer](docs/screenshot.png)
 
 The Elder Scrolls II: Daggerfall (1996), rebuilt to run on a modern computer
-without DOS or an emulator. It plays by the original's exact rules, and can
-draw the world with modern lighting, shadows, weather and long views.
+without DOS or an emulator. It plays by the original's exact rules with its
+[known bugs fixed](docs/fixes.md), and can draw the world with modern lighting,
+shadows, weather and long views.
 
 You need your own copy of the game, which is free on Steam.
 
@@ -64,7 +65,7 @@ Add these to the end of the command, after `--gpu`:
 | Option | Does |
 |---|---|
 | `--fullscreen` | Fills the screen |
-| `--fixes` | Fixes the original game's bugs, which are otherwise kept |
+| `--no-fixes` | Keeps the original game's own bugs, which are otherwise fixed |
 | `--terrain` | Real hills and mountains in place of the flat land |
 | `--load 0` | Goes straight into your first save (0 to 5) |
 | `--mute` | No sound |
@@ -91,7 +92,7 @@ folder, so games saved in the original load here too.
 ## More
 
 - [How it compares with Daggerfall Unity](docs/BENCHMARK.md)
-- [The bugs it can fix](docs/fixes.md)
+- [The bugs it fixes](docs/fixes.md)
 - [How it was made and tested, and working on it](docs/DEVELOPING.md)
 
 This is an unofficial fan project, not affiliated with or endorsed by

@@ -51,6 +51,50 @@ These are worth a round of investigation before any fix. Round fix-investigate's
 | `LycanVampire` | UESP: a lycanthrope can be infected with vampirism, dreams, and never turns ([Lycanthropy](https://en.uesp.net/wiki/Daggerfall:Lycanthropy)). | `disease.rs` stage handling. | **Confirmed, fixed** (`LycanVampire`, bit 20; fix-investigate-3): `lycan_vampire` - a werewolf bitten has the curse pending (and its dream, rest.c), and when due 66352 refuses it silently. The refusal is the game's rule; the infection is the bug. |
 | `ShortcutSaveThumbnail` | Found by the port (the benchmark's save showed stripes in its load-screen picture, in the original under DOSBox and in Daggerfall Unity alike). | 425F2 (`input.rs` `frame_input`): ctrl+B opens the save screen 7B222(1) directly; the thumbnail 7EE38 (`options.rs` `thumbnail`) is taken only by the options screen 4330A. | **Confirmed, fixed** (fix-thumbnail): `shortcut_thumb` - 425F2 with ctrl+B reaches 7B222 with no 7EE38 before it; 4330A calls 7EE38. IMAGE.RAW (7A4F9) writes whatever [147954] + 5DC0h held. `SHORTCUT_SAVE_THUMBNAIL` (bit 18). |
 
+## From Daggerfall Unity's list (2026-12-29)
+
+Daggerfall Unity's page of the original's bugs it corrects was compared with
+the fixes here. Most were covered or are not in this version; these ten were
+missing. Each was shown in FALL.EXE first (`harness/confirm_fixes.py`), and
+all are in tests/fixes_unity.rs.
+
+| Bit | Fix | Check | What FALL.EXE does |
+|---|---|---|---|
+| 31 | `CourtVitals` | `court_ways` | a fine alone leaves health 1, an acquittal 1, a banishment 1; a prison term 100 |
+| 32 | `SentenceFavour` | `court_ways` | guilty with prison: the people [-9, -9], twice; found guilty: once; acquitted: legal -40, nothing given back |
+| 33 | `LowEnduranceRest` | `endurance` | endurance 10/35/41/45/49/50/60 heal 2/5/6/6/6/6/7: 41 to 49 as well as 50 |
+| 34 | `EnemyGuildGreeting` | `greeting` | an enemy guild's member is greeted at 20 whatever the standing was |
+| 35 | `LockHint` | `lock_hint` | the player's level changes nothing; skill 100 on a lock of level 1 reads "magically held" |
+| 36 | `EnemyArmourCap` | `armour_cap` | 51 and 55 become 60 |
+| 37 | `RegionNames` | `province` | region 1 (race 1, Hammerfell): "High Rock" |
+| 38 | `QuestVampireClan` | `vampire_clan` | clans 96h to 9Eh at random, whatever the region |
+| 39 | `RegionalNews` | `regional_news` | region 5's crime wave and war are told in region 17 |
+| 40 | `SharedTies` | `shared_ties` | five ties in common, the counter at 7: 7; none in common, at 7: 7 |
+
+`LockHint` also covers a fault Unity's page doesn't name: from a chance of 95
+the hint reads past its ten lines into "This is a magically held lock".
+
+Left out, not looked into in the original: the "Vampiric Effect: When Strikes"
+enchantment offered on armour and rings, racial oaths, created items that
+never expire, shields that never wear, poison immunity ignored for enemies,
+teleport spells without a cost, top-tier loot in some taverns, and region
+borders one off in a table.
+
+## From the DFQFIX test (2026-12-29)
+
+- `QuestMapMark` (bit 41, tests/fixes_quests.rs; check `map_mark`). 118 of the
+  shipped quests hold an action of type 13h or 14h, and it can name a person
+  in a town. In region 1, with town number 18Fh (what M0B30Y08 gave), 306FE sets the
+  byte 7 past the location table and 86314, leaving the region, faults. In the
+  port the same quest, patched or not, left a save that could not be loaded.
+- `QuestNowhere` (bit 42, tests/fixes_quests.rs; check `place_nowhere`). 31B8A
+  asked for a building of kind 17h, which no town of region 17 has: 300 towns
+  drawn and still drawing, the kind not given up. A tavern: the first town.
+- Left as it is: a person sought in a dungeon elsewhere (87F76, 1E34D) for ever
+  where the region has one dungeon of the kind and the player is at location 0.
+  1E34D reads the dungeon by its rank among its kind, so that one is always
+  dungeon 0. Seen with C0B00Y01 in region 1, patched or not.
+
 ## Read and set aside
 
 These are kept bugs the port already notes, judged not worth a fix.

@@ -152,17 +152,24 @@ pub fn restore(m: &mut Machine) {
 
 /// 21603: the crime counts against the region: legal reputation moves by
 /// severity - 1 (whose sign the table decides), its faction by half that
-/// the other way.
+/// the other way (the fix SentenceFavour: the same way).
 pub fn convict(m: &mut Machine, h: &mut impl CrimeHooks) -> Option<()> {
+    favour(m, h)?;
+    m.w32(0x1A_4A74, 0);
+    m.w32(0x1A_4A70, 0);
+    m.w8(0x19_62B2, 1);
+    Some(())
+}
+
+/// 21603's reputations.
+fn favour(m: &mut Machine, h: &mut impl CrimeHooks) -> Option<()> {
     let sev = m.r32(SEVERITY);
     let at = rep_at(m);
     m.w16(at, m.r16(at).wrapping_add(sev.wrapping_sub(1) as u16));
     let f = region_faction(m, m.r8(REGION) as u32, 0xF)?;
-    let delta = (sev.wrapping_sub(1) as i32).wrapping_neg() / 2;
+    let back = sev.wrapping_sub(1) as i32;
+    let delta = if m.fix(&fixes::SENTENCE_FAVOUR) { back / 2 } else { back.wrapping_neg() / 2 };
     h.faction_event(m, f, delta as u32);
-    m.w32(0x1A_4A74, 0);
-    m.w32(0x1A_4A70, 0);
-    m.w8(0x19_62B2, 1);
     Some(())
 }
 
@@ -460,10 +467,17 @@ pub fn court_step(m: &mut Machine, h: &mut impl CrimeHooks) -> Option<()> {
                     let fine = m.r32(FINE);
                     if money::can_afford(m, fine) != 0 {
                         money::take_gold(m, fine)?;
-                        convict(m, h)?;
+                        // (the prison's step 3 does so again: the fix
+                        // SentenceFavour leaves it to that)
+                        if m.r16(DAYS) == 0 || !m.fix(&fixes::SENTENCE_FAVOUR) {
+                            convict(m, h)?;
+                        }
                         if m.r16(DAYS) != 0 {
                             m.w8(STEP, 3);
                         } else {
+                            if m.fix(&fixes::COURT_VITALS) {
+                                restore(m);
+                            }
                             put_out(m, m.r32(WORLD), 8)?;
                             end_court(m, h)?;
                         }
@@ -477,7 +491,9 @@ pub fn court_step(m: &mut Machine, h: &mut impl CrimeHooks) -> Option<()> {
                         // which it ignores: the player loses all gold and
                         // every letter of credit
                         money::lose_all(m)?;
-                        convict(m, h)?;
+                        if !m.fix(&fixes::SENTENCE_FAVOUR) {
+                            convict(m, h)?;
+                        }
                         h.message(m, 0x1F74, 1);
                         m.w8(STEP, 2);
                     }
@@ -549,9 +565,19 @@ pub fn court_step(m: &mut Machine, h: &mut impl CrimeHooks) -> Option<()> {
         }
         9 => {
             put_out(m, m.r32(WORLD), 0xC)?;
+            if m.fix(&fixes::SENTENCE_FAVOUR) {
+                favour(m, h)?;
+            }
             m.w8(STEP, 100);
         }
-        100 => end_court(m, h)?,
+        100 => {
+            // after a prison term the vitals are whole already; the other
+            // ways here leave the arrest's 1 health (the fix CourtVitals)
+            if m.fix(&fixes::COURT_VITALS) {
+                restore(m);
+            }
+            end_court(m, h)?
+        }
         _ => {}
     }
     Some(())

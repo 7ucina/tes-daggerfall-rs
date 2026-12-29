@@ -164,7 +164,9 @@ fn recover(m: &mut Machine, h: &mut impl RestHooks, object: u32) -> Option<()> {
     add_skill_uses(m, 0, 1);
     let max = m.r16(b + 0x7E) as i16 as i32;
     let end = m.r16(b + 0x28) as i16 as i32;
-    let heal = (max.wrapping_mul(rate) / 1000 + (end - 0x32) / 10).max(1);
+    // toward zero in the original; the fix LowEnduranceRest rounds down
+    let modifier = if m.fix(&crate::fixes::LOW_ENDURANCE_REST) { (end - 0x32).div_euclid(10) } else { (end - 0x32) / 10 };
+    let heal = (max.wrapping_mul(rate) / 1000 + modifier).max(1);
     let hp = m.r16(b + 0x7C).wrapping_add(heal as u16);
     m.w16(b + 0x7C, hp);
     if hp as i16 > m.r16(b + 0x7E) as i16 {

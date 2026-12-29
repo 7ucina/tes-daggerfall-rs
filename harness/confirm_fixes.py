@@ -853,6 +853,307 @@ def item_maker(e):
     print('item maker:', ' | '.join(out), '(2 and 4 should be the weapon\'s only, as 14 is)')
 
 
+def text_at(e, a):
+    b = e.read(a, 80)
+    return b[:b.index(0)].decode('latin1')
+
+
+# a region's people (type 0Fh, region 17) with a family of theirs: spec of
+# harness/factree.py, type.region.name.parent.rep.power.id.seed
+PEOPLE = 'f.11.1.ffff.0.32.1ff.0'
+
+
+def court(e, step, plea, defence, fine, days, gold=1000):
+    """The court from step `step` until it ends or 40 steps: the player
+    comes with 1 of 100 health and a crime that cost 40 (half of it, 20, in
+    [196B08]); what of it is undone."""
+    import factree
+    calls = []
+    factree.build(e, PEOPLE)
+    e.record(0x3f09f, 'msg', calls, regs=('eax',))
+    e.record(0x9a744, 'out', calls, regs=('edx',), ret=lambda: 1)
+    e.record(0x217e7, 'prison', calls, regs=('eax',))
+    ended = []
+
+    def end(m):
+        ended.append(1)
+        m.w8(0x196274, 0)
+        m.set_reg('eax', 0)
+    e.stub(0x21680, end)
+    favour = []
+
+    def event(m):
+        d = m.reg('edx')
+        favour.append(d - (1 << 32) if d >> 31 else d)
+        m.set_reg('eax', 0)
+    e.stub(0x1b470, event)
+    e.stub(0x7d6ae, lambda m: m.set_reg('eax', m.reg('eax')))     # the dice: lowest
+    p, scr, img = 0x300000, 0x310000, 0x330000
+    b = bytearray(SIZE)
+    for off, v in ((0x7c, 1), (0x7e, 100), (0x20, 50), (0x28, 50), (0x2a, 50), (0xa3, 50)):
+        b[off:off + 2] = v.to_bytes(2, 'little')
+    b[0x85:0x89] = gold.to_bytes(4, 'little')
+    e.write(p, bytes(b))
+    e.write(scr, bytes(64000))
+    e.write(img, bytes(64000))
+    obj = 0x340000
+    e.write(obj, bytes(0x400))
+    e.w32(0x195aa0, obj)
+    e.w32(PLAYER, p)
+    e.w32(0x143550, scr)
+    e.w32(0x195be8, img)
+    e.w8(0x196274, 0x15)
+    e.w8(0x190d18, step)
+    e.w8(0x196271, plea)
+    e.w8(0x190d16, defence)
+    e.w32(0x190cac, fine)
+    e.w16(0x190dc8, days)
+    e.w32(0x196b08, 20)
+    e.w8(0x196268, 0x11)
+    e.w16(0x18f08e + 0x11 * 0x50, 0xffd8)       # -40
+    for _ in range(40):
+        if ended:
+            break
+        e.call(0x2118b, budget=5_000_000)
+    rep = e.u16(0x18f08e + 0x11 * 0x50)
+    return e.u16(p + 0x7c), rep - 0x10000 if rep >> 15 else rep, favour
+
+
+COURTS = (('a fine alone, paid', (1, 1, 2, 80, 0)), ('acquitted', (8, 1, 2, 80, 6)),
+          ('banished', (1, 1, 0, 80, 6)), ('guilty, fine and prison', (1, 1, 2, 80, 6)),
+          ('guilty, too poor', (1, 1, 2, 800, 6, 10)), ('found guilty', (2, 0, 2, 0, 6)))
+
+
+def court_ways(e):
+    """2118B to its end by each way: the health left, the legal reputation
+    (from -40; half of the 40 lost comes back, less one) and what 21603
+    tells the region's people (1B470; the crime took 20 from them)."""
+    out = []
+    for label, case in COURTS:
+        hp, rep, favour = court(emu.Emu(sys.argv[1]), *case)
+        out.append('%s: health %d, legal %d, people %s' % (label, hp, rep, favour))
+    print('court:', ' | '.join(out), '(should be health 100, legal -21, people [9] each; banished: nothing back)')
+
+
+def endurance(e):
+    """71606, an hour's rest: of 100 maximum health with Medical 0, 6 and
+    (endurance - 50) / 10."""
+    p = 0x300000
+    e.stub(0x3d01c, lambda m: None)
+    e.stub(0x7242f, lambda m: None)
+    out = []
+    for end in (10, 35, 41, 45, 49, 50, 60):
+        b = bytearray(SIZE)
+        b[0x47 + 0x7c:0x47 + 0x80] = (10).to_bytes(2, 'little') + (100).to_bytes(2, 'little')
+        b[0x47 + 0x28] = end
+        e.write(p, bytes(b))
+        e.w32(PLAYER, p + 0x47)
+        e.call(0x71606, eax=p)
+        out.append('%d: %d' % (end, e.u16(p + 0x47 + 0x7c) - 10))
+    print('an hour of rest by endurance:', ' | '.join(out), '(should be 2, 4, 5, 5, 5, 6, 7)')
+
+
+def greeting(e):
+    """18BDC, what the player's guilds count for with a person's faction:
+    one member's guild whose enemy that faction is, from three standings
+    [1966AC]."""
+    import factree
+    factree.build(e, '2.ff.1.ffff.0.32.29.0;2.ff.2.ffff.0.32.2a.0')
+    mine, them = factree.BASE, factree.BASE + factree.SIZE
+    e.w32(mine + 0x44, them)
+    obj, card = 0x300000, 0x301000
+    e.write(obj, bytes(0x400))
+    e.write(card, bytes(0x100))
+    e.w8(card, 0xa)
+    e.w16(card + 0x4a, 0x29)
+    e.w32(obj + 0x3f, card)
+    e.w32(0x195aa0, obj)
+    out = []
+    for before in (-50, 0, 50):
+        e.w16(0x1966ac, before & 0xffff)
+        kind = e.call(0x18bdc, eax=0x2a) & 0xff
+        now = e.u16(0x1966ac)
+        out.append('%d: %d (relation %d)' % (before, now - 0x10000 if now >> 15 else now, kind))
+    print('an enemy guild\'s member, standing before and after:', ' | '.join(out), '(should be -70, -20, 30)')
+
+
+def lock_hint(e):
+    """138E4, a look at a lock, beside the chance 1345E picks it with (a
+    door inside): skill + 5 * (level - lock), 5..95."""
+    p = 0x300000
+    said = []
+
+    def say(m):
+        said.append(text_at(m, m.reg('eax')))
+    e.stub(0x7cb4f, say)
+    e.write(p, bytes(SIZE))
+    e.w32(PLAYER, p)
+    out = []
+    for skill, level, lock in ((30, 1, 10), (30, 20, 10), (100, 1, 1), (100, 10, 1), (30, 1, 20)):
+        e.w16(p + 0xeb, skill)
+        e.w8(p + 0x81, level)
+        e.call(0x138e4, eax=lock)
+        out.append('skill %d, level %d, lock %d (chance %s): %s' % (
+            skill, level, lock, 'none' if lock > 19 else max(5, min(95, skill + 5 * (level - lock))), said[-1]))
+    print('lock hints:', ' | '.join(out))
+
+
+def armour_cap(e):
+    """792C1's end: the seven armour values, those above 50 set to 60 (a
+    tier with no equipment, 3; a level 1 player: no poison)."""
+    p, c = 0x300000, 0x301000
+    e.write(p, bytes(SIZE))
+    e.w8(p + 0x81, 1)
+    e.w32(PLAYER, p)
+    e.write(c, bytes(SIZE))
+    e.write(c + 0x47 + 0x44, bytes([20, 50, 51, 55, 60, 65, 100]))
+    e.call(0x792c1, eax=c, edx=c + 0x47, ebx=3)
+    print('enemy armour 20 50 51 55 60 65 100:', list(e.read(c + 0x47 + 0x44, 7)),
+          '(should be [20, 50, 51, 55, 60, 60, 60])')
+
+
+def province(e):
+    """48160 (%lp) and 46754: the province by [196267], which nothing in
+    FALL.EXE writes; and the regions' races at 1841E3."""
+    out = []
+    for region in (17, 1):
+        e.w8(0x196268, region)
+        out.append('region %d (race %d): %s, not %s' % (
+            region, e.u8(0x1841e3 + region), text_at(e, e.call(0x48160)), text_at(e, e.call(0x46754))))
+    print('the province:', ' | '.join(out), '(region 1 should be Hammerfell, not High Rock)')
+
+
+def vampire_clan(e):
+    """31B8A, a quest's person of faction type 6: the faction 1961A picks
+    for it, over 60 seeds, in a region whose family's clan is 97h."""
+    import factree
+    spec = ['7.11.1.ffff.0.32.c9.0'] + ['6.ff.2.ffff.0.32.%x.0' % i for i in range(0x96, 0x9f)]
+    factree.build(e, ';'.join(spec))
+    e.w16(factree.BASE + 0x23, 0x97)
+    e.w8(0x196268, 0x11)
+
+    class Stop(Exception):
+        pass
+
+    def asked(m):
+        m.kind = m.reg('eax') & 0xff
+        raise Stop()
+    rec = 0x300000
+    e.write(rec, bytes(0x20))
+    e.w16(rec + 4, 0xfffe)
+    e.w16(rec + 6, 6)
+    e.stub(0x1961a, asked)
+    try:
+        e.call(0x31b8a, eax=rec)
+    except Stop:
+        pass
+    f = emu.Emu(sys.argv[1])
+    factree.build(f, ';'.join(spec))
+    clans = set()
+    for seed in range(60):
+        f.w32(emu.RAND_SEED, seed * 7919 + 1)
+        clans.add(f.u16(f.call(0x1961a, eax=6) + 0x21))
+    print('a quest\'s vampire: 1961A asked for type %s, gives %s (should be 97, the region\'s)'
+          % (getattr(e, 'kind', None), ' '.join('%x' % c for c in sorted(clans))))
+
+
+def regional_news(e):
+    """1D54B, may a rumour be told (not on a notice board): a crime wave's
+    (event 0Bh) and a war's (0) of region 5."""
+    r = 0x300000
+    out = []
+    for label, event, flags in (('crime wave', 0xb, 8), ('war', 0, 8)):
+        for region in (5, 17):
+            e.write(r, bytes(0x40))
+            e.w32(r + 4, event)
+            e.w8(r + 8, 5)
+            e.w8(r + 9, flags)
+            e.w8(0x196268, region)
+            out.append('%s of region 5, in %d: %d' % (label, region, e.call(0x1d54b, eax=r, edx=0, ebx=0, ecx=50) & 0xff))
+    print('rumours told:', ' | '.join(out), '(in 17 should be 0)')
+
+
+def shared_ties(e):
+    """1AEF9, how much two factions agree: with three allies and two
+    enemies in common, and with none, the counter [195B84] left at 0 and 7."""
+    import factree
+    factree.build(e, ';'.join('7.%x.1.ffff.0.32.%x.0' % (i, 0x100 + i) for i in range(8)))
+    n = [factree.BASE + factree.SIZE * i for i in range(8)]
+    out = []
+    for label, ties in (('five in common', True), ('none', False)):
+        for left in (0, 7):
+            for f in n[:2]:
+                for i in range(3):
+                    e.w32(f + 0x38 + 4 * i, n[2 + i] if ties else 0)
+                    e.w32(f + 0x44 + 4 * i, n[5 + i] if ties and i < 2 else 0)
+            e.w32(0x195b84, left)
+            out.append('%s, counter %d: %d' % (label, left, e.call(0x1aef9, eax=n[0], edx=n[1])))
+    print('agreement:', ' | '.join(out), '(should be 5, 5, 0, 0)')
+
+
+def map_mark(e):
+    """306FE, quest actions 13h/14h: mark the place's location on the map,
+    found by counting the region's dungeons up to its word +1Bh. The action
+    may name a person in a town, whose word is the town's number. In region 1 with
+    its real table: a number it has, then 18Fh (quest M0B30Y08's) - and
+    whether leaving the region (86314, which frees the table) goes through."""
+    from regionworld import RegionWorld
+    out = []
+    for n in (0, 0x18f):
+        rw = RegionWorld(sys.argv[1], os.path.dirname(sys.argv[1]), 1)
+        e = rw.e
+        table, count = e.u32(0x196a9c), e.u32(0x196a28)
+        a, place = 0x300000, 0x300100
+        e.write(a, bytes(0x200))
+        e.w32(a + 0x20, place)
+        e.w16(place + 0x1b, n)
+        end = table + 0x11 * count
+        was = e.read(table, 0x11 * count + 0x20)
+        e.call(0x306fe, eax=a, edx=a, ebx=1)
+        now = e.read(table, 0x11 * count + 0x20)
+        at = [i for i in range(len(was)) if was[i] != now[i]]
+        try:
+            e.call(0x86314)
+            left = 'the region is left'
+        except (emu.Fault, emu.Hang, emu.GameExit) as x:
+            left = 'leaving the region stops the game (%s)' % type(x).__name__
+        out.append('number %x: %s, %s' % (n, 'record %d of %d' % (at[0] // 0x11, count) if at and at[0] < end - table
+                                          else 'a byte %d past the table' % (at[0] - (end - table)) if at else 'no change', left))
+    print('marked on the map:', ' | '.join(out), '(should mark nothing past the table)')
+
+
+def place_nowhere(e):
+    """31B8A, a quest's place in another town: a kind of building no town
+    has (17h), and an ordinary one (0Fh, a tavern), in region 17 with its
+    real towns: how many towns 87E68 draws, stopped at 300."""
+    import bound
+    from regionworld import RegionWorld
+    out = []
+    for kind in (0xf, 0x17):
+        rw = RegionWorld(sys.argv[1], os.path.dirname(sys.argv[1]), 17)
+        e = rw.e
+        draws = [0]
+        e.uc.hook_add(4, lambda uc, a, s, _: draws.__setitem__(0, draws[0] + 1), begin=0x87e68, end=0x87e68)
+        bound.count(e, 0x87e68, 300)
+        e.w32(0x195c44, 0x372000)
+        rec = 0x300000
+        e.write(rec, bytes(0x100))
+        e.w32(rec + 0x40 + 0x34, 0)
+        e.w16(rec + 2, 1)
+        e.w16(rec + 4, kind)
+        e.w32(0x195d00, 0)
+        e.w32(0x199764, rec + 0x40)
+        e.w32(emu.RAND_SEED, 77)
+        try:
+            r = 'found (%d)' % e.call(0x31b8a, eax=rec)
+        except emu.Bound:
+            r = 'still drawing'
+        except emu.Fault:
+            r = 'placed, then the quest-less case faults'
+        out.append('kind %x: %d towns drawn, %s, +04 now %x' % (kind, min(draws[0], 300), r, e.u16(rec + 4)))
+    print('a quest\'s place:', ' | '.join(out), '(+04 should be fffa after 50)')
+
+
 CHECKS = {'dodging': dodging, 'group_bonus': group_bonus, 'expertise': expertise, 'magery': magery,
           'plea': plea, 'sentence': sentence, 'holiday': holiday,
           'guild_byte': guild_byte, 'date_suffix': date_suffix, 'reflexes': reflexes,
@@ -861,7 +1162,10 @@ CHECKS = {'dodging': dodging, 'group_bonus': group_bonus, 'expertise': expertise
           'forbidden_h2h': forbidden_h2h, 'open_door': open_door, 'lycan_recast': lycan_recast,
           'shortcut_thumb': shortcut_thumb, 'drop_gold': drop_gold,
           'skills_over_100': skills_over_100, 'lycan_vampire': lycan_vampire, 'immunities': immunities,
-          'info_figures': info_figures, 'item_maker': item_maker}
+          'info_figures': info_figures, 'item_maker': item_maker, 'court_ways': court_ways, 'endurance': endurance,
+          'greeting': greeting, 'lock_hint': lock_hint, 'armour_cap': armour_cap, 'province': province,
+          'vampire_clan': vampire_clan, 'regional_news': regional_news, 'shared_ties': shared_ties,
+          'map_mark': map_mark, 'place_nowhere': place_nowhere}
 
 
 def main():

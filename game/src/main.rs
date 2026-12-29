@@ -11,7 +11,7 @@
 //! the install's SAVEn directories (or --saves DIR's), and those there are
 //! put on its disk at the start for the load screen.
 //!   daggerfall [--intro] [--quick | --class N | --quiz ABC.. | --start R,L,t|d] [--name NAME]
-//!               [--saves DIR] [--load N] [--fullscreen] [--mute] [--plot] [--fixes | --fix A,B..] [--list-fixes] [--fps N]
+//!               [--saves DIR] [--load N] [--fullscreen] [--mute] [--plot] [--no-fixes | --fix A,B..] [--list-fixes] [--fps N]
 //!               [--enhanced | --far KM] [--terrain] [--gpu [--gpu-near] [--gpu-crisp] [--gpu-narrow] [--gpu-no-grass]]
 //!   daggerfall --play SCRIPT [--out DIR] ...    (headless: script.rs)
 //!   daggerfall --shot OUT.ppm [--turns N] [--press SCAN,...] [--wav OUT.wav] (and the above)
@@ -30,9 +30,9 @@
 //! pw-play, or with --shot written to --wav (--song NAME: that song alone);
 //! --mute turns it off. --plot
 //! shows the old top-down plot of the world's objects in place of the
-//! view. --fixes turns on every optional fix of the original's own bugs,
-//! --fix the ones named (--list-fixes lists them; docs/fixes.md); without
-//! either the game plays the original's bugs as they are. The window draws
+//! view. The original's own bugs are corrected (docs/fixes.md; --list-fixes
+//! lists them): --no-fixes plays them as they were, --fix A,B corrects only
+//! the ones named. The window draws
 //! about 73 frames a second, each moving the game's timer on by its share
 //! (the original's time step scales the motion, as on a fast machine);
 //! --fps N asks for another pace (18: a BIOS tick a frame, the harness's).
@@ -971,15 +971,11 @@ fn options(opt: &dyn Fn(&str) -> Option<String>) -> Options {
         None
     };
     let sound = cfg!(feature = "audio") && opt("--mute").is_none() && !std::env::args().any(|a| a == "--mute");
-    // --fixes: every optional fix of the original's bugs; --fix A,B: those
-    // (docs/fixes.md); neither: the original's bugs as they are
-    let mut fixes = if std::env::args().any(|a| a == "--fixes") { daggerfall::fixes::all() } else { 0 };
-    if let Some(list) = opt("--fix") {
-        fixes |= daggerfall::fixes::parse(&list).unwrap_or_else(|e| {
-            eprintln!("{e} (daggerfall --list-fixes)");
-            std::process::exit(2)
-        });
-    }
+    // the original's own bugs corrected, unless --no-fixes or --fix A,B
+    let fixes = options::fixes(&std::env::args().skip(1).collect::<Vec<_>>()).unwrap_or_else(|e| {
+        eprintln!("{e} (daggerfall --list-fixes)");
+        std::process::exit(2)
+    });
     // --start REGION,LOCATION,t|d (hex region and location): the new game
     // starts there instead of in its dungeon
     let mut start = Options::default();

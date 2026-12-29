@@ -578,6 +578,30 @@ fn kind_flag(m: &mut Machine, obj: u32, kind: u32) {
     m.w16(obj + 0x15, m.r16(obj + 0x15) | bit);
 }
 
+/// The faction of a quest's person of faction type `kind`: any of them, in
+/// the original. With the fix QuestVampireClan a vampire clan (type 6) is the
+/// player's own (+21Dh) in a vampire's quests (P0..., $CUREVAM), else the
+/// one of the region's ruling family (+23h, as 66352 takes it); any where
+/// there is none.
+pub fn faction_of_kind(m: &mut Machine, kind: u32) -> Option<u32> {
+    if kind == 6 && m.fix(&crate::fixes::QUEST_VAMPIRE_CLAN) {
+        let q = m.r32(CURRENT) + 6;
+        let named = |s: &[u8]| s.iter().enumerate().all(|(i, &b)| m.r8(q + i as u32) == b);
+        let p = m.r32(PLAYER);
+        let clan = if (named(b"P0") || named(b"$CUREVAM")) && m.r8(p + 0x43) == 8 {
+            m.r8(p + 0x21D) as u32
+        } else {
+            let family = region_faction(m, m.r8(REGION) as u32, 7)?;
+            if family != 0 { m.r16(family + 0x23) as u32 } else { 0 }
+        };
+        let f = if clan != 0 { faction::find(m, clan) } else { 0 };
+        if f != 0 && m.r8(f) == 6 {
+            return Some(f);
+        }
+    }
+    faction::random_of_kind(m, kind)
+}
+
 /// A place object's region and quest number.
 fn place_owner(m: &mut Machine, obj: u32) {
     m.w16(obj + 0x17, m.r8(REGION) as u16);
@@ -701,7 +725,7 @@ fn place_(m: &mut Machine, h: &mut impl QinitHooks, rec: u32) -> Option<u32> {
             let i = range(m, 0, 9)?;
             s16(m, FACTION_PICKS.wrapping_add(2 * i as u32))
         } else {
-            let f = faction::random_of_kind(m, m.r8(rec + 6) as u32)?;
+            let f = faction_of_kind(m, m.r8(rec + 6) as u32)?;
             m.r16(f + 0x21) as i32
         };
         m.w16(rec + 4, 0xFFFF);
@@ -801,7 +825,7 @@ fn place_(m: &mut Machine, h: &mut impl QinitHooks, rec: u32) -> Option<u32> {
             match s16(m, rec + 4) {
                 -1 => *chosen = s16(m, rec + 6),
                 -2 => {
-                    let f = faction::random_of_kind(m, m.r8(rec + 6) as u32)?;
+                    let f = faction_of_kind(m, m.r8(rec + 6) as u32)?;
                     *chosen = m.r16(f + 0x21) as i32;
                 }
                 _ => {}
@@ -814,6 +838,9 @@ fn place_(m: &mut Machine, h: &mut impl QinitHooks, rec: u32) -> Option<u32> {
         }
         if n == 0 && s16(m, rec + 4) != -6 {
             keep(m, &mut chosen)?;
+            if m.fix(&crate::fixes::QUEST_NOWHERE) {
+                tries += 1;
+            }
             if tries >= 0x32 {
                 m.w16(rec + 4, 0xFFFA);
                 tries = 0;

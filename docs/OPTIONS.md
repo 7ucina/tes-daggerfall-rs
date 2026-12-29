@@ -1,7 +1,7 @@
 # Every option
 
 Given after the `--` of the README's command:
-`cargo run --release --features audio -- --gpu --fixes`.
+`cargo run --release --features audio -- --gpu --fullscreen`.
 
 The game starts the way the original's `main` does: the title menu, then
 Load Saved Game or Start New Game. The whole PC keyboard reaches it, and it
@@ -79,9 +79,10 @@ is its sound, through `aplay` or `pw-play`.
   region R). Indoors the game is the same (tests/relief.rs); off by default
 - `--start R,L,t|d`: start a new game at region R, location L (hex),
   outdoors or in its dungeon
-- `--fixes`, `--fix A,B`: correct the original's own bugs (all, or those
-  named; `--list-fixes`). Off by default: the game is the original's,
-  bugs included (docs/fixes.md)
+- `--no-fixes`, `--fix A,B`: the original's own bugs are corrected by
+  default (docs/fixes.md); `--no-fixes` keeps them all, the game then the
+  original's to the byte, and `--fix` corrects only those named
+  (`--list-fixes`)
 - `--play SCRIPT --out DIR`: headless, the input from a script (keys,
   clicks, typing, shots: game/src/script.rs) - for checking a change
   through the real screens; it can also place the player (`warp`,

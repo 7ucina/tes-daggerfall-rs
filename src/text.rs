@@ -584,6 +584,16 @@ pub fn code_handler(m: &mut Machine, h: &mut impl TextHooks, at: u32) -> Option<
     handler(m, h, at)
 }
 
+/// [196267], the race names and provinces are picked by (0 Breton and High
+/// Rock, 1 Redguard and Hammerfell): never written, always 0 (kept). The fix
+/// RegionNames takes the region's, from 1841E3 as the rulers' names do.
+fn name_race(m: &Machine) -> u8 {
+    if m.fix(&crate::fixes::REGION_NAMES) {
+        return m.r8(0x18_41E3 + m.r8(0x19_6268) as u32);
+    }
+    m.r8(0x19_6267)
+}
+
 fn handler(m: &mut Machine, h: &mut impl TextHooks, at: u32) -> Option<u32> {
     let blank = m.r32(BLANK);
     let p = m.r32(PLAYER);
@@ -653,7 +663,7 @@ fn handler(m: &mut Machine, h: &mut impl TextHooks, at: u32) -> Option<u32> {
             let s = m.r16(m.r32(0x19_5B30) + 0x4E) as u32;
             name_seeded(m, s, |m| {
                 let g = (rand(m) & 1) as u8;
-                (m.r8(0x19_6267), g)
+                (name_race(m), g)
             })?
         }
         0x4_76C1 | 0x4_881C => leader(m, 0x19_671C, false, |m| m.r32(m.r32(0x19_671C) + 0x27) & 0xFFFF)?,
@@ -680,7 +690,7 @@ fn handler(m: &mut Machine, h: &mut impl TextHooks, at: u32) -> Option<u32> {
         }
         0x4_747E => {
             // %ef: a first name only (cut at the first space)
-            let set = m.r8(0x19_6267);
+            let set = name_race(m);
             let r = names::make_name(m, set, 0)?;
             let q = strchr(m, r, 0x20);
             if q != 0 {
@@ -768,8 +778,8 @@ fn handler(m: &mut Machine, h: &mut impl TextHooks, at: u32) -> Option<u32> {
         0x4_7941 => m.r32(0x17_D01E + 4 * m.r8(0x19_628F) as u32),
         0x4_796F => m.r32(0x17_D02A + 4 * m.r8(0x19_628F) as u32),
         0x4_799D => m.r32(0x17_D036 + 4 * m.r8(0x19_628F) as u32),
-        0x4_6754 => m.r32(0x17_D042 + 4 * (m.r8(0x19_6267) ^ 1) as u32),
-        0x4_8160 => m.r32(0x17_D042 + 4 * m.r8(0x19_6267) as u32),
+        0x4_6754 => m.r32(0x17_D042 + 4 * (name_race(m) ^ 1) as u32),
+        0x4_8160 => m.r32(0x17_D042 + 4 * name_race(m) as u32),
         // region-faction codes: rt (the region's type-0Eh faction), t (its
         // ruling family, type 7), lt1/lt2 (the last looked-up factions),
         // tgm (the type-0Dh faction of the target's region), rn (below)

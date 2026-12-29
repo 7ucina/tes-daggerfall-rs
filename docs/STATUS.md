@@ -177,8 +177,9 @@ is the camera's parent, never walked). **Open mutation survivors: 0.**
   name and frees the player (tests/engine_fedintro.rs).
 - **Fixes mode** (docs/fixes.md): 16 of the original's own bugs, each
   reproduced in FALL.EXE under the harness first (docs/fixes-catalogue.md,
-  harness/confirm_fixes.py) and corrected only behind its bit; off - the
-  default everywhere - is the original to the byte. Tests
+  harness/confirm_fixes.py) and corrected only behind its bit; off is
+  the original to the byte: the default for the Engine and the tests, while
+  the game played has every fix on (since 2026-12-29; `--no-fixes`). Tests
   tests/fixes_*.rs show each both ways.
 - **Catalogue:** 18 fixes (bits 0..17). fix-investigate-2 confirmed and
   fixed ForbiddenHandToHand and OpenSpellLockLevel, and showed
@@ -208,6 +209,19 @@ is the camera's parent, never walked). **Open mutation survivors: 0.**
   (an undercount: conditional `record ... unless` stubs hide 6 tested routines); a full trace at full case counts takes ~3.3 h at 5 jobs; turns, spellshop and vid need about 2400-3000 s each.
 - **Engine conveniences:** daggerfall's audio uses aplay/pw-play;
   `Options::sound` off by default; `--create` untried interactively.
+  Then, the same day, ten of the original's bugs that Daggerfall Unity
+  corrects and the fixes lacked (bits 31..40, tests/fixes_unity.rs), and the
+  quest patch DFQFIX 3.3 (157 files, 75 quest programs). FALL.EXE and the port
+  load every one alike (gen_qinit on the patched files, two seeds, 508 cases).
+  Each was then started in three regions with the fixes off and on, all its
+  texts read, saved, loaded, 45 days passed, saved and loaded again; the
+  shipped versions of the same quests likewise. With the fixes on none failed
+  but S0000100, once: its enemies left standing for 40 days fill the object
+  memory, patched or not. With them off, the known QuestPlaceTwice, and two of
+  the original's own that nobody had named: QuestMapMark and QuestNowhere
+  (bits 41, 42, tests/fixes_quests.rs). The patch's own fault: A0C00Y06 and
+  A0C10Y05 seek their first place next to itself, so they are never offered
+  (FALL.EXE: 0 of 124 tries, the shipped ones 58).
 
 ## Checks at this audit (audit-8.md)
 

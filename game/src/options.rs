@@ -30,7 +30,7 @@ enum Takes {
 }
 use Takes::*;
 
-const OPTIONS: [(&str, Takes); 38] = [
+const OPTIONS: [(&str, Takes); 39] = [
     ("--class", Whole(0, 17)),
     ("--date", Date),
     ("--enhanced", Nothing),
@@ -53,6 +53,7 @@ const OPTIONS: [(&str, Takes); 38] = [
     ("--minute", Hex),
     ("--mute", Nothing),
     ("--name", Any),
+    ("--no-fixes", Nothing),
     ("--out", Any),
     ("--play", Any),
     ("--plot", Nothing),
@@ -127,9 +128,40 @@ pub fn check(args: &[String]) -> Result<(), String> {
     Ok(())
 }
 
+/// The fixes of the original's own bugs asked for (docs/fixes.md): every
+/// one, unless --no-fixes (none: the original as it was) or --fix A,B (those
+/// alone; with --fixes, every one all the same). Err for a name there is no
+/// fix of.
+pub fn fixes(args: &[String]) -> Result<u64, String> {
+    let has = |name: &str| args.iter().any(|a| a == name);
+    let named = match args.iter().position(|a| a == "--fix").and_then(|i| args.get(i + 1)) {
+        Some(list) => Some(daggerfall::fixes::parse(list)?),
+        None => None,
+    };
+    Ok(match named {
+        _ if has("--fixes") => daggerfall::fixes::all(),
+        Some(mask) => mask,
+        None if has("--no-fixes") => 0,
+        None => daggerfall::fixes::all(),
+    })
+}
+
 #[cfg(test)]
 mod tests {
-    use super::check;
+    use super::{check, fixes};
+    use daggerfall::fixes::{DATE_SUFFIX, LOCK_HINT, all};
+
+    #[test]
+    fn the_fixes_are_on_unless_asked_otherwise() {
+        let of = |line: &str| fixes(&line.split_whitespace().map(String::from).collect::<Vec<_>>());
+        let two = 1 << DATE_SUFFIX.bit | 1 << LOCK_HINT.bit;
+        assert_eq!(of("--gpu"), Ok(all()));
+        assert_eq!(of("--fixes"), Ok(all()));
+        assert_eq!(of("--gpu --no-fixes"), Ok(0));
+        assert_eq!(of("--fix DateSuffix,LockHint"), Ok(two));
+        assert_eq!(of("--no-fixes --fix DateSuffix,LockHint"), Ok(two));
+        assert!(of("--fix Nonsense").is_err());
+    }
 
     fn on(line: &str) -> Result<(), String> {
         check(&line.split_whitespace().map(String::from).collect::<Vec<_>>())
@@ -141,6 +173,7 @@ mod tests {
             "",
             "--gpu",
             "--gpu --fixes",
+            "--gpu --no-fixes",
             "--gpu --game /path/to/DAGGER",
             "--gpu --gpu-size 1920x1200 --fullscreen --mute",
             "--play s.txt --out d --gpu 3 --fps 73 --saves x --start 11,4CF,t --quest S0000977.QBN",
