@@ -33,6 +33,11 @@ const XN_BLOCK: u32 = 0x15_2A04;
 const XN_FLAG: u32 = 0x15_2A02;
 const INIT_C: u32 = 0x17_5040; // "init.c"
 
+/// The controls file's name as the game has it (Z.CFG's `controls`).
+pub fn file_name(m: &Machine) -> String {
+    crate::engine::cstr(m, m.r32(NAME))
+}
+
 pub trait ControlsHooks {
     /// CE8A0: XnGine's two mouse sensitivities into the bytes at `x`, `y`.
     fn mouse_get(&mut self, m: &mut Machine, x: u32, y: u32);

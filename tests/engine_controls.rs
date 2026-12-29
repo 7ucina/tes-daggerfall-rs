@@ -54,3 +54,25 @@ fn shift_bits_and_button_bindings() {
         assert_eq!((inp.left, inp.right), (left, right), "bound to {code:x}");
     }
 }
+
+/// What the controls screen leaves in its file is what the next game reads:
+/// the file kept in a folder of the front end's (`Options::kept`) comes
+/// before the install's.
+#[test]
+fn a_kept_controls_file_is_read() {
+    let Some(img) = common::image() else { return };
+    let dir = std::env::temp_dir().join(format!("daggerfall-kept-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let e = Engine::new_game(&img, &Options { kept: Some(dir.clone()), ..Options::default() }).expect("new game");
+    // (none there: the install's)
+    let block = |e: &Engine| (0..0x36u32).map(|i| e.m.r8(0x19_5E7A + i)).chain((0..0x26u32).map(|i| e.m.r8(0x19_5EB0 + i))).collect::<Vec<u8>>();
+    let mut file = block(&e);
+    assert_eq!(daggerfall::controls::file_name(&e.m), "betaplyr.dat");
+    // the mouse's VIEW on, and another key for the first action
+    file[0] ^= 1;
+    file[0x36] = 0x44;
+    std::fs::write(dir.join("Betaplyr.dat"), &file).unwrap();
+    let e = Engine::new_game(&img, &Options { kept: Some(dir.clone()), ..Options::default() }).expect("new game");
+    std::fs::remove_dir_all(&dir).unwrap();
+    assert_eq!(block(&e), file);
+}

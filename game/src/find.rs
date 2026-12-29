@@ -11,7 +11,7 @@ const FNV: u64 = 0xAFCD_8906_1CDC_8FF5;
 const STEAM: &str = "steamapps/common/The Elder Scrolls Daggerfall";
 
 /// `name` in `dir`, in whatever case the disk has it.
-fn child(dir: &Path, name: &str) -> Option<PathBuf> {
+pub fn child(dir: &Path, name: &str) -> Option<PathBuf> {
     let mut hits: Vec<PathBuf> = std::fs::read_dir(dir)
         .ok()?
         .flatten()

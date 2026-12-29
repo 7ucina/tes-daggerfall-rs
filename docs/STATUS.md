@@ -113,6 +113,20 @@ audit-4.md, audit-3.md, audit-2.md, audit-coverage.md and reach.md.
   `--gpu` on Wayland waited a second for a frame after every few (Fifo;
   Mailbox now). The original's own: loans overdue - the optional fix
   LoanCollectors.
+  Then, the same day, the game with its sound on (every round before was
+  muted), a stand-in for `aplay` timing what reached it. Silent: the title,
+  a new character's screens, the movies, and every map, box and menu that
+  runs its own loop inside a turn - the timer was raised once a turn; now at
+  each frame shown (`engineaudio::frame`, `Defaults::listener`). Sounds came
+  half a second late (aplay's own buffer; a tenth now); `pw-play` without
+  aplay never played (it wants `--raw`); a movie's sound blocks are joined
+  without a gap. The controls screen's file (BETAPLYR.DAT: keys, mouse) was
+  never put on the disk, so changed keys were lost at each end; it is now,
+  each file is written whole, closing the window waits for a save on its
+  way, and one that fails is said in the window's title. Enter held when the
+  save's name was asked for answered it at once (the front end's keys are a
+  keyboard's now, told once and repeated: `engine::Keyboard`), and with
+  VIEW on the cursor was held on the save and load screens.
   `tools/silent_hooks.py`: 0 silent; `--stores`: two model stand-ins
   (FrameHooks::stale, FlcHooks::dac_read).
 - **Fed input.** Every Engine input loop on daggerfall's paths presents

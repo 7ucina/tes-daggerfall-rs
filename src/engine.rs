@@ -147,6 +147,16 @@ pub struct Options {
     /// the terrain's quarters C2893) for the first load to find, and the
     /// first load's trees then differ from the original's.
     pub title: bool,
+    /// A folder whose own controls file (the name Z.CFG gives) is read in
+    /// place of the install's ARENA2's, where it has one: a front end that
+    /// keeps the player's files apart from the install.
+    pub kept: Option<std::path::PathBuf>,
+}
+
+/// The file `name` of the folder `dir`, in whatever case the disk has it.
+fn kept_file(dir: &std::path::Path, name: &str) -> Option<Vec<u8>> {
+    let e = std::fs::read_dir(dir).ok()?.flatten().find(|e| e.file_name().to_string_lossy().eq_ignore_ascii_case(name))?;
+    std::fs::read(e.path()).ok()
 }
 
 /// What generate.c's 9063D does last, once the screens have set the
@@ -183,22 +193,85 @@ const MOUSE: u32 = 0x12_AC00;
 
 /// One frame's input into the game's memory, and about one BIOS tick of
 /// time: the scan table, the mouse, its motion and the timers.
-fn apply_input(m: &mut Machine, inp: &Input, counts: u32, counted: &mut u32) {
+fn apply_input(m: &mut Machine, inp: &Input, counts: u32, counted: &mut Counted) {
     apply_keys(m, inp, counts, counted);
     write_mouse(m, inp);
 }
 
+/// What goes on from frame to frame of the input.
+#[derive(Default)]
+struct Counted {
+    /// XnGine's counts short of a BIOS tick.
+    counts: u32,
+    keyboard: Option<Box<Keyboard>>,
+}
+
+/// A keyboard as the PC's: it tells of a key once as it goes down and once
+/// as it comes up, and of the last one pressed again while it is held, after
+/// half a second (the BIOS's own delay and rate). So what the game clears of
+/// its scan table (142790, as a name's box opens) stays cleared under the
+/// finger still on Enter, and a held Backspace goes on deleting.
+struct Keyboard {
+    down: [bool; 0x80],
+    /// The last key pressed and the counts until it is told of again.
+    last: Option<(u8, i32)>,
+}
+
+impl Default for Keyboard {
+    fn default() -> Keyboard {
+        Keyboard { down: [false; 0x80], last: None }
+    }
+}
+
+impl Keyboard {
+    /// 500 ms, then 10.9 a second, in XnGine's counts (145.6 a second).
+    const DELAY: i32 = 73;
+    const RATE: i32 = 13;
+
+    /// A frame of `counts` with `keys` held: the scan table changed as the
+    /// keyboard's interrupts would.
+    fn frame(&mut self, m: &mut Machine, keys: &[u8], counts: u32) {
+        if let Some((k, left)) = self.last.as_mut() {
+            *left -= counts as i32;
+            if *left <= 0 && self.down[*k as usize] {
+                *left += Keyboard::RATE;
+                m.w8(input::KEYS + *k as u32, 1);
+                m.w8(0x14_2307, *k);
+            }
+        }
+        for c in 0..0x80u8 {
+            let now = keys.contains(&c);
+            if now == self.down[c as usize] {
+                continue;
+            }
+            self.down[c as usize] = now;
+            m.w8(input::KEYS + c as u32, now as u8);
+            if now {
+                self.last = Some((c, Keyboard::DELAY));
+            } else if self.last.is_some_and(|l| l.0 == c) {
+                self.last = None;
+            }
+        }
+    }
+}
+
 /// The turn's or frame's input but the mouse driver's own state.
-fn apply_keys(m: &mut Machine, inp: &Input, counts: u32, counted: &mut u32) {
+fn apply_keys(m: &mut Machine, inp: &Input, counts: u32, counted: &mut Counted) {
+    // a BIOS tick each 8 of XnGine's counts (the default turn's 8: one)
+    let counts = if counts == 0 { 8 } else { counts };
     // XnGine's keyboard handler (142840) as each key's change reaches it:
     // the keys let go, then those pressed, each noting its scan code (0
     // let go) in [142307] and its shift, control or alt bit in [142388].
     // Its scan table is 80h bytes (a code's bit 7 is the release): the
     // shift bits, the key tables' pointer [142393] and the tables follow
+    let before: [bool; 0x80] = match &counted.keyboard {
+        Some(k) => k.down,
+        None => std::array::from_fn(|c| m.r8(input::KEYS + c as u32) != 0),
+    };
     for down in [false, true] {
         for c in 0..0x80u32 {
             let now = inp.keys.contains(&(c as u8));
-            if now == down && (m.r8(input::KEYS + c) != 0) != down {
+            if now == down && before[c as usize] != down {
                 let bit = match c {
                     0x1D => 8,
                     0x2A => 1,
@@ -212,18 +285,20 @@ fn apply_keys(m: &mut Machine, inp: &Input, counts: u32, counted: &mut u32) {
             }
         }
     }
-    for c in 0..0x80u32 {
-        m.w8(input::KEYS + c, inp.keys.contains(&(c as u8)) as u8);
+    if let Some(k) = counted.keyboard.as_mut() {
+        k.frame(m, &inp.keys, counts);
+    } else {
+        for c in 0..0x80u32 {
+            m.w8(input::KEYS + c, inp.keys.contains(&(c as u8)) as u8);
+        }
     }
     m.w8(input::BUTTONS, inp.left as u8);
     m.w8(input::BUTTONS + 1, inp.right as u8);
     m.w32(input::MOTION, inp.dx as u32);
     m.w32(input::MOTION + 4, inp.dy as u32);
-    // a BIOS tick each 8 of XnGine's counts (the default turn's 8: one)
-    let counts = if counts == 0 { 8 } else { counts };
-    *counted += counts;
-    while *counted >= 8 {
-        *counted -= 8;
+    counted.counts += counts;
+    while counted.counts >= 8 {
+        counted.counts -= 8;
         m.w32(TICKS, m.r32(TICKS).wrapping_add(1));
     }
     // XnGine's timer counts at about 140 Hz (7E097 takes a count as
@@ -329,7 +404,7 @@ pub struct Defaults {
     /// the original's does on a fast machine - and the BIOS tick still
     /// comes each 8 counts (`counted` keeps the rest).
     pub frame_counts: u32,
-    counted: u32,
+    counted: Counted,
     /// The turn's mouse waiting for its first read (`mouse_at_read`).
     pending_mouse: Option<Input>,
     /// A modal loop's frame's mouse waiting for the loop's own poll
@@ -386,6 +461,8 @@ pub struct Defaults {
     /// voices for the front end (engineaudio.rs). None: sound off, as the
     /// harness's sessions have it.
     pub audio: Option<Box<crate::engineaudio::Audio>>,
+    /// The front end's ear, given each frame's sound (`engineaudio::frame`).
+    pub listener: Option<Box<dyn crate::engineaudio::Listener>>,
     /// Which of 13F4B's three stale words `stale` gives next (the swing's
     /// pick buffer, then the two dwords held there).
     pick_stale: u8,
@@ -402,6 +479,8 @@ pub struct Defaults {
     /// The set-up's own restart: its 3A3CE answered 0 (the set-up made
     /// the character itself), not the intro run on the feed.
     in_setup: bool,
+    /// `Options::kept`.
+    kept: Option<std::path::PathBuf>,
     /// The mouse driver's speeds (int 33h 1Ah's BX, CX) as CE88D last set
     /// them, for 1Bh's read (CE8A0); None before any set.
     mouse_speed: Option<(u32, u32)>,
@@ -2106,6 +2185,7 @@ impl Engine {
         e.m.fixes = opts.fixes;
         e.m.playing = true;
         e.m.terrain = opts.terrain;
+        e.h.kept = opts.kept.clone();
         if opts.sound {
             let dir = Image::path().parent().map(|p| p.to_path_buf()).unwrap_or_default();
             e.h.audio = Some(Box::new(crate::engineaudio::Audio::load(&dir)?));
@@ -2124,6 +2204,7 @@ impl Engine {
         e.m.fixes = opts.fixes;
         e.m.playing = true;
         e.m.terrain = opts.terrain;
+        e.h.kept = opts.kept.clone();
         if opts.sound {
             let dir = Image::path().parent().map(|p| p.to_path_buf()).unwrap_or_default();
             e.h.audio = Some(Box::new(crate::engineaudio::Audio::load(&dir)?));
@@ -2168,6 +2249,12 @@ impl Engine {
         m.guard(|m| config::load(m, h, NAME)).flatten().ok_or("Z.CFG")?;
         if m.exit_code.is_some() {
             return Err(format!("Z.CFG: {:?}", h.errors));
+        }
+        if let Some(bytes) = h.kept.take().and_then(|d| kept_file(&d, &crate::controls::file_name(m))) {
+            let at = format!("C:\\DAGGER\\ARENA2\\{}", crate::controls::file_name(m));
+            let f = m.dos.create(&at).map_err(|e| format!("{at}: dos {e}"))?;
+            m.dos.write(f, &bytes).map_err(|e| format!("{at}: dos {e}"))?;
+            m.dos.close(f).map_err(|e| format!("{at}: dos {e}"))?;
         }
         // the steering regions from the view's size (intrface.c's init
         // calls 8036E; the booted view is 320x200 at 0, 0)
@@ -2285,6 +2372,20 @@ impl Engine {
     /// (`Defaults::audio`). The timer's rate is `audio_rate`.
     pub fn audio_ticks(&mut self, n: u32) {
         crate::engineaudio::ticks(&mut self.m, &mut self.h, n);
+    }
+
+    /// A turn's frame shown: its timer interrupts raised and its sound given
+    /// to the front end (`Defaults::listener`), as `present` does for the
+    /// frames inside a turn.
+    pub fn sound_frame(&mut self) {
+        crate::engineaudio::frame(&mut self.m, &mut self.h);
+    }
+
+    /// The input's keys taken as a keyboard's from here on (`Keyboard`), for a
+    /// front end someone plays; off, the scan table is what each turn's
+    /// input says, as the harness's sessions write it.
+    pub fn keyboard(&mut self) {
+        self.h.counted.keyboard = Some(Default::default());
     }
 
     /// Start a quest by its file ("S0000977.QBN"), as a running quest's own
@@ -2930,6 +3031,7 @@ impl Defaults {
             }
             m.frame_shown();
             let inp = f(m);
+            crate::engineaudio::frame(m, self);
             apply_input(m, &inp, self.frame_counts, &mut self.counted);
             self.moved(&inp);
             self.next_mouse = None;
@@ -2950,6 +3052,7 @@ impl Defaults {
             }
             m.frame_shown();
             let inp = f(m);
+            crate::engineaudio::frame(m, self);
             apply_keys(m, &inp, self.frame_counts, &mut self.counted);
             self.moved(&inp);
             self.next_mouse = Some(inp);
@@ -3111,6 +3214,8 @@ pub struct Vid<'a> {
     d: &'a mut Defaults,
     /// The sound block playing: its length and rate, the ticks it has had.
     block: Option<(u32, u32, u32)>,
+    /// The last block's voice.
+    voice: u32,
     /// A frame was fed since the last mouse read (the read finds its
     /// input; a read after another feeds the next frame).
     fed: bool,
@@ -3122,7 +3227,16 @@ pub struct Vid<'a> {
 
 impl<'a> Vid<'a> {
     pub fn new(d: &'a mut Defaults) -> Vid<'a> {
-        Vid { d, block: None, fed: false, phase: 0 }
+        Vid { d, block: None, voice: 0, fed: false, phase: 0 }
+    }
+}
+
+impl Drop for Vid<'_> {
+    /// The movie over: its last block's voice let go.
+    fn drop(&mut self) {
+        if let Some(a) = self.d.audio.as_mut() {
+            a.voices.retain(|v| v.handle != self.voice);
+        }
     }
 }
 
@@ -3208,7 +3322,22 @@ impl crate::vid::VidHooks for Vid<'_> {
             0xA_2504 => {
                 let s = args.get(1).copied().unwrap_or(0);
                 self.block = Some((m.r32(s.wrapping_add(0xC)), m.r32(s.wrapping_add(0x34)), 0));
-                self.d.answer(m, addr, args)
+                let voice = self.d.answer(m, addr, args);
+                if let Some(a) = self.d.audio.as_mut() {
+                    // the block before has played: its voice done with
+                    a.voices.retain(|v| v.handle != self.voice);
+                    if let Some(v) = a.voices.iter_mut().find(|v| v.handle == voice) {
+                        v.stream = true;
+                        v.follows = self.voice;
+                    }
+                    self.voice = voice;
+                }
+                voice
+            }
+            // the player stops the voice it started: the block now playing
+            0xA_2687 if self.voice != 0 => {
+                let voice = std::mem::take(&mut self.voice);
+                self.d.answer(m, addr, &[args.first().copied().unwrap_or(0), voice])
             }
             _ => self.d.answer(m, addr, args),
         }

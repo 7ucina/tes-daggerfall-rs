@@ -14,7 +14,7 @@ is its sound, through `aplay` or `pw-play`.
 - `--fullscreen`; `--mute`; `--gpu-size WxH`: the window's size
   (without `--gpu` the picture keeps the 4:3 shape the original's 320x200
   screen has on a monitor, black at the sides or above and below)
-- `--saves DIR`: saves kept under `DIR/DAGGER/` instead of the game's own
+- `--saves DIR`: saves (and the keys set in Controls) kept under `DIR/DAGGER/` instead of the game's own
   `SAVE0`..`SAVE5`
 - `--load N`: straight into save slot N, 0 to 5 (the title menu if it is
   empty)

@@ -50,6 +50,37 @@ pub struct Voice {
     /// Samples played by the Engine's clock, times 90 (the digital
     /// driver's 90 Hz slot adds the rate each call).
     pub played: u64,
+    /// A movie's sound block (its blocks play end to end).
+    pub stream: bool,
+    /// The block it comes straight after (its handle), 0 none.
+    pub follows: u32,
+}
+
+/// The front end's ear: how much time a frame it has shown took, and the
+/// sound made in it. Asked for every frame, a turn's (`Engine::sound_frame`)
+/// and one shown inside a turn (a menu, a map, a box, a movie: the timer's
+/// interrupts go on through those as well).
+pub trait Listener {
+    /// The timer interrupts to raise for the frame, at `rate` a second.
+    fn ticks(&mut self, rate: f64) -> u32;
+    /// They have been: `n` of them.
+    fn take(&mut self, audio: &mut Audio, n: u32, rate: f64);
+}
+
+/// A frame's sound, for the front end's `Defaults::listener` (none, or
+/// sound off: nothing).
+pub fn frame(m: &mut Machine, h: &mut Defaults) {
+    if h.audio.is_none() {
+        return;
+    }
+    let Some(mut l) = h.listener.take() else { return };
+    let rate = timer_rate(m);
+    let n = l.ticks(rate);
+    ticks(m, h, n);
+    if let Some(a) = h.audio.as_mut() {
+        l.take(a, n, rate);
+    }
+    h.listener = Some(l);
 }
 
 pub struct Audio {
@@ -172,6 +203,8 @@ fn digital(a: &mut Audio, m: &mut Machine, addr: u32, args: &[u32]) -> u32 {
                 pan: m.r32(s + 0x44),
                 looping: m.r32(s + 0x30) == 0xFFFF_FFFF,
                 played: 0,
+                stream: false,
+                follows: 0,
             });
             handle
         }

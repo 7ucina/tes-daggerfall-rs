@@ -160,3 +160,36 @@ fn the_frames_questions_take_an_answer() {
         assert_eq!(e.m.r8(ANSWER), 1, "question {id:x}: yes");
     }
 }
+
+/// Enter on the save screen, held as a finger holds it, brings up the name's
+/// box and no more: the box clears the keys (142790) and the keyboard says
+/// nothing of the held key for half a second. (Each frame's input told of it
+/// anew, it answered the box at once: a game saved with no name asked.) Then
+/// the name typed, a held Backspace deleting one letter after another.
+#[test]
+fn a_held_enter_opens_the_name_box_and_no_more() {
+    let Some(img) = common::image() else { return };
+    let mut e = Engine::new_game(&img, &Options::default()).expect("new game");
+    e.h.frame_counts = 2;
+    e.keyboard();
+    let q = feed(&mut e);
+    for _ in 0..3 {
+        e.turn(&Input::default()).expect("a turn");
+    }
+    // Enter down 300 ms: the box is up and waits
+    key(&q, 0x1C, 22);
+    // a, b, c, then Backspace down long enough for two (500 ms and a bit)
+    for c in [0x1E, 0x30, 0x2E] {
+        key(&q, c, 6);
+    }
+    key(&q, 0x0E, 40);
+    key(&q, 0x20, 6);
+    key(&q, 0x1C, 6);
+    let mut h = std::mem::take(&mut e.h);
+    h.answer(&mut e.m, 0x7_B222, &[1]);
+    e.h = h;
+    assert_eq!((e.m.exit_code, &e.h.errors), (None, &vec![]));
+    let files = e.m.dos.written_files();
+    let name = files.iter().find(|(k, _)| k.ends_with("SAVE0\\SAVENAME.TXT")).expect("a game saved").1;
+    assert_eq!(name.split(|&b| b == 0).next().unwrap(), b"ad", "the name typed");
+}

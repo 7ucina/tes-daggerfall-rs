@@ -267,6 +267,8 @@ struct Shared {
     /// The game turns the view by the mouse's motion (`mouse_look`): the
     /// window holds the cursor in its place meanwhile.
     look: bool,
+    /// The frames shown in a row by a loop inside a turn.
+    inside: u32,
     frame: Box<[u8; W * H]>,
     /// The game's DAC palette, once it has sent one (else PAL.PAL's).
     pal: Option<[u32; 256]>,
@@ -277,6 +279,9 @@ struct Shared {
     /// Counts the frames published.
     shown: u64,
     stopped: bool,
+    /// Something the player should know (a save that couldn't be written):
+    /// the window's title says it.
+    trouble: Option<String>,
     /// The frame's world for the modern renderer (--gpu): the turn's own
     /// when it drew its view, else none (a screen: the frame is shown as
     /// it is).
@@ -294,11 +299,21 @@ fn mouse_look(m: &Machine) -> bool {
 /// The frame `m` shows, into the shared frame, with the palette `dac`
 /// holds where the game has sent one.
 fn publish(link: &Link, m: &Machine, dac: &[u8]) {
-    publish_scene(link, m, dac, None);
+    link.lock().unwrap().inside += 1;
+    show_frame(link, m, dac, None);
 }
 
-/// `publish` with the turn's world for the modern renderer.
+/// The frames a loop inside a turn shows before it is a screen (the save
+/// screen, a map, a box: the cursor is theirs) and not a click waited out.
+const SCREEN_AFTER: u32 = 4;
+
+/// `publish` for a turn's own frame, with its world for the modern renderer.
 fn publish_scene(link: &Link, m: &Machine, dac: &[u8], scene: Option<daggerfall::scene::Scene>) {
+    link.lock().unwrap().inside = 0;
+    show_frame(link, m, dac, scene);
+}
+
+fn show_frame(link: &Link, m: &Machine, dac: &[u8], scene: Option<daggerfall::scene::Scene>) {
     let mut s = link.lock().unwrap();
     // the turn that opens a screen drew the world first: its scene goes with
     // the screen's picture then, not the world's, and kept as the last world
@@ -306,7 +321,7 @@ fn publish_scene(link: &Link, m: &Machine, dac: &[u8], scene: Option<daggerfall:
     s.scene = scene.filter(|_| m.r8(MODE) == 0).map(Arc::new);
     show(m, &mut s.frame);
     s.shown += 1;
-    s.look = mouse_look(m);
+    s.look = mouse_look(m) && s.inside < SCREEN_AFTER;
     // the window told at once (its own clock would now and then just miss a
     // frame and show it a whole one late)
     if let Some(w) = &s.wake {
@@ -323,11 +338,12 @@ fn publish_scene(link: &Link, m: &Machine, dac: &[u8], scene: Option<daggerfall:
 fn load_saves(engine: &mut Engine, root: &std::path::Path) {
     let Some(install) = Image::path().parent().and_then(|p| p.file_name()).map(|n| n.to_owned()) else { return };
     for slot in 0..6 {
-        let dir = root.join(&install).join(format!("SAVE{slot}"));
+        let dir = host(root, &[&install.to_string_lossy(), &format!("SAVE{slot}")]);
         let Ok(entries) = std::fs::read_dir(&dir) else { continue };
         let files: Vec<(String, Vec<u8>)> = entries
             .flatten()
             .filter(|e| e.path().is_file())
+            .filter(|e| !e.file_name().to_string_lossy().ends_with(PART))
             .filter_map(|e| Some((e.file_name().to_string_lossy().to_ascii_uppercase(), std::fs::read(e.path()).ok()?)))
             .collect();
         if !files.is_empty() {
@@ -362,7 +378,9 @@ fn save_slot(engine: &mut Engine, opt: &dyn Fn(&str) -> Option<String>) {
     if let (Some(n), Some(root)) = (slot, opt("--saves")) {
         engine.h.feed = None;
         match engine.save(n, &opt("--name").unwrap_or_else(|| format!("slot {n}"))) {
-            Ok(()) => flush_saves(engine, std::path::Path::new(&root), &mut Default::default()),
+            Ok(()) => {
+                Saver::default().flush(&engine.m, std::path::Path::new(&root));
+            }
             Err(e) => eprintln!("slot {n}: {e}"),
         }
     }
@@ -388,31 +406,98 @@ fn saves_root(opt: &dyn Fn(&str) -> Option<String>) -> Option<std::path::PathBuf
 /// The DAC the Engine copies out before each fed frame.
 type Tap = Arc<Mutex<Vec<u8>>>;
 
-/// Save slots the game wrote this run, out to the install's SAVEn
-/// directories as the original writes them (the DOS model keeps writes in
-/// memory); `done` the contents already written, by DOS path.
-fn flush_saves(engine: &Engine, root: &std::path::Path, done: &mut std::collections::HashMap<String, Vec<u8>>) {
-    for (key, bytes) in engine.m.dos.written_files() {
-        let parts: Vec<&str> = key.split('\\').collect();
-        let is_save = parts.len() >= 2 && parts[parts.len() - 2].starts_with("SAVE");
-        if !is_save || done.get(key).is_some_and(|b| b == bytes) {
-            continue;
+/// Held while files are written: the program doesn't end in the middle of a
+/// save (the window closed just then).
+static WRITING: Mutex<()> = Mutex::new(());
+
+/// Where `parts` (a DOS path's) lie under `root`: what is there already, in
+/// whatever case the disk has it, else as DOS names them.
+fn host(root: &std::path::Path, parts: &[&str]) -> std::path::PathBuf {
+    parts.iter().fold(root.to_path_buf(), |at, p| find::child(&at, p).unwrap_or_else(|| at.join(p)))
+}
+
+/// A file written whole or not at all: beside its place first, then into it.
+fn write_whole(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
+    // (a link stays one: what it names is written)
+    let path = &path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+    if let Some(d) = path.parent() {
+        std::fs::create_dir_all(d)?;
+    }
+    let mut part = path.clone().into_os_string();
+    part.push(PART);
+    let done = std::fs::write(&part, bytes).and_then(|_| std::fs::rename(&part, path));
+    match done {
+        // a folder that takes no new files may let its own be written (only
+        // then: with the disk full, what is there is kept)
+        Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied && path.exists() => std::fs::write(path, bytes),
+        Err(e) => {
+            let _ = std::fs::remove_file(&part);
+            Err(e)
         }
-        let mut path = root.to_path_buf();
-        for p in &parts {
-            path.push(p);
+        Ok(()) => Ok(()),
+    }
+}
+
+/// `write_whole`'s file on its way.
+const PART: &str = ".part";
+
+/// The game's files put on the disk (`flush`).
+#[derive(Default)]
+struct Saver {
+    /// The contents already written, by DOS path.
+    done: std::collections::HashMap<String, Vec<u8>>,
+    /// Something couldn't be written: tried again at this time.
+    again: Option<Instant>,
+}
+
+impl Saver {
+    /// What the game keeps on its disk, out to the install as the original
+    /// writes it (the DOS model keeps writes in memory): the save slots
+    /// (SAVEn), and the controls file Z.CFG names (ARENA2's BETAPLYR.DAT:
+    /// the keys and the mouse, as the controls screen leaves them). Some
+    /// where the player should know: what couldn't be written, or, once it
+    /// could after all, nothing.
+    fn flush(&mut self, m: &Machine, root: &std::path::Path) -> Option<String> {
+        if self.again.is_some_and(|t| Instant::now() < t) {
+            return None;
         }
-        // (a save as it was loaded: the file left alone)
-        if std::fs::read(&path).is_ok_and(|b| b == bytes) {
-            done.insert(key.to_string(), bytes.to_vec());
-            continue;
+        let failed_before = self.again.take().is_some();
+        let controls = daggerfall::controls::file_name(m);
+        let mut trouble = None;
+        // (held from the first file to the last: a save is all of them)
+        let mut writing = None;
+        for (key, bytes) in m.dos.written_files() {
+            let parts: Vec<&str> = key.split('\\').collect();
+            let is_save = parts.len() >= 2 && parts[parts.len() - 2].starts_with("SAVE");
+            let is_controls = parts.last().is_some_and(|n| n.eq_ignore_ascii_case(&controls));
+            if !(is_save || is_controls) || self.done.get(key).is_some_and(|b| b == bytes) {
+                continue;
+            }
+            writing.get_or_insert_with(|| WRITING.lock());
+            let path = host(root, &parts);
+            // (a save as it was loaded: the file left alone)
+            if !std::fs::read(&path).is_ok_and(|b| b == bytes) {
+                if let Err(e) = write_whole(&path, bytes) {
+                    trouble.get_or_insert_with(|| format!("couldn't write {}: {e}", path.display()));
+                    continue;
+                }
+            }
+            self.done.insert(key.to_string(), bytes.to_vec());
         }
-        let ok = path.parent().is_some_and(|d| std::fs::create_dir_all(d).is_ok()) && std::fs::write(&path, bytes).is_ok();
-        if !ok {
-            eprintln!("couldn't write {}", path.display());
-            continue;
+        if trouble.is_some() {
+            self.again = Some(Instant::now() + Duration::from_secs(2));
         }
-        done.insert(key.to_string(), bytes.to_vec());
+        match (failed_before, trouble) {
+            (false, Some(what)) => {
+                eprintln!("{what}");
+                Some(what)
+            }
+            (true, None) => {
+                eprintln!("written now");
+                Some(String::new())
+            }
+            _ => None,
+        }
     }
 }
 
@@ -476,41 +561,21 @@ fn feed(link: &Link, tap: &Tap) -> daggerfall::engine::Feed {
 /// published after each; the frames a modal loop shows inside a turn (a
 /// message box) go through the engine's feed the same way.
 fn run_game(mut engine: Engine, link: Link, root: Option<std::path::PathBuf>) {
-    let mut saved = std::collections::HashMap::new();
-    #[cfg(feature = "audio")]
-    let mut sound = engine.h.audio.is_some().then(|| {
-        let (tx, rx) = std::sync::mpsc::channel::<audio::Batch>();
-        std::thread::spawn(move || {
-            let Some(mut player) = audio::Player::spawn() else {
-                eprintln!("no aplay or pw-play: no sound");
-                return;
-            };
-            let mut mixer = audio::Mixer::default();
-            for b in rx {
-                if !player.play(&mixer.render(&b)) {
-                    return;
-                }
-            }
-        });
-        (audio::Taker::default(), tx)
-    });
+    let mut saved = Saver::default();
     let mut next = Instant::now();
     loop {
         let inp = next_input(&link, &mut next);
         let ok = engine.turn(&inp).is_some();
-        #[cfg(feature = "audio")]
-        if let Some((taker, tx)) = sound.as_mut() {
-            if let Some(b) = taker.take(&mut engine, tick().as_secs_f64()) {
-                let _ = tx.send(b);
-            }
-        }
+        engine.sound_frame();
         for msg in engine.h.messages.drain(..).filter(|s| !s.is_empty()) {
             println!("{msg}");
         }
         let scene = engine.h.scene.take();
         publish_scene(&link, &engine.m, &engine.h.dac, scene);
         if let Some(root) = &root {
-            flush_saves(&engine, root, &mut saved);
+            if let Some(what) = saved.flush(&engine.m, root) {
+                link.lock().unwrap().trouble = Some(what);
+            }
         }
         if !ok {
             eprintln!("the game stopped: exit {:?}, {:?}", engine.m.exit_code, engine.h.errors);
@@ -539,6 +604,8 @@ fn picture_rect(w: u32, h: u32, gpu: Option<bool>) -> (u32, u32, u32, u32) {
     let (pw, ph) = (pw.max(1), ph.max(1));
     ((w - pw) / 2, (h - ph) / 2, pw, ph)
 }
+
+const TITLE: &str = "Daggerfall (port)";
 
 struct App {
     link: Link,
@@ -660,7 +727,7 @@ impl ApplicationHandler for App {
         // the original's picture at 4:3; the modern renderer's at 16:10
         let high = if self.use_gpu { H as u32 * SCALE } else { W as u32 * SCALE * 3 / 4 };
         let attrs = Window::default_attributes()
-            .with_title("Daggerfall (port)")
+            .with_title(TITLE)
             .with_inner_size(winit::dpi::LogicalSize::new(W as u32 * SCALE, high));
         // --gpu-size WxH: the window's size in the screen's own pixels
         let args: Vec<String> = std::env::args().collect();
@@ -744,6 +811,9 @@ impl ApplicationHandler for App {
 
     fn user_event(&mut self, _: &ActiveEventLoop, _: ()) {
         self.hold_cursor();
+        if let (Some(w), Some(what)) = (&self.window, self.link.lock().unwrap().trouble.take()) {
+            w.set_title(&if what.is_empty() { TITLE.into() } else { format!("{TITLE}: {what}") });
+        }
         if let Some(w) = self.window.as_ref().filter(|_| self.link.lock().unwrap().shown != self.drawn) {
             w.request_redraw();
         }
@@ -825,7 +895,10 @@ fn gpu_land() -> f32 {
     if std::env::args().any(|a| a == "--gpu-near") { 0.0 } else { 12.0 }
 }
 
-fn start(img: &Image, opts: &Options, feed: daggerfall::engine::Feed, tap: &Tap, intro: bool, saves: Option<&std::path::Path>) -> Engine {
+/// The Engine's listener for its sound (none: nobody hears it).
+type Ear = Option<Box<dyn daggerfall::engineaudio::Listener>>;
+
+fn start(img: &Image, opts: &Options, feed: daggerfall::engine::Feed, ear: Ear, tap: &Tap, intro: bool, saves: Option<&std::path::Path>) -> Engine {
     // to the title menu or a save: nothing started behind them
     let load = std::env::args().any(|a| a == "--load");
     let opts = &Options { title: create() || load, ..opts.clone() };
@@ -834,12 +907,14 @@ fn start(img: &Image, opts: &Options, feed: daggerfall::engine::Feed, tap: &Tap,
         load_saves(&mut engine, root);
     }
     engine.h.feed = Some(feed);
+    engine.h.listener = ear;
     // a turn's own clicks reach the view and the HUD (tests/turns.rs's
     // `feed view`)
     engine.h.feed_view = true;
     // the mouse as the driver gives it, at the turn's first read: a click's
     // press and release both seen (the icons)
     engine.h.mouse_at_read = true;
+    engine.keyboard();
     engine.h.dac_tap = Some(tap.clone());
     engine.h.frame_counts = COUNTS.load(std::sync::atomic::Ordering::Relaxed);
     long_view(&mut engine);
@@ -923,7 +998,9 @@ fn options(opt: &dyn Fn(&str) -> Option<String>) -> Options {
         let day = p.next().flatten().unwrap_or(0).min(359);
         start.clock = Some(0x7_E900 + day * 0x5A0 + p.next().flatten().unwrap_or(0x2D0).min(0x59F));
     }
-    Options { creation, name: opt("--name").unwrap_or_default(), sound, fixes, terrain, ..start }
+    // --saves DIR: the keys as they were set in games kept there
+    let kept = opt("--saves").map(|d| host(std::path::Path::new(&d), &["DAGGER", "ARENA2"]));
+    Options { kept, creation, name: opt("--name").unwrap_or_default(), sound, fixes, terrain, ..start }
 }
 
 /// The program ended for something the player can put right, said plainly.
@@ -974,7 +1051,7 @@ fn main() {
             script::Driver::new(&path, &out, pal, tap.clone()).unwrap_or_else(|e| stop(&format!("The script: {e}"))),
         ));
         let root = saves_root(&opt);
-        let mut engine = start(&img, &opts, script::fed(&driver), &tap, args.iter().any(|a| a == "--intro"), root.as_deref());
+        let mut engine = start(&img, &opts, script::fed(&driver), driver.borrow_mut().ear(), &tap, args.iter().any(|a| a == "--intro"), root.as_deref());
         // --gpu N: the script's shots drawn by the modern renderer
         if let Some(k) = opt("--gpu").and_then(|s| s.parse::<u32>().ok()) {
             driver.borrow_mut().gpu = gpu::headless().map(|mut g| {
@@ -992,11 +1069,11 @@ fn main() {
         if let Some(k) = opt("--weather").and_then(|v| v.parse::<u8>().ok()) {
             force_weather(&mut engine, k);
         }
-        let mut saved = std::collections::HashMap::new();
+        let mut saved = Saver::default();
         script::play(&mut engine, &driver, &mut |e: &Engine| {
             *tap.lock().unwrap() = e.h.dac.clone();
             if let Some(root) = &root {
-                flush_saves(e, root, &mut saved);
+                saved.flush(&e.m, root);
             }
         });
         save_slot(&mut engine, &opt);
@@ -1051,14 +1128,21 @@ fn main() {
         let press: Vec<u8> =
             opt("--press").map(|s| s.split(',').filter_map(|k| u8::from_str_radix(k, 16).ok()).collect()).unwrap_or_default();
         #[cfg(feature = "audio")]
-        let (mut taker, mut mixer, mut pcm) = (audio::Taker::default(), audio::Mixer::default(), Vec::new());
+        let (mut mixer, mut pcm) = (audio::Mixer::default(), Vec::new());
+        #[cfg(feature = "audio")]
+        let batches = {
+            let (taker, batches) = audio::Taker::fixed(TICK.as_secs_f64());
+            engine.h.listener = Some(Box::new(taker));
+            batches
+        };
         // --song NAME: only that song of the game's (30FM.HMI, ..), as long as
         // the turns, into --wav
         #[cfg(feature = "audio")]
         if let (Some(song), Some(wav)) = (opt("--song"), opt("--wav")) {
             engine.play_song(&song);
             for _ in 0..turns {
-                if let Some(mut b) = taker.take(&mut engine, TICK.as_secs_f64()) {
+                engine.sound_frame();
+                for mut b in batches.try_iter() {
                     b.voices.clear();
                     pcm.extend(mixer.render(&b));
                 }
@@ -1112,8 +1196,11 @@ fn main() {
                 break;
             }
             #[cfg(feature = "audio")]
-            if let Some(b) = taker.take(&mut engine, TICK.as_secs_f64()) {
-                pcm.extend(mixer.render(&b));
+            {
+                engine.sound_frame();
+                for b in batches.try_iter() {
+                    pcm.extend(mixer.render(&b));
+                }
             }
             for msg in engine.h.messages.drain(..).filter(|s| !s.is_empty()) {
                 println!("{msg}");
@@ -1173,10 +1260,12 @@ fn main() {
     let link: Link = Arc::new(Mutex::new(Shared {
         held: Default::default(),
         look: false,
+        inside: 0,
         frame: Box::new([0; W * H]),
         pal: None,
         shown: 0,
         stopped: false,
+        trouble: None,
         taken: 0,
         wake: None,
         scene: None,
@@ -1189,7 +1278,17 @@ fn main() {
     std::thread::spawn(move || {
         let img = Image::load(&exe).expect("FALL.EXE (set DAGGER_EXE)");
         let tap: Tap = Arc::default();
-        let mut engine = start(&img, &opts, feed(&game, &tap), &tap, intro, root.as_deref());
+        #[cfg(feature = "audio")]
+        let ear: Ear = if opts.sound {
+            let (taker, batches) = audio::Taker::live();
+            audio::play(batches);
+            Some(Box::new(taker))
+        } else {
+            None
+        };
+        #[cfg(not(feature = "audio"))]
+        let ear: Ear = None;
+        let mut engine = start(&img, &opts, feed(&game, &tap), ear, &tap, intro, root.as_deref());
         engine.h.scene_capture = std::env::args().any(|a| a == "--gpu");
         engine.h.scene_reach = gpu_reach();
         engine.h.scene_land = gpu_land();
@@ -1213,4 +1312,35 @@ fn main() {
         cols: Vec::new(),
     };
     el.run_app(&mut app).expect("run");
+    // (the game's thread ends with the program: not halfway through a save)
+    drop(app);
+    let _writing = WRITING.lock();
+    std::process::exit(0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn files_go_whole_where_the_disk_has_them() {
+        let root = std::env::temp_dir().join(format!("daggerfall-files-{}", std::process::id()));
+        let arena = root.join("Dagger").join("arena2");
+        std::fs::create_dir_all(&arena).unwrap();
+        std::fs::write(arena.join("betaplyr.dat"), b"old").unwrap();
+        // what is there, in its own spelling; what isn't, in DOS's
+        let at = host(&root, &["DAGGER", "ARENA2", "BETAPLYR.DAT"]);
+        assert_eq!(at, arena.join("betaplyr.dat"));
+        let save = host(&root, &["DAGGER", "SAVE0", "SAVETREE.DAT"]);
+        assert_eq!(save, root.join("Dagger").join("SAVE0").join("SAVETREE.DAT"));
+        write_whole(&at, b"new").unwrap();
+        write_whole(&save, b"tree").unwrap();
+        assert_eq!(std::fs::read(&at).unwrap(), b"new");
+        assert_eq!(std::fs::read(&save).unwrap(), b"tree");
+        let left = |d: &std::path::Path| std::fs::read_dir(d).unwrap().count();
+        assert_eq!((left(&arena), left(save.parent().unwrap())), (1, 1), "nothing left beside them");
+        // a file where a folder should be: said, not passed over
+        assert!(write_whole(&at.join("x"), b"y").is_err());
+        std::fs::remove_dir_all(&root).unwrap();
+    }
 }

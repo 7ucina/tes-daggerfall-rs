@@ -85,8 +85,8 @@ Leave out `--gpu` for the original 1996 look. [All the options](docs/OPTIONS.md)
 - **No window, or an error about graphics**: update your graphics driver, or
   leave out `--gpu`.
 
-Your saves are kept in the game's own folder, so games saved in the original
-load here too.
+Your saves, and the keys you set in Controls, are kept in the game's own
+folder, so games saved in the original load here too.
 
 ## More
 

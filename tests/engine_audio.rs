@@ -3,8 +3,14 @@
 //! 2000 timer interrupts at the 140 Hz the start-up's slots set are the
 //! original's for that song (tests/vectors/soundinit.txt,
 //! harness/gen_soundinit.py); a sound effect
-//! by id reaches the front end as a voice with DAGGER.SND's bytes.
+//! by id reaches the front end as a voice with DAGGER.SND's bytes; the
+//! front end's listener hears the frames shown inside a turn as well; and
+//! a movie's sound blocks follow each other at the sound's own pace.
+use std::cell::RefCell;
+use std::rc::Rc;
+
 use daggerfall::engine::{Engine, Input, Options};
+use daggerfall::engineaudio::{Audio, Listener};
 use daggerfall::exe::Image;
 mod common;
 
@@ -178,4 +184,114 @@ fn sound_routes_run() {
         assert_eq!(answer(&mut q, a, &[1, 0]), 0xA, "{a:x} with no driver");
         assert_eq!(q.defaulted().get(&a), None, "{a:x} runs for real");
     }
+}
+
+/// What a listener heard: its calls, the interrupts, the OPL writes, and
+/// each movie block's voice as it came (handle, the one it follows, its
+/// length in seconds, the call).
+#[derive(Default)]
+struct Heard {
+    calls: u32,
+    ticks: u32,
+    opl: usize,
+    blocks: Vec<(u32, u32, f64, u32)>,
+}
+
+/// Frames of a 73rd of a second, as the window's.
+struct Ear(Rc<RefCell<Heard>>, f64);
+
+const FRAME: f64 = 0.054925 / 4.0;
+
+impl Listener for Ear {
+    fn ticks(&mut self, rate: f64) -> u32 {
+        self.1 += FRAME * rate;
+        let n = self.1 as u32;
+        self.1 -= n as f64;
+        n
+    }
+    fn take(&mut self, a: &mut Audio, n: u32, _: f64) {
+        let mut h = self.0.borrow_mut();
+        h.calls += 1;
+        h.ticks += n;
+        h.opl += a.opl.len();
+        a.opl.clear();
+        for v in a.voices.iter().filter(|v| v.stream) {
+            if h.blocks.last().is_none_or(|b| b.0 != v.handle) {
+                let calls = h.calls;
+                h.blocks.push((v.handle, v.follows, v.data.len() as f64 / v.rate as f64, calls));
+            }
+        }
+    }
+}
+
+/// The map (M) runs its own loop inside the turn that opens it: the music
+/// goes on, and XnGine's count with it (it stood still, and the sound
+/// stopped, until the map was closed).
+#[test]
+fn the_sound_goes_on_inside_a_screen() {
+    let Some(mut e) = engine() else { return };
+    let heard: Rc<RefCell<Heard>> = Rc::default();
+    e.h.listener = Some(Box::new(Ear(heard.clone(), 0.0)));
+    e.h.frame_counts = 2;
+    let shown = Rc::new(RefCell::new(0u32));
+    let n = shown.clone();
+    e.h.feed = Some(Box::new(move |_| {
+        let mut n = n.borrow_mut();
+        *n += 1;
+        assert!(*n < 1000, "the map doesn't close");
+        // Escape after three seconds
+        Input { keys: if (220..224).contains(&*n) { vec![0x01] } else { Vec::new() }, ..Input::default() }
+    }));
+    for keys in [vec![], vec![], vec![0x32]] {
+        *heard.borrow_mut() = Heard::default();
+        *shown.borrow_mut() = 0;
+        e.turn(&Input { keys, ..Input::default() }).expect("a turn");
+        e.sound_frame();
+    }
+    let h = heard.borrow();
+    let n = *shown.borrow();
+    assert!(n >= 220, "the map was open: {n} frames");
+    assert_eq!(h.calls, n + 1, "each frame heard, and the turn's own");
+    let secs = h.calls as f64 * FRAME;
+    assert!((h.ticks as f64 / e.audio_rate() - secs).abs() < 0.02, "{} interrupts in {secs:.2} s", h.ticks);
+    assert!(h.opl > 100, "the song played on: {} OPL writes", h.opl);
+}
+
+/// The intro (from the CD's ARENA2; skipped without): each block of its
+/// sound is told to follow the one before (the front end joins them: each
+/// comes a frame or so after the last one's end), and they come as fast as
+/// they play.
+#[test]
+fn a_movies_sound_keeps_its_pace() {
+    let Some(mut e) = engine() else { return };
+    let heard: Rc<RefCell<Heard>> = Rc::default();
+    e.h.listener = Some(Box::new(Ear(heard.clone(), 0.0)));
+    e.h.frame_counts = 2;
+    e.h.feed = Some(Box::new(|_| Input::default()));
+    e.intro().expect("the intro");
+    let h = heard.borrow();
+    if h.calls == 0 {
+        eprintln!("skipping: no ARENA2 (the CD's movies)");
+        return;
+    }
+    let b = &h.blocks;
+    assert_eq!(b[0].1, 0, "the first follows none");
+    // the film's own cuts stop its sound and start it again: the longest
+    // stretch without one
+    let mut runs = vec![1];
+    for w in b.windows(2) {
+        if w[1].1 == w[0].0 {
+            *runs.last_mut().unwrap() += 1;
+        } else {
+            assert_eq!(w[1].1, 0, "{w:?}: a block follows the one before, or none");
+            runs.push(1);
+        }
+    }
+    assert!(runs.len() <= 4 && runs[0] > 50, "blocks in a row: {runs:?}");
+    let run = &b[..runs[0]];
+    let played: f64 = run[..run.len() - 1].iter().map(|b| b.2).sum();
+    let took = (run[run.len() - 1].3 - run[0].3) as f64 * FRAME;
+    assert!((took - played).abs() < 0.03, "{played:.3} s of sound came in {took:.3} s");
+    // the movie over, its last block is stopped
+    assert!(e.h.audio.as_ref().unwrap().voices.iter().all(|v| !v.stream));
 }

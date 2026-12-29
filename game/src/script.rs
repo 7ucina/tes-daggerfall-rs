@@ -94,6 +94,12 @@ fn flats(m: &Machine, file: u32, record: Option<u32>) -> Vec<u32> {
     out
 }
 
+/// The film's sound: the frames' batches as they come, the mixer they go
+/// through, what is mixed so far, and the file it goes to.
+#[cfg(feature = "audio")]
+#[derive(Default)]
+struct Sound(Option<std::sync::mpsc::Receiver<crate::audio::Batch>>, crate::audio::Mixer, Vec<i16>, String);
+
 /// The script's steps and the frame each `shot` writes.
 pub struct Driver {
     steps: VecDeque<Step>,
@@ -110,7 +116,7 @@ pub struct Driver {
     /// The film being made: the ffmpeg taking its frames, and how many.
     film: Option<std::process::Child>,
     #[cfg(feature = "audio")]
-    sound: (crate::audio::Taker, crate::audio::Mixer, Vec<i16>, String),
+    sound: Sound,
     filmed: u32,
     /// The camera's height over the player's eye, where it is going, and
     /// the frames left to get there.
@@ -430,7 +436,35 @@ impl Driver {
         }
     }
 
-    /// The film ended: ffmpeg's input closed, and it waited for.
+    /// The Engine's listener for the film's sound: a 60th of a second a
+    /// frame, the film's rate, the frames of a screen as well as the turns'.
+    pub fn ear(&mut self) -> Option<Box<dyn daggerfall::engineaudio::Listener>> {
+        #[cfg(feature = "audio")]
+        {
+            let (taker, batches) = crate::audio::Taker::fixed(1.0 / 60.0);
+            self.sound.0 = Some(batches);
+            Some(Box::new(taker))
+        }
+        #[cfg(not(feature = "audio"))]
+        None
+    }
+
+    /// The sound made since, mixed (its music only with FILM_MUSIC), and
+    /// kept while there is a film.
+    #[cfg(feature = "audio")]
+    fn hear(&mut self) {
+        let Sound(from, mixer, pcm, _) = &mut self.sound;
+        for mut b in from.iter().flat_map(|f| f.try_iter()) {
+            if std::env::var_os("FILM_MUSIC").is_none() {
+                b.opl.clear();
+            }
+            pcm.extend(mixer.render(&b));
+        }
+        if self.film.is_none() {
+            pcm.clear();
+        }
+    }
+
     /// A film of every frame from here on, DIR/NAME.mkv.
     fn start_film(&mut self, name: &str) {
         self.end_film();
@@ -454,7 +488,10 @@ impl Driver {
             .ok();
     }
 
+    /// The film ended: ffmpeg's input closed, and it waited for.
     pub fn end_film(&mut self) {
+        #[cfg(feature = "audio")]
+        self.hear();
         if let Some(mut f) = self.film.take() {
             drop(f.stdin.take());
             let _ = f.wait();
@@ -570,17 +607,8 @@ pub fn play(engine: &mut Engine, driver: &Rc<RefCell<Driver>>, saves: &mut dyn F
         let ok = engine.turn(&inp).is_some();
         #[cfg(feature = "audio")]
         {
-            let mut d = driver.borrow_mut();
-            let (taker, mixer, pcm, _) = &mut d.sound;
-            if let Some(mut b) = taker.take(engine, 1.0 / 60.0) {
-                if std::env::var_os("FILM_MUSIC").is_none() {
-                    b.opl.clear();
-                }
-                pcm.extend(mixer.render(&b));
-            }
-            if d.film.is_none() {
-                d.sound.2.clear();
-            }
+            engine.sound_frame();
+            driver.borrow_mut().hear();
         }
         if driver.borrow().gpu.is_some() {
             let mut d = driver.borrow_mut();
