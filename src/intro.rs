@@ -454,6 +454,11 @@ pub fn new_game(m: &mut Machine, h: &mut impl IntroHooks) -> Option<()> {
                 h.vga_clear(m, 0x48);
                 ok(m)?;
                 call(m, h, 0x4_FF2E, &[])?;
+                // fixes::LOAD_SCREEN_BACK: back to the menu unless a slot
+                // loads (which clears the byte)
+                if m.fix(&crate::fixes::LOAD_SCREEN_BACK) {
+                    m.w8(LOAD_BACK, 1);
+                }
                 call(m, h, 0x7_B222, &[0])?;
                 if m.r8(LOAD_BACK) != 0 {
                     continue 'menu;

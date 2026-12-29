@@ -61,7 +61,13 @@ const SOUND_SOURCE: u32 = 0x19_5AA4;
 /// CB552: the 320 x 200 picture `pic` (no header) over the whole screen
 /// (the rows end to end, the pitch not used): a byte above 0Fh drawn, the
 /// others darken what is there through row 14h of the table at [136915].
+/// A picture already freed (97979797h: a click on the sheet in the very
+/// frame Escape closed it, which the original reads past its memory for)
+/// draws nothing.
 pub fn shade_copy(m: &mut Machine, pic: u32) -> Option<()> {
+    if pic == 0x9797_9797 {
+        return Some(());
+    }
     m.guard(|m| {
         let table = m.r32(SHADES).wrapping_add(0x1400);
         let dst = m.r32(screen::SCREEN);

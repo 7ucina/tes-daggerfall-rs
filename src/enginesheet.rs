@@ -90,9 +90,22 @@ impl sheet::SheetHooks for By<'_> {
     }
 }
 
+/// The biography's loop notes the held buttons, polls the mouse and then
+/// shows the frame (CDD81): each frame shown takes the front end's next
+/// input, its mouse kept for the next poll.
 impl bio::BioHooks for By<'_> {
     fn call(&mut self, m: &mut Machine, addr: u32, args: &[u32]) -> u32 {
-        self.0.answer(m, addr, args)
+        match addr {
+            0xC_DD81 => {
+                self.0.present_unread(m);
+                0
+            }
+            0x12_B136 => {
+                self.0.mouse_read(m);
+                0
+            }
+            _ => self.0.answer(m, addr, args),
+        }
     }
 }
 

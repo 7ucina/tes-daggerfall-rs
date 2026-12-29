@@ -53,6 +53,10 @@ pub struct Machine {
     /// The optional fixes on (fixes.rs: a bit each); 0, the default, is
     /// the original to the byte.
     pub fixes: u64,
+    /// A game being played (engine.rs), not a run held against a recorded
+    /// one: where the original reads junk past the memory and draws on,
+    /// so may the port (rendertex.rs `light`), rather than stop there.
+    pub playing: bool,
     /// The terrain mode (relief.rs: regions' ground reshaped; a change to
     /// the game). Off, the default, is the original's ground.
     pub terrain: bool,
@@ -82,7 +86,7 @@ impl Machine {
             mem[o.base as usize..o.base as usize + o.data.len()].copy_from_slice(&o.data);
         }
         let root = image.path.as_deref().and_then(root_for);
-        Machine { mem, dpmi_top: 0, dos: Dos::new(root), fault: Cell::new(false), guards: Cell::new(0), stopped: Cell::new(false), journal: Vec::new(), stopped_top: Cell::new(0), last_latched: Cell::new(false), bounding: Cell::new(false), last_bounded: Cell::new(false), nest: Cell::new(0), text_nest: Cell::new(0), visits: RefCell::new(Vec::new()), exit_code: None, fixes: 0, terrain: false, unhooked_fatal: None, spec: None }
+        Machine { mem, dpmi_top: 0, dos: Dos::new(root), fault: Cell::new(false), guards: Cell::new(0), stopped: Cell::new(false), journal: Vec::new(), stopped_top: Cell::new(0), last_latched: Cell::new(false), bounding: Cell::new(false), last_bounded: Cell::new(false), nest: Cell::new(0), text_nest: Cell::new(0), visits: RefCell::new(Vec::new()), exit_code: None, fixes: 0, playing: false, terrain: false, unhooked_fatal: None, spec: None }
     }
 
     /// The bytes at `a..a+n`, or None (noting a fault) past MEM_TOP.
@@ -140,6 +144,17 @@ impl Machine {
         }
     }
 
+    /// The game has ended (`exit_code`) and a loop still asks for a frame:
+    /// the original's exit never returns to it, so the run stops here, as
+    /// `bound_stop` stops one.
+    pub fn ended_stop(&self) -> bool {
+        let ended = self.exit_code.is_some();
+        if ended {
+            self.bound_stop();
+        }
+        ended
+    }
+
     /// One more level of a bounded recursion; returns the levels active
     /// before it (the depth the port's bound compares).
     pub fn nest_enter(&self) -> u32 {
@@ -173,6 +188,14 @@ impl Machine {
         } else {
             false
         }
+    }
+
+    /// A frame went to a front end: the loops `count_bound` watches start
+    /// over. A screen that keeps its own loop (the map, the travel map) is
+    /// one run however long it stays open, and its frames' honest work
+    /// must not add up to the limit of an endless loop.
+    pub fn frame_shown(&self) {
+        self.visits.borrow_mut().clear();
     }
 
     /// A level of a bounded recursion returned.
@@ -279,6 +302,7 @@ impl Machine {
             visits: RefCell::new(Vec::new()),
             exit_code: None,
             fixes: 0,
+            playing: false,
             terrain: false,
             unhooked_fatal: None,
             spec: None,
@@ -304,6 +328,7 @@ impl Machine {
             visits: self.visits.clone(),
             exit_code: self.exit_code,
             fixes: self.fixes,
+            playing: self.playing,
             terrain: self.terrain,
             unhooked_fatal: self.unhooked_fatal,
             spec: self.spec.clone(),

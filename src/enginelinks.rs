@@ -88,6 +88,40 @@ pub fn route(m: &mut Machine, d: &mut Defaults, addr: u32, args: &[u32]) -> Opti
         0x6_01ED => inventory::weapon_wear(m, &mut Rooms(&mut ByCall::new(d)), a(0), a(1)).map(|_| 0),
         0x6_077F => crate::magicitem::artifact(m, &mut ByCall::new(d), a(0), a(1)).map(|_| 0),
         0x8_F89A => crate::potion::choose(m, &mut ByCall::new(d), a(0)).map(|_| 0),
+        // the potion maker's buttons: the ingredients a row up and down,
+        // the mixing, the recipes carried
+        0x8_EE48 => {
+            crate::potion::scroll_up(m);
+            Some(0)
+        }
+        0x8_EE7A => {
+            crate::potion::scroll_down(m);
+            Some(0)
+        }
+        0x8_EEBC => crate::potion::mix(m, &mut ByCall::new(d)).map(|_| 0),
+        0x8_F1B2 => {
+            crate::potion::recipe_list(m, &mut ByCall::new(d));
+            Some(0)
+        }
+        // the item maker's (185AF4): a tab, its list a row up and down
+        0x5_67CA => {
+            crate::itemmaker::category(m, a(0));
+            Some(0)
+        }
+        0x9_3EE5 => {
+            invwin::scroll_up(m, invwin::LEFT_TOP);
+            Some(0)
+        }
+        0x9_3F0C => {
+            invwin::scroll_down(m, invwin::LEFT_TOP, invwin::LEFT_TOTAL);
+            Some(0)
+        }
+        // the spell shop's Exit (1874FD), the spellbook's icon (17B6DC)
+        0x4_1D27 => crate::spellbook::close(m, &mut Screens(d)).map(|_| 0),
+        0x3_9993 => {
+            crate::spellmaker::icon_button(m);
+            Some(0)
+        }
         0x4_A3EC => Some(money::carried_weight(m, a(0))),
         0x7_D723 => money::flush_deletes(m).map(|_| 0),
         0x7_F2A8 => Some(money::can_afford(m, a(0))),
@@ -266,6 +300,22 @@ impl damage::YieldHooks for Yielding<'_, '_> {
     }
     fn open_case(&mut self, m: &mut Machine, crime: u32) -> Option<()> {
         crate::crime::open_case(m, self.0, crime).map(|_| ())
+    }
+}
+
+/// The potion maker's notice, sound and recipes by their addresses.
+impl crate::potion::RecipeHooks for ByCall<'_, Defaults> {
+    fn notice(&mut self, m: &mut Machine, text: u32, arg: u32) {
+        self.h.answer(m, 0x3_EC2A, &[text, arg]);
+    }
+    fn show(&mut self, m: &mut Machine, recipe: u32) {
+        self.h.answer(m, 0x9_0426, &[recipe]);
+    }
+    fn list(&mut self, m: &mut Machine, names: u32) {
+        self.h.answer(m, 0x7_D3CA, &[names]);
+    }
+    fn sound(&mut self, m: &mut Machine, sound: u32, source: u32, volume: u32) {
+        self.h.answer(m, 0x6_9938, &[sound, source, volume]);
     }
 }
 

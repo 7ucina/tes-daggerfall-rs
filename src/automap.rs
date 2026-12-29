@@ -347,7 +347,10 @@ pub fn object<H: AutomapHooks>(m: &mut Machine, h: &mut H, o: u32) -> u32 {
         0x2B => {
             let b = o.wrapping_add(0x47);
             slice_models(m, h, m.r32(b.wrapping_add(5)), m.r8(b) as u32);
-            model(m, h, o);
+            // fixes::INDOOR_MAP_MODELS: a building has no model of its own
+            if !m.fix(&crate::fixes::INDOOR_MAP_MODELS) {
+                model(m, h, o);
+            }
         }
         6 | 0x20 => model(m, h, o),
         0x38 => slice_models(m, h, o.wrapping_add(0x47), m.r16(o.wrapping_add(0x1B)) as u32),

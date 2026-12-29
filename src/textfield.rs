@@ -293,11 +293,21 @@ pub fn editor(
             h.call(m, 0xC_D31A, &[]);
             continue;
         }
+        let was = m.r16(LENGTH);
         let r = edit(m, h, c);
         if m.faulted() {
             return None;
         }
         match r {
+            // an arrow, home or end held: the original passes here, showing
+            // nothing, until its keyboard interrupt notes the key let go;
+            // once the cursor has got where it goes, the next input is taken
+            GOING_ON if c >= 0x80 && m.r16(LENGTH) == was => {
+                h.call(m, 0xC_DD81, &[1]);
+                if m.stopped() {
+                    return None;
+                }
+            }
             GOING_ON => {}
             ESCAPED => {
                 crate::cstring::strcpy_at(m, m.r32(BUFFER), BEFORE, 4, FILE, 0x53);

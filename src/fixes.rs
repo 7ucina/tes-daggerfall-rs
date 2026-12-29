@@ -213,10 +213,27 @@ pub const ITEM_MAKER_WEAPON_ONLY: Fix = Fix {
     cause: "574DA keeps only type 14h (\"Low damage vs\") for weapons; types 2 and 4, which nothing but a striking weapon's block is read for (2E2CF, 2E55C), are offered and charged on any item",
 };
 
+/// IndoorMapModels (play test 2026-12-28).
+pub const INDOOR_MAP_MODELS: Fix = Fix {
+    bit: 24,
+    name: "IndoorMapModels",
+    summary: "Opening the map inside a building can't end the game or draw stray models",
+    cause: "83EDF: the switch's kind 2Bh (a building) falls through into kind 6, taking the building's number and record for a model; one the archive hasn't is fatal (\"Code: 1751 not found in arch3d.bsa\")",
+};
+
+/// LoadScreenBack (play test 2026-12-28).
+pub const LOAD_SCREEN_BACK: Fix = Fix {
+    bit: 25,
+    name: "LoadScreenBack",
+    summary: "Escape or an empty slot on the title's load screen goes back to the title, not into a game with no character",
+    cause: "7B715 clears the back byte [190D16] though 7A983 found no save, and Escape leaves it as it was; 3A56F takes 0 for a game loaded",
+};
+
 /// Every fix, by bit. Bits 0..11 the catalogue's confirmed twelve
 /// (docs/fixes-catalogue.md), 12..15 fix-investigate's, 16..17
 /// fix-investigate-2's, 18 fix-thumbnail's, 19..23
-/// fix-investigate-3's; the next free bit is 24.
+/// fix-investigate-3's, 24..25 the play test's of 2026-12-28; the next
+/// free bit is 26.
 pub const ALL: &[Fix] = &[
     DODGING_INVERTED,
     GROUP_BONUS_DROPPED,
@@ -242,6 +259,8 @@ pub const ALL: &[Fix] = &[
     INFO_ARMOUR_VALUE,
     INFO_DAMAGE_RANGE,
     ITEM_MAKER_WEAPON_ONLY,
+    INDOOR_MAP_MODELS,
+    LOAD_SCREEN_BACK,
 ];
 
 /// The fix named `name` (without regard to case).

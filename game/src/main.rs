@@ -803,11 +803,12 @@ fn start(img: &Image, opts: &Options, feed: daggerfall::engine::Feed, tap: &Tap,
     if intro && engine.intro().is_none() {
         eprintln!("the intro stopped: {:?}", engine.h.errors);
     }
-    if create() && engine.restart().is_none() {
+    // (an exit code: Exit chosen there)
+    if create() && engine.restart().is_none() && engine.m.exit_code.is_none() {
         eprintln!("the title menu stopped: {:?}", engine.h.errors);
     }
     // (a save that isn't there: the title menu)
-    if load && !load_slot(&mut engine) && engine.restart().is_none() {
+    if load && !load_slot(&mut engine) && engine.restart().is_none() && engine.m.exit_code.is_none() {
         eprintln!("the title menu stopped: {:?}", engine.h.errors);
     }
     // --quest FILE: one of the game's quests started (S0000977.QBN: the

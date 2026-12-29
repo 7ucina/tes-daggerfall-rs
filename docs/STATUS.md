@@ -47,6 +47,19 @@ audit-4.md, audit-3.md, audit-2.md, audit-coverage.md and reach.md.
   about 100 more ported routines reached by address and answered 0 (the
   bank's buttons, the spell shop, training, the court), now connected in
   src/enginelinks.rs and checked by tests/engine_links.rs.
+  A second pass the same day (random play over every screen, 1.9 million
+  frames) found nine more, buttons only one of their screens ran (the
+  potion maker's, the item maker's tabs and list arrows, the spell
+  shop's Exit, the spellbook's icon); and three freezes or stops: the
+  history page, a map note with an arrow held, and the endless-loop
+  limits (`count_bound`) adding up over a long-open screen's frames
+  (`Machine::frame_shown` starts them over).
+  Then: Exit on the title did nothing (the quit routine returned to the
+  menu's loop: `Machine::ended_stop` gives a loop no frame once the game
+  has ended); a light far off read past the memory and stopped the game
+  (rendertex.rs `light`, `Machine::playing`); and an empty slot loaded
+  from the title starts a game with no character, the original's own
+  (the optional fix LoadScreenBack).
   `tools/silent_hooks.py`: 0 silent; `--stores`: two model stand-ins
   (FrameHooks::stale, FlcHooks::dac_read).
 - **Fed input.** Every Engine input loop on daggerfall's paths presents

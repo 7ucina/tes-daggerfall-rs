@@ -338,19 +338,28 @@ fn light(m: &Machine, f: u32, row: u32, xt: u32, q: u32) -> u32 {
     let a = imul_hi(row, q);
     let b = imul_hi(xt, q);
     let c = q >> 14;
-    let tab = |i: u32, d: u32| m.r32(i.wrapping_mul(4).wrapping_add(d));
+    // a distance table's entry. A light far away can pass 15BF75's test (it
+    // looks along the surface's normal only, in 32 bits that wrap), and its
+    // offsets then name an entry past the memory: junk on the original's
+    // machine, in a game played here no light (a recorded run: the fault)
+    let tab = |i: u32, d: u32| -> Option<u32> {
+        let a = i.wrapping_mul(4).wrapping_add(d);
+        (!m.playing || a as usize + 4 <= m.mem.len()).then(|| m.r32(a))
+    };
+    let sum = |a: Option<u32>, b: Option<u32>, c: Option<u32>| Some(a?.wrapping_add(b?).wrapping_add(c?));
     // the falloff word for a scaled sum, or nothing when it's 8000h or more
-    let falloff = |h: u32, sq: u32, k: u32| -> Option<u32> {
+    let falloff = |h: Option<u32>, sq: u32, k: u32| -> Option<u32> {
+        let h = h?;
         if h & 0xFFFF_8000 != 0 {
             return None;
         }
         Some((m.r16(h.wrapping_mul(2).wrapping_add(sq)) as u32).wrapping_mul(k) >> 12)
     };
-    let scale = |s: u32, at_m: u32| ((s as u64 * m.r32(at_m) as u64) >> 32) as u32;
+    let scale = |s: Option<u32>, at_m: u32| s.map(|s| ((s as u64 * m.r32(at_m) as u64) >> 32) as u32);
     let clamp = |l: u32, cap: u32, top: u32| if (l as i32) > (cap as i32) { top } else { l };
     if m.r8(f.wrapping_add(0x53)) == 0xC3 {
         // one light (136C30)
-        let s = tab(a, at(0xB)).wrapping_add(tab(b, at(0x15))).wrapping_add(tab(c, at(0x21)));
+        let s = sum(tab(a, at(0xB)), tab(b, at(0x15)), tab(c, at(0x21)));
         let l = at(0x1A);
         match falloff(scale(s, at(0x27)), at(0x37), at(0x3D)) {
             None => l,
@@ -358,8 +367,8 @@ fn light(m: &Machine, f: u32, row: u32, xt: u32, q: u32) -> u32 {
         }
     } else if m.r8(f.wrapping_add(0x8B)) == 0xC3 {
         // two lights (136C84)
-        let s1 = tab(a, at(0xE)).wrapping_add(tab(b, at(0x15))).wrapping_add(tab(c, at(0x1C)));
-        let s2 = tab(c, at(0x23)).wrapping_add(tab(a, at(0x2A))).wrapping_add(tab(b, at(0x31)));
+        let s1 = sum(tab(a, at(0xE)), tab(b, at(0x15)), tab(c, at(0x1C)));
+        let s2 = sum(tab(c, at(0x23)), tab(a, at(0x2A)), tab(b, at(0x31)));
         let mut l = at(0x3C);
         if let Some(t) = falloff(scale(s1, at(0x37)), at(0x4E), at(0x54)) {
             l = l.wrapping_add(t);
@@ -370,9 +379,9 @@ fn light(m: &Machine, f: u32, row: u32, xt: u32, q: u32) -> u32 {
         clamp(l, at(0x80), at(0x87))
     } else {
         // three lights (136D10)
-        let s1 = tab(a, at(0xE)).wrapping_add(tab(b, at(0x15))).wrapping_add(tab(c, at(0x1C)));
-        let s2 = tab(c, at(0x23)).wrapping_add(tab(a, at(0x2A))).wrapping_add(tab(b, at(0x31)));
-        let s3 = tab(c, at(0x38)).wrapping_add(tab(a, at(0x3F))).wrapping_add(tab(b, at(0x46)));
+        let s1 = sum(tab(a, at(0xE)), tab(b, at(0x15)), tab(c, at(0x1C)));
+        let s2 = sum(tab(c, at(0x23)), tab(a, at(0x2A)), tab(b, at(0x31)));
+        let s3 = sum(tab(c, at(0x38)), tab(a, at(0x3F)), tab(b, at(0x46)));
         let (h1, h2, h3) = (scale(s1, at(0x4C)), scale(s2, at(0x56)), scale(s3, at(0x60)));
         let mut l = at(0x65);
         for (h, sq, k) in [(h1, 0x75, 0x7B), (h2, 0x90, 0x96), (h3, 0xAB, 0xB1)] {

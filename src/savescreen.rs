@@ -202,7 +202,11 @@ pub fn slot(m: &mut Machine, h: &mut impl SaveScreenHooks, i: u32, save: u32, se
 /// cleared and -1.
 pub fn act(m: &mut Machine, h: &mut impl SaveScreenHooks, save: u32, slot: u32) -> Option<u32> {
     if save == 0 {
-        h.call(m, 0x7_A983, &[slot]);
+        let loaded = h.call(m, 0x7_A983, &[slot]);
+        // fixes::LOAD_SCREEN_BACK: an empty slot loads nothing
+        if loaded == 0 && !m.stopped() && m.fix(&crate::fixes::LOAD_SCREEN_BACK) {
+            return Some(cancel(m));
+        }
     } else {
         let name = m.r32(NAMES).wrapping_add(slot << 5);
         cstring::strcpy_at(m, TYPED, name, 0x800, LOADSAVE_C, 0x3B4);

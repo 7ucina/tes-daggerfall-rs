@@ -58,7 +58,7 @@ pub const RIGHT_TOP: u32 = 0x1A_A564;
 pub const LEFT_ROWS: u32 = 0x1A_A568;
 pub const RIGHT_ROWS: u32 = 0x1A_A548;
 const LEFT_N: u32 = 0x1A_A586;
-const LEFT_TOTAL: u32 = 0x1A_A58A;
+pub const LEFT_TOTAL: u32 = 0x1A_A58A;
 const RIGHT_N: u32 = 0x1A_A588;
 const RIGHT_TOTAL: u32 = 0x1A_A584;
 /// The category tab (byte) and the four category containers.
@@ -866,7 +866,7 @@ fn right_row(m: &mut Machine, h: &mut impl ActionHooks, o: u32, table: u32) -> O
 }
 
 /// 93EE5 / 93F4B: a list one row up.
-fn scroll_up(m: &mut Machine, top: u32) {
+pub fn scroll_up(m: &mut Machine, top: u32) {
     if m.r32(top) != 0 {
         m.w32(top, m.r32(top).wrapping_sub(1));
     }

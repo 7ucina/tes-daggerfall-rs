@@ -2076,6 +2076,7 @@ impl Engine {
         let b = boot::boot(img, &["Z.CFG"], &["PATH=C:\\"]).ok_or("boot")?;
         let mut e = Engine { m: b.m, h: Defaults::default() };
         e.m.fixes = opts.fixes;
+        e.m.playing = true;
         e.m.terrain = opts.terrain;
         if opts.sound {
             let dir = Image::path().parent().map(|p| p.to_path_buf()).unwrap_or_default();
@@ -2093,6 +2094,7 @@ impl Engine {
         let b = boot::boot(img, &["Z.CFG"], &["PATH=C:\\"]).ok_or("boot")?;
         let mut e = Engine { m: b.m, h: Defaults { feed: Some(feed), ..Defaults::default() } };
         e.m.fixes = opts.fixes;
+        e.m.playing = true;
         e.m.terrain = opts.terrain;
         if opts.sound {
             let dir = Image::path().parent().map(|p| p.to_path_buf()).unwrap_or_default();
@@ -2888,9 +2890,13 @@ impl Defaults {
     /// sees it and answers the next frame's input. Without a feed, nothing.
     pub(crate) fn present(&mut self, m: &mut Machine) {
         if let Some(f) = self.feed.as_mut() {
+            if m.ended_stop() {
+                return;
+            }
             if let Some(tap) = &self.dac_tap {
                 tap.lock().unwrap().clone_from(&self.dac);
             }
+            m.frame_shown();
             let inp = f(m);
             apply_input(m, &inp, self.frame_counts, &mut self.counted);
             self.moved(&inp);
@@ -2904,9 +2910,13 @@ impl Defaults {
     /// once, the loop would note a click as already held and never see it.
     pub(crate) fn present_unread(&mut self, m: &mut Machine) {
         if let Some(f) = self.feed.as_mut() {
+            if m.ended_stop() {
+                return;
+            }
             if let Some(tap) = &self.dac_tap {
                 tap.lock().unwrap().clone_from(&self.dac);
             }
+            m.frame_shown();
             let inp = f(m);
             apply_keys(m, &inp, self.frame_counts, &mut self.counted);
             self.moved(&inp);

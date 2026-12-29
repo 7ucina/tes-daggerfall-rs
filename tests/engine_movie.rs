@@ -20,6 +20,14 @@ fn a_movie_plays_under_a_feed_until_clicked() {
     for (i, b) in b"AZURA.FLC\0".iter().enumerate() {
         e.m.w8(name + i as u32, *b);
     }
+    // the daedra's faction, which the summoning (202C5) sets for the text's
+    // %dae: without it the text is the fatal box, and the game over
+    let azura = (1..=0x10).find_map(|d| {
+        let f = daggerfall::faction::find(&e.m, d);
+        (f != 0 && (0..5).map(|i| e.m.r8(f + 3 + i)).eq(*b"Azura")).then_some(f)
+    });
+    let azura = azura.expect("Azura's faction");
+    e.m.w32(0x19_671C, azura);
     // no feed: a default
     let (m, h) = (&mut e.m, &mut e.h);
     assert_eq!(h.answer(m, 0x5_1DCF, &[name, 0x1E2, 0]), 0);
@@ -37,6 +45,7 @@ fn a_movie_plays_under_a_feed_until_clicked() {
     let (m, h) = (&mut e.m, &mut e.h);
     let got = h.answer(m, 0x5_1DCF, &[name, 0x1E2, 0]);
     assert_eq!(got, 0, "a click past the text ends it");
+    assert_eq!((e.m.exit_code, &e.h.errors), (None, &vec![]), "the game goes on");
     let f = shown.borrow();
     assert_eq!(f.len(), 40, "the movie ran until the first click (its text fits one page)");
     let distinct = {
