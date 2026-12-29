@@ -775,7 +775,8 @@ fn record_box(m: &mut Machine, h: &mut impl ModalHooks, id: u32, out: u32, flags
 /// 0 at once (the file left open, [195D6C] not put back). Else as 3E8A8,
 /// the file closed, the record freed and [195D6C] put back (a signed
 /// word). A file that doesn't open leaves the original reading stale
-/// stack words: not modelled (a stop).
+/// stack words: not modelled (a stop; in a game played, no box: five of the
+/// game's quests have no text file, A0C00Y04 and R0C40Y23 among those offered).
 fn file_box(m: &mut Machine, h: &mut impl ModalHooks, quest: u32, id: u32, out: u32, flags: u32) -> Option<u32> {
     let saved = m.r16(text::RSC_HANDLE) as u32;
     m.w32(MESSAGE_QUEST, quest);
@@ -791,6 +792,11 @@ fn file_box(m: &mut Machine, h: &mut impl ModalHooks, quest: u32, id: u32, out: 
     let fd = crate::disk::open(m, QRC_PATH)?;
     m.w32(text::RSC_HANDLE, fd);
     if fd as i32 <= 0 {
+        // in a game played: the handle put back (3EC11) and no box
+        if m.playing {
+            m.w32(text::RSC_HANDLE, s16(saved) as u32);
+            return Some(0);
+        }
         m.bound_stop();
         return None;
     }

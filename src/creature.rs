@@ -291,14 +291,7 @@ pub fn create(m: &mut Machine, h: &mut impl CreatureHooks, obj: u32, kind: u32, 
     m.w8(block + 0x4B, slot as u8);
     m.w8(block + 0x1F8, 0);
     // C010F: the animation state cleared
-    m.w8(anim + 0x13, 0xFF);
-    m.w16(anim + 2, 0);
-    m.w16(anim, 0);
-    m.w16(anim + 0x10, 0);
-    m.w8(anim + 0x12, 0);
-    m.w8(anim + 0x15, 0);
-    m.w8(anim + 0x16, 0);
-    m.w32(anim + 8, 0);
+    crate::xnanim::reset(m, anim);
     let pictures = if special {
         0x91
     } else if (kind as i32) >= 0x2B {

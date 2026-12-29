@@ -158,6 +158,11 @@ pub fn route(m: &mut Machine, d: &mut Defaults, addr: u32, args: &[u32]) -> Opti
         0x5_A5D2 => crate::screen::text_centred(m, a(1) as i32, a(2) as i32, a(0)).map(|_| 0),
         0x4_2E24 => crate::input::step_mode(m, &mut Screens(d), a(0)).map(|_| 0),
         0x7_D068 => Some(crate::input::key_pressed(m, a(0) as u8)),
+        // a creature's animation cleared as a save is loaded (7A23E)
+        0xC_010F => {
+            crate::xnanim::reset(m, a(0));
+            Some(0)
+        }
         // XnGine's: a picture shaded on, a spell's icon, a box filled (the
         // breath bar), a text
         0xC_B552 => crate::charsheet::shade_copy(m, a(0)).map(|_| 0),

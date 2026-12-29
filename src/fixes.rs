@@ -229,11 +229,27 @@ pub const LOAD_SCREEN_BACK: Fix = Fix {
     cause: "7B715 clears the back byte [190D16] though 7A983 found no save, and Escape leaves it as it was; 3A56F takes 0 for a game loaded",
 };
 
+/// QuestWithoutText (play test 2026-12-28).
+pub const QUEST_WITHOUT_TEXT: Fix = Fix {
+    bit: 26,
+    name: "QuestWithoutText",
+    summary: "Merchants and nobles no longer offer the quests whose texts the game lacks",
+    cause: "4C274 lists every QBN file by name; A0C00Y04, R0C40Y23 and others have no QRC, and 3EAB4 then reads stale stack words",
+};
+
+/// QuestPlaceTwice (play test 2026-12-28).
+pub const QUEST_PLACE_TWICE: Fix = Fix {
+    bit: 27,
+    name: "QuestPlaceTwice",
+    summary: "Two quests never use the same building or person, which ended the game at the next save",
+    cause: "345A5 misses a place's building (its holder, kind 28h, has the id), and 32A05 makes a person taken already a stand-in of a fixed id; 6A1FD then finds two: \"Duplicate quest map ID.\"",
+};
+
 /// Every fix, by bit. Bits 0..11 the catalogue's confirmed twelve
 /// (docs/fixes-catalogue.md), 12..15 fix-investigate's, 16..17
 /// fix-investigate-2's, 18 fix-thumbnail's, 19..23
-/// fix-investigate-3's, 24..25 the play test's of 2026-12-28; the next
-/// free bit is 26.
+/// fix-investigate-3's, 24..27 the play test's of 2026-12-28; the next
+/// free bit is 28.
 pub const ALL: &[Fix] = &[
     DODGING_INVERTED,
     GROUP_BONUS_DROPPED,
@@ -261,6 +277,8 @@ pub const ALL: &[Fix] = &[
     ITEM_MAKER_WEAPON_ONLY,
     INDOOR_MAP_MODELS,
     LOAD_SCREEN_BACK,
+    QUEST_WITHOUT_TEXT,
+    QUEST_PLACE_TWICE,
 ];
 
 /// The fix named `name` (without regard to case).

@@ -59,6 +59,19 @@ fn random(m: &mut Machine, lo: u8, hi: u8) -> u8 {
     lo.wrapping_add((a % d) as u8)
 }
 
+/// C010F: the animation record `a` cleared: its frame, flags and wait, and
+/// the script stopped (+8 0). The state asked for (+14h) stays.
+pub fn reset(m: &mut Machine, a: u32) {
+    m.w8(a + 0x13, 0xFF);
+    m.w16(a + 2, 0);
+    m.w16(a, 0);
+    m.w16(a + 0x10, 0);
+    m.w8(a + 0x12, 0);
+    m.w8(a + 0x15, 0);
+    m.w8(a + 0x16, 0);
+    m.w32(a + 8, 0);
+}
+
 /// C013B: a frame of the animation record `a`.
 pub fn step(m: &mut Machine, a: u32) {
     let state = m.r8(a + 0x14);

@@ -60,6 +60,13 @@ audit-4.md, audit-3.md, audit-2.md, audit-coverage.md and reach.md.
   (rendertex.rs `light`, `Machine::playing`); and an empty slot loaded
   from the title starts a game with no character, the original's own
   (the optional fix LoadScreenBack).
+  Then some 1,700 places and 228 quests started and walked, and long games
+  saved and loaded as they went: a loaded creature's animation is cleared
+  (C010F was answered 0); a quest whose text file the game lacks no
+  longer takes TEXT.RSC's handle with it (msgbox.rs `file_box`, played
+  games only). The original's own there: offering such quests, and two
+  quests in one building ("Duplicate quest map ID." at the next save) -
+  the optional fixes QuestWithoutText and QuestPlaceTwice.
   `tools/silent_hooks.py`: 0 silent; `--stores`: two model stand-ins
   (FrameHooks::stale, FlcHooks::dac_read).
 - **Fed input.** Every Engine input loop on daggerfall's paths presents

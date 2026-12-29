@@ -357,3 +357,41 @@ fn title_exit_ends() {
         assert_eq!(e.m.exit_code, Some(0), "way {how}");
     }
 }
+
+/// C010F, run on every creature of a loaded save: the animation's record
+/// is cleared, not left pointing into the game played before.
+#[test]
+fn animation_record_cleared() {
+    let Some(mut e) = game() else { return };
+    const REC: u32 = 0x19_03A4;
+    for i in 0..0x17 {
+        e.m.w8(REC + i, 0xAA);
+    }
+    call(&mut e, 0xC_010F, &[REC]);
+    assert_eq!(e.m.r32(REC + 8), 0, "the script");
+    assert_eq!([0, 2, 0x10].map(|i| e.m.r16(REC + i)), [0; 3]);
+    assert_eq!([0x12, 0x13, 0x15, 0x16].map(|i| e.m.r8(REC + i)), [0, 0xFF, 0, 0]);
+}
+
+/// A message of a quest whose text file the game lacks: no box, and the
+/// game's own texts are still found afterwards.
+#[test]
+fn quest_without_texts() {
+    const RSC: u32 = 0x19_5D6C;
+    let Some(mut e) = game() else { return };
+    turns(&mut e, 2, &Input::default());
+    let rsc = e.m.r32(RSC);
+    // a quest's record: its file's name (+6), no number of its own (+4)
+    let quest = daggerfall::heap::alloc(&mut e.m, 0x3C, 0x17_0D55, 1);
+    for (i, b) in b"\0\0\0\0\0\0R0C40Y23\0".iter().enumerate() {
+        e.m.w8(quest + i as u32, *b);
+    }
+    call(&mut e, 0x3_EDF4, &[quest, 1000, 1]);
+    assert_eq!(e.m.r8(MODE), 0, "no box");
+    assert_eq!(e.m.r32(RSC), rsc, "TEXT.RSC's handle");
+    turns(&mut e, 5, &Input::default());
+    answer_all(&mut e);
+    call(&mut e, 0x3_EC2A, &[0x17_0F0C, 1]);
+    turns(&mut e, 5, &Input::default());
+    assert!(e.h.errors.is_empty(), "{:?}", e.h.errors);
+}

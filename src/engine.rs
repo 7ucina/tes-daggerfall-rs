@@ -405,7 +405,7 @@ pub struct Defaults {
 /// click's buffer, walk.rs's.
 const PICK_LOCAL: u32 = crate::walk::CLICK_BUF;
 
-fn cstr(m: &Machine, at: u32) -> String {
+pub(crate) fn cstr(m: &Machine, at: u32) -> String {
     let mut s = String::new();
     let mut a = at;
     while (a as usize) < m.mem.len() && s.len() < 400 {

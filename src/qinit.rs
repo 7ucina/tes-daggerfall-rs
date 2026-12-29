@@ -290,6 +290,16 @@ pub fn building_matches(m: &Machine, b: u32, rec: u32, info: u32) -> u32 {
     by_flags()
 }
 
+/// Is the building `id` another quest's (`id_in_use`)? With
+/// `QUEST_PLACE_TWICE`, any quest-map object's of that id too: a place's own
+/// id is a fresh one, the building's kept by its kind-28h holder, so the
+/// original's test misses it and two quests share the building - the fatal
+/// box "Duplicate quest map ID." (6A1FD) at the next save.
+fn building_taken(m: &mut Machine, id: u32) -> bool {
+    id_in_use(m, id) != 0
+        || (m.fix(&crate::fixes::QUEST_PLACE_TWICE) && crate::object::find_by_id(m, m.r32(QUEST_MAPS), id) != 0)
+}
+
 /// 345A5: is `id` the object id of a person or place in a running quest?
 pub fn id_in_use(m: &Machine, id: u32) -> u32 {
     let mut o = m.r32(m.r32(QUESTS) + 0x3F);
@@ -329,6 +339,7 @@ pub fn id_in_use(m: &Machine, id: u32) -> u32 {
 /// (unless +04 is 1) and the location's name.
 pub fn person(m: &mut Machine, h: &mut impl QinitHooks, rec: u32) -> Option<u32> {
     let mut tries = 0;
+    let mut clashes = 0;
     loop {
         if m.r8(rec + 3) == 0 {
             m.w8(rec + 3, 0xA);
@@ -343,6 +354,7 @@ pub fn person(m: &mut Machine, h: &mut impl QinitHooks, rec: u32) -> Option<u32>
             m.w8(obj + 0x26, m.r8(q));
             return Some(1);
         }
+        let from = m.r8(rec + 3);
         if (m.r8(rec + 3) as i8) > 0 {
             m.w8(rec + 3, m.r8(rec + 3) - 1);
         }
@@ -396,7 +408,17 @@ pub fn person(m: &mut Machine, h: &mut impl QinitHooks, rec: u32) -> Option<u32>
         let j = (rand(m) as i32) % n;
         let pick = m.r32(buf.wrapping_add(j as u32 * 4));
         let id = (m.r32(loc + 0x1F) & 0xFFFF_0000).wrapping_add(pick & 0xFFFF);
-        if id_in_use(m, id) != 0 {
+        if building_taken(m, id) {
+            // fixed: drawn again where it was looked for, not one step on
+            // (from 1 that is the stand-in, of nobody's id: +04:+06)
+            if m.fix(&crate::fixes::QUEST_PLACE_TWICE) {
+                clashes += 1;
+                if clashes >= 100 {
+                    h.area_free(m, AREA)?;
+                    return Some(0);
+                }
+                m.w8(rec + 3, from);
+            }
             continue;
         }
         let obj = quest_object(m, 0x3A)?;
@@ -804,10 +826,17 @@ fn place_(m: &mut Machine, h: &mut impl QinitHooks, rec: u32) -> Option<u32> {
         let j = rem0(rand(m) as i32, n);
         let pick = m.r32(buf.wrapping_add(j as u32 * 4));
         let id = (m.r32(loc + 0x1F) & 0xFFFF_0000).wrapping_add(pick & 0xFFFF);
-        if strict && id_in_use(m, id) != 0 {
+        let fixed = m.fix(&crate::fixes::QUEST_PLACE_TWICE);
+        if (strict || fixed) && building_taken(m, id) {
             tries += 1;
             if tries < 100 {
                 continue;
+            }
+            // no building left: no quest, but where the place gets an id
+            // of its own (bit 8)
+            if fixed && !(strict && flag8) {
+                h.area_free(m, AREA)?;
+                return Some(0);
             }
         }
         let obj = quest_object(m, 0x3A)?;

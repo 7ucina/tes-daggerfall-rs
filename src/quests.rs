@@ -449,6 +449,16 @@ fn fits(m: &Machine, name: u32, letters: [u8; 4], level: u8) -> bool {
         && (m.r16(m.r32(PLAYER_FLAGS)) & 4 == 0 || !matches!(m.r8(name + 4), b'X' | b'Y'))
 }
 
+/// Has the quest file `name` its texts (the QRC of its name)?
+fn has_text(m: &mut Machine, name: u32) -> bool {
+    let name = crate::engine::cstr(m, name);
+    let file = format!("{}QRC", &name[..name.rfind('.').map_or(name.len(), |i| i + 1)]);
+    [CD_ROOT, HD_ROOT].iter().any(|&r| {
+        let path = format!("{}{file}", crate::engine::cstr(m, r));
+        m.dos.open(&path).map(|fh| m.dos.close(fh)).is_ok()
+    })
+}
+
 /// 4C274(a, b, c, d, level): list the quest files (the CD root's first,
 /// then the hard disk's) whose names fit (see `fits`) and roll one into
 /// [1961F5]; 0 when none fits.
@@ -458,7 +468,8 @@ pub fn pick(m: &mut Machine, letters: [u8; 4], level: u8) -> Option<u32> {
         sprintf_at(m, QUESTS_C, line, PATH, FMT_QBN, &[root])?;
         let mut r = clib::dos_findfirst(m, PATH, 0, FIND);
         while r == 0 {
-            if fits(m, FIND + 0x1E, letters, level) {
+            let fixed = m.fix(&crate::fixes::QUEST_WITHOUT_TEXT);
+            if fits(m, FIND + 0x1E, letters, level) && (!fixed || has_text(m, FIND + 0x1E)) {
                 n = add_name(m, FIND + 0x1E, n);
             }
             r = clib::dos_findnext(m, FIND);

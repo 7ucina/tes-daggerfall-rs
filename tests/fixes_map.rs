@@ -84,3 +84,85 @@ fn load_screen_back_both_sides() {
         assert!(leave_load_screen(&img, true, escape), "back at the title, Exit ends it (escape {escape})");
     }
 }
+
+/// Is `name` ever among the quests 4C274 rolls for `letters`?
+fn offered(img: &Image, on: bool, letters: [u8; 4], level: u8, name: &str) -> bool {
+    let fixes = if on { 1 << fixes::QUEST_WITHOUT_TEXT.bit } else { 0 };
+    let mut e = Engine::new_game(img, &Options { fixes, ..Options::default() }).expect("new game");
+    (0..150).any(|_| {
+        assert_eq!(daggerfall::quests::pick(&mut e.m, letters, level), Some(1));
+        name.bytes().enumerate().all(|(i, b)| e.m.r8(daggerfall::quests::PICKED + i as u32) == b)
+    })
+}
+
+#[test]
+fn quest_without_text_both_sides() {
+    let Some(img) = common::image() else { return };
+    for (letters, level, name) in [(*b"R\x000C", 4, "R0C40Y23"), (*b"AK0C", 0, "A0C00Y04")] {
+        assert!(offered(&img, false, letters, level, name), "the original offers {name}");
+        assert!(!offered(&img, true, letters, level, name), "{name} has no texts");
+    }
+}
+
+/// K0C00Y06 taken from somebody in a tavern of the town, then the game
+/// saved: the save's error, if any. None if the quest wasn't to be had.
+fn quest_and_save(img: &Image, clock: u32, on: bool) -> Option<Option<String>> {
+    let fixes = if on { 1 << fixes::QUEST_PLACE_TWICE.bit } else { 0 };
+    let start = Options { fixes, clock: Some(clock), region: Some(17), location: Some(1231), dungeon: Some(false), ..Options::default() };
+    let mut e = Engine::new_game(img, &start).expect("new game");
+    e.h.feed_view = true;
+    e.h.mouse_at_read = true;
+    let mut n = 0;
+    // the quest accepted (Y), its boxes closed (Enter)
+    e.h.feed = Some(Box::new(move |_| {
+        n += 1;
+        assert!(n < 4000, "a box waits for ever");
+        let k = [0x15, 0x1C][(n / 4 % 2) as usize];
+        Input { keys: if n % 4 == 0 { vec![k] } else { vec![] }, ..Input::default() }
+    }));
+    e.turn(&Input::default())?;
+    let block = e.m.r32(object::WORLD_BLOCK);
+    let (n, at) = (e.m.r16(block + 0x29) as u32, e.m.r32(block + 0x2B));
+    let tavern = (0..n).map(|k| at + 0x1A * k).find(|r| e.m.r8(r + 0x18) == 0xF).expect("a tavern");
+    let mut h = std::mem::take(&mut e.h);
+    e.m.guard(|m| keep::front_door(m, &mut h, tavern));
+    e.h = h;
+    e.turn(&Input::default())?;
+    assert_eq!(e.m.r8(AREA), 2, "inside the tavern");
+    let mut people = vec![];
+    let world = e.m.r32(0x19_5AC4);
+    object::post_order(&mut e.m, world, &mut |m, o| {
+        let house = daggerfall::qinit::building_kind(m, m.r16(o + 0x1B) as u32);
+        if matches!(m.r8(o), 0x12 | 0x20..=0x22) && m.r32(o + 0x33) == 0 && house != 0 {
+            people.push((o, m.r16(o + 0x47)));
+        }
+        0
+    });
+    people.sort_by_key(|p| p.1 == 0);
+    let &(giver, person) = people.first().expect("somebody in the tavern");
+    e.m.w32(0x19_5CE8, giver);
+    e.m.w32(0x1A_4C88, giver);
+    e.m.w16(0x19_5F68, person);
+    if !e.start_quest("K0C00Y06.QBN") {
+        assert!(e.h.errors.is_empty(), "{:?}", e.h.errors);
+        return None;
+    }
+    Some(e.save(1, "q").err().map(|x| x.to_string()))
+}
+
+#[test]
+fn quest_place_twice_both_sides() {
+    let Some(img) = common::image() else { return };
+    let clocks = (0..12).map(|i| 763_926 + 977 * i);
+    let (mut failed, mut saved) = (0, 0);
+    for clock in clocks {
+        failed += matches!(quest_and_save(&img, clock, false), Some(Some(_))) as u32;
+        match quest_and_save(&img, clock, true) {
+            Some(Some(x)) => panic!("clock {clock}: {x}"),
+            Some(None) => saved += 1,
+            None => {}
+        }
+    }
+    println!("{failed} of the original's saves failed, {saved} good with the fix");
+    assert!(failed > 0 && saved > 0, "{failed} failed, {saved} good with the fix");
+}
