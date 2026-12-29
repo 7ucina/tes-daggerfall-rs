@@ -262,11 +262,21 @@ pub const COLLAPSE_CROWD: Fix = Fix {
     cause: "2F369 passes 4EC0h minutes with the encounter rolls on ([196294] 0; a journey, a prison term and the vampire's burial set it), so some 56 creatures and more stand in one spot; with too many kinds in view: \"Insufficient texture memory...\"",
 };
 
+/// 26476 (turnmisc.rs `night_events`) and 4BA0F (passing.rs `rulers_due`,
+/// `loans_due`): a loan overdue is looked for in the first region's account
+/// alone.
+pub const LOAN_COLLECTORS: Fix = Fix {
+    bit: 30,
+    name: "LoanCollectors",
+    summary: "A loan not paid back brings one party of collectors a day and costs its own region's favour, wherever it was taken",
+    cause: "26476 and 4BA0F count the 62 regions but never step from the first one's account (+0Dh each): a loan of the Alik'r Desert sends 62 parties at once and every region's standing falls, any other is forgotten; and 4BA0F compares the due minute with a clock already moved to the end of a rest or journey",
+};
+
 /// Every fix, by bit. Bits 0..11 the catalogue's confirmed twelve
 /// (docs/fixes-catalogue.md), 12..15 fix-investigate's, 16..17
 /// fix-investigate-2's, 18 fix-thumbnail's, 19..23
-/// fix-investigate-3's, 24..29 the play test's of 2026-12-28; the next
-/// free bit is 30.
+/// fix-investigate-3's, 24..29 the play test's of 2026-12-28, 30 of
+/// 2026-12-29; the next free bit is 31.
 pub const ALL: &[Fix] = &[
     DODGING_INVERTED,
     GROUP_BONUS_DROPPED,
@@ -298,6 +308,7 @@ pub const ALL: &[Fix] = &[
     QUEST_PLACE_TWICE,
     HELD_SPELL_LEFT,
     COLLAPSE_CROWD,
+    LOAN_COLLECTORS,
 ];
 
 /// The fix named `name` (without regard to case).

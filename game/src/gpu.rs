@@ -2231,7 +2231,17 @@ impl Windowed {
             format,
             width: size.width.max(1),
             height: size.height.max(1),
-            present_mode: if std::env::var_os("GPU_UNCAPPED").is_some() { wgpu::PresentMode::AutoNoVsync } else { wgpu::PresentMode::AutoVsync },
+            // the newest frame at each refresh, never torn: the game keeps
+            // its own pace. Waiting in line (Fifo) on Wayland, NVIDIA's
+            // driver gave no frame back for a second at a time (7 frames a
+            // second, the input held up as long)
+            present_mode: if caps.present_modes.contains(&wgpu::PresentMode::Mailbox) {
+                wgpu::PresentMode::Mailbox
+            } else if std::env::var_os("GPU_UNCAPPED").is_some() {
+                wgpu::PresentMode::AutoNoVsync
+            } else {
+                wgpu::PresentMode::AutoVsync
+            },
             desired_maximum_frame_latency: 2,
             alpha_mode: caps.alpha_modes[0],
             view_formats: vec![],

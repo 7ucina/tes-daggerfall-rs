@@ -45,6 +45,7 @@ These are the original's own keys.
 | Left click | Use, open, pick up, talk |
 | A | Draw or put away your weapon |
 | Right button held, mouse moved | Swing your weapon |
+| Escape, then Controls, Mouse, View | Look around with the mouse (Enter brings the cursor back) |
 | J | Jump |
 | Page Up, Page Down | Swim or float up and down |
 | F1, F2, F3, F4 | Click to steal, grab, look, talk |

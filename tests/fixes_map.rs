@@ -248,3 +248,65 @@ fn collapse_crowd_both_sides() {
     println!("the original: {ended} games ended, at most {most} creatures");
     assert!(ended > 0 || most > 40, "{ended} ended, {most} creatures");
 }
+
+/// A loan of `region` due in 30 minutes, then the clock moved on by each of
+/// `steps` and forty turns: how it ended, the most creatures more at once,
+/// and what each region's standing lost.
+fn overdue(img: &Image, region: u32, steps: &[u32], on: bool) -> (Vec<String>, u32, Vec<(u32, i16)>) {
+    let fixes = if on { 1 << fixes::LOAN_COLLECTORS.bit } else { 0 };
+    let mut start = Options { fixes, region: Some(17), location: Some(7), dungeon: Some(false), clock: Some(763_926), ..Options::default() };
+    start.character.level = 20;
+    let mut e = Engine::new_game(img, &start).expect("new game");
+    assert!((0..20).all(|_| e.turn(&Input::default()).is_some()));
+    // not the day's own look at the standings meanwhile
+    let now = e.m.r32(0x19_5BF4);
+    assert!(now % 1440 < 1300);
+    let account = e.m.r32(0x19_5A04) + 0x47 + 0xD * region;
+    e.m.w32(account + 4, 1100);
+    e.m.w32(account + 8, now + 30);
+    let standing = |e: &Engine| (0..62u32).map(|r| e.m.r16(0x18_F08C + 2 + 0x50 * r) as i16).collect::<Vec<_>>();
+    let before = standing(&e);
+    let mut h = std::mem::take(&mut e.h);
+    for &n in steps {
+        e.m.guard(|m| h.answer(m, 0x4_AB2F, &[n]));
+    }
+    e.h = h;
+    assert!(!e.m.bounded(), "stopped at a loop's limit");
+    assert_eq!(e.m.r32(0x19_5BF4), now + steps.iter().sum::<u32>());
+    let lost = standing(&e).iter().zip(&before).enumerate().filter(|(_, (a, b))| a != b).map(|(r, (a, b))| (r as u32, b - a)).collect();
+    // the next look at the loans now
+    e.m.w32(0x19_599C, 0);
+    let crowd = e.m.r32(0x19_5B14);
+    let mut most = 0;
+    for _ in 0..40 {
+        if e.turn(&Input::default()).is_none() {
+            break;
+        }
+        most = most.max(e.m.r32(0x19_5B14).saturating_sub(crowd));
+    }
+    (std::mem::take(&mut e.h.errors), most, lost)
+}
+
+#[test]
+fn loan_collectors_both_sides() {
+    let Some(img) = common::image() else { return };
+    // minute by minute, past it in one go, and landing on it
+    let (slow, past, on_it) = (&[1; 40][..], &[60][..], &[30, 1][..]);
+    for region in [0, 17, 61] {
+        for (steps, each) in [(slow, 5), (past, 0), (on_it, 150)] {
+            let (errors, n, lost) = overdue(&img, region, steps, false);
+            println!("the original, region {region}: {n} collectors, {} regions lose {:?}, {errors:?}", lost.len(), lost.first());
+            if region == 0 {
+                let want: Vec<(u32, i16)> = if each == 0 { vec![] } else { (0..62).map(|r| (r, each)).collect() };
+                assert_eq!(lost, want);
+                assert!(errors.iter().any(|x| x.contains("Insufficient texture memory")) || n > 60, "{n} collectors, {errors:?}");
+            } else {
+                assert!(lost.is_empty() && n < 2 && errors.is_empty(), "region {region}: {n}, {lost:?}");
+            }
+            let (errors, n, lost) = overdue(&img, region, steps, true);
+            println!("corrected, region {region}: {n} collectors, {lost:?}, {errors:?}");
+            assert!(errors.is_empty() && (1..=6).contains(&n), "region {region}: {n}, {errors:?}");
+            assert_eq!(lost, [(region, 5)]);
+        }
+    }
+}

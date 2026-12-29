@@ -100,6 +100,19 @@ audit-4.md, audit-3.md, audit-2.md, audit-coverage.md and reach.md.
   and the crowd that makes can end the game ("internal error at 206 ...
   Insufficient texture memory", seen in DOSBox-X with two weeks passed at
   once in the wild) - the optional fix CollapseCrowd.
+  Then (2026-12-29) the real window in a Wayland desktop, with real keys
+  and mouse, and random play with every optional fix on (some 600 games,
+  1.7 million frames: nothing stopped). All in the window's own code, which
+  the tests that feed the Engine never pass: keys held while another window
+  took the keyboard stayed down (Alt after every Alt+Tab); a key or click
+  let go within a frame was lost; the mouse-look (VIEW in the controls)
+  turned only as far as the cursor could go (now held in its place, its
+  motion read: game/src/held.rs); the desktop's cursor showed over the
+  game's; with `--gpu` the world was drawn over the character sheet and the
+  inventory (the opening turn's scene kept with the screen's picture); and
+  `--gpu` on Wayland waited a second for a frame after every few (Fifo;
+  Mailbox now). The original's own: loans overdue - the optional fix
+  LoanCollectors.
   `tools/silent_hooks.py`: 0 silent; `--stores`: two model stand-ins
   (FrameHooks::stale, FlcHooks::dac_read).
 - **Fed input.** Every Engine input loop on daggerfall's paths presents

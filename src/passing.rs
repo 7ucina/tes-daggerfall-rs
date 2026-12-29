@@ -200,9 +200,16 @@ pub fn guards_for_the_famous(m: &mut Machine, h: &mut impl PassHooks) {
 
 /// 4BA0F: the ruler's event due this minute (its block's +8 nonzero and
 /// the clock): every one of the 62 regions loses 5 standing (+2) - the
-/// test reads the same block each time round (kept).
+/// test reads the same block each time round (kept; the block is the
+/// first region's bank account and the event its loan falling due). The
+/// clock is already at the end of the minutes passing, so a rest or a
+/// journey goes past the minute unseen, or landing on it counts it once a
+/// minute passed. `LoanCollectors` leaves it to `loans_due`.
 pub fn rulers_due(m: &mut Machine) {
     let block = m.r32(RULER).wrapping_add(0x47);
+    if m.fix(&crate::fixes::LOAN_COLLECTORS) {
+        return;
+    }
     for i in 0..0x3Eu32 {
         let due = m.r32(block.wrapping_add(8));
         if due != 0 && due == m.r32(CLOCK) {
@@ -211,6 +218,19 @@ pub fn rulers_due(m: &mut Machine) {
         }
         if m.faulted() {
             return;
+        }
+    }
+}
+
+/// `LoanCollectors`: the clock went from `old` to `now`; each region whose
+/// own loan fell due on the way loses the 5 standing, once.
+pub fn loans_due(m: &mut Machine, old: u32, now: u32) {
+    let block = m.r32(RULER).wrapping_add(0x47);
+    for i in 0..0x3Eu32 {
+        let due = m.r32(block.wrapping_add(i * 0xD + 8));
+        if due != 0 && old < due && due <= now {
+            let a = REGIONS + 2 + i * 0x50;
+            m.w16(a, m.r16(a).wrapping_sub(5));
         }
     }
 }

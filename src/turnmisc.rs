@@ -33,14 +33,18 @@ const CAMERA: u32 = 0x19_5AA4;
 /// 26476: outside a dungeon ([1789FA] 3), once the next time [19599C]
 /// is not past the minutes (unsigned): the next set 1400..1700 minutes on
 /// (7D6AE(578h, 6A4h)); then 62 times over the same slot (the block at
-/// [195A04] +47h, its +8 dword) 26508 for a time set and past.
+/// [195A04] +47h, its +8 dword) 26508 for a time set and past. The slots
+/// are the banks' accounts (bank.rs), one a region: the collectors of a
+/// loan overdue, but the original never leaves the first region's
+/// (`LoanCollectors` does).
 pub fn night_events(m: &mut Machine, h: &mut impl BuildingHooks) {
     if m.r8(0x17_89FA) == 3 || m.r32(0x19_599C) > m.r32(NOW) {
         return;
     }
     let n = crate::random::range(m, 0x578, 0x6A4).unwrap_or(0) as u32;
     m.w32(0x19_599C, m.r32(NOW).wrapping_add(n));
-    let slot = m.r32(0x19_5A04).wrapping_add(0x47);
+    let mut slot = m.r32(0x19_5A04).wrapping_add(0x47);
+    let step = if m.fix(&crate::fixes::LOAN_COLLECTORS) { 0xD } else { 0 };
     for _ in 0..0x3E {
         let t = m.r32(slot.wrapping_add(8));
         if m.faulted() {
@@ -49,6 +53,7 @@ pub fn night_events(m: &mut Machine, h: &mut impl BuildingHooks) {
         if t != 0 && t < m.r32(NOW) {
             h.call(m, 0x2_6508, &[t]);
         }
+        slot = slot.wrapping_add(step);
     }
 }
 

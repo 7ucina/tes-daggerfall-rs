@@ -62,6 +62,7 @@ use winit::window::{Window, WindowId};
 mod audio;
 mod find;
 mod gpu;
+mod held;
 mod options;
 mod script;
 
@@ -261,7 +262,11 @@ fn scan(k: KeyCode) -> Option<u8> {
 /// What the game's thread and the window share: the input held now, the
 /// last frame shown, and whether the game has stopped.
 struct Shared {
-    input: Input,
+    /// The input held now (held.rs).
+    held: held::Held,
+    /// The game turns the view by the mouse's motion (`mouse_look`): the
+    /// window holds the cursor in its place meanwhile.
+    look: bool,
     frame: Box<[u8; W * H]>,
     /// The game's DAC palette, once it has sent one (else PAL.PAL's).
     pal: Option<[u32; 256]>,
@@ -272,8 +277,6 @@ struct Shared {
     /// Counts the frames published.
     shown: u64,
     stopped: bool,
-    /// The cursor's last window position, for the mouse's motion.
-    last: Option<(f64, f64)>,
     /// The frame's world for the modern renderer (--gpu): the turn's own
     /// when it drew its view, else none (a screen: the frame is shown as
     /// it is).
@@ -281,6 +284,12 @@ struct Shared {
 }
 
 type Link = Arc<Mutex<Shared>>;
+
+/// The game's mouse-look on ([195E7A], the controls' VIEW; not while
+/// [195E7F] brings the cursor back), in the world with no screen up.
+fn mouse_look(m: &Machine) -> bool {
+    m.r8(0x19_5E7A) == 1 && m.r8(0x19_5E7F) == 0 && m.r8(MODE) == 0
+}
 
 /// The frame `m` shows, into the shared frame, with the palette `dac`
 /// holds where the game has sent one.
@@ -291,9 +300,13 @@ fn publish(link: &Link, m: &Machine, dac: &[u8]) {
 /// `publish` with the turn's world for the modern renderer.
 fn publish_scene(link: &Link, m: &Machine, dac: &[u8], scene: Option<daggerfall::scene::Scene>) {
     let mut s = link.lock().unwrap();
-    s.scene = scene.map(Arc::new);
+    // the turn that opens a screen drew the world first: its scene goes with
+    // the screen's picture then, not the world's, and kept as the last world
+    // frame would show the world in the screen's place
+    s.scene = scene.filter(|_| m.r8(MODE) == 0).map(Arc::new);
     show(m, &mut s.frame);
     s.shown += 1;
+    s.look = mouse_look(m);
     // the window told at once (its own clock would now and then just miss a
     // frame and show it a whole one late)
     if let Some(w) = &s.wake {
@@ -443,10 +456,7 @@ fn next_input(link: &Link, next: &mut Instant) -> Input {
     }
     *next = (*next + tick()).max(Instant::now());
     let mut s = link.lock().unwrap();
-    let inp = s.input.clone();
-    s.input.dx = 0;
-    s.input.dy = 0;
-    inp
+    s.held.take(Instant::now())
 }
 
 /// The engine's feed: each frame a modal loop (or creation's screens)
@@ -538,6 +548,10 @@ struct App {
     /// --gpu: the modern renderer drawing the window (gpu.rs).
     gpu: Option<gpu::Windowed>,
     use_gpu: bool,
+    /// The window has the keyboard.
+    focused: bool,
+    /// The cursor is held in its place (`hold_cursor`).
+    holding: bool,
     next: Instant,
     /// The frame drawn last (Shared's `shown`) and its copy, taken out
     /// of the lock so the game's thread never waits on the scaling.
@@ -609,6 +623,35 @@ impl App {
     }
 }
 
+impl App {
+    /// Where the game's picture lies in the window, and its pixels to one
+    /// of the window's.
+    fn picture(&self) -> Option<((f64, f64), (f64, f64))> {
+        let size = self.window.as_ref()?.inner_size();
+        if size.width == 0 || size.height == 0 {
+            return None;
+        }
+        let gpu = self.gpu.as_ref().map(|_| gpu_wide() > 1.0);
+        let (left, top, pw, ph) = picture_rect(size.width, size.height, gpu);
+        Some(((left as f64, top as f64), (W as f64 / pw as f64, H as f64 / ph as f64)))
+    }
+
+    /// The cursor held in its place while the game's mouse-look is on and
+    /// the window has the keyboard, else free.
+    fn hold_cursor(&mut self) {
+        use winit::window::CursorGrabMode::{Confined, Locked, None as Free};
+        let want = self.focused && self.link.lock().unwrap().look;
+        let Some(w) = self.window.as_ref().filter(|_| want != self.holding) else { return };
+        let done = if want { w.set_cursor_grab(Locked).or_else(|_| w.set_cursor_grab(Confined)) } else { w.set_cursor_grab(Free) };
+        // refused (the cursor not over the window yet): asked again at the
+        // next frame
+        if done.is_ok() || !want {
+            self.holding = want;
+            self.link.lock().unwrap().held.lost_cursor();
+        }
+    }
+}
+
 impl ApplicationHandler for App {
     fn resumed(&mut self, el: &ActiveEventLoop) {
         if self.window.is_some() {
@@ -647,6 +690,8 @@ impl ApplicationHandler for App {
             let context = softbuffer::Context::new(window.clone()).expect("softbuffer context");
             self.surface = Some(softbuffer::Surface::new(&context, window.clone()).expect("surface"));
         }
+        // the game draws its own
+        window.set_cursor_visible(false);
         self.window = Some(window);
         self.next = Instant::now();
     }
@@ -657,49 +702,48 @@ impl ApplicationHandler for App {
             WindowEvent::RedrawRequested => self.draw(),
             WindowEvent::KeyboardInput { event: KeyEvent { physical_key: PhysicalKey::Code(k), state, .. }, .. } => {
                 if let Some(c) = scan(k) {
-                    let mut s = self.link.lock().unwrap();
-                    s.input.keys.retain(|&x| x != c);
-                    if state == ElementState::Pressed {
-                        s.input.keys.push(c);
-                    }
+                    self.link.lock().unwrap().held.press(held::Press::Key(c), state == ElementState::Pressed, Instant::now());
                 }
             }
             WindowEvent::MouseInput { state, button, .. } => {
-                let down = state == ElementState::Pressed;
-                let mut s = self.link.lock().unwrap();
-                match button {
-                    winit::event::MouseButton::Left => s.input.left = down,
-                    winit::event::MouseButton::Right => s.input.right = down,
-                    _ => {}
-                }
+                let p = match button {
+                    winit::event::MouseButton::Left => held::Press::Left,
+                    winit::event::MouseButton::Right => held::Press::Right,
+                    _ => return,
+                };
+                self.link.lock().unwrap().held.press(p, state == ElementState::Pressed, Instant::now());
             }
+            // the keys' releases go to the window that has the keyboard
+            // now: Alt+Tab left Alt held here, or a step going on
+            WindowEvent::Focused(on) => {
+                self.focused = on;
+                if !on {
+                    self.link.lock().unwrap().held.let_go();
+                }
+                self.hold_cursor();
+            }
+            WindowEvent::CursorLeft { .. } => self.link.lock().unwrap().held.lost_cursor(),
             // the cursor on the game's 320x200 screen
             WindowEvent::CursorMoved { position, .. } => {
-                let Some(window) = &self.window else { return };
-                let size = window.inner_size();
-                if size.width == 0 || size.height == 0 {
+                if self.holding {
                     return;
                 }
-                let gpu = self.gpu.as_ref().map(|_| gpu_wide() > 1.0);
-                let (left, top, pw, ph) = picture_rect(size.width, size.height, gpu);
-                let (sx, sy) = (W as f64 / pw as f64, H as f64 / ph as f64);
-                let x = ((position.x - left as f64) * sx).floor() as i32;
-                let y = ((position.y - top as f64) * sy).floor() as i32;
-                let mut s = self.link.lock().unwrap();
-                s.input.at = Some((x.clamp(0, W as i32 - 1), y.clamp(0, H as i32 - 1)));
-                // the motion in the game's 320x200 pixels, taken each tick
-                // (whole ones: the rest of a small move is kept for the next)
-                let (lx, ly) = s.last.unwrap_or((position.x, position.y));
-                let (dx, dy) = (((position.x - lx) * sx).trunc(), ((position.y - ly) * sy).trunc());
-                s.input.dx += dx as i32;
-                s.input.dy += dy as i32;
-                s.last = Some((lx + dx / sx, ly + dy / sy));
+                let Some((at, scale)) = self.picture() else { return };
+                self.link.lock().unwrap().held.cursor((position.x, position.y), at, scale);
             }
             _ => {}
         }
     }
 
+    /// The mouse's own motion, for mouse-look.
+    fn device_event(&mut self, _: &ActiveEventLoop, _: winit::event::DeviceId, ev: winit::event::DeviceEvent) {
+        let winit::event::DeviceEvent::MouseMotion { delta } = ev else { return };
+        let Some((_, scale)) = self.picture().filter(|_| self.holding) else { return };
+        self.link.lock().unwrap().held.motion(delta, scale);
+    }
+
     fn user_event(&mut self, _: &ActiveEventLoop, _: ()) {
+        self.hold_cursor();
         if let Some(w) = self.window.as_ref().filter(|_| self.link.lock().unwrap().shown != self.drawn) {
             w.request_redraw();
         }
@@ -1127,12 +1171,12 @@ fn main() {
     let fps = opt("--fps").and_then(|s| s.parse::<f64>().ok()).filter(|f| *f > 0.0).unwrap_or(FPS);
     COUNTS.store((8.0 * 1000.0 / 54.925 / fps).round().clamp(1.0, 8.0) as u32, std::sync::atomic::Ordering::Relaxed);
     let link: Link = Arc::new(Mutex::new(Shared {
-        input: Input::default(),
+        held: Default::default(),
+        look: false,
         frame: Box::new([0; W * H]),
         pal: None,
         shown: 0,
         stopped: false,
-        last: None,
         taken: 0,
         wake: None,
         scene: None,
@@ -1160,6 +1204,8 @@ fn main() {
         surface: None,
         gpu: None,
         use_gpu,
+        focused: true,
+        holding: false,
         next: Instant::now(),
         drawn: 0,
         frame: Box::new([0; W * H]),

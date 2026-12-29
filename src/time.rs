@@ -238,6 +238,9 @@ pub fn pass_time(m: &mut Machine, h: &mut impl TimeHooks, minutes: u32) -> Optio
     let old_day = old / 1440;
     let clock = old.wrapping_add(n);
     m.w32(CLOCK, clock);
+    if m.fix(&crate::fixes::LOAN_COLLECTORS) {
+        crate::passing::loans_due(m, old, clock);
+    }
     let md = (clock % 1440) as i32;
     m.w8(0x19_6280, (md > 0x168 && md < 0x438) as u8);
     let days = (clock / 1440).wrapping_sub(old_day) as i32;
